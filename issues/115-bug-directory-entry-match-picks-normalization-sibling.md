@@ -35,13 +35,16 @@
 ## 検証
 
 - unit: `testDirectoryEntrySelectionDistinguishesNormalizationFormSiblings` (列挙の順を両方試す) /
-  `testDirectoryPageFingerprintDistinguishesNormalizationForms`
+  `testDirectoryPageFingerprintDistinguishesNormalizationForms` /
+  `testDirectoryEntryMatchingReadsNormalizationSiblingOnLaterPage` (NFC と NFD を別のページで返す偽の server。ページ送りの配線を見る)
 - 変異 (2026-11-05、macOS の `swift test --filter 'DirectoryEntrySelection|DirectoryPageFingerprint'`。どれも狙ったテストが red):
   - 1 段目を `==` に戻す (NFC を引いて NFD が返る)
   - 3 段目の `.literal` を外す (大文字の兄弟で別の形が返る)
   - 4 段目を消す (正規化して保存する server の保存形が nil になる)
   - 2 段目を消す (正規化を同一視する共有で大文字の兄弟が返る)
   - 指紋の名前を NFC に寄せてから作る (NFC と NFD のページが同じ指紋になる)
+  - `queryDirectory` の指紋を旧 `Set<String>` に戻す (`testDirectoryEntryMatchingReadsNormalizationSiblingOnLaterPage` が no progress で red)
+- 全体: `make test` 913 本 (skip 23) / `make smoke` (3 プロファイル) が緑 (2026-11-05)
 - 実 server: obaket の `make -C macOS test-smb-e2e` (container の Samba) に NFC / NFD の兄弟のケースを足した (obaket issue 1387)。
   修正前の版では mkdir / write / streaming の 6 ケースが red
 
@@ -52,5 +55,9 @@
 - 3・4 段目は Foundation の full case folding (`ß` → `ss`) なので、server の大文字小文字の畳み方より広い。`strasse.txt` と `Straße.txt` が並ぶ
   大文字小文字を同一視する共有で `straße.txt` を引くと、先に並ぶ方を返しうる (旧実装の 2 段目も同じ)。再提起するなら、その server で
   書いた名前と別の実体が返ることを実測して添える
+- codex の敵対的レビュー 2 周目の P2: 正規化を同一視し大文字小文字を simple mapping で畳む共有 (ZFS の `normalization=formC` +
+  `casesensitivity=insensitive`) で、`Ae\u{301}ß.txt` と `aéss.txt` が並び `aéß.txt` を引くと、3 段目が full folding で `aéss.txt` を返す。
+  旧実装も caseInsensitive の段で列挙の先頭を拾うので、列挙の順が逆なら同じ結果になる (順に依らない退行ではない)。
+  上の full folding の項の変種として記録のみ。再提起するなら、その server で別の実体が返ることを実測して添える
 - 正規化して保存する server (macOS の共有など) で 4 段目に入ることは実機で確かめていない (unit の作った値だけ)
 - Linux の Foundation での `.literal` + `.caseInsensitive` の結果は CI で見る (macOS だけ手元で実行)

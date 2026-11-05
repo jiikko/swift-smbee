@@ -8538,6 +8538,42 @@ final class SMBeeTests: XCTestCase {
         XCTAssertEqual(entry?.fileSize, 3)
     }
 
+    func testDirectoryEntryMatchingReadsNormalizationSiblingOnLaterPage() async throws {
+        // NFC と NFD の兄弟が別のページに分かれても、2 ページ目を「進まなかった」と読まずに最後まで列挙し、
+        // 書いた綴り (NFD) の方を返す (issue 115)。ページの指紋が正規等価で比べると、2 ページ目で列挙が落ちる
+        let directoryFileId = Array(UInt8(32)..<UInt8(48))
+        let treeId: UInt32 = 0x3344
+        let nfc = "\u{E9}.txt"
+        let nfd = "e\u{301}.txt"
+        let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(
+            authenticatedTreeResponses(treeId: treeId) + [
+                try smb2CreateResponse(fileId: directoryFileId, messageId: 4, treeId: treeId),
+                try smb2QueryDirectoryResponse(
+                    entries: [makeDirectoryEntry(name: nfc, isDirectory: false, fileSize: 1, nextOffset: 0)],
+                    messageId: 5,
+                    treeId: treeId
+                ),
+                try smb2QueryDirectoryResponse(
+                    entries: [makeDirectoryEntry(name: nfd, isDirectory: false, fileSize: 1, nextOffset: 0)],
+                    messageId: 6,
+                    treeId: treeId
+                ),
+                try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 7, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 8, treeId: treeId)
+            ]
+        ))
+        let session = try await SMBClient.connect(
+            host: "server",
+            share: "share",
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: { transport }
+        )
+
+        let entry = try await session.directoryEntry(matching: "docs/\(nfd)")
+
+        XCTAssertEqual(entry.map { Array($0.name.utf8) }, Array(nfd.utf8))
+    }
+
     func testDirectoryEntryMatchingSplitsBackslashBeforeCombiningMark() async throws {
         let directoryFileId = Array(UInt8(32)..<UInt8(48))
         let treeId: UInt32 = 0x3344

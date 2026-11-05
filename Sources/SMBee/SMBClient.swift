@@ -1445,7 +1445,8 @@ public actor SMBClientSession {
     /// trustworthy across servers.
     ///
     /// Returns nil for the share root (no leaf to resolve) and when no entry
-    /// matches. Names are compared exactly first, then case-insensitively.
+    /// matches. Names are compared byte-for-byte first, then case-insensitively within the
+    /// same Unicode normalization form, then case- and normalization-insensitively.
     public func directoryEntry(matching path: String) async throws -> SMBDirectoryEntry? {
         try ensureOpen()
         let components = SMBPathSeparator.split(path, kind: .smb)
@@ -2294,12 +2295,27 @@ public actor SMBClientSession {
 }
 
 /// `directoryEntry(matching:)` の結果選択 (pure)。server の pattern match が
-/// wildcard で over-match した場合に備え、leaf との一致 (exact 優先 →
-/// case-insensitive) で絞り込む。
+/// wildcard で over-match した場合に備え、leaf との一致で絞り込む。
+///
+/// 一致は 3 段で、前の段ほど強い:
+/// 1. UTF-8 のバイト一致
+/// 2. 大文字小文字だけを無視し、正規化の形 (NFC / NFD) は揃える一致 (`.literal`)
+/// 3. 大文字小文字と正規等価を両方無視する一致
+///
+/// 1 を Swift の `String ==` にしない。`==` は正規等価なので、`é` (NFC) と
+/// `e\u{301}` (NFD) の兄弟が並ぶ共有 (Samba は名前をバイトのまま保存する) で、
+/// 列挙の先に来た別の綴りの実体を返す。3 を消さない。名前を正規化して保存する
+/// server では、書いた綴りと保存された綴りの正規化の形が違い、3 でしか保存形を引けない
+/// (3 を消すと canonical 名が nil になり、呼び出し側は要求の綴りのまま扱う)。
 enum SMBDirectoryEntrySelection {
     static func entry(matching leaf: String, from entries: [SMBDirectoryEntry]) -> SMBDirectoryEntry? {
-        if let exact = entries.first(where: { $0.name == leaf }) {
+        if let exact = entries.first(where: { $0.name.utf8.elementsEqual(leaf.utf8) }) {
             return exact
+        }
+        if let sameForm = entries.first(where: {
+            $0.name.compare(leaf, options: [.caseInsensitive, .literal]) == .orderedSame
+        }) {
+            return sameForm
         }
         return entries.first { $0.name.compare(leaf, options: [.caseInsensitive]) == .orderedSame }
     }

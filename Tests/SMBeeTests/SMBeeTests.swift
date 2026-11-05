@@ -8713,6 +8713,33 @@ final class SMBeeTests: XCTestCase {
         XCTAssertNil(SMBDirectoryEntrySelection.entry(matching: "report.txt", from: []))
     }
 
+    func testDirectoryEntrySelectionDistinguishesNormalizationFormSiblings() {
+        func entry(_ name: String) -> SMBDirectoryEntry {
+            SMBDirectoryEntry(name: name, fileSize: 0, isDirectory: false, attributes: 0)
+        }
+        let nfc = "\u{E9}.txt"
+        let nfd = "e\u{301}.txt"
+        func utf8(_ name: String?) -> [UInt8]? { name.map { Array($0.utf8) } }
+
+        // NFC と NFD の兄弟が並ぶとき (Samba は名前をバイトのまま保存する)、列挙の順に関わらず書いた綴りを返す
+        for order in [[nfc, nfd], [nfd, nfc]] {
+            let entries = order.map(entry)
+            XCTAssertEqual(utf8(SMBDirectoryEntrySelection.entry(matching: nfc, from: entries)?.name), utf8(nfc))
+            XCTAssertEqual(utf8(SMBDirectoryEntrySelection.entry(matching: nfd, from: entries)?.name), utf8(nfd))
+        }
+        // 大文字小文字の違う兄弟しか無いときも、正規化の形が同じ方を先に返す
+        let upperNFC = "\u{C9}.txt"
+        let upperNFD = "E\u{301}.txt"
+        for order in [[upperNFC, upperNFD], [upperNFD, upperNFC]] {
+            let entries = order.map(entry)
+            XCTAssertEqual(utf8(SMBDirectoryEntrySelection.entry(matching: nfc, from: entries)?.name), utf8(upperNFC))
+            XCTAssertEqual(utf8(SMBDirectoryEntrySelection.entry(matching: nfd, from: entries)?.name), utf8(upperNFD))
+        }
+        // 名前を正規化して保存する server: 別の形の 1 件しか無ければ、それを保存形として返す
+        XCTAssertEqual(utf8(SMBDirectoryEntrySelection.entry(matching: nfd, from: [entry(nfc)])?.name), utf8(nfc))
+        XCTAssertEqual(utf8(SMBDirectoryEntrySelection.entry(matching: nfd, from: [entry(upperNFC)])?.name), utf8(upperNFC))
+    }
+
     func testQueryDirectoryContinuationRequestClearsRestartScanFlag() throws {
         let fileId = (0..<16).map(UInt8.init)
         let request = try SMB2QueryDirectory.encodeRequest(

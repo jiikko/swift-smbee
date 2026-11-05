@@ -60,4 +60,4 @@
   旧実装も caseInsensitive の段で列挙の先頭を拾うので、列挙の順が逆なら同じ結果になる (順に依らない退行ではない)。
   上の full folding の項の変種として記録のみ。再提起するなら、その server で別の実体が返ることを実測して添える
 - 正規化して保存する server (macOS の共有など) で 4 段目に入ることは実機で確かめていない (unit の作った値だけ)
-- Linux の Foundation での `.literal` + `.caseInsensitive` の結果は CI で見る (macOS だけ手元で実行)
+- Linux: `bc8697d` の CI (Test の `linux-build-test` / `linux-asan` を含む) が緑で、`.literal` + `.caseInsensitive` の unit は Linux でも通った (`bin/ci/verify-agent-push`、2026-11-05)

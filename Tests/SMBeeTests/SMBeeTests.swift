@@ -8735,9 +8735,29 @@ final class SMBeeTests: XCTestCase {
             XCTAssertEqual(utf8(SMBDirectoryEntrySelection.entry(matching: nfc, from: entries)?.name), utf8(upperNFC))
             XCTAssertEqual(utf8(SMBDirectoryEntrySelection.entry(matching: nfd, from: entries)?.name), utf8(upperNFD))
         }
+        // 正規化を同一視し大文字小文字を区別する共有: 小文字の NFD と大文字の NFC が並ぶとき、小文字の NFC で書いた先は小文字の NFD
+        for order in [["e\u{301}.txt", upperNFC], [upperNFC, "e\u{301}.txt"]] {
+            let entries = order.map(entry)
+            XCTAssertEqual(utf8(SMBDirectoryEntrySelection.entry(matching: nfc, from: entries)?.name), utf8(nfd))
+        }
         // 名前を正規化して保存する server: 別の形の 1 件しか無ければ、それを保存形として返す
         XCTAssertEqual(utf8(SMBDirectoryEntrySelection.entry(matching: nfd, from: [entry(nfc)])?.name), utf8(nfc))
         XCTAssertEqual(utf8(SMBDirectoryEntrySelection.entry(matching: nfd, from: [entry(upperNFC)])?.name), utf8(upperNFC))
+    }
+
+    func testDirectoryPageFingerprintDistinguishesNormalizationForms() {
+        func entry(_ name: String) -> SMBDirectoryEntry {
+            SMBDirectoryEntry(name: name, fileSize: 0, isDirectory: false, attributes: 0)
+        }
+        // NFC と NFD の兄弟が別のページに分かれても、2 ページ目を「進まなかった」と読まない
+        XCTAssertNotEqual(
+            SMBDirectoryPageFingerprint.make([entry("\u{E9}.txt")]),
+            SMBDirectoryPageFingerprint.make([entry("e\u{301}.txt")])
+        )
+        XCTAssertEqual(
+            SMBDirectoryPageFingerprint.make([entry("a.txt")]),
+            SMBDirectoryPageFingerprint.make([entry("a.txt")])
+        )
     }
 
     func testQueryDirectoryContinuationRequestClearsRestartScanFlag() throws {

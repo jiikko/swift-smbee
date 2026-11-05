@@ -1445,8 +1445,9 @@ public actor SMBClientSession {
     /// trustworthy across servers.
     ///
     /// Returns nil for the share root (no leaf to resolve) and when no entry
-    /// matches. Names are compared byte-for-byte first, then case-insensitively within the
-    /// same Unicode normalization form, then case- and normalization-insensitively.
+    /// matches. Names are compared byte-for-byte first, then by canonical equivalence, then
+    /// case-insensitively within the same Unicode normalization form, then case- and
+    /// normalization-insensitively.
     public func directoryEntry(matching path: String) async throws -> SMBDirectoryEntry? {
         try ensureOpen()
         let components = SMBPathSeparator.split(path, kind: .smb)
@@ -2297,20 +2298,32 @@ public actor SMBClientSession {
 /// `directoryEntry(matching:)` の結果選択 (pure)。server の pattern match が
 /// wildcard で over-match した場合に備え、leaf との一致で絞り込む。
 ///
-/// 一致は 3 段で、前の段ほど強い:
+/// 一致は 4 段で、前の段ほど強い:
 /// 1. UTF-8 のバイト一致
-/// 2. 大文字小文字だけを無視し、正規化の形 (NFC / NFD) は揃える一致 (`.literal`)
-/// 3. 大文字小文字と正規等価を両方無視する一致
+/// 2. 正規等価 (`String ==`)。大文字小文字は区別する
+/// 3. 大文字小文字だけを無視し、正規化の形 (NFC / NFD) は揃える一致 (`.literal`)
+/// 4. 大文字小文字と正規等価を両方無視する一致
 ///
-/// 1 を Swift の `String ==` にしない。`==` は正規等価なので、`é` (NFC) と
-/// `e\u{301}` (NFD) の兄弟が並ぶ共有 (Samba は名前をバイトのまま保存する) で、
-/// 列挙の先に来た別の綴りの実体を返す。3 を消さない。名前を正規化して保存する
-/// server では、書いた綴りと保存された綴りの正規化の形が違い、3 でしか保存形を引けない
-/// (3 を消すと canonical 名が nil になり、呼び出し側は要求の綴りのまま扱う)。
+/// 1 を `String ==` にしない。`==` は正規等価なので、`é` (NFC) と `e\u{301}` (NFD) の
+/// 兄弟が並ぶ共有 (Samba は名前をバイトのまま保存する) で、列挙の先に来た別の綴りの
+/// 実体を返す。2 を 3 より前に置く。正規化を同一視し大文字小文字を区別する共有
+/// (ZFS の `normalization=formC` を Samba の `case sensitive = yes` で出す等) では、
+/// 小文字の NFD と大文字の NFC が並ぶとき、小文字の NFC で書いた先は小文字の NFD で、
+/// 3 を先にすると大文字の方を返す。4 を消さない。名前を正規化して保存する server では、
+/// 書いた綴りと保存形の正規化の形が違い、大文字小文字も畳む server では 4 でしか保存形を
+/// 引けない (消すと canonical 名が nil になり、呼び出し側は要求の綴りのまま扱う)。
+///
+/// 名前だけの照合なので、server の特性 (正規化・大文字小文字を同一視するか) によっては
+/// 存在しない名前に別の実体を返す (正規化を区別する共有で、NFD の名前を引き NFC だけが
+/// ある等)。また 3・4 は Foundation の full case folding (`ß` → `ss`) なので、
+/// server の大文字小文字の畳み方より広い。
 enum SMBDirectoryEntrySelection {
     static func entry(matching leaf: String, from entries: [SMBDirectoryEntry]) -> SMBDirectoryEntry? {
         if let exact = entries.first(where: { $0.name.utf8.elementsEqual(leaf.utf8) }) {
             return exact
+        }
+        if let canonicallyEquivalent = entries.first(where: { $0.name == leaf }) {
+            return canonicallyEquivalent
         }
         if let sameForm = entries.first(where: {
             $0.name.compare(leaf, options: [.caseInsensitive, .literal]) == .orderedSame
@@ -2318,6 +2331,22 @@ enum SMBDirectoryEntrySelection {
             return sameForm
         }
         return entries.first { $0.name.compare(leaf, options: [.caseInsensitive]) == .orderedSame }
+    }
+}
+
+/// QUERY_DIRECTORY のページが進んだかを見る指紋。名前は UTF-8 のバイトで入れる。
+/// `String` で持たない。`String` の等しさとハッシュは正規等価なので、NFC と NFD の綴りだけが
+/// 違う兄弟が別のページに分かれると、2 ページ目を「進まなかった」と読んで列挙を落とす。
+enum SMBDirectoryPageFingerprint {
+    static func make(_ entries: [SMBDirectoryEntry]) -> [UInt8] {
+        var bytes: [UInt8] = []
+        for entry in entries {
+            bytes.append(contentsOf: entry.name.utf8)
+            bytes.append(0x1f)
+            bytes.append(contentsOf: "\(entry.fileSize):\(entry.isDirectory)".utf8)
+            bytes.append(0x1e)
+        }
+        return bytes
     }
 }
 
@@ -7206,7 +7235,7 @@ actor SMBSession {
         onEntry: @escaping @Sendable (SMBDirectoryEntry) async throws -> Void
     ) async throws {
         var restartScan = true
-        var pageFingerprints = Set<String>()
+        var pageFingerprints = Set<[UInt8]>()
         while true {
             let entries = try await queryDirectoryPage(
                 treeId: treeId,
@@ -7217,8 +7246,7 @@ actor SMBSession {
             restartScan = false
             guard let entries else { return }
             guard !entries.isEmpty else { return }
-            let fingerprint = entries.map { "\($0.name):\($0.fileSize):\($0.isDirectory)" }.joined(separator: "\u{1f}")
-            guard pageFingerprints.insert(fingerprint).inserted else {
+            guard pageFingerprints.insert(SMBDirectoryPageFingerprint.make(entries)).inserted else {
                 throw SMBCodecError.invalidValue("QUERY_DIRECTORY response made no progress")
             }
             for entry in entries {

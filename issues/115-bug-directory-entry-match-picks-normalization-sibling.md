@@ -11,24 +11,46 @@
 
 ## 対応
 
-照合を 3 段にした (`Sources/SMBee/SMBClient.swift` の `SMBDirectoryEntrySelection`)。
+照合を 4 段にした (`Sources/SMBee/SMBClient.swift` の `SMBDirectoryEntrySelection`)。
 
 1. UTF-8 のバイト一致
-2. 大文字小文字だけを無視し、正規化の形を揃える一致 (`compare(_:options: [.caseInsensitive, .literal])`)
-3. 大文字小文字と正規等価を無視する一致 (従来の 2 段目)
+2. 正規等価 (`String ==`。大文字小文字は区別する)
+3. 大文字小文字だけを無視し、正規化の形を揃える一致 (`compare(_:options: [.caseInsensitive, .literal])`)
+4. 大文字小文字と正規等価を無視する一致 (従来の 2 段目)
 
-3 を残したのは、名前を正規化して保存する server で保存形を引くため (消すと canonical 名が nil になる)。
-2 は、大文字小文字の違う兄弟しか無いとき (`É` の NFC と NFD が並ぶ) に、書いた綴りと同じ正規化の形を先に返すため。
+- 2 を 3 より前に置くのは、正規化を同一視し大文字小文字を区別する共有 (ZFS の `normalization=formC` を Samba の
+  `case sensitive = yes` で出す等) のため。小文字の NFD と大文字の NFC が並ぶとき、小文字の NFC で書いた先は小文字の NFD。
+  3 を先にすると大文字の方を返す (最初の版はこの順で、codex の敵対的レビューが指摘した。旧実装の `==` は正しく選んでいた)
+- 3 は、大文字小文字の違う兄弟しか無いとき (`É` の NFC と NFD が並ぶ) に、書いた綴りと同じ正規化の形を先に返すため
+- 4 を残したのは、名前を正規化して保存する server で保存形を引くため (消すと canonical 名が nil になる)
+
+同じ仕組み (名前の `String` の等しさを同一性に使う) の別の箇所:
+
+- `queryDirectory` のページの指紋が `Set<String>` だった。NFC と NFD の綴りだけが違う兄弟が別のページに分かれると、
+  2 ページ目を「進まなかった」と読んで `QUERY_DIRECTORY response made no progress` を投げる (codex 指摘。静的に確認、実 server では未再現)。
+  指紋を UTF-8 のバイト列 (`SMBDirectoryPageFingerprint`) にした
+- 直さなかった: `resolveDFSPath` の `visited` (`Set<String>` の lowercased キー)。正規化の形だけが違う referral を同じ hop と読むと
+  ループとして止めるが、もともと `maxHops` で止まる守りで、誤検知は「ループを検出した」の失敗になるだけ (別の実体を返さない)
 
 ## 検証
 
-- unit: `testDirectoryEntrySelectionDistinguishesNormalizationFormSiblings` (列挙の順を両方試す)
-- 変異 (2026-11-05、macOS の `swift test --filter DirectoryEntrySelection`):
-  - 1 段目を `==` に戻す → red (NFC を引いて NFD が返る)
-  - 2 段目の `.literal` を外す → red (大文字の兄弟で別の形が返る)
-  - 3 段目を消す → red (正規化して保存する server の保存形が nil になる)
-- 実 server: obaket の `make -C macOS test-smb-e2e` (container の Samba) に NFC / NFD の兄弟のケースを足した (obaket issue 1387)
+- unit: `testDirectoryEntrySelectionDistinguishesNormalizationFormSiblings` (列挙の順を両方試す) /
+  `testDirectoryPageFingerprintDistinguishesNormalizationForms`
+- 変異 (2026-11-05、macOS の `swift test --filter 'DirectoryEntrySelection|DirectoryPageFingerprint'`。どれも狙ったテストが red):
+  - 1 段目を `==` に戻す (NFC を引いて NFD が返る)
+  - 3 段目の `.literal` を外す (大文字の兄弟で別の形が返る)
+  - 4 段目を消す (正規化して保存する server の保存形が nil になる)
+  - 2 段目を消す (正規化を同一視する共有で大文字の兄弟が返る)
+  - 指紋の名前を NFC に寄せてから作る (NFC と NFD のページが同じ指紋になる)
+- 実 server: obaket の `make -C macOS test-smb-e2e` (container の Samba) に NFC / NFD の兄弟のケースを足した (obaket issue 1387)。
+  修正前の版では mkdir / write / streaming の 6 ケースが red
 
-## 残り
+## 記録 (直していない・確かめていない)
 
-- 正規化して保存する server (macOS の共有など) で 3 段目に入ることは実機で確かめていない (unit の作った値だけ)
+- 名前だけの照合なので、server の特性によっては存在しない名前に別の実体を返す。例: 正規化を区別する共有で NFD の名前を引き、NFC だけがある。
+  旧実装も同じ (`==` が拾う)。server の特性を知る手段が無いので見送り
+- 3・4 段目は Foundation の full case folding (`ß` → `ss`) なので、server の大文字小文字の畳み方より広い。`strasse.txt` と `Straße.txt` が並ぶ
+  大文字小文字を同一視する共有で `straße.txt` を引くと、先に並ぶ方を返しうる (旧実装の 2 段目も同じ)。再提起するなら、その server で
+  書いた名前と別の実体が返ることを実測して添える
+- 正規化して保存する server (macOS の共有など) で 4 段目に入ることは実機で確かめていない (unit の作った値だけ)
+- Linux の Foundation での `.literal` + `.caseInsensitive` の結果は CI で見る (macOS だけ手元で実行)

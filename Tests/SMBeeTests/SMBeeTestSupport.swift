@@ -12,6 +12,21 @@ import Darwin
 import Network
 #endif
 
+/// Every Swift file of the SMBee module. Source-shape checks that assert something is absent must read all of
+/// them: SMBSession's helper types live in several files (issue 119), and a check that reads one file passes
+/// when the forbidden code is written in another.
+enum SMBeeModuleSources {
+    static func all(projectRoot: URL) throws -> [(file: String, text: String)] {
+        let directory = projectRoot.appendingPathComponent("Sources/SMBee")
+        let files = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+            .filter { $0.hasSuffix(".swift") }
+            .sorted()
+        return try files.map { file in
+            (file, try String(contentsOf: directory.appendingPathComponent(file), encoding: .utf8))
+        }
+    }
+}
+
 final class SMBTraceLogCapture: @unchecked Sendable {
     private let lock = NSLock()
     private var storage: [String] = []

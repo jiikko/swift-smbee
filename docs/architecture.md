@@ -125,6 +125,7 @@ SMBee を薄くラップする）。
 - macOS SMBX は macOS 26.5.1（最新）でも negotiated dialect が **0x0302 (SMB 3.0.2)** で上限。
   3.1.1 は喋らない。
 - Samba 等の 3.1.1 対応サーバでは **0x0311 (SMB 3.1.1)** も対象。
-- 3.1.1はAES-GMAC / AES-GCMをswift-cryptoで扱う。3.0.2のAES-CMACはCommonCrypto（Apple）と
+- 3.1.1 は交渉で決まった署名（AES-GMAC / AES-CMAC）と暗号（AES-128 / AES-256 の GCM / CCM）を使う（issue 116・117）。
+  GMAC / GCM はswift-cryptoで扱う。AES-CMACはCommonCrypto（Apple）と
   swift-crypto CryptoExtras（Linux）を使い、同一RFC 4493 vectorで結果を照合する。pure-Swift CMACは
-  differential test用に残す。AES-128-CCMはCommonCrypto（Apple）/ in-repo pure Swift（Linux）で扱う。
+  differential test用に残す。CCMはCommonCrypto（Apple）/ CryptoExtras（Linux）で扱う。

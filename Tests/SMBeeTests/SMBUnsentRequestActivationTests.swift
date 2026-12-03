@@ -2146,6 +2146,16 @@ final class SMBUnsentRequestActivationTests: XCTestCase {
             [],
             "all canonical transfer owner writes must use transitionTransferRequest or its private helpers; lines \(outsideLines)"
         )
+        let otherFilesWithOwnerWrites = try SMBeeModuleSources.all(projectRoot: projectRoot)
+            .filter { $0.file != "SMBClient.swift" }
+            .filter { source in
+                assignmentPattern.numberOfMatches(
+                    in: source.text,
+                    range: NSRange(location: 0, length: (source.text as NSString).length)
+                ) > 0
+            }
+            .map(\.file)
+        XCTAssertEqual(otherFilesWithOwnerWrites, [], "transfer owner writes belong to SMBSession in SMBClient.swift")
 
         let finishDeliveryStart = try XCTUnwrap(source.range(of: "case .finishDelivery(let ticket, let advanceFrontier, let outcome):"))
         let finishDeliveryEnd = try XCTUnwrap(

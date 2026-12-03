@@ -1076,18 +1076,19 @@ final class SMBTransferM4Tests: XCTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        let source = try String(
-            contentsOf: root.appendingPathComponent("Sources/SMBee/SMBClient.swift"),
-            encoding: .utf8
-        )
+        let sources = try SMBeeModuleSources.all(projectRoot: root)
         let commitCallPattern = try NSRegularExpression(pattern: #"\bcommitNextMessageId\s*\("#)
-        let matches = commitCallPattern.matches(
-            in: source,
-            range: NSRange(location: 0, length: (source as NSString).length)
-        )
-        XCTAssertEqual(matches.count, 2, "there is one allocator definition and one shared sender commit call")
-        XCTAssertFalse(source.contains("nextTransferMessageId"))
-        XCTAssertFalse(source.contains("transferMessageIdCursor"))
+        let commitCalls = sources.reduce(0) { count, source in
+            count + commitCallPattern.numberOfMatches(
+                in: source.text,
+                range: NSRange(location: 0, length: (source.text as NSString).length)
+            )
+        }
+        XCTAssertEqual(commitCalls, 2, "there is one allocator definition and one shared sender commit call")
+        for source in sources {
+            XCTAssertFalse(source.text.contains("nextTransferMessageId"), source.file)
+            XCTAssertFalse(source.text.contains("transferMessageIdCursor"), source.file)
+        }
     }
 
     func testNoTicketCloseDoesNotCreateReceiptOrStartRetirementPump() throws {

@@ -1,0 +1,63 @@
+struct SMBTreeConnectResult: Equatable, Sendable {
+    var treeId: UInt32
+    var shareType: UInt8
+    var shareFlags: UInt32
+    var capabilities: UInt32
+    var maximalAccess: UInt32
+
+    var encryptionRequired: Bool {
+        (shareFlags & SMBTreeConnectConstants.shareFlagEncryptData) != 0
+    }
+}
+
+enum SMBTreeConnectConstants {
+    static let shareFlagEncryptData: UInt32 = 0x0000_8000
+    static let shareCapDFS: UInt32 = 0x0000_0008
+}
+
+enum SMB2Status {
+    static let success: UInt32 = 0x0000_0000
+    static let pending: UInt32 = 0x0000_0103
+    static let notifyEnumDir: UInt32 = 0x0000_010c
+    static let bufferOverflow: UInt32 = 0x8000_0005
+    static let noMoreFiles: UInt32 = 0x8000_0006
+    static let noSuchFile: UInt32 = 0xc000_000f
+    static let invalidParameter: UInt32 = 0xc000_000d
+    static let invalidDeviceRequest: UInt32 = 0xc000_0010
+    static let endOfFile: UInt32 = 0xc000_0011
+    static let cancelled: UInt32 = 0xc000_0120
+    static let moreProcessingRequired: UInt32 = 0xc000_0016
+    static let accessDenied: UInt32 = 0xc000_0022
+    static let objectNameInvalid: UInt32 = 0xc000_0033
+    static let objectNameNotFound: UInt32 = 0xc000_0034
+    static let objectNameCollision: UInt32 = 0xc000_0035
+    static let objectPathNotFound: UInt32 = 0xc000_003a
+    static let sharingViolation: UInt32 = 0xc000_0043
+    static let fileLockConflict: UInt32 = 0xc000_0054
+    static let lockNotGranted: UInt32 = 0xc000_0055
+    static let rangeNotLocked: UInt32 = 0xc000_007e
+    static let logonFailure: UInt32 = 0xc000_006d
+    static let diskFull: UInt32 = 0xc000_007f
+    static let fileIsADirectory: UInt32 = 0xc000_00ba
+    static let notSupported: UInt32 = 0xc000_00bb
+    static let networkNameDeleted: UInt32 = 0xc000_00c9
+    static let directoryNotEmpty: UInt32 = 0xc000_0101
+    static let notADirectory: UInt32 = 0xc000_0103
+}
+
+enum SMB2Flags {
+    static let asyncCommand: UInt32 = 0x0000_0002
+    static let signed: UInt32 = 0x0000_0008
+}
+
+enum SMB2AsyncInterim {
+    static let maxPendingResponses = 16
+
+    static func isInterim(_ header: SMB2Header) throws -> Bool {
+        guard header.status == SMB2Status.pending else { return false }
+        guard header.isAsync else {
+            throw SMBCodecError.invalidValue("SMB2 STATUS_PENDING response missing ASYNC_COMMAND flag")
+        }
+        return true
+    }
+}

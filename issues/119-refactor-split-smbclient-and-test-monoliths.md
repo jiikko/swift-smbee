@@ -2,7 +2,7 @@
 
 起票日: 2026-12-03
 反証・セルフレビュー: 2026-12-03（3 観点レビュー実施・反映済み）
-関連: [done/102-task-architecture-review-2026-10-01.md](done/102-task-architecture-review-2026-10-01.md), [../docs/architecture.md](../docs/architecture.md), [../.swiftlint.yml](../.swiftlint.yml), [../scripts/check-code-coverage.sh](../scripts/check-code-coverage.sh), [../scripts/check-test-discovery.sh](../scripts/check-test-discovery.sh), [116-bug-smb311-crypto-negotiation-rejects-cmac-and-ccm.md](116-bug-smb311-crypto-negotiation-rejects-cmac-and-ccm.md), [117-feat-aes256-cipher-negotiation.md](117-feat-aes256-cipher-negotiation.md), [118-feat-security-policy-and-negotiated-state-api.md](118-feat-security-policy-and-negotiated-state-api.md)
+関連: [done/102-task-architecture-review-2026-10-01.md](done/102-task-architecture-review-2026-10-01.md), [../docs/architecture.md](../docs/architecture.md), [../.swiftlint.yml](../.swiftlint.yml), [../scripts/check-code-coverage.sh](../scripts/check-code-coverage.sh), [../scripts/check-test-discovery.sh](../scripts/check-test-discovery.sh), [116-bug-smb311-crypto-negotiation-rejects-cmac-and-ccm.md](done/116-bug-smb311-crypto-negotiation-rejects-cmac-and-ccm.md), [117-feat-aes256-cipher-negotiation.md](done/117-feat-aes256-cipher-negotiation.md), [118-feat-security-policy-and-negotiated-state-api.md](done/118-feat-security-policy-and-negotiated-state-api.md)
 
 ## 背景
 
@@ -53,7 +53,7 @@
    - `.swiftlint.yml` は `file_length` / `type_body_length` を無効化している一方、`bin/ci/lint-analyze`（`swiftlint analyze` の `unused_declaration`）と custom rules（`no_character_based_smb_path_separator` 等）が走る。`private` → `internal` 昇格で `unused_declaration` が新規反応しないか各段階で検証する。
    - **カバレッジフロア（`scripts/check-code-coverage.sh`）への配慮**: `CRITICAL_FILE_FLOORS` が `SMBClient.swift=65` をファイル名固定で監視している。`SMBClient.swift` から unit カバレッジの高い `SMBSession` 側を外し、unit で測りにくい公開ファサード glue（`docs/testing` 上も E2E 担保の層）だけを残すと `SMBClient.swift` 単体のカバレッジが 65% を割って CI が落ちる。そのため **① `SMBClient.swift` に `SMBSession` 側を残して公開ファサード（`SMBClient`）側を別ファイル（`SMBClientAPI.swift` 等）へ移す** か、**② 分割と同時に `CRITICAL_FILE_FLOORS` を分割後ファイル（例: `SMBSession.swift`）へ更新し、ratchet 水準を下げずに維持する** のどちらかを必ず取る。
 4. **並行変更とのコンフリクト回避**:
-   - [116](116-bug-smb311-crypto-negotiation-rejects-cmac-and-ccm.md)・[117](117-feat-aes256-cipher-negotiation.md)・[118](118-feat-security-policy-and-negotiated-state-api.md) はいずれも `SMBClient.swift`（`connect()` / `SMBClient.connect` / `SMBClientSession`）と `SMBeeTests.swift` を変更する。大規模ファイル移動を並行させると広範囲のコンフリクトになるため、**116〜118（少なくとも 116 と 118）の着地後、または Phase 間の静かなタイミングで直列に実施する**。
+   - [116](done/116-bug-smb311-crypto-negotiation-rejects-cmac-and-ccm.md)・[117](done/117-feat-aes256-cipher-negotiation.md)・[118](done/118-feat-security-policy-and-negotiated-state-api.md) はいずれも `SMBClient.swift`（`connect()` / `SMBClient.connect` / `SMBClientSession`）と `SMBeeTests.swift` を変更する。大規模ファイル移動を並行させると広範囲のコンフリクトになるため、**116〜118（少なくとも 116 と 118）の着地後、または Phase 間の静かなタイミングで直列に実施する**。
 
 ## 詳細分割設計
 

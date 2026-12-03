@@ -171,7 +171,7 @@ Phase 1 完了後に別 PR として実施する（残る約 12,880 行を整理
 - [x] CI の swiftlint-analyze の指摘 4 件（d87b4f8 で検出: 分割で未使用になった import 3 件、issue 118 の `SMBDialect.wireValue` の参照 0 件）を直した
   （commit「fix(lint): swiftlint-analyze の unused_import / unused_declaration 4 件を直す」）。
   手元は XCTest が無く analyzer を回せないので、新しく作ったファイルの import は push の前に目で確かめた（`SMBSession+Operations.swift` の Foundation を外した）。
-- [x] 3d: 残りのテストをドメインごとに 19 クラスへ移した（各 commit の subject は「test: … を … へ移す (issue 119 Phase 3)」）。
+- [x] 3d: 残りのテストをドメインごとに 18 クラスへ移した（各 commit の subject は「test: … を … へ移す (issue 119 Phase 3)」）。
   `SMBFileInfoCodecTests` / `SMBClientSessionTests` / `SMBSessionCopyTests` / `SMBDirectoryTransferTests` /
   `SMBRequestCodecTests` / `SMBIoctlCodecTests` / `SMBRPCCodecTests` / `SMBPathAndURLTests` / `SMBeeFacadeTests` /
   `SMBeeOperationTimeoutTests` / `SMBTestTransportTests` / `SMBChangeNotifyTests` / `SMBAsyncResponseTests` /

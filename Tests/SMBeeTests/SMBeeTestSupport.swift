@@ -2296,6 +2296,120 @@ extension SMBeeTestHelpers {
         }
         bytes.append(contentsOf: writer.bytes)
     }
+
+    func makeDirectoryEntry(
+        name: String,
+        isDirectory: Bool,
+        fileSize: UInt64 = 0,
+        nextOffset: UInt32,
+        attributes: UInt32? = nil,
+        fileId: UInt64 = 0,
+        creationTime: UInt64 = 0,
+        lastWriteTime: UInt64 = 0
+    ) -> [UInt8] {
+        let nameBytes = NTLM.utf16le(name)
+        var bytes = Array(repeating: UInt8(0), count: 104 + nameBytes.count)
+        writeUInt32LE(nextOffset, to: &bytes, at: 0)
+        writeUInt64LE(creationTime, to: &bytes, at: 8)
+        writeUInt64LE(lastWriteTime, to: &bytes, at: 24)
+        writeUInt64LE(fileSize, to: &bytes, at: 40)
+        writeUInt32LE(attributes ?? (isDirectory ? 0x10 : 0x80), to: &bytes, at: 56)
+        writeUInt32LE(UInt32(nameBytes.count), to: &bytes, at: 60)
+        writeUInt64LE(fileId, to: &bytes, at: 96)
+        bytes.replaceSubrange(104..<104 + nameBytes.count, with: nameBytes)
+        if Int(nextOffset) > bytes.count {
+            bytes.append(contentsOf: Array(repeating: 0, count: Int(nextOffset) - bytes.count))
+        }
+        return bytes
+    }
+
+    func readUInt64LE(_ bytes: [UInt8], at offset: Int) -> UInt64 {
+        UInt64(readUInt32LE(bytes, at: offset)) | (UInt64(readUInt32LE(bytes, at: offset + 4)) << 32)
+    }
+
+    func smb2QueryInfoResponse(
+        size: UInt64,
+        messageId: UInt64,
+        treeId: UInt32,
+        creationTime: UInt64 = 0,
+        lastAccessTime: UInt64 = 0,
+        lastWriteTime: UInt64 = 0,
+        changeTime: UInt64 = 0,
+        attributes: UInt32 = 0
+    ) throws -> [UInt8] {
+        // FILE_NETWORK_OPEN_INFORMATION (MS-FSCC 2.4.65) の正しい layout で組む:
+        // CreationTime 0 / LastAccessTime 8 / LastWriteTime 16 / ChangeTime 24 /
+        // AllocationSize 32 / EndOfFile 40 / FileAttributes 48 / Reserved 52.
+        var payload = Array(repeating: UInt8(0), count: 56)
+        writeUInt64LE(creationTime, to: &payload, at: 0)
+        writeUInt64LE(lastAccessTime, to: &payload, at: 8)
+        writeUInt64LE(lastWriteTime, to: &payload, at: 16)
+        writeUInt64LE(changeTime, to: &payload, at: 24)
+        writeUInt64LE(size, to: &payload, at: 40)
+        writeUInt32LE(attributes, to: &payload, at: 48)
+        var response = try SMB2Header(command: SMB2Commands.queryInfo, messageId: messageId, treeId: treeId).encode()
+        response.append(contentsOf: Array(repeating: UInt8(0), count: 8))
+        writeUInt16LE(9, to: &response, at: 64)
+        writeUInt16LE(72, to: &response, at: 66)
+        writeUInt32LE(UInt32(payload.count), to: &response, at: 68)
+        response.append(contentsOf: payload)
+        return response
+    }
+
+    func smb2QueryInfoResponse(payload: [UInt8], messageId: UInt64 = 12) throws -> [UInt8] {
+        var response = try SMB2Header(command: SMB2Commands.queryInfo, messageId: messageId, treeId: 0x3344).encode()
+        response.append(contentsOf: Array(repeating: UInt8(0), count: 8))
+        writeUInt16LE(9, to: &response, at: 64)
+        writeUInt16LE(72, to: &response, at: 66)
+        writeUInt32LE(UInt32(payload.count), to: &response, at: 68)
+        response.append(contentsOf: payload)
+        return response
+    }
+
+    func sidBytes(authority: UInt64, subAuthorities: [UInt32]) -> [UInt8] {
+        var bytes: [UInt8] = [1, UInt8(subAuthorities.count)]
+        for shift in stride(from: 40, through: 0, by: -8) {
+            bytes.append(UInt8((authority >> UInt64(shift)) & 0xff))
+        }
+        for subAuthority in subAuthorities {
+            bytes.append(UInt8(subAuthority & 0xff))
+            bytes.append(UInt8((subAuthority >> 8) & 0xff))
+            bytes.append(UInt8((subAuthority >> 16) & 0xff))
+            bytes.append(UInt8((subAuthority >> 24) & 0xff))
+        }
+        return bytes
+    }
+
+    func aceBytes(type: UInt8, flags: UInt8, accessMask: UInt32, sid: [UInt8]) -> [UInt8] {
+        var bytes: [UInt8] = [type, flags]
+        let size = UInt16(8 + sid.count)
+        bytes.append(UInt8(size & 0xff))
+        bytes.append(UInt8((size >> 8) & 0xff))
+        bytes.append(UInt8(accessMask & 0xff))
+        bytes.append(UInt8((accessMask >> 8) & 0xff))
+        bytes.append(UInt8((accessMask >> 16) & 0xff))
+        bytes.append(UInt8((accessMask >> 24) & 0xff))
+        bytes.append(contentsOf: sid)
+        return bytes
+    }
+
+    func smb2TreeConnectResponse(
+        treeId: UInt32,
+        shareType: UInt8,
+        shareFlags: UInt32,
+        capabilities: UInt32,
+        maximalAccess: UInt32,
+        messageId: UInt64 = 3
+    ) throws -> [UInt8] {
+        var response = try SMB2Header(command: SMB2Commands.treeConnect, messageId: messageId, treeId: treeId).encode()
+        response.append(contentsOf: Array(repeating: UInt8(0), count: 16))
+        writeUInt16LE(16, to: &response, at: 64)
+        response[66] = shareType
+        writeUInt32LE(shareFlags, to: &response, at: 68)
+        writeUInt32LE(capabilities, to: &response, at: 72)
+        writeUInt32LE(maximalAccess, to: &response, at: 76)
+        return response
+    }
 }
 
 /// Resumes an installed continuation with the first result; later results are dropped.

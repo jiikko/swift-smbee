@@ -1,10 +1,4 @@
-import Dispatch
 import Foundation
-#if os(Linux)
-import Glibc
-#else
-import Darwin
-#endif
 
 /// Demux 済み response frame とその wire 上の出自。SMB3 transform から復号された frame は
 /// AEAD で完全性検証済みなので、署名必須の対象は平文で届いた frame だけ (MS-SMB2 §3.2.5.1.3)。

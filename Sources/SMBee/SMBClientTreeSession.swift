@@ -1,5 +1,3 @@
-import Foundation
-
 public actor SMBClientTreeSession {
     private let session: SMBSession
     private let treeId: UInt32

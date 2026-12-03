@@ -12,14 +12,6 @@ public enum SMBDialect: Comparable, CaseIterable, Sendable {
         default: return nil
         }
     }
-
-    var wireValue: UInt16 {
-        switch self {
-        case .smb300: SMBNegotiateConstants.dialect300
-        case .smb302: SMBNegotiateConstants.dialect302
-        case .smb311: SMBNegotiateConstants.dialect311
-        }
-    }
 }
 
 /// Requirements a connection must meet before `connect` returns it. A reconnect of the

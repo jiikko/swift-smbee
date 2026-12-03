@@ -156,3 +156,19 @@ Phase 1 完了後に別 PR として実施する（残る約 12,880 行を整理
   fileprivate は「step の順番を守る driver だけが呼ぶ」を compiler に守らせており、口は private な stored property に触るので `SMBSession` と同じファイルから動かせない。
   driver を移すと 11 個を internal に上げることになり、設計方針 3（可視性昇格の最小化）に反する。理由は `SMBClient.swift` の `extension SMBClient`（streamRead）の直前のコメントに書いた。
   再提起の条件: step の口を private な状態に触らない collaborator へ切り出せたとき。
+- [x] 2b-1: stored property に触らない高レベル操作 18 個 → `SMBSession+Operations.swift`（528 行）
+  （commit「refactor: SMBSession の高レベル操作 18 個を SMBSession+Operations.swift へ移す (issue 119 Phase 2b)」）。
+  呼ばれる下位のメソッド 4 つ（`ioctl` / `writeChunk` / `readNamedPipeChunk` / `joinSMBPath`）だけを private から internal に上げた。
+  `rename` / `setBasicInfo` / `setSecurityInfo` は `sessionId` / `nextMessageId` に直接触るので残した（移すと stored property を internal に上げることになる）。
+  copy-chunk の private な型 3 つは使う側と一緒に移し、private のまま。`SMBClient.swift` は 11,527 行。
+- [x] 3a: 共通の fake transport・記録の型 → `Tests/SMBeeTests/SMBeeTestSupport.swift`
+  （commit「test: SMBeeTests.swift の共通の fake transport・記録の型を SMBeeTestSupport.swift へ移す (issue 119 Phase 3)」）。
+  `RecursiveActionRecorder` は `SMBReparsePointE2ETests` に同名の private 型があるので `SMBeeTests.swift` に private のまま残した。
+- [x] 3b: POSIXSocketTransport の connect / send / receive のテスト 28 本 → `POSIXSocketTransportConnectAndSendTests.swift`。
+- [x] 3c: 暗号の基本処理 13 本 / NTLM 12 本 / negotiate codec 10 本 → `SMBCryptoPrimitiveTests.swift` / `SMBNTLMTests.swift` / `SMBNegotiateCodecTests.swift`。
+  共有の helper は `protocol SMBeeTestHelpers` の extension に置いた（他のテストファイルに同名の private helper があり、free function にすると衝突する）。
+  各段とも Linux container で 922 本実行・失敗 0（移す前と同数）。`SMBeeTests.swift` は 11,654 行。
+- [x] CI の swiftlint-analyze の指摘 4 件（d87b4f8 で検出: 分割で未使用になった import 3 件、issue 118 の `SMBDialect.wireValue` の参照 0 件）を直した
+  （commit「fix(lint): swiftlint-analyze の unused_import / unused_declaration 4 件を直す」）。
+  手元は XCTest が無く analyzer を回せないので、新しく作ったファイルの import は push の前に目で確かめた（`SMBSession+Operations.swift` の Foundation を外した）。
+- 残り: `SMBeeTests` クラスの残り（約 11,600 行）の分割、`SMBClient.swift`（11,521 行）の `SMBSession` 本体は Phase 2 の判断どおり据え置き。

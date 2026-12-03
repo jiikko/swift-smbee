@@ -1,0 +1,348 @@
+import XCTest
+@testable import SMBee
+
+final class SMBDirectoryListingTests: XCTestCase, SMBeeTestHelpers {
+    func testDirectoryEntryMatchingUsesLeafPatternAndReturnsCanonicalName() async throws {
+        let directoryFileId = Array(UInt8(32)..<UInt8(48))
+        let treeId: UInt32 = 0x3344
+        let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(
+            authenticatedTreeResponses(treeId: treeId) + [
+                try smb2CreateResponse(fileId: directoryFileId, messageId: 4, treeId: treeId),
+                try smb2QueryDirectoryResponse(
+                    entries: [makeDirectoryEntry(name: "Report.txt", isDirectory: false, fileSize: 3, nextOffset: 0)],
+                    messageId: 5,
+                    treeId: treeId
+                ),
+                try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 6, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: treeId)
+            ]
+        ))
+        let session = try await SMBClient.connect(
+            host: "server",
+            share: "share",
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: { transport }
+        )
+
+        // case 違いの要求 leaf に対し、server 応答の canonical (case-preserved) name が返る
+        let entry = try await session.directoryEntry(matching: "docs/report.txt")
+        XCTAssertEqual(entry?.name, "Report.txt")
+        XCTAssertEqual(entry?.fileSize, 3)
+
+        // outbound の QUERY_DIRECTORY request が leaf を search pattern として運んでいる
+        // ("*" の全列挙ではない)
+        // 注: 本ファイルの wire fixture は SMB 3.x 暗号化を有効にするため outbound が
+        // 平文にならない。「pattern が実際に wire へ出る」ことの検証は平文 transport
+        // fixture を持つ SMBeePerformanceRegressionTests 側に置いている
+        // (testQueryDirectoryRequestCarriesLeafPatternOnTheWire)。
+    }
+
+    func testListReturnsEmptyWhenServerReportsNoSuchFile() async throws {
+        // noSuchFile の写像は queryDirectoryPage (共有 low-level) に入れたので、
+        // 既定の "*" を使う list(path:) にも効く。空 directory に NO_SUCH_FILE を
+        // 返す server 実装で throw せず空配列になることを固定する。
+        let directoryFileId = Array(UInt8(32)..<UInt8(48))
+        let treeId: UInt32 = 0x3344
+        let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(
+            authenticatedTreeResponses(treeId: treeId) + [
+                try smb2CreateResponse(fileId: directoryFileId, messageId: 4, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.noSuchFile, command: SMB2Commands.queryDirectory, messageId: 5, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: treeId)
+            ]
+        ))
+        let session = try await SMBClient.connect(
+            host: "server",
+            share: "share",
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: { transport }
+        )
+
+        let entries = try await session.list(path: "empty")
+        XCTAssertEqual(entries, [])
+    }
+
+    func testDirectoryEntryMatchingRecoversCanonicalNameFromEnumeration() async throws {
+        // 親を全列挙し、client 側で case-insensitive に照合して canonical name を返す
+        // (obaket issue 505)。server の pattern マッチには頼らない — macOS 共有は
+        // pattern に要求表記をそのまま返し、canonical を隠してしまう (2026-08-19 実測)。
+        let directoryFileId = Array(UInt8(32)..<UInt8(48))
+        let treeId: UInt32 = 0x3344
+        let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(
+            authenticatedTreeResponses(treeId: treeId) + [
+                try smb2CreateResponse(fileId: directoryFileId, messageId: 4, treeId: treeId),
+                try smb2QueryDirectoryResponse(
+                    entries: [
+                        makeDirectoryEntry(name: "other.bin", isDirectory: false, fileSize: 1, nextOffset: 122),
+                        makeDirectoryEntry(name: "Report.TXT", isDirectory: false, fileSize: 3, nextOffset: 0)
+                    ],
+                    messageId: 5,
+                    treeId: treeId
+                ),
+                try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 6, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: treeId)
+            ]
+        ))
+        let session = try await SMBClient.connect(
+            host: "server",
+            share: "share",
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: { transport }
+        )
+
+        let entry = try await session.directoryEntry(matching: "docs/report.txt")
+        XCTAssertEqual(entry?.name, "Report.TXT", "enumeration should recover the canonical name")
+        XCTAssertEqual(entry?.fileSize, 3)
+    }
+
+    func testDirectoryEntryMatchingReadsNormalizationSiblingOnLaterPage() async throws {
+        // NFC と NFD の兄弟が別のページに分かれても、2 ページ目を「進まなかった」と読まずに最後まで列挙し、
+        // 書いた綴り (NFD) の方を返す (issue 115)。ページの指紋が正規等価で比べると、2 ページ目で列挙が落ちる
+        let directoryFileId = Array(UInt8(32)..<UInt8(48))
+        let treeId: UInt32 = 0x3344
+        let nfc = "\u{E9}.txt"
+        let nfd = "e\u{301}.txt"
+        let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(
+            authenticatedTreeResponses(treeId: treeId) + [
+                try smb2CreateResponse(fileId: directoryFileId, messageId: 4, treeId: treeId),
+                try smb2QueryDirectoryResponse(
+                    entries: [makeDirectoryEntry(name: nfc, isDirectory: false, fileSize: 1, nextOffset: 0)],
+                    messageId: 5,
+                    treeId: treeId
+                ),
+                try smb2QueryDirectoryResponse(
+                    entries: [makeDirectoryEntry(name: nfd, isDirectory: false, fileSize: 1, nextOffset: 0)],
+                    messageId: 6,
+                    treeId: treeId
+                ),
+                try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 7, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 8, treeId: treeId)
+            ]
+        ))
+        let session = try await SMBClient.connect(
+            host: "server",
+            share: "share",
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: { transport }
+        )
+
+        let entry = try await session.directoryEntry(matching: "docs/\(nfd)")
+
+        XCTAssertEqual(entry.map { Array($0.name.utf8) }, Array(nfd.utf8))
+    }
+
+    func testDirectoryEntryMatchingSplitsBackslashBeforeCombiningMark() async throws {
+        let directoryFileId = Array(UInt8(32)..<UInt8(48))
+        let treeId: UInt32 = 0x3344
+        let markedLeaf = "\u{0301}report.txt"
+        let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(
+            authenticatedTreeResponses(treeId: treeId) + [
+                try smb2CreateResponse(fileId: directoryFileId, messageId: 4, treeId: treeId),
+                try smb2QueryDirectoryResponse(
+                    entries: [makeDirectoryEntry(name: markedLeaf, isDirectory: false, fileSize: 3, nextOffset: 0)],
+                    messageId: 5,
+                    treeId: treeId
+                ),
+                try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 6, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: treeId)
+            ]
+        ))
+        let session = try await SMBClient.connect(
+            host: "server",
+            share: "share",
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: { transport }
+        )
+
+        let entry = try await session.directoryEntry(matching: "docs\\\(markedLeaf)")
+
+        XCTAssertEqual(entry?.name, markedLeaf)
+        XCTAssertEqual(entry?.fileSize, 3)
+    }
+
+    func testDirectoryEntryMatchingReturnsNilWhenAbsentFromEnumeration() async throws {
+        // 列挙に無い leaf は nil (照合が false positive を作らないこと)。
+        let directoryFileId = Array(UInt8(32)..<UInt8(48))
+        let treeId: UInt32 = 0x3344
+        let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(
+            authenticatedTreeResponses(treeId: treeId) + [
+                try smb2CreateResponse(fileId: directoryFileId, messageId: 4, treeId: treeId),
+                try smb2QueryDirectoryResponse(
+                    entries: [makeDirectoryEntry(name: "unrelated.bin", isDirectory: false, fileSize: 1, nextOffset: 0)],
+                    messageId: 5,
+                    treeId: treeId
+                ),
+                try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 6, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: treeId)
+            ]
+        ))
+        let session = try await SMBClient.connect(
+            host: "server",
+            share: "share",
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: { transport }
+        )
+
+        let entry = try await session.directoryEntry(matching: "docs/missing.txt")
+        XCTAssertNil(entry)
+    }
+
+    func testListPropagatesQueryDirectoryFailureStatus() async throws {
+        // noSuchFile / noMoreFiles を「空の列挙」に写像したことで、他の失敗ステータス
+        // まで空リストに倒れていないことを固定する (accessDenied が silent に空になると
+        // 「権限が無いディレクトリが空に見える」最悪の退行になる)。
+        let directoryFileId = Array(UInt8(32)..<UInt8(48))
+        let treeId: UInt32 = 0x3344
+        let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(
+            authenticatedTreeResponses(treeId: treeId) + [
+                try smb2CreateResponse(fileId: directoryFileId, messageId: 4, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.queryDirectory, messageId: 5, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: treeId)
+            ]
+        ))
+        let session = try await SMBClient.connect(
+            host: "server",
+            share: "share",
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: { transport }
+        )
+
+        do {
+            _ = try await session.list(path: "restricted")
+            XCTFail("expected QUERY_DIRECTORY accessDenied to propagate")
+        } catch let error as SMBError {
+            guard case .accessDenied = error else {
+                XCTFail("expected accessDenied, got \(error)")
+                return
+            }
+        }
+    }
+
+    func testDirectoryEntryMatchingRejectsDotSegments() async throws {
+        // public API 単体でも安全であること: ".." を含む path の親を CREATE に
+        // 渡さない (wire に出る前に reject する)。
+        let treeId: UInt32 = 0x3344
+        let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses(treeId: treeId)))
+        let session = try await SMBClient.connect(
+            host: "server",
+            share: "share",
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: { transport }
+        )
+        let outboundBeforeReject = transport.outbound.count
+
+        // leaf 自体が "." / ".." のケースを必ず含める: これらは親 path から dot が
+        // 消えるため、directoryEntry 側の guard が無いと CREATE(parent) が成功して
+        // pattern="." で wire に出てしまう (親に dot がある形は CREATE 時の SMBPath
+        // 検証でも弾かれるので、guard の有無を区別できない)。
+        for path in ["a/..", ".", "a/../b.txt", "./b.txt", "a/./b.txt"] {
+            do {
+                _ = try await session.directoryEntry(matching: path)
+                XCTFail("expected dot-segment rejection for \(path)")
+            } catch let error as SMBCodecError {
+                XCTAssertTrue(
+                    "\(error)".contains("must not contain . or .."),
+                    "unexpected codec error for \(path): \(error)"
+                )
+            }
+        }
+
+        // reject は wire に出る前なので追加のリクエストは 1 byte も送られていない
+        XCTAssertEqual(transport.outbound.count, outboundBeforeReject)
+    }
+
+    func testDirectoryPageFingerprintDistinguishesNormalizationForms() {
+        func entry(_ name: String) -> SMBDirectoryEntry {
+            SMBDirectoryEntry(name: name, fileSize: 0, isDirectory: false, attributes: 0)
+        }
+        // NFC と NFD の兄弟が別のページに分かれても、2 ページ目を「進まなかった」と読まない
+        XCTAssertNotEqual(
+            SMBDirectoryPageFingerprint.make([entry("\u{E9}.txt")]),
+            SMBDirectoryPageFingerprint.make([entry("e\u{301}.txt")])
+        )
+        XCTAssertEqual(
+            SMBDirectoryPageFingerprint.make([entry("a.txt")]),
+            SMBDirectoryPageFingerprint.make([entry("a.txt")])
+        )
+    }
+
+    func testQueryDirectoryContinuationRequestClearsRestartScanFlag() throws {
+        let fileId = (0..<16).map(UInt8.init)
+        let request = try SMB2QueryDirectory.encodeRequest(
+            messageId: 11,
+            sessionId: 0x1122_3344,
+            treeId: 0x5566_7788,
+            fileId: fileId,
+            restartScan: false
+        )
+
+        XCTAssertEqual(request[67], 0x00)
+    }
+
+    func testSessionQueryDirectoryStreamsPagesUntilNoMoreFiles() async throws {
+        let fileId = hexBytes("00112233445566778899aabbccddeeff")
+        let inbound = try framed([
+            try smb2QueryDirectoryResponse(
+                entries: [
+                    makeDirectoryEntry(name: "a.txt", isDirectory: false, fileSize: 1, nextOffset: 0)
+                ],
+                messageId: 0,
+                treeId: 0x3344
+            ),
+            try smb2QueryDirectoryResponse(
+                entries: [
+                    makeDirectoryEntry(name: "b", isDirectory: true, nextOffset: 0)
+                ],
+                messageId: 1,
+                treeId: 0x3344
+            ),
+            try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 2, treeId: 0x3344)
+        ])
+        let transport = InMemoryTransport(inbound: inbound)
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: transport,
+            signingKey: Array(repeating: UInt8(0x11), count: 16)
+        )
+
+        let streamed = TestDirectoryEntryCollector()
+        let directoryCallbackExecution = SMBCallbackExecutionRecorder()
+        try await session.queryDirectory(treeId: 0x3344, fileId: fileId) { entry in
+            directoryCallbackExecution.record(on: session.sessionExecutor)
+            streamed.append(entry)
+        }
+
+        XCTAssertEqual(streamed.entries, [
+            SMBDirectoryEntry(name: "a.txt", fileSize: 1, isDirectory: false, attributes: 0x80),
+            SMBDirectoryEntry(name: "b", fileSize: 0, isDirectory: true, attributes: 0x10)
+        ])
+        let directoryCallbackContext = try XCTUnwrap(directoryCallbackExecution.observation)
+        XCTAssertTrue(directoryCallbackContext.isOnExecutorQueue)
+        XCTAssertTrue(directoryCallbackContext.taskExecutorMatches)
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(requests.map { try? SMB2Header.decode($0).command }, [
+            SMB2Commands.queryDirectory,
+            SMB2Commands.queryDirectory,
+            SMB2Commands.queryDirectory
+        ])
+        XCTAssertEqual(requests[0][67], 0x01)
+        XCTAssertEqual(requests[1][67], 0x00)
+        XCTAssertEqual(requests[2][67], 0x00)
+    }
+
+    func testSessionQueryDirectoryStopsOnEmptySuccessPage() async throws {
+        let fileId = hexBytes("00112233445566778899aabbccddeeff")
+        let inbound = try framed([
+            try smb2QueryDirectoryResponse(entries: [], messageId: 0, treeId: 0x3344)
+        ])
+        let transport = InMemoryTransport(inbound: inbound)
+        let session = SMBSession(host: "server", port: 445,
+                                 credential: SMBCredential(username: "user", password: "pass"),
+                                 transport: transport)
+        let collector = TestDirectoryEntryCollector()
+        try await session.queryDirectory(treeId: 0x3344, fileId: fileId) { collector.append($0) }
+        XCTAssertEqual(collector.entries.count, 0)
+        XCTAssertEqual(try unframed(transport.outbound).count, 1)
+    }
+}

@@ -2880,6 +2880,71 @@ extension SMBeeTestHelpers {
             return "\(prefix):\(frame.count):\(command)"
         }.joined(separator: ",")
     }
+
+    func completeIdleRequestAndReleaseSession(
+        transport: ControlledReceiveTransport
+    ) async throws -> WeakSMBSessionReference {
+        var session: SMBSession? = SMBSession(
+            host: "test",
+            port: 445,
+            credential: .anonymous,
+            transport: transport,
+            initialCredits: 1
+        )
+        let weakSession = WeakSMBSessionReference(session!)
+        let activeSession = session!
+        let echo = Task { try await activeSession.echo() }
+        let receiveClock = ManualSMBSleeper()
+        try await awaitWithTimeout("reader starts after the complete send") {
+            try await transport.waitForReceiveCount(
+                atLeast: 1,
+                timeout: .seconds(1),
+                sleeper: { try await receiveClock.sleep(for: $0) }
+            )
+        }
+        let optionalHandle = await activeSession.readerHandleForTesting()
+        let handle = try XCTUnwrap(optionalHandle)
+        let optionalReader = await activeSession.readerTaskForTesting(handle: handle)
+        let reader = try XCTUnwrap(optionalReader)
+        let request = try XCTUnwrap(try unframed(transport.outbound).first)
+        let messageId = try SMB2Header.decode(request).messageId
+        transport.enqueueInbound(try framed([smb2EchoResponse(messageId: messageId)]))
+        try await awaitWithTimeout("ECHO completes") { try await echo.value }
+        try await awaitWithTimeout("response completion makes the reader dormant") { await reader.value }
+        let readerTaskCount = await activeSession.readerTaskCountForTesting()
+        XCTAssertEqual(readerTaskCount, 0)
+        XCTAssertEqual(transport.receiveCount, 2)
+        XCTAssertFalse(transport.hasPendingReceive)
+        XCTAssertEqual(transport.activeReceiveCount, 0)
+
+        await activeSession.waitForActiveSendTasksForTesting()
+        session = nil
+        return weakSession
+    }
+
+    func smb3CCMTransform(
+        _ plaintext: [UInt8],
+        key: [UInt8],
+        nonce: [UInt8],
+        sessionId: UInt64
+    ) throws -> [UInt8] {
+        var header = SMB3TransformHeader(
+            signature: Array(repeating: 0, count: 16),
+            nonce: nonce + Array(repeating: 0, count: 5),
+            originalMessageSize: UInt32(plaintext.count),
+            flags: SMB3TransformHeader.encryptedFlag,
+            sessionId: sessionId
+        )
+        let sealed = try AESCCM.seal(
+            key: key,
+            nonce: nonce,
+            plaintext: plaintext,
+            authenticatedData: header.authenticatedData(),
+            tagLength: 16
+        )
+        header.signature = sealed.tag
+        return try header.encode() + sealed.ciphertext
+    }
 }
 
 /// Resumes an installed continuation with the first result; later results are dropped.

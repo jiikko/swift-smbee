@@ -45,22 +45,29 @@ AES-256 も AES-CMAC も提示していない。直すときに合わせる。
 ## 対応方針
 
 1. 署名: 提示を [AES-GMAC, AES-CMAC] にし、応答が AES-CMAC か context 無しなら `SMBSessionSigningAlgorithm.aesCMAC` で続ける。
-   3.1.1 の署名の鍵は algorithm に依らず label `SMBSigningKey`（`SMBCrypto.smb311SigningKey`）なので鍵導出は変えない。
+   `SMBNegotiateConstants` に `aesCMAC` (`0x0001`) の定数が無いので足す。
+   3.1.1 の署名の鍵は algorithm に依らず label `SMBSigningKey`（`SMBCrypto.smb311SigningKey`）なので鍵導出は変えない
+   （Linux 側の `AESCMAC.Context` 生成・使用パスも既存のままで動く見込み）。
    `signingLabel` は `logNegotiatePerf` のログの文字列で、鍵とは関係ない
 2. cipher: CCM は既存の送受信の分岐（nonce 11 bytes、`AESCCM`）と `smb311EncryptionKey` / `smb311DecryptionKey` がそのまま使える。
    直すのは ① guard ② `connect()` の鍵導出の `result.cipher == aes128GCM` の条件（今は GCM のときしか鍵を作らない。guard だけ緩めると、
    CCM が選ばれても鍵が無いまま進む） ③ `encryptionAlgorithm = .aes128CCM` の設定、の 3 点
 3. 受け入れるのは cipher ∈ {無し, 0, 提示したもの}、signing ∈ {無し, 提示したもの}。count≠1 と提示していない値はエラー。
-   cipher=0 は暗号化なしとして扱い、`supportsEncryption` も 0 を false にする
+   cipher=0 は暗号化なしとして扱い、`supportsEncryption` も 0 を false にする（`logNegotiatePerf` の `cipher == 0` 表示も必要なら整える）。
+   なお `SMBNegotiateCodec.decodeResponse` は `SMBProbe.probe` も共用しているため、`count != 1` や重複コンテキストの厳格化を
+   `decodeResponse` に置く（壊れた応答の probe も落とす）か `connect()` の検証に置くかは着手時に決める
 4. テスト: unit で署名の context 無し・CMAC 選択・CCM 選択・cipher=0 の NEGOTIATE 応答を decode → connect の判定まで通す。
+   `Tests/SMBeeTests/SMBeeTests.swift` の `testNegotiateRequestRoundTripShape` はリクエスト全体の hex 文字列を固定比較しているため、
+   signing 候補を増やす際に更新する。
    E2E は Samba 4.15 以降の `server smb3 signing algorithms` / `server smb3 encryption algorithms`（値は `AES-128-CMAC` などの大文字）で
    CMAC / CCM を選ばせる profile を足す。CI の Samba のバージョンで使えるかは着手時に確かめる
 
 ## 関連ファイル
 
-- `Sources/SMBee/SMBClient.swift` — `connect()` の 3.1.1 の guard
-- `Sources/SMBee/SMBNegotiate.swift` — `encodeSigningData` / `encodeEncryptionData` / `decodeResponse`
+- `Sources/SMBee/SMBClient.swift` — `connect()` の 3.1.1 の guard・鍵導出・`logNegotiatePerf`
+- `Sources/SMBee/SMBNegotiate.swift` — `SMBNegotiateConstants` / `encodeSigningData` / `encodeEncryptionData` / `decodeResponse`
 - `Sources/SMBee/SMBSessionCrypto.swift` — `SMBSessionSigningAlgorithm` / `SMBSessionEncryptionAlgorithm`
+- `Tests/SMBeeTests/SMBeeTests.swift` — `testNegotiateRequestRoundTripShape`
 - `docs/smb-protocol.md`
 
 ## 出典

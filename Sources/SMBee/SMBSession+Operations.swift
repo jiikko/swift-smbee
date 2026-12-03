@@ -1,5 +1,3 @@
-import Foundation
-
 // SMBSession の高レベル操作のうち、private な stored property に触らず、create / ioctl / close などの
 // 下位の操作を組み合わせるだけのもの (issue 119 Phase 2b)。stored property に触る操作は SMBClient.swift に置く。
 extension SMBSession {

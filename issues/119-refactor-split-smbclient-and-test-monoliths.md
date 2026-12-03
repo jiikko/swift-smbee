@@ -191,9 +191,13 @@ Phase 1 完了後に別 PR として実施する（残る約 12,880 行を整理
 - [x] 3e: session setup と暗号・署名の交渉のテスト 13 本 → `SMBSessionSetupSecurityTests.swift`。
   あわせて、`SMBeeTestHelpers` の extension に集めた helper のうち、使うテストファイルが 1 つだけで extension の中から呼ばれないもの 13 個を、
   そのファイルのクラスの private に戻した（commit「test: session setup と暗号・署名の交渉のテスト 13 本を移し、…」）。`SMBeeTestSupport.swift` は 2,817 行。
+- [x] 3f: `SMBeeTests.swift` に残った 31 本を分けた（commit「test: SMBeeTests.swift に残ったテストを 4 クラスへ移し、…」）。
+  `SMBCancellationCorrelationTests` 6 本 / `SMBSessionReadWriteDemuxTests` 7 本 / `SMBSessionOperationTests` 9 本 / `SMBDownloadTests` 5 本。
+  `#if canImport(Network)` の中の NWConnection のテスト 3 本は、設計 4 のとおり既存の `NWConnectionTransportLoopbackTests`（ファイル全体が `#if canImport(Network)` の中）へ寄せた。
+  Linux では compile されないので、手元では確かめておらず、CI の macOS で確かめる。
+  `SMBeeTests.swift` は version のテスト 1 本（8 行）だけになった。Linux container で 922 本実行・失敗 0（移す前と同数）。
+  あわせて 3e と同じ手順で 1 ファイルでしか使わない helper を private に戻し、`SMBeeTestSupport.swift` は 2,802 行。
 - 残り（未着手）:
-  - `SMBeeTests` に残る 31 本（connect の retry・session の read / write・ダウンロードの一時ファイル・再帰削除など、まとまりの小さいもの。1,055 行）。
-  - `#if canImport(Network)` の中の NWConnection のテスト 3 本（設計 4 のとおり `NWConnectionTransportTests.swift` へ統合するか、クラスごと `#if` で囲む）。
   - `SMBeeTestSupport.swift` が約 2,800 行になった（共通の fake transport と、`SMBeeTestHelpers` の extension に集めた応答の fixture）。
     応答の fixture を別ファイルの extension に分けるかは、次に fixture を足すときに判断する。
   - `SMBClient.swift`（11,521 行）の `SMBSession` 本体は Phase 2 の判断どおり据え置き。

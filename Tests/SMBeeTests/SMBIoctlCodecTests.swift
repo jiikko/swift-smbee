@@ -380,4 +380,10 @@ final class SMBIoctlCodecTests: XCTestCase, SMBeeTestHelpers {
         bytes.append(contentsOf: print)
         return bytes
     }
+
+    private func appendNullTerminatedUTF16LE(_ value: String, to bytes: inout [UInt8]) {
+        bytes.append(contentsOf: NTLM.utf16le(value))
+        bytes.append(0)
+        bytes.append(0)
+    }
 }

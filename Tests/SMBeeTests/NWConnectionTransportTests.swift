@@ -403,7 +403,7 @@ final class NWConnectionTransportGateRegressionTests: XCTestCase {
     }
 }
 
-final class NWConnectionTransportLoopbackTests: XCTestCase {
+final class NWConnectionTransportLoopbackTests: XCTestCase, SMBeeTestHelpers {
     func testPublicAdapterWritesCompleteConcurrentFramesWithoutClosingPeerDirection() async throws {
         let server: LoopbackNWServer
         do {
@@ -494,6 +494,76 @@ final class NWConnectionTransportLoopbackTests: XCTestCase {
         )
         let closedAfterConcurrentFrames = await server.didPeerCloseSendDirection()
         XCTAssertFalse(closedAfterConcurrentFrames, "sending multiple frames must leave the stream open")
+    }
+
+    func testNWConnectionTransportConnectSendReceiveOverLoopback() async throws {
+        let server = try LoopbackNWServer(echo: true)
+        try await awaitWithTimeout("start loopback NWListener") {
+            try await server.start()
+        }
+        defer { server.stop() }
+
+        let transport = NWConnectionTransport()
+        try await awaitWithTimeout("connect NWConnectionTransport") {
+            try await transport.connect(host: "127.0.0.1", port: server.port)
+        }
+        defer { transport.close() }
+
+        let payload: [UInt8] = [0x01, 0x02, 0x03, 0x04]
+        try await awaitWithTimeout("send loopback payload") {
+            try await transport.send(payload)
+        }
+        let received = try await awaitWithTimeout("receive loopback payload") {
+            try await transport.receive(maxLength: payload.count)
+        }
+
+        XCTAssertEqual(received, payload)
+    }
+
+    func testNWConnectionTransportConnectCancellationDoesNotCrash() async throws {
+        let transport = NWConnectionTransport()
+        let task = Task {
+            try await transport.connect(host: "192.0.2.1", port: 445)
+        }
+        task.cancel()
+
+        do {
+            try await awaitWithTimeout("cancel NWConnectionTransport connect") {
+                try await task.value
+            }
+            XCTFail("expected CancellationError")
+        } catch is CancellationError {
+        } catch {
+            XCTFail("expected CancellationError, got \(error)")
+        }
+    }
+
+    func testNWConnectionTransportReceiveCloseDoesNotCrash() async throws {
+        let server = try LoopbackNWServer(echo: false)
+        try await awaitWithTimeout("start loopback NWListener") {
+            try await server.start()
+        }
+        defer { server.stop() }
+
+        let transport = NWConnectionTransport()
+        try await awaitWithTimeout("connect NWConnectionTransport") {
+            try await transport.connect(host: "127.0.0.1", port: server.port)
+        }
+        _ = await server.waitForConnection()
+
+        let task = Task {
+            try await transport.receive(maxLength: 1)
+        }
+        transport.close()
+
+        do {
+            _ = try await awaitWithTimeout("receive after close") {
+                try await task.value
+            }
+            XCTFail("expected receive to end after close")
+        } catch {
+            XCTAssertTrue(error is CancellationError || error is SMBTransportError || error is NWError)
+        }
     }
 }
 

@@ -307,4 +307,12 @@ final class SMBeeOperationTimeoutTests: XCTestCase, SMBeeTestHelpers {
             line: line
         )
     }
+
+    private func outboundFrameSummary(_ bytes: [UInt8]) throws -> String {
+        try unframed(bytes).map { frame in
+            let prefix = frame.prefix(4).map { String(format: "%02x", $0) }.joined()
+            let command = (try? SMB2Header.decode(frame).command).map(String.init) ?? "n/a"
+            return "\(prefix):\(frame.count):\(command)"
+        }.joined(separator: ",")
+    }
 }

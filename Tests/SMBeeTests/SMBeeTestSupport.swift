@@ -2683,12 +2683,6 @@ extension SMBeeTestHelpers {
         return stub
     }
 
-    func appendNullTerminatedUTF16LE(_ value: String, to bytes: inout [UInt8]) {
-        bytes.append(contentsOf: NTLM.utf16le(value))
-        bytes.append(0)
-        bytes.append(0)
-    }
-
     /// STATUS_PENDING interim: async-form header + SMB2 ERROR response body
     /// (StructureSize=9, MS-SMB2 §2.2.2 — servers attach it to interim responses too).
     func smb2AsyncPendingResponse(
@@ -2734,14 +2728,6 @@ extension SMBeeTestHelpers {
         return response
     }
 
-    func outboundFrameSummary(_ bytes: [UInt8]) throws -> String {
-        try unframed(bytes).map { frame in
-            let prefix = frame.prefix(4).map { String(format: "%02x", $0) }.joined()
-            let command = (try? SMB2Header.decode(frame).command).map(String.init) ?? "n/a"
-            return "\(prefix):\(frame.count):\(command)"
-        }.joined(separator: ",")
-    }
-
     func smb3CCMTransform(
         _ plaintext: [UInt8],
         key: [UInt8],
@@ -2765,7 +2751,6 @@ extension SMBeeTestHelpers {
         header.signature = sealed.tag
         return try header.encode() + sealed.ciphertext
     }
-
 }
 
 /// Resumes an installed continuation with the first result; later results are dropped.

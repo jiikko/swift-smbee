@@ -1983,9 +1983,7 @@ final class SMBUnsentRequestActivationTests: XCTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        let sourceURL = projectRoot.appendingPathComponent("Sources/SMBee/SMBClient.swift")
-        let source = try String(contentsOf: sourceURL, encoding: .utf8)
-        let normalized = Self.normalizedSource(source)
+        let normalized = Self.normalizedSource(try Self.sessionAndTransferStateSource(projectRoot: projectRoot))
         let transitionStart = try XCTUnwrap(normalized.range(of: "privatefunctransitionTransferRequest("))
 
         let treeAdapterStart = try XCTUnwrap(normalized.range(of: "privatefuncrefuseTransferRequestForTree("))
@@ -3175,9 +3173,7 @@ final class SMBUnsentRequestActivationTests: XCTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        let sourceURL = root.appendingPathComponent("Sources/SMBee/SMBClient.swift")
-        let source = try String(contentsOf: sourceURL, encoding: .utf8)
-        let normalized = Self.normalizedSource(source)
+        let normalized = Self.normalizedSource(try Self.sessionAndTransferStateSource(projectRoot: root))
         let activeRecordRemovalToken = "activePostAuthRequestRecords.removeValue(forKey:"
         let removal = try XCTUnwrap(normalized.range(of: activeRecordRemovalToken))
         XCTAssertEqual(
@@ -3269,6 +3265,14 @@ final class SMBUnsentRequestActivationTests: XCTestCase {
         XCTAssertTrue(terminalBody.contains("record.cleanupTimeoutIdentity=nil"))
         XCTAssertTrue(terminalBody.contains("record.wireDrainTask=nil"))
         XCTAssertTrue(terminalBody.contains("record.wireDrainTimerIdentity=nil"))
+    }
+
+    /// SMBSession (SMBClient.swift) and the transfer state types it drives (SMBTransferSessionState.swift).
+    /// SMBSession comes first: searches that start from an SMBSession function stay inside SMBSession.
+    private static func sessionAndTransferStateSource(projectRoot: URL) throws -> String {
+        try ["SMBClient.swift", "SMBTransferSessionState.swift"]
+            .map { try String(contentsOf: projectRoot.appendingPathComponent("Sources/SMBee/\($0)"), encoding: .utf8) }
+            .joined(separator: "\n")
     }
 
     private static func normalizedSource(_ source: String) -> String {

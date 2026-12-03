@@ -1,0 +1,513 @@
+import Foundation
+
+enum SMBTransferAdmissionScope: Equatable, Sendable {
+    case tree(SMBTreeIdentity)
+    case file(SMBFileIdLedgerKey)
+
+    func matches(
+        treeIdentity: SMBTreeIdentity?,
+        fileId: SMBFileIdLedgerKey?
+    ) -> Bool {
+        switch self {
+        case .tree(let selectedTree):
+            return treeIdentity == selectedTree
+        case .file(let selectedFile):
+            return fileId == selectedFile
+        }
+    }
+}
+
+struct SMBTransferAdmissionRefusal: Error, Sendable {
+    let scope: SMBTransferAdmissionScope
+    let operation: String
+    let callerError: any Error
+}
+
+enum SMBTransferDeliveryState: Equatable {
+    case pending
+    case active
+    case delivered
+    case failed
+    case discarded
+    case notApplicable
+}
+
+enum SMBTransferRecordReclamation {
+    static func isReady(
+        hasExternalOwner: Bool,
+        reservationPending: Bool,
+        slotReleased: Bool,
+        deliveryUnresolved: Bool,
+        retirementReceiptComplete: Bool,
+        outstandingCreditGrantAcknowledgements: Int
+    ) -> Bool {
+        !hasExternalOwner
+            && !reservationPending
+            && slotReleased
+            && !deliveryUnresolved
+            && retirementReceiptComplete
+            && outstandingCreditGrantAcknowledgements == 0
+    }
+}
+
+enum SMBTransferRetiringSlotRelease {
+    static func isReady(
+        hasReceipt: Bool,
+        queueRemovalAcknowledged: Bool,
+        refundAcknowledged: Bool,
+        refundsPending: Int,
+        timerAcknowledged: Bool,
+        reservationPending: Bool,
+        hasExternalOwner: Bool,
+        packetOwned: Bool
+    ) -> Bool {
+        hasReceipt
+            && queueRemovalAcknowledged
+            && refundAcknowledged
+            && refundsPending == 0
+            && timerAcknowledged
+            && !reservationPending
+            && !hasExternalOwner
+            && !packetOwned
+    }
+}
+
+enum SMBTransferRetirementReceiptReadiness {
+    static func isReady(
+        hasReceipt: Bool,
+        queueRemovalAcknowledged: Bool,
+        refundAcknowledged: Bool,
+        refundsPending: Int,
+        timerAcknowledged: Bool,
+        reservationPending: Bool,
+        supplierOwned: Bool,
+        decodeOwned: Bool,
+        deliveryOwned: Bool,
+        selectedPrecommitOwned: Bool,
+        packetOwned: Bool,
+        slotReleased: Bool
+    ) -> Bool {
+        hasReceipt
+            && queueRemovalAcknowledged
+            && refundAcknowledged
+            && refundsPending == 0
+            && timerAcknowledged
+            && !reservationPending
+            && !supplierOwned
+            && !decodeOwned
+            && !deliveryOwned
+            && !selectedPrecommitOwned
+            && !packetOwned
+            && slotReleased
+    }
+}
+
+struct SMBTransferRequestOwnershipSnapshot: Equatable, Sendable {
+    let identity: SMBRequestIdentity
+    let command: UInt16
+    let transferIdentifier: UInt64
+    let slotIndex: Int
+    let slotSequence: UInt64
+    let caller: SMBRequestCallerState
+    let send: SMBRequestSendState
+    let wire: SMBRequestWireState
+    let credit: SMBRequestCreditState
+    let packetOwned: Bool
+    let selectedPrecommitOwned: Bool
+    let slotReleased: Bool
+    let slotVacant: Bool
+    let duplicateRetirementObserved: Bool
+    let offset: UInt64?
+    let supplierOwned: Bool
+    let decodeOwned: Bool
+    let deliveryUnresolved: Bool
+    let deliveryOwned: Bool
+    let deliveryDiscarded: Bool
+    let reservedCharge: UInt16
+    let outstandingCreditGrantAcknowledgements: Int
+    let retirementReceiptIdentifier: UUID?
+    let retirementReceiptComplete: Bool
+    let retirementRefundsPending: Int
+    let epochOutstandingOwnerCount: Int
+}
+
+final class SMBTransferRequestOwner {
+    let handle: SMBTransferRequestHandle
+    let window: SMBTransferWindow
+    var ticket: SMBTransferTicket?
+    var supplierOwned: Bool
+    var decodeOwned = false
+    var deliveryOwned = false
+    var selectedPrecommitOwned = false
+    var packetOwned = false
+    var reservationPending = false
+    var slotReleased = false
+    var deliveryState: SMBTransferDeliveryState = .pending
+    var reservedCharge: UInt16 = 0
+    var retirementReceipt: SMBRetirementReceipt?
+    var retirementQueueRemovalAcknowledged = false
+    var retirementRefundAcknowledged = false
+    var retirementRefundsPending = 0
+    var retirementTimerAcknowledged = true
+    var admissionRefusal: SMBTransferAdmissionRefusal?
+
+    init(handle: SMBTransferRequestHandle, window: SMBTransferWindow, supplierOwned: Bool) {
+        self.handle = handle
+        self.window = window
+        self.supplierOwned = supplierOwned
+    }
+
+    var hasExternalOwner: Bool {
+        supplierOwned || decodeOwned || deliveryOwned || selectedPrecommitOwned
+    }
+
+    var canCloseRetirementReceipt: Bool {
+        SMBTransferRetirementReceiptReadiness.isReady(
+            hasReceipt: retirementReceipt != nil,
+            queueRemovalAcknowledged: retirementQueueRemovalAcknowledged,
+            refundAcknowledged: retirementRefundAcknowledged,
+            refundsPending: retirementRefundsPending,
+            timerAcknowledged: retirementTimerAcknowledged,
+            reservationPending: reservationPending,
+            supplierOwned: supplierOwned,
+            decodeOwned: decodeOwned,
+            deliveryOwned: deliveryOwned,
+            selectedPrecommitOwned: selectedPrecommitOwned,
+            packetOwned: packetOwned,
+            slotReleased: slotReleased
+        )
+    }
+
+    var canReleaseRetiringSlot: Bool {
+        SMBTransferRetiringSlotRelease.isReady(
+            hasReceipt: retirementReceipt != nil,
+            queueRemovalAcknowledged: retirementQueueRemovalAcknowledged,
+            refundAcknowledged: retirementRefundAcknowledged,
+            refundsPending: retirementRefundsPending,
+            timerAcknowledged: retirementTimerAcknowledged,
+            reservationPending: reservationPending,
+            hasExternalOwner: hasExternalOwner,
+            packetOwned: packetOwned
+        )
+    }
+}
+
+struct SMBTransferRetirementRefundWork: Sendable {
+    let requestIdentity: SMBRequestIdentity
+    let transferIdentifier: UInt64
+    let ticket: SMBTransferTicket?
+    let charge: UInt16
+}
+
+enum SMBTransferRequestTransition {
+    case beginPreparing(
+        identity: SMBRequestIdentity,
+        candidateLength: UInt32,
+        countsTowardWireDrain: Bool,
+        supplierOwned: Bool
+    )
+    case reservationPending(slotIndex: Int)
+    case reservationSettled(slotIndex: Int, charge: UInt16, cancellationToken: SMBTreeCreditCancellationToken?)
+    case selectedPrecommit(SMBTransferTicket)
+    case precommitRejected(SMBTransferTicket, caller: SMBRequestCallerState)
+    case selectedPrecommitReturned(SMBTransferTicket, at: ContinuousClock.Instant)
+    case wireCommitted(SMBTransferTicket, messageId: UInt64, charge: UInt16)
+    case wireStatusPending(SMBTransferTicket, asyncId: UInt64)
+    case wireFinalAccepted(SMBTransferTicket, at: ContinuousClock.Instant, hasGrant: Bool)
+    case finalCreditGrantAcknowledged(SMBTransferTicket)
+    case callerTerminal(SMBTransferTicket, state: SMBRequestCallerState, wire: SMBRequestWireState?)
+    case retirementRefundAcknowledged(SMBTransferTicket, at: ContinuousClock.Instant)
+    case preparationRetirementAcknowledged(SMBRequestIdentity, at: ContinuousClock.Instant)
+    case admissionRefusal(SMBTransferTicket, SMBTransferAdmissionRefusal, at: ContinuousClock.Instant)
+    case admissionRefusalPreparation(SMBRequestIdentity, SMBTransferAdmissionRefusal, at: ContinuousClock.Instant)
+    case revokePreparing(slotIndex: Int, at: ContinuousClock.Instant?)
+    case sourceEOF(slotIndex: Int, at: ContinuousClock.Instant)
+    case supplierReturned(slotIndex: Int)
+    case commit(
+        slotIndex: Int,
+        identity: SMBRequestIdentity,
+        messageID: UInt64,
+        requestedLength: UInt32,
+        at: ContinuousClock.Instant?
+    )
+    case sendStarted(SMBTransferTicket)
+    case retireUnsent(SMBTransferTicket, at: ContinuousClock.Instant)
+    case finishUnsentRetirement(SMBTransferTicket, at: ContinuousClock.Instant)
+    case fullySent(SMBTransferTicket, responseDeadline: ContinuousClock.Instant?, at: ContinuousClock.Instant?)
+    case sendOwnerReturned(SMBTransferTicket, at: ContinuousClock.Instant?)
+    case acceptFinal(SMBTransferTicket, result: SMBTransferFinalResult, at: ContinuousClock.Instant?)
+    case finishDecode(SMBTransferTicket, result: SMBTransferFinalResult, at: ContinuousClock.Instant?)
+    case beginDecode(SMBTransferTicket)
+    case beginDelivery
+    case finishDelivery(
+        SMBTransferTicket,
+        advanceFrontier: Bool,
+        outcome: SMBTransferDeliveryState
+    )
+    case releaseSlot(SMBTransferTicket)
+    case discardCompleted(SMBTransferTicket, forStop: Bool)
+    case stop(SMBTransferStopReason, at: ContinuousClock.Instant, cleanupTimeout: Duration, operationDeadline: ContinuousClock.Instant?)
+    case terminalClose
+    case terminalJoin(at: ContinuousClock.Instant)
+    case beginNextEpoch(offset: UInt64)
+}
+
+enum SMBTransferRequestTransitionResult {
+    case slot(Int?)
+    case ticket(SMBTransferTicket?)
+    case retirement(SMBTransferRetirement?)
+    case bool(Bool)
+    case epoch(Bool)
+    case retirementDecision(SMBUnsentRetirementDecision, shouldStartPump: Bool)
+    case none
+}
+
+/// The session actor's canonical state for a post-auth request. The pending-response
+/// dictionary remains the MessageId demux index; this actor-owned reference record keeps
+/// caller, send, wire, credit, deadline, and queue ownership without a per-request actor.
+final class SMBSessionActiveRequestRecord {
+    let identity: SMBRequestIdentity
+    let command: UInt16
+    let sessionId: UInt64
+    let treeId: UInt32
+    let fileId: SMBFileIdLedgerKey?
+    let cleanupKey: SMBFileIdLedgerKey?
+    let treeIdentity: SMBTreeIdentity?
+    let cleanupTreeIdentity: SMBTreeIdentity?
+    let cleanupDeadlines: SMBCleanupDeadlines?
+    var creditCancellationToken: SMBTreeCreditCancellationToken?
+    var cleanupTimeoutTask: Task<Void, Never>?
+    var cleanupTimeoutIdentity: UUID?
+    var messageId: UInt64?
+    let maximumCreditCharge: UInt16
+    let longPoll: Bool
+    let requestTimeoutPolicy: SMBRequestTimeoutPolicy
+    let responseProtectionPolicy: SMBResponseProtectionPolicy
+    let operationDeadline: ContinuousClock.Instant?
+    var caller: SMBRequestCallerState = .pending
+    var send: SMBRequestSendState = .notStarted
+    var wire: SMBRequestWireState = .notApplicable
+    var credit: SMBRequestCreditState = .waiting
+    var creditRefundPending = false
+    var queuedRequestOwned = false
+    var unselectedControlOwned = false
+    var originalSendOwned = false
+    var selectedCancelOwned = false
+    var fullSendCompletedAt: ContinuousClock.Instant?
+    var originalSendOwnerRecoveredAt: ContinuousClock.Instant?
+    var wireDrainDeadline: ContinuousClock.Instant?
+    var wireDrainTask: Task<Void, Never>?
+    var wireDrainTimerIdentity: UUID?
+    var finalAcceptedAt: ContinuousClock.Instant?
+    var outstandingCreditGrantAcknowledgements = 0
+    var admissionRefusal: SMBTransferAdmissionRefusal?
+    var transferOwner: SMBTransferRequestOwner?
+
+    init(
+        identity: SMBRequestIdentity,
+        command: UInt16,
+        sessionId: UInt64,
+        treeId: UInt32,
+        fileId: SMBFileIdLedgerKey?,
+        cleanupKey: SMBFileIdLedgerKey?,
+        treeIdentity: SMBTreeIdentity?,
+        cleanupTreeIdentity: SMBTreeIdentity?,
+        cleanupDeadlines: SMBCleanupDeadlines?,
+        creditCancellationToken: SMBTreeCreditCancellationToken?,
+        cleanupTimeoutTask: Task<Void, Never>? = nil,
+        cleanupTimeoutIdentity: UUID? = nil,
+        maximumCreditCharge: UInt16,
+        longPoll: Bool,
+        requestTimeoutPolicy: SMBRequestTimeoutPolicy,
+        responseProtectionPolicy: SMBResponseProtectionPolicy,
+        operationDeadline: ContinuousClock.Instant?
+    ) {
+        self.identity = identity
+        self.command = command
+        self.sessionId = sessionId
+        self.treeId = treeId
+        self.fileId = fileId
+        self.cleanupKey = cleanupKey
+        self.treeIdentity = treeIdentity
+        self.cleanupTreeIdentity = cleanupTreeIdentity
+        self.cleanupDeadlines = cleanupDeadlines
+        self.creditCancellationToken = creditCancellationToken
+        self.cleanupTimeoutTask = cleanupTimeoutTask
+        self.cleanupTimeoutIdentity = cleanupTimeoutIdentity
+        self.maximumCreditCharge = maximumCreditCharge
+        self.longPoll = longPoll
+        self.requestTimeoutPolicy = requestTimeoutPolicy
+        self.responseProtectionPolicy = responseProtectionPolicy
+        self.operationDeadline = operationDeadline
+    }
+}
+
+struct SMBReadTransferHandle: Sendable {
+    let identifier: UInt64
+    let generation: UInt64
+}
+
+struct SMBWriteTransferHandle: Sendable {
+    let identifier: UInt64
+    let generation: UInt64
+}
+
+enum SMBReadTransferAdmissionResult: Sendable {
+    case committed(creditBalance: UInt32, creditRevision: UInt64)
+    case retry
+    case wait(revision: UInt64, creditRevision: UInt64?)
+    case stopped(revision: UInt64)
+    case complete
+}
+
+struct SMBWriteTransferPreparation: Sendable {
+    let slotIndex: Int
+    let offset: UInt64
+    let candidateLength: UInt32
+    let supplierLength: Int?
+}
+
+enum SMBWriteTransferCommitResult: Sendable {
+    case committed(length: UInt32, creditBalance: UInt32, creditRevision: UInt64)
+    case wait(revision: UInt64, creditRevision: UInt64)
+    case stopped(revision: UInt64)
+    case complete
+}
+
+enum SMBWriteTransferDriverFinish: @unchecked Sendable {
+    case retired(ticket: SMBTransferTicket, advanceFrontier: Bool)
+    case protocolFailure(ticket: SMBTransferTicket, error: Error)
+    case sourceEOF(slotIndex: Int)
+    case sourceFailure(slotIndex: Int, offset: UInt64, error: Error)
+    case suppliedChunk(slotIndex: Int, offset: UInt64, maximumLength: Int)
+}
+
+enum SMBWriteTransferDriverAction: @unchecked Sendable {
+    case preparation(SMBWriteTransferPreparation)
+    case committed(length: Int)
+    case retirement(SMBTransferRetirement)
+    case complete
+    case failed(Error)
+}
+
+/// WRITE protocol state lives on the session actor; the API task owns source callbacks,
+/// ordered ACK retirement, drain, and any terminal join.
+final class SMBSessionWriteTransfer {
+    let handle: SMBWriteTransferHandle
+    let generation: UInt64
+    let treeId: UInt32
+    let fileId: [UInt8]
+    let startingOffset: UInt64
+    let operationDeadline: ContinuousClock.Instant?
+    let window: SMBTransferWindow
+    let retireSuccessfulWritesInline: Bool
+    var sourceEOF = false
+    var operationDeadlineStopRecorded = false
+    var revision: UInt64 = 0
+    var creditRevision: UInt64 = 0
+    var eventWaiters: [CheckedContinuation<Void, Never>] = []
+    var drainTimerIdentity: UUID?
+    var drainTimerDeadline: ContinuousClock.Instant?
+    var drainTimer: Task<Void, Never>?
+
+    init(
+        handle: SMBWriteTransferHandle,
+        generation: UInt64,
+        treeId: UInt32,
+        fileId: [UInt8],
+        startingOffset: UInt64,
+        operationDeadline: ContinuousClock.Instant?,
+        retireSuccessfulWritesInline: Bool
+    ) {
+        self.handle = handle
+        self.generation = generation
+        self.treeId = treeId
+        self.fileId = fileId
+        self.startingOffset = startingOffset
+        self.operationDeadline = operationDeadline
+        self.retireSuccessfulWritesInline = retireSuccessfulWritesInline
+        self.window = SMBTransferWindow(
+            transferIdentifier: handle.identifier,
+            direction: .write,
+            startingOffset: startingOffset
+        )
+    }
+}
+
+struct SMBReadTransferRetirementFinish: @unchecked Sendable {
+    let ticket: SMBTransferTicket
+    let advanceFrontier: Bool
+    let callbackError: Error?
+    let callerCancelled: Bool
+}
+
+struct SMBReadTransferDecodeWork: @unchecked Sendable {
+    let ticket: SMBTransferTicket
+    let frame: SMBReceivedFrame
+}
+
+enum SMBReadTransferDriverFinish: @unchecked Sendable {
+    case retirement(SMBReadTransferRetirementFinish)
+    case decodedRead(ticket: SMBTransferTicket, result: SMBTransferFinalResult)
+}
+
+enum SMBReadTransferDriverAction: @unchecked Sendable {
+    case decode(SMBReadTransferDecodeWork)
+    case retirement(SMBTransferRetirement)
+    case complete
+    case failed(Error)
+}
+
+enum SMBReadTransferDrainResult: @unchecked Sendable {
+    case wait(revision: UInt64)
+    case rebase
+    case finished(Error?)
+}
+
+enum SMBWriteTransferDrainResult: @unchecked Sendable {
+    case wait(revision: UInt64)
+    case finished(Error?)
+}
+
+/// The session owns transfer protocol state. The caller's task owns this record's driver,
+/// callback execution, ordered retirement, draining, and any terminal join.
+final class SMBSessionReadTransfer {
+    let handle: SMBReadTransferHandle
+    let generation: UInt64
+    let treeId: UInt32
+    let fileId: [UInt8]
+    let startingOffset: UInt64
+    let endOffset: UInt64
+    let operationDeadline: ContinuousClock.Instant?
+    let window: SMBTransferWindow
+    var operationDeadlineStopRecorded = false
+    var revision: UInt64 = 0
+    var creditRevision: UInt64 = 0
+    var eventWaiters: [CheckedContinuation<Void, Never>] = []
+    var pendingReadDecodes: [SMBTransferTicket: SMBReceivedFrame] = [:]
+    var drainTimerIdentity: UUID?
+    var drainTimer: Task<Void, Never>?
+
+    init(
+        handle: SMBReadTransferHandle,
+        generation: UInt64,
+        treeId: UInt32,
+        fileId: [UInt8],
+        startingOffset: UInt64,
+        endOffset: UInt64,
+        operationDeadline: ContinuousClock.Instant?
+    ) {
+        self.handle = handle
+        self.generation = generation
+        self.treeId = treeId
+        self.fileId = fileId
+        self.startingOffset = startingOffset
+        self.endOffset = endOffset
+        self.operationDeadline = operationDeadline
+        self.window = SMBTransferWindow(
+            transferIdentifier: handle.identifier,
+            direction: .read,
+            startingOffset: startingOffset
+        )
+    }
+}

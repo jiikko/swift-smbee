@@ -2773,6 +2773,113 @@ extension SMBeeTestHelpers {
         bytes.append(0)
         bytes.append(0)
     }
+
+    /// STATUS_PENDING interim: async-form header + SMB2 ERROR response body
+    /// (StructureSize=9, MS-SMB2 §2.2.2 — servers attach it to interim responses too).
+    func smb2AsyncPendingResponse(
+        command: UInt16,
+        messageId: UInt64,
+        asyncId: UInt64,
+        sessionId: UInt64 = 0,
+        credits: UInt16 = 1
+    ) throws -> [UInt8] {
+        var response = try SMB2Header.asyncHeader(
+            status: SMB2Status.pending,
+            command: command,
+            credits: credits,
+            messageId: messageId,
+            asyncId: asyncId,
+            sessionId: sessionId
+        ).encode()
+        response.append(contentsOf: [9, 0, 0, 0, 0, 0, 0, 0])
+        return response
+    }
+
+    func smb2AsyncReadResponse(
+        _ payload: [UInt8],
+        messageId: UInt64,
+        asyncId: UInt64,
+        credits: UInt16 = 1
+    ) throws -> [UInt8] {
+        var response = try SMB2Header.asyncHeader(
+            command: SMB2Commands.read,
+            credits: credits,
+            messageId: messageId,
+            asyncId: asyncId
+        ).encode()
+        response.append(contentsOf: Array(repeating: UInt8(0), count: 16))
+        writeUInt16LE(17, to: &response, at: 64)
+        response[66] = 80
+        writeUInt32LE(UInt32(payload.count), to: &response, at: 68)
+        response.append(contentsOf: payload)
+        return response
+    }
+
+    func makeAsyncCorrelationSession(_ transport: ControlledReceiveTransport) -> SMBSession {
+        SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: transport,
+            signingKey: Array(repeating: UInt8(0x11), count: 16)
+        )
+    }
+
+    func waitForDispatchCount(_ expected: Int, session: SMBSession) async throws {
+        try await awaitWithTimeout("dispatch count \(expected)") {
+            while await session.receivedPacketDispatchCountForTesting() < expected {
+                try Task.checkCancellation()
+                await Task.yield()
+            }
+        }
+    }
+
+    func makeFileNotifyEntry(action: UInt32, name: String, nextOffset: UInt32) -> [UInt8] {
+        let nameBytes = NTLM.utf16le(name)
+        var bytes = Array(repeating: UInt8(0), count: 12 + nameBytes.count)
+        writeUInt32LE(nextOffset, to: &bytes, at: 0)
+        writeUInt32LE(action, to: &bytes, at: 4)
+        writeUInt32LE(UInt32(nameBytes.count), to: &bytes, at: 8)
+        bytes.replaceSubrange(12..<12 + nameBytes.count, with: nameBytes)
+        if Int(nextOffset) > bytes.count {
+            bytes.append(contentsOf: Array(repeating: 0, count: Int(nextOffset) - bytes.count))
+        }
+        return bytes
+    }
+
+    func assertOutboundContainsCreateRequest(
+        _ transport: ScriptedBlockingReceiveTransport,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        let containsCreate = try outboundFrames(transport.outbound, containCommand: SMB2Commands.create)
+        let summary = try outboundFrameSummary(transport.outbound)
+        XCTAssertTrue(
+            containsCreate,
+            summary,
+            file: file,
+            line: line
+        )
+    }
+
+    func smb2ChangeNotifyResponse(entries: [[UInt8]], messageId: UInt64, treeId: UInt32) throws -> [UInt8] {
+        let payload = entries.flatMap { $0 }
+        var response = try SMB2Header(command: SMB2Commands.changeNotify, messageId: messageId, treeId: treeId).encode()
+        response.append(contentsOf: Array(repeating: UInt8(0), count: 8))
+        writeUInt16LE(9, to: &response, at: 64)
+        writeUInt16LE(72, to: &response, at: 66)
+        writeUInt32LE(UInt32(payload.count), to: &response, at: 68)
+        response.append(contentsOf: payload)
+        return response
+    }
+
+    func outboundFrameSummary(_ bytes: [UInt8]) throws -> String {
+        try unframed(bytes).map { frame in
+            let prefix = frame.prefix(4).map { String(format: "%02x", $0) }.joined()
+            let command = (try? SMB2Header.decode(frame).command).map(String.init) ?? "n/a"
+            return "\(prefix):\(frame.count):\(command)"
+        }.joined(separator: ",")
+    }
 }
 
 /// Resumes an installed continuation with the first result; later results are dropped.

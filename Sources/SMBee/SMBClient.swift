@@ -398,19 +398,10 @@ actor SMBSession {
     private let transport: SMBTransport
     private var messageId: UInt64 = 0
     private var sessionId: UInt64 = 0
-    private var signingKey: [UInt8]?
-#if canImport(CryptoExtras) && !canImport(CommonCrypto)
-    private var signingCMACContext: AESCMAC.Context?
-#endif
-    private var signingRequired = false
+    private var security = SMBSessionSecurityContext()
     private var sessionFlags: UInt16 = 0
     private var negotiateRequestSnapshot: SMBNegotiateRequestSnapshot?
     private var negotiateResponseResult: SMBProbeResult?
-    private var encryptionKey: [UInt8]?
-    private var decryptionKey: [UInt8]?
-    private var signingAlgorithm: SMBSessionSigningAlgorithm = .aesCMAC
-    private var encryptionAlgorithm: SMBSessionEncryptionAlgorithm = .aes128CCM
-    private var transformNonceCounter: UInt64 = 0
     private var maxReadSize: UInt32 = UInt32.max
     private var maxWriteSize: UInt32 = UInt32.max
     private let creditWindow: SMB2CreditWindow
@@ -548,14 +539,14 @@ actor SMBSession {
         self.credentialWasAnonymous = credential.isAnonymous
         self.securityPolicy = securityPolicy
         self.transport = transport
-        self.signingKey = signingKey
+        security.signingKey = signingKey
 #if canImport(CryptoExtras) && !canImport(CommonCrypto)
         if let signingKey {
-            self.signingCMACContext = try? AESCMAC.Context(key: signingKey)
+            security.signingCMACContext = try? AESCMAC.Context(key: signingKey)
         }
 #endif
-        self.signingAlgorithm = signingAlgorithm
-        self.signingRequired = signingRequired
+        security.signingAlgorithm = signingAlgorithm
+        security.signingRequired = signingRequired
         self.creditWindow = SMB2CreditWindow(
             initialCredits: initialCredits,
             diagnosticSessionId: diagnosticSessionId
@@ -637,7 +628,7 @@ actor SMBSession {
             preauthMessages: &preauthMessages, foldResponse: true)
         let result = try SMBNegotiateCodec.decodeResponse(negotiateResponse)
         negotiateResponseResult = result
-        signingRequired = result.signingRequired
+        security.signingRequired = result.signingRequired
         maxReadSize = result.maxReadSize
         maxWriteSize = result.maxWriteSize
         guard SMBNegotiateCodec.supportsAuthenticatedConnection(dialect: result.dialect) else {
@@ -651,9 +642,9 @@ actor SMBSession {
         }
         if result.dialect == SMBNegotiateConstants.dialect311 {
             let selection = try SMB311CryptoNegotiation.resolve(result)
-            signingAlgorithm = selection.signing
+            security.signingAlgorithm = selection.signing
             if let encryption = selection.encryption {
-                encryptionAlgorithm = encryption
+                security.encryptionAlgorithm = encryption
             }
         }
         await logNegotiatePerf(result)
@@ -733,7 +724,7 @@ actor SMBSession {
         }
         if result.dialect == SMBNegotiateConstants.dialect311 {
             let preauthHash = SMBCrypto.smb311PreauthIntegrityHash(preauthMessages)
-            signingKey = SMBCrypto.smb311SigningKey(sessionKey: authenticate.exportedSessionKey, preauthIntegrityHash: preauthHash)
+            security.signingKey = SMBCrypto.smb311SigningKey(sessionKey: authenticate.exportedSessionKey, preauthIntegrityHash: preauthHash)
             // `SMB311CryptoNegotiation.resolve` already rejected ciphers we did not offer and set
             // encryptionAlgorithm, so supportsEncryption means one of the offered ciphers here.
             // MS-SMB2 §3.2.5.3.1 derives AES-256 keys from Session.FullSessionKey; NTLM's exported session
@@ -743,28 +734,28 @@ actor SMBSession {
             // response signature is not verified, so this key never reaches the wire. Confirm against Windows
             // Server 2022+ before adding a path that signs under an AES-256 cipher (issue 117).
             if result.supportsEncryption {
-                let keyLength = encryptionAlgorithm.keyLength
-                encryptionKey = SMBCrypto.smb311EncryptionKey(
+                let keyLength = security.encryptionAlgorithm.keyLength
+                security.encryptionKey = SMBCrypto.smb311EncryptionKey(
                     sessionKey: authenticate.exportedSessionKey, preauthIntegrityHash: preauthHash, length: keyLength
                 )
-                decryptionKey = SMBCrypto.smb311DecryptionKey(
+                security.decryptionKey = SMBCrypto.smb311DecryptionKey(
                     sessionKey: authenticate.exportedSessionKey, preauthIntegrityHash: preauthHash, length: keyLength
                 )
             }
         } else {
-            signingKey = SMBCrypto.smb3SigningKey(sessionKey: authenticate.exportedSessionKey)
+            security.signingKey = SMBCrypto.smb3SigningKey(sessionKey: authenticate.exportedSessionKey)
             // MS-SMB2 §3.2.5.3.1 derives 3.0.x encryption keys only when the server supports encryption
             // (`SMB2_GLOBAL_CAP_ENCRYPTION`). sendSigned encrypts whenever encryptionKey exists, so deriving it
             // for a non-encrypting server sends TRANSFORM frames it rejects (Samba: INVALID_PARAMETER disconnect).
             if result.supportsEncryption {
-                encryptionKey = SMBCrypto.smb302EncryptionKey(sessionKey: authenticate.exportedSessionKey)
-                decryptionKey = SMBCrypto.smb302DecryptionKey(sessionKey: authenticate.exportedSessionKey)
+                security.encryptionKey = SMBCrypto.smb302EncryptionKey(sessionKey: authenticate.exportedSessionKey)
+                security.decryptionKey = SMBCrypto.smb302DecryptionKey(sessionKey: authenticate.exportedSessionKey)
             }
         }
         try requireEncryptionKeyIfDemanded(sessionFlags)
 #if canImport(CryptoExtras) && !canImport(CommonCrypto)
-        if let signingKey {
-            signingCMACContext = try AESCMAC.Context(key: signingKey)
+        if let signingKey = security.signingKey {
+            security.signingCMACContext = try AESCMAC.Context(key: signingKey)
         }
 #endif
         // Swift cannot guarantee zeroization of copied String/Array backing storage. Releasing the
@@ -788,8 +779,8 @@ actor SMBSession {
         }
         return SMBNegotiatedSecurity(
             dialect: dialect,
-            signing: signingKey == nil ? nil : signingAlgorithm,
-            encryption: encryptionKey == nil ? nil : encryptionAlgorithm,
+            signing: security.signingKey == nil ? nil : security.signingAlgorithm,
+            encryption: security.encryptionKey == nil ? nil : security.encryptionAlgorithm,
             isGuest: (sessionFlags & SMB2SessionSetup.sessionFlagIsGuest) != 0,
             isNull: (sessionFlags & SMB2SessionSetup.sessionFlagIsNull) != 0,
             isAnonymous: credentialWasAnonymous
@@ -801,7 +792,7 @@ actor SMBSession {
     }
 
     func hasSigningKeyForTesting() -> Bool {
-        signingKey != nil
+        security.signingKey != nil
     }
 
     /// `encryptionKeyLength` is nil unless both the encryption and decryption keys exist and have the same size.
@@ -810,8 +801,8 @@ actor SMBSession {
         encryption: SMBSessionEncryptionAlgorithm,
         encryptionKeyLength: Int?
     ) {
-        let keyLength = encryptionKey?.count == decryptionKey?.count ? encryptionKey?.count : nil
-        return (signingAlgorithm, encryptionAlgorithm, keyLength)
+        let keyLength = security.encryptionKey?.count == security.decryptionKey?.count ? security.encryptionKey?.count : nil
+        return (security.signingAlgorithm, security.encryptionAlgorithm, keyLength)
     }
 
     func validateNegotiateCountsForTesting() -> (sent: Int, succeeded: Int) {
@@ -834,8 +825,8 @@ actor SMBSession {
         negotiateResponseResult = serverResult
         self.sessionId = sessionId
         self.sessionFlags = sessionFlags
-        self.encryptionKey = encryptionKey
-        self.decryptionKey = decryptionKey
+        security.encryptionKey = encryptionKey
+        security.decryptionKey = decryptionKey
     }
 
     func installEncryptionStateForTesting(
@@ -844,12 +835,12 @@ actor SMBSession {
         sessionId: UInt64? = nil,
         algorithm: SMBSessionEncryptionAlgorithm = .aes128CCM
     ) {
-        self.encryptionKey = encryptionKey
-        self.decryptionKey = decryptionKey
+        security.encryptionKey = encryptionKey
+        security.decryptionKey = decryptionKey
         if let sessionId {
             self.sessionId = sessionId
         }
-        encryptionAlgorithm = algorithm
+        security.encryptionAlgorithm = algorithm
     }
 
     private func logNegotiatePerf(_ result: SMBProbeResult) async {
@@ -865,7 +856,7 @@ actor SMBSession {
             case let other?: cipherLabel = "0x\(String(other, radix: 16))"
             }
         }
-        let signingLabel = signingAlgorithm == .aesGMAC ? "gmac" : "cmac"
+        let signingLabel = security.signingAlgorithm == .aesGMAC ? "gmac" : "cmac"
         let credits = await creditWindow.balance
         SMBPerfLog.line(
             "negotiate dialect=0x\(String(result.dialect, radix: 16)) cipher=\(cipherLabel) signing=\(signingLabel) maxRead=\(result.maxReadSize) maxWrite=\(result.maxWriteSize) credits=\(credits)"
@@ -882,7 +873,7 @@ actor SMBSession {
         let response = try await signedWireTransaction(packet: packet, responseLabel: "TREE_CONNECT response")
         let result = try SMB2TreeConnect.decodeResponse(response)
         try await validateNegotiateAfterTreeConnect(treeId: result.treeId, shareEncryptionRequired: result.encryptionRequired)
-        if result.encryptionRequired, encryptionKey == nil {
+        if result.encryptionRequired, security.encryptionKey == nil {
             throw SMBError.protocolError("TREE_CONNECT requires encryption but no SMB encryption key was negotiated")
         }
         _ = registerTreeIdentity(treeId: result.treeId)
@@ -901,7 +892,7 @@ actor SMBSession {
             guard let requestSnapshot = negotiateRequestSnapshot else {
                 throw SMBCodecError.invalidValue("missing NEGOTIATE request snapshot")
             }
-            guard signingKey != nil else {
+            guard security.signingKey != nil else {
                 throw SMBCodecError.invalidValue("VALIDATE_NEGOTIATE_INFO requires a signing key")
             }
             let request = try SMB2ValidateNegotiateInfo.encodeRequest(
@@ -2353,20 +2344,20 @@ actor SMBSession {
               key.count == 16 else {
             throw SMBCodecError.invalidValue("performance signing override requires an authenticated SMB 3.0.2 session and a 16-byte key")
         }
-        signingKey = key
-        signingAlgorithm = .aesCMAC
+        security.signingKey = key
+        security.signingAlgorithm = .aesCMAC
 #if canImport(CryptoExtras) && !canImport(CommonCrypto)
-        signingCMACContext = try AESCMAC.Context(key: key)
+        security.signingCMACContext = try AESCMAC.Context(key: key)
 #endif
     }
 
     func performanceSigningStateForTesting() -> (dialect: UInt16?, algorithm: String, key: [UInt8]?) {
         let algorithm: String
-        switch signingAlgorithm {
+        switch security.signingAlgorithm {
         case .aesCMAC: algorithm = "AES-CMAC"
         case .aesGMAC: algorithm = "AES-GMAC"
         }
-        return (negotiateResponseResult?.dialect, algorithm, signingKey)
+        return (negotiateResponseResult?.dialect, algorithm, security.signingKey)
     }
 
     func parkPendingForTesting(
@@ -3165,7 +3156,7 @@ actor SMBSession {
                     responseLabel: responseLabel,
                     longPoll: false,
                     requestTimeoutPolicy: requestTimeoutPolicy,
-                    responseProtectionPolicy: encryptionKey == nil ? .sessionDefault : .encryptedRequest,
+                    responseProtectionPolicy: security.encryptionKey == nil ? .sessionDefault : .encryptedRequest,
                     cleanupFileId: cleanupFileId,
                     cleanupTreeIdentity: cleanupTreeIdentity,
                     cleanupDeadlines: cleanupDeadlines,
@@ -3303,7 +3294,7 @@ actor SMBSession {
                 responseLabel: responseLabel,
                 longPoll: true,
                 requestTimeoutPolicy: .excluded(.longPoll),
-                responseProtectionPolicy: encryptionKey == nil ? .sessionDefault : .encryptedRequest,
+                responseProtectionPolicy: security.encryptionKey == nil ? .sessionDefault : .encryptedRequest,
                 requestIdentity: requestIdentity,
                 postAuthSendKind: .signed,
                 send: { [weak self] packet, messageId, preparedCreditCharge in
@@ -6010,12 +6001,12 @@ actor SMBSession {
     /// encryption support) fail closed instead of letting sendSigned fall back to signed/unsigned plaintext.
     private func requireEncryptionKeyIfDemanded(_ sessionFlags: UInt16) throws {
         // The caller's policy is checked first so every refusal under it reports securityPolicyNotMet.
-        if securityPolicy.requireEncryption, encryptionKey == nil {
+        if securityPolicy.requireEncryption, security.encryptionKey == nil {
             throw SMBError.securityPolicyNotMet(
                 "encryption is required but the session has no SMB encryption key (server without encryption, guest, null or anonymous)"
             )
         }
-        if (sessionFlags & SMB2SessionSetup.sessionFlagEncryptData) != 0, encryptionKey == nil {
+        if (sessionFlags & SMB2SessionSetup.sessionFlagEncryptData) != 0, security.encryptionKey == nil {
             throw SMBError.protocolError("SESSION_SETUP requires encryption but no SMB encryption key was negotiated")
         }
     }
@@ -6038,7 +6029,7 @@ actor SMBSession {
         }
         guard isGenerationActive(generation) else { throw SMBTransportError.connectionClosed }
         try Task.checkCancellation()
-        if encryptionKey != nil {
+        if security.encryptionKey != nil {
             try await sendEncrypted(
                 packet,
                 messageId: messageId,
@@ -6051,7 +6042,7 @@ actor SMBSession {
         // No signing key means an anonymous/guest session (NTLM anonymous yields no session key
         // material). Such sessions cannot sign; the server granted access without requiring signing
         // (signingRequired was false at NEGOTIATE), so send the packet unsigned.
-        guard signingKey != nil else {
+        guard security.signingKey != nil else {
             try await sendUnsigned(
                 packet,
                 messageId: messageId,
@@ -6085,13 +6076,13 @@ actor SMBSession {
             applyCreditRequest(to: &packet)
         }
         guard isGenerationActive(generation) else { throw SMBTransportError.connectionClosed }
-        guard signingKey != nil else {
+        guard security.signingKey != nil else {
             throw SMBCodecError.invalidValue("VALIDATE_NEGOTIATE_INFO request requires a signing key")
         }
         // MS-SMB2 §3.2.5.5 requires signing before §3.1.4.3 applies transform encryption.
         packet = try signedPacket(packet)
         if encrypt {
-            guard encryptionKey != nil else {
+            guard security.encryptionKey != nil else {
                 throw SMBCodecError.invalidValue("VALIDATE_NEGOTIATE_INFO requires unavailable SMB encryption")
             }
             try await sendEncrypted(
@@ -6112,7 +6103,7 @@ actor SMBSession {
     }
 
     private func signedPacket(_ packet: [UInt8]) throws -> [UInt8] {
-        guard let signingKey else {
+        guard let signingKey = security.signingKey else {
             throw SMBCodecError.invalidValue("SMB packet signing requires a signing key")
         }
         var packet = packet
@@ -6120,16 +6111,16 @@ actor SMBSession {
         for index in 48..<64 { packet[index] = 0 }
         let signature: [UInt8]
 #if canImport(CryptoExtras) && !canImport(CommonCrypto)
-        if signingAlgorithm == .aesCMAC, let signingCMACContext {
+        if security.signingAlgorithm == .aesCMAC, let signingCMACContext = security.signingCMACContext {
             signature = signingCMACContext.authenticationCode(message: packet)
         } else {
             signature = try SMBSessionSigning.signatureForNormalizedPacket(
-                algorithm: signingAlgorithm, key: signingKey, packet: packet, sender: .client
+                algorithm: security.signingAlgorithm, key: signingKey, packet: packet, sender: .client
             )
         }
 #else
         signature = try SMBSessionSigning.signatureForNormalizedPacket(
-            algorithm: signingAlgorithm, key: signingKey, packet: packet, sender: .client
+            algorithm: security.signingAlgorithm, key: signingKey, packet: packet, sender: .client
         )
 #endif
         for index in 0..<16 { packet[48 + index] = signature[index] }
@@ -6205,8 +6196,8 @@ actor SMBSession {
         preparedCreditCharge: UInt16? = nil
     ) async throws {
         // Callers patch credits before signing/sealing; do not patch the packet again here.
-        guard let encryptionKey else { throw SMBCodecError.invalidValue("missing SMB encryption key") }
-        let nonceLength = encryptionAlgorithm.nonceLength
+        guard let encryptionKey = security.encryptionKey else { throw SMBCodecError.invalidValue("missing SMB encryption key") }
+        let nonceLength = security.encryptionAlgorithm.nonceLength
         let nonce = nextTransformNonce(length: nonceLength)
         let nonce16 = nonce + Array(repeating: UInt8(0), count: 16 - nonceLength)
         var header = SMB3TransformHeader(
@@ -6217,7 +6208,7 @@ actor SMBSession {
             sessionId: sessionId
         )
         let sealed: (ciphertext: [UInt8], tag: [UInt8])
-        switch encryptionAlgorithm.mode {
+        switch security.encryptionAlgorithm.mode {
         case .ccm:
             sealed = try AESCCM.seal(
                 key: encryptionKey,
@@ -6299,20 +6290,20 @@ actor SMBSession {
     private func verifySigned(_ frame: SMBReceivedFrame) throws {
         if frame.decryptedFromTransform { return }
         let packet = frame.bytes
-        guard let signingKey else {
+        guard let signingKey = security.signingKey else {
             // Anonymous sessions have no signing key; accept unsigned replies even when the server
             // advertises required signing, following the MS-SMB2 anonymous-session exception.
             return
         }
         let header = try SMB2Header.decode(packet)
         guard (header.flags & SMB2Flags.signed) != 0 else {
-            guard !signingRequired else {
+            guard !security.signingRequired else {
                 throw SMBCodecError.invalidValue("SMB response missing required signature")
             }
             return
         }
         let expected = try SMBSessionSigning.signature(
-            algorithm: signingAlgorithm,
+            algorithm: security.signingAlgorithm,
             key: signingKey,
             packet: packet,
             sender: .server
@@ -6634,7 +6625,7 @@ actor SMBSession {
             )
         }
 
-        if encryptionKey != nil,
+        if security.encryptionKey != nil,
            !frame.decryptedFromTransform,
            let pendingAtArrival,
            pendingAtArrival.generation == frame.generation,
@@ -6690,7 +6681,7 @@ actor SMBSession {
             throw SMBCodecError.invalidValue("SMB duplicate or post-final response for MessageId \(header.messageId)")
         }
 
-        if !isInterim, signingRequired, signingKey != nil {
+        if !isInterim, security.signingRequired, security.signingKey != nil {
             guard protection == .signature || protection == .authenticatedEncryption else {
                 throw SMBCodecError.invalidValue("SMB response missing required signature")
             }
@@ -6812,14 +6803,14 @@ actor SMBSession {
             return .authenticatedEncryption
         }
         guard (header.flags & SMB2Flags.signed) != 0,
-              let signingKey else {
+              let signingKey = security.signingKey else {
             // Anonymous sessions have no signing key; preserve the existing session-wide
             // exception. STATUS_PENDING may be unsigned; request-specific policies can still
             // require authenticated protection for their final response.
             return .unprotected
         }
         let expected = try SMBSessionSigning.signature(
-            algorithm: signingAlgorithm,
+            algorithm: security.signingAlgorithm,
             key: signingKey,
             packet: frame.bytes,
             sender: .server
@@ -8272,7 +8263,7 @@ actor SMBSession {
     }
 
     private func decryptTransform(_ packet: [UInt8]) throws -> (plaintext: [UInt8], sessionId: UInt64) {
-        guard let decryptionKey else { throw SMBCodecError.invalidValue("missing SMB decryption key") }
+        guard let decryptionKey = security.decryptionKey else { throw SMBCodecError.invalidValue("missing SMB decryption key") }
         let header = try SMB3TransformHeader.decode(packet)
         guard header.flags == SMB3TransformHeader.encryptedFlag else {
             throw SMBCodecError.invalidValue("unsupported SMB3 transform flags")
@@ -8286,8 +8277,8 @@ actor SMBSession {
         }
         let perfStart = ContinuousClock.now
         let plaintext: [UInt8]
-        let nonce = Array(header.nonce.prefix(encryptionAlgorithm.nonceLength))
-        switch encryptionAlgorithm.mode {
+        let nonce = Array(header.nonce.prefix(security.encryptionAlgorithm.nonceLength))
+        switch security.encryptionAlgorithm.mode {
         case .ccm:
             plaintext = try AESCCM.open(
                 key: decryptionKey,
@@ -8306,7 +8297,7 @@ actor SMBSession {
             )
         }
         SMBPerfLog.line(
-            "decrypt cipher=\(encryptionAlgorithm.logLabel) bytes=\(ciphertext.count) ms=\(SMBPerfLog.milliseconds(ContinuousClock.now - perfStart))"
+            "decrypt cipher=\(security.encryptionAlgorithm.logLabel) bytes=\(ciphertext.count) ms=\(SMBPerfLog.milliseconds(ContinuousClock.now - perfStart))"
         )
         debugDump("decrypted \(packet.count)-byte SMB3 transform", plaintext)
         return (plaintext, header.sessionId)
@@ -8329,8 +8320,8 @@ actor SMBSession {
     }
 
     private func nextTransformNonce(length: Int = 11) -> [UInt8] {
-        defer { transformNonceCounter += 1 }
-        return Self.transformNonce(counter: transformNonceCounter, length: length)
+        defer { security.transformNonceCounter += 1 }
+        return Self.transformNonce(counter: security.transformNonceCounter, length: length)
     }
 
     static func transformNonce(counter value: UInt64, length: Int) -> [UInt8] {
@@ -8359,12 +8350,12 @@ actor SMBSession {
     static let localReadChunkLimit = 1024 * 1024
 
     private func negotiatedReadChunkSize() -> Int {
-        let transformOverhead = encryptionKey == nil ? 0 : SMB3TransformHeader.encodedSize
+        let transformOverhead = security.encryptionKey == nil ? 0 : SMB3TransformHeader.encodedSize
         return SMBTransferLimits.negotiatedChunkSize(localLimit: Self.localReadChunkLimit, negotiatedLimit: maxReadSize, transformOverhead: transformOverhead)
     }
 
     private func negotiatedWriteChunkSize() -> Int {
-        let transformOverhead = encryptionKey == nil ? 0 : SMB3TransformHeader.encodedSize
+        let transformOverhead = security.encryptionKey == nil ? 0 : SMB3TransformHeader.encodedSize
         return SMBTransferLimits.negotiatedChunkSize(
             localLimit: SMBClientSession.localWriteChunkLimit,
             negotiatedLimit: maxWriteSize,
@@ -8393,7 +8384,7 @@ actor SMBSession {
             label,
             bytes: bytes,
             provenance: provenance,
-            encryptedSession: encryptionKey != nil
+            encryptedSession: security.encryptionKey != nil
         )
     }
 
@@ -8490,7 +8481,7 @@ extension SMBSession {
                 maximumCreditCharge: max(1, SMB2Credit.charge(forPayloadLength: UInt64(candidateLength))),
                 longPoll: false,
                 requestTimeoutPolicy: .eligible,
-                responseProtectionPolicy: encryptionKey == nil ? .sessionDefault : .encryptedRequest,
+                responseProtectionPolicy: security.encryptionKey == nil ? .sessionDefault : .encryptedRequest,
                 operationDeadline: deadline
             )
             record.transferOwner = SMBTransferRequestOwner(
@@ -9760,7 +9751,7 @@ extension SMBSession {
                     responseLabel: "WRITE transfer response",
                     longPoll: false,
                     requestTimeoutPolicy: .eligible,
-                    responseProtectionPolicy: encryptionKey == nil ? .sessionDefault : .encryptedRequest,
+                    responseProtectionPolicy: security.encryptionKey == nil ? .sessionDefault : .encryptedRequest,
                     cleanupKey: nil,
                     treeIdentity: preparationCredit.treeIdentity,
                     cleanupTreeIdentity: nil,
@@ -9793,7 +9784,7 @@ extension SMBSession {
                 generation: generation,
                 label: "WRITE transfer response",
                 requestTimeoutPolicy: .eligible,
-                responseProtectionPolicy: encryptionKey == nil ? .sessionDefault : .encryptedRequest,
+                responseProtectionPolicy: security.encryptionKey == nil ? .sessionDefault : .encryptedRequest,
                 completionTarget: .transfer(ticket),
                 send: { [weak self] packet, messageId, preparedCreditCharge in
                     guard let self else { throw CancellationError() }
@@ -10202,7 +10193,7 @@ extension SMBSession {
                     responseLabel: "READ transfer response",
                     longPoll: false,
                     requestTimeoutPolicy: .eligible,
-                    responseProtectionPolicy: encryptionKey == nil ? .sessionDefault : .encryptedRequest,
+                    responseProtectionPolicy: security.encryptionKey == nil ? .sessionDefault : .encryptedRequest,
                     cleanupKey: nil,
                     treeIdentity: preparationCredit.treeIdentity,
                     cleanupTreeIdentity: nil,
@@ -10235,7 +10226,7 @@ extension SMBSession {
                 generation: generation,
                 label: "READ transfer response",
                 requestTimeoutPolicy: .eligible,
-                responseProtectionPolicy: encryptionKey == nil ? .sessionDefault : .encryptedRequest,
+                responseProtectionPolicy: security.encryptionKey == nil ? .sessionDefault : .encryptedRequest,
                 completionTarget: .transfer(ticket),
                 send: { [weak self] packet, messageId, preparedCreditCharge in
                     guard let self else { throw CancellationError() }

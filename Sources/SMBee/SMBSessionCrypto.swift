@@ -126,3 +126,19 @@ enum SMBSessionSigningSender {
     case client
     case server
 }
+
+/// The signing and encryption state of one SMBSession (issue 121). SMBSession mutates it in place
+/// through its stored property; copying it out and writing it back would let two requests take the
+/// same transform nonce.
+struct SMBSessionSecurityContext {
+    var signingKey: [UInt8]?
+#if canImport(CryptoExtras) && !canImport(CommonCrypto)
+    var signingCMACContext: AESCMAC.Context?
+#endif
+    var signingRequired = false
+    var signingAlgorithm: SMBSessionSigningAlgorithm = .aesCMAC
+    var encryptionKey: [UInt8]?
+    var decryptionKey: [UInt8]?
+    var encryptionAlgorithm: SMBSessionEncryptionAlgorithm = .aes128CCM
+    var transformNonceCounter: UInt64 = 0
+}

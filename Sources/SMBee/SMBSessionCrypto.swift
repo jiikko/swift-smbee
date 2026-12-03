@@ -127,18 +127,203 @@ enum SMBSessionSigningSender {
     case server
 }
 
+enum SMBVerifiedResponseProtection: Equatable {
+    case unprotected
+    case signature
+    case authenticatedEncryption
+}
+
 /// The signing and encryption state of one SMBSession (issue 121). SMBSession mutates it in place
 /// through its stored property; copying it out and writing it back would let two requests take the
 /// same transform nonce.
 struct SMBSessionSecurityContext {
-    var signingKey: [UInt8]?
+    private var signingKey: [UInt8]?
 #if canImport(CryptoExtras) && !canImport(CommonCrypto)
-    var signingCMACContext: AESCMAC.Context?
+    private var signingCMACContext: AESCMAC.Context?
 #endif
     var signingRequired = false
     var signingAlgorithm: SMBSessionSigningAlgorithm = .aesCMAC
-    var encryptionKey: [UInt8]?
-    var decryptionKey: [UInt8]?
+    private var encryptionKey: [UInt8]?
+    private var decryptionKey: [UInt8]?
     var encryptionAlgorithm: SMBSessionEncryptionAlgorithm = .aes128CCM
-    var transformNonceCounter: UInt64 = 0
+    private var transformNonceCounter: UInt64 = 0
+
+    init() {}
+
+    /// SMBSession.init keeps going without the CMAC context when it cannot be built (signing then
+    /// goes through SMBSessionSigning); `connect` fails instead, through `prepareSigningContext()`.
+    init(signingKey: [UInt8]?, signingAlgorithm: SMBSessionSigningAlgorithm, signingRequired: Bool) {
+        self.signingKey = signingKey
+        self.signingAlgorithm = signingAlgorithm
+        self.signingRequired = signingRequired
+        try? prepareSigningContext()
+    }
+
+    var hasSigningKey: Bool { signingKey != nil }
+    var hasEncryptionKey: Bool { encryptionKey != nil }
+
+    /// Does not rebuild the CMAC context; call `prepareSigningContext()` once the key is final.
+    mutating func setSigningKey(_ key: [UInt8]) {
+        signingKey = key
+    }
+
+    mutating func prepareSigningContext() throws {
+#if canImport(CryptoExtras) && !canImport(CommonCrypto)
+        if let signingKey {
+            signingCMACContext = try AESCMAC.Context(key: signingKey)
+        }
+#endif
+    }
+
+    mutating func setEncryptionKeys(encryption: [UInt8]?, decryption: [UInt8]?) {
+        encryptionKey = encryption
+        decryptionKey = decryption
+    }
+
+    func sign(_ packet: [UInt8]) throws -> [UInt8] {
+        guard let signingKey else {
+            throw SMBCodecError.invalidValue("SMB packet signing requires a signing key")
+        }
+        var packet = packet
+        packet[16] |= UInt8(SMB2Flags.signed & 0xff)
+        for index in 48..<64 { packet[index] = 0 }
+        let signature: [UInt8]
+#if canImport(CryptoExtras) && !canImport(CommonCrypto)
+        if signingAlgorithm == .aesCMAC, let signingCMACContext {
+            signature = signingCMACContext.authenticationCode(message: packet)
+        } else {
+            signature = try SMBSessionSigning.signatureForNormalizedPacket(
+                algorithm: signingAlgorithm, key: signingKey, packet: packet, sender: .client
+            )
+        }
+#else
+        signature = try SMBSessionSigning.signatureForNormalizedPacket(
+            algorithm: signingAlgorithm, key: signingKey, packet: packet, sender: .client
+        )
+#endif
+        for index in 0..<16 { packet[48 + index] = signature[index] }
+        return packet
+    }
+
+    /// Takes the next transform nonce even when sealing then fails, so a nonce is never sent twice.
+    mutating func seal(
+        _ packet: [UInt8],
+        sessionId: UInt64
+    ) throws -> (header: SMB3TransformHeader, ciphertext: [UInt8]) {
+        guard let encryptionKey else { throw SMBCodecError.invalidValue("missing SMB encryption key") }
+        let nonceLength = encryptionAlgorithm.nonceLength
+        let nonce = Self.transformNonce(counter: transformNonceCounter, length: nonceLength)
+        transformNonceCounter += 1
+        var header = SMB3TransformHeader(
+            signature: Array(repeating: 0, count: 16),
+            nonce: nonce + Array(repeating: UInt8(0), count: 16 - nonceLength),
+            originalMessageSize: UInt32(packet.count),
+            flags: SMB3TransformHeader.encryptedFlag,
+            sessionId: sessionId
+        )
+        let sealed: (ciphertext: [UInt8], tag: [UInt8])
+        switch encryptionAlgorithm.mode {
+        case .ccm:
+            sealed = try AESCCM.seal(
+                key: encryptionKey,
+                nonce: nonce,
+                plaintext: packet,
+                authenticatedData: header.authenticatedData(),
+                tagLength: 16
+            )
+        case .gcm:
+            sealed = try SMBCrypto.aesGCMSeal(
+                key: encryptionKey,
+                nonce: nonce,
+                plaintext: packet,
+                authenticatedData: header.authenticatedData()
+            )
+        }
+        header.signature = sealed.tag
+        return (header, sealed.ciphertext)
+    }
+
+    func open(_ packet: [UInt8], sessionId: UInt64) throws -> (plaintext: [UInt8], sessionId: UInt64) {
+        guard let decryptionKey else { throw SMBCodecError.invalidValue("missing SMB decryption key") }
+        let header = try SMB3TransformHeader.decode(packet)
+        guard header.flags == SMB3TransformHeader.encryptedFlag else {
+            throw SMBCodecError.invalidValue("unsupported SMB3 transform flags")
+        }
+        guard header.sessionId != 0, header.sessionId == sessionId else {
+            throw SMBCodecError.invalidValue("SMB3 transform session id mismatch")
+        }
+        let ciphertext = Array(packet.dropFirst(SMB3TransformHeader.encodedSize))
+        guard UInt64(ciphertext.count) == UInt64(header.originalMessageSize) else {
+            throw SMBCodecError.invalidValue("SMB3 transform original message size mismatch")
+        }
+        let plaintext: [UInt8]
+        let nonce = Array(header.nonce.prefix(encryptionAlgorithm.nonceLength))
+        switch encryptionAlgorithm.mode {
+        case .ccm:
+            plaintext = try AESCCM.open(
+                key: decryptionKey,
+                nonce: nonce,
+                ciphertext: ciphertext,
+                authenticatedData: header.authenticatedData(),
+                tag: header.signature
+            )
+        case .gcm:
+            plaintext = try SMBCrypto.aesGCMOpen(
+                key: decryptionKey,
+                nonce: nonce,
+                ciphertext: ciphertext,
+                authenticatedData: header.authenticatedData(),
+                tag: header.signature
+            )
+        }
+        return (plaintext, header.sessionId)
+    }
+
+    func verify(
+        _ packet: [UInt8],
+        header: SMB2Header,
+        decryptedFromTransform: Bool
+    ) throws -> SMBVerifiedResponseProtection {
+        if decryptedFromTransform {
+            return .authenticatedEncryption
+        }
+        guard (header.flags & SMB2Flags.signed) != 0,
+              let signingKey else {
+            // Anonymous sessions have no signing key; preserve the existing session-wide
+            // exception. STATUS_PENDING may be unsigned; request-specific policies can still
+            // require authenticated protection for their final response.
+            return .unprotected
+        }
+        let expected = try SMBSessionSigning.signature(
+            algorithm: signingAlgorithm,
+            key: signingKey,
+            packet: packet,
+            sender: .server
+        )
+        guard AESCCM.constantTimeEqual(expected, header.signature) else {
+            throw SMBCodecError.invalidValue("SMB signature verification failed")
+        }
+        return .signature
+    }
+
+    static func transformNonce(counter value: UInt64, length: Int) -> [UInt8] {
+        precondition(length >= 8 && length <= 16)
+        let bytes = [
+            UInt8((value >> 56) & 0xff),
+            UInt8((value >> 48) & 0xff),
+            UInt8((value >> 40) & 0xff),
+            UInt8((value >> 32) & 0xff),
+            UInt8((value >> 24) & 0xff),
+            UInt8((value >> 16) & 0xff),
+            UInt8((value >> 8) & 0xff),
+            UInt8(value & 0xff)
+        ]
+        return bytes + Array(repeating: 0, count: length - bytes.count)
+    }
+
+    var signingKeyForTesting: [UInt8]? { signingKey }
+
+    var encryptionKeyLengthForTesting: Int? {
+        encryptionKey?.count == decryptionKey?.count ? encryptionKey?.count : nil
+    }
 }

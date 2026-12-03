@@ -2187,18 +2187,29 @@ final class SMBUnsentRequestActivationTests: XCTestCase {
             ("private func sendCancelWithoutGate(", "private func handleCancelSendFailure("),
             ("private func sendUnsigned(", "private func requireEncryptionKeyIfDemanded("),
             ("private func sendSigned(", "private func sendValidateNegotiateSigned("),
-            ("private func sendValidateNegotiateSigned(", "private func signedPacket("),
+            ("private func sendValidateNegotiateSigned(", "private func recordCleanupFullSendCompletion("),
             ("private func sendPlaintext(", "private func sendEncrypted("),
             ("private func sendEncrypted(", "private func terminalizeSendFailureBeforeCreditRefund("),
             ("private func reserveCredit(", "private func claimOrReserveCredit("),
             ("private func claimOrReserveCredit(", "private func reserveVariableCredit("),
             ("private func reserveVariableCredit(", "private func refundUnclaimedCredit(")
         ]
+        // The senders sign and seal through SMBSessionSecurityContext (issue 121).
+        let cryptoSource = try String(
+            contentsOf: projectRoot.appendingPathComponent("Sources/SMBee/SMBSessionCrypto.swift"),
+            encoding: .utf8
+        )
+        let cryptoMethodPairs = [
+            ("    func sign(_ packet: [UInt8])", "    mutating func seal("),
+            ("    mutating func seal(", "    func open(")
+        ]
         var hotPathSources: [Substring] = []
-        for (method, nextMethod) in methodPairs {
-            let start = try XCTUnwrap(source.range(of: method), "missing hot-path method \(method)")
-            let end = try XCTUnwrap(source.range(of: nextMethod, range: start.upperBound..<source.endIndex), "missing boundary \(nextMethod)")
-            hotPathSources.append(source[start.lowerBound..<end.lowerBound])
+        for (file, pairs) in [(source, methodPairs), (cryptoSource, cryptoMethodPairs)] {
+            for (method, nextMethod) in pairs {
+                let start = try XCTUnwrap(file.range(of: method), "missing hot-path method \(method)")
+                let end = try XCTUnwrap(file.range(of: nextMethod, range: start.upperBound..<file.endIndex), "missing boundary \(nextMethod)")
+                hotPathSources.append(file[start.lowerBound..<end.lowerBound])
+            }
         }
         let senderHotPathSource = hotPathSources.joined(separator: "\n")
         let taskInitializer = try NSRegularExpression(

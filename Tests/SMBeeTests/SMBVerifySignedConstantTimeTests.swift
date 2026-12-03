@@ -9,7 +9,8 @@ final class SMBVerifySignedConstantTimeTests: XCTestCase {
         let session = makeSession()
         let packet = try signedPacket()
 
-        try await session.verifySignedForTesting(packet)
+        let protection = try await session.verifyResponseProtectionForTesting(packet)
+        XCTAssertEqual(protection, .signature)
     }
 
     func testVerifySignedRejectsFirstMiddleAndLastSignatureByteChanges() async throws {
@@ -20,7 +21,7 @@ final class SMBVerifySignedConstantTimeTests: XCTestCase {
             var changed = signed
             changed[48 + index] ^= 0x01
             do {
-                try await session.verifySignedForTesting(changed)
+                _ = try await session.verifyResponseProtectionForTesting(changed)
                 XCTFail("expected the signature mutation at byte \(index) to fail")
             } catch {
                 XCTAssertEqual(
@@ -37,27 +38,19 @@ final class SMBVerifySignedConstantTimeTests: XCTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
+        // SMBSessionSecurityContext.verify is the only place that compares response signatures (issue 121).
         let source = try String(
-            contentsOf: repositoryRoot.appendingPathComponent("Sources/SMBee/SMBClient.swift"),
+            contentsOf: repositoryRoot.appendingPathComponent("Sources/SMBee/SMBSessionCrypto.swift"),
             encoding: .utf8
         )
-        // verifyResponseProtection is the reader's verifier; verifySigned is reached only through
-        // verifySignedForTesting. Both compare signatures, so both must use the constant-time primitive.
-        let verifiers = [
-            ("private func verifySigned(_ frame:", "func verifySignedForTesting"),
-            ("private func verifyResponseProtection(", "private func verifyTransformResponseSessionId(")
-        ]
-        for (startSignature, endSignature) in verifiers {
-            let verifierStart = try XCTUnwrap(source.range(of: startSignature), startSignature)
-            let verifierEnd = try XCTUnwrap(
-                source.range(of: endSignature, range: verifierStart.upperBound..<source.endIndex),
-                endSignature
-            )
-            let verifier = source[verifierStart.lowerBound..<verifierEnd.lowerBound]
+        let verifierStart = try XCTUnwrap(source.range(of: "    func verify(\n"))
+        let verifierEnd = try XCTUnwrap(
+            source.range(of: "    static func transformNonce(", range: verifierStart.upperBound..<source.endIndex)
+        )
+        let verifier = source[verifierStart.lowerBound..<verifierEnd.lowerBound]
 
-            XCTAssertTrue(verifier.contains("AESCCM.constantTimeEqual(expected, header.signature)"), startSignature)
-            XCTAssertFalse(verifier.contains("expected == header.signature"), startSignature)
-        }
+        XCTAssertTrue(verifier.contains("AESCCM.constantTimeEqual(expected, header.signature)"))
+        XCTAssertFalse(verifier.contains("expected == header.signature"))
     }
 
     private func makeSession() -> SMBSession {

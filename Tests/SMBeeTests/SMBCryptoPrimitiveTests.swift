@@ -237,11 +237,11 @@ final class SMBCryptoPrimitiveTests: XCTestCase, SMBeeTestHelpers {
 
     func testSMB3TransformNonceLengthMatchesEncryptionAlgorithmNonceSizes() {
         XCTAssertEqual(
-            SMBSession.transformNonce(counter: 0x0102_0304_0506_0708, length: 11),
+            SMBSessionSecurityContext.transformNonce(counter: 0x0102_0304_0506_0708, length: 11),
             hexBytes("0102030405060708000000")
         )
         XCTAssertEqual(
-            SMBSession.transformNonce(counter: 0x0102_0304_0506_0708, length: 12),
+            SMBSessionSecurityContext.transformNonce(counter: 0x0102_0304_0506_0708, length: 12),
             hexBytes("010203040506070800000000")
         )
     }

@@ -2410,6 +2410,127 @@ extension SMBeeTestHelpers {
         writeUInt32LE(maximalAccess, to: &response, at: 76)
         return response
     }
+
+    // These tests model a server with enough negotiated credits for one large request.
+    var negotiatedServerCredits: UInt32 { 64 }
+
+    func writeTemporaryFile(bytes: [UInt8]) throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("smbee-stream-upload-\(UUID().uuidString)")
+        try Data(bytes).write(to: url)
+        return url
+    }
+
+    func writePayload(from request: [UInt8]) throws -> [UInt8] {
+        let dataOffset = Int(readUInt16LE(request, at: 66))
+        let length = Int(readUInt32LE(request, at: 68))
+        guard dataOffset >= 0, dataOffset + length <= request.count else {
+            throw SMBCodecError.invalidValue("invalid WRITE payload bounds")
+        }
+        return Array(request[dataOffset..<(dataOffset + length)])
+    }
+
+    func smb2StatusResponse(status: UInt32, command: UInt16, messageId: UInt64, treeId: UInt32, credits: UInt16 = 1) throws -> [UInt8] {
+        try SMB2Header(status: status, command: command, credits: credits, messageId: messageId, treeId: treeId).encode()
+    }
+
+    func smb2EchoResponse(messageId: UInt64, credits: UInt16 = 1) throws -> [UInt8] {
+        var response = try SMB2Header(command: SMB2Commands.echo, credits: credits, messageId: messageId).encode()
+        response.append(contentsOf: [4, 0, 0, 0])
+        return response
+    }
+
+    func waitForOutboundFrameCount(_ expectedCount: Int, transport: ControlledReceiveTransport) async throws {
+        let eventClock = ManualSMBSleeper()
+        try await awaitWithTimeout("outbound frame count (expectedCount)") {
+            try await transport.waitForOutboundFrameCount(
+                atLeast: expectedCount,
+                timeout: .seconds(1),
+                sleeper: { try await eventClock.sleep(for: $0) }
+            )
+        }
+    }
+
+    func smb2CreateResponse(fileId: [UInt8], messageId: UInt64, treeId: UInt32, credits: UInt16 = 1) throws -> [UInt8] {
+        var response = try SMB2Header(command: SMB2Commands.create, credits: credits, messageId: messageId, treeId: treeId).encode()
+        response.append(contentsOf: Array(repeating: UInt8(0), count: 88))
+        writeUInt16LE(89, to: &response, at: 64)
+        response.replaceSubrange(128..<144, with: fileId)
+        return response
+    }
+
+    func smb2ReadResponse(
+        _ payload: [UInt8],
+        messageId: UInt64,
+        treeId: UInt32,
+        credits: UInt16 = 1,
+        sessionId: UInt64 = 0
+    ) throws -> [UInt8] {
+        var response = try SMB2Header(
+            command: SMB2Commands.read,
+            credits: credits,
+            messageId: messageId,
+            treeId: treeId,
+            sessionId: sessionId
+        ).encode()
+        response.append(contentsOf: Array(repeating: UInt8(0), count: 16))
+        writeUInt16LE(17, to: &response, at: 64)
+        response[66] = 80
+        writeUInt32LE(UInt32(payload.count), to: &response, at: 68)
+        response.append(contentsOf: payload)
+        return response
+    }
+
+    func smb2WriteResponse(
+        count: Int,
+        messageId: UInt64,
+        treeId: UInt32,
+        credits: UInt16 = 1,
+        sessionId: UInt64 = 0
+    ) throws -> [UInt8] {
+        var response = try SMB2Header(
+            command: SMB2Commands.write,
+            credits: credits,
+            messageId: messageId,
+            treeId: treeId,
+            sessionId: sessionId
+        ).encode()
+        response.append(contentsOf: Array(repeating: UInt8(0), count: 16))
+        writeUInt16LE(17, to: &response, at: 64)
+        writeUInt32LE(UInt32(count), to: &response, at: 68)
+        return response
+    }
+
+    func smb2QueryDirectoryResponse(entries: [[UInt8]], messageId: UInt64, treeId: UInt32) throws -> [UInt8] {
+        let payload = entries.flatMap { $0 }
+        var response = try SMB2Header(command: SMB2Commands.queryDirectory, messageId: messageId, treeId: treeId).encode()
+        response.append(contentsOf: Array(repeating: UInt8(0), count: 8))
+        writeUInt16LE(9, to: &response, at: 64)
+        writeUInt16LE(72, to: &response, at: 66)
+        writeUInt32LE(UInt32(payload.count), to: &response, at: 68)
+        response.append(contentsOf: payload)
+        return response
+    }
+
+    func framed(_ messages: [[UInt8]]) throws -> [UInt8] {
+        try messages.reduce(into: []) { result, message in
+            result.append(contentsOf: try DirectTCPFraming.frame(message))
+        }
+    }
+
+    func unframed(_ bytes: [UInt8]) throws -> [[UInt8]] {
+        var frames: [[UInt8]] = []
+        var cursor = 0
+        while cursor < bytes.count {
+            let length = try DirectTCPFraming.length(from: Array(bytes[cursor..<cursor + 4]))
+            let start = cursor + 4
+            let end = start + length
+            frames.append(Array(bytes[start..<end]))
+            cursor = end
+        }
+        return frames
+    }
+// swiftlint:disable:next file_length
 }
 
 /// Resumes an installed continuation with the first result; later results are dropped.

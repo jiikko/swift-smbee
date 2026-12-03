@@ -1,0 +1,2186 @@
+import Foundation
+import XCTest
+@testable import SMBee
+
+#if os(Linux)
+import Glibc
+#else
+import Darwin
+#endif
+
+#if canImport(Network)
+import Network
+#endif
+
+final class SMBTraceLogCapture: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [String] = []
+
+    var messages: [String] {
+        lock.withLock { storage }
+    }
+
+    func append(_ message: String) {
+        lock.withLock { storage.append(message) }
+    }
+}
+
+struct SMBTestTimeoutError: Error, CustomStringConvertible {
+    let label: String
+    let seconds: Double
+    var description: String { "test await '\(label)' timed out after \(seconds)s (likely wire-transaction ordering deadlock)" }
+}
+
+struct SMBTestEventWaitTimedOut: Error {}
+
+final class TransferProgressCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [SMBTransferProgress] = []
+
+    var snapshots: [SMBTransferProgress] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
+
+    func append(_ progress: SMBTransferProgress) {
+        lock.lock()
+        storage.append(progress)
+        lock.unlock()
+    }
+}
+
+final class AsyncChunkSupplierRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private let chunks: [[UInt8]]
+    private var nextChunkIndex = 0
+    private var requestedSizesStorage: [Int] = []
+
+    init(chunks: [[UInt8]]) {
+        self.chunks = chunks
+    }
+
+    var requestedSizes: [Int] {
+        lock.lock()
+        defer { lock.unlock() }
+        return requestedSizesStorage
+    }
+
+    @discardableResult
+    func recordRequest(maxLength: Int) -> Int {
+        lock.lock()
+        requestedSizesStorage.append(maxLength)
+        let callNumber = requestedSizesStorage.count
+        lock.unlock()
+        return callNumber
+    }
+
+    func nextChunk(maxLength: Int) -> [UInt8] {
+        lock.lock()
+        defer { lock.unlock() }
+        requestedSizesStorage.append(maxLength)
+        guard nextChunkIndex < chunks.count else { return [] }
+        defer { nextChunkIndex += 1 }
+        return chunks[nextChunkIndex]
+    }
+}
+
+final class PrefixChunkCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [[UInt8]] = []
+
+    func append(_ chunk: [UInt8]) {
+        lock.lock()
+        storage.append(chunk)
+        lock.unlock()
+    }
+
+    var chunks: [[UInt8]] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
+}
+
+final class SMBReceiveRegistrationGate: @unchecked Sendable {
+    private let entered = DispatchSemaphore(value: 0)
+    private let released = DispatchSemaphore(value: 0)
+
+    func blockBeforeRegistration() {
+        entered.signal()
+        released.wait()
+    }
+
+    func waitUntilEntered() {
+        _ = entered.wait(timeout: .now() + 5)
+    }
+
+    func release() {
+        released.signal()
+    }
+}
+
+final class POSIXAsyncCounter: @unchecked Sendable {
+    private struct Waiter {
+        let target: Int
+        let continuation: CheckedContinuation<Void, Never>
+    }
+
+    private let lock = NSLock()
+    private var value = 0
+    private var waiters: [Waiter] = []
+
+    func increment() {
+        lock.lock()
+        value += 1
+        var ready: [CheckedContinuation<Void, Never>] = []
+        var pending: [Waiter] = []
+        for waiter in waiters {
+            if waiter.target <= value {
+                ready.append(waiter.continuation)
+            } else {
+                pending.append(waiter)
+            }
+        }
+        waiters = pending
+        lock.unlock()
+
+        for continuation in ready {
+            continuation.resume()
+        }
+    }
+
+    func wait(until target: Int) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            lock.lock()
+            if value >= target {
+                lock.unlock()
+                continuation.resume()
+            } else {
+                waiters.append(Waiter(target: target, continuation: continuation))
+                lock.unlock()
+            }
+        }
+    }
+}
+
+final class BlockingReceiveTransport: SMBTransport, @unchecked Sendable {
+    private let receiveState = ReceiveState()
+
+    func connect(host: String, port: UInt16) async throws {
+        try Task.checkCancellation()
+        _ = host
+        _ = port
+    }
+
+    func send(_ bytes: [UInt8]) async throws {
+        try Task.checkCancellation()
+        _ = bytes
+    }
+
+    func receive(maxLength: Int) async throws -> [UInt8] {
+        try Task.checkCancellation()
+        _ = maxLength
+
+        return try await withTaskCancellationHandler {
+            try await receiveState.waitForCancellation()
+        } onCancel: {
+            receiveState.cancel()
+        }
+    }
+
+    func close() {
+        receiveState.cancel()
+    }
+}
+
+final class ScriptedBlockingReceiveTransport: SMBTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private let receiveState = ReceiveState()
+    private var inbound: [UInt8]
+    private var outboundStorage: [UInt8] = []
+    private var blocked = false
+    private var blockedWaiters: [CheckedContinuation<Void, Never>] = []
+    private var closeCountStorage = 0
+
+    init(inbound: [UInt8]) {
+        self.inbound = inbound
+    }
+
+    var didBlockAfterScript: Bool {
+        lock.withLock { blocked }
+    }
+
+    var outbound: [UInt8] {
+        lock.withLock { outboundStorage }
+    }
+
+    var closeCount: Int {
+        lock.withLock { closeCountStorage }
+    }
+
+    func waitUntilBlockedAfterScript() async {
+        await withCheckedContinuation { continuation in
+            lock.lock()
+            if blocked {
+                lock.unlock()
+                continuation.resume()
+            } else {
+                blockedWaiters.append(continuation)
+                lock.unlock()
+            }
+        }
+    }
+
+    func connect(host: String, port: UInt16) async throws {
+        try Task.checkCancellation()
+        _ = host
+        _ = port
+    }
+
+    func send(_ bytes: [UInt8]) async throws {
+        try Task.checkCancellation()
+        lock.withLock {
+            outboundStorage.append(contentsOf: bytes)
+        }
+    }
+
+    func receive(maxLength: Int) async throws -> [UInt8] {
+        try Task.checkCancellation()
+        let state = lock.withLock { () -> ([UInt8]?, [CheckedContinuation<Void, Never>]) in
+            guard !inbound.isEmpty else {
+                blocked = true
+                let waiters = blockedWaiters
+                blockedWaiters.removeAll()
+                return (nil, waiters)
+            }
+            let count = min(maxLength, inbound.count)
+            let chunk = Array(inbound.prefix(count))
+            inbound.removeFirst(count)
+            return (chunk, [])
+        }
+        for waiter in state.1 { waiter.resume() }
+        if let chunk = state.0 {
+            return chunk
+        }
+        return try await withTaskCancellationHandler {
+            try await receiveState.waitForCancellation()
+        } onCancel: {
+            receiveState.cancel()
+        }
+    }
+
+    func close() {
+        lock.withLock { closeCountStorage += 1 }
+        receiveState.cancel()
+    }
+}
+
+final class BlockingSendTransport: SMBTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var inbound: [UInt8]
+    private var sendContinuation: CheckedContinuation<Void, Error>?
+    private var firstSend = true
+    private var sendStarted = false
+    private var sendCancellationObserved = false
+    private var outboundStorage: [UInt8] = []
+    private var receiveContinuation: CheckedContinuation<[UInt8], Error>?
+    private var receiveLimit = 0
+
+    init(inbound: [UInt8]) {
+        self.inbound = inbound
+    }
+
+    var isSendStarted: Bool { lock.withLock { sendStarted } }
+    var didObserveSendCancellation: Bool { lock.withLock { sendCancellationObserved } }
+    var outbound: [UInt8] { lock.withLock { outboundStorage } }
+
+    func connect(host: String, port: UInt16) async throws {
+        _ = host
+        _ = port
+    }
+
+    func send(_ bytes: [UInt8]) async throws {
+        let shouldBlock = lock.withLock { () -> Bool in
+            sendStarted = true
+            if firstSend {
+                firstSend = false
+                return true
+            }
+            return false
+        }
+        if shouldBlock {
+            try await withCheckedThrowingContinuation { continuation in
+                lock.withLock { sendContinuation = continuation }
+            }
+            if Task.isCancelled {
+                lock.withLock { sendCancellationObserved = true }
+                throw CancellationError()
+            }
+        }
+        lock.withLock { outboundStorage.append(contentsOf: bytes) }
+    }
+
+    func releaseBlockedSend() {
+        let continuation = lock.withLock { () -> CheckedContinuation<Void, Error>? in
+            let continuation = sendContinuation
+            sendContinuation = nil
+            return continuation
+        }
+        continuation?.resume()
+    }
+
+    func appendInbound(_ bytes: [UInt8]) {
+        let result = lock.withLock { () -> (CheckedContinuation<[UInt8], Error>?, [UInt8]?) in
+            inbound.append(contentsOf: bytes)
+            let continuation = receiveContinuation
+            receiveContinuation = nil
+            guard let continuation else { return (nil, nil) }
+            let count = min(receiveLimit, inbound.count)
+            let chunk = Array(inbound.prefix(count))
+            inbound.removeFirst(count)
+            receiveLimit = 0
+            return (continuation, chunk)
+        }
+        if let continuation = result.0, let chunk = result.1 {
+            continuation.resume(returning: chunk)
+        }
+    }
+
+    func receive(maxLength: Int) async throws -> [UInt8] {
+        try Task.checkCancellation()
+        return try await withCheckedThrowingContinuation { continuation in
+            let chunk = lock.withLock { () -> [UInt8]? in
+                guard !inbound.isEmpty else {
+                    receiveContinuation = continuation
+                    receiveLimit = maxLength
+                    return nil
+                }
+                let count = min(maxLength, inbound.count)
+                let chunk = Array(inbound.prefix(count))
+                inbound.removeFirst(count)
+                return chunk
+            }
+            if let chunk {
+                continuation.resume(returning: chunk)
+            }
+        }
+    }
+
+    func close() {}
+}
+
+final class InterleavingPOSIXWriter: @unchecked Sendable {
+    private let lock = NSLock()
+    private let aRestGate = DispatchSemaphore(value: 0)
+    private let aRestCounter = POSIXAsyncCounter()
+    private let enqueueCounter = POSIXAsyncCounter()
+    private var didEnterARest = false
+    private var enqueueCount = 0
+    private var outboundStorage: [UInt8] = []
+
+    var outbound: [UInt8] { lock.withLock { outboundStorage } }
+    var isARestBlocked: Bool { lock.withLock { didEnterARest } }
+    var didEnqueueBothSends: Bool { lock.withLock { enqueueCount >= 2 } }
+
+    func markEnqueued() {
+        lock.withLock { enqueueCount += 1 }
+        enqueueCounter.increment()
+    }
+
+    func write(_ descriptor: Int32, _ bytes: [UInt8], _ offset: Int) -> Int {
+        _ = descriptor
+        if bytes == [1, 2, 3], offset == 0 {
+            lock.withLock { outboundStorage.append(1) }
+            return 1
+        }
+        if bytes == [1, 2, 3], offset == 1 {
+            lock.withLock { didEnterARest = true }
+            aRestCounter.increment()
+            aRestGate.wait()
+            lock.withLock { outboundStorage.append(contentsOf: [2, 3]) }
+            return 2
+        }
+        if bytes == [9, 9] {
+            lock.withLock {
+                outboundStorage.append(contentsOf: bytes[offset...])
+            }
+            return bytes.count - offset
+        }
+        lock.withLock { outboundStorage.append(contentsOf: bytes[offset...]) }
+        return bytes.count - offset
+    }
+
+    func releaseA() {
+        aRestGate.signal()
+    }
+
+    func waitForARest() async {
+        await aRestCounter.wait(until: 1)
+    }
+
+    func waitForEnqueues(_ count: Int) async {
+        await enqueueCounter.wait(until: count)
+    }
+}
+
+final class BlockingPOSIXWriter: @unchecked Sendable {
+    private let lock = NSLock()
+    private let gate = DispatchSemaphore(value: 0)
+    private let startedCounter = POSIXAsyncCounter()
+    private var started = false
+    private var callCountStorage = 0
+    private var outboundStorage: [UInt8] = []
+    private var descriptorsStorage: [Int32] = []
+    private var didBlockStorage = false
+
+    var isStarted: Bool { lock.withLock { started } }
+    var callCount: Int { lock.withLock { callCountStorage } }
+    var outbound: [UInt8] { lock.withLock { outboundStorage } }
+    var descriptors: [Int32] { lock.withLock { descriptorsStorage } }
+
+    func write(_ descriptor: Int32, _ bytes: [UInt8], _ offset: Int) -> Int {
+        lock.withLock {
+            started = true
+            callCountStorage += 1
+            descriptorsStorage.append(descriptor)
+        }
+        let shouldBlock = lock.withLock { () -> Bool in
+            guard offset == 0, !didBlockStorage else { return false }
+            didBlockStorage = true
+            return true
+        }
+        if shouldBlock {
+            lock.withLock { outboundStorage.append(bytes[0]) }
+            // Signal only after the partial byte is visible: waitForStart() callers assert
+            // on `outbound`, and incrementing earlier lets a slow runner observe an empty
+            // buffer between the signal and the append (observed on Linux CI).
+            startedCounter.increment()
+            gate.wait()
+            return 1
+        }
+        lock.withLock { outboundStorage.append(contentsOf: bytes[offset...]) }
+        startedCounter.increment()
+        return bytes.count - offset
+    }
+
+    func release() {
+        gate.signal()
+    }
+
+    func waitForStart() async {
+        await startedCounter.wait(until: 1)
+    }
+}
+
+final class BlockingPOSIXReader: @unchecked Sendable {
+    private let lock = NSLock()
+    private let gate = DispatchSemaphore(value: 0)
+    private let startedCounter = POSIXAsyncCounter()
+    private var callCountStorage = 0
+    private var descriptorsStorage: [Int32] = []
+
+    var callCount: Int { lock.withLock { callCountStorage } }
+    var descriptors: [Int32] { lock.withLock { descriptorsStorage } }
+
+    func read(_ descriptor: Int32, _ buffer: UnsafeMutableRawPointer?, _ maxLength: Int) -> Int {
+        lock.withLock {
+            callCountStorage += 1
+            descriptorsStorage.append(descriptor)
+        }
+        startedCounter.increment()
+        gate.wait()
+        guard maxLength > 0 else { return 0 }
+        buffer?.storeBytes(of: UInt8(1), as: UInt8.self)
+        return 1
+    }
+
+    func release() {
+        gate.signal()
+    }
+
+    func waitForStart() async {
+        await startedCounter.wait(until: 1)
+    }
+}
+
+/// Wraps the live send / recv / shutdown / close so a test can put a real syscall into a
+/// kernel-blocked state and see what the transport did around it (issues/073): whether the
+/// shutdown reached a syscall that was still inside the kernel, and whether the physical close
+/// waited until that syscall had returned.
+final class LivePOSIXSyscallProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var enteredStorage = 0
+    private var returnedStorage = 0
+    private var insideAtShutdownStorage: [Bool] = []
+    private var insideAtCloseStorage: [Bool] = []
+
+    /// (calls entered, whether one is still inside the syscall)
+    var snapshot: (entered: Int, inside: Bool) {
+        lock.withLock { (enteredStorage, enteredStorage > returnedStorage) }
+    }
+    var insideAtShutdown: [Bool] { lock.withLock { insideAtShutdownStorage } }
+    var insideAtClose: [Bool] { lock.withLock { insideAtCloseStorage } }
+
+    func write(_ descriptor: Int32, _ bytes: [UInt8], _ offset: Int) throws -> Int {
+        lock.withLock { enteredStorage += 1 }
+        defer { lock.withLock { returnedStorage += 1 } }
+        return try POSIXSocketTransport.liveWriter(descriptor, bytes, offset)
+    }
+
+    func read(_ descriptor: Int32, _ buffer: UnsafeMutableRawPointer?, _ maxLength: Int) -> Int {
+        lock.withLock { enteredStorage += 1 }
+        defer { lock.withLock { returnedStorage += 1 } }
+        return POSIXSocketTransport.liveReader(descriptor, buffer, maxLength)
+    }
+
+    func shutdown(_ descriptor: Int32) {
+        lock.withLock { insideAtShutdownStorage.append(enteredStorage > returnedStorage) }
+        POSIXSocketTransport.liveShutdown(descriptor)
+    }
+
+    func close(_ descriptor: Int32) {
+        lock.withLock { insideAtCloseStorage.append(enteredStorage > returnedStorage) }
+        POSIXSocketTransport.liveClose(descriptor)
+    }
+}
+
+final class POSIXSendEnqueueRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private let counter = POSIXAsyncCounter()
+    private var countStorage = 0
+
+    var count: Int { lock.withLock { countStorage } }
+
+    func mark() {
+        lock.withLock { countStorage += 1 }
+        counter.increment()
+    }
+
+    func waitForCount(_ count: Int) async {
+        await counter.wait(until: count)
+    }
+}
+
+final class FailingPOSIXWriter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var callCountStorage = 0
+
+    var callCount: Int { lock.withLock { callCountStorage } }
+
+    func write(_ descriptor: Int32, _ bytes: [UInt8], _ offset: Int) throws -> Int {
+        _ = descriptor
+        _ = bytes
+        _ = offset
+        let callCount = lock.withLock { () -> Int in
+            callCountStorage += 1
+            return callCountStorage
+        }
+        if callCount == 1 {
+            return 1
+        }
+        throw SMBTransportError.socketFailure("injected send failure")
+    }
+}
+
+final class EINTRPOSIXWriter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var callCountStorage = 0
+
+    var callCount: Int { lock.withLock { callCountStorage } }
+
+    func write(_ descriptor: Int32, _ bytes: [UInt8], _ offset: Int) -> Int {
+        _ = descriptor
+        let callCount = lock.withLock { () -> Int in
+            callCountStorage += 1
+            return callCountStorage
+        }
+        if callCount == 1 {
+            setPOSIXErrno(EINTR)
+            return -1
+        }
+        return bytes.count - offset
+    }
+}
+
+func setPOSIXErrno(_ value: Int32) {
+#if os(Linux)
+    Glibc.errno = value
+#else
+    Darwin.errno = value
+#endif
+}
+
+enum POSIXLifecycleOperation: Equatable {
+    case shutdown
+    case close
+}
+
+struct POSIXLifecycleEvent: Equatable {
+    let operation: POSIXLifecycleOperation
+    let descriptor: Int32
+}
+
+final class POSIXLifecycleRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private let shutdownCounter = POSIXAsyncCounter()
+    private let closeCounter = POSIXAsyncCounter()
+    private var shutdownCountStorage = 0
+    private var closeCountStorage = 0
+    private var eventsStorage: [POSIXLifecycleEvent] = []
+
+    var shutdownCount: Int { lock.withLock { shutdownCountStorage } }
+    var closeCount: Int { lock.withLock { closeCountStorage } }
+    var events: [POSIXLifecycleEvent] { lock.withLock { eventsStorage } }
+
+    func shutdown(_ descriptor: Int32) {
+        lock.withLock {
+            shutdownCountStorage += 1
+            eventsStorage.append(POSIXLifecycleEvent(operation: .shutdown, descriptor: descriptor))
+        }
+        shutdownCounter.increment()
+    }
+
+    func close(_ descriptor: Int32) {
+        lock.withLock {
+            closeCountStorage += 1
+            eventsStorage.append(POSIXLifecycleEvent(operation: .close, descriptor: descriptor))
+        }
+        closeCounter.increment()
+    }
+
+    func waitForClose() async {
+        await closeCounter.wait(until: 1)
+    }
+
+    func waitForShutdown() async {
+        await shutdownCounter.wait(until: 1)
+    }
+}
+
+struct POSIXConnectFakeSocketOption: Equatable {
+    let level: Int32
+    let option: Int32
+    let value: Int32?
+    let length: socklen_t
+}
+
+enum POSIXConnectFakeEvent: Equatable {
+    case connect(result: Int32, errno: Int32)
+    case connectReady
+    case setSocketOption(POSIXConnectFakeSocketOption)
+    case connectReturned
+    case pollStarted
+    case shutdown
+    case pollReturned
+    case restoreStarted
+    case restoreReturned
+    case close
+}
+
+final class POSIXConnectFakeEventRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [POSIXConnectFakeEvent] = []
+
+    var events: [POSIXConnectFakeEvent] { lock.withLock { storage } }
+
+    func append(_ event: POSIXConnectFakeEvent) {
+        lock.withLock { storage.append(event) }
+    }
+}
+
+struct POSIXConnectFakePollStep {
+    let result: Int32
+    let errno: Int32
+    let revents: Int16
+    let clockAdvance: Duration
+
+    init(
+        result: Int32,
+        errno: Int32 = 0,
+        revents: Int16 = 0,
+        clockAdvance: Duration = .zero
+    ) {
+        self.result = result
+        self.errno = errno
+        self.revents = revents
+        self.clockAdvance = clockAdvance
+    }
+}
+
+final class POSIXConnectSyscallFake: @unchecked Sendable {
+    let descriptor: Int32 = 73
+    let originalFlags: Int32 = 0
+    let events = POSIXConnectFakeEventRecorder()
+    let syscallEvents = POSIXConnectFakeEventRecorder()
+
+    private let lock = NSLock()
+    private let pollCondition = NSCondition()
+    private let restoreCondition = NSCondition()
+    private let pollStartCounter = POSIXAsyncCounter()
+    private let restoreStartCounter = POSIXAsyncCounter()
+    private var nowStorage = ContinuousClock().now
+    private var connectResults: [POSIXSocketCallResult<Int32>]
+    private var pollSteps: [POSIXConnectFakePollStep]
+    private var socketErrors: [POSIXSocketCallResult<Int32>]
+    private var restoreResult: POSIXSocketCallResult<Int32>
+    private var shouldBlockPoll = false
+    private var shouldBlockRestore = false
+    private var releasePoll = false
+    private var releaseRestore = false
+    private var pollTimeoutStorage: [Int32] = []
+    private var connectCountStorage = 0
+    private var getSocketErrorCountStorage = 0
+    private var restoreCountStorage = 0
+    private var socketOptionCallsStorage: [POSIXConnectFakeSocketOption] = []
+    private var failedSocketOptionCountStorage = 0
+    private let failingSocketOption: Int32?
+    private let socketOptionFailureErrno: Int32
+
+    init(
+        connectResults: [POSIXSocketCallResult<Int32>] = [POSIXSocketCallResult(-1, errno: EINPROGRESS)],
+        pollSteps: [POSIXConnectFakePollStep] = [
+            POSIXConnectFakePollStep(result: 1, revents: Int16(POLLOUT))
+        ],
+        socketErrors: [POSIXSocketCallResult<Int32>] = [POSIXSocketCallResult(0)],
+        restoreResult: POSIXSocketCallResult<Int32> = POSIXSocketCallResult(0),
+        failingSocketOption: Int32? = nil,
+        socketOptionFailureErrno: Int32 = EINVAL,
+        blockPoll: Bool = false,
+        blockRestore: Bool = false
+    ) {
+        self.connectResults = connectResults
+        self.pollSteps = pollSteps
+        self.socketErrors = socketErrors
+        self.restoreResult = restoreResult
+        self.failingSocketOption = failingSocketOption
+        self.socketOptionFailureErrno = socketOptionFailureErrno
+        self.shouldBlockPoll = blockPoll
+        self.shouldBlockRestore = blockRestore
+    }
+
+    var pollTimeouts: [Int32] { lock.withLock { pollTimeoutStorage } }
+    var connectCount: Int { lock.withLock { connectCountStorage } }
+    var getSocketErrorCount: Int { lock.withLock { getSocketErrorCountStorage } }
+    var restoreCount: Int { lock.withLock { restoreCountStorage } }
+    var socketOptionCalls: [POSIXConnectFakeSocketOption] { lock.withLock { socketOptionCallsStorage } }
+    var failedSocketOptionCount: Int { lock.withLock { failedSocketOptionCountStorage } }
+
+    private func validateDescriptor(_ actual: Int32, operation: String) -> Bool {
+        guard actual == descriptor else {
+            XCTFail("\(operation) used descriptor \(actual), expected \(descriptor)")
+            return false
+        }
+        return true
+    }
+
+    var syscalls: POSIXSocketSyscalls {
+        POSIXSocketSyscalls(
+            socket: { [self] _, _, _ in POSIXSocketCallResult(descriptor) },
+            connect: { [self] actualDescriptor, _, _ in
+                guard validateDescriptor(actualDescriptor, operation: "connect") else {
+                    return POSIXSocketCallResult<Int32>(-1, errno: EIO)
+                }
+                let result = lock.withLock {
+                    connectCountStorage += 1
+                    guard !connectResults.isEmpty else {
+                        XCTFail("connectResults script exhausted")
+                        return POSIXSocketCallResult<Int32>(-1, errno: EIO)
+                    }
+                    return connectResults.removeFirst()
+                }
+                syscallEvents.append(.connect(result: result.value, errno: result.errno))
+                return result
+            },
+            fcntl: { [self] actualDescriptor, command, value in
+                guard validateDescriptor(actualDescriptor, operation: "fcntl") else {
+                    return POSIXSocketCallResult<Int32>(-1, errno: EIO)
+                }
+                if command == F_GETFL { return POSIXSocketCallResult(originalFlags) }
+                guard command == F_SETFL else {
+                    XCTFail("fcntl used command \(command), expected F_GETFL or F_SETFL")
+                    return POSIXSocketCallResult<Int32>(-1, errno: EIO)
+                }
+                if value != originalFlags { return POSIXSocketCallResult(0) }
+
+                lock.withLock { restoreCountStorage += 1 }
+                events.append(.restoreStarted)
+                restoreStartCounter.increment()
+                restoreCondition.lock()
+                while shouldBlockRestore && !releaseRestore {
+                    restoreCondition.wait()
+                }
+                restoreCondition.unlock()
+                events.append(.restoreReturned)
+                if restoreResult.value >= 0 {
+                    syscallEvents.append(.connectReady)
+                }
+                return restoreResult
+            },
+            poll: { [self] actualDescriptor, requestedEvents, timeout in
+                guard validateDescriptor(actualDescriptor, operation: "poll") else {
+                    return POSIXSocketCallResult(
+                        POSIXSocketPollValue(result: -1, revents: 0),
+                        errno: EIO
+                    )
+                }
+                guard requestedEvents == Int16(POLLOUT) else {
+                    XCTFail("poll requested events \(requestedEvents), expected POLLOUT")
+                    return POSIXSocketCallResult(
+                        POSIXSocketPollValue(result: -1, revents: 0),
+                        errno: EIO
+                    )
+                }
+                let step = lock.withLock { () -> POSIXConnectFakePollStep in
+                    pollTimeoutStorage.append(timeout)
+                    guard !pollSteps.isEmpty else {
+                        XCTFail("pollSteps script exhausted")
+                        return POSIXConnectFakePollStep(result: -1, errno: EIO)
+                    }
+                    return pollSteps.removeFirst()
+                }
+                events.append(.pollStarted)
+                pollStartCounter.increment()
+                pollCondition.lock()
+                while shouldBlockPoll && !releasePoll {
+                    pollCondition.wait()
+                }
+                pollCondition.unlock()
+                lock.withLock { nowStorage = nowStorage.advanced(by: step.clockAdvance) }
+                events.append(.pollReturned)
+                return POSIXSocketCallResult(
+                    POSIXSocketPollValue(result: step.result, revents: step.revents),
+                    errno: step.errno
+                )
+            },
+            getSocketError: { [self] actualDescriptor in
+                guard validateDescriptor(actualDescriptor, operation: "getsockopt(SO_ERROR)") else {
+                    return POSIXSocketCallResult(
+                        POSIXSocketErrorValue(result: -1, socketError: 0),
+                        errno: EIO
+                    )
+                }
+                return lock.withLock {
+                    getSocketErrorCountStorage += 1
+                    guard !socketErrors.isEmpty else {
+                        XCTFail("socketErrors script exhausted")
+                        return POSIXSocketCallResult(
+                            POSIXSocketErrorValue(result: -1, socketError: 0),
+                            errno: EIO
+                        )
+                    }
+                    let entry = socketErrors.removeFirst()
+                    return POSIXSocketCallResult(
+                        POSIXSocketErrorValue(
+                            result: entry.errno == 0 ? 0 : -1,
+                            socketError: entry.value
+                        ),
+                        errno: entry.errno
+                    )
+                }
+            },
+            setSocketOption: { [self] actualDescriptor, level, option, value, length in
+                guard validateDescriptor(actualDescriptor, operation: "setsockopt") else {
+                    return POSIXSocketCallResult<Int32>(-1, errno: EIO)
+                }
+                let call = POSIXConnectFakeSocketOption(
+                    level: level,
+                    option: option,
+                    value: value?.load(as: Int32.self),
+                    length: length
+                )
+                lock.withLock { socketOptionCallsStorage.append(call) }
+                syscallEvents.append(.setSocketOption(call))
+                if let failingSocketOption, option == failingSocketOption {
+                    lock.withLock { failedSocketOptionCountStorage += 1 }
+                    return POSIXSocketCallResult<Int32>(-1, errno: socketOptionFailureErrno)
+                }
+                return POSIXSocketCallResult(0)
+            },
+            now: { [self] in lock.withLock { nowStorage } }
+        )
+    }
+
+    func shutdown(_ descriptor: Int32) {
+        XCTAssertEqual(descriptor, self.descriptor)
+        events.append(.shutdown)
+    }
+
+    func close(_ descriptor: Int32) {
+        XCTAssertEqual(descriptor, self.descriptor)
+        events.append(.close)
+    }
+
+    func waitForPollStart() async {
+        await pollStartCounter.wait(until: 1)
+    }
+
+    func waitForRestoreStart() async {
+        await restoreStartCounter.wait(until: 1)
+    }
+
+    func unblockPoll() {
+        pollCondition.lock()
+        releasePoll = true
+        pollCondition.broadcast()
+        pollCondition.unlock()
+    }
+
+    func unblockRestore() {
+        restoreCondition.lock()
+        releaseRestore = true
+        restoreCondition.broadcast()
+        restoreCondition.unlock()
+    }
+}
+
+final class FailingReceiveTransport: SMBTransport, @unchecked Sendable {
+    let failure: Error
+
+    init(failure: Error) {
+        self.failure = failure
+    }
+
+    func connect(host: String, port: UInt16) async throws {
+        try Task.checkCancellation()
+        _ = host
+        _ = port
+    }
+
+    func send(_ bytes: [UInt8]) async throws {
+        try Task.checkCancellation()
+        _ = bytes
+    }
+
+    func receive(maxLength: Int) async throws -> [UInt8] {
+        try Task.checkCancellation()
+        _ = maxLength
+        throw failure
+    }
+
+    func close() {}
+}
+
+final class FailingSendTransport: SMBTransport, @unchecked Sendable {
+    let failure: Error
+    // Recorded so tests can prove the session actually closed the transport (not just
+    // failed the pending requests) after a non-cancellation send failure.
+    private let lock = NSLock()
+    private var closeCallCount = 0
+
+    var closeCount: Int { lock.withLock { closeCallCount } }
+
+    init(failure: Error) {
+        self.failure = failure
+    }
+
+    func connect(host: String, port: UInt16) async throws {
+        try Task.checkCancellation()
+        _ = host
+        _ = port
+    }
+
+    func send(_ bytes: [UInt8]) async throws {
+        try Task.checkCancellation()
+        _ = bytes
+        throw failure
+    }
+
+    func receive(maxLength: Int) async throws -> [UInt8] {
+        try Task.checkCancellation()
+        _ = maxLength
+        return []
+    }
+
+    func close() {
+        lock.withLock { closeCallCount += 1 }
+    }
+}
+
+final class FailingConnectTransport: SMBTransport, @unchecked Sendable {
+    let failure: Error
+
+    init(failure: Error) {
+        self.failure = failure
+    }
+
+    func connect(host: String, port: UInt16) async throws {
+        try Task.checkCancellation()
+        _ = host
+        _ = port
+        throw failure
+    }
+
+    func send(_ bytes: [UInt8]) async throws {
+        try Task.checkCancellation()
+        _ = bytes
+    }
+
+    func receive(maxLength: Int) async throws -> [UInt8] {
+        try Task.checkCancellation()
+        _ = maxLength
+        return []
+    }
+
+    func close() {}
+}
+
+actor ChangeNotifyEventAccumulator {
+    private(set) var sawOverflow = false
+    private var changeNames: [String] = []
+
+    func record(_ event: SMBChangeNotifyEvent) {
+        switch event {
+        case .overflow:
+            sawOverflow = true
+        case .changes(let changes):
+            changeNames.append(contentsOf: changes.map(\.name))
+        }
+    }
+
+    func containsChange(named name: String) -> Bool {
+        changeNames.contains(name)
+    }
+}
+
+final class TransportFactorySequence: @unchecked Sendable {
+    private let lock = NSLock()
+    private var transports: [SMBTransport]
+    private(set) var makeCount = 0
+
+    init(_ transports: [SMBTransport]) {
+        self.transports = transports
+    }
+
+    func make() -> SMBTransport {
+        lock.lock()
+        defer { lock.unlock() }
+        makeCount += 1
+        return transports.removeFirst()
+    }
+}
+
+final class ControlledReceiveTransport: SMBTransport, @unchecked Sendable {
+    private struct PendingReceive {
+        let id: UUID
+        var maxLength: Int
+        var continuation: CheckedContinuation<[UInt8], Error>
+    }
+
+    private struct ReceiveCountWaiter {
+        let target: Int
+        let continuation: CheckedContinuation<Void, Error>
+        var timeoutTask: Task<Void, Never>?
+    }
+
+    private struct PendingSend {
+        let id: UUID
+        let bytes: [UInt8]
+        let continuation: CheckedContinuation<Void, Error>
+    }
+
+    private enum WaitEvent {
+        case sendAttempt(Int)
+        case outboundFrames(Int)
+        case blockedSendCount(Int)
+        case receiveBlocked
+    }
+
+    private let lock = NSLock()
+    private var inbound: [UInt8] = []
+    private var pending: PendingReceive?
+    private var outboundStorage: [UInt8] = []
+    private var closeCountStorage = 0
+    private var receiveCountStorage = 0
+    private var sendAttemptCountStorage = 0
+    private var outboundFrameCountStorage = 0
+    private var activeReceiveCountStorage = 0
+    private var maxConcurrentReceiveCountStorage = 0
+    private var receiveCountWaiters: [UUID: ReceiveCountWaiter] = [:]
+    private var receiveBlockedWaiters: [UUID: ReceiveCountWaiter] = [:]
+    private var sendAttemptWaiters: [UUID: ReceiveCountWaiter] = [:]
+    private var outboundFrameWaiters: [UUID: ReceiveCountWaiter] = [:]
+    private var blockedSendCountWaiters: [UUID: ReceiveCountWaiter] = [:]
+    private var blockedSends: [PendingSend] = []
+    private var blockNextSendCount = 0
+    private var isInputFinished = false
+    private var isClosed = false
+
+    var outbound: [UInt8] {
+        lock.lock()
+        defer { lock.unlock() }
+        return outboundStorage
+    }
+
+    var closeCount: Int {
+        lock.withLock { closeCountStorage }
+    }
+
+    var receiveCount: Int {
+        lock.withLock { receiveCountStorage }
+    }
+
+    var maxConcurrentReceiveCount: Int {
+        lock.withLock { maxConcurrentReceiveCountStorage }
+    }
+
+    var activeReceiveCount: Int {
+        lock.withLock { activeReceiveCountStorage }
+    }
+
+    var sendAttemptCount: Int {
+        lock.withLock { sendAttemptCountStorage }
+    }
+
+    var blockedSendCount: Int {
+        lock.withLock { blockedSends.count }
+    }
+
+    var hasPendingReceive: Bool {
+        lock.withLock { pending != nil }
+    }
+
+    var firstBlockedSendBytes: [UInt8]? {
+        lock.withLock { blockedSends.first?.bytes }
+    }
+
+    func connect(host: String, port: UInt16) async throws {
+        try Task.checkCancellation()
+        _ = host
+        _ = port
+        try lock.withLock {
+            guard !isClosed else { throw SMBTransportError.connectionClosed }
+        }
+    }
+
+    func send(_ bytes: [UInt8]) async throws {
+        try Task.checkCancellation()
+        let sendID = UUID()
+        let shouldBlock = try lock.withLock { () throws -> Bool in
+            guard !isClosed else { throw SMBTransportError.connectionClosed }
+            sendAttemptCountStorage += 1
+            if blockNextSendCount > 0 {
+                blockNextSendCount -= 1
+                return true
+            }
+            return false
+        }
+        signalSatisfiedSendAttemptWaiters()
+        if shouldBlock {
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { continuation in
+                    let failure: Error? = lock.withLock {
+                        if Task.isCancelled { return CancellationError() }
+                        if isClosed { return SMBTransportError.connectionClosed }
+                        blockedSends.append(PendingSend(id: sendID, bytes: bytes, continuation: continuation))
+                        return nil
+                    }
+                    if let failure {
+                        continuation.resume(throwing: failure)
+                    } else {
+                        signalSatisfiedBlockedSendCountWaiters()
+                    }
+                }
+            } onCancel: {
+                self.cancelBlockedSend(id: sendID)
+            }
+            try Task.checkCancellation()
+        }
+        try lock.withLock {
+            guard !isClosed else { throw SMBTransportError.connectionClosed }
+            outboundStorage.append(contentsOf: bytes)
+            outboundFrameCountStorage += 1
+        }
+        signalSatisfiedOutboundFrameWaiters()
+    }
+
+    func blockNextSend() {
+        lock.withLock { blockNextSendCount += 1 }
+    }
+
+    func releaseBlockedSend() {
+        let send = lock.withLock { blockedSends.isEmpty ? nil : blockedSends.removeFirst() }
+        send?.continuation.resume()
+    }
+
+    func waitForSendAttemptCount(
+        atLeast target: Int,
+        timeout: Duration,
+        sleeper: @escaping @Sendable (Duration) async throws -> Void
+    ) async throws {
+        try await waitForEvent(
+            event: .sendAttempt(target),
+            timeout: timeout,
+            sleeper: sleeper,
+            timeoutHandler: { self.timeoutSendAttemptWaiter(id: $0) },
+            cancelHandler: { self.cancelSendAttemptWaiter(id: $0) }
+        )
+    }
+
+    func waitForOutboundFrameCount(
+        atLeast target: Int,
+        timeout: Duration,
+        sleeper: @escaping @Sendable (Duration) async throws -> Void
+    ) async throws {
+        try await waitForEvent(
+            event: .outboundFrames(target),
+            timeout: timeout,
+            sleeper: sleeper,
+            timeoutHandler: { self.timeoutOutboundFrameWaiter(id: $0) },
+            cancelHandler: { self.cancelOutboundFrameWaiter(id: $0) }
+        )
+    }
+
+    /// Unlike the attempt counter, this event fires only after `blockedSends` owns the send continuation.
+    func waitForBlockedSendCount(
+        atLeast target: Int,
+        timeout: Duration,
+        sleeper: @escaping @Sendable (Duration) async throws -> Void
+    ) async throws {
+        try await waitForEvent(
+            event: .blockedSendCount(target),
+            timeout: timeout,
+            sleeper: sleeper,
+            timeoutHandler: { self.timeoutBlockedSendCountWaiter(id: $0) },
+            cancelHandler: { self.cancelBlockedSendCountWaiter(id: $0) }
+        )
+    }
+
+    func receive(maxLength: Int) async throws -> [UInt8] {
+        try Task.checkCancellation()
+        let receiveID = UUID()
+        lock.withLock {
+            receiveCountStorage += 1
+            activeReceiveCountStorage += 1
+            maxConcurrentReceiveCountStorage = max(maxConcurrentReceiveCountStorage, activeReceiveCountStorage)
+        }
+        signalSatisfiedReceiveCountWaiters()
+        defer { lock.withLock { activeReceiveCountStorage -= 1 } }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let chunk: [UInt8]?
+                let closed: Bool
+                let alreadyPending: Bool
+                let cancelled: Bool
+                let didBlock: Bool
+
+                lock.lock()
+                if Task.isCancelled {
+                    closed = false
+                    chunk = nil
+                    alreadyPending = false
+                    cancelled = true
+                    didBlock = false
+                } else if isClosed {
+                    closed = true
+                    chunk = nil
+                    alreadyPending = false
+                    cancelled = false
+                    didBlock = false
+                } else if let pending {
+                    closed = false
+                    chunk = nil
+                    alreadyPending = pending.id != receiveID
+                    cancelled = false
+                    didBlock = false
+                } else if inbound.isEmpty {
+                    closed = false
+                    chunk = isInputFinished ? [] : nil
+                    alreadyPending = false
+                    cancelled = false
+                    if chunk == nil {
+                        pending = PendingReceive(id: receiveID, maxLength: maxLength, continuation: continuation)
+                        didBlock = true
+                    } else {
+                        didBlock = false
+                    }
+                } else {
+                    closed = false
+                    alreadyPending = false
+                    cancelled = false
+                    didBlock = false
+                    let count = min(maxLength, inbound.count)
+                    chunk = Array(inbound.prefix(count))
+                    inbound.removeFirst(count)
+                }
+                lock.unlock()
+
+                if didBlock { signalReceiveBlockedWaiters() }
+
+                if cancelled {
+                    continuation.resume(throwing: CancellationError())
+                } else if closed {
+                    continuation.resume(throwing: SMBTransportError.connectionClosed)
+                } else if alreadyPending {
+                    continuation.resume(throwing: SMBCodecError.invalidValue("concurrent receive on one-reader test transport"))
+                } else if let chunk {
+                    continuation.resume(returning: chunk)
+                }
+            }
+        } onCancel: {
+            self.cancelPendingReceive(id: receiveID)
+        }
+    }
+
+    func enqueueInbound(_ bytes: [UInt8]) {
+        let pendingReceive: PendingReceive?
+        let chunk: [UInt8]?
+
+        lock.lock()
+        inbound.append(contentsOf: bytes)
+        if let pending {
+            let count = min(pending.maxLength, inbound.count)
+            chunk = Array(inbound.prefix(count))
+            inbound.removeFirst(count)
+            pendingReceive = pending
+            self.pending = nil
+        } else {
+            chunk = nil
+            pendingReceive = nil
+        }
+        lock.unlock()
+
+        if let pendingReceive, let chunk {
+            pendingReceive.continuation.resume(returning: chunk)
+        }
+    }
+
+    func close() {
+        let teardown = lock.withLock { () -> (PendingReceive?, [PendingSend]) in
+            closeCountStorage += 1
+            isClosed = true
+            let receive = pending
+            pending = nil
+            let sends = blockedSends
+            blockedSends.removeAll()
+            return (receive, sends)
+        }
+        teardown.0?.continuation.resume(throwing: SMBTransportError.connectionClosed)
+        teardown.1.forEach { $0.continuation.resume(throwing: SMBTransportError.connectionClosed) }
+        drainReceiveCountWaiters(error: SMBTransportError.connectionClosed)
+        drainSendAttemptWaiters(error: SMBTransportError.connectionClosed)
+        drainOutboundFrameWaiters(error: SMBTransportError.connectionClosed)
+        drainBlockedSendCountWaiters(error: SMBTransportError.connectionClosed)
+        drainReceiveBlockedWaiters(error: SMBTransportError.connectionClosed)
+    }
+
+    func reset() {
+        let pendingReceive = lock.withLock { () -> (PendingReceive?, [PendingSend]) in
+            let result = pending
+            pending = nil
+            inbound.removeAll()
+            outboundStorage.removeAll()
+            closeCountStorage = 0
+            receiveCountStorage = 0
+            maxConcurrentReceiveCountStorage = 0
+            sendAttemptCountStorage = 0
+            outboundFrameCountStorage = 0
+            blockNextSendCount = 0
+            isInputFinished = false
+            isClosed = false
+            let sends = blockedSends
+            blockedSends.removeAll()
+            return (result, sends)
+        }
+        pendingReceive.0?.continuation.resume(throwing: CancellationError())
+        pendingReceive.1.forEach { $0.continuation.resume(throwing: CancellationError()) }
+        drainReceiveCountWaiters(error: CancellationError())
+        drainSendAttemptWaiters(error: CancellationError())
+        drainOutboundFrameWaiters(error: CancellationError())
+        drainBlockedSendCountWaiters(error: CancellationError())
+        drainReceiveBlockedWaiters(error: CancellationError())
+    }
+
+    func finishInput() {
+        let receive = lock.withLock { () -> PendingReceive? in
+            isInputFinished = true
+            guard inbound.isEmpty else { return nil }
+            defer { pending = nil }
+            return pending
+        }
+        receive?.continuation.resume(returning: [])
+    }
+
+    func waitForReceiveCount(
+        atLeast target: Int,
+        timeout: Duration,
+        sleeper: @escaping @Sendable (Duration) async throws -> Void
+    ) async throws {
+        let waiterID = UUID()
+        try await withTaskCancellationHandler(operation: {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                lock.lock()
+                if Task.isCancelled {
+                    lock.unlock()
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                if receiveCountStorage >= target {
+                    lock.unlock()
+                    continuation.resume()
+                    return
+                }
+                if isClosed {
+                    lock.unlock()
+                    continuation.resume(throwing: SMBTransportError.connectionClosed)
+                    return
+                }
+                receiveCountWaiters[waiterID] = ReceiveCountWaiter(target: target, continuation: continuation)
+                lock.unlock()
+
+                let timeoutTask = Task { [weak self] in
+                    do {
+                        try await sleeper(timeout)
+                    } catch {
+                        return
+                    }
+                    self?.timeoutReceiveCountWaiter(id: waiterID)
+                }
+                lock.lock()
+                if var waiter = receiveCountWaiters[waiterID] {
+                    waiter.timeoutTask = timeoutTask
+                    receiveCountWaiters[waiterID] = waiter
+                    lock.unlock()
+                } else {
+                    lock.unlock()
+                    timeoutTask.cancel()
+                }
+            }
+        }, onCancel: {
+            self.cancelReceiveCountWaiter(id: waiterID)
+        })
+    }
+
+    func waitUntilReceiveIsBlocked(
+        timeout: Duration,
+        sleeper: @escaping @Sendable (Duration) async throws -> Void
+    ) async throws {
+        try await waitForEvent(
+            event: .receiveBlocked,
+            timeout: timeout,
+            sleeper: sleeper,
+            timeoutHandler: { self.timeoutReceiveBlockedWaiter(id: $0) },
+            cancelHandler: { self.cancelReceiveBlockedWaiter(id: $0) }
+        )
+    }
+
+    private func cancelPendingReceive(id: UUID) {
+        let pendingReceive = lock.withLock { () -> PendingReceive? in
+            guard pending?.id == id else { return nil }
+            defer { pending = nil }
+            return pending
+        }
+        pendingReceive?.continuation.resume(throwing: CancellationError())
+    }
+
+    private func signalSatisfiedReceiveCountWaiters() {
+        let satisfied = lock.withLock { () -> [ReceiveCountWaiter] in
+            let ids = receiveCountWaiters.filter { receiveCountStorage >= $0.value.target }.map(\.key)
+            return ids.compactMap { receiveCountWaiters.removeValue(forKey: $0) }
+        }
+        for waiter in satisfied {
+            waiter.timeoutTask?.cancel()
+            waiter.continuation.resume()
+        }
+    }
+
+    private func timeoutReceiveCountWaiter(id: UUID) {
+        let waiter = lock.withLock { receiveCountWaiters.removeValue(forKey: id) }
+        waiter?.continuation.resume(throwing: SMBTestEventWaitTimedOut())
+    }
+
+    private func cancelReceiveCountWaiter(id: UUID) {
+        let waiter = lock.withLock { receiveCountWaiters.removeValue(forKey: id) }
+        waiter?.timeoutTask?.cancel()
+        waiter?.continuation.resume(throwing: CancellationError())
+    }
+
+    private func drainReceiveCountWaiters(error: Error) {
+        let waiters = lock.withLock { () -> [ReceiveCountWaiter] in
+            let values = Array(receiveCountWaiters.values)
+            receiveCountWaiters.removeAll()
+            return values
+        }
+        for waiter in waiters {
+            waiter.timeoutTask?.cancel()
+            waiter.continuation.resume(throwing: error)
+        }
+    }
+
+    private func cancelBlockedSend(id: UUID) {
+        let send = lock.withLock { () -> PendingSend? in
+            guard let index = blockedSends.firstIndex(where: { $0.id == id }) else { return nil }
+            return blockedSends.remove(at: index)
+        }
+        send?.continuation.resume(throwing: CancellationError())
+    }
+
+    private func signalSatisfiedSendAttemptWaiters() {
+        let satisfied = lock.withLock { () -> [ReceiveCountWaiter] in
+            let ids = sendAttemptWaiters.filter { sendAttemptCountStorage >= $0.value.target }.map(\.key)
+            return ids.compactMap { sendAttemptWaiters.removeValue(forKey: $0) }
+        }
+        for waiter in satisfied {
+            waiter.timeoutTask?.cancel()
+            waiter.continuation.resume()
+        }
+    }
+
+    private func signalSatisfiedOutboundFrameWaiters() {
+        let satisfied = lock.withLock { () -> [ReceiveCountWaiter] in
+            let ids = outboundFrameWaiters.filter { outboundFrameCountStorage >= $0.value.target }.map(\.key)
+            return ids.compactMap { outboundFrameWaiters.removeValue(forKey: $0) }
+        }
+        for waiter in satisfied {
+            waiter.timeoutTask?.cancel()
+            waiter.continuation.resume()
+        }
+    }
+
+    private func signalSatisfiedBlockedSendCountWaiters() {
+        let satisfied = lock.withLock { () -> [ReceiveCountWaiter] in
+            let ids = blockedSendCountWaiters.filter { blockedSends.count >= $0.value.target }.map(\.key)
+            return ids.compactMap { blockedSendCountWaiters.removeValue(forKey: $0) }
+        }
+        for waiter in satisfied {
+            waiter.timeoutTask?.cancel()
+            waiter.continuation.resume()
+        }
+    }
+
+    private func timeoutBlockedSendCountWaiter(id: UUID) {
+        let waiter = lock.withLock { blockedSendCountWaiters.removeValue(forKey: id) }
+        waiter?.continuation.resume(throwing: SMBTestEventWaitTimedOut())
+    }
+
+    private func cancelBlockedSendCountWaiter(id: UUID) {
+        let waiter = lock.withLock { blockedSendCountWaiters.removeValue(forKey: id) }
+        waiter?.timeoutTask?.cancel()
+        waiter?.continuation.resume(throwing: CancellationError())
+    }
+
+    private func drainBlockedSendCountWaiters(error: Error) {
+        let waiters = lock.withLock { () -> [ReceiveCountWaiter] in
+            let values = Array(blockedSendCountWaiters.values)
+            blockedSendCountWaiters.removeAll()
+            return values
+        }
+        for waiter in waiters {
+            waiter.timeoutTask?.cancel()
+            waiter.continuation.resume(throwing: error)
+        }
+    }
+
+    private func timeoutOutboundFrameWaiter(id: UUID) {
+        let waiter = lock.withLock { outboundFrameWaiters.removeValue(forKey: id) }
+        waiter?.continuation.resume(throwing: SMBTestEventWaitTimedOut())
+    }
+
+    private func cancelOutboundFrameWaiter(id: UUID) {
+        let waiter = lock.withLock { outboundFrameWaiters.removeValue(forKey: id) }
+        waiter?.timeoutTask?.cancel()
+        waiter?.continuation.resume(throwing: CancellationError())
+    }
+
+    private func drainOutboundFrameWaiters(error: Error) {
+        let waiters = lock.withLock { () -> [ReceiveCountWaiter] in
+            let values = Array(outboundFrameWaiters.values)
+            outboundFrameWaiters.removeAll()
+            return values
+        }
+        for waiter in waiters {
+            waiter.timeoutTask?.cancel()
+            waiter.continuation.resume(throwing: error)
+        }
+    }
+
+    private func drainSendAttemptWaiters(error: Error) {
+        let waiters = lock.withLock { () -> [ReceiveCountWaiter] in
+            let values = Array(sendAttemptWaiters.values)
+            sendAttemptWaiters.removeAll()
+            return values
+        }
+        for waiter in waiters {
+            waiter.timeoutTask?.cancel()
+            waiter.continuation.resume(throwing: error)
+        }
+    }
+
+    private func timeoutSendAttemptWaiter(id: UUID) {
+        let waiter = lock.withLock { sendAttemptWaiters.removeValue(forKey: id) }
+        waiter?.continuation.resume(throwing: SMBTestEventWaitTimedOut())
+    }
+
+    private func cancelSendAttemptWaiter(id: UUID) {
+        let waiter = lock.withLock { sendAttemptWaiters.removeValue(forKey: id) }
+        waiter?.timeoutTask?.cancel()
+        waiter?.continuation.resume(throwing: CancellationError())
+    }
+
+    private func waitForEvent(
+        event: WaitEvent,
+        timeout: Duration,
+        sleeper: @escaping @Sendable (Duration) async throws -> Void,
+        timeoutHandler: @escaping @Sendable (UUID) -> Void,
+        cancelHandler: @escaping @Sendable (UUID) -> Void
+    ) async throws {
+        let waiterID = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                lock.lock()
+                if Task.isCancelled {
+                    lock.unlock()
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                let ready: Bool
+                switch event {
+                case .sendAttempt(let target):
+                    ready = sendAttemptCountStorage >= target
+                case .outboundFrames(let target):
+                    ready = outboundFrameCountStorage >= target
+                case .blockedSendCount(let target):
+                    ready = blockedSends.count >= target
+                case .receiveBlocked:
+                    ready = pending != nil
+                }
+                if ready {
+                    lock.unlock()
+                    continuation.resume()
+                    return
+                }
+                if isClosed {
+                    lock.unlock()
+                    continuation.resume(throwing: SMBTransportError.connectionClosed)
+                    return
+                }
+                switch event {
+                case .sendAttempt(let target):
+                    sendAttemptWaiters[waiterID] = ReceiveCountWaiter(target: target, continuation: continuation)
+                case .outboundFrames(let target):
+                    outboundFrameWaiters[waiterID] = ReceiveCountWaiter(target: target, continuation: continuation)
+                case .blockedSendCount(let target):
+                    blockedSendCountWaiters[waiterID] = ReceiveCountWaiter(target: target, continuation: continuation)
+                case .receiveBlocked:
+                    receiveBlockedWaiters[waiterID] = ReceiveCountWaiter(target: 0, continuation: continuation)
+                }
+                lock.unlock()
+
+                let timeoutTask = Task {
+                    do {
+                        try await sleeper(timeout)
+                    } catch {
+                        return
+                    }
+                    timeoutHandler(waiterID)
+                }
+                lock.lock()
+                let shouldCancelTimeout: Bool
+                switch event {
+                case .sendAttempt:
+                    if var waiter = sendAttemptWaiters[waiterID] {
+                        waiter.timeoutTask = timeoutTask
+                        sendAttemptWaiters[waiterID] = waiter
+                        shouldCancelTimeout = false
+                    } else {
+                        shouldCancelTimeout = true
+                    }
+                case .outboundFrames:
+                    if var waiter = outboundFrameWaiters[waiterID] {
+                        waiter.timeoutTask = timeoutTask
+                        outboundFrameWaiters[waiterID] = waiter
+                        shouldCancelTimeout = false
+                    } else {
+                        shouldCancelTimeout = true
+                    }
+                case .blockedSendCount:
+                    if var waiter = blockedSendCountWaiters[waiterID] {
+                        waiter.timeoutTask = timeoutTask
+                        blockedSendCountWaiters[waiterID] = waiter
+                        shouldCancelTimeout = false
+                    } else {
+                        shouldCancelTimeout = true
+                    }
+                case .receiveBlocked:
+                    if var waiter = receiveBlockedWaiters[waiterID] {
+                        waiter.timeoutTask = timeoutTask
+                        receiveBlockedWaiters[waiterID] = waiter
+                        shouldCancelTimeout = false
+                    } else {
+                        shouldCancelTimeout = true
+                    }
+                }
+                lock.unlock()
+                if shouldCancelTimeout {
+                    timeoutTask.cancel()
+                }
+            }
+        } onCancel: {
+            cancelHandler(waiterID)
+        }
+    }
+
+    private func signalReceiveBlockedWaiters() {
+        let waiters = lock.withLock { () -> [ReceiveCountWaiter] in
+            let values = Array(receiveBlockedWaiters.values)
+            receiveBlockedWaiters.removeAll()
+            return values
+        }
+        for waiter in waiters {
+            waiter.timeoutTask?.cancel()
+            waiter.continuation.resume()
+        }
+    }
+
+    private func timeoutReceiveBlockedWaiter(id: UUID) {
+        let waiter = lock.withLock { receiveBlockedWaiters.removeValue(forKey: id) }
+        waiter?.continuation.resume(throwing: SMBTestEventWaitTimedOut())
+    }
+
+    private func cancelReceiveBlockedWaiter(id: UUID) {
+        let waiter = lock.withLock { receiveBlockedWaiters.removeValue(forKey: id) }
+        waiter?.timeoutTask?.cancel()
+        waiter?.continuation.resume(throwing: CancellationError())
+    }
+
+    private func drainReceiveBlockedWaiters(error: Error) {
+        let waiters = lock.withLock { () -> [ReceiveCountWaiter] in
+            let values = Array(receiveBlockedWaiters.values)
+            receiveBlockedWaiters.removeAll()
+            return values
+        }
+        for waiter in waiters {
+            waiter.timeoutTask?.cancel()
+            waiter.continuation.resume(throwing: error)
+        }
+    }
+
+}
+
+final class WeakSMBSessionReference {
+    weak var value: SMBSession?
+
+    init(_ value: SMBSession) {
+        self.value = value
+    }
+}
+
+final class LateConnectPublicationTransport: SMBTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private let connectGate = SMBContinuationAsyncGate()
+    private let connectGateClock = ManualSMBSleeper()
+    let connectEntered = SMBContinuationCountBarrier()
+    let closeObserved = SMBContinuationCountBarrier()
+    private var closed = false
+    private var publishedAfterCloseStorage = false
+    private var resourceOpenStorage = false
+    private var closeCountStorage = 0
+
+    var publishedAfterClose: Bool { lock.withLock { publishedAfterCloseStorage } }
+    var resourceIsOpen: Bool { lock.withLock { resourceOpenStorage } }
+    var closeCount: Int { lock.withLock { closeCountStorage } }
+
+    func connect(host: String, port: UInt16) async throws {
+        _ = host
+        _ = port
+        connectEntered.signal()
+        try await connectGate.suspend(
+            timeout: .seconds(3),
+            sleeper: { [connectGateClock] in try await connectGateClock.sleep(for: $0) }
+        )
+        lock.withLock {
+            publishedAfterCloseStorage = closed
+            resourceOpenStorage = true
+        }
+    }
+
+    func releaseConnect() {
+        connectGate.release()
+    }
+
+    func resetConnectGate() {
+        connectGate.reset()
+    }
+
+    func send(_ bytes: [UInt8]) async throws {
+        _ = bytes
+        throw SMBTransportError.connectionClosed
+    }
+
+    func receive(maxLength: Int) async throws -> [UInt8] {
+        _ = maxLength
+        throw SMBTransportError.connectionClosed
+    }
+
+    func close() {
+        lock.withLock {
+            closed = true
+            closeCountStorage += 1
+            if resourceOpenStorage { resourceOpenStorage = false }
+        }
+        closeObserved.signal()
+    }
+}
+
+final class TestTransportResource {}
+
+final class RequestTimeoutSleeperGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var callCountStorage = 0
+    private var order: [UUID] = []
+    private var waiters: [UUID: CheckedContinuation<Void, Error>] = [:]
+    private let callCountBarrier = SMBContinuationCountBarrier()
+
+    var callCount: Int {
+        lock.withLock { callCountStorage }
+    }
+
+    var pendingCount: Int {
+        lock.withLock { waiters.count }
+    }
+
+    func waitUntilCallCount(
+        atLeast target: Int,
+        timeout: Duration,
+        sleeper: @escaping @Sendable (Duration) async throws -> Void
+    ) async throws {
+        try await callCountBarrier.waitForCount(target, timeout: timeout, sleeper: sleeper)
+    }
+
+    func sleep(for duration: Duration) async throws {
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            try await withCheckedThrowingContinuation { continuation in
+                let cancelled: Bool = lock.withLock {
+                    callCountStorage += 1
+                    callCountBarrier.signal()
+                    guard !Task.isCancelled else { return true }
+                    order.append(id)
+                    waiters[id] = continuation
+                    return false
+                }
+                if cancelled {
+                    continuation.resume(throwing: CancellationError())
+                }
+            }
+        } onCancel: {
+            self.cancel(id: id)
+        }
+    }
+
+    func fireNext() {
+        let continuation: CheckedContinuation<Void, Error>? = lock.withLock {
+            while let id = order.first {
+                order.removeFirst()
+                if let continuation = waiters.removeValue(forKey: id) {
+                    return continuation
+                }
+            }
+            return nil
+        }
+        continuation?.resume()
+    }
+
+    func reset() {
+        let pending: [CheckedContinuation<Void, Error>] = lock.withLock {
+            let continuations = Array(waiters.values)
+            callCountStorage = 0
+            order.removeAll()
+            waiters.removeAll()
+            callCountBarrier.reset()
+            return continuations
+        }
+        pending.forEach { $0.resume(throwing: CancellationError()) }
+    }
+
+    private func cancel(id: UUID) {
+        let continuation = lock.withLock { waiters.removeValue(forKey: id) }
+        continuation?.resume(throwing: CancellationError())
+    }
+}
+
+final class ReceiveState: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<[UInt8], Error>?
+    private var isCancelled = false
+
+    func waitForCancellation() async throws -> [UInt8] {
+        try await withCheckedThrowingContinuation { continuation in
+            let continuationToResume: CheckedContinuation<[UInt8], Error>?
+
+            lock.lock()
+            if isCancelled {
+                continuationToResume = continuation
+            } else {
+                self.continuation = continuation
+                continuationToResume = nil
+            }
+            lock.unlock()
+
+            continuationToResume?.resume(throwing: CancellationError())
+        }
+    }
+
+    func cancel() {
+        let continuationToResume: CheckedContinuation<[UInt8], Error>?
+
+        lock.lock()
+        isCancelled = true
+        continuationToResume = continuation
+        continuation = nil
+        lock.unlock()
+
+        continuationToResume?.resume(throwing: CancellationError())
+    }
+}
+
+final class TestDirectoryEntryCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [SMBDirectoryEntry] = []
+
+    var entries: [SMBDirectoryEntry] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
+
+    func append(_ entry: SMBDirectoryEntry) {
+        lock.lock()
+        storage.append(entry)
+        lock.unlock()
+    }
+}
+
+final class ChangeNotifyCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [SMBChangeNotifyEvent] = []
+
+    var events: [SMBChangeNotifyEvent] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
+
+    func append(_ event: SMBChangeNotifyEvent) {
+        lock.lock()
+        storage.append(event)
+        lock.unlock()
+    }
+}
+
+func awaitResult(_ operation: @Sendable () async throws -> Void) async -> Result<Void, Error> {
+    do {
+        try await operation()
+        return .success(())
+    } catch {
+        return .failure(error)
+    }
+}
+
+final class LockedCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage = 0
+
+    var value: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
+
+    func increment() {
+        lock.lock()
+        storage += 1
+        lock.unlock()
+    }
+}
+
+#if canImport(Network)
+final class LoopbackNWServer: @unchecked Sendable {
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "dev.smbee.tests.nwserver")
+    private let state = LoopbackNWServerState()
+    private let echo: Bool
+
+    var port: UInt16 {
+        guard let port = listener.port?.rawValue else {
+            fatalError("listener port is only available after the listener is ready")
+        }
+        return port
+    }
+
+    init(echo: Bool) throws {
+        self.echo = echo
+        listener = try NWListener(using: .tcp, on: .any)
+    }
+
+    func start() async throws {
+        try await withCheckedThrowingContinuation { continuation in
+            let resumer = TestContinuationResumer<Void>()
+            listener.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    resumer.resume(continuation, with: .success(()))
+                case .failed(let error):
+                    resumer.resume(continuation, with: .failure(error))
+                case .cancelled:
+                    resumer.resume(continuation, with: .failure(CancellationError()))
+                default:
+                    break
+                }
+            }
+            listener.newConnectionHandler = { [weak self] connection in
+                self?.accept(connection)
+            }
+            listener.start(queue: queue)
+        }
+    }
+
+    func waitForConnection() async -> NWConnection {
+        await state.waitForConnection()
+    }
+
+    func waitForReceivedBytes(atLeast count: Int) async -> [UInt8] {
+        await state.waitForReceivedBytes(atLeast: count)
+    }
+
+    func receivedBytes() async -> [UInt8] {
+        await state.receivedBytes()
+    }
+
+    func didPeerCloseSendDirection() async -> Bool {
+        await state.didPeerCloseSendDirection()
+    }
+
+    func stop() {
+        listener.cancel()
+        Task { await state.cancelConnections() }
+    }
+
+    private func accept(_ connection: NWConnection) {
+        Task { await state.accept(connection) }
+        connection.start(queue: queue)
+        receiveAndEcho(connection)
+    }
+
+    private func receiveAndEcho(_ connection: NWConnection) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, context, isComplete, error in
+            guard let self else { return }
+            guard error == nil else {
+                Task { await self.state.markPeerClosed() }
+                return
+            }
+            let peerSendDirectionClosed = isComplete && (context?.isFinal ?? false)
+            if let data, !data.isEmpty {
+                Task {
+                    await self.state.recordReceived(data)
+                    if self.echo {
+                        connection.send(content: data, completion: .contentProcessed { sendError in
+                            if sendError != nil || peerSendDirectionClosed {
+                                Task { await self.state.markPeerClosed() }
+                            } else {
+                                self.receiveAndEcho(connection)
+                            }
+                        })
+                    } else if peerSendDirectionClosed {
+                        await self.state.markPeerClosed()
+                    } else {
+                        self.receiveAndEcho(connection)
+                    }
+                }
+            } else if peerSendDirectionClosed {
+                Task { await self.state.markPeerClosed() }
+            } else {
+                self.receiveAndEcho(connection)
+            }
+        }
+    }
+}
+
+actor LoopbackNWServerState {
+    private struct ByteWaiter {
+        let target: Int
+        let continuation: CheckedContinuation<[UInt8], Never>
+    }
+
+    private var connections: [NWConnection] = []
+    private var pendingConnectionWaiter: CheckedContinuation<NWConnection, Never>?
+    private var received = Data()
+    private var byteWaiters: [ByteWaiter] = []
+    private var peerClosedSendDirection = false
+
+    func accept(_ connection: NWConnection) {
+        connections.append(connection)
+        let waiter = pendingConnectionWaiter
+        pendingConnectionWaiter = nil
+        waiter?.resume(returning: connection)
+    }
+
+    func waitForConnection() async -> NWConnection {
+        if let connection = connections.first {
+            return connection
+        }
+        return await withCheckedContinuation { continuation in
+            pendingConnectionWaiter = continuation
+        }
+    }
+
+    func recordReceived(_ data: Data) {
+        received.append(data)
+        let ready = byteWaiters.filter { received.count >= $0.target }
+        byteWaiters.removeAll { received.count >= $0.target }
+        for waiter in ready {
+            waiter.continuation.resume(returning: Array(received.prefix(waiter.target)))
+        }
+    }
+
+    func waitForReceivedBytes(atLeast count: Int) async -> [UInt8] {
+        if received.count >= count || peerClosedSendDirection { return Array(received.prefix(count)) }
+        return await withCheckedContinuation { continuation in
+            byteWaiters.append(ByteWaiter(target: count, continuation: continuation))
+        }
+    }
+
+    func receivedBytes() -> [UInt8] { Array(received) }
+
+    func markPeerClosed() {
+        peerClosedSendDirection = true
+        let waiters = byteWaiters
+        byteWaiters.removeAll()
+        for waiter in waiters {
+            waiter.continuation.resume(returning: Array(received.prefix(waiter.target)))
+        }
+    }
+
+    func didPeerCloseSendDirection() -> Bool { peerClosedSendDirection }
+
+    func cancelConnections() {
+        let currentConnections = connections
+        connections.removeAll()
+        pendingConnectionWaiter = nil
+        currentConnections.forEach { $0.cancel() }
+    }
+}
+
+final class TestContinuationResumer<Success: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var didResume = false
+
+    func resume(_ continuation: CheckedContinuation<Success, Error>, with result: Result<Success, Error>) {
+        lock.lock()
+        if didResume {
+            lock.unlock()
+            return
+        }
+        didResume = true
+        lock.unlock()
+
+        switch result {
+        case .success(let value):
+            continuation.resume(returning: value)
+        case .failure(let error):
+            continuation.resume(throwing: error)
+        }
+    }
+}
+#endif

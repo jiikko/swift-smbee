@@ -55,7 +55,7 @@ session/share が暗号化を要求しない場合は署名付き平文で送り
 
 ## 関連ファイル
 
-- `Sources/SMBee/SMBClient.swift` — `SMBClient.connect`、`connect()`、`sendSigned`、`verifySigned`、`requireEncryptionKeyIfSessionDemandsEncryption`、`SMBClientSession`、`ReconnectInfo`、`connectFollowingDFS`
+- `Sources/SMBee/SMBClient.swift` — `SMBClient.connect`、`connect()`、`sendSigned`、`verifySigned`、`requireEncryptionKeyIfDemanded`（旧 `requireEncryptionKeyIfSessionDemandsEncryption`）、`SMBClientSession`、`ReconnectInfo`、`connectFollowingDFS`
 - `Sources/SMBee/SMBee.swift` — `SMBee.connect`、`connectFollowingDFS`
 - `Sources/SMBee/SMBProbe.swift` — `SMBProbe.probe`
 - `Sources/SMBee/SMBNegotiate.swift` — `SMBProbeResult`

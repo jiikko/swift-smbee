@@ -93,7 +93,7 @@
 - **「直前の cancellation テストが session をリークさせる」仮説**（2026-09-08 に Claude が立てた）:
   **誤り**。`testChangeNotifyCancellationSendsSMB2Cancel` は `cancel()` の後に
   `STATUS_CANCELLED` 応答を注入し、`awaitWithTimeout` 越しに `task.value` を await して
-  `CancellationError` を確認している（`SMBeeTests.swift:5678-5694`）。Task も session も残らない。
+  `CancellationError` を確認している（`Tests/SMBeeTests/SMBChangeNotifyTests.swift` の同名のテスト）。Task も session も残らない。
   さらに parked な continuation は worker thread を保持しないので、
   「executor を枯渇させて次のテストを止める」機構も成立しない。
 
@@ -110,7 +110,7 @@ request timeout 既定化のどれが効いたのか、あるいはタイミン�
 
 ## 派生して見つかった潜在バグ
 
-`ControlledReceiveTransport.receive(maxLength:)`（`SMBeeTests.swift:1068` の test double）は
+`ControlledReceiveTransport.receive(maxLength:)`（`Tests/SMBeeTests/SMBeeTestSupport.swift` の test double）は
 continuation を `pending` に保存するだけで **cancellation handler を持たない**。最終応答を
 注入しないテストを書くと receive continuation が永久 pending になる。既存テストは応答を
 注入しているので現状は発火しないが、次にこの double を使う人が踏む。

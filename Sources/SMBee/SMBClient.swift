@@ -11664,9 +11664,12 @@ extension SMBSession {
     }
 }
 
-// streamRead は SMBSession の private な read transfer の型 (SMBReadTransferDriverFinish など) と
-// fileprivate な beginReadTransfer 系を使うので、SMBSession と同じファイルに置く。
-// それらの型を別ファイルへ移す (issue 119 Phase 2a) ときに SMBClientAPI.swift へ戻せる。
+// streamRead と smbWriteTransfer (下) は、SMBSession の fileprivate な step の口
+// (beginReadTransfer / stepReadTransfer / beginWriteTransfer / stepWriteTransfer など 11 個) を呼ぶ driver。
+// fileprivate は「step の順番を守る driver だけが呼ぶ」を compiler に守らせるためのもので、
+// 口は SMBSession の private な stored property に触るので SMBSession と同じファイルから動かせない。
+// driver を別ファイルへ移すと 11 個を internal に上げることになるので、ここに置く (issue 119 Phase 2b で判断)。
+// step の口を private な状態に触らない collaborator へ切り出せたら、driver ごと別ファイルへ移せる。
 extension SMBClient {
     static func streamRead(
         session: SMBSession,

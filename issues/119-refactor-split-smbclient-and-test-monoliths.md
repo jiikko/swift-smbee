@@ -134,3 +134,25 @@ Phase 1 完了後に別 PR として実施する（残る約 12,880 行を整理
   `swiftlint analyze`（unused_declaration / unused_import）はこの host に XCTest が無く手元では走らないので、push 後の CI の `swiftlint-analyze` job で見る。
 - `CRITICAL_FILE_FLOORS` の `SMBClient.swift=65` はファイル名を変えずに済む形（`SMBSession` を残す）を取った。分割後の値は CI の code-coverage job で確認する。
 - `docs/architecture.md` にはファイルパスの参照が無い。`docs/coverage.md` の `SMBClient.swift` はどれも `SMBSession` が持つプロトコル処理を指しており、Phase 1 の後も正しい（Phase 2 で `SMBSession` を動かすときに見直す）。
+
+### Phase 2a（2026-12-04）
+
+- [x] `SMBUnsentRequestRecord.swift`: `SMBRequestIdentity` から `actor SMBUnsentRequestRecord` まで（589 行）
+  （commit「refactor: 未送信リクエストの記録と受領証の型を SMBUnsentRequestRecord.swift へ移す (issue 119 Phase 2a)」）。
+  `SMBRetirementReceipt` の fileprivate のメンバー 3 つと、トップレベルの private 2 つを internal に上げた。
+- [x] `SMBTransferSessionState.swift`: `SMBTransferAdmissionScope` / `Refusal`、`SMBTransferDeliveryState`〜`SMBSessionActiveRequestRecord`、
+  `SMBReadTransferHandle`〜`SMBSessionReadTransfer`（513 行）
+  （commit「refactor: transfer の状態機械の型を SMBTransferSessionState.swift へ移す (issue 119 Phase 2a)」）。
+  移した型が使う `SMBReceivedFrame` / `SMBRequestTimeoutPolicy` も internal に上げた。
+  `SMBReaderLifecycle`・cleanup ledger・pending response の型は `SMBSession` だけが使うので残した。
+  - ソースの形を見るテスト 2 本は移した enum の本文も見るので、`SMBClient.swift` の後ろに `SMBTransferSessionState.swift` をつないで読む形に直した
+    （`SMBUnsentRequestActivationTests.sessionAndTransferStateSource`）。`&& !supplierOwned` を消す変異で red を確認。
+- `SMBClient.swift`: 12,050 行（Phase 1 前 18,252 行。driver のコメントを書き直した後）。
+
+### Phase 2b の判断
+
+- **見送り: transfer の driver（`SMBClient.streamRead` / `smbWriteTransfer` / `SMBWriteTransferSourceBox`）は `SMBClient.swift` に置いたまま。**
+  driver は `SMBSession` の fileprivate な step の口 11 個（`beginReadTransfer` / `stepReadTransfer` / `beginWriteTransfer` / `stepWriteTransfer` 等）を呼ぶ。
+  fileprivate は「step の順番を守る driver だけが呼ぶ」を compiler に守らせており、口は private な stored property に触るので `SMBSession` と同じファイルから動かせない。
+  driver を移すと 11 個を internal に上げることになり、設計方針 3（可視性昇格の最小化）に反する。理由は `SMBClient.swift` の `extension SMBClient`（streamRead）の直前のコメントに書いた。
+  再提起の条件: step の口を private な状態に触らない collaborator へ切り出せたとき。

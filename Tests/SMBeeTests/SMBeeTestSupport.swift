@@ -2632,6 +2632,147 @@ extension SMBeeTestHelpers {
         response.append(contentsOf: blob)
         return response
     }
+
+    func appendNDRString(_ value: String, to bytes: inout [UInt8]) {
+        let units = Array(value.utf16) + [0]
+        appendUInt32LE(UInt32(units.count), to: &bytes)
+        appendUInt32LE(0, to: &bytes)
+        appendUInt32LE(UInt32(units.count), to: &bytes)
+        for unit in units {
+            bytes.append(UInt8(unit & 0xff))
+            bytes.append(UInt8((unit >> 8) & 0xff))
+        }
+        while bytes.count % 4 != 0 {
+            bytes.append(0)
+        }
+    }
+
+    func makeDfsReferralResponse(entries: [[UInt8]]) -> [UInt8] {
+        var bytes: [UInt8] = []
+        appendUInt16LE(44, to: &bytes)
+        appendUInt16LE(UInt16(entries.count), to: &bytes)
+        appendUInt32LE(0x0000_0002, to: &bytes)
+        for entry in entries {
+            bytes.append(contentsOf: entry)
+        }
+        return bytes
+    }
+
+    func makeDfsReferralV3Entry(
+        serverType: UInt16,
+        flags: UInt16,
+        ttl: UInt32,
+        dfsPath: String?,
+        alternatePath: String?,
+        networkAddress: String?
+    ) -> [UInt8] {
+        var entry = Array(repeating: UInt8(0), count: 34)
+        writeUInt16LE(3, to: &entry, at: 0)
+        writeUInt16LE(serverType, to: &entry, at: 4)
+        writeUInt16LE(flags, to: &entry, at: 6)
+        writeUInt32LE(ttl, to: &entry, at: 8)
+        writeUInt16LE(0, to: &entry, at: 18)
+        writeUInt16LE(0, to: &entry, at: 20)
+        writeUInt16LE(0, to: &entry, at: 22)
+        writeUInt16LE(0, to: &entry, at: 24)
+        writeUInt16LE(0, to: &entry, at: 26)
+        writeUInt16LE(0, to: &entry, at: 28)
+        writeUInt16LE(0, to: &entry, at: 30)
+        writeUInt16LE(0, to: &entry, at: 32)
+
+        if let dfsPath {
+    writeUInt16LE(UInt16(entry.count), to: &entry, at: 12)
+            appendNullTerminatedUTF16LE(dfsPath, to: &entry)
+        }
+        if let alternatePath {
+    writeUInt16LE(UInt16(entry.count), to: &entry, at: 14)
+            appendNullTerminatedUTF16LE(alternatePath, to: &entry)
+        }
+        if let networkAddress {
+    writeUInt16LE(UInt16(entry.count), to: &entry, at: 16)
+            appendNullTerminatedUTF16LE(networkAddress, to: &entry)
+        }
+    writeUInt16LE(UInt16(entry.count), to: &entry, at: 2)
+        return entry
+    }
+
+    func reparseSymlinkBuffer(substituteName: String, printName: String, flags: UInt32 = 0) -> [UInt8] {
+        let substitute = NTLM.utf16le(substituteName)
+        let print = NTLM.utf16le(printName)
+        let dataLength = 12 + substitute.count + print.count
+        var bytes: [UInt8] = []
+        bytes.append(contentsOf: [0x0c, 0x00, 0x00, 0xa0])
+        bytes.append(contentsOf: [UInt8(dataLength & 0xff), UInt8((dataLength >> 8) & 0xff), 0, 0])
+        bytes.append(contentsOf: [0, 0, UInt8(substitute.count & 0xff), UInt8((substitute.count >> 8) & 0xff)])
+        bytes.append(contentsOf: [UInt8(substitute.count & 0xff), UInt8((substitute.count >> 8) & 0xff), UInt8(print.count & 0xff), UInt8((print.count >> 8) & 0xff)])
+        bytes.append(contentsOf: [
+            UInt8(flags & 0xff),
+            UInt8((flags >> 8) & 0xff),
+            UInt8((flags >> 16) & 0xff),
+            UInt8((flags >> 24) & 0xff)
+        ])
+        bytes.append(contentsOf: substitute)
+        bytes.append(contentsOf: print)
+        return bytes
+    }
+
+    func reparseMountPointBuffer(substituteName: String, printName: String) -> [UInt8] {
+        let substitute = NTLM.utf16le(substituteName)
+        let print = NTLM.utf16le(printName)
+        let dataLength = 8 + substitute.count + print.count
+        var bytes: [UInt8] = []
+        bytes.append(contentsOf: [0x03, 0x00, 0x00, 0xa0])
+        bytes.append(contentsOf: [UInt8(dataLength & 0xff), UInt8((dataLength >> 8) & 0xff), 0, 0])
+        bytes.append(contentsOf: [0, 0, UInt8(substitute.count & 0xff), UInt8((substitute.count >> 8) & 0xff)])
+        bytes.append(contentsOf: [UInt8(substitute.count & 0xff), UInt8((substitute.count >> 8) & 0xff), UInt8(print.count & 0xff), UInt8((print.count >> 8) & 0xff)])
+        bytes.append(contentsOf: substitute)
+        bytes.append(contentsOf: print)
+        return bytes
+    }
+
+    func dcerpcResponsePDU(stub: [UInt8], flags: UInt8, callId: UInt32 = 2) throws -> [UInt8] {
+        var response: [UInt8] = [
+            0x05, 0x00, DCERPC.pduTypeResponse, flags,
+            0x10, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00,
+            UInt8(callId & 0xff), UInt8((callId >> 8) & 0xff), UInt8((callId >> 16) & 0xff), UInt8((callId >> 24) & 0xff)
+        ]
+        appendUInt32LE(UInt32(stub.count), to: &response)
+        appendUInt16LE(0, to: &response)
+        appendUInt16LE(0, to: &response)
+        response.append(contentsOf: stub)
+    writeUInt16LE(UInt16(response.count), to: &response, at: 8)
+        return response
+    }
+
+    func makeShareEnumStub(_ entries: [(name: String, type: UInt32, comment: String)]) -> [UInt8] {
+        var stub: [UInt8] = []
+        appendUInt32LE(1, to: &stub)
+        appendUInt32LE(1, to: &stub)
+        appendUInt32LE(0x0002_0000, to: &stub)
+        appendUInt32LE(UInt32(entries.count), to: &stub)
+        appendUInt32LE(0x0002_0001, to: &stub)
+        appendUInt32LE(UInt32(entries.count), to: &stub)
+        for (index, entry) in entries.enumerated() {
+            appendUInt32LE(0x0002_0010 + UInt32(index * 2), to: &stub)
+            appendUInt32LE(entry.type, to: &stub)
+            appendUInt32LE(0x0002_0011 + UInt32(index * 2), to: &stub)
+        }
+        for entry in entries {
+            appendNDRString(entry.name, to: &stub)
+            appendNDRString(entry.comment, to: &stub)
+        }
+        appendUInt32LE(UInt32(entries.count), to: &stub)
+        appendUInt32LE(0, to: &stub)
+        appendUInt32LE(0, to: &stub)
+        return stub
+    }
+
+    func appendNullTerminatedUTF16LE(_ value: String, to bytes: inout [UInt8]) {
+        bytes.append(contentsOf: NTLM.utf16le(value))
+        bytes.append(0)
+        bytes.append(0)
+    }
 }
 
 /// Resumes an installed continuation with the first result; later results are dropped.

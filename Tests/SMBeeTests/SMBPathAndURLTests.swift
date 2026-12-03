@@ -1,0 +1,161 @@
+import XCTest
+@testable import SMBee
+
+final class SMBPathAndURLTests: XCTestCase, SMBeeTestHelpers {
+    func testReadURLParserKeepsUserInfoPassword() throws {
+        let endpoint = try SMBURLParser.parseReadURL("smb://user:pass@server:1445/share/path/to/file.txt")
+
+        XCTAssertEqual(endpoint.username, "user")
+        XCTAssertEqual(endpoint.password, "pass")
+        XCTAssertEqual(endpoint.host, "server")
+        XCTAssertEqual(endpoint.port, 1445)
+        XCTAssertEqual(endpoint.share, "share")
+        XCTAssertEqual(endpoint.path, "path\\to\\file.txt")
+    }
+
+    func testReadURLParserDecodesPercentEncodedComponents() throws {
+        let endpoint = try SMBURLParser.parseReadURL("smb://user%40domain:p%40ss@server/share%20name/dir%20one/file%23.txt")
+
+        XCTAssertEqual(endpoint.username, "user@domain")
+        XCTAssertEqual(endpoint.password, "p@ss")
+        XCTAssertEqual(endpoint.share, "share name")
+        XCTAssertEqual(endpoint.path, "dir one\\file#.txt")
+    }
+
+    func testReadURLParserRejectsDotDotAndSeparatorComponents() {
+        XCTAssertThrowsError(try SMBURLParser.parseReadURL("smb://user@server/share/../file.txt"))
+        XCTAssertThrowsError(try SMBURLParser.parseReadURL("smb://user@server/share/dir%2Ffile.txt"))
+        XCTAssertThrowsError(try SMBURLParser.parseReadURL("smb://user@server/share/dir%5Cfile.txt"))
+    }
+
+    func testServerURLParserDecodesUserInfoWithoutShare() throws {
+        let endpoint = try SMBURLParser.parseServerURL("smb://user%40domain:p%40ss@server:1445")
+
+        XCTAssertEqual(endpoint.username, "user@domain")
+        XCTAssertEqual(endpoint.password, "p@ss")
+        XCTAssertEqual(endpoint.host, "server")
+        XCTAssertEqual(endpoint.port, 1445)
+        XCTAssertThrowsError(try SMBURLParser.parseServerURL("smb://user@server/share"))
+    }
+
+    func testSMBPathNormalizesPublicAPIPaths() throws {
+        XCTAssertEqual(try SMBPath.normalize("\\dir/child\\"), "dir\\child")
+        XCTAssertEqual(try SMBPath.normalize(""), "")
+        XCTAssertEqual(try SMBPath.join("\\dir", "/child"), "dir\\child")
+        XCTAssertThrowsError(try SMBPath.normalize("dir//child"))
+        XCTAssertThrowsError(try SMBPath.normalize("dir/./child"))
+        XCTAssertThrowsError(try SMBPath.normalize("dir/../child"))
+    }
+
+    func testSMBPathRejectsUnsafeDirectoryEntryNames() {
+        for name in ["..", "../outside", "a/b", "a\\b", "/absolute", ""] {
+            XCTAssertThrowsError(try SMBPath.validateDirectoryEntryName(name))
+        }
+        XCTAssertNoThrow(try SMBPath.validateDirectoryEntryName("日本語.txt"))
+    }
+
+    func testSMBPathRejectsRecursiveDirectoryCopyTargets() throws {
+        XCTAssertThrowsError(try SMBPath.validateDirectoryCopyTarget(fromPath: "a", toPath: "a")) { error in
+            XCTAssertEqual(error as? SMBError, .invalidRecursion("destination is inside source directory"))
+        }
+        XCTAssertThrowsError(try SMBPath.validateDirectoryCopyTarget(fromPath: "\\a", toPath: "/a/sub")) { error in
+            XCTAssertEqual(error as? SMBError, .invalidRecursion("destination is inside source directory"))
+        }
+        XCTAssertThrowsError(try SMBPath.validateDirectoryCopyTarget(fromPath: "A/Mixed", toPath: "a/mixed/Child")) { error in
+            XCTAssertEqual(error as? SMBError, .invalidRecursion("destination is inside source directory"))
+        }
+        XCTAssertThrowsError(try SMBPath.validateDirectoryCopyTarget(fromPath: "café", toPath: "cafe\u{301}/child")) { error in
+            XCTAssertEqual(error as? SMBError, .invalidRecursion("destination is inside source directory"))
+        }
+        XCTAssertThrowsError(try SMBPath.validateDirectoryCopyTarget(fromPath: "Straße", toPath: "STRASSE/child")) { error in
+            XCTAssertEqual(error as? SMBError, .invalidRecursion("destination is inside source directory"))
+        }
+    }
+
+    func testSMBPathAllowsNonRecursiveDirectoryCopyTargets() throws {
+        XCTAssertNoThrow(try SMBPath.validateDirectoryCopyTarget(fromPath: "a\\sub", toPath: "a"))
+        XCTAssertNoThrow(try SMBPath.validateDirectoryCopyTarget(fromPath: "a", toPath: "ab"))
+        XCTAssertNoThrow(try SMBPath.validateDirectoryCopyTarget(fromPath: "a", toPath: "b\\a"))
+    }
+
+    func testSMBPathRecursionDepthCap() throws {
+        XCTAssertNoThrow(try SMBPath.validateRecursionDepth(0))
+        XCTAssertNoThrow(try SMBPath.validateRecursionDepth(SMBPath.maxRecursionDepth))
+        XCTAssertThrowsError(try SMBPath.validateRecursionDepth(SMBPath.maxRecursionDepth + 1)) { error in
+            XCTAssertEqual(error as? SMBError, .invalidRecursion("recursion depth exceeded 64"))
+        }
+    }
+
+    func testSMBShareNameRejectsPathSeparators() {
+        XCTAssertThrowsError(try SMBShareName(""))
+        XCTAssertThrowsError(try SMBShareName("a/b"))
+        XCTAssertThrowsError(try SMBShareName("a\\b"))
+        XCTAssertThrowsError(try SMBShareName(".."))
+    }
+
+    func testSMBErrorMapperMapsRepresentativeNTSTATUSValues() {
+        XCTAssertEqual(
+            SMBErrorMapper.map(status: SMB2Status.objectNameNotFound, operation: "CREATE"),
+            .notFound(status: SMB2Status.objectNameNotFound, operation: "CREATE")
+        )
+        XCTAssertEqual(
+            SMBErrorMapper.map(status: SMB2Status.objectPathNotFound, operation: "CREATE"),
+            .notFound(status: SMB2Status.objectPathNotFound, operation: "CREATE")
+        )
+        XCTAssertEqual(
+            SMBErrorMapper.map(status: SMB2Status.accessDenied, operation: "READ"),
+            .accessDenied(status: SMB2Status.accessDenied, operation: "READ")
+        )
+        XCTAssertEqual(
+            SMBErrorMapper.map(status: SMB2Status.sharingViolation, operation: "CREATE"),
+            .sharingViolation(status: SMB2Status.sharingViolation, operation: "CREATE")
+        )
+        XCTAssertEqual(
+            SMBErrorMapper.map(status: SMB2Status.objectNameCollision, operation: "CREATE"),
+            .nameCollision(status: SMB2Status.objectNameCollision, operation: "CREATE")
+        )
+        XCTAssertEqual(
+            SMBErrorMapper.map(status: SMB2Status.directoryNotEmpty, operation: "CLOSE"),
+            .directoryNotEmpty(status: SMB2Status.directoryNotEmpty, operation: "CLOSE")
+        )
+        XCTAssertEqual(
+            SMBErrorMapper.map(status: SMB2Status.fileIsADirectory, operation: "READ"),
+            .fileIsADirectory(status: SMB2Status.fileIsADirectory, operation: "READ")
+        )
+        XCTAssertEqual(
+            SMBErrorMapper.map(status: SMB2Status.notADirectory, operation: "QUERY_DIRECTORY"),
+            .notADirectory(status: SMB2Status.notADirectory, operation: "QUERY_DIRECTORY")
+        )
+        XCTAssertEqual(
+            SMBErrorMapper.map(status: SMB2Status.diskFull, operation: "WRITE"),
+            .diskFull(status: SMB2Status.diskFull, operation: "WRITE")
+        )
+        XCTAssertEqual(
+            SMBErrorMapper.map(status: SMB2Status.networkNameDeleted, operation: "TREE_CONNECT"),
+            .networkNameDeleted(status: SMB2Status.networkNameDeleted, operation: "TREE_CONNECT")
+        )
+        XCTAssertEqual(
+            SMBErrorMapper.map(status: SMB2Status.logonFailure, operation: "SESSION_SETUP"),
+            .logonFailure(status: SMB2Status.logonFailure, operation: "SESSION_SETUP")
+        )
+        XCTAssertEqual(
+            SMBErrorMapper.map(status: SMB2Status.objectNameInvalid, operation: "CREATE"),
+            .objectNameInvalid(status: SMB2Status.objectNameInvalid, operation: "CREATE")
+        )
+        XCTAssertEqual(
+            SMBErrorMapper.map(status: SMB2Status.endOfFile, operation: "READ"),
+            .endOfFile(status: SMB2Status.endOfFile, operation: "READ")
+        )
+        XCTAssertEqual(
+            SMBErrorMapper.map(status: SMB2Status.cancelled, operation: "CHANGE_NOTIFY"),
+            .cancelled(status: SMB2Status.cancelled, operation: "CHANGE_NOTIFY")
+        )
+        XCTAssertThrowsError(try SMBErrorMapper.throwIfFailure(status: SMB2Status.cancelled, operation: "CHANGE_NOTIFY")) { error in
+            XCTAssertTrue(error is CancellationError)
+        }
+        XCTAssertEqual(
+            SMBErrorMapper.map(status: 0xc000_000d, operation: "QUERY_INFO"),
+            .unsupported(status: 0xc000_000d, operation: "QUERY_INFO")
+        )
+    }
+}

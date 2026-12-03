@@ -92,8 +92,9 @@ E2E は push の後の CI（`verify-agent-push` の E2E）で確かめる（119 
 - `verifySigned` と `verifyResponseProtection` の扱い。`verifySigned` を呼ぶのは `verifySignedForTesting` だけで、それを呼ぶテストは `SMBVerifySignedConstantTimeTests` の 2 本（3 本目はソースを読む）。
   意味も違う: `verifySigned` は署名が必須なのに署名が無いと throw する。`verifyResponseProtection` は `.unprotected` を返し、要否は request ごとの規則が後で判定する。
   struct の `verify` は本番の `verifyResponseProtection` の意味に揃え、2 本は本番の経路（応答の受け入れ）で同じことを見る形に直すか、`verify` の戻り値を見る形に直す。commit 3 で決める
-- 性能の gate: `bin/ci/run-performance-regression` は `-c release` を付けず（冒頭のコメントに意図して省いたとある）、`.github/workflows/performance.yml` の network の測定は `-c release`（192 行）。
-  どちらが署名の所要を見ているかは未確認。別ファイルへ出すと、debug ビルドではファイルをまたぐ inline が行われない。commit 2 の前に確かめる
+- ~~性能の gate~~（決着 2026-12-04）: CI が合否を決める測定は `bin/ci/resource-performance-container` の `swift test -c release --filter "SMBee(PerformanceRegression|ResourcePerformance)Tests"` で、
+  `SMBeePerformanceRegressionTests` は署名つきの session（CMAC）を通る（暗号化の経路は通らない）。`bin/ci/run-performance-regression` は workflow から呼ばれない手動の道具。
+  release の SwiftPM は module 全体を最適化するので、別ファイルへ移しても inline は妨げられない
 - `scripts/check-code-coverage.sh` の `SMBClient.swift=65`: 移すのは unit で通りやすい部分なので、`SMBClient.swift` の割合が下がりうる（未計測。commit 3 の push の後に CI の code-coverage job で見る）
 
 ## 候補 2 の前提: harness 2 つは残骸
@@ -153,5 +154,13 @@ file の遷移だけが `.treeDisconnected` と `.terminal` を先に扱う・`c
 
 - [x] 定数時間の比較の検査を本番の `verifyResponseProtection` に向けた（上の「確かめた事実」）
 - [ ] 候補 1（commit 1〜4、5 は任意）
+  - [x] commit 1「test: 連続する 2 回の暗号化送信で transform の nonce が重ならないことを SMBSession を通して確かめる」（counter を進めないと落ちることを確認）
+  - [x] commit 2「refactor: SMBSession の署名・暗号の鍵 8 つを SMBSessionSecurityContext 1 つにまとめる」（Linux unit 923 件 0 failures）
+  - [x] commit 3「refactor: 署名・seal・open・応答の検証と nonce の採番を SMBSessionSecurityContext へ移し、鍵を private にする」（Linux unit 929 件 0 failures。比較を `==`・nonce を固定・seal に `Task {` の 3 通りに壊して、狙ったテストが落ちることを確認）。
+    `verifySigned` はテストからしか呼ばれていなかったので消し、2 本のテストは本番の `verify` を通す形にした（未決の点の 1 つ目の決着）
+  - commit 2・3 の敵対的レビュー（旧実装 57256c1 と並べて振る舞いの差を探す、read-only 1 本）: P1・P2 なし。P3 が 2 件。
+    `SMBSessionSecurityContextTests` の署名の照合は本番と同じ `SMBSessionSigning` を通る（コメントが「独立した実装と比べる」と書きすぎていた → 直した）。
+    `@Sendable` の closure（2 か所）が struct 全体をコピーする（挙動は同じ。commit 4 の `responseProtectionPolicy` で無くなる）
+  - [ ] commit 4（送信の後半を 1 本に・`responseProtectionPolicy`。単独で push して Performance を見る）
 - [ ] 候補 2（harness のテストを本物へ向け直してから harness を消す）
 - 候補 3・4 と transfer の engine は未着手（trigger: 送信の経路か transfer の engine に機能を足すとき）

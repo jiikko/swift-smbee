@@ -2531,6 +2531,107 @@ extension SMBeeTestHelpers {
         return frames
     }
 // swiftlint:disable:next file_length
+
+    func atomicStagingDirectories(in directory: URL, destinationName: String) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: directory.path).filter {
+            $0.hasPrefix(".\(destinationName).smbee-") && $0.hasSuffix(".tmp")
+        }
+    }
+
+    func outboundFrames(_ transport: SMBValidateNegotiateScriptTransport, containCommand command: UInt16) throws -> Bool {
+        try outboundFrames(transport.outbound, containCommand: command)
+    }
+
+    func outboundFrames(_ bytes: [UInt8], containCommand command: UInt16) throws -> Bool {
+        try unframed(bytes).contains { frame in
+            guard frame.count >= 4, Array(frame.prefix(4)) == [0xfe, 0x53, 0x4d, 0x42] else {
+                return false
+            }
+            return try SMB2Header.decode(frame).command == command
+        }
+    }
+
+    // SMB2 ERROR Response (MS-SMB2 §2.2.2): StructureSize=9, ErrorContextCount, Reserved,
+    // ByteCount, ErrorData. Servers return this (not the IOCTL response) when an IOCTL fails,
+    // e.g. copychunk unsupported → STATUS_INVALID_DEVICE_REQUEST.
+    func smb2ErrorResponse(status: UInt32, command: UInt16, messageId: UInt64, treeId: UInt32) throws -> [UInt8] {
+        var response = try SMB2Header(status: status, command: command, messageId: messageId, treeId: treeId).encode()
+        response.append(contentsOf: [9, 0, 0, 0, 0, 0, 0, 0, 0])
+        return response
+    }
+
+    func smb2IoctlResponse(
+        output: [UInt8],
+        status: UInt32,
+        messageId: UInt64,
+        treeId: UInt32,
+        fileId: [UInt8],
+        ctlCode: UInt32 = SMB2Ioctl.fsctlPipeTransceive
+    ) throws -> [UInt8] {
+        var response = try SMB2Header(
+            status: status,
+            command: SMB2Commands.ioctl,
+            messageId: messageId,
+            treeId: treeId
+        ).encode()
+        response.append(contentsOf: Array(repeating: 0, count: 56))
+        writeUInt16LE(49, to: &response, at: 64)
+        writeUInt32LE(ctlCode, to: &response, at: 68)
+        response.replaceSubrange(72..<88, with: fileId)
+        writeUInt32LE(120, to: &response, at: 96)
+        writeUInt32LE(UInt32(output.count), to: &response, at: 100)
+        response.append(contentsOf: output)
+        return response
+    }
+
+    func authenticatedTreeResponses(
+        treeId: UInt32 = 0x3344,
+        credential: SMBCredential = SMBCredential(username: "user", password: "pass")
+    ) throws -> [[UInt8]] {
+        var responses = [
+            try negotiateResponse(messageId: 0, dialect: SMBNegotiateConstants.dialect302),
+            try sessionSetupChallengeResponse(messageId: 1, sessionId: 0x1122_3344_5566_7788),
+            try sessionSetupSuccessResponse(messageId: 2),
+            try smb2TreeConnectResponse(treeId: treeId, shareType: 1, shareFlags: 0, capabilities: 0, maximalAccess: 0x001f_01ff)
+        ]
+        if !credential.isAnonymous {
+            responses.append(try SMBValidateNegotiateScript.responseTemplate(treeId: treeId))
+        }
+        return responses
+    }
+
+    // SESSION_SETUP success response body (MS-SMB2 §2.2.6): StructureSize=9, SessionFlags,
+    // SecurityBufferOffset, SecurityBufferLength. The client decodes SessionFlags from the final response.
+    func sessionSetupSuccessResponse(
+        messageId: UInt64,
+        sessionFlags: UInt16 = 0,
+        sessionId: UInt64 = 0
+    ) throws -> [UInt8] {
+        var response = try SMB2Header(
+            command: SMB2Commands.sessionSetup,
+            messageId: messageId,
+            sessionId: sessionId
+        ).encode()
+        response.append(contentsOf: [9, 0, UInt8(sessionFlags & 0xff), UInt8(sessionFlags >> 8), 72, 0, 0, 0])
+        return response
+    }
+
+    func sessionSetupChallengeResponse(messageId: UInt64, sessionId: UInt64) throws -> [UInt8] {
+        let targetInfo = hexBytes("070008000090d336b734c30100000000")
+        let blob = SPNEGO.wrapNegTokenResp(makeNTLMChallengeMessage(targetInfo: targetInfo))
+        var response = try SMB2Header(
+            status: SMB2Status.moreProcessingRequired,
+            command: SMB2Commands.sessionSetup,
+            messageId: messageId,
+            sessionId: sessionId
+        ).encode()
+        response.append(contentsOf: Array(repeating: UInt8(0), count: 8))
+        writeUInt16LE(9, to: &response, at: 64)
+        writeUInt16LE(72, to: &response, at: 68)
+    writeUInt16LE(UInt16(blob.count), to: &response, at: 70)
+        response.append(contentsOf: blob)
+        return response
+    }
 }
 
 /// Resumes an installed continuation with the first result; later results are dropped.
@@ -2561,5 +2662,22 @@ final class ResumeOnceBox<T: Sendable>: @unchecked Sendable {
         self.continuation = nil
         lock.unlock()
         continuation?.resume(with: result)
+    }
+}
+
+final class RecursiveActionRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [SMBRecursiveAction] = []
+
+    func append(_ action: SMBRecursiveAction) {
+        lock.lock()
+        storage.append(action)
+        lock.unlock()
+    }
+
+    var actions: [SMBRecursiveAction] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
     }
 }

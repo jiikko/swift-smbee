@@ -1,0 +1,518 @@
+import Foundation
+import XCTest
+@testable import SMBee
+
+final class SMBDirectoryTransferTests: XCTestCase, SMBeeTestHelpers {
+    func testDownloadDirectoryAtomicSuccessReplacesFromStagingAndCleansUp() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        let destination = root.appendingPathComponent("downloaded")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let firstId = hexBytes("00112233445566778899aabbccddeeff")
+        let secondId = hexBytes("102132435465768798a9babbdcddedef")
+        let directoryId = hexBytes("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        let listTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2CreateResponse(fileId: directoryId, messageId: 4, treeId: 0x3344),
+            smb2QueryDirectoryResponse(entries: [
+                makeDirectoryEntry(name: "a.txt", isDirectory: false, fileSize: 5, nextOffset: 0)
+            ], messageId: 5, treeId: 0x3344),
+            smb2QueryDirectoryResponse(entries: [
+                makeDirectoryEntry(name: "b.txt", isDirectory: false, fileSize: 4, nextOffset: 0)
+            ], messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 8, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 9, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 10, treeId: 0)
+        ]))
+        let firstTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2CreateResponse(fileId: firstId, messageId: 4, treeId: 0x3344),
+            smb2QueryInfoResponse(size: 5, messageId: 5, treeId: 0x3344),
+            smb2ReadResponse(Array("alpha".utf8), messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+        ]))
+        let secondTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2CreateResponse(fileId: secondId, messageId: 4, treeId: 0x3344),
+            smb2QueryInfoResponse(size: 4, messageId: 5, treeId: 0x3344),
+            smb2ReadResponse(Array("beta".utf8), messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+        ]))
+        let factory = TransportFactorySequence([listTransport, firstTransport, secondTransport])
+
+        try await SMBClient.downloadDirectory(
+            host: "server",
+            share: "share",
+            path: "remote",
+            localDirectory: destination,
+            atomic: true,
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: factory.make
+        )
+
+        XCTAssertEqual(try String(contentsOf: destination.appendingPathComponent("a.txt"), encoding: .utf8), "alpha")
+        XCTAssertEqual(try String(contentsOf: destination.appendingPathComponent("b.txt"), encoding: .utf8), "beta")
+        XCTAssertEqual(try atomicStagingDirectories(in: root, destinationName: "downloaded"), [])
+    }
+
+    func testDownloadDirectorySkipsReparsePointWithoutFollowingTarget() async throws {
+        let destination = FileManager.default.temporaryDirectory
+            .appendingPathComponent("smbee-reparse-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: destination) }
+        let directoryId = hexBytes("00000000000000000000000000000046")
+        let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses(credential: .anonymous) + [
+            smb2CreateResponse(fileId: directoryId, messageId: 4, treeId: 0x3344),
+            smb2QueryDirectoryResponse(
+                entries: [
+                    makeDirectoryEntry(
+                        name: "linked-directory",
+                        isDirectory: true,
+                        nextOffset: 0,
+                        attributes: SMBFileAttributes.directory | SMBFileAttributes.reparsePoint
+                    )
+                ],
+                messageId: 5,
+                treeId: 0x3344
+            ),
+            smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+        ]))
+        let recorder = RecursiveActionRecorder()
+
+        try await SMBClient.downloadDirectory(
+            host: "server",
+            share: "share",
+            path: "remote",
+            localDirectory: destination,
+            dryRun: true,
+            credential: .anonymous,
+            makeTransport: { transport },
+            onAction: { action in recorder.append(action) }
+        )
+
+        XCTAssertEqual(recorder.actions, [
+            SMBRecursiveAction(kind: .mkdir, path: destination.path),
+            SMBRecursiveAction(kind: .skip, path: destination.appendingPathComponent("linked-directory").path)
+        ])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+    }
+
+    func testDownloadDirectoryAtomicFailurePreservesExistingDestinationAndRemovesStaging() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        let destination = root.appendingPathComponent("downloaded")
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        try Data("old".utf8).write(to: destination.appendingPathComponent("keep.txt"))
+        defer { try? FileManager.default.removeItem(at: root) }
+        let firstId = hexBytes("00112233445566778899aabbccddeeff")
+        let secondId = hexBytes("102132435465768798a9babbdcddedef")
+        let directoryId = hexBytes("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        let listTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2CreateResponse(fileId: directoryId, messageId: 4, treeId: 0x3344),
+            smb2QueryDirectoryResponse(entries: [
+                makeDirectoryEntry(name: "ok.txt", isDirectory: false, fileSize: 2, nextOffset: 0)
+            ], messageId: 5, treeId: 0x3344),
+            smb2QueryDirectoryResponse(entries: [
+                makeDirectoryEntry(name: "bad.txt", isDirectory: false, fileSize: 3, nextOffset: 0)
+            ], messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 8, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 9, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 10, treeId: 0)
+        ]))
+        let firstTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2CreateResponse(fileId: firstId, messageId: 4, treeId: 0x3344),
+            smb2QueryInfoResponse(size: 2, messageId: 5, treeId: 0x3344),
+            smb2ReadResponse(Array("ok".utf8), messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+        ]))
+        let secondTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2CreateResponse(fileId: secondId, messageId: 4, treeId: 0x3344),
+            smb2QueryInfoResponse(size: 3, messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.read, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+        ]))
+        let factory = TransportFactorySequence([listTransport, firstTransport, secondTransport])
+
+        do {
+            try await SMBClient.downloadDirectory(
+                host: "server",
+                share: "share",
+                path: "remote",
+                localDirectory: destination,
+                continueOnError: true,
+                atomic: true,
+                credential: SMBCredential(username: "user", password: "pass"),
+                makeTransport: factory.make
+            )
+            XCTFail("expected recursiveOperationIncomplete")
+        } catch let SMBError.recursiveOperationIncomplete(failures) {
+            XCTAssertEqual(failures.count, 1)
+            XCTAssertEqual(failures[0].path, "remote\\bad.txt")
+        } catch {
+            XCTFail("expected recursiveOperationIncomplete, got \(error)")
+        }
+
+        XCTAssertEqual(try String(contentsOf: destination.appendingPathComponent("keep.txt"), encoding: .utf8), "old")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.appendingPathComponent("ok.txt").path))
+        XCTAssertEqual(try atomicStagingDirectories(in: root, destinationName: "downloaded"), [])
+    }
+
+    func testDownloadDirectoryAtomicDryRunDoesNotCreateDestinationOrStaging() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        let destination = root.appendingPathComponent("downloaded")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directoryId = hexBytes("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2CreateResponse(fileId: directoryId, messageId: 4, treeId: 0x3344),
+            smb2QueryDirectoryResponse(entries: [
+                makeDirectoryEntry(name: "planned.txt", isDirectory: false, fileSize: 7, nextOffset: 0)
+            ], messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+        ]))
+        let recorder = RecursiveActionRecorder()
+
+        try await SMBClient.downloadDirectory(
+            host: "server",
+            share: "share",
+            path: "remote",
+            localDirectory: destination,
+            dryRun: true,
+            atomic: true,
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: { transport },
+            onAction: { action in
+                recorder.append(action)
+            }
+        )
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        XCTAssertEqual(try atomicStagingDirectories(in: root, destinationName: "downloaded"), [])
+        XCTAssertEqual(recorder.actions, [
+            SMBRecursiveAction(kind: .mkdir, path: destination.path),
+            SMBRecursiveAction(kind: .download, path: destination.appendingPathComponent("planned.txt").path)
+        ])
+    }
+
+    func testDownloadDirectoryDryRunFiltersRecursiveFiles() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        let destination = root.appendingPathComponent("downloaded")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let rootId = hexBytes("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        let nestedId = hexBytes("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+        let listRootTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2CreateResponse(fileId: rootId, messageId: 4, treeId: 0x3344),
+            smb2QueryDirectoryResponse(entries: [
+                makeDirectoryEntry(name: "keep.log", isDirectory: false, fileSize: 1, nextOffset: 128),
+                makeDirectoryEntry(name: "skip.tmp", isDirectory: false, fileSize: 1, nextOffset: 256),
+                makeDirectoryEntry(name: "nested", isDirectory: true, nextOffset: 0)
+            ], messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+        ]))
+        let listNestedTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2CreateResponse(fileId: nestedId, messageId: 4, treeId: 0x3344),
+            smb2QueryDirectoryResponse(entries: [
+                makeDirectoryEntry(name: "child.log", isDirectory: false, fileSize: 1, nextOffset: 128),
+                makeDirectoryEntry(name: "skip.log", isDirectory: false, fileSize: 1, nextOffset: 0)
+            ], messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+        ]))
+        let factory = TransportFactorySequence([listRootTransport, listNestedTransport])
+        let recorder = RecursiveActionRecorder()
+
+        try await SMBClient.downloadDirectory(
+            host: "server",
+            share: "share",
+            path: "remote",
+            localDirectory: destination,
+            dryRun: true,
+            include: ["*.log"],
+            exclude: ["nested/skip*"],
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: factory.make
+        ) { recorder.append($0) }
+
+        XCTAssertEqual(recorder.actions, [
+            SMBRecursiveAction(kind: .mkdir, path: destination.path),
+            SMBRecursiveAction(kind: .download, path: destination.appendingPathComponent("keep.log").path),
+            SMBRecursiveAction(kind: .mkdir, path: destination.appendingPathComponent("nested").path),
+            SMBRecursiveAction(kind: .download, path: destination.appendingPathComponent("nested/child.log").path)
+        ])
+    }
+
+    func testDownloadDirectoryResumeSkipsMatchingSizeAndDownloadsMismatchedFile() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        let destination = root.appendingPathComponent("downloaded")
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        try Data("done".utf8).write(to: destination.appendingPathComponent("done.txt"))
+        try Data("old".utf8).write(to: destination.appendingPathComponent("partial.txt"))
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let directoryId = hexBytes("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        let partialId = hexBytes("00112233445566778899aabbccddeeff")
+        let listTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2CreateResponse(fileId: directoryId, messageId: 4, treeId: 0x3344),
+            smb2QueryDirectoryResponse(entries: [
+                makeDirectoryEntry(name: "done.txt", isDirectory: false, fileSize: 4, nextOffset: 128),
+                makeDirectoryEntry(name: "partial.txt", isDirectory: false, fileSize: 7, nextOffset: 0)
+            ], messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+        ]))
+        let partialTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2CreateResponse(fileId: partialId, messageId: 4, treeId: 0x3344),
+            smb2QueryInfoResponse(size: 7, messageId: 5, treeId: 0x3344),
+            smb2ReadResponse(Array("updated".utf8), messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+        ]))
+        let factory = TransportFactorySequence([listTransport, partialTransport])
+        let recorder = RecursiveActionRecorder()
+        let progress = TransferProgressCollector()
+
+        try await SMBClient.downloadDirectory(
+            host: "server",
+            share: "share",
+            path: "remote",
+            localDirectory: destination,
+            resume: true,
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: factory.make,
+            onAction: { recorder.append($0) },
+            onProgress: progress.append
+        )
+
+        XCTAssertEqual(factory.makeCount, 2)
+        XCTAssertEqual(try String(contentsOf: destination.appendingPathComponent("done.txt"), encoding: .utf8), "done")
+        XCTAssertEqual(try String(contentsOf: destination.appendingPathComponent("partial.txt"), encoding: .utf8), "updated")
+        XCTAssertEqual(progress.snapshots.map(\.bytesTransferred), [7])
+        XCTAssertEqual(progress.snapshots.map(\.totalBytes), [7])
+        XCTAssertEqual(recorder.actions, [
+            SMBRecursiveAction(kind: .mkdir, path: destination.path),
+            SMBRecursiveAction(kind: .skip, path: destination.appendingPathComponent("done.txt").path),
+            SMBRecursiveAction(kind: .download, path: destination.appendingPathComponent("partial.txt").path)
+        ])
+        XCTAssertFalse(try outboundFrames(listTransport, containCommand: SMB2Commands.read))
+    }
+
+    func testDownloadDirectoryDryRunResumeReportsSkipAndTransferPlanWithoutReads() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        let destination = root.appendingPathComponent("downloaded")
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        try Data("done".utf8).write(to: destination.appendingPathComponent("done.txt"))
+        try Data("old".utf8).write(to: destination.appendingPathComponent("partial.txt"))
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let directoryId = hexBytes("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2CreateResponse(fileId: directoryId, messageId: 4, treeId: 0x3344),
+            smb2QueryDirectoryResponse(entries: [
+                makeDirectoryEntry(name: "done.txt", isDirectory: false, fileSize: 4, nextOffset: 128),
+                makeDirectoryEntry(name: "partial.txt", isDirectory: false, fileSize: 7, nextOffset: 0)
+            ], messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+        ]))
+        let recorder = RecursiveActionRecorder()
+
+        try await SMBClient.downloadDirectory(
+            host: "server",
+            share: "share",
+            path: "remote",
+            localDirectory: destination,
+            resume: true,
+            dryRun: true,
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: { transport },
+            onAction: { recorder.append($0) }
+        )
+
+        XCTAssertEqual(try String(contentsOf: destination.appendingPathComponent("partial.txt"), encoding: .utf8), "old")
+        XCTAssertEqual(recorder.actions, [
+            SMBRecursiveAction(kind: .mkdir, path: destination.path),
+            SMBRecursiveAction(kind: .skip, path: destination.appendingPathComponent("done.txt").path),
+            SMBRecursiveAction(kind: .download, path: destination.appendingPathComponent("partial.txt").path)
+        ])
+        XCTAssertFalse(try outboundFrames(transport, containCommand: SMB2Commands.read))
+    }
+
+    func testUploadDirectoryResumeSkipsMatchingSizeAndUploadsMismatchedOrMissingFiles() async throws {
+        let localDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: localDirectory, withIntermediateDirectories: true)
+        try Data("done".utf8).write(to: localDirectory.appendingPathComponent("done.txt"))
+        try Data("update".utf8).write(to: localDirectory.appendingPathComponent("mismatch.txt"))
+        try Data("new".utf8).write(to: localDirectory.appendingPathComponent("missing.txt"))
+        defer { try? FileManager.default.removeItem(at: localDirectory) }
+
+        let doneId = hexBytes("00112233445566778899aabbccddeeff")
+        let mismatchStatId = hexBytes("102132435465768798a9babbdcddedef")
+        let mismatchUploadId = hexBytes("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        let missingUploadId = hexBytes("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+        let doneStatTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2CreateResponse(fileId: doneId, messageId: 4, treeId: 0x3344),
+            smb2QueryInfoResponse(size: 4, messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 8, treeId: 0)
+        ]))
+        let mismatchStatTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2CreateResponse(fileId: mismatchStatId, messageId: 4, treeId: 0x3344),
+            smb2QueryInfoResponse(size: 1, messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 8, treeId: 0)
+        ]))
+        let mismatchUploadTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2CreateResponse(fileId: mismatchUploadId, messageId: 4, treeId: 0x3344),
+            smb2WriteResponse(count: 6, messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+        ]))
+        let missingStatTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2StatusResponse(status: SMB2Status.objectNameNotFound, command: SMB2Commands.create, messageId: 4, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 6, treeId: 0)
+        ]))
+        let missingUploadTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2CreateResponse(fileId: missingUploadId, messageId: 4, treeId: 0x3344),
+            smb2WriteResponse(count: 3, messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+        ]))
+        let factory = TransportFactorySequence([
+            doneStatTransport,
+            mismatchStatTransport,
+            mismatchUploadTransport,
+            missingStatTransport,
+            missingUploadTransport
+        ])
+        let recorder = RecursiveActionRecorder()
+        let progress = TransferProgressCollector()
+
+        try await SMBClient.uploadDirectory(
+            host: "server",
+            share: "share",
+            path: "",
+            localDirectory: localDirectory,
+            resume: true,
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: factory.make,
+            onAction: { recorder.append($0) },
+            onProgress: progress.append
+        )
+
+        XCTAssertEqual(factory.makeCount, 5)
+        XCTAssertFalse(try outboundFrames(doneStatTransport, containCommand: SMB2Commands.write))
+        XCTAssertEqual(progress.snapshots.map(\.bytesTransferred), [6, 3])
+        XCTAssertEqual(progress.snapshots.map(\.totalBytes), [6, 3])
+        XCTAssertEqual(recorder.actions, [
+            SMBRecursiveAction(kind: .skip, path: "done.txt"),
+            SMBRecursiveAction(kind: .upload, path: "mismatch.txt"),
+            SMBRecursiveAction(kind: .upload, path: "missing.txt")
+        ])
+    }
+
+    func testUploadDirectoryDryRunResumeReportsSkipAndTransferPlanWithoutWrites() async throws {
+        let localDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: localDirectory, withIntermediateDirectories: true)
+        try Data("done".utf8).write(to: localDirectory.appendingPathComponent("done.txt"))
+        try Data("update".utf8).write(to: localDirectory.appendingPathComponent("mismatch.txt"))
+        defer { try? FileManager.default.removeItem(at: localDirectory) }
+
+        let doneId = hexBytes("00112233445566778899aabbccddeeff")
+        let mismatchId = hexBytes("102132435465768798a9babbdcddedef")
+        let doneStatTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2CreateResponse(fileId: doneId, messageId: 4, treeId: 0x3344),
+            smb2QueryInfoResponse(size: 4, messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 8, treeId: 0)
+        ]))
+        let mismatchStatTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2CreateResponse(fileId: mismatchId, messageId: 4, treeId: 0x3344),
+            smb2QueryInfoResponse(size: 1, messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 8, treeId: 0)
+        ]))
+        let factory = TransportFactorySequence([doneStatTransport, mismatchStatTransport])
+        let recorder = RecursiveActionRecorder()
+
+        try await SMBClient.uploadDirectory(
+            host: "server",
+            share: "share",
+            path: "",
+            localDirectory: localDirectory,
+            resume: true,
+            dryRun: true,
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: factory.make
+        ) { recorder.append($0) }
+
+        XCTAssertEqual(factory.makeCount, 2)
+        XCTAssertFalse(try outboundFrames(doneStatTransport, containCommand: SMB2Commands.write))
+        XCTAssertFalse(try outboundFrames(mismatchStatTransport, containCommand: SMB2Commands.write))
+        XCTAssertEqual(recorder.actions, [
+            SMBRecursiveAction(kind: .skip, path: "done.txt"),
+            SMBRecursiveAction(kind: .upload, path: "mismatch.txt")
+        ])
+    }
+
+    func testUploadDirectoryDryRunFiltersRecursiveFiles() async throws {
+        let localDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        let nested = localDirectory.appendingPathComponent("nested")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try Data("a".utf8).write(to: localDirectory.appendingPathComponent("keep.log"))
+        try Data("b".utf8).write(to: localDirectory.appendingPathComponent("skip.tmp"))
+        try Data("c".utf8).write(to: nested.appendingPathComponent("child.log"))
+        try Data("d".utf8).write(to: nested.appendingPathComponent("skip.log"))
+        defer { try? FileManager.default.removeItem(at: localDirectory) }
+        let recorder = RecursiveActionRecorder()
+
+        try await SMBClient.uploadDirectory(
+            host: "server",
+            share: "share",
+            path: "remote",
+            localDirectory: localDirectory,
+            dryRun: true,
+            include: ["*.log"],
+            exclude: ["nested/skip*"],
+            credential: SMBCredential(username: "user", password: "pass"),
+            onAction: { recorder.append($0) }
+        )
+
+        XCTAssertEqual(recorder.actions, [
+            SMBRecursiveAction(kind: .mkdir, path: "remote"),
+            SMBRecursiveAction(kind: .upload, path: "remote\\keep.log"),
+            SMBRecursiveAction(kind: .mkdir, path: "remote\\nested"),
+            SMBRecursiveAction(kind: .upload, path: "remote\\nested\\child.log")
+        ])
+    }
+}

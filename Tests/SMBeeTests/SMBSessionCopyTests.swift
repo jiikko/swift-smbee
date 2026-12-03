@@ -1,0 +1,697 @@
+import Foundation
+import XCTest
+@testable import SMBee
+
+final class SMBSessionCopyTests: XCTestCase, SMBeeTestHelpers {
+    func testSessionCopyFileFallsBackToReadWriteWhenServerSideCopyIsUnsupported() async throws {
+        let sourceFileId = hexBytes("00112233445566778899aabbccddeeff")
+        let destinationFileId = hexBytes("ffeeddccbbaa99887766554433221100")
+        let inbound = try framed([
+            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344),
+            try smb2QueryInfoResponse(size: 5, messageId: 1, treeId: 0x3344),
+            try smb2CreateResponse(fileId: destinationFileId, messageId: 2, treeId: 0x3344),
+            try smb2IoctlResponse(output: [], status: SMB2Status.notSupported, messageId: 3, treeId: 0x3344, fileId: sourceFileId, ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey),
+            try smb2ReadResponse(Array("hel".utf8), messageId: 4, treeId: 0x3344),
+            try smb2WriteResponse(count: 3, messageId: 5, treeId: 0x3344),
+            try smb2ReadResponse(Array("lo".utf8), messageId: 6, treeId: 0x3344),
+            try smb2WriteResponse(count: 2, messageId: 7, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 8, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 9, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 10, treeId: 0x3344)
+        ])
+        let transport = InMemoryTransport(inbound: inbound)
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: transport,
+            signingKey: Array(repeating: UInt8(0x11), count: 16)
+        )
+
+        try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: false)
+
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(requests.map { try? SMB2Header.decode($0).command }, [
+            SMB2Commands.create,
+            SMB2Commands.queryInfo,
+            SMB2Commands.create,
+            SMB2Commands.ioctl,
+            SMB2Commands.read,
+            SMB2Commands.write,
+            SMB2Commands.read,
+            SMB2Commands.write,
+            SMB2Commands.flush,
+            SMB2Commands.close,
+            SMB2Commands.close
+        ])
+        XCTAssertEqual(readUInt32LE(requests[2], at: 100), 0x0000_0002)
+        XCTAssertEqual(readUInt32LE(requests[3], at: 68), SMB2Ioctl.fsctlSrvRequestResumeKey)
+        XCTAssertEqual(Array(requests[3][72..<88]), sourceFileId)
+        XCTAssertEqual(readUInt64LE(requests[4], at: 72), 0)
+        XCTAssertEqual(readUInt32LE(requests[4], at: 68), 5)
+        XCTAssertEqual(readUInt64LE(requests[5], at: 72), 0)
+        XCTAssertEqual(Array(requests[5][112..<requests[5].count]), Array("hel".utf8))
+        XCTAssertEqual(readUInt64LE(requests[6], at: 72), 3)
+        XCTAssertEqual(readUInt32LE(requests[6], at: 68), 2)
+        XCTAssertEqual(readUInt64LE(requests[7], at: 72), 3)
+        XCTAssertEqual(Array(requests[7][112..<requests[7].count]), Array("lo".utf8))
+        XCTAssertEqual(Array(requests[9][72..<88]), destinationFileId)
+        XCTAssertEqual(Array(requests[10][72..<88]), sourceFileId)
+    }
+
+    func testSessionCopyFileFallsBackWhenCopyChunkReturnsErrorFormatResponse() async throws {
+        // Real Samba (on filesystems without copy offload) replies to FSCTL_SRV_COPYCHUNK_WRITE
+        // with a StructureSize-9 SMB2 ERROR response carrying STATUS_INVALID_DEVICE_REQUEST,
+        // not an IOCTL response. The client must treat it as "unsupported" and fall back.
+        let sourceFileId = hexBytes("00112233445566778899aabbccddeeff")
+        let destinationFileId = hexBytes("ffeeddccbbaa99887766554433221100")
+        let resumeKey = Array(0x30...0x47).map(UInt8.init)
+        let inbound = try framed([
+            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344),
+            try smb2QueryInfoResponse(size: 5, messageId: 1, treeId: 0x3344),
+            try smb2CreateResponse(fileId: destinationFileId, messageId: 2, treeId: 0x3344),
+            try smb2IoctlResponse(output: resumeKey, status: SMB2Status.success, messageId: 3, treeId: 0x3344, fileId: sourceFileId, ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey),
+            try smb2ErrorResponse(status: SMB2Status.invalidDeviceRequest, command: SMB2Commands.ioctl, messageId: 4, treeId: 0x3344),
+            try smb2ReadResponse(Array("hel".utf8), messageId: 5, treeId: 0x3344),
+            try smb2WriteResponse(count: 3, messageId: 6, treeId: 0x3344),
+            try smb2ReadResponse(Array("lo".utf8), messageId: 7, treeId: 0x3344),
+            try smb2WriteResponse(count: 2, messageId: 8, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 9, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 10, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 11, treeId: 0x3344)
+        ])
+        let transport = InMemoryTransport(inbound: inbound)
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: transport,
+            signingKey: Array(repeating: UInt8(0x11), count: 16)
+        )
+
+        try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: false)
+
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(requests.map { try? SMB2Header.decode($0).command }, [
+            SMB2Commands.create,
+            SMB2Commands.queryInfo,
+            SMB2Commands.create,
+            SMB2Commands.ioctl,
+            SMB2Commands.ioctl,
+            SMB2Commands.read,
+            SMB2Commands.write,
+            SMB2Commands.read,
+            SMB2Commands.write,
+            SMB2Commands.flush,
+            SMB2Commands.close,
+            SMB2Commands.close
+        ])
+        XCTAssertEqual(readUInt32LE(requests[3], at: 68), SMB2Ioctl.fsctlSrvRequestResumeKey)
+        XCTAssertEqual(readUInt32LE(requests[4], at: 68), SMB2Ioctl.fsctlSrvCopychunkWrite)
+        XCTAssertEqual(Array(requests[6][112..<requests[6].count]), Array("hel".utf8))
+        XCTAssertEqual(Array(requests[8][112..<requests[8].count]), Array("lo".utf8))
+    }
+
+    func testSessionCopyFileUsesServerSideCopyChunkAndVerifiesSize() async throws {
+        let sourceFileId = hexBytes("00112233445566778899aabbccddeeff")
+        let destinationFileId = hexBytes("ffeeddccbbaa99887766554433221100")
+        let resumeKey = Array(0x30...0x47).map(UInt8.init)
+        var copyResponse: [UInt8] = []
+        appendUInt32LE(1, to: &copyResponse)
+        appendUInt32LE(5, to: &copyResponse)
+        appendUInt32LE(5, to: &copyResponse)
+        let inbound = try framed([
+            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344),
+            try smb2QueryInfoResponse(size: 5, messageId: 1, treeId: 0x3344),
+            try smb2CreateResponse(fileId: destinationFileId, messageId: 2, treeId: 0x3344),
+            try smb2IoctlResponse(output: resumeKey, status: SMB2Status.success, messageId: 3, treeId: 0x3344, fileId: sourceFileId, ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey),
+            try smb2IoctlResponse(output: copyResponse, status: SMB2Status.success, messageId: 4, treeId: 0x3344, fileId: destinationFileId, ctlCode: SMB2Ioctl.fsctlSrvCopychunkWrite),
+            try smb2QueryInfoResponse(size: 5, messageId: 5, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 6, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 8, treeId: 0x3344)
+        ])
+        let transport = InMemoryTransport(inbound: inbound)
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: transport,
+            signingKey: Array(repeating: UInt8(0x11), count: 16)
+        )
+
+        try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: false)
+
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(requests.map { try? SMB2Header.decode($0).command }, [
+            SMB2Commands.create,
+            SMB2Commands.queryInfo,
+            SMB2Commands.create,
+            SMB2Commands.ioctl,
+            SMB2Commands.ioctl,
+            SMB2Commands.queryInfo,
+            SMB2Commands.flush,
+            SMB2Commands.close,
+            SMB2Commands.close
+        ])
+        XCTAssertEqual(readUInt32LE(requests[3], at: 68), SMB2Ioctl.fsctlSrvRequestResumeKey)
+        XCTAssertEqual(readUInt32LE(requests[4], at: 68), SMB2Ioctl.fsctlSrvCopychunkWrite)
+        XCTAssertEqual(Array(requests[4][120..<144]), resumeKey)
+        XCTAssertEqual(readUInt32LE(requests[4], at: 144), 1)
+        XCTAssertEqual(readUInt64LE(requests[4], at: 152), 0)
+        XCTAssertEqual(readUInt64LE(requests[4], at: 160), 0)
+        XCTAssertEqual(readUInt32LE(requests[4], at: 168), 5)
+    }
+
+    func testSessionCopyFileRetriesCopyChunkWithServerLimits() async throws {
+        let sourceFileId = hexBytes("00112233445566778899aabbccddeeff")
+        let destinationFileId = hexBytes("ffeeddccbbaa99887766554433221100")
+        let resumeKey = Array(0x30...0x47).map(UInt8.init)
+        var limits: [UInt8] = []
+        appendUInt32LE(2, to: &limits)
+        appendUInt32LE(3, to: &limits)
+        appendUInt32LE(5, to: &limits)
+        var firstCopy: [UInt8] = []
+        appendUInt32LE(2, to: &firstCopy)
+        appendUInt32LE(3, to: &firstCopy)
+        appendUInt32LE(5, to: &firstCopy)
+        var secondCopy: [UInt8] = []
+        appendUInt32LE(1, to: &secondCopy)
+        appendUInt32LE(2, to: &secondCopy)
+        appendUInt32LE(2, to: &secondCopy)
+        let inbound = try framed([
+            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344),
+            try smb2QueryInfoResponse(size: 7, messageId: 1, treeId: 0x3344),
+            try smb2CreateResponse(fileId: destinationFileId, messageId: 2, treeId: 0x3344),
+            try smb2IoctlResponse(output: resumeKey, status: SMB2Status.success, messageId: 3, treeId: 0x3344, fileId: sourceFileId, ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey),
+            try smb2IoctlResponse(output: limits, status: SMB2Status.invalidParameter, messageId: 4, treeId: 0x3344, fileId: destinationFileId, ctlCode: SMB2Ioctl.fsctlSrvCopychunkWrite),
+            try smb2IoctlResponse(output: firstCopy, status: SMB2Status.success, messageId: 5, treeId: 0x3344, fileId: destinationFileId, ctlCode: SMB2Ioctl.fsctlSrvCopychunkWrite),
+            try smb2IoctlResponse(output: secondCopy, status: SMB2Status.success, messageId: 6, treeId: 0x3344, fileId: destinationFileId, ctlCode: SMB2Ioctl.fsctlSrvCopychunkWrite),
+            try smb2QueryInfoResponse(size: 7, messageId: 7, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 8, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 9, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 10, treeId: 0x3344)
+        ])
+        let transport = InMemoryTransport(inbound: inbound)
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: transport,
+            signingKey: Array(repeating: UInt8(0x11), count: 16)
+        )
+
+        try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: false)
+
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(readUInt32LE(requests[4], at: 144), 1)
+        XCTAssertEqual(readUInt32LE(requests[4], at: 168), 7)
+        XCTAssertEqual(readUInt32LE(requests[5], at: 144), 2)
+        XCTAssertEqual(readUInt32LE(requests[5], at: 168), 3)
+        XCTAssertEqual(readUInt32LE(requests[5], at: 192), 2)
+        XCTAssertEqual(readUInt32LE(requests[6], at: 144), 1)
+        XCTAssertEqual(readUInt64LE(requests[6], at: 152), 5)
+        XCTAssertEqual(readUInt64LE(requests[6], at: 160), 5)
+        XCTAssertEqual(readUInt32LE(requests[6], at: 168), 2)
+    }
+
+    func testSessionCopyFileUsesOverwriteDispositionWhenRequested() async throws {
+        let sourceFileId = hexBytes("00112233445566778899aabbccddeeff")
+        let destinationFileId = hexBytes("ffeeddccbbaa99887766554433221100")
+        let inbound = try framed([
+            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344),
+            try smb2QueryInfoResponse(size: 0, messageId: 1, treeId: 0x3344),
+            try smb2CreateResponse(fileId: destinationFileId, messageId: 2, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 3, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 4, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 5, treeId: 0x3344)
+        ])
+        let transport = InMemoryTransport(inbound: inbound)
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: transport,
+            signingKey: Array(repeating: UInt8(0x11), count: 16)
+        )
+
+        try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: true)
+
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(readUInt32LE(requests[2], at: 100), 0x0000_0005)
+    }
+
+    func testSessionCopyFileClosesSourceWhenDestinationCreateFails() async throws {
+        let sourceFileId = hexBytes("00112233445566778899aabbccddeeff")
+        let inbound = try framed([
+            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344),
+            try smb2QueryInfoResponse(size: 5, messageId: 1, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.objectNameCollision, command: SMB2Commands.create, messageId: 2, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 3, treeId: 0x3344)
+        ])
+        let transport = InMemoryTransport(inbound: inbound)
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: transport,
+            signingKey: Array(repeating: UInt8(0x11), count: 16)
+        )
+
+        do {
+            try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: false)
+            XCTFail("expected nameCollision")
+        } catch SMBError.nameCollision {
+            let requests = try unframed(transport.outbound)
+            XCTAssertEqual(requests.count, 4)
+            XCTAssertEqual(try SMB2Header.decode(requests[3]).command, SMB2Commands.close)
+            XCTAssertEqual(Array(requests[3][72..<88]), sourceFileId)
+        } catch {
+            XCTFail("expected nameCollision, got \(error)")
+        }
+    }
+
+    func testSessionCopyDirectoryRecursivelyCopiesEntries() async throws {
+        let sourceRootId = hexBytes("00000000000000000000000000000001")
+        let destinationRootId = hexBytes("00000000000000000000000000000002")
+        let sourceFileId = hexBytes("00000000000000000000000000000003")
+        let destinationFileId = hexBytes("00000000000000000000000000000004")
+        let sourceChildDirectoryId = hexBytes("00000000000000000000000000000005")
+        let destinationChildDirectoryId = hexBytes("00000000000000000000000000000006")
+        let inbound = try framed([
+            try smb2CreateResponse(fileId: sourceRootId, messageId: 0, treeId: 0x3344),
+            try smb2CreateResponse(fileId: destinationRootId, messageId: 1, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 2, treeId: 0x3344),
+            try smb2QueryDirectoryResponse(
+                entries: [
+                    makeDirectoryEntry(name: "a.txt", isDirectory: false, fileSize: 4, nextOffset: 0)
+                ],
+                messageId: 3,
+                treeId: 0x3344
+            ),
+            try smb2CreateResponse(fileId: sourceFileId, messageId: 4, treeId: 0x3344),
+            try smb2QueryInfoResponse(size: 4, messageId: 5, treeId: 0x3344),
+            try smb2CreateResponse(fileId: destinationFileId, messageId: 6, treeId: 0x3344),
+            try smb2IoctlResponse(output: [], status: SMB2Status.notSupported, messageId: 7, treeId: 0x3344, fileId: sourceFileId, ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey),
+            try smb2ReadResponse(Array("data".utf8), messageId: 8, treeId: 0x3344),
+            try smb2WriteResponse(count: 4, messageId: 9, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 10, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 11, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 12, treeId: 0x3344),
+            try smb2QueryDirectoryResponse(
+                entries: [
+                    makeDirectoryEntry(name: "child", isDirectory: true, nextOffset: 0)
+                ],
+                messageId: 13,
+                treeId: 0x3344
+            ),
+            try smb2CreateResponse(fileId: sourceChildDirectoryId, messageId: 14, treeId: 0x3344),
+            try smb2CreateResponse(fileId: destinationChildDirectoryId, messageId: 15, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 16, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 17, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 18, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 19, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 20, treeId: 0x3344)
+        ])
+        let transport = InMemoryTransport(inbound: inbound)
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: transport,
+            signingKey: Array(repeating: UInt8(0x11), count: 16)
+        )
+
+        try await session.copyDirectory(treeId: 0x3344, fromPath: "src", toPath: "dst", overwrite: false)
+
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(requests.map { try? SMB2Header.decode($0).command }, [
+            SMB2Commands.create,
+            SMB2Commands.create,
+            SMB2Commands.close,
+            SMB2Commands.queryDirectory,
+            SMB2Commands.create,
+            SMB2Commands.queryInfo,
+            SMB2Commands.create,
+            SMB2Commands.ioctl,
+            SMB2Commands.read,
+            SMB2Commands.write,
+            SMB2Commands.flush,
+            SMB2Commands.close,
+            SMB2Commands.close,
+            SMB2Commands.queryDirectory,
+            SMB2Commands.create,
+            SMB2Commands.create,
+            SMB2Commands.close,
+            SMB2Commands.queryDirectory,
+            SMB2Commands.close,
+            SMB2Commands.queryDirectory,
+            SMB2Commands.close
+        ])
+        XCTAssertEqual(readUInt32LE(requests[1], at: 100), 0x0000_0002)
+        XCTAssertEqual(readUInt32LE(requests[6], at: 100), 0x0000_0002)
+        XCTAssertEqual(readUInt32LE(requests[7], at: 68), SMB2Ioctl.fsctlSrvRequestResumeKey)
+        XCTAssertEqual(Array(requests[9][112..<requests[9].count]), Array("data".utf8))
+        XCTAssertEqual(readUInt32LE(requests[15], at: 100), 0x0000_0002)
+    }
+
+    func testSessionCopyDirectoryContinueOnErrorAggregatesAndContinues() async throws {
+        let sourceRootId = hexBytes("00000000000000000000000000000011")
+        let destinationRootId = hexBytes("00000000000000000000000000000012")
+        let failedSourceId = hexBytes("00000000000000000000000000000013")
+        let okSourceId = hexBytes("00000000000000000000000000000014")
+        let okDestinationId = hexBytes("00000000000000000000000000000015")
+        let inbound = try framed([
+            try smb2CreateResponse(fileId: sourceRootId, messageId: 0, treeId: 0x3344),
+            try smb2CreateResponse(fileId: destinationRootId, messageId: 1, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 2, treeId: 0x3344),
+            try smb2QueryDirectoryResponse(
+                entries: [makeDirectoryEntry(name: "bad.txt", isDirectory: false, fileSize: 0, nextOffset: 0)],
+                messageId: 3,
+                treeId: 0x3344
+            ),
+            try smb2CreateResponse(fileId: failedSourceId, messageId: 4, treeId: 0x3344),
+            try smb2QueryInfoResponse(size: 0, messageId: 5, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.create, messageId: 6, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
+            try smb2QueryDirectoryResponse(
+                entries: [makeDirectoryEntry(name: "ok.txt", isDirectory: false, fileSize: 0, nextOffset: 0)],
+                messageId: 8,
+                treeId: 0x3344
+            ),
+            try smb2CreateResponse(fileId: okSourceId, messageId: 9, treeId: 0x3344),
+            try smb2QueryInfoResponse(size: 0, messageId: 10, treeId: 0x3344),
+            try smb2CreateResponse(fileId: okDestinationId, messageId: 11, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 12, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 13, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 14, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 15, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 16, treeId: 0x3344)
+        ])
+        let transport = InMemoryTransport(inbound: inbound)
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: transport,
+            signingKey: Array(repeating: UInt8(0x11), count: 16)
+        )
+
+        do {
+            try await session.copyDirectory(
+                treeId: 0x3344,
+                fromPath: "src",
+                toPath: "dst",
+                overwrite: false,
+                continueOnError: true
+            )
+            XCTFail("expected recursiveOperationIncomplete")
+        } catch let SMBError.recursiveOperationIncomplete(failures) {
+            XCTAssertEqual(failures.count, 1)
+            XCTAssertEqual(failures[0].path, "src\\bad.txt")
+            XCTAssertEqual(failures[0].error, .accessDenied(status: SMB2Status.accessDenied, operation: "CREATE"))
+            let requests = try unframed(transport.outbound)
+            XCTAssertEqual(requests.count, 17)
+            XCTAssertEqual(try SMB2Header.decode(requests[9]).command, SMB2Commands.create)
+        } catch {
+            XCTFail("expected recursiveOperationIncomplete, got \(error)")
+        }
+    }
+
+    func testSessionCopyDirectoryDefaultAbortsOnFirstEntryFailure() async throws {
+        let sourceRootId = hexBytes("00000000000000000000000000000021")
+        let destinationRootId = hexBytes("00000000000000000000000000000022")
+        let failedSourceId = hexBytes("00000000000000000000000000000023")
+        let inbound = try framed([
+            try smb2CreateResponse(fileId: sourceRootId, messageId: 0, treeId: 0x3344),
+            try smb2CreateResponse(fileId: destinationRootId, messageId: 1, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 2, treeId: 0x3344),
+            try smb2QueryDirectoryResponse(
+                entries: [makeDirectoryEntry(name: "bad.txt", isDirectory: false, fileSize: 0, nextOffset: 0)],
+                messageId: 3,
+                treeId: 0x3344
+            ),
+            try smb2CreateResponse(fileId: failedSourceId, messageId: 4, treeId: 0x3344),
+            try smb2QueryInfoResponse(size: 0, messageId: 5, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.create, messageId: 6, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 8, treeId: 0x3344)
+        ])
+        let transport = InMemoryTransport(inbound: inbound)
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: transport,
+            signingKey: Array(repeating: UInt8(0x11), count: 16)
+        )
+
+        do {
+            try await session.copyDirectory(treeId: 0x3344, fromPath: "src", toPath: "dst", overwrite: false)
+            XCTFail("expected accessDenied")
+        } catch SMBError.accessDenied {
+            let requests = try unframed(transport.outbound)
+            XCTAssertEqual(requests.count, 9)
+        } catch {
+            XCTFail("expected accessDenied, got \(error)")
+        }
+    }
+
+    func testSessionCopyDirectorySkipExistingSkipsCollidingFile() async throws {
+        let sourceRootId = hexBytes("00000000000000000000000000000031")
+        let destinationRootId = hexBytes("00000000000000000000000000000032")
+        let sourceFileId = hexBytes("00000000000000000000000000000033")
+        let inbound = try framed([
+            try smb2CreateResponse(fileId: sourceRootId, messageId: 0, treeId: 0x3344),
+            try smb2CreateResponse(fileId: destinationRootId, messageId: 1, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 2, treeId: 0x3344),
+            try smb2QueryDirectoryResponse(
+                entries: [makeDirectoryEntry(name: "exists.txt", isDirectory: false, fileSize: 0, nextOffset: 0)],
+                messageId: 3,
+                treeId: 0x3344
+            ),
+            try smb2CreateResponse(fileId: sourceFileId, messageId: 4, treeId: 0x3344),
+            try smb2QueryInfoResponse(size: 0, messageId: 5, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.objectNameCollision, command: SMB2Commands.create, messageId: 6, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 8, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 9, treeId: 0x3344)
+        ])
+        let transport = InMemoryTransport(inbound: inbound)
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: transport,
+            signingKey: Array(repeating: UInt8(0x11), count: 16)
+        )
+
+        try await session.copyDirectory(
+            treeId: 0x3344,
+            fromPath: "src",
+            toPath: "dst",
+            overwrite: false,
+            skipExisting: true
+        )
+    }
+
+    func testSessionCopyDirectoryDryRunDoesNotSendDestinationMutations() async throws {
+        let sourceRootId = hexBytes("00000000000000000000000000000041")
+        let inbound = try framed([
+            try smb2CreateResponse(fileId: sourceRootId, messageId: 0, treeId: 0x3344),
+            try smb2QueryDirectoryResponse(
+                entries: [makeDirectoryEntry(name: "a.txt", isDirectory: false, fileSize: 0, nextOffset: 0)],
+                messageId: 1,
+                treeId: 0x3344
+            ),
+            try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 2, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 3, treeId: 0x3344)
+        ])
+        let transport = InMemoryTransport(inbound: inbound)
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: transport,
+            signingKey: Array(repeating: UInt8(0x11), count: 16)
+        )
+        let recorder = RecursiveActionRecorder()
+
+        try await session.copyDirectory(
+            treeId: 0x3344,
+            fromPath: "src",
+            toPath: "dst",
+            overwrite: false,
+            dryRun: true
+        ) { action in
+            recorder.append(action)
+        }
+
+        XCTAssertEqual(recorder.actions, [
+            SMBRecursiveAction(kind: .mkdir, path: "dst"),
+            SMBRecursiveAction(kind: .copy, path: "dst\\a.txt")
+        ])
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(requests.map { try? SMB2Header.decode($0).command }, [
+            SMB2Commands.create,
+            SMB2Commands.queryDirectory,
+            SMB2Commands.queryDirectory,
+            SMB2Commands.close
+        ])
+    }
+
+    func testSessionCopyDirectorySkipsReparsePointWithoutFollowingTarget() async throws {
+        let sourceRootId = hexBytes("00000000000000000000000000000042")
+        let inbound = try framed([
+            try smb2CreateResponse(fileId: sourceRootId, messageId: 0, treeId: 0x3344),
+            try smb2QueryDirectoryResponse(
+                entries: [
+                    makeDirectoryEntry(
+                        name: "linked-directory",
+                        isDirectory: true,
+                        nextOffset: 0,
+                        attributes: SMBFileAttributes.directory | SMBFileAttributes.reparsePoint
+                    )
+                ],
+                messageId: 1,
+                treeId: 0x3344
+            ),
+            try smb2StatusResponse(
+                status: SMB2Status.noMoreFiles,
+                command: SMB2Commands.queryDirectory,
+                messageId: 2,
+                treeId: 0x3344
+            ),
+            try smb2StatusResponse(
+                status: SMB2Status.success,
+                command: SMB2Commands.close,
+                messageId: 3,
+                treeId: 0x3344
+            )
+        ])
+        let transport = InMemoryTransport(inbound: inbound)
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: transport,
+            signingKey: Array(repeating: UInt8(0x11), count: 16)
+        )
+        let recorder = RecursiveActionRecorder()
+
+        try await session.copyDirectory(
+            treeId: 0x3344,
+            fromPath: "src",
+            toPath: "dst",
+            overwrite: false,
+            dryRun: true
+        ) { action in
+            recorder.append(action)
+        }
+
+        XCTAssertEqual(recorder.actions, [
+            SMBRecursiveAction(kind: .mkdir, path: "dst"),
+            SMBRecursiveAction(kind: .skip, path: "dst\\linked-directory")
+        ])
+        XCTAssertEqual(try unframed(transport.outbound).map { try SMB2Header.decode($0).command }, [
+            SMB2Commands.create,
+            SMB2Commands.queryDirectory,
+            SMB2Commands.queryDirectory,
+            SMB2Commands.close
+        ])
+    }
+
+    func testSessionCopyDirectoryRejectsUnsafeServerEntryBeforeChildOperation() async throws {
+        let sourceRootId = hexBytes("00000000000000000000000000000047")
+        let inbound = try framed([
+            try smb2CreateResponse(fileId: sourceRootId, messageId: 0, treeId: 0x3344),
+            try smb2QueryDirectoryResponse(
+                entries: [makeDirectoryEntry(name: "bad\\name", isDirectory: true, nextOffset: 0)],
+                messageId: 1,
+                treeId: 0x3344
+            ),
+            try smb2StatusResponse(
+                status: SMB2Status.success,
+                command: SMB2Commands.close,
+                messageId: 2,
+                treeId: 0x3344
+            )
+        ])
+        let transport = InMemoryTransport(inbound: inbound)
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: transport,
+            signingKey: Array(repeating: UInt8(0x11), count: 16)
+        )
+
+        do {
+            try await session.copyDirectory(
+                treeId: 0x3344,
+                fromPath: "src",
+                toPath: "dst",
+                overwrite: false,
+                dryRun: true
+            )
+            XCTFail("expected unsafe directory entry rejection")
+        } catch SMBCodecError.invalidValue("invalid directory entry name") {
+        }
+
+        XCTAssertEqual(try unframed(transport.outbound).map { try SMB2Header.decode($0).command }, [
+            SMB2Commands.create,
+            SMB2Commands.queryDirectory,
+            SMB2Commands.close
+        ])
+    }
+
+    func testSessionCopyDirectoryDryRunFiltersRecursiveFiles() async throws {
+        let sourceRootId = hexBytes("00000000000000000000000000000051")
+        let sourceChildId = hexBytes("00000000000000000000000000000052")
+        let inbound = try framed([
+            try smb2CreateResponse(fileId: sourceRootId, messageId: 0, treeId: 0x3344),
+            try smb2QueryDirectoryResponse(entries: [
+                makeDirectoryEntry(name: "keep.log", isDirectory: false, fileSize: 0, nextOffset: 128),
+                makeDirectoryEntry(name: "skip.tmp", isDirectory: false, fileSize: 0, nextOffset: 256),
+                makeDirectoryEntry(name: "nested", isDirectory: true, nextOffset: 0)
+            ], messageId: 1, treeId: 0x3344),
+            try smb2CreateResponse(fileId: sourceChildId, messageId: 2, treeId: 0x3344),
+            try smb2QueryDirectoryResponse(entries: [
+                makeDirectoryEntry(name: "child.log", isDirectory: false, fileSize: 0, nextOffset: 128),
+                makeDirectoryEntry(name: "skip.log", isDirectory: false, fileSize: 0, nextOffset: 0)
+            ], messageId: 3, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 4, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 5, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 6, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344)
+        ])
+        let transport = InMemoryTransport(inbound: inbound)
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: transport,
+            signingKey: Array(repeating: UInt8(0x11), count: 16)
+        )
+        let recorder = RecursiveActionRecorder()
+
+        try await session.copyDirectory(
+            treeId: 0x3344,
+            fromPath: "src",
+            toPath: "dst",
+            overwrite: false,
+            dryRun: true,
+            include: ["*.log"],
+            exclude: ["nested/skip*"]
+        ) { action in
+            recorder.append(action)
+        }
+
+        XCTAssertEqual(recorder.actions, [
+            SMBRecursiveAction(kind: .mkdir, path: "dst"),
+            SMBRecursiveAction(kind: .copy, path: "dst\\keep.log"),
+            SMBRecursiveAction(kind: .mkdir, path: "dst\\nested"),
+            SMBRecursiveAction(kind: .copy, path: "dst\\nested\\child.log")
+        ])
+    }
+}

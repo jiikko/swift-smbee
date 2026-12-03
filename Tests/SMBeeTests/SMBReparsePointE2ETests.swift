@@ -40,9 +40,9 @@ final class SMBReparsePointE2ETests: XCTestCase {
             try await session.copyDirectory(
                 fromPath: root,
                 toPath: copiedRoot,
-                onAction: { copiedActions.record($0) }
+                onAction: { copiedActions.append($0) }
             )
-            XCTAssertTrue(copiedActions.snapshot().contains {
+            XCTAssertTrue(copiedActions.actions.contains {
                 $0.kind == .skip && $0.path == "\(copiedRoot)\\target-link"
             })
 
@@ -93,21 +93,4 @@ private struct ConnectionDetails {
 
 private enum ReparseE2EConfigurationError: Error {
     case invalidPort
-}
-
-private final class RecursiveActionRecorder: @unchecked Sendable {
-    private let lock = NSLock()
-    private var actions: [SMBRecursiveAction] = []
-
-    func record(_ action: SMBRecursiveAction) {
-        lock.lock()
-        actions.append(action)
-        lock.unlock()
-    }
-
-    func snapshot() -> [SMBRecursiveAction] {
-        lock.lock()
-        defer { lock.unlock() }
-        return actions
-    }
 }

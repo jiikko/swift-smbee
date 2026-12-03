@@ -1,0 +1,528 @@
+import Foundation
+
+// SMBSession の高レベル操作のうち、private な stored property に触らず、create / ioctl / close などの
+// 下位の操作を組み合わせるだけのもの (issue 119 Phase 2b)。stored property に触る操作は SMBClient.swift に置く。
+extension SMBSession {
+    /// stat / metadata 取得用に handle を開く。まず file を想定して
+    /// `directory: false` で CREATE し、対象が directory で
+    /// `STATUS_FILE_IS_A_DIRECTORY` を返したら `directory: true` で 1 回だけ
+    /// retry する (`deleteNonRecursive` の自動判定と同型)。これにより file /
+    /// directory どちらの path でも stat が通る (実 Samba / macOS SMB server は
+    /// directory を directory:false の CREATE で拒否する)。常に directory:true で
+    /// 開かないのは、そうすると file の open が壊れるサーバがあり得るため。
+    func createForMetadata(treeId: UInt32, path: String) async throws -> [UInt8] {
+        do {
+            return try await create(treeId: treeId, request: .readMetadata(path: path, directory: false))
+        } catch SMBError.fileIsADirectory {
+            return try await create(treeId: treeId, request: .readMetadata(path: path, directory: true))
+        }
+    }
+
+    func deleteNonRecursive(treeId: UInt32, path: String, directory: Bool) async throws {
+        do {
+            let fileId = try await create(treeId: treeId, request: .delete(path: path, directory: directory))
+            try await closeCreatedHandle(treeId: treeId, fileId: fileId)
+        } catch SMBError.fileIsADirectory where !directory {
+            let fileId = try await create(treeId: treeId, request: .delete(path: path, directory: true))
+            try await closeCreatedHandle(treeId: treeId, fileId: fileId)
+        }
+    }
+
+    func copyFile(treeId: UInt32, fromPath: String, toPath: String, overwrite: Bool) async throws {
+        let sourceFileId = try await create(treeId: treeId, request: .read(path: fromPath, directory: false))
+        do {
+            let stat = try await queryInfo(treeId: treeId, fileId: sourceFileId)
+            let destinationFileId = try await create(treeId: treeId, request: .upload(path: toPath, overwrite: overwrite))
+            do {
+                if stat.size > 0 {
+                    do {
+                        try await copyFileServerSide(treeId: treeId, sourceFileId: sourceFileId, destinationFileId: destinationFileId, size: stat.size)
+                    } catch is SMBServerSideCopyFallback {
+                        try await copyFileClientSide(treeId: treeId, sourceFileId: sourceFileId, destinationFileId: destinationFileId, size: stat.size)
+                    }
+                }
+                try await flush(treeId: treeId, fileId: destinationFileId)
+                await bestEffortClose(treeId: treeId, fileId: destinationFileId)
+                await bestEffortClose(treeId: treeId, fileId: sourceFileId)
+            } catch {
+                await bestEffortClose(treeId: treeId, fileId: destinationFileId)
+                throw error
+            }
+        } catch {
+            await bestEffortClose(treeId: treeId, fileId: sourceFileId)
+            throw error
+        }
+    }
+
+    private func copyFileClientSide(treeId: UInt32, sourceFileId: [UInt8], destinationFileId: [UInt8], size: UInt64) async throws {
+        var offset: UInt64 = 0
+        var remaining = size
+        while remaining > 0 {
+            try Task.checkCancellation()
+            let chunk = try await readChunk(treeId: treeId, fileId: sourceFileId, offset: offset, length: remaining)
+            if chunk.isEmpty { break }
+            let advanced = try SMBChunkedTransfer.advancedReadPosition(
+                cursor: offset,
+                remaining: remaining,
+                receivedCount: chunk.count
+            )
+            try await writeChunk(treeId: treeId, fileId: destinationFileId, offset: offset, data: chunk)
+            offset = advanced.cursor
+            remaining = advanced.remaining
+        }
+        guard remaining == 0 else {
+            throw SMBCodecError.invalidValue("short SMB copy: \(remaining) bytes remaining")
+        }
+    }
+
+    private func copyFileServerSide(treeId: UInt32, sourceFileId: [UInt8], destinationFileId: [UInt8], size: UInt64) async throws {
+        let resumeKey = try await requestResumeKey(treeId: treeId, sourceFileId: sourceFileId)
+        var limits = SMB2CopyChunkLimits()
+        var offset: UInt64 = 0
+        while offset < size {
+            try Task.checkCancellation()
+            let chunks = try makeCopyChunks(offset: offset, remaining: size - offset, limits: limits)
+            do {
+                let written = try await writeCopyChunks(treeId: treeId, destinationFileId: destinationFileId, resumeKey: resumeKey, chunks: chunks)
+                guard written > 0 else {
+                    throw SMBCodecError.invalidValue("SMB copychunk made no progress")
+                }
+                let next = offset.addingReportingOverflow(written)
+                guard !next.overflow else {
+                    throw SMBCodecError.invalidValue("SMB copychunk offset overflow")
+                }
+                offset = next.partialValue
+            } catch let limitError as SMBCopyChunkLimitError {
+                limits = limitError.limits
+            }
+        }
+
+        let destinationStat = try await queryInfo(treeId: treeId, fileId: destinationFileId)
+        guard destinationStat.size == size else {
+            throw SMBCodecError.invalidValue("server-side SMB copy size mismatch: expected \(size), got \(destinationStat.size)")
+        }
+    }
+
+    private func requestResumeKey(treeId: UInt32, sourceFileId: [UInt8]) async throws -> [UInt8] {
+        let response = try await ioctl(
+            treeId: treeId,
+            fileId: sourceFileId,
+            ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey,
+            input: [],
+            maxOutputResponse: SMB2CopyChunk.resumeKeyResponseMaxSize,
+            allowedStatuses: SMBServerSideCopyFallback.allowedStatuses
+        )
+        guard response.status == SMB2Status.success else { throw SMBServerSideCopyFallback() }
+        return try SMB2CopyChunk.decodeResumeKeyResponse(response.output)
+    }
+
+    private func writeCopyChunks(
+        treeId: UInt32,
+        destinationFileId: [UInt8],
+        resumeKey: [UInt8],
+        chunks: [SMB2CopyChunkRange]
+    ) async throws -> UInt64 {
+        let input = try SMB2CopyChunk.encodeCopyChunkRequest(resumeKey: resumeKey, chunks: chunks)
+        // Destination upload handles request FILE_WRITE_DATA without FILE_READ_DATA, so use COPYCHUNK_WRITE.
+        let response = try await ioctl(
+            treeId: treeId,
+            fileId: destinationFileId,
+            ctlCode: SMB2Ioctl.fsctlSrvCopychunkWrite,
+            input: input,
+            maxOutputResponse: 12,
+            allowedStatuses: SMBServerSideCopyFallback.allowedStatuses.union([SMB2Status.invalidParameter])
+        )
+        if response.status == SMB2Status.invalidParameter {
+            throw SMBCopyChunkLimitError(limits: try SMB2CopyChunkLimits.decode(response.output))
+        }
+        guard response.status == SMB2Status.success else { throw SMBServerSideCopyFallback() }
+        return UInt64(try SMB2CopyChunk.decodeCopyChunkResponse(response.output).totalBytesWritten)
+    }
+
+    func setSparse(treeId: UInt32, fileId: [UInt8], sparse: Bool) async throws {
+        _ = try await ioctl(
+            treeId: treeId,
+            fileId: fileId,
+            ctlCode: SMB2Ioctl.fsctlSetSparse,
+            input: SMB2SparseFile.encodeSetSparseInput(sparse),
+            maxOutputResponse: 0,
+            allowedStatuses: []
+        )
+    }
+
+    func setZeroData(treeId: UInt32, fileId: [UInt8], offset: UInt64, length: UInt64) async throws {
+        _ = try await ioctl(
+            treeId: treeId,
+            fileId: fileId,
+            ctlCode: SMB2Ioctl.fsctlSetZeroData,
+            input: try SMB2SparseFile.encodeSetZeroDataInput(offset: offset, length: length),
+            maxOutputResponse: 0,
+            allowedStatuses: []
+        )
+    }
+
+    func queryAllocatedRanges(
+        treeId: UInt32,
+        fileId: [UInt8],
+        offset: UInt64,
+        length: UInt64
+    ) async throws -> [SMBAllocatedRange] {
+        // STATUS_BUFFER_OVERFLOW: the range list is larger than our buffer; the returned
+        // prefix is still valid. A sparse file with many fragments could hit this, but the
+        // 64 KiB buffer holds 4096 ranges, which is plenty for typical files.
+        let response = try await ioctl(
+            treeId: treeId,
+            fileId: fileId,
+            ctlCode: SMB2Ioctl.fsctlQueryAllocatedRanges,
+            input: SMB2SparseFile.encodeQueryAllocatedRangesInput(offset: offset, length: length),
+            maxOutputResponse: 64 * 1024,
+            allowedStatuses: [SMB2Status.bufferOverflow]
+        )
+        return try SMB2SparseFile.decodeAllocatedRanges(response.output)
+    }
+
+    private func makeCopyChunks(offset: UInt64, remaining: UInt64, limits: SMB2CopyChunkLimits) throws -> [SMB2CopyChunkRange] {
+        let maxChunks = max(1, limits.maxChunks)
+        let maxChunkSize = max(1, limits.maxChunkSize)
+        let maxTotalSize = max(1, limits.maxTotalSize)
+        var chunks: [SMB2CopyChunkRange] = []
+        var chunkOffset = offset
+        var requestRemaining = min(remaining, UInt64(maxTotalSize))
+        while requestRemaining > 0 && chunks.count < Int(maxChunks) {
+            let length64 = min(requestRemaining, UInt64(maxChunkSize), UInt64(UInt32.max))
+            guard length64 > 0 else { break }
+            let length = UInt32(length64)
+            chunks.append(SMB2CopyChunkRange(sourceOffset: chunkOffset, targetOffset: chunkOffset, length: length))
+            chunkOffset += UInt64(length)
+            requestRemaining -= UInt64(length)
+        }
+        guard !chunks.isEmpty else {
+            throw SMBCodecError.invalidValue("SMB copychunk limits produced no chunks")
+        }
+        return chunks
+    }
+
+    func copyDirectory(
+        treeId: UInt32,
+        fromPath: String,
+        toPath: String,
+        overwrite: Bool,
+        continueOnError: Bool = false,
+        skipExisting: Bool = false,
+        dryRun: Bool = false,
+        include: [String] = [],
+        exclude: [String] = [],
+        perFileTimeout: Duration? = nil,
+        onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil,
+        depth: Int = 0,
+        relativePath: String = "",
+        failures: SMBRecursiveFailureCollector? = nil
+    ) async throws {
+        let collector = failures ?? SMBRecursiveFailureCollector()
+        try Task.checkCancellation()
+        try SMBPath.validateRecursionDepth(depth)
+        try SMBPath.validateDirectoryCopyTarget(fromPath: fromPath, toPath: toPath)
+        let sourceFileId = try await create(treeId: treeId, path: fromPath, directory: true)
+        do {
+            if dryRun {
+                await invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .mkdir, path: toPath))
+            } else {
+                let destinationFileId = try await create(treeId: treeId, request: .makeDirectory(path: toPath))
+                try await closeCreatedHandle(treeId: treeId, fileId: destinationFileId)
+                await invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .mkdir, path: toPath))
+            }
+        } catch SMBError.nameCollision where overwrite {
+            // Existing destination directories are reused only when overwrite is explicit.
+        } catch SMBError.nameCollision where skipExisting {
+            await invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .skip, path: toPath))
+            await bestEffortClose(treeId: treeId, fileId: sourceFileId)
+            if failures == nil {
+                try collector.throwIfNeeded()
+            }
+            return
+        } catch {
+            await bestEffortClose(treeId: treeId, fileId: sourceFileId)
+            throw error
+        }
+
+        do {
+            try await queryDirectory(treeId: treeId, fileId: sourceFileId) { entry in
+                try Task.checkCancellation()
+                try SMBPath.validateDirectoryEntryName(entry.name)
+                let sourceChild = self.joinSMBPath(fromPath, entry.name)
+                let destinationChild = self.joinSMBPath(toPath, entry.name)
+                let relativeChild = self.joinSMBPath(relativePath, entry.name)
+                if recursiveEntryIsExcluded(name: entry.name, relativePath: relativeChild, exclude: exclude) {
+                    return
+                }
+                if entry.isReparsePoint {
+                    await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .skip, path: destinationChild))
+                    return
+                }
+                if entry.isDirectory {
+                    do {
+                        try await self.copyDirectory(
+                            treeId: treeId,
+                            fromPath: sourceChild,
+                            toPath: destinationChild,
+                            overwrite: overwrite,
+                            continueOnError: continueOnError,
+                            skipExisting: skipExisting,
+                            dryRun: dryRun,
+                            include: include,
+                            exclude: exclude,
+                            perFileTimeout: perFileTimeout,
+                            onAction: onAction,
+                            depth: depth + 1,
+                            relativePath: relativeChild,
+                            failures: collector
+                        )
+                    } catch {
+                        guard continueOnError else { throw error }
+                        collector.record(path: sourceChild, error: error)
+                    }
+                } else {
+                    guard recursiveEntryIsIncluded(name: entry.name, relativePath: relativeChild, include: include) else {
+                        return
+                    }
+                    do {
+                        if dryRun {
+                            await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .copy, path: destinationChild))
+                        } else {
+                            try await SMBOperationDeadline.run(timeout: perFileTimeout) {
+                                try await self.copyFile(treeId: treeId, fromPath: sourceChild, toPath: destinationChild, overwrite: overwrite)
+                            }
+                            await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .copy, path: destinationChild))
+                        }
+                    } catch SMBError.nameCollision where skipExisting {
+                        await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .skip, path: destinationChild))
+                    } catch {
+                        guard continueOnError else { throw error }
+                        collector.record(path: sourceChild, error: error)
+                    }
+                }
+            }
+            await bestEffortClose(treeId: treeId, fileId: sourceFileId)
+        } catch {
+            await bestEffortClose(treeId: treeId, fileId: sourceFileId)
+            throw error
+        }
+        if failures == nil {
+            try collector.throwIfNeeded()
+        }
+    }
+
+    func deleteRecursively(
+        treeId: UInt32,
+        path: String,
+        directory: Bool,
+        continueOnError: Bool = false,
+        dryRun: Bool = false,
+        onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil,
+        depth: Int = 0,
+        failures: SMBRecursiveFailureCollector? = nil
+    ) async throws {
+        let collector = failures ?? SMBRecursiveFailureCollector()
+        try Task.checkCancellation()
+        try SMBPath.validateRecursionDepth(depth)
+        if directory {
+            let fileId = try await create(treeId: treeId, path: path, directory: true)
+            do {
+                try await queryDirectory(treeId: treeId, fileId: fileId) { entry in
+                    try Task.checkCancellation()
+                    try SMBPath.validateDirectoryEntryName(entry.name)
+                    let childPath = self.joinSMBPath(path, entry.name)
+                    if entry.isReparsePoint {
+                        do {
+                            if dryRun {
+                                await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .delete, path: childPath))
+                            } else {
+                                let childFileId = try await self.create(
+                                    treeId: treeId,
+                                    request: .deleteReparsePoint(path: childPath, directory: entry.isDirectory)
+                                )
+                                try await self.closeCreatedHandle(treeId: treeId, fileId: childFileId)
+                                await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .delete, path: childPath))
+                            }
+                        } catch {
+                            guard continueOnError else { throw error }
+                            collector.record(path: childPath, error: error)
+                        }
+                        return
+                    }
+                    do {
+                        try await self.deleteRecursively(
+                            treeId: treeId,
+                            path: childPath,
+                            directory: entry.isDirectory,
+                            continueOnError: continueOnError,
+                            dryRun: dryRun,
+                            onAction: onAction,
+                            depth: depth + 1,
+                            failures: collector
+                        )
+                    } catch {
+                        guard continueOnError else { throw error }
+                        collector.record(path: childPath, error: error)
+                    }
+                }
+                await bestEffortClose(treeId: treeId, fileId: fileId)
+            } catch {
+                await bestEffortClose(treeId: treeId, fileId: fileId)
+                throw error
+            }
+        }
+        do {
+            if dryRun {
+                await invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .delete, path: path))
+            } else {
+                let fileId = try await create(treeId: treeId, request: .delete(path: path, directory: directory))
+                try await closeCreatedHandle(treeId: treeId, fileId: fileId)
+                await invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .delete, path: path))
+            }
+        } catch {
+            guard continueOnError else { throw error }
+            collector.record(path: path, error: error)
+        }
+        if failures == nil {
+            try collector.throwIfNeeded()
+        }
+    }
+
+    func listShares(treeId: UInt32) async throws -> [SMBShareInfo] {
+        let fileId = try await create(treeId: treeId, request: .namedPipe(path: "srvsvc"))
+        do {
+            let bind = try DCERPC.encodeBind(callId: 1, abstractSyntax: SRVSVC.interfaceUUID, abstractVersion: SRVSVC.interfaceVersion)
+            try await write(treeId: treeId, fileId: fileId, data: bind)
+            let bindAck = try await readNamedPipeChunk(treeId: treeId, fileId: fileId, length: 4_280)
+            try DCERPC.decodeBindAck(bindAck)
+
+            let request = try DCERPC.encodeRequest(
+                callId: 2,
+                opnum: SRVSVC.netrShareEnumOpnum,
+                stub: SRVSVC.encodeNetrShareEnumRequest()
+            )
+            let response = try await pipeTransceive(treeId: treeId, fileId: fileId, input: request)
+            let shares = try SRVSVC.decodeNetrShareEnumResponse(try DCERPC.decodeResponseStub(response))
+            await bestEffortClose(treeId: treeId, fileId: fileId)
+            return shares
+        } catch {
+            await bestEffortClose(treeId: treeId, fileId: fileId)
+            throw error
+        }
+    }
+
+    /// Resolve SIDs to account names via the `lsarpc` pipe (MS-LSAT LsarLookupSids).
+    /// Returned array matches `sids` positionally; unmapped SIDs are nil.
+    func lookupSIDs(treeId: UInt32, sids: [String]) async throws -> [SMBResolvedSIDName?] {
+        guard !sids.isEmpty else { return [] }
+        let fileId = try await create(treeId: treeId, request: .namedPipe(path: "lsarpc"))
+        do {
+            let bind = try DCERPC.encodeBind(callId: 1, abstractSyntax: LSARPC.interfaceUUID, abstractVersion: LSARPC.interfaceVersion)
+            try await write(treeId: treeId, fileId: fileId, data: bind)
+            let bindAck = try await readNamedPipeChunk(treeId: treeId, fileId: fileId, length: 4_280)
+            try DCERPC.decodeBindAck(bindAck)
+
+            let openRequest = try DCERPC.encodeRequest(
+                callId: 2,
+                opnum: LSARPC.opnumOpenPolicy2,
+                stub: LSARPC.encodeOpenPolicy2Request()
+            )
+            let openResponse = try await pipeTransceive(treeId: treeId, fileId: fileId, input: openRequest)
+            let handle = try LSARPC.decodePolicyHandleResponse(
+                try DCERPC.decodeResponseStub(openResponse),
+                operation: "LsarOpenPolicy2"
+            )
+
+            let lookupRequest = try DCERPC.encodeRequest(
+                callId: 3,
+                opnum: LSARPC.opnumLookupSids,
+                stub: try LSARPC.encodeLookupSidsRequest(handle: handle, sids: sids)
+            )
+            let lookupResponse = try await pipeTransceive(treeId: treeId, fileId: fileId, input: lookupRequest)
+            let names = try LSARPC.decodeLookupSidsResponse(try DCERPC.decodeResponseStub(lookupResponse))
+
+            let closeRequest = try DCERPC.encodeRequest(
+                callId: 4,
+                opnum: LSARPC.opnumClose,
+                stub: try LSARPC.encodeCloseRequest(handle: handle)
+            )
+            _ = try? await pipeTransceive(treeId: treeId, fileId: fileId, input: closeRequest)
+            await bestEffortClose(treeId: treeId, fileId: fileId)
+            // Positional guarantee: pad if the server returned fewer entries than requested.
+            if names.count < sids.count {
+                return names + Array(repeating: nil, count: sids.count - names.count)
+            }
+            return Array(names.prefix(sids.count))
+        } catch {
+            await bestEffortClose(treeId: treeId, fileId: fileId)
+            throw error
+        }
+    }
+
+    func dfsReferral(treeId: UInt32, path: String) async throws -> SMBDfsReferralResult {
+        let input = SMB2DfsReferral.encodeRequestInput(path: path)
+        let response = try await ioctl(
+            treeId: treeId,
+            fileId: Array(repeating: 0xff, count: 16),
+            ctlCode: SMB2Ioctl.fsctlDfsGetReferrals,
+            input: input,
+            maxOutputResponse: 65_536,
+            allowedStatuses: []
+        )
+        return try SMB2DfsReferral.decodeResponse(response.output)
+    }
+
+    func reparsePoint(treeId: UInt32, fileId: [UInt8]) async throws -> SMBReparsePoint {
+        let response = try await ioctl(
+            treeId: treeId,
+            fileId: fileId,
+            ctlCode: SMB2Ioctl.fsctlGetReparsePoint,
+            input: [],
+            maxOutputResponse: 16 * 1024,
+            allowedStatuses: []
+        )
+        return try SMB2ReparsePoint.decode(response.output)
+    }
+
+    func setSymbolicLinkReparsePoint(treeId: UInt32, fileId: [UInt8], target: String) async throws {
+        _ = try await ioctl(
+            treeId: treeId,
+            fileId: fileId,
+            ctlCode: SMB2Ioctl.fsctlSetReparsePoint,
+            input: try SMB2ReparsePoint.encodeSymbolicLink(
+                substituteName: target,
+                printName: target,
+                relative: true
+            ),
+            maxOutputResponse: 0,
+            allowedStatuses: []
+        )
+    }
+}
+
+private struct SMBServerSideCopyFallback: Error {
+    static let allowedStatuses: Set<UInt32> = [
+        SMB2Status.notSupported,
+        SMB2Status.invalidDeviceRequest
+    ]
+}
+
+private struct SMBCopyChunkLimitError: Error {
+    var limits: SMB2CopyChunkLimits
+}
+
+private struct SMB2CopyChunkLimits {
+    var maxChunks: UInt32 = SMB2CopyChunk.defaultMaxChunks
+    var maxChunkSize: UInt32 = SMB2CopyChunk.defaultMaxChunkSize
+    var maxTotalSize: UInt32 = SMB2CopyChunk.defaultMaxTotalSize
+
+    static func decode(_ output: [UInt8]) throws -> SMB2CopyChunkLimits {
+        let response = try SMB2CopyChunk.decodeCopyChunkResponse(output)
+        return SMB2CopyChunkLimits(
+            maxChunks: response.chunksWritten,
+            maxChunkSize: response.chunkBytesWritten,
+            maxTotalSize: response.totalBytesWritten
+        )
+    }
+}

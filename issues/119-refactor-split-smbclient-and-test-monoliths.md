@@ -171,4 +171,26 @@ Phase 1 完了後に別 PR として実施する（残る約 12,880 行を整理
 - [x] CI の swiftlint-analyze の指摘 4 件（d87b4f8 で検出: 分割で未使用になった import 3 件、issue 118 の `SMBDialect.wireValue` の参照 0 件）を直した
   （commit「fix(lint): swiftlint-analyze の unused_import / unused_declaration 4 件を直す」）。
   手元は XCTest が無く analyzer を回せないので、新しく作ったファイルの import は push の前に目で確かめた（`SMBSession+Operations.swift` の Foundation を外した）。
-- 残り: `SMBeeTests` クラスの残り（約 11,600 行）の分割、`SMBClient.swift`（11,521 行）の `SMBSession` 本体は Phase 2 の判断どおり据え置き。
+- [x] 3d: 残りのテストをドメインごとに 19 クラスへ移した（各 commit の subject は「test: … を … へ移す (issue 119 Phase 3)」）。
+  `SMBFileInfoCodecTests` / `SMBClientSessionTests` / `SMBSessionCopyTests` / `SMBDirectoryTransferTests` /
+  `SMBRequestCodecTests` / `SMBIoctlCodecTests` / `SMBRPCCodecTests` / `SMBPathAndURLTests` / `SMBeeFacadeTests` /
+  `SMBeeOperationTimeoutTests` / `SMBTestTransportTests` / `SMBChangeNotifyTests` / `SMBAsyncResponseTests` /
+  `SMBRequestTimeoutTests` / `SMBSessionReaderLifecycleTests` / `SMBCreditWindowTests` / `SMBDirectoryListingTests` /
+  `SMBWireTraceRedactionTests`（と 3c までの 4 クラス）。`SMBeeTests.swift` は 1,351 行・44 本。
+  - 各 commit で、`SMBeeTests.swift` の新しい中身が古い中身の部分列であること（行を抜いただけ）と、
+    抜いた行と新しいファイル・support に足した行が（`private` を外す差を除いて）一致することを機械で確かめた。
+    一致しなかったのは意図した 3 か所だけ: `negotiatedServerCredits` を計算プロパティにした、
+    `SMBReparsePointE2ETests` の同じ機能の private な `RecursiveActionRecorder` を共通の 1 つに寄せた、
+    下の probe のテスト名を直した。
+  - `testDefaultEnvironmentTraceUsesRealStderrAndKeepsFullTracePositiveControls` は自分自身を子プロセスとして起こし、
+    テスト名を「SMBeeTests/…」と文字列で持っていた（移した直後は Linux で 5 件の assert が落ちた）。
+    probe の helper を `SMBWireTraceRedactionTests` の private にして名前を直した。macOS の `xcrun xctest` の経路は手元では未実行。
+  - `scripts/check-test-discovery.sh` を container の clean な写しで実行: discovered_tests 937 / classes 70 / missing 0。
+  - Foundation を参照しない新しいファイルは `import Foundation` を付けない（`swiftlint-analyze` の unused_import。手元では analyzer を回せない）。
+  - `docs/coverage.md` の実装ファイルの列を分割後の場所に直した（READ / WRITE / mkdir・rename・delete / recursive / copychunk）。
+- 残り（未着手）:
+  - `SMBeeTests` に残る 44 本（connect の retry・SMB 3.0.2 の暗号の交渉・session の read / write・NTLM の回帰ベクタなど、まとまりの小さいもの）。
+  - `#if canImport(Network)` の中の NWConnection のテスト 3 本（設計 4 のとおり `NWConnectionTransportTests.swift` へ統合するか、クラスごと `#if` で囲む）。
+  - `SMBeeTestSupport.swift` が約 3,000 行になった（共通の fake transport と、`SMBeeTestHelpers` の extension に集めた応答の fixture）。
+    応答の fixture を別ファイルの extension に分けるかは、次に fixture を足すときに判断する。
+  - `SMBClient.swift`（11,521 行）の `SMBSession` 本体は Phase 2 の判断どおり据え置き。

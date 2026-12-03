@@ -20,6 +20,9 @@ Swift task cancellation is reported as `CancellationError`. An operation deadlin
 reports `SMBTransportError.timedOut`, but it is cooperative: the call waits for the
 operation task to finish and may return later than the configured duration.
 
+`SMBError.securityPolicyNotMet(_:)` means the connection did not meet the
+``SMBSecurityPolicy`` passed to `connect` and was closed before any share was used.
+
 `SMBError.treeUnavailable(treeId:operation:)` means that one scoped Tree is closing or
 retired and refused the request locally. It does not indicate a session failure and is
 not an automatic reconnect or retry signal. `SMBError.cleanupFailed(resource:underlying:)`

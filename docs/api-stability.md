@@ -107,6 +107,10 @@ duration. Work already appended to a resume destination is not rolled back.
 New cases may be added during 0.x. Consumers should use a fallback branch when switching
 over errors and should not parse human-readable associated strings.
 
+The same applies to `SMBDialect`, `SMBSessionSigningAlgorithm`, and `SMBSessionEncryptionAlgorithm`
+(new dialects and algorithms) and to the fields of `SMBNegotiatedSecurity`: read the values a
+session returns rather than constructing `SMBNegotiatedSecurity` yourself.
+
 ## Network transport implementation note
 
 `NWConnectionTransport` currently turns each nonempty segment into its own `Data`, then

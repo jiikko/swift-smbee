@@ -7379,7 +7379,7 @@ final class SMBeeTests: XCTestCase {
     func testDfsReferralCacheHonorsTTL() async throws {
         let cache = SMBDfsReferralCache()
         let credential = SMBCredential(username: "user", password: "pass", domain: "DOMAIN")
-        let key = SMBDfsReferralCache.Key(host: "SERVER", port: 445, path: "\\\\server\\dfsroot\\link", credential: credential)
+        let key = SMBDfsReferralCache.Key(host: "SERVER", port: 445, path: "\\\\server\\dfsroot\\link", credential: credential, securityPolicy: SMBSecurityPolicy())
         let referral = SMBDfsReferralResult(pathConsumed: 0, headerFlags: 0, referrals: [])
 
         await cache.put(referral, for: key, ttl: 1)
@@ -7397,16 +7397,21 @@ final class SMBeeTests: XCTestCase {
         let otherUser = SMBCredential(username: "other", password: "pass", domain: "DOMAIN")
         let ntHashCredential = try? SMBCredential(username: "user", ntHash: Array(repeating: 0x11, count: 16), domain: "DOMAIN")
 
-        let passwordKey = SMBDfsReferralCache.Key(host: "server", port: 445, path: path, credential: passwordCredential)
-        XCTAssertNotEqual(passwordKey, SMBDfsReferralCache.Key(host: "server", port: 445, path: path, credential: otherUser))
-        XCTAssertNotEqual(passwordKey, SMBDfsReferralCache.Key(host: "server", port: 445, path: path, credential: ntHashCredential!))
+        let passwordKey = SMBDfsReferralCache.Key(host: "server", port: 445, path: path, credential: passwordCredential, securityPolicy: SMBSecurityPolicy())
+        XCTAssertNotEqual(passwordKey, SMBDfsReferralCache.Key(host: "server", port: 445, path: path, credential: otherUser, securityPolicy: SMBSecurityPolicy()))
+        XCTAssertNotEqual(passwordKey, SMBDfsReferralCache.Key(host: "server", port: 445, path: path, credential: ntHashCredential!, securityPolicy: SMBSecurityPolicy()))
+        // Issue 118: a referral fetched under a weaker policy must not answer a stricter lookup.
+        XCTAssertNotEqual(passwordKey, SMBDfsReferralCache.Key(
+            host: "server", port: 445, path: path, credential: passwordCredential,
+            securityPolicy: SMBSecurityPolicy(requireEncryption: true)
+        ))
     }
 
     func testDfsReferralCacheBoundsEntryCount() async throws {
         let cache = SMBDfsReferralCache(maximumEntries: 1)
         let credential = SMBCredential(username: "user", password: "pass")
-        let first = SMBDfsReferralCache.Key(host: "server", port: 445, path: "\\\\server\\dfsroot\\one", credential: credential)
-        let second = SMBDfsReferralCache.Key(host: "server", port: 445, path: "\\\\server\\dfsroot\\two", credential: credential)
+        let first = SMBDfsReferralCache.Key(host: "server", port: 445, path: "\\\\server\\dfsroot\\one", credential: credential, securityPolicy: SMBSecurityPolicy())
+        let second = SMBDfsReferralCache.Key(host: "server", port: 445, path: "\\\\server\\dfsroot\\two", credential: credential, securityPolicy: SMBSecurityPolicy())
         let referral = SMBDfsReferralResult(pathConsumed: 0, headerFlags: 0, referrals: [])
 
         await cache.put(referral, for: first, ttl: 1)

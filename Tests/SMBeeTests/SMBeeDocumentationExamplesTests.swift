@@ -6,7 +6,23 @@ final class SMBeeDocumentationExamplesTests: XCTestCase {
         _ = documentedSessionExample
         _ = documentedDeadlineExample
         _ = documentedTransportInjectionExamples
+        _ = documentedSecurityPolicyExample
     }
+}
+
+private func documentedSecurityPolicyExample(
+    host: String,
+    credential: SMBCredential
+) async throws -> SMBNegotiatedSecurity {
+    let session = try await SMBee.connect(
+        host: host,
+        credential: credential,
+        share: "public",
+        securityPolicy: SMBSecurityPolicy(requireEncryption: true, minimumDialect: .smb311)
+    )
+    let security = try await session.negotiatedSecurity()
+    await session.close()
+    return security
 }
 
 private func documentedSessionExample(

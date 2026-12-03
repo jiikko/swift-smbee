@@ -24,6 +24,28 @@ let shares = try await session.listShares() // Uses a scoped IPC$ tree.
 await session.close()
 ```
 
+## Require encryption and read what was negotiated
+
+Pass an ``SMBSecurityPolicy`` to `connect` to refuse connections that would send requests in
+plaintext, or that negotiate a dialect below a minimum. A server without encryption, a guest or
+null session, and anonymous credentials all fail with `SMBError.securityPolicyNotMet`.
+Reconnects of the returned session are held to the same policy.
+
+```swift
+let session = try await SMBee.connect(
+    host: "files.example.com",
+    credential: credential,
+    share: "public",
+    securityPolicy: SMBSecurityPolicy(requireEncryption: true, minimumDialect: .smb311)
+)
+let security = try await session.negotiatedSecurity()
+print(security.dialect, security.encryption as Any)
+```
+
+``SMBClientSession/negotiatedSecurity()`` describes the current connection, so read it again
+after a reconnect. The one-shot static operations (`list`, `download`, `upload` and the like)
+do not take a policy; use a session when the connection has to be encrypted.
+
 Actors serialize session and tree state. Closures and progress callbacks are
 `@Sendable`; do not assume they run on the caller's executor. Callback placement,
 blocking behavior, and the progress-queue exception are described in

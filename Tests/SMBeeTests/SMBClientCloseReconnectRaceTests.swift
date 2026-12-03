@@ -3184,7 +3184,8 @@ final class SMBClientCloseReconnectRaceTests: XCTestCase {
             credentialProvider: credentialProvider,
             makeTransport: makeTransport,
             requestTimeout: nil,
-            requestTimeoutSleeper: { try await Task.sleep(for: $0) }
+            requestTimeoutSleeper: { try await Task.sleep(for: $0) },
+            securityPolicy: SMBSecurityPolicy()
         )
         return SMBClientSession(session: oldSession, treeId: 0x3344, reconnectInfo: reconnectInfo)
     }

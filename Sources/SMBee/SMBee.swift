@@ -17,13 +17,16 @@ public enum SMBee {
     ///   - requestTimeout: Per-request response timeout that starts only after the complete SMB
     ///     request is sent. This is independent of the socket-level `timeout`. Defaults to
     ///     `SMBClient.defaultRequestTimeout`; pass `nil` explicitly to keep response waits unbounded.
+    ///   - securityPolicy: Requirements the connection must meet, such as encryption. Reconnects of the
+    ///     returned session are held to it. The default accepts what the server negotiates.
     public static func connect(
         host: String,
         port: UInt16 = 445,
         credential: SMBCredential,
         share: String,
         timeout: Duration? = nil,
-        requestTimeout: Duration? = SMBClient.defaultRequestTimeout
+        requestTimeout: Duration? = SMBClient.defaultRequestTimeout,
+        securityPolicy: SMBSecurityPolicy = SMBSecurityPolicy()
     ) async throws -> SMBClientSession {
         try await SMBClient.connect(
             host: host,
@@ -31,7 +34,8 @@ public enum SMBee {
             share: share,
             credential: credential,
             timeout: timeout,
-            requestTimeout: requestTimeout
+            requestTimeout: requestTimeout,
+            securityPolicy: securityPolicy
         )
     }
 
@@ -42,13 +46,16 @@ public enum SMBee {
     ///   - requestTimeout: Per-request response timeout that starts only after the complete SMB
     ///     request is sent. This is independent of the socket-level `timeout`. Defaults to
     ///     `SMBClient.defaultRequestTimeout`; pass `nil` explicitly to keep response waits unbounded.
+    ///   - securityPolicy: Requirements the connection must meet, such as encryption. Reconnects of the
+    ///     returned session are held to it. The default accepts what the server negotiates.
     public static func connect(
         host: String,
         port: UInt16 = 445,
         credentialProvider: @escaping SMBCredentialProvider,
         share: String,
         timeout: Duration? = nil,
-        requestTimeout: Duration? = SMBClient.defaultRequestTimeout
+        requestTimeout: Duration? = SMBClient.defaultRequestTimeout,
+        securityPolicy: SMBSecurityPolicy = SMBSecurityPolicy()
     ) async throws -> SMBClientSession {
         try await SMBClient.connect(
             host: host,
@@ -56,7 +63,8 @@ public enum SMBee {
             share: share,
             credentialProvider: credentialProvider,
             timeout: timeout,
-            requestTimeout: requestTimeout
+            requestTimeout: requestTimeout,
+            securityPolicy: securityPolicy
         )
     }
 
@@ -141,11 +149,12 @@ public enum SMBee {
         credential: SMBCredential,
         path: String,
         timeout: Duration? = nil,
-        requestTimeout: Duration? = SMBClient.defaultRequestTimeout
+        requestTimeout: Duration? = SMBClient.defaultRequestTimeout,
+        securityPolicy: SMBSecurityPolicy = SMBSecurityPolicy()
     ) async throws -> SMBDfsConnection {
         try await SMBClient.connectFollowingDFS(
             host: host, port: port, credential: credential, path: path,
-            timeout: timeout, requestTimeout: requestTimeout
+            timeout: timeout, requestTimeout: requestTimeout, securityPolicy: securityPolicy
         )
     }
 

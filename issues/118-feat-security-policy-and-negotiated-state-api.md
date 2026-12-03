@@ -65,3 +65,67 @@ session/share が暗号化を要求しない場合は署名付き平文で送り
 ## 出典
 
 外部の点検リスト（116 と同じ）の「セキュリティポリシーの明示指定と交渉結果の公開」の項。
+
+## 進捗
+
+- [x] 実装（2026-12-04）
+  - 公開型を `Sources/SMBee/SMBSecurityPolicy.swift` に足した: `SMBDialect`（smb300 / smb302 / smb311、順序つき）、
+    `SMBSecurityPolicy`（`requireEncryption`・`minimumDialect`。何も渡さないと今と同じ挙動）、`SMBNegotiatedSecurity`
+    （dialect・`signing`・`encryption`・`isGuest`・`isNull`・`isAnonymous`。`isSigned` / `isEncrypted` は鍵の有無から作る）。
+    `SMBSessionSigningAlgorithm` / `SMBSessionEncryptionAlgorithm` を public にした（case だけ。wire の値などは internal のまま）
+  - 判定は `SMBSession.connect()` の 1 か所: NEGOTIATE で提示する dialect を `minimumDialect` 以上に絞り、それより下を選んだ応答は
+    `SMBError.securityPolicyNotMet`。認証の後の 3 つの出口（匿名・guest / null・通常）で `requireEncryptionKeyIfDemanded` が
+    鍵の無い session を同じ error にする。どれも TREE_CONNECT の前に止まり、`connectSession` が transport を閉じる
+  - 伝播: `SMBClient.connect`（両オーバーロード）・`SMBee.connect`（両オーバーロード）・`connectFollowingDFS`（両方）・
+    `SMBClient.dfsReferral(credential:)`・`ReconnectInfo`（`performReconnect` が新しい `SMBSession` に渡す）。DFS の referral の
+    キャッシュの鍵にポリシーを入れた（弱いポリシーで引いた referral を強いポリシーの問い合わせに返さない）
+  - 3.0.x の VALIDATE_NEGOTIATE は、`requireEncryption` のときも transform で包む（今までは session / share が要求したときだけ）
+  - 読む口: `SMBClientSession.negotiatedSecurity()`。今の `SMBSession` から作るので、再接続の後は新しい接続の値を返す
+  - `SMBError.securityPolicyNotMet(String)` を足した（smbcli の終了コードは other）
+- [x] 文書: `docs/smb-protocol.md`（VALIDATE_NEGOTIATE の文と 3.1.1 の交渉の節）、DocC の `SessionsAndTrees`・`ErrorsAndCancellation`
+- スコープの外（決めたこと）
+  - ワンショットの静的 API（`list` / `download` / `upload` など `withSession` を通る 18 か所と、`listShares`・`lookupSIDs`）には
+    ポリシーを渡さない。`docs/api-stability.md` のオーバーロード解決への影響が大きく、暗号化が要る呼び出し側は session を使えばよい。
+    DocC にそう書いた
+  - `requireSigning`（guest への落ち込みを拒む指定）は足していない。`negotiatedSecurity()` の `isSigned` / `isGuest` で呼び出し側が判定できる
+  - `SMBClientTreeSession` には読む口を足していない（親の `SMBClientSession` から読める）
+- 確かめた前提
+  - 3.1.1 の最後の SESSION_SETUP の応答の署名は検証していない（`connect()` は `foldResponse: false` で受けて status と flags だけを見る）。
+    暗号化を必須にしたときの安全性には関わらない（以降の要求は全部 AEAD で守られる）が、guest のフラグの改ざんは 3.1.1 では
+    preauth hash に入らない応答なので検知しない。別の issue にするかは未決
+- 未確認
+  - 3.0.x で暗号化に対応しているが必須にしていないサーバー（Samba の `smb encrypt = desired`）に `requireEncryption` を付けたとき、
+    VALIDATE_NEGOTIATE を transform で包んで送る経路は実サーバーで通していない（その profile が無い）
+- [x] unit（Linux コンテナの swift 6.2、`swift test --skip SMBeeE2ETests`: 922 件・27 skip（E2E）・失敗 0）
+  - `SMBNegotiateValidationTests`: 鍵の無い 8 つの出口（3.1.1 の cipher 無し・cipher 0・guest・null・匿名、3.0.2 の CAP 無し・guest・
+    ENCRYPT_DATA なのに CAP 無し）がどれも `securityPolicyNotMet` で TREE_CONNECT を送らないこと、暗号化した session が通って
+    `negotiatedSecurity()` に出ること（閉じた後は nil）、`minimumDialect` ごとの提示の一覧と下の dialect の拒否、guest の報告、
+    再接続（`ReconnectInfo` を直接作るもの・`SMBClient.connect` から渡るもの）、要求しないサーバーでも VALIDATE_NEGOTIATE を包むこと
+  - 変異で赤を確認（どれも元に戻したことを cmp で確認）: 暗号化の検査を外す・提示の絞り込みを外す・選ばれた dialect の下限の検査を外す・
+    再接続でポリシーを渡さない・guest の `signing` を鍵の有無に依らず出す（ここまで 1 回目）／VALIDATE_NEGOTIATE の `requireEncryption ||` を外す・
+    `connectSession` が `ReconnectInfo` に空のポリシーを入れる・guest の経路でポリシーを先に見ない・閉じた後も状態を返す（2 回目）
+- [x] E2E: `testSMB311CMACSigningOnTheWire`（暗号化しないサーバーを `requireEncryption` が拒む・`negotiatedSecurity()` の署名）と
+  `testSMB311CCMEncryptionRoundTrip`（`requireEncryption` + `minimumDialect: .smb311` で通る）に足した。CI で判定する
+
+## 反証レビュー（2026-12-04、opus のサブエージェント・read-only）
+
+P1 は 0 件（`requireEncryption` と `minimumDialect` を production の connect の経路で抜ける方法は見つからなかった）。P2 が 2 件、P3 が 6 件。対応 7 件・記録 1 件。
+
+- P2-1（対応）: ポリシーで VALIDATE_NEGOTIATE を包む経路にテストが無かった → `runTreeConnect` に `sessionDemandsEncryption` と
+  `securityPolicy` を足し、ENCRYPT_DATA の無い session でも包むことを見るテストを足した
+- P2-2（対応）: 再接続のテストが `ReconnectInfo` を手で作っていて、`connectSession` からの受け渡しを見ていなかった →
+  `SMBClient.connect` から入って 2 本目の transport で拒まれるテストを足した
+- P3-1（一部対応・記録）: `SMBee.connect`・`connectFollowingDFS`・`dfsReferral(credential:)` でポリシーを落とす変異を捕まえる unit が無い。
+  DFS の内部の受け渡し（`resolveDFSPath`・`SMBDfsReferralCache.Key`）は P3-2 で引数を省略できなくしてコンパイラに守らせ、
+  キャッシュの鍵がポリシーで分かれることを `SMBeeTests` の鍵のテストに足した。公開の入口の 4 つ（`SMBee.connect` 2 つ・`connectFollowingDFS` 2 つ）が
+  ポリシーを次へ渡すことは unit で見ていない（`SMBee.connect` の credential のオーバーロードは E2E が通る）
+- P3-2（対応）: 内部の受け渡しで省略すると空のポリシーになる引数 → `resolveDFSPath` と `SMBDfsReferralCache.Key.init` は省略できなくした。
+  `SMBSession.init` は省略できるまま（テストの 100 を超える構築が使う。セッションを返す production の 2 か所 `connectSession`・`performReconnect` は渡す。
+  ワンショットの経路は上のとおりスコープ外で、空のポリシーが意図どおり）
+- P3-3（対応）: ポリシーの下の拒否の一部が `protocolError` だった → `requireEncryptionKeyIfDemanded` でポリシーを先に見て、
+  guest / null の経路では 3.0.x の guest の拒否より前に呼ぶようにした。2.x を選んだ応答は指定に関わらず `protocolError` のままで、文書にそう書いた
+- P3-4（対応）: transport が閉じた後も `negotiatedSecurity()` が古い接続の値を返した → 閉じた後は nil にし、`SMBClientSession` は `connectionLost` を投げる。
+  再接続の途中に読むと同じく `connectionLost` になる（待たない）
+- P3-5（対応）: 暗号化した session でも `isSigned` が true だった → `isSigned` を「署名の鍵があって cipher が無い」にした。`signing` は鍵の種類のまま出す
+- P3-6（記録・文書）: 公開した enum と `SMBNegotiatedSecurity` は 0.x の間に case・項目が増えうる → `docs/api-stability.md` にそう書いた
+

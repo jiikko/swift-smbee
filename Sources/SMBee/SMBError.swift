@@ -32,6 +32,8 @@ public enum SMBError: Error, Equatable, Sendable {
     /// A scoped cleanup request failed. `resource` identifies the File, Tree, or session;
     /// `underlying` preserves the originating status or failure description.
     case cleanupFailed(resource: SMBCleanupFailureResource, underlying: String)
+    /// The connection did not meet the `SMBSecurityPolicy` passed to `connect`, so it was closed.
+    case securityPolicyNotMet(String)
 }
 
 enum SMBErrorMapper {

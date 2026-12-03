@@ -90,7 +90,10 @@ UTF-16LE encode する。macOS SMBX / Samba での NFC/NFD 実測は compatibili
 
 - preauth hash は SHA-512 だけを受け入れる
 - 署名の context が無い応答は AES-128-CMAC で署名する（MS-SMB2 §3.1.4.1。Windows 10 / Server 2019 以前と Samba 4.15 より前は context を返さない）
-- cipher が 0（共通の cipher が無い）か context が無いときは暗号化しない
+- cipher が 0（共通の cipher が無い）か context が無いときは暗号化しない。`SMBSecurityPolicy.requireEncryption` を指定した接続は、
+  ここと guest / null / 匿名の session（鍵を作らない）で `SMBError.securityPolicyNotMet` になる。`minimumDialect` は NEGOTIATE で
+  提示する dialect を絞り、それより下の 3.x を選んだ応答も同じ error にする（SMBee が提示しない 2.x を選んだ応答は、
+  指定に関わらず `SMBError.protocolError`）。結果は `SMBClientSession.negotiatedSecurity()` で読める（issue 118）
 - 提示していない値を選んだ応答と、選んだ数が 1 でない応答は接続を失敗させる（§3.2.5.2）
 - AES-256 の cipher では暗号・復号の鍵を 32 byte（KDF の L=256）で導出し、導出元は FullSessionKey（§3.1.4.2 / §3.2.5.3.1。
   NTLM の session key は 16 byte なので SessionKey と同じ値）。署名の鍵は cipher に依らず 16 byte（L=128）。
@@ -117,8 +120,9 @@ SMB 3.0 / 3.0.2 では、資格情報が匿名でない接続について、各 
 SecurityMode・Dialects を同一 snapshot から IOCTL 入力にも使い、応答の ServerCapabilities・ServerGuid・生の 16 bit
 ServerSecurityMode・Dialect を NEGOTIATE 応答と完全一致させる。3.1.1 は preauth integrity を使うためこの IOCTL を送らない。
 
-要求は署名する（§3.2.5.5）。session または share が暗号化を要求する場合は、その署名済み SMB2 メッセージを transform で包む
-（§3.1.4.3）。応答は AEAD 検証済み transform、または署名フラグと MAC が有効な平文だけを受け入れる。成功 status 以外、
+要求は署名する（§3.2.5.5）。session または share が暗号化を要求する場合と、呼び出し側が `SMBSecurityPolicy.requireEncryption` を
+指定した場合は、その署名済み SMB2 メッセージを transform で包む（§3.1.4.3）。それ以外は暗号化の鍵があっても署名付きの平文で送る。
+この IOCTL だけの例外で、認証の後の他の要求は暗号化の鍵があれば常に transform で包む。応答は AEAD 検証済み transform、または署名フラグと MAC が有効な平文だけを受け入れる。成功 status 以外、
 保護なし、壊れた署名 / AEAD、範囲外または短い Buffer、値の不一致はすべて接続失敗として transport を閉じる。FSCTL 非対応も
 fail-closed とする。匿名資格情報だけは SMBee のポリシー例外として検証を省略し、その経路では downgrade 検出を提供しない。
 資格情報を渡したのに 3.0.x の SESSION_SETUP が IS_GUEST / IS_NULL を返す場合は接続を失敗させる。

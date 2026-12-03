@@ -1,4 +1,5 @@
-enum SMBSessionSigningAlgorithm: CaseIterable {
+/// The algorithm a session signs requests with.
+public enum SMBSessionSigningAlgorithm: CaseIterable, Sendable {
     case aesCMAC
     case aesGMAC
 
@@ -11,7 +12,8 @@ enum SMBSessionSigningAlgorithm: CaseIterable {
     }
 }
 
-enum SMBSessionEncryptionAlgorithm: CaseIterable {
+/// The cipher a session encrypts requests with.
+public enum SMBSessionEncryptionAlgorithm: CaseIterable, Sendable {
     case aes128CCM
     case aes128GCM
     case aes256CCM

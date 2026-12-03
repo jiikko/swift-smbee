@@ -162,6 +162,22 @@ final class SMBNegotiateValidationTests: XCTestCase {
         XCTAssertTrue(invalid.wasClosed)
     }
 
+    // Issue 118: a 3.0.x server that supports encryption without demanding it (no ENCRYPT_DATA, plaintext
+    // share) still gets VALIDATE_NEGOTIATE in a transform when the caller requires encryption.
+    func testRequireEncryptionSealsValidateNegotiateWhenTheServerDoesNotDemandIt() async throws {
+        let run = await runTreeConnect(
+            response: .encrypted(outputLength: 24),
+            encryptedSession: true,
+            sessionDemandsEncryption: false,
+            securityPolicy: SMBSecurityPolicy(requireEncryption: true)
+        )
+        XCTAssertEqual(run.treeId, treeId, run.error ?? "")
+        XCTAssertEqual(run.counts.succeeded, 1)
+        let sent = try unframe(run.outbound)
+        XCTAssertEqual(sent.count, 2)
+        XCTAssertTrue(sent.allSatisfy { $0.starts(with: SMB3TransformHeader.protocolId) }, "TREE_CONNECT and IOCTL must both be sealed")
+    }
+
     func testValidateNegotiateRejectsStatusesShortOutputAndOutOfRangeOutput() async throws {
         for status in [SMB2Status.accessDenied, SMB2Status.notSupported] {
             let run = await runTreeConnect(response: .error(status: status))
@@ -359,7 +375,200 @@ final class SMBNegotiateValidationTests: XCTestCase {
         }
     }
 
-    private func connectSMB311(contexts: [NegotiateContextFixture]) async throws -> SMBSession {
+    // Issue 118: every outcome that leaves the session without an encryption key fails the connect
+    // under requireEncryption, before TREE_CONNECT is sent.
+    func testRequireEncryptionRejectsEveryPlaintextOutcome() async throws {
+        let gcm = NegotiateContextFixture.ciphers(SMBNegotiateConstants.aes128GCM)
+        let gmac = NegotiateContextFixture.signing(SMBNegotiateConstants.aesGMAC)
+        let user = SMBCredential(username: "user", password: "pass")
+        let cases: [(label: String, dialect: UInt16, capabilities: UInt32, contexts: [NegotiateContextFixture],
+                     credential: SMBCredential, flags: UInt16)] = [
+            ("3.1.1 without a cipher", SMBNegotiateConstants.dialect311, SMBNegotiateConstants.globalCapEncryption,
+             [.sha512Preauth, gmac], user, 0),
+            ("3.1.1 with no common cipher", SMBNegotiateConstants.dialect311, SMBNegotiateConstants.globalCapEncryption,
+             [.sha512Preauth, .ciphers(SMBNegotiateConstants.noCommonCipher), gmac], user, 0),
+            ("3.1.1 guest", SMBNegotiateConstants.dialect311, SMBNegotiateConstants.globalCapEncryption,
+             [.sha512Preauth, gcm, gmac], user, SMB2SessionSetup.sessionFlagIsGuest),
+            ("3.1.1 null", SMBNegotiateConstants.dialect311, SMBNegotiateConstants.globalCapEncryption,
+             [.sha512Preauth, gcm, gmac], user, SMB2SessionSetup.sessionFlagIsNull),
+            ("3.1.1 anonymous", SMBNegotiateConstants.dialect311, SMBNegotiateConstants.globalCapEncryption,
+             [.sha512Preauth, gcm, gmac], .anonymous, 0),
+            ("3.0.2 without CAP_ENCRYPTION", SMBNegotiateConstants.dialect302, 0, [], user, 0),
+            ("3.0.2 guest", SMBNegotiateConstants.dialect302, SMBNegotiateConstants.globalCapEncryption, [], user,
+             SMB2SessionSetup.sessionFlagIsGuest),
+            ("3.0.2 demanding encryption without CAP_ENCRYPTION", SMBNegotiateConstants.dialect302, 0, [], user,
+             SMB2SessionSetup.sessionFlagEncryptData)
+        ]
+        for testCase in cases {
+            let transport = InMemoryTransport(inbound: try frame([
+                negotiateResponse(
+                    dialect: testCase.dialect,
+                    securityMode: SMBNegotiateConstants.signingEnabled,
+                    capabilities: testCase.capabilities,
+                    smb311Contexts: testCase.contexts
+                ),
+                sessionSetupChallengeResponse(messageId: 1, sessionId: sessionId),
+                sessionSetupSuccessResponse(messageId: 2, sessionId: sessionId, flags: testCase.flags),
+                treeConnectResponse(messageId: 3, sessionId: sessionId)
+            ]))
+            do {
+                _ = try await SMBClient.connect(
+                    host: "server",
+                    share: "share",
+                    credential: testCase.credential,
+                    securityPolicy: SMBSecurityPolicy(requireEncryption: true),
+                    makeTransport: { transport }
+                )
+                XCTFail("\(testCase.label): expected the connect to fail")
+            } catch SMBError.securityPolicyNotMet(let message) {
+                XCTAssertTrue(message.contains("encryption is required"), "\(testCase.label): \(message)")
+            }
+            let outbound = try unframe(transport.outbound)
+            XCTAssertFalse(
+                outbound.contains { (try? SMB2Header.decode($0).command) == SMB2Commands.treeConnect },
+                testCase.label
+            )
+        }
+    }
+
+    func testRequireEncryptionAcceptsAnEncryptedSessionAndReportsIt() async throws {
+        let session = try await connectSMB311(
+            contexts: [.sha512Preauth, .ciphers(SMBNegotiateConstants.aes128GCM), .signing(SMBNegotiateConstants.aesGMAC)],
+            securityPolicy: SMBSecurityPolicy(requireEncryption: true)
+        )
+        let security = await session.negotiatedSecurity()
+        await session.closeTransport(cause: "unit_test")
+        let afterClose = await session.negotiatedSecurity()
+        XCTAssertNil(afterClose, "a closed connection must not be reported as the current one")
+        XCTAssertEqual(security, SMBNegotiatedSecurity(
+            dialect: .smb311, signing: .aesGMAC, encryption: .aes128GCM, isGuest: false, isNull: false, isAnonymous: false
+        ))
+        XCTAssertEqual(security?.isEncrypted, true)
+        XCTAssertEqual(security?.isSigned, false, "an encrypted session sends no signatures")
+    }
+
+    func testMinimumDialectNarrowsTheOfferAndRejectsALowerSelection() async throws {
+        for (minimum, offered) in [
+            (SMBDialect.smb300, [SMBNegotiateConstants.dialect300, SMBNegotiateConstants.dialect302, SMBNegotiateConstants.dialect311]),
+            (.smb302, [SMBNegotiateConstants.dialect302, SMBNegotiateConstants.dialect311]),
+            (.smb311, [SMBNegotiateConstants.dialect311])
+        ] {
+            let transport = InMemoryTransport(inbound: try frame([
+                negotiateResponse(dialect: SMBNegotiateConstants.dialect300, securityMode: SMBNegotiateConstants.signingEnabled)
+            ]))
+            let session = SMBSession(
+                host: "server",
+                port: 445,
+                credential: SMBCredential(username: "user", password: "pass"),
+                transport: transport,
+                securityPolicy: SMBSecurityPolicy(minimumDialect: minimum)
+            )
+            do {
+                try await session.connect()
+                if minimum > .smb300 { XCTFail("\(minimum): expected 3.0 to be rejected") }
+            } catch SMBError.securityPolicyNotMet(let message) {
+                XCTAssertGreaterThan(minimum, .smb300, message)
+            } catch {
+                // With minimum 3.0 the script ends after NEGOTIATE, so SESSION_SETUP fails on the transport.
+                XCTAssertEqual(minimum, .smb300, "\(error)")
+            }
+            await session.closeTransport(cause: "unit_test")
+            let negotiate = try XCTUnwrap(try unframe(transport.outbound).first)
+            XCTAssertEqual(offeredDialects(in: negotiate), offered, "\(minimum)")
+        }
+    }
+
+    func testNegotiatedSecurityReportsAGuestSessionAsNeitherSignedNorEncrypted() async throws {
+        let transport = InMemoryTransport(inbound: try frame([
+            negotiateResponse(dialect: SMBNegotiateConstants.dialect311, securityMode: SMBNegotiateConstants.signingEnabled),
+            sessionSetupChallengeResponse(messageId: 1, sessionId: sessionId),
+            sessionSetupSuccessResponse(messageId: 2, sessionId: sessionId, flags: SMB2SessionSetup.sessionFlagIsGuest),
+            treeConnectResponse(messageId: 3, sessionId: sessionId)
+        ]))
+        let clientSession = try await SMBClient.connect(
+            host: "server",
+            share: "share",
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: { transport }
+        )
+        let security = try await clientSession.negotiatedSecurity()
+        await clientSession.wireSessionForTesting().closeTransport(cause: "unit_test")
+        XCTAssertEqual(security, SMBNegotiatedSecurity(
+            dialect: .smb311, signing: nil, encryption: nil, isGuest: true, isNull: false, isAnonymous: false
+        ))
+        XCTAssertFalse(security.isSigned)
+    }
+
+    func testReconnectIsHeldToTheSecurityPolicy() async throws {
+        let plaintextServer = InMemoryTransport(inbound: try frame([
+            negotiateResponse(dialect: SMBNegotiateConstants.dialect311, securityMode: SMBNegotiateConstants.signingEnabled),
+            sessionSetupChallengeResponse(messageId: 1, sessionId: sessionId),
+            sessionSetupSuccessResponse(messageId: 2, sessionId: sessionId, flags: 0),
+            treeConnectResponse(messageId: 3, sessionId: sessionId)
+        ]))
+        let client = SMBClientSession(
+            session: SMBSession(host: "server", port: 445, credential: .anonymous, transport: InMemoryTransport()),
+            treeId: treeId,
+            reconnectInfo: SMBClientSession.ReconnectInfo(
+                host: "server",
+                port: 445,
+                share: "share",
+                credentialProvider: { SMBCredential(username: "user", password: "pass") },
+                makeTransport: { plaintextServer },
+                requestTimeout: nil,
+                requestTimeoutSleeper: { try await Task.sleep(for: $0) },
+                securityPolicy: SMBSecurityPolicy(requireEncryption: true)
+            )
+        )
+        do {
+            try await client.reconnectForTesting(onRequest: {})
+            XCTFail("expected the reconnect to a plaintext server to fail")
+        } catch SMBError.securityPolicyNotMet {}
+        let outbound = try unframe(plaintextServer.outbound)
+        XCTAssertFalse(outbound.contains { (try? SMB2Header.decode($0).command) == SMB2Commands.treeConnect })
+        await client.close()
+    }
+
+    // The policy given to SMBClient.connect must reach the reconnect: the first server is 3.1.1 (guest, so
+    // TREE_CONNECT needs no signature), the reconnect lands on 3.0 and is refused by minimumDialect.
+    func testConnectHandsItsSecurityPolicyToTheReconnect() async throws {
+        let firstServer = InMemoryTransport(inbound: try frame([
+            negotiateResponse(dialect: SMBNegotiateConstants.dialect311, securityMode: SMBNegotiateConstants.signingEnabled),
+            sessionSetupChallengeResponse(messageId: 1, sessionId: sessionId),
+            sessionSetupSuccessResponse(messageId: 2, sessionId: sessionId, flags: SMB2SessionSetup.sessionFlagIsGuest),
+            treeConnectResponse(messageId: 3, sessionId: sessionId)
+        ]))
+        let downgradedServer = InMemoryTransport(inbound: try frame([
+            negotiateResponse(dialect: SMBNegotiateConstants.dialect300, securityMode: SMBNegotiateConstants.signingEnabled)
+        ]))
+        let servers = SMBTestTransportQueue([firstServer, downgradedServer])
+        let client = try await SMBClient.connect(
+            host: "server",
+            share: "share",
+            credential: SMBCredential(username: "user", password: "pass"),
+            securityPolicy: SMBSecurityPolicy(minimumDialect: .smb311),
+            makeTransport: { servers.next() }
+        )
+        do {
+            try await client.reconnectForTesting(onRequest: {})
+            XCTFail("expected the reconnect to a 3.0 server to be refused")
+        } catch SMBError.securityPolicyNotMet {}
+        XCTAssertEqual(servers.handedOut, 2)
+        await client.close()
+    }
+
+    /// NEGOTIATE request: DialectCount at body offset 2, Dialects at body offset 36.
+    private func offeredDialects(in negotiate: [UInt8]) -> [UInt16] {
+        let count = Int(negotiate[66]) | Int(negotiate[67]) << 8
+        return (0..<count).map { UInt16(negotiate[100 + 2 * $0]) | UInt16(negotiate[101 + 2 * $0]) << 8 }
+    }
+
+    private func connectSMB311(
+        contexts: [NegotiateContextFixture],
+        credential: SMBCredential = SMBCredential(username: "user", password: "pass"),
+        sessionFlags: UInt16 = 0,
+        securityPolicy: SMBSecurityPolicy = SMBSecurityPolicy()
+    ) async throws -> SMBSession {
         let transport = InMemoryTransport(inbound: try frame([
             negotiateResponse(
                 dialect: SMBNegotiateConstants.dialect311,
@@ -367,13 +576,14 @@ final class SMBNegotiateValidationTests: XCTestCase {
                 smb311Contexts: contexts
             ),
             sessionSetupChallengeResponse(messageId: 1, sessionId: sessionId),
-            sessionSetupSuccessResponse(messageId: 2, sessionId: sessionId, flags: 0)
+            sessionSetupSuccessResponse(messageId: 2, sessionId: sessionId, flags: sessionFlags)
         ]))
         let session = SMBSession(
             host: "server",
             port: 445,
-            credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport
+            credential: credential,
+            transport: transport,
+            securityPolicy: securityPolicy
         )
         do {
             try await session.connect()
@@ -515,7 +725,9 @@ final class SMBNegotiateValidationTests: XCTestCase {
         responseGuidBytes: [UInt8]? = nil,
         responseSecurityMode: UInt16? = nil,
         responseDialect: UInt16 = SMBNegotiateConstants.dialect302,
-        encryptedSession: Bool = false
+        encryptedSession: Bool = false,
+        sessionDemandsEncryption: Bool? = nil,
+        securityPolicy: SMBSecurityPolicy = SMBSecurityPolicy()
     ) async -> RunResult {
         do {
             let guidBytes = responseGuidBytes ?? serverGuidBytes
@@ -565,6 +777,7 @@ final class SMBNegotiateValidationTests: XCTestCase {
                 port: 445,
                 credential: SMBCredential(username: "user", password: "pass"),
                 transport: transport,
+                securityPolicy: securityPolicy,
                 signingKey: signingKey,
                 signingRequired: (negotiateSecurityMode & SMBNegotiateConstants.signingRequired) != 0
             )
@@ -572,7 +785,7 @@ final class SMBNegotiateValidationTests: XCTestCase {
                 snapshot: try requestSnapshot(),
                 serverResult: try serverResult(rawSecurityMode: negotiateSecurityMode),
                 sessionId: sessionId,
-                sessionFlags: encryptedSession ? SMB2SessionSetup.sessionFlagEncryptData : 0,
+                sessionFlags: (sessionDemandsEncryption ?? encryptedSession) ? SMB2SessionSetup.sessionFlagEncryptData : 0,
                 encryptionKey: encryptedSession ? signingKey : nil,
                 decryptionKey: encryptedSession ? signingKey : nil
             )
@@ -895,4 +1108,26 @@ final class SMBNegotiateValidationTests: XCTestCase {
         return packets
     }
 
+}
+
+/// Hands out the given transports in order, one per `makeTransport` call.
+private final class SMBTestTransportQueue: @unchecked Sendable {
+    private let lock = NSLock()
+    private var transports: [InMemoryTransport]
+    private var count = 0
+
+    init(_ transports: [InMemoryTransport]) {
+        self.transports = transports
+    }
+
+    var handedOut: Int {
+        lock.withLock { count }
+    }
+
+    func next() -> SMBTransport {
+        lock.withLock {
+            count += 1
+            return transports.isEmpty ? InMemoryTransport() : transports.removeFirst()
+        }
+    }
 }

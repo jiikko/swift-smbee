@@ -2177,7 +2177,7 @@ final class SMBUnsentRequestActivationTests: XCTestCase {
             ("private func runSenderLoop(", "private func sendQueuedControl("),
             ("private func sendQueuedControl(", "private func cancelPostAuthRequest("),
             ("private func sendCancelWithoutGate(", "private func handleCancelSendFailure("),
-            ("private func sendUnsigned(", "private func requireEncryptionKeyIfSessionDemandsEncryption("),
+            ("private func sendUnsigned(", "private func requireEncryptionKeyIfDemanded("),
             ("private func sendSigned(", "private func sendValidateNegotiateSigned("),
             ("private func sendValidateNegotiateSigned(", "private func signedPacket("),
             ("private func sendPlaintext(", "private func sendEncrypted("),

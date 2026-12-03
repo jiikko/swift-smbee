@@ -740,11 +740,15 @@ actor SMBDfsReferralCache {
         let port: UInt16
         let path: String
         let credentialIdentity: String
+        // A referral fetched over a connection that did not meet a stricter policy must not
+        // answer a lookup made under that policy.
+        let securityPolicy: SMBSecurityPolicy
 
-        init(host: String, port: UInt16, path: String, credential: SMBCredential) {
+        init(host: String, port: UInt16, path: String, credential: SMBCredential, securityPolicy: SMBSecurityPolicy) {
             self.host = host.lowercased()
             self.port = port
             self.path = path.lowercased()
+            self.securityPolicy = securityPolicy
             if credential.isAnonymous {
                 credentialIdentity = "anonymous"
             } else {
@@ -876,6 +880,7 @@ public actor SMBClientSession {
         let makeTransport: @Sendable () -> SMBTransport
         let requestTimeout: Duration?
         let requestTimeoutSleeper: @Sendable (Duration) async throws -> Void
+        let securityPolicy: SMBSecurityPolicy
     }
 
     private struct ScopedTree: Sendable {
@@ -924,6 +929,16 @@ public actor SMBClientSession {
 
     func wireSessionForTesting() -> SMBSession {
         session
+    }
+
+    /// The dialect, signing and encryption of the current connection. After a reconnect this
+    /// describes the new connection, which is held to the same `SMBSecurityPolicy`.
+    public func negotiatedSecurity() async throws -> SMBNegotiatedSecurity {
+        try ensureOpen()
+        guard let security = await session.negotiatedSecurity() else {
+            throw SMBError.connectionLost(operation: "NEGOTIATED_SECURITY")
+        }
+        return security
     }
 
     func facadeOwnerForTesting() -> SMBFacadeOwner {
@@ -1027,6 +1042,7 @@ public actor SMBClientSession {
             port: info.port,
             credential: credential,
             transport: info.makeTransport(),
+            securityPolicy: info.securityPolicy,
             requestTimeout: info.requestTimeout,
             requestTimeoutSleeper: info.requestTimeoutSleeper
         )
@@ -2610,6 +2626,7 @@ public enum SMBClient {
         path: String,
         timeout: Duration?,
         requestTimeout: Duration?,
+        securityPolicy: SMBSecurityPolicy,
         makeTransport: (@Sendable () -> SMBTransport)?,
         maxHops: Int
     ) async throws -> SMBDfsResolvedPath {
@@ -2629,7 +2646,8 @@ public enum SMBClient {
             do {
                 let referral = try await cachedDFSReferral(
                     host: endpoint.host, port: port, credential: credential, path: currentPath,
-                    timeout: timeout, requestTimeout: requestTimeout, makeTransport: makeTransport
+                    timeout: timeout, requestTimeout: requestTimeout,
+                    securityPolicy: securityPolicy, makeTransport: makeTransport
                 )
                 guard let target = referral.targets.first,
                       let networkAddress = referral.referrals.first(where: { $0.target == target })?.networkAddress else {
@@ -2652,13 +2670,17 @@ public enum SMBClient {
     private static func cachedDFSReferral(
         host: String, port: UInt16, credential: SMBCredential, path: String,
         timeout: Duration?, requestTimeout: Duration?,
+        securityPolicy: SMBSecurityPolicy,
         makeTransport: (@Sendable () -> SMBTransport)?
     ) async throws -> SMBDfsReferralResult {
-        let key = SMBDfsReferralCache.Key(host: host, port: port, path: path, credential: credential)
+        let key = SMBDfsReferralCache.Key(
+            host: host, port: port, path: path, credential: credential, securityPolicy: securityPolicy
+        )
         if let cached = await dfsReferralCache.get(key) { return cached }
         let referral = try await dfsReferral(
             host: host, port: port, credential: credential, path: path,
-            timeout: timeout, requestTimeout: requestTimeout, makeTransport: makeTransport
+            timeout: timeout, requestTimeout: requestTimeout,
+            securityPolicy: securityPolicy, makeTransport: makeTransport
         )
         if let ttl = referral.referrals.map(\.timeToLive).min(), ttl > 0 {
             await dfsReferralCache.put(referral, for: key, ttl: ttl)
@@ -2733,6 +2755,8 @@ public enum SMBClient {
     ///   - requestTimeout: Per-request response timeout that starts only after the complete SMB
     ///     request is sent. This is independent of the socket-level `timeout`. Defaults to
     ///     `defaultRequestTimeout`; pass `nil` explicitly to keep response waits unbounded.
+    ///   - securityPolicy: Requirements the connection must meet, such as encryption. Reconnects of the
+    ///     returned session are held to it. The default accepts what the server negotiates.
     public static func connect(
         host: String,
         port: UInt16 = 445,
@@ -2740,6 +2764,7 @@ public enum SMBClient {
         credential: SMBCredential,
         timeout: Duration? = nil,
         requestTimeout: Duration? = SMBClient.defaultRequestTimeout,
+        securityPolicy: SMBSecurityPolicy = SMBSecurityPolicy(),
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws -> SMBClientSession {
         try await connect(
@@ -2749,6 +2774,7 @@ public enum SMBClient {
             credentialProvider: { credential },
             timeout: timeout,
             requestTimeout: requestTimeout,
+            securityPolicy: securityPolicy,
             makeTransport: makeTransport
         )
     }
@@ -2760,6 +2786,8 @@ public enum SMBClient {
     ///   - requestTimeout: Per-request response timeout that starts only after the complete SMB
     ///     request is sent. This is independent of the socket-level `timeout`. Defaults to
     ///     `defaultRequestTimeout`; pass `nil` explicitly to keep response waits unbounded.
+    ///   - securityPolicy: Requirements the connection must meet, such as encryption. Reconnects of the
+    ///     returned session are held to it. The default accepts what the server negotiates.
     public static func connect(
         host: String,
         port: UInt16 = 445,
@@ -2767,6 +2795,7 @@ public enum SMBClient {
         credentialProvider: @escaping SMBCredentialProvider,
         timeout: Duration? = nil,
         requestTimeout: Duration? = SMBClient.defaultRequestTimeout,
+        securityPolicy: SMBSecurityPolicy = SMBSecurityPolicy(),
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws -> SMBClientSession {
         try await connectSession(
@@ -2776,6 +2805,7 @@ public enum SMBClient {
             credentialProvider: credentialProvider,
             timeout: timeout,
             requestTimeout: requestTimeout,
+            securityPolicy: securityPolicy,
             makeTransport: makeTransport,
             requestTimeoutSleeper: { try await Task.sleep(for: $0) }
         )
@@ -2788,6 +2818,7 @@ public enum SMBClient {
         credentialProvider: @escaping SMBCredentialProvider,
         timeout: Duration?,
         requestTimeout: Duration?,
+        securityPolicy: SMBSecurityPolicy,
         makeTransport: (@Sendable () -> SMBTransport)?,
         requestTimeoutSleeper: @escaping @Sendable (Duration) async throws -> Void
     ) async throws -> SMBClientSession {
@@ -2798,6 +2829,7 @@ public enum SMBClient {
             port: port,
             credential: credential,
             transport: makeTransport(),
+            securityPolicy: securityPolicy,
             requestTimeout: requestTimeout,
             requestTimeoutSleeper: requestTimeoutSleeper
         )
@@ -2811,7 +2843,8 @@ public enum SMBClient {
                 credentialProvider: credentialProvider,
                 makeTransport: makeTransport,
                 requestTimeout: requestTimeout,
-                requestTimeoutSleeper: requestTimeoutSleeper
+                requestTimeoutSleeper: requestTimeoutSleeper,
+                securityPolicy: securityPolicy
             )
             return SMBClientSession(session: session, treeId: treeId, reconnectInfo: reconnectInfo)
         } catch {
@@ -2930,12 +2963,14 @@ public enum SMBClient {
         path: String,
         timeout: Duration? = nil,
         requestTimeout: Duration? = SMBClient.defaultRequestTimeout,
+        securityPolicy: SMBSecurityPolicy = SMBSecurityPolicy(),
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws -> SMBDfsReferralResult {
         let share = try dfsShare(from: path)
         let session = try await connect(
             host: host, port: port, share: share, credential: credential,
-            timeout: timeout, requestTimeout: requestTimeout, makeTransport: makeTransport
+            timeout: timeout, requestTimeout: requestTimeout,
+            securityPolicy: securityPolicy, makeTransport: makeTransport
         )
         let result = try await session.dfsReferral(share: share, path: path)
         await session.close()
@@ -2957,16 +2992,18 @@ public enum SMBClient {
         path: String,
         timeout: Duration? = nil,
         requestTimeout: Duration? = SMBClient.defaultRequestTimeout,
+        securityPolicy: SMBSecurityPolicy = SMBSecurityPolicy(),
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws -> SMBDfsConnection {
         let target = try await resolveDFSPath(
             host: host, port: port, credential: credential, path: path,
             timeout: timeout, requestTimeout: requestTimeout,
-            makeTransport: makeTransport, maxHops: 8
+            securityPolicy: securityPolicy, makeTransport: makeTransport, maxHops: 8
         )
         let session = try await connect(
             host: target.host, port: port, share: target.share, credential: credential,
-            timeout: timeout, requestTimeout: requestTimeout, makeTransport: makeTransport
+            timeout: timeout, requestTimeout: requestTimeout,
+            securityPolicy: securityPolicy, makeTransport: makeTransport
         )
         return SMBDfsConnection(session: session, path: target.path, hops: target.hops)
     }
@@ -2979,7 +3016,7 @@ public enum SMBClient {
         try await resolveDFSPath(
             host: host, port: port, credential: credential, path: path,
             timeout: timeout, requestTimeout: SMBClient.defaultRequestTimeout,
-            makeTransport: makeTransport, maxHops: maxHops
+            securityPolicy: SMBSecurityPolicy(), makeTransport: makeTransport, maxHops: maxHops
         )
     }
 
@@ -6698,6 +6735,7 @@ actor SMBSession {
     // keys are sufficient afterwards; reconnect obtains a fresh value from its provider.
     private var authenticationCredential: SMBCredential?
     private var credentialWasAnonymous = false
+    private let securityPolicy: SMBSecurityPolicy
     private let transport: SMBTransport
     private var messageId: UInt64 = 0
     private var sessionId: UInt64 = 0
@@ -6828,6 +6866,7 @@ actor SMBSession {
         port: UInt16,
         credential: SMBCredential,
         transport: SMBTransport,
+        securityPolicy: SMBSecurityPolicy = SMBSecurityPolicy(),
         signingKey: [UInt8]? = nil,
         signingAlgorithm: SMBSessionSigningAlgorithm = .aesCMAC,
         signingRequired: Bool = false,
@@ -6848,6 +6887,7 @@ actor SMBSession {
         self.diagnosticSessionId = diagnosticSessionId
         self.authenticationCredential = credential
         self.credentialWasAnonymous = credential.isAnonymous
+        self.securityPolicy = securityPolicy
         self.transport = transport
         self.signingKey = signingKey
 #if canImport(CryptoExtras) && !canImport(CommonCrypto)
@@ -6921,7 +6961,9 @@ actor SMBSession {
             clientGuid: UUID().smbWireBytes,
             capabilities: SMBNegotiateConstants.globalCapEncryption,
             securityMode: SMBNegotiateConstants.signingEnabled,
-            dialects: SMBNegotiateCodec.authenticatedDialects
+            dialects: SMBNegotiateCodec.authenticatedDialects.filter {
+                SMBDialect(wireValue: $0).map { $0 >= securityPolicy.minimumDialect } ?? false
+            }
         )
         negotiateRequestSnapshot = requestSnapshot
         let negotiate = try SMBNegotiateCodec.encodeRequest(
@@ -6941,6 +6983,12 @@ actor SMBSession {
         maxWriteSize = result.maxWriteSize
         guard SMBNegotiateCodec.supportsAuthenticatedConnection(dialect: result.dialect) else {
             throw SMBError.protocolError(SMBNegotiateCodec.authenticatedUnsupportedMessage)
+        }
+        guard let negotiatedDialect = SMBDialect(wireValue: result.dialect),
+              negotiatedDialect >= securityPolicy.minimumDialect else {
+            throw SMBError.securityPolicyNotMet(
+                "NEGOTIATE selected dialect 0x\(String(result.dialect, radix: 16)) below the required minimum"
+            )
         }
         if result.dialect == SMBNegotiateConstants.dialect311 {
             let selection = try SMB311CryptoNegotiation.resolve(result)
@@ -7006,18 +7054,21 @@ actor SMBSession {
             // later signed or encrypted operation is expected to fail until guest E2E coverage defines
             // a server-specific fallback.
             authenticationCredential = nil
-            try requireEncryptionKeyIfSessionDemandsEncryption(sessionFlags)
+            try requireEncryptionKeyIfDemanded(sessionFlags)
             postAuthActive = true
             return
         }
         let isGuestOrNull = (sessionFlags & (SMB2SessionSetup.sessionFlagIsGuest | SMB2SessionSetup.sessionFlagIsNull)) != 0
+        if isGuestOrNull {
+            try requireEncryptionKeyIfDemanded(sessionFlags)
+        }
         if isGuestOrNull,
            result.dialect == SMBNegotiateConstants.dialect300 || result.dialect == SMBNegotiateConstants.dialect302 {
             throw SMBError.protocolError("SMB 3.0.x credentials were mapped to a guest or null session")
         }
         if isGuestOrNull {
             authenticationCredential = nil
-            try requireEncryptionKeyIfSessionDemandsEncryption(sessionFlags)
+            try requireEncryptionKeyIfDemanded(sessionFlags)
             postAuthActive = true
             return
         }
@@ -7051,7 +7102,7 @@ actor SMBSession {
                 decryptionKey = SMBCrypto.smb302DecryptionKey(sessionKey: authenticate.exportedSessionKey)
             }
         }
-        try requireEncryptionKeyIfSessionDemandsEncryption(sessionFlags)
+        try requireEncryptionKeyIfDemanded(sessionFlags)
 #if canImport(CryptoExtras) && !canImport(CommonCrypto)
         if let signingKey {
             signingCMACContext = try AESCMAC.Context(key: signingKey)
@@ -7066,6 +7117,24 @@ actor SMBSession {
 
     func retainsAuthenticationCredentialForTesting() -> Bool {
         authenticationCredential != nil
+    }
+
+    /// nil until SESSION_SETUP has completed, and again once the transport has closed.
+    func negotiatedSecurity() -> SMBNegotiatedSecurity? {
+        guard postAuthActive,
+              !readerLifecycle.isTerminal,
+              let result = negotiateResponseResult,
+              let dialect = SMBDialect(wireValue: result.dialect) else {
+            return nil
+        }
+        return SMBNegotiatedSecurity(
+            dialect: dialect,
+            signing: signingKey == nil ? nil : signingAlgorithm,
+            encryption: encryptionKey == nil ? nil : encryptionAlgorithm,
+            isGuest: (sessionFlags & SMB2SessionSetup.sessionFlagIsGuest) != 0,
+            isNull: (sessionFlags & SMB2SessionSetup.sessionFlagIsNull) != 0,
+            isAnonymous: credentialWasAnonymous
+        )
     }
 
     func sessionFlagsForTesting() -> UInt16 {
@@ -7183,7 +7252,7 @@ actor SMBSession {
                 snapshot: requestSnapshot
             )
             debugDump("FSCTL_VALIDATE_NEGOTIATE_INFO request", request)
-            let encrypt = shareEncryptionRequired ||
+            let encrypt = securityPolicy.requireEncryption || shareEncryptionRequired ||
                 (sessionFlags & SMB2SessionSetup.sessionFlagEncryptData) != 0
             let frame = try await validateNegotiateWireTransaction(packet: request, encrypt: encrypt)
             let response = try SMB2ValidateNegotiateInfo.decodeResponse(frame.bytes)
@@ -12777,7 +12846,13 @@ actor SMBSession {
     /// MS-SMB2 §3.2.5.3.1: a session whose SESSION_SETUP response sets SMB2_SESSION_FLAG_ENCRYPT_DATA must
     /// not send plaintext. Without an encryption key (anonymous session, or a server that did not advertise
     /// encryption support) fail closed instead of letting sendSigned fall back to signed/unsigned plaintext.
-    private func requireEncryptionKeyIfSessionDemandsEncryption(_ sessionFlags: UInt16) throws {
+    private func requireEncryptionKeyIfDemanded(_ sessionFlags: UInt16) throws {
+        // The caller's policy is checked first so every refusal under it reports securityPolicyNotMet.
+        if securityPolicy.requireEncryption, encryptionKey == nil {
+            throw SMBError.securityPolicyNotMet(
+                "encryption is required but the session has no SMB encryption key (server without encryption, guest, null or anonymous)"
+            )
+        }
         if (sessionFlags & SMB2SessionSetup.sessionFlagEncryptData) != 0, encryptionKey == nil {
             throw SMBError.protocolError("SESSION_SETUP requires encryption but no SMB encryption key was negotiated")
         }

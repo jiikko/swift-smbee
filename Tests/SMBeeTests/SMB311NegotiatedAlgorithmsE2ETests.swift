@@ -23,7 +23,20 @@ final class SMB311NegotiatedAlgorithmsE2ETests: XCTestCase {
         XCTAssertEqual(crypto.signing, .aesCMAC)
         XCTAssertTrue(hasSigningKey)
         XCTAssertNil(crypto.encryptionKeyLength)
+        let security = try await session.negotiatedSecurity()
+        XCTAssertEqual(security.signing, .aesCMAC)
+        XCTAssertFalse(security.isEncrypted)
         try await roundTrip(session, label: "cmac-signing")
+
+        // Issue 118: the server does not encrypt, so a session that requires encryption is refused.
+        do {
+            let refused = try await SMBee.connect(
+                host: target.host, port: target.port, credential: target.credential, share: target.share,
+                securityPolicy: SMBSecurityPolicy(requireEncryption: true)
+            )
+            await refused.close()
+            XCTFail("expected requireEncryption to refuse a server without encryption")
+        } catch SMBError.securityPolicyNotMet {}
     }
 
     /// smb311-ccm-encrypted: Samba allows only AES-128-CCM, so the 3.1.1 transform runs on CCM.
@@ -34,10 +47,17 @@ final class SMB311NegotiatedAlgorithmsE2ETests: XCTestCase {
         XCTAssertEqual(probe.dialect, SMBNegotiateConstants.dialect311)
         XCTAssertEqual(probe.cipher, SMBNegotiateConstants.aes128CCM)
 
-        let session = try await SMBee.connect(host: target.host, port: target.port, credential: target.credential, share: target.share)
+        // Issue 118: an encrypting server meets a policy that requires encryption and 3.1.1.
+        let session = try await SMBee.connect(
+            host: target.host, port: target.port, credential: target.credential, share: target.share,
+            securityPolicy: SMBSecurityPolicy(requireEncryption: true, minimumDialect: .smb311)
+        )
         let crypto = await session.wireSessionForTesting().negotiatedCryptoForTesting()
         XCTAssertEqual(crypto.encryption, .aes128CCM)
         XCTAssertEqual(crypto.encryptionKeyLength, 16)
+        let security = try await session.negotiatedSecurity()
+        XCTAssertEqual(security.dialect, .smb311)
+        XCTAssertEqual(security.encryption, .aes128CCM)
         try await roundTrip(session, label: "ccm")
     }
 

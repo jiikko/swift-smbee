@@ -20,7 +20,7 @@ public enum SMBCLIExitCode {
             connection
         case .sharingViolation, .nameCollision, .directoryNotEmpty, .fileIsADirectory,
              .notADirectory, .diskFull, .objectNameInvalid, .endOfFile, .lockConflict, .unsupported,
-             .protocolError, .invalidRecursion, .recursiveOperationIncomplete:
+             .protocolError, .invalidRecursion, .recursiveOperationIncomplete, .securityPolicyNotMet:
             other
         }
     }

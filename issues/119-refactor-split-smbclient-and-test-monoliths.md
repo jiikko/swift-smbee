@@ -188,9 +188,12 @@ Phase 1 完了後に別 PR として実施する（残る約 12,880 行を整理
   - `scripts/check-test-discovery.sh` を container の clean な写しで実行: discovered_tests 937 / classes 70 / missing 0。
   - Foundation を参照しない新しいファイルは `import Foundation` を付けない（`swiftlint-analyze` の unused_import。手元では analyzer を回せない）。
   - `docs/coverage.md` の実装ファイルの列を分割後の場所に直した（READ / WRITE / mkdir・rename・delete / recursive / copychunk）。
+- [x] 3e: session setup と暗号・署名の交渉のテスト 13 本 → `SMBSessionSetupSecurityTests.swift`。
+  あわせて、`SMBeeTestHelpers` の extension に集めた helper のうち、使うテストファイルが 1 つだけで extension の中から呼ばれないもの 13 個を、
+  そのファイルのクラスの private に戻した（commit「test: session setup と暗号・署名の交渉のテスト 13 本を移し、…」）。`SMBeeTestSupport.swift` は 2,817 行。
 - 残り（未着手）:
-  - `SMBeeTests` に残る 44 本（connect の retry・SMB 3.0.2 の暗号の交渉・session の read / write・NTLM の回帰ベクタなど、まとまりの小さいもの）。
+  - `SMBeeTests` に残る 31 本（connect の retry・session の read / write・ダウンロードの一時ファイル・再帰削除など、まとまりの小さいもの。1,055 行）。
   - `#if canImport(Network)` の中の NWConnection のテスト 3 本（設計 4 のとおり `NWConnectionTransportTests.swift` へ統合するか、クラスごと `#if` で囲む）。
-  - `SMBeeTestSupport.swift` が約 3,000 行になった（共通の fake transport と、`SMBeeTestHelpers` の extension に集めた応答の fixture）。
+  - `SMBeeTestSupport.swift` が約 2,800 行になった（共通の fake transport と、`SMBeeTestHelpers` の extension に集めた応答の fixture）。
     応答の fixture を別ファイルの extension に分けるかは、次に fixture を足すときに判断する。
   - `SMBClient.swift`（11,521 行）の `SMBSession` 本体は Phase 2 の判断どおり据え置き。

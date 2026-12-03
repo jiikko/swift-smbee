@@ -1,18 +1,19 @@
 import XCTest
 @testable import SMBee
 
-/// Issue 116: SMB 3.1.1 servers that omit SMB2_SIGNING_CAPABILITIES, or pick the AES-128-CCM we
-/// offer after GCM, must still connect, and the selected algorithm must carry real traffic.
+/// Issue 116: SMB 3.1.1 servers that pick the AES-CMAC or AES-128-CCM we offer after GMAC / GCM must
+/// still connect, and the selected algorithm must carry real traffic. A server that omits
+/// SMB2_SIGNING_CAPABILITIES is covered only by unit tests: Samba 4.19 with no common signing
+/// algorithm rejects the NEGOTIATE (INVALID_PARAMETER) instead of omitting the context.
 final class SMB311NegotiatedAlgorithmsE2ETests: XCTestCase {
-    /// smb311-no-signing-context: Samba allows only HMAC-SHA256, so no signing algorithm is in
-    /// common and it answers without the context. Encryption is off, so every response below is
-    /// CMAC-signed and verified (an encrypted session would skip signature verification).
-    func testSMB311WithoutSigningContextSignsWithCMACOnTheWire() async throws {
-        let target = try requireProfile("smb311-no-signing-context")
+    /// smb311-cmac-signing: Samba allows only AES-128-CMAC. Encryption is off, so every response
+    /// below is CMAC-signed and verified (an encrypted session would skip signature verification).
+    func testSMB311CMACSigningOnTheWire() async throws {
+        let target = try requireProfile("smb311-cmac-signing")
 
         let probe = try await SMBProbe.probe(host: target.host, port: target.port)
         XCTAssertEqual(probe.dialect, SMBNegotiateConstants.dialect311)
-        XCTAssertNil(probe.signingAlgorithm)
+        XCTAssertEqual(probe.signingAlgorithm, SMBNegotiateConstants.aesCMAC)
         XCTAssertNil(probe.cipher)
 
         let session = try await SMBee.connect(host: target.host, port: target.port, credential: target.credential, share: target.share)
@@ -22,7 +23,7 @@ final class SMB311NegotiatedAlgorithmsE2ETests: XCTestCase {
         XCTAssertEqual(crypto.signing, .aesCMAC)
         XCTAssertTrue(hasSigningKey)
         XCTAssertFalse(crypto.hasEncryptionKey)
-        try await roundTrip(session, label: "no-signing-context")
+        try await roundTrip(session, label: "cmac-signing")
     }
 
     /// smb311-ccm-encrypted: Samba allows only AES-128-CCM, so the 3.1.1 transform runs on CCM.

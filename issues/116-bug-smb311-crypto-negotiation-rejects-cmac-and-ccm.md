@@ -94,11 +94,20 @@ AES-256 も AES-CMAC も提示していない。直すときに合わせる。
   - SwiftLint `--strict`（変更したファイル）: 0 件。`make lint-analyze` はこの Mac に XCTest が無くテストのビルドで止まるので、
     CI の `swiftlint-analyze` job で見る
 - [x] E2E の profile を 2 つ足した（`.github/workflows/e2e.yml` の matrix、`Tests/SMBeeTests/SMB311NegotiatedAlgorithmsE2ETests.swift`）
-  - `smb311-no-signing-context`: Samba の署名を HMAC-SHA256 だけにして context を返させない。暗号化は off。
+  - `smb311-cmac-signing`（最初は `smb311-no-signing-context` として足した。下の「CI の結果」）: Samba の署名を AES-128-CMAC だけにする。暗号化は off。
     暗号化した応答は署名を検証しない（`SMBClient.verifyResponseProtection` が `decryptedFromTransform` なら `.authenticatedEncryption` で返す）ので、CMAC の署名の検証を
     実サーバーで通すには暗号化を切る必要がある（レビューの指摘で暗号化ありの profile から分けた）
   - `smb311-ccm-encrypted`: Samba の cipher を AES-128-CCM だけにする
   - 手元では E2E を回していない（この Mac に XCTest が無い）。CI の E2E の結果で判定する。E2E に変異を当てた赤は未確認
+- CI の結果（2026-12-04、commit「fix(negotiate): SMB 3.1.1 の CMAC 署名と CCM 暗号の交渉を受け入れる」の E2E run 47133688856）:
+  - `smb311-ccm-encrypted` は通った
+  - `smb311-no-signing-context` は落ちた。Samba 4.19.5 は署名を HMAC-SHA256 だけにすると、context を省くのではなく、
+    代わりに使う CMAC も許可されていないとして NEGOTIATE を拒否する（smbd のログ:
+    `SMB3 signing algorithm[1][AES-128-CMAC] on dialect[SMB3_11] not allowed by 'server smb3 signing algorithms' - NT_STATUS_INVALID_PARAMETER`）。
+    起票時に書いた「Samba は共通のものが無いと context を省いて CMAC で署名する」は誤りだった
+  - profile を `smb311-cmac-signing`（CMAC だけを許す）に作り直した。実サーバーで確かめられるのは「CMAC が選ばれたときの署名の検証」まで。
+    **署名の context を返さないサーバーとの接続は実サーバーで未確認**（unit の `testSMB311ConnectUsesTheNegotiatedSigningAndCipher` だけ）。
+    確かめるには Windows Server 2019 以前か Samba 4.15 より前が要る（issue 120 の NAS の互換表で扱える）
 - [x] docs/smb-protocol.md の 3.1.1 の negotiate contexts を実装に合わせた。docs/testing.md に profile 2 つを書いた
 
 ### 反証レビュー（opus 2 本、2026-12-03）の扱い

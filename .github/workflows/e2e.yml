@@ -51,13 +51,13 @@ jobs:
             scope: encrypted-large-io
             test_filter: SMB311EncryptedLargeIOE2ETests.testSMB311EncryptedLargeReadWrite
             required_test: SMB311EncryptedLargeIOE2ETests.testSMB311EncryptedLargeReadWrite
-          # Issue 116: a 3.1.1 server that sends no SMB2_SIGNING_CAPABILITIES (CMAC signing, verified
-          # because encryption is off) and one that picks the AES-128-CCM cipher.
+          # Issue 116: a 3.1.1 server that picks AES-128-CMAC signing (verified because encryption is
+          # off) and one that picks the AES-128-CCM cipher.
           - swift_version: "6.2"
-            profile: smb311-no-signing-context
+            profile: smb311-cmac-signing
             scope: cmac-signing
             test_filter: SMB311NegotiatedAlgorithmsE2ETests|SMBeeE2ETests.testProbeNegotiatesExpectedProfile
-            required_test: SMB311NegotiatedAlgorithmsE2ETests.testSMB311WithoutSigningContextSignsWithCMACOnTheWire
+            required_test: SMB311NegotiatedAlgorithmsE2ETests.testSMB311CMACSigningOnTheWire
           - swift_version: "6.2"
             profile: smb311-ccm-encrypted
             scope: ccm-encryption

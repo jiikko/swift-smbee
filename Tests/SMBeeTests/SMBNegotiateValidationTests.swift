@@ -266,7 +266,9 @@ final class SMBNegotiateValidationTests: XCTestCase {
             (nil, gcm, .init(signing: .aesCMAC, encryption: .aes128GCM)),
             (cmac, ccm, .init(signing: .aesCMAC, encryption: .aes128CCM)),
             (gmac, gcm, .init(signing: .aesGMAC, encryption: .aes128GCM)),
-            (gmac, none, .init(signing: .aesGMAC, encryption: nil))
+            (gmac, none, .init(signing: .aesGMAC, encryption: nil)),
+            (cmac, SMBNegotiateConstants.aes256GCM, .init(signing: .aesCMAC, encryption: .aes256GCM)),
+            (gmac, SMBNegotiateConstants.aes256CCM, .init(signing: .aesGMAC, encryption: .aes256CCM))
         ]
         for testCase in cases {
             var result = try serverResult(dialect: SMBNegotiateConstants.dialect311)
@@ -281,9 +283,9 @@ final class SMBNegotiateValidationTests: XCTestCase {
         hmac.signingAlgorithm = 0x0000
         XCTAssertThrowsError(try SMB311CryptoNegotiation.resolve(hmac))
 
-        var aes256 = try serverResult(dialect: SMBNegotiateConstants.dialect311)
-        aes256.cipher = SMBNegotiateConstants.aes256GCM
-        XCTAssertThrowsError(try SMB311CryptoNegotiation.resolve(aes256))
+        var unknownCipher = try serverResult(dialect: SMBNegotiateConstants.dialect311)
+        unknownCipher.cipher = 0x0005
+        XCTAssertThrowsError(try SMB311CryptoNegotiation.resolve(unknownCipher))
 
         var noPreauth = try serverResult(dialect: SMBNegotiateConstants.dialect311)
         noPreauth.preauthHashAlgorithm = nil
@@ -329,7 +331,9 @@ final class SMBNegotiateValidationTests: XCTestCase {
             ([.sha512Preauth], .aesCMAC, nil),
             ([.sha512Preauth, .ciphers(SMBNegotiateConstants.aes128CCM), .signing(cmac)], .aesCMAC, .aes128CCM),
             ([.sha512Preauth, .ciphers(SMBNegotiateConstants.aes128GCM), .signing(SMBNegotiateConstants.aesGMAC)], .aesGMAC, .aes128GCM),
-            ([.sha512Preauth, .ciphers(SMBNegotiateConstants.noCommonCipher), .signing(cmac)], .aesCMAC, nil)
+            ([.sha512Preauth, .ciphers(SMBNegotiateConstants.noCommonCipher), .signing(cmac)], .aesCMAC, nil),
+            ([.sha512Preauth, .ciphers(SMBNegotiateConstants.aes256GCM), .signing(cmac)], .aesCMAC, .aes256GCM),
+            ([.sha512Preauth, .ciphers(SMBNegotiateConstants.aes256CCM), .signing(cmac)], .aesCMAC, .aes256CCM)
         ]
         for testCase in cases {
             let session = try await connectSMB311(contexts: testCase.contexts)
@@ -338,7 +342,7 @@ final class SMBNegotiateValidationTests: XCTestCase {
             await session.closeTransport(cause: "unit_test")
             XCTAssertEqual(crypto.signing, testCase.signing, "\(testCase.contexts.map(\.data))")
             XCTAssertTrue(hasSigningKey)
-            XCTAssertEqual(crypto.hasEncryptionKey, testCase.encryption != nil, "\(testCase.contexts.map(\.data))")
+            XCTAssertEqual(crypto.encryptionKeyLength, testCase.encryption?.keyLength, "\(testCase.contexts.map(\.data))")
             if let encryption = testCase.encryption {
                 XCTAssertEqual(crypto.encryption, encryption)
             }

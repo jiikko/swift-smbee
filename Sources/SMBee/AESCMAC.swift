@@ -5,36 +5,34 @@ import Crypto
 import CryptoExtras
 #endif
 
-enum AES128 {
+/// Portable AES block encryption (FIPS-197) for AES-128 and AES-256 keys. Used where neither
+/// CommonCrypto nor CryptoExtras is available, and by tests that cross-check those backends.
+enum AESBlockCipher {
     static func encryptBlock(key: [UInt8], block: [UInt8]) throws -> [UInt8] {
-        guard key.count == 16, block.count == 16 else {
-            throw SMBCodecError.invalidValue("AES-128 requires 16-byte key and block")
-        }
-        return try encryptBlock(expandedKey: expandKey(key), block: block)
+        try encryptBlock(expandedKey: expandedKey(key), block: block)
     }
 
     static func expandedKey(_ key: [UInt8]) throws -> [UInt8] {
-        guard key.count == 16 else {
-            throw SMBCodecError.invalidValue("AES-128 requires a 16-byte key")
+        guard key.count == 16 || key.count == 32 else {
+            throw SMBCodecError.invalidValue("AES requires a 16- or 32-byte key")
         }
         return expandKey(key)
     }
 
     static func encryptBlock(expandedKey roundKeys: [UInt8], block: [UInt8]) throws -> [UInt8] {
-        guard roundKeys.count == 176, block.count == 16 else {
-            throw SMBCodecError.invalidValue("AES-128 requires an expanded key and 16-byte block")
-        }
         var state = block
         try encryptBlockInPlace(expandedKey: roundKeys, state: &state)
         return state
     }
 
+    /// `roundKeys` is 176 bytes (AES-128, 10 rounds) or 240 bytes (AES-256, 14 rounds).
     static func encryptBlockInPlace(expandedKey roundKeys: [UInt8], state: inout [UInt8]) throws {
-        guard roundKeys.count == 176, state.count == 16 else {
-            throw SMBCodecError.invalidValue("AES-128 requires an expanded key and 16-byte block")
+        guard roundKeys.count == 176 || roundKeys.count == 240, state.count == 16 else {
+            throw SMBCodecError.invalidValue("AES requires an expanded key and 16-byte block")
         }
+        let rounds = roundKeys.count / 16 - 1
         addRoundKey(&state, roundKeys, offset: 0)
-        for round in 1..<10 {
+        for round in 1..<rounds {
             subBytes(&state)
             shiftRows(&state)
             mixColumns(&state)
@@ -42,28 +40,33 @@ enum AES128 {
         }
         subBytes(&state)
         shiftRows(&state)
-        addRoundKey(&state, roundKeys, offset: 160)
+        addRoundKey(&state, roundKeys, offset: rounds * 16)
     }
 
+    /// FIPS-197 §5.2 KeyExpansion with Nk = 4 or 8 words.
     private static func expandKey(_ key: [UInt8]) -> [UInt8] {
+        let keyWords = key.count / 4
+        let totalBytes = (keyWords + 7) * 16
         var expanded = key
-        var bytesGenerated = 16
-        var rconIndex = 1
+        expanded.reserveCapacity(totalBytes)
         var temp = [UInt8](repeating: 0, count: 4)
-        while bytesGenerated < 176 {
+        var word = keyWords
+        while expanded.count < totalBytes {
             for index in 0..<4 {
-                temp[index] = expanded[bytesGenerated - 4 + index]
+                temp[index] = expanded[expanded.count - 4 + index]
             }
-            if bytesGenerated % 16 == 0 {
+            if word % keyWords == 0 {
                 temp = [temp[1], temp[2], temp[3], temp[0]]
                 for index in 0..<4 { temp[index] = sbox[Int(temp[index])] }
-                temp[0] ^= rcon[rconIndex]
-                rconIndex += 1
+                temp[0] ^= rcon[word / keyWords]
+            } else if keyWords > 6, word % keyWords == 4 {
+                for index in 0..<4 { temp[index] = sbox[Int(temp[index])] }
             }
+            let previous = expanded.count - key.count
             for index in 0..<4 {
-                expanded.append(expanded[bytesGenerated - 16] ^ temp[index])
-                bytesGenerated += 1
+                expanded.append(expanded[previous + index] ^ temp[index])
             }
+            word += 1
         }
         return expanded
     }
@@ -215,9 +218,9 @@ public enum AESCMAC {
 
     static func pureSwiftAuthenticationCode(key: [UInt8], message: [UInt8]) throws -> [UInt8] {
         guard key.count == 16 else { throw SMBCodecError.invalidValue("AES-CMAC requires a 16-byte key") }
-        let expandedKey = try AES128.expandedKey(key)
+        let expandedKey = try AESBlockCipher.expandedKey(key)
         var l = [UInt8](repeating: 0, count: 16)
-        try AES128.encryptBlockInPlace(expandedKey: expandedKey, state: &l)
+        try AESBlockCipher.encryptBlockInPlace(expandedKey: expandedKey, state: &l)
         let k1 = dbl(l)
         let k2 = dbl(k1)
         let blockCount = max(1, (message.count + 15) / 16)
@@ -239,11 +242,11 @@ public enum AESCMAC {
             for blockIndex in 0..<(blockCount - 1) {
                 let start = blockIndex * 16
                 for index in 0..<16 { state[index] ^= message[start + index] }
-                try AES128.encryptBlockInPlace(expandedKey: expandedKey, state: &state)
+                try AESBlockCipher.encryptBlockInPlace(expandedKey: expandedKey, state: &state)
             }
         }
         xor(&last, state)
-        try AES128.encryptBlockInPlace(expandedKey: expandedKey, state: &last)
+        try AESBlockCipher.encryptBlockInPlace(expandedKey: expandedKey, state: &last)
         return last
     }
 

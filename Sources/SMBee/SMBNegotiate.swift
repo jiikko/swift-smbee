@@ -79,6 +79,7 @@ public enum SMBNegotiateConstants {
     public static let sha512: UInt16 = 0x0001
     public static let aes128GCM: UInt16 = 0x0002
     public static let aes128CCM: UInt16 = 0x0001
+    public static let aes256CCM: UInt16 = 0x0003
     public static let aes256GCM: UInt16 = 0x0004
     /// SMB2_ENCRYPTION_CAPABILITIES `Ciphers[0] == 0`: the server shares no cipher with the client and
     /// the connection does not support encryption (MS-SMB2 §3.2.5.2, §3.3.5.4).
@@ -94,7 +95,9 @@ public enum SMBNegotiateConstants {
 enum SMB311CryptoNegotiation {
     /// GMAC first: the server picks from this list, CMAC keeps servers without GMAC on 3.1.1.
     static let offeredSigningAlgorithms: [SMBSessionSigningAlgorithm] = [.aesGMAC, .aesCMAC]
-    static let offeredCiphers: [SMBSessionEncryptionAlgorithm] = [.aes128GCM, .aes128CCM]
+    /// Same order as the Windows client (AES-128 first): a server that also accepts AES-128 is not
+    /// pushed to the larger key, and one that allows only AES-256 still finds a common cipher (issue 117).
+    static let offeredCiphers: [SMBSessionEncryptionAlgorithm] = [.aes128GCM, .aes128CCM, .aes256GCM, .aes256CCM]
 
     struct Selection: Equatable {
         var signing: SMBSessionSigningAlgorithm
@@ -124,7 +127,7 @@ enum SMB311CryptoNegotiation {
         case nil, SMBNegotiateConstants.noCommonCipher?:
             encryption = nil
         case let value?:
-            guard let offered = offeredCiphers.first(where: { $0.wireValue == value }) else {
+            guard let offered = SMBSessionEncryptionAlgorithm(wireValue: value), offeredCiphers.contains(offered) else {
                 throw SMBCodecError.invalidValue("SMB 3.1.1 server selected a cipher we did not offer: \(hex(value))")
             }
             encryption = offered

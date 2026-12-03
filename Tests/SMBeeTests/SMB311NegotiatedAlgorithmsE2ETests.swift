@@ -22,7 +22,7 @@ final class SMB311NegotiatedAlgorithmsE2ETests: XCTestCase {
         let hasSigningKey = await wire.hasSigningKeyForTesting()
         XCTAssertEqual(crypto.signing, .aesCMAC)
         XCTAssertTrue(hasSigningKey)
-        XCTAssertFalse(crypto.hasEncryptionKey)
+        XCTAssertNil(crypto.encryptionKeyLength)
         try await roundTrip(session, label: "cmac-signing")
     }
 
@@ -37,8 +37,38 @@ final class SMB311NegotiatedAlgorithmsE2ETests: XCTestCase {
         let session = try await SMBee.connect(host: target.host, port: target.port, credential: target.credential, share: target.share)
         let crypto = await session.wireSessionForTesting().negotiatedCryptoForTesting()
         XCTAssertEqual(crypto.encryption, .aes128CCM)
-        XCTAssertTrue(crypto.hasEncryptionKey)
+        XCTAssertEqual(crypto.encryptionKeyLength, 16)
         try await roundTrip(session, label: "ccm")
+    }
+
+    /// smb311-aes256-encrypted (issue 117): Samba allows only AES-256-GCM, so the transform keys are
+    /// 32 bytes from the L=256 KDF; a mismatch with Samba's derivation fails the first encrypted reply.
+    func testSMB311AES256EncryptionRoundTrip() async throws {
+        let target = try requireProfile("smb311-aes256-encrypted")
+
+        let probe = try await SMBProbe.probe(host: target.host, port: target.port)
+        XCTAssertEqual(probe.dialect, SMBNegotiateConstants.dialect311)
+        XCTAssertEqual(probe.cipher, SMBNegotiateConstants.aes256GCM)
+
+        let session = try await SMBee.connect(host: target.host, port: target.port, credential: target.credential, share: target.share)
+        let crypto = await session.wireSessionForTesting().negotiatedCryptoForTesting()
+        XCTAssertEqual(crypto.encryption, .aes256GCM)
+        XCTAssertEqual(crypto.encryptionKeyLength, 32)
+        try await roundTrip(session, label: "aes256")
+    }
+
+    func testSMB311AES256CCMEncryptionRoundTrip() async throws {
+        let target = try requireProfile("smb311-aes256-ccm-encrypted")
+
+        let probe = try await SMBProbe.probe(host: target.host, port: target.port)
+        XCTAssertEqual(probe.dialect, SMBNegotiateConstants.dialect311)
+        XCTAssertEqual(probe.cipher, SMBNegotiateConstants.aes256CCM)
+
+        let session = try await SMBee.connect(host: target.host, port: target.port, credential: target.credential, share: target.share)
+        let crypto = await session.wireSessionForTesting().negotiatedCryptoForTesting()
+        XCTAssertEqual(crypto.encryption, .aes256CCM)
+        XCTAssertEqual(crypto.encryptionKeyLength, 32)
+        try await roundTrip(session, label: "aes256ccm")
     }
 
     private struct Target {

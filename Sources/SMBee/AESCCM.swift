@@ -142,7 +142,9 @@ public enum AESCCM {
     }
 
     static func validate(key: [UInt8], nonce: [UInt8], tagLength: Int, messageLength: Int) throws {
-        guard key.count == 16 else { throw SMBCodecError.invalidValue("AES-CCM requires a 16-byte key") }
+        guard key.count == 16 || key.count == 32 else {
+            throw SMBCodecError.invalidValue("AES-CCM requires a 16- or 32-byte key")
+        }
         guard (7...13).contains(nonce.count) else { throw SMBCodecError.invalidValue("AES-CCM nonce must be 7...13 bytes") }
         guard (4...16).contains(tagLength), tagLength % 2 == 0 else {
             throw SMBCodecError.invalidValue("AES-CCM tag length must be even and 4...16 bytes")
@@ -231,9 +233,9 @@ public enum AESCCM {
     // MARK: - AES primitives (CommonCrypto-accelerated on Apple platforms)
 
     // CCM の CTR / CBC-MAC は Apple platform では CommonCrypto (HW AES) に委譲する
-    // (issues/014: pure-Swift AES128 は -Onone で 64 KiB あたり ~830 ms かかり、
+    // (issues/014: pure-Swift AES は -Onone で 64 KiB あたり ~830 ms かかり、
     // 暗号化 SMB read の実効スループットを 0.08 MB/s に落としていた)。
-    // CommonCrypto が無い platform (Linux) は従来の pure-Swift AES128 に落ちる。
+    // CommonCrypto が無い platform (Linux) は従来の pure-Swift AES (`AESBlockCipher`) に落ちる。
 
     private static func ctrCrypt(operationKey: [UInt8], nonce: [UInt8], input: [UInt8]) throws -> [UInt8] {
         guard !input.isEmpty else { return [] }
@@ -295,7 +297,7 @@ public enum AESCCM {
         var offset = 0
         while offset < input.count {
             var stream = counterBlock(nonce: nonce, counter: counter)
-            try AES128.encryptBlockInPlace(expandedKey: operationKey, state: &stream)
+            try AESBlockCipher.encryptBlockInPlace(expandedKey: operationKey, state: &stream)
             let blockLength = min(16, input.count - offset)
             for index in 0..<blockLength {
                 output[offset + index] ^= stream[index]
@@ -340,7 +342,7 @@ public enum AESCCM {
         var x = [UInt8](repeating: 0, count: 16)
         for offset in stride(from: 0, to: paddedInput.count, by: 16) {
             for index in 0..<16 { x[index] ^= paddedInput[offset + index] }
-            try AES128.encryptBlockInPlace(expandedKey: operationKey, state: &x)
+            try AESBlockCipher.encryptBlockInPlace(expandedKey: operationKey, state: &x)
         }
         return x
         #endif
@@ -374,7 +376,7 @@ public enum AESCCM {
         }
         return output
         #else
-        return try AES128.encryptBlock(expandedKey: operationKey, block: block)
+        return try AESBlockCipher.encryptBlock(expandedKey: operationKey, block: block)
         #endif
     }
 
@@ -383,7 +385,7 @@ public enum AESCCM {
         #if canImport(CommonCrypto)
         return key
         #else
-        return try AES128.expandedKey(key)
+        return try AESBlockCipher.expandedKey(key)
         #endif
     }
 }

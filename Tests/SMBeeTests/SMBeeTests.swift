@@ -7609,7 +7609,7 @@ final class SMBeeTests: XCTestCase {
             "ae2d8a571e03ac9c9eb76fac45af8e51" +
             "30c81c46a35ce411"
         )
-        XCTAssertEqual(hex(try AES128.encryptBlock(key: key, block: hexBytes("6bc1bee22e409f96e93d7e117393172a"))), "3ad77bb40d7a3660a89ecaf32466ef97")
+        XCTAssertEqual(hex(try AESBlockCipher.encryptBlock(key: key, block: hexBytes("6bc1bee22e409f96e93d7e117393172a"))), "3ad77bb40d7a3660a89ecaf32466ef97")
         XCTAssertEqual(hex(try AESCMAC.authenticationCode(key: key, message: [])), "bb1d6929e95937287fa37d129b756746")
         XCTAssertEqual(hex(try AESCMAC.authenticationCode(key: key, message: Array(message[0..<16]))), "070a16b46b4d4144f79bdd9dd04a287c")
         XCTAssertEqual(hex(try AESCMAC.authenticationCode(key: key, message: message)), "dfa66747de9ae63030ca32611497c827")
@@ -7795,6 +7795,17 @@ final class SMBeeTests: XCTestCase {
         XCTAssertEqual(hex(SMBCrypto.smb311EncryptionKey(sessionKey: sessionKey, preauthIntegrityHash: preauthHash)), "5dd0bf079b35fa86f2a6dc924d9b3b36")
         XCTAssertEqual(hex(SMBCrypto.smb311DecryptionKey(sessionKey: sessionKey, preauthIntegrityHash: preauthHash)), "76e3458ed426672f6d93d64ba32d15f1")
         XCTAssertEqual(hex(SMBCrypto.smb311ApplicationKey(sessionKey: sessionKey, preauthIntegrityHash: preauthHash)), "9606b4561edc89a465a1d0d4093710b8")
+        // AES-256 ciphers (issue 117): L=256 is part of the KDF input, so the 32-byte key is not the
+        // 16-byte key extended. Expected values: Python hmac/hashlib SP800-108 counter mode, which also
+        // reproduces the two 16-byte values above.
+        XCTAssertEqual(
+            hex(SMBCrypto.smb311EncryptionKey(sessionKey: sessionKey, preauthIntegrityHash: preauthHash, length: 32)),
+            "5a89d870a17e05f9e8ce8f0bdfc40f97d0f6d4f42f6edc1821fe823032c89cd8"
+        )
+        XCTAssertEqual(
+            hex(SMBCrypto.smb311DecryptionKey(sessionKey: sessionKey, preauthIntegrityHash: preauthHash, length: 32)),
+            "1d73550af2fa427d2375e8bff20bbe4e843464964c77f40dd67f8768f9b1e459"
+        )
     }
 
     func testSMB302EncryptionKeyDerivationLabels() {
@@ -14774,7 +14785,7 @@ final class SMBeeTests: XCTestCase {
             "0000000000000000000000000000000000000000000000000000000000000000" +
             "24000500010000004000000000112233445566778899aabbccddeeff70000000" +
             "030000000202100200030203110300000100260000000000010020000100aaaaaaaaaaaaaaaaaaaa" +
-            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa000002000600000000000200020001000000" +
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa00000200" + "0a0000000000" + "04000200010004000300" + "000000000000" +
             "080006000000000002000200" + "0100"
         XCTAssertEqual(hex(request), expectedHex)
 
@@ -14858,7 +14869,8 @@ final class SMBeeTests: XCTestCase {
             SMBNegotiateConstants.encryptionContext,
             SMBNegotiateConstants.signingContext
         ])
-        XCTAssertEqual(encryptionData, [0x02, 0x00, 0x02, 0x00, 0x01, 0x00])
+        // AES-128 GCM / CCM first, then AES-256 GCM / CCM, as the Windows client orders them (issue 117).
+        XCTAssertEqual(encryptionData, [0x04, 0x00, 0x02, 0x00, 0x01, 0x00, 0x04, 0x00, 0x03, 0x00])
         // GMAC first, then CMAC so servers without GMAC can still pick 3.1.1 (issue 116).
         XCTAssertEqual(signingData, [0x02, 0x00, 0x02, 0x00, 0x01, 0x00])
         XCTAssertEqual(offset, request.count)
@@ -15657,8 +15669,8 @@ final class SMBeeTests: XCTestCase {
             return output
         }
 
-        let expandedKey = try AES128.expandedKey(key)
-        let l = try AES128.encryptBlock(expandedKey: expandedKey, block: [UInt8](repeating: 0, count: 16))
+        let expandedKey = try AESBlockCipher.expandedKey(key)
+        let l = try AESBlockCipher.encryptBlock(expandedKey: expandedKey, block: [UInt8](repeating: 0, count: 16))
         let k1 = doubled(l)
         let k2 = doubled(k1)
         let blockCount = max(1, (message.count + 15) / 16)
@@ -15679,10 +15691,10 @@ final class SMBeeTests: XCTestCase {
         for blockIndex in 0..<max(0, blockCount - 1) {
             var block = Array(message[(blockIndex * 16)..<(blockIndex * 16 + 16)])
             for index in 0..<16 { block[index] ^= chaining[index] }
-            chaining = try AES128.encryptBlock(expandedKey: expandedKey, block: block)
+            chaining = try AESBlockCipher.encryptBlock(expandedKey: expandedKey, block: block)
         }
         for index in 0..<16 { last[index] ^= chaining[index] }
-        return try AES128.encryptBlock(expandedKey: expandedKey, block: last)
+        return try AESBlockCipher.encryptBlock(expandedKey: expandedKey, block: last)
     }
 
     private func negotiateResponse(

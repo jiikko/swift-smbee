@@ -227,16 +227,77 @@ final class AESCCMBackendTests: XCTestCase {
         )
     }
 
+    /// FIPS-197 Appendix C.1 / C.3: the portable block cipher for both key sizes SMB uses.
+    func testPortableAESBlockCipherMatchesFIPS197ForAES128AndAES256() throws {
+        let plaintext = hexBytes("00112233445566778899aabbccddeeff")
+        XCTAssertEqual(
+            try AESBlockCipher.encryptBlock(key: hexBytes("000102030405060708090a0b0c0d0e0f"), block: plaintext),
+            hexBytes("69c4e0d86a7b0430d8cdb78070b4c55a")
+        )
+        XCTAssertEqual(
+            try AESBlockCipher.encryptBlock(
+                key: hexBytes("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"),
+                block: plaintext
+            ),
+            hexBytes("8ea2b7ca516745bfeafc49904b496089")
+        )
+        XCTAssertThrowsError(try AESBlockCipher.expandedKey(Array(repeating: 0, count: 24)))
+    }
+
+    /// Issue 117: AES-256-CCM with SMB's 11-byte nonce and 16-byte tag. Vectors are Wycheproof
+    /// aes_ccm_test.json (C2SP/wycheproof, testvectors_v1) tcId 334 and 336.
+    func testAES256CCMMatchesWycheproofAcrossBackends() throws {
+        let vectors: [(key: String, nonce: String, aad: String, plaintext: String, ciphertext: String, tag: String)] = [
+            (
+                "60d6841e9e6218a2c8605a7794e74fb215dcf3a70a0015d497ed16564f2a83a0", "4c93f591af92f16596554e",
+                "7cb0eb9aa21fe859", "c0d1e635586b0ef835c01479a32175a3", "0c266113544d7a901ce721e1ead6d8f9",
+                "8a149eaa05c8722b2663c345a6a5418c"
+            ),
+            (
+                "b3a06e00100ffc42dbdd5317f43d2b48f8c11e4bd6e9e3edab58e9944c559278", "f3d24b362bf12b84b8a66a",
+                "0242b5e804a79188", "03b03b45f6f320b99d8158ff8b00f0ad92", "d127fd42b2ca4beca9f9ac86b63a1622ef",
+                "8a499aab9e8f4096da603c6ccfb9ac4a"
+            )
+        ]
+        for vector in vectors {
+            let key = hexBytes(vector.key)
+            let nonce = hexBytes(vector.nonce)
+            let aad = hexBytes(vector.aad)
+            let plaintext = hexBytes(vector.plaintext)
+            let selected = try AESCCM.seal(key: key, nonce: nonce, plaintext: plaintext, authenticatedData: aad)
+            let pure = try AESCCM.sealFallback(key: key, nonce: nonce, plaintext: plaintext, authenticatedData: aad)
+            for (label, sealed) in [("selected", selected), ("fallback", pure)] {
+                XCTAssertEqual(sealed.ciphertext, hexBytes(vector.ciphertext), "\(label) \(vector.key)")
+                XCTAssertEqual(sealed.tag, hexBytes(vector.tag), "\(label) \(vector.key)")
+            }
+            XCTAssertEqual(
+                try AESCCM.open(key: key, nonce: nonce, ciphertext: selected.ciphertext, authenticatedData: aad, tag: selected.tag),
+                plaintext
+            )
+            XCTAssertEqual(
+                try AESCCM.openFallback(key: key, nonce: nonce, ciphertext: pure.ciphertext, authenticatedData: aad, tag: pure.tag),
+                plaintext
+            )
+            #if canImport(CryptoExtras) && !canImport(CommonCrypto)
+            let accelerated = try AESCCMCryptoExtras.sealValidated(
+                key: key, nonce: nonce, plaintext: plaintext, authenticatedData: aad, tagLength: 16
+            )
+            XCTAssertEqual(accelerated.ciphertext, hexBytes(vector.ciphertext))
+            XCTAssertEqual(accelerated.tag, hexBytes(vector.tag))
+            #endif
+        }
+    }
+
     func testCMACLastBlockCorrectionProducesCBCMAC() throws {
         let key = hexBytes("2b7e151628aed2a6abf7158809cf4f3c")
         let block = [UInt8](repeating: 0, count: 16)
-        let l = try AES128.encryptBlock(key: key, block: block)
+        let l = try AESBlockCipher.encryptBlock(key: key, block: block)
         let k1 = doubled(l)
         var correctedBlock = block
         for index in 0..<16 { correctedBlock[index] ^= k1[index] }
 
         let correctedCMAC = try AESCMAC.authenticationCode(key: key, message: correctedBlock)
-        let cbcMAC = try AES128.encryptBlock(key: key, block: block)
+        let cbcMAC = try AESBlockCipher.encryptBlock(key: key, block: block)
         let uncorrectedCMAC = try AESCMAC.authenticationCode(key: key, message: block)
         XCTAssertEqual(correctedCMAC, cbcMAC)
         XCTAssertNotEqual(uncorrectedCMAC, cbcMAC)
@@ -256,7 +317,7 @@ final class AESCCMBackendTests: XCTestCase {
         XCTAssertThrowsError(try AESCCM.seal(
             key: Array(repeating: 0, count: 15), nonce: nonce11, plaintext: [], authenticatedData: []
         )) {
-            XCTAssertEqual($0 as? SMBCodecError, .invalidValue("AES-CCM requires a 16-byte key"))
+            XCTAssertEqual($0 as? SMBCodecError, .invalidValue("AES-CCM requires a 16- or 32-byte key"))
         }
         XCTAssertThrowsError(try AESCCM.seal(
             key: key, nonce: Array(repeating: 0, count: 6), plaintext: [], authenticatedData: []

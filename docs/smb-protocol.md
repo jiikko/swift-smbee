@@ -82,7 +82,7 @@ UTF-16LE encode する。macOS SMBX / Samba での NFC/NFD 実測は compatibili
 3.1.1 では NEGOTIATE に **negotiate context** を付ける（MS-SMB2 の NEGOTIATE 節）:
 
 - **SMB2_PREAUTH_INTEGRITY_CAPABILITIES**: hash algorithm = **SHA-512**、salt
-- **SMB2_ENCRYPTION_CAPABILITIES**: ciphers（**AES-128-GCM** / AES-128-CCM の順。AES-256 は未対応で issue 117）
+- **SMB2_ENCRYPTION_CAPABILITIES**: ciphers（**AES-128-GCM** / AES-128-CCM / AES-256-GCM / AES-256-CCM の順。Windows のクライアントと同じ順）
 - **SMB2_SIGNING_CAPABILITIES**: signing algorithms（**AES-GMAC** / AES-CMAC の順）
 
 提示する候補の正本は `SMB311CryptoNegotiation`（`Sources/SMBee/SMBNegotiate.swift`）で、応答の検査も同じ候補を読む。
@@ -92,6 +92,14 @@ UTF-16LE encode する。macOS SMBX / Samba での NFC/NFD 実測は compatibili
 - 署名の context が無い応答は AES-128-CMAC で署名する（MS-SMB2 §3.1.4.1。Windows 10 / Server 2019 以前と Samba 4.15 より前は context を返さない）
 - cipher が 0（共通の cipher が無い）か context が無いときは暗号化しない
 - 提示していない値を選んだ応答と、選んだ数が 1 でない応答は接続を失敗させる（§3.2.5.2）
+- AES-256 の cipher では暗号・復号の鍵を 32 byte（KDF の L=256）で導出し、導出元は FullSessionKey（§3.1.4.2 / §3.2.5.3.1。
+  NTLM の session key は 16 byte なので SessionKey と同じ値）。署名の鍵は cipher に依らず 16 byte（L=128）。
+  §3.1.4.2 は L を cipher で決めると書き、署名の鍵を除くとは書いていない。Samba（`libcli/smb/smb2_signing.c`）は署名の鍵を
+  16 byte で作るが、L の値までは読めていない。Linux の cifs（`fs/smb/client/smb2transport.c` の `generate_key`）は cipher が
+  AES-256 なら署名の鍵も L=256 で導出する。**どちらが Windows と一致するかは未確認**。cipher があると認証の後の要求は全部
+  transform で包み、最後の SESSION_SETUP の応答の署名も今は検証しないので、署名の鍵は wire で使われず、E2E もどちらの L でも通る。
+  署名の鍵を使う経路を足すとき（SESSION_SETUP の応答の署名検証など）は、Windows Server 2022 以降の AES-256 で確かめてから
+  決める（issue 117・120）
 3.0.2 では negotiate contexts は返らず、signing/encryption は CMAC/CCM 系として扱う。
 
 ### SMB2 メッセージ構文 ⓥ

@@ -118,24 +118,30 @@ public enum SMBCrypto {
         smb311Key(sessionKey: sessionKey, label: smb311SigningLabel, preauthIntegrityHash: preauthIntegrityHash)
     }
 
-    public static func smb311EncryptionKey(sessionKey: [UInt8], preauthIntegrityHash: [UInt8]) -> [UInt8] {
-        smb311Key(sessionKey: sessionKey, label: smb311EncryptionLabel, preauthIntegrityHash: preauthIntegrityHash)
+    /// `length` is the cipher's key size: 16 for AES-128, 32 for AES-256 (MS-SMB2 §3.1.4.2 'L').
+    public static func smb311EncryptionKey(sessionKey: [UInt8], preauthIntegrityHash: [UInt8], length: Int = 16) -> [UInt8] {
+        smb311Key(sessionKey: sessionKey, label: smb311EncryptionLabel, preauthIntegrityHash: preauthIntegrityHash, length: length)
     }
 
-    public static func smb311DecryptionKey(sessionKey: [UInt8], preauthIntegrityHash: [UInt8]) -> [UInt8] {
-        smb311Key(sessionKey: sessionKey, label: smb311DecryptionLabel, preauthIntegrityHash: preauthIntegrityHash)
+    public static func smb311DecryptionKey(sessionKey: [UInt8], preauthIntegrityHash: [UInt8], length: Int = 16) -> [UInt8] {
+        smb311Key(sessionKey: sessionKey, label: smb311DecryptionLabel, preauthIntegrityHash: preauthIntegrityHash, length: length)
     }
 
     public static func smb311ApplicationKey(sessionKey: [UInt8], preauthIntegrityHash: [UInt8]) -> [UInt8] {
         smb311Key(sessionKey: sessionKey, label: smb311ApplicationLabel, preauthIntegrityHash: preauthIntegrityHash)
     }
 
-    private static func smb311Key(sessionKey: [UInt8], label: [UInt8], preauthIntegrityHash: [UInt8]) -> [UInt8] {
+    private static func smb311Key(
+        sessionKey: [UInt8],
+        label: [UInt8],
+        preauthIntegrityHash: [UInt8],
+        length: Int = 16
+    ) -> [UInt8] {
         sp800108CounterModeHMACSHA256(
             key: sessionKey,
             label: label,
             context: preauthIntegrityHash,
-            length: 16
+            length: length
         )
     }
 

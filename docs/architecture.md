@@ -112,7 +112,7 @@ protocol SMBTransport            // TCP 445 上の双方向バイトストリー
 | `SMBTransport`（protocol）+ 実装 | TCP バイトストリーム。platform 差はここだけ |
 | `Protocol/` | SMB2 header / command codec / framing |
 | `Auth/` | NTLMv2 / SPNEGO |
-| `Crypto/` | preauth / KDF / signing / encryption。3.1.1 は GMAC/GCM をswift-cryptoで扱う。3.0.2 CMACはCommonCrypto（Apple）/ CryptoExtras（Linux）、CCMはCommonCrypto（Apple）/ pure Swift（Linux）で扱う |
+| `Crypto/` | preauth / KDF / signing / encryption。GMAC/GCM（AES-128 / AES-256）はswift-cryptoで扱う。CMACはCommonCrypto（Apple）/ CryptoExtras（Linux）、CCM（AES-128 / AES-256）はCommonCrypto（Apple）/ CryptoExtras（Linux）で扱い、どちらも無いときは pure Swift の `AESBlockCipher` に落ちる |
 | `Session/` | `SMBSession`（actor）: 接続シーケンス・直列化・再接続・cancellation |
 | `API/` | 公開 API（list/stat/read/write/mkdir/rename/delete）。型は path/offset/length/attrs |
 | `smbcli` | CLI（probe/ls/stat/cat/put/...） |

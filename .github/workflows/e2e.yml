@@ -63,6 +63,18 @@ jobs:
             scope: ccm-encryption
             test_filter: SMB311NegotiatedAlgorithmsE2ETests|SMBeeE2ETests.testProbeNegotiatesExpectedProfile
             required_test: SMB311NegotiatedAlgorithmsE2ETests.testSMB311CCMEncryptionRoundTrip
+          # Issue 117: a 3.1.1 server that allows only AES-256-GCM (32-byte keys, KDF L=256).
+          - swift_version: "6.2"
+            profile: smb311-aes256-encrypted
+            scope: aes256-encryption
+            test_filter: SMB311NegotiatedAlgorithmsE2ETests|SMBeeE2ETests.testProbeNegotiatesExpectedProfile
+            required_test: SMB311NegotiatedAlgorithmsE2ETests.testSMB311AES256EncryptionRoundTrip
+          # Issue 117: AES-256-CCM (32-byte keys, 11-byte nonce) against the server's own CCM.
+          - swift_version: "6.2"
+            profile: smb311-aes256-ccm-encrypted
+            scope: aes256-ccm-encryption
+            test_filter: SMB311NegotiatedAlgorithmsE2ETests|SMBeeE2ETests.testProbeNegotiatesExpectedProfile
+            required_test: SMB311NegotiatedAlgorithmsE2ETests.testSMB311AES256CCMEncryptionRoundTrip
           - swift_version: "6.2"
             profile: guest
             scope: anonymous-smoke

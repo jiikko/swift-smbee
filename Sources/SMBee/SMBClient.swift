@@ -7024,11 +7024,22 @@ actor SMBSession {
         if result.dialect == SMBNegotiateConstants.dialect311 {
             let preauthHash = SMBCrypto.smb311PreauthIntegrityHash(preauthMessages)
             signingKey = SMBCrypto.smb311SigningKey(sessionKey: authenticate.exportedSessionKey, preauthIntegrityHash: preauthHash)
-            // The 3.1.1 keys do not depend on the cipher; `SMB311CryptoNegotiation.resolve` already
-            // rejected ciphers we did not offer, so supportsEncryption means GCM or CCM here.
+            // `SMB311CryptoNegotiation.resolve` already rejected ciphers we did not offer and set
+            // encryptionAlgorithm, so supportsEncryption means one of the offered ciphers here.
+            // MS-SMB2 §3.2.5.3.1 derives AES-256 keys from Session.FullSessionKey; NTLM's exported session
+            // key is always 16 bytes, so it is both the SessionKey and the FullSessionKey. The signing key
+            // keeps L=128 for every cipher. Unverified against Windows: Linux cifs (generate_key) uses L=256 under
+            // an AES-256 cipher. With a cipher every post-auth request is sealed and the final SESSION_SETUP
+            // response signature is not verified, so this key never reaches the wire. Confirm against Windows
+            // Server 2022+ before adding a path that signs under an AES-256 cipher (issues 117, 120).
             if result.supportsEncryption {
-                encryptionKey = SMBCrypto.smb311EncryptionKey(sessionKey: authenticate.exportedSessionKey, preauthIntegrityHash: preauthHash)
-                decryptionKey = SMBCrypto.smb311DecryptionKey(sessionKey: authenticate.exportedSessionKey, preauthIntegrityHash: preauthHash)
+                let keyLength = encryptionAlgorithm.keyLength
+                encryptionKey = SMBCrypto.smb311EncryptionKey(
+                    sessionKey: authenticate.exportedSessionKey, preauthIntegrityHash: preauthHash, length: keyLength
+                )
+                decryptionKey = SMBCrypto.smb311DecryptionKey(
+                    sessionKey: authenticate.exportedSessionKey, preauthIntegrityHash: preauthHash, length: keyLength
+                )
             }
         } else {
             signingKey = SMBCrypto.smb3SigningKey(sessionKey: authenticate.exportedSessionKey)
@@ -7065,12 +7076,14 @@ actor SMBSession {
         signingKey != nil
     }
 
+    /// `encryptionKeyLength` is nil unless both the encryption and decryption keys exist and have the same size.
     func negotiatedCryptoForTesting() -> (
         signing: SMBSessionSigningAlgorithm,
         encryption: SMBSessionEncryptionAlgorithm,
-        hasEncryptionKey: Bool
+        encryptionKeyLength: Int?
     ) {
-        (signingAlgorithm, encryptionAlgorithm, encryptionKey != nil && decryptionKey != nil)
+        let keyLength = encryptionKey?.count == decryptionKey?.count ? encryptionKey?.count : nil
+        return (signingAlgorithm, encryptionAlgorithm, keyLength)
     }
 
     func validateNegotiateCountsForTesting() -> (sent: Int, succeeded: Int) {
@@ -7114,13 +7127,15 @@ actor SMBSession {
     private func logNegotiatePerf(_ result: SMBProbeResult) async {
         guard SMBPerfLog.isEnabled else { return }
         let cipherLabel: String
-        switch result.cipher {
-        case SMBNegotiateConstants.aes128GCM: cipherLabel = "gcm"
-        case SMBNegotiateConstants.aes128CCM: cipherLabel = "ccm"
-        case nil where result.dialect == SMBNegotiateConstants.dialect311: cipherLabel = "none(no-encryption-context)"
-        case nil: cipherLabel = "none(pre-3.1.1-default:ccm)"
-        case SMBNegotiateConstants.noCommonCipher?: cipherLabel = "none(no-common-cipher)"
-        case let other?: cipherLabel = "0x\(String(other, radix: 16))"
+        if let cipher = result.cipher, let algorithm = SMBSessionEncryptionAlgorithm(wireValue: cipher) {
+            cipherLabel = algorithm.logLabel
+        } else {
+            switch result.cipher {
+            case nil where result.dialect == SMBNegotiateConstants.dialect311: cipherLabel = "none(no-encryption-context)"
+            case nil: cipherLabel = "none(pre-3.1.1-default:ccm)"
+            case SMBNegotiateConstants.noCommonCipher?: cipherLabel = "none(no-common-cipher)"
+            case let other?: cipherLabel = "0x\(String(other, radix: 16))"
+            }
         }
         let signingLabel = signingAlgorithm == .aesGMAC ? "gmac" : "cmac"
         let credits = await creditWindow.balance
@@ -12954,7 +12969,7 @@ actor SMBSession {
     ) async throws {
         // Callers patch credits before signing/sealing; do not patch the packet again here.
         guard let encryptionKey else { throw SMBCodecError.invalidValue("missing SMB encryption key") }
-        let nonceLength = encryptionAlgorithm == .aes128GCM ? 12 : 11
+        let nonceLength = encryptionAlgorithm.nonceLength
         let nonce = nextTransformNonce(length: nonceLength)
         let nonce16 = nonce + Array(repeating: UInt8(0), count: 16 - nonceLength)
         var header = SMB3TransformHeader(
@@ -12965,8 +12980,8 @@ actor SMBSession {
             sessionId: sessionId
         )
         let sealed: (ciphertext: [UInt8], tag: [UInt8])
-        switch encryptionAlgorithm {
-        case .aes128CCM:
+        switch encryptionAlgorithm.mode {
+        case .ccm:
             sealed = try AESCCM.seal(
                 key: encryptionKey,
                 nonce: nonce,
@@ -12974,7 +12989,7 @@ actor SMBSession {
                 authenticatedData: header.authenticatedData(),
                 tagLength: 16
             )
-        case .aes128GCM:
+        case .gcm:
             sealed = try SMBCrypto.aesGCMSeal(
                 key: encryptionKey,
                 nonce: nonce,
@@ -15034,26 +15049,27 @@ actor SMBSession {
         }
         let perfStart = ContinuousClock.now
         let plaintext: [UInt8]
-        switch encryptionAlgorithm {
-        case .aes128CCM:
+        let nonce = Array(header.nonce.prefix(encryptionAlgorithm.nonceLength))
+        switch encryptionAlgorithm.mode {
+        case .ccm:
             plaintext = try AESCCM.open(
                 key: decryptionKey,
-                nonce: Array(header.nonce.prefix(11)),
+                nonce: nonce,
                 ciphertext: ciphertext,
                 authenticatedData: header.authenticatedData(),
                 tag: header.signature
             )
-        case .aes128GCM:
+        case .gcm:
             plaintext = try SMBCrypto.aesGCMOpen(
                 key: decryptionKey,
-                nonce: Array(header.nonce.prefix(12)),
+                nonce: nonce,
                 ciphertext: ciphertext,
                 authenticatedData: header.authenticatedData(),
                 tag: header.signature
             )
         }
         SMBPerfLog.line(
-            "decrypt cipher=\(encryptionAlgorithm == .aes128CCM ? "ccm" : "gcm") bytes=\(ciphertext.count) ms=\(SMBPerfLog.milliseconds(ContinuousClock.now - perfStart))"
+            "decrypt cipher=\(encryptionAlgorithm.logLabel) bytes=\(ciphertext.count) ms=\(SMBPerfLog.milliseconds(ContinuousClock.now - perfStart))"
         )
         debugDump("decrypted \(packet.count)-byte SMB3 transform", plaintext)
         return (plaintext, header.sessionId)

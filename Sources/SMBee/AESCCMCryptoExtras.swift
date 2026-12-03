@@ -4,7 +4,7 @@ import Crypto
 import CryptoExtras
 
 enum AESCCMCryptoExtras {
-    // This backend is limited to the 11-byte SMB 3.0.2 nonce because only its q=4 counter blocks map to the chosen GCM nonce.
+    // This backend is limited to the 11-byte SMB CCM nonce (3.0.x and 3.1.1) because only its q=4 counter blocks map to the chosen GCM nonce.
     static func sealValidated(
         key: [UInt8],
         nonce: [UInt8],

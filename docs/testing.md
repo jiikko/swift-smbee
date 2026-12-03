@@ -94,7 +94,7 @@ E2E ハーネスの流れ（XCTest から driver 経由 ⓥ）:
   ECHO/list を含む 2MiB 超の encrypted large-I/O smoke で回す。これにより PR / push でも
   3.1.1 の GMAC signing-only path と GCM encrypted path を最低 1 本ずつ通す。
   `smb311-cmac-signing` と `smb311-ccm-encrypted` は issue 116 の 2 つの経路（3.1.1 の CMAC 署名、
-  CCM の transform）を通す。手元で回すときは
+  CCM の transform）を、`smb311-aes256-encrypted` / `smb311-aes256-ccm-encrypted` は issue 117 の AES-256（GCM / CCM）の transform を通す。手元で回すときは
   `SMBEE_E2E_TEST_FILTER=SMB311NegotiatedAlgorithmsE2ETests` を付ける（付けないと `SMBeeE2ETests` だけが走る）。
 - API E2E と compatibility matrix は `SMBOperationalCoverageE2ETests` も実行し、実サーバの
   allocation size と単一 read deadline を検証する。PR / push の primary profile はさらに
@@ -196,6 +196,8 @@ Samba profile:
 - `smb311-encrypted-required`: SMB 3.1.1 / signing mandatory / encryption required。GCM transform 経路の検証用。
 - `smb311-cmac-signing`: SMB 3.1.1 / signing mandatory / encryption off / `server smb3 signing algorithms = AES-128-CMAC`（Samba 4.15 以降）。3.1.1 の CMAC 署名を実サーバーで検証する（暗号化した応答は署名を検証しないので暗号化は off）。署名の context を返さないサーバーは Samba では作れない（共通の署名アルゴリズムが無いと Samba 4.19 は NEGOTIATE を `INVALID_PARAMETER` で拒否する）ので、その経路は unit だけで見ている。
 - `smb311-ccm-encrypted`: SMB 3.1.1 / signing mandatory / encryption required / `server smb3 encryption algorithms = AES-128-CCM`（Samba 4.15 以降）。3.1.1 の CCM transform 経路の検証用。
+- `smb311-aes256-encrypted`: SMB 3.1.1 / signing mandatory / encryption required / `server smb3 encryption algorithms = AES-256-GCM`（Samba 4.15 以降）。32 byte の鍵（KDF の L=256）で Samba と鍵が一致することの検証用。
+- `smb311-aes256-ccm-encrypted`: 上と同じで、cipher を `AES-256-CCM` だけにしたもの。32 byte の鍵と 11 byte の nonce の CCM を実サーバと照合する。
 
 ## Tier 3: 手動 smoke（実サーバ）— リリース前
 

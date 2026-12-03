@@ -1,3 +1,4 @@
+import Crypto
 @testable import SMBee
 
 func readUInt16LE(_ bytes: [UInt8], at offset: Int) -> UInt16 {
@@ -82,19 +83,71 @@ func signedTestPacket(
     return signed
 }
 
-func smbEncryptedRequestDecoder(key: [UInt8]) -> SMBWireRequestDecoder {
+func smbEncryptedRequestDecoder(
+    key: [UInt8],
+    algorithm: SMBSessionEncryptionAlgorithm = .aes128CCM
+) -> SMBWireRequestDecoder {
     { packet in
         guard packet.starts(with: SMB3TransformHeader.protocolId) else {
             return try SMBWireRequestDescriptor(packet: packet)
         }
-        let transform = try SMB3TransformHeader.decode(packet)
-        let plaintext = try AESCCM.open(
+        return try SMBWireRequestDescriptor(packet: openTestTransform(packet, key: key, algorithm: algorithm))
+    }
+}
+
+/// The peer side of an SMB3 transform, built on swift-crypto's AES-GCM and the vector-checked
+/// `AESCCM` rather than on SMBSession's own transform code.
+func openTestTransform(_ packet: [UInt8], key: [UInt8], algorithm: SMBSessionEncryptionAlgorithm) throws -> [UInt8] {
+    let transform = try SMB3TransformHeader.decode(packet)
+    let ciphertext = Array(packet.dropFirst(SMB3TransformHeader.encodedSize))
+    switch algorithm.mode {
+    case .ccm:
+        return try AESCCM.open(
             key: key,
             nonce: Array(transform.nonce.prefix(11)),
-            ciphertext: Array(packet.dropFirst(SMB3TransformHeader.encodedSize)),
+            ciphertext: ciphertext,
             authenticatedData: transform.authenticatedData(),
             tag: transform.signature
         )
-        return try SMBWireRequestDescriptor(packet: plaintext)
+    case .gcm:
+        let box = try AES.GCM.SealedBox(
+            nonce: AES.GCM.Nonce(data: transform.nonce.prefix(12)),
+            ciphertext: ciphertext,
+            tag: transform.signature
+        )
+        return Array(try AES.GCM.open(box, using: SymmetricKey(data: key), authenticating: transform.authenticatedData()))
     }
+}
+
+func sealTestTransform(
+    _ plaintext: [UInt8],
+    key: [UInt8],
+    algorithm: SMBSessionEncryptionAlgorithm,
+    nonce: [UInt8],
+    sessionId: UInt64
+) throws -> [UInt8] {
+    var header = SMB3TransformHeader(
+        signature: Array(repeating: 0, count: 16),
+        nonce: nonce + Array(repeating: 0, count: 16 - nonce.count),
+        originalMessageSize: UInt32(plaintext.count),
+        flags: SMB3TransformHeader.encryptedFlag,
+        sessionId: sessionId
+    )
+    let ciphertext: [UInt8]
+    switch algorithm.mode {
+    case .ccm:
+        let sealed = try AESCCM.seal(
+            key: key, nonce: nonce, plaintext: plaintext, authenticatedData: header.authenticatedData(), tagLength: 16
+        )
+        header.signature = sealed.tag
+        ciphertext = sealed.ciphertext
+    case .gcm:
+        let sealed = try AES.GCM.seal(
+            plaintext, using: SymmetricKey(data: key), nonce: AES.GCM.Nonce(data: nonce),
+            authenticating: header.authenticatedData()
+        )
+        header.signature = Array(sealed.tag)
+        ciphertext = Array(sealed.ciphertext)
+    }
+    return try header.encode() + ciphertext
 }

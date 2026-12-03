@@ -62,6 +62,18 @@ final class SMBeeE2ETests: XCTestCase {
             XCTAssertEqual(result.signingAlgorithm, SMBNegotiateConstants.aesGMAC)
             XCTAssertEqual(result.cipher, SMBNegotiateConstants.aes128CCM)
             XCTAssertEqual(result.preauthHashAlgorithm, SMBNegotiateConstants.sha512)
+        case "smb311-aes256-encrypted":
+            XCTAssertEqual(result.dialect, SMBNegotiateConstants.dialect311)
+            XCTAssertTrue(result.signingRequired)
+            XCTAssertEqual(result.signingAlgorithm, SMBNegotiateConstants.aesGMAC)
+            XCTAssertEqual(result.cipher, SMBNegotiateConstants.aes256GCM)
+            XCTAssertEqual(result.preauthHashAlgorithm, SMBNegotiateConstants.sha512)
+        case "smb311-aes256-ccm-encrypted":
+            XCTAssertEqual(result.dialect, SMBNegotiateConstants.dialect311)
+            XCTAssertTrue(result.signingRequired)
+            XCTAssertEqual(result.signingAlgorithm, SMBNegotiateConstants.aesGMAC)
+            XCTAssertEqual(result.cipher, SMBNegotiateConstants.aes256CCM)
+            XCTAssertEqual(result.preauthHashAlgorithm, SMBNegotiateConstants.sha512)
         default:
             XCTFail("Unknown SMBEE_E2E_PROFILE")
         }
@@ -154,7 +166,8 @@ final class SMBeeE2ETests: XCTestCase {
             let afterIPCTree = await wireSession.validateNegotiateCountsForTesting()
             XCTAssertGreaterThan(afterIPCTree.succeeded, beforeIPCTree.succeeded)
         case "smb311-signing-required", "smb311-encrypted-required",
-             "smb311-cmac-signing", "smb311-ccm-encrypted":
+             "smb311-cmac-signing", "smb311-ccm-encrypted", "smb311-aes256-encrypted",
+             "smb311-aes256-ccm-encrypted":
             XCTAssertEqual(validationCounts.sent, 0)
             XCTAssertEqual(validationCounts.succeeded, 0)
         default:

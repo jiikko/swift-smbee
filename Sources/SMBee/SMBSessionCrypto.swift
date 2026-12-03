@@ -14,12 +14,59 @@ enum SMBSessionSigningAlgorithm: CaseIterable {
 enum SMBSessionEncryptionAlgorithm: CaseIterable {
     case aes128CCM
     case aes128GCM
+    case aes256CCM
+    case aes256GCM
+
+    enum Mode {
+        case ccm
+        case gcm
+    }
+
+    init?(wireValue: UInt16) {
+        guard let algorithm = Self.allCases.first(where: { $0.wireValue == wireValue }) else { return nil }
+        self = algorithm
+    }
 
     /// SMB2_ENCRYPTION_CAPABILITIES identifier (MS-SMB2 §2.2.3.1.2).
     var wireValue: UInt16 {
         switch self {
         case .aes128CCM: SMBNegotiateConstants.aes128CCM
         case .aes128GCM: SMBNegotiateConstants.aes128GCM
+        case .aes256CCM: SMBNegotiateConstants.aes256CCM
+        case .aes256GCM: SMBNegotiateConstants.aes256GCM
+        }
+    }
+
+    var mode: Mode {
+        switch self {
+        case .aes128CCM, .aes256CCM: .ccm
+        case .aes128GCM, .aes256GCM: .gcm
+        }
+    }
+
+    /// Encryption/decryption key size in bytes; also the KDF output length, so 'L' is 128 or 256
+    /// as MS-SMB2 §3.1.4.2 requires for the cipher.
+    var keyLength: Int {
+        switch self {
+        case .aes128CCM, .aes128GCM: 16
+        case .aes256CCM, .aes256GCM: 32
+        }
+    }
+
+    /// SMB2 TRANSFORM_HEADER nonce bytes actually used (MS-SMB2 §2.2.41): 11 for CCM, 12 for GCM.
+    var nonceLength: Int {
+        switch mode {
+        case .ccm: 11
+        case .gcm: 12
+        }
+    }
+
+    var logLabel: String {
+        switch self {
+        case .aes128CCM: "ccm"
+        case .aes128GCM: "gcm"
+        case .aes256CCM: "ccm256"
+        case .aes256GCM: "gcm256"
         }
     }
 }

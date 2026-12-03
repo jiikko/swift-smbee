@@ -162,6 +162,11 @@ struct SMBSessionSecurityContext {
     var hasSigningKey: Bool { signingKey != nil }
     var hasEncryptionKey: Bool { encryptionKey != nil }
 
+    /// The policy for a request that has no policy of its own: a sealed request needs a sealed response.
+    var responseProtectionPolicy: SMBResponseProtectionPolicy {
+        hasEncryptionKey ? .encryptedRequest : .sessionDefault
+    }
+
     /// Does not rebuild the CMAC context; call `prepareSigningContext()` once the key is final.
     mutating func setSigningKey(_ key: [UInt8]) {
         signingKey = key

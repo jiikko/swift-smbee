@@ -3142,7 +3142,7 @@ actor SMBSession {
                     responseLabel: responseLabel,
                     longPoll: false,
                     requestTimeoutPolicy: requestTimeoutPolicy,
-                    responseProtectionPolicy: !security.hasEncryptionKey ? .sessionDefault : .encryptedRequest,
+                    responseProtectionPolicy: security.responseProtectionPolicy,
                     cleanupFileId: cleanupFileId,
                     cleanupTreeIdentity: cleanupTreeIdentity,
                     cleanupDeadlines: cleanupDeadlines,
@@ -3280,7 +3280,7 @@ actor SMBSession {
                 responseLabel: responseLabel,
                 longPoll: true,
                 requestTimeoutPolicy: .excluded(.longPoll),
-                responseProtectionPolicy: !security.hasEncryptionKey ? .sessionDefault : .encryptedRequest,
+                responseProtectionPolicy: security.responseProtectionPolicy,
                 requestIdentity: requestIdentity,
                 postAuthSendKind: .signed,
                 send: { [weak self] packet, messageId, preparedCreditCharge in
@@ -6109,44 +6109,13 @@ actor SMBSession {
         creditReservation: SMBPreReservedCredit? = nil,
         preparedCreditCharge: UInt16? = nil
     ) async throws {
-        let reservedCharge: UInt16
-        if let preparedCreditCharge {
-            reservedCharge = preparedCreditCharge
-        } else {
-            reservedCharge = try await claimOrReserveCredit(
-                packet,
-                generation: generation,
-                creditReservation: creditReservation
-            )
-        }
-        let committed = preparedCreditCharge != nil
-        guard isGenerationActive(generation) else {
-            if !committed { await refundCredit(charge: reservedCharge) }
-            throw SMBTransportError.connectionClosed
-        }
-        guard !Task.isCancelled else {
-            if !committed { await refundCredit(charge: reservedCharge) }
-            throw CancellationError()
-        }
-        if let messageId, !markSendStarted(messageId: messageId, generation: generation) {
-            if !committed { await refundCredit(charge: reservedCharge) }
-            throw CancellationError()
-        }
-        do {
-            try await transport.send(DirectTCPFraming.segments([packet]))
-            guard isGenerationActive(generation) else { throw SMBTransportError.connectionClosed }
-            if let cleanupMessageId = recordCleanupFullSendCompletion(
-                messageId: messageId,
-                generation: generation
-            ), let hook = cleanupFullSendBoundaryHookForTesting {
-                await hook(cleanupMessageId)
-            }
-        } catch {
-            terminalizeSendFailureBeforeCreditRefund(messageId: messageId, error: error)
-            await creditFailureTask?.value
-            await refundCredit(charge: reservedCharge)
-            throw error
-        }
+        try await sendFramedPacket(
+            packet,
+            messageId: messageId,
+            generation: generation,
+            creditReservation: creditReservation,
+            preparedCreditCharge: preparedCreditCharge
+        ) { [packet] }
     }
 
     private func sendEncrypted(
@@ -6159,6 +6128,26 @@ actor SMBSession {
         // Callers patch credits before signing/sealing; do not patch the packet again here.
         let sealed = try security.seal(packet, sessionId: sessionId)
         try Task.checkCancellation()
+        try await sendFramedPacket(
+            packet,
+            messageId: messageId,
+            generation: generation,
+            creditReservation: creditReservation,
+            preparedCreditCharge: preparedCreditCharge
+        ) { [try sealed.header.encode(), sealed.ciphertext] }
+    }
+
+    /// `packet` is the plaintext request, which `claimOrReserveCredit` reads the credit charge from.
+    /// `payload` builds what goes on the wire; it runs inside the `do`, so a failure to build it is
+    /// terminalized and refunded like a send failure.
+    private func sendFramedPacket(
+        _ packet: [UInt8],
+        messageId: UInt64?,
+        generation: UInt64,
+        creditReservation: SMBPreReservedCredit?,
+        preparedCreditCharge: UInt16?,
+        payload: () throws -> [[UInt8]]
+    ) async throws {
         let reservedCharge: UInt16
         if let preparedCreditCharge {
             reservedCharge = preparedCreditCharge
@@ -6183,7 +6172,7 @@ actor SMBSession {
             throw CancellationError()
         }
         do {
-            try await transport.send(DirectTCPFraming.segments([try sealed.header.encode(), sealed.ciphertext]))
+            try await transport.send(DirectTCPFraming.segments(try payload()))
             guard isGenerationActive(generation) else { throw SMBTransportError.connectionClosed }
             if let cleanupMessageId = recordCleanupFullSendCompletion(
                 messageId: messageId,
@@ -8306,7 +8295,7 @@ extension SMBSession {
                 maximumCreditCharge: max(1, SMB2Credit.charge(forPayloadLength: UInt64(candidateLength))),
                 longPoll: false,
                 requestTimeoutPolicy: .eligible,
-                responseProtectionPolicy: !security.hasEncryptionKey ? .sessionDefault : .encryptedRequest,
+                responseProtectionPolicy: security.responseProtectionPolicy,
                 operationDeadline: deadline
             )
             record.transferOwner = SMBTransferRequestOwner(
@@ -9576,7 +9565,7 @@ extension SMBSession {
                     responseLabel: "WRITE transfer response",
                     longPoll: false,
                     requestTimeoutPolicy: .eligible,
-                    responseProtectionPolicy: !security.hasEncryptionKey ? .sessionDefault : .encryptedRequest,
+                    responseProtectionPolicy: security.responseProtectionPolicy,
                     cleanupKey: nil,
                     treeIdentity: preparationCredit.treeIdentity,
                     cleanupTreeIdentity: nil,
@@ -9609,7 +9598,7 @@ extension SMBSession {
                 generation: generation,
                 label: "WRITE transfer response",
                 requestTimeoutPolicy: .eligible,
-                responseProtectionPolicy: !security.hasEncryptionKey ? .sessionDefault : .encryptedRequest,
+                responseProtectionPolicy: security.responseProtectionPolicy,
                 completionTarget: .transfer(ticket),
                 send: { [weak self] packet, messageId, preparedCreditCharge in
                     guard let self else { throw CancellationError() }
@@ -10018,7 +10007,7 @@ extension SMBSession {
                     responseLabel: "READ transfer response",
                     longPoll: false,
                     requestTimeoutPolicy: .eligible,
-                    responseProtectionPolicy: !security.hasEncryptionKey ? .sessionDefault : .encryptedRequest,
+                    responseProtectionPolicy: security.responseProtectionPolicy,
                     cleanupKey: nil,
                     treeIdentity: preparationCredit.treeIdentity,
                     cleanupTreeIdentity: nil,
@@ -10051,7 +10040,7 @@ extension SMBSession {
                 generation: generation,
                 label: "READ transfer response",
                 requestTimeoutPolicy: .eligible,
-                responseProtectionPolicy: !security.hasEncryptionKey ? .sessionDefault : .encryptedRequest,
+                responseProtectionPolicy: security.responseProtectionPolicy,
                 completionTarget: .transfer(ticket),
                 send: { [weak self] packet, messageId, preparedCreditCharge in
                     guard let self else { throw CancellationError() }

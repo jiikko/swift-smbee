@@ -2189,7 +2189,8 @@ final class SMBUnsentRequestActivationTests: XCTestCase {
             ("private func sendSigned(", "private func sendValidateNegotiateSigned("),
             ("private func sendValidateNegotiateSigned(", "private func recordCleanupFullSendCompletion("),
             ("private func sendPlaintext(", "private func sendEncrypted("),
-            ("private func sendEncrypted(", "private func terminalizeSendFailureBeforeCreditRefund("),
+            ("private func sendEncrypted(", "private func sendFramedPacket("),
+            ("private func sendFramedPacket(", "private func terminalizeSendFailureBeforeCreditRefund("),
             ("private func reserveCredit(", "private func claimOrReserveCredit("),
             ("private func claimOrReserveCredit(", "private func reserveVariableCredit("),
             ("private func reserveVariableCredit(", "private func refundUnclaimedCredit(")

@@ -93,6 +93,9 @@ E2E ハーネスの流れ（XCTest から driver 経由 ⓥ）:
   `smb311-signing-required` は authenticated fast smoke、`smb311-encrypted-required` は
   ECHO/list を含む 2MiB 超の encrypted large-I/O smoke で回す。これにより PR / push でも
   3.1.1 の GMAC signing-only path と GCM encrypted path を最低 1 本ずつ通す。
+  `smb311-no-signing-context` と `smb311-ccm-encrypted` は issue 116 の 2 つの経路（署名の context を
+  返さないサーバーへの CMAC 署名、CCM の transform）を通す。手元で回すときは
+  `SMBEE_E2E_TEST_FILTER=SMB311NegotiatedAlgorithmsE2ETests` を付ける（付けないと `SMBeeE2ETests` だけが走る）。
 - API E2E と compatibility matrix は `SMBOperationalCoverageE2ETests` も実行し、実サーバの
   allocation size と単一 read deadline を検証する。PR / push の primary profile はさらに
   `SMBUnicodePathE2ETests` と `SMBeeSharedSessionRangedReadE2ETests` を実行し、Unicode path と
@@ -191,6 +194,8 @@ Samba profile:
 - `smb302-signing-required`: SMB 3.0.2 / signing mandatory / encryption off。AES-CMAC signing-only 経路の検証用（issue 097 の実転送計測でも使う）。
 - `smb311-signing-required`: SMB 3.1.1 / signing mandatory / encryption off。GMAC signing-only 経路の検証用。
 - `smb311-encrypted-required`: SMB 3.1.1 / signing mandatory / encryption required。GCM transform 経路の検証用。
+- `smb311-no-signing-context`: SMB 3.1.1 / signing mandatory / encryption off / `server smb3 signing algorithms = HMAC-SHA256`（Samba 4.15 以降）。SMBee が提示する GMAC・CMAC と共通のものが無いので、Samba は署名の context を返さずに CMAC で署名する。context を返さない古いサーバーの再現と、CMAC 署名の検証用。
+- `smb311-ccm-encrypted`: SMB 3.1.1 / signing mandatory / encryption required / `server smb3 encryption algorithms = AES-128-CCM`（Samba 4.15 以降）。3.1.1 の CCM transform 経路の検証用。
 
 ## Tier 3: 手動 smoke（実サーバ）— リリース前
 

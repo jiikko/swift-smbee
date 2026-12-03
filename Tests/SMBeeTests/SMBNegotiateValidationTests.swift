@@ -253,6 +253,133 @@ final class SMBNegotiateValidationTests: XCTestCase {
         await session.closeTransport(cause: "unit_test")
     }
 
+    // Issue 116: servers that predate SMB2_SIGNING_CAPABILITIES (Windows 10 / Server 2019, Samba < 4.15)
+    // omit the signing context, and a server may pick the AES-128-CCM we offer. Both must connect.
+    func testSMB311CryptoSelectionAcceptsEveryOfferedAlgorithmAndDefaultsSigningToCMAC() throws {
+        let gmac = SMBNegotiateConstants.aesGMAC
+        let cmac = SMBNegotiateConstants.aesCMAC
+        let gcm = SMBNegotiateConstants.aes128GCM
+        let ccm = SMBNegotiateConstants.aes128CCM
+        let none = SMBNegotiateConstants.noCommonCipher
+        let cases: [(signing: UInt16?, cipher: UInt16?, expected: SMB311CryptoNegotiation.Selection)] = [
+            (nil, nil, .init(signing: .aesCMAC, encryption: nil)),
+            (nil, gcm, .init(signing: .aesCMAC, encryption: .aes128GCM)),
+            (cmac, ccm, .init(signing: .aesCMAC, encryption: .aes128CCM)),
+            (gmac, gcm, .init(signing: .aesGMAC, encryption: .aes128GCM)),
+            (gmac, none, .init(signing: .aesGMAC, encryption: nil))
+        ]
+        for testCase in cases {
+            var result = try serverResult(dialect: SMBNegotiateConstants.dialect311)
+            result.signingAlgorithm = testCase.signing
+            result.cipher = testCase.cipher
+            XCTAssertEqual(try SMB311CryptoNegotiation.resolve(result), testCase.expected, "\(testCase)")
+        }
+    }
+
+    func testSMB311CryptoSelectionRejectsValuesWeDidNotOffer() throws {
+        var hmac = try serverResult(dialect: SMBNegotiateConstants.dialect311)
+        hmac.signingAlgorithm = 0x0000
+        XCTAssertThrowsError(try SMB311CryptoNegotiation.resolve(hmac))
+
+        var aes256 = try serverResult(dialect: SMBNegotiateConstants.dialect311)
+        aes256.cipher = SMBNegotiateConstants.aes256GCM
+        XCTAssertThrowsError(try SMB311CryptoNegotiation.resolve(aes256))
+
+        var noPreauth = try serverResult(dialect: SMBNegotiateConstants.dialect311)
+        noPreauth.preauthHashAlgorithm = nil
+        XCTAssertThrowsError(try SMB311CryptoNegotiation.resolve(noPreauth))
+    }
+
+    func testSMB311NegotiateResponseRequiresExactlyOneSelectedAlgorithm() throws {
+        let gmac = SMBNegotiateConstants.aesGMAC
+        let gcm = SMBNegotiateConstants.aes128GCM
+        let malformed: [(String, [NegotiateContextFixture])] = [
+            ("two signing algorithms", [.sha512Preauth, .signing(gmac, SMBNegotiateConstants.aesCMAC)]),
+            ("no signing algorithm", [.sha512Preauth, .signing()]),
+            ("two ciphers", [.sha512Preauth, .ciphers(gcm, SMBNegotiateConstants.aes128CCM)]),
+            ("no cipher", [.sha512Preauth, .ciphers()]),
+            ("duplicate signing context", [.sha512Preauth, .signing(gmac), .signing(SMBNegotiateConstants.aesCMAC)]),
+            ("duplicate encryption context", [.sha512Preauth, .ciphers(gcm), .ciphers(SMBNegotiateConstants.noCommonCipher)]),
+            ("duplicate preauth context", [.sha512Preauth, .sha512Preauth, .signing(gmac)])
+        ]
+        for (name, contexts) in malformed {
+            let response = try negotiateResponse(
+                dialect: SMBNegotiateConstants.dialect311,
+                securityMode: SMBNegotiateConstants.signingEnabled,
+                smb311Contexts: contexts
+            )
+            XCTAssertThrowsError(try SMBNegotiateCodec.decodeResponse(response), name)
+        }
+    }
+
+    func testSMB311NoCommonCipherIsNotEncryptionSupport() throws {
+        let response = try negotiateResponse(
+            dialect: SMBNegotiateConstants.dialect311,
+            securityMode: SMBNegotiateConstants.signingEnabled,
+            smb311Contexts: [.sha512Preauth, .ciphers(SMBNegotiateConstants.noCommonCipher)]
+        )
+        let result = try SMBNegotiateCodec.decodeResponse(response)
+        XCTAssertEqual(result.cipher, SMBNegotiateConstants.noCommonCipher)
+        XCTAssertFalse(result.supportsEncryption)
+    }
+
+    func testSMB311ConnectUsesTheNegotiatedSigningAndCipher() async throws {
+        let cmac = SMBNegotiateConstants.aesCMAC
+        let cases: [(contexts: [NegotiateContextFixture], signing: SMBSessionSigningAlgorithm, encryption: SMBSessionEncryptionAlgorithm?)] = [
+            ([.sha512Preauth], .aesCMAC, nil),
+            ([.sha512Preauth, .ciphers(SMBNegotiateConstants.aes128CCM), .signing(cmac)], .aesCMAC, .aes128CCM),
+            ([.sha512Preauth, .ciphers(SMBNegotiateConstants.aes128GCM), .signing(SMBNegotiateConstants.aesGMAC)], .aesGMAC, .aes128GCM),
+            ([.sha512Preauth, .ciphers(SMBNegotiateConstants.noCommonCipher), .signing(cmac)], .aesCMAC, nil)
+        ]
+        for testCase in cases {
+            let session = try await connectSMB311(contexts: testCase.contexts)
+            let crypto = await session.negotiatedCryptoForTesting()
+            let hasSigningKey = await session.hasSigningKeyForTesting()
+            await session.closeTransport(cause: "unit_test")
+            XCTAssertEqual(crypto.signing, testCase.signing, "\(testCase.contexts.map(\.data))")
+            XCTAssertTrue(hasSigningKey)
+            XCTAssertEqual(crypto.hasEncryptionKey, testCase.encryption != nil, "\(testCase.contexts.map(\.data))")
+            if let encryption = testCase.encryption {
+                XCTAssertEqual(crypto.encryption, encryption)
+            }
+        }
+    }
+
+    func testSMB311ConnectRejectsASigningAlgorithmWeDidNotOffer() async throws {
+        do {
+            let session = try await connectSMB311(contexts: [.sha512Preauth, .signing(0x0000)])
+            await session.closeTransport(cause: "unit_test")
+            XCTFail("expected HMAC-SHA256 (not offered) to be rejected")
+        } catch SMBCodecError.invalidValue(let message) {
+            XCTAssertTrue(message.contains("did not offer"), message)
+        }
+    }
+
+    private func connectSMB311(contexts: [NegotiateContextFixture]) async throws -> SMBSession {
+        let transport = InMemoryTransport(inbound: try frame([
+            negotiateResponse(
+                dialect: SMBNegotiateConstants.dialect311,
+                securityMode: SMBNegotiateConstants.signingEnabled,
+                smb311Contexts: contexts
+            ),
+            sessionSetupChallengeResponse(messageId: 1, sessionId: sessionId),
+            sessionSetupSuccessResponse(messageId: 2, sessionId: sessionId, flags: 0)
+        ]))
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: transport
+        )
+        do {
+            try await session.connect()
+        } catch {
+            await session.closeTransport(cause: "unit_test")
+            throw error
+        }
+        return session
+    }
+
     func testValidateNegotiateRequestIsSignedBeforeSessionEncryption() async throws {
         let run = await runTreeConnect(response: .encrypted(outputLength: 24), encryptedSession: true)
         XCTAssertEqual(run.treeId, treeId)
@@ -544,27 +671,53 @@ final class SMBNegotiateValidationTests: XCTestCase {
         try SMBNegotiateCodec.decodeResponse(negotiateResponse(dialect: dialect, securityMode: rawSecurityMode))
     }
 
+    private struct NegotiateContextFixture {
+        var type: UInt16
+        var data: [UInt8]
+
+        static let sha512Preauth = Self(type: SMBNegotiateConstants.preauthContext, data: [1, 0, 0, 0, 1, 0])
+
+        static func signing(_ algorithms: UInt16...) -> Self {
+            Self(type: SMBNegotiateConstants.signingContext, data: algorithmList(algorithms))
+        }
+
+        static func ciphers(_ ciphers: UInt16...) -> Self {
+            Self(type: SMBNegotiateConstants.encryptionContext, data: algorithmList(ciphers))
+        }
+
+        private static func algorithmList(_ values: [UInt16]) -> [UInt8] {
+            var bytes: [UInt8] = [UInt8(values.count & 0xff), UInt8(values.count >> 8)]
+            for value in values {
+                bytes += [UInt8(value & 0xff), UInt8(value >> 8)]
+            }
+            return bytes
+        }
+    }
+
     private func negotiateResponse(
         dialect: UInt16,
         securityMode: UInt16,
-        capabilities: UInt32 = SMBNegotiateConstants.globalCapEncryption
+        capabilities: UInt32 = SMBNegotiateConstants.globalCapEncryption,
+        smb311Contexts: [NegotiateContextFixture] = [.sha512Preauth, .signing(SMBNegotiateConstants.aesGMAC)]
     ) throws -> [UInt8] {
+        let contexts = dialect == SMBNegotiateConstants.dialect311 ? smb311Contexts : []
         var packet = try SMB2Header(command: SMBNegotiateConstants.commandNegotiate, messageId: 0).encode()
         packet += Array(repeating: 0, count: 65)
         writeUInt16LE(65, to: &packet, at: 64)
         writeUInt16LE(securityMode, to: &packet, at: 66)
         writeUInt16LE(dialect, to: &packet, at: 68)
-        writeUInt16LE(dialect == SMBNegotiateConstants.dialect311 ? 2 : 0, to: &packet, at: 70)
+        writeUInt16LE(UInt16(contexts.count), to: &packet, at: 70)
         packet.replaceSubrange(72..<88, with: serverGuidBytes)
         writeUInt32LE(capabilities, to: &packet, at: 88)
         writeUInt32LE(1_048_576, to: &packet, at: 92)
         writeUInt32LE(1_048_576, to: &packet, at: 96)
         writeUInt32LE(1_048_576, to: &packet, at: 100)
-        if dialect == SMBNegotiateConstants.dialect311 {
+        if !contexts.isEmpty {
             writeUInt32LE(136, to: &packet, at: 124)
             packet += Array(repeating: 0, count: 7)
-            appendNegotiateContext(type: SMBNegotiateConstants.preauthContext, data: [1, 0, 0, 0, 1, 0], padTo8: true, to: &packet)
-            appendNegotiateContext(type: SMBNegotiateConstants.signingContext, data: [1, 0, 2, 0], padTo8: false, to: &packet)
+            for (index, context) in contexts.enumerated() {
+                appendNegotiateContext(type: context.type, data: context.data, padTo8: index < contexts.count - 1, to: &packet)
+            }
         }
         return packet
     }

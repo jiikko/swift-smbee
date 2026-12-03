@@ -6943,15 +6943,10 @@ actor SMBSession {
             throw SMBError.protocolError(SMBNegotiateCodec.authenticatedUnsupportedMessage)
         }
         if result.dialect == SMBNegotiateConstants.dialect311 {
-            guard result.preauthHashAlgorithm == SMBNegotiateConstants.sha512,
-                  result.signingAlgorithm == SMBNegotiateConstants.aesGMAC,
-                  result.cipher == nil || result.cipher == SMBNegotiateConstants.aes128GCM
-            else {
-                throw SMBCodecError.invalidValue("unsupported SMB 3.1.1 crypto negotiation")
-            }
-            signingAlgorithm = .aesGMAC
-            if result.cipher == SMBNegotiateConstants.aes128GCM {
-                encryptionAlgorithm = .aes128GCM
+            let selection = try SMB311CryptoNegotiation.resolve(result)
+            signingAlgorithm = selection.signing
+            if let encryption = selection.encryption {
+                encryptionAlgorithm = encryption
             }
         }
         await logNegotiatePerf(result)
@@ -7029,7 +7024,9 @@ actor SMBSession {
         if result.dialect == SMBNegotiateConstants.dialect311 {
             let preauthHash = SMBCrypto.smb311PreauthIntegrityHash(preauthMessages)
             signingKey = SMBCrypto.smb311SigningKey(sessionKey: authenticate.exportedSessionKey, preauthIntegrityHash: preauthHash)
-            if result.cipher == SMBNegotiateConstants.aes128GCM {
+            // The 3.1.1 keys do not depend on the cipher; `SMB311CryptoNegotiation.resolve` already
+            // rejected ciphers we did not offer, so supportsEncryption means GCM or CCM here.
+            if result.supportsEncryption {
                 encryptionKey = SMBCrypto.smb311EncryptionKey(sessionKey: authenticate.exportedSessionKey, preauthIntegrityHash: preauthHash)
                 decryptionKey = SMBCrypto.smb311DecryptionKey(sessionKey: authenticate.exportedSessionKey, preauthIntegrityHash: preauthHash)
             }
@@ -7066,6 +7063,14 @@ actor SMBSession {
 
     func hasSigningKeyForTesting() -> Bool {
         signingKey != nil
+    }
+
+    func negotiatedCryptoForTesting() -> (
+        signing: SMBSessionSigningAlgorithm,
+        encryption: SMBSessionEncryptionAlgorithm,
+        hasEncryptionKey: Bool
+    ) {
+        (signingAlgorithm, encryptionAlgorithm, encryptionKey != nil && decryptionKey != nil)
     }
 
     func validateNegotiateCountsForTesting() -> (sent: Int, succeeded: Int) {
@@ -7112,7 +7117,9 @@ actor SMBSession {
         switch result.cipher {
         case SMBNegotiateConstants.aes128GCM: cipherLabel = "gcm"
         case SMBNegotiateConstants.aes128CCM: cipherLabel = "ccm"
+        case nil where result.dialect == SMBNegotiateConstants.dialect311: cipherLabel = "none(no-encryption-context)"
         case nil: cipherLabel = "none(pre-3.1.1-default:ccm)"
+        case SMBNegotiateConstants.noCommonCipher?: cipherLabel = "none(no-common-cipher)"
         case let other?: cipherLabel = "0x\(String(other, radix: 16))"
         }
         let signingLabel = signingAlgorithm == .aesGMAC ? "gmac" : "cmac"

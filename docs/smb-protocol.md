@@ -82,10 +82,16 @@ UTF-16LE encode する。macOS SMBX / Samba での NFC/NFD 実測は compatibili
 3.1.1 では NEGOTIATE に **negotiate context** を付ける（MS-SMB2 の NEGOTIATE 節）:
 
 - **SMB2_PREAUTH_INTEGRITY_CAPABILITIES**: hash algorithm = **SHA-512**、salt
-- **SMB2_ENCRYPTION_CAPABILITIES**: ciphers（**AES-128-GCM** / AES-256-GCM / AES-128-CCM の優先順）
-- **SMB2_SIGNING_CAPABILITIES**: signing algorithms（**AES-GMAC** / AES-CMAC）
+- **SMB2_ENCRYPTION_CAPABILITIES**: ciphers（**AES-128-GCM** / AES-128-CCM の順。AES-256 は未対応で issue 117）
+- **SMB2_SIGNING_CAPABILITIES**: signing algorithms（**AES-GMAC** / AES-CMAC の順）
 
-応答で server が選んだ hash / cipher / signing algo を読み、3.1.1 では SHA-512 + GCM + GMAC を検証する。
+提示する候補の正本は `SMB311CryptoNegotiation`（`Sources/SMBee/SMBNegotiate.swift`）で、応答の検査も同じ候補を読む。
+応答で server が選んだ hash / cipher / signing algo を読み、3.1.1 では次のように扱う（issue 116）:
+
+- preauth hash は SHA-512 だけを受け入れる
+- 署名の context が無い応答は AES-128-CMAC で署名する（MS-SMB2 §3.1.4.1。Windows 10 / Server 2019 以前と Samba 4.15 より前は context を返さない）
+- cipher が 0（共通の cipher が無い）か context が無いときは暗号化しない
+- 提示していない値を選んだ応答と、選んだ数が 1 でない応答は接続を失敗させる（§3.2.5.2）
 3.0.2 では negotiate contexts は返らず、signing/encryption は CMAC/CCM 系として扱う。
 
 ### SMB2 メッセージ構文 ⓥ

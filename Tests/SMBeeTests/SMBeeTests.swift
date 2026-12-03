@@ -14775,7 +14775,7 @@ final class SMBeeTests: XCTestCase {
             "24000500010000004000000000112233445566778899aabbccddeeff70000000" +
             "030000000202100200030203110300000100260000000000010020000100aaaaaaaaaaaaaaaaaaaa" +
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa000002000600000000000200020001000000" +
-            "080004000000000001000200"
+            "080006000000000002000200" + "0100"
         XCTAssertEqual(hex(request), expectedHex)
 
         let header = try SMB2Header.decode(request)
@@ -14826,6 +14826,7 @@ final class SMBeeTests: XCTestCase {
         var offset = contextOffset
         var contextTypes: [UInt16] = []
         var encryptionData: [UInt8] = []
+        var signingData: [UInt8] = []
         for index in 0..<contextCount {
             XCTAssertEqual(offset % 8, 0)
             let type = readUInt16LE(request, at: offset)
@@ -14833,6 +14834,9 @@ final class SMBeeTests: XCTestCase {
             contextTypes.append(type)
             if type == SMBNegotiateConstants.encryptionContext {
                 encryptionData = Array(request[(offset + 8)..<(offset + 8 + length)])
+            }
+            if type == SMBNegotiateConstants.signingContext {
+                signingData = Array(request[(offset + 8)..<(offset + 8 + length)])
             }
             let dataEnd = offset + 8 + length
             let nextOffset: Int
@@ -14855,6 +14859,8 @@ final class SMBeeTests: XCTestCase {
             SMBNegotiateConstants.signingContext
         ])
         XCTAssertEqual(encryptionData, [0x02, 0x00, 0x02, 0x00, 0x01, 0x00])
+        // GMAC first, then CMAC so servers without GMAC can still pick 3.1.1 (issue 116).
+        XCTAssertEqual(signingData, [0x02, 0x00, 0x02, 0x00, 0x01, 0x00])
         XCTAssertEqual(offset, request.count)
     }
 

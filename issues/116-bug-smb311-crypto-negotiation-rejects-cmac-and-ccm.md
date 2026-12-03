@@ -78,6 +78,35 @@ AES-256 も AES-CMAC も提示していない。直すときに合わせる。
 ## 進捗
 
 - [x] 仕様の該当節を確認（2026-12-03、反証レビュー）
-- [ ] 実装
-- [ ] unit / E2E
-- [ ] docs/smb-protocol.md を実装に合わせる
+- [x] 実装（commit「fix(negotiate): SMB 3.1.1 の CMAC 署名と CCM 暗号の交渉を受け入れる」）
+  - 選択の判定を `SMB311CryptoNegotiation`（`Sources/SMBee/SMBNegotiate.swift`）に寄せた。提示の一覧
+    （署名 [GMAC, CMAC]、cipher [GCM, CCM]）と受け入れの判定が同じ一覧を読む。`connect()` はその結果を使うだけ
+  - 署名の context が無い応答は AES-128-CMAC（§3.1.4.1）。提示していない値はエラー。cipher が無い・0 なら暗号化なし
+  - 3.1.1 の暗号の鍵は `result.supportsEncryption` のときに作る（GCM だけの条件を外した）。`supportsEncryption` は 0 を false にする
+  - 方針 3 の置き場は `decodeResponse` にした: ENCRYPTION / SIGNING の count≠1 と、PREAUTH / ENCRYPTION / SIGNING の
+    context の重複はエラー（§3.2.5.2 の MUST）。`SMBProbe.probe` も同じ応答で落ちる（壊れた応答を probe で通す理由が無いため）
+  - `logNegotiatePerf` に `none(no-common-cipher)` / `none(no-encryption-context)` を足した
+- [x] unit（Linux コンテナの swift 6.2 で `swift test --skip SMBeeE2ETests`: 910 件・25 skip・失敗 0、2026-12-03）
+  - `SMBNegotiateValidationTests` に、提示した全組の受け入れ、提示していない値の拒否、count≠1 と重複の 7 例、cipher=0、
+    `SMBSession.connect()` まで通して選ばれた署名・cipher・鍵の有無を見るテストを足した
+  - 変異で赤を確認: ① 署名の context 無しを拒否に戻す → 2 本が赤 ② 鍵の導出を GCM だけに戻す → connect のテストの CCM の行が赤
+    ③ 重複の検査を外す → 重複の 3 例だけが赤。どれも元に戻したことを cmp で確認した
+  - SwiftLint `--strict`（変更したファイル）: 0 件。`make lint-analyze` はこの Mac に XCTest が無くテストのビルドで止まるので、
+    CI の `swiftlint-analyze` job で見る
+- [x] E2E の profile を 2 つ足した（`.github/workflows/e2e.yml` の matrix、`Tests/SMBeeTests/SMB311NegotiatedAlgorithmsE2ETests.swift`）
+  - `smb311-no-signing-context`: Samba の署名を HMAC-SHA256 だけにして context を返させない。暗号化は off。
+    暗号化した応答は署名を検証しない（`SMBClient.verifyResponseProtection` が `decryptedFromTransform` なら `.authenticatedEncryption` で返す）ので、CMAC の署名の検証を
+    実サーバーで通すには暗号化を切る必要がある（レビューの指摘で暗号化ありの profile から分けた）
+  - `smb311-ccm-encrypted`: Samba の cipher を AES-128-CCM だけにする
+  - 手元では E2E を回していない（この Mac に XCTest が無い）。CI の E2E の結果で判定する。E2E に変異を当てた赤は未確認
+- [x] docs/smb-protocol.md の 3.1.1 の negotiate contexts を実装に合わせた。docs/testing.md に profile 2 つを書いた
+
+### 反証レビュー（opus 2 本、2026-12-03）の扱い
+
+- 採った: 暗号化ありの profile では CMAC の署名を検証していない（上の profile の分割）、count のテストが片側だけ
+  （逆向きと重複の例を足し、重複の検査を実装に足した）
+- 受け入れた変化: probe も count≠1 と重複で落ちるようになった（仕様の MUST。壊れた応答を返す実サーバーは未確認）
+- 未実測: 署名の提示の順を [GMAC] から [GMAC, CMAC] にしたので、管理者が CMAC を優先に設定した Samba では CMAC が選ばれうる。
+  どちらも提示したものなので接続は成り立つ
+- 範囲の外: レビューが「3.1.1 の最後の SESSION_SETUP の応答の署名を検証していない」と指摘した（裏は未確認）。
+  この issue の変更とは無関係なので、118（セキュリティの方針）の着手時に確かめる

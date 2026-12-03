@@ -20,7 +20,8 @@ public struct SMBProbeResult: Equatable, Sendable {
     public var supportsEncryption: Bool {
         switch dialect {
         case SMBNegotiateConstants.dialect311:
-            return cipher != nil
+            guard let cipher else { return false }
+            return cipher != SMBNegotiateConstants.noCommonCipher
         case SMBNegotiateConstants.dialect300, SMBNegotiateConstants.dialect302:
             return (capabilities & SMBNegotiateConstants.globalCapEncryption) != 0
         default:
@@ -79,7 +80,61 @@ public enum SMBNegotiateConstants {
     public static let aes128GCM: UInt16 = 0x0002
     public static let aes128CCM: UInt16 = 0x0001
     public static let aes256GCM: UInt16 = 0x0004
+    /// SMB2_ENCRYPTION_CAPABILITIES `Ciphers[0] == 0`: the server shares no cipher with the client and
+    /// the connection does not support encryption (MS-SMB2 §3.2.5.2, §3.3.5.4).
+    public static let noCommonCipher: UInt16 = 0x0000
+    public static let aesCMAC: UInt16 = 0x0001
     public static let aesGMAC: UInt16 = 0x0002
+}
+
+/// What an authenticated SMB 3.1.1 connection offers in its NEGOTIATE contexts, and how the server's
+/// selection in the response is turned into the session's algorithms. The request encoder and
+/// `resolve(_:)` read the same offered lists, so accepting a value we never offered (or rejecting one
+/// we did) cannot drift apart.
+enum SMB311CryptoNegotiation {
+    /// GMAC first: the server picks from this list, CMAC keeps servers without GMAC on 3.1.1.
+    static let offeredSigningAlgorithms: [SMBSessionSigningAlgorithm] = [.aesGMAC, .aesCMAC]
+    static let offeredCiphers: [SMBSessionEncryptionAlgorithm] = [.aes128GCM, .aes128CCM]
+
+    struct Selection: Equatable {
+        var signing: SMBSessionSigningAlgorithm
+        /// nil when the server shares no cipher (`Ciphers[0] == 0`) or sent no ENCRYPTION context.
+        var encryption: SMBSessionEncryptionAlgorithm?
+    }
+
+    static func resolve(_ result: SMBProbeResult) throws -> Selection {
+        guard result.preauthHashAlgorithm == SMBNegotiateConstants.sha512 else {
+            throw SMBCodecError.invalidValue(
+                "unsupported SMB 3.1.1 preauth integrity hash \(hex(result.preauthHashAlgorithm))"
+            )
+        }
+        // MS-SMB2 §3.1.4.1: without a negotiated SigningAlgorithmId, 3.1.1 signs with AES-128-CMAC
+        // (servers that predate SMB2_SIGNING_CAPABILITIES omit the context).
+        let signing: SMBSessionSigningAlgorithm
+        if let value = result.signingAlgorithm {
+            guard let offered = offeredSigningAlgorithms.first(where: { $0.wireValue == value }) else {
+                throw SMBCodecError.invalidValue("SMB 3.1.1 server selected a signing algorithm we did not offer: \(hex(value))")
+            }
+            signing = offered
+        } else {
+            signing = .aesCMAC
+        }
+        let encryption: SMBSessionEncryptionAlgorithm?
+        switch result.cipher {
+        case nil, SMBNegotiateConstants.noCommonCipher?:
+            encryption = nil
+        case let value?:
+            guard let offered = offeredCiphers.first(where: { $0.wireValue == value }) else {
+                throw SMBCodecError.invalidValue("SMB 3.1.1 server selected a cipher we did not offer: \(hex(value))")
+            }
+            encryption = offered
+        }
+        return Selection(signing: signing, encryption: encryption)
+    }
+
+    private static func hex(_ value: UInt16?) -> String {
+        value.map { "0x" + String($0, radix: 16) } ?? "none"
+    }
 }
 
 public enum SMBNegotiateCodec {
@@ -187,6 +242,7 @@ public enum SMBNegotiateCodec {
                 throw SMBCodecError.invalidValue("invalid NEGOTIATE context offset")
             }
             var offset = Int(contextOffset)
+            var seenContextTypes = Set<UInt16>()
             for index in 0..<contextCount {
                 guard offset + 8 <= bytes.count else { throw SMBCodecError.truncated }
                 var contextReader = SMBByteReader(bytes: Array(bytes[offset..<bytes.count]))
@@ -195,6 +251,14 @@ public enum SMBNegotiateCodec {
                 try contextReader.skip(count: 4)
                 guard offset + 8 + length <= bytes.count else { throw SMBCodecError.truncated }
                 let data = try contextReader.readBytes(count: length)
+                // MS-SMB2 §3.2.5.2: more than one PREAUTH, ENCRYPTION or SIGNING context is an error;
+                // reading the last one would silently replace the selection.
+                if [SMBNegotiateConstants.preauthContext, SMBNegotiateConstants.encryptionContext,
+                    SMBNegotiateConstants.signingContext].contains(type) {
+                    guard seenContextTypes.insert(type).inserted else {
+                        throw SMBCodecError.invalidValue("duplicate NEGOTIATE context 0x\(String(type, radix: 16))")
+                    }
+                }
                 switch type {
                 case SMBNegotiateConstants.preauthContext:
                     var dataReader = SMBByteReader(bytes: data)
@@ -213,18 +277,22 @@ public enum SMBNegotiateCodec {
                     guard length == 2 + Int(count) * 2 else {
                         throw SMBCodecError.invalidValue("invalid ENCRYPTION context length")
                     }
-                    if count > 0 {
-                        cipher = try dataReader.readUInt16LE()
+                    // MS-SMB2 §3.2.5.2: a response carries exactly one selected cipher (0 = none in common).
+                    guard count == 1 else {
+                        throw SMBCodecError.invalidValue("ENCRYPTION context must select exactly one cipher, got \(count)")
                     }
+                    cipher = try dataReader.readUInt16LE()
                 case SMBNegotiateConstants.signingContext:
                     var dataReader = SMBByteReader(bytes: data)
                     let count = try dataReader.readUInt16LE()
                     guard length == 2 + Int(count) * 2 else {
                         throw SMBCodecError.invalidValue("invalid SIGNING context length")
                     }
-                    if count > 0 {
-                        signingAlgorithm = try dataReader.readUInt16LE()
+                    // MS-SMB2 §3.2.5.2: SigningAlgorithmCount other than 1 is an error.
+                    guard count == 1 else {
+                        throw SMBCodecError.invalidValue("SIGNING context must select exactly one algorithm, got \(count)")
                     }
+                    signingAlgorithm = try dataReader.readUInt16LE()
                 default:
                     break
                 }
@@ -267,18 +335,20 @@ public enum SMBNegotiateCodec {
         return writer.bytes
     }
 
-    private static func encodeSigningData() -> [UInt8] {
-        var writer = SMBByteWriter()
-        writer.writeUInt16LE(1)
-        writer.writeUInt16LE(SMBNegotiateConstants.aesGMAC)
-        return writer.bytes
+    private static func encodeSigningData() throws -> [UInt8] {
+        try encodeAlgorithmList(SMB311CryptoNegotiation.offeredSigningAlgorithms.map(\.wireValue), of: "NEGOTIATE signing algorithms")
     }
 
-    private static func encodeEncryptionData() -> [UInt8] {
+    private static func encodeEncryptionData() throws -> [UInt8] {
+        try encodeAlgorithmList(SMB311CryptoNegotiation.offeredCiphers.map(\.wireValue), of: "NEGOTIATE ciphers")
+    }
+
+    private static func encodeAlgorithmList(_ values: [UInt16], of field: String) throws -> [UInt8] {
         var writer = SMBByteWriter()
-        writer.writeUInt16LE(2)
-        writer.writeUInt16LE(SMBNegotiateConstants.aes128GCM)
-        writer.writeUInt16LE(SMBNegotiateConstants.aes128CCM)
+        try writer.writeUInt16LE(count: values.count, of: field)
+        for value in values {
+            writer.writeUInt16LE(value)
+        }
         return writer.bytes
     }
 

@@ -1,11 +1,27 @@
-enum SMBSessionSigningAlgorithm {
+enum SMBSessionSigningAlgorithm: CaseIterable {
     case aesCMAC
     case aesGMAC
+
+    /// SMB2_SIGNING_CAPABILITIES identifier (MS-SMB2 §2.2.3.1.7).
+    var wireValue: UInt16 {
+        switch self {
+        case .aesCMAC: SMBNegotiateConstants.aesCMAC
+        case .aesGMAC: SMBNegotiateConstants.aesGMAC
+        }
+    }
 }
 
-enum SMBSessionEncryptionAlgorithm {
+enum SMBSessionEncryptionAlgorithm: CaseIterable {
     case aes128CCM
     case aes128GCM
+
+    /// SMB2_ENCRYPTION_CAPABILITIES identifier (MS-SMB2 §2.2.3.1.2).
+    var wireValue: UInt16 {
+        switch self {
+        case .aes128CCM: SMBNegotiateConstants.aes128CCM
+        case .aes128GCM: SMBNegotiateConstants.aes128GCM
+        }
+    }
 }
 
 enum SMBSessionSigning {

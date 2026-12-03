@@ -741,7 +741,7 @@ actor SMBSession {
             // keeps L=128 for every cipher. Unverified against Windows: Linux cifs (generate_key) uses L=256 under
             // an AES-256 cipher. With a cipher every post-auth request is sealed and the final SESSION_SETUP
             // response signature is not verified, so this key never reaches the wire. Confirm against Windows
-            // Server 2022+ before adding a path that signs under an AES-256 cipher (issues 117, 120).
+            // Server 2022+ before adding a path that signs under an AES-256 cipher (issue 117).
             if result.supportsEncryption {
                 let keyLength = encryptionAlgorithm.keyLength
                 encryptionKey = SMBCrypto.smb311EncryptionKey(

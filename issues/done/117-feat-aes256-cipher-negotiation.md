@@ -63,7 +63,7 @@
     一方 Samba（`libcli/smb/smb2_signing.c` の `smb2_signing_key_sign_create`）は署名の鍵を常に 16 byte で導出し、AES-256 の暗号の鍵だけを 32 byte にする。
     L=128 にした。ただし反証レビュー（下）で、Samba の L が 128 だというのは関数 1 つ分を読まずにした推測で、Linux の cifs は AES-256 なら署名の鍵も L=256 にすると分かった。
     **Windows との一致は未確認の前提**。cipher があると認証の後の要求は全部 transform で包み、最後の SESSION_SETUP の応答の署名も検証しないので、
-    この鍵は今は wire で使われない（E2E はどちらの L でも通る）。署名の鍵を使う経路を足すときに Windows Server 2022 以降で確かめる（issue 120）
+    この鍵は今は wire で使われない（E2E はどちらの L でも通る）。署名の鍵を使う経路を足すときに Windows Server 2022 以降で確かめる
   - 導出元: §3.2.5.3.1 は AES-256 で FullSessionKey を使う。SMBee は NTLM だけで、exported session key は常に 16 byte なので
     SessionKey と同じ値。Kerberos を足すときは 32 byte の鍵を FullSessionKey として渡す必要がある
   - `AESCCM` の pure Swift のフォールバックの `AES128` を `AESBlockCipher` にして、16 / 32 byte の鍵を受ける（FIPS-197 の鍵の展開を Nk=4 / 8 で一般化）。

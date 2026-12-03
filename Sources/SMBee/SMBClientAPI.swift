@@ -436,6 +436,9 @@ public enum SMBClient {
         timeout: Duration? = nil, maxHops: Int = 8,
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws -> SMBDfsResolvedPath {
+        // One-shot APIs take no SMBSecurityPolicy (issue 118): adding the parameter to every one-shot
+        // overload disturbs overload resolution (docs/api-stability.md), and callers that need encryption
+        // use connectFollowingDFS. Revisit if a one-shot caller needs a policy.
         try await resolveDFSPath(
             host: host, port: port, credential: credential, path: path,
             timeout: timeout, requestTimeout: SMBClient.defaultRequestTimeout,

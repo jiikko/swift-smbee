@@ -102,7 +102,7 @@ UTF-16LE encode する。macOS SMBX / Samba での NFC/NFD 実測は compatibili
   AES-256 なら署名の鍵も L=256 で導出する。**どちらが Windows と一致するかは未確認**。cipher があると認証の後の要求は全部
   transform で包み、最後の SESSION_SETUP の応答の署名も今は検証しないので、署名の鍵は wire で使われず、E2E もどちらの L でも通る。
   署名の鍵を使う経路を足すとき（SESSION_SETUP の応答の署名検証など）は、Windows Server 2022 以降の AES-256 で確かめてから
-  決める（issue 117・120）
+  決める（issue 117）
 3.0.2 では negotiate contexts は返らず、signing/encryption は CMAC/CCM 系として扱う。
 
 ### SMB2 メッセージ構文 ⓥ

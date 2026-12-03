@@ -1,0 +1,2551 @@
+import Foundation
+
+public enum SMBClient {
+    private static let dfsReferralCache = SMBDfsReferralCache()
+
+    static func dfsShare(from path: String) throws -> String {
+        let components = SMBPathSeparator.split(path, kind: .smb, omittingEmptySubsequences: true)
+        guard components.count >= 2 else {
+            throw SMBCodecError.invalidValue("DFS referral path must be in \\\\server\\share[\\path] form")
+        }
+        return try SMBShareName(components[1]).rawValue
+    }
+
+    static func dfsTarget(from networkAddress: String) throws -> SMBDfsReferralTarget {
+        guard let target = SMBDfsReferralTarget(networkAddress: networkAddress) else {
+            throw SMBCodecError.invalidValue("DFS referral target must be in \\\\server\\share form")
+        }
+        return target
+    }
+
+    static func dfsRelativePath(from path: String) throws -> String {
+        let components = SMBPathSeparator.split(path, kind: .smb, omittingEmptySubsequences: true)
+        guard components.count >= 2 else {
+            throw SMBCodecError.invalidValue("DFS path must be in \\\\server\\share[\\path] form")
+        }
+        return components.dropFirst(2).joined(separator: "\\")
+    }
+
+    static func dfsPathSuffix(_ path: String, consumedUTF16Bytes: Int) throws -> String {
+        guard consumedUTF16Bytes >= 0, consumedUTF16Bytes.isMultiple(of: 2) else {
+            throw SMBCodecError.invalidValue("DFS PathConsumed must be an even UTF-16 byte count")
+        }
+        let units = Array(path.utf16)
+        // Samba reports PathConsumed from the first server-name character and
+        // excludes one of the two UNC leading separators. Restore that UTF-16
+        // code unit before slicing the caller's canonical UNC string.
+        let uncAdjustment = SMBPathSeparator.hasLeadingSeparators(path, kind: .smb, count: 2) ? 1 : 0
+        let consumedUnits = consumedUTF16Bytes / 2 + uncAdjustment
+        guard consumedUnits <= units.count else {
+            throw SMBCodecError.invalidValue("DFS PathConsumed exceeds referral path length")
+        }
+        return String(decoding: units.dropFirst(consumedUnits), as: UTF16.self)
+    }
+
+    private static func resolveDFSPath(
+        host: String,
+        port: UInt16,
+        credential: SMBCredential,
+        path: String,
+        timeout: Duration?,
+        requestTimeout: Duration?,
+        securityPolicy: SMBSecurityPolicy,
+        makeTransport: (@Sendable () -> SMBTransport)?,
+        maxHops: Int
+    ) async throws -> SMBDfsResolvedPath {
+        guard maxHops > 0 else {
+            throw SMBCodecError.invalidValue("DFS maxHops must be greater than zero")
+        }
+        var currentPath = path
+        var visited = Set<String>()
+
+        for hop in 0..<maxHops {
+            let endpoint = try dfsTarget(from: currentPath)
+            let visitKey = "\(endpoint.host.lowercased())/\(endpoint.share.lowercased())/\(currentPath.lowercased())"
+            guard visited.insert(visitKey).inserted else {
+                throw SMBCodecError.invalidValue("DFS referral loop detected")
+            }
+
+            do {
+                let referral = try await cachedDFSReferral(
+                    host: endpoint.host, port: port, credential: credential, path: currentPath,
+                    timeout: timeout, requestTimeout: requestTimeout,
+                    securityPolicy: securityPolicy, makeTransport: makeTransport
+                )
+                guard let target = referral.targets.first,
+                      let networkAddress = referral.referrals.first(where: { $0.target == target })?.networkAddress else {
+                    throw SMBCodecError.invalidValue("DFS referral did not include a share target")
+                }
+                currentPath = networkAddress + (try dfsPathSuffix(currentPath, consumedUTF16Bytes: referral.pathConsumed))
+            } catch let error as SMBError {
+                if case .unsupported = error {
+                    return SMBDfsResolvedPath(
+                        host: endpoint.host, share: endpoint.share,
+                        path: try dfsRelativePath(from: currentPath), hops: hop
+                    )
+                }
+                throw error
+            }
+        }
+        throw SMBCodecError.invalidValue("DFS referral exceeded maxHops (\(maxHops))")
+    }
+
+    private static func cachedDFSReferral(
+        host: String, port: UInt16, credential: SMBCredential, path: String,
+        timeout: Duration?, requestTimeout: Duration?,
+        securityPolicy: SMBSecurityPolicy,
+        makeTransport: (@Sendable () -> SMBTransport)?
+    ) async throws -> SMBDfsReferralResult {
+        let key = SMBDfsReferralCache.Key(
+            host: host, port: port, path: path, credential: credential, securityPolicy: securityPolicy
+        )
+        if let cached = await dfsReferralCache.get(key) { return cached }
+        let referral = try await dfsReferral(
+            host: host, port: port, credential: credential, path: path,
+            timeout: timeout, requestTimeout: requestTimeout,
+            securityPolicy: securityPolicy, makeTransport: makeTransport
+        )
+        if let ttl = referral.referrals.map(\.timeToLive).min(), ttl > 0 {
+            await dfsReferralCache.put(referral, for: key, ttl: ttl)
+        }
+        return referral
+    }
+
+    static func resolvedTransportFactory(
+        _ makeTransport: (@Sendable () -> SMBTransport)?,
+        timeout: Duration?
+    ) -> @Sendable () -> SMBTransport {
+        makeTransport ?? SMBTransportTestOverride.factory ?? { POSIXSocketTransport(timeout: timeout) }
+    }
+
+    private static func withSession<T>(
+        host: String,
+        port: UInt16,
+        share: String,
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil,
+        idempotent: Bool,
+        operationName: String,
+        operation: (SMBSession, UInt32) async throws -> T
+    ) async throws -> T {
+        let makeTransport = resolvedTransportFactory(makeTransport, timeout: timeout)
+        var retryConnectionLoss = idempotent
+        while true {
+            let transport = makeTransport()
+            let session = SMBSession(host: host, port: port, credential: credential, transport: transport)
+            do {
+                try await session.connect()
+                let treeId = try await session.treeConnect(share: share)
+                let result = try await operation(session, treeId)
+                // Graceful teardown on success (best-effort TREE_DISCONNECT → LOGOFF → TCP close),
+                // matching listShares / the persistent SMBClientSession.close() path. Error paths
+                // below close the already-suspect session and retain the failure as a diagnostic.
+                await session.disconnect(treeId: treeId)
+                return result
+            } catch {
+                await session.closeTransportAndWait(cause: "with_session_failure", diagnosticError: error)
+                guard error.isSMBConnectionLoss else {
+                    throw error
+                }
+                guard retryConnectionLoss else {
+                    throw SMBError.connectionLost(operation: operationName)
+                }
+                retryConnectionLoss = false
+            }
+        }
+    }
+
+    /// 既定の per-request response timeout (issue 010 §修正方針 3 の原設計値 60s)。
+    ///
+    /// 「server が応答を返さない / RST 無しの half-dead TCP (スリープ復帰後の典型)」は
+    /// **本番の失敗モード**であり、応答待ちが unbounded だと consumer は無言でハングする
+    /// (obaket issue 453 で実観測: 約 12.5h スリープ後の初回 read が永久に待った。
+    /// エラーが出ないため上位のリトライも発火しない)。smbclient / macOS SMBX も
+    /// request timeout を持つ。opt-in (nil 既定) は呼び忘れた consumer が全員この罠を
+    /// 踏むため、**既定で有効**にする。無効化したい caller は明示的に
+    /// `requestTimeout: nil` を渡す。long-poll 系 (change notify / blocking lock /
+    /// named-pipe read) は `SMBRequestTimeoutPolicy` の除外により timer 対象外なので、
+    /// この値を上げる必要はない。60s は 1 READ/WRITE 応答 (数 MiB frame) が低速回線でも
+    /// 収まる寛容側の値。timeout 発火時は `requestDidTimeOut` が transport ごと閉じる
+    /// (CommandSequenceWindow の穴を作らないため)。
+    public static let defaultRequestTimeout: Duration = .seconds(60)
+
+    /// - Parameters:
+    ///   - timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall
+    ///     operation deadline. On the default POSIX transport, it also applies to long-poll
+    ///     CHANGE_NOTIFY receives on the returned session. See <doc:SessionsAndTrees>.
+    ///   - requestTimeout: Per-request response timeout that starts only after the complete SMB
+    ///     request is sent. This is independent of the socket-level `timeout`. Defaults to
+    ///     `defaultRequestTimeout`; pass `nil` explicitly to keep response waits unbounded.
+    ///   - securityPolicy: Requirements the connection must meet, such as encryption. Reconnects of the
+    ///     returned session are held to it. The default accepts what the server negotiates.
+    public static func connect(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        requestTimeout: Duration? = SMBClient.defaultRequestTimeout,
+        securityPolicy: SMBSecurityPolicy = SMBSecurityPolicy(),
+        makeTransport: (@Sendable () -> SMBTransport)? = nil
+    ) async throws -> SMBClientSession {
+        try await connect(
+            host: host,
+            port: port,
+            share: share,
+            credentialProvider: { credential },
+            timeout: timeout,
+            requestTimeout: requestTimeout,
+            securityPolicy: securityPolicy,
+            makeTransport: makeTransport
+        )
+    }
+
+    /// - Parameters:
+    ///   - timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall
+    ///     operation deadline. On the default POSIX transport, it also applies to long-poll
+    ///     CHANGE_NOTIFY receives on the returned session. See <doc:SessionsAndTrees>.
+    ///   - requestTimeout: Per-request response timeout that starts only after the complete SMB
+    ///     request is sent. This is independent of the socket-level `timeout`. Defaults to
+    ///     `defaultRequestTimeout`; pass `nil` explicitly to keep response waits unbounded.
+    ///   - securityPolicy: Requirements the connection must meet, such as encryption. Reconnects of the
+    ///     returned session are held to it. The default accepts what the server negotiates.
+    public static func connect(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        credentialProvider: @escaping SMBCredentialProvider,
+        timeout: Duration? = nil,
+        requestTimeout: Duration? = SMBClient.defaultRequestTimeout,
+        securityPolicy: SMBSecurityPolicy = SMBSecurityPolicy(),
+        makeTransport: (@Sendable () -> SMBTransport)? = nil
+    ) async throws -> SMBClientSession {
+        try await connectSession(
+            host: host,
+            port: port,
+            share: share,
+            credentialProvider: credentialProvider,
+            timeout: timeout,
+            requestTimeout: requestTimeout,
+            securityPolicy: securityPolicy,
+            makeTransport: makeTransport,
+            requestTimeoutSleeper: { try await Task.sleep(for: $0) }
+        )
+    }
+
+    private static func connectSession(
+        host: String,
+        port: UInt16,
+        share: String,
+        credentialProvider: @escaping SMBCredentialProvider,
+        timeout: Duration?,
+        requestTimeout: Duration?,
+        securityPolicy: SMBSecurityPolicy,
+        makeTransport: (@Sendable () -> SMBTransport)?,
+        requestTimeoutSleeper: @escaping @Sendable (Duration) async throws -> Void
+    ) async throws -> SMBClientSession {
+        let makeTransport = resolvedTransportFactory(makeTransport, timeout: timeout)
+        let credential = try await credentialProvider()
+        let session = SMBSession(
+            host: host,
+            port: port,
+            credential: credential,
+            transport: makeTransport(),
+            securityPolicy: securityPolicy,
+            requestTimeout: requestTimeout,
+            requestTimeoutSleeper: requestTimeoutSleeper
+        )
+        do {
+            try await session.connect()
+            let treeId = try await session.treeConnect(share: share)
+            let reconnectInfo = SMBClientSession.ReconnectInfo(
+                host: host,
+                port: port,
+                share: share,
+                credentialProvider: credentialProvider,
+                makeTransport: makeTransport,
+                requestTimeout: requestTimeout,
+                requestTimeoutSleeper: requestTimeoutSleeper,
+                securityPolicy: securityPolicy
+            )
+            return SMBClientSession(session: session, treeId: treeId, reconnectInfo: reconnectInfo)
+        } catch {
+            await session.closeTransportAndWait(cause: "connect_failure", diagnosticError: error)
+            throw error
+        }
+    }
+
+    /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    public static func listShares(
+        host: String,
+        port: UInt16 = 445,
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil
+    ) async throws -> [SMBShareInfo] {
+        let makeTransport = resolvedTransportFactory(makeTransport, timeout: timeout)
+        let session = SMBSession(host: host, port: port, credential: credential, transport: makeTransport())
+        do {
+            try await session.connect()
+            let treeId = try await session.treeConnect(share: "IPC$")
+            let shares = try await session.listShares(treeId: treeId)
+            await session.disconnect(treeId: treeId)
+            return shares
+        } catch {
+            await session.closeTransportAndWait(cause: "list_shares_failure", diagnosticError: error)
+            throw error
+        }
+    }
+
+    public static func listShares(
+        host: String,
+        port: UInt16 = 445,
+        credentialProvider: SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+    ) async throws -> [SMBShareInfo] {
+        try await listShares(
+            host: host,
+            port: port,
+            credential: try await credentialProvider(),
+            makeTransport: makeTransport
+        )
+    }
+
+    /// Resolve SIDs to account names over `IPC$` + `lsarpc` (MS-LSAT). Positional result;
+    /// unmapped SIDs are nil.
+    public static func lookupSIDs(
+        host: String,
+        port: UInt16 = 445,
+        sids: [String],
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil
+    ) async throws -> [SMBResolvedSIDName?] {
+        guard !sids.isEmpty else { return [] }
+        let makeTransport = resolvedTransportFactory(makeTransport, timeout: timeout)
+        let session = SMBSession(host: host, port: port, credential: credential, transport: makeTransport())
+        do {
+            try await session.connect()
+            let treeId = try await session.treeConnect(share: "IPC$")
+            let names = try await session.lookupSIDs(treeId: treeId, sids: sids)
+            await session.disconnect(treeId: treeId)
+            return names
+        } catch {
+            await session.closeTransportAndWait(cause: "lookup_sids_failure", diagnosticError: error)
+            throw error
+        }
+    }
+
+    /// Send an authenticated SMB2 ECHO on a connected tree and return when the server replies.
+    ///
+    /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    public static func echo(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil
+    ) async throws {
+        try await withSession(
+            host: host,
+            port: port,
+            share: share,
+            credential: credential,
+            timeout: timeout,
+            makeTransport: makeTransport,
+            idempotent: true,
+            operationName: "ECHO"
+        ) { session, _ in
+            try await session.echo()
+        }
+    }
+
+    public static func echo(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        credentialProvider: SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+    ) async throws {
+        try await echo(
+            host: host,
+            port: port,
+            share: share,
+            credential: try await credentialProvider(),
+            makeTransport: makeTransport
+        )
+    }
+
+    /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    public static func dfsReferral(
+        host: String,
+        port: UInt16 = 445,
+        credential: SMBCredential,
+        path: String,
+        timeout: Duration? = nil,
+        requestTimeout: Duration? = SMBClient.defaultRequestTimeout,
+        securityPolicy: SMBSecurityPolicy = SMBSecurityPolicy(),
+        makeTransport: (@Sendable () -> SMBTransport)? = nil
+    ) async throws -> SMBDfsReferralResult {
+        let share = try dfsShare(from: path)
+        let session = try await connect(
+            host: host, port: port, share: share, credential: credential,
+            timeout: timeout, requestTimeout: requestTimeout,
+            securityPolicy: securityPolicy, makeTransport: makeTransport
+        )
+        let result = try await session.dfsReferral(share: share, path: path)
+        await session.close()
+        return result
+    }
+
+    /// Resolve `path` through DFS referrals and connect using the same credential.
+    /// The returned relative path must be used with the returned session for the
+    /// original DFS suffix (for example, `link\\file`).
+    /// - Parameters:
+    ///   - timeout: Socket-level timeout for connect and each recv/send I/O.
+    ///   - requestTimeout: Per-request response timeout propagated to every referral-hop
+    ///     connection and the returned target session. Defaults to
+    ///     `SMBClient.defaultRequestTimeout`; pass `nil` explicitly to keep response waits unbounded.
+    public static func connectFollowingDFS(
+        host: String,
+        port: UInt16 = 445,
+        credential: SMBCredential,
+        path: String,
+        timeout: Duration? = nil,
+        requestTimeout: Duration? = SMBClient.defaultRequestTimeout,
+        securityPolicy: SMBSecurityPolicy = SMBSecurityPolicy(),
+        makeTransport: (@Sendable () -> SMBTransport)? = nil
+    ) async throws -> SMBDfsConnection {
+        let target = try await resolveDFSPath(
+            host: host, port: port, credential: credential, path: path,
+            timeout: timeout, requestTimeout: requestTimeout,
+            securityPolicy: securityPolicy, makeTransport: makeTransport, maxHops: 8
+        )
+        let session = try await connect(
+            host: target.host, port: port, share: target.share, credential: credential,
+            timeout: timeout, requestTimeout: requestTimeout,
+            securityPolicy: securityPolicy, makeTransport: makeTransport
+        )
+        return SMBDfsConnection(session: session, path: target.path, hops: target.hops)
+    }
+
+    public static func resolveDFS(
+        host: String, port: UInt16 = 445, credential: SMBCredential, path: String,
+        timeout: Duration? = nil, maxHops: Int = 8,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil
+    ) async throws -> SMBDfsResolvedPath {
+        try await resolveDFSPath(
+            host: host, port: port, credential: credential, path: path,
+            timeout: timeout, requestTimeout: SMBClient.defaultRequestTimeout,
+            securityPolicy: SMBSecurityPolicy(), makeTransport: makeTransport, maxHops: maxHops
+        )
+    }
+
+    public static func listFollowingDFS(
+        host: String, port: UInt16 = 445, credential: SMBCredential, path: String,
+        timeout: Duration? = nil, maxHops: Int = 8
+    ) async throws -> [SMBDirectoryEntry] {
+        let resolved = try await resolveDFS(host: host, port: port, credential: credential, path: path, timeout: timeout, maxHops: maxHops)
+        return try await list(host: resolved.host, port: port, share: resolved.share, path: resolved.path, credential: credential, timeout: timeout)
+    }
+
+    public static func readFollowingDFS(
+        host: String, port: UInt16 = 445, credential: SMBCredential, path: String,
+        range: SMBReadRange? = nil, timeout: Duration? = nil, maxHops: Int = 8
+    ) async throws -> [UInt8] {
+        let resolved = try await resolveDFS(host: host, port: port, credential: credential, path: path, timeout: timeout, maxHops: maxHops)
+        return try await read(host: resolved.host, port: port, share: resolved.share, path: resolved.path, range: range, credential: credential, timeout: timeout)
+    }
+
+    public static func dfsReferral(
+        host: String,
+        port: UInt16 = 445,
+        credentialProvider: SMBCredentialProvider,
+        path: String,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+    ) async throws -> SMBDfsReferralResult {
+        try await dfsReferral(
+            host: host,
+            port: port,
+            credential: try await credentialProvider(),
+            path: path,
+            makeTransport: makeTransport
+        )
+    }
+
+    /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    public static func list(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String = "",
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil
+    ) async throws -> [SMBDirectoryEntry] {
+        let collector = SMBDirectoryEntryCollector()
+        try await withDirectoryStream(
+            host: host,
+            port: port,
+            share: share,
+            path: path,
+            credential: credential,
+            timeout: timeout,
+            makeTransport: makeTransport
+        ) { entry in
+            collector.append(entry)
+        }
+        return collector.entries
+    }
+
+    public static func list(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String = "",
+        credentialProvider: SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+    ) async throws -> [SMBDirectoryEntry] {
+        try await list(
+            host: host,
+            port: port,
+            share: share,
+            path: path,
+            credential: try await credentialProvider(),
+            makeTransport: makeTransport
+        )
+    }
+
+    /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    /// - Parameter onEntry: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    public static func withDirectoryStream(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String = "",
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil,
+        onEntry: @escaping @Sendable (SMBDirectoryEntry) async throws -> Void
+    ) async throws {
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: true, operationName: "LIST") { session, treeId in
+            let fileId = try await session.create(treeId: treeId, path: path, directory: true)
+            do {
+                try await session.queryDirectory(treeId: treeId, fileId: fileId, onEntry: onEntry)
+                await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            } catch {
+                await session.bestEffortClose(treeId: treeId, fileId: fileId)
+                throw error
+            }
+        }
+    }
+
+    /// - Parameter onEntry: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    public static func withDirectoryStream(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String = "",
+        credentialProvider: SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() },
+        onEntry: @escaping @Sendable (SMBDirectoryEntry) async throws -> Void
+    ) async throws {
+        try await withDirectoryStream(
+            host: host,
+            port: port,
+            share: share,
+            path: path,
+            credential: try await credentialProvider(),
+            makeTransport: makeTransport,
+            onEntry: onEntry
+        )
+    }
+
+    /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an
+    ///   overall watch deadline. On the default POSIX transport it also applies while waiting for
+    ///   a long-poll CHANGE_NOTIFY response; a quiet receive can close the session and fail its
+    ///   other operations. Use a dedicated watch session with `timeout: nil`, and keep ordinary
+    ///   requests on a separate session with `requestTimeout`. See <doc:SessionsAndTrees>.
+    /// - Parameter onChange: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    public static func withChangeNotifications(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String = "",
+        filter: SMBChangeNotifyFilter = .default,
+        watchTree: Bool = false,
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil,
+        onChange: @escaping @Sendable (SMBChangeNotifyEvent) async throws -> Void
+    ) async throws {
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: false, operationName: "CHANGE_NOTIFY") { session, treeId in
+            let fileId = try await session.create(treeId: treeId, request: .changeNotify(path: path))
+            do {
+                try await session.changeNotify(treeId: treeId, fileId: fileId, filter: filter, watchTree: watchTree, onChange: onChange)
+                await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            } catch {
+                await session.bestEffortClose(treeId: treeId, fileId: fileId)
+                throw error
+            }
+        }
+    }
+
+    /// - Parameter onChange: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    public static func withChangeNotifications(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String = "",
+        filter: SMBChangeNotifyFilter = .default,
+        watchTree: Bool = false,
+        credentialProvider: SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() },
+        onChange: @escaping @Sendable (SMBChangeNotifyEvent) async throws -> Void
+    ) async throws {
+        try await withChangeNotifications(
+            host: host,
+            port: port,
+            share: share,
+            path: path,
+            filter: filter,
+            watchTree: watchTree,
+            credential: try await credentialProvider(),
+            makeTransport: makeTransport,
+            onChange: onChange
+        )
+    }
+
+    /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    public static func stat(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil
+    ) async throws -> SMBFileStat {
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: true, operationName: "STAT") { session, treeId in
+            let fileId = try await session.createForMetadata(treeId: treeId, path: path)
+            do {
+                let stat = try await session.queryInfo(treeId: treeId, fileId: fileId)
+                await session.bestEffortClose(treeId: treeId, fileId: fileId)
+                return stat
+            } catch {
+                await session.bestEffortClose(treeId: treeId, fileId: fileId)
+                throw error
+            }
+        }
+    }
+
+    /// Read reparse point target data using FSCTL_GET_REPARSE_POINT.
+    ///
+    /// This opens the path with FILE_OPEN_REPARSE_POINT so the target itself is not followed.
+    /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    public static func readlink(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil
+    ) async throws -> SMBReparsePoint {
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: true, operationName: "READLINK") { session, treeId in
+            let fileId = try await session.create(treeId: treeId, request: .reparsePoint(path: path))
+            do {
+                let reparsePoint = try await session.reparsePoint(treeId: treeId, fileId: fileId)
+                await session.bestEffortClose(treeId: treeId, fileId: fileId)
+                return reparsePoint
+            } catch {
+                await session.bestEffortClose(treeId: treeId, fileId: fileId)
+                throw error
+            }
+        }
+    }
+
+    /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    public static func securityInfo(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil
+    ) async throws -> SMBSecurityInfo {
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: true, operationName: "QUERY_SECURITY") { session, treeId in
+            let fileId = try await session.create(treeId: treeId, request: .querySecurity(path: path))
+            do {
+                let info = try await session.querySecurityInfo(treeId: treeId, fileId: fileId)
+                await session.bestEffortClose(treeId: treeId, fileId: fileId)
+                return info
+            } catch {
+                await session.bestEffortClose(treeId: treeId, fileId: fileId)
+                throw error
+            }
+        }
+    }
+
+    /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    public static func setSecurityInfo(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        dacl: [SMBAccessControlEntry],
+        force: Bool = false,
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil
+    ) async throws {
+        try await setSecurityInfo(
+            host: host,
+            port: port,
+            share: share,
+            path: path,
+            ownerSID: nil,
+            groupSID: nil,
+            dacl: dacl,
+            force: force,
+            credential: credential,
+            timeout: timeout,
+            makeTransport: makeTransport
+        )
+    }
+
+    /// Write the provided security descriptor components (see `SMBClientSession.setSecurityInfo`).
+    public static func setSecurityInfo(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        ownerSID: String?,
+        groupSID: String?,
+        dacl: [SMBAccessControlEntry]?,
+        force: Bool = false,
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil
+    ) async throws {
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: false, operationName: "SET_SECURITY") { session, treeId in
+            if let dacl {
+                try SMB2SetInfo.validateWritableDACL(dacl, force: force)
+            }
+            let includeOwner = ownerSID != nil || groupSID != nil
+            let writeFileId = try await session.create(treeId: treeId, request: .setSecurity(path: path, includeOwner: includeOwner))
+            do {
+                try await session.setSecurityInfo(
+                    treeId: treeId,
+                    fileId: writeFileId,
+                    ownerSID: ownerSID,
+                    groupSID: groupSID,
+                    dacl: dacl,
+                    force: force
+                )
+                await session.bestEffortClose(treeId: treeId, fileId: writeFileId)
+            } catch {
+                await session.bestEffortClose(treeId: treeId, fileId: writeFileId)
+                throw error
+            }
+        }
+    }
+
+    /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    public static func volumeInfo(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil
+    ) async throws -> SMBVolumeInfo {
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: true, operationName: "QUERY_INFO") { session, treeId in
+            let fileId = try await session.create(treeId: treeId, path: "", directory: true)
+            do {
+                let info = try await session.volumeInfo(treeId: treeId, fileId: fileId)
+                await session.bestEffortClose(treeId: treeId, fileId: fileId)
+                return info
+            } catch {
+                await session.bestEffortClose(treeId: treeId, fileId: fileId)
+                throw error
+            }
+        }
+    }
+
+    public static func volumeInfo(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        credentialProvider: SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+    ) async throws -> SMBVolumeInfo {
+        try await volumeInfo(
+            host: host,
+            port: port,
+            share: share,
+            credential: try await credentialProvider(),
+            makeTransport: makeTransport
+        )
+    }
+
+    public static func stat(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        credentialProvider: SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+    ) async throws -> SMBFileStat {
+        try await stat(
+            host: host,
+            port: port,
+            share: share,
+            path: path,
+            credential: try await credentialProvider(),
+            makeTransport: makeTransport
+        )
+    }
+
+    public static func readlink(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        credentialProvider: SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+    ) async throws -> SMBReparsePoint {
+        try await readlink(
+            host: host,
+            port: port,
+            share: share,
+            path: path,
+            credential: try await credentialProvider(),
+            makeTransport: makeTransport
+        )
+    }
+
+    public static func securityInfo(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        credentialProvider: SMBCredentialProvider,
+        timeout: Duration? = nil,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+    ) async throws -> SMBSecurityInfo {
+        try await securityInfo(
+            host: host,
+            port: port,
+            share: share,
+            path: path,
+            credential: try await credentialProvider(),
+            timeout: timeout,
+            makeTransport: makeTransport
+        )
+    }
+
+    public static func setSecurityInfo(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        dacl: [SMBAccessControlEntry],
+        force: Bool = false,
+        credentialProvider: SMBCredentialProvider,
+        timeout: Duration? = nil,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+    ) async throws {
+        try await setSecurityInfo(
+            host: host,
+            port: port,
+            share: share,
+            path: path,
+            dacl: dacl,
+            force: force,
+            credential: try await credentialProvider(),
+            timeout: timeout,
+            makeTransport: makeTransport
+        )
+    }
+
+    /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    public static func read(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        range: SMBReadRange? = nil,
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        operationTimeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
+    ) async throws -> [UInt8] {
+        try await SMBOperationDeadline.run(timeout: operationTimeout) {
+                try await withSession(
+                    host: host,
+                    port: port,
+                    share: share,
+                    credential: credential,
+                    timeout: timeout,
+                    makeTransport: makeTransport,
+                    idempotent: true,
+                    operationName: "READ"
+                ) { session, treeId in
+                    // One progress per attempt: a reconnect retry must not carry the previous
+                    // attempt's received bytes or its pending notifications into this one.
+                    let progress = SMBReadStreamProgress()
+                    let fileId = try await session.create(treeId: treeId, path: path, directory: false)
+                    do {
+                        let stat = try await session.queryInfo(treeId: treeId, fileId: fileId)
+                        let start = range?.offset ?? 0
+                        guard start <= stat.size else {
+                            throw SMBCodecError.invalidValue("read range starts past end of file")
+                        }
+                        let available = stat.size - start
+                        let requested = range.map { min($0.length, available) } ?? available
+                        let data = try await readAll(
+                            session: session,
+                            treeId: treeId,
+                            fileId: fileId,
+                            offset: start,
+                            length: requested,
+                            progress: progress,
+                            onProgress: onProgress
+                        )
+                        guard UInt64(data.count) == requested else {
+                            throw SMBCodecError.invalidValue("short SMB read: expected \(requested) bytes, got \(data.count)")
+                        }
+                        await session.bestEffortClose(treeId: treeId, fileId: fileId)
+                        await progress.finishProgressNotifications()
+                        return data
+                    } catch {
+                        await session.bestEffortClose(treeId: treeId, fileId: fileId)
+                        await progress.finishProgressNotifications()
+                        throw error
+                    }
+                }
+        }
+    }
+
+    public static func read(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        range: SMBReadRange? = nil,
+        credentialProvider: SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+    ) async throws -> [UInt8] {
+        try await read(
+            host: host,
+            port: port,
+            share: share,
+            path: path,
+            range: range,
+            credential: try await credentialProvider(),
+            makeTransport: makeTransport
+        )
+    }
+
+    /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    /// - Parameter operationTimeout: Deadline for connection setup, the complete stream, CLOSE, and session teardown.
+    /// - Parameter onChunk: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    public static func withReadStream(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        range: SMBReadRange? = nil,
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        operationTimeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil,
+        onChunk: @escaping @Sendable ([UInt8]) async throws -> Void
+    ) async throws {
+        let progress = SMBReadStreamProgress()
+        try await SMBOperationDeadline.run(timeout: operationTimeout) {
+            do {
+                try await withReadStreamCore(
+                    host: host,
+                    port: port,
+                    share: share,
+                    path: path,
+                    range: range,
+                    credential: credential,
+                    timeout: timeout,
+                    makeTransport: makeTransport,
+                    onProgress: onProgress,
+                    progress: progress,
+                    onChunk: onChunk
+                )
+            } catch {
+                await progress.finishProgressNotifications()
+                throw error
+            }
+            await progress.finishProgressNotifications()
+        }
+    }
+
+    private static func withReadStreamCore(
+        host: String,
+        port: UInt16,
+        share: String,
+        path: String,
+        range: SMBReadRange?,
+        credential: SMBCredential,
+        timeout: Duration?,
+        makeTransport: (@Sendable () -> SMBTransport)?,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)?,
+        progress: SMBReadStreamProgress,
+        onChunk: @escaping @Sendable ([UInt8]) async throws -> Void
+    ) async throws {
+        try Task.checkCancellation()
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: true, operationName: "READ") { session, treeId in
+            let fileId = try await session.create(treeId: treeId, path: path, directory: false)
+            do {
+                let stat = try await session.queryInfo(treeId: treeId, fileId: fileId)
+                let start = range?.offset ?? 0
+                guard start <= stat.size else {
+                    throw SMBCodecError.invalidValue("read range starts past end of file")
+                }
+                let available = stat.size - start
+                let requested = range.map { min($0.length, available) } ?? available
+                try await streamRead(
+                    session: session,
+                    treeId: treeId,
+                    fileId: fileId,
+                    offset: start,
+                    length: requested,
+                    progress: progress,
+                    onProgress: onProgress,
+                    onChunk: onChunk
+                )
+                await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            } catch {
+                await session.bestEffortClose(treeId: treeId, fileId: fileId)
+                if progress.startedYielding, error.isSMBConnectionLoss {
+                    throw SMBError.connectionLost(operation: "READ")
+                }
+                throw error
+            }
+        }
+    }
+
+    /// - Parameter onChunk: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    public static func withReadStream(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        range: SMBReadRange? = nil,
+        credentialProvider: SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() },
+        onChunk: @escaping @Sendable ([UInt8]) async throws -> Void
+    ) async throws {
+        try await withReadStream(
+            host: host,
+            port: port,
+            share: share,
+            path: path,
+            range: range,
+            credential: try await credentialProvider(),
+            makeTransport: makeTransport,
+            onChunk: onChunk
+        )
+    }
+
+    /// - Parameter operationTimeout: Deadline for connection setup, the complete stream, CLOSE, and session teardown.
+    /// - Parameter onChunk: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    public static func withReadStream(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        range: SMBReadRange? = nil,
+        credentialProvider: @escaping SMBCredentialProvider,
+        operationTimeout: Duration?,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() },
+        onChunk: @escaping @Sendable ([UInt8]) async throws -> Void
+    ) async throws {
+        let progress = SMBReadStreamProgress()
+        try await SMBOperationDeadline.run(timeout: operationTimeout) {
+            do {
+                let credential = try await credentialProvider()
+                try await withReadStreamCore(
+                    host: host,
+                    port: port,
+                    share: share,
+                    path: path,
+                    range: range,
+                    credential: credential,
+                    timeout: nil,
+                    makeTransport: makeTransport,
+                    onProgress: nil,
+                    progress: progress,
+                    onChunk: onChunk
+                )
+            } catch {
+                await progress.finishProgressNotifications()
+                throw error
+            }
+            await progress.finishProgressNotifications()
+        }
+    }
+
+    /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    /// - Parameter operationTimeout: Deadline for connection, resume-prefix validation, transfer, local file work, and install.
+    /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    public static func download(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        localFile: URL,
+        overwrite: Bool = true,
+        resume: Bool = false,
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        operationTimeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
+    ) async throws {
+        try await SMBOperationDeadline.run(timeout: operationTimeout) {
+            try await downloadCore(
+                host: host,
+                port: port,
+                share: share,
+                path: path,
+                localFile: localFile,
+                overwrite: overwrite,
+                resume: resume,
+                credential: credential,
+                timeout: timeout,
+                makeTransport: makeTransport,
+                onProgress: onProgress
+            )
+        }
+    }
+
+    private static func downloadCore(
+        host: String,
+        port: UInt16,
+        share: String,
+        path: String,
+        localFile: URL,
+        overwrite: Bool,
+        resume: Bool,
+        credential: SMBCredential,
+        timeout: Duration?,
+        makeTransport: (@Sendable () -> SMBTransport)?,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)?
+    ) async throws {
+        try Task.checkCancellation()
+        let fileManager = FileManager.default
+        let destination = localFile.standardizedFileURL
+        let directory = destination.deletingLastPathComponent()
+        guard overwrite || resume || !fileManager.fileExists(atPath: destination.path) else {
+            throw SMBCodecError.invalidValue("local destination already exists")
+        }
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        if resume, fileManager.fileExists(atPath: destination.path) {
+            let existingSize = try localFileSize(at: destination, fileManager: fileManager)
+            if existingSize > 0 {
+                let overlap = min(existingSize, UInt64(64 * 1024))
+                let remotePrefix = try await read(
+                    host: host, port: port, share: share, path: path,
+                    range: SMBReadRange(offset: 0, length: overlap),
+                    credential: credential, timeout: timeout, makeTransport: makeTransport
+                )
+                let localHandle = try FileHandle(forReadingFrom: destination)
+                let localPrefix = try localHandle.read(upToCount: Int(overlap)) ?? Data()
+                try localHandle.close()
+                try await SMBDownloadTestSeams.beforeResumePrefixComparison?()
+                try Task.checkCancellation()
+                let prefixMatches = Data(remotePrefix) == localPrefix
+                try await SMBDownloadTestSeams.afterResumePrefixComparison?()
+                guard prefixMatches else {
+                    throw SMBCodecError.invalidValue("local resume prefix does not match remote file")
+                }
+                try Task.checkCancellation()
+            }
+            let handle = try FileHandle(forWritingTo: destination)
+            let progress = SMBReadStreamProgress()
+            do {
+                try handle.seekToEnd()
+                try await SMBDownloadTestSeams.beforeResumeAppendConnection?()
+                try await withReadStreamCore(
+                    host: host,
+                    port: port,
+                    share: share,
+                    path: path,
+                    range: SMBReadRange(offset: existingSize, length: UInt64.max),
+                    credential: credential,
+                    timeout: timeout,
+                    makeTransport: makeTransport,
+                    onProgress: onProgress,
+                    progress: progress
+                ) { chunk in
+                    try handle.write(contentsOf: Data(chunk))
+                }
+                try Task.checkCancellation()
+                try handle.close()
+            } catch {
+                try? handle.close()
+                await progress.finishProgressNotifications()
+                throw error
+            }
+            await progress.finishProgressNotifications()
+            return
+        }
+        let temporaryFile = try makeSMBDownloadTemporaryFile(
+            in: directory,
+            prefix: ".\(destination.lastPathComponent).smbee-",
+            suffix: ".tmp"
+        )
+        let temporary = temporaryFile.url
+        let handle = temporaryFile.handle
+        let progress = SMBReadStreamProgress()
+        do {
+            try await withReadStreamCore(
+                host: host,
+                port: port,
+                share: share,
+                path: path,
+                range: nil,
+                credential: credential,
+                timeout: timeout,
+                makeTransport: makeTransport,
+                onProgress: onProgress,
+                progress: progress
+            ) { chunk in
+                try handle.write(contentsOf: Data(chunk))
+            }
+            try await SMBDownloadTestSeams.beforeDestinationInstall?()
+            try Task.checkCancellation()
+            try handle.close()
+            if overwrite, fileManager.fileExists(atPath: destination.path) {
+                try smbReplaceItem(at: destination, with: temporary, fileManager: fileManager)
+            } else {
+                try fileManager.moveItem(at: temporary, to: destination)
+            }
+            await progress.finishProgressNotifications()
+        } catch {
+            try? handle.close()
+            try? fileManager.removeItem(at: temporary)
+            await progress.finishProgressNotifications()
+            throw error
+        }
+    }
+
+    public static func download(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        localFile: URL,
+        overwrite: Bool = true,
+        resume: Bool = false,
+        credentialProvider: SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+    ) async throws {
+        try await download(
+            host: host,
+            port: port,
+            share: share,
+            path: path,
+            localFile: localFile,
+            overwrite: overwrite,
+            resume: resume,
+            credential: try await credentialProvider(),
+            makeTransport: makeTransport
+        )
+    }
+
+    /// - Parameter operationTimeout: Deadline for credential resolution, connection, resume validation,
+    ///   transfer, local file work, temporary cleanup, and destination installation.
+    public static func download(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        localFile: URL,
+        overwrite: Bool = true,
+        resume: Bool = false,
+        credentialProvider: @escaping SMBCredentialProvider,
+        operationTimeout: Duration?,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+    ) async throws {
+        try await SMBOperationDeadline.run(timeout: operationTimeout) {
+            try await downloadCore(
+                host: host,
+                port: port,
+                share: share,
+                path: path,
+                localFile: localFile,
+                overwrite: overwrite,
+                resume: resume,
+                credential: try await credentialProvider(),
+                timeout: nil,
+                makeTransport: makeTransport,
+                onProgress: nil
+            )
+        }
+    }
+
+    /// - Parameter atomic: When true, downloads into a hidden sibling staging directory and moves/replaces the
+    ///   final destination after the full tree succeeds. This is best-effort local atomicity only: the final
+    ///   move/replace is not transactional across filesystems or crashes. `dryRun` creates no staging directory,
+    ///   and `skipExisting` and `resume` are ignored because atomic downloads always build a fresh staged tree.
+    /// - Parameter resume: When true and `atomic` is false, skips files whose local destination size already
+    ///   matches the source size. Files that are missing or size-mismatched are downloaded with overwrite enabled.
+    ///   If both `resume` and `skipExisting` are true, `resume` takes precedence. This is size-based skip only,
+    ///   not byte-level partial-file resume.
+    /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    public static func downloadDirectory(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        localDirectory: URL,
+        overwrite: Bool = true,
+        continueOnError: Bool = false,
+        skipExisting: Bool = false,
+        resume: Bool = false,
+        dryRun: Bool = false,
+        atomic: Bool = false,
+        include: [String] = [],
+        exclude: [String] = [],
+        perFileTimeout: Duration? = nil,
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil,
+        onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
+    ) async throws {
+        let targetDirectory = localDirectory.standardizedFileURL
+        let downloadDirectory: URL
+        let actionDirectory: URL?
+        let stagingDirectory: URL?
+        if atomic && !dryRun {
+            let parent = targetDirectory.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+            let staging = parent.appendingPathComponent(
+                ".\(targetDirectory.lastPathComponent).smbee-\(UUID().uuidString).tmp"
+            )
+            downloadDirectory = staging
+            actionDirectory = targetDirectory
+            stagingDirectory = staging
+        } else {
+            downloadDirectory = targetDirectory
+            actionDirectory = nil
+            stagingDirectory = nil
+        }
+        let failures = SMBRecursiveFailureCollector()
+        let actionReporter: SMBRecursiveActionReporter?
+        if onAction != nil {
+            actionReporter = SMBRecursiveActionReporter(label: "SMBee.session.download-directory")
+        } else {
+            actionReporter = nil
+        }
+        do {
+            try await downloadDirectoryRecursive(
+                host: host,
+                port: port,
+                share: share,
+                path: path,
+                localDirectory: downloadDirectory,
+                actionDirectory: actionDirectory,
+                overwrite: overwrite,
+                continueOnError: continueOnError,
+                skipExisting: atomic ? false : skipExisting,
+                resume: atomic ? false : resume,
+                dryRun: dryRun,
+                include: include,
+                exclude: exclude,
+                perFileTimeout: perFileTimeout,
+                credential: credential,
+                timeout: timeout,
+                makeTransport: makeTransport,
+                failures: failures,
+                actionReporter: actionReporter,
+                onAction: onAction,
+                onProgress: onProgress,
+                depth: 0
+            )
+            try failures.throwIfNeeded()
+            if let stagingDirectory {
+                try replaceDownloadedDirectory(stagingDirectory, with: targetDirectory, overwrite: overwrite)
+            }
+        } catch {
+            if let stagingDirectory {
+                try? FileManager.default.removeItem(at: stagingDirectory)
+            }
+            throw error
+        }
+    }
+
+    /// Best-effort local atomicity for directory downloads: stage in a sibling directory and then
+    /// move/replace the destination. This does not make the final rename transactional across
+    /// filesystems or process crashes during replacement.
+    private static func replaceDownloadedDirectory(_ stagingDirectory: URL, with destination: URL, overwrite: Bool) throws {
+        let fileManager = FileManager.default
+        if fileManager.fileExists(atPath: destination.path) {
+            guard overwrite else {
+                throw SMBCodecError.invalidValue("local destination already exists")
+            }
+            try smbReplaceItem(at: destination, with: stagingDirectory, fileManager: fileManager)
+        } else {
+            try fileManager.moveItem(at: stagingDirectory, to: destination)
+        }
+    }
+
+    private static func localFileSize(at url: URL, fileManager: FileManager) throws -> UInt64 {
+        let attributes = try fileManager.attributesOfItem(atPath: url.path)
+        guard let size = smbFileSizeValue(from: attributes) else {
+            throw SMBCodecError.invalidValue("local file size unavailable")
+        }
+        return size
+    }
+
+    private static func existingLocalFileSize(at url: URL, fileManager: FileManager) -> UInt64? {
+        try? localFileSize(at: url, fileManager: fileManager)
+    }
+
+    private static func remoteFileMatchesSize(
+        host: String,
+        port: UInt16,
+        share: String,
+        path: String,
+        size: UInt64,
+        credential: SMBCredential,
+        timeout: Duration?,
+        makeTransport: (@Sendable () -> SMBTransport)?
+    ) async throws -> Bool {
+        do {
+            let stat = try await stat(
+                host: host,
+                port: port,
+                share: share,
+                path: path,
+                credential: credential,
+                timeout: timeout,
+                makeTransport: makeTransport
+            )
+            return !stat.isDirectory && stat.size == size
+        } catch SMBError.notFound {
+            return false
+        }
+    }
+
+    private static func downloadDirectoryRecursive(
+        host: String,
+        port: UInt16,
+        share: String,
+        path: String,
+        localDirectory: URL,
+        actionDirectory: URL?,
+        overwrite: Bool,
+        continueOnError: Bool,
+        skipExisting: Bool,
+        resume: Bool,
+        dryRun: Bool,
+        include: [String],
+        exclude: [String],
+        perFileTimeout: Duration?,
+        credential: SMBCredential,
+        timeout: Duration?,
+        makeTransport: (@Sendable () -> SMBTransport)?,
+        failures: SMBRecursiveFailureCollector,
+        actionReporter: SMBRecursiveActionReporter?,
+        onAction: (@Sendable (SMBRecursiveAction) -> Void)?,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)?,
+        relativePath: String = "",
+        depth: Int
+    ) async throws {
+        try SMBPath.validateRecursionDepth(depth)
+        let fileManager = FileManager.default
+        let reportedDirectory = actionDirectory ?? localDirectory
+        if dryRun {
+            if let actionReporter {
+                await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .mkdir, path: reportedDirectory.path))
+            }
+        } else {
+            try fileManager.createDirectory(at: localDirectory, withIntermediateDirectories: true)
+            if let actionReporter {
+                await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .mkdir, path: reportedDirectory.path))
+            }
+        }
+        let entries = try await list(
+            host: host,
+            port: port,
+            share: share,
+            path: path,
+            credential: credential,
+            timeout: timeout,
+            makeTransport: makeTransport
+        )
+        for entry in entries {
+            try Task.checkCancellation()
+            try SMBPath.validateDirectoryEntryName(entry.name)
+            let remoteChild = joinSMBPath(path, entry.name)
+            let relativeChild = joinSMBPath(relativePath, entry.name)
+            let localChild = localDirectory.appendingPathComponent(entry.name)
+            let actionChild = reportedDirectory.appendingPathComponent(entry.name)
+            if entry.isReparsePoint {
+                if let actionReporter {
+                    await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: actionChild.path))
+                }
+                continue
+            }
+            if recursiveEntryIsExcluded(name: entry.name, relativePath: relativeChild, exclude: exclude) {
+                continue
+            }
+            if resume && !entry.isDirectory && existingLocalFileSize(at: localChild, fileManager: fileManager) == entry.fileSize {
+                if let actionReporter {
+                    await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: actionChild.path))
+                }
+                continue
+            }
+            if !resume && skipExisting && fileManager.fileExists(atPath: localChild.path) {
+                if let actionReporter {
+                    await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: actionChild.path))
+                }
+                continue
+            }
+            if entry.isDirectory {
+                do {
+                    try await downloadDirectoryRecursive(
+                        host: host,
+                        port: port,
+                        share: share,
+                        path: remoteChild,
+                        localDirectory: localChild,
+                        actionDirectory: actionChild,
+                        overwrite: overwrite,
+                        continueOnError: continueOnError,
+                        skipExisting: skipExisting,
+                        resume: resume,
+                        dryRun: dryRun,
+                        include: include,
+                        exclude: exclude,
+                        perFileTimeout: perFileTimeout,
+                        credential: credential,
+                        timeout: timeout,
+                        makeTransport: makeTransport,
+                        failures: failures,
+                        actionReporter: actionReporter,
+                        onAction: onAction,
+                        onProgress: onProgress,
+                        relativePath: relativeChild,
+                        depth: depth + 1
+                    )
+                } catch {
+                    guard continueOnError else { throw error }
+                    failures.record(path: remoteChild, error: error)
+                }
+            } else {
+                guard recursiveEntryIsIncluded(name: entry.name, relativePath: relativeChild, include: include) else {
+                    continue
+                }
+                do {
+                    if dryRun {
+                        if let actionReporter {
+                            await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .download, path: actionChild.path))
+                        }
+                    } else {
+                        try await SMBOperationDeadline.run(timeout: perFileTimeout) {
+                            try await download(
+                                host: host,
+                                port: port,
+                                share: share,
+                                path: remoteChild,
+                                localFile: localChild,
+                                overwrite: resume ? true : overwrite,
+                                credential: credential,
+                                timeout: timeout,
+                                makeTransport: makeTransport,
+                                onProgress: onProgress
+                            )
+                        }
+                        if let actionReporter {
+                            await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .download, path: actionChild.path))
+                        }
+                    }
+                } catch {
+                    guard continueOnError else { throw error }
+                    failures.record(path: remoteChild, error: error)
+                }
+            }
+        }
+    }
+
+    /// - Parameter atomic: When true, downloads into a hidden sibling staging directory and moves/replaces the
+    ///   final destination after the full tree succeeds. This is best-effort local atomicity only: the final
+    ///   move/replace is not transactional across filesystems or crashes. `dryRun` creates no staging directory,
+    ///   and `skipExisting` and `resume` are ignored because atomic downloads always build a fresh staged tree.
+    /// - Parameter resume: When true and `atomic` is false, skips files whose local destination size already
+    ///   matches the source size. Files that are missing or size-mismatched are downloaded with overwrite enabled.
+    ///   If both `resume` and `skipExisting` are true, `resume` takes precedence. This is size-based skip only,
+    ///   not byte-level partial-file resume.
+    /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    public static func downloadDirectory(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        localDirectory: URL,
+        overwrite: Bool = true,
+        continueOnError: Bool = false,
+        skipExisting: Bool = false,
+        resume: Bool = false,
+        dryRun: Bool = false,
+        atomic: Bool = false,
+        include: [String] = [],
+        exclude: [String] = [],
+        perFileTimeout: Duration? = nil,
+        credentialProvider: SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() },
+        onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
+    ) async throws {
+        try await downloadDirectory(
+            host: host,
+            port: port,
+            share: share,
+            path: path,
+            localDirectory: localDirectory,
+            overwrite: overwrite,
+            continueOnError: continueOnError,
+            skipExisting: skipExisting,
+            resume: resume,
+            dryRun: dryRun,
+            atomic: atomic,
+            include: include,
+            exclude: exclude,
+            perFileTimeout: perFileTimeout,
+            credential: try await credentialProvider(),
+            makeTransport: makeTransport,
+            onAction: onAction,
+            onProgress: onProgress
+        )
+    }
+
+    static func readAll(
+        session: SMBSession,
+        treeId: UInt32,
+        fileId: [UInt8],
+        offset: UInt64,
+        length: UInt64,
+        progress: SMBReadStreamProgress,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
+    ) async throws -> [UInt8] {
+        let result = SMBReadAccumulator()
+        // Keep the caller responsible for finishing progress after the remote handle cleanup.
+        try await streamRead(
+            session: session,
+            treeId: treeId,
+            fileId: fileId,
+            offset: offset,
+            length: length,
+            progress: progress,
+            onProgress: onProgress,
+            allowsShortRead: true,
+            onChunkIsUserCallback: false
+        ) { chunk in
+            result.append(chunk)
+        }
+        return result.bytes
+    }
+
+    static func prefixRead(
+        session: SMBSession,
+        treeId: UInt32,
+        fileId: [UInt8],
+        maxLength: UInt64,
+        sink: SMBPrefixReadSink
+    ) async throws -> [UInt8] {
+        var result: [UInt8] = []
+        if case .accumulate = sink {
+            // Prefix reads are capped at 64 MiB, but most prefixes are tiny. Reserve only
+            // one local maximum chunk up front to avoid allocating the whole cap for them.
+            result.reserveCapacity(Int(min(maxLength, UInt64(SMBSession.localReadChunkLimit))))
+        }
+        var cursor: UInt64 = 0
+        var remaining = maxLength
+        while remaining > 0 {
+            try Task.checkCancellation()
+            // The request length must come from the same calculation that encoded READ.
+            // Recomputing it here would race with other operations consuming/replenishing credits.
+            let read = try await session.readChunkReportingRequestedLength(
+                treeId: treeId,
+                fileId: fileId,
+                offset: cursor,
+                length: remaining
+            )
+            let chunk = read.data
+            if chunk.isEmpty { break }
+            let advanced = try SMBChunkedTransfer.advancedReadPosition(
+                cursor: cursor,
+                remaining: remaining,
+                receivedCount: chunk.count
+            )
+            try Task.checkCancellation()
+            switch sink {
+            case let .stream(progress, onChunk):
+                progress.markYielding()
+                try await session.invokeAsyncUserCallback(label: "read.onChunk") {
+                    try await onChunk(chunk)
+                }
+                try Task.checkCancellation()
+                progress.recordReceived(byteCount: chunk.count)
+            case .accumulate:
+                result.append(contentsOf: chunk)
+            }
+            cursor = advanced.cursor
+            remaining = advanced.remaining
+            // A short success is best-effort only; do not probe with another READ.
+            if UInt64(chunk.count) < UInt64(read.requestedLength) { break }
+        }
+        return result
+    }
+
+    /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    public static func makeDirectory(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil
+    ) async throws {
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: false, operationName: "MKDIR") { session, treeId in
+            let fileId = try await session.create(treeId: treeId, request: .makeDirectory(path: path))
+            try await session.closeCreatedHandle(treeId: treeId, fileId: fileId)
+        }
+    }
+
+    public static func makeDirectory(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        credentialProvider: SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+    ) async throws {
+        try await makeDirectory(
+            host: host,
+            port: port,
+            share: share,
+            path: path,
+            credential: try await credentialProvider(),
+            makeTransport: makeTransport
+        )
+    }
+
+    /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    public static func upload(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        data: [UInt8],
+        overwrite: Bool = true,
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
+    ) async throws {
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: false, operationName: "UPLOAD") { session, treeId in
+            let fileId = try await session.create(treeId: treeId, request: .upload(path: path, overwrite: overwrite))
+            do {
+                try await session.write(treeId: treeId, fileId: fileId, data: data, onProgress: onProgress)
+                try await session.flush(treeId: treeId, fileId: fileId)
+                await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            } catch {
+                await session.bestEffortClose(treeId: treeId, fileId: fileId)
+                throw error
+            }
+        }
+    }
+
+    /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    public static func upload(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        fileURL: URL,
+        overwrite: Bool = true,
+        resume: Bool = false,
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
+    ) async throws {
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: false, operationName: "UPLOAD") { session, treeId in
+            let clientSession = SMBClientSession(session: session, treeId: treeId)
+            try await clientSession.upload(path: path, fileURL: fileURL, overwrite: overwrite, resume: resume, onProgress: onProgress)
+        }
+    }
+
+    /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    public static func upload(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        fileURL: URL,
+        overwrite: Bool = true,
+        resume: Bool = false,
+        credentialProvider: SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() },
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
+    ) async throws {
+        try await upload(
+            host: host,
+            port: port,
+            share: share,
+            path: path,
+            fileURL: fileURL,
+            overwrite: overwrite,
+            resume: resume,
+            credential: try await credentialProvider(),
+            makeTransport: makeTransport,
+            onProgress: onProgress
+        )
+    }
+
+    public static func upload(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        data: [UInt8],
+        overwrite: Bool = true,
+        credentialProvider: SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+    ) async throws {
+        try await upload(
+            host: host,
+            port: port,
+            share: share,
+            path: path,
+            data: data,
+            overwrite: overwrite,
+            credential: try await credentialProvider(),
+            makeTransport: makeTransport
+        )
+    }
+
+    /// - Parameter resume: When true, skips files whose remote destination size already matches the local source
+    ///   size. Files that are missing or size-mismatched are uploaded with overwrite enabled. If both `resume`
+    ///   and `skipExisting` are true, `resume` takes precedence. This is size-based skip only, not byte-level
+    ///   partial-file resume.
+    /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    public static func uploadDirectory(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        localDirectory: URL,
+        overwrite: Bool = true,
+        continueOnError: Bool = false,
+        skipExisting: Bool = false,
+        resume: Bool = false,
+        dryRun: Bool = false,
+        include: [String] = [],
+        exclude: [String] = [],
+        perFileTimeout: Duration? = nil,
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil,
+        onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
+    ) async throws {
+        let failures = SMBRecursiveFailureCollector()
+        let actionReporter: SMBRecursiveActionReporter?
+        if onAction != nil {
+            actionReporter = SMBRecursiveActionReporter(label: "SMBee.session.upload-directory")
+        } else {
+            actionReporter = nil
+        }
+        try await uploadDirectoryRecursive(
+            host: host,
+            port: port,
+            share: share,
+            path: path,
+            localDirectory: localDirectory,
+            overwrite: overwrite,
+            continueOnError: continueOnError,
+            skipExisting: skipExisting,
+            resume: resume,
+            dryRun: dryRun,
+            include: include,
+            exclude: exclude,
+            perFileTimeout: perFileTimeout,
+            credential: credential,
+            timeout: timeout,
+            makeTransport: makeTransport,
+            failures: failures,
+            actionReporter: actionReporter,
+            onAction: onAction,
+            onProgress: onProgress,
+            depth: 0
+        )
+        try failures.throwIfNeeded()
+    }
+
+    private static func uploadDirectoryRecursive(
+        host: String,
+        port: UInt16,
+        share: String,
+        path: String,
+        localDirectory: URL,
+        overwrite: Bool,
+        continueOnError: Bool,
+        skipExisting: Bool,
+        resume: Bool,
+        dryRun: Bool,
+        include: [String],
+        exclude: [String],
+        perFileTimeout: Duration?,
+        credential: SMBCredential,
+        timeout: Duration?,
+        makeTransport: (@Sendable () -> SMBTransport)?,
+        failures: SMBRecursiveFailureCollector,
+        actionReporter: SMBRecursiveActionReporter?,
+        onAction: (@Sendable (SMBRecursiveAction) -> Void)?,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)?,
+        relativePath: String = "",
+        depth: Int
+    ) async throws {
+        try SMBPath.validateRecursionDepth(depth)
+        if !SMBPathSeparator.trimmingBoundarySeparators(path, kind: .smb).isEmpty {
+            if dryRun {
+                if let actionReporter {
+                    await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .mkdir, path: path))
+                }
+            } else {
+                do {
+                    let created = try await createDirectoryIfNeeded(
+                        host: host,
+                        port: port,
+                        share: share,
+                        path: path,
+                        credential: credential,
+                        timeout: timeout,
+                        makeTransport: makeTransport
+                    )
+                    if skipExisting && !resume && !created {
+                        if let actionReporter {
+                            await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: path))
+                        }
+                        return
+                    }
+                    if let actionReporter {
+                        await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .mkdir, path: path))
+                    }
+                }
+            }
+        }
+        let fileManager = FileManager.default
+        let contents = try fileManager.contentsOfDirectory(
+            at: localDirectory,
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+            options: []
+        ).sorted { $0.lastPathComponent < $1.lastPathComponent }
+        for localChild in contents {
+            try Task.checkCancellation()
+            let resourceValues = try localChild.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            if resourceValues.isSymbolicLink == true { continue }
+            let remoteChild = joinSMBPath(path, localChild.lastPathComponent)
+            let relativeChild = joinSMBPath(relativePath, localChild.lastPathComponent)
+            if recursiveEntryIsExcluded(name: localChild.lastPathComponent, relativePath: relativeChild, exclude: exclude) {
+                continue
+            }
+            if resourceValues.isDirectory == true {
+                do {
+                    try await uploadDirectoryRecursive(
+                        host: host,
+                        port: port,
+                        share: share,
+                        path: remoteChild,
+                        localDirectory: localChild,
+                        overwrite: overwrite,
+                        continueOnError: continueOnError,
+                        skipExisting: skipExisting,
+                        resume: resume,
+                        dryRun: dryRun,
+                        include: include,
+                        exclude: exclude,
+                        perFileTimeout: perFileTimeout,
+                        credential: credential,
+                        timeout: timeout,
+                        makeTransport: makeTransport,
+                        failures: failures,
+                        actionReporter: actionReporter,
+                        onAction: onAction,
+                        onProgress: onProgress,
+                        relativePath: relativeChild,
+                        depth: depth + 1
+                    )
+                } catch {
+                    guard continueOnError else { throw error }
+                    failures.record(path: remoteChild, error: error)
+                }
+            } else {
+                guard recursiveEntryIsIncluded(name: localChild.lastPathComponent, relativePath: relativeChild, include: include) else {
+                    continue
+                }
+                do {
+                    if resume {
+                        let localSize = try localFileSize(at: localChild, fileManager: fileManager)
+                        if try await remoteFileMatchesSize(
+                            host: host,
+                            port: port,
+                            share: share,
+                            path: remoteChild,
+                            size: localSize,
+                            credential: credential,
+                            timeout: timeout,
+                            makeTransport: makeTransport
+                        ) {
+                            if let actionReporter {
+                                await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: remoteChild))
+                            }
+                            continue
+                        }
+                    }
+                    if dryRun {
+                        if let actionReporter {
+                            await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .upload, path: remoteChild))
+                        }
+                    } else {
+                        try await SMBOperationDeadline.run(timeout: perFileTimeout) {
+                            try await upload(
+                                host: host,
+                                port: port,
+                                share: share,
+                                path: remoteChild,
+                                localFile: localChild,
+                                overwrite: resume ? true : overwrite,
+                                credential: credential,
+                                timeout: timeout,
+                                makeTransport: makeTransport,
+                                onProgress: onProgress
+                            )
+                        }
+                        if let actionReporter {
+                            await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .upload, path: remoteChild))
+                        }
+                    }
+                } catch SMBError.nameCollision where skipExisting && !resume {
+                    if let actionReporter {
+                        await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: remoteChild))
+                    }
+                } catch {
+                    guard continueOnError else { throw error }
+                    failures.record(path: remoteChild, error: error)
+                }
+            }
+        }
+    }
+
+    /// - Parameter resume: When true, skips files whose remote destination size already matches the local source
+    ///   size. Files that are missing or size-mismatched are uploaded with overwrite enabled. If both `resume`
+    ///   and `skipExisting` are true, `resume` takes precedence. This is size-based skip only, not byte-level
+    ///   partial-file resume.
+    /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    public static func uploadDirectory(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        localDirectory: URL,
+        overwrite: Bool = true,
+        continueOnError: Bool = false,
+        skipExisting: Bool = false,
+        resume: Bool = false,
+        dryRun: Bool = false,
+        include: [String] = [],
+        exclude: [String] = [],
+        perFileTimeout: Duration? = nil,
+        credentialProvider: SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() },
+        onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
+    ) async throws {
+        try await uploadDirectory(
+            host: host,
+            port: port,
+            share: share,
+            path: path,
+            localDirectory: localDirectory,
+            overwrite: overwrite,
+            continueOnError: continueOnError,
+            skipExisting: skipExisting,
+            resume: resume,
+            dryRun: dryRun,
+            include: include,
+            exclude: exclude,
+            perFileTimeout: perFileTimeout,
+            credential: try await credentialProvider(),
+            makeTransport: makeTransport,
+            onAction: onAction,
+            onProgress: onProgress
+        )
+    }
+
+    /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    public static func upload(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        localFile: URL,
+        overwrite: Bool = true,
+        resume: Bool = false,
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
+    ) async throws {
+        try await upload(
+            host: host,
+            port: port,
+            share: share,
+            path: path,
+            fileURL: localFile,
+            overwrite: overwrite,
+            resume: resume,
+            credential: credential,
+            timeout: timeout,
+            makeTransport: makeTransport,
+            onProgress: onProgress
+        )
+    }
+
+    /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    public static func upload(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        localFile: URL,
+        overwrite: Bool = true,
+        resume: Bool = false,
+        credentialProvider: SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() },
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
+    ) async throws {
+        try await upload(
+            host: host,
+            port: port,
+            share: share,
+            path: path,
+            localFile: localFile,
+            overwrite: overwrite,
+            resume: resume,
+            credential: try await credentialProvider(),
+            makeTransport: makeTransport,
+            onProgress: onProgress
+        )
+    }
+
+    /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    public static func copy(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        fromPath: String,
+        toPath: String,
+        overwrite: Bool = false,
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil
+    ) async throws {
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: false, operationName: "COPY") { session, treeId in
+            try await session.copyFile(treeId: treeId, fromPath: fromPath, toPath: toPath, overwrite: overwrite)
+        }
+    }
+
+    public static func copy(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        fromPath: String,
+        toPath: String,
+        overwrite: Bool = false,
+        credentialProvider: SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+    ) async throws {
+        try await copy(
+            host: host,
+            port: port,
+            share: share,
+            fromPath: fromPath,
+            toPath: toPath,
+            overwrite: overwrite,
+            credential: try await credentialProvider(),
+            makeTransport: makeTransport
+        )
+    }
+
+    /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    public static func copyDirectory(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        fromPath: String,
+        toPath: String,
+        overwrite: Bool = false,
+        continueOnError: Bool = false,
+        skipExisting: Bool = false,
+        dryRun: Bool = false,
+        include: [String] = [],
+        exclude: [String] = [],
+        perFileTimeout: Duration? = nil,
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil,
+        onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil
+    ) async throws {
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: false, operationName: "COPY") { session, treeId in
+            try SMBPath.validateDirectoryCopyTarget(fromPath: fromPath, toPath: toPath)
+            try await session.copyDirectory(
+                treeId: treeId,
+                fromPath: fromPath,
+                toPath: toPath,
+                overwrite: overwrite,
+                continueOnError: continueOnError,
+                skipExisting: skipExisting,
+                dryRun: dryRun,
+                include: include,
+                exclude: exclude,
+                perFileTimeout: perFileTimeout,
+                onAction: onAction
+            )
+        }
+    }
+
+    /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    public static func copyDirectory(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        fromPath: String,
+        toPath: String,
+        overwrite: Bool = false,
+        continueOnError: Bool = false,
+        skipExisting: Bool = false,
+        dryRun: Bool = false,
+        include: [String] = [],
+        exclude: [String] = [],
+        perFileTimeout: Duration? = nil,
+        credentialProvider: SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() },
+        onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil
+    ) async throws {
+        try await copyDirectory(
+            host: host,
+            port: port,
+            share: share,
+            fromPath: fromPath,
+            toPath: toPath,
+            overwrite: overwrite,
+            continueOnError: continueOnError,
+            skipExisting: skipExisting,
+            dryRun: dryRun,
+            include: include,
+            exclude: exclude,
+            perFileTimeout: perFileTimeout,
+            credential: try await credentialProvider(),
+            makeTransport: makeTransport,
+            onAction: onAction
+        )
+    }
+
+    /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    public static func updateMetadata(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        update: SMBFileMetadataUpdate,
+        directory: Bool = false,
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil
+    ) async throws {
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: false, operationName: "SET_METADATA") { session, treeId in
+            let fileId = try await session.create(treeId: treeId, request: .metadata(path: path, directory: directory))
+            do {
+                try await session.setBasicInfo(treeId: treeId, fileId: fileId, update: update)
+                await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            } catch {
+                await session.bestEffortClose(treeId: treeId, fileId: fileId)
+                throw error
+            }
+        }
+    }
+
+    public static func updateMetadata(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        update: SMBFileMetadataUpdate,
+        directory: Bool = false,
+        credentialProvider: SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+    ) async throws {
+        try await updateMetadata(
+            host: host,
+            port: port,
+            share: share,
+            path: path,
+            update: update,
+            directory: directory,
+            credential: try await credentialProvider(),
+            makeTransport: makeTransport
+        )
+    }
+
+    /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    public static func rename(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        fromPath: String,
+        toPath: String,
+        replaceIfExists: Bool = false,
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil
+    ) async throws {
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: false, operationName: "RENAME") { session, treeId in
+            let fileId = try await session.create(treeId: treeId, request: .rename(path: fromPath))
+            do {
+                try await session.rename(treeId: treeId, fileId: fileId, newPath: toPath, replaceIfExists: replaceIfExists)
+                await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            } catch {
+                await session.bestEffortClose(treeId: treeId, fileId: fileId)
+                throw error
+            }
+        }
+    }
+
+    public static func rename(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        fromPath: String,
+        toPath: String,
+        replaceIfExists: Bool = false,
+        credentialProvider: SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+    ) async throws {
+        try await rename(
+            host: host,
+            port: port,
+            share: share,
+            fromPath: fromPath,
+            toPath: toPath,
+            replaceIfExists: replaceIfExists,
+            credential: try await credentialProvider(),
+            makeTransport: makeTransport
+        )
+    }
+
+    /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    public static func delete(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        directory: Bool = false,
+        recursive: Bool = false,
+        continueOnError: Bool = false,
+        dryRun: Bool = false,
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil,
+        onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil
+    ) async throws {
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: false, operationName: "DELETE") { session, treeId in
+            if recursive {
+                try await session.deleteRecursively(
+                    treeId: treeId,
+                    path: path,
+                    directory: directory,
+                    continueOnError: continueOnError,
+                    dryRun: dryRun,
+                    onAction: onAction
+                )
+                return
+            }
+            if dryRun {
+                if let onAction {
+                    await session.invokeSyncUserCallback(label: "recursive.onAction") {
+                        onAction(SMBRecursiveAction(kind: .delete, path: path))
+                    }
+                }
+                return
+            }
+            try await session.deleteNonRecursive(treeId: treeId, path: path, directory: directory)
+        }
+    }
+
+    /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    public static func delete(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        directory: Bool = false,
+        recursive: Bool = false,
+        continueOnError: Bool = false,
+        dryRun: Bool = false,
+        credentialProvider: SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() },
+        onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil
+    ) async throws {
+        try await delete(
+            host: host,
+            port: port,
+            share: share,
+            path: path,
+            directory: directory,
+            recursive: recursive,
+            continueOnError: continueOnError,
+            dryRun: dryRun,
+            credential: try await credentialProvider(),
+            makeTransport: makeTransport,
+            onAction: onAction
+        )
+    }
+
+    @discardableResult
+    private static func createDirectoryIfNeeded(
+        host: String,
+        port: UInt16,
+        share: String,
+        path: String,
+        credential: SMBCredential,
+        timeout: Duration?,
+        makeTransport: (@Sendable () -> SMBTransport)?
+    ) async throws -> Bool {
+        do {
+            try await makeDirectory(
+                host: host,
+                port: port,
+                share: share,
+                path: path,
+                credential: credential,
+                timeout: timeout,
+                makeTransport: makeTransport
+            )
+            return true
+        } catch SMBError.nameCollision {
+            return false
+        }
+    }
+
+    private static func joinSMBPath(_ parent: String, _ child: String) -> String {
+        let trimmedParent = SMBPathSeparator.trimmingBoundarySeparators(parent, kind: .smb)
+        if trimmedParent.isEmpty { return child }
+        return "\(trimmedParent)\\\(child)"
+    }
+
+}
+
+extension Error {
+    var isSMBConnectionLoss: Bool {
+        guard let transportError = self as? SMBTransportError else { return false }
+        switch transportError {
+        case .connectionClosed, .socketFailure, .timedOut:
+            return true
+        case .invalidAddress:
+            return false
+        }
+    }
+}
+
+actor SMBDfsReferralCache {
+    struct Key: Hashable {
+        let host: String
+        let port: UInt16
+        let path: String
+        let credentialIdentity: String
+        // A referral fetched over a connection that did not meet a stricter policy must not
+        // answer a lookup made under that policy.
+        let securityPolicy: SMBSecurityPolicy
+
+        init(host: String, port: UInt16, path: String, credential: SMBCredential, securityPolicy: SMBSecurityPolicy) {
+            self.host = host.lowercased()
+            self.port = port
+            self.path = path.lowercased()
+            self.securityPolicy = securityPolicy
+            if credential.isAnonymous {
+                credentialIdentity = "anonymous"
+            } else {
+                let mechanism = credential.ntHash == nil ? "password" : "nt-hash"
+                credentialIdentity = "\(mechanism):\(credential.domain.lowercased()):\(credential.username.lowercased())"
+            }
+        }
+    }
+
+    private struct Entry {
+        let referral: SMBDfsReferralResult
+        let expiresAt: Date
+    }
+
+    private let maximumEntries: Int
+    private var entries: [Key: Entry] = [:]
+
+    init(maximumEntries: Int = 256) {
+        precondition(maximumEntries > 0)
+        self.maximumEntries = maximumEntries
+    }
+
+    func get(_ key: Key) -> SMBDfsReferralResult? {
+        guard let entry = entries[key] else { return nil }
+        guard entry.expiresAt > Date() else {
+            entries.removeValue(forKey: key)
+            return nil
+        }
+        return entry.referral
+    }
+
+    func put(_ referral: SMBDfsReferralResult, for key: Key, ttl: UInt32) {
+        let now = Date()
+        entries = entries.filter { $0.value.expiresAt > now }
+        if entries[key] == nil, entries.count >= maximumEntries,
+           let evictionKey = entries.min(by: { $0.value.expiresAt < $1.value.expiresAt })?.key {
+            entries.removeValue(forKey: evictionKey)
+        }
+        entries[key] = Entry(referral: referral, expiresAt: Date().addingTimeInterval(TimeInterval(ttl)))
+    }
+
+    var count: Int { entries.count }
+}

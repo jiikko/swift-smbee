@@ -1,0 +1,1514 @@
+import Foundation
+
+enum SMBClientCloseEvent: Sendable, Equatable {
+    case joinedExistingCleanup
+    case returnedWithoutJoining
+}
+
+public actor SMBClientSession {
+    // Keep writes comparable to reads; credit/negotiated limits still clamp this.
+    static let localWriteChunkLimit = 1024 * 1024
+    private static let closeSetupTimeout: Duration = .seconds(5)
+
+    // Both prefix APIs share this bound. readPrefix needs it because it retains the complete
+    // result. For withPrefixReadStream it keeps the prefix API from being used as an unbounded
+    // download (issues/070): prefix reads are for small heads (the obaket thumbnail consumer reads
+    // at most 4 MiB), and larger reads belong to withReadStream(range:). It does not bound how
+    // long the handle stays open — a slow onChunk or server does; only a caller deadline does.
+    static let maxPrefixReadLength: UInt64 = 64 * 1024 * 1024
+
+    /// Everything needed to rebuild a dropped connection for opt-in watch resubscribe.
+    /// Only sessions created via `connect(...)` carry this; `withTree`-derived sessions do not.
+    struct ReconnectInfo: Sendable {
+        let host: String
+        let port: UInt16
+        let share: String
+        let credentialProvider: SMBCredentialProvider
+        let makeTransport: @Sendable () -> SMBTransport
+        let requestTimeout: Duration?
+        let requestTimeoutSleeper: @Sendable (Duration) async throws -> Void
+        let securityPolicy: SMBSecurityPolicy
+    }
+
+    private struct ScopedTree: Sendable {
+        let session: SMBSession
+        let treeId: UInt32
+        let child: SMBClientTreeSession
+    }
+
+    private var session: SMBSession
+    private var treeId: UInt32
+    private let facadeOwner = SMBFacadeOwnerAllocator.make()
+    private var childTrees: [UUID: ScopedTree] = [:]
+    private var treeSetupSessions: [UUID: SMBSession] = [:]
+    private let reconnectInfo: ReconnectInfo?
+    private var keepAliveTask: Task<Void, Never>?
+    private var isClosed = false
+    private var closeTask: Task<Void, Never>?
+    private var closeSetupDeadlineTask: Task<Void, Never>?
+    private var closeSetupDrainWaiterID: UUID?
+    private var closeSetupDrainContinuation: CheckedContinuation<Void, Never>?
+    private var closeSetupDeadlineExpired = false
+    private let closeSetupDeadlineSleeper: @Sendable (Duration) async throws -> Void
+    private var sessionGeneration: UInt64 = 0
+    private var reconnectTask: Task<Void, Never>?
+    private var reconnectTaskID: UUID?
+    private var reconnectWaiters: [UUID: CheckedContinuation<Void, Error>] = [:]
+    private var reconnectCandidate: (taskID: UUID, session: SMBSession)?
+
+    init(
+        session: SMBSession,
+        treeId: UInt32,
+        reconnectInfo: ReconnectInfo? = nil,
+        closeSetupDeadlineSleeper: @escaping @Sendable (Duration) async throws -> Void = {
+            try await Task.sleep(for: $0)
+        }
+    ) {
+        self.session = session
+        self.treeId = treeId
+        self.reconnectInfo = reconnectInfo
+        self.closeSetupDeadlineSleeper = closeSetupDeadlineSleeper
+    }
+
+    func retainsAuthenticationCredentialForTesting() async -> Bool {
+        await session.retainsAuthenticationCredentialForTesting()
+    }
+
+    func wireSessionForTesting() -> SMBSession {
+        session
+    }
+
+    /// The dialect, signing and encryption of the current connection. After a reconnect this
+    /// describes the new connection, which is held to the same `SMBSecurityPolicy`.
+    public func negotiatedSecurity() async throws -> SMBNegotiatedSecurity {
+        try ensureOpen()
+        guard let security = await session.negotiatedSecurity() else {
+            throw SMBError.connectionLost(operation: "NEGOTIATED_SECURITY")
+        }
+        return security
+    }
+
+    func facadeOwnerForTesting() -> SMBFacadeOwner {
+        facadeOwner
+    }
+
+    func installSymbolicLinkReparsePointForTesting(path: String, target: String) async throws {
+        try ensureOpen()
+        let fileId = try await session.create(treeId: treeId, request: .setReparsePoint(path: path))
+        do {
+            try await session.setSymbolicLinkReparsePoint(
+                treeId: treeId,
+                fileId: fileId,
+                target: target
+            )
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+        } catch {
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            throw error
+        }
+    }
+
+    /// Tear down the current connection and establish a fresh session + tree from the
+    /// stored reconnect info. Throws `SMBError.connectionLost` if this session was not
+    /// created with reconnect support.
+    private func reconnect(
+        expectedGeneration: UInt64,
+        onRequest: (@Sendable () -> Void)? = nil
+    ) async throws {
+        onRequest?()
+        guard !isClosed else {
+            throw SMBError.connectionLost(operation: "RECONNECT")
+        }
+        guard expectedGeneration == sessionGeneration else { return }
+        let waiterID = UUID()
+        try await withTaskCancellationHandler(operation: {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                guard !Task.isCancelled else {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                guard !isClosed else {
+                    continuation.resume(throwing: SMBError.connectionLost(operation: "RECONNECT"))
+                    return
+                }
+                guard expectedGeneration == sessionGeneration else {
+                    continuation.resume()
+                    return
+                }
+                reconnectWaiters[waiterID] = continuation
+                guard reconnectTask == nil else { return }
+                let taskID = UUID()
+                reconnectTaskID = taskID
+                reconnectTask = Task {
+                    do {
+                        try await self.performReconnect(taskID: taskID)
+                        self.finishReconnect(taskID: taskID, result: .success(()))
+                    } catch {
+                        self.finishReconnect(taskID: taskID, result: .failure(error))
+                    }
+                }
+            }
+        }, onCancel: {
+            Task { await self.cancelReconnectWaiter(waiterID) }
+        })
+    }
+
+    /// Test entry point keeps deterministic concurrency tests on the same reconnect path.
+    func reconnectForTesting(onRequest: @escaping @Sendable () -> Void) async throws {
+        try await reconnect(expectedGeneration: sessionGeneration, onRequest: onRequest)
+    }
+
+    func reconnectTaskForTesting() -> Task<Void, Never>? {
+        reconnectTask
+    }
+
+    func treeSetupCountForTesting() -> Int {
+        treeSetupSessions.count
+    }
+
+    private func performReconnect(taskID: UUID) async throws {
+        guard !isClosed else {
+            throw SMBError.connectionLost(operation: "RECONNECT")
+        }
+        guard let info = reconnectInfo else {
+            throw SMBError.connectionLost(operation: "RECONNECT")
+        }
+        let oldSession = session
+        await oldSession.closeTransportAndWait(cause: "reconnect_old_session")
+        try Task.checkCancellation()
+        guard !isClosed else {
+            throw SMBError.connectionLost(operation: "RECONNECT")
+        }
+        let credential = try await info.credentialProvider()
+        try Task.checkCancellation()
+        guard !isClosed else {
+            throw SMBError.connectionLost(operation: "RECONNECT")
+        }
+        let newSession = SMBSession(
+            host: info.host,
+            port: info.port,
+            credential: credential,
+            transport: info.makeTransport(),
+            securityPolicy: info.securityPolicy,
+            requestTimeout: info.requestTimeout,
+            requestTimeoutSleeper: info.requestTimeoutSleeper
+        )
+        reconnectCandidate = (taskID, newSession)
+        do {
+            try await newSession.connect()
+            try Task.checkCancellation()
+            guard !isClosed else {
+                throw SMBError.connectionLost(operation: "RECONNECT")
+            }
+            let newTreeId = try await newSession.treeConnect(share: info.share)
+            try Task.checkCancellation()
+            guard !isClosed else {
+                throw SMBError.connectionLost(operation: "RECONNECT")
+            }
+            session = newSession
+            treeId = newTreeId
+            sessionGeneration &+= 1
+            reconnectCandidate = nil
+        } catch {
+            await newSession.closeTransportAndWait(cause: "reconnect_new_session", diagnosticError: error)
+            if reconnectCandidate?.taskID == taskID {
+                reconnectCandidate = nil
+            }
+            throw error
+        }
+    }
+
+    private func finishReconnect(taskID: UUID, result: Result<Void, Error>) {
+        guard reconnectTaskID == taskID else { return }
+        reconnectTask = nil
+        reconnectTaskID = nil
+        if reconnectCandidate?.taskID == taskID {
+            reconnectCandidate = nil
+        }
+        let waiters = Array(reconnectWaiters.values)
+        reconnectWaiters.removeAll()
+        waiters.forEach { $0.resume(with: result) }
+    }
+
+    private func cancelReconnectWaiter(_ waiterID: UUID) async {
+        guard let continuation = reconnectWaiters.removeValue(forKey: waiterID) else { return }
+        continuation.resume(throwing: CancellationError())
+        guard reconnectWaiters.isEmpty, let taskID = reconnectTaskID else { return }
+        let candidate = reconnectCandidate?.taskID == taskID ? reconnectCandidate?.session : nil
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        reconnectTaskID = nil
+        reconnectCandidate = nil
+        if let candidate {
+            await candidate.closeTransportAndWait(cause: "reconnect_cancelled")
+        }
+    }
+
+    public func close() async {
+        await close(onEvent: nil)
+    }
+
+    func closeForTesting(onEvent: @escaping @Sendable (SMBClientCloseEvent) -> Void) async {
+        await close(onEvent: onEvent)
+    }
+
+    private func close(onEvent: (@Sendable (SMBClientCloseEvent) -> Void)?) async {
+        if let closeTask {
+            guard !SMBOperationTaskContext.hasActiveLease() else {
+                onEvent?(.returnedWithoutJoining)
+                return
+            }
+            onEvent?(.joinedExistingCleanup)
+            await closeTask.value
+            return
+        }
+        guard !isClosed else {
+            onEvent?(.returnedWithoutJoining)
+            return
+        }
+
+        isClosed = true
+        let closingSession = session
+        let closingTreeId = treeId
+        let closingChildren = Array(childTrees.values)
+        let waiters = Array(reconnectWaiters.values)
+        reconnectWaiters.removeAll()
+        waiters.forEach { $0.resume(throwing: SMBError.connectionLost(operation: "RECONNECT")) }
+        let candidateSession = reconnectCandidate?.session
+        self.reconnectCandidate = nil
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        reconnectTaskID = nil
+        let keepAliveTask = self.keepAliveTask
+        self.keepAliveTask = nil
+        keepAliveTask?.cancel()
+
+        await closingSession.registerFacade(owner: facadeOwner)
+        for child in closingChildren {
+            await child.child.prepareCloseIntentIfMatching(
+                session: child.session,
+                treeId: child.treeId
+            )
+        }
+        let task = Task {
+            let disposition = await closingSession.closeFacade(
+                owner: facadeOwner,
+                joinEvenInsideLease: true,
+                sessionCloseBarrierDeadline: true
+            ) {
+                await self.performClose(
+                    session: closingSession,
+                    treeId: closingTreeId,
+                    candidateSession: candidateSession,
+                    keepAliveTask: keepAliveTask
+                )
+                return .success
+            }
+            if case .joined(.failed) = disposition {
+                await closingSession.closeTransportAndWait(
+                    cause: "client_close_operation_barrier_timeout",
+                    diagnosticError: SMBTransportError.timedOut
+                )
+            }
+        }
+        closeTask = task
+        guard !SMBOperationTaskContext.hasActiveLease() else {
+            onEvent?(.returnedWithoutJoining)
+            return
+        }
+        await task.value
+    }
+
+    private func performClose(
+        session closingSession: SMBSession,
+        treeId closingTreeId: UInt32,
+        candidateSession: SMBSession?,
+        keepAliveTask: Task<Void, Never>?
+    ) async {
+        if let candidateSession {
+            await candidateSession.closeTransportAndWait(cause: "client_close_during_reconnect")
+        }
+        await waitForTreeSetupsOrCloseDeadline()
+        await keepAliveTask?.value
+        let cancelledRequestsDrained = await closingSession.drainCancelledRequestsBeforeDisconnect()
+
+        let children = Array(childTrees.values)
+        childTrees.removeAll()
+        for child in children {
+            await child.child.closeIfMatching(session: child.session, treeId: child.treeId)
+        }
+        guard cancelledRequestsDrained else { return }
+        await closingSession.disconnect(treeId: closingTreeId)
+    }
+
+    private func waitForTreeSetupsOrCloseDeadline() async {
+        guard !treeSetupSessions.isEmpty else { return }
+        let waiterID = UUID()
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            closeSetupDrainWaiterID = waiterID
+            closeSetupDrainContinuation = continuation
+            closeSetupDeadlineTask = Task {
+                do {
+                    try await self.closeSetupDeadlineSleeper(Self.closeSetupTimeout)
+                } catch {
+                    guard !Task.isCancelled else { return }
+                }
+                await self.closeTreeSetupDeadlineDidFire(waiterID: waiterID)
+            }
+        }
+    }
+
+    private func closeTreeSetupDeadlineDidFire(waiterID: UUID) async {
+        guard closeSetupDrainWaiterID == waiterID,
+              let continuation = closeSetupDrainContinuation
+        else {
+            return
+        }
+        closeSetupDrainWaiterID = nil
+        closeSetupDrainContinuation = nil
+        closeSetupDeadlineTask = nil
+        closeSetupDeadlineExpired = true
+        let setupSessions = Array(treeSetupSessions.values)
+        for setupSession in setupSessions {
+            await setupSession.closeTransport(cause: "client_close_tree_setup_deadline")
+        }
+        continuation.resume()
+    }
+
+    private func finishTreeSetup(_ setupID: UUID) {
+        treeSetupSessions[setupID] = nil
+        guard treeSetupSessions.isEmpty,
+              let continuation = closeSetupDrainContinuation
+        else {
+            return
+        }
+        closeSetupDrainWaiterID = nil
+        closeSetupDrainContinuation = nil
+        closeSetupDeadlineTask?.cancel()
+        closeSetupDeadlineTask = nil
+        continuation.resume()
+    }
+
+    public func echo() async throws {
+        try ensureOpen()
+        try await session.echo()
+    }
+
+    /// Hold an SMB2 byte-range lock on `path` while `body` runs.
+    ///
+    /// The lock is taken on a dedicated open handle and released (UNLOCK + CLOSE) when `body`
+    /// returns or throws. SMB byte-range locks are per-open-handle: an exclusive lock taken here
+    /// also blocks this session's own read/write operations on the locked range, because those
+    /// operations open their own handles. Use `shared: true` to coordinate readers.
+    ///
+    /// - Parameters:
+    ///   - offset: Byte offset of the locked range.
+    ///   - length: Byte length of the locked range.
+    ///   - shared: `true` for a shared (read) lock, `false` for an exclusive lock.
+    ///   - failImmediately: `true` to fail with `SMBError.lockConflict` instead of blocking
+    ///     when the range is already locked by another open.
+    public func withFileLock<T: Sendable>(
+        path: String,
+        offset: UInt64,
+        length: UInt64,
+        shared: Bool = false,
+        failImmediately: Bool = true,
+        _ body: @Sendable () async throws -> T
+    ) async throws -> T {
+        try ensureOpen()
+        let fileId = try await session.create(treeId: treeId, request: .byteRangeLock(path: path))
+        do {
+            try await session.lock(
+                treeId: treeId,
+                fileId: fileId,
+                elements: [.lock(offset: offset, length: length, shared: shared, failImmediately: failImmediately)]
+            )
+        } catch {
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            throw error
+        }
+        do {
+            let result = try await body()
+            try? await session.lock(treeId: treeId, fileId: fileId, elements: [.unlock(offset: offset, length: length)])
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            return result
+        } catch {
+            try? await session.lock(treeId: treeId, fileId: fileId, elements: [.unlock(offset: offset, length: length)])
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            throw error
+        }
+    }
+
+    /// Start sending periodic authenticated SMB2 ECHO requests for this persistent session.
+    /// If an ECHO fails, the underlying transport is closed and the keepalive loop stops.
+    public func startKeepAlive(interval: Duration = .seconds(60)) throws {
+        try ensureOpen()
+        guard interval > .zero, interval <= .seconds(7 * 24 * 60 * 60) else {
+            throw SMBCodecError.invalidValue("keep-alive interval must be greater than zero and at most 7 days")
+        }
+        keepAliveTask?.cancel()
+        let session = session
+        keepAliveTask = Task {
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: interval)
+                    try Task.checkCancellation()
+                    try await session.echo()
+                } catch is CancellationError {
+                    break
+                } catch {
+                    await session.closeTransportAndWait(cause: "keepalive_echo", diagnosticError: error)
+                    break
+                }
+            }
+        }
+    }
+
+    /// Stop the periodic keepalive task if one is active.
+    public func stopKeepAlive() {
+        keepAliveTask?.cancel()
+        keepAliveTask = nil
+    }
+
+    public func withTree<T: Sendable>(
+        share: String,
+        operation: @Sendable (SMBClientTreeSession) async throws -> T
+    ) async throws -> T {
+        try ensureOpen()
+        let setupID = UUID()
+        let setupSession = session
+        treeSetupSessions[setupID] = setupSession
+        let childTreeId: UInt32
+        do {
+            childTreeId = try await setupSession.treeConnect(share: share)
+        } catch {
+            finishTreeSetup(setupID)
+            throw error
+        }
+        guard !(isClosed && closeSetupDeadlineExpired) else {
+            finishTreeSetup(setupID)
+            throw SMBError.connectionLost(operation: "SESSION")
+        }
+        guard let childIdentity = await setupSession.treeIdentity(treeId: childTreeId) else {
+            finishTreeSetup(setupID)
+            throw SMBError.protocolError("TREE_CONNECT did not publish its Tree identity")
+        }
+        let childOwner = SMBFacadeOwnerAllocator.make()
+        await setupSession.registerFacade(owner: facadeOwner)
+        await setupSession.registerFacade(owner: childOwner, parent: facadeOwner)
+        let child = SMBClientTreeSession(
+            session: setupSession,
+            treeId: childTreeId,
+            treeIdentity: childIdentity,
+            facadeOwner: childOwner
+        )
+        let childID = UUID()
+        // The child retains the exact wire session and TreeId that TREE_CONNECT returned, so
+        // close cannot accidentally apply a stale TreeId to a replacement reconnect session.
+        childTrees[childID] = ScopedTree(session: setupSession, treeId: childTreeId, child: child)
+        finishTreeSetup(setupID)
+        guard !isClosed else {
+            throw SMBError.connectionLost(operation: "SESSION")
+        }
+        guard let parentLease = await setupSession.acquireOperationLease(owner: facadeOwner, tree: nil) else {
+            let cleanup = await child.closeReporting(joinEvenInsideLease: true)
+            childTrees[childID] = nil
+            await setupSession.retireFacade(owner: childOwner)
+            if case .failed(let reason) = cleanup {
+                throw SMBError.cleanupFailed(resource: .tree(treeId: childTreeId), underlying: reason)
+            }
+            throw SMBError.treeUnavailable(treeId: childTreeId, operation: "withTree")
+        }
+        guard let childLease = await setupSession.acquireOperationLease(owner: childOwner, tree: childIdentity) else {
+            await setupSession.releaseOperationLease(parentLease)
+            let cleanup = await child.closeReporting(joinEvenInsideLease: true)
+            childTrees[childID] = nil
+            await setupSession.retireFacade(owner: childOwner)
+            if case .failed(let reason) = cleanup {
+                throw SMBError.cleanupFailed(resource: .tree(treeId: childTreeId), underlying: reason)
+            }
+            throw SMBError.treeUnavailable(treeId: childTreeId, operation: "withTree")
+        }
+
+        let bodyResult: Result<T, Error> = await SMBOperationTaskContext.withLease(parentLease) {
+            await SMBOperationTaskContext.withLease(childLease) {
+                do { return .success(try await operation(child)) } catch { return .failure(error) }
+            }
+        }
+        await setupSession.releaseOperationLease(childLease)
+        await setupSession.releaseOperationLease(parentLease)
+        let cleanup = await child.closeReporting(joinEvenInsideLease: true)
+        childTrees[childID] = nil
+        await setupSession.retireFacade(owner: childOwner)
+        if let operationContext = SMBOperationDeadline.operationContext,
+           Task.isCancelled,
+           operationContext.now() >= operationContext.deadline {
+            throw SMBTransportError.timedOut
+        }
+        switch bodyResult {
+        case .failure(let bodyError):
+            throw bodyError
+        case .success(let value):
+            if Task.isCancelled { throw CancellationError() }
+            if case .failed(let reason) = cleanup {
+                throw SMBError.cleanupFailed(resource: .tree(treeId: childTreeId), underlying: reason)
+            }
+            return value
+        }
+    }
+
+    /// Enumerate shares over IPC$ using this authenticated session.
+    ///
+    /// The temporary IPC$ tree is disconnected when enumeration completes; the
+    /// session's original tree remains usable for subsequent operations.
+    public func listShares() async throws -> [SMBShareInfo] {
+        try await withTree(share: "IPC$") { tree in
+            try await tree.listShares()
+        }
+    }
+
+    /// Resolve DFS referral metadata through a scoped DFS-root tree on this session.
+    public func dfsReferral(share: String, path: String) async throws -> SMBDfsReferralResult {
+        try await withTree(share: share) { tree in
+            try await tree.dfsReferral(path: path)
+        }
+    }
+
+    public func list(path: String = "") async throws -> [SMBDirectoryEntry] {
+        let collector = SMBDirectoryEntryCollector()
+        try await withDirectoryStream(path: path) { entry in
+            collector.append(entry)
+        }
+        return collector.entries
+    }
+
+    /// Resolve the server-side directory entry for `path` by querying its parent
+    /// directory with the leaf name as the QUERY_DIRECTORY search pattern.
+    ///
+    /// On case-insensitive (case-preserving) shares — the Windows / macOS / Samba
+    /// default — the server matches the pattern case-insensitively and returns the
+    /// entry under its **canonical (case-preserved) name**. This is the cheap
+    /// (single round-trip, no full listing) way to recover the canonical name after
+    /// a write that was issued with a differently-cased path; `SMBFileStat` and the
+    /// SMB2 CREATE response do not carry it.
+    ///
+    /// Only `SMBClientSession` provides this: the caller that needs canonical names
+    /// (obaket's SMB adapter, issue 505) drives every write through a persistent
+    /// session, and `SMBClientTreeSession` exists for scoped one-off trees (IPC$
+    /// share enumeration, DFS referral) that never write. Add the tree-session
+    /// counterpart when a consumer actually writes through a scoped tree.
+    ///
+    /// **The parent is enumerated in full and matched client-side.** Using the leaf
+    /// as a QUERY_DIRECTORY search pattern would be cheaper, but the match is
+    /// performed by the *server* and MS-SMB2 does not specify its semantics: macOS
+    /// shares answer a `report.txt` pattern with an entry whose FileName is the
+    /// requested spelling rather than the stored `Report.TXT` (measured 2026-08-19
+    /// against a real share), which silently defeats the entire purpose of this
+    /// call. Only a client-side comparison against the enumerated names is
+    /// trustworthy across servers.
+    ///
+    /// Returns nil for the share root (no leaf to resolve) and when no entry
+    /// matches. Names are compared byte-for-byte first, then by canonical equivalence, then
+    /// case-insensitively within the same Unicode normalization form, then case- and
+    /// normalization-insensitively.
+    public func directoryEntry(matching path: String) async throws -> SMBDirectoryEntry? {
+        try ensureOpen()
+        let components = SMBPathSeparator.split(path, kind: .smb)
+        guard let leaf = components.last else { return nil }
+        guard !components.contains("."), !components.contains("..") else {
+            throw SMBCodecError.invalidValue("SMB path must not contain . or .. components")
+        }
+        let parent = components.dropLast().joined(separator: "/")
+        return try await directoryEntry(inParent: parent, leaf: leaf)
+    }
+
+    private func directoryEntry(inParent parent: String, leaf: String) async throws -> SMBDirectoryEntry? {
+        let fileId = try await session.create(treeId: treeId, path: parent, directory: true)
+        do {
+            let collector = SMBDirectoryEntryCollector()
+            try await session.queryDirectory(treeId: treeId, fileId: fileId) { entry in
+                collector.append(entry)
+            }
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            return SMBDirectoryEntrySelection.entry(matching: leaf, from: collector.entries)
+        } catch {
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            throw error
+        }
+    }
+
+    /// - Parameter onEntry: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    public func withDirectoryStream(
+        path: String = "",
+        onEntry: @escaping @Sendable (SMBDirectoryEntry) async throws -> Void
+    ) async throws {
+        try ensureOpen()
+        let fileId = try await session.create(treeId: treeId, path: path, directory: true)
+        do {
+            try await session.queryDirectory(treeId: treeId, fileId: fileId, onEntry: onEntry)
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+        } catch {
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            throw error
+        }
+    }
+
+    /// Watch `path` for changes, delivering each event to `onChange` until the task is
+    /// cancelled.
+    ///
+    /// A finite receive timeout on this session's POSIX transport also applies while the
+    /// reader waits for a long-poll CHANGE_NOTIFY response. If no data arrives before that
+    /// timeout, the receive failure closes the session and affects its other operations.
+    /// Use a dedicated watch session created with `timeout: nil` to avoid this; ordinary
+    /// requests on a separate session remain bounded by `requestTimeout`. See
+    /// <doc:SessionsAndTrees> for transport selection details.
+    ///
+    /// - Parameter autoReconnect: when true and this session was created via `connect(...)`,
+    ///   a dropped connection (transport failure / connection lost) triggers a reconnect and
+    ///   the watch resubscribes, rather than propagating the error. Because CHANGE_NOTIFY only
+    ///   reports changes while a subscription is registered, events that occur during the
+    ///   reconnect gap are missed; a `.overflow` (full rescan) event is delivered after each
+    ///   successful resubscribe so callers can reconcile. Cancellation and non-connection
+    ///   errors always propagate.
+    /// - Parameter maxReconnectAttempts: consecutive reconnect failures tolerated before the
+    ///   last error propagates. Reset to zero after any successful resubscribe.
+    /// - Parameter onChange: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    public func withChangeNotifications(
+        path: String = "",
+        filter: SMBChangeNotifyFilter = .default,
+        watchTree: Bool = false,
+        autoReconnect: Bool = false,
+        maxReconnectAttempts: Int = 5,
+        onChange: @escaping @Sendable (SMBChangeNotifyEvent) async throws -> Void
+    ) async throws {
+        try ensureOpen()
+        var reconnectAttempts = 0
+        while true {
+            guard !isClosed else { return }
+            try Task.checkCancellation()
+            let watchedSession = session
+            let watchedTreeId = treeId
+            let watchedGeneration = sessionGeneration
+            do {
+                let fileId = try await watchedSession.create(
+                    treeId: watchedTreeId,
+                    request: .changeNotify(path: path)
+                )
+                guard !isClosed else {
+                    await watchedSession.bestEffortClose(treeId: watchedTreeId, fileId: fileId)
+                    return
+                }
+                do {
+                    try await watchedSession.changeNotify(
+                        treeId: watchedTreeId,
+                        fileId: fileId,
+                        filter: filter,
+                        watchTree: watchTree,
+                        shouldContinue: { await self.isWatchingOpen() },
+                        onChange: onChange
+                    )
+                    await watchedSession.bestEffortClose(treeId: watchedTreeId, fileId: fileId)
+                    return
+                } catch {
+                    await watchedSession.bestEffortClose(treeId: watchedTreeId, fileId: fileId)
+                    throw error
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                guard !isClosed else { return }
+                guard autoReconnect, reconnectInfo != nil, Self.isReconnectable(error) else {
+                    throw error
+                }
+                try Task.checkCancellation()
+                do {
+                    try await reconnect(expectedGeneration: watchedGeneration)
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    guard !isClosed else { return }
+                    reconnectAttempts += 1
+                    if reconnectAttempts >= maxReconnectAttempts {
+                        throw error
+                    }
+                    continue
+                }
+                guard !isClosed else { return }
+                reconnectAttempts = 0
+                // The subscription lapsed during the reconnect; signal a full rescan before
+                // resubscribing so the caller can reconcile any changes missed in the gap.
+                try await session.invokeAsyncUserCallback(label: "watch.onChange.overflow") {
+                    try await onChange(.overflow)
+                }
+            }
+        }
+    }
+
+    /// Connection-loss errors that justify a watch reconnect (vs. propagating).
+    private static func isReconnectable(_ error: Error) -> Bool {
+        switch error {
+        case SMBError.connectionLost, SMBError.transport, SMBError.networkNameDeleted:
+            return true
+        case SMBTransportError.connectionClosed, SMBTransportError.timedOut:
+            return true
+        case SMBTransportError.socketFailure:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func isWatchingOpen() -> Bool {
+        !isClosed
+    }
+
+    public func stat(path: String) async throws -> SMBFileStat {
+        try ensureOpen()
+        let fileId = try await session.createForMetadata(treeId: treeId, path: path)
+        do {
+            let stat = try await session.queryInfo(treeId: treeId, fileId: fileId)
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            return stat
+        } catch {
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            throw error
+        }
+    }
+
+    public func readlink(path: String) async throws -> SMBReparsePoint {
+        try ensureOpen()
+        let fileId = try await session.create(treeId: treeId, request: .reparsePoint(path: path))
+        do {
+            let reparsePoint = try await session.reparsePoint(treeId: treeId, fileId: fileId)
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            return reparsePoint
+        } catch {
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            throw error
+        }
+    }
+
+    public func securityInfo(path: String) async throws -> SMBSecurityInfo {
+        try ensureOpen()
+        let fileId = try await session.create(treeId: treeId, request: .querySecurity(path: path))
+        do {
+            let info = try await session.querySecurityInfo(treeId: treeId, fileId: fileId)
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            return info
+        } catch {
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            throw error
+        }
+    }
+
+    public func setSecurityInfo(path: String, dacl: [SMBAccessControlEntry], force: Bool = false) async throws {
+        try await setSecurityInfo(path: path, ownerSID: nil, groupSID: nil, dacl: dacl, force: force)
+    }
+
+    /// Write the provided security descriptor components. Non-nil components are set
+    /// (AdditionalInformation OWNER/GROUP/DACL bits); nil components are left untouched
+    /// by the server. Setting owner/group requires WRITE_OWNER access on the open and,
+    /// for arbitrary owners, server-side privilege — setting the caller's own SID is the
+    /// portable case. SACL is intentionally unsupported (requires SeSecurityPrivilege).
+    public func setSecurityInfo(
+        path: String,
+        ownerSID: String?,
+        groupSID: String?,
+        dacl: [SMBAccessControlEntry]?,
+        force: Bool = false
+    ) async throws {
+        try ensureOpen()
+        if let dacl {
+            try SMB2SetInfo.validateWritableDACL(dacl, force: force)
+        }
+        let includeOwner = ownerSID != nil || groupSID != nil
+        let fileId = try await session.create(treeId: treeId, request: .setSecurity(path: path, includeOwner: includeOwner))
+        do {
+            try await session.setSecurityInfo(
+                treeId: treeId,
+                fileId: fileId,
+                ownerSID: ownerSID,
+                groupSID: groupSID,
+                dacl: dacl,
+                force: force
+            )
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+        } catch {
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            throw error
+        }
+    }
+
+    /// Mark `path` as a sparse file (FSCTL_SET_SPARSE). Idempotent on servers that
+    /// already treat the file as sparse.
+    public func setSparse(path: String, sparse: Bool = true) async throws {
+        try ensureOpen()
+        let fileId = try await session.create(treeId: treeId, request: .sparse(path: path))
+        do {
+            try await session.setSparse(treeId: treeId, fileId: fileId, sparse: sparse)
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+        } catch {
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            throw error
+        }
+    }
+
+    /// Zero (punch a hole in) `[offset, offset+length)` via FSCTL_SET_ZERO_DATA. On a sparse
+    /// file this deallocates whole clusters; otherwise it writes zeroes. Call `setSparse`
+    /// first to reclaim space.
+    public func zeroRange(path: String, offset: UInt64, length: UInt64) async throws {
+        try ensureOpen()
+        let fileId = try await session.create(treeId: treeId, request: .sparse(path: path))
+        do {
+            try await session.setZeroData(treeId: treeId, fileId: fileId, offset: offset, length: length)
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+        } catch {
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            throw error
+        }
+    }
+
+    /// Query the allocated (non-hole) byte ranges within `[offset, offset+length)` via
+    /// FSCTL_QUERY_ALLOCATED_RANGES. An empty result means the region is fully sparse.
+    public func allocatedRanges(path: String, offset: UInt64 = 0, length: UInt64) async throws -> [SMBAllocatedRange] {
+        try ensureOpen()
+        let fileId = try await session.create(treeId: treeId, request: .sparse(path: path))
+        do {
+            let ranges = try await session.queryAllocatedRanges(treeId: treeId, fileId: fileId, offset: offset, length: length)
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            return ranges
+        } catch {
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            throw error
+        }
+    }
+
+    public func volumeInfo() async throws -> SMBVolumeInfo {
+        try ensureOpen()
+        let fileId = try await session.create(treeId: treeId, path: "", directory: true)
+        do {
+            let info = try await session.volumeInfo(treeId: treeId, fileId: fileId)
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            return info
+        } catch {
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            throw error
+        }
+    }
+
+    /// - Parameter knownSize: `withReadStream(path:range:knownSize:...)` と同じ意味
+    ///   (渡すと QUERY_INFO を送らない)。
+    /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    public func read(
+        path: String,
+        range: SMBReadRange? = nil,
+        knownSize: UInt64? = nil,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
+    ) async throws -> [UInt8] {
+        try ensureOpen()
+        let fileId = try await session.create(treeId: treeId, path: path, directory: false)
+        let progress = SMBReadStreamProgress()
+        do {
+            let size = try await resolvedSize(knownSize: knownSize, fileId: fileId)
+            let (start, requested) = try readBounds(size: size, range: range, sizeIsCallerProvided: knownSize != nil)
+            let data = try await SMBClient.readAll(
+                session: session,
+                treeId: treeId,
+                fileId: fileId,
+                offset: start,
+                length: requested,
+                progress: progress,
+                onProgress: onProgress
+            )
+            guard UInt64(data.count) == requested else {
+                throw SMBCodecError.invalidValue("short SMB read: expected \(requested) bytes, got \(data.count)")
+            }
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            await progress.finishProgressNotifications()
+            return data
+        } catch {
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            await progress.finishProgressNotifications()
+            throw error
+        }
+    }
+
+    /// - Parameter knownSize: 呼び出し側が既に知っているファイルサイズ。渡すと EOF
+    ///   クランプのための **QUERY_INFO を送らない** (往復 1 回の削減)。listing で size を
+    ///   得ている consumer が、同一ファイルを複数の range に分けて読むときに効く
+    ///   (`issues/067` の「動画 range read profile」)。値が実サイズより大きい場合は
+    ///   short read として loud に失敗する (`resolvedSize` の doc 参照)。
+    /// - Parameter operationTimeout: Deadline from CREATE through all READs and CLOSE.
+    /// - Parameter onChunk: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    public nonisolated func withReadStream(
+        path: String,
+        range: SMBReadRange? = nil,
+        knownSize: UInt64? = nil,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil,
+        operationTimeout: Duration? = nil,
+        onChunk: @escaping @Sendable ([UInt8]) async throws -> Void
+    ) async throws {
+        let progress = SMBReadStreamProgress()
+        try await SMBOperationDeadline.run(timeout: operationTimeout) {
+            do {
+                try await self.withReadStreamCore(
+                    path: path,
+                    range: range,
+                    knownSize: knownSize,
+                    onProgress: onProgress,
+                    progress: progress,
+                    onChunk: onChunk
+                )
+            } catch {
+                await progress.finishProgressNotifications()
+                throw error
+            }
+            await progress.finishProgressNotifications()
+        }
+    }
+
+    private func withReadStreamCore(
+        path: String,
+        range: SMBReadRange?,
+        knownSize: UInt64?,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)?,
+        progress: SMBReadStreamProgress,
+        onChunkIsUserCallback: Bool = true,
+        onChunk: @escaping @Sendable ([UInt8]) async throws -> Void
+    ) async throws {
+        try ensureOpen()
+        try Task.checkCancellation()
+        let fileId = try await session.create(treeId: treeId, path: path, directory: false)
+        do {
+            let size = try await resolvedSize(knownSize: knownSize, fileId: fileId)
+            let (start, requested) = try readBounds(size: size, range: range, sizeIsCallerProvided: knownSize != nil)
+            try await SMBClient.streamRead(
+                session: session,
+                treeId: treeId,
+                fileId: fileId,
+                offset: start,
+                length: requested,
+                progress: progress,
+                onProgress: onProgress,
+                onChunkIsUserCallback: onChunkIsUserCallback,
+                onChunk: onChunk
+            )
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+        } catch {
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            if progress.startedYielding, error.isSMBConnectionLoss {
+                throw SMBError.connectionLost(operation: "READ")
+            }
+            throw error
+        }
+    }
+
+    /// Read up to `maxLength` bytes from offset zero without issuing QUERY_INFO.
+    ///
+    /// A short success is treated as a best-effort EOF indication: it is not proof of the
+    /// file size, but it ends this operation immediately and returns the bytes received.
+    /// This API is intentionally session-only for now; the static facade and provider
+    /// overloads are omitted because consumers use a persistent `SMBClientSession`.
+    /// No `onProgress` is accepted because `maxLength` is not the actual file size and would
+    /// report misleading completion for a shorter file.
+    ///
+    /// - Throws: If `maxLength` exceeds the in-memory accumulation limit.
+    public func readPrefix(path: String, maxLength: UInt64) async throws -> [UInt8] {
+        try ensureOpen()
+        // The zero-length early return below skips every wire call, so this is the only
+        // point where a pre-cancelled task gets rejected instead of "succeeding" with [].
+        try Task.checkCancellation()
+        guard maxLength <= Self.maxPrefixReadLength else {
+            throw SMBCodecError.invalidValue("prefix read exceeds the in-memory limit")
+        }
+        guard maxLength > 0 else { return [] }
+
+        let fileId = try await session.create(treeId: treeId, path: path, directory: false)
+        do {
+            let data = try await SMBClient.prefixRead(
+                session: session,
+                treeId: treeId,
+                fileId: fileId,
+                maxLength: maxLength,
+                sink: .accumulate
+            )
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            return data
+        } catch {
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            throw error
+        }
+    }
+
+    /// Stream a best-effort prefix from offset zero without issuing QUERY_INFO.
+    ///
+    /// A short success is not proof of the file size and ends the operation immediately.
+    /// `maxLength` shares `readPrefix`'s limit even though nothing is accumulated, so this API is
+    /// not used as an unbounded download; use `withReadStream(range:)` for larger reads. A connection
+    /// loss after a chunk was yielded is normalized to `SMBError.connectionLost(operation: "READ")`.
+    ///
+    /// There is no built-in operation timeout (the same holds for `withReadStream`). A caller that
+    /// needs a deadline wraps this call in `SMBOperationDeadline.run(timeout:)`: the cancellation it
+    /// raises is observed after each chunk and by an in-flight READ, and the handle is then closed
+    /// best-effort. If that CLOSE gets no response either, the session tears down the whole
+    /// transport after its cleanup timeout, so the call can return up to that much later than the
+    /// deadline and other operations on the same session fail too. A timeout parameter here could
+    /// not do more: `SMBOperationDeadline` waits for the operation task, so an `onChunk` that ignores
+    /// cancellation still keeps this call (and the handle) alive.
+    ///
+    /// - Throws: If `maxLength` exceeds the prefix read limit, before any request is sent.
+    /// - Parameter onChunk: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    public func withPrefixReadStream(
+        path: String,
+        maxLength: UInt64,
+        onChunk: @escaping @Sendable ([UInt8]) async throws -> Void
+    ) async throws {
+        try ensureOpen()
+        // Same as readPrefix: reject a pre-cancelled task before the zero-length early return.
+        try Task.checkCancellation()
+        guard maxLength <= Self.maxPrefixReadLength else {
+            throw SMBCodecError.invalidValue("prefix stream exceeds the prefix read limit; use withReadStream(range:)")
+        }
+        guard maxLength > 0 else { return }
+
+        let progress = SMBReadStreamProgress()
+        let fileId = try await session.create(treeId: treeId, path: path, directory: false)
+        do {
+            _ = try await SMBClient.prefixRead(
+                session: session,
+                treeId: treeId,
+                fileId: fileId,
+                maxLength: maxLength,
+                sink: .stream(progress: progress, onChunk: onChunk)
+            )
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+        } catch {
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            if progress.startedYielding, error.isSMBConnectionLoss {
+                throw SMBError.connectionLost(operation: "READ")
+            }
+            throw error
+        }
+    }
+
+    public func makeDirectory(path: String) async throws {
+        try ensureOpen()
+        let fileId = try await session.create(treeId: treeId, request: .makeDirectory(path: path))
+        try await session.closeCreatedHandle(treeId: treeId, fileId: fileId)
+    }
+
+    /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    public func upload(
+        path: String,
+        data: [UInt8],
+        overwrite: Bool = true,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
+    ) async throws {
+        try ensureOpen()
+        let fileId = try await session.create(treeId: treeId, request: .upload(path: path, overwrite: overwrite))
+        do {
+            try await session.write(treeId: treeId, fileId: fileId, data: data, onProgress: onProgress)
+            try await session.flush(treeId: treeId, fileId: fileId)
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+        } catch {
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            throw error
+        }
+    }
+
+    /// Upload bytes supplied asynchronously. The supplier receives the current credit-aware
+    /// maximum chunk size for each request. Returning an empty chunk completes the byte stream.
+    /// Progress is emitted after the supplier returns a non-empty chunk and before its WRITE is sent.
+    /// - Parameter nextChunk: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    public func upload(
+        path: String,
+        overwrite: Bool = true,
+        totalBytes: UInt64,
+        nextChunk: @escaping @Sendable (Int) async throws -> [UInt8],
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
+    ) async throws {
+        try ensureOpen()
+        let fileId = try await session.create(treeId: treeId, request: .upload(path: path, overwrite: overwrite))
+        let progress = SMBTransferProgressEmitter(totalBytes: totalBytes, onProgress: onProgress)
+        let progressDelivery: SMBWriteTransferProgressDelivery?
+        if onProgress == nil {
+            progressDelivery = nil
+        } else {
+            progressDelivery = .transferEmitter(progress)
+        }
+        do {
+            try await session.write(
+                treeId: treeId,
+                fileId: fileId,
+                offset: 0,
+                nextChunk: nextChunk,
+                progressDelivery: progressDelivery
+            )
+            await progress.finish()
+            try await session.flush(treeId: treeId, fileId: fileId)
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+        } catch {
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            throw error
+        }
+    }
+
+    /// Download a file using this already-connected session.
+    /// - Parameter operationTimeout: Deadline from temporary-file creation through stream cleanup and installation.
+    /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    public nonisolated func download(
+        path: String,
+        localFile: URL,
+        overwrite: Bool = true,
+        operationTimeout: Duration? = nil,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
+    ) async throws {
+        try await SMBOperationDeadline.run(timeout: operationTimeout) {
+            try await self.downloadCore(
+                path: path,
+                localFile: localFile,
+                overwrite: overwrite,
+                onProgress: onProgress
+            )
+        }
+    }
+
+    private func downloadCore(
+        path: String,
+        localFile: URL,
+        overwrite: Bool,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)?
+    ) async throws {
+        try ensureOpen()
+        try Task.checkCancellation()
+        if !overwrite && FileManager.default.fileExists(atPath: localFile.path) {
+            throw SMBCodecError.invalidValue("local destination already exists")
+        }
+        let fileManager = FileManager.default
+        let temporary = localFile.deletingLastPathComponent()
+        let temporaryFile = try makeSMBDownloadTemporaryFile(in: temporary)
+        let temporaryURL = temporaryFile.url
+        defer { try? fileManager.removeItem(at: temporaryURL) }
+        let handle = temporaryFile.handle
+        defer { try? handle.close() }
+        let sink = SMBDownloadSink(handle: handle)
+        let progress = SMBReadStreamProgress()
+        do {
+            try await withReadStreamCore(
+                path: path,
+                range: nil,
+                knownSize: nil,
+                onProgress: onProgress,
+                progress: progress,
+                onChunkIsUserCallback: false
+            ) { chunk in
+                try await sink.write(chunk)
+            }
+        } catch {
+            try? handle.close()
+            try? fileManager.removeItem(at: temporaryURL)
+            SMBDownloadTestSeams.beforeStreamReadErrorProgressFinishForTesting?()
+            await progress.finishProgressNotifications()
+            SMBDownloadTestSeams.beforeStreamReadErrorPropagationForTesting?()
+            throw error
+        }
+        do {
+            try handle.close()
+            try await SMBDownloadTestSeams.beforeDestinationInstall?()
+            try Task.checkCancellation()
+            if fileManager.fileExists(atPath: localFile.path) {
+                try smbReplaceItem(at: localFile, with: temporaryURL, fileManager: fileManager)
+            } else {
+                try fileManager.moveItem(at: temporaryURL, to: localFile)
+            }
+        } catch {
+            try? handle.close()
+            try? fileManager.removeItem(at: temporaryURL)
+            await progress.finishProgressNotifications()
+            throw error
+        }
+        await progress.finishProgressNotifications()
+    }
+
+    /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    public func upload(
+        path: String,
+        fileURL: URL,
+        overwrite: Bool = true,
+        resume: Bool = false,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
+    ) async throws {
+        try ensureOpen()
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+        let sourceSnapshot = try SMBLocalFileSnapshot(handle: handle)
+        let totalBytes = sourceSnapshot.size
+        let remoteSize: UInt64
+        var fileId: [UInt8]
+        if resume {
+            do {
+                fileId = try await session.create(treeId: treeId, request: .uploadResume(path: path))
+                remoteSize = try await session.queryInfo(treeId: treeId, fileId: fileId).size
+            } catch SMBError.notFound {
+                remoteSize = 0
+                fileId = try await session.create(treeId: treeId, request: .upload(path: path, overwrite: true))
+            }
+            guard remoteSize <= totalBytes else {
+                await session.bestEffortClose(treeId: treeId, fileId: fileId)
+                throw SMBCodecError.invalidValue("remote file is larger than local source")
+            }
+        } else {
+            remoteSize = 0
+            fileId = try await session.create(treeId: treeId, request: .upload(path: path, overwrite: overwrite))
+        }
+        let progress = SMBTransferProgressEmitter(totalBytes: totalBytes, onProgress: onProgress)
+        let source = SMBLocalUploadSource(
+            handle: handle,
+            totalBytes: totalBytes,
+            initialOffset: remoteSize,
+            progress: progress
+        )
+        do {
+            if remoteSize > 0 {
+                try handle.seek(toOffset: 0)
+                var compared: UInt64 = 0
+                while compared < remoteSize {
+                    let requested = min(remoteSize - compared, UInt64(Self.localWriteChunkLimit))
+                    let remote = try await session.readChunk(
+                        treeId: treeId,
+                        fileId: fileId,
+                        offset: compared,
+                        length: requested
+                    )
+                    let local = try handle.read(upToCount: remote.count) ?? Data()
+                    guard !remote.isEmpty, local.count == remote.count, Array(local) == remote else {
+                        throw SMBCodecError.invalidValue("remote upload resume prefix does not match local source")
+                    }
+                    compared += UInt64(remote.count)
+                }
+                let verifiedSize = try await session.queryInfo(treeId: treeId, fileId: fileId).size
+                guard verifiedSize == remoteSize else {
+                    throw SMBCodecError.invalidValue("remote file changed during upload resume validation")
+                }
+            }
+            try handle.seek(toOffset: remoteSize)
+            try await session.write(
+                treeId: treeId,
+                fileId: fileId,
+                offset: remoteSize
+            ) { maxLength in
+                try await source.nextChunk(maximumLength: maxLength)
+            }
+            await progress.finish()
+            guard source.bytesTransferred == totalBytes else {
+                throw SMBCodecError.invalidValue("local source file ended before its initial size")
+            }
+            guard try SMBLocalFileSnapshot(handle: handle) == sourceSnapshot else {
+                throw SMBCodecError.invalidValue("local source file changed during upload")
+            }
+            try await session.flush(treeId: treeId, fileId: fileId)
+            guard try SMBLocalFileSnapshot(handle: handle) == sourceSnapshot else {
+                throw SMBCodecError.invalidValue("local source file changed during upload")
+            }
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+        } catch {
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            throw error
+        }
+    }
+
+    public func copy(fromPath: String, toPath: String, overwrite: Bool = false) async throws {
+        try ensureOpen()
+        try await session.copyFile(treeId: treeId, fromPath: fromPath, toPath: toPath, overwrite: overwrite)
+    }
+
+    /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    public func copyDirectory(
+        fromPath: String,
+        toPath: String,
+        overwrite: Bool = false,
+        continueOnError: Bool = false,
+        skipExisting: Bool = false,
+        dryRun: Bool = false,
+        include: [String] = [],
+        exclude: [String] = [],
+        perFileTimeout: Duration? = nil,
+        onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil
+    ) async throws {
+        try ensureOpen()
+        try SMBPath.validateDirectoryCopyTarget(fromPath: fromPath, toPath: toPath)
+        try await session.copyDirectory(
+            treeId: treeId,
+            fromPath: fromPath,
+            toPath: toPath,
+            overwrite: overwrite,
+            continueOnError: continueOnError,
+            skipExisting: skipExisting,
+            dryRun: dryRun,
+            include: include,
+            exclude: exclude,
+            perFileTimeout: perFileTimeout,
+            onAction: onAction
+        )
+    }
+
+    public func rename(fromPath: String, toPath: String, replaceIfExists: Bool = false) async throws {
+        try ensureOpen()
+        let fileId = try await session.create(treeId: treeId, request: .rename(path: fromPath))
+        do {
+            try await session.rename(treeId: treeId, fileId: fileId, newPath: toPath, replaceIfExists: replaceIfExists)
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+        } catch {
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            throw error
+        }
+    }
+
+    /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    public func delete(
+        path: String,
+        directory: Bool = false,
+        recursive: Bool = false,
+        continueOnError: Bool = false,
+        dryRun: Bool = false,
+        onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil
+    ) async throws {
+        try ensureOpen()
+        if recursive {
+            try await session.deleteRecursively(
+                treeId: treeId,
+                path: path,
+                directory: directory,
+                continueOnError: continueOnError,
+                dryRun: dryRun,
+                onAction: onAction
+            )
+            return
+        }
+        if dryRun {
+            if let onAction {
+                await session.invokeSyncUserCallback(label: "recursive.onAction") {
+                    onAction(SMBRecursiveAction(kind: .delete, path: path))
+                }
+            }
+            return
+        }
+        try await session.deleteNonRecursive(treeId: treeId, path: path, directory: directory)
+    }
+
+    public func updateMetadata(path: String, update: SMBFileMetadataUpdate, directory: Bool = false) async throws {
+        try ensureOpen()
+        let fileId = try await session.create(treeId: treeId, request: .metadata(path: path, directory: directory))
+        do {
+            try await session.setBasicInfo(treeId: treeId, fileId: fileId, update: update)
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+        } catch {
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            throw error
+        }
+    }
+
+    private func ensureOpen() throws {
+        if isClosed {
+            throw SMBError.connectionLost(operation: "SESSION")
+        }
+    }
+
+    /// - Parameter sizeIsCallerProvided: `size` が `knownSize` 由来か。
+    ///
+    ///   QUERY_INFO 由来 (= サーバの現在値) なら、要求 range が末尾を超えていても
+    ///   **EOF クランプとして黙って短くしてよい** (従来どおりの正当な挙動)。
+    ///   一方 `knownSize` 由来のときに range がその size を超えるのは **caller 内部の
+    ///   矛盾**で、黙って短く返すと silent truncation になる。API doc が「silent
+    ///   truncation にはならない」と宣言している以上、ここで loud に落とす。
+    private func readBounds(
+        size: UInt64,
+        range: SMBReadRange?,
+        sizeIsCallerProvided: Bool
+    ) throws -> (offset: UInt64, length: UInt64) {
+        let start = range?.offset ?? 0
+        guard start <= size else {
+            throw SMBCodecError.invalidValue("read range starts past end of file")
+        }
+        let available = size - start
+        guard let range else { return (start, available) }
+        guard !sizeIsCallerProvided || range.length <= available else {
+            throw SMBCodecError.invalidValue(
+                "read range exceeds caller-provided knownSize (requested \(range.length), available \(available))"
+            )
+        }
+        return (start, min(range.length, available))
+    }
+
+    /// EOF クランプに使うファイルサイズを決める。`knownSize` が渡されていれば
+    /// QUERY_INFO を **送らずに** それを使う (往復 1 回の削減)。
+    ///
+    /// `knownSize` が **実サイズより大きい** と、要求長がファイル末尾を超えるため READ が
+    /// 要求より少なく返り、呼び出し元の契約 (`read` は short read = error、`withReadStream`
+    /// は `streamRead` の short read 判定) で **loud に失敗**する。
+    /// `knownSize` が **実サイズより小さい** 場合は、その size までしか読まない
+    /// (= caller が宣言した範囲を読む)。range を明示しつつ `knownSize` を超える長さを
+    /// 要求した場合は `readBounds` が loud に落とす。いずれも silent truncation にはしない。
+    /// 正しい size を渡す責任は呼び出し側にある。
+    private func resolvedSize(knownSize: UInt64?, fileId: [UInt8]) async throws -> UInt64 {
+        if let knownSize { return knownSize }
+        return try await session.queryInfo(treeId: treeId, fileId: fileId).size
+    }
+}
+
+/// `directoryEntry(matching:)` の結果選択 (pure)。server の pattern match が
+/// wildcard で over-match した場合に備え、leaf との一致で絞り込む。
+///
+/// 一致は 4 段で、前の段ほど強い:
+/// 1. UTF-8 のバイト一致
+/// 2. 正規等価 (`String ==`)。大文字小文字は区別する
+/// 3. 大文字小文字だけを無視し、正規化の形 (NFC / NFD) は揃える一致 (`.literal`)
+/// 4. 大文字小文字と正規等価を両方無視する一致
+///
+/// 1 を `String ==` にしない。`==` は正規等価なので、`é` (NFC) と `e\u{301}` (NFD) の
+/// 兄弟が並ぶ共有 (Samba は名前をバイトのまま保存する) で、列挙の先に来た別の綴りの
+/// 実体を返す。2 を 3 より前に置く。正規化を同一視し大文字小文字を区別する共有
+/// (ZFS の `normalization=formC` を Samba の `case sensitive = yes` で出す等) では、
+/// 小文字の NFD と大文字の NFC が並ぶとき、小文字の NFC で書いた先は小文字の NFD で、
+/// 3 を先にすると大文字の方を返す。4 を消さない。名前を正規化して保存する server では、
+/// 書いた綴りと保存形の正規化の形が違い、大文字小文字も畳む server では 4 でしか保存形を
+/// 引けない (消すと canonical 名が nil になり、呼び出し側は要求の綴りのまま扱う)。
+///
+/// 名前だけの照合なので、server の特性 (正規化・大文字小文字を同一視するか) によっては
+/// 存在しない名前に別の実体を返す (正規化を区別する共有で、NFD の名前を引き NFC だけが
+/// ある等)。また 3・4 は Foundation の full case folding (`ß` → `ss`) なので、
+/// server の大文字小文字の畳み方より広い。
+enum SMBDirectoryEntrySelection {
+    static func entry(matching leaf: String, from entries: [SMBDirectoryEntry]) -> SMBDirectoryEntry? {
+        if let exact = entries.first(where: { $0.name.utf8.elementsEqual(leaf.utf8) }) {
+            return exact
+        }
+        if let canonicallyEquivalent = entries.first(where: { $0.name == leaf }) {
+            return canonicallyEquivalent
+        }
+        if let sameForm = entries.first(where: {
+            $0.name.compare(leaf, options: [.caseInsensitive, .literal]) == .orderedSame
+        }) {
+            return sameForm
+        }
+        return entries.first { $0.name.compare(leaf, options: [.caseInsensitive]) == .orderedSame }
+    }
+}
+
+/// QUERY_DIRECTORY のページが進んだかを見る指紋。名前は UTF-8 のバイトで入れる。
+/// `String` で持たない。`String` の等しさとハッシュは正規等価なので、NFC と NFD の綴りだけが
+/// 違う兄弟が別のページに分かれると、2 ページ目を「進まなかった」と読んで列挙を落とす。
+enum SMBDirectoryPageFingerprint {
+    static func make(_ entries: [SMBDirectoryEntry]) -> [UInt8] {
+        var bytes: [UInt8] = []
+        for entry in entries {
+            bytes.append(contentsOf: entry.name.utf8)
+            bytes.append(0x1f)
+            bytes.append(contentsOf: "\(entry.fileSize):\(entry.isDirectory)".utf8)
+            bytes.append(0x1e)
+        }
+        return bytes
+    }
+}

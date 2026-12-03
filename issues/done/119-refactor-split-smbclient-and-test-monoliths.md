@@ -2,14 +2,14 @@
 
 起票日: 2026-12-03
 反証・セルフレビュー: 2026-12-03（3 観点レビュー実施・反映済み）
-関連: [done/102-task-architecture-review-2026-10-01.md](done/102-task-architecture-review-2026-10-01.md), [../docs/architecture.md](../docs/architecture.md), [../.swiftlint.yml](../.swiftlint.yml), [../scripts/check-code-coverage.sh](../scripts/check-code-coverage.sh), [../scripts/check-test-discovery.sh](../scripts/check-test-discovery.sh), [116-bug-smb311-crypto-negotiation-rejects-cmac-and-ccm.md](done/116-bug-smb311-crypto-negotiation-rejects-cmac-and-ccm.md), [117-feat-aes256-cipher-negotiation.md](done/117-feat-aes256-cipher-negotiation.md), [118-feat-security-policy-and-negotiated-state-api.md](done/118-feat-security-policy-and-negotiated-state-api.md)
+関連: [done/102-task-architecture-review-2026-10-01.md](102-task-architecture-review-2026-10-01.md), [../docs/architecture.md](../../docs/architecture.md), [../.swiftlint.yml](../../.swiftlint.yml), [../scripts/check-code-coverage.sh](../../scripts/check-code-coverage.sh), [../scripts/check-test-discovery.sh](../../scripts/check-test-discovery.sh), [116-bug-smb311-crypto-negotiation-rejects-cmac-and-ccm.md](116-bug-smb311-crypto-negotiation-rejects-cmac-and-ccm.md), [117-feat-aes256-cipher-negotiation.md](117-feat-aes256-cipher-negotiation.md), [118-feat-security-policy-and-negotiated-state-api.md](118-feat-security-policy-and-negotiated-state-api.md)
 
 ## 背景
 
 `Sources/SMBee/` 全体（30,907 行）の約 59% にあたる **18,159 行**が `Sources/SMBee/SMBClient.swift` 1 ファイルに集中している。
 同様に `Tests/SMBeeTests/` 全体（53,073 行）のうち **15,751 行（テストメソッド 412 本）**が `Tests/SMBeeTests/SMBeeTests.swift` 1 ファイルに残っている。
 
-過去の全体構成レビュー（[done/102](done/102-task-architecture-review-2026-10-01.md)）時点では `SMBClient.swift` は 6,448 行であり、
+過去の全体構成レビュー（[done/102](102-task-architecture-review-2026-10-01.md)）時点では `SMBClient.swift` は 6,448 行であり、
 当時は「`SMBSession` の command 処理と wire 処理が密接なため、単純なファイル移動だけの分割は勧めない」と判断された。
 しかしその後、unsent request retirement（106）や読み書きパイプライン（M1–M4）が加わって約 2.8 倍に膨張し、現在では
 `SMBSession` 内部だけでなく、**互いに独立した公開モデル型・公開ファサード・プロトコル定数・ローカル転送ヘルパー・状態機械型まで同じ 1 ファイルに同居**している。
@@ -39,7 +39,7 @@
 - `#if canImport(Network)` 配下の `NWConnectionTransport` loopback テスト（L5630 付近）
 - `SMBCrypto` / `AESCCM` / `AESCMAC` / `NTLM` / `SMBNegotiateCodec` / `SMB2ReadCodecs` / `SMBAcl` / `SMBDfs` の単体テスト群（L4835–L15751 の残余）
 
-## 設計方針（[done/102](done/102-task-architecture-review-2026-10-01.md) の制約を引き継ぐ）
+## 設計方針（[done/102](102-task-architecture-review-2026-10-01.md) の制約を引き継ぐ）
 
 1. **挙動・公開 API・性能を一切変えない（Pure Structural Refactor）**:
    - リファクタリングの各フェーズではロジック変更や最適化を混ぜない。
@@ -53,7 +53,7 @@
    - `.swiftlint.yml` は `file_length` / `type_body_length` を無効化している一方、`bin/ci/lint-analyze`（`swiftlint analyze` の `unused_declaration`）と custom rules（`no_character_based_smb_path_separator` 等）が走る。`private` → `internal` 昇格で `unused_declaration` が新規反応しないか各段階で検証する。
    - **カバレッジフロア（`scripts/check-code-coverage.sh`）への配慮**: `CRITICAL_FILE_FLOORS` が `SMBClient.swift=65` をファイル名固定で監視している。`SMBClient.swift` から unit カバレッジの高い `SMBSession` 側を外し、unit で測りにくい公開ファサード glue（`docs/testing` 上も E2E 担保の層）だけを残すと `SMBClient.swift` 単体のカバレッジが 65% を割って CI が落ちる。そのため **① `SMBClient.swift` に `SMBSession` 側を残して公開ファサード（`SMBClient`）側を別ファイル（`SMBClientAPI.swift` 等）へ移す** か、**② 分割と同時に `CRITICAL_FILE_FLOORS` を分割後ファイル（例: `SMBSession.swift`）へ更新し、ratchet 水準を下げずに維持する** のどちらかを必ず取る。
 4. **並行変更とのコンフリクト回避**:
-   - [116](done/116-bug-smb311-crypto-negotiation-rejects-cmac-and-ccm.md)・[117](done/117-feat-aes256-cipher-negotiation.md)・[118](done/118-feat-security-policy-and-negotiated-state-api.md) はいずれも `SMBClient.swift`（`connect()` / `SMBClient.connect` / `SMBClientSession`）と `SMBeeTests.swift` を変更する。大規模ファイル移動を並行させると広範囲のコンフリクトになるため、**116〜118（少なくとも 116 と 118）の着地後、または Phase 間の静かなタイミングで直列に実施する**。
+   - [116](116-bug-smb311-crypto-negotiation-rejects-cmac-and-ccm.md)・[117](117-feat-aes256-cipher-negotiation.md)・[118](118-feat-security-policy-and-negotiated-state-api.md) はいずれも `SMBClient.swift`（`connect()` / `SMBClient.connect` / `SMBClientSession`）と `SMBeeTests.swift` を変更する。大規模ファイル移動を並行させると広範囲のコンフリクトになるため、**116〜118（少なくとも 116 と 118）の着地後、または Phase 間の静かなタイミングで直列に実施する**。
 
 ## 詳細分割設計
 
@@ -197,7 +197,14 @@ Phase 1 完了後に別 PR として実施する（残る約 12,880 行を整理
   Linux では compile されないので、手元では確かめておらず、CI の macOS で確かめる。
   `SMBeeTests.swift` は version のテスト 1 本（8 行）だけになった。Linux container で 922 本実行・失敗 0（移す前と同数）。
   あわせて 3e と同じ手順で 1 ファイルでしか使わない helper を private に戻し、`SMBeeTestSupport.swift` は 2,802 行。
-- 残り（未着手）:
-  - `SMBeeTestSupport.swift` が約 2,800 行になった（共通の fake transport と、`SMBeeTestHelpers` の extension に集めた応答の fixture）。
-    応答の fixture を別ファイルの extension に分けるかは、次に fixture を足すときに判断する。
-  - `SMBClient.swift`（11,521 行）の `SMBSession` 本体は Phase 2 の判断どおり据え置き。
+  CI（`bin/ci/verify-agent-push 97b641d`）で Test / E2E / Performance が通った。手元で回せない `swiftlint-analyze` と、macOS でだけ compile される NWConnection のテストもここで通った。
+
+## 決着（2026-12-04）
+
+着手する作業は残っていないので done にする。行数は 2026-12-04 に `wc -l` で測った。
+
+- `SMBClient.swift`: 18,252 行 → 11,521 行。残りは `SMBSession` 本体と transport の driver で、Phase 2b の判断どおり据え置いた（driver が呼ぶ fileprivate な step の口を internal に上げないため）。
+  再提起の条件: step の口を、private な状態に触らない collaborator へ切り出せたとき。
+- `SMBeeTests.swift`: 15,751 行 → 8 行（version のテスト 1 本）。テストはドメインごとのクラスへ移した。
+- `SMBeeTestSupport.swift`（2,802 行）: 共通の fake transport と、2 つ以上のテストファイルが使う応答の fixture。
+  応答の fixture を別ファイルの extension に分けるかは、次に fixture を足すときに判断する（今分けても、探す場所が 1 つ増えるだけで責務は変わらない）。

@@ -515,4 +515,10 @@ final class SMBDirectoryTransferTests: XCTestCase, SMBeeTestHelpers {
             SMBRecursiveAction(kind: .upload, path: "remote\\nested\\child.log")
         ])
     }
+
+    private func atomicStagingDirectories(in directory: URL, destinationName: String) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: directory.path).filter {
+            $0.hasPrefix(".\(destinationName).smbee-") && $0.hasSuffix(".tmp")
+        }
+    }
 }

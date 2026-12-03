@@ -693,4 +693,13 @@ final class SMBSessionCopyTests: XCTestCase, SMBeeTestHelpers {
             SMBRecursiveAction(kind: .copy, path: "dst\\nested\\child.log")
         ])
     }
+
+    // SMB2 ERROR Response (MS-SMB2 §2.2.2): StructureSize=9, ErrorContextCount, Reserved,
+    // ByteCount, ErrorData. Servers return this (not the IOCTL response) when an IOCTL fails,
+    // e.g. copychunk unsupported → STATUS_INVALID_DEVICE_REQUEST.
+    private func smb2ErrorResponse(status: UInt32, command: UInt16, messageId: UInt64, treeId: UInt32) throws -> [UInt8] {
+        var response = try SMB2Header(status: status, command: command, messageId: messageId, treeId: treeId).encode()
+        response.append(contentsOf: [9, 0, 0, 0, 0, 0, 0, 0, 0])
+        return response
+    }
 }

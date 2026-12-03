@@ -263,4 +263,43 @@ final class SMBAsyncResponseTests: XCTestCase, SMBeeTestHelpers {
             XCTAssertEqual(error as? SMBCodecError, .invalidValue("SMB2 STATUS_PENDING response missing ASYNC_COMMAND flag"))
         }
     }
+
+    private func smb2AsyncReadResponse(
+        _ payload: [UInt8],
+        messageId: UInt64,
+        asyncId: UInt64,
+        credits: UInt16 = 1
+    ) throws -> [UInt8] {
+        var response = try SMB2Header.asyncHeader(
+            command: SMB2Commands.read,
+            credits: credits,
+            messageId: messageId,
+            asyncId: asyncId
+        ).encode()
+        response.append(contentsOf: Array(repeating: UInt8(0), count: 16))
+        writeUInt16LE(17, to: &response, at: 64)
+        response[66] = 80
+        writeUInt32LE(UInt32(payload.count), to: &response, at: 68)
+        response.append(contentsOf: payload)
+        return response
+    }
+
+    private func makeAsyncCorrelationSession(_ transport: ControlledReceiveTransport) -> SMBSession {
+        SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: transport,
+            signingKey: Array(repeating: UInt8(0x11), count: 16)
+        )
+    }
+
+    private func waitForDispatchCount(_ expected: Int, session: SMBSession) async throws {
+        try await awaitWithTimeout("dispatch count \(expected)") {
+            while await session.receivedPacketDispatchCountForTesting() < expected {
+                try Task.checkCancellation()
+                await Task.yield()
+            }
+        }
+    }
 }

@@ -317,4 +317,67 @@ final class SMBIoctlCodecTests: XCTestCase, SMBeeTestHelpers {
             SMB2CopyChunkResponse(chunksWritten: 4, chunkBytesWritten: 1024, totalBytesWritten: 4096)
         )
     }
+
+    private func makeDfsReferralResponse(entries: [[UInt8]]) -> [UInt8] {
+        var bytes: [UInt8] = []
+        appendUInt16LE(44, to: &bytes)
+        appendUInt16LE(UInt16(entries.count), to: &bytes)
+        appendUInt32LE(0x0000_0002, to: &bytes)
+        for entry in entries {
+            bytes.append(contentsOf: entry)
+        }
+        return bytes
+    }
+
+    private func makeDfsReferralV3Entry(
+        serverType: UInt16,
+        flags: UInt16,
+        ttl: UInt32,
+        dfsPath: String?,
+        alternatePath: String?,
+        networkAddress: String?
+    ) -> [UInt8] {
+        var entry = Array(repeating: UInt8(0), count: 34)
+        writeUInt16LE(3, to: &entry, at: 0)
+        writeUInt16LE(serverType, to: &entry, at: 4)
+        writeUInt16LE(flags, to: &entry, at: 6)
+        writeUInt32LE(ttl, to: &entry, at: 8)
+        writeUInt16LE(0, to: &entry, at: 18)
+        writeUInt16LE(0, to: &entry, at: 20)
+        writeUInt16LE(0, to: &entry, at: 22)
+        writeUInt16LE(0, to: &entry, at: 24)
+        writeUInt16LE(0, to: &entry, at: 26)
+        writeUInt16LE(0, to: &entry, at: 28)
+        writeUInt16LE(0, to: &entry, at: 30)
+        writeUInt16LE(0, to: &entry, at: 32)
+
+        if let dfsPath {
+    writeUInt16LE(UInt16(entry.count), to: &entry, at: 12)
+            appendNullTerminatedUTF16LE(dfsPath, to: &entry)
+        }
+        if let alternatePath {
+    writeUInt16LE(UInt16(entry.count), to: &entry, at: 14)
+            appendNullTerminatedUTF16LE(alternatePath, to: &entry)
+        }
+        if let networkAddress {
+    writeUInt16LE(UInt16(entry.count), to: &entry, at: 16)
+            appendNullTerminatedUTF16LE(networkAddress, to: &entry)
+        }
+    writeUInt16LE(UInt16(entry.count), to: &entry, at: 2)
+        return entry
+    }
+
+    private func reparseMountPointBuffer(substituteName: String, printName: String) -> [UInt8] {
+        let substitute = NTLM.utf16le(substituteName)
+        let print = NTLM.utf16le(printName)
+        let dataLength = 8 + substitute.count + print.count
+        var bytes: [UInt8] = []
+        bytes.append(contentsOf: [0x03, 0x00, 0x00, 0xa0])
+        bytes.append(contentsOf: [UInt8(dataLength & 0xff), UInt8((dataLength >> 8) & 0xff), 0, 0])
+        bytes.append(contentsOf: [0, 0, UInt8(substitute.count & 0xff), UInt8((substitute.count >> 8) & 0xff)])
+        bytes.append(contentsOf: [UInt8(substitute.count & 0xff), UInt8((substitute.count >> 8) & 0xff), UInt8(print.count & 0xff), UInt8((print.count >> 8) & 0xff)])
+        bytes.append(contentsOf: substitute)
+        bytes.append(contentsOf: print)
+        return bytes
+    }
 }

@@ -2414,13 +2414,6 @@ extension SMBeeTestHelpers {
     // These tests model a server with enough negotiated credits for one large request.
     var negotiatedServerCredits: UInt32 { 64 }
 
-    func writeTemporaryFile(bytes: [UInt8]) throws -> URL {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("smbee-stream-upload-\(UUID().uuidString)")
-        try Data(bytes).write(to: url)
-        return url
-    }
-
     func writePayload(from request: [UInt8]) throws -> [UInt8] {
         let dataOffset = Int(readUInt16LE(request, at: 66))
         let length = Int(readUInt32LE(request, at: 68))
@@ -2532,12 +2525,6 @@ extension SMBeeTestHelpers {
     }
 // swiftlint:disable:next file_length
 
-    func atomicStagingDirectories(in directory: URL, destinationName: String) throws -> [String] {
-        try FileManager.default.contentsOfDirectory(atPath: directory.path).filter {
-            $0.hasPrefix(".\(destinationName).smbee-") && $0.hasSuffix(".tmp")
-        }
-    }
-
     func outboundFrames(_ transport: SMBValidateNegotiateScriptTransport, containCommand command: UInt16) throws -> Bool {
         try outboundFrames(transport.outbound, containCommand: command)
     }
@@ -2549,15 +2536,6 @@ extension SMBeeTestHelpers {
             }
             return try SMB2Header.decode(frame).command == command
         }
-    }
-
-    // SMB2 ERROR Response (MS-SMB2 §2.2.2): StructureSize=9, ErrorContextCount, Reserved,
-    // ByteCount, ErrorData. Servers return this (not the IOCTL response) when an IOCTL fails,
-    // e.g. copychunk unsupported → STATUS_INVALID_DEVICE_REQUEST.
-    func smb2ErrorResponse(status: UInt32, command: UInt16, messageId: UInt64, treeId: UInt32) throws -> [UInt8] {
-        var response = try SMB2Header(status: status, command: command, messageId: messageId, treeId: treeId).encode()
-        response.append(contentsOf: [9, 0, 0, 0, 0, 0, 0, 0, 0])
-        return response
     }
 
     func smb2IoctlResponse(
@@ -2647,55 +2625,6 @@ extension SMBeeTestHelpers {
         }
     }
 
-    func makeDfsReferralResponse(entries: [[UInt8]]) -> [UInt8] {
-        var bytes: [UInt8] = []
-        appendUInt16LE(44, to: &bytes)
-        appendUInt16LE(UInt16(entries.count), to: &bytes)
-        appendUInt32LE(0x0000_0002, to: &bytes)
-        for entry in entries {
-            bytes.append(contentsOf: entry)
-        }
-        return bytes
-    }
-
-    func makeDfsReferralV3Entry(
-        serverType: UInt16,
-        flags: UInt16,
-        ttl: UInt32,
-        dfsPath: String?,
-        alternatePath: String?,
-        networkAddress: String?
-    ) -> [UInt8] {
-        var entry = Array(repeating: UInt8(0), count: 34)
-        writeUInt16LE(3, to: &entry, at: 0)
-        writeUInt16LE(serverType, to: &entry, at: 4)
-        writeUInt16LE(flags, to: &entry, at: 6)
-        writeUInt32LE(ttl, to: &entry, at: 8)
-        writeUInt16LE(0, to: &entry, at: 18)
-        writeUInt16LE(0, to: &entry, at: 20)
-        writeUInt16LE(0, to: &entry, at: 22)
-        writeUInt16LE(0, to: &entry, at: 24)
-        writeUInt16LE(0, to: &entry, at: 26)
-        writeUInt16LE(0, to: &entry, at: 28)
-        writeUInt16LE(0, to: &entry, at: 30)
-        writeUInt16LE(0, to: &entry, at: 32)
-
-        if let dfsPath {
-    writeUInt16LE(UInt16(entry.count), to: &entry, at: 12)
-            appendNullTerminatedUTF16LE(dfsPath, to: &entry)
-        }
-        if let alternatePath {
-    writeUInt16LE(UInt16(entry.count), to: &entry, at: 14)
-            appendNullTerminatedUTF16LE(alternatePath, to: &entry)
-        }
-        if let networkAddress {
-    writeUInt16LE(UInt16(entry.count), to: &entry, at: 16)
-            appendNullTerminatedUTF16LE(networkAddress, to: &entry)
-        }
-    writeUInt16LE(UInt16(entry.count), to: &entry, at: 2)
-        return entry
-    }
-
     func reparseSymlinkBuffer(substituteName: String, printName: String, flags: UInt32 = 0) -> [UInt8] {
         let substitute = NTLM.utf16le(substituteName)
         let print = NTLM.utf16le(printName)
@@ -2711,20 +2640,6 @@ extension SMBeeTestHelpers {
             UInt8((flags >> 16) & 0xff),
             UInt8((flags >> 24) & 0xff)
         ])
-        bytes.append(contentsOf: substitute)
-        bytes.append(contentsOf: print)
-        return bytes
-    }
-
-    func reparseMountPointBuffer(substituteName: String, printName: String) -> [UInt8] {
-        let substitute = NTLM.utf16le(substituteName)
-        let print = NTLM.utf16le(printName)
-        let dataLength = 8 + substitute.count + print.count
-        var bytes: [UInt8] = []
-        bytes.append(contentsOf: [0x03, 0x00, 0x00, 0xa0])
-        bytes.append(contentsOf: [UInt8(dataLength & 0xff), UInt8((dataLength >> 8) & 0xff), 0, 0])
-        bytes.append(contentsOf: [0, 0, UInt8(substitute.count & 0xff), UInt8((substitute.count >> 8) & 0xff)])
-        bytes.append(contentsOf: [UInt8(substitute.count & 0xff), UInt8((substitute.count >> 8) & 0xff), UInt8(print.count & 0xff), UInt8((print.count >> 8) & 0xff)])
         bytes.append(contentsOf: substitute)
         bytes.append(contentsOf: print)
         return bytes
@@ -2795,45 +2710,6 @@ extension SMBeeTestHelpers {
         return response
     }
 
-    func smb2AsyncReadResponse(
-        _ payload: [UInt8],
-        messageId: UInt64,
-        asyncId: UInt64,
-        credits: UInt16 = 1
-    ) throws -> [UInt8] {
-        var response = try SMB2Header.asyncHeader(
-            command: SMB2Commands.read,
-            credits: credits,
-            messageId: messageId,
-            asyncId: asyncId
-        ).encode()
-        response.append(contentsOf: Array(repeating: UInt8(0), count: 16))
-        writeUInt16LE(17, to: &response, at: 64)
-        response[66] = 80
-        writeUInt32LE(UInt32(payload.count), to: &response, at: 68)
-        response.append(contentsOf: payload)
-        return response
-    }
-
-    func makeAsyncCorrelationSession(_ transport: ControlledReceiveTransport) -> SMBSession {
-        SMBSession(
-            host: "server",
-            port: 445,
-            credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16)
-        )
-    }
-
-    func waitForDispatchCount(_ expected: Int, session: SMBSession) async throws {
-        try await awaitWithTimeout("dispatch count \(expected)") {
-            while await session.receivedPacketDispatchCountForTesting() < expected {
-                try Task.checkCancellation()
-                await Task.yield()
-            }
-        }
-    }
-
     func makeFileNotifyEntry(action: UInt32, name: String, nextOffset: UInt32) -> [UInt8] {
         let nameBytes = NTLM.utf16le(name)
         var bytes = Array(repeating: UInt8(0), count: 12 + nameBytes.count)
@@ -2845,21 +2721,6 @@ extension SMBeeTestHelpers {
             bytes.append(contentsOf: Array(repeating: 0, count: Int(nextOffset) - bytes.count))
         }
         return bytes
-    }
-
-    func assertOutboundContainsCreateRequest(
-        _ transport: ScriptedBlockingReceiveTransport,
-        file: StaticString = #filePath,
-        line: UInt = #line
-    ) throws {
-        let containsCreate = try outboundFrames(transport.outbound, containCommand: SMB2Commands.create)
-        let summary = try outboundFrameSummary(transport.outbound)
-        XCTAssertTrue(
-            containsCreate,
-            summary,
-            file: file,
-            line: line
-        )
     }
 
     func smb2ChangeNotifyResponse(entries: [[UInt8]], messageId: UInt64, treeId: UInt32) throws -> [UInt8] {
@@ -2879,47 +2740,6 @@ extension SMBeeTestHelpers {
             let command = (try? SMB2Header.decode(frame).command).map(String.init) ?? "n/a"
             return "\(prefix):\(frame.count):\(command)"
         }.joined(separator: ",")
-    }
-
-    func completeIdleRequestAndReleaseSession(
-        transport: ControlledReceiveTransport
-    ) async throws -> WeakSMBSessionReference {
-        var session: SMBSession? = SMBSession(
-            host: "test",
-            port: 445,
-            credential: .anonymous,
-            transport: transport,
-            initialCredits: 1
-        )
-        let weakSession = WeakSMBSessionReference(session!)
-        let activeSession = session!
-        let echo = Task { try await activeSession.echo() }
-        let receiveClock = ManualSMBSleeper()
-        try await awaitWithTimeout("reader starts after the complete send") {
-            try await transport.waitForReceiveCount(
-                atLeast: 1,
-                timeout: .seconds(1),
-                sleeper: { try await receiveClock.sleep(for: $0) }
-            )
-        }
-        let optionalHandle = await activeSession.readerHandleForTesting()
-        let handle = try XCTUnwrap(optionalHandle)
-        let optionalReader = await activeSession.readerTaskForTesting(handle: handle)
-        let reader = try XCTUnwrap(optionalReader)
-        let request = try XCTUnwrap(try unframed(transport.outbound).first)
-        let messageId = try SMB2Header.decode(request).messageId
-        transport.enqueueInbound(try framed([smb2EchoResponse(messageId: messageId)]))
-        try await awaitWithTimeout("ECHO completes") { try await echo.value }
-        try await awaitWithTimeout("response completion makes the reader dormant") { await reader.value }
-        let readerTaskCount = await activeSession.readerTaskCountForTesting()
-        XCTAssertEqual(readerTaskCount, 0)
-        XCTAssertEqual(transport.receiveCount, 2)
-        XCTAssertFalse(transport.hasPendingReceive)
-        XCTAssertEqual(transport.activeReceiveCount, 0)
-
-        await activeSession.waitForActiveSendTasksForTesting()
-        session = nil
-        return weakSession
     }
 
     func smb3CCMTransform(
@@ -2945,6 +2765,7 @@ extension SMBeeTestHelpers {
         header.signature = sealed.tag
         return try header.encode() + sealed.ciphertext
     }
+
 }
 
 /// Resumes an installed continuation with the first result; later results are dropped.

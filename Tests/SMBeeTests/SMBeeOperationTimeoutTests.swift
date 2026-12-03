@@ -292,4 +292,19 @@ final class SMBeeOperationTimeoutTests: XCTestCase, SMBeeTestHelpers {
         } catch SMBTransportError.timedOut {
         }
     }
+
+    private func assertOutboundContainsCreateRequest(
+        _ transport: ScriptedBlockingReceiveTransport,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        let containsCreate = try outboundFrames(transport.outbound, containCommand: SMB2Commands.create)
+        let summary = try outboundFrameSummary(transport.outbound)
+        XCTAssertTrue(
+            containsCreate,
+            summary,
+            file: file,
+            line: line
+        )
+    }
 }

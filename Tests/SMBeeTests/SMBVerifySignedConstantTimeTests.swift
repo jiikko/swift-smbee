@@ -41,12 +41,23 @@ final class SMBVerifySignedConstantTimeTests: XCTestCase {
             contentsOf: repositoryRoot.appendingPathComponent("Sources/SMBee/SMBClient.swift"),
             encoding: .utf8
         )
-        let verifierStart = try XCTUnwrap(source.range(of: "private func verifySigned(_ frame:"))
-        let verifierEnd = try XCTUnwrap(source.range(of: "func verifySignedForTesting", range: verifierStart.upperBound..<source.endIndex))
-        let verifier = source[verifierStart.lowerBound..<verifierEnd.lowerBound]
+        // verifyResponseProtection is the reader's verifier; verifySigned is reached only through
+        // verifySignedForTesting. Both compare signatures, so both must use the constant-time primitive.
+        let verifiers = [
+            ("private func verifySigned(_ frame:", "func verifySignedForTesting"),
+            ("private func verifyResponseProtection(", "private func verifyTransformResponseSessionId(")
+        ]
+        for (startSignature, endSignature) in verifiers {
+            let verifierStart = try XCTUnwrap(source.range(of: startSignature), startSignature)
+            let verifierEnd = try XCTUnwrap(
+                source.range(of: endSignature, range: verifierStart.upperBound..<source.endIndex),
+                endSignature
+            )
+            let verifier = source[verifierStart.lowerBound..<verifierEnd.lowerBound]
 
-        XCTAssertTrue(verifier.contains("AESCCM.constantTimeEqual(expected, header.signature)"))
-        XCTAssertFalse(verifier.contains("expected == header.signature"))
+            XCTAssertTrue(verifier.contains("AESCCM.constantTimeEqual(expected, header.signature)"), startSignature)
+            XCTAssertFalse(verifier.contains("expected == header.signature"), startSignature)
+        }
     }
 
     private func makeSession() -> SMBSession {

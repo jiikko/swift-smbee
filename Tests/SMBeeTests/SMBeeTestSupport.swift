@@ -2185,12 +2185,12 @@ final class TestContinuationResumer<Success: Sendable>: @unchecked Sendable {
 }
 #endif
 
-/// SMBeeTests と、そこから切り出したテストクラスが共有する待ちの helper (issue 119 Phase 3)。
-/// SMBeeE2ETests.swift / SMBWireDiagnosticsTests.swift の同名の private な関数とは引数と待ち方が違うので、
-/// 採用したクラスにだけ見える protocol の extension に置く。
-protocol SMBeeTestAwaiting {}
+/// SMBeeTests と、そこから切り出したテストクラスが共有する helper (issue 119 Phase 3)。
+/// 他のテストファイルに同じ名前の private な関数 (awaitWithTimeout / hex / hexBytes / negotiateResponse 等) があり、
+/// 引数や中身が違うので、トップレベルには置かず、採用したクラスにだけ見える protocol の extension に置く。
+protocol SMBeeTestHelpers {}
 
-extension SMBeeTestAwaiting {
+extension SMBeeTestHelpers {
     // 無制限に await するテスト内 Task (例: session.readChunk の Task.value) を、
     // 明示タイムアウトで包む安全網。順序前提の破れ等で continuation が resume されない
     // と CI job 全体が 10 分 hang する (issue 007) ので、テスト側で bound して即 fail させる。
@@ -2223,6 +2223,78 @@ extension SMBeeTestAwaiting {
         return try await withCheckedThrowingContinuation { continuation in
             box.install(continuation)
         }
+    }
+
+    func makeNTLMChallengeMessage(targetInfo: [UInt8]) -> [UInt8] {
+        let targetName = NTLM.utf16le("Server")
+        let targetNameOffset = UInt32(48)
+        let targetInfoOffset = targetNameOffset + UInt32(targetName.count)
+        var writer = SMBByteWriter()
+        writer.writeBytes(Array("NTLMSSP\0".utf8))
+        writer.writeUInt32LE(2)
+        writer.writeUInt16LE(UInt16(targetName.count))
+        writer.writeUInt16LE(UInt16(targetName.count))
+        writer.writeUInt32LE(targetNameOffset)
+        writer.writeUInt32LE(NTLM.negotiateFlags)
+        writer.writeBytes(hexBytes("0123456789abcdef"))
+        writer.writeBytes(Array(repeating: 0, count: 8))
+        writer.writeUInt16LE(UInt16(targetInfo.count))
+        writer.writeUInt16LE(UInt16(targetInfo.count))
+        writer.writeUInt32LE(targetInfoOffset)
+        writer.writeBytes(targetName)
+        writer.writeBytes(targetInfo)
+        return writer.bytes
+    }
+
+    func hex(_ bytes: [UInt8]) -> String {
+        bytes.map { String(format: "%02x", $0) }.joined()
+    }
+
+    func hexBytes(_ value: String) -> [UInt8] {
+        stride(from: 0, to: value.count, by: 2).map {
+            let start = value.index(value.startIndex, offsetBy: $0)
+            let end = value.index(start, offsetBy: 2)
+            return UInt8(value[start..<end], radix: 16)!
+        }
+    }
+
+    func negotiateResponse(
+        messageId: UInt64, dialect: UInt16 = SMBNegotiateConstants.dialect302, capabilities: UInt32 = 0
+    ) throws -> [UInt8] {
+        var response = try SMB2Header(command: SMBNegotiateConstants.commandNegotiate, messageId: messageId).encode()
+        response.append(contentsOf: Array(repeating: UInt8(0), count: 65))
+        writeUInt16LE(65, to: &response, at: 64)
+        writeUInt16LE(SMBNegotiateConstants.signingEnabled, to: &response, at: 66)
+        writeUInt16LE(dialect, to: &response, at: 68)
+        if dialect == SMBNegotiateConstants.dialect311 {
+            writeUInt16LE(2, to: &response, at: 70)
+        }
+        response.replaceSubrange(72..<88, with: Array(repeating: UInt8(0x42), count: 16))
+        writeUInt32LE(capabilities, to: &response, at: 88)
+        writeUInt32LE(1_048_576, to: &response, at: 92)
+        writeUInt32LE(1_048_576, to: &response, at: 96)
+        writeUInt32LE(1_048_576, to: &response, at: 100)
+        writeUInt16LE(UInt16(response.count), to: &response, at: 116)
+        writeUInt16LE(0, to: &response, at: 118)
+        if dialect == SMBNegotiateConstants.dialect311 {
+            writeUInt32LE(136, to: &response, at: 124)
+            response.append(contentsOf: Array(repeating: 0, count: 7))
+            appendContext(type: SMBNegotiateConstants.preauthContext, data: [1, 0, 0, 0, 1, 0], to: &response)
+            appendContext(type: SMBNegotiateConstants.signingContext, data: [1, 0, 2, 0], padTo8: false, to: &response)
+        }
+        return response
+    }
+
+    func appendContext(type: UInt16, data: [UInt8], padTo8: Bool = true, to bytes: inout [UInt8]) {
+        var writer = SMBByteWriter()
+        writer.writeUInt16LE(type)
+        writer.writeUInt16LE(UInt16(data.count))
+        writer.writeUInt32LE(0)
+        writer.writeBytes(data)
+        if padTo8 {
+            writer.padTo8()
+        }
+        bytes.append(contentsOf: writer.bytes)
     }
 }
 

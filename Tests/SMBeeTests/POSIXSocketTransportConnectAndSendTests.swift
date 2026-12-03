@@ -8,7 +8,7 @@ import Glibc
 import Darwin
 #endif
 
-final class POSIXSocketTransportConnectAndSendTests: XCTestCase, SMBeeTestAwaiting {
+final class POSIXSocketTransportConnectAndSendTests: XCTestCase, SMBeeTestHelpers {
     func testPOSIXSocketTransportLoopbackRoundTrip() async throws {
         let server = try POSIXLoopbackServer(mode: .echoOnce)
         server.start()

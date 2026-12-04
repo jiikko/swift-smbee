@@ -67,7 +67,7 @@ public actor SMBClientTreeSession {
         let resolvedIdentity: SMBTreeIdentity?
         if let treeIdentity { resolvedIdentity = treeIdentity } else { resolvedIdentity = await session.ensureTreeIdentity(treeId: treeId) }
         guard let resolvedIdentity else {
-            onEvent?(wasClosed ? .returnedWithoutJoining : .returnedWithoutJoining)
+            onEvent?(.returnedWithoutJoining)
             return .failed("TREE_DISCONNECT could not register cleanup intent")
         }
         await session.registerFacade(owner: facadeOwner)

@@ -7,8 +7,7 @@ enum SMBPerfLog {
     static let isEnabled = ProcessInfo.processInfo.environment["SMBEE_PERF"] == "1"
     private static let timestampOrigin = ContinuousClock.now
 
-    /// Test-seam gate that stays race-free without an atomic (the package still targets
-    /// macOS 13, so `Synchronization.Atomic` is unavailable): the only mutable state
+    /// Test-seam gate that stays race-free without an atomic: the only mutable state
     /// (`enabledOverrideStorage` / `testSinkStorage`) is read and written strictly under
     /// `lock`, and DEBUG builds always take the lock. RELEASE builds compile the seam out
     /// entirely and read only the immutable `isEnabled`, so production stays lock-free.

@@ -35,8 +35,8 @@ main が確かめた範囲を各行に書く。
   どれも entry 名の中の `\` を弾かない (`SMBPath.join` は child を `normalize` に通して `\` と `/` で分け、空の要素と `.` / `..` だけを弾く)。entry 名の `\` を弾くのは `SMBPath.validateDirectoryEntryName` で、使うのは download・copy・delete の再帰と `smbcli` だけ。upload の経路は使わない。
   直し方: `uploadDirectoryRecursive` でローカルのファイル名を `validateDirectoryEntryName` に通す。不正な名前は失敗として記録するか error にするかを決める。字面が同じ 2 つの `joinSMBPath` を 1 つにするのは 125 の中で扱う。実行での再現はしていない。
   macOS のファイル名に使える `:` (SMB では代替データストリームの区切り) もどこでも弾いていない (反証レビューの指摘。影響は未確認)
-- [ ] **L2 `SMBClientTreeSession.closeReporting(onEvent:joinEvenInsideLease:)` の三項演算子が、両方の枝で `.returnedWithoutJoining`**。`wasClosed` の分岐が働いていない (監査のエージェント 2 体が確かめた。main は未確認)。意図を確かめ、同じ値でよいなら三項演算子を消す
-- [ ] **L3 `SMBPerfLog.swift` の lock のコメントの前提が古い**。コメントは macOS 13 を対象にしているので `Synchronization.Atomic` を使えないと書くが、`Package.swift` は `.macOS(.v15)` (main が確かめた)。コメントを直す。NSLock を `Mutex` / `Atomic` に置き換えるかは、触るときに性能の gate で測って決める
+- [x] **L2 `SMBClientTreeSession.closeReporting(onEvent:joinEvenInsideLease:)` の三項演算子が、両方の枝で `.returnedWithoutJoining`**。`wasClosed` の分岐が働いていない (監査のエージェント 2 体が確かめた。main は未確認)。意図を確かめ、同じ値でよいなら三項演算子を消す。→ 2026-12-04 に消した (`refactor: 両方の枝が同じ値の三項演算子と、古い前提のコメントを直す (issue 131 L2・L3)`。値は変えていない。`wasClosed` で値を分ける意図があったかは確かめていない)
+- [x] **L3 `SMBPerfLog.swift` の lock のコメントの前提が古い**。コメントは macOS 13 を対象にしているので `Synchronization.Atomic` を使えないと書くが、`Package.swift` は `.macOS(.v15)` (main が確かめた)。コメントを直す。NSLock を `Mutex` / `Atomic` に置き換えるかは、触るときに性能の gate で測って決める。→ 2026-12-04 にコメントの古い前提を消した (lock は変えていない)
 - [ ] **L4 値型 9 個の `@unchecked Sendable`** (`SMBTransferSessionState.swift` の 8 個と `SMBTransferWindow.swift` の 1 個。main が `grep -c` で数えた)。安全である理由のコメントが無い。`@unchecked` を外して build し、通る型は普通の `Sendable` にする (build は未実施)。Sources 全体の `@unchecked Sendable` は 37 か所 (main が `grep -c` で数えた)
 - [ ] **L5 `SMBSession` が上の層の定数 `SMBClientSession.localWriteChunkLimit` を読む**。read 側の定数は `SMBSession.localReadChunkLimit` にあり、置き場が非対称。transform の overhead の計算も 2 か所。121 の `SMBSessionSecurityContext` の案と重なるので、121 の作業の中で扱う
 - [ ] **L6 docs/architecture.md のレイヤーの表が、存在しないディレクトリ (`Protocol/`・`Session/` など) を挙げる**。`Sources/SMBee` は平置き。表の「Session/: 再接続」も実態と違う (再接続は `SMBClientSession` が新しい session を作る)。表を、論理的なレイヤーとファイル名の接頭辞の対応に書き直す
@@ -72,7 +72,8 @@ main が確かめた範囲を各行に書く。
 
 ## 攻めて見つからなかった範囲
 
-- codec・crypto・transport のファイルから session・client・CLI への逆向きの依存 (grep で 0 件。コメントと、`SMB2Header` の `SMBPerfLog` の利用、`SMB2DfsReferral` の公開 struct だけ)
+- codec・crypto・transport のファイルから session・client・CLI への逆向きの依存 (grep で 0 件。コメントと、`SMB2Header` の `SMBPerfLog` の利用、`SMB2DfsReferral` の公開 struct だけ)。
+  数えたのは codec の型からの依存。ファイルの単位では、`SMB2Header.swift` に同居する credit window が `SMBCleanupPreparation.swift` の `SMBTreeIdentity`・`SMBTreeCreditCancellationToken` を参照している (133。2026-12-04 に注記)
 - `SMBTransport` の抽象の漏れ (`as? POSIXSocketTransport` などの downcast は 0 件)
 - Network.framework の参照が `NWConnectionTransport` の `canImport(Network)` の外に無いこと
 - グローバルな可変状態 (`nonisolated(unsafe)` の 8 か所。main が grep で数えた。lock が無いのは `SMBTransportTestOverride` だけ)

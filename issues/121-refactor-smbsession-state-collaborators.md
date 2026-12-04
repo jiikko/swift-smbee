@@ -188,7 +188,8 @@ file の遷移だけが `.treeDisconnected` と `.terminal` を先に扱う・`c
     落ちたのは `SMBClientCloseReconnectRaceTests.testPublicParentCloseQuarantinesChildBeforeWaitingForItsCreditWaiter` で、
     「quarantine の準備の合図を受けた直後に credit の待ち手が 0」の assert が 1 を見た。
     同じ run の Linux・TSan・ASan・coverage では通った。このテストは `connect` を通らない（`installSenderLoopStateForTesting` で session を組む）ので、commit 5 の経路には届かない。
-    落ちた job だけを同じ commit で再実行すると通った。合図と待ち手を外す処理の順序に依存する不安定なテストと見ている。再現は試していない
+    落ちた job だけを同じ commit で再実行すると通った。合図と待ち手を外す処理の順序に依存する不安定なテストと見ている。再現は試していない。
+    → 122 で解消（原因はテストの数え方。合図の後に始まる子の TREE_DISCONNECT の credit の待ち手まで数えていた）
 - [x] 候補 2（harness のテストを本物へ向け直してから harness を消す）
   - [x] 1 本目「refactor: cleanup の ledger・Tree の lifecycle・TreeId の対応を SMBResourceRetirementLedger へ移し、file と tree の中心の遷移を 1 つにする」。
     5 つの stored property を `SMBResourceRetirementLedger`（`SMBResourceRetirementLedger.swift`）1 つにし、中心の `switch` を `nextAttemptState(after:_:)` 1 つにした。

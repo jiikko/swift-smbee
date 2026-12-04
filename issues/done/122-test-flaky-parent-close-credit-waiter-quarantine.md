@@ -71,4 +71,4 @@ SMBClientCloseReconnectRaceTests.swift:1419: XCTAssertEqual failed: ("1") is not
 ## 進捗
 
 - [x] テストの修正と、待ち手を分けて数える関数（commit「test: 親の close のテストが、子の TREE_DISCONNECT の credit の待ち手を数えて時々落ちるのを直す」）。Linux unit 934 件 0 failures
-- [ ] CI（`verify-agent-push`）
+- [x] CI（`verify-agent-push`）: 9a69568 の Test / E2E / Performance / Issues の 4 本とも 1 回で通った。Performance の regression gate は PASS

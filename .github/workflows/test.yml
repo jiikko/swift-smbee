@@ -80,11 +80,12 @@ jobs:
         # Samba-backed tests run in the E2E workflows. Keep the generic macOS
         # check to deterministic unit/vector coverage; macos-26 can hang after
         # compiling when the skipped async E2E XCTest cases are included.
-        # An intermittent post-build hang with zero test output is under
-        # investigation (issues/013): bound the run ourselves and dump the
-        # hung xctest stacks before the job-level timeout would kill us blind.
+        # xctest block-buffers stdout (a few KiB to 16 KiB) into the log, so a hung run can show
+        # no test lines at all (issues/013). SMBeeTestCase's watchdog names a hung test and
+        # dumps its stacks on stderr after 120s; the 480s bound and sample below cover a
+        # hang outside a test (before the first one or after the last one).
         # The per-case duration gate catches completed tests that waited on a real
-        # request/cleanup timeout; the 480s watchdog remains for tests that never finish.
+        # request/cleanup timeout.
         # 3s sits below the shortest real wait it targets (5s cleanup, 60s request timeout)
         # and far above the slowest legitimate case (~0.4s locally) to absorb slower runners.
         run: |

@@ -83,6 +83,7 @@
 - **「テスト行なし」の 3 件は別の形**。`Build complete!` の後にテストケース行が 1 つも出ない。
   本 issue が既に記録している「swift-test driver の build フェーズ / SwiftLint plugin × llbuild の
   semaphore deadlock」と同じ形の可能性がある（未確認）。macOS の `build-test` もこの群。
+  → 2026-12-04 に訂正: Linux の 2 件は別の形ではなく、テストの実行中の止まりが stdout のバッファで見えなかったもの。macOS の 1 件は未特定。下の節「テスト出力ゼロの正体」を見る
 
 ### 2 つの仮説はどちらも支持されなかった
 
@@ -182,7 +183,7 @@ c02a08e の CI で止まった `testWithTreeHasFiniteHardDeadlineWhenRequestTime
 
 ### この節で説明できていないもの
 
-- 2026-07 の「テスト出力ゼロで止まる」形（この節は「失敗の後に止まる」形だけを説明する）
+- 2026-07 の「テスト出力ゼロで止まる」形（この節は「失敗の後に止まる」形だけを説明する。ゼロの形は下の節「テスト出力ゼロの正体」）
 
 ### `SMBUnsentRequestActivationTests` の止まり: `withHangGuard` が上限として働いていなかった
 
@@ -269,7 +270,7 @@ c02a08e の CI で止まった `testWithTreeHasFiniteHardDeadlineWhenRequestTime
   このファイルだけ `XCTestCase` の直接の継承に戻し、lint の対象から外した（見張りを持たず、job の時間切れで止まる）
 - 直した: macOS の CI のテストの step は 480 秒（TSan は 840 秒）で `sample` を取る（Linux の job には `sample` の step が無い）。
   見張りが先に process を終えるので、この `sample` は走らない。見張り自身がスタックを出す
-- 直した: 見張るのは `invokeTest()`（setUp・テスト・tearDown）の間だけ。2026-07 の「テスト出力ゼロで止まる」形（最初のテストの前）、
+- 直した: 見張るのは `invokeTest()`（setUp・テスト・tearDown）の間だけ。最初のテストの前、
   suite の列挙、最後のテストの後、`swift run smbcli` は対象外。docs/testing.md とクラスの doc にそう書いた
 - 直した: デバッガで止めると見張りが落とすので、環境変数で外せるようにした
 - 直した: 見張りの配線（`invokeTest()` が `name` とクラスの上限で張ること）を `SMBHangWatchdogWiringTests` で固定した
@@ -291,14 +292,49 @@ c02a08e の CI で止まった `testWithTreeHasFiniteHardDeadlineWhenRequestTime
 | M3 | `invokeTest()` が基底クラスの上限で張る | `SMBHangWatchdogWiringTests` だけが赤（120 秒 ≠ 321 秒） |
 | M4 | 張ったものを記録しない | `SMBHangWatchdogWiringTests` だけが赤（nil） |
 
+## テスト出力ゼロの正体（2026-12-04）
+
+全数勘定の「テスト行なし」3 件のうち、Linux の 2 件は最初のテストの前で止まったのではない。
+**テストの実行中に止まり、XCTest が stdout に書いた行がバッファに残ったまま process が殺された**。
+2026-07-03 に `stdbuf` を入れる前の job は、どれも stdout をバッファしていた。macOS の 1 件は、同じ形だと見ているが特定していない。
+
+- XCTest の stdout は、ファイル・パイプへ出すとブロック単位でバッファされる。書き出しの単位は経路で違う。
+  - Linux（ファイルへ出す）: SMBee の全件の log は、SwiftPM の見出し 21 バイトを除くと 225,280 バイト（4,096 × 55）で行の途中から切れた。
+    この経路では 4 KiB ずつ書き出されている。continuation を持ったまま待つテストを足して `stdbuf` 無しで回したもので、止まったテストとその前の 15 本の行が出なかった
+  - Linux（小さなパッケージ）: テスト 80 本と止まるテスト 1 本を `timeout 60 swift test > log` で回した。
+    swift:6.0-noble と今の image のどちらも、log は 8,213 バイト（見出しと 8,192 バイト）で行の途中から切れ、止まったテストの行は出なかった
+  - 例外: SMBee の全件で、continuation を捨てて待つテストを止めたときは、止まったテストの行まで出た。小さなパッケージで同じ形にしても 8,213 バイトで切れたので、
+    何が書き出させたかは分かっていない。本物の止まりは continuation を持ったまま待つので、持つ形の結果を採る
+  - macOS（パイプへ出す）: 12-04 の CI（ccb3979）の macos-tsan の log を見た。`Test Case` / `Test Suite` の行は、秒ごとにまとめると約 16 KiB の塊で届いていた
+    （13 秒分。うち 3 つは 27〜32 KiB）。1 秒に何回書き出したかは log から分からないので、16 KiB は目安
+- Linux の 2 件（28491898150 = ee6fb81、28494248126 = 0399753）は、issue 007 の修正 6e83112 より前の commit。
+  ee6fb81 を swift:6.0-noble・`--cpus 2` で、`stdbuf` 無しに 8 回回すと 3 回止まった。**3 回ともテストの行が 0 本**（log は 274 バイトで見出しだけ）だった。
+  - 007 の主犯 `testConcurrentReadChunksSerializeWireTransactions` だけを `--skip` で外して 8 回回すと、1 回も止まらなかった。
+    007 はこのテストを `--filter` で単独に回して 15 回中 7 回止まっている。回数は少ないが、止まったのはこのテストの中と読める
+  - このテストは、通った run の出力で 3,259 バイト目に始まる。最初の 4 KiB を書き出す前の位置で止まる
+  - 同じ commit を `stdbuf -oL` で 8 回回すと止まらなかった（行バッファで間合いが変わるのか、回数が少なくて偶然かは分からない）
+- macOS の 1 件（28605761487 = 54b0251）は、issue 010 の修正 889e079 より前の commit。macOS の job がどのテストで止まったかは分からない。
+  同じ run の Linux の code-coverage job は `testChangeNotifyCancellationSendsSMB2Cancel` で止まっていた。
+  macOS も同じテストで止まったと仮定すると、54b0251 のテストをクラス名の順に並べた見積もりで、このテストは出力の約 11〜12 KiB 目にあたり、16 KiB の塊より手前になる。
+  仮定と見積もりで、macOS では再現していない
+- 全数勘定の残りの 5 件の「最後に出た行」も、バッファの分だけ本当の停止点より前の行でありうる。Linux の 5 件は、どれもおよそ 54 本目で切れていて、書き出しの境目と読める
+
+今の CI での見え方:
+
+- `linux-build-test` は `stdbuf -oL -eL` を通すので、行は止まった所まで出る
+- `linux-asan`・`code-coverage`・macOS の job は stdout がバッファされたままで、最後の数 KiB〜16 KiB が出ない。
+  ただし `SMBeeTestCase` の見張りは stderr（バッファされない）にテスト名と全 thread のスタックを出すので、止まったテストは分かる
+- 見張りの文が出ずにテストの行も途中で切れていたら、`invokeTest()` の外（最初のテストの前・最後のテストの後）で止まったと読める
+
 ## 状態: open（2026-12-04 に waiting から戻した）
 
 「失敗の後に止まる」形は、上の「原因の特定」で仕組みが分かり、直し方の候補 1・2 を入れ、`withHangGuard` を寄せ直した（2026-12-04）。
 `withHangGuard` を寄せ直したのは時間切れで戻るようにしただけで、`SMBUnsentRequestActivationTests` の待ちが終わらない原因は分かっていない。
-残りは 2026-07 の「テスト出力ゼロで止まる」形で、再現を待つ。
+2026-07 の「テスト出力ゼロで止まる」形のうち Linux の 2 件は、007 の主犯のテストの中の止まりがバッファで見えなかったもの（上の節）。
+macOS の 1 件（54b0251）は、010 の修正より前の commit で起きたことまでしか分からず、どのテストかは特定していない。
 
-- 2026-07 の「テスト出力ゼロで止まる」形は、真因が**未確定**のまま。次に出たら、`stdbuf -oL` を付けた run の最後の `started` 行で停止テストを確定し、
-  lldb（macOS なら `sample`）でスタックを取る
+- 残り: `SMBUnsentRequestActivationTests` の待ちが終わらない原因（送信の完了の記録をわざと 10ms 遅らせた run でだけ出た）。
+  次に止まったら、見張りが出すテスト名とスタックから始める
 - issue 010 §修正方針 1（session 所有の single reader）は、hang の原因が何であれ**構造上のデッドロック B を取り除く**ので、再現を待たずに着手できる
 
 （2026-09-08 に waiting へ移したときの記述は git の履歴にある）

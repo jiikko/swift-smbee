@@ -1832,7 +1832,7 @@ final class SMBUnsentRequestActivationTests: XCTestCase {
             location: functionStart.location + functionStart.length,
             length: nsSource.length - functionStart.location - functionStart.length
         )
-        let nextMember = try NSRegularExpression(pattern: "\\n    (private |fileprivate |nonisolated |mutating |static )*(func|var|let) ")
+        let nextMember = try NSRegularExpression(pattern: "\\n(    (private |private\\(set\\) |fileprivate |nonisolated |mutating |static )*(func|var|let|init|subscript)\\b|\\})")
             .firstMatch(in: source, range: afterStart)
         let functionEnd = nextMember?.range.location ?? nsSource.length
         let body = NSRange(location: functionStart.location, length: functionEnd - functionStart.location)
@@ -1849,6 +1849,24 @@ final class SMBUnsentRequestActivationTests: XCTestCase {
             source.prefix(match.range.location).filter { $0 == "\n" }.count + 1
         }
         XCTAssertEqual(outsideLines, [], "cleanupLedger written outside transitionCleanupLedger at lines \(outsideLines)")
+
+        // `private(set)` does not stop SMBSession from replacing the whole value, or from writing back a
+        // copy taken before an await, which would drop the transitions made in between.
+        let session = try String(
+            contentsOf: projectRoot.appendingPathComponent("Sources/SMBee/SMBClient.swift"),
+            encoding: .utf8
+        )
+        let wholeLedgerWrite = try NSRegularExpression(pattern: #"(?<!var )\bretirementLedger\s*=(?!=)|&retirementLedger\b"#)
+        let sessionRange = NSRange(session.startIndex..<session.endIndex, in: session)
+        XCTAssertEqual(
+            session.components(separatedBy: "private var retirementLedger = SMBResourceRetirementLedger()").count,
+            2,
+            "the scan must see the stored property"
+        )
+        let wholeWriteLines = wholeLedgerWrite.matches(in: session, range: sessionRange).map { match in
+            session.prefix(match.range.location).filter { $0 == "\n" }.count + 1
+        }
+        XCTAssertEqual(wholeWriteLines, [], "SMBSession replaces or passes retirementLedger at lines \(wholeWriteLines)")
     }
 
     func testSourceShapeTreeCleanupStatesStayInsideOwnerTransitions() throws {
@@ -1876,7 +1894,7 @@ final class SMBUnsentRequestActivationTests: XCTestCase {
                 location: start.location + start.length,
                 length: nsSource.length - start.location - start.length
             )
-            let nextMember = try NSRegularExpression(pattern: "\\n    (private |fileprivate |nonisolated |mutating |static )*(func|var|let) ")
+            let nextMember = try NSRegularExpression(pattern: "\\n(    (private |private\\(set\\) |fileprivate |nonisolated |mutating |static )*(func|var|let|init|subscript)\\b|\\})")
                 .firstMatch(in: source, range: afterStart)
             let end = nextMember?.range.location ?? nsSource.length
             transitionRanges.append(NSRange(location: start.location, length: end - start.location))

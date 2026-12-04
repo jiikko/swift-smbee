@@ -172,5 +172,30 @@ file の遷移だけが `.treeDisconnected` と `.terminal` を先に扱う・`c
     Linux では `testWithTreeHasFiniteHardDeadlineWhenRequestTimeoutIsNil` が落ち、その後 10 分の時間切れになった。
     TSan では `testTreeWireBarrierWaitsUntilFinalCreditGrantAcknowledgement` が `CancellationError` で落ちた。
     97b641d から `Sources/` の変更はコメントだけで、5edec2f では通ったので、121 とは関係のない flaky と見ている。再現は試していない
-- [ ] 候補 2（harness のテストを本物へ向け直してから harness を消す）
+- [x] 候補 2（harness のテストを本物へ向け直してから harness を消す）
+  - [x] 1 本目「refactor: cleanup の ledger・Tree の lifecycle・TreeId の対応を SMBResourceRetirementLedger へ移し、file と tree の中心の遷移を 1 つにする」。
+    5 つの stored property を `SMBResourceRetirementLedger`（`SMBResourceRetirementLedger.swift`）1 つにし、中心の `switch` を `nextAttemptState(after:_:)` 1 つにした。
+    `.terminal` の次の状態の差（file は先に全件を消す・tree は `nil`）と `.treeDisconnected` の扱いは、file の遷移が中心の `switch` の前で扱う形で残した。
+    `SMBSession.transitionCleanupLedger` は、ledger の待ち手を起こす（`resumeCleanupLedgerCountWaiters()`）だけの包みになった。
+    Linux unit 929 件 0 failures。壊す確認は 3 通りで、どれも狙ったテストが落ちた。
+    FileId の ledger へ遷移の外から書くと `testSourceShapeCleanupLedgerIsMutatedOnlyThroughTransitionFunction`、
+    Tree の lifecycle へ遷移の外から書くと `testSourceShapeTreeCleanupStatesStayInsideOwnerTransitions`、
+    `abandonUnsent` が `sending` を残すと `testM3AbandonedCloseIntentDoesNotRewriteLaterCommittedRequestError` が落ちる
+  - [x] 2 本目「refactor: production に接続していない cleanup と Tree の harness を消し、そのテストを SMBResourceRetirementLedger へ向け直す」。
+    `SMBPreparedCleanupLedger`・`SMBTreeLifecycleHarness` と、それだけが使っていた型（`SMBScopedFileIdLedgerKey` など）を消した。
+    `SMBScopedFileIdLedgerKey` は本物の `SMBFileIdLedgerKey` と同じ形の写しだった。
+    harness を検査していたテストは `SMBResourceRetirementLedgerTests`（7 本: 遷移表の全件・FileId の owner の柵・terminal・Tree の切断の範囲・Tree の lifecycle の owner と忘却・新しい incarnation を残すこと・Tree の cleanup の owner と terminal）に置き換えた。
+    Linux unit 932 件 0 failures。FileId の owner の柵を外す・どの incarnation の TreeId の対応も忘れる・どの owner の切断も受ける、の 3 通りに壊して、新しいテストが落ちることを確認
+  - [x] 1 本目の敵対的レビュー（旧実装と並べる、read-only 1 本）: 振る舞いの差は見つからなかった。P2 が 1 件、P3 が 3 件。
+    P2: `SMBSession` が ledger を丸ごと代入し直す・`await` の前の写しを書き戻す・`inout` で渡す形を、どの検査も止めていなかった。
+    P3: property の名前 `retirement` が転送の retirement のローカル変数と同じ綴りだった。
+    P3: 関数の終わりを探す正規表現が `init`・`private(set) var`・struct の閉じ括弧を区切りに数えず、最後の遷移の関数の後ろに足した書き込みを遷移の中と読んでいた。
+    P3（記録だけ）: 移した型が private から internal になった（テストが ledger を直接作るのに要る）。
+    3 件目「refactor: SMBSession の ledger を retirementLedger と呼び、丸ごとの置き換えと関数の区切りの取りこぼしを検査で止める」で、記録だけのもの以外の 3 件を直した。
+    Linux unit 932 件 0 failures。`SMBSession` で ledger を作り直す・struct の最後に足した `init` で書く、の 2 通りに壊して、それぞれ狙ったテストが落ちることを確認
+  - a2ea6db の `verify-agent-push`: Test / E2E / Performance / Issues の 4 本とも success。ただし script は rc=1 で終わった。
+    GitHub Actions が degraded の間、API が job の step を 0 件か `pending` で返し、必須の step を確かめる段で止まったため。
+    job のログでは、計測・artifact の作成・regression gate・upload の step が全部走っていた。
+    script の残りの段は手で回した: 20 ペアの AB/BA の順・CPU の一致・raw artifact からの比較（regression gate PASS）・network の read と write の sample 100 件ずつ。
+    A/B の差は、read_stream・write_stream の throughput と user CPU のどれも within noise（-1.1%〜+0.9%）
 - 候補 3・4 と transfer の engine は未着手（trigger: 送信の経路か transfer の engine に機能を足すとき）

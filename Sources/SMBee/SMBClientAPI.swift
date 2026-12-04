@@ -125,12 +125,12 @@ public enum SMBClient {
         credential: SMBCredential,
         timeout: Duration? = nil,
         makeTransport: (@Sendable () -> SMBTransport)? = nil,
-        idempotent: Bool,
+        retry: SMBOneShotRetry,
         operationName: String,
         operation: (SMBSession, UInt32) async throws -> T
     ) async throws -> T {
         let makeTransport = resolvedTransportFactory(makeTransport, timeout: timeout)
-        var retryConnectionLoss = idempotent
+        var retryConnectionLoss = retry.reconnectsAfterConnectionLoss
         while true {
             let transport = makeTransport()
             let session = SMBSession(host: host, port: port, credential: credential, transport: transport)
@@ -148,7 +148,7 @@ public enum SMBClient {
                 guard error.isSMBConnectionLoss else {
                     throw error
                 }
-                guard retryConnectionLoss else {
+                guard retryConnectionLoss, !retry.hasDeliveredData else {
                     throw SMBError.connectionLost(operation: operationName)
                 }
                 retryConnectionLoss = false
@@ -355,7 +355,7 @@ public enum SMBClient {
             credential: credential,
             timeout: timeout,
             makeTransport: makeTransport,
-            idempotent: true,
+            retry: .onConnectionLoss,
             operationName: "ECHO"
         ) { session, _ in
             try await session.echo()
@@ -488,19 +488,31 @@ public enum SMBClient {
         timeout: Duration? = nil,
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws -> [SMBDirectoryEntry] {
-        let collector = SMBDirectoryEntryCollector()
-        try await withDirectoryStream(
-            host: host,
-            port: port,
-            share: share,
-            path: path,
-            credential: credential,
-            timeout: timeout,
-            makeTransport: makeTransport
-        ) { entry in
-            collector.append(entry)
+        // The entries reach the caller only through the return value, so a second attempt starts with an
+        // empty collector and cannot hand an entry over twice (unlike `withDirectoryStream`).
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .onConnectionLoss, operationName: "LIST") { session, treeId in
+            let collector = SMBDirectoryEntryCollector()
+            try await enumerateDirectory(session: session, treeId: treeId, path: path) { entry in
+                collector.append(entry)
+            }
+            return collector.entries
         }
-        return collector.entries
+    }
+
+    private static func enumerateDirectory(
+        session: SMBSession,
+        treeId: UInt32,
+        path: String,
+        onEntry: @escaping @Sendable (SMBDirectoryEntry) async throws -> Void
+    ) async throws {
+        let fileId = try await session.create(treeId: treeId, path: path, directory: true)
+        do {
+            try await session.queryDirectory(treeId: treeId, fileId: fileId, onEntry: onEntry)
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+        } catch {
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            throw error
+        }
     }
 
     public static func list(
@@ -521,6 +533,9 @@ public enum SMBClient {
         )
     }
 
+    /// A connection lost before the first entry is listed again once on a new connection. After `onEntry` has
+    /// run, a lost connection throws `SMBError.connectionLost(operation: "LIST")` and no entry is delivered twice.
+    ///
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
     /// - Parameter onEntry: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
     public static func withDirectoryStream(
@@ -533,14 +548,11 @@ public enum SMBClient {
         makeTransport: (@Sendable () -> SMBTransport)? = nil,
         onEntry: @escaping @Sendable (SMBDirectoryEntry) async throws -> Void
     ) async throws {
-        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: true, operationName: "LIST") { session, treeId in
-            let fileId = try await session.create(treeId: treeId, path: path, directory: true)
-            do {
-                try await session.queryDirectory(treeId: treeId, fileId: fileId, onEntry: onEntry)
-                await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            } catch {
-                await session.bestEffortClose(treeId: treeId, fileId: fileId)
-                throw error
+        let delivery = SMBOneShotDelivery()
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .onConnectionLossBeforeDelivery(hasDelivered: { delivery.hasStarted }), operationName: "LIST") { session, treeId in
+            try await enumerateDirectory(session: session, treeId: treeId, path: path) { entry in
+                delivery.markStarted()
+                try await onEntry(entry)
             }
         }
     }
@@ -584,7 +596,7 @@ public enum SMBClient {
         makeTransport: (@Sendable () -> SMBTransport)? = nil,
         onChange: @escaping @Sendable (SMBChangeNotifyEvent) async throws -> Void
     ) async throws {
-        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: false, operationName: "CHANGE_NOTIFY") { session, treeId in
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "CHANGE_NOTIFY") { session, treeId in
             let fileId = try await session.create(treeId: treeId, request: .changeNotify(path: path))
             do {
                 try await session.changeNotify(treeId: treeId, fileId: fileId, filter: filter, watchTree: watchTree, onChange: onChange)
@@ -631,7 +643,7 @@ public enum SMBClient {
         timeout: Duration? = nil,
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws -> SMBFileStat {
-        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: true, operationName: "STAT") { session, treeId in
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .onConnectionLoss, operationName: "STAT") { session, treeId in
             let fileId = try await session.createForMetadata(treeId: treeId, path: path)
             do {
                 let stat = try await session.queryInfo(treeId: treeId, fileId: fileId)
@@ -657,7 +669,7 @@ public enum SMBClient {
         timeout: Duration? = nil,
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws -> SMBReparsePoint {
-        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: true, operationName: "READLINK") { session, treeId in
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .onConnectionLoss, operationName: "READLINK") { session, treeId in
             let fileId = try await session.create(treeId: treeId, request: .reparsePoint(path: path))
             do {
                 let reparsePoint = try await session.reparsePoint(treeId: treeId, fileId: fileId)
@@ -680,7 +692,7 @@ public enum SMBClient {
         timeout: Duration? = nil,
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws -> SMBSecurityInfo {
-        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: true, operationName: "QUERY_SECURITY") { session, treeId in
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .onConnectionLoss, operationName: "QUERY_SECURITY") { session, treeId in
             let fileId = try await session.create(treeId: treeId, request: .querySecurity(path: path))
             do {
                 let info = try await session.querySecurityInfo(treeId: treeId, fileId: fileId)
@@ -734,7 +746,7 @@ public enum SMBClient {
         timeout: Duration? = nil,
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws {
-        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: false, operationName: "SET_SECURITY") { session, treeId in
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "SET_SECURITY") { session, treeId in
             if let dacl {
                 try SMB2SetInfo.validateWritableDACL(dacl, force: force)
             }
@@ -766,7 +778,7 @@ public enum SMBClient {
         timeout: Duration? = nil,
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws -> SMBVolumeInfo {
-        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: true, operationName: "QUERY_INFO") { session, treeId in
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .onConnectionLoss, operationName: "QUERY_INFO") { session, treeId in
             let fileId = try await session.create(treeId: treeId, path: "", directory: true)
             do {
                 let info = try await session.volumeInfo(treeId: treeId, fileId: fileId)
@@ -897,7 +909,9 @@ public enum SMBClient {
                     credential: credential,
                     timeout: timeout,
                     makeTransport: makeTransport,
-                    idempotent: true,
+                    // The bytes reach the caller only as the return value, so a second attempt replays
+                    // nothing; `onProgress` restarts from zero (SMBStaticReadProgressRetryTests).
+                    retry: .onConnectionLoss,
                     operationName: "READ"
                 ) { session, treeId in
                     // One progress per attempt: a reconnect retry must not carry the previous
@@ -1011,7 +1025,7 @@ public enum SMBClient {
         onChunk: @escaping @Sendable ([UInt8]) async throws -> Void
     ) async throws {
         try Task.checkCancellation()
-        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: true, operationName: "READ") { session, treeId in
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .onConnectionLossBeforeDelivery(hasDelivered: { progress.startedYielding }), operationName: "READ") { session, treeId in
             let fileId = try await session.create(treeId: treeId, path: path, directory: false)
             do {
                 let stat = try await session.queryInfo(treeId: treeId, fileId: fileId)
@@ -1034,9 +1048,6 @@ public enum SMBClient {
                 await session.bestEffortClose(treeId: treeId, fileId: fileId)
             } catch {
                 await session.bestEffortClose(treeId: treeId, fileId: fileId)
-                if progress.startedYielding, error.isSMBConnectionLoss {
-                    throw SMBError.connectionLost(operation: "READ")
-                }
                 throw error
             }
         }
@@ -1733,7 +1744,7 @@ public enum SMBClient {
         timeout: Duration? = nil,
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws {
-        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: false, operationName: "MKDIR") { session, treeId in
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "MKDIR") { session, treeId in
             let fileId = try await session.create(treeId: treeId, request: .makeDirectory(path: path))
             try await session.closeCreatedHandle(treeId: treeId, fileId: fileId)
         }
@@ -1771,7 +1782,7 @@ public enum SMBClient {
         makeTransport: (@Sendable () -> SMBTransport)? = nil,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
-        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: false, operationName: "UPLOAD") { session, treeId in
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "UPLOAD") { session, treeId in
             let fileId = try await session.create(treeId: treeId, request: .upload(path: path, overwrite: overwrite))
             do {
                 try await session.write(treeId: treeId, fileId: fileId, data: data, onProgress: onProgress)
@@ -1799,7 +1810,7 @@ public enum SMBClient {
         makeTransport: (@Sendable () -> SMBTransport)? = nil,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
-        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: false, operationName: "UPLOAD") { session, treeId in
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "UPLOAD") { session, treeId in
             let clientSession = SMBClientSession(session: session, treeId: treeId)
             try await clientSession.upload(path: path, fileURL: fileURL, overwrite: overwrite, resume: resume, onProgress: onProgress)
         }
@@ -2185,7 +2196,7 @@ public enum SMBClient {
         timeout: Duration? = nil,
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws {
-        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: false, operationName: "COPY") { session, treeId in
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "COPY") { session, treeId in
             try await session.copyFile(treeId: treeId, fromPath: fromPath, toPath: toPath, overwrite: overwrite)
         }
     }
@@ -2232,7 +2243,7 @@ public enum SMBClient {
         makeTransport: (@Sendable () -> SMBTransport)? = nil,
         onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil
     ) async throws {
-        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: false, operationName: "COPY") { session, treeId in
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "COPY") { session, treeId in
             try SMBPath.validateDirectoryCopyTarget(fromPath: fromPath, toPath: toPath)
             try await session.copyDirectory(
                 treeId: treeId,
@@ -2299,7 +2310,7 @@ public enum SMBClient {
         timeout: Duration? = nil,
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws {
-        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: false, operationName: "SET_METADATA") { session, treeId in
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "SET_METADATA") { session, treeId in
             let fileId = try await session.create(treeId: treeId, request: .metadata(path: path, directory: directory))
             do {
                 try await session.setBasicInfo(treeId: treeId, fileId: fileId, update: update)
@@ -2345,7 +2356,7 @@ public enum SMBClient {
         timeout: Duration? = nil,
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws {
-        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: false, operationName: "RENAME") { session, treeId in
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "RENAME") { session, treeId in
             let fileId = try await session.create(treeId: treeId, request: .rename(path: fromPath))
             do {
                 try await session.rename(treeId: treeId, fileId: fileId, newPath: toPath, replaceIfExists: replaceIfExists)
@@ -2395,7 +2406,7 @@ public enum SMBClient {
         makeTransport: (@Sendable () -> SMBTransport)? = nil,
         onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil
     ) async throws {
-        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, idempotent: false, operationName: "DELETE") { session, treeId in
+        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "DELETE") { session, treeId in
             if recursive {
                 try await session.deleteRecursively(
                     treeId: treeId,
@@ -2480,6 +2491,52 @@ public enum SMBClient {
         return "\(trimmedParent)\\\(child)"
     }
 
+}
+
+/// Whether `SMBClient.withSession` runs the operation again on a new connection after a connection loss.
+///
+/// An operation that hands data to a caller callback (`onEntry`, `onChunk`) has to pick
+/// `.onConnectionLossBeforeDelivery`: a second attempt starts from the beginning, so it would hand the
+/// caller the same data twice and still return normally (issue 123). `onProgress` is not data.
+enum SMBOneShotRetry {
+    case never
+    case onConnectionLoss
+    case onConnectionLossBeforeDelivery(hasDelivered: @Sendable () -> Bool)
+
+    var reconnectsAfterConnectionLoss: Bool {
+        switch self {
+        case .never:
+            false
+        case .onConnectionLoss, .onConnectionLossBeforeDelivery:
+            true
+        }
+    }
+
+    var hasDeliveredData: Bool {
+        switch self {
+        case .never, .onConnectionLoss:
+            false
+        case let .onConnectionLossBeforeDelivery(hasDelivered):
+            hasDelivered()
+        }
+    }
+}
+
+final class SMBOneShotDelivery: @unchecked Sendable {
+    private let lock = NSLock()
+    private var started = false
+
+    var hasStarted: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return started
+    }
+
+    func markStarted() {
+        lock.lock()
+        started = true
+        lock.unlock()
+    }
 }
 
 extension Error {

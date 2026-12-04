@@ -58,6 +58,52 @@ final class SMBStaticReadProgressRetryTests: SMBeeTestCase {
         XCTAssertEqual(progress.callbacksAfterReadReturned, 0)
         XCTAssertEqual(progress.callbackCount, progress.callbackCountAtReadReturn)
     }
+
+    func testStaticReadStreamDoesNotReconnectAfterChunkWasDelivered() async throws {
+        let fileSize = UInt64(1_048_576 * 3)
+        let firstTransport = try SMBStaticReadRetryScriptTransport(
+            fileSize: fileSize,
+            completesReadsAutomatically: false
+        )
+        let retryTransport = try SMBStaticReadRetryScriptTransport(
+            fileSize: fileSize,
+            completesReadsAutomatically: true
+        )
+        let transports = SMBContinuationTransportFactory(transports: [firstTransport, retryTransport])
+        let chunkDelivered = SMBStaticReadRetryEventSignal()
+        defer {
+            firstTransport.failConnection()
+            retryTransport.failConnection()
+        }
+
+        let stream = Task {
+            try await SMBClient.withReadStream(
+                host: "server",
+                share: "share",
+                path: "retry-stream.bin",
+                credential: .anonymous,
+                makeTransport: transports.makeTransport
+            ) { _ in
+                chunkDelivered.signal()
+            }
+        }
+
+        let firstRead = await firstTransport.waitForRead(offset: 0)
+        try firstTransport.respond(
+            to: firstRead,
+            payload: Array(repeating: 0x31, count: Int(firstRead.length))
+        )
+        await chunkDelivered.wait()
+        firstTransport.failConnection()
+
+        do {
+            try await stream.value
+            XCTFail("a stream that lost its connection after a chunk must not complete")
+        } catch {
+            XCTAssertEqual(error as? SMBError, .connectionLost(operation: "READ"))
+        }
+        XCTAssertEqual(transports.makeCount, 1, "chunks already handed to onChunk must not be replayed on a new connection")
+    }
 }
 
 private final class SMBStaticReadRetryProgressRecorder: @unchecked Sendable {

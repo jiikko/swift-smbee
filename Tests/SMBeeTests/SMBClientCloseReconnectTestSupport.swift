@@ -681,7 +681,7 @@ final class SMBStaticReadRetryScriptTransport: SMBContinuationScriptTransport, @
         waiters.forEach { $0.resume(returning: request) }
     }
 
-    private static func createResponse(for request: SMB2Header) throws -> [UInt8] {
+    fileprivate static func createResponse(for request: SMB2Header) throws -> [UInt8] {
         var response = try SMB2Header(
             command: SMB2Commands.create,
             credits: 16,
@@ -710,14 +710,78 @@ final class SMBStaticReadRetryScriptTransport: SMBContinuationScriptTransport, @
         return response
     }
 
-    private static func statusResponse(for request: SMB2Header) throws -> [UInt8] {
+    fileprivate static func statusResponse(for request: SMB2Header, status: UInt32 = SMB2Status.success) throws -> [UInt8] {
         try SMB2Header(
+            status: status,
             command: request.command,
             credits: 16,
             messageId: request.messageId,
             treeId: request.treeId,
             sessionId: request.sessionId
         ).encode()
+    }
+}
+
+/// Plays one scripted step for each QUERY_DIRECTORY request of a one-shot LIST.
+final class SMBStaticListRetryScriptTransport: SMBContinuationScriptTransport, @unchecked Sendable {
+    enum Step {
+        /// One response whose output buffer is the given FileIdBothDirectoryInformation entries.
+        case page([UInt8])
+        case noMoreFiles
+        case dropConnection
+    }
+
+    private let stepLock = NSLock()
+    private var steps: [Step]
+
+    /// A QUERY_DIRECTORY request past the end of `steps` drops the connection.
+    init(steps: [Step]) throws {
+        self.steps = steps
+        try super.init(inbound: SMBIssue102WireFixtures.framed(SMBIssue102WireFixtures.anonymousSessionResponses()))
+    }
+
+    override func send(_ bytes: [UInt8]) async throws {
+        guard let packet = try smbPacketInDirectTCPStream(bytes) else {
+            try await super.send(bytes)
+            return
+        }
+        let header = try SMB2Header.decode(packet)
+        try await super.send(bytes)
+
+        switch header.command {
+        case SMB2Commands.create:
+            try enqueue(SMBStaticReadRetryScriptTransport.createResponse(for: header))
+        case SMB2Commands.queryDirectory:
+            let step = stepLock.withLock { steps.isEmpty ? Step.dropConnection : steps.removeFirst() }
+            switch step {
+            case let .page(entries):
+                try enqueue(Self.queryDirectoryResponse(for: header, entries: entries))
+            case .noMoreFiles:
+                try enqueue(SMBStaticReadRetryScriptTransport.statusResponse(for: header, status: SMB2Status.noMoreFiles))
+            case .dropConnection:
+                failConnection()
+            }
+        case SMB2Commands.close, SMB2Commands.treeDisconnect, SMB2Commands.logoff:
+            try enqueue(SMBStaticReadRetryScriptTransport.statusResponse(for: header))
+        default:
+            break
+        }
+    }
+
+    private static func queryDirectoryResponse(for request: SMB2Header, entries: [UInt8]) throws -> [UInt8] {
+        var response = try SMB2Header(
+            command: SMB2Commands.queryDirectory,
+            credits: 16,
+            messageId: request.messageId,
+            treeId: request.treeId,
+            sessionId: request.sessionId
+        ).encode()
+        response.append(contentsOf: Array(repeating: UInt8(0), count: 8))
+        writeUInt16LE(9, to: &response, at: 64)
+        writeUInt16LE(72, to: &response, at: 66)
+        writeUInt32LE(UInt32(entries.count), to: &response, at: 68)
+        response.append(contentsOf: entries)
+        return response
     }
 }
 

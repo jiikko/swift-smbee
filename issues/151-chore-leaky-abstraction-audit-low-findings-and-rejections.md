@@ -1,7 +1,62 @@
 # 151 chore: leaky-abstraction 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
+関連: [148](148-bug-nwconnection-transport-errors-bypass-connection-loss-classification.md), [149](149-bug-linux-replace-item-backup-name-is-fixed-literal.md), [150](150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md), [127](127-refactor-default-transport-factory-copied-28-places.md), [136](136-chore-responsibility-audit-low-findings-and-rejections.md), [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md)
 
 ## 概要
 
-全数勘定と記録 (2026-12-05 の leaky-abstraction 監査の発見。本文は反証レビューの後に入れる)
+2026-12-05 の leaky-abstraction 監査 (audit skill → forge Minimum+。3 体の調査 + 相互の反証 + 統合) の全数勘定と、個別の issue にしなかった発見・外した候補を記録する。
+監査は 123〜147 を読んだ上で回した。次の監査が同じ指摘を出し直さないための記録を兼ねる。
+
+## 全数勘定
+
+統合の結果は high 0・medium 6・low 7・除外 2・評価の対立 6。
+
+| 発見 | 型 | 行き先 |
+|---|---|---|
+| medium: `NWConnectionTransport` が `NWError` をそのまま投げる | L5 | 148 の 1 |
+| medium: `connect` と `close()` の競合が `CancellationError` になる | L5 | 148 の 2 |
+| medium: `connect` が `.waiting` を捨てる (未実測) | L5 | 148 の 3 |
+| medium: `InMemoryTransport` は cancel で閉じない | L5 | 148 の 5 |
+| medium: `smbReplaceItem` の Linux の枝の backup の名前 | (タイプの外) | 149 |
+| medium: DFS の fallback が `.unsupported` を合図に使う | L5 | 150 |
+| low: `receive` の「空配列 = EOF」の doc と実装 | L5 | 148 の 4 |
+| low: conformer を横断する契約テストが無い | L5 | 148 の対応方針 3 |
+| low 5 件 | | 下の「記録だけ」 |
+
+L4 (capability の嘘)・L7 (投機的な抽象) の発見は 0 件。L1 (依存の向き) は low 1 件 (下の `pipeTransceive`)。
+`Sources` の `import Network` は `#if canImport(Network)` の中だけ (反証レビューが確かめた)。
+
+同日の反証レビュー (opus) が 148〜151 を実コードと突き合わせ、148 の範囲 (FIN と後続の request は分類される)・148 の 2 の発火条件 (ライブラリの中に経路が無い)・`timeout:` の扱いの出典・150 の `bufferOverflow` (確定)・149 の lint の案を直した。
+
+## 記録だけ (今は動かさない。着手する条件を書く)
+
+- **`makeTransport` の factory が毎回新しい instance を返す前提が、引数の doc に無い** (L5)。条件: 127 の作業と同じ commit で、`makeTransport` を受ける公開の入口の doc に「接続と再接続のたびに呼ぶ。毎回新しい instance を返す」と書く
+- **`InMemoryTransport` が「send 1 回 = 1 frame」を前提にする** (L5)。条件: 136 の条件 (130 の判断で移すか公開をやめるとき) に、型の doc に前提を書き、frame の長さの読みを `DirectTCPFraming` に寄せる
+- **`SMBClient` の `pipeTransceive` が DCE/RPC の fragment の判定を知っている** (L1)。条件: 146 の「3 つ目の RPC を足すとき」
+- **MessageId・Flags・Signature の offset を codec の外 (`SMBSessionCrypto.swift`・`SMBClient` の `patchMessageId`) が数字で持つ** (L6)。条件: header を組み直す経路を足すとき。そのとき `SMB2Header` に offset の定数と `patchMessageId(into:)` を置く (挙動を変えない単独の commit。署名に触るので smoke 1 回)。
+  `patchMessageId` が短い packet を何もせずに通す点は、そのときに warn にする。wire の形は固定で、書き間違いは見つかっていない (反証の担当が「今動かすのは早い」と判定)
+- **`SMBTransport` の `throws` に型が無い** (L5)。typed throws (`throws(SMBTransportError)`) は公開 API の変更。条件: 139 の案 B を採るとき。採らないと決めたら、理由を `TransportRequirements.md` に書く
+
+## 外した候補 (再提起するなら、ここに書いた条件を満たすこと)
+
+- **「`NWConnectionTransportTests` は Linux の CI で走らないので検証されない」**: 言い過ぎ。macOS の CI (test.yml の `swift test --skip SMBeeE2ETests`) で走る。Linux で走らないのは Network.framework の制約どおり
+- **既に issue・決めた仕様がある項目**: 124 (one-shot の `requestTimeout`)、127、130、131、134、136、139、146、147、provisional な低レベル API、`timedOut` の 2 つの意味、`treeUnavailable` の公開。3 体とも出し直さず、重なる番号だけを報告した
+
+## 評価が割れた点
+
+- NW の error の写しの置き場所 (transport の中 / 境界の decorator / typed throws): 148 は transport の中を採った (理由は 148 の「採らなかった案」)
+- `.cancelled` の写し先: `Task.isCancelled` を先に見て分ける、で一致 (無条件に `connectionClosed` へ写す案は退けた)
+- `connect` と `close()` の競合の重さ (low / medium): ライブラリの中に発火する経路が無いので low (148 の 2)
+- DFS の集合の絞り方 (すぐに名指し / warn を先に): 150 は warn を先にした
+- `.waiting` (新しい発見 / 124 の範囲): 148 は未実測の項として書き、実測で決める
+- offset の定数化の時期 (今 / 条件待ち): 条件待ち (上の記録)
+
+## 攻めて見つからなかった範囲
+
+監査のエージェントはファイルごとに「候補あり / なし / 未読」を返したが、未読の一覧は統合の出力に含まれていない (run の記録は tmp にあり、残らない)。
+次の leaky-abstraction 監査は、crypto の抽象 (署名・暗号の protocol) と codec の本文を読んだかを最初に確かめること。
+
+## 進捗
+
+- [ ] 着手する条件が来た項目から、それぞれの issue で扱う (この issue は記録)

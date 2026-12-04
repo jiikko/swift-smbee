@@ -1,7 +1,60 @@
 # 150 bug: DFS の解決が、表に無い status を全部「DFS ではない」として扱う
 
 起票日: 2026-12-05
+関連: [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [131](131-chore-design-audit-low-findings-and-rejections.md), [151](151-chore-leaky-abstraction-audit-low-findings-and-rejections.md)
 
 ## 概要
 
-SMBErrorMapper の受け皿の .unsupported を合図に使っている (2026-12-05 の leaky-abstraction 監査の発見。本文は反証レビューの後に入れる)
+`SMBClient.resolveDFSPath` (`SMBClientAPI.swift`) は、referral の取得 (`cachedDFSReferral`。接続・認証・tree connect・IOCTL を含む) が `SMBError.unsupported` を投げたとき、「このサーバは DFS ではない」と読んで、今のパスをそのまま返す。
+`SMBError.unsupported` は `SMBErrorMapper.map` の `default:` の値で、表に無い status は全部これになる。
+そのため、DFS と関係の無い失敗 (表に無い status を返した一時的な失敗) も「DFS ではない」に入り、referral を辿らないまま本来の操作へ進む。
+
+2026-12-05 の leaky-abstraction 監査 (forge Minimum+) の発見 (L5 暗黙契約: 下の層の「分類できなかった」を、上の層が特定の意味として読む)。
+main が `resolveDFSPath` の `if case .unsupported = error` と `SMBErrorMapper.map` の `default:` を読んで確かめた。
+
+## 詳細
+
+- `SMBErrorMapper.map` が名前の付いた error に写す status は 17 個 (`objectNameNotFound`・`accessDenied`・`networkNameDeleted`・`logonFailure` など)。それ以外は `.unsupported(status:operation:)`
+- `resolveDFSPath` は `.unsupported` の中の status を見ない
+- 同じ repo に、fallback を許す status を名指しで持つ前例がある: `SMBServerSideCopyFallback.allowedStatuses` (`SMBSession+Operations.swift` が使う)
+
+### 発火条件
+
+DFS の namespace のパスに対する操作で、referral の取得が、表に無い status で失敗する (例: `STATUS_INSUFFICIENT_RESOURCES`・`STATUS_USER_SESSION_DELETED`・`STATUS_NETWORK_SESSION_EXPIRED`。どれも `SMBErrorMapper.map` の表に無い)。
+`resolveDFSPath` は namespace のサーバとパスをそのまま返し、後の操作は referral の先ではなく namespace のサーバに対して走る。
+後の操作がどの error で終わるかは未確認 (`STATUS_PATH_NOT_COVERED` などになるはずで、元の失敗は利用者に届かない)。silent ではないが、原因と違う error になる。
+**`STATUS_BUFFER_OVERFLOW` も入る** (反証レビューが読み、main が `dfsReferral` の引数を確かめた): `SMBSession+Operations.swift` の `dfsReferral` は `maxOutputResponse: 65_536`・`allowedStatuses: []` で IOCTL を呼ぶ。`SMB2Ioctl.decodeResponseWithStatus` は許されていない status を `SMBErrorMapper` に渡し、0x80000005 は `.unsupported` になる。
+referral の一覧が 64 KiB を超える namespace は、知らせずに「DFS ではない」として扱われる。上の 3 つの status より起きやすい。
+
+非 DFS のサーバが返す status の値は、どこにも記録が無い (テスト・コメント・docs・issue)。container の Samba については、`SMBDfsReferralE2ETests` が fallback を通る (`chain-link\known.txt` の解決が `hops == 2` で、3 回目の取得が非 DFS の share `public` で `.unsupported` になる) ので、表に無い status であることだけが分かっている。Windows・macOS の SMBX は E2E に無い。
+
+### 関連: 失敗したときに session を閉じない
+
+`SMBClient.dfsReferral(host:…)` (`SMBClientAPI.swift`) は `let result = try await session.dfsReferral(…); await session.close()` の形で、IOCTL が失敗すると `close()` を呼ばない。fallback は非 DFS の hop のたびにこの経路を通るので、毎回 LOGOFF を送らずに終わる。transport が閉じるのは actor の deinit のとき (すぐ走るかは未確認)。反証レビューの指摘で、main が該当の 2 行を読んだ。後の resource-leaks 監査で扱いを決める (ここで直すなら `defer` ではなく、成功・失敗の両方で close を待つ形)。
+
+## 対応方針
+
+監査の中で 2 つの案が対立した。段階を踏む案 B を採る。
+
+- 案 A: 「DFS ではない」を表す status の集合 (`notSupported`・`invalidDeviceRequest`・`NOT_FOUND`・`FS_DRIVER_REQUIRED` など) を名指しで持ち、それ以外は error にする
+- 案 B: 先に、集合に無い status で fallback に入ったときに warn のログ (status つき) を出す。観測した status で集合を決めてから、案 A へ進む
+
+理由: 集合をすぐに狭めると、測っていない非 DFS のサーバ (集合に無い status を返すもの) で、今は動いている操作が error になる。
+
+0. `SMBDfsReferralE2ETests` で、container の Samba が非 DFS の share に返す status の値を記録する (warn の「想定の集合」に入れる。入れないと通常の E2E で毎回 warn が出る)
+1. 今の fallback の入口に warn を足す (`.unsupported` の status が、想定の集合に無いとき。`warn-log-on-unexpected-behavior.md`)。ログの sink を差し替えて warn が出ることをテストで確かめる
+2. status ごとの扱いを表のテストで固定する (fake の referral の取得が要る。134 の対応方針 1 の「取得を closure で注入する」と同じ作業)
+3. 集合を名指しにして、session の失効などを error にする。`bufferOverflow` は「DFS ではない」に入れず、error にするか大きい buffer で取り直す。受け入れる応答が変わるので、smoke 3 profile と DFS の E2E を回す
+
+## 関連ファイル
+
+- `Sources/SMBee/SMBClientAPI.swift`: `resolveDFSPath` / `cachedDFSReferral`
+- `Sources/SMBee/SMBError.swift`: `SMBErrorMapper.map`
+- `Tests/SMBeeTests/SMBDfsReferralE2ETests.swift`
+
+## 進捗
+
+- [ ] Samba の非 DFS の status の記録
+- [ ] warn とそのテスト
+- [ ] status の表のテスト (134 と一緒に)
+- [ ] 集合を名指しにする

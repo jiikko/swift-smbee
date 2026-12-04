@@ -1,0 +1,72 @@
+# 147 chore: polymorphism 監査 (2026-12-05) の発見と、外した候補の記録
+
+起票日: 2026-12-05
+関連: [121](121-refactor-smbsession-state-collaborators.md), [130](130-design-cli-only-types-in-library-public-api.md), [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [136](136-chore-responsibility-audit-low-findings-and-rejections.md), [131](131-chore-design-audit-low-findings-and-rejections.md)
+
+## 概要
+
+2026-12-05 の polymorphism 監査 (audit skill → forge Minimum+。3 体の調査 + 相互の反証 + 統合) の全数勘定を記録する。
+統合の結果は high 0・medium 1・low 10・除外 1・評価の対立 3。今すぐ直す不具合は無く、どれも「次にその箇所を触るときに行う」扱いにした。個別の issue は起こしていない。
+監査は 123〜146 を読んだ上で回した。エラーの分類は 139、転送の停止の優先度と変更通知の語は 146、署名のラベルと completionTarget は 121 と重なるので、出し直していない。
+
+この issue は low の記録なので、opus の反証レビューは通していない (issue 運用の規約の「low は自己レビュー」)。main が grep で確かめた事実は、項ごとに書いた。
+
+## 発見 (着手する条件つき)
+
+### D1: dialect の規則が、生の UInt16 の比較で散っている (medium。評価が割れた)
+
+- 所在 (main が `grep` で確かめた): `SMBClient.swift` に `result.dialect == SMBNegotiateConstants.dialect311` などの比較が 5 か所 (connect の中の 4 か所と、テスト用の口の 1 か所)、`SMBSessionCrypto.swift` に 1 か所、`SMBNegotiate.swift` に 1 か所
+- connect は `SMBDialect` を作った後、分岐では生の `UInt16` に戻している (監査の指摘。main は `SMBDialect` の定義を読んでいない)
+- `SMBNegotiateCodec.authenticatedUnsupportedMessage` の文 (`SMB 3.x (3.0, 3.0.2, or 3.1.1)`) にも一覧が書かれている。`probeDialects` と `authenticatedDialects` の部分集合の関係を固定するテストが無い (どちらも監査の指摘。未確認)
+- 壊れ方: 新しい dialect の値は、知らせなしに 3.0.x の枝に入る (compile は止めない)
+- 寄せ先: `SMBDialect` に wire の値と性質の property を、全部の case を並べる switch で持たせる。最初は 3.0.x と 3.1.1 を分ける property 1 つに留める。
+  `authenticatedDialects` を `allCases` から作るなら、NEGOTIATE で提示する順が enum の宣言の順に結び付くので、順を assert するテストを同じ commit に入れる
+- **着手する条件**: negotiate か鍵の導出を次に触るとき (121 の中)。SMB 2.x の認証を入れると決めたとき。それまでは動かさない (MS-SMB2 に 3.1.1 より後の dialect は無く、集合が増える根拠が弱い)。wire に触るので smoke が要る
+
+### D1: 資格情報の種別 (password・ntHash・anonymous) が Bool と Optional の組で表されている (low)
+
+- 所在: `SMBCredential` (`NTLM.swift`) は `password: String`・`ntHash: [UInt8]?`・`isAnonymous: Bool` を public の stored property で持つ (main が確かめた)。種別の分岐は 9 か所 (監査の数え。`NTLM.makeType3`・`ntowfv2(credential:)`・`SMBClient.swift` の init・connect・`validateNegotiateAfterTreeConnect`・`negotiatedSecurity`・`SMBDfsReferralCache.Key.init`。main は数え直していない)
+- 壊れ方: 種別を足すと、DFS の cache の鍵の「それ以外は password」に入る。公開の `SMBNegotiatedSecurity.isAnonymous` は false になり、利用者から区別できない
+- 寄せ先: internal の `SMBCredential.Kind`。分岐の優先の順は今と同じ (anonymous → ntHash → password) にする
+- **着手する条件**: 063 の手順 2 (新しい資格情報の表現) と同時。先回りしない。connect と SESSION_SETUP に触るので smoke が要る
+- 待たずに入れられるテスト: anonymous の鍵が、domain と user が空の password の鍵と重ならないこと (`SMBIoctlCodecTests.testDfsReferralCacheKeySeparatesCredentialIdentities` は anonymous を試していない。監査の反証の担当が確かめた)
+
+### D1: `TransferVerifyMode` の switch が `verifyTransfer` と `verifyRemoteCopyPair` にある (low。評価が割れた)
+
+- 所在: `Sources/smbcli/SMBCLI.swift` (2 関数の実在は main が確かめた)。`default` が無いので、mode を足すと compile error で止まる
+- 寄せるなら: 端点ごとの指紋 (size か SHA-256) を返す関数を mode の側に置く。size の確認は、download はリモートの stat が先、upload はローカルの size が先なので、失敗のときに先に出る error の順が変わる。hash の経路を並列にしない (接続の数が変わる)
+- **着手する条件**: 130 か 136 で検証のコードを動かすとき。挙動を変えない単独の commit にする
+- 待たずに消せる写し: `verifyLocalRemoteHash` が `remoteHashForVerify` の本体を写している (監査の反証の担当の指摘。2 関数の実在は main が確かめた。本体の一致は未確認)。呼ぶ形に直せる
+
+### D4: 署名の algorithm に `logLabel` が無い (low。評価が割れた)
+
+- 所在: `SMBClient.swift` の `logNegotiatePerf` の三項演算子と、テスト用の口 (`"AES-CMAC"` / `"AES-GMAC"`。main が確かめた)。暗号の enum は `logLabel` を持つので、形が揃っていない
+- テスト用の口の文字列は `SMBeePerformanceRegressionTests` が読むので、値は変えない
+- **着手する条件**: 署名の経路を次に触る commit か、121 の範囲
+
+### D4: CMAC の backend の `#if` が `SMBSessionSecurityContext` に 3 か所ある (low)
+
+- 所在: `SMBSessionCrypto.swift` の `signingCMACContext` まわり (監査の指摘。main は未確認)。`AESCMAC.Context` は `canImport(CryptoExtras) && !canImport(CommonCrypto)` のときだけある
+- 寄せるなら「Context の無い backend では sign の速い経路が無いこと」を `AESCMAC.swift` の側に閉じるだけにする
+- **着手する条件**: 121 で `SMBSessionSecurityContext` を触るとき。hot path なので Performance の gate と smoke が要る
+
+## 外した候補 (再提起するなら、ここに書いた条件を満たすこと)
+
+- **signingKey・signingAlgorithm・signingCMACContext を enum 1 つにまとめる**: 3 か所の `#if` を直すのに要らない構造の変更で、algorithm を足すたびに case と準備の処理が増え、hot path の性能を測り直すことになる。再提起の条件: 3 つ目の署名の algorithm を足すとき
+- **`AESCMAC.Context` を全部の backend に作る**: CommonCrypto の側は鍵を持つだけの Context になり、性能の得が無いまま hot path を触る
+
+## 評価が割れた点
+
+1. **dialect を候補に数えるか**: 数える (6〜7 か所に同じ規則があり、型があるのに使われていない。3.1.1 は後から足された) / 数えない (集合が閉じている。SMB 2.1 の認証は docs/coverage.md で対象外で、connect の guard が先に断る)。上のとおり、着手する条件つきの記録にした
+2. **`TransferVerifyMode` を寄せる価値**: ある (mode を足すときに触る場所が 1 か所になる) / 無い (2 つの switch は同じファイルで隣り合い、hash を足したときも同じファイルの中で済んだ)
+3. **署名のラベルを件数に入れるか**: 入れる (case を足しても compile error にならない) / 入れない (集合が閉じていて、表示の値)
+
+## 攻めて見つからなかった範囲
+
+監査のエージェントは、担当したファイルごとに「候補あり / なし / 未読」を返した。統合の出力には未読の一覧が含まれていない (run の記録は tmp にあり、残らない)。
+D2 (届かない arm) と D3 (種別の表の書き漏れ) の発見は 0 件だった。次の polymorphism 監査は、種別ごとの値の表 (Dictionary・配列) を探したかを最初に確かめること。
+
+## 進捗
+
+- [ ] 着手する条件が来た項目から扱う (この issue は記録)
+- [ ] 待たずに入れられる 2 つ (anonymous の鍵のテスト・`verifyLocalRemoteHash` の写し) は、全タイプのスキャンの後の修正の列に入れる

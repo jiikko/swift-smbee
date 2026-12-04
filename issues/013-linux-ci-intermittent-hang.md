@@ -347,7 +347,10 @@ c02a08e の CI で止まった `testWithTreeHasFiniteHardDeadlineWhenRequestTime
 - 直し方: 待ち手を登録する lock の中で `Task.isCancelled` を見て、取り消し済みならすぐ返す
   （`SMBActivationRace.wait`・`SMBActivationTestClock.waitForSleepCount`・`SMBActivationEventTransport.waitForSendCount` / `waitForCloseCount`）。
   repo のほかのテストの部品（`SMBContinuationCountBarrier.waitForCount` など）は既にこの形だった。
-  `testFixtureWaitsStartedInAnAlreadyCancelledTaskReturn` が 4 つを取り消し済みの task から呼び、どれか 1 つの検査を外すとその待ちの名前で赤になる（4 本とも確認）
+  `testFixtureWaitsStartedInAnAlreadyCancelledTaskReturn` が 4 つを取り消し済みの task から呼び、どれか 1 つの検査を外すとその待ちの名前で赤になる（4 本とも確認）。
+  続けて、lock の外で `Task.checkCancellation()` を見てから登録していた `SMBActivationTestClock.sleep(for:)`・`SMBActivationEventTransport.send` / `receive` も、
+  確認から登録までの間に取り消しが来ると残るので、lock の中で見る形にした（同じテストに 3 つを足し、検査を外すと 3 本ともその名前で赤になることを確認）。
+  見る順序はそれぞれ元の順序のまま（正本は `docs/testing.md` のテストの部品の待ちの段落）
 - 直さなかったもの: `SMBActivationEvent.wait` も同じ作りで、取り消し済みの task から呼ぶと取り消しでは戻らず `signal()` を待つ。credit grant のフックの中のテストがこの挙動に頼っている。
   取り消し済みならすぐ返す形にすると、クラスの 18 件の検査が落ちた。observer の待ちには使われていないので、そのままにした
 - 同じ作りの監査: `withTaskCancellationHandler` の 67 か所を読んだ（サブエージェントが読み、RACE の候補は自分で読み直した）。

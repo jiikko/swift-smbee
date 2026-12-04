@@ -44,6 +44,10 @@ done/021 の対応方針 2 は「signing key 確立後の平文応答は、**少
 新しい状態を足さずに範囲を広げられる (`security.signingRequired` の意味は変えない。`sendSigned` の中の `guard security.hasSigningKey` の直前のコメント
 「signingRequired was false at NEGOTIATE」など、サーバの宣言として読む箇所が残る)。
 
+## 決定 (2026-12-05 ユーザー)
+
+- 方針 1 (署名して送った要求の最終応答に、署名か AEAD を常に求める) を採る。164 の方針 1 と 1 つの作業で入れる (swift-smbee-ee が担当)
+
 ## 判断が要る点
 
 1. **署名して送った要求の最終応答に、署名か AEAD を常に求める** [推奨]。失うもの: 署名した要求に無署名で返すサーバ・NAS があれば、

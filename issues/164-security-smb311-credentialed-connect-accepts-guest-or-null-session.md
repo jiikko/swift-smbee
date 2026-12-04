@@ -38,6 +38,11 @@ security 監査 (2026-12-05。audit skill → forge Minimum+) の発見。3 体�
   SESSION_SETUP の ENCRYPT_DATA に対する `requireEncryptionKeyIfDemanded`
 - どちらも実行では再現していない (コードを読んで導いた)。MS-SMB2 の条文 (3.2.5.3.1 ほか) との照合もしていない
 
+## 決定 (2026-12-05 ユーザー)
+
+- 方針 1 (資格情報を渡した接続で guest / null が返ったら dialect に関わらず断る) を採る。165 の方針 1 と 1 つの作業で入れる (swift-smbee-ee が担当)
+- obaket が 3.1.1 の guest への落ち込みに頼っているかは未確認のまま (この Mac に obaket の checkout が無い)
+
 ## 対応方針 (判断が要る)
 
 1. **資格情報を渡した接続で guest / null が返ったら dialect に関わらず断る** [推奨]。3.0.x の guard から dialect の条件を外す。

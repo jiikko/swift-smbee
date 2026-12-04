@@ -1,9 +1,44 @@
 # 129 bug: smbcli mget -r の再帰と glob の照合がライブラリの守りを通らない
 
 起票日: 2026-12-04
+関連: [done/016-perf-batch-recursive-cli-reuses-session.md](done/016-perf-batch-recursive-cli-reuses-session.md)
 
 ## 概要
 
-mget -r は深さの上限と区切りの正規化を持たない別実装で、get -r と結果が食い違う。
+`smbcli mget -r` はリモートの再帰の列挙を CLI の中で実装していて、ライブラリの再帰の守りを通らない: reparse point のディレクトリに入らない検査 (`SMBClient.downloadDirectoryRecursive` の `entry.isReparsePoint`) と、深さの上限 (`SMBPath.maxRecursionDepth` = 64 と `SMBError.invalidRecursion`)。
+include / exclude の照合も別の実装で、`smbcli get -r` (`SMBee.downloadDirectory`) と同じ `--exclude` を渡しても、選ばれるファイルが変わる入力がある。
 
-(本文は反証レビューの後に入れる。2026-12-04 の design 監査の発見)
+2026-12-04 の design 監査 (forge Minimum+) の発見。1 体の指摘で、反証の担当は妥当と判定した。main は関数の所在と、`maxRecursionDepth` の参照が `SMBPath.swift` にしか無いことを grep で確かめた。実サーバでの再現はしていない。
+
+## 詳細
+
+- `Sources/smbcli/BatchCommands.swift`: `remoteRecursiveBatchGlobEntries` / `appendRemoteRecursiveBatchGlobEntries` (2 つの overload) が再帰の列挙、`globMatches` / `isExcludedByGlob` が照合
+- CLI の `appendRemoteRecursiveBatchGlobEntries(session:)` は `isDirectory` だけを見て再帰する。`isReparsePoint` を読む箇所は `BatchCommands.swift` に無い (2026-12-04 に grep で確かめた)。ライブラリは reparse point を飛ばす
+- ライブラリの照合 (`SMBLocalTransferHelpers.swift` の `recursiveGlobMatches`) は pattern と相対パスの `\` を `/` に揃えてから照合する。CLI の `isExcludedByGlob` は `fnmatch` を素のまま当てる。
+  食い違う入力の例 (反証レビューがコードを読んで導いた。未実行): リモートのファイル `sub\a.tmp` に `--exclude 'sub/*.tmp'`。`get -r` は両方を `/` に揃えて一致するので除外する。`mget -r` は `fnmatch("sub/*.tmp", "sub\a.tmp")` が偽、basename の `a.tmp` も偽なので転送する
+- 元から違う設計の部分: `mget` の位置引数の pattern は basename だけに当てる (help は "File glob pattern")。ライブラリの include は相対パスにも当てる。この差は対応方針 5 で扱う
+- endpoint を引数に取る 2 つ目の `appendRemoteRecursiveBatchGlobEntries` と `remoteDirectoryEntries(endpoint:...)` は、自分自身の再帰のほかに呼び出し元が無い (監査のエージェントの grep。未使用なら消す。`make lint-analyze` で確かめる)
+
+### 発火条件
+
+1. サーバが親を指すディレクトリを見せる (Samba の symlink を辿る設定・junction) と、`mget -r` は reparse point にも入り、深さの上限なしに再帰する。実サーバでの再現はしていない (未確認リスク。Samba 4.22 の reparse の profile で E2E にできるかを着手のときに見る)
+2. `--exclude 'sub\*.tmp'` のように `\` を含む pattern を渡すと、`get -r` と `mget -r` で結果が食い違う (未再現。テストで確かめる)
+
+## 対応方針
+
+1. 先に、同じ pattern と同じ entry の一覧を `get -r` の照合と `mget -r` の照合に通し、結果が一致することを確かめるテストを書いて赤を見る
+2. 照合の関数を 1 つにする (CLI の `globMatches` / `isExcludedByGlob` を消し、ライブラリの照合を使う)。ライブラリの照合が internal なら、smbcli から見える口 (`package` の可視性) にする
+3. `mget -r` の列挙を、ライブラリの再帰の歩き方 (reparse point を飛ばす・深さの上限) を共有する形にする。少なくとも reparse point の検査を足し、深さの上限を同じ定数から取る
+4. 呼び出し元の無い関数を消す
+5. `mget` と `get` で pattern の意味が元から違う設計 (basename だけに当てる等) だった場合は、その差を README か `--help` に書いて、照合は分けたまま残す (`entry-point-parity.md`: 入口ごとの差には理由を書く)
+
+## 関連ファイル
+
+- `Sources/smbcli/BatchCommands.swift`
+- `Sources/SMBee/SMBLocalTransferHelpers.swift`: `recursiveGlobMatches`、`SMBPath.swift`: `maxRecursionDepth`
+
+## 進捗
+
+- [ ] 入口の一致のテストで赤を確認
+- [ ] 照合を 1 つにする
+- [ ] reparse point の検査と深さの上限を共有する

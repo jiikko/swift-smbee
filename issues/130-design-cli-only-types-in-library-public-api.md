@@ -1,9 +1,43 @@
 # 130 design: CLI 専用の型がライブラリの public API に入っている
 
 起票日: 2026-12-04
+関連: [../docs/api-stability.md](../docs/api-stability.md)
 
 ## 概要
 
-SMBCLIOutput / SMBCLIExitCode などを smbcli target へ移すかを決める。
+smbcli でしか使わない型が、ライブラリ (`SMBee` target) の public API になっている: `SMBCLIOutput` / `SMBCLIExitCode` (`SMBCLIOutput.swift`)、`SMBTransferVerification` (`SMBTransferVerification.swift`)、`SMBURLParser` (`SMBProbe.swift`)。
+smbcli target へ移すかを決める。**公開 API の削除になりうるので、ユーザーの判断が要る。**
 
-(本文は反証レビューの後に入れる。2026-12-04 の design 監査の発見)
+2026-12-04 の design 監査 (forge Minimum+) の発見。重さの評価は割れた (medium 1・low 2)。
+
+## 詳細
+
+- 4 つの型を `Sources` の中で使うのは `Sources/smbcli` だけ (監査のエージェントが `grep -rl` で数えた。着手のときに数え直す)
+- ただしテストは公開 API として使っている: `SMBeePublicAPITests.testURLValidationExposesPublicCodecError` は `@testable` を付けない `import SMBee` で `SMBURLParser.parseReadURL` を呼ぶ。`SMBTransferVerification` は `SMBDownloadTests` が使う (反証レビューの指摘。main が `grep -rl` で 6 つのテストファイルを確かめた)。
+  `SMBURLParser` は公開 API として固定するテストがあるので、CLI 専用とは言い切れない。移す対象から外す候補
+- docs/api-stability.md の 0.1 の契約の一覧にも、provisional な低レベル API の一覧にも載っていない
+- ライブラリの consumer (obaket) にも、CLI の JSON の形と終了コードの表が公開面として見える
+- `SMBCLIExitCode.code(for:)` は `SMBError` を `default` の無い switch で終了コードへ写す。`SMBError` に case を足すと、ライブラリの中の CLI のコードを直すことになる。
+  この強制は、型を smbcli へ移しても残る (smbcli の build が止まる)。移して得られるのは、公開面が狭くなることだけ
+
+### 発火条件
+
+CLI の JSON の形 (docs/smbcli-json.md) や終了コードを変えると、それがライブラリの公開 API の変更になる。
+
+## 決めること
+
+| 選択肢 | 起きること | 失うもの |
+|---|---|---|
+| smbcli target へ移す | ライブラリの公開面から CLI の契約が外れる | consumer がこれらの型を使っていれば、その build が壊れる (obaket が使っているかは未確認) |
+| 残して、docs/api-stability.md の「保証しない」側に明記する | コードは動かさない。契約の外だと文書で分かる | 公開面には残るので、使い始める consumer を止められない |
+
+## 移す場合に先に確かめること
+
+1. obaket などの consumer がこれらの型を使っていないか (この repo の外。未確認)
+2. `SMBCLIOutputTests` は `@testable import SMBee` を使っている。`@testable import smbcli` に変えたとき、Linux の CI で executable target を `@testable import` できるかを実測する
+3. docs/coverage.md の対象ファイルの列を更新する
+4. smbcli の `DirectoryEntryCollector` (`SMBCLI.swift`) はライブラリ内部の `SMBDirectoryEntryCollector` の写し (監査のエージェントの指摘。未確認)。移すときに 1 つにまとめられるかを見る
+
+## 進捗
+
+- [ ] ユーザーの判断 (移す / 残して明記する)

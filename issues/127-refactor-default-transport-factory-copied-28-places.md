@@ -1,9 +1,49 @@
-# 127 refactor: 既定の transport を作る式が 28 か所に写され、timeout の渡し方が揃わない
+# 127 refactor: makeTransport を渡さないときの transport を作る式が 28 か所に写され、timeout の渡し方が揃わない
 
 起票日: 2026-12-04
+関連: [124-bug-one-shot-api-has-no-request-timeout.md](124-bug-one-shot-api-has-no-request-timeout.md)
 
 ## 概要
 
-default 引数の closure 27 か所と resolvedTransportFactory が別々に既定の transport を決めている。
+利用者が `makeTransport` を渡さないときに使う transport を決める式が、`Sources/SMBee/SMBClientAPI.swift` に 2 つの形で 28 か所ある。`SMBProbe` を入れると 29 か所。中身が揃っていない。
 
-(本文は反証レビューの後に入れる。2026-12-04 の design 監査の発見)
+2026-12-04 の design 監査 (forge Minimum+) の発見。
+
+## 詳細
+
+| 形 | 数 | timeout | テスト用の差し替え口 |
+|---|---|---|---|
+| `SMBClient.resolvedTransportFactory(_:timeout:)` | 1 | `POSIXSocketTransport(timeout:)` に渡す | 見る |
+| default 引数の closure `{ SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }` | 27 (2026-12-04 に `grep -c` で数えた) | **渡さない** | 見る |
+| `SMBProbe.swift` の default 引数 `{ POSIXSocketTransport() }` | 1 | 渡さない | **見ない** |
+
+- 27 か所の closure は `credentialProvider:` を取る overload の default 引数。これらの overload は `timeout:` の引数を持たないので、socket の上限なしで作る
+- 124 (one-shot の requestTimeout) と組み合わさる: `credentialProvider:` の one-shot には、socket の上限と request の上限の両方が無い。
+  `requestTimeout` は request を送り終えてから計時を始めるので、124 を直しても、TCP の接続の段階で止まる経路が残るかを確かめる必要がある
+- `SMBTransportTestOverride.factory` は `nonisolated(unsafe) static var` で lock が無い。テストが書き、本番の経路の closure が呼ばれた時点で読む
+
+### 発火条件
+
+- transport の方針を変えるとき (Apple の OS では NWConnection にする・keepalive を足す・socket の上限を入れる)。28 か所のどれかを直し忘れると、overload によって別の transport が使われる。compiler は止めない
+- 差し替え口の競合は、今のテストでは起きない (XCTest は直列で、`--parallel` も Swift Testing も使っていない)。テストを並列にしたときに起きうる (未確認リスク)
+
+## 対応方針
+
+1. `SMBClient` に transport を作る関数を 1 つ置き (例: `defaultTransportFactory(timeout:)`)、default 引数の closure・`resolvedTransportFactory`・`SMBProbe` はそれを呼ぶ。引数の型は変えない (docs/api-stability.md の overload の契約に触れない)
+2. 差し替え口を読むのは、その 1 か所だけにする
+3. `SMBProbe` も差し替え口を通ることをテストで確かめる
+4. 差し替え口の守り方 (`Mutex` か `@TaskLocal` か) は、テストを並列にするときに決める。`@TaskLocal` は `Task.detached` と、後から transport を作り直す経路に値が伝わらないので、今は変えない (監査の反証で過剰と判定)
+5. `credentialProvider:` の overload に socket の上限をどう渡すか (渡さないままにするか) を、124 の修正のときに決める
+
+### 何が良くなるか
+
+- 探すコスト: transport の方針を変えるときに触る場所が 29 か所から 1 か所になる
+
+## 関連ファイル
+
+- `Sources/SMBee/SMBClientAPI.swift`、`SMBProbe.swift`、`SMBTransportTestOverride.swift`
+
+## 進捗
+
+- [ ] 1 つの関数へ寄せる
+- [ ] SMBProbe のテスト

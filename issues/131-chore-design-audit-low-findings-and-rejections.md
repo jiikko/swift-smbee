@@ -1,9 +1,91 @@
 # 131 chore: design 監査 (2026-12-04) の low の発見と、外した候補の記録
 
 起票日: 2026-12-04
+関連: [123](123-bug-one-shot-list-retry-duplicates-entries.md), [124](124-bug-one-shot-api-has-no-request-timeout.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [126](126-perf-library-recursive-transfer-reconnects-per-file.md), [127](127-refactor-default-transport-factory-copied-28-places.md), [128](128-api-operation-timeout-missing-on-smbclient-upload-copy-delete.md), [129](129-bug-smbcli-mget-recursive-bypasses-library-guards.md), [130](130-design-cli-only-types-in-library-public-api.md), [121](121-refactor-smbsession-state-collaborators.md)
 
 ## 概要
 
-low 9 件・保留 1 件・既に決めた仕様として外したもの・攻めて見つからなかった範囲を記録する。
+2026-12-04 の design 監査 (audit skill → forge Minimum+。3 体の調査 + 相互の反証 + 統合) の全数勘定と、個別の issue にしなかった発見・外した候補を記録する。
+次の監査が同じ指摘を出し直さないための記録を兼ねる。
 
-(本文は反証レビューの後に入れる。2026-12-04 の design 監査の発見)
+## 全数勘定
+
+統合の結果は high 3・medium 7・low 9・除外 3。
+
+| 発見 | 行き先 |
+|---|---|
+| high: one-shot の LIST の再試行で entry が重複 | 123 |
+| high: one-shot が requestTimeout を渡さない | 124 |
+| high: 操作の本体が 3 つの入口に写されている | 125 |
+| medium: 再帰の転送がファイルごとに接続し直す | 126 |
+| medium: transport を作る式が 28 か所 | 127 |
+| medium: SMBClient の 3 操作に operationTimeout が無い | 128 (数え直して 6 操作に広げた) |
+| medium: mget -r が別実装 | 129 |
+| medium: withSession の再試行の方針を固定するテストが無い | 123 の対応方針 4 に入れた |
+| medium: 診断の設定の読み手が散り、握り潰した失敗が stderr にしか出ない | 下の「保留」 |
+| medium: CLI 専用の型が public | 130 |
+| low 9 件 | 下の「low」 |
+
+## low (この issue で直すもの・記録だけのもの)
+
+main が確かめた範囲を各行に書く。
+
+- [ ] **L1 `uploadDirectoryRecursive` がローカルのファイル名を検査せずに連結する**。macOS / Linux では `\` を含むファイル名を作れる。`a\b.txt` はリモートで `dir\a\b.txt` になり、別のディレクトリに置かれる (overwrite なら既存のファイルを上書きする)。
+  `..` は CREATE の codec が拒むので、share の中の別の場所までしか行かない。パスを連結する関数が 3 つある (`SMBClientAPI.swift` の `joinSMBPath`・`SMBClient.swift` の `SMBSession.joinSMBPath`・`SMBPath.join`。main が grep で確かめた)。
+  どれも entry 名の中の `\` を弾かない (`SMBPath.join` は child を `normalize` に通して `\` と `/` で分け、空の要素と `.` / `..` だけを弾く)。entry 名の `\` を弾くのは `SMBPath.validateDirectoryEntryName` で、使うのは download・copy・delete の再帰と `smbcli` だけ。upload の経路は使わない。
+  直し方: `uploadDirectoryRecursive` でローカルのファイル名を `validateDirectoryEntryName` に通す。不正な名前は失敗として記録するか error にするかを決める。字面が同じ 2 つの `joinSMBPath` を 1 つにするのは 125 の中で扱う。実行での再現はしていない。
+  macOS のファイル名に使える `:` (SMB では代替データストリームの区切り) もどこでも弾いていない (反証レビューの指摘。影響は未確認)
+- [ ] **L2 `SMBClientTreeSession.closeReporting(onEvent:joinEvenInsideLease:)` の三項演算子が、両方の枝で `.returnedWithoutJoining`**。`wasClosed` の分岐が働いていない (監査のエージェント 2 体が確かめた。main は未確認)。意図を確かめ、同じ値でよいなら三項演算子を消す
+- [ ] **L3 `SMBPerfLog.swift` の lock のコメントの前提が古い**。コメントは macOS 13 を対象にしているので `Synchronization.Atomic` を使えないと書くが、`Package.swift` は `.macOS(.v15)` (main が確かめた)。コメントを直す。NSLock を `Mutex` / `Atomic` に置き換えるかは、触るときに性能の gate で測って決める
+- [ ] **L4 値型 9 個の `@unchecked Sendable`** (`SMBTransferSessionState.swift` の 8 個と `SMBTransferWindow.swift` の 1 個。main が `grep -c` で数えた)。安全である理由のコメントが無い。`@unchecked` を外して build し、通る型は普通の `Sendable` にする (build は未実施)。Sources 全体の `@unchecked Sendable` は 37 か所 (main が `grep -c` で数えた)
+- [ ] **L5 `SMBSession` が上の層の定数 `SMBClientSession.localWriteChunkLimit` を読む**。read 側の定数は `SMBSession.localReadChunkLimit` にあり、置き場が非対称。transform の overhead の計算も 2 か所。121 の `SMBSessionSecurityContext` の案と重なるので、121 の作業の中で扱う
+- [ ] **L6 docs/architecture.md のレイヤーの表が、存在しないディレクトリ (`Protocol/`・`Session/` など) を挙げる**。`Sources/SMBee` は平置き。表の「Session/: 再接続」も実態と違う (再接続は `SMBClientSession` が新しい session を作る)。表を、論理的なレイヤーとファイル名の接頭辞の対応に書き直す
+- [ ] **L7 `SMBOperationLeaseHarness` の名前と doc comment が、本番で使われている実態と合わない** (`SMBSession` が `operationLeaseHarness` として保持する)。本番の名前へ改名し、コメントを直す。型名を文字列で読むテストも同じ commit で直す
+- 記録だけ **L8 DFS の referral cache が process 全体の static で、リセットと注入の口が無い**。鍵に transport を含まない。鍵が password を持たないので、同じ user 名で誤った password の呼び出しにも cache が当たる (反証レビューの指摘。影響は未確認)。次に触るときに扱う
+- 記録だけ **L9 `Duration?` が「上限なし (明示)」と「指定なし」を同じ値で表す**。124 の修正 (生成を 1 つの関数に寄せる) で足りるかを、124 の後に見る
+
+## 保留 (発見として残すが、今は直さない)
+
+- **診断の設定の読み手の集約と、公開の log handler**。環境変数を読む箇所が 5 つあり (`SMBPerfLog`・`SMBDebug`・`SMBProbe` の 2 か所・`POSIXSocketTransport`)、握り潰した失敗 (`bestEffortClose` の CLOSE の失敗・`TCP_NODELAY` の失敗) は `SMBEE_PERF=1` / `SMBEE_DEBUG=1` のときに stderr へ出るだけ。
+  3 体の評価が割れた: 公開の log handler まで足す (medium) / 内部の読み手を 1 つにするだけ (low) / どちらも、redaction の規則を変えるときまで待つ (過剰)。
+  握り潰した失敗が warn で出ているかは、この後の error-handling 監査で判定する。公開の口は consumer の需要が出てから
+
+## 外した候補 (再提起するなら、ここに書いた条件を満たすこと)
+
+- **transport の差し替え口 (`SMBTransportTestOverride.factory`) の競合を理由に `@TaskLocal` へ変える**: 今の XCTest・Makefile・CI は `--parallel` を使わず、Swift Testing も使っていないので発火しない。再提起の条件: テストを並列で回すと決めたとき (127 に書いた)
+- **`SMBSession.init` の `requestTimeout` を省略できない引数にする**: 100 件を超えるテストの書き換えになる。本番の生成を 1 つの関数に寄せる方が変更が狭い (124)
+- **レイヤーの境界を SwiftLint の custom rule か target の分割で強制する**: codec・crypto から session・client への逆向きの依存は、監査の grep で 0 件だった。再提起の条件: 逆向きの依存が 1 件でも入ったとき
+
+## 既に決めた仕様として、発見から外したもの
+
+次の監査が同じ候補を読み込まないための一覧 (どこに決定が書いてあるか)。
+
+- `SMBSession` の状態の分割・transfer の engine と driver の置き場・テスト用の hook を束ねない: 121、done/119
+- `SMBClient.swift` のファイルの分割、`SMBTransport` の抽象と Direct-TCP の framing の置き場: done/102 の「変えない方がよい」
+- one-shot に `securityPolicy` を渡さない: done/118、DocC の SessionsAndTrees
+- `SMBee` と `SMBClient` の overload の signature が揃わない、`makeTransport` を渡すと `timeout:` を使わない: docs/api-stability.md
+- `credential:` で接続した session が資格情報を保持する: docs/api-stability.md、done/102、063 (open)
+- `SMBClientSession.close` が進行中の操作の完了を保証しない: done/102
+- upload の snapshot が ctime を見ない: done/081
+- multiflight の直列化・cancel が共有 session を壊す・credit window の終端の状態: done/002、062、049
+- 透過的な再接続と handle の replay をしない: docs/coverage.md
+
+## 攻めて見つからなかった範囲
+
+- codec・crypto・transport のファイルから session・client・CLI への逆向きの依存 (grep で 0 件。コメントと、`SMB2Header` の `SMBPerfLog` の利用、`SMB2DfsReferral` の公開 struct だけ)
+- `SMBTransport` の抽象の漏れ (`as? POSIXSocketTransport` などの downcast は 0 件)
+- Network.framework の参照が `NWConnectionTransport` の `canImport(Network)` の外に無いこと
+- グローバルな可変状態 (`nonisolated(unsafe)` の 8 か所。main が grep で数えた。lock が無いのは `SMBTransportTestOverride` だけ)
+- smbcli がライブラリの internal に依存していないこと
+- DFS の referral cache の鍵が平文の password を持たないこと
+
+読んでいない範囲: `SMBClient.swift` の本体 (121 の範囲として外した)、codec・crypto・NTLM・DCERPC・`POSIXSocketTransport` の本文 (上位の層への参照だけを grep で確かめた)。これらの中身は、この後の品質カテゴリの監査で読む。
+
+## 反証レビュー (2026-12-04、opus の read-only サブエージェント 1 体)
+
+123〜131 の 9 本を 1 体に反証させた。主張が事実と食い違ったのは 2 件 (128 の表・124 の named pipe の待ち) で、どちらも main が実コードで確かめて本文を直した。件数・名前の誤りは 125・129・130・131 で直した。
+この issue で崩せなかった主張: L2・L3・L5・L6・L7 と、外した候補の出典 (done/081・done/102・docs/coverage.md・DocC)。直した記述: L1 (`SMBPath.join` も `\` を弾かない)・L4 の個数・`nonisolated(unsafe)` の個数・063 の位置。
+
+## 進捗
+
+- [ ] L1〜L7

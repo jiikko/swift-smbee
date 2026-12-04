@@ -1,9 +1,68 @@
-# 128 api: SMBClient の upload / copyDirectory / delete に operationTimeout が無い
+# 128 api: 操作の全体の期限 (operationTimeout) を当てる層が操作ごとに違い、SMBClient の 6 操作には無い
 
 起票日: 2026-12-04
+関連: [../docs/api-stability.md](../docs/api-stability.md), [125-refactor-operation-bodies-copied-across-three-entry-layers.md](125-refactor-operation-bodies-copied-across-three-entry-layers.md)
 
 ## 概要
 
-全体の期限を当てる層が facade と SMBClient に分かれ、transport を注入する利用者は期限を付けられない。
+操作の全体の期限 (`operationTimeout` → `SMBOperationDeadline.run`) を当てる層が、操作によって違う。
+read・withReadStream・download は `SMBClient` が期限を持つ。upload・delete・downloadDirectory・uploadDirectory・copyDirectory は facade (`SMBee`) だけが持ち、`SMBClient` の overload には `operationTimeout` の引数が無い。
+単一ファイルの copy は、どちらの層にも無い。
+transport を注入できるのは `SMBClient` の overload だけ (`SMBee.swift` に `makeTransport` は 0 件) なので、transport を注入する利用者は、この 6 つの操作に全体の期限を付けられない。
 
-(本文は反証レビューの後に入れる。2026-12-04 の design 監査の発見)
+2026-12-04 の design 監査 (forge Minimum+) の発見。監査のエージェントの指摘は 3 操作だったが、反証レビューで表が誤っていると分かり、main が overload を機械で数え直して 6 操作に広げた。
+
+## 詳細
+
+`public static func` の overload のうち、`operationTimeout: Duration` の引数を持つ数 (2026-12-04 に `Sources/SMBee/SMBee.swift` と `SMBClientAPI.swift` を awk で数えた。数え方: `public static func` の行から次の `public static func` の行までに引数の宣言があるか):
+
+| 操作 | `SMBee` (期限あり / overload) | `SMBClient` (期限あり / overload) | `SMBClient` の `perFileTimeout` |
+|---|---|---|---|
+| read | 2 / 3 | 1 / 2 | — |
+| withReadStream | 2 / 3 | 2 / 3 | — |
+| download | 2 / 3 | 2 / 3 | — |
+| upload | 6 / 9 | **0 / 6** | — |
+| delete | 2 / 3 | **0 / 2** | — |
+| downloadDirectory | 2 / 3 | **0 / 2** | 2 / 2 |
+| uploadDirectory | 2 / 3 | **0 / 2** | 2 / 2 |
+| copyDirectory | 2 / 3 | **0 / 2** | 2 / 2 |
+| copy | **0 / 2** | **0 / 2** | — |
+
+- `SMBOperationDeadline.run(timeout: operationTimeout)` は `SMBee.swift` に 15 か所、`SMBClientAPI.swift` に 5 か所 (read・withReadStream・download)。`SMBClientAPI.swift` にはほかに `run(timeout: perFileTimeout)` が 2 か所ある (main が `grep -n` で数えた)
+- ディレクトリの 3 操作で `SMBClient` が持つのは `perFileTimeout` (ファイル 1 本ごとの上限) だけ。全体の期限は facade が `SMBOperationDeadline.run` で包んで当てる
+- docs/api-stability.md が `operationTimeout` を契約として書いているのは、`SMBClient` と `SMBee` の withReadStream・download と、`SMBClientSession` の同じ 2 つだけ (`grep -n operationTimeout docs/api-stability.md` の 5 行を読んだ)。facade の upload・delete・ディレクトリの操作の期限は文書に無い
+- facade と `SMBClient` で signature が違うこと自体は docs/api-stability.md が契約として受け入れている。この issue が扱うのは、期限という方針の置き場が操作ごとに 2 つの層へ分かれている点と、copy にだけ期限が無い点
+
+### 発火条件
+
+1. `makeTransport` を渡す consumer が upload・delete・ディレクトリの転送に全体の上限を付けたいとき。今は呼び出し側で Task を cancel するしかなく、`SMBOperationDeadline.run` が行う「取り消しの後始末が終わってから `timedOut` を返す」扱いを自分で組むことになる
+2. 期限の意味 (何を含めるか・後始末を待つか) を変えるとき。read 系は `SMBClient`、他は facade を直す必要があり、片方を直し忘れても build は通る
+3. facade の `copy` を使う consumer は、サーバ側のコピーが長引いても全体の上限を付けられない (124 の `requestTimeout` が one-shot に入るまでは、応答 1 つの上限も無い)
+
+## 対応方針
+
+1. 期限を当てる層を `SMBClient` に揃える: upload・delete・downloadDirectory・uploadDirectory・copyDirectory・copy の `SMBClient` の overload に `operationTimeout` を足し、facade は渡すだけにする (read・withReadStream・download が今その形)
+2. 公開 API の追加になる。足し方は docs/api-stability.md の既存の方法に合わせる: credential の overload は `operationTimeout: Duration? = nil` を足す。provider の overload は、既存の overload を残し、`operationTimeout` を必須の引数にした overload を別に足す (関数の値として参照している利用者の overload の解決を変えないため)
+3. facade の `copy` に期限を足すかは 2 と同じ変更で決める (足さないなら、その理由を `SMBee.copy` の doc comment に書く)
+4. ディレクトリの 3 操作は、`perFileTimeout` と `operationTimeout` の両方が `SMBClient` に並ぶ。両方を渡したときにどちらが先に切れるかを、今の facade の挙動のままにする (facade のテストを `SMBClient` の層へ写して確かめる)
+5. 期限が `SMBClient` の層で働くことを、注入した sleeper のテストで確かめる (壁時計は使わない)。facade のテストは、期限が渡っていることだけを見る形に縮める
+6. docs/api-stability.md の期限の段落に、期限を持つ操作の一覧を書く
+7. 125 (本体の集約) と触る場所が重なる。125 を先に入れると overload の数が減るので、順番は 125 → 128 が安い
+
+## 関連ファイル
+
+- `Sources/SMBee/SMBee.swift`、`Sources/SMBee/SMBClientAPI.swift`、`Sources/SMBee/SMBOperationDeadline.swift`
+- `docs/api-stability.md`: 期限の契約の段落
+
+## 反証レビュー (2026-12-04、opus の read-only サブエージェント 1 体)
+
+崩れた主張: 元の本文の表は「`SMBClient.downloadDirectory` / `uploadDirectory` は `SMBClient` の層で期限を持つ」としていたが、この 2 つが持つのは `perFileTimeout` だけで、全体の期限は facade にある。対応方針の「`downloadDirectory` / `uploadDirectory` と同じ形」というお手本も成り立たない。
+main が overload を数え直して本文の全体を書き直した。数え直しで新しく分かったこと: 単一ファイルの `copy` は facade にも期限が無い。
+崩せなかった主張: `SMBClient` の upload・copyDirectory・delete に `operationTimeout` が無い / transport の注入は `SMBClient` だけ。
+
+## 進捗
+
+- [x] 表を埋める (2026-12-04)
+- [ ] 公開 API の足し方を決める (対応方針 2・3)
+- [ ] 実装とテスト
+- [ ] docs/api-stability.md

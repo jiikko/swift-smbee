@@ -115,6 +115,42 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "precommit_tree_retirement_test")
     }
 
+    /// `onCancel` runs before the body when the task is already cancelled, so each fixture wait
+    /// has to see the cancellation itself. An observer task cancelled before it first runs (a
+    /// 1-CPU run) otherwise left its waiter registered and the hang guard expired (issue 013).
+    func testFixtureWaitsStartedInAnAlreadyCancelledTaskReturn() async throws {
+        let transport = SMBActivationEventTransport()
+        let clock = SMBActivationTestClock()
+        let race = SMBActivationRace()
+        @Sendable func runCancelled<T: Sendable>(_ wait: @escaping @Sendable () async -> T) async -> T {
+            await Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return await wait()
+            }.value
+        }
+        let raceWinner = try await withHangGuard("cancelled race wait") {
+            await runCancelled { await race.wait() }
+        }
+        XCTAssertFalse(raceWinner)
+        try await withHangGuard("cancelled sleep-count wait") {
+            await runCancelled { await clock.waitForSleepCount(atLeast: 1) }
+        }
+        try await withHangGuard("cancelled close-count wait") {
+            await runCancelled { await transport.waitForCloseCount(atLeast: 1) }
+        }
+        let sendCountWaitCancelled = try await withHangGuard("cancelled send-count wait") {
+            await runCancelled { () -> Bool in
+                do {
+                    try await transport.waitForSendCount(1)
+                    return false
+                } catch {
+                    return error is CancellationError
+                }
+            }
+        }
+        XCTAssertTrue(sendCountWaitCancelled)
+    }
+
     func testFinalAdmissionGuardRefundsAndRetiresFileRequestWithoutAMessageId() async throws {
         let transport = SMBActivationEventTransport()
         let session = makeSession(transport: transport, initialCredits: 2)
@@ -1305,6 +1341,13 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         try await withHangGuard("sender task releases the following request record") {
             await session.waitForActiveSendTasksForTesting()
         }
+        // Like the original above, the following record is reaped by its own final's credit grant
+        // acknowledgement, which can land after the caller returns (2 of 200 1-CPU runs, issue 013).
+        let followingReapedMessageId = try await withHangGuard("final grant acknowledgement reaps the following record") {
+            var iterator = reapedRecords.makeAsyncIterator()
+            return await iterator.next()
+        }
+        XCTAssertEqual(followingReapedMessageId, followingHeader.messageId)
         let recordCountAfterAck = await session.activePostAuthRequestRecordCountForTesting()
         XCTAssertEqual(recordCountAfterAck, 0, "the following request record is reaped after its final response")
         await session.setActivePostAuthRequestRecordReapedHookForTesting(nil)
@@ -4419,6 +4462,7 @@ private final class SMBActivationRace: @unchecked Sendable {
             await withCheckedContinuation { continuation in
                 let result = lock.withLock { () -> Bool? in
                     if let winner { return winner }
+                    if Task.isCancelled { return false }
                     waiter = (id, continuation)
                     return nil
                 }
@@ -4546,7 +4590,7 @@ final class SMBActivationTestClock: @unchecked Sendable {
         await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 let resumeNow = lock.withLock { () -> Bool in
-                    guard sleepCount < target else { return true }
+                    guard sleepCount < target, !Task.isCancelled else { return true }
                     countWaiters.append(CountWaiter(id: id, target: target, continuation: continuation))
                     return false
                 }
@@ -4718,6 +4762,7 @@ private final class SMBActivationEventTransport: SMBTransport, @unchecked Sendab
                 let immediate = lock.withLock { () -> Result<Void, Error>? in
                     if packetStorage.count >= target { return .success(()) }
                     if closed { return .failure(SMBTransportError.connectionClosed) }
+                    if Task.isCancelled { return .failure(CancellationError()) }
                     sendCountWaiters.append(SendCountWaiter(id: id, target: target, continuation: continuation))
                     return nil
                 }
@@ -4804,7 +4849,7 @@ private final class SMBActivationEventTransport: SMBTransport, @unchecked Sendab
         await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 let resumeNow = lock.withLock { () -> Bool in
-                    guard closeCountStorage < target else { return true }
+                    guard closeCountStorage < target, !Task.isCancelled else { return true }
                     closeCountWaiters.append(CloseCountWaiter(
                         id: id,
                         target: target,

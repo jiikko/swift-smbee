@@ -66,7 +66,7 @@ SMBClientCloseReconnectRaceTests.swift:1419: XCTAssertEqual failed: ("1") is not
 ## 関連
 
 - 121（この失敗を見つけた commit 5 の CI）
-- `issues/waiting/013-linux-ci-intermittent-hang.md`（別の形の不安定さ。こちらは止まりで、この issue は assert の失敗）
+- `issues/013-linux-ci-intermittent-hang.md`（別の形の不安定さ。こちらは止まりで、この issue は assert の失敗）
 
 ## 進捗
 

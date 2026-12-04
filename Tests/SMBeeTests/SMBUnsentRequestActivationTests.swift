@@ -1816,24 +1816,23 @@ final class SMBUnsentRequestActivationTests: XCTestCase {
     }
 
     func testSourceShapeCleanupLedgerIsMutatedOnlyThroughTransitionFunction() throws {
-        // The cleanup FileId ledger was broken twice by writes outside one state machine (a
-        // retirement record dropped, then a sent `.draining` overwritten). All writes go through
-        // transitionCleanupLedger, whose transition table is the single owner of the states.
+        // SMBSession cannot write the ledger (`private(set)` in SMBResourceRetirementLedger); this keeps
+        // the writes inside the struct to the one transition (issue 121).
         let projectRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        let sourceURL = projectRoot.appendingPathComponent("Sources/SMBee/SMBClient.swift")
+        let sourceURL = projectRoot.appendingPathComponent("Sources/SMBee/SMBResourceRetirementLedger.swift")
         let source = try String(contentsOf: sourceURL, encoding: .utf8)
         let nsSource = source as NSString
 
-        let functionStart = nsSource.range(of: "private func transitionCleanupLedger(")
+        let functionStart = nsSource.range(of: "mutating func transitionCleanupLedger(")
         XCTAssertNotEqual(functionStart.location, NSNotFound, "transition function not found")
         let afterStart = NSRange(
             location: functionStart.location + functionStart.length,
             length: nsSource.length - functionStart.location - functionStart.length
         )
-        let nextMember = try NSRegularExpression(pattern: "\\n    (private |fileprivate |nonisolated )*(func|var|let) ")
+        let nextMember = try NSRegularExpression(pattern: "\\n    (private |fileprivate |nonisolated |mutating |static )*(func|var|let) ")
             .firstMatch(in: source, range: afterStart)
         let functionEnd = nextMember?.range.location ?? nsSource.length
         let body = NSRange(location: functionStart.location, length: functionEnd - functionStart.location)
@@ -1857,7 +1856,7 @@ final class SMBUnsentRequestActivationTests: XCTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        let sourceURL = projectRoot.appendingPathComponent("Sources/SMBee/SMBClient.swift")
+        let sourceURL = projectRoot.appendingPathComponent("Sources/SMBee/SMBResourceRetirementLedger.swift")
         let source = try String(contentsOf: sourceURL, encoding: .utf8)
         let nsSource = source as NSString
         let mutation = try NSRegularExpression(
@@ -1870,14 +1869,14 @@ final class SMBUnsentRequestActivationTests: XCTestCase {
         XCTAssertFalse(matches.isEmpty, "the scan must observe Tree state writes")
 
         var transitionRanges: [NSRange] = []
-        for signature in ["private func transitionTreeLifecycle(", "private func transitionTreeCleanupLedger("] {
+        for signature in ["mutating func transitionTreeLifecycle(", "mutating func transitionTreeCleanupLedger("] {
             let start = nsSource.range(of: signature)
             XCTAssertNotEqual(start.location, NSNotFound, "missing Tree transition: \(signature)")
             let afterStart = NSRange(
                 location: start.location + start.length,
                 length: nsSource.length - start.location - start.length
             )
-            let nextMember = try NSRegularExpression(pattern: "\\n    (private |fileprivate |nonisolated )*(func|var|let) ")
+            let nextMember = try NSRegularExpression(pattern: "\\n    (private |fileprivate |nonisolated |mutating |static )*(func|var|let) ")
                 .firstMatch(in: source, range: afterStart)
             let end = nextMember?.range.location ?? nsSource.length
             transitionRanges.append(NSRange(location: start.location, length: end - start.location))

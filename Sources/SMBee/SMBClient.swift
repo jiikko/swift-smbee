@@ -174,33 +174,12 @@ private struct SMBTransferCreditPreparation: Sendable {
     let cancellationToken: SMBTreeCreditCancellationToken?
 }
 
-private enum SMBCleanupAttemptState: Equatable {
-    case sending
-    case draining(UInt64)
-    case retiredUnknown
-}
-
-private struct SMBCleanupLedgerEntry: Equatable {
-    let owner: SMBRequestIdentity
-    let state: SMBCleanupAttemptState
-}
-
 struct SMBTreeCleanupIntent: Sendable {
     let owner: SMBRequestIdentity
     let facadeOwner: SMBFacadeOwner
     let deadlines: SMBCleanupDeadlines
     var timeoutIdentity: UUID?
     var timeoutTask: Task<Void, Never>?
-}
-
-private enum SMBCleanupLedgerTransition {
-    case beginAttempt
-    case retireUnsentForDeadline
-    case abandonUnsent
-    case beginDrain(messageId: UInt64)
-    case finalResponse(messageId: UInt64, succeeded: Bool)
-    case treeDisconnected(SMBTreeIdentity)
-    case terminal
 }
 
 private enum SMBPendingResponseCompletionTarget {
@@ -422,11 +401,7 @@ actor SMBSession {
     private var senderLoopTaskID: UUID?
     private var postAuthActive = false
     private var nextRequestSequence: UInt64 = 0
-    private var cleanupLedger: [SMBFileIdLedgerKey: SMBCleanupLedgerEntry] = [:]
-    private var treeCleanupLedger: [SMBTreeIdentity: SMBCleanupLedgerEntry] = [:]
-    private var treeIdentityByTreeId: [UInt32: SMBTreeIdentity] = [:]
-    private var treeLifecycle: [SMBTreeIdentity: (owner: SMBRequestIdentity, state: SMBTreeLifecycleState)] = [:]
-    private var nextTreeIncarnationSequence: UInt64 = 0
+    private var retirement = SMBResourceRetirementLedger()
     private var treeCleanupIntents: [SMBTreeIdentity: SMBTreeCleanupIntent] = [:]
     private var treeCreditPreparations: [SMBRequestIdentity: SMBTreeCreditPreparation] = [:]
     private var softExpiredCleanupOwners: Set<SMBRequestIdentity> = []
@@ -1184,7 +1159,7 @@ actor SMBSession {
         guard let requestIdentity = makeRequestIdentity(generation: generation) else {
             throw SMBCodecError.invalidValue("SMB request sequence exhausted")
         }
-        let treeIdentity = treeIdentityByTreeId[treeId] ?? ensureTreeIdentity(treeId: treeId)
+        let treeIdentity = retirement.treeIdentityByTreeId[treeId] ?? ensureTreeIdentity(treeId: treeId)
         let maximumLength = UInt32(min(UInt64(negotiatedReadChunkSize()), length))
         let reservation = try await reserveVariableCredit(
             maximumPayloadLength: maximumLength,
@@ -1355,7 +1330,7 @@ actor SMBSession {
             guard let requestIdentity = makeRequestIdentity(generation: generation) else {
                 throw SMBCodecError.invalidValue("SMB request sequence exhausted")
             }
-            let treeIdentity = treeIdentityByTreeId[treeId] ?? ensureTreeIdentity(treeId: treeId)
+            let treeIdentity = retirement.treeIdentityByTreeId[treeId] ?? ensureTreeIdentity(treeId: treeId)
             let reservation = try await reserveVariableCredit(
                 maximumPayloadLength: UInt32(maximumLength),
                 command: SMB2Commands.write,
@@ -1581,7 +1556,7 @@ actor SMBSession {
     }
 
     func bestEffortTreeDisconnect(treeId: UInt32) async -> SMBOperationCloseOutcome {
-        guard let identity = treeIdentityByTreeId[treeId] else {
+        guard let identity = retirement.treeIdentityByTreeId[treeId] else {
             return .failed("TREE_DISCONNECT has no published Tree incarnation")
         }
         let facadeOwner = SMBFacadeOwnerAllocator.make()
@@ -1606,12 +1581,12 @@ actor SMBSession {
         _ identity: SMBTreeIdentity,
         facadeOwner: SMBFacadeOwner
     ) async -> SMBTreeCleanupIntent? {
-        guard treeIdentityByTreeId[identity.treeId] == identity,
+        guard retirement.treeIdentityByTreeId[identity.treeId] == identity,
               isGenerationActive(identity.generation) else {
             return nil
         }
         if let existing = treeCleanupIntents[identity] { return existing }
-        guard treeLifecycle[identity] == nil else { return nil }
+        guard retirement.treeLifecycle[identity] == nil else { return nil }
 
         guard let owner = makeRequestIdentity(generation: identity.generation) else { return nil }
         let deadlines = SMBCleanupDeadlines(
@@ -1620,13 +1595,13 @@ actor SMBSession {
             hardGrace: Self.defaultWireDrainGrace,
             requestTimeout: requestTimeout
         )
-        guard cleanupLedger.count + treeCleanupLedger.count < Self.maxCleanupAttempts else {
+        guard retirement.cleanupAttemptCount < Self.maxCleanupAttempts else {
             let error = SMBCodecError.invalidValue("SMB cleanup ledger limit exceeded")
             closeTransport(cause: "cleanup_ledger_limit", diagnosticError: error)
             return nil
         }
-        _ = transitionTreeLifecycle(identity, owner: owner, event: .beginQuarantine)
-        _ = transitionTreeCleanupLedger(identity, owner: owner, event: .beginAttempt)
+        _ = retirement.transitionTreeLifecycle(identity, owner: owner, event: .beginQuarantine)
+        _ = retirement.transitionTreeCleanupLedger(identity, owner: owner, event: .beginAttempt)
 
         let refusal = SMBError.treeUnavailable(treeId: identity.treeId, operation: "TREE_DISCONNECT")
         let refusalTime = sessionTime.now()
@@ -1663,11 +1638,11 @@ actor SMBSession {
             }
         }
         if shouldStartTransferRetirementPump { startTransferRetirementEffectPumpIfNeeded() }
-        for state in readTransfers.values where treeIdentityByTreeId[state.treeId] == identity {
+        for state in readTransfers.values where retirement.treeIdentityByTreeId[state.treeId] == identity {
             scheduleReadTransferDrainTimer(state)
             signalReadTransfer(state)
         }
-        for state in writeTransfers.values where treeIdentityByTreeId[state.treeId] == identity {
+        for state in writeTransfers.values where retirement.treeIdentityByTreeId[state.treeId] == identity {
             scheduleWriteTransferDrainTimer(state)
             signalWriteTransfer(state)
         }
@@ -1892,20 +1867,20 @@ actor SMBSession {
             )
             let header = try SMB2Header.decode(response)
             try SMBErrorMapper.throwIfFailure(status: header.status, operation: "TREE_DISCONNECT")
-            _ = transitionTreeCleanupLedger(
+            _ = retirement.transitionTreeCleanupLedger(
                 identity,
                 owner: intent.owner,
                 event: .finalResponse(messageId: header.messageId, succeeded: true)
             )
-            _ = transitionTreeLifecycle(identity, owner: intent.owner, event: .retire)
+            _ = retirement.transitionTreeLifecycle(identity, owner: intent.owner, event: .retire)
             _ = transitionCleanupLedger(nil, owner: intent.owner, .treeDisconnected(identity))
             finishTreeCleanupIntent(identity, owner: intent.owner, forgetRetired: true)
             return .success
         } catch {
             let failedAfterSoft = softExpiredCleanupOwners.contains(intent.owner)
             if !failedAfterSoft {
-                _ = transitionTreeCleanupLedger(identity, owner: intent.owner, event: .retireUnsentForDeadline)
-                _ = transitionTreeLifecycle(identity, owner: intent.owner, event: .retireUnknown)
+                _ = retirement.transitionTreeCleanupLedger(identity, owner: intent.owner, event: .retireUnsentForDeadline)
+                _ = retirement.transitionTreeLifecycle(identity, owner: intent.owner, event: .retireUnknown)
             }
             finishTreeCleanupIntent(identity, owner: intent.owner, forgetRetired: false)
             return .failed(Self.diagnosticError(error))
@@ -1921,7 +1896,7 @@ actor SMBSession {
         intent.timeoutTask?.cancel()
         treeCleanupIntents.removeValue(forKey: identity)
         if forgetRetired {
-            _ = transitionTreeLifecycle(identity, owner: owner, event: .forgetRetired)
+            _ = retirement.transitionTreeLifecycle(identity, owner: owner, event: .forgetRetired)
         }
         softExpiredCleanupOwners.remove(owner)
     }
@@ -2627,7 +2602,7 @@ actor SMBSession {
     }
 
     func cleanupLedgerCountForTesting() -> Int {
-        cleanupLedger.count
+        retirement.cleanupLedger.count
     }
 
     func softExpiredCleanupOwnerCountForTesting() -> Int {
@@ -2659,13 +2634,13 @@ actor SMBSession {
 
     func cleanupAttemptStateForTesting(fileId: [UInt8]) -> String? {
         guard fileId.count == 16 else { return nil }
-        let key = SMBFileIdLedgerKey(bytes: fileId, treeIdentity: treeIdentityByTreeId.values.first ?? SMBTreeIdentity(
+        let key = SMBFileIdLedgerKey(bytes: fileId, treeIdentity: retirement.treeIdentityByTreeId.values.first ?? SMBTreeIdentity(
             sessionInstance: sessionInstanceIdentity,
             generation: Self.initialWireGeneration,
             treeId: 0,
             incarnationSequence: 0
         ))
-        guard let state = cleanupLedger[key] ?? cleanupLedger.first(where: {
+        guard let state = retirement.cleanupLedger[key] ?? retirement.cleanupLedger.first(where: {
             $0.key.firstWord == key.firstWord && $0.key.secondWord == key.secondWord
         })?.value else { return nil }
         return switch state.state {
@@ -2833,11 +2808,11 @@ actor SMBSession {
         guard fileId.count == 16 else { return }
         let treeIdentity = ensureTreeIdentity(treeId: treeId) ?? registerTreeIdentity(treeId: treeId)
         let words = SMBFileIdLedgerKey(bytes: fileId, treeIdentity: treeIdentity)
-        let key = cleanupLedger.keys.first(where: {
+        let key = retirement.cleanupLedger.keys.first(where: {
             $0.firstWord == words.firstWord && $0.secondWord == words.secondWord
         }) ?? words
         guard let owner = makeRequestIdentity(generation: Self.initialWireGeneration) else { return }
-        if cleanupLedger[key] == nil {
+        if retirement.cleanupLedger[key] == nil {
             transitionCleanupLedger(key, owner: owner, .beginAttempt)
         }
         transitionCleanupLedger(key, owner: owner, .retireUnsentForDeadline)
@@ -2982,7 +2957,7 @@ actor SMBSession {
         case .requestSentWaiterRegistrations:
             value = requestSentWaiterRegistrationCountForTestingStorage
         case .cleanupLedger:
-            value = cleanupLedger.count
+            value = retirement.cleanupLedger.count
         case .receivedPacketDispatches:
             value = receivedPacketDispatchCountForTestingStorage
         case .senderFrameCount:
@@ -3441,10 +3416,10 @@ actor SMBSession {
             return response
         }
         if let cleanupKey {
-            guard cleanupLedger[cleanupKey] == nil else {
+            guard retirement.cleanupLedger[cleanupKey] == nil else {
                 throw SMBCodecError.invalidValue("SMB FileId already has an unresolved CLOSE attempt")
             }
-            guard cleanupLedger.count + treeCleanupLedger.count < Self.maxCleanupAttempts else {
+            guard retirement.cleanupAttemptCount < Self.maxCleanupAttempts else {
                 let error = SMBCodecError.invalidValue("SMB cleanup ledger limit exceeded")
                 closeTransport(cause: "cleanup_ledger_limit", diagnosticError: error)
                 throw SMBTransportError.connectionClosed
@@ -3580,10 +3555,10 @@ actor SMBSession {
         transferTicket: SMBTransferTicket? = nil
     ) async throws -> SMBReceivedFrame? {
         if let cleanupKey {
-            guard cleanupLedger[cleanupKey] == nil else {
+            guard retirement.cleanupLedger[cleanupKey] == nil else {
                 throw SMBCodecError.invalidValue("SMB FileId already has an unresolved CLOSE attempt")
             }
-            guard cleanupLedger.count + treeCleanupLedger.count < Self.maxCleanupAttempts else {
+            guard retirement.cleanupAttemptCount < Self.maxCleanupAttempts else {
                 let error = SMBCodecError.invalidValue("SMB cleanup ledger limit exceeded")
                 closeTransport(cause: "cleanup_ledger_limit", diagnosticError: error)
                 throw SMBTransportError.connectionClosed
@@ -3782,7 +3757,7 @@ actor SMBSession {
                 propagatedError = refusal.callerError
             } else if let tree = activeRecordForError?.treeIdentity,
                       activeRecordForError?.cleanupTreeIdentity == nil,
-                      case .some = treeLifecycle[tree] {
+                      case .some = retirement.treeLifecycle[tree] {
                 let operation = responseLabel.hasSuffix(" response")
                     ? String(responseLabel.dropLast(" response".count))
                     : responseLabel
@@ -3830,7 +3805,7 @@ actor SMBSession {
                 }
             }
             cancelledBeforeEnqueue.remove(identity)
-            if let cleanupKey, cleanupLedger[cleanupKey]?.state == .sending, !cleanupRetiredForDeadline {
+            if let cleanupKey, retirement.cleanupLedger[cleanupKey]?.state == .sending, !cleanupRetiredForDeadline {
                 transitionCleanupLedger(cleanupKey, owner: identity, .abandonUnsent)
             }
             if cleanupKey != nil { softExpiredCleanupOwners.remove(identity) }
@@ -4762,23 +4737,19 @@ actor SMBSession {
     }
 
     private func registerTreeIdentity(treeId: UInt32) -> SMBTreeIdentity {
-        nextTreeIncarnationSequence &+= 1
-        let identity = SMBTreeIdentity(
-            sessionInstance: sessionInstanceIdentity,
-            generation: Self.initialWireGeneration,
+        retirement.registerTreeIdentity(
             treeId: treeId,
-            incarnationSequence: nextTreeIncarnationSequence
+            sessionInstance: sessionInstanceIdentity,
+            generation: Self.initialWireGeneration
         )
-        treeIdentityByTreeId[treeId] = identity
-        return identity
     }
 
     func treeIdentity(treeId: UInt32) -> SMBTreeIdentity? {
-        treeIdentityByTreeId[treeId]
+        retirement.treeIdentityByTreeId[treeId]
     }
 
     func ensureTreeIdentity(treeId: UInt32) -> SMBTreeIdentity? {
-        if let identity = treeIdentityByTreeId[treeId] { return identity }
+        if let identity = retirement.treeIdentityByTreeId[treeId] { return identity }
         guard isGenerationActive(Self.initialWireGeneration) else { return nil }
         return registerTreeIdentity(treeId: treeId)
     }
@@ -4810,7 +4781,7 @@ actor SMBSession {
             harness.leases,
             harness.barriers,
             harness.closeWorkers,
-            treeIdentityByTreeId.count,
+            retirement.treeIdentityByTreeId.count,
             harness.parentRecords,
             harness.executorRecords,
             harness.retiredFacades
@@ -4939,7 +4910,7 @@ actor SMBSession {
         owner: SMBFacadeOwner,
         tree: SMBTreeIdentity?
     ) async -> SMBOperationLease? {
-        if let tree, case .some = treeLifecycle[tree] { return nil }
+        if let tree, case .some = retirement.treeLifecycle[tree] { return nil }
         let sessionIdentity = SMBSessionIncarnationIdentity(
             sessionInstance: sessionInstanceIdentity,
             generation: Self.initialWireGeneration
@@ -4997,77 +4968,6 @@ actor SMBSession {
         timeoutTask?.cancel()
         await timeoutTask?.value
         return disposition
-    }
-
-    private func transitionTreeLifecycle(
-        _ tree: SMBTreeIdentity,
-        owner: SMBRequestIdentity,
-        event: SMBTreeLifecycleEvent
-    ) -> SMBTreeLifecycleState? {
-        let current = treeLifecycle[tree]
-        if let current, current.owner != owner { return current.state }
-        let next: SMBTreeLifecycleState
-        switch event {
-        case .beginQuarantine:
-            guard current == nil else { return current?.state }
-            next = .quarantined
-        case .retire:
-            guard current != nil else { return nil }
-            next = .retired
-        case .retireUnknown:
-            guard current != nil else { return nil }
-            next = .retiredUnknown
-        case .forgetRetired:
-            guard let current, current.state == .retired else { return current?.state }
-            treeLifecycle.removeValue(forKey: tree)
-            if treeIdentityByTreeId[tree.treeId] == tree {
-                treeIdentityByTreeId.removeValue(forKey: tree.treeId)
-            }
-            return nil
-        }
-        treeLifecycle[tree] = (owner, next)
-        return next
-    }
-
-    private func transitionTreeCleanupLedger(
-        _ tree: SMBTreeIdentity,
-        owner: SMBRequestIdentity,
-        event: SMBCleanupLedgerTransition
-    ) -> SMBCleanupAttemptState? {
-        let currentEntry = treeCleanupLedger[tree]
-        if let currentEntry, currentEntry.owner != owner { return currentEntry.state }
-        let current = currentEntry?.state
-        let next: SMBCleanupAttemptState?
-        switch event {
-        case .beginAttempt:
-            next = current ?? .sending
-        case .retireUnsentForDeadline:
-            if case .some(.sending) = current { next = .retiredUnknown } else { next = current }
-        case .abandonUnsent:
-            if case .some(.sending) = current { next = nil } else { next = current }
-        case .beginDrain(let messageId):
-            if case .some(.sending) = current { next = .draining(messageId) } else { next = current }
-        case .finalResponse(let messageId, let succeeded):
-            switch current {
-            case .some(.sending): next = succeeded ? nil : .retiredUnknown
-            case .some(.draining(let currentMessageId)) where currentMessageId == messageId:
-                next = succeeded ? nil : .retiredUnknown
-            case .some(.retiredUnknown): next = succeeded ? nil : current
-            case .some(.draining), .none: next = current
-            }
-        case .treeDisconnected:
-            next = current
-        case .terminal:
-            next = nil
-        }
-        if next != current {
-            if let next {
-                treeCleanupLedger[tree] = SMBCleanupLedgerEntry(owner: owner, state: next)
-            } else {
-                treeCleanupLedger.removeValue(forKey: tree)
-            }
-        }
-        return treeCleanupLedger[tree]?.state
     }
 
     private func updateActivePostAuthRecord(
@@ -5357,7 +5257,7 @@ actor SMBSession {
              SMB2Commands.echo, SMB2Commands.logoff, SMB2Commands.cancel:
             return nil
         default:
-            return treeIdentityByTreeId[treeId] ?? ensureTreeIdentity(treeId: treeId)
+            return retirement.treeIdentityByTreeId[treeId] ?? ensureTreeIdentity(treeId: treeId)
         }
     }
 
@@ -5389,7 +5289,7 @@ actor SMBSession {
             }
             return
         }
-        guard cleanupLedger[packetKey] == nil else {
+        guard retirement.cleanupLedger[packetKey] == nil else {
             throw SMBCodecError.invalidValue("SMB FileId is unresolved after CLOSE")
         }
     }
@@ -5409,18 +5309,18 @@ actor SMBSession {
         default:
             break
         }
-        let currentIdentity = treeIdentityByTreeId[treeId]
+        let currentIdentity = retirement.treeIdentityByTreeId[treeId]
         if let cleanupTreeIdentity {
             guard cleanupTreeIdentity.treeId == treeId,
                   currentIdentity == cleanupTreeIdentity,
-                  let state = treeLifecycle[cleanupTreeIdentity],
+                  let state = retirement.treeLifecycle[cleanupTreeIdentity],
                   state.owner == owner,
                   state.state == .quarantined else {
                 throw SMBError.treeUnavailable(treeId: treeId, operation: operation)
             }
             return
         }
-        if let currentIdentity, case .some = treeLifecycle[currentIdentity] {
+        if let currentIdentity, case .some = retirement.treeLifecycle[currentIdentity] {
             let callerError = SMBError.treeUnavailable(treeId: treeId, operation: operation)
             if typedTransferRefusal {
                 throw SMBTransferAdmissionRefusal(
@@ -5461,7 +5361,7 @@ actor SMBSession {
             }
             return
         }
-        guard cleanupLedger[fileKey] == nil else {
+        guard retirement.cleanupLedger[fileKey] == nil else {
             let callerError = SMBCodecError.invalidValue("SMB FileId is unresolved after CLOSE")
             if typedTransferRefusal {
                 throw SMBTransferAdmissionRefusal(
@@ -5489,7 +5389,7 @@ actor SMBSession {
         guard fileId.count == 16 else {
             throw SMBCodecError.invalidValue("SMB FileId must be 16 bytes")
         }
-        let treeIdentity = treeIdentityByTreeId[treeId] ?? ensureTreeIdentity(treeId: treeId)
+        let treeIdentity = retirement.treeIdentityByTreeId[treeId] ?? ensureTreeIdentity(treeId: treeId)
         guard let treeIdentity else {
             throw SMBCodecError.invalidValue("SMB FileId has no Tree identity")
         }
@@ -5499,7 +5399,7 @@ actor SMBSession {
             }
             return
         }
-        guard cleanupLedger[SMBFileIdLedgerKey(bytes: fileId, treeIdentity: treeIdentity)] == nil else {
+        guard retirement.cleanupLedger[SMBFileIdLedgerKey(bytes: fileId, treeIdentity: treeIdentity)] == nil else {
             throw SMBCodecError.invalidValue("SMB FileId is unresolved after CLOSE")
         }
     }
@@ -5534,8 +5434,8 @@ actor SMBSession {
             transitionCleanupLedger(cleanupKey, owner: identity, .retireUnsentForDeadline)
         }
         if let tree = record.cleanupTreeIdentity {
-            _ = transitionTreeCleanupLedger(tree, owner: identity, event: .retireUnsentForDeadline)
-            _ = transitionTreeLifecycle(tree, owner: identity, event: .retireUnknown)
+            _ = retirement.transitionTreeCleanupLedger(tree, owner: identity, event: .retireUnsentForDeadline)
+            _ = retirement.transitionTreeLifecycle(tree, owner: identity, event: .retireUnknown)
         }
     }
 
@@ -5626,8 +5526,8 @@ actor SMBSession {
                         transitionCleanupLedger(fileId, owner: identity, .retireUnsentForDeadline)
                     }
                     if let tree = pending.cleanupTreeIdentity {
-                        _ = transitionTreeCleanupLedger(tree, owner: identity, event: .retireUnsentForDeadline)
-                        _ = transitionTreeLifecycle(tree, owner: identity, event: .retireUnknown)
+                        _ = retirement.transitionTreeCleanupLedger(tree, owner: identity, event: .retireUnsentForDeadline)
+                        _ = retirement.transitionTreeLifecycle(tree, owner: identity, event: .retireUnknown)
                     }
                     pending.continuationResumed = true
                     resolvePendingCompletion(
@@ -5645,15 +5545,15 @@ actor SMBSession {
                     )
                 }
                 if let treeIntent, let tree = treeEntry?.key {
-                    _ = transitionTreeLifecycle(tree, owner: treeIntent.owner, event: .retireUnknown)
+                    _ = retirement.transitionTreeLifecycle(tree, owner: treeIntent.owner, event: .retireUnknown)
                     await operationLeaseHarness.expireClose(treeIntent.facadeOwner)
                 }
                 return
             }
             if let treeIntent, let tree = treeEntry?.key {
                 softExpiredCleanupOwners.insert(identity)
-                _ = transitionTreeCleanupLedger(tree, owner: treeIntent.owner, event: .retireUnsentForDeadline)
-                _ = transitionTreeLifecycle(tree, owner: treeIntent.owner, event: .retireUnknown)
+                _ = retirement.transitionTreeCleanupLedger(tree, owner: treeIntent.owner, event: .retireUnsentForDeadline)
+                _ = retirement.transitionTreeLifecycle(tree, owner: treeIntent.owner, event: .retireUnknown)
                 var updatedIntent = treeIntent
                 updatedIntent.timeoutTask = nil
                 updatedIntent.timeoutIdentity = nil
@@ -5681,8 +5581,8 @@ actor SMBSession {
 
         let refusalError: Error
         if let tree = record.cleanupTreeIdentity {
-            _ = transitionTreeCleanupLedger(tree, owner: identity, event: .retireUnsentForDeadline)
-            _ = transitionTreeLifecycle(tree, owner: identity, event: .retireUnknown)
+            _ = retirement.transitionTreeCleanupLedger(tree, owner: identity, event: .retireUnsentForDeadline)
+            _ = retirement.transitionTreeLifecycle(tree, owner: identity, event: .retireUnknown)
             if let intent = treeCleanupIntents[tree] {
                 await operationLeaseHarness.expireClose(intent.facadeOwner)
             }
@@ -5801,7 +5701,7 @@ actor SMBSession {
     ) -> Bool {
         guard let cleanupKey else { return false }
         let wasAlreadyRetired: Bool
-        if let entry = cleanupLedger[cleanupKey], entry.owner == owner, case .retiredUnknown = entry.state {
+        if let entry = retirement.cleanupLedger[cleanupKey], entry.owner == owner, case .retiredUnknown = entry.state {
             wasAlreadyRetired = true
         } else {
             wasAlreadyRetired = false
@@ -5841,106 +5741,18 @@ actor SMBSession {
         }
     }
 
-    /// All FileId cleanup-ledger writes use this transition table. Each live entry retains the
-    /// request identity that created its current attempt. Per-attempt transitions from any other
-    /// identity are no-ops; terminal is a session-wide clear and intentionally ignores identity.
-    ///
-    /// | State (owner) | Incoming owner matches | Incoming owner differs | terminal (global) |
-    /// |---|---|---|---|
-    /// | absent | beginAttempt => sending(owner); other transitions no-op | no entry to mismatch | absent |
-    /// | sending(owner) | beginAttempt => unchanged; retire => retiredUnknown(owner); abandon => absent; beginDrain(mid) => draining(mid, owner); final(same request) => success absent / failure retiredUnknown(owner) | no-op; owner and state unchanged | absent |
-    /// | draining(mid, owner) | beginAttempt / retire / abandon / beginDrain unchanged; final(same mid) => success absent / failure retiredUnknown(owner); other mid unchanged | no-op; owner and state unchanged | absent |
-    /// | retiredUnknown(owner) | beginAttempt / retire / abandon / beginDrain unchanged; final(same request) => success absent / failure unchanged | no-op; owner and state unchanged | absent |
+    /// The transition table is SMBResourceRetirementLedger.transitionCleanupLedger.
     @discardableResult
     private func transitionCleanupLedger(
         _ key: SMBFileIdLedgerKey?,
         owner: SMBRequestIdentity? = nil,
         _ transition: SMBCleanupLedgerTransition
     ) -> SMBCleanupAttemptState? {
-        if case .treeDisconnected(let tree) = transition {
-            guard let owner,
-                  let lifecycle = treeLifecycle[tree],
-                  lifecycle.owner == owner,
-                  lifecycle.state == .retired else { return nil }
-            let retiredKeys = cleanupLedger.compactMap { key, entry -> SMBFileIdLedgerKey? in
-                guard key.treeIdentity == tree,
-                      case .retiredUnknown = entry.state else { return nil }
-                return key
-            }
-            for retiredKey in retiredKeys {
-                cleanupLedger.removeValue(forKey: retiredKey)
-            }
-            if !retiredKeys.isEmpty {
-                resumeCleanupLedgerCountWaiters()
-            }
-            return nil
-        }
-        if case .terminal = transition {
-            if !cleanupLedger.isEmpty {
-                cleanupLedger.removeAll()
-                resumeCleanupLedgerCountWaiters()
-            }
-            return nil
-        }
-        guard let key else { return nil }
-        guard let owner else { return cleanupLedger[key]?.state }
-
-        let currentEntry = cleanupLedger[key]
-        if let currentEntry, currentEntry.owner != owner {
-            return currentEntry.state
-        }
-        if currentEntry == nil {
-            guard case .beginAttempt = transition else { return nil }
-        }
-        let current = currentEntry?.state
-        let next: SMBCleanupAttemptState?
-        switch transition {
-        case .beginAttempt:
-            next = current ?? .sending
-        case .retireUnsentForDeadline:
-            if case .some(.sending) = current {
-                next = .retiredUnknown
-            } else {
-                next = current
-            }
-        case .abandonUnsent:
-            if case .some(.sending) = current {
-                next = nil
-            } else {
-                next = current
-            }
-        case .beginDrain(let messageId):
-            if case .some(.sending) = current {
-                next = .draining(messageId)
-            } else {
-                next = current
-            }
-        case .finalResponse(let messageId, let succeeded):
-            switch current {
-            case .some(.sending):
-                next = succeeded ? nil : .retiredUnknown
-            case .some(.draining(let drainingMessageId)) where drainingMessageId == messageId:
-                next = succeeded ? nil : .retiredUnknown
-            case .some(.retiredUnknown):
-                next = succeeded ? nil : current
-            case .some(.draining), .none:
-                next = current
-            }
-        case .terminal:
-            next = current
-        case .treeDisconnected:
-            next = current
-        }
-
-        if next != current {
-            if let next {
-                cleanupLedger[key] = SMBCleanupLedgerEntry(owner: owner, state: next)
-            } else {
-                cleanupLedger.removeValue(forKey: key)
-            }
+        let result = retirement.transitionCleanupLedger(key, owner: owner, transition)
+        if result.changed {
             resumeCleanupLedgerCountWaiters()
         }
-        return cleanupLedger[key]?.state
+        return result.state
     }
 
     nonisolated private static func sendAndLog(
@@ -7007,7 +6819,7 @@ actor SMBSession {
             transitionCleanupLedger(fileId, owner: owner, .beginDrain(messageId: messageId))
         }
         if let tree = pending.cleanupTreeIdentity {
-            _ = transitionTreeCleanupLedger(tree, owner: owner, event: .beginDrain(messageId: messageId))
+            _ = retirement.transitionTreeCleanupLedger(tree, owner: owner, event: .beginDrain(messageId: messageId))
         }
         if pending.cleanupDrainIdentity == nil {
             let timerIdentity = UUID()
@@ -7164,12 +6976,12 @@ actor SMBSession {
             softExpiredCleanupOwners.remove(pending.requestIdentity)
         }
         if let cleanupTree = pending.cleanupTreeIdentity {
-            _ = transitionTreeCleanupLedger(
+            _ = retirement.transitionTreeCleanupLedger(
                 cleanupTree,
                 owner: pending.requestIdentity,
                 event: .finalResponse(messageId: messageId, succeeded: status == SMB2Status.success)
             )
-            _ = transitionTreeLifecycle(
+            _ = retirement.transitionTreeLifecycle(
                 cleanupTree,
                 owner: pending.requestIdentity,
                 event: status == SMB2Status.success ? .retire : .retireUnknown
@@ -7843,7 +7655,7 @@ actor SMBSession {
                     cancellationToken: cancellationToken
                 )
             } catch {
-                if cancellationToken.isCancelled || treeLifecycle[treeIdentity] != nil {
+                if cancellationToken.isCancelled || retirement.treeLifecycle[treeIdentity] != nil {
                     treeCreditPreparations.removeValue(forKey: requestIdentity)
                     completeOperationBarrierIfWireWorkIsComplete(
                         for: requestIdentity,
@@ -7860,7 +7672,7 @@ actor SMBSession {
                 await completeReadyOperationBarriers()
                 throw error
             }
-            if treeLifecycle[treeIdentity] != nil {
+            if retirement.treeLifecycle[treeIdentity] != nil {
                 await refundCredit(charge: charge)
                 treeCreditPreparations.removeValue(forKey: requestIdentity)
                 completeOperationBarrierIfWireWorkIsComplete(
@@ -7882,7 +7694,7 @@ actor SMBSession {
             await refundCredit(charge: charge)
             throw wireFailure ?? SMBTransportError.connectionClosed
         }
-        guard treeLifecycle[treeIdentity] == nil else {
+        guard retirement.treeLifecycle[treeIdentity] == nil else {
             await refundCredit(charge: charge)
             throw SMBError.treeUnavailable(treeId: treeIdentity.treeId, operation: operation)
         }
@@ -7908,7 +7720,7 @@ actor SMBSession {
         requestIdentity: SMBRequestIdentity
     ) async throws -> SMBTransferCreditPreparation {
         guard isGenerationActive(generation),
-              let treeIdentity = treeIdentityByTreeId[treeId] ?? ensureTreeIdentity(treeId: treeId) else {
+              let treeIdentity = retirement.treeIdentityByTreeId[treeId] ?? ensureTreeIdentity(treeId: treeId) else {
             throw wireFailure ?? SMBTransportError.connectionClosed
         }
         let operation = command == SMB2Commands.read ? "READ" : "WRITE"
@@ -7989,7 +7801,7 @@ actor SMBSession {
                 )
             }
         } catch {
-            if cancellationToken?.isCancelled == true || treeLifecycle[treeIdentity] != nil {
+            if cancellationToken?.isCancelled == true || retirement.treeLifecycle[treeIdentity] != nil {
                 if let hook = transferCreditRetirementHookForTesting {
                     await hook(requestIdentity)
                 }
@@ -8022,7 +7834,7 @@ actor SMBSession {
             await completeReadyOperationBarriers()
             throw refusal.callerError
         }
-        if treeLifecycle[treeIdentity] != nil {
+        if retirement.treeLifecycle[treeIdentity] != nil {
             if reservation.charge > 0 { await refundCredit(charge: reservation.charge) }
             treeCreditPreparations.removeValue(forKey: requestIdentity)
             completeOperationBarrierIfWireWorkIsComplete(
@@ -8273,7 +8085,7 @@ extension SMBSession {
                 return .slot(nil)
             }
             let treeId = readState?.treeId ?? writeState?.treeId ?? 0
-            guard let treeIdentity = treeIdentityByTreeId[treeId] ?? ensureTreeIdentity(treeId: treeId) else {
+            guard let treeIdentity = retirement.treeIdentityByTreeId[treeId] ?? ensureTreeIdentity(treeId: treeId) else {
                 _ = window.revokePreparing(slotIndex: slotIndex, at: nil)
                 return .slot(nil)
             }

@@ -1,7 +1,70 @@
 # 146 chore: duplication 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
+関連: [137](137-bug-smbcli-mget-recursive-writes-smb-relative-path-as-one-local-filename.md), [138](138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md), [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [140](140-bug-smbcli-mput-no-overwrite-existence-check-diverges-from-library.md), [141](141-design-local-recursive-walk-differs-between-put-and-mput.md), [142](142-bug-timeout-range-validated-only-in-cli.md), [143](143-test-credit-payload-capacity-rule-copied-test-only-helper.md), [144](144-refactor-smb-name-component-validation-rules-diverge.md), [145](145-bug-range-and-filetime-boundary-values-trap.md), [131](131-chore-design-audit-low-findings-and-rejections.md), [136](136-chore-responsibility-audit-low-findings-and-rejections.md)
 
 ## 概要
 
-2026-12-05 の duplication 監査 (forge Minimum+) の発見。本文は反証レビューの後に入れる (採番の確保)。
+2026-12-05 の duplication 監査 (audit skill → forge Minimum+。3 体の調査 + 相互の反証 + 統合) の全数勘定と、個別の issue にしなかった発見・評価が割れた点を記録する。
+監査は 123〜136 を読んだ上で回した。次の監査が同じ指摘を出し直さないための記録を兼ねる。
+どの発見もコードを読んで導いたもので、実行での再現はしていない。
+
+## 全数勘定
+
+統合の結果は high 2・medium 9・low 17・除外 0・評価の対立 6。
+
+| 発見 | 行き先 |
+|---|---|
+| high: mget -r のローカルのパス | 137 |
+| high: `decodeBindAck` の trap と LE 読みの写し (+ medium: prefix の表のテスト、low: `Array` と `ArraySlice` の寄せ先) | 138 |
+| medium: 接続断の分類と終了コード (+ medium: 表のテスト、low: `extension Error` を増やさない) | 139 |
+| medium: mput --no-overwrite の存在の判定 | 140 |
+| medium: ローカルの再帰の走査 | 141 |
+| medium: timeout の値域 | 142 |
+| medium: credit から payload の上限 | 143 |
+| medium: 名前 1 要素の規則 | 144 |
+| medium: `--range` と `dateToFiletime` の端の値 | 145 |
+| low 15 件 | 下の「記録だけ」 |
+
+## 記録だけ (今は動かさない。着手する条件を書く)
+
+所在は監査のエージェントの報告のまま (main は読んでいない)。反証レビューが実在を確かめたのは、転送の停止の優先度の 2 関数 (本体が完全に同じ)・NTLM の 3 関数・`SMBFileIdLedgerKey.init` の precondition・fault PDU の枝・text と JSON の書式の関数。`SMBProbe.probe` の受信の写し・FileId の guard の 13 か所・(Offset, Length) の検査の 7 か所・UNC の分解の 4 か所は数え直していない。
+
+- **UTF-16LE の decode が 4〜5 通りで、奇数の長さの扱いが違う。encode も 3 か所** (`SMB2ReadCodecs.swift` の `decodeUTF16LE` / `utf16LEString`・`SMB2DfsReferral.swift` の `decodeUTF16LE`・`DCERPC.swift` の `String(decoding:as: UTF16.self)` 2 か所。encode は `NTLM.utf16le` を DFS referral も使う)。今は末尾の 1 byte を知らせずに捨てる経路がある。
+  寄せるなら、encode をまとめる commit (挙動を変えない) と、奇数の長さの扱いを変える commit を分ける。扱いは決まっていない (下の「評価が割れた点」)。条件: 文字列の codec を次に触るとき。QUERY_DIRECTORY は hot path なので Performance の gate を見る
+- **`isReadTransferStopTerminalPriority` と `isTransferStopTerminalPriority` の本体が同じ** (`SMBClient.swift`)。片方だけ優先度を変える退行は compiler が止めない。`SMBTransferStopReason` の property 1 つにできる (挙動を変えない単独の commit)。read と write で分ける意図があるかを先に確かめる。条件: 転送の停止の理由を次に触るとき
+- **NTLM の TargetInfo の AV_PAIR を歩く処理が 3 つあり、timestamp (AvId=7) の判定と範囲外の扱いが違う** (`NTLM.swift` の `targetInfoContainsTimestamp`・`serverTimestamp`・`makeMICCompatibleTargetInfo`)。壊れた入力でしか差が出ない見積もり。
+  1 回だけ読む型に寄せる前に、壊れた TargetInfo を断るか timestamp なしとして扱うかを決める (決めずに寄せると、実機の macOS か Samba のどちらかで認証が落ちるおそれ)。条件: NTLM を次に触るとき。smoke E2E が要る
+- **`SMBProbe.probe` が、`withSession` の「接続断は 1 回だけやり直す」と frame の受信の写しを持つ** (`SMBProbe.swift`)。127 と同じ commit で扱う。frame の受信を寄せるなら、reader が frame ごとに actor をまたがない不変条件を守る形にする
+- **READ の応答の受け入れの規則が、codec の 2 関数と `SMBSession` の 4 経路に写されている**。parser を 2 つに分けたのは done/102 の M2 で性能のために決めた。codec の 2 関数の統合は先にやってよい (Performance の gate)。engine の 4 経路は 121 の着手の条件まで待つ
+- **応答の (Offset, Length) が message に収まるかの検査が 7 か所に別々の書き方である** (SESSION_SETUP・QUERY_INFO・READ・IOCTL・QUERY_DIRECTORY・CHANGE_NOTIFY)。寄せて下限を足すのは受ける応答を狭める変更なので、先に smoke の 3 profile で実サーバの offset を確かめる。条件: 応答の codec に 8 つ目を足すとき
+- **DCE/RPC の fragment を歩く関数が 2 つあり、fault PDU の枝に本番から届かない** (`DCERPC.swift` の `validateResponseFragments`・`decodeResponseStub`)。利用者は status の無い error を受ける (`validateResponseFragments` が response 以外を先に断る。反証レビューが確かめた)。138 の作業のときに、fault PDU を `pipeTransceive` に通すテストで確かめる
+- **FileId が 16 byte であることの guard が 13 か所、`SMBFileIdLedgerKey.init` は precondition** 。今は食い違っていない。16 byte の値型は差分が大きいので、121 の候補 3 か 125 のときに一緒に行う
+- **named pipe の RPC を始める手順が `listShares` と `lookupSIDs` に写されている** (`SMBSession+Operations.swift`)。条件: 3 つ目の RPC を足すとき (125 の `withOpenedFile` の形と揃える)
+- **再帰の 1 entry ごとの判定の順 (名前の検査・exclude・reparse の skip・include・skipExisting) が download・upload・copy の 3 つで違う**。126 で再帰を session の層へ移すときに、判定を返す関数 1 つにする。exclude に当たる reparse point を skip として報告するかを先に決める
+- **`\\server\share[\path]` の分解が 4 か所、UNC の組み立てが 2 か所**。134 で DFS の解決を切り出すときに寄せる
+- **リモートの親ディレクトリを順に作って `nameCollision` を無視する処理が、CLI の 2 か所とライブラリにある**。5 行の loop で、寄せても複雑性は下がらないという評価もあった。125 で session の層に同じ操作を置くなら、CLI の 2 つは消える
+
+## 外した候補 (再提起するなら、ここに書いた条件を満たすこと)
+
+- **CLI の text の出力と JSON の出力が、同じ値の書式を別々に持つ** (`formatDate` と `dateString`・`formatHex` と `hex`・変更の種別の語)。今は食い違っていない。130 の判断 (CLI の出力の型を smbcli へ移すか) で置き場が決まるので、独立の発見にしない。再提起の条件: text と `--json` で同じ値が違って出る入力を示せたとき
+- **FILETIME の変換が 2 か所で、`NTLM.currentNTTime` は範囲の検査を持たない**。NTLM の側は今の時刻を変えるだけで、範囲の外にならない。throws にする副作用に見合わない。再提起の条件: NTLM が今の時刻以外を変換するようになったとき
+- **SID の文字列の規則が encode と decode で違う** (authority が 2^32 以上の SID を読んで書き戻すと失敗する)。実際の Windows・Samba でその authority が出るかは未確認で、公開の値型を作るのは今の頻度に対して大きい。再提起の条件: 2^32 以上の authority を返すサーバの実例
+
+## 評価が割れた点
+
+1. **LE 読みの写しの重さ**: high (trap がある) / low (写しは食い違わない。全部の置き換えは大きい)。138 は trap の 1 件を必須、置き換えは prefix の表のテストで落ちた decoder だけにした
+2. **UTF-16LE の奇数の長さ**: throw に揃える (MS-SMB2 の FileNameLength は偶数。名前が欠けたまま再帰の削除などに渡るより安全) / entry を飛ばして warn を出す (古い NAS が奇数を返すかは未確認。throw にすると、今読める列挙が失敗する)。未決
+3. **接続断の分類**: 分類を 1 つ置く / 境界で `SMBError` に揃える。139 に 2 案として書いた
+4. **隠しファイル**: ライブラリに揃える / CLI に揃える / 差を残して文書に書く。141 で判断をもらう
+5. **text と JSON の書式・FILETIME・SID を数えるか**: 外した (上の節)
+6. **LE 読みの寄せ先**: `SMBByteReader` に位置指定の読みを足す (機械的に置き換えやすい) / カーソルで書き直す (規則が 1 つの型に閉じる)。138 の対応方針 3 で決める
+
+## 攻めて見つからなかった範囲
+
+監査のエージェントは、担当したファイルごとに「候補あり / なし / 未読」を返した。統合の出力には未読の一覧が含まれていない (run の記録は tmp にあり、残らない)。
+次の duplication 監査は、crypto (CMAC・GMAC・CCM・GCM) と署名・暗号の経路の写しを読んだかを最初に確かめること (今回の発見に 1 件も無い。読んで無かったのか、読んでいないのかを区別できない)。
+
+## 進捗
+
+- [ ] 着手する条件が来た項目から、それぞれの issue で扱う (この issue は記録)

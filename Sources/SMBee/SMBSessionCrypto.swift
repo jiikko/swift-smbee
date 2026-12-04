@@ -185,6 +185,47 @@ struct SMBSessionSecurityContext {
         decryptionKey = decryption
     }
 
+    /// Derives the signing key, and the encryption keys when the server supports encryption, from an
+    /// authenticated SESSION_SETUP. Call after the NEGOTIATE has set `encryptionAlgorithm`; like
+    /// `setSigningKey`, it leaves the CMAC context to `prepareSigningContext()`.
+    mutating func installSessionKeys(
+        dialect: UInt16,
+        sessionKey: [UInt8],
+        preauthMessages: [[UInt8]],
+        serverSupportsEncryption: Bool
+    ) {
+        if dialect == SMBNegotiateConstants.dialect311 {
+            let preauthHash = SMBCrypto.smb311PreauthIntegrityHash(preauthMessages)
+            signingKey = SMBCrypto.smb311SigningKey(sessionKey: sessionKey, preauthIntegrityHash: preauthHash)
+            // `SMB311CryptoNegotiation.resolve` already rejected ciphers we did not offer and set
+            // encryptionAlgorithm, so serverSupportsEncryption means one of the offered ciphers here.
+            // MS-SMB2 §3.2.5.3.1 derives AES-256 keys from Session.FullSessionKey; NTLM's exported session
+            // key is always 16 bytes, so it is both the SessionKey and the FullSessionKey. The signing key
+            // keeps L=128 for every cipher. Unverified against Windows: Linux cifs (generate_key) uses L=256 under
+            // an AES-256 cipher. With a cipher every post-auth request is sealed and the final SESSION_SETUP
+            // response signature is not verified, so this key never reaches the wire. Confirm against Windows
+            // Server 2022+ before adding a path that signs under an AES-256 cipher (issue 117).
+            if serverSupportsEncryption {
+                let keyLength = encryptionAlgorithm.keyLength
+                encryptionKey = SMBCrypto.smb311EncryptionKey(
+                    sessionKey: sessionKey, preauthIntegrityHash: preauthHash, length: keyLength
+                )
+                decryptionKey = SMBCrypto.smb311DecryptionKey(
+                    sessionKey: sessionKey, preauthIntegrityHash: preauthHash, length: keyLength
+                )
+            }
+        } else {
+            signingKey = SMBCrypto.smb3SigningKey(sessionKey: sessionKey)
+            // MS-SMB2 §3.2.5.3.1 derives 3.0.x encryption keys only when the server supports encryption
+            // (`SMB2_GLOBAL_CAP_ENCRYPTION`). sendSigned encrypts whenever the session has an encryption key, so deriving it
+            // for a non-encrypting server sends TRANSFORM frames it rejects (Samba: INVALID_PARAMETER disconnect).
+            if serverSupportsEncryption {
+                encryptionKey = SMBCrypto.smb302EncryptionKey(sessionKey: sessionKey)
+                decryptionKey = SMBCrypto.smb302DecryptionKey(sessionKey: sessionKey)
+            }
+        }
+    }
+
     func sign(_ packet: [UInt8]) throws -> [UInt8] {
         guard let signingKey else {
             throw SMBCodecError.invalidValue("SMB packet signing requires a signing key")

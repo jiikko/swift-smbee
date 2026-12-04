@@ -688,40 +688,12 @@ actor SMBSession {
             postAuthActive = true
             return
         }
-        if result.dialect == SMBNegotiateConstants.dialect311 {
-            let preauthHash = SMBCrypto.smb311PreauthIntegrityHash(preauthMessages)
-            security.setSigningKey(SMBCrypto.smb311SigningKey(sessionKey: authenticate.exportedSessionKey, preauthIntegrityHash: preauthHash))
-            // `SMB311CryptoNegotiation.resolve` already rejected ciphers we did not offer and set
-            // encryptionAlgorithm, so supportsEncryption means one of the offered ciphers here.
-            // MS-SMB2 §3.2.5.3.1 derives AES-256 keys from Session.FullSessionKey; NTLM's exported session
-            // key is always 16 bytes, so it is both the SessionKey and the FullSessionKey. The signing key
-            // keeps L=128 for every cipher. Unverified against Windows: Linux cifs (generate_key) uses L=256 under
-            // an AES-256 cipher. With a cipher every post-auth request is sealed and the final SESSION_SETUP
-            // response signature is not verified, so this key never reaches the wire. Confirm against Windows
-            // Server 2022+ before adding a path that signs under an AES-256 cipher (issue 117).
-            if result.supportsEncryption {
-                let keyLength = security.encryptionAlgorithm.keyLength
-                security.setEncryptionKeys(
-                    encryption: SMBCrypto.smb311EncryptionKey(
-                        sessionKey: authenticate.exportedSessionKey, preauthIntegrityHash: preauthHash, length: keyLength
-                    ),
-                    decryption: SMBCrypto.smb311DecryptionKey(
-                        sessionKey: authenticate.exportedSessionKey, preauthIntegrityHash: preauthHash, length: keyLength
-                    )
-                )
-            }
-        } else {
-            security.setSigningKey(SMBCrypto.smb3SigningKey(sessionKey: authenticate.exportedSessionKey))
-            // MS-SMB2 §3.2.5.3.1 derives 3.0.x encryption keys only when the server supports encryption
-            // (`SMB2_GLOBAL_CAP_ENCRYPTION`). sendSigned encrypts whenever the session has an encryption key, so deriving it
-            // for a non-encrypting server sends TRANSFORM frames it rejects (Samba: INVALID_PARAMETER disconnect).
-            if result.supportsEncryption {
-                security.setEncryptionKeys(
-                    encryption: SMBCrypto.smb302EncryptionKey(sessionKey: authenticate.exportedSessionKey),
-                    decryption: SMBCrypto.smb302DecryptionKey(sessionKey: authenticate.exportedSessionKey)
-                )
-            }
-        }
+        security.installSessionKeys(
+            dialect: result.dialect,
+            sessionKey: authenticate.exportedSessionKey,
+            preauthMessages: preauthMessages,
+            serverSupportsEncryption: result.supportsEncryption
+        )
         try requireEncryptionKeyIfDemanded(sessionFlags)
         try security.prepareSigningContext()
         // Swift cannot guarantee zeroization of copied String/Array backing storage. Releasing the

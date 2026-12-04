@@ -100,6 +100,74 @@ final class SMBSessionSecurityContextTests: XCTestCase {
         })
     }
 
+    func testSMB30xSessionKeysIncludeEncryptionKeysOnlyWhenTheServerSupportsEncryption() throws {
+        let sessionKey = (0..<16).map { UInt8(0x40 + $0) }
+        for dialect in [SMBNegotiateConstants.dialect300, SMBNegotiateConstants.dialect302] {
+            var plain = SMBSessionSecurityContext()
+            plain.installSessionKeys(
+                dialect: dialect, sessionKey: sessionKey, preauthMessages: [], serverSupportsEncryption: false
+            )
+            XCTAssertEqual(plain.signingKeyForTesting, SMBCrypto.smb3SigningKey(sessionKey: sessionKey), "\(dialect)")
+            XCTAssertFalse(plain.hasEncryptionKey, "\(dialect): a non-encrypting server rejects TRANSFORM frames")
+
+            var encrypting = SMBSessionSecurityContext()
+            encrypting.installSessionKeys(
+                dialect: dialect, sessionKey: sessionKey, preauthMessages: [], serverSupportsEncryption: true
+            )
+            XCTAssertEqual(encrypting.signingKeyForTesting, SMBCrypto.smb3SigningKey(sessionKey: sessionKey), "\(dialect)")
+            try assertSealsAndOpens(
+                encrypting,
+                clientKey: SMBCrypto.smb302EncryptionKey(sessionKey: sessionKey),
+                serverKey: SMBCrypto.smb302DecryptionKey(sessionKey: sessionKey),
+                algorithm: .aes128CCM,
+                "\(dialect)"
+            )
+        }
+    }
+
+    func testSMB311SessionKeysUseThePreauthHashAndTheNegotiatedCipherKeyLength() throws {
+        let sessionKey = (0..<16).map { UInt8(0x40 + $0) }
+        let preauthMessages: [[UInt8]] = [[1, 2, 3], [4, 5, 6, 7]]
+        let preauthHash = SMBCrypto.smb311PreauthIntegrityHash(preauthMessages)
+        for algorithm in SMBSessionEncryptionAlgorithm.allCases {
+            var context = SMBSessionSecurityContext()
+            context.encryptionAlgorithm = algorithm
+            context.installSessionKeys(
+                dialect: SMBNegotiateConstants.dialect311,
+                sessionKey: sessionKey,
+                preauthMessages: preauthMessages,
+                serverSupportsEncryption: true
+            )
+            XCTAssertEqual(
+                context.signingKeyForTesting,
+                SMBCrypto.smb311SigningKey(sessionKey: sessionKey, preauthIntegrityHash: preauthHash),
+                "\(algorithm): the signing key keeps L=128 under every cipher"
+            )
+            XCTAssertEqual(context.encryptionKeyLengthForTesting, algorithm.keyLength, "\(algorithm)")
+            try assertSealsAndOpens(
+                context,
+                clientKey: SMBCrypto.smb311EncryptionKey(
+                    sessionKey: sessionKey, preauthIntegrityHash: preauthHash, length: algorithm.keyLength
+                ),
+                serverKey: SMBCrypto.smb311DecryptionKey(
+                    sessionKey: sessionKey, preauthIntegrityHash: preauthHash, length: algorithm.keyLength
+                ),
+                algorithm: algorithm,
+                "\(algorithm)"
+            )
+        }
+
+        var signingOnly = SMBSessionSecurityContext()
+        signingOnly.installSessionKeys(
+            dialect: SMBNegotiateConstants.dialect311,
+            sessionKey: sessionKey,
+            preauthMessages: preauthMessages,
+            serverSupportsEncryption: false
+        )
+        XCTAssertTrue(signingOnly.hasSigningKey)
+        XCTAssertFalse(signingOnly.hasEncryptionKey)
+    }
+
     func testMissingKeysFailWithTheirOwnMessages() throws {
         var context = SMBSessionSecurityContext()
         let packet = try echoPacket()
@@ -115,6 +183,32 @@ final class SMBSessionSecurityContextTests: XCTestCase {
         XCTAssertThrowsError(try context.open(packet, sessionId: sessionId)) { error in
             XCTAssertEqual(error as? SMBCodecError, .invalidValue("missing SMB decryption key"))
         }
+    }
+
+    /// Seals with the context and opens with `clientKey`, then opens a frame sealed with `serverKey`.
+    private func assertSealsAndOpens(
+        _ context: SMBSessionSecurityContext,
+        clientKey: [UInt8],
+        serverKey: [UInt8],
+        algorithm: SMBSessionEncryptionAlgorithm,
+        _ message: String
+    ) throws {
+        var context = context
+        let packet = try echoPacket()
+        let sealed = try context.seal(packet, sessionId: sessionId)
+        XCTAssertEqual(
+            try openTestTransform(try sealed.header.encode() + sealed.ciphertext, key: clientKey, algorithm: algorithm),
+            packet,
+            message
+        )
+        let response = try sealTestTransform(
+            packet,
+            key: serverKey,
+            algorithm: algorithm,
+            nonce: (0..<algorithm.nonceLength).map { UInt8(0x30 + $0) },
+            sessionId: sessionId
+        )
+        XCTAssertEqual(try context.open(response, sessionId: sessionId).plaintext, packet, message)
     }
 
     private func verify(_ context: SMBSessionSecurityContext, _ packet: [UInt8]) throws -> SMBVerifiedResponseProtection {

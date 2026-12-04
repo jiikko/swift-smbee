@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import SMBee
 
-final class SMBCLIOutputTests: XCTestCase {
+final class SMBCLIOutputTests: SMBeeTestCase {
     func testProbeJSONUsesStableCamelCaseKeysAndHexStrings() throws {
         let probe = SMBProbeResult(
             dialect: 0x0311,

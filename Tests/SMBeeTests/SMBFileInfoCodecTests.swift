@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import SMBee
 
-final class SMBFileInfoCodecTests: XCTestCase, SMBeeTestHelpers {
+final class SMBFileInfoCodecTests: SMBeeTestCase, SMBeeTestHelpers {
     func testSetSecurityDescriptorOwnerGroupOnlyRequest() throws {
         // Owner/group-only write: AdditionalInformation = OWNER|GROUP (no DACL bit) and
         // the descriptor control flags must not claim DACLPresent.

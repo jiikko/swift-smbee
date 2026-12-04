@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-final class SMBRequestTimeoutTests: XCTestCase, SMBeeTestHelpers {
+final class SMBRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
     func testDefaultRequestTimeoutSleeperTimesOutSilentTransportAfterSend() async throws {
         let transport = ControlledReceiveTransport()
         let session = SMBSession(

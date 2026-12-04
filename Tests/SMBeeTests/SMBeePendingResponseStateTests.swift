@@ -261,7 +261,7 @@ private func m2AssertCancellation<Value>(_ result: Result<Value, Error>, file: S
     }
 }
 
-final class SMBeePendingResponseStateTests: XCTestCase {
+final class SMBeePendingResponseStateTests: SMBeeTestCase {
     func testClosingAfterSentCancellationDoesNotResumeTombstoneTwice() async throws {
         let transport = M2ReceiveTransport()
         let session = m2Session(transport)

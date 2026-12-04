@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-final class SMBReparsePointCodecTests: XCTestCase {
+final class SMBReparsePointCodecTests: SMBeeTestCase {
     func testRelativeSymbolicLinkEncodingRoundTrips() throws {
         let encoded = try SMB2ReparsePoint.encodeSymbolicLink(
             substituteName: "../target.txt",

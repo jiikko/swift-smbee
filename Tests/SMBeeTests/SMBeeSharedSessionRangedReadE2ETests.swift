@@ -11,7 +11,8 @@ import XCTest
 /// connection-lost) を見逃した。本ファイルはその経路を専用に再現する。
 ///
 /// `SMBEE_E2E=1` でない環境では skip。
-final class SMBeeSharedSessionRangedReadE2ETests: XCTestCase {
+final class SMBeeSharedSessionRangedReadE2ETests: SMBeeTestCase {
+    override static var hangWatchdogLimit: Duration { serverBackedHangWatchdogLimit }
 
     /// Consumer callback を止めずに 1 MiB の重なり range 3 本を同じ session / file 上で走らせ、
     /// 全 read の実行期間をサンプリングして、wire session に送信済み response 待ちが同時に

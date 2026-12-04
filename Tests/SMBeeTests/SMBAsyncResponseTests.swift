@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-final class SMBAsyncResponseTests: XCTestCase, SMBeeTestHelpers {
+final class SMBAsyncResponseTests: SMBeeTestCase, SMBeeTestHelpers {
     // AsyncId 上位 32bit が非 zero でも treeId 照合に落ちない (issues/078 の相関バグの直接回帰)。
     func testAsyncInterimThenMatchingAsyncFinalCompletes() async throws {
         let fileId = hexBytes("00112233445566778899aabbccddeeff")

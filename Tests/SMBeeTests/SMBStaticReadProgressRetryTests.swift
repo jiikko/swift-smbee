@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import SMBee
 
-final class SMBStaticReadProgressRetryTests: XCTestCase {
+final class SMBStaticReadProgressRetryTests: SMBeeTestCase {
     func testStaticReadRetryResetsProgressAndDrainsNotificationsBeforeReturn() async throws {
         let chunkSize = 1_048_576
         let fileSize = UInt64(chunkSize * 3)

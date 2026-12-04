@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-final class SMBRequestCodecTests: XCTestCase, SMBeeTestHelpers {
+final class SMBRequestCodecTests: SMBeeTestCase, SMBeeTestHelpers {
     func testSMB2HeaderRoundTrip() throws {
         let header = SMB2Header(
             creditCharge: 7,

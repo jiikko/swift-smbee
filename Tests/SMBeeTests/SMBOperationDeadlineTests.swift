@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import SMBee
 
-final class SMBOperationDeadlineTests: XCTestCase {
+final class SMBOperationDeadlineTests: SMBeeTestCase {
     func testDeadlineTransportReceiveAfterCloseFailsEvenWithUnreadResponses() async throws {
         // Close is terminal: a response released by an earlier send must not satisfy a receive
         // that starts after close (found by the M3 merge-point review).

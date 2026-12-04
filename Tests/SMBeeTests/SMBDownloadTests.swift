@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import SMBee
 
-final class SMBDownloadTests: XCTestCase, SMBeeTestHelpers {
+final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
     func testTransferVerificationLocalSHA256MatchesEmptyAndKnownVectors() throws {
         let dir = FileManager.default.temporaryDirectory
         let empty = dir.appendingPathComponent("smbee-empty-\(UUID().uuidString)")

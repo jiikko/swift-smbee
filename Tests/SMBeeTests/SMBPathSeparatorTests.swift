@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-final class SMBPathSeparatorTests: XCTestCase {
+final class SMBPathSeparatorTests: SMBeeTestCase {
     func testEverySeparatorOperationUsesUnicodeScalarBoundaries() {
         XCTAssertEqual(
             SMBPathSeparator.split("a\\\u{0301}b/c\u{0600}/d", kind: .smb),

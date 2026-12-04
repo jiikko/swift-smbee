@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import SMBee
 
-final class SMBVerifySignedConstantTimeTests: XCTestCase {
+final class SMBVerifySignedConstantTimeTests: SMBeeTestCase {
     private let signingKey = Array(repeating: UInt8(0x6d), count: 16)
 
     func testVerifySignedAcceptsValidServerSignature() async throws {

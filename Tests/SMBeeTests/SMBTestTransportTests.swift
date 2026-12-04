@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-final class SMBTestTransportTests: XCTestCase, SMBeeTestHelpers {
+final class SMBTestTransportTests: SMBeeTestCase, SMBeeTestHelpers {
     func testTransportCancellationPropagatesCancellationError() async {
         let transport = BlockingReceiveTransport()
         let task = Task {

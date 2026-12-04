@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-final class SMBReadPipelineTests: XCTestCase {
+final class SMBReadPipelineTests: SMBeeTestCase {
     private let chunkSize = 1_048_576
 
     func testSuspendedReadRecoveryCountsAreAssertedAfterOperationJoin() throws {

@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-final class SMBeeResourceLifecycleTests: XCTestCase {
+final class SMBeeResourceLifecycleTests: SMBeeTestCase {
     private let sessionId: UInt64 = 0x1122_3344_5566_7788
     private let treeId: UInt32 = 0x3344
 

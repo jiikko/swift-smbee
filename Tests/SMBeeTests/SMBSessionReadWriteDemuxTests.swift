@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-final class SMBSessionReadWriteDemuxTests: XCTestCase, SMBeeTestHelpers {
+final class SMBSessionReadWriteDemuxTests: SMBeeTestCase, SMBeeTestHelpers {
     func testSessionReadChunkReadsOneResponseAtRequestedOffset() async throws {
         let fileId = hexBytes("00112233445566778899aabbccddeeff")
         let inbound = try framed([

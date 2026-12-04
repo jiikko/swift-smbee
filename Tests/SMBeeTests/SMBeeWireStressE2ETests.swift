@@ -5,7 +5,9 @@ import XCTest
 /// Persistent-session load used to observe first-fault diagnostics around concurrent reads and
 /// share enumeration. Connection loss is deliberately observational; other failures are real
 /// test failures because they usually indicate a broken harness or an unrelated regression.
-final class SMBeeWireStressE2ETests: XCTestCase {
+final class SMBeeWireStressE2ETests: SMBeeTestCase {
+    override static var hangWatchdogLimit: Duration { serverBackedHangWatchdogLimit }
+
     func testCreditWaitCaptureParsesAndJoinsSyntheticWireTimeline() throws {
         let capture = CreditWaitCapture()
         capture.append("not a wire event")

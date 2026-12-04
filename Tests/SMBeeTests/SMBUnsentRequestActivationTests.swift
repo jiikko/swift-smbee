@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import SMBee
 
-final class SMBUnsentRequestActivationTests: XCTestCase {
+final class SMBUnsentRequestActivationTests: SMBeeTestCase {
     func testM3AdmissionScopeMatchesTreeIncarnationAndFullFileKeyOnly() {
         let sessionInstance = UUID()
         let treeA = SMBTreeIdentity(

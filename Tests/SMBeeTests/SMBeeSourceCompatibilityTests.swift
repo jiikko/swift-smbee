@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import SMBee
 
-final class SMBeeSourceCompatibilityTests: XCTestCase {
+final class SMBeeSourceCompatibilityTests: SMBeeTestCase {
     func testLegacyCredentialProviderOverloadsAcceptNonescapingForwarding() {
         _ = forwardLegacyDownloadDirectory
         _ = forwardLegacyRead

@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import SMBee
 
-final class SMBDirectoryTransferTests: XCTestCase, SMBeeTestHelpers {
+final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
     func testDownloadDirectoryAtomicSuccessReplacesFromStagingAndCleansUp() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
         let destination = root.appendingPathComponent("downloaded")

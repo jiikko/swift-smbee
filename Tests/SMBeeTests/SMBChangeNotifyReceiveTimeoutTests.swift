@@ -3,7 +3,7 @@ import XCTest
 
 /// issue 108, policy C: preserve and document the socket receive timeout behavior for a quiet
 /// CHANGE_NOTIFY long poll. If that behavior changes, rewrite this characterization test.
-final class SMBChangeNotifyReceiveTimeoutTests: XCTestCase {
+final class SMBChangeNotifyReceiveTimeoutTests: SMBeeTestCase {
     func testQuietChangeNotifyTimesOutAndEndsWatchWithoutAutoReconnect() async throws {
         let bootstrapResponses = try SMBIssue102WireFixtures.anonymousSessionResponses()
         let observation = SMBChangeNotifyRequestObservation()

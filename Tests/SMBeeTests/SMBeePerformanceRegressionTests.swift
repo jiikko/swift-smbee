@@ -7,7 +7,7 @@ import Glibc
 import Darwin
 #endif
 
-final class SMBeePerformanceRegressionTests: XCTestCase {
+final class SMBeePerformanceRegressionTests: SMBeeTestCase {
     // This fixture represents a server after negotiation with ample credits.
     fileprivate let negotiatedServerCredits: UInt32 = 64
     private let credential = SMBCredential(username: "user", password: "pass")
@@ -300,7 +300,7 @@ final class SMBeePerformanceRegressionTests: XCTestCase {
     }
 }
 
-final class SMBeeResourcePerformanceTests: XCTestCase {
+final class SMBeeResourcePerformanceTests: SMBeeTestCase {
     private let measuredRuns = 5
     private let payloadSize = 8 * 1024 * 1024
     // 80 keeps a read sample above the 100 ms timing floor after the debug logger stopped

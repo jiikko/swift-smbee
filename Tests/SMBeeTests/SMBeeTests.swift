@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-final class SMBeeTests: XCTestCase {
+final class SMBeeTests: SMBeeTestCase {
     func testVersionIsNotEmpty() {
         XCTAssertFalse(SMBee.version.isEmpty)
     }

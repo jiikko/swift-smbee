@@ -2,7 +2,7 @@ import XCTest
 @testable import SMBee
 
 #if DEBUG
-final class SMBSessionExecutorTests: XCTestCase {
+final class SMBSessionExecutorTests: SMBeeTestCase {
     func testTaskPreferenceForDirectAndStructuredTasks() async throws {
         let executor = SMBSessionExecutor(label: "SMBee.session.executor-test")
 

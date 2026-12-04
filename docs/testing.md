@@ -20,9 +20,21 @@ SMBee のテストは 3 tier。**ⓥ = 実装/運用前に要確認**。
 
 issue 010 M3 の reader / send-gate unit は `ControlledReceiveTransport` と
 `InMemoryTransportMode.sendGatedWaitUntilClosed` を使う。受信件数・送信完了・scripted frame の到着など
-具体的な event を待ち、test-only barrier は注入した sleeper で timeout して欠落 event を red にする。
+具体的な event を待ち、test-only barrier（`SMBContinuationCountBarrier.waitForCount(_:)`・
+`waitUntilCallCount(atLeast:)`）は壁時計の 60 秒で timeout して欠落 event を red にする。誰も `fireNext` しない
+`ManualSMBSleeper` で timeout を数えると上限が来ない（issue 013。lint `no_unfired_manual_sleeper_timeout`）。
 barrier の cancel と reset は保留中の continuation を drain する。これらの回帰テストでは実時間の
 polling や protocol deadline を使わない。`awaitWithTimeout` は test 自体の hang guard としてのみ使う。
+hang guard は task group で書かない。group は抜ける前に子の終わりを待つので、取り消しに応じない待ち
+（`Task.value`）の前では timeout の後も戻らない。子を置いて戻る `smbIssue102AwaitWithTimeout` に寄せる。
+
+テストのクラスは `SMBeeTestCase` を継承する（lint `no_direct_xctestcase_subclass`）。上限は単体 120 秒、Samba を使うクラスは 600 秒。
+1 本のテストが上限を超えたら、`invokeTest()` の見張りが process を終わらせる。
+その前にテスト名と全 thread のスタック（macOS は `sample`、Linux は `lldb`）を出す。上限は待ちの 60 秒の backstop より長い。
+そのため、ラベルつきの red が先に出る。見張るのは `invokeTest()`（setUp・テスト・tearDown）の間だけ。
+最初のテストの前と最後のテストの後の止まりは対象外で、CI の `sample` と step timeout が残る。network performance のハーネスは
+古い commit へ写して比べるため `XCTestCase` を直接継承し、見張りを持たない。デバッガでテストを止めるときは
+`SMBEE_TEST_HANG_WATCHDOG=off` で見張りを外す。
 
 SMBSession の reader は full-send success の後、`.sent` の応答待ちがある間だけ動き、idle 中は receive しない。
 test transport は同時 receive 数、full-send gate、close 後の receive 解放を計測する。reader の受け渡しは

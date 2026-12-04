@@ -1,7 +1,9 @@
 import XCTest
 @testable import SMBee
 
-final class SMB311EncryptedLargeIOE2ETests: XCTestCase {
+final class SMB311EncryptedLargeIOE2ETests: SMBeeTestCase {
+    override static var hangWatchdogLimit: Duration { serverBackedHangWatchdogLimit }
+
     func testSMB311EncryptedLargeReadWrite() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard environment["SMBEE_E2E"] == "1" else {

@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-final class SMBClientCloseReconnectRaceTests: XCTestCase {
+final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
     func testRaceWaitTimeoutIsReportedAndUnregistersTheWaiter() async throws {
         let barrier = SMBContinuationCountBarrier()
         let clock = ManualSMBSleeper()

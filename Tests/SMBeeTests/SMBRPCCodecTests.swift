@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-final class SMBRPCCodecTests: XCTestCase, SMBeeTestHelpers {
+final class SMBRPCCodecTests: SMBeeTestCase, SMBeeTestHelpers {
     func testLSARPCLookupSidsRequestShape() throws {
         let handle = Array(repeating: UInt8(0x11), count: 20)
         let stub = try LSARPC.encodeLookupSidsRequest(handle: handle, sids: ["S-1-1-0"])

@@ -8,7 +8,7 @@ import Glibc
 import Darwin
 #endif
 
-final class POSIXSocketTransportReceiveTests: XCTestCase {
+final class POSIXSocketTransportReceiveTests: SMBeeTestCase {
     func testReceiveReturnsOnlyBytesWrittenBySmallRead() async throws {
         let payload: [UInt8] = [0x12, 0x34]
         let reader = POSIXReceiveReaderScript(bytes: payload, returnedCount: payload.count)

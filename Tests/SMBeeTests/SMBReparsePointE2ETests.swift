@@ -1,7 +1,9 @@
 import XCTest
 @testable import SMBee
 
-final class SMBReparsePointE2ETests: XCTestCase {
+final class SMBReparsePointE2ETests: SMBeeTestCase {
+    override static var hangWatchdogLimit: Duration { serverBackedHangWatchdogLimit }
+
     func testReadlinkAndRecursiveOperationsUseTheReparseEntry() async throws {
         let details = try connectionDetails()
         let root = "reparse-e2e-\(UUID().uuidString)"

@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-final class SMBDirectoryListingTests: XCTestCase, SMBeeTestHelpers {
+final class SMBDirectoryListingTests: SMBeeTestCase, SMBeeTestHelpers {
     func testDirectoryEntryMatchingUsesLeafPatternAndReturnsCanonicalName() async throws {
         let directoryFileId = Array(UInt8(32)..<UInt8(48))
         let treeId: UInt32 = 0x3344

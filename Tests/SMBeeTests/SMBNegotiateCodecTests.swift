@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import SMBee
 
-final class SMBNegotiateCodecTests: XCTestCase, SMBeeTestHelpers {
+final class SMBNegotiateCodecTests: SMBeeTestCase, SMBeeTestHelpers {
     func testNegotiateDecodeReportsServerCapabilitiesAndEncryptionSupport() throws {
         let plain = try SMBNegotiateCodec.decodeResponse(negotiateResponse(messageId: 0, capabilities: 0x0000_0007))
         XCTAssertEqual(plain.capabilities, 0x0000_0007)

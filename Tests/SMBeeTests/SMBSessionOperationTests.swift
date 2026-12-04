@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-final class SMBSessionOperationTests: XCTestCase, SMBeeTestHelpers {
+final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
     func testRecursiveFailureCollectorPreservesTypedSMBError() throws {
         let error = SMBError.accessDenied(status: SMB2Status.accessDenied, operation: "CREATE")
         let collector = SMBRecursiveFailureCollector()

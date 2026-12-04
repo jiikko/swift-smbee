@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-final class SMBSessionSetupStatusTests: XCTestCase {
+final class SMBSessionSetupStatusTests: SMBeeTestCase {
     func testSessionSetupOneCancelledStatusThrowsCancellationError() async throws {
         let transport = try transportForSessionSetupOne(status: SMB2Status.cancelled)
         let session = makeSession(transport: transport)

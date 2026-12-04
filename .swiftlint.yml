@@ -92,6 +92,18 @@ custom_rules:
     message: "Use waitUntilCallCount(atLeast:) / waitForCount(_:), which carry a wall-clock hang guard (issue 013)"
     severity: error
 
+  no_direct_xctestcase_subclass:
+    name: "Test classes inherit SMBeeTestCase"
+    # SMBeeTestCase.invokeTest arms the per-test hang watchdog. A class that inherits XCTestCase directly has
+    # no bound, so an await that never resumes hangs the suite until the CI step timeout (issue 013).
+    regex: '\bclass\s+[A-Za-z0-9_]+\s*:\s*XCTestCase\b'
+    included: '(^|/)Tests/.*\.swift$'
+    # bin/ci/network-performance-study-arm copies the network performance harness into old commits that have no
+    # SMBeeTestCase, so that file inherits XCTestCase and its job timeout bounds it.
+    excluded: '(^|/)Tests/SMBeeTests/(SMBeeTestCase|SMBeeNetworkPerformanceE2ETests)\.swift$'
+    message: "Inherit SMBeeTestCase, which bounds every test with a hang watchdog (issue 013)"
+    severity: error
+
   no_fire_and_forget_session_close:
     name: "No fire-and-forget session close"
     # async cleanupを同期deferからTaskへ逃がすと、scope/process終了前の完了を保証できない。

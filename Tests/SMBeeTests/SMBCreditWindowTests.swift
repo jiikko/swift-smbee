@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-final class SMBCreditWindowTests: XCTestCase, SMBeeTestHelpers {
+final class SMBCreditWindowTests: SMBeeTestCase, SMBeeTestHelpers {
     func testSMB2CreditWindowWaitsForGrant() async throws {
         let window = SMB2CreditWindow(initialCredits: 1, diagnosticSessionId: "test")
 

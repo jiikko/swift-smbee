@@ -4,7 +4,7 @@ import Network
 import XCTest
 @testable import SMBee
 
-final class NWConnectionTransportTests: XCTestCase {
+final class NWConnectionTransportTests: SMBeeTestCase {
     func testConnectPassesTCPNoDelayParametersToFactory() async throws {
         let fake = FakeNWConnection()
         let captured = NWParametersCapture()
@@ -202,7 +202,7 @@ final class NWConnectionTransportTests: XCTestCase {
     }
 }
 
-final class NWConnectionTransportGateRegressionTests: XCTestCase {
+final class NWConnectionTransportGateRegressionTests: SMBeeTestCase {
     func testQueuedCancellationAndHolderFailureReleaseNextWaiter() async throws {
         let sends = NWTransportTestCounter()
         let queuedSends = NWTransportTestCounter()
@@ -403,7 +403,7 @@ final class NWConnectionTransportGateRegressionTests: XCTestCase {
     }
 }
 
-final class NWConnectionTransportLoopbackTests: XCTestCase, SMBeeTestHelpers {
+final class NWConnectionTransportLoopbackTests: SMBeeTestCase, SMBeeTestHelpers {
     func testPublicAdapterWritesCompleteConcurrentFramesWithoutClosingPeerDirection() async throws {
         let server: LoopbackNWServer
         do {

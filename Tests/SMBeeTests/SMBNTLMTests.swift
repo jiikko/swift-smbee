@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-final class SMBNTLMTests: XCTestCase, SMBeeTestHelpers {
+final class SMBNTLMTests: SMBeeTestCase, SMBeeTestHelpers {
     func testNTLMv2KnownVectors() {
         let ntowfv2 = NTLM.ntowfv2(password: "SecREt01", username: "User", domain: "Domain")
         XCTAssertEqual(hex(ntowfv2), "54993fb8ba7bc2d6eacaef6bdc226c49")

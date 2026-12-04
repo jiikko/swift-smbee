@@ -1,7 +1,9 @@
 import XCTest
 @testable import SMBee
 
-final class SMBUnicodePathE2ETests: XCTestCase {
+final class SMBUnicodePathE2ETests: SMBeeTestCase {
+    override static var hangWatchdogLimit: Duration { serverBackedHangWatchdogLimit }
+
     func testUnicodeComposedAndDecomposedPathRoundTripsOnSamba() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard environment["SMBEE_E2E"] == "1" else {

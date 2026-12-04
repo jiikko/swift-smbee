@@ -4,7 +4,7 @@ import XCTest
 /// Issue 117: each cipher 3.1.1 can negotiate must seal requests and open responses with its own key
 /// size and nonce length. The peer side (`openTestTransform` / `sealTestTransform`) does not use
 /// SMBSession's transform code.
-final class SMBTransformCipherTests: XCTestCase, SMBeeTestHelpers {
+final class SMBTransformCipherTests: SMBeeTestCase, SMBeeTestHelpers {
     func testEveryCipherSealsRequestsAndOpensResponsesWithItsKeySizeAndNonceLength() async throws {
         let sessionId: UInt64 = 0x1122_3344_5566_7788
         for algorithm in SMBSessionEncryptionAlgorithm.allCases {

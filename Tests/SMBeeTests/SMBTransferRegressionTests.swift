@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-final class SMBTransferRegressionTests: XCTestCase {
+final class SMBTransferRegressionTests: SMBeeTestCase {
     func testEncryptedTransferChunkPlannerReservesTransformOverhead() {
         let overhead = SMB3TransformHeader.encodedSize
         let negotiatedLimit = UInt32(1024 * 1024)

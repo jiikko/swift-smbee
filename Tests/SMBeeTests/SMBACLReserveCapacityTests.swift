@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-final class SMBACLReserveCapacityTests: XCTestCase {
+final class SMBACLReserveCapacityTests: SMBeeTestCase {
     func testOversizedAceCountReservesOnlyCapacitySupportedByACLBytes() throws {
         var descriptor = [UInt8](repeating: 0, count: 28)
         descriptor[0] = 1

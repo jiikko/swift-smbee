@@ -6,7 +6,7 @@ import XCTest
 
 // smbcli の pure helper (run() の network 経路から独立した deterministic ロジック) の unit test。
 // run() 自体は実サーバ orchestration なので E2E で担保し、ここでは helper だけを対象にする。
-final class SMBCLIHelperTests: XCTestCase {
+final class SMBCLIHelperTests: SMBeeTestCase {
     // MARK: - validateSameShare (mv / cp の same-share guard)
 
     private func readURL(_ url: String) throws -> SMBURLParser.ReadURL {

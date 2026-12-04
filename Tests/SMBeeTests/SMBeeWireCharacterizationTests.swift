@@ -429,7 +429,7 @@ private func m1AssertCancellation<Value: Sendable>(_ result: Result<Value, Error
     }
 }
 
-final class SMBeeWireCharacterizationTests: XCTestCase {
+final class SMBeeWireCharacterizationTests: SMBeeTestCase {
     func testCancelBeforeSendCompletionEmitsNoWireCancelBeforeSendReturns() async throws {
         let transport = M1WireTransport(blockFirstSend: true)
         let session = m1Session(transport)

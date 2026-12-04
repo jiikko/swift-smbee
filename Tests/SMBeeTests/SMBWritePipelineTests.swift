@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import SMBee
 
-final class SMBWritePipelineTests: XCTestCase {
+final class SMBWritePipelineTests: SMBeeTestCase {
     private let chunkSize = 1_048_576
 
     func testTransferRefundPumpUsesOneStructuredTaskGroupCoordinator() throws {

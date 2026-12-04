@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-final class SMBSessionCopyTests: XCTestCase, SMBeeTestHelpers {
+final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
     func testSessionCopyFileFallsBackToReadWriteWhenServerSideCopyIsUnsupported() async throws {
         let sourceFileId = hexBytes("00112233445566778899aabbccddeeff")
         let destinationFileId = hexBytes("ffeeddccbbaa99887766554433221100")

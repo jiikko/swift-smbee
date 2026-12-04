@@ -1,7 +1,9 @@
 import XCTest
 @testable import SMBee
 
-final class SMBOperationalCoverageE2ETests: XCTestCase {
+final class SMBOperationalCoverageE2ETests: SMBeeTestCase {
+    override static var hangWatchdogLimit: Duration { serverBackedHangWatchdogLimit }
+
     func testStatReportsAllocationSizeOnRealServer() async throws {
         let details = try connectionDetails()
         if ProcessInfo.processInfo.environment["SMBEE_E2E_PROFILE"] == "guest" {

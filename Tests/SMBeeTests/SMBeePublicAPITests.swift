@@ -1,7 +1,7 @@
 import XCTest
 import SMBee
 
-final class SMBeePublicAPITests: XCTestCase {
+final class SMBeePublicAPITests: SMBeeTestCase {
     func testPublicErrorTaxonomyIsImportableAndSendable() {
         requireSendable(SMBError.self)
         requireSendable(SMBCodecError.self)

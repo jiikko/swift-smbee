@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import SMBee
 
-final class SMBNegotiateValidationTests: XCTestCase {
+final class SMBNegotiateValidationTests: SMBeeTestCase {
     private let sessionId: UInt64 = 0x1122_3344_5566_7788
     private let treeId: UInt32 = 0x3344
     private let signingKey = Array(repeating: UInt8(0x11), count: 16)

@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import SMBee
 
-final class SMBTransferWindowTests: XCTestCase {
+final class SMBTransferWindowTests: SMBeeTestCase {
     func testRequestIdentityHashCollisionKeepsSessionAndGenerationDistinct() {
         let firstSession = UUID()
         let otherSession = UUID()

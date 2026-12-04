@@ -12,7 +12,8 @@ import Glibc
 // Issue 097 also copies this file into worktrees of older commits (e91809a^ / e91809a) to A/B them with
 // the same harness, so it may only use the public API (SMBee.connect / read / upload / delete) and
 // SMBTransportTestOverride, which both exist there. Those commits predate SMBTransport.send(_ segments:);
-// the study workflow compiles them with -DSMBEE_LEGACY_TRANSPORT_API.
+// the study workflow compiles them with -DSMBEE_LEGACY_TRANSPORT_API. For the same reason it inherits XCTestCase,
+// not SMBeeTestCase (absent there): it has no per-test hang watchdog, and its job timeout bounds it (issue 013).
 final class SMBeeNetworkPerformanceE2ETests: XCTestCase {
     func testPersistentSessionReadWriteLatencyAndThroughput() async throws {
         let environment = ProcessInfo.processInfo.environment

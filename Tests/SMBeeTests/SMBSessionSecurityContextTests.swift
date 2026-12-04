@@ -5,7 +5,7 @@ import XCTest
 /// checked against an independent peer. `signedTestPacket` computes the signature through the same
 /// `SMBSessionSigning` as the context, so the signing checks cover the packet normalization, the
 /// sender, and the Linux CMAC-context path, not the signature primitives (SMBCryptoPrimitiveTests).
-final class SMBSessionSecurityContextTests: XCTestCase {
+final class SMBSessionSecurityContextTests: SMBeeTestCase {
     private let sessionId: UInt64 = 0x1122_3344_5566_7788
 
     func testSignMatchesAClientSignatureForEverySigningAlgorithm() throws {

@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-final class SMBWireDiagnosticsTests: XCTestCase {
+final class SMBWireDiagnosticsTests: SMBeeTestCase {
     func testNormalDebugSinkRunsSynchronouslyBeforeTheRequestSend() async throws {
         let sinkEntered = SMBContinuationCountBarrier()
         let sinkGate = SMBBlockingCallbackGate()
@@ -1877,7 +1877,7 @@ final class SMBWireDiagnosticsTests: XCTestCase {
     }
 }
 
-final class SMBRequestRetirementPrimitiveTests: XCTestCase {
+final class SMBRequestRetirementPrimitiveTests: SMBeeTestCase {
     func testOneShotCreditRefundTokenCannotBeConsumedTwice() {
         let token = SMBOneShotCreditRefundToken(charge: 3)
         XCTAssertEqual(token.consume(), 3)

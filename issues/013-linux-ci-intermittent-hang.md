@@ -245,6 +245,51 @@ c02a08e の CI で止まった `testWithTreeHasFiniteHardDeadlineWhenRequestTime
 | B2 | 変異なし、候補 1・2、`withHangGuard` を寄せた後 | 934 件、失敗 0 |
 | H5 | `smbIssue102AwaitWithTimeout` を task group の作りに戻す | `SMBTestTimeoutHelperTests` が赤（外側の 10 秒の expectation が時間切れ）。戻さない H4 は緑 |
 
+### 残りの上限の無い待ち: テストごとの見張り（2026-12-04）
+
+上の「残した」で挙げた包みの無い待ちを、`tmp` の走査スクリプトで数え直した。壁時計の包みの外に `await task.value` が 138 件、
+`await …wait…(…)` が 341 件、合わせて 479 件ある（字句の走査で、包みの内側かの判定は近似）。1 件ずつ包むのはやめ、
+**テストごとの見張り**にした（ユーザー決定 2026-12-04。比べた案は、1 件ずつ包む・待ちの helper に上限を入れる・見張り）。
+
+- `Tests/SMBeeTests/SMBeeTestCase.swift`: `SMBeeTestCase.invokeTest()` が `SMBTestHangWatchdog` を張る。上限は単体 120 秒、
+  Samba を使う 11 クラスは `serverBackedHangWatchdogLimit` の 600 秒。超えると、テスト名と全 thread のスタック
+  （macOS は `sample`、Linux は `lldb`）を stderr に出して `fatalError` で終える。既存の 81 クラスを継承に変えた。
+  `.swiftlint.yml` の `no_direct_xctestcase_subclass` が、Tests で `XCTestCase` を直接継承するクラスを落とす
+- `SMBEE_TEST_HANG_WATCHDOG=off` で見張りを外せる（デバッガでテストを止めるとき）
+- 120 秒の根拠: 待ちの backstop（60 秒）より長く、ラベルつきの red が先に出る。CI のテスト 1 本の最長は Linux 6.06 秒・ASan 10.2 秒・TSan 8.4 秒
+- 600 秒の根拠: 見張りはテスト 1 本ごとに張り直し、job 全体の経過時間は見ない。Samba を使う job の時間切れは e2e が 20 分、
+  samba-compat・wire-stress が 30 分。止まりが job の開始から 10 分（30 分の job は 20 分）までに始まれば、job の時間切れより先にテスト名つきで終わる。
+  それより後に始まった止まりは、job の時間切れが先に来る
+
+反証レビュー（2026-12-04、opus、読み取りのみ）の指摘と扱い。
+
+- 直した（High）: network performance のハーネスは `SMBeeNetworkPerformanceE2ETests`。
+  `bin/ci/network-performance-study-arm` がこのファイルを古い commit の worktree へ写して比べる。そこには `SMBeeTestCase` が無いので、継承に変えると比べられなくなる。
+  このファイルだけ `XCTestCase` の直接の継承に戻し、lint の対象から外した（見張りを持たず、job の時間切れで止まる）
+- 直した: macOS の CI のテストの step は 480 秒（TSan は 840 秒）で `sample` を取る（Linux の job には `sample` の step が無い）。
+  見張りが先に process を終えるので、この `sample` は走らない。見張り自身がスタックを出す
+- 直した: 見張るのは `invokeTest()`（setUp・テスト・tearDown）の間だけ。2026-07 の「テスト出力ゼロで止まる」形（最初のテストの前）、
+  suite の列挙、最後のテストの後、`swift run smbcli` は対象外。docs/testing.md とクラスの doc にそう書いた
+- 直した: デバッガで止めると見張りが落とすので、環境変数で外せるようにした
+- 直した: 見張りの配線（`invokeTest()` が `name` とクラスの上限で張ること）を `SMBHangWatchdogWiringTests` で固定した
+- 記録（未確認）: 見張りは `DispatchQueue.global()` で動く。global queue の thread が全部止まっていると、見張りも動かない
+- 記録: lint の正規表現は `class X<T>: XCTestCase`・`XCTest.XCTestCase`・typealias 経由の継承を検出しない（今は Tests に無い）
+- 記録: macOS での見張りの発火とスタックの出力は手元で試していない（XCTest の無い Command Line Tools のため）。CI の macOS の run で通るのはテストの緑まで
+
+検証（Linux container）。
+
+| run | 条件 | 結果 |
+|---|---|---|
+| B5 | 全件（E2E を除く） | 937 件、失敗 0 |
+| W1 | 止まるテスト（上限 5 秒）を足して単独で | 5 秒で `SMBee test hang watchdog: SMBHangProbeTests.testNeverFinishes did not finish within 5.0 seconds` を出し、signal 5 で終わった |
+| W2 | W1 から見張りを外す | 60 秒の `timeout` で rc=124（テスト名は出ない） |
+| M1 | `cancel()` を何もしない形にする | `testCancelledHangWatchdogDoesNotExpire` だけが赤 |
+| M2 | 時間切れを予約しない形にする | `testHangWatchdogReportsTheLabelAfterItsLimit` だけが赤 |
+| B6 | レビューの指摘を直した後の全件（E2E を除く） | 938 件、失敗 0 |
+| W3 | W1 と同じ（スタックの出力を足した後） | テスト名の後に lldb の全 thread のスタック（86 フレーム。見張りの `terminate` を含む）、続いて Fatal error |
+| M3 | `invokeTest()` が基底クラスの上限で張る | `SMBHangWatchdogWiringTests` だけが赤（120 秒 ≠ 321 秒） |
+| M4 | 張ったものを記録しない | `SMBHangWatchdogWiringTests` だけが赤（nil） |
+
 ## 状態: open（2026-12-04 に waiting から戻した）
 
 「失敗の後に止まる」形は、上の「原因の特定」で仕組みが分かり、直し方の候補 1・2 を入れ、`withHangGuard` を寄せ直した（2026-12-04）。

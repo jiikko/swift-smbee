@@ -4,7 +4,7 @@ import XCTest
 /// Env-gated micro-benchmark for issue 075: measures the selected AES-CCM backend for
 /// Linux SMB 3.0.2 nonce-11 traffic and Apple CommonCrypto traffic. Run with
 /// SMBEE_BENCH_CCM=1; it prints CCM_BENCH lines and asserts nothing about speed.
-final class AESCCMBenchmarkTests: XCTestCase {
+final class AESCCMBenchmarkTests: SMBeeTestCase {
     func testAESCCMThroughputMeasurement() throws {
         guard ProcessInfo.processInfo.environment["SMBEE_BENCH_CCM"] == "1" else {
             throw XCTSkip("Set SMBEE_BENCH_CCM=1 to run the AES-CCM micro-benchmark")

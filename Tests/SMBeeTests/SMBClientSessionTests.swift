@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import SMBee
 
-final class SMBClientSessionTests: XCTestCase, SMBeeTestHelpers {
+final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
     func testClientSessionReusesConnectedTreeForMultipleOperations() async throws {
         let directoryFileId = hexBytes("00112233445566778899aabbccddeeff")
         let statFileId = hexBytes("ffeeddccbbaa99887766554433221100")

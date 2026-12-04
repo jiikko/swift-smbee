@@ -80,7 +80,7 @@ private actor SMBPreparationTestGate {
     }
 }
 
-final class SMBCleanupPreparationTests: XCTestCase {
+final class SMBCleanupPreparationTests: SMBeeTestCase {
     func testResourceIdentityDeadlinesAndFiniteHardBound() {
         let session = UUID()
         let treeA = SMBTreeIdentity(sessionInstance: session, generation: 4, treeId: 0, incarnationSequence: 1)

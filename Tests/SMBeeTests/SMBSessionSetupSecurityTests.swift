@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-final class SMBSessionSetupSecurityTests: XCTestCase, SMBeeTestHelpers {
+final class SMBSessionSetupSecurityTests: SMBeeTestCase, SMBeeTestHelpers {
     func testSessionSetupLogonFailureDoesNotRetry() async throws {
         let inbound = try framed([
             negotiateResponse(messageId: 0),

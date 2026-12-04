@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import SMBee
 
-final class SMBResourceRetirementLedgerTests: XCTestCase {
+final class SMBResourceRetirementLedgerTests: SMBeeTestCase {
     private let sessionInstance = UUID(uuidString: "00000000-0000-0000-0000-000000000003")!
 
     func testNextAttemptStateFollowsTheTransitionTable() {

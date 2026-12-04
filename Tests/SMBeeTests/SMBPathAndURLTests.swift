@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-final class SMBPathAndURLTests: XCTestCase, SMBeeTestHelpers {
+final class SMBPathAndURLTests: SMBeeTestCase, SMBeeTestHelpers {
     func testReadURLParserKeepsUserInfoPassword() throws {
         let endpoint = try SMBURLParser.parseReadURL("smb://user:pass@server:1445/share/path/to/file.txt")
 

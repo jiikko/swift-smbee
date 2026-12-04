@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-final class SMBeeFacadeTests: XCTestCase, SMBeeTestHelpers {
+final class SMBeeFacadeTests: SMBeeTestCase, SMBeeTestHelpers {
     func testCredentialProviderIsResolvedOnceWhenConnectingPersistentSession() async throws {
         let providerCredential = SMBCredential(
             username: "provider-user", password: "provider-pass", domain: "provider-domain"

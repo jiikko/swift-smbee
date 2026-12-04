@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import SMBee
 
-final class SMBTransferM4Tests: XCTestCase {
+final class SMBTransferM4Tests: SMBeeTestCase {
     private let chunkSize = 1_048_576
 
 #if DEBUG

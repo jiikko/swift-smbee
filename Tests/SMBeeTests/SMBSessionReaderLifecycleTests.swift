@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import SMBee
 
-final class SMBSessionReaderLifecycleTests: XCTestCase, SMBeeTestHelpers {
+final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
     func testSessionReaderStartsAfterEachFullSendAndStopsWhenNoResponseIsOutstanding() async throws {
         let transport = ControlledReceiveTransport()
         transport.blockNextSend()

@@ -2,7 +2,9 @@ import Foundation
 import XCTest
 @testable import SMBee
 
-final class SMBeeOperationDeadlineE2ETests: XCTestCase {
+final class SMBeeOperationDeadlineE2ETests: SMBeeTestCase {
+    override static var hangWatchdogLimit: Duration { serverBackedHangWatchdogLimit }
+
     // swiftlint:disable:next function_body_length
     func testRecursiveFacadeOperationsWithOperationTimeout() async throws {
         guard ProcessInfo.processInfo.environment["SMBEE_E2E"] == "1" else {

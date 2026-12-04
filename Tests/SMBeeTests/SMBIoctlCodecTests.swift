@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-final class SMBIoctlCodecTests: XCTestCase, SMBeeTestHelpers {
+final class SMBIoctlCodecTests: SMBeeTestCase, SMBeeTestHelpers {
     func testSparseFileFsctlCodecs() throws {
         XCTAssertEqual(SMB2SparseFile.encodeSetSparseInput(true), [1])
         XCTAssertEqual(SMB2SparseFile.encodeSetSparseInput(false), [0])

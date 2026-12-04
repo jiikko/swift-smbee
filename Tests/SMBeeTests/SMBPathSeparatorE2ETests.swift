@@ -2,7 +2,9 @@ import Foundation
 import XCTest
 @testable import SMBee
 
-final class SMBPathSeparatorE2ETests: XCTestCase {
+final class SMBPathSeparatorE2ETests: SMBeeTestCase {
+    override static var hangWatchdogLimit: Duration { serverBackedHangWatchdogLimit }
+
     func testRawCreateRecordsSambaHandlingOfSeparatorBeforeCombiningMark() async throws {
         let details = try connectionDetails()
         guard ProcessInfo.processInfo.environment["SMBEE_E2E_PROFILE"] == "smb311-signing-required" else {

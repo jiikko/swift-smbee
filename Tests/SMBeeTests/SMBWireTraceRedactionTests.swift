@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import SMBee
 
-final class SMBWireTraceRedactionTests: XCTestCase, SMBeeTestHelpers {
+final class SMBWireTraceRedactionTests: SMBeeTestCase, SMBeeTestHelpers {
     func testHexSummaryCapsLargeDebugPayloads() {
         let bytes = (0..<80).map(UInt8.init)
 

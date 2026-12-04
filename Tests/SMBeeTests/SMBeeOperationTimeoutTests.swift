@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import SMBee
 
-final class SMBeeOperationTimeoutTests: XCTestCase, SMBeeTestHelpers {
+final class SMBeeOperationTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
     func testSMBeeListSharesPassesTimeoutToDefaultTransport() async throws {
         let server = try POSIXLoopbackServer(mode: .acceptAndHold)
         server.start()

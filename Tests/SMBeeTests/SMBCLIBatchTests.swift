@@ -4,7 +4,7 @@ import SMBee
 @testable import smbcli
 import XCTest
 
-final class SMBCLIBatchTests: XCTestCase {
+final class SMBCLIBatchTests: SMBeeTestCase {
     func testGlobMatchesAsterisk() {
         XCTAssertTrue(globMatches("*.log", "a.log"))
         XCTAssertFalse(globMatches("*.log", "b.txt"))

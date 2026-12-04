@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-final class SMBCancellationCorrelationTests: XCTestCase, SMBeeTestHelpers {
+final class SMBCancellationCorrelationTests: SMBeeTestCase, SMBeeTestHelpers {
     func testReadCancellationSendsSMB2Cancel() async throws {
         let fileId = hexBytes("00112233445566778899aabbccddeeff")
         let transport = ControlledReceiveTransport()

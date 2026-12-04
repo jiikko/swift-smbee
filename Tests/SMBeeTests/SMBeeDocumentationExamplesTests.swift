@@ -1,7 +1,7 @@
 import XCTest
 import SMBee
 
-final class SMBeeDocumentationExamplesTests: XCTestCase {
+final class SMBeeDocumentationExamplesTests: SMBeeTestCase {
     func testDocumentedExamplesCompileAgainstPublicAPI() {
         _ = documentedSessionExample
         _ = documentedDeadlineExample

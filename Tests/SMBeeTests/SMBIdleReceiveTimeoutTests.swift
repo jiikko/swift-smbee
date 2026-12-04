@@ -4,7 +4,7 @@ import XCTest
 /// issue 105 item 2: `POSIXSocketTransport(timeout:)` applies SO_RCVTIMEO to every recv. The
 /// demand-driven session reader must not keep a recv pending while no response is outstanding,
 /// otherwise an idle session longer than `timeout` is torn down by `.timedOut`.
-final class SMBIdleReceiveTimeoutTests: XCTestCase {
+final class SMBIdleReceiveTimeoutTests: SMBeeTestCase {
     func testIdleSessionLongerThanSocketReceiveTimeoutStillServesTheNextRequest() async throws {
         let server = try POSIXLoopbackServer(mode: .serveFrames { request in
             let header = try SMB2Header.decode(request)

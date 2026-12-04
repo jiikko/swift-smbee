@@ -2,7 +2,7 @@ import Crypto
 import XCTest
 @testable import SMBee
 
-final class SMBCryptoPrimitiveTests: XCTestCase, SMBeeTestHelpers {
+final class SMBCryptoPrimitiveTests: SMBeeTestCase, SMBeeTestHelpers {
     func testMD4RFC1320Vectors() {
         XCTAssertEqual(hex(MD4.hash([])), "31d6cfe0d16ae931b73c59d7e0c089c0")
         XCTAssertEqual(hex(MD4.hash(Array("a".utf8))), "bde52cb31de33e46245e05fbdbd6fb24")

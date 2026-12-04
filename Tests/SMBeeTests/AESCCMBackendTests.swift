@@ -21,7 +21,7 @@ import XCTest
 //         print(f"{aad_name}\tlen={n}\ttag={tag.hex()}\tct={ctrep}")
 // The two 8,192-byte-boundary vectors below come from the same script with (aad0, 8176) and (aad32, 8128).
 
-final class AESCCMBackendTests: XCTestCase {
+final class AESCCMBackendTests: SMBeeTestCase {
     private struct FixedVector {
         let aadName: String
         let length: Int

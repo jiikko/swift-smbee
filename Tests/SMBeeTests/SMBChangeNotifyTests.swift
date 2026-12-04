@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-final class SMBChangeNotifyTests: XCTestCase, SMBeeTestHelpers {
+final class SMBChangeNotifyTests: SMBeeTestCase, SMBeeTestHelpers {
     func testChangeNotifyRequestShape() throws {
         let fileId = (0..<16).map(UInt8.init)
         let request = try SMB2ChangeNotify.encodeRequest(

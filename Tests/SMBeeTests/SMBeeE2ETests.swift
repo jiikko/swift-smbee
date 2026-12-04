@@ -2,7 +2,9 @@ import XCTest
 @testable import SMBee
 
 // swiftlint:disable:next type_body_length
-final class SMBeeE2ETests: XCTestCase {
+final class SMBeeE2ETests: SMBeeTestCase {
+    override static var hangWatchdogLimit: Duration { serverBackedHangWatchdogLimit }
+
     // swiftlint:disable:next function_body_length
     func testProbeNegotiatesExpectedProfile() async throws {
         guard ProcessInfo.processInfo.environment["SMBEE_E2E"] == "1" else {

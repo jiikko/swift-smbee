@@ -5,7 +5,9 @@ import XCTest
 /// still connect, and the selected algorithm must carry real traffic. A server that omits
 /// SMB2_SIGNING_CAPABILITIES is covered only by unit tests: Samba 4.19 with no common signing
 /// algorithm rejects the NEGOTIATE (INVALID_PARAMETER) instead of omitting the context.
-final class SMB311NegotiatedAlgorithmsE2ETests: XCTestCase {
+final class SMB311NegotiatedAlgorithmsE2ETests: SMBeeTestCase {
+    override static var hangWatchdogLimit: Duration { serverBackedHangWatchdogLimit }
+
     /// smb311-cmac-signing: Samba allows only AES-128-CMAC. Encryption is off, so every response
     /// below is CMAC-signed and verified (an encrypted session would skip signature verification).
     func testSMB311CMACSigningOnTheWire() async throws {

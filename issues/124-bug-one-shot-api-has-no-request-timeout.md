@@ -1,7 +1,7 @@
 # 124 bug: one-shot API が requestTimeout を渡さず、応答を無期限に待つ
 
 起票日: 2026-12-04
-関連: [123-bug-one-shot-list-retry-duplicates-entries.md](123-bug-one-shot-list-retry-duplicates-entries.md), [done/080-bug-ci-multiflight-connection-closed.md](done/080-bug-ci-multiflight-connection-closed.md)
+関連: [123-bug-one-shot-list-retry-duplicates-entries.md](done/123-bug-one-shot-list-retry-duplicates-entries.md), [done/080-bug-ci-multiflight-connection-closed.md](done/080-bug-ci-multiflight-connection-closed.md)
 
 ## 概要
 
@@ -68,6 +68,7 @@ one-shot で、1 つの応答に 60 秒より長くかかる操作は、修正�
 
 ## 進捗
 
+- 123 は 2026-12-05 に解消した (前提の「123 を先に直す」は済み)。one-shot の再試行の方針は `SMBOneShotRetry` で選ぶ形になったので、この issue で `withSession` を触るときはその引数を保つ
 - [ ] `requestTimeoutPolicy` の一覧 (60 秒を超えうる one-shot の応答があるか)
 - [ ] named pipe の RPC の除外をどうするか決める (3b)
 - [ ] テストで赤を確認

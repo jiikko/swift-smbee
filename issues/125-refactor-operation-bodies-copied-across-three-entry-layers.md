@@ -1,7 +1,7 @@
 # 125 refactor: CREATE → 操作 → CLOSE の本体が 3 つの入口に写されている
 
 起票日: 2026-12-04
-関連: [123-bug-one-shot-list-retry-duplicates-entries.md](123-bug-one-shot-list-retry-duplicates-entries.md), [121-refactor-smbsession-state-collaborators.md](121-refactor-smbsession-state-collaborators.md)
+関連: [123-bug-one-shot-list-retry-duplicates-entries.md](done/123-bug-one-shot-list-retry-duplicates-entries.md), [121-refactor-smbsession-state-collaborators.md](121-refactor-smbsession-state-collaborators.md)
 
 ## 概要
 
@@ -51,5 +51,6 @@
 
 ## 進捗
 
+- 123 は 2026-12-05 に解消した。one-shot の LIST の本体は `SMBClient.enumerateDirectory` の 1 か所になった (本体を集約するときの起点)
 - [ ] 入口の一致のテスト
 - [ ] 集約 (挙動を変えない commit)

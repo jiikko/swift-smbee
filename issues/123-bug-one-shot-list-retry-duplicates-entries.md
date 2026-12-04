@@ -71,6 +71,7 @@ one-shot の `SMBClient.withDirectoryStream(credential:)` は、`onEntry` を何
 - [x] 修正 (2026-12-04)
 - [x] 表のテスト → 型で置き換えた (下の「実施」)
 - [ ] verify-agent-push (push の後)
+  - 1 回目 (tip 4476ce7 の run): E2E・Performance・Issues は成功。Test は swiftlint-analyze が 1 件で失敗 (`SMBOneShotListRetryTests.swift` の未使用の `import Foundation`。この Mac では `make lint-analyze` を回せず、手元で見つけられなかった)。import を消して push し直す
 
 ## 実施 (2026-12-04)
 

@@ -149,6 +149,42 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             }
         }
         XCTAssertTrue(sendCountWaitCancelled)
+
+        let sleepThrewCancellation = try await withHangGuard("cancelled clock sleep") {
+            await runCancelled { () -> Bool in
+                do {
+                    try await clock.source.sleep(.seconds(1))
+                    return false
+                } catch {
+                    return error is CancellationError
+                }
+            }
+        }
+        XCTAssertTrue(sleepThrewCancellation)
+        XCTAssertEqual(clock.sleepCallCount, 0, "a sleep cancelled before it registers is not counted")
+        let sendThrewCancellation = try await withHangGuard("cancelled transport send") {
+            await runCancelled { () -> Bool in
+                do {
+                    try await transport.send(DirectTCPFraming.frame([0xfd, 0x53, 0x4d, 0x42]))
+                    return false
+                } catch {
+                    return error is CancellationError
+                }
+            }
+        }
+        XCTAssertTrue(sendThrewCancellation)
+        XCTAssertEqual(transport.sentPackets.count, 0, "a send cancelled before it registers records no packet")
+        let receiveThrewCancellation = try await withHangGuard("cancelled transport receive") {
+            await runCancelled { () -> Bool in
+                do {
+                    _ = try await transport.receive(maxLength: 4)
+                    return false
+                } catch {
+                    return error is CancellationError
+                }
+            }
+        }
+        XCTAssertTrue(receiveThrewCancellation)
     }
 
     func testFinalAdmissionGuardRefundsAndRetiresFileRequestWithoutAMessageId() async throws {
@@ -4623,20 +4659,20 @@ final class SMBActivationTestClock: @unchecked Sendable {
     private func sleep(for duration: Duration) async throws {
         let id = UUID()
         try await withTaskCancellationHandler {
-            try Task.checkCancellation()
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                let result = lock.withLock { () -> (Bool, [CheckedContinuation<Void, Never>]) in
+                let result = lock.withLock { () -> (Result<Void, Error>?, [CheckedContinuation<Void, Never>]) in
+                    if Task.isCancelled { return (.failure(CancellationError()), []) }
                     sleepCount += 1
                     let readyCounts = countWaiters.filter { sleepCount >= $0.target }.map(\.continuation)
                     countWaiters.removeAll { sleepCount >= $0.target }
                     if instant >= instant.advanced(by: duration) {
-                        return (true, readyCounts)
+                        return (.success(()), readyCounts)
                     }
                     sleepers.append(Sleeper(id: id, deadline: instant.advanced(by: duration), continuation: continuation))
-                    return (false, readyCounts)
+                    return (nil, readyCounts)
                 }
                 result.1.forEach { $0.resume() }
-                if result.0 { continuation.resume() }
+                if let immediate = result.0 { continuation.resume(with: immediate) }
             }
         } onCancel: {
             self.cancelSleeper(id)
@@ -4732,9 +4768,9 @@ private final class SMBActivationEventTransport: SMBTransport, @unchecked Sendab
         if let injectedError { throw injectedError }
         let sendID = UUID()
         try await withTaskCancellationHandler {
-            try Task.checkCancellation()
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 let result = lock.withLock { () -> (Error?, [CheckedContinuation<Void, Error>]) in
+                    if Task.isCancelled { return (CancellationError(), []) }
                     guard !closed else { return (SMBTransportError.connectionClosed, []) }
                     packetStorage.append(packet)
                     blockedSends.append(PendingSend(
@@ -4824,9 +4860,9 @@ private final class SMBActivationEventTransport: SMBTransport, @unchecked Sendab
     func receive(maxLength: Int) async throws -> [UInt8] {
         let id = UUID()
         return try await withTaskCancellationHandler {
-            try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[UInt8], Error>) in
                 let immediate: Result<[UInt8], Error>? = lock.withLock {
+                    if Task.isCancelled { return .failure(CancellationError()) }
                     if closed { return .failure(SMBTransportError.connectionClosed) }
                     if !inbound.isEmpty {
                         let count = min(maxLength, inbound.count)

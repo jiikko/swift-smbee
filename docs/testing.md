@@ -30,12 +30,12 @@ hang guard は task group で書かない。group は抜ける前に子の終わ
 テストの transport・clock・race などの部品に、取り消しで resume する待ちを書くときの決まり。
 continuation を待ち手として登録し、`onCancel` で外して resume する形なら、登録と同じ lock の中で `Task.isCancelled` を見る。task が既に取り消されていると、`onCancel` は本体より先に走る。
 そのときは、後から登録した待ち手を誰も resume しない（issue 013）。
-見る順は「条件が満たされた・close 済み」の判定の後で、取り消し済みなら登録せずにその場で resume する。
+取り消し済みなら、登録せずにその場で resume する。見る順は待ちが元から持っていた順を変えない。
+数や勝者を待つ 4 つは、条件が満たされたか（`waitForSendCount` は close 済みかも）を先に見る。
+`send`・`receive`・clock の `sleep` は、lock の中では取り消しを最初に見る（`send` はその前にフレームの検査と注入したエラーを見る）。
 throw する待ちは `CancellationError` を投げ、throw しない待ちは条件を満たさないまま戻る（戻った後に条件を見直すのは呼び出し側）。
 取り消し済みの task から呼んで戻ることは `testFixtureWaitsStartedInAnAlreadyCancelledTaskReturn` に足して確かめる。
-手本は `SMBActivationEventTransport.waitForSendCount` など、このテストが呼ぶ 4 つ。
-同じファイルの `send`・`receive`・clock の `sleep` は、lock の外の `Task.checkCancellation()` だけで見ている。
-検査と登録の間に狭い窓が残る（止まりは観測していない）。
+手本はこのテストが呼ぶ待ち。lock の外の `Task.checkCancellation()` だけでは、検査と登録の間に届いた取り消しを取りこぼす。
 `SMBActivationEvent.wait` はこの形にしていない。取り消し済みの task から呼ぶと取り消しでは戻らず `signal()` を待つ。credit grant のフックの中でその挙動に頼るテストがある（変えると 18 件が落ちた）。
 新しい待ちの手本にしない。取り消しを無視して止めておくゲートが要るなら `SMBActivationUncancelledGate` を使う。
 

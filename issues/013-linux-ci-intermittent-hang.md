@@ -348,7 +348,7 @@ c02a08e の CI で止まった `testWithTreeHasFiniteHardDeadlineWhenRequestTime
   （`SMBActivationRace.wait`・`SMBActivationTestClock.waitForSleepCount`・`SMBActivationEventTransport.waitForSendCount` / `waitForCloseCount`）。
   repo のほかのテストの部品（`SMBContinuationCountBarrier.waitForCount` など）は既にこの形だった。
   `testFixtureWaitsStartedInAnAlreadyCancelledTaskReturn` が 4 つを取り消し済みの task から呼び、どれか 1 つの検査を外すとその待ちの名前で赤になる（4 本とも確認）
-- 直さなかったもの: `SMBActivationEvent.wait` も同じ作りだが、credit grant のフックの中で「取り消された task も止めておくゲート」として使われている。
+- 直さなかったもの: `SMBActivationEvent.wait` も同じ作りで、取り消し済みの task から呼ぶと取り消しでは戻らず `signal()` を待つ。credit grant のフックの中のテストがこの挙動に頼っている。
   取り消し済みならすぐ返す形にすると、クラスの 18 件の検査が落ちた。observer の待ちには使われていないので、そのままにした
 - 同じ作りの監査: `withTaskCancellationHandler` の 67 か所を読んだ（サブエージェントが読み、RACE の候補は自分で読み直した）。
   ほかのテストの部品は全部、lock の中の確認か、取り消しを覚えておく旗で閉じていた。

@@ -226,7 +226,8 @@ c02a08e の CI で止まった `testWithTreeHasFiniteHardDeadlineWhenRequestTime
 
 - 残した（この変更の外）: 上限の無い待ちは、ほかの形でも残る。包まずに書いた `await x.waitXxxForTesting(...)`（約 33 件）と `await task.value`（約 48 件）。
   名前を付けて誰も起こさない sleeper もあるが、見た範囲では壁時計の包みの中か、操作の中の門で、テストの main は止まらない（件数はレビュワーの grep で、数え直していない）。
-  どれも、待つものが来なければ CI の job の時間切れまで止まる。lint の `no_unfired_manual_sleeper_timeout` はこれらを検出しない
+  どれも、待つものが来なければ CI の job の時間切れまで止まる（下の「テストごとの見張り」で、1 本のテストの上限を付けた）。
+  lint の `no_unfired_manual_sleeper_timeout` はこれらを検出しない
 - 記録: 60 秒の上限が投げる `SMBContinuationWaitTimedOut` は、わざと時間切れを起こすテストが `catch is` で期待する型と同じ
   （`SMBSessionReaderLifecycleTests`・`SMBClientCloseReconnectRaceTests`）。今は書き換えた待ちがその do の中に無いが、入ると「呼ばれなかった」が期待どおりの時間切れとして緑になる
 - 記録: `SMBTestTimeoutHelperTests` は `smbIssue102AwaitWithTimeout` だけを試す。4 つの包みが task group の作りへ戻っても緑のまま（包みは 1 行の委譲）

@@ -1,4 +1,3 @@
-import XCTest
 @testable import SMBee
 
 /// issue 105 item 2: `POSIXSocketTransport(timeout:)` applies SO_RCVTIMEO to every recv. The

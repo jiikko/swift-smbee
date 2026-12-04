@@ -1,5 +1,4 @@
 import Foundation
-import XCTest
 @testable import SMBee
 
 final class SMBeeSourceCompatibilityTests: SMBeeTestCase {

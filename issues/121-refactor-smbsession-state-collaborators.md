@@ -80,12 +80,12 @@ E2E は push の後の CI（`verify-agent-push` の E2E）で確かめる（119 
 
 ### 受け入れ条件（候補 1）
 
-- [ ] 8 つの property が `SMBSession` の stored property から消え、`SMBClient.swift` から鍵（`signingKey` / `encryptionKey` / `decryptionKey` / `signingCMACContext`）を直接読む式が 0 件（field が `private` なので compiler が止める）
-- [ ] 送信の後半が 1 本になり、`sendPlaintext` と `sendEncrypted` に credit の確保・`markSendStarted`・`transport.send`・返金の文が残らない
-- [ ] 関数の名前を文字列で読むテスト（上の 3 本）が、移した先の本文を検査している。それぞれ実装をわざと壊して落ちることを確かめた
-- [ ] nonce が重ならないことのテストと `SMBSessionSecurityContextTests` が、実装を壊すと落ちる
-- [ ] `verify-agent-push` の Test / E2E / Performance が通る（Performance は既存の regression gate の判定のまま）
-- [ ] `make lint-analyze`（CI の `swiftlint-analyze`）と code-coverage の job が通る
+- [x] 8 つの property が `SMBSession` の stored property から消え、`SMBClient.swift` から鍵（`signingKey` / `encryptionKey` / `decryptionKey` / `signingCMACContext`）を直接読む式が 0 件（field が `private` なので compiler が止める）
+- [x] 送信の後半が 1 本になり、`sendPlaintext` と `sendEncrypted` に credit の確保・`markSendStarted`・`transport.send`・返金の文が残らない
+- [x] 関数の名前を文字列で読むテスト（上の 3 本）が、移した先の本文を検査している。それぞれ実装をわざと壊して落ちることを確かめた
+- [x] nonce が重ならないことのテストと `SMBSessionSecurityContextTests` が、実装を壊すと落ちる
+- [x] `verify-agent-push` の Test / E2E / Performance が通る（Performance は既存の regression gate の判定のまま）
+- [x] `make lint-analyze`（CI の `swiftlint-analyze`）と code-coverage の job が通る
 
 ### 未決の点（1 手目の中で決める）
 
@@ -160,7 +160,17 @@ file の遷移だけが `.treeDisconnected` と `.terminal` を先に扱う・`c
     `verifySigned` はテストからしか呼ばれていなかったので消し、2 本のテストは本番の `verify` を通す形にした（未決の点の 1 つ目の決着）
   - commit 2・3 の敵対的レビュー（旧実装 57256c1 と並べて振る舞いの差を探す、read-only 1 本）: P1・P2 なし。P3 が 2 件。
     `SMBSessionSecurityContextTests` の署名の照合は本番と同じ `SMBSessionSigning` を通る（コメントが「独立した実装と比べる」と書きすぎていた → 直した）。
-    `@Sendable` の closure（2 か所）が struct 全体をコピーする（挙動は同じ。commit 4 の `responseProtectionPolicy` で無くなる）
-  - [ ] commit 4（送信の後半を 1 本に・`responseProtectionPolicy`。単独で push して Performance を見る）
+    `@Sendable` の closure（2 か所）が struct 全体をコピーする（挙動は同じ。commit 4 の後も closure は `security.responseProtectionPolicy` を読むので、コピーが消えたかは確かめていない）
+  - [x] commit 4「refactor: sendPlaintext と sendEncrypted の後半を sendFramedPacket 1 本にまとめ、応答の保護の方針を security.responseProtectionPolicy に寄せる」
+    （Linux unit 929 件 0 failures。`sendFramedPacket` に `Task { }` を足すと hot path の形のテストが落ちることを確認）。
+    敵対的レビュー（旧実装 5edec2f と並べる、read-only 1 本）: P1・P2 なし。P3 は 1 件で、1 回の送信ごとに async の呼び出しが 1 段増える（割り当てとコピーは増えない）。
+    bc388bc の `verify-agent-push`: Test / E2E / Performance とも通った。Performance の regression gate は PASS。
+    A/B の差は、read_stream・write_stream の throughput と user CPU のどれも within noise（-1.8%〜+2.6%）。
+    1 回目は SwiftLint の 2 job が runner を割り当てられないまま 15 分で cancelled になり、失敗した job だけを再実行して通った
+  - 5edec2f（commit 1〜3）の `verify-agent-push`: Test / E2E / Performance とも通った（regression gate PASS）。
+    その前の c02a08e の Test では、待ちに頼る競合のテストが 2 本落ちていた。
+    Linux では `testWithTreeHasFiniteHardDeadlineWhenRequestTimeoutIsNil` が落ち、その後 10 分の時間切れになった。
+    TSan では `testTreeWireBarrierWaitsUntilFinalCreditGrantAcknowledgement` が `CancellationError` で落ちた。
+    97b641d から `Sources/` の変更はコメントだけで、5edec2f では通ったので、121 とは関係のない flaky と見ている。再現は試していない
 - [ ] 候補 2（harness のテストを本物へ向け直してから harness を消す）
 - 候補 3・4 と transfer の engine は未着手（trigger: 送信の経路か transfer の engine に機能を足すとき）

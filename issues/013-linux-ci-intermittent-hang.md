@@ -326,15 +326,57 @@ c02a08e の CI で止まった `testWithTreeHasFiniteHardDeadlineWhenRequestTime
   ただし `SMBeeTestCase` の見張りは stderr（バッファされない）にテスト名と全 thread のスタックを出すので、止まったテストは分かる
 - 見張りの文が出ずにテストの行も途中で切れていたら、`invokeTest()` の外（最初のテストの前・最後のテストの後）で止まったと読める
 
+## `SMBUnsentRequestActivationTests` の待ちが終わらない原因（2026-12-04）
+
+テストの部品の待ちが、取り消し済みの task から呼ばれると登録だけ残して戻らなかった。この止まりはテストの部品の中で閉じていて、production のコードは関わらない。
+
+- 仕組み: `withTaskCancellationHandler` は、task が既に取り消されていると `onCancel` を本体より先に走らせる。
+  `SMBActivationEventTransport.waitForSendCount` などは `onCancel` で待ち手を外す作りだが、その時点ではまだ登録が無いので何も外さない。
+  その後に本体が待ち手を登録し、誰も resume しない
+- 踏む場所: `startM3CancelledWatch`（M3 の 5 本のテストが使う準備の関数）の `prematureCloseObserver`。
+  task を作った直後に `cancel()` するので、task が走り出す前に取り消しが届くと `waitForSendCount(3)` が残る。
+  3 件目の送信（CLOSE）は準備の関数が戻った後にしか起きないので、`"... premature CLOSE observer exits"` の待ちが終わらない
+- 再現: 1 CPU のコンテナでクラスだけを 200 回回すと、送信の完了の記録をわざと 10ms 遅らせた run で 1 回
+  （`testM3WatchCancellationWaitsForChangeNotifyWireBeforeClose`、`Timed out waiting for CHANGE_NOTIFY premature CLOSE observer exits`）。
+  4 CPU では遅らせた run と遅らせない run を合わせて 63 回で 0 回。1 CPU で出やすいと見ているのは、observer の task が走り出す前に `cancel()` が届きやすいからで、回数の差は統計の根拠になるほど多くない（推測）。
+  10ms の遅れは止まりの仕組みに関わらない（`waitForSendCount` は送信の完了の記録を見ない）。遅らせない 1 CPU の 200 回では止まりは出ていない
+- 前の観測との関係: run A は `testM3CancelledFileIdUseWaitsForFinalCreditGrantAckBeforeClose`（準備の関数を使う）の `started` の後で 25 分止まった。
+  当時の `withHangGuard` は時間切れで戻らなかったので、同じ止まりが 25 分の止まりとして出たと見ている。止まった待ちのラベルが残っていないので、確定はしていない。
+  12-04 の手元の止まりは、止まったテストが決まっていない（「再発の観測」の節。候補は `testM3CommitBeforeFileCleanupIntentKeepsCommittedReadWireOwner` かそれより後）。
+  後の候補に準備の関数を使うテスト（`testM3LedgerLimitTerminationReleasesCancelledFileIdUseWaiter`・`testM3Watch…` の 2 本）が入る、というところまでしか言えない
+- 直し方: 待ち手を登録する lock の中で `Task.isCancelled` を見て、取り消し済みならすぐ返す
+  （`SMBActivationRace.wait`・`SMBActivationTestClock.waitForSleepCount`・`SMBActivationEventTransport.waitForSendCount` / `waitForCloseCount`）。
+  repo のほかのテストの部品（`SMBContinuationCountBarrier.waitForCount` など）は既にこの形だった。
+  `testFixtureWaitsStartedInAnAlreadyCancelledTaskReturn` が 4 つを取り消し済みの task から呼び、どれか 1 つの検査を外すとその待ちの名前で赤になる（4 本とも確認）
+- 直さなかったもの: `SMBActivationEvent.wait` も同じ作りだが、credit grant のフックの中で「取り消された task も止めておくゲート」として使われている。
+  取り消し済みならすぐ返す形にすると、クラスの 18 件の検査が落ちた。observer の待ちには使われていないので、そのままにした
+- 同じ作りの監査: `withTaskCancellationHandler` の 67 か所を読んだ（サブエージェントが読み、RACE の候補は自分で読み直した）。
+  ほかのテストの部品は全部、lock の中の確認か、取り消しを覚えておく旗で閉じていた。
+  production で候補になったのは `NWConnectionTransport.connect` だけで、`start()` の前に `cancel()` が来たとき、後から付けた `stateUpdateHandler` に
+  `.cancelled` が届くかは Network.framework 次第になる。macOS 27.0.1 で `cancel()` → ハンドラを付ける → `start()` を 1 回測り、`.cancelled` が届いた（ほかの OS バージョンは未実測）
+
+### 同じ run で出た別の赤: following の記録を ack の前に数えていた
+
+- 遅らせない 1 CPU の 200 回で 2 回、`testFinalDrainReleasesTimerBeforeCreditGrantAckAndReapsRecordAfterAck` が
+  `XCTAssertEqual failed: ("1") is not equal to ("0") - the following request record is reaped after its final response` で落ちた
+- following の記録は、その final の credit grant の ack（`acknowledgeFinalCreditGrant`。`header.credits` は常に入る）の後で回収される。
+  ack は caller が戻った後に来ることがある。テストは original の記録には回収の通知（`reapedRecords`）を待っていたが、following の記録には待たずに数を読んでいた
+- 直し方: following の回収の通知を待ってから数を読む。待ちの順序の直しなので、実装を壊して必ず赤にする手が無い
+
+### 直した後の run
+
+- 1 CPU のコンテナでクラスだけを 200 回（10ms の遅れは入れない）: 200 回とも 62 件が緑。止まりも following の記録の赤も 0 回。
+  直す前の同じ条件では following の記録の赤が 2 回だった。止まりは直す前のこの条件で 0 回だったので、止まりの直しの確かめは上の取り消し済みの task から呼ぶテストが担う
+
 ## 状態: open（2026-12-04 に waiting から戻した）
 
 「失敗の後に止まる」形は、上の「原因の特定」で仕組みが分かり、直し方の候補 1・2 を入れ、`withHangGuard` を寄せ直した（2026-12-04）。
-`withHangGuard` を寄せ直したのは時間切れで戻るようにしただけで、`SMBUnsentRequestActivationTests` の待ちが終わらない原因は分かっていない。
+`SMBUnsentRequestActivationTests` の待ちが終わらない形は、テストの部品の待ちの取り消しの扱いで説明が付き、直した（上の節）。
 2026-07 の「テスト出力ゼロで止まる」形のうち Linux の 2 件は、007 の主犯のテストの中の止まりがバッファで見えなかったもの（上の節）。
 macOS の 1 件（54b0251）は、010 の修正より前の commit で起きたことまでしか分からず、どのテストかは特定していない。
 
-- 残り: `SMBUnsentRequestActivationTests` の待ちが終わらない原因（送信の完了の記録をわざと 10ms 遅らせた run でだけ出た）。
-  次に止まったら、見張りが出すテスト名とスタックから始める
+- `SMBUnsentRequestActivationTests` の待ちが終わらない原因は、テストの部品の待ちの取り消しの扱いだった（上の節。2026-12-04 に直した）。
+  run A の止まりがこれだったかは確定していない。次に止まったら、見張りが出すテスト名とスタックから始める
 - issue 010 §修正方針 1（session 所有の single reader）は、hang の原因が何であれ**構造上のデッドロック B を取り除く**ので、再現を待たずに着手できる
 
 （2026-09-08 に waiting へ移したときの記述は git の履歴にある）

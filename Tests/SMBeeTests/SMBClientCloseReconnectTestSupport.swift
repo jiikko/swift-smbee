@@ -249,8 +249,8 @@ final class SMBContinuationCountBarrier: @unchecked Sendable {
         }
     }
 
-    /// For callers already wrapped in `smbIssue102AwaitWithTimeout`: that wrapper is the hang
-    /// guard, so this timeout is only a backstop longer than any wrapper deadline.
+    /// The 60-second wall-clock timeout is the hang guard for unwrapped callers. Inside
+    /// `smbIssue102AwaitWithTimeout` or `awaitWithTimeout` the shorter wrapper deadline fires first.
     func waitForCount(_ target: Int) async throws {
         try await waitForCount(target, timeout: .seconds(60), sleeper: { try await Task.sleep(for: $0) })
     }
@@ -428,6 +428,10 @@ final class SMBReaderTaskExitGate: @unchecked Sendable {
         sleeper: @escaping @Sendable (Duration) async throws -> Void
     ) async throws {
         try await enteredBarrier.waitForCount(count, timeout: timeout, sleeper: sleeper)
+    }
+
+    func waitForCount(_ count: Int) async throws {
+        try await enteredBarrier.waitForCount(count)
     }
 
     func release(_ handle: UUID) {

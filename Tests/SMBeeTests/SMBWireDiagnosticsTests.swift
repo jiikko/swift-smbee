@@ -483,7 +483,7 @@ final class SMBWireDiagnosticsTests: XCTestCase {
         try await awaitWithTimeout("CLOSE send") { await transport.waitUntilSent(SMB2Commands.close, count: 1) }
         try await Self.waitForRequestSentCount(closeSentCount + 1, in: session)
         try await awaitWithTimeout("cleanup timer registered") {
-            try await clock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+            try await clock.waitUntilCallCount(atLeast: 1)
         }
         clock.fireNext()
         try await awaitWithTimeout("cleanup timeout returns") { await closeTask.value }
@@ -543,7 +543,7 @@ final class SMBWireDiagnosticsTests: XCTestCase {
         try await Self.waitForRequestSentCount(closeSentCount + 1, in: session)
         try await awaitWithTimeout("receive loop blocked") { await transport.waitUntilReceiveIsBlocked() }
         try await awaitWithTimeout("cleanup timer registered") {
-            try await clock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+            try await clock.waitUntilCallCount(atLeast: 1)
         }
         clock.fireNext()
         try await awaitWithTimeout("best-effort CLOSE timeout returns") { await closeTask.value }
@@ -593,7 +593,7 @@ final class SMBWireDiagnosticsTests: XCTestCase {
         try await Self.waitForRequestSentCount(1, in: session)
         try await awaitWithTimeout("receive loop blocked") { await transport.waitUntilReceiveIsBlocked() }
         try await awaitWithTimeout("cleanup timer registered") {
-            try await clock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+            try await clock.waitUntilCallCount(atLeast: 1)
         }
         clock.fireNext()
         try await awaitWithTimeout("cleanup caller timeout") { await closeTask.value }
@@ -747,7 +747,7 @@ final class SMBWireDiagnosticsTests: XCTestCase {
         })
 
         try await awaitWithTimeout("cleanup timer registered") {
-            try await clock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+            try await clock.waitUntilCallCount(atLeast: 1)
         }
         clock.fireNext()
         try await awaitWithTimeout("cleanup timeout returns") { await closeTask.value }
@@ -829,7 +829,7 @@ final class SMBWireDiagnosticsTests: XCTestCase {
             await session.waitForCreditWaiterCountForTesting(atLeast: 1)
         }
         try await awaitWithTimeout("cleanup timer registered") {
-            try await clock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+            try await clock.waitUntilCallCount(atLeast: 1)
         }
         clock.fireNext()
         try await awaitWithTimeout("best-effort CLOSE timeout returns") { await closeTask.value }
@@ -874,7 +874,7 @@ final class SMBWireDiagnosticsTests: XCTestCase {
             await transport.waitUntilBlockedSendCount(1)
         }
         try await awaitWithTimeout("cleanup timer registered") {
-            try await clock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+            try await clock.waitUntilCallCount(atLeast: 1)
         }
         clock.fireNext()
         try await awaitWithTimeout("sending timeout closes session") { await closeTask.value }
@@ -911,7 +911,7 @@ final class SMBWireDiagnosticsTests: XCTestCase {
             await transport.waitUntilBlockedSendCount(1)
         }
         try await awaitWithTimeout("cleanup timeout registered") {
-            try await clock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+            try await clock.waitUntilCallCount(atLeast: 1)
         }
         transport.releaseBlockedSends(for: SMB2Commands.close)
         try await awaitWithTimeout("production markRequestSent completed") {
@@ -947,7 +947,7 @@ final class SMBWireDiagnosticsTests: XCTestCase {
         let fileId = [UInt8](repeating: 4, count: 16)
         let closeTask = Task { try await session.closeCreatedHandle(treeId: 1, fileId: fileId) }
         try await awaitWithTimeout("cleanup timer registered") {
-            try await clock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+            try await clock.waitUntilCallCount(atLeast: 1)
         }
         clock.fireNext()
         do {
@@ -986,11 +986,7 @@ final class SMBWireDiagnosticsTests: XCTestCase {
 
         let deadlineCountWhileWaitingForCredit = await session.activePostAuthRequestDeadlineCountForTesting()
         XCTAssertEqual(deadlineCountWhileWaitingForCredit, 0, "the cleanup intent owns the deadline before credit reservation")
-        try await clock.waitUntilCallCount(
-            atLeast: 1,
-            timeout: .seconds(1),
-            sleeper: { try await ManualSMBSleeper().sleep(for: $0) }
-        )
+        try await clock.waitUntilCallCount(atLeast: 1)
         XCTAssertTrue(clock.callCount > 0, "the intent timer is active while CLOSE waits for credit")
 
         XCTAssertTrue(clock.fireNext(), "the CLOSE deadline sleeper must be fireable")
@@ -1029,11 +1025,7 @@ final class SMBWireDiagnosticsTests: XCTestCase {
         let deadlineCountWhileQueued = await session.activePostAuthRequestDeadlineCountForTesting()
         XCTAssertEqual(deadlineCountWhileQueued, 0, "queued cleanup shares the intent-owned deadline")
 
-        try await clock.waitUntilCallCount(
-            atLeast: 1,
-            timeout: .seconds(1),
-            sleeper: { try await ManualSMBSleeper().sleep(for: $0) }
-        )
+        try await clock.waitUntilCallCount(atLeast: 1)
         XCTAssertTrue(clock.callCount > 0, "the intent timer is active while CLOSE waits in the sender queue")
 
         XCTAssertTrue(clock.fireNext())
@@ -1073,7 +1065,7 @@ final class SMBWireDiagnosticsTests: XCTestCase {
 
         try await transport.waitUntilSent(command: SMB2Commands.close, count: 1)
         await session.waitForRequestSentCountForTesting(atLeast: 1)
-        try await clock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+        try await clock.waitUntilCallCount(atLeast: 1)
         XCTAssertEqual(clock.requestedDurations, [.seconds(5)])
         let stateBeforeSoft = await session.cleanupAttemptStateForTesting(fileId: fileId)
         XCTAssertEqual(stateBeforeSoft, "sending")
@@ -1087,7 +1079,7 @@ final class SMBWireDiagnosticsTests: XCTestCase {
         await closeTask.value
         let stateAfterSoft = await session.cleanupAttemptStateForTesting(fileId: fileId)
         XCTAssertTrue(stateAfterSoft?.hasPrefix("draining:") == true)
-        try await clock.waitUntilCallCount(atLeast: 2, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+        try await clock.waitUntilCallCount(atLeast: 2)
         XCTAssertEqual(clock.requestedDurations, [.seconds(5), .seconds(5)])
         let tombstoneCount = await session.cleanupTombstoneCountForTesting()
         XCTAssertEqual(tombstoneCount, 1)
@@ -1116,10 +1108,10 @@ final class SMBWireDiagnosticsTests: XCTestCase {
         try await awaitWithTimeout("production CLOSE sender owner returns") {
             await session.waitForRequestSentCountForTesting(atLeast: 1)
         }
-        try await clock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+        try await clock.waitUntilCallCount(atLeast: 1)
         XCTAssertTrue(clock.fireNext())
         try await awaitWithTimeout("soft timeout returns to the production cleanup caller") { await closeTask.value }
-        try await clock.waitUntilCallCount(atLeast: 2, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+        try await clock.waitUntilCallCount(atLeast: 2)
         XCTAssertEqual(clock.requestedDurations, [.seconds(5), .seconds(60)])
         XCTAssertEqual(transport.closeCallCount, 0, "the finite hard deadline has not expired yet")
         XCTAssertTrue(clock.fireNext())
@@ -1159,7 +1151,7 @@ final class SMBWireDiagnosticsTests: XCTestCase {
             await transport.waitUntilBlockedSendCount(64)
         }
         try await awaitWithTimeout("64 cleanup timers registered") {
-            try await clock.waitUntilCallCount(atLeast: 64, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+            try await clock.waitUntilCallCount(atLeast: 64)
         }
         let reservedAttempts = await session.cleanupLedgerCountForTesting()
         XCTAssertEqual(reservedAttempts, 64)
@@ -1204,12 +1196,12 @@ final class SMBWireDiagnosticsTests: XCTestCase {
             await session.waitForCreditWaiterCountForTesting(atLeast: 1)
         }
         try await awaitWithTimeout("cleanup timer registered") {
-            try await cleanupClock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+            try await cleanupClock.waitUntilCallCount(atLeast: 1)
         }
         cleanupClock.fireNext()
         try await awaitWithTimeout("cleanup deadline resumes caller") { await closeTask.value }
         try await awaitWithTimeout("fixed hard deadline registered") {
-            try await cleanupClock.waitUntilCallCount(atLeast: 2, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+            try await cleanupClock.waitUntilCallCount(atLeast: 2)
         }
         XCTAssertEqual(transport.closeCallCount, 0)
         let creditWaitersDuringDrain = await session.creditWaiterCountForTesting()
@@ -1256,20 +1248,12 @@ final class SMBWireDiagnosticsTests: XCTestCase {
             await transport.waitUntilReceiveIsBlocked()
         }
         try await awaitWithTimeout("cleanup timer registered") {
-            try await cleanupClock.waitUntilCallCount(
-                atLeast: 1,
-                timeout: .seconds(1),
-                sleeper: { try await ManualSMBSleeper().sleep(for: $0) }
-            )
+            try await cleanupClock.waitUntilCallCount(atLeast: 1)
         }
         cleanupClock.fireNext()
         try await awaitWithTimeout("CLOSE caller reaches tombstone") { await closeTask.value }
         try await awaitWithTimeout("fixed hard deadline registered") {
-            try await cleanupClock.waitUntilCallCount(
-                atLeast: 2,
-                timeout: .seconds(1),
-                sleeper: { try await ManualSMBSleeper().sleep(for: $0) }
-            )
+            try await cleanupClock.waitUntilCallCount(atLeast: 2)
         }
         let closeMessageId = try XCTUnwrap(transport.messageIds(for: SMB2Commands.close).first)
         await session.fireCleanupDrainTimeoutForTesting(
@@ -1416,7 +1400,7 @@ final class SMBWireDiagnosticsTests: XCTestCase {
         try await Self.waitForRequestSentCount(closeSentCount + 1, in: session)
         try await awaitWithTimeout("receive loop blocked") { await transport.waitUntilReceiveIsBlocked() }
         try await awaitWithTimeout("cleanup timer registered") {
-            try await clock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+            try await clock.waitUntilCallCount(atLeast: 1)
         }
         clock.fireNext()
         try await awaitWithTimeout("signed CLOSE caller timeout") { await closeTask.value }
@@ -1476,7 +1460,7 @@ final class SMBWireDiagnosticsTests: XCTestCase {
         try await Self.waitForRequestSentCount(1, in: session)
         try await awaitWithTimeout("receive loop blocked") { await transport.waitUntilReceiveIsBlocked() }
         try await awaitWithTimeout("cleanup timer registered") {
-            try await clock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+            try await clock.waitUntilCallCount(atLeast: 1)
         }
         clock.fireNext()
         try await awaitWithTimeout("signed CLOSE caller timeout") { await closeTask.value }
@@ -1513,7 +1497,7 @@ final class SMBWireDiagnosticsTests: XCTestCase {
         try await Self.waitForRequestSentCount(1, in: session)
         try await awaitWithTimeout("receive loop blocked") { await transport.waitUntilReceiveIsBlocked() }
         try await awaitWithTimeout("cleanup timer registered") {
-            try await clock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+            try await clock.waitUntilCallCount(atLeast: 1)
         }
         clock.fireNext()
         try await awaitWithTimeout("signed CLOSE caller timeout") { await closeTask.value }
@@ -1670,7 +1654,7 @@ final class SMBWireDiagnosticsTests: XCTestCase {
         try await Self.waitForRequestSentCount(1, in: session)
         try await awaitWithTimeout("receive loop blocked") { await transport.waitUntilReceiveIsBlocked() }
         try await awaitWithTimeout("cleanup timer registered") {
-            try await clock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+            try await clock.waitUntilCallCount(atLeast: 1)
         }
         clock.fireNext()
         try await awaitWithTimeout("cleanup caller timeout") { await closeTask.value }
@@ -1794,7 +1778,7 @@ final class SMBWireDiagnosticsTests: XCTestCase {
         try await awaitWithTimeout("receive loop blocked") { await transport.waitUntilReceiveIsBlocked() }
         closeTask.cancel()
         try await awaitWithTimeout("cleanup timer registered") {
-            try await clock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+            try await clock.waitUntilCallCount(atLeast: 1)
         }
         clock.fireNext()
         do {
@@ -1861,7 +1845,7 @@ final class SMBWireDiagnosticsTests: XCTestCase {
             await transport.waitUntilReceiveIsBlocked()
         }
         try await awaitWithTimeout("\(label) cleanup timer registered") {
-            try await clock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+            try await clock.waitUntilCallCount(atLeast: 1)
         }
         clock.fireNext()
         try await awaitWithTimeout("\(label) cleanup caller timeout") { await closeTask.value }
@@ -4168,6 +4152,12 @@ final class ManualSMBSleeper: @unchecked Sendable {
         sleeper: @escaping @Sendable (Duration) async throws -> Void
     ) async throws {
         try await callCountBarrier.waitForCount(count, timeout: timeout, sleeper: sleeper)
+    }
+
+    /// Bounded by the barrier's wall-clock backstop. Do not pass a fresh `ManualSMBSleeper` as the
+    /// timeout sleeper instead: nothing fires it, so a missing call hangs the suite (issue 013).
+    func waitUntilCallCount(atLeast count: Int) async throws {
+        try await callCountBarrier.waitForCount(count)
     }
 
     func reset() {

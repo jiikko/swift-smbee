@@ -316,11 +316,7 @@ final class SMBRequestTimeoutTests: XCTestCase, SMBeeTestHelpers {
         }
         try await awaitWithTimeout("sent READ timeout installation") {
             await session.waitForRequestSentCountForTesting(atLeast: 2)
-            try await sleeper.waitUntilCallCount(
-                atLeast: 2,
-                timeout: .seconds(1),
-                sleeper: { try await ManualSMBSleeper().sleep(for: $0) }
-            )
+            try await sleeper.waitUntilCallCount(atLeast: 2)
         }
         let pendingBeforeTimeout = await session.pendingCountForTesting()
         let timersBeforeTimeout = await session.requestTimeoutTaskCountForTesting()

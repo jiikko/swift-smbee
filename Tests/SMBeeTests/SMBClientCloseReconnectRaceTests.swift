@@ -13,7 +13,7 @@ final class SMBClientCloseReconnectRaceTests: XCTestCase {
             )
         }
         try await smbIssue102AwaitWithTimeout("barrier timeout sleeper started") {
-            try await clock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+            try await clock.waitUntilCallCount(atLeast: 1)
         }
         clock.fireNext()
         do {
@@ -35,7 +35,7 @@ final class SMBClientCloseReconnectRaceTests: XCTestCase {
             )
         }
         try await smbIssue102AwaitWithTimeout("cancelled barrier timer started") {
-            try await cancelledClock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+            try await cancelledClock.waitUntilCallCount(atLeast: 1)
         }
         cancelledWait.cancel()
         do {
@@ -55,7 +55,7 @@ final class SMBClientCloseReconnectRaceTests: XCTestCase {
             )
         }
         try await smbIssue102AwaitWithTimeout("reset barrier timer started") {
-            try await resetClock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+            try await resetClock.waitUntilCallCount(atLeast: 1)
         }
         resetBarrier.reset()
         do {
@@ -335,11 +335,10 @@ final class SMBClientCloseReconnectRaceTests: XCTestCase {
         try await smbIssue102AwaitWithTimeout("unanswered TREE_DISCONNECT starts soft deadline") {
             try await transport.waitForCommand(SMB2Commands.treeDisconnect)
         }
-        try await cleanupClock.waitUntilCallCount(
-            atLeast: 1,
-            timeout: .seconds(1),
-            sleeper: { try await ManualSMBSleeper().sleep(for: $0) }
-        )
+        try await smbIssue102AwaitWithTimeout("session records the TREE_DISCONNECT full send before soft") {
+            await session.waitForCleanupFullSendCompletionCountForTesting(atLeast: 1)
+        }
+        try await cleanupClock.waitUntilCallCount(atLeast: 1)
         XCTAssertEqual(cleanupClock.requestedDurations.first, .seconds(5))
         XCTAssertTrue(cleanupClock.fireNext())
 
@@ -351,11 +350,7 @@ final class SMBClientCloseReconnectRaceTests: XCTestCase {
         } catch SMBError.cleanupFailed(resource: .tree(treeId: 0x6677), underlying: let reason) {
             XCTAssertTrue(reason.contains("timedOut"), reason)
         }
-        try await cleanupClock.waitUntilCallCount(
-            atLeast: 2,
-            timeout: .seconds(1),
-            sleeper: { try await ManualSMBSleeper().sleep(for: $0) }
-        )
+        try await cleanupClock.waitUntilCallCount(atLeast: 2)
         XCTAssertEqual(cleanupClock.requestedDurations, [.seconds(5), .seconds(60)])
         XCTAssertEqual(transport.closeCount, 0, "soft expiry leaves the Tree drain alive until hardAt")
 
@@ -406,11 +401,7 @@ final class SMBClientCloseReconnectRaceTests: XCTestCase {
             try await transport.waitForCommand(SMB2Commands.treeDisconnect)
         }
         XCTAssertEqual(transport.sentTreeDisconnectTreeIDs, [treeAId])
-        try await cleanupClock.waitUntilCallCount(
-            atLeast: 1,
-            timeout: .seconds(1),
-            sleeper: { try await ManualSMBSleeper().sleep(for: $0) }
-        )
+        try await cleanupClock.waitUntilCallCount(atLeast: 1)
 
         let inFlightOnTreeB = Task { try await treeB.stat(path: "in-flight-before-soft") }
         let inFlightQuery = try await smbIssue102AwaitWithTimeout("Tree B QUERY_INFO is held before Tree A soft expiry") {
@@ -431,11 +422,7 @@ final class SMBClientCloseReconnectRaceTests: XCTestCase {
         try await smbIssue102AwaitWithTimeout("Tree A cleanup enters its tombstone drain") {
             try await softDeadlineApplied.waitForCount(1)
         }
-        try await cleanupClock.waitUntilCallCount(
-            atLeast: 2,
-            timeout: .seconds(1),
-            sleeper: { try await ManualSMBSleeper().sleep(for: $0) }
-        )
+        try await cleanupClock.waitUntilCallCount(atLeast: 2)
         XCTAssertEqual(cleanupClock.requestedDurations, [.seconds(5), .seconds(60)])
         let tombstonesDuringDrain = await session.cleanupTombstoneCountForTesting()
         XCTAssertEqual(tombstonesDuringDrain, 1)
@@ -863,7 +850,7 @@ final class SMBClientCloseReconnectRaceTests: XCTestCase {
         }
         await session.waitForRequestSentCountForTesting(atLeast: 3)
         try await smbIssue102AwaitWithTimeout("File CLOSE soft timer is registered") {
-            try await cleanupClock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+            try await cleanupClock.waitUntilCallCount(atLeast: 1)
         }
         XCTAssertTrue(cleanupClock.fireNext(), "advance the File CLOSE soft deadline")
         try await smbIssue102AwaitWithTimeout("best-effort CLOSE caller returns at soft timeout") {
@@ -997,12 +984,11 @@ final class SMBClientCloseReconnectRaceTests: XCTestCase {
         try await smbIssue102AwaitWithTimeout("File CLOSE is held for a final response") {
             try await transport.waitForCommand(SMB2Commands.close)
         }
+        try await smbIssue102AwaitWithTimeout("session records the File CLOSE full send before soft") {
+            await session.waitForCleanupFullSendCompletionCountForTesting(atLeast: 1)
+        }
         try await smbIssue102AwaitWithTimeout("File CLOSE soft timer is registered") {
-            try await cleanupClock.waitUntilCallCount(
-                atLeast: 1,
-                timeout: .seconds(1),
-                sleeper: { try await ManualSMBSleeper().sleep(for: $0) }
-            )
+            try await cleanupClock.waitUntilCallCount(atLeast: 1)
         }
         XCTAssertTrue(cleanupClock.fireNext(), "expire the File CLOSE caller deadline")
         do {
@@ -1013,11 +999,7 @@ final class SMBClientCloseReconnectRaceTests: XCTestCase {
         } catch SMBTransportError.timedOut {
         }
         try await smbIssue102AwaitWithTimeout("the File CLOSE hard drain timer is registered") {
-            try await cleanupClock.waitUntilCallCount(
-                atLeast: 2,
-                timeout: .seconds(1),
-                sleeper: { try await ManualSMBSleeper().sleep(for: $0) }
-            )
+            try await cleanupClock.waitUntilCallCount(atLeast: 2)
         }
 
         try transport.completeClose()
@@ -2113,11 +2095,7 @@ final class SMBClientCloseReconnectRaceTests: XCTestCase {
         try await callbackEntered.waitForCount(1)
 
         let close = Task { await client.close() }
-        try await clock.waitUntilCallCount(
-            atLeast: 2,
-            timeout: .seconds(1),
-            sleeper: { try await ManualSMBSleeper().sleep(for: $0) }
-        )
+        try await clock.waitUntilCallCount(atLeast: 2)
         XCTAssertFalse(transport.sentCommands.contains(SMB2Commands.treeDisconnect))
         XCTAssertTrue(clock.fireNext(), "expire the prepared child Tree intent")
         let childCallbackCompleted = await childSoftDeadlineApplied.wait()
@@ -2246,11 +2224,7 @@ final class SMBClientCloseReconnectRaceTests: XCTestCase {
         try await smbIssue102AwaitWithTimeout("reentrant close returns with the body lease active") {
             try await callbackCloseReturned.waitForCount(1)
         }
-        try await cleanupClock.waitUntilCallCount(
-            atLeast: 1,
-            timeout: .seconds(1),
-            sleeper: { try await ManualSMBSleeper().sleep(for: $0) }
-        )
+        try await cleanupClock.waitUntilCallCount(atLeast: 1)
         XCTAssertFalse(transport.sentCommands.contains(SMB2Commands.treeDisconnect))
 
         XCTAssertTrue(cleanupClock.fireNext(), "the cleanup soft deadline expires while the callback lease is held")

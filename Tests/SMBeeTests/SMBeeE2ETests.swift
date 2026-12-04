@@ -1042,7 +1042,7 @@ final class SMBeeE2ETests: XCTestCase {
         do {
             _ = try await awaitWithTimeout { try await watcher.value }
             XCTFail("cancelled CHANGE_NOTIFY unexpectedly completed successfully")
-        } catch is E2ETestTimeout {
+        } catch is SMBIssue102WaitTimeout {
             XCTFail("cancelled CHANGE_NOTIFY did not complete before the deadline")
         } catch {
             // CancellationError (or the transport's cancellation-equivalent) is expected.
@@ -1079,7 +1079,7 @@ final class SMBeeE2ETests: XCTestCase {
         upload.cancel()
         do {
             _ = try await awaitWithTimeout { try await upload.value }
-        } catch is E2ETestTimeout {
+        } catch is SMBIssue102WaitTimeout {
             XCTFail("cancelled upload did not complete before the deadline")
         } catch {
             // A cancellation or an interrupted write is expected here.
@@ -1151,15 +1151,8 @@ private func awaitWithTimeout<T: Sendable>(
     timeout: Duration = .seconds(10),
     operation: @escaping @Sendable () async throws -> T
 ) async throws -> T {
-    try await withThrowingTaskGroup(of: T.self) { group in
-        group.addTask { try await operation() }
-        group.addTask {
-            try await Task.sleep(for: timeout)
-            throw E2ETestTimeout()
-        }
-        defer { group.cancelAll() }
-        return try await group.next()!
-    }
+    // Not a task group: the callers await `Task.value`, which a group cannot abandon (issue 013).
+    try await smbIssue102AwaitWithTimeout("E2E operation", timeout: timeout, operation: operation)
 }
 
 private actor LargeReadAccumulator {

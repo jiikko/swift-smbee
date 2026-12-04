@@ -156,7 +156,9 @@ c02a08e の CI で止まった `testWithTreeHasFiniteHardDeadlineWhenRequestTime
 - 仕組み: `SMBCleanupDeadlines.disposition` は、送信の完了（`record.fullSendCompletedAt`）が soft deadline より前に
   記録されていないと、`eventTime >= softAt` で `.terminal` を返し、`applyCleanupDeadlineEvent` が session を終わらせる。
   テストは `transport.waitForCommand(SMB2Commands.treeDisconnect)` で待つが、これは transport の `send` の中で解ける。
-  session が `send` から戻って `recordCleanupFullSendCompletion` を呼ぶ前にテストが `fireNext` すると、この経路に入る
+  session が `send` から戻って `recordCleanupFullSendCompletion` を呼ぶ前にテストが `fireNext` すると、この経路に入る。
+  `fireNext` は `ManualSMBSleeper` の時刻をその場で soft deadline まで進めるので、後から記録される `fullSendCompletedAt`（`sessionTime.now()`）は
+  soft deadline と同じ時刻になり、「soft より前」の条件（`fullSendCompletedAt < softAt`）を満たさない
 - 決定的な確認: copy の `SMBSession` の送信の処理で、`transport.send` が戻ってから `recordCleanupFullSendCompletion` を呼ぶまでの間に、
   cleanup の締め切りを持つ request だけ 50ms 待たせた。対象のテストは 1 回目で同じ `cleanup_deadline_at_or_after_fixed_boundary` の close に入り、
   上の待ちで止まった（60 秒の時間切れ）。CLOSE の同じ形のテスト（下）も 3 回とも赤になった
@@ -180,12 +182,23 @@ c02a08e の CI で止まった `testWithTreeHasFiniteHardDeadlineWhenRequestTime
 
 ### この節で説明できていないもの
 
-- 2026-12-04 に手元の全件 run が `SMBUnsentRequestActivationTests` の `testM3CancelledOrdinaryFileIdRequestWaitsForItsWireBeforeClose` の後で止まった件。
-  その近くのテスト（`testM3CommitBeforeFileCleanupIntentKeepsCommittedReadWireOwner` 以降）は上の上限の無い待ちを使っていない。
-  同じ仕組みかは分からない
 - 2026-07 の「テスト出力ゼロで止まる」形（この節は「失敗の後に止まる」形だけを説明する）
 
-### 直し方の候補（未着手）
+### `SMBUnsentRequestActivationTests` の止まり: `withHangGuard` が上限として働いていなかった
+
+- 2026-12-04 に手元の全件 run が `SMBUnsentRequestActivationTests` の `testM3CancelledOrdinaryFileIdRequestWaitsForItsWireBeforeClose` の後で止まった（上の「再発の観測」）。
+  このクラスの待ちは `withHangGuard`（3 秒）で包まれているが、`withHangGuard` は task group で書かれていた。
+  task group は、時間切れの子が error を投げても、抜ける前に全部の子の終わりを待つ。取り消しに応じない待ち（`Task.value`・continuation）を包むと、時間切れの後も戻らない。
+  同じ作りは `SMBIdleReceiveTimeoutTests.withHangGuard` と E2E の 2 つ（`SMBeeE2ETests` の `awaitWithTimeout`・`SMBeeSharedSessionRangedReadE2ETests` の `sharedSessionAwaitWithTimeout`）にもあった。
+  `SMBeeTestSupport.awaitWithTimeout` には issue 010 のときにこの穴のコメントがあり、そちらは task group を使っていなかった
+- 観測: cleanup の送信の完了の記録を 10ms 遅らせる変異を当てた全件 run（下の A）が、`testM3CancelledFileIdUseWaitsForFinalCreditGrantAckBeforeClose` の `started` の後で 25 分の上限まで止まった。
+  このテストは `harness.watch.value`（別の task の終わり）を `withHangGuard` で待つ。どの待ちで止まったかは確定していない（`withHangGuard` が失敗を出さなかったので、ラベルが残らない）
+- 推測: 12-04 の手元の止まりも、この作りで `withHangGuard` の時間切れが失敗にならず、止まり続けた形と見ている。根拠は弱い。
+  手元の止まりは `testM3CommitBeforeFileCleanupIntentKeepsCommittedReadWireOwner` かそれより後のテストで起き（上の「再発の観測」）、A で止まったテストとは別のテストの可能性がある
+- A2 が全件緑だったのは、止まりが再現しなかったことしか示さない。止まりは A の 1 回だけで、`withHangGuard` を寄せ直したことが止まりを防いだ証拠は無い。
+  直したのは「時間切れの後も戻らない」穴だけで、待ちが終わらない原因そのものは分かっていない。次に同じ待ちが終わらなければ、全件 run は止まらず、ラベルつきの赤で終わる
+
+### 直し方（2026-12-04 に実装）
 
 1. 競合: soft deadline を起こすテストは、`transport.waitForCommand` ではなく、session が送信の完了を記録したこと
    （`setCleanupFullSendBoundaryHookForTesting` の hook が呼ばれたこと）を待ってから `fireNext` する。
@@ -194,9 +207,49 @@ c02a08e の CI で止まった `testWithTreeHasFiniteHardDeadlineWhenRequestTime
    hook の枠は session に 1 つで、別の目的で hook を使うテスト（`SMBClientCloseReconnectRaceTests` に 2 本、`SMBUnsentRequestActivationTests` に 5 本）とは同じテストの中で共有できない
 2. 上限: guard の外の 17 か所の上限の来ない待ちを、壁時計の上限（hang guard）を持つ待ちに置き換える。待つ呼び出しが来なければ、止まらず赤で終わる
 
+次のものを実装した。
+
+- 候補 1: hook の代わりに、session の testing count（`SMBSession.waitForCleanupFullSendCompletionCountForTesting(atLeast:)`。`recordCleanupFullSendCompletion` が記録するたびに増える）を足した。
+  hook の枠を別の目的のテストと奪い合わないため。soft deadline を起こす前にこれを待つのは、送信を変異で遅らせた全件 run で race に依存して落ちた 2 本
+  （`testWithTreeHasFiniteHardDeadlineWhenRequestTimeoutIsNil`・`testTreeWireBarrierWaitsUntilFinalCreditGrantAcknowledgement`）。
+  ほかに `transport.waitForCommand` の後に `fireNext` するテストは、この変異の run で落ちなかった（変異の遅れで落ちる形だけを数えたので、別の順序で落ちるものは数えていない）
+- 候補 2: 上限の来ない時計で数える 53 か所（guard の外の 17 か所を含む）を全部、壁時計の上限（60 秒）を持つ
+  `ManualSMBSleeper.waitUntilCallCount(atLeast:)`・`RequestTimeoutSleeperGate.waitUntilCallCount(atLeast:)`・`waitForCount(_:)` に置き換えた。
+  `.swiftlint.yml` の `no_unfired_manual_sleeper_timeout` が、その場で作った `ManualSMBSleeper().sleep` を Tests で落とす（名前を付けて作り、誰も起こさない時計は検出しない）
+- `withHangGuard` の 2 つと E2E の 2 つを、子の task を置いて戻る `smbIssue102AwaitWithTimeout` に寄せた。
+  `SMBTestTimeoutHelperTests` が、取り消しに応じない待ちを包んでも時間切れで戻ることを固定する。
+  `SMBReadPipelineTests` の task group（close と timer の再予約のどちらが先かを競わせるもの）は `smbIssue102AwaitWithTimeout` の内側にあるので、対象から外した
+- E2E の cancel-storm（`SMBeeSharedSessionRangedReadE2ETests` の取り消した read の後始末を待つ所）は、時間切れを `try?` で握っていた。
+  task group の作りでは止まって CI の時間切れで見えていたので、寄せた後は時間切れだけを失敗として投げる
+
+反証レビュー（2026-12-04。issue の事実の反証を sonnet、差分を壊しにいくのを opus が、どちらも読み取りのみで行った）で、上の 2 つの直しのほかに出たものは次のとおり。
+
+- 残した（この変更の外）: 上限の無い待ちは、ほかの形でも残る。包まずに書いた `await x.waitXxxForTesting(...)`（約 33 件）と `await task.value`（約 48 件）。
+  名前を付けて誰も起こさない sleeper もあるが、見た範囲では壁時計の包みの中か、操作の中の門で、テストの main は止まらない（件数はレビュワーの grep で、数え直していない）。
+  どれも、待つものが来なければ CI の job の時間切れまで止まる。lint の `no_unfired_manual_sleeper_timeout` はこれらを検出しない
+- 記録: 60 秒の上限が投げる `SMBContinuationWaitTimedOut` は、わざと時間切れを起こすテストが `catch is` で期待する型と同じ
+  （`SMBSessionReaderLifecycleTests`・`SMBClientCloseReconnectRaceTests`）。今は書き換えた待ちがその do の中に無いが、入ると「呼ばれなかった」が期待どおりの時間切れとして緑になる
+- 記録: `SMBTestTimeoutHelperTests` は `smbIssue102AwaitWithTimeout` だけを試す。4 つの包みが task group の作りへ戻っても緑のまま（包みは 1 行の委譲）
+- 記録: `waitForCleanupFullSendCompletionCountForTesting` は、session が wire で失敗すると記録の無いまま戻る（testing count の待ちの共通の作り）。
+  数は session の中で積み上がるので、先に cleanup の要求を出したテストは前の数に 1 を足して待つ（関数の doc に書いた）
+- 却下: 「Linux の XCTest で `fulfillment(of:)` と `XCTestExpectation` の捕まえ方が compile error になりうる」。H4・H5 の run が Linux container でビルドして走らせた
+
+検証（Linux container、`timeout 1500 stdbuf -oL -eL swift test --skip SMBeeE2ETests`。cleanup の送信の完了の記録を 10ms 遅らせるのが「変異」）。
+
+| run | 条件 | 結果 |
+|---|---|---|
+| B | 変異なし、候補 1・2 | 934 件、失敗 0 |
+| C | 変異あり、候補 1 の 2 つの待ちを外す | 934 件、失敗 2（上の 2 本。`SMBContinuationWaitTimedOut`・`Timed out waiting for the File CLOSE hard drain timer is registered` で、止まらずに赤） |
+| A | 変異あり、候補 1・2（`withHangGuard` は task group のまま） | 上の 2 本は緑。`testM3CancelledFileIdUseWaitsForFinalCreditGrantAckBeforeClose` で 25 分止まった |
+| A2 | 変異あり、候補 1・2、`withHangGuard` を寄せた後 | 934 件、失敗 0 |
+| B2 | 変異なし、候補 1・2、`withHangGuard` を寄せた後 | 934 件、失敗 0 |
+| H5 | `smbIssue102AwaitWithTimeout` を task group の作りに戻す | `SMBTestTimeoutHelperTests` が赤（外側の 10 秒の expectation が時間切れ）。戻さない H4 は緑 |
+
 ## 状態: open（2026-12-04 に waiting から戻した）
 
-「失敗の後に止まる」形は、上の「原因の特定」で仕組みが分かり、直し方の候補 1・2 はこちらで着手できるので open に戻した。
+「失敗の後に止まる」形は、上の「原因の特定」で仕組みが分かり、直し方の候補 1・2 を入れ、`withHangGuard` を寄せ直した（2026-12-04）。
+`withHangGuard` を寄せ直したのは時間切れで戻るようにしただけで、`SMBUnsentRequestActivationTests` の待ちが終わらない原因は分かっていない。
+残りは 2026-07 の「テスト出力ゼロで止まる」形で、再現を待つ。
 
 - 2026-07 の「テスト出力ゼロで止まる」形は、真因が**未確定**のまま。次に出たら、`stdbuf -oL` を付けた run の最後の `started` 行で停止テストを確定し、
   lldb（macOS なら `sample`）でスタックを取る

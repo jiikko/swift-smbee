@@ -72,7 +72,7 @@ final class SMBeeOperationTimeoutTests: XCTestCase, SMBeeTestHelpers {
             await session.waitForRequestSentCountForTesting(atLeast: 1)
         }
         try await awaitWithTimeout("cleanup timer registered") {
-            try await clock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+            try await clock.waitUntilCallCount(atLeast: 1)
         }
         clock.fireNext()
         try await awaitWithTimeout("best-effort CLOSE returned") { await closeTask.value }
@@ -124,7 +124,7 @@ final class SMBeeOperationTimeoutTests: XCTestCase, SMBeeTestHelpers {
             await session.waitForRequestSentCountForTesting(atLeast: 1)
         }
         try await awaitWithTimeout("cleanup timer registered") {
-            try await clock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+            try await clock.waitUntilCallCount(atLeast: 1)
         }
         clock.fireNext()
         do {

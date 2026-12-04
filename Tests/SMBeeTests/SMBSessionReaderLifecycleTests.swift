@@ -978,7 +978,7 @@ final class SMBSessionReaderLifecycleTests: XCTestCase, SMBeeTestHelpers {
                 sleeper: { try await timeoutClock.sleep(for: $0) }
             )
         }
-        try await timeoutClock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+        try await timeoutClock.waitUntilCallCount(atLeast: 1)
         timeoutClock.fireNext()
         do {
             try await awaitWithTimeout("event waiter injected timeout") { try await timedWait.value }
@@ -995,7 +995,7 @@ final class SMBSessionReaderLifecycleTests: XCTestCase, SMBeeTestHelpers {
             )
         }
         try await awaitWithTimeout("outbound frame timeout sleeper registration") {
-            try await outboundTimeoutClock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+            try await outboundTimeoutClock.waitUntilCallCount(atLeast: 1)
         }
         outboundTimeoutClock.fireNext()
         do {
@@ -1013,7 +1013,7 @@ final class SMBSessionReaderLifecycleTests: XCTestCase, SMBeeTestHelpers {
             )
         }
         try await awaitWithTimeout("outbound frame cancellation sleeper registration") {
-            try await outboundCancelClock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+            try await outboundCancelClock.waitUntilCallCount(atLeast: 1)
         }
         outboundCancelledWait.cancel()
         do {
@@ -1032,7 +1032,7 @@ final class SMBSessionReaderLifecycleTests: XCTestCase, SMBeeTestHelpers {
                 sleeper: { try await cancelClock.sleep(for: $0) }
             )
         }
-        try await cancelClock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+        try await cancelClock.waitUntilCallCount(atLeast: 1)
         cancelledWait.cancel()
         do {
             try await awaitWithTimeout("event waiter cancellation") { try await cancelledWait.value }
@@ -1064,9 +1064,9 @@ final class SMBSessionReaderLifecycleTests: XCTestCase, SMBeeTestHelpers {
                 sleeper: { try await outboundResetClock.sleep(for: $0) }
             )
         }
-        try await resetClock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+        try await resetClock.waitUntilCallCount(atLeast: 1)
         try await awaitWithTimeout("outbound reset waiter sleeper registration") {
-            try await outboundResetClock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+            try await outboundResetClock.waitUntilCallCount(atLeast: 1)
         }
         transport.reset()
         do {
@@ -1150,7 +1150,7 @@ final class SMBSessionReaderLifecycleTests: XCTestCase, SMBeeTestHelpers {
             timeout: .seconds(1),
             sleeper: { try await eventClock.sleep(for: $0) }
         )
-        try await timeoutClock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+        try await timeoutClock.waitUntilCallCount(atLeast: 1)
         timeoutClock.fireNext()
         do {
             try await awaitWithTimeout("barrier injected timeout") { try await timeoutWait.value }
@@ -1510,7 +1510,7 @@ final class SMBSessionReaderLifecycleTests: XCTestCase, SMBeeTestHelpers {
         )
         let weakSession = WeakSMBSessionReference(session!)
         let timer = await session!.startRequestTimeoutForTesting()
-        try await clock.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+        try await clock.waitUntilCallCount(atLeast: 1)
 
         session = nil
         XCTAssertNil(weakSession.value, "detached timer sleeper must hold only weak session")
@@ -1541,7 +1541,7 @@ final class SMBSessionReaderLifecycleTests: XCTestCase, SMBeeTestHelpers {
         let optionalTimeoutIdentity = await session.requestTimeoutIdentityForTesting(messageId: header.messageId)
         let timeoutIdentity = try XCTUnwrap(optionalTimeoutIdentity)
         try await awaitWithTimeout("normal timeout sleeper installed") {
-            try await timerSleeper.waitUntilCallCount(atLeast: 1, timeout: .seconds(1), sleeper: { try await ManualSMBSleeper().sleep(for: $0) })
+            try await timerSleeper.waitUntilCallCount(atLeast: 1)
         }
 
         echo.cancel()
@@ -1729,18 +1729,10 @@ final class SMBSessionReaderLifecycleTests: XCTestCase, SMBeeTestHelpers {
 
         clock.advance(by: .seconds(5), resumeDueSleeps: true)
         try await awaitWithTimeout("terminal reader reaches the controlled exit hook") {
-            try await exitGate.waitForCount(
-                1,
-                timeout: .seconds(1),
-                sleeper: { try await ManualSMBSleeper().sleep(for: $0) }
-            )
+            try await exitGate.waitForCount(1)
         }
         try await awaitWithTimeout("terminalizer and client close both snapshot the reader join") {
-            try await closeJoinSnapshots.waitForCount(
-                2,
-                timeout: .seconds(1),
-                sleeper: { try await ManualSMBSleeper().sleep(for: $0) }
-            )
+            try await closeJoinSnapshots.waitForCount(2)
         }
         XCTAssertEqual(closeCompletions.currentCount, 0, "both client closes must remain pending while reader exit is held")
 

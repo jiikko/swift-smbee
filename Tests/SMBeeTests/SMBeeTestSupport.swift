@@ -1862,6 +1862,11 @@ final class RequestTimeoutSleeperGate: @unchecked Sendable {
         try await callCountBarrier.waitForCount(target, timeout: timeout, sleeper: sleeper)
     }
 
+    /// Bounded by the barrier's wall-clock backstop (see `ManualSMBSleeper.waitUntilCallCount(atLeast:)`).
+    func waitUntilCallCount(atLeast target: Int) async throws {
+        try await callCountBarrier.waitForCount(target)
+    }
+
     func sleep(for duration: Duration) async throws {
         let id = UUID()
         try await withTaskCancellationHandler {

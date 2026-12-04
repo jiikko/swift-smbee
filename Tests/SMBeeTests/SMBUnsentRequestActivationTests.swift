@@ -1796,7 +1796,7 @@ final class SMBUnsentRequestActivationTests: XCTestCase {
             do {
                 _ = try await withHangGuard("\(stage) failure returns to caller") { try await operation.value }
                 XCTFail("expected \(stage) failure")
-            } catch is SMBActivationTimeout {
+            } catch is SMBIssue102WaitTimeout {
                 throw SMBActivationTimeout(label: "\(stage) failure did not release its caller")
             } catch {
             }
@@ -3379,11 +3379,7 @@ final class SMBUnsentRequestActivationTests: XCTestCase {
             await session.waitForRequestSentCountForTesting(atLeast: 1)
         }
         try await withHangGuard("cleanup timeout sleeper is registered") {
-            try await timeoutSleeper.waitUntilCallCount(
-                atLeast: 1,
-                timeout: .seconds(60),
-                sleeper: { try await ManualSMBSleeper().sleep(for: $0) }
-            )
+            try await timeoutSleeper.waitUntilCallCount(atLeast: 1)
         }
 
         XCTAssertTrue(timeoutSleeper.fireNext(), "the timeout task is now waiting to deliver its callback")
@@ -3523,11 +3519,7 @@ final class SMBUnsentRequestActivationTests: XCTestCase {
             await session.waitForRequestSentCountForTesting(atLeast: 1)
         }
         try await withHangGuard("CLOSE A soft timer registers") {
-            try await timeoutSleeper.waitUntilCallCount(
-                atLeast: 1,
-                timeout: .seconds(60),
-                sleeper: { try await ManualSMBSleeper().sleep(for: $0) }
-            )
+            try await timeoutSleeper.waitUntilCallCount(atLeast: 1)
         }
 
         clock.advance(by: .seconds(5), resumeDueSleeps: false)
@@ -4362,16 +4354,9 @@ final class SMBUnsentRequestActivationTests: XCTestCase {
         _ label: String,
         operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {
-        try await withThrowingTaskGroup(of: T.self) { group in
-            group.addTask { try await operation() }
-            group.addTask {
-                try await Task.sleep(for: .seconds(3))
-                throw SMBActivationTimeout(label: label)
-            }
-            defer { group.cancelAll() }
-            guard let result = try await group.next() else { throw SMBActivationTimeout(label: label) }
-            return result
-        }
+        // Not a task group: a group awaits every child before returning, so an operation stuck on
+        // an uncancellable await (`Task.value`, a continuation) outlives the timeout (issue 013).
+        try await smbIssue102AwaitWithTimeout(label, timeout: .seconds(3), operation: operation)
     }
 }
 

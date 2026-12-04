@@ -304,6 +304,7 @@ private enum SMBTestingCountWaitKind: Equatable {
     case queuedControlSends
     case wireDrainTerminalizations
     case requestReclaimWaiters
+    case cleanupFullSendCompletions
 }
 
 private struct SMBCancelledRequestDrainWaiter {
@@ -461,6 +462,7 @@ actor SMBSession {
     private var senderLoopStartCountForTestingStorage = 0
     private var senderLoopExitCountForTestingStorage = 0
     private var senderFrameCountForTestingStorage = 0
+    private var cleanupFullSendCompletionCountForTestingStorage = 0
     private var failNextPostAuthFrameBuildForTestingStorage = false
     private var validateNegotiateSentCountForTestingStorage = 0
     private var validateNegotiateSuccessCountForTestingStorage = 0
@@ -2714,6 +2716,14 @@ actor SMBSession {
         await waitForTestingCount(.senderFrameCount, atLeast: count)
     }
 
+    /// A transport seeing a cleanup request does not mean the session recorded its full send.
+    /// Firing the soft deadline in between makes the send count as at-or-after soft and ends the
+    /// session (issue 013), so tests that fire it wait for this count first. The count accumulates over the
+    /// session's cleanup requests, so a test that sent one earlier waits for the earlier count plus one.
+    func waitForCleanupFullSendCompletionCountForTesting(atLeast count: Int) async {
+        await waitForTestingCount(.cleanupFullSendCompletions, atLeast: count)
+    }
+
     func waitForSenderLoopExitCountForTesting(atLeast count: Int) async {
         await waitForTestingCount(.senderLoopExitCount, atLeast: count)
     }
@@ -2953,6 +2963,8 @@ actor SMBSession {
             value = wireDrainTerminalizationCountForTestingStorage
         case .requestReclaimWaiters:
             value = requestReclaimWaiters.values.reduce(0) { $0 + $1.count }
+        case .cleanupFullSendCompletions:
+            value = cleanupFullSendCompletionCountForTestingStorage
         }
         return isAtLeast ? value >= target : value == target
     }
@@ -5891,6 +5903,8 @@ actor SMBSession {
             return nil
         }
         record.fullSendCompletedAt = sessionTime.now()
+        cleanupFullSendCompletionCountForTestingStorage += 1
+        resumeSatisfiedTestingCountWaiters()
         completeOperationBarrierIfWireWorkIsComplete(for: pending.requestIdentity)
         return messageId
     }

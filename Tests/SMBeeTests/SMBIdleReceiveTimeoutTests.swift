@@ -53,22 +53,7 @@ final class SMBIdleReceiveTimeoutTests: XCTestCase {
         _ label: String,
         operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {
-        try await withThrowingTaskGroup(of: T?.self) { group in
-            group.addTask { try await operation() }
-            group.addTask {
-                try await Task.sleep(for: .seconds(5))
-                return nil
-            }
-            defer { group.cancelAll() }
-            guard let first = try await group.next(), let value = first else {
-                throw SMBIdleReceiveTimeoutHang(label: label)
-            }
-            return value
-        }
+        // Not a task group: see the same helper in SMBUnsentRequestActivationTests (issue 013).
+        try await smbIssue102AwaitWithTimeout(label, timeout: .seconds(5), operation: operation)
     }
-}
-
-private struct SMBIdleReceiveTimeoutHang: Error, CustomStringConvertible {
-    let label: String
-    var description: String { "hang guard expired: \(label)" }
 }

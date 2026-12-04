@@ -450,8 +450,14 @@ final class SMBeeSharedSessionRangedReadE2ETests: XCTestCase {
                 try await sharedSessionAwaitWithTimeout { await firstChunk.waitUntilAllArrived() }
                 readTask.cancel()
                 await firstChunk.releaseAll()
-                // cancel した read の後始末を待つ (session を再利用する前に)。
-                _ = try? await sharedSessionAwaitWithTimeout { try await readTask.value }
+                // cancel した read の後始末を待つ (session を再利用する前に)。cancel の error は想定内だが、
+                // 時間切れは後始末が終わらない退行なので失敗にする (握ると次の read へ進んで緑になる。issue 013)。
+                do {
+                    _ = try await sharedSessionAwaitWithTimeout { try await readTask.value }
+                } catch let timeout as SMBIssue102WaitTimeout {
+                    throw timeout
+                } catch {
+                }
             }
 
             // スキップ連打の後、cancel なしの通常 range read が成功する
@@ -661,15 +667,8 @@ private func sharedSessionAwaitWithTimeout<T: Sendable>(
     seconds: Double = 30,
     _ body: @escaping @Sendable () async throws -> T
 ) async throws -> T {
-    try await withThrowingTaskGroup(of: T.self) { group in
-        group.addTask { try await body() }
-        group.addTask {
-            try await Task.sleep(for: .seconds(seconds))
-            throw SharedSessionE2ETimeout()
-        }
-        defer { group.cancelAll() }
-        return try await group.next()!
-    }
+    // Not a task group: a caller awaits `Task.value`, which a group cannot abandon (issue 013).
+    try await smbIssue102AwaitWithTimeout("shared-session E2E operation", timeout: .seconds(seconds), operation: body)
 }
 
 private struct SharedSessionConnectionDetails {

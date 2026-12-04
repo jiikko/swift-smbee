@@ -81,6 +81,17 @@ custom_rules:
     message: "Use writeUInt16LE(count:of:) for variable-length fields; UInt16(Int) traps on overflow (issues/011)"
     severity: error
 
+  no_unfired_manual_sleeper_timeout:
+    name: "No timeout measured on a fresh ManualSMBSleeper"
+    # A ManualSMBSleeper created inline has no owner to fireNext it, so a timeout it measures
+    # never expires: a missing call hangs the suite until the CI step timeout (issue 013).
+    # Detects only the inline form `ManualSMBSleeper().sleep`. A named instance that the test
+    # never fires has the same effect and is not detected.
+    regex: 'ManualSMBSleeper\(\)\.sleep'
+    included: '(^|/)Tests/.*\.swift$'
+    message: "Use waitUntilCallCount(atLeast:) / waitForCount(_:), which carry a wall-clock hang guard (issue 013)"
+    severity: error
+
   no_fire_and_forget_session_close:
     name: "No fire-and-forget session close"
     # async cleanupを同期deferからTaskへ逃がすと、scope/process終了前の完了を保証できない。

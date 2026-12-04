@@ -1,9 +1,70 @@
-# 132 bug: SMBClientSession の操作が、途中の再接続の後に古い FileId を新しい接続へ送る
+# 132 bug: SMBClientSession の、要求の無い await を挟む操作が、途中の再接続の後に古い FileId を新しい接続へ送る
 
 起票日: 2026-12-04
+関連: [125-refactor-operation-bodies-copied-across-three-entry-layers.md](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [121-refactor-smbsession-state-collaborators.md](121-refactor-smbsession-state-collaborators.md)
 
 ## 概要
 
-`SMBClientSession` の操作は `await` のたびに actor の `session` と `treeId` を読み直すので、操作の途中で再接続が入ると、古い接続で得た FileId を新しい接続へ送る。
+`SMBClientSession` の操作は、`await` のたびに actor の `session` と `treeId` を読み直す。
+同じ session で `withChangeNotifications(autoReconnect: true)` が動いていて、操作が要求を出していない長い `await` (代表は `withFileLock` の `body()`) の間に再接続が終わると、操作の残りの要求は新しい接続へ行く。
+CREATE と LOCK は古い接続で済んでいるので、古い接続で得た FileId を新しい接続の unlock・CLOSE に載せて送ることになる。
 
-2026-12-04 の responsibility 監査 (forge Minimum+) の発見。本文は反証レビューの後に入れる (採番の確保)。
+要求を続けて出す操作 (stat・readlink など) では、この窓は事実上開かない (下の「窓が開く操作」)。
+
+2026-12-04 の responsibility 監査 (forge Minimum+) の発見。1 体の指摘を、反証の担当が「構造の話ではなく正しさの問題として別に起票すべき」と判定した。
+main はコードの形を確かめた。**実行での再現はしていない** (下の回帰テストが最初の一歩)。
+同日の反証レビュー (opus) が、最初の本文の例 (stat) では発火しないことを指摘し、窓が開く操作を `withFileLock` に絞った。
+
+## 詳細
+
+- `Sources/SMBee/SMBClientSession.swift` の `session` と `treeId` は `private var` で、`performReconnect` が新しい値を代入する
+- `stat(path:)` の本体は `session.createForMetadata(treeId: treeId, ...)` → `session.queryInfo(treeId: treeId, fileId:)` → `session.bestEffortClose(treeId: treeId, fileId:)`。
+  3 回とも actor の property を読むので、`await` の間に `performReconnect` が走ると、2 回目以降は新しい `session` と `treeId` を使う
+- 同じファイルの `await session.` は 106 か所 (2026-12-04 に `grep -c 'await session\.'` で数えた)。操作ごとに何回読み直すかは数えていない
+- 最初に控えて最後まで使う経路もある: `withChangeNotifications` (`watchedSession` / `watchedTreeId` / `watchedGeneration`)・`startKeepAlive` (`let session = session`)・`withTree` (`setupSession`)。同じファイルの中で扱いが分かれている
+- 既にある防御は当たらない: `ensureOpen` が見るのは `isClosed` だけで、`sessionGeneration` を見るのは `reconnect` だけ
+- 再接続を起こすのは `withChangeNotifications(autoReconnect: true)` の経路だけ (`reconnect(expectedGeneration:)` の呼び出し元。監査のエージェントが 1 か所と数えた)
+
+### 窓が開く操作
+
+`performReconnect` は、古い session を閉じ (`closeTransportAndWait(cause: "reconnect_old_session")`)、接続・NEGOTIATE・SESSION_SETUP・TREE_CONNECT の往復を全部終えてから、最後に `session = newSession` を代入する。
+
+- stat のように要求を続けて出す操作は、CREATE の応答の続きがすぐ actor に積まれ、代入より前に古い session を読む。古い session は閉じているので、接続断の error で落ちる (古い session への要求が接続断の error になることは、反証レビューの推定。実装は未確認)
+- `withFileLock` は、CREATE と LOCK の後に利用者の `body()` を待つ。その間は要求を出さないので、再接続が最後まで進める。`body()` が戻った後の unlock と `bestEffortClose` は、新しい `session` と `treeId` を読む
+- ほかに要求の無い await を挟む操作があるかは数えていない (callback を待つ stream 系が候補。`streamRead` は session を 1 回受け取って使い続けるので当たらない)
+
+### 発火条件
+
+`SMBClient.connect` の session で `withChangeNotifications(autoReconnect: true)` を回しながら、同じ session で `withFileLock` を呼ぶ。
+`body()` の実行中に接続が切れ、watch の側が再接続を済ませる。
+`body()` が戻ると、unlock と CLOSE が新しい接続へ古い FileId で出る。古い接続の lock はサーバが接続断で外すので、`body()` の後半は lock なしで走っていたことになるが、`withFileLock` は error を返さない (unlock は `try?`、CLOSE は best-effort)。
+
+起きること (未確認。サーバの応答はサーバごとに違う):
+
+- 多くの場合は `STATUS_FILE_CLOSED` などの error になる。接続断ではないので、呼び出し側の「接続断なら再試行する」分岐に入らない
+- 新しい接続で同じ値の FileId が別の handle に割り当てられていた場合、別のファイルに対する要求になる。WRITE・SET_INFO・CLOSE なら、別の handle への書き込みになる。
+  FileId は 16 byte でサーバが割り当てるので、値が重なる見込みは低い (サーバの割り当て方に依る。未確認)
+
+## 対応方針
+
+1. 回帰テストを先に書いて赤を見る: fake の transport で、`withFileLock` の `body()` の中で watch の再接続を最後まで進め、`body()` の後の unlock と CLOSE がどの transport に出たか・その FileId を assert する。
+   赤にならなければ (別の仕組みが防いでいれば)、その仕組みを本文に書いてこの issue を閉じる
+2. 操作は `(session, treeId)` を最初に 1 回だけ控えて、最後までそれを使う (`withChangeNotifications` と同じ形)。
+   控えた古い session への要求は接続断の error になる。これを呼び出し側に見せる error として固定する。
+   `withFileLock` は、`body()` の間に接続が替わったことを呼び出し側へ返すかも決める (今は unlock の失敗を捨てるので、lock が途中で外れたことが分からない)
+3. 控え忘れを止める: 操作の本体が `session` を直接読めない形にする (例: `withIncarnation { session, treeId in ... }` を通さないと session に届かない)。
+   125 (操作の本体の集約) で本体が 1 か所に寄れば、控える場所も 1 か所になる。125 が遅れるなら、`withFileLock` と、要求の無い await を挟むほかの操作だけ先に直す
+4. 再接続の状態 (`reconnectTask`・`reconnectTaskID`・`reconnectWaiters`・`reconnectCandidate`) の後始末が `finishReconnect`・`cancelReconnectWaiter`・`close` の 3 か所に分かれている (監査の指摘。main は関数の所在だけ確かめた)。
+   2・3 の後に、同期の struct 1 つに寄せるかを見る。寄せる前に、3 経路 (成功・待ち手の取り消し・close との競合) を固定するテストがあるかを、実装をわざと壊して確かめる
+5. `Sources/SMBee` を変えるので、テスト → commit → push → `bin/ci/verify-agent-push`
+
+## 関連ファイル
+
+- `Sources/SMBee/SMBClientSession.swift`: `stat` ほかの操作 / `withChangeNotifications` / `reconnect` / `performReconnect` / `finishReconnect` / `cancelReconnectWaiter`
+- `Tests/SMBeeTests/SMBClientCloseReconnectRaceTests.swift`、`SMBClientCloseReconnectTestSupport.swift`: 再接続のテストが使う fake の transport
+
+## 進捗
+
+- [ ] 回帰テストで赤を確認 (赤にならなければ理由を書いて閉じる)
+- [ ] `withFileLock` と、要求の無い await を挟む操作から直す
+- [ ] 控え忘れを型で止める (125 の後)

@@ -1,9 +1,50 @@
 # 133 refactor: credit window と lease の型が、名前の合わないファイルに同居している
 
 起票日: 2026-12-04
+関連: [131-chore-design-audit-low-findings-and-rejections.md](131-chore-design-audit-low-findings-and-rejections.md) (L7), [121-refactor-smbsession-state-collaborators.md](121-refactor-smbsession-state-collaborators.md)
 
 ## 概要
 
-`SMB2Header.swift` に credit window の actor が、`SMBCleanupPreparation.swift` に独立した 3〜4 群の型が同居している。
+2 つのファイルで、ファイル名と中身が合っていない。
 
-2026-12-04 の responsibility 監査 (forge Minimum+) の発見。本文は反証レビューの後に入れる (採番の確保)。
+- `Sources/SMBee/SMB2Header.swift` (982 行): wire の header の codec (`SMB2Header`・`SMB2Credit`) と、credit window の状態機械 (`SMB2CreditWindowFastState`・`actor SMB2CreditWindow`) が同居している。後ろの約 750 行が credit window
+- `Sources/SMBee/SMBCleanupPreparation.swift`: tree の identity・後片付けの期限・credit の token・操作の lease (`SMBFacadeOwner` 〜 `SMBOperationLeaseHarness`) の 3〜4 群が同居している (監査の 3 体が一致。main は型の所在を読んでいない)
+
+挙動を変えずにファイルを分ける。**今すぐは動かさない** (下の「着手する条件」)。
+
+2026-12-04 の responsibility 監査 (forge Minimum+) の発見。重さの評価は割れた (medium 1・low 2)。
+
+## 詳細
+
+- main が確かめたこと (2026-12-04): `SMB2Header.swift` の型の宣言は 4 つ (`SMB2Header`・`SMB2Credit`・`SMB2CreditWindowFastState`・`SMB2CreditWindow`)。
+  同じファイルに `SMBTreeIdentity` (11 回) と `SMBTreeCreditCancellationToken` (8 回) の名前が出る (`grep -o` で数えた。コメントを含む)。どちらも `SMBCleanupPreparation.swift` で定義された型。`SMBSession`・`SMBCleanup`・`SMBFacade` で始まる名前は 0 件
+- 131 の「攻めて見つからなかった範囲」は「codec・crypto・transport のファイルから session・client への逆向きの依存は grep で 0 件」と書いた。
+  `SMB2Header.swift` をファイル単位で見ると、credit window の部分が tree の identity と credit の取り消しの token の型を参照している。型の単位では credit window は codec ではないので、131 の記述は「codec の型からは 0 件」と読むのが正しい (131 に注記を足す)
+- `scripts/check-code-coverage.sh` の `CRITICAL_FILE_FLOORS` は `SMB2Header.swift=88` をファイル名で持つ。ファイルを分けると、この床が header だけを見るようになる
+
+### 3 問のどれが良くなるか
+
+- 探すコスト: credit の不具合を直すときに header の codec のファイルを開かずに済む。lease を直すときに「CleanupPreparation」という名前から探さずに済む
+- 責務の分離・参照範囲: 型は既に分かれているので、変わらない。複雑性は下がらない
+
+得るものが探すコストだけなので、単独の作業にはしない。
+
+## 着手する条件
+
+次のどれかのときに、同じ作業の最初の commit (挙動を変えない単独の commit) として入れる。
+
+- 131 の L7 (`SMBOperationLeaseHarness` の改名) を行うとき: lease の型を `SMBOperationLease.swift` へ移す
+- credit window の挙動を変えるとき: `SMB2CreditWindow.swift` を新しく作り、`SMB2CreditWindowFastState`・`SMB2CreditWindow` と、`SMBCleanupPreparation.swift` の credit の token を移す。`SMB2Credit` は header の側に残す
+
+## 移すときに同じ commit で行うこと
+
+1. `scripts/check-code-coverage.sh` の `CRITICAL_FILE_FLOORS` に新しいファイルの床を足す。値は移した後の実測で決める
+2. `SMBCleanupPreparationTests.testSourceShapeOperationLifecycleWritesStayInsideTransition` はソースのパス (`Sources/SMBee/SMBCleanupPreparation.swift`) を読む (反証レビューが確かめた)。パスを直す。
+   読む対象を一覧で持つ形にするなら、移した先が対象から外れても緑のまま通らないことを、実装をわざと壊して確かめる
+3. テスト専用の差し込み口 (`SMBCleanupCreditRefundInterleavingPoint` など) は、退行で動く処理と同じ関数に並べたまま移す
+4. docs/coverage.md のファイル名の列
+
+## 進捗
+
+- [x] 131 に注記を足す (逆向きの依存の数え方。2026-12-04)
+- [ ] 着手する条件のどれかが来たら移す

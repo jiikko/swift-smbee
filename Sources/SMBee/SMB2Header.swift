@@ -503,6 +503,10 @@ actor SMB2CreditWindow {
         waiterCountWaiters.count
     }
 
+    var pendingWaiterRequestIdentitiesForTesting: [SMBRequestIdentity?] {
+        waiters.map(\.requestIdentity)
+    }
+
     func setReservationAcquiredHookForTesting(_ hook: (@Sendable (UInt16) async -> Void)?) {
         reservationAcquiredHookForTesting = hook
         fastState.setAcquisitionHookInstalled(hook != nil)

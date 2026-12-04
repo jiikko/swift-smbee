@@ -1415,7 +1415,8 @@ final class SMBClientCloseReconnectRaceTests: XCTestCase {
         try await smbIssue102AwaitWithTimeout("parent close prepares child quarantine before its lease barrier") {
             try await quarantinePrepared.waitForCount(1)
         }
-        let waitersAfterQuarantine = await session.creditWaiterCountForTesting()
+        // The child's TREE_DISCONNECT may already wait for credit here (issue 122).
+        let waitersAfterQuarantine = await session.creditWaiterCountExcludingTreeCleanupForTesting()
         XCTAssertEqual(waitersAfterQuarantine, 0, "the child's queued CREATE is retired before parent close waits")
 
         await session.grantCreditsForTesting(2)

@@ -2439,6 +2439,15 @@ actor SMBSession {
         await creditWindow.pendingWaiterCount
     }
 
+    /// Leaves out the waiters of TREE_DISCONNECT cleanups, which may start reserving credit as
+    /// soon as a Tree's cleanup intent is prepared (issue 122).
+    func creditWaiterCountExcludingTreeCleanupForTesting() async -> Int {
+        // Owners are read after the waiters, so an intent prepared during the await is included.
+        let identities = await creditWindow.pendingWaiterRequestIdentitiesForTesting
+        let cleanupOwners = Set(treeCleanupIntents.values.map(\.owner))
+        return identities.filter { identity in identity.map { !cleanupOwners.contains($0) } ?? true }.count
+    }
+
     func creditBalanceForTesting() async -> UInt32 {
         await creditWindow.balance
     }

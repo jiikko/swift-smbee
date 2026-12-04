@@ -21,6 +21,19 @@ enum SMBCleanupLedgerTransition {
     case terminal
 }
 
+enum SMBTreeLifecycleState: Equatable, Sendable {
+    case quarantined
+    case retired
+    case retiredUnknown
+}
+
+enum SMBTreeLifecycleEvent: Sendable {
+    case beginQuarantine
+    case retire
+    case retireUnknown
+    case forgetRetired
+}
+
 /// The FileId and Tree cleanup ledgers, the Tree lifecycle and the TreeId to Tree identity map of
 /// one SMBSession (issue 121). The FileId ledger was broken twice by writes outside one state machine
 /// (a retirement record dropped, then a sent `.draining` overwritten), so each map is written only by

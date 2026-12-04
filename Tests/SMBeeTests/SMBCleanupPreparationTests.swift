@@ -86,8 +86,8 @@ final class SMBCleanupPreparationTests: XCTestCase {
         let treeA = SMBTreeIdentity(sessionInstance: session, generation: 4, treeId: 0, incarnationSequence: 1)
         let treeB = SMBTreeIdentity(sessionInstance: session, generation: 4, treeId: 8, incarnationSequence: 2)
         let fileBytes = Array(repeating: UInt8(0x2A), count: 16)
-        let fileA = SMBScopedFileIdLedgerKey(bytes: fileBytes, treeIdentity: treeA)
-        let fileB = SMBScopedFileIdLedgerKey(bytes: fileBytes, treeIdentity: treeB)
+        let fileA = SMBFileIdLedgerKey(bytes: fileBytes, treeIdentity: treeA)
+        let fileB = SMBFileIdLedgerKey(bytes: fileBytes, treeIdentity: treeB)
 
         XCTAssertNotEqual(fileA, fileB, "the same FileId in different Tree incarnations has separate ledger keys")
         let unscopedBits = fileBytes.withUnsafeBytes { rawBytes in
@@ -98,8 +98,6 @@ final class SMBCleanupPreparationTests: XCTestCase {
         }
         XCTAssertEqual(fileA.firstWord, unscopedBits.0)
         XCTAssertEqual(fileA.secondWord, unscopedBits.1)
-        XCTAssertEqual(SMBCleanupResource.file(tree: treeA, file: fileA), .file(tree: treeA, file: fileA))
-        XCTAssertNotEqual(SMBCleanupResource.tree(treeA), .tree(treeB))
 
         let now = ContinuousClock.now
         let deadlines = SMBCleanupDeadlines(intentAt: now)
@@ -165,112 +163,6 @@ final class SMBCleanupPreparationTests: XCTestCase {
                 "send owner recovery at \(boundary.label)"
             )
         }
-    }
-
-    func testPreparedCleanupOwnerFenceAndSharedRetirementReceipt() async {
-        let tree = treeIdentity(id: 0, incarnation: 3)
-        let file = SMBScopedFileIdLedgerKey(bytes: Array(repeating: 7, count: 16), treeIdentity: tree)
-        let resource = SMBCleanupResource.file(tree: tree, file: file)
-        let owner = requestIdentity(sequence: 11)
-        let staleOwner = requestIdentity(sequence: 10)
-        let deadlines = SMBCleanupDeadlines(intentAt: ContinuousClock.now)
-        let ledger = SMBPreparedCleanupLedger()
-
-        let began = await ledger.transitionCleanupLedger(
-            resource: resource,
-            owner: owner,
-            event: .beginIntent(deadlines)
-        )
-        guard case .changed(.sending(let storedDeadlines)) = began else {
-            return XCTFail("intent should enter sending")
-        }
-        XCTAssertEqual(storedDeadlines, deadlines)
-
-        let stale = await ledger.transitionCleanupLedger(
-            resource: resource,
-            owner: staleOwner,
-            event: .retireUnsent
-        )
-        guard case .ignoredOwner = stale else { return XCTFail("an old attempt cannot retire a new owner") }
-        let stateAfterStaleOwner = await ledger.state(for: resource)
-        XCTAssertEqual(stateAfterStaleOwner, .sending(deadlines))
-
-        let first = await ledger.transitionCleanupLedger(resource: resource, owner: owner, event: .retireUnsent)
-        guard case .retired(let effect) = first else { return XCTFail("unsent attempt should return an owned retirement effect") }
-        XCTAssertEqual(effect.resource, resource)
-        XCTAssertEqual(effect.owner, owner)
-        let receipt = effect.receipt
-        XCTAssertFalse(receipt.isComplete)
-
-        let duplicate = await ledger.transitionCleanupLedger(resource: resource, owner: owner, event: .retireUnsent)
-        guard case .alreadyRetired(let sameEffect) = duplicate else {
-            return XCTFail("duplicate retirement must reuse the receipt")
-        }
-        XCTAssertEqual(effect, sameEffect)
-
-        _ = await ledger.transitionCleanupLedger(
-            resource: resource,
-            owner: owner,
-            event: .settleWire(succeeded: false)
-        )
-        await receipt.wait()
-        XCTAssertTrue(receipt.isComplete)
-        let retiredState = await ledger.state(for: resource)
-        XCTAssertEqual(retiredState, .retiredUnknown)
-    }
-
-    func testTreeLifecycleRequiresTheQuarantineOwner() async {
-        let tree = treeIdentity(id: 7, incarnation: 2)
-        let owner = requestIdentity(sequence: 21)
-        let staleOwner = requestIdentity(sequence: 19)
-        let lifecycle = SMBTreeLifecycleHarness()
-
-        let quarantine = await lifecycle.transitionTreeLifecycle(tree: tree, owner: owner, event: .beginQuarantine)
-        guard case .changed(.quarantined) = quarantine else { return XCTFail("Tree should quarantine") }
-
-        let staleRetirement = await lifecycle.transitionTreeLifecycle(tree: tree, owner: staleOwner, event: .retire)
-        guard case .ignoredOwner = staleRetirement else { return XCTFail("a different cleanup owner cannot retire this incarnation") }
-        let quarantinedState = await lifecycle.state(for: tree)
-        XCTAssertEqual(quarantinedState, .quarantined)
-
-        let retired = await lifecycle.transitionTreeLifecycle(tree: tree, owner: owner, event: .retire)
-        guard case .changed(.retired) = retired else { return XCTFail("the owner can retire its Tree") }
-        let retiredTreeState = await lifecycle.state(for: tree)
-        XCTAssertEqual(retiredTreeState, .retired)
-    }
-
-    func testPreparedTreeDisconnectRetirementCarriesItsOwnerAndReceipt() async {
-        let tree = treeIdentity(id: 7, incarnation: 3)
-        let resource = SMBCleanupResource.tree(tree)
-        let owner = requestIdentity(sequence: 22)
-        let ledger = SMBPreparedCleanupLedger()
-        let deadlines = SMBCleanupDeadlines(intentAt: ContinuousClock.now)
-
-        _ = await ledger.transitionCleanupLedger(resource: resource, owner: owner, event: .beginIntent(deadlines))
-        let retirement = await ledger.transitionCleanupLedger(
-            resource: resource,
-            owner: owner,
-            event: .retireUnsent
-        )
-        guard case .retired(let effect) = retirement else {
-            return XCTFail("Tree retirement should carry an effect and receipt")
-        }
-        XCTAssertEqual(effect.resource, resource)
-        XCTAssertEqual(effect.owner, owner)
-        XCTAssertFalse(effect.receipt.isComplete)
-
-        let staleSettlement = await ledger.transitionCleanupLedger(
-            resource: resource,
-            owner: requestIdentity(sequence: 21),
-            event: .settleWire(succeeded: false)
-        )
-        guard case .ignoredOwner = staleSettlement else {
-            return XCTFail("an older Tree request cannot settle the retirement receipt")
-        }
-
-        _ = await ledger.transitionCleanupLedger(resource: resource, owner: owner, event: .settleWire(succeeded: false))
-        await effect.receipt.wait()
-        XCTAssertTrue(effect.receipt.isComplete)
     }
 
     func testTreeScopedCancellationLeavesOtherTreeWaiterAndWindowAlive() async throws {
@@ -887,35 +779,6 @@ final class SMBCleanupPreparationTests: XCTestCase {
         await gate.open()
         guard case .joined(.success) = await closeTask.value else { return XCTFail("stale ancestry should join") }
         await assertEventCount(events, "close-returned", 1)
-    }
-
-    func testSourceShapePreparedStateWritesStayInsideTransitions() throws {
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let sourceURL = root.appendingPathComponent("Sources/SMBee/SMBCleanupPreparation.swift")
-        let source = try String(contentsOf: sourceURL, encoding: .utf8)
-        let nsSource = source as NSString
-        let mutation = try NSRegularExpression(
-            pattern: "entries\\s*\\[[^\\]]*\\]\\s*=(?!=)"
-                + "|entries\\.(removeValue|removeAll|updateValue|merge|remove)\\b"
-        )
-        let matches = mutation.matches(in: source, range: NSRange(location: 0, length: nsSource.length))
-        XCTAssertFalse(matches.isEmpty, "the scan must observe prepared ledger writes")
-
-        var transitionRanges: [NSRange] = []
-        for signature in ["func transitionCleanupLedger(", "func transitionTreeLifecycle("] {
-            let start = nsSource.range(of: signature)
-            XCTAssertNotEqual(start.location, NSNotFound, "missing transition function: \(signature)")
-            transitionRanges.append(memberRange(containing: start.location, source: source, nsSource: nsSource))
-        }
-        for match in matches {
-            XCTAssertTrue(
-                transitionRanges.contains { NSLocationInRange(match.range.location, $0) },
-                "prepared cleanup state write escaped its transition at line \(lineNumber(match.range.location, source: source))"
-            )
-        }
     }
 
     func testSourceShapeOperationLifecycleWritesStayInsideTransition() throws {

@@ -1,7 +1,63 @@
 # 155 chore: encapsulation 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
+関連: [152](152-refactor-facade-lease-procedure-assembled-by-callers.md), [153](153-refactor-tree-identity-lazily-registered-on-lookup.md), [154](154-bug-recursive-action-path-mixes-local-and-remote-paths.md), [121](121-refactor-smbsession-state-collaborators.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [128](128-api-operation-timeout-missing-on-smbclient-upload-copy-delete.md), [132](132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [144](144-refactor-smb-name-component-validation-rules-diverge.md)
 
 ## 概要
 
-全数勘定と記録 (2026-12-05 の encapsulation 監査の発見。本文は反証レビューの後に入れる)
+2026-12-05 の encapsulation 監査 (audit skill → forge Minimum+。3 体の調査 + 相互の反証 + 統合) の全数勘定と、個別の issue にしなかった発見・外した候補を記録する。
+監査は 123〜151 を読んだ上で回した。どの発見もコードを読んで導いたもので、実行では再現していない。
+同日の反証レビュー (opus) が 152〜155 を実コードと突き合わせた。152 は本番で届く順序が無いと分かり、bug から refactor に直した。153・154 の未確認の点はコードで確定し、下の記録の条件 2 つを直した。
+
+## 全数勘定
+
+統合の結果は high 0・medium 3・low 8・除外 4・評価の対立 3。
+
+| 発見 | 型 | 行き先 |
+|---|---|---|
+| medium: facade と lease の手順を呼び出し側が組み立てる | E2 | 152 (反証の後、本番で届かないので refactor) |
+| medium: `ensureTreeIdentity` が問い合わせのたびに登録する | E3 | 153 |
+| medium: `SMBRecursiveAction.path` の意味が kind で変わる | E3 | 154 |
+| low: `isClosed` を見た直後に `await` する形の横展開 | E2 | 152 の対応方針 4 |
+| low: facade のテストの設計 (件数の assert・nil の経路) | E2 | 152 の対応方針 1 と下の記録 |
+| low 6 件 | | 下の「記録だけ」 |
+
+## 記録だけ (今は動かさない。着手する条件を書く)
+
+- **`SMBCleanupDeadlines` の期限の判定を呼び出し側が取り出して比べる** (E1)。soft の期限が切れたかの情報源が、時計と `softExpiredCleanupOwners` の集合の 2 つあり、読み手ごとにどちらを見るかが違う (監査のエージェントの読み: 集合か時計・時計だけ・集合だけの 3 通り)。
+  条件: cleanup の期限の扱い (`softExpiredCleanupOwners` か `SMBCleanupDeadlines`) を次に触るとき。121 の候補 2 は完了済みで、この集合を扱っていない。先に「状態 × 読み手」の表を作り、経路で `timedOut` の分類が変わるなら bug として起票し直す。判定を `SMBCleanupDeadlines` のメソッド (`isSoftExpired(at:)` など) に寄せるのは、挙動を変えない単独の commit
+- **`SMBOperationContext` の時計と期限は対なのに、`SMBSession` は期限だけを取り出して自分の時計と比べる** (E1)。本番は両方 `ContinuousClock` で実害が無く、食い違うのはテストで時計を注入したときだけ。
+  条件: 124・128 でこの周辺を触るとき。`SMBOperationContext` に `isExpired(at:)`・`remaining(at:)` を置く。時計が同じことを assert する案は退けた (下)
+- **`SMBLocalUploadSource` は、FileHandle の位置と `initialOffset` の一致を自分で守らない** (E2)。今の呼び出しは 1 か所 (`SMBClientSession` の upload) で、作った後、最初の `nextChunk` より前に必ず seek するので発火しない。
+  条件: 呼び出しを足すとき。init で seek する (init を throws にする) か、handle を private にする
+- **prefix read の上限 (64 MiB) を呼び出し側 2 か所が確かめ、共有の `SMBClient.prefixRead` は確かめない** (E2)。エラーの文が 2 か所で違う。
+  条件: 125 で入口を 1 つにするとき、guard を `prefixRead` の先頭へ移す
+- **`ScopedTree` が子の `SMBClientTreeSession` と同じ session・treeId の写しを持ち、`closeIfMatching`・`prepareCloseIntentIfMatching` の guard が常に真になる** (E4 に近い重複)。
+  条件: 132 の対応方針 4 と同じ commit。消す前に guard を常に偽にする壊し方を当て、落ちるテストがあるかを見る
+- **`SMBShareName`・`SMBPath` の `rawValue` が `public var` で、検証を通った値を代入で変えられる** (E4)。`SMBPath` の init の呼び出しは `Sources`・`Tests` に 0 件で、公開 API もこの型を受けない (監査のエージェントの数え)。
+  条件: 144 を行うとき。setter を絞る前に、型を公開の値として残すか、正規化の関数の置き場に変えるかを決める (反証の担当: 問題は setter ではなく、使われていない公開の型)。
+  codec の `0x10` (2 か所) を `SMBFileAttributes.directory` に替える件は、公開の形を変えずに入れられる。`SMBReparsePoint.kind` を tag からの計算にする件は、`kind` が `public var` なので setter が消える (公開の形が変わる。型の扱いと一緒に決める)
+
+facade のテストの設計の補足: 「close の後に facade と lease が 0 件」の assert は総数を見るだけなので、session ごと捨てる経路では壊しても落ちない可能性がある。152 で経路ごとに期待の件数を書き分ける。
+
+## 外した候補 (再提起するなら、ここに書いた条件を満たすこと)
+
+- **prefix read の長さを値の型 (`SMBPrefixReadLength`) にする**: 呼び出し側が 2 か所では型を足す得が無い。再提起の条件: 上限を確かめる呼び出し側が 3 つ以上になったとき
+- **`SMBSession.init` で、session の時計と期限の時計が同じことを assert する**: 時計は値として比べられず、テストでしか起きない食い違いのために本番に防御を足すことになる
+- **`SMBDirectoryEntry`・`SMBFileStat` が `isDirectory` と `attributes` を両方持つ**: 公開の DTO で、作った後に書き換える箇所が `Sources` に無い。`isDirectory` を計算に変えると `public init` と fixture が変わる
+- **公開 API のパスを `String` から `SMBPath` に変える**: 公開面が大きく変わる。正規化は wire の手前の 1 か所に閉じている
+
+## 評価が割れた点
+
+- `rawValue` の setter を絞るか、型の扱いを先に決めるか: 型の扱いを先に決める (上の記録)
+- 152 の直し方 (tombstone / 登録を 1 回に / 範囲の API / `~Copyable`): 152 の対応方針に並べた。テストで赤を見てから選ぶ
+- `SMBRecursiveAction` に local / remote の enum を足すか: 足さない (154)
+
+## 攻めて見つからなかった範囲
+
+未読のファイルの一覧は統合の出力に含まれていない (run の記録は tmp にあり、残らない)。
+次の encapsulation 監査は、credit window (`SMB2CreditWindow`) と署名鍵・暗号の状態の持ち主を読んだかを最初に確かめること (今回の発見に含まれていない)。
+
+## 進捗
+
+- [ ] 着手する条件が来た項目から、それぞれの issue で扱う (この issue は記録)

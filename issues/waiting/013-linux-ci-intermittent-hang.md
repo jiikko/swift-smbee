@@ -115,6 +115,21 @@ continuation を `pending` に保存するだけで **cancellation handler を�
 注入しないテストを書くと receive continuation が永久 pending になる。既存テストは応答を
 注入しているので現状は発火しないが、次にこの double を使う人が踏む。
 
+## 再発の観測 (2026-12-04、手元の Linux container)
+
+- issue 121 の commit 5 を手元で検証したとき、Linux container の `swift test --skip SMBeeE2ETests`（全件）が 22 分無出力になった。
+  image は `bin/ci/swift-image`、aarch64、Swift 6.2 系。`stdbuf` を通していなかったので、停止したテストは確定できない。
+  最後に出た行は `SMBUnsentRequestActivationTests.testM3CancelledOrdinaryFileIdRequestWaitsForItsWireBeforeClose' passed` の直後で、次のテストの名前の途中で切れていた。
+  通った run の順では、次は `testM3CommitBeforeFileCleanupIntentKeepsCommittedReadWireOwner`。止まったのはそれか、それより後のテストになる
+- 止める前に container の中で `lldb -p <xctest の pid> --batch -o "thread backtrace all"` を取った。
+  thread 1 は `XCTestCase.invokeTest` → `asyncTest` → `awaitUsingExpectation` → `RunLoop.run` の待ち。
+  残りの 3 本は libdispatch の idle（`epoll_pwait` が 1 本、semaphore の timedwait が 2 本）で、Swift の task を実行している thread は無かった。
+  CPU は 1%。lock や semaphore の奪い合いではなく、**async のテストが、resume されない continuation を待っている**形で、上の「分かっているメカニズム」の 1 つ目の候補と合う
+- 同じ木で、`timeout 1500 stdbuf -oL -eL swift test …` にして回し直すと通った（934 件、26 秒）。時間の上限を付けない run は、止まると上限なしに待つ
+- 同じ日の CI（c02a08e の Test）でも、Linux で `testWithTreeHasFiniteHardDeadlineWhenRequestTimeoutIsNil` が落ちた後、10 分の時間切れになった（issue 121 の進捗）。
+  失敗の後に止まる形で、上の 2026-07-29 の `linux-asan` と同じ signature
+- 次に手元で止まったら、`stdbuf -oL` を付けた run の最後の `started` 行で停止テストを確定し、上と同じく lldb でスタックを取る
+
 ## 状態: waiting（再現待ち）
 
 真因は**未確定**のまま。こちらから起こせる観測はアーカイブから取り切ったので、

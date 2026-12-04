@@ -153,7 +153,7 @@ file の遷移だけが `.treeDisconnected` と `.terminal` を先に扱う・`c
 ## 進捗
 
 - [x] 定数時間の比較の検査を本番の `verifyResponseProtection` に向けた（上の「確かめた事実」）
-- [ ] 候補 1（commit 1〜4、5 は任意）
+- [x] 候補 1（commit 1〜5）
   - [x] commit 1「test: 連続する 2 回の暗号化送信で transform の nonce が重ならないことを SMBSession を通して確かめる」（counter を進めないと落ちることを確認）
   - [x] commit 2「refactor: SMBSession の署名・暗号の鍵 8 つを SMBSessionSecurityContext 1 つにまとめる」（Linux unit 923 件 0 failures）
   - [x] commit 3「refactor: 署名・seal・open・応答の検証と nonce の採番を SMBSessionSecurityContext へ移し、鍵を private にする」（Linux unit 929 件 0 failures。比較を `==`・nonce を固定・seal に `Task {` の 3 通りに壊して、狙ったテストが落ちることを確認）。
@@ -172,6 +172,23 @@ file の遷移だけが `.treeDisconnected` と `.terminal` を先に扱う・`c
     Linux では `testWithTreeHasFiniteHardDeadlineWhenRequestTimeoutIsNil` が落ち、その後 10 分の時間切れになった。
     TSan では `testTreeWireBarrierWaitsUntilFinalCreditGrantAcknowledgement` が `CancellationError` で落ちた。
     97b641d から `Sources/` の変更はコメントだけで、5edec2f では通ったので、121 とは関係のない flaky と見ている。再現は試していない
+  - [x] commit 5「refactor: connect の鍵の導出 (dialect の分岐) を SMBSessionSecurityContext.installSessionKeys へ移す」。
+    issue の案の「static」ではなく mutating のメソッドにした。鍵の field は private なので、static で鍵の組を返すと、外から鍵を入れる口が別に要る。
+    `connect` は `installSessionKeys` → `requireEncryptionKeyIfDemanded` → `prepareSigningContext` の順で呼び、順番は変えていない。
+    `SMBSessionSecurityContextTests` に 2 本を足した（3.0.x はサーバが暗号化に対応するときだけ暗号の鍵を作る / 3.1.1 は preauth の hash と cipher の鍵長を使う）。
+    Linux unit 934 件 0 failures。4 通りに壊して、どれも狙ったテストが落ちることを確認した。
+    壊し方は、3.0.x で常に暗号の鍵を作る / 3.1.1 の鍵長を 16 に固定 / 3.1.1 を 3.0.x の分岐で扱う / 3.1.1 で常に暗号の鍵を作る。
+    1 回目の Linux の全件の run は `SMBUnsentRequestActivationTests` の途中で 22 分止まった（013 に記録）。同じ木で回し直すと通った。
+    敵対的レビュー（旧実装 68f33f7 と並べる、read-only 1 本）: 振る舞いの差は見つからなかった。P3 が 2 件で、どちらも記録だけにした。
+    P3: 3.0.x のテストは cipher を指定していない（3.0.x の cipher は AES-128-CCM だけなので実害なし）。
+    P3: 3.0.x で `preauthMessages` を読まないこと、`serverSupportsEncryption` が false のとき既存の鍵を消さないことを、コメントに書いていない（`connect` は鍵の無い状態から呼ぶ。旧実装と同じ挙動）
+  - 817d5d9（commit 5）の `verify-agent-push`: Test / E2E / Performance / Issues の 4 本とも通った。Performance の regression gate は PASS。
+    A/B の差は、read_stream・write_stream の throughput と user CPU のどれも within noise（-3.3%〜+1.8%）。
+    1 回目の Test では macOS の `build-test` が 946 件中 1 件だけ落ちた。
+    落ちたのは `SMBClientCloseReconnectRaceTests.testPublicParentCloseQuarantinesChildBeforeWaitingForItsCreditWaiter` で、
+    「quarantine の準備の合図を受けた直後に credit の待ち手が 0」の assert が 1 を見た。
+    同じ run の Linux・TSan・ASan・coverage では通った。このテストは `connect` を通らない（`installSenderLoopStateForTesting` で session を組む）ので、commit 5 の経路には届かない。
+    落ちた job だけを同じ commit で再実行すると通った。合図と待ち手を外す処理の順序に依存する不安定なテストと見ている。再現は試していない
 - [x] 候補 2（harness のテストを本物へ向け直してから harness を消す）
   - [x] 1 本目「refactor: cleanup の ledger・Tree の lifecycle・TreeId の対応を SMBResourceRetirementLedger へ移し、file と tree の中心の遷移を 1 つにする」。
     5 つの stored property を `SMBResourceRetirementLedger`（`SMBResourceRetirementLedger.swift`）1 つにし、中心の `switch` を `nextAttemptState(after:_:)` 1 つにした。

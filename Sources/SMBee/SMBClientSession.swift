@@ -1236,6 +1236,9 @@ public actor SMBClientSession {
         await progress.finishProgressNotifications()
     }
 
+    /// With `resume: true`, `overwrite` is not used: an existing file is continued after its matching prefix, and a missing
+    /// file is created without overwriting, so the upload fails with ``SMBError/nameCollision(status:operation:)`` if
+    /// another client creates it first.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
     public func upload(
         path: String,

@@ -4,4 +4,78 @@
 
 ## 概要
 
-ci の監査 (2026-12-05) の発見。本文は反証レビューの後に入れる。
+Test workflow の job `swiftlint-analyze` (`bin/ci/lint-analyze`) の所要が、2026-10 の初めの 8〜12 分 (表では 7.7〜12.3 分) から 2026-12-05 の 18〜22 分に伸びた。`timeout-minutes: 30` まで 8 分ほどしか残っていない。
+上限を超えると、コードに問題が無くても Test が赤になり、`bin/ci/verify-agent-push` が通らなくなる。Test workflow の中ではこの job が最長。push の後の待ち全体は Performance の方が長い (2026-12-05 の 2 push で、Test の終了より 6〜9 分遅い)。
+
+ci の監査 (2026-12-05。forge Minimum+。3 体 + クロスレビュー) の発見。3 体が一致した。型は C4 (時間を食っている step)。
+
+## 詳細
+
+### 実測 (gh の API で取った job の開始〜終了。master の成功した Test の run のうち、取得した 60 件の新しい方 6 件と古い方 6 件)
+
+| 日付 | run | 所要 |
+|---|---|---|
+| 2026-10-01 | 36840420621 | 9.1 分 |
+| 2026-10-01 | 36871398309 | 7.7 分 |
+| 2026-10-01 | 36900104293 | 11.2 分 |
+| 2026-10-01 | 36936767905 | 12.3 分 |
+| 2026-10-02 | 36957969253 | 9.2 分 |
+| 2026-10-02 | 37006489498 | 10.9 分 |
+| 2026-12-05 | 47453876948 | 17.6 分 |
+| 2026-12-05 | 47457727272 | 19.2 分 |
+| 2026-12-05 | 47479861526 | 19.9 分 |
+| 2026-12-05 | 47481811494 | 22.3 分 |
+| 2026-12-05 | 47487873643 | 22.2 分 |
+| 2026-12-05 | 47505375809 | 19.6 分 |
+
+- run 47487873643 の step の内訳: `Resolve packages` 30 秒、`Analyze against a clean verbose build` 21 分 30 秒。伸びているのは `bin/ci/lint-analyze` の中。
+- 同じ commit (08a0971) の job のログから、反証レビューが取った内訳: クリーン build 2 分 18 秒、`swiftlint analyze` が始まってから 1 ファイル目の `Analyzing` まで約 3 分、ファイルごとの analyze 13.6 分。大半は analyze の本体。
+- 監査の 3 体は 12 月の最大を 26 分と報告した (自分が取った 6 件の最大は 22.3 分。26 分の run は確かめていない)。
+- 間の 48 件は所要を取っていない。いつ・どの変更で伸びたかは未測定。
+
+### 採用したときの前提との差
+
+[done/083](done/083-ci-swiftlint-analyzer-unused-declaration.md) が analyzer を入れたときの実測は、手元で build 34 秒 + analyze 135 秒、対象は 55 files (`Done analyzing! … in 55 files`)。今の CI のログは `in 139 files` で、`find Sources Tests -name '*.swift' | wc -l` の 139 (2026-12-05) と一致する。前提が変わったときに見直す仕組みは無かった。
+
+### 伸びた理由の仮説 (どれも未確認)
+
+- ファイルの数と行数の増加 (55 → 139)。
+- CI のログ約 39.7 万行のうち `Apple Swift version` の行が約 20 万行、という監査の報告がある。`bin/ci/lint-analyze` は `compile.log` をファイルへ書くので、build の出力ではない。この行は `swiftlint analyze` が始まった後に出ている。`compile.log` の `-v` が、analyze が compiler へ渡す引数に入っている疑い。
+- macOS runner のコア数と、手元との差。
+- build tool plugin (`SwiftLintBuildToolPlugin`) の lint が、クリーン build の中でもう一度走っている分 (build は全体で 2 分強なので、削れるのはその中)。
+
+### 発火条件
+
+所要が 30 分を超えた run。自分が取った最大 (22.3 分) からは 7.7 分、監査の報告の最大 (26 分) からは 4 分。同じ日の 6 run の中でも 17.6〜22.3 分と 5 分近く揺れている。超えると job が取り消され、Test が赤になる。
+
+## 対応方針
+
+**直す前に内訳を測る。** 大きな区切り (build・analyze の前段・ファイルごとの analyze) は既存の run のログの時刻で取れる (上の内訳)。残りは、`Analyzing` の行の時刻の差から target ごと・ファイルごとの所要を取ることと、10 月の run の同じ内訳と比べること。手元でも取り、コア数を控える。
+
+そのうえでの選択肢 (ユーザー判断):
+
+| 案 | 何が起きるか | 失うもの |
+|---|---|---|
+| a. 出力を減らす・重複した lint を外すなど、内訳で分かった無駄を削る | 所要が縮む (量は内訳しだい) | なし (内訳に無駄が無ければ効果も無い) |
+| b. target ごとに job を分ける | 1 job の所要が縮む | クリーン build が job の数だけ増える。`unused_declaration` は複数のファイルを見て判定するので、ファイル単位では分けられない。target で分けても、SMBee の宣言を smbcli・Tests だけが使っている場合に偽の違反になる |
+| c. `timeout-minutes` を延ばす | 上限での赤が遠のく | 所要の伸びに気づくのが遅れる。push の後の待ちは縮まない |
+| d. 依存の build だけを cache で温め、SMBee・smbcli・SMBeeTests だけをクリーンに build する | build の分 (全体で 2 分強) の一部が縮む | `lint-analyze` の「走っていない緑」を落とす検査 (module 名の検査) の前提を保つ確認が要る |
+
+採らない案:
+
+- 「変更したファイルだけ analyze する」: `unused_declaration` は他のファイルからの参照を見るので、対象を絞ると偽の緑になる。
+- 「Swift のファイルが変わった push だけ走らせる」: 監査の集計で、コードを含む push が 90 件に対し docs だけの push は 3 件。省ける run がほとんど無い。
+
+所要の見張り: まず job summary に所要を毎回書くだけにする。「N 分を超えたら warning」は壁時計の閾値で、runner の揺れで日常的に出ると読まれなくなる。分布を見てから決める。
+
+## 関連ファイル
+
+- `.github/workflows/test.yml` (job `swiftlint-analyze`)
+- `bin/ci/lint-analyze`
+- [done/083](done/083-ci-swiftlint-analyzer-unused-declaration.md)
+
+## 進捗
+
+- [ ] 所要の内訳を手元と CI で測る
+- [ ] 間の run の所要を取り、伸びた時期を特定する
+- [ ] 案を決める (ユーザー判断)

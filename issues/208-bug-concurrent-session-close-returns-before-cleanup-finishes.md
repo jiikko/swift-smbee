@@ -4,4 +4,74 @@
 
 ## 概要
 
-isClosed を立ててから closeTask を入れるまでに await があり、その間に来た close() は待たずに戻る。concurrency 監査 (2026-12-05) の発見。本文は反証レビューの後に入れる。
+`SMBClientSession.close(onEvent:)` は `isClosed = true` を立ててから `closeTask` を入れるまでに `await` を挟む。
+その間に来た 2 本目の `close()` は、`closeTask` がまだ nil なので合流できず、`isClosed` の guard で `.returnedWithoutJoining` を出してすぐ戻る。
+`docs/api-stability.md` は「lease の外からの `close()` は、後片付けが終わってから戻る」と約束しているので、契約に反する。
+
+concurrency 監査 (2026-12-05。forge Minimum+) の発見 (型は K1: check-then-act)。3 体が独立に見つけ、互いにコードで確かめた。**実行での再現はしていない**。
+
+これは既に決めた仕様の退行にあたる。[done/102](done/102-task-architecture-review-2026-10-01.md) の表の 17 は「最初の close が共有の close task を持ち、後の close はその完了を待つ。… は最初の await より前」を対応済みにしている。反証レビュー (2026-12-05) が履歴を追ったところ、当時の `close(onEvent:)` は `isClosed = true` の後に await を挟まずに `closeTask` を入れていて、窓は issue 106 Commit 4 の commit (`feat(session): issue 106 Commit 4 — issue 069 M2 の統合 …`) が `registerFacade` と `prepareCloseIntentIfMatching` の await を Task の外に足したときに入った (`git log -S` での確認は反証レビューの報告。自分では打ち直していない)。
+
+## 詳細
+
+### 該当箇所
+
+- `Sources/SMBee/SMBClientSession.swift` の `close(onEvent:)`
+  1. `if let closeTask { … await closeTask.value; return }` (合流の枝)
+  2. `guard !isClosed else { onEvent?(.returnedWithoutJoining); return }`
+  3. `isClosed = true`
+  4. `await closingSession.registerFacade(owner: facadeOwner)` と、子ごとの `await child.child.prepareCloseIntentIfMatching(…)` ← ここで actor が空く
+  5. `let task = Task { … closeFacade … performClose … }`、`closeTask = task`
+- 契約: `docs/api-stability.md` の「Repeated or concurrent `close()` calls on an SMB client session or scoped tree share one cleanup operation. Calls outside an active operation lease return after cleanup finishes」
+
+原因は actor の再入で、別の actor (`SMBSession`・`SMBClientTreeSession`) を await する 4 の間に、2 本目の `close()` が 1〜2 を通る。監査の 1 体は「`SMBSession` が自前の executor を持つから」と理由を書いたが、executor の種類は関係しない (別の actor への await は必ず中断点になる)。
+
+### 発火条件
+
+2 つの Task が同じ `SMBClientSession` の `close()` を、どちらも operation lease の外から呼ぶ。2 本目が、1 本目の 4 の await の間に actor に入ると、後片付け (TREE_DISCONNECT・LOGOFF・transport を閉じる) が終わる前に 2 本目が戻る。
+戻った側が「閉じ終わった」前提で次の処理 (同じサーバへの接続し直し・プロセスの終了・資源の解放の確認) へ進むと、後片付けの途中の状態と重なる。子の tree が多いほど 4 が長くなり、窓が広がる。
+
+### 既存のテスト
+
+`Tests/SMBeeTests/SMBClientCloseReconnectRaceTests.swift` の `testConcurrentSessionCloseWaitsForFirstCleanup` は、TREE_DISCONNECT が送られ、cleanup の sleeper が登録された後に 2 本目を起こすので、この窓を通らない (反証レビューがテストの本体を読んで確かめた)。
+
+### 同じ形のほかの場所
+
+閉じる過程を `isClosed` (Bool) と、後から入る別の値 (`closeTask`・`closeOutcome`・`cleanupIntent`) の 2 つで持ち、間に await を挟む形が 3 か所にある。
+
+- `SMBClientSession.close(onEvent:)` (この issue)
+- `SMBClientTreeSession.closeReporting` (`isClosed = true` の後に await、`closeOutcome` は最後に入る。[210](210-bug-second-tree-close-fails-during-cleanup-intent-preparation.md))
+- `SMBSession.prepareTreeCleanupIntent` (quarantine を始めてから `treeCleanupIntents` に入れるまでに await。ただし await があるのは、その tree に処理中の request があるときだけ。210)
+
+1 か所ずつ分岐を足して直すと、閉じる経路を足すたびに同じ窓が戻る。
+
+## 対応方針
+
+1. 回帰テストを先に置く。2 本目を起こす時点を「4 の最初の await の直後」「子の prepare の中」の 2 点に分け、どちらでも 2 本目が `.joinedExistingCleanup` を出し、1 本目の後片付けが終わるまで戻らないことを assert する。時点は sleep で作らず、テスト用の hook で止める。「子の prepare の中」には既存の `setTreeCleanupIntentPreparedHookForTesting` が使える (子の `prepareTreeCleanupIntent` の末尾で呼ばれ、4 の内側にあたる)。「4 の最初の await の直後」で止める hook は今は無いので足す。`setOperationBarrierEvaluationHookForTesting` は close の worker の中 (`closeTask` が入った後) でしか呼ばれないので、窓の中では使えない。「`closeFacade` の中」も `closeTask` が入った後なので、既存のテストと同じ形になる (反証レビューの指摘)。並行のテストなので 3 回続けて緑を見て、直しを外す変異で赤を見る
+   - 「`isClosed = true` の後、`closeTask` を入れるより先に await がある形」を落とす検査 (source の形のテストか lint) も検討する。done/102 の 17 は、守る検査が無いまま後の commit で崩れた
+2. 直し方 (監査で割れた。**ユーザー判断**):
+
+| 案 | 何が起きるか | 今の挙動から失われるもの・懸念 |
+|---|---|---|
+| A. 4 を `Task` の中へ移し、`isClosed = true` と同じ同期の区間で `closeTask` を入れる (issue 106 Commit 4 の前の形に戻す) | 窓が無くなる | lease の中から呼んだ `close()` が戻った時点で、子の tree の close intent が立っている、という今の順序が崩れる恐れがある (`close()` が戻った後の子の操作を断る前提)。移す前に、`prepareCloseIntentIfMatching` が立てる intent を読む箇所を grep し、順序を固定するテストを先に置く |
+| B. 2 本目を待たせる continuation の一覧を持ち、`closeTask` が入ったら起こす | 4 の順序はそのまま | 2 つの状態の食い違いを待ち合わせで埋める形で、状態が 1 つ増える |
+| C. `isClosed` と `closeTask` を 1 つの状態 (`.open` / `.closing(Task)` / `.closed`) にまとめ、同期で Task を公開する | 状態が 1 つなので、片方だけ立った中間の状態が無くなる。`isClosed` を読む guard (`performReconnect`・`withTree`・監視のループなど) を 1 つの述語に寄せられる | 変更の範囲が広い。A と同じく 4 を Task の中へ入れるなら、順序の懸念も同じ |
+
+   推奨は C を目標にし、順序を固定するテスト (A の懸念) を先に置くこと。tree 側 (210) も同じ形に揃える
+3. wire に出る順序が変わりうるので、smoke も回す
+
+## 関連
+
+- [210-bug-second-tree-close-fails-during-cleanup-intent-preparation.md](210-bug-second-tree-close-fails-during-cleanup-intent-preparation.md): tree 側の同じ形
+- [121-refactor-smbsession-state-collaborators.md](121-refactor-smbsession-state-collaborators.md): `SMBSession` の状態の分割。案 C を tree 側まで広げるなら範囲が重なる
+- [211-chore-concurrency-audit-low-findings-and-rejections.md](211-chore-concurrency-audit-low-findings-and-rejections.md): `close()` が keepalive の Task を待つ件 (未確認の懸念)
+
+## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
+
+崩せなかった主張: 4 が必ず中断点になること、既存のテストが窓を通らないこと、docs の引用。直した記述: テストの時点と hook (窓の中で使えるのは `setTreeCleanupIntentPreparedHookForTesting`)、done/102 の 17 の退行であること、`prepareTreeCleanupIntent` の条件。
+
+## 進捗
+
+- [ ] 回帰テスト (3 つの時点。順序を固定するテストも)
+- [ ] 直し方の決定 (ユーザー判断)
+- [ ] 実装・smoke・CI

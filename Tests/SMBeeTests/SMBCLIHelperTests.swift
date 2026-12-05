@@ -182,7 +182,7 @@ final class SMBCLIHelperTests: SMBeeTestCase {
 
     func testParseTimeValidationErrorsShowTheMessageNotTheParserWrapper() throws {
         XCTAssertThrowsError(try SMBCLI.parseAsRoot(["get", "smb://u@h/s/f", "/tmp/x", "--dry-run"])) { error in
-            XCTAssertEqual(cliErrorMessage(error), "--dry-run requires --recursive")
+            XCTAssertEqual(cliErrorText(error), "Error: --dry-run requires --recursive\n")
             guard let data = try? errorJSONString(error).data(using: .utf8),
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                 return XCTFail("error JSON did not encode")
@@ -191,7 +191,9 @@ final class SMBCLIHelperTests: SMBeeTestCase {
             XCTAssertEqual(object["category"] as? String, "usage")
         }
         let smbError = SMBError.notFound(status: 0xc000_0034, operation: "CREATE")
-        XCTAssertEqual(cliErrorMessage(smbError), String(describing: smbError))
+        XCTAssertEqual(cliErrorText(smbError), "Error: \(smbError)\n")
+        let incomplete = SMBError.recursiveOperationIncomplete(failures: [SMBRecursiveFailure(path: "a", message: "m")])
+        XCTAssertEqual(cliErrorText(incomplete), "Error: recursive operation incomplete\na: m\n")
     }
 
     func testSparseRangesJSONStringUsesStableNumericShape() throws {

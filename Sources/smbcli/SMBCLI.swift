@@ -55,15 +55,16 @@ enum SMBCLIMain {
             writeStandardError("\n")
             return
         }
-        if case let SMBError.recursiveOperationIncomplete(failures) = error {
-            writeStandardError("Error: recursive operation incomplete\n")
-            for failure in failures {
-                writeStandardError("\(failure.path): \(failure.message)\n")
-            }
-            return
-        }
-        writeStandardError("Error: \(cliErrorMessage(error))\n")
+        writeStandardError(cliErrorText(error))
     }
+}
+
+/// The text `smbcli` writes to stderr for a failure when `--json` is not given.
+func cliErrorText(_ error: Error) -> String {
+    if case let SMBError.recursiveOperationIncomplete(failures) = error {
+        return "Error: recursive operation incomplete\n" + failures.map { "\($0.path): \($0.message)\n" }.joined()
+    }
+    return "Error: \(cliErrorMessage(error))\n"
 }
 
 /// A `validate()` failure reaches `main` wrapped by ArgumentParser, whose description is the

@@ -4,4 +4,46 @@
 
 ## 概要
 
-general の監査 (2026-12-05) の発見。本文は反証レビューの後に入れる。
+`Package.swift` は `platforms: [.macOS(.v15)]` を宣言し、README も「macOS 15 以降」と書いている。CI の macOS の job は全部 `macos-26` で、macOS 15 で build・test した記録が無い。
+macOS 26 でだけ使える API や実行時の動作に依っていても、今の検査では分からない。
+
+iOS は `platforms` に宣言が無い。一方で [done/071](done/071-bug-32bit-int-conversion-traps.md) は「consumer（obaket）は macOS / iOS の 64bit のみ」と書いていて、iOS の利用者がいる前提の記録が既にある。宣言と記録が食い違っている。
+
+general の監査 (2026-12-05。forge Minimum+。読んだ木は master の 2a677cb) の発見。3 体が挙げた。重さは割れた (medium と、low の未確認リスク)。
+
+## 詳細
+
+- `Package.swift`: `platforms: [.macOS(.v15)]`。
+- `.github/workflows/*.yml`: `macos-15` の指定は 0 件 (`grep -c 'macos-15'`)。macOS の job は `macos-26`。
+- compile の時点では、deployment target より新しい API を `@available` 無しで使うと error になるので、API の有無は macOS 26 の runner の build でも守られている。守られていないのは、実行時の動作の差 (Swift の runtime は OS に入っているものを使う) と、toolchain が macOS 15 で動くか。
+- 最低バージョンの経緯: [done/106](done/106-feat-unsent-request-retirement-primitive.md) に、2026-10-10 にユーザーが macOS 13 → 15 への引き上げを承認した記録がある (`TaskExecutor` が macOS 15 からの API で、利用側の obaket は macOS 15 以上が前提)。macOS 15 は意図して選んだ下限。
+- iOS: `TaskExecutor` を `Sources/SMBee/SMBSessionExecutor.swift`・`SMBClient.swift`・`SMBLocalTransferHelpers.swift` の 3 つが使う (監査の報告では iOS 18 以降の API)。`platforms` に iOS が無いので、iOS から取り込むと SwiftPM が当てはめる古い最低バージョンで compile され、落ちる見込み (build していない)。
+
+### 発火条件
+
+- macOS 15 の利用者が、macOS 26 では出ない実行時の不具合を踏む (未確認リスク。具体的な不具合は見つかっていない)。
+- iOS の target が SMBee を依存に足したとき。
+
+## 対応方針
+
+確かめることが先。
+
+1. macOS 15: `workflow_dispatch` で 1 回だけ、`macos-15` の runner で今の toolchain (`.swift-version`) が動くかと、`swift test --skip SMBeeE2ETests` が通るかを見る。
+   - 通るなら、schedule か dispatch の job として残すかを決める (push のたびに回す必要は薄い)。
+   - runner に toolchain が無い・入れられないなら、常に赤か skip になる job は置かない。README に「CI は macOS 26。macOS 15 は deployment target として compile を通しているだけ」と書くか、最低バージョンを上げるかを決める (ユーザー判断)。
+2. iOS: done/071 の記述 (利用者は macOS / iOS) が今も正しいかを、親の repo の iOS の target が SMBee を link しているかで確かめる (親の repo の実物は未確認)。
+   - link しているなら、今は `platforms` の宣言なしで build が通っていることになる。どの最低バージョンで通っているかを確かめ、`.iOS(…)` の宣言と iOS 向けの build の検査を足す。宣言が無いことで既に build が落ちているなら bug として扱う。
+   - link していないなら、done/071 の記述は古い。README に対応の範囲 (macOS だけ) を書く。
+
+## 関連ファイル
+
+- `Package.swift`、`README.md`、`.github/workflows/test.yml`
+- `Sources/SMBee/SMBSessionExecutor.swift`、`Sources/SMBee/SMBClient.swift`、`Sources/SMBee/SMBLocalTransferHelpers.swift` (`TaskExecutor`)
+- [done/106](done/106-feat-unsent-request-retirement-primitive.md) (macOS 15 への引き上げの承認)、[done/071](done/071-bug-32bit-int-conversion-traps.md) (利用者は macOS / iOS の 64bit)
+- [232](232-ci-swift-toolchain-version-declared-in-three-places.md) (toolchain のバージョンの持ち方)
+
+## 進捗
+
+- [ ] macos-15 の runner で 1 回回す
+- [ ] iOS から link しているかを確かめる
+- [ ] 結果で方針を決める (ユーザー判断)

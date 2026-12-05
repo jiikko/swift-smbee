@@ -956,7 +956,7 @@ struct Get: AsyncParsableCommand {
     @Flag(help: "Resume partial downloads when possible")
     var resume = false
 
-    @Flag(help: "Show planned recursive actions without modifying destinations")
+    @Flag(help: "Show planned recursive actions without modifying destinations (requires --recursive)")
     var dryRun = false
 
     @Option(help: "Include recursive files matching this glob. Can be repeated")
@@ -986,13 +986,14 @@ struct Get: AsyncParsableCommand {
     @OptionGroup
     var debug: DebugOptions
 
+    func validate() throws {
+        try validateTransferDryRun(dryRun: dryRun, recursive: recursive, verify: verify)
+    }
+
     func run() async throws {
         debug.apply()
         let (endpoint, credential) = try makeEndpointAndCredential(url: source, auth: auth)
         if recursive {
-            if verify != .none && dryRun {
-                throw ValidationError("--verify cannot be used with --dry-run")
-            }
             let verifier = RecursiveTransferVerifier()
             let localDirectory = URL(fileURLWithPath: destination).standardizedFileURL
             let progressWriter = progress ? TransferProgressWriter() : nil
@@ -1132,7 +1133,7 @@ struct Put: AsyncParsableCommand {
     @Flag(help: "Resume partial uploads when possible")
     var resume = false
 
-    @Flag(help: "Show planned recursive actions without modifying destinations")
+    @Flag(help: "Show planned recursive actions without modifying destinations (requires --recursive)")
     var dryRun = false
 
     @Option(help: "Include recursive files matching this glob. Can be repeated")
@@ -1162,13 +1163,14 @@ struct Put: AsyncParsableCommand {
     @OptionGroup
     var debug: DebugOptions
 
+    func validate() throws {
+        try validateTransferDryRun(dryRun: dryRun, recursive: recursive, verify: verify)
+    }
+
     func run() async throws {
         debug.apply()
         let (endpoint, credential) = try makeEndpointAndCredential(url: destination, auth: auth)
         if recursive {
-            if verify != .none && dryRun {
-                throw ValidationError("--verify cannot be used with --dry-run")
-            }
             let verifier = RecursiveTransferVerifier()
             let localDirectory = URL(fileURLWithPath: source).standardizedFileURL
             let progressWriter = progress ? TransferProgressWriter() : nil
@@ -1331,7 +1333,7 @@ struct Copy: AsyncParsableCommand {
     @Flag(help: "Skip recursive items whose destination already exists")
     var skipExisting = false
 
-    @Flag(help: "Show planned recursive actions without modifying destinations")
+    @Flag(help: "Show planned recursive actions without modifying destinations (requires --recursive)")
     var dryRun = false
 
     @Option(help: "Include recursive files matching this glob. Can be repeated")
@@ -1355,15 +1357,16 @@ struct Copy: AsyncParsableCommand {
     @OptionGroup
     var debug: DebugOptions
 
+    func validate() throws {
+        try validateTransferDryRun(dryRun: dryRun, recursive: recursive, verify: verify)
+    }
+
     func run() async throws {
         debug.apply()
         let (from, credential) = try makeEndpointAndCredential(url: source, auth: auth)
         let to = try SMBURLParser.parseReadURL(destination)
         try validateSameShare(source: from, destination: to, commandName: "cp")
         if recursive {
-            if verify != .none && dryRun {
-                throw ValidationError("--verify cannot be used with --dry-run")
-            }
             let verifier = RecursiveTransferVerifier()
             try await transport.withOperationDeadline {
                 try await SMBee.copyDirectory(
@@ -1428,7 +1431,7 @@ struct Remove: AsyncParsableCommand {
     @Flag(help: "Continue recursive deletes after item failures")
     var continueOnError = false
 
-    @Flag(help: "Show planned recursive actions without modifying destinations")
+    @Flag(help: "Show planned deletes without deleting anything")
     var dryRun = false
 
     @Flag(help: "Output a JSON success object")
@@ -1926,6 +1929,19 @@ func validateSameShare(
           source.share == destination.share
     else {
         throw ValidationError("\(commandName) source and destination must use the same user, host, port, and share")
+    }
+}
+
+/// `get` / `put` / `cp` plan only recursive transfers: their single-file branch never reads `--dry-run`,
+/// so accepting it there would transfer (and overwrite) while the user asked for a plan (issue 156).
+/// `rm` is not a caller: its single-path delete honours `--dry-run`.
+func validateTransferDryRun(dryRun: Bool, recursive: Bool, verify: TransferVerifyMode) throws {
+    guard dryRun else { return }
+    guard recursive else {
+        throw ValidationError("--dry-run requires --recursive")
+    }
+    guard verify == .none else {
+        throw ValidationError("--verify cannot be used with --dry-run")
     }
 }
 

@@ -1,7 +1,7 @@
 # 160 bug: download の overwrite: false の仕上げが、one-shot と session で違う
 
 起票日: 2026-12-05
-関連: [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [149](149-bug-linux-replace-item-backup-name-is-fixed-literal.md), [163](163-chore-entry-parity-audit-low-findings-and-rejections.md)
+関連: [125](../125-refactor-operation-bodies-copied-across-three-entry-layers.md), [149](../149-bug-linux-replace-item-backup-name-is-fixed-literal.md), [163](../163-chore-entry-parity-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -35,7 +35,7 @@ session の download を `overwrite: false` で呼び、転送の間に別のプ
   commit `test: atomic のディレクトリの download も overwrite: false なら既にある宛先を残す (issue 160)`: `testDownloadDirectoryAtomicWithoutOverwriteKeepsExistingDestination`。
   変異 (`downloadDirectory` の `smbInstallDownloadedItem` に `overwrite: true`) は最初の XCTFail で red。成功のテストの台本は `twoFileDirectoryDownloadTransports` に寄せた。
   反証レビュー (opus) は壊せなかった (`downloadDirectory` には staging の前の存在の検査が無いので、error は仕上げの関数からしか出ない)。記録: 2 本のファイルの transport が使い切られたことは見ていない
-- [ ] 872cc60 の verify-agent-push
+- [x] 872cc60 の verify-agent-push (rc=0、2026-12-06)
 
 ## 結果 (2026-12-05)
 

@@ -42,3 +42,5 @@ main が確かめたこと: `Sources/smbcli/BatchCommands.swift` の enumerator 
 
 - [ ] 隠しファイルの扱いの判断
 - [ ] 走査を 1 つにする
+
+- 2026-12-06: 162 は done (872cc60 の verify rc=0)。この issue は open のまま

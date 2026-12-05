@@ -1,7 +1,7 @@
 # 162 bug: smbcli mput の再帰でない走査だけが symlink を辿って中身を送る
 
 起票日: 2026-12-05
-関連: [141](141-design-local-recursive-walk-differs-between-put-and-mput.md), [done/028](done/028-security-recursive-upload-may-follow-local-symlinks.md), [163](163-chore-entry-parity-audit-low-findings-and-rejections.md)
+関連: [141](../141-design-local-recursive-walk-differs-between-put-and-mput.md), [done/028](028-security-recursive-upload-may-follow-local-symlinks.md), [163](../163-chore-entry-parity-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -35,7 +35,7 @@ CLI だけの変更。smoke は要らない。
 ## 進捗
 
 - [x] 修正とテスト (最小の対応。141 の走査の統合は 141 に残す。ユーザーのキューの指示 2026-12-05)
-- [ ] 872cc60 の verify-agent-push
+- [x] 872cc60 の verify-agent-push (rc=0、2026-12-06)
 
 ## 結果 (2026-12-05)
 

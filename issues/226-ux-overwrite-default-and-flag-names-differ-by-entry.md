@@ -40,7 +40,7 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。3 体が一致した。利�
 - [225-bug-recursive-resume-overwrites-despite-no-overwrite.md](225-bug-recursive-resume-overwrites-despite-no-overwrite.md)
 - [163-chore-entry-parity-audit-low-findings-and-rejections.md](163-chore-entry-parity-audit-low-findings-and-rejections.md)
 - [140-bug-smbcli-mput-no-overwrite-existence-check-diverges-from-library.md](140-bug-smbcli-mput-no-overwrite-existence-check-diverges-from-library.md)
-- [160-bug-download-overwrite-false-differs-between-one-shot-and-session.md](160-bug-download-overwrite-false-differs-between-one-shot-and-session.md)
+- [160-bug-download-overwrite-false-differs-between-one-shot-and-session.md](done/160-bug-download-overwrite-false-differs-between-one-shot-and-session.md)
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 
@@ -49,3 +49,5 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。3 体が一致した。利�
 ## 進捗
 
 - [ ] 案の決定 (ユーザー判断)
+
+- 2026-12-06: 160 は done (ディレクトリの download も overwrite: false で既にある宛先を残す)。旗の名前と省略時の挙動の違いはこの issue で継続

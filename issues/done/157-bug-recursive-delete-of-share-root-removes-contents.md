@@ -1,7 +1,7 @@
 # 157 bug: 再帰の delete に share の root (空の path) を渡すと、どの入口も断らずに中身を消しにいく
 
 起票日: 2026-12-05
-関連: [158](../158-bug-recursive-delete-directory-detection-lives-in-cli.md), [163](../163-chore-entry-parity-audit-low-findings-and-rejections.md)
+関連: [158](158-bug-recursive-delete-directory-detection-lives-in-cli.md), [163](../163-chore-entry-parity-audit-low-findings-and-rejections.md)
 
 ## 概要
 

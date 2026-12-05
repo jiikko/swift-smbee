@@ -1,7 +1,7 @@
 # 249 bug: 空でない directory の再帰でない delete が、何も消さずに成功を返す
 
 起票日: 2026-12-06
-関連: [158](158-bug-recursive-delete-directory-detection-lives-in-cli.md)
+関連: [158](done/158-bug-recursive-delete-directory-detection-lives-in-cli.md)
 
 ## 概要
 
@@ -76,3 +76,5 @@ master の `deleteRecursively` は、子の削除が `continueOnError` で記録
   方針 2 が別の open で誤る件 (P2)・Samba が delete-on-close を付けない第 3 の形 (P2。記憶による未照合の材料として「未確認のこと」へ)・観測が 158 の worktree のコードによること (P3)・
   CLOSE の間接の証拠 (P3)・codec が無いこと (P3)・方針 1 / 3 の往復と後始末 (P3)・docs はどの方針でも直す (P3)・smoke が捕まえない (P3)・仕様の条番号は未照合 (P3)
 - 反証できなかった: 経路 (`deleteNonRecursive` が消えたかを確かめない)・CREATE の flags・開き直し・`close` の throw・`SMBError.directoryNotEmpty` の実在・「directory は消えていない」 (同じパスへの後の列挙の open が通り、`STATUS_DELETE_PENDING` も無い)・まだ直っていないこと
+
+- 2026-12-06: 158 は done (再帰の delete の種類の判断)。この issue (再帰でない delete が消えたかを確かめない) は継続

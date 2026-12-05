@@ -23,6 +23,10 @@ main が `grep -n dryRun Sources/smbcli/SMBCLI.swift` と `Get.run` の再帰で
 
 `-r` が無いと読まれない option はほかにもある (監査のエージェントの読み): `--include`・`--exclude`・`--skip-existing`・`--continue-on-error`。これらは無視されても書き込みの結果を増やさない (転送されるファイルは指定した 1 つ) ので、重さは `--dry-run` と違う。
 
+## 決定 (2026-12-05 ユーザー)
+
+- 案 A (`-r` が無いのに `--dry-run` があれば ValidationError で断る) を採る
+
 ## 対応方針
 
 直し方は 2 つあり、ユーザーの判断が要る。

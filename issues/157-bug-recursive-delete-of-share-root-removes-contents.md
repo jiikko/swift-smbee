@@ -29,6 +29,10 @@ main が `deleteRecursively` の本体 (path の検査が depth と名前だけ)
 ライブラリでは `SMBee.delete(… path: "", directory: true, recursive: true)`。
 利用者が頼んだとおりの動作とも読めるので、bug か仕様かはユーザーの判断が要る (下)。
 
+## 決定 (2026-12-05 ユーザー)
+
+- 案 A (ライブラリの `deleteRecursively` の頭で、空の path の再帰の delete を断る) を採る
+
 ## 対応方針
 
 1. container の Samba で 1 回再現し、最後の root の delete の status を記録する

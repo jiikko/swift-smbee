@@ -111,3 +111,7 @@ done/021 の対応方針 2 は「signing key 確立後の平文応答は、**少
 - 164・165 の進捗と 201 の本文の反証レビュー (opus 1 体・read-only): 指摘 8 件 (P2 2・P3 6) を全部コードで確かめて直した
   (VALIDATE_NEGOTIATE の IOCTL が ENCRYPT_DATA で平文になる例外・使われない policy の正確な経路・`isAnonymous` を立てると匿名ログオンになる・
   包み直した数・§3.3.4.1.1 の未照合)。却下 0
+- CI (2026-12-05、commit「fix(security): 資格情報つきの guest / null を全 dialect で断り、署名した要求の応答に署名を求める (issue 164・165)」を含む tip 49b829a):
+  `bin/ci/verify-agent-push` が rc=0。Test・E2E・Performance が成功し、resource の regression gate は PASS (同じ runner で 20 組を交互に測り、
+  基準は commit「perf(test): resource benchmark の応答に署名を付け、read を 8 MiB × 40 iteration にする (issue 165 の準備)」)。
+  read_stream の throughput は今回 565.9 MiB/s・基準 552.9 MiB/s、write_stream は 340.5・336.9 MiB/s で、どちらも揺れの範囲

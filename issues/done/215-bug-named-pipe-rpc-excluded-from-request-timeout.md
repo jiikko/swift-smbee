@@ -1,7 +1,7 @@
 # 215 bug: named pipe の RPC の応答待ちが requestTimeout の対象から外れていて、listShares / lookupSIDs が戻らないことがある
 
 起票日: 2026-12-05
-関連: [124-bug-one-shot-api-has-no-request-timeout.md](done/124-bug-one-shot-api-has-no-request-timeout.md)
+関連: [124-bug-one-shot-api-has-no-request-timeout.md](124-bug-one-shot-api-has-no-request-timeout.md)
 
 ## 概要
 
@@ -74,4 +74,4 @@ STATUS_PENDING の interim の応答を受けても上限は延びない (期限
 - [x] smoke E2E (2026-12-05): この Mac は XCTest が無く `bin/e2e/smoke-all` が走らないので、Linux の container から Samba の container へ `SMBeeE2ETests` を回した: SMB 3.0.2 encrypted-required で 15 本 (skip 2 本は guest と 4GiB でこの変更と無関係)、SMB 3.1.1 signing で 4 本、全部緑。
   SMB 3.1.1 のログに FSCTL_PIPE_TRANSCEIVE の要求が 4 つ (srvsvc の NetShareEnumAll 1・lsarpc の OpenPolicy2 / LookupSids / Close 3) 出て、`LsarClose failed` の行は無い (実サーバに対して RPC の全段が timer を張ったまま通った)。
   lint-analyze はこの Mac で XCTest を解決できずテスト target を build できない (`unable to resolve module dependency: 'XCTest'`) ので、CI の swiftlint-analyze に任せた
-- [ ] verify-agent-push
+- [x] verify-agent-push: `bin/ci/verify-agent-push 08a09715ad972c5c037a32b9414eb4d956123f74` が rc=0 (2026-12-05。Test / E2E / Performance / Issues がすべて success。Performance の run 47505375827)

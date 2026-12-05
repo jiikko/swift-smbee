@@ -1321,12 +1321,14 @@ public actor SMBClientSession {
     /// closes that handle before it propagates, since the caller only closes the handle this returns (issue 170).
     /// QUERY_INFO's `notFound` fails the upload instead of creating the file again: the handle is open,
     /// so the status does not mean the file is missing, and an overwrite would truncate it.
+    /// A missing file is created with FILE_CREATE: if another client creates it between the two CREATEs, the upload
+    /// fails with a name collision instead of truncating that file.
     private func openForUploadResume(path: String) async throws -> (fileId: [UInt8], remoteSize: UInt64) {
         let fileId: [UInt8]
         do {
             fileId = try await session.create(treeId: treeId, request: .uploadResume(path: path))
         } catch SMBError.notFound {
-            return (try await session.create(treeId: treeId, request: .upload(path: path, overwrite: true)), 0)
+            return (try await session.create(treeId: treeId, request: .upload(path: path, overwrite: false)), 0)
         }
         do {
             return (fileId, try await session.queryInfo(treeId: treeId, fileId: fileId).size)

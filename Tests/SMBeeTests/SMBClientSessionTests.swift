@@ -992,6 +992,40 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         }
     }
 
+    /// A resume upload to a missing file creates it with FILE_CREATE and writes from offset 0, so a file another client
+    /// creates between the two CREATEs is refused rather than truncated (issue 170).
+    func testClientSessionUploadResumeCreatesAMissingFileWithoutOverwriting() async throws {
+        let fileId = hexBytes("ffeeddccbbaa99887766554433221100")
+        let inbound = try framed([
+            try smb2StatusResponse(status: SMB2Status.objectNameNotFound, command: SMB2Commands.create, messageId: 0, treeId: 0x3344),
+            try smb2CreateResponse(fileId: fileId, messageId: 1, treeId: 0x3344),
+            try smb2WriteResponse(count: 11, messageId: 2, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 3, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 4, treeId: 0x3344)
+        ])
+        let transport = InMemoryTransport(inbound: inbound)
+        let session = SMBSession(
+            host: "server", port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
+        )
+        let clientSession = SMBClientSession(session: session, treeId: 0x3344)
+        let fileURL = try writeTemporaryFile(bytes: Array("hello world".utf8))
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        try await clientSession.upload(path: "file.bin", fileURL: fileURL, overwrite: true, resume: true)
+
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(requests.map { try? SMB2Header.decode($0).command }, [
+            SMB2Commands.create, SMB2Commands.create, SMB2Commands.write, SMB2Commands.flush, SMB2Commands.close
+        ])
+        XCTAssertEqual(readUInt32LE(requests[0], at: 100), 0x0000_0001, "the first CREATE opens the existing file")
+        XCTAssertEqual(readUInt32LE(requests[1], at: 100), 0x0000_0002, "the missing file is created with FILE_CREATE")
+        XCTAssertEqual(readUInt64LE(requests[2], at: 72), 0)
+        XCTAssertEqual(try writePayload(from: requests[2]), Array("hello world".utf8))
+    }
+
     func testClientSessionStreamingUploadRejectsLocalSourceMutation() async throws {
         let fileId = hexBytes("00112233445566778899aabbccddeeff")
         let payload = Array(repeating: UInt8(0x41), count: 65_537)

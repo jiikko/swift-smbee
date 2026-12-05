@@ -64,7 +64,6 @@ enum SMBRequestTimeoutPolicy: Sendable {
     enum Exclusion: Sendable {
         case longPoll
         case blockingLock
-        case namedPipeReadOrTransceive
     }
 
     case eligible
@@ -1093,8 +1092,7 @@ actor SMBSession {
             treeId: treeId,
             fileId: fileId,
             offset: offset,
-            length: length,
-            requestTimeoutPolicy: .eligible
+            length: length
         )).data
     }
 
@@ -1105,22 +1103,6 @@ actor SMBSession {
         fileId: [UInt8],
         offset: UInt64,
         length: UInt64
-    ) async throws -> (data: [UInt8], requestedLength: UInt32) {
-        try await readChunkReportingRequestedLength(
-            treeId: treeId,
-            fileId: fileId,
-            offset: offset,
-            length: length,
-            requestTimeoutPolicy: .eligible
-        )
-    }
-
-    private func readChunkReportingRequestedLength(
-        treeId: UInt32,
-        fileId: [UInt8],
-        offset: UInt64,
-        length: UInt64,
-        requestTimeoutPolicy: SMBRequestTimeoutPolicy
     ) async throws -> (data: [UInt8], requestedLength: UInt32) {
         guard length > 0 else { return ([], 0) }
         try Task.checkCancellation()
@@ -1156,7 +1138,6 @@ actor SMBSession {
             let response = try await signedWireTransaction(
                 packet: packet,
                 responseLabel: "READ response",
-                requestTimeoutPolicy: requestTimeoutPolicy,
                 creditReservation: reservation,
                 requestIdentity: requestIdentity
             )
@@ -1186,13 +1167,7 @@ actor SMBSession {
         fileId: [UInt8],
         length: UInt64
     ) async throws -> [UInt8] {
-        try await readChunkReportingRequestedLength(
-            treeId: treeId,
-            fileId: fileId,
-            offset: 0,
-            length: length,
-            requestTimeoutPolicy: .excluded(.namedPipeReadOrTransceive)
-        ).data
+        try await readChunk(treeId: treeId, fileId: fileId, offset: 0, length: length)
     }
 
     func write(
@@ -1365,8 +1340,7 @@ actor SMBSession {
         debugDump("IOCTL FSCTL_PIPE_TRANSCEIVE request", packet)
         let response = try await signedWireTransaction(
             packet: packet,
-            responseLabel: "IOCTL FSCTL_PIPE_TRANSCEIVE response",
-            requestTimeoutPolicy: .excluded(.namedPipeReadOrTransceive)
+            responseLabel: "IOCTL FSCTL_PIPE_TRANSCEIVE response"
         )
         let decoded = try SMB2Ioctl.decodeResponseWithStatus(
             response,
@@ -8016,7 +7990,7 @@ actor SMBSession {
         )
     }
 
-    private func debugLine(_ message: String) {
+    func debugLine(_ message: String) {
         debugLogger.line(message)
     }
 

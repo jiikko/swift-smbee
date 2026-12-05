@@ -2672,6 +2672,28 @@ extension SMBeeTestHelpers {
         return response
     }
 
+    /// A DCE/RPC bind_ack PDU that accepts one presentation context with the NDR transfer syntax.
+    func dcerpcBindAck(secondaryAddress: [UInt8] = [], resultCount: UInt8 = 1, result: UInt16 = 0) -> [UInt8] {
+        var ack: [UInt8] = [
+            0x05, 0x00, DCERPC.pduTypeBindAck, 0x03,
+            0x10, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00,
+            0x01, 0x00, 0x00, 0x00
+        ]
+        ack.append(contentsOf: [0xb8, 0x10, 0xb8, 0x10, 0x00, 0x00, 0x00, 0x00])
+        ack.append(contentsOf: [UInt8(secondaryAddress.count & 0xff), UInt8(secondaryAddress.count >> 8)])
+        ack.append(contentsOf: secondaryAddress)
+        while ack.count % 4 != 0 {
+            ack.append(0)
+        }
+        ack.append(contentsOf: [resultCount, 0x00, 0x00, 0x00])
+        ack.append(contentsOf: [UInt8(result & 0xff), UInt8(result >> 8), 0x00, 0x00])
+        ack.append(contentsOf: hexBytes("045d888aeb1cc9119fe808002b104860"))
+        ack.append(contentsOf: [0x02, 0x00, 0x00, 0x00])
+        writeUInt16LE(UInt16(ack.count), to: &ack, at: 8)
+        return ack
+    }
+
     func makeShareEnumStub(_ entries: [(name: String, type: UInt32, comment: String)]) -> [UInt8] {
         var stub: [UInt8] = []
         appendUInt32LE(1, to: &stub)

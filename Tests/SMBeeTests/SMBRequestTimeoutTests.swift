@@ -206,20 +206,19 @@ final class SMBRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(transport.closeCount, 1)
     }
 
-    func testNamedPipeFragmentFollowUpReadDoesNotStartRequestTimeout() async throws {
+    /// Issue 215: the TRANSCEIVE of a named-pipe RPC and the READ that fetches the rest of a
+    /// fragmented response are bounded like any other request. The success path of the same
+    /// exchange is `SMBRPCCodecTests.testPipeTransceiveContinuesAfterBufferOverflowUntilLastDCEFragment`.
+    func testNamedPipeFragmentFollowUpReadStartsAndFiresRequestTimeout() async throws {
         let fileId = hexBytes("00112233445566778899aabbccddeeff")
         let stub = makeShareEnumStub([("public", 0, "Public share")])
-        let split = stub.count / 2
         let firstFragment = try dcerpcResponsePDU(
-            stub: Array(stub[..<split]),
+            stub: Array(stub[..<(stub.count / 2)]),
             flags: DCERPC.pfcFirstFrag
-        )
-        let lastFragment = try dcerpcResponsePDU(
-            stub: Array(stub[split...]),
-            flags: DCERPC.pfcLastFrag
         )
         let transport = ControlledReceiveTransport()
         let sleeper = RequestTimeoutSleeperGate()
+        let clock = SMBActivationTestClock()
         let session = SMBSession(
             host: "server",
             port: 445,
@@ -227,8 +226,10 @@ final class SMBRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
             transport: SMBResponseSigningTransport(transport),
             signingKey: testSessionSigningKey,
             requestTimeout: .milliseconds(100),
+            sessionTime: clock.source,
             requestTimeoutSleeper: { try await sleeper.sleep(for: $0) }
         )
+        defer { sleeper.reset() }
         let transceive = Task {
             try await session.pipeTransceive(
                 treeId: 0x3344,
@@ -240,9 +241,14 @@ final class SMBRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
         defer { transceive.cancel() }
 
         try await waitForOutboundFrameCount(1, transport: transport)
-        let ioctlRequest = try XCTUnwrap(try unframed(transport.outbound).first)
-        let ioctlHeader = try SMB2Header.decode(ioctlRequest)
+        let ioctlHeader = try SMB2Header.decode(try XCTUnwrap(try unframed(transport.outbound).first))
         XCTAssertEqual(ioctlHeader.command, SMB2Commands.ioctl)
+        try await awaitWithTimeout("named-pipe TRANSCEIVE timeout installation") {
+            while sleeper.callCount < 1 {
+                try Task.checkCancellation()
+                await Task.yield()
+            }
+        }
         transport.enqueueInbound(try framed([
             smb2IoctlResponse(
                 output: firstFragment,
@@ -254,27 +260,30 @@ final class SMBRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
         ]))
 
         try await waitForOutboundFrameCount(2, transport: transport)
-        try await awaitWithTimeout("named-pipe follow-up READ sent barrier") {
-            while await session.requestSentCountForTesting() < 2 {
+        // The answered TRANSCEIVE's timer is cancelled, so the only pending sleep is the READ's.
+        try await awaitWithTimeout("named-pipe follow-up READ timeout installation") {
+            while await session.requestSentCountForTesting() < 2 || sleeper.callCount < 2 || sleeper.pendingCount != 1 {
                 try Task.checkCancellation()
                 await Task.yield()
             }
         }
-        let requests = try unframed(transport.outbound)
-        let readHeader = try SMB2Header.decode(requests[1])
+        let readHeader = try SMB2Header.decode(try unframed(transport.outbound)[1])
         XCTAssertEqual(readHeader.command, SMB2Commands.read)
         let timersAfterReadSend = await session.requestTimeoutTaskCountForTesting()
-        XCTAssertEqual(timersAfterReadSend, 0)
-        XCTAssertEqual(sleeper.callCount, 0)
+        XCTAssertEqual(timersAfterReadSend, 1)
 
-        transport.enqueueInbound(try framed([
-            smb2ReadResponse(lastFragment, messageId: readHeader.messageId, treeId: 0x3344)
-        ]))
-        let response = try await awaitWithTimeout("named-pipe fragmented response") {
-            try await transceive.value
+        clock.advance(by: .milliseconds(100), resumeDueSleeps: false)
+        sleeper.fireNext()
+        do {
+            _ = try await awaitWithTimeout("named-pipe follow-up READ request timeout") {
+                try await transceive.value
+            }
+            XCTFail("silent named-pipe follow-up READ unexpectedly completed")
+        } catch SMBTransportError.timedOut {
+        } catch {
+            XCTFail("expected timedOut, got \(error)")
         }
-        XCTAssertEqual(response, firstFragment + lastFragment)
-        XCTAssertEqual(sleeper.callCount, 0)
+        XCTAssertEqual(transport.closeCount, 1)
     }
 
     func testSentRequestTimeoutIsSessionFatalAndDrainsPendingAndCreditWaiters() async throws {
@@ -531,7 +540,7 @@ final class SMBRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
         }
     }
 
-    func testBlockingLockAndNamedPipeTransactionsDoNotStartRequestTimeout() async throws {
+    func testBlockingLockDoesNotStartRequestTimeout() async throws {
         let fileId = hexBytes("00112233445566778899aabbccddeeff")
         let transport = ControlledReceiveTransport()
         let sleeper = RequestTimeoutSleeperGate()
@@ -541,7 +550,6 @@ final class SMBRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
             credential: SMBCredential(username: "user", password: "pass"),
             transport: SMBResponseSigningTransport(transport),
             signingKey: testSessionSigningKey,
-            initialCredits: 2,
             requestTimeout: .milliseconds(100),
             requestTimeoutSleeper: { try await sleeper.sleep(for: $0) }
         )
@@ -552,40 +560,27 @@ final class SMBRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
                 elements: [.lock(offset: 0, length: 1, shared: false, failImmediately: false)]
             )
         }
-        let pipeIO = Task {
-            try await session.pipeTransceive(
-                treeId: 0x3344,
-                fileId: fileId,
-                input: [UInt8](repeating: 0, count: 16)
-            )
-        }
-        defer {
-            blockingLock.cancel()
-            pipeIO.cancel()
-        }
+        defer { blockingLock.cancel() }
 
-        try await waitForOutboundFrameCount(2, transport: transport)
-        try await awaitWithTimeout("timeout-exempt requests sent barrier") {
-            while await session.requestSentCountForTesting() < 2 {
+        try await waitForOutboundFrameCount(1, transport: transport)
+        try await awaitWithTimeout("timeout-exempt blocking LOCK sent barrier") {
+            while await session.requestSentCountForTesting() < 1 {
                 try Task.checkCancellation()
                 await Task.yield()
             }
         }
-        let requests = try unframed(transport.outbound)
-        let requestHeaders = try requests.map(SMB2Header.decode)
-        XCTAssertEqual(Set(requestHeaders.map(\.command)), [SMB2Commands.lock, SMB2Commands.ioctl])
-        let timersBeforeWait = await session.requestTimeoutTaskCountForTesting()
-        XCTAssertEqual(timersBeforeWait, 0)
-        let pendingAfterWait = await session.pendingCountForTesting()
-        let timersAfterWait = await session.requestTimeoutTaskCountForTesting()
-        XCTAssertEqual(pendingAfterWait, 2)
-        XCTAssertEqual(timersAfterWait, 0)
+        let request = try XCTUnwrap(try unframed(transport.outbound).first)
+        let requestHeader = try SMB2Header.decode(request)
+        XCTAssertEqual(requestHeader.command, SMB2Commands.lock)
+        let pendingAfterSend = await session.pendingCountForTesting()
+        let timersAfterSend = await session.requestTimeoutTaskCountForTesting()
+        XCTAssertEqual(pendingAfterSend, 1)
+        XCTAssertEqual(timersAfterSend, 0)
         XCTAssertEqual(sleeper.callCount, 0)
         XCTAssertEqual(transport.closeCount, 0)
 
         blockingLock.cancel()
-        pipeIO.cancel()
-        try await waitForOutboundFrameCount(4, transport: transport)
+        try await waitForOutboundFrameCount(2, transport: transport)
         do {
             try await awaitWithTimeout("cancel timeout-exempt blocking LOCK") {
                 try await blockingLock.value
@@ -593,22 +588,15 @@ final class SMBRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
             XCTFail("cancelled LOCK unexpectedly completed")
         } catch is CancellationError {
         }
-        do {
-            _ = try await awaitWithTimeout("cancel timeout-exempt named-pipe I/O") {
-                try await pipeIO.value
-            }
-            XCTFail("cancelled named-pipe I/O unexpectedly completed")
-        } catch is CancellationError {
-        }
-        transport.enqueueInbound(try framed(requestHeaders.map { header in
+        transport.enqueueInbound(try framed([
             try smb2StatusResponse(
                 status: SMB2Status.cancelled,
-                command: header.command,
-                messageId: header.messageId,
-                treeId: header.treeId
+                command: requestHeader.command,
+                messageId: requestHeader.messageId,
+                treeId: requestHeader.treeId
             )
-        }))
-        try await awaitWithTimeout("timeout-exempt cancellation responses") {
+        ]))
+        try await awaitWithTimeout("timeout-exempt cancellation response") {
             while await session.pendingCountForTesting() != 0 {
                 try Task.checkCancellation()
                 await Task.yield()

@@ -192,7 +192,8 @@ public actor SMBClientSession {
             securityPolicy: info.securityPolicy,
             requestTimeout: info.requestTimeout,
             sessionTime: .production(),
-            requestTimeoutSleeper: info.requestTimeoutSleeper
+            requestTimeoutSleeper: info.requestTimeoutSleeper,
+            debugLogger: .environment
         )
         reconnectCandidate = (taskID, newSession)
         do {

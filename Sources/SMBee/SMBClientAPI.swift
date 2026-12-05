@@ -164,9 +164,9 @@ public enum SMBClient {
     /// エラーが出ないため上位のリトライも発火しない)。smbclient / macOS SMBX も
     /// request timeout を持つ。opt-in (nil 既定) は呼び忘れた consumer が全員この罠を
     /// 踏むため、**既定で有効**にする。無効化したい caller は明示的に
-    /// `requestTimeout: nil` を渡す。long-poll 系 (change notify / blocking lock /
-    /// named-pipe read) は `SMBRequestTimeoutPolicy` の除外により timer 対象外なので、
-    /// この値を上げる必要はない。60s は 1 READ/WRITE 応答 (数 MiB frame) が低速回線でも
+    /// `requestTimeout: nil` を渡す。long-poll 系 (change notify / blocking lock) は
+    /// `SMBRequestTimeoutPolicy` の除外により timer 対象外なので、この値を上げる必要はない。
+    /// named pipe の RPC (`listShares` / `lookupSIDs`) の応答はこの上限に入る (issue 215)。60s は 1 READ/WRITE 応答 (数 MiB frame) が低速回線でも
     /// 収まる寛容側の値。timeout 発火時は `requestDidTimeOut` が transport ごと閉じる
     /// (CommandSequenceWindow の穴を作らないため)。引数で上限を受け取らない one-shot の API
     /// (`stat` / `list` / `listShares` など) の session にもこの値が当たる (issue 124)。
@@ -256,7 +256,8 @@ public enum SMBClient {
             securityPolicy: securityPolicy,
             requestTimeout: requestTimeout,
             sessionTime: .production(),
-            requestTimeoutSleeper: requestTimeoutSleeper
+            requestTimeoutSleeper: requestTimeoutSleeper,
+            debugLogger: .environment
         )
         do {
             try await session.connect()

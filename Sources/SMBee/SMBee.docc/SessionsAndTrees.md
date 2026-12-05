@@ -54,9 +54,12 @@ do not take a policy; use a session when the connection has to be encrypted.
 
 These one-shot operations do not take a `requestTimeout` either (`dfsReferral` takes both).
 Each request they send waits at most ``SMBClient/defaultRequestTimeout`` (60 seconds) for its
-response, counted from the moment the request has been sent in full, with the same
-exclusions as on a session: the CHANGE_NOTIFY of `withChangeNotifications` waits without a
-limit, and so does the RPC response that `listShares` and `lookupSIDs` read from a named pipe.
+response, counted from the moment the request has been sent in full. Of the exclusions on a
+session, the only one that applies to them is the CHANGE_NOTIFY of `withChangeNotifications`,
+which waits without a limit. The RPC responses that `listShares` and `lookupSIDs` read from a
+named pipe are bounded like any other request, so a server that needs longer than that to
+list its shares or resolve the names fails the call. A STATUS_PENDING interim response does
+not extend the limit.
 The bound applies to each request, not to the whole operation. Against a server that stops
 answering, an operation that retries once after a lost connection fails after about twice
 that, plus the time to connect. A request whose single response takes longer, such as the

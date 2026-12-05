@@ -790,13 +790,17 @@ struct ACL: AsyncParsableCommand {
             }
         }
         guard !candidates.isEmpty else { return [:] }
-        guard let names = try? await SMBee.lookupSIDs(
-            host: endpoint.host,
-            port: endpoint.port,
-            credential: credential,
-            sids: candidates,
-            timeout: transport.duration
-        ) else {
+        let names: [SMBResolvedSIDName?]
+        do {
+            names = try await SMBee.lookupSIDs(
+                host: endpoint.host,
+                port: endpoint.port,
+                credential: credential,
+                sids: candidates,
+                timeout: transport.duration
+            )
+        } catch {
+            writeStandardError("Warning: could not resolve SID names, showing SIDs: \(error)\n")
             return [:]
         }
         var map: [String: String] = [:]

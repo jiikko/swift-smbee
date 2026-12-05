@@ -11,7 +11,8 @@ extension SMBClient {
         securityPolicy: SMBSecurityPolicy,
         requestTimeout: Duration?,
         sessionTime: SMBSessionMonotonicTime,
-        requestTimeoutSleeper: (@Sendable (Duration) async throws -> Void)?
+        requestTimeoutSleeper: (@Sendable (Duration) async throws -> Void)?,
+        debugLogger: SMBSessionDebugLogger
     ) -> SMBSession {
         SMBSession(
             host: host,
@@ -21,7 +22,8 @@ extension SMBClient {
             securityPolicy: securityPolicy,
             requestTimeout: requestTimeout,
             sessionTime: sessionTime,
-            requestTimeoutSleeper: requestTimeoutSleeper
+            requestTimeoutSleeper: requestTimeoutSleeper,
+            debugLogger: debugLogger
         )
     }
 
@@ -42,7 +44,8 @@ extension SMBClient {
             securityPolicy: SMBSecurityPolicy(),
             requestTimeout: defaultRequestTimeout,
             sessionTime: SMBOneShotSessionTestOverride.sessionTime ?? .production(),
-            requestTimeoutSleeper: nil
+            requestTimeoutSleeper: nil,
+            debugLogger: SMBOneShotSessionTestOverride.debugLogger ?? .environment
         )
     }
 }
@@ -50,7 +53,9 @@ extension SMBClient {
 /// Lets a test advance the clock of a one-shot session past `defaultRequestTimeout` without waiting for it.
 /// The request timer compares the response deadline with this clock, so replacing only the sleeper would
 /// re-arm the timer. The one-shot APIs take no clock parameter, the same reason `SMBTransportTestOverride`
-/// exists. A test that sets it resets it to nil with `defer`.
+/// exists. `debugLogger` lets a test read the debug lines of a one-shot session (issue 215: the failed
+/// LsarClose of `lookupSIDs` is logged, not thrown). A test that sets them resets them to nil with `defer`.
 enum SMBOneShotSessionTestOverride {
     nonisolated(unsafe) static var sessionTime: SMBSessionMonotonicTime?
+    nonisolated(unsafe) static var debugLogger: SMBSessionDebugLogger?
 }

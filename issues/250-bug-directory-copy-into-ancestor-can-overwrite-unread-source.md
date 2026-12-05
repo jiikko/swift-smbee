@@ -50,6 +50,8 @@ CLI からは `smbcli cp -r --replace smb://h/s/a/b smb://h/s/a` で同じ経路
 
 ## 対応方針 (案。選ぶのはユーザー)
 
+**ユーザー決定 (2026-12-06): 案 F** (祖先への copy でも、source の中に同じ名前の入れ子があるときだけ断る)。
+
 - A: 宛先が source の祖先なら断る (`validateDirectoryCopyTarget` を両向きにする)。
   失うもの: 親への「平らにする」copy (`a\b` の中身を `a` へ出す) が使えなくなり、上の unit の前提を覆してテストを書き換える。
   エラーの文言 (`destination is inside source directory`) は祖先の向きでは事実と違うので、別の文言にする。

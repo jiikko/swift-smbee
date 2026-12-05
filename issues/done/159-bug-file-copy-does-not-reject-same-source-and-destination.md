@@ -1,7 +1,7 @@
 # 159 bug: ファイルの copy が同じパスを断らず、overwrite のときコピー元を長さ 0 に切り詰める
 
 起票日: 2026-12-05
-関連: [144](144-refactor-smb-name-component-validation-rules-diverge.md), [163](163-chore-entry-parity-audit-low-findings-and-rejections.md)
+関連: [144](../144-refactor-smb-name-component-validation-rules-diverge.md), [163](../163-chore-entry-parity-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -73,10 +73,10 @@ container の ubuntu:24.04 の distro Samba (smb302-encrypted-required) に、�
   NTFS の Windows のサーバでは `::$DATA` が本体の stream なので切り詰めるはず (未実測)。再提起するなら、Windows か stream を有効にした Samba (`vfs objects = streams_xattr`) で `copy(x.txt → x.txt::$DATA, overwrite: true)` のコピー元の長さを採ってから
 - 記録 (受け入れ): error の型が `SMBCodecError.invalidValue` で、直す前の途中の失敗 (`short SMB copy`) と case が同じ (message で見分ける)。パスの検査の誤りを invalidValue にする慣習 (`normalize`・share 名) に合わせた。
   `overwrite: true` で `toPath` が不正かつコピー元が無いとき、以前の `notFound` (終了コード 4) が `invalidValue` (1) になる
-- [250](250-bug-directory-copy-into-ancestor-can-overwrite-unread-source.md) に切り出した (container Samba で再現): 祖先への directory の copy (`copyDirectory(from: "a\\b", to: "a", overwrite: true)`) は、まだ読んでいないコピー元のファイルを OVERWRITE_IF で上書きしうる (P2 の参考。この差分の前からある)
+- [250](../250-bug-directory-copy-into-ancestor-can-overwrite-unread-source.md) に切り出した (container Samba で再現): 祖先への directory の copy (`copyDirectory(from: "a\\b", to: "a", overwrite: true)`) は、まだ読んでいないコピー元のファイルを OVERWRITE_IF で上書きしうる (P2 の参考。この差分の前からある)
 
 ## 進捗
 
 - [x] E2E での再現 (2026-12-06。上の実測)
 - [x] 案を選んで直す (fix(session): overwrite の copy で同じファイルへの copy を断る (issue 159))
-- [ ] push と verify-agent-push
+- [x] push と verify-agent-push (2026-12-06。`bin/ci/verify-agent-push c37526837d37701a35425371e2014a418e90d1ec` rc=0。Test / E2E / Performance とも success)

@@ -1,7 +1,7 @@
 # 163 chore: entry-parity 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [156](done/156-bug-smbcli-single-file-get-put-cp-ignore-dry-run.md), [157](done/157-bug-recursive-delete-of-share-root-removes-contents.md), [158](done/158-bug-recursive-delete-directory-detection-lives-in-cli.md), [159](159-bug-file-copy-does-not-reject-same-source-and-destination.md), [160](done/160-bug-download-overwrite-false-differs-between-one-shot-and-session.md), [161](done/161-bug-smbcli-shares-drops-url-password.md), [162](done/162-bug-smbcli-mput-non-recursive-follows-symlinks.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [129](129-bug-smbcli-mget-recursive-bypasses-library-guards.md), [140](140-bug-smbcli-mput-no-overwrite-existence-check-diverges-from-library.md), [141](141-design-local-recursive-walk-differs-between-put-and-mput.md), [144](144-refactor-smb-name-component-validation-rules-diverge.md), [145](145-bug-range-and-filetime-boundary-values-trap.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md)
+関連: [156](done/156-bug-smbcli-single-file-get-put-cp-ignore-dry-run.md), [157](done/157-bug-recursive-delete-of-share-root-removes-contents.md), [158](done/158-bug-recursive-delete-directory-detection-lives-in-cli.md), [159](done/159-bug-file-copy-does-not-reject-same-source-and-destination.md), [160](done/160-bug-download-overwrite-false-differs-between-one-shot-and-session.md), [161](done/161-bug-smbcli-shares-drops-url-password.md), [162](done/162-bug-smbcli-mput-non-recursive-follows-symlinks.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [129](129-bug-smbcli-mget-recursive-bypasses-library-guards.md), [140](140-bug-smbcli-mput-no-overwrite-existence-check-diverges-from-library.md), [141](141-design-local-recursive-walk-differs-between-put-and-mput.md), [144](144-refactor-smb-name-component-validation-rules-diverge.md), [145](145-bug-range-and-filetime-boundary-values-trap.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md)
 
 ## 概要
 
@@ -79,3 +79,4 @@ N3 (debug API の点検) は対象外 (この repo に debug API は無い)。
 
 - 2026-12-06: 160 で解消 (ディレクトリの download も overwrite: false で既にある宛先を残す)。162 で解消 (mput は -r が無くても通常のファイルだけを送る)
 - 2026-12-06: 158 で解消 (再帰の delete の directory の判断をライブラリへ移し、対象の種類をサーバの答えで決める。台本の status は E2E の実測と突き合わせた)
+- 2026-12-06: 159 で解消 (overwrite の copy で同じファイルへの copy を断る。祖先への directory の copy は 250 へ切り出した)。この issue は継続

@@ -28,6 +28,8 @@
 
 ## 対応方針 (出力先はユーザーの判断)
 
+**ユーザー決定 (2026-12-06): 案 1** (client / session の init に sink を渡せるようにし、渡さなければ何も出さない。smbcli は stderr へ出す sink を渡す)。
+
 内部の warn の口を 1 つ置く点は 3 体一致。**どこへ出すか**で割れた。131 は公開の log handler を「consumer の需要が出てから」としている。
 
 1. **client / session の init に sink を渡せるようにし、渡さなければ何も出さない** (smbcli は stderr へ出す sink を渡す)。

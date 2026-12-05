@@ -107,6 +107,7 @@ resource-leaks 監査 (2026-12-05。forge Minimum+) の発見 (2 体が挙げ、
 | no-ignore | `signal(SIGINT, SIG_IGN)` を `SIG_DFL` にする | **緑のまま** |
 
 - no-ignore が緑の理由: 変異の run でも stderr に `Interrupted: cleaning up` が出て SIGINT で終わった。Linux の corelibs-dispatch では signal source が自分の handler を入れるので、SIG_IGN が無くても source に届く (handler を入れる仕組みは観測からの推定で、dispatch のソースは読んでいない)。macOS の kqueue の signal source は disposition を変えないので、SIG_IGN が無ければ既定の動作で即座に終わり、このテストは赤になるはず。Mac に XCTest が無いので **macOS では未確認**
+- macOS のビルド: 統合した tip を macOS で `swift build` したところ、`withTaskCancellationHandler` の closure が外の `fileManager` を捕捉していて `sending 'fileManager' risks causing data races` で落ちた (Linux の corelibs では通る)。closure の中では `FileManager.default` を使う形に直した (fix(transfer): 取り消しの handler の closure で FileManager を捕捉しない (issue 173))。macOS の製品の target のビルドは通る。テストのコードの macOS での型検査と、子プロセスの SIGINT のテストの macOS での結果 (SIG_IGN の分岐) は CI の macOS の job で見る
 - テストで固定していないもの (未検証):
   - `main` が通常の return の後に `wasInterrupted` を見て中断として終える経路 (反証レビューの P2-2)
   - `source.data` が 2 以上のときの数え方

@@ -1218,7 +1218,7 @@ public actor SMBClientSession {
                 }
             } catch {
                 try? handle.close()
-                try? fileManager.removeItem(at: temporaryURL)
+                try? FileManager.default.removeItem(at: temporaryURL)
                 SMBDownloadTestSeams.beforeStreamReadErrorProgressFinishForTesting?()
                 await progress.finishProgressNotifications()
                 SMBDownloadTestSeams.beforeStreamReadErrorPropagationForTesting?()
@@ -1229,10 +1229,10 @@ public actor SMBClientSession {
                 try await SMBDownloadTestSeams.beforeDestinationInstall?()
                 try removal.beginInstall()
                 SMBDownloadTestSeams.afterDestinationInstallBegins?()
-                try smbInstallDownloadedItem(temporaryURL, at: localFile, overwrite: overwrite, fileManager: fileManager)
+                try smbInstallDownloadedItem(temporaryURL, at: localFile, overwrite: overwrite, fileManager: FileManager.default)
             } catch {
                 try? handle.close()
-                try? fileManager.removeItem(at: temporaryURL)
+                try? FileManager.default.removeItem(at: temporaryURL)
                 await progress.finishProgressNotifications()
                 throw error
             }

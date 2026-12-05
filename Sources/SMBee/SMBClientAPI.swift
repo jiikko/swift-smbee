@@ -1258,11 +1258,11 @@ public enum SMBClient {
                 try handle.close()
                 try removal.beginInstall()
                 SMBDownloadTestSeams.afterDestinationInstallBegins?()
-                try smbInstallDownloadedItem(temporary, at: destination, overwrite: overwrite, fileManager: fileManager)
+                try smbInstallDownloadedItem(temporary, at: destination, overwrite: overwrite, fileManager: FileManager.default)
                 await progress.finishProgressNotifications()
             } catch {
                 try? handle.close()
-                try? fileManager.removeItem(at: temporary)
+                try? FileManager.default.removeItem(at: temporary)
                 await progress.finishProgressNotifications()
                 throw error
             }

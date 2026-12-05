@@ -133,6 +133,10 @@ E2E ハーネスの流れ（XCTest から driver 経由 ⓥ）:
 - SwiftPM の依存（GitHub の release から取る SwiftLintBinary など）は、各 job / container の最初の swift コマンドの前に
   `bin/ci/swiftpm-resolve-then [command...]` で取得する（`bin/ci/prewarm-swiftpm-artifacts` を 15 秒おきに最大 3 回。キャッシュの
   ディレクトリを先に作る）。新しく swift を動かす job を足したら同じ形にする。
+- workflow の `run` で出力を `| tee` に通すなら、その step に `shell: bash` を書く（GitHub は `shell:` の無い step を pipefail の無い
+  `bash -e` で起こすので、`swift test` の失敗が `tee` の終了コード 0 で消える）。`set +e` と `${PIPESTATUS[0]}` で取り出す step にも書く
+  （`${PIPESTATUS[0]}` は直前の pipe しか守らず、後ろの `if ! grep … | tee -a …` は pipefail が無いと常に成功する）。
+  `bin/ci/check-workflow-tee-status` が `test.yml` の `workflow-tee-status` job で落とす（issue 196。fixture のテストは `bin/ci/test-workflow-tee-status`）。
 
 ### ローカル実行 — Apple container / macOS
 

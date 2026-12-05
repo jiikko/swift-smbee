@@ -272,6 +272,10 @@ expect_out move-out-of-sources 'Test=missing' out
 
 # verify-agent-performance takes the newest run: it must not pick a workflow_dispatch Performance run.
 grep -Fq -- '--event push' "${SCRIPT_DIR}/verify-agent-performance" || fail "verify-agent-performance does not restrict to push runs"
+# A network test that fails its asserts or XCTSkips still prints the summary lines; only the passed line proves it ran (issue 196).
+grep -Eq 'require-xctest-passed" "\$\{network_log\}"' "${SCRIPT_DIR}/verify-agent-performance" \
+  && grep -Fq 'SMBeeNetworkPerformanceE2ETests.testPersistentSessionReadWriteLatencyAndThroughput' "${SCRIPT_DIR}/verify-agent-performance" \
+  || fail "verify-agent-performance does not require the network performance test to pass"
 
 # The skipped path must stay the same in the workflows and in verify-agent-push.
 grep -Fqx "skip_prefix='issues/'" "${SCRIPT_DIR}/verify-agent-push" || fail "verify-agent-push skip_prefix is not issues/"

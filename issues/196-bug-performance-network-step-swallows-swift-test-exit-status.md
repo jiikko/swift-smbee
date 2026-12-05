@@ -86,7 +86,49 @@ production (`Sources/SMBee`) は変えないので smoke は要らない。workf
 
 ## 進捗
 
-- [ ] step に pipefail を付ける
-- [ ] テストが通った行の確認を step と verify に足す
-- [ ] `| tee` と shell の指定の静的な検査
-- [ ] 壊した commit で失敗を確かめる
+commit「fix(ci): `| tee` を通す step を pipefail で起こし、テストの失敗を tee の終了コードで消さない (issue 196)」で次を入れた。
+
+- [x] step に pipefail を付けた。performance.yml の計測の step に `shell: bash` を付けた。
+  同じ形の不具合が wire-stress-e2e.yml の step「Run wire stress test」にもあった。
+  `${PIPESTATUS[0]}` は直前の pipe しか守らず、後ろの `if ! grep -F '[wire-stress]' log | tee -a "$GITHUB_STEP_SUMMARY"` は tee の 0 で常に成功する。
+  そのため、マーカーが出なくても分岐に入らなかった。
+  e2e.yml・samba-compat.yml・wire-stress-e2e.yml の tee の step にも `shell: bash` を付けた。`set +e` は errexit だけを外すので、PIPESTATUS の取り出しはそのまま動く。
+  直近の成功した wire-stress の run (46261958645) はマーカーを出しているので、健全な run は新しい分岐で落ちない。
+- [x] テストが通った行の確認を step と `bin/ci/verify-agent-performance` に足した (`require-xctest-passed`)。
+  `bin/ci/test-agent-verifiers` が verify の確認を pin する (消すと落ちることを確かめた)。
+- [x] 静的な検査 `bin/ci/check-workflow-tee-status` と fixture のテスト `bin/ci/test-workflow-tee-status` (21 シナリオ) を足し、test.yml の job `workflow-tee-status` で回す。
+  - 対応方針 3 の案から変えた点: script の文面 (`set -o pipefail`・PIPESTATUS) は認めない。認めるのは step か内側の `defaults.run.shell` の bash だけ。
+    文面は注釈や別の shell が走る引用の中にもありうるうえ、PIPESTATUS は直前の pipe しか守らない (上の wire-stress の形)。
+  - 直す前の 4 つの workflow では 4 つの step を名指しして rc 1、今の repo では 9 ファイル・4 step で rc 0。
+  - 検査をわざと壊して確かめた 10 か所: step の shell を無視・外側の defaults を選ぶ・`|&` を見ない・stdbuf を見ない・PIPESTATUS の文面を認める・
+    値の注釈を残す・行末の `\` を繋がない・`"bash" in shell` に緩める・decode の失敗を rc 2 にしない・composite action を読まない。どれも狙ったシナリオで落ちる。
+- [ ] 壊した commit で失敗を確かめる: 未着手。リモートにブランチを作る操作になるので、ユーザーの指示を待つ。
+  代わりに step の script を手元で GitHub と同じ起こし方で流した。偽の container の script が失敗を返すと、直す前 (`bash -e`) は rc 0、直した後 (`bash -eo pipefail`) は rc 1。
+  XCTSkip の行を出して rc 0 を返すと、直す前は rc 0、直した後は rc 1。passed の行なら両方 rc 0。
+
+### 敵対的レビュー (opus、2026-12-05)
+
+- 1 周目の指摘はすべて採った。
+  - PIPESTATUS があると後ろの tee の pipe まで通していた。
+  - `|& tee`・`| stdbuf -oL tee`・`| /usr/bin/tee` を見逃していた。
+  - 注釈や引用の中の `set -o pipefail` を認めていた。
+  - job の defaults が workflow の defaults に勝たなかった。値の後ろの注釈を読めなかった。
+  - composite action を読んでいなかった。repo の canary が 1 件以上しか見ていなかった。verify に足した行にテストが無かった。
+- 2 周目の指摘で採ったもの: 注釈のシナリオが "pipefail" の語を含み、壊しても落ちなかった。行末の `\` で続く tee を見逃していた。
+  `bash -e {0}` も通していた。UTF-8 でないファイルで rc 1 になっていた。rc 0 のシナリオが件数を見ていなかった。composite action の探索にテストが無かった。
+- 2 周目の指摘で採らなかったもの (検出しないものとして検査の冒頭に書いた):
+  - `| sudo tee`・`| command tee`・`| stdbuf -o L tee` (選択肢と値の間に空白)。
+  - `-   name:` (dash の後に空白が 2 つ以上) や `-` だけの行で始まる step。
+  - id が `defaults` の job。
+  - どれも今の workflow に無く、書いた人が気づける形なので、解析を重くしない。
+- 3 周目 (2 周目の直しだけを見る) は P1・P2 なし。P3 は検出しないものとして検査の冒頭に足した。
+  - `|` と `tee` の間の注釈の行、`| \tee`・`| "tee"`、別の shell が走る引用の中の `| tee` (`sh -c 'x | tee l'`) は見逃す。
+  - `${{ matrix.shell }}` のような式の shell は、bash でも落とす (安全な向き)。
+  - `shell: bash -e {0} -o pipefail` は通る (`{0}` の後ろは script の引数で、pipefail は付かない)。作為的な形なので解析を重くしない。
+- 崩せなかった主張: e2e・samba-compat・wire-stress の step に pipefail を足しても、健全な run は落ちない。
+  pipe の中に `grep -q`・`head` が無く、`set -e` の後に pipe も無い。
+  performance の run 47457727284 は passed の行をちょうど 1 回出している。新しい job は test.yml (`paths-ignore` は issues/ だけ) で走り、verify-agent-push が Test の成功を求める。
+
+### 直しても残ること (上の「直しても残ること」に加えて)
+
+- 検査が見るのは `tee` への pipe だけ。ほかのコマンドへの pipe で終了コードが消える形と、`|| true` で捨てる形は対象外。

@@ -83,6 +83,7 @@ jobs:
           REQUIRED_TEST: ${{ matrix.required_test || '' }}
         # Exit status alone passes when every case XCTSkips for the profile; require the case
         # that proves this profile authenticated (issues/087, issues/102 #10).
+        shell: bash # pipefail: a later `| tee` must not hide its left side (issue 196)
         run: |
           set +e
           bash test/e2e/run-swift-in-container.sh '

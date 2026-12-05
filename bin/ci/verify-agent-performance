@@ -187,6 +187,8 @@ if [ ! -s "${network_log}" ]; then
   echo "Samba network performance artifact is missing its log" >&2
   exit 1
 fi
+"${SCRIPT_DIR}/require-xctest-passed" "${network_log}" \
+  SMBeeNetworkPerformanceE2ETests.testPersistentSessionReadWriteLatencyAndThroughput
 network_summary="$("${SCRIPT_DIR}/publish-network-performance-summary" "${network_log}")"
 printf '\n%s\n' "${network_summary}"
 for operation in read write; do

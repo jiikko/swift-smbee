@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Fail when a GitHub Actions `run` pipes into `tee` without running under pipefail.
+
+usage: check-workflow-tee-status [file.yml ...]
+  no argument: .github/workflows/*.yml, *.yaml and .github/actions/*/action.yml
+
+GitHub runs a step with no `shell:` as `bash -e {0}`, which has no pipefail, so in
+`swift test 2>&1 | tee log` the step's exit code is tee's and a failing test passes, and
+in `if ! grep x log | tee -a summary` the branch never runs (issue 196). `shell: bash`
+makes GitHub run `bash --noprofile --norc -eo pipefail {0}`.
+
+A step that pipes into tee passes only when the shell that runs it is `bash`, or a shell
+string that names pipefail. The shell is the step's `shell:`, else its job's
+`defaults.run.shell`, else the workflow's `defaults.run.shell`. Text in the script
+(`set -o pipefail`, `${PIPESTATUS[0]}`) is not accepted: it can sit in a comment or in a
+quoted body that another shell runs, and it covers only the pipes written after it.
+
+What it does not detect: a pipe into a command other than tee (`| sudo tee`,
+`| command tee`, `| \\tee` and `| "tee"` included), a comment line between `|` and tee,
+a `| tee` inside a quoted body that another shell runs (`sh -c 'x | tee l'`), a status
+thrown away with `|| true`, a script that turns pipefail off (`set +o pipefail`),
+flow-style YAML (`{ run: ... }`), quoted keys, a step written as `-   name:` (more than
+one space after the dash) or as a lone `-`, and a job whose id is `defaults`. A shell
+written as an expression (`${{ matrix.shell }}`) is rejected even when it is bash. It
+reads the indentation of block YAML.
+
+rc 0: every step that pipes into tee runs under pipefail. rc 1: a step does not (printed
+as file:line and step name). rc 2: no file was found or a file could not be read.
+Tested by bin/ci/test-workflow-tee-status.
+"""
+
+import pathlib
+import re
+import sys
+
+# `| tee`, `|& tee`, `| /usr/bin/tee`, `| stdbuf -oL tee`; not `||`.
+TEE_PIPE = re.compile(r"(?<!\|)\|&?(?!\|)\s*(?:stdbuf(?:\s+-\S+)*\s+)?(?:\S*/)?tee\b")
+
+
+def indent_of(line):
+    return len(line) - len(line.lstrip(" "))
+
+
+def is_content(line):
+    stripped = line.strip()
+    return stripped != "" and not stripped.startswith("#")
+
+
+def key_value(line):
+    """(key, value without a trailing comment) of a `key: value` line."""
+    key, _, value = line.strip().partition(":")
+    value = re.sub(r"\s+#.*$", "", value).strip().strip("'\"")
+    return key.strip(), value
+
+
+def block_end(lines, start):
+    """Index after the last line nested under lines[start]."""
+    indent = indent_of(lines[start])
+    end = start + 1
+    while end < len(lines) and not (is_content(lines[end]) and indent_of(lines[end]) <= indent):
+        end += 1
+    return end
+
+
+def keeps_status(shell):
+    """`bash`, or a custom shell string that turns pipefail on (`bash -eo pipefail {0}`)."""
+    return shell == "bash" or bool(re.search(r"(?:^|\s)-[A-Za-z]*o\s+pipefail\b", shell))
+
+
+def defaults_scopes(lines):
+    """(first, end, indent, shell) for each `defaults: run: shell:`; first..end is the block it covers."""
+    scopes = []
+    for index, line in enumerate(lines):
+        if not is_content(line) or key_value(line) != ("defaults", ""):
+            continue
+        indent = indent_of(line)
+        shell = None
+        for inner in lines[index + 1:block_end(lines, index)]:
+            if is_content(inner) and key_value(inner)[0] == "shell":
+                shell = key_value(inner)[1]
+        if shell is None:
+            continue
+        if indent == 0:
+            scopes.append((0, len(lines), indent, shell))
+            continue
+        parent = index - 1
+        while parent >= 0 and not (is_content(lines[parent]) and indent_of(lines[parent]) < indent):
+            parent -= 1
+        scopes.append((parent, block_end(lines, parent), indent, shell))
+    return scopes
+
+
+def steps(lines):
+    """(line index, step key lines, key indent) for each `- ` item that has a `run:` key."""
+    for index, line in enumerate(lines):
+        if not line.lstrip(" ").startswith("- "):
+            continue
+        indent = indent_of(line)
+        end = index + 1
+        while end < len(lines) and not (is_content(lines[end]) and indent_of(lines[end]) <= indent):
+            end += 1
+        key_indent = indent + 2
+        keyed = [" " * key_indent + line.lstrip(" ")[2:]] + lines[index + 1:end]
+        if any(is_content(k) and indent_of(k) == key_indent and key_value(k)[0] == "run" for k in keyed):
+            yield index, keyed, key_indent
+
+
+def step_fields(keyed, key_indent):
+    """(script text of `run`, step `shell:` or None, step name)."""
+    run_lines = []
+    in_run = False
+    shell = None
+    name = "(unnamed)"
+    for line in keyed:
+        if is_content(line) and indent_of(line) == key_indent:
+            key, value = key_value(line)
+            in_run = key == "run"
+            if key == "run":
+                run_lines.append(line.strip()[len("run:"):])
+            elif key == "shell":
+                shell = value
+            elif key == "name":
+                name = value
+        elif in_run:
+            run_lines.append(line)
+    # Join backslash continuations so `cmd | \` + `tee log` reads as one pipe.
+    return re.sub(r"\\\n\s*", " ", "\n".join(run_lines)), shell, name
+
+
+def default_paths():
+    root = pathlib.Path(".github")
+    return sorted(
+        list((root / "workflows").glob("*.yml"))
+        + list((root / "workflows").glob("*.yaml"))
+        + list((root / "actions").glob("*/action.yml"))
+        + list((root / "actions").glob("*/action.yaml"))
+    )
+
+
+def main(argv):
+    paths = [pathlib.Path(p) for p in argv] or default_paths()
+    if not paths:
+        print("no workflow file found", file=sys.stderr)
+        return 2
+    violations = []
+    tee_steps = 0
+    for path in paths:
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError) as error:
+            print(f"cannot read {path}: {error}", file=sys.stderr)
+            return 2
+        scopes = defaults_scopes(lines)
+        for index, keyed, key_indent in steps(lines):
+            script, shell, name = step_fields(keyed, key_indent)
+            if not TEE_PIPE.search(script):
+                continue
+            tee_steps += 1
+            if shell is None:
+                covering = [s for s in scopes if s[0] <= index < s[1]]
+                # The innermost defaults (the job's) win over the workflow's.
+                shell = max(covering, key=lambda s: s[2])[3] if covering else None
+            if shell is None:
+                violations.append(f"{path}:{index + 1}: step {name} pipes into tee and has no shell (GitHub runs bash -e, no pipefail)")
+            elif not keeps_status(shell):
+                violations.append(f"{path}:{index + 1}: step {name} pipes into tee under shell {shell} (no pipefail)")
+    print(f"checked {len(paths)} workflow files, {tee_steps} steps pipe into tee")
+    for violation in violations:
+        print(violation, file=sys.stderr)
+    if violations:
+        print("Add `shell: bash` to the step; GitHub then runs bash --noprofile --norc -eo pipefail (issue 196).", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

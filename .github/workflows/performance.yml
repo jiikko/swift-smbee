@@ -186,11 +186,15 @@ jobs:
           SWIFT_VERSION: "6.2"
           SMBEE_NETWORK_PERFORMANCE: "1"
           DOCKER_RUN_ENV: SMBEE_NETWORK_PERFORMANCE
+        # shell: bash adds pipefail, so a failing swift test is not replaced by tee's exit code (issue 196).
+        shell: bash
         run: |
           mkdir -p .build
           bash test/e2e/run-swift-in-container.sh \
             'swift test -c release --filter SMBeeNetworkPerformanceE2ETests' \
             2>&1 | tee .build/network-performance.log
+          bin/ci/require-xctest-passed .build/network-performance.log \
+            SMBeeNetworkPerformanceE2ETests.testPersistentSessionReadWriteLatencyAndThroughput
       - name: Publish Samba network metrics to job summary
         if: always()
         run: bin/ci/publish-network-performance-summary .build/network-performance.log >> "${GITHUB_STEP_SUMMARY}"

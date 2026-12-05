@@ -1,0 +1,276 @@
+#!/usr/bin/env bash
+# Regression tests for bin/ci/check-workflow-tee-status (issue 196). Each scenario writes a
+# workflow fixture and checks the rc and the reported line.
+set -euo pipefail
+unset CDPATH
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+CHECK="${SCRIPT_DIR}/check-workflow-tee-status"
+
+temporary="$(mktemp -d)"
+trap 'rm -rf "${temporary}"' EXIT
+scenarios=0
+
+# expect <name> <rc> <tee steps counted> <stderr fragment or empty> <fixture file>
+expect() {
+  local name="$1" want_rc="$2" want_count="$3" fragment="$4" fixture="$5" rc=0
+  scenarios=$((scenarios + 1))
+  "${CHECK}" "${fixture}" >"${temporary}/${name}.out" 2>"${temporary}/${name}.err" || rc=$?
+  if [[ "${rc}" != "${want_rc}" ]]; then
+    echo "FAILED ${name}: rc=${rc}, want ${want_rc}" >&2
+    cat "${temporary}/${name}.out" "${temporary}/${name}.err" >&2
+    exit 1
+  fi
+  if [[ -n "${fragment}" ]] && ! grep -Fq -- "${fragment}" "${temporary}/${name}.err"; then
+    echo "FAILED ${name}: stderr lacks ${fragment}" >&2
+    cat "${temporary}/${name}.err" >&2
+    exit 1
+  fi
+  grep -Fqx "checked 1 workflow files, ${want_count} steps pipe into tee" "${temporary}/${name}.out" \
+    || { echo "FAILED ${name}: want ${want_count} tee steps, got $(cat "${temporary}/${name}.out")" >&2; exit 1; }
+  echo "scenario: ${name}"
+}
+
+fixture() {
+  cat > "${temporary}/$1.yml"
+  printf '%s' "${temporary}/$1.yml"
+}
+
+# The step issue 196 found: no shell, no pipefail, no PIPESTATUS.
+expect plain-tee 1 1 'bad.yml:5: step Measure pipes into tee and has no shell' "$(fixture bad <<'EOF'
+jobs:
+  perf:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Measure
+        run: |
+          mkdir -p .build
+          bash run.sh 'swift test' \
+            2>&1 | tee .build/log
+EOF
+)"
+
+expect inline-run 1 1 'inline.yml:4: step (unnamed) pipes into tee and has no shell' "$(fixture inline <<'EOF'
+jobs:
+  a:
+    steps:
+      - run: swift test 2>&1 | tee log
+EOF
+)"
+
+expect step-shell-bash 0 1 '' "$(fixture step-bash <<'EOF'
+jobs:
+  a:
+    steps:
+      - name: Measure
+        shell: bash
+        run: |
+          swift test 2>&1 | tee log
+EOF
+)"
+
+expect step-shell-sh 1 1 'under shell sh (no pipefail)' "$(fixture step-sh <<'EOF'
+defaults:
+  run:
+    shell: bash
+jobs:
+  a:
+    steps:
+      - name: Measure
+        shell: sh
+        run: swift test 2>&1 | tee log
+EOF
+)"
+
+# PIPESTATUS for the first pipe does not cover a later `| tee` (wire-stress-e2e.yml before issue 196).
+expect pipestatus-only 1 1 'pipestatus.yml:4: step Measure pipes into tee and has no shell' "$(fixture pipestatus <<'EOF'
+jobs:
+  a:
+    steps:
+      - name: Measure
+        run: |
+          set +e
+          swift test 2>&1 | tee log
+          status=${PIPESTATUS[0]}
+          if ! grep -F marker log | tee -a "$GITHUB_STEP_SUMMARY"; then
+            exit 1
+          fi
+          exit "$status"
+EOF
+)"
+
+# Script text is not accepted: it can be in a comment or in a body another shell runs.
+expect set-pipefail-text 1 1 'set-pipefail.yml:4: step Measure' "$(fixture set-pipefail <<'EOF'
+jobs:
+  a:
+    steps:
+      - name: Measure
+        run: |
+          bash run.sh 'set -o pipefail; swift test' 2>&1 | tee log
+EOF
+)"
+
+expect pipe-ampersand 1 1 'amp.yml:4: step (unnamed)' "$(fixture amp <<'EOF'
+jobs:
+  a:
+    steps:
+      - run: swift test |& tee log
+EOF
+)"
+
+expect stdbuf-tee 1 1 'stdbuf.yml:4: step (unnamed)' "$(fixture stdbuf <<'EOF'
+jobs:
+  a:
+    steps:
+      - run: swift test 2>&1 | stdbuf -oL /usr/bin/tee log
+EOF
+)"
+
+expect shell-comment 0 1 '' "$(fixture shell-comment <<'EOF'
+jobs:
+  a:
+    steps:
+      - name: Measure
+        shell: bash # the step needs bash
+        run: swift test 2>&1 | tee log
+EOF
+)"
+
+# The comment is not part of the shell, even when it names pipefail.
+expect shell-sh-comment 1 1 'under shell sh (no pipefail)' "$(fixture sh-comment <<'EOF'
+jobs:
+  a:
+    steps:
+      - name: Measure
+        shell: sh # pipefail
+        run: swift test 2>&1 | tee log
+EOF
+)"
+
+# A custom bash string runs without pipefail unless it says so.
+expect custom-bash-e 1 1 'under shell bash -e {0} (no pipefail)' "$(fixture custom-bash-e <<'EOF'
+jobs:
+  a:
+    steps:
+      - name: Measure
+        shell: bash -e {0}
+        run: swift test 2>&1 | tee log
+EOF
+)"
+
+expect custom-bash-pipefail 0 1 '' "$(fixture custom-bash-pipefail <<'EOF'
+jobs:
+  a:
+    steps:
+      - name: Measure
+        shell: bash --noprofile --norc -eo pipefail {0}
+        run: swift test 2>&1 | tee log
+EOF
+)"
+
+expect continuation 1 1 'continuation.yml:4: step Measure' "$(fixture continuation <<'EOF'
+jobs:
+  a:
+    steps:
+      - name: Measure
+        run: |
+          swift test 2>&1 | \
+            tee log
+EOF
+)"
+
+# A job's defaults win over the workflow's.
+expect job-defaults-sh 1 1 'job-sh.yml:10: step Measure pipes into tee under shell sh' "$(fixture job-sh <<'EOF'
+defaults:
+  run:
+    shell: bash
+jobs:
+  a:
+    defaults:
+      run:
+        shell: sh
+    steps:
+      - name: Measure
+        run: swift test 2>&1 | tee log
+EOF
+)"
+
+expect workflow-defaults 0 1 '' "$(fixture workflow-defaults <<'EOF'
+defaults:
+  run:
+    shell: bash
+jobs:
+  a:
+    steps:
+      - name: Measure
+        run: swift test 2>&1 | tee log
+EOF
+)"
+
+# Job-level defaults cover only that job.
+expect job-defaults 1 2 'job-defaults.yml:13: step Other' "$(fixture job-defaults <<'EOF'
+jobs:
+  a:
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Covered
+        run: swift test 2>&1 | tee log
+  b:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Other
+        run: swift test 2>&1 | tee log
+EOF
+)"
+
+# `||` is not a pipe, and a step without tee is not counted.
+expect or-operator 0 0 '' "$(fixture or-operator <<'EOF'
+jobs:
+  a:
+    steps:
+      - name: Fallback
+        run: swift test || tee log
+      - name: No tee
+        run: swift --version | head -n 1
+EOF
+)"
+
+# The repository's own workflows must pass and must contain the tee steps this check is about.
+scenarios=$((scenarios + 1))
+(cd "${REPO_ROOT}" && "${CHECK}") > "${temporary}/repo.out"
+# At least the 4 tee steps the repository had when issue 196 added this check.
+tee_count="$(sed -n 's/.* \([0-9][0-9]*\) steps pipe into tee$/\1/p' "${temporary}/repo.out")"
+[[ -n "${tee_count}" && "${tee_count}" -ge 4 ]] || { echo "FAILED repo: $(cat "${temporary}/repo.out")" >&2; exit 1; }
+echo "scenario: repository workflows ($(cat "${temporary}/repo.out"))"
+
+scenarios=$((scenarios + 1))
+rc=0
+"${CHECK}" "${temporary}/missing.yml" >/dev/null 2>&1 || rc=$?
+[[ "${rc}" == 2 ]] || { echo "FAILED missing file: rc=${rc}, want 2" >&2; exit 1; }
+echo "scenario: missing file"
+
+# Without arguments the check also reads composite actions (.github/actions/*/action.yml).
+scenarios=$((scenarios + 1))
+mkdir -p "${temporary}/defaults-root/.github/workflows" "${temporary}/defaults-root/.github/actions/x"
+printf 'jobs:\n  a:\n    steps:\n      - run: echo ok\n' > "${temporary}/defaults-root/.github/workflows/ok.yml"
+printf 'runs:\n  using: composite\n  steps:\n    - name: Teardown\n      shell: sh\n      run: docker logs x | tee log\n' \
+  > "${temporary}/defaults-root/.github/actions/x/action.yml"
+rc=0
+(cd "${temporary}/defaults-root" && "${CHECK}") >/dev/null 2>"${temporary}/action.err" || rc=$?
+[[ "${rc}" == 1 ]] && grep -Fq 'action.yml:4: step Teardown' "${temporary}/action.err" \
+  || { echo "FAILED composite action: rc=${rc} $(cat "${temporary}/action.err")" >&2; exit 1; }
+echo "scenario: composite action"
+
+scenarios=$((scenarios + 1))
+printf 'jobs:\n  a:\n    steps:\n      - run: echo \377\n' > "${temporary}/latin1.yml"
+rc=0
+"${CHECK}" "${temporary}/latin1.yml" >/dev/null 2>&1 || rc=$?
+[[ "${rc}" == 2 ]] || { echo "FAILED non-UTF-8 file: rc=${rc}, want 2" >&2; exit 1; }
+echo "scenario: non-UTF-8 file"
+
+[[ "${scenarios}" == 21 ]] || { echo "FAILED: ran ${scenarios} scenarios, want 21" >&2; exit 1; }
+echo "check-workflow-tee-status: ${scenarios} scenarios passed"

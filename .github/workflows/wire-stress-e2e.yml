@@ -42,6 +42,7 @@ jobs:
           SMBEE_STRESS_PREFIX_LENGTH: '65536'
           TEST_FILTER: SMBeeWireStressE2ETests.testPersistentSessionReadPrefixAndListStress
           DOCKER_RUN_ENV: SMBEE_E2E SMBEE_E2E_STRESS SMBEE_STRESS_FAIL_ON_CONNECTION_LOSS SMBEE_STRESS_CONCURRENCY SMBEE_STRESS_REPETITIONS SMBEE_STRESS_PREFIX_LENGTH TEST_FILTER
+        shell: bash # pipefail: a later `| tee` must not hide its left side (issue 196)
         run: |
           set +e
           bash test/e2e/run-swift-in-container.sh '

@@ -239,6 +239,19 @@ jobs:
         timeout-minutes: 5
         run: bin/ci/test-e2e-launchers
 
+  workflow-tee-status:
+    name: Workflow tee exit status
+    # `| tee` を通す run が swift test の失敗を tee の終了コードで失わないこと (issues/196)。
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test the workflow tee check
+        timeout-minutes: 5
+        run: bin/ci/test-workflow-tee-status
+      - name: Check workflows
+        timeout-minutes: 5
+        run: bin/ci/check-workflow-tee-status
+
   test-registration-coverage:
     name: test-registration-coverage / .swift-version
     # `swift test --list-tests` が新規 XCTest ファイル / class / method を拾えているかを確認する。

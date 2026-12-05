@@ -47,7 +47,7 @@ test-cleanup 監査 (2026-12-05。forge Minimum+) が挙げた、消す・書き
 ## 関連
 
 - [214-chore-test-cleanup-audit-kept-tests-and-rejections.md](214-chore-test-cleanup-audit-kept-tests-and-rejections.md)
-- [199-test-sparse-e2e-assertion-holds-without-a-hole.md](199-test-sparse-e2e-assertion-holds-without-a-hole.md): 常に成り立つ assert の別の例 (E2E)
+- [199-test-sparse-e2e-assertion-holds-without-a-hole.md](done/199-test-sparse-e2e-assertion-holds-without-a-hole.md): 常に成り立つ assert の別の例 (E2E)
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 
@@ -62,3 +62,4 @@ test-cleanup 監査 (2026-12-05。forge Minimum+) が挙げた、消す・書き
 - [ ] 5: 並行に走ることを見るテストを足すかを決める → assert を外す
 - [ ] 6: command の列の assert を足す。ディレクトリ単位の skip と facade の skip のテストを足す
 - [ ] 7: 変異 → 残すか消すかを決める
+- 2026-12-06: 199 は done (sparse の E2E が穴の位置まで確かめる)。この issue の残りは継続

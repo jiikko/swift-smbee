@@ -36,7 +36,7 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。3 体が独立に報告し�
 ## 関連
 
 - [221-bug-smbcli-argument-errors-print-commanderror-dump-without-usage.md](221-bug-smbcli-argument-errors-print-commanderror-dump-without-usage.md): error の出力を 1 つの関数にする作業
-- [173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md](173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md): 中断の経路の後始末
+- [173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md](done/173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md): 中断の経路の後始末
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 
@@ -48,3 +48,4 @@ P1 は無し。P2 2 件を反映した: `Copy.run` に進捗は無い。action �
 - [ ] 失敗の経路で行を確定させる
 - [ ] 端末でない stderr の扱いの決定
 - [ ] 再帰の進捗の見た目 (見本で決める)
+- 2026-12-06: 173 は done (smbcli の Ctrl-C で転送を取り消し、一時ファイルを片付けて SIGINT で終わる)。この issue の残りは継続

@@ -102,4 +102,4 @@ CLI からは `smbcli cp -r --replace smb://h/s/a/b smb://h/s/a` で同じ経路
   E2E (`testCopyIntoAnAncestorIsRefusedWhenTheSourceContainsItsOwnNameAndKeepsTheSource`。断った後に 4 つの中身が残り、入れ子を消すと平らにする copy が通る。required_test に追加)。
   Linux container で unit 34 件と、container Samba (smb302-encrypted-required) の `SMBeeE2ETests.testCopy*` が通った (2026-12-06)
 - [x] 検査を外す変異で red を確かめた (`mutate-verify-list`): copyDirectory から `refuseCopyThatOverwritesTheSource` の呼び出しを消す → `SMBSessionCopyTests.testSessionCopyDirectoryIntoAnAncestorIsRefusedBeforeWriting…` が赤。`ancestorCopyOverlapPath` が常に nil を返す → `SMBPathAndURLTests.testAncestorCopyOverlapPath…` が赤
-- [ ] push と verify-agent-push
+- [x] push と verify-agent-push: verify-agent-push 43c2af9 rc=0 (Test・E2E・Performance 成功。ca9e4a3 の analyzer の失敗は 43c2af9 で直した)

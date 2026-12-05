@@ -1,7 +1,7 @@
 # 195 chore: error-handling 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [187](187-design-library-has-no-always-on-warn-sink-for-swallowed-failures.md), [188](188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [189](189-bug-watch-auto-reconnect-has-no-backoff-and-retries-non-connection-errors.md), [190](190-bug-continue-on-error-records-cancellation-and-connection-loss-as-item-failures.md), [191](191-bug-connect-failures-retried-as-connection-loss-and-cause-discarded.md), [192](192-design-overwrite-upload-truncates-destination-before-transfer-succeeds.md), [193](193-docs-cleanup-failed-file-resource-documented-but-never-thrown.md), [194](194-bug-mput-recursive-local-walk-skips-unreadable-directories-silently.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [173](173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md), [174](174-chore-resource-leaks-audit-low-findings-and-rejections.md), [181](181-chore-broken-code-audit-low-findings-and-rejections.md)
+関連: [187](187-design-library-has-no-always-on-warn-sink-for-swallowed-failures.md), [188](188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [189](189-bug-watch-auto-reconnect-has-no-backoff-and-retries-non-connection-errors.md), [190](190-bug-continue-on-error-records-cancellation-and-connection-loss-as-item-failures.md), [191](191-bug-connect-failures-retried-as-connection-loss-and-cause-discarded.md), [192](192-design-overwrite-upload-truncates-destination-before-transfer-succeeds.md), [193](193-docs-cleanup-failed-file-resource-documented-but-never-thrown.md), [194](194-bug-mput-recursive-local-walk-skips-unreadable-directories-silently.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [173](done/173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md), [174](174-chore-resource-leaks-audit-low-findings-and-rejections.md), [181](181-chore-broken-code-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -73,3 +73,4 @@ watch の再接続に待ちが無い (189) / 上書きの upload が途中の失
 
 - 取り消しとキャッシュの miss のように正常に起きる分岐を warn にしていないことは、発見に数えていない
 - 合否を返す経路 (検査・gate・CI・終了コードの判定) は false-green の監査 (この後に回す) の担当として外した
+- 2026-12-06: 173 は done (smbcli の Ctrl-C で転送を取り消し、一時ファイルを片付けて SIGINT で終わる)。この issue の残りは継続

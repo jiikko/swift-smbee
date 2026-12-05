@@ -35,7 +35,7 @@ test-helpers 監査 (2026-12-05。forge Minimum+) の発見。重さは low: ski
 ## 関連
 
 - [198-test-local-smoke-marker-written-without-proof-tests-ran.md](198-test-local-smoke-marker-written-without-proof-tests-ran.md): ローカルで「走った証拠」を見る論点
-- [199-test-sparse-e2e-assertion-holds-without-a-hole.md](199-test-sparse-e2e-assertion-holds-without-a-hole.md): E2E の skip の別の例
+- [199-test-sparse-e2e-assertion-holds-without-a-hole.md](done/199-test-sparse-e2e-assertion-holds-without-a-hole.md): E2E の skip の別の例
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 
@@ -46,3 +46,4 @@ P1 1 件を反映した: launcher と CI の経路では、port の誤りは ski
 - [ ] `requireE2E()` を足して置き換える
 - [ ] port の誤りを失敗にする
 - [ ] smoke-all と CI の E2E で確かめる
+- 2026-12-06: 199 は done (sparse の E2E が穴の位置まで確かめる)。この issue の残りは継続

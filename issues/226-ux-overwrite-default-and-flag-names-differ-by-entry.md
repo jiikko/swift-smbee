@@ -56,7 +56,7 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。3 体が一致した。利�
   - 各コマンドが使う値は `replacesExisting` (Get・Put・Copy・Move のプロパティ) 1 か所で決め、`run()` とテストが同じものを読む (Get・Put は `validate()` でも読み、`--replace` と `--no-overwrite` の衝突を parse のときに断る)
 - [x] DocC: `SMBee` に「Existing destinations」節 (download・upload は省略すると上書き、copy・rename は失敗)。`SMBClient`・`SMBClientSession` からその節を指す
 - [x] テスト: `SMBCLIHelperTests.testReplaceFlagsStateTheDirectionAndOmittingThemKeepsEachCommandsOwn` (parse から `replacesExisting` まで)。変異 3 本で red を確認: `mv` の省略時を上書きにする / `get` が `--no-overwrite` を渡さない / `--replace` と `--no-overwrite` の衝突を断らない
-- [ ] push と verify-agent-push
+- [x] push と verify-agent-push: verify-agent-push 43c2af9 rc=0 (Test・E2E・Performance 成功。ca9e4a3 の analyzer の失敗は 43c2af9 で直した)
 - 未検証: `run()` が `replacesExisting` を転送の呼び出しへ渡す配線 (Get 2・Put 3・Copy 2・Move 1 か所)。unit は parse から `replacesExisting` までで、`run()` はサーバが要る。`run()` の枝で `!noOverwrite` に戻す退行はテストが緑のまま通る
 - 未決 (ユーザー判断): ライブラリの `replaceIfExists` を `overwrite` に寄せるか (古い名前は deprecated で残す)。案 A の決定では決めていない
 - スコープ外: `mget`・`mput` の `--no-overwrite` (既にあれば飛ばして続ける。意味が違うので `--no-replace` にしていない。163・140 で扱う)

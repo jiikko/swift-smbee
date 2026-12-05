@@ -1,7 +1,7 @@
 # 192 design: 上書きの upload / copy は CREATE で宛先を切り詰めるので、途中の失敗で元の内容を失う
 
 起票日: 2026-12-05
-関連: [173](173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md), [170](170-bug-upload-resume-leaks-file-id-when-query-info-fails.md), [163](163-chore-entry-parity-audit-low-findings-and-rejections.md), [195](195-chore-error-handling-audit-low-findings-and-rejections.md)
+関連: [173](done/173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md), [170](170-bug-upload-resume-leaks-file-id-when-query-info-fails.md), [163](163-chore-entry-parity-audit-low-findings-and-rejections.md), [195](195-chore-error-handling-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -34,6 +34,11 @@
 - 上書きの upload の途中で WRITE を失敗させ、採った方針どおりの宛先の状態 (元の内容が残る / 新しく作った宛先が消える) を fake の台本で assert する
 - wire が変わるので、commit してから `make test` → `bin/e2e/container-samba.sh` → `make smoke`
 
+**ユーザー決定 (2026-12-06、反証レビューの後)**:
+- directory の resume: resume のときだけ 1 file ずつ atomic (一時の名前へ書いて rename) で上げる。size が合う宛先は書き終えたものになる
+- atomicReplace を足す入口: `SMBClientSession` の upload 3 つ・`copy` と、`SMBClient` / `SMBee` facade の one-shot upload。smbcli の `put` / `cp` の flag は別 issue
+- atomicReplace を指定しないときに新しく作った宛先を消す方法: 閉じる前に自分の handle で FileInternalInformation を取り、開き直して同じ番号のときだけ消す (番号が 0 なら消さない)。単一ファイルの resume の経路は対象から外す
+
 ## 設計案の反証レビュー (2026-12-06、opus の read-only サブエージェント 1 体)
 
 設計案: 内部の 1 つの核 (宛先を開く / flush の後に確定 / 失敗で捨てる) に upload 3 つ・copy・one-shot の data upload を寄せ、
@@ -61,3 +66,4 @@ CreateAction は CREATE の応答の header + 4、UUID の一時の名前を pat
 
 - [x] CREATE の disposition と resume の続きの決め方を実コードで確かめた (反証レビュー 2026-12-05)
 - [ ] 方針をユーザーに伺う
+- 2026-12-06: 173 は done (smbcli の Ctrl-C で転送を取り消し、一時ファイルを片付けて SIGINT で終わる)。この issue の残りは継続

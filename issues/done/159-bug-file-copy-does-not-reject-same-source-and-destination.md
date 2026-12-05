@@ -73,7 +73,7 @@ container の ubuntu:24.04 の distro Samba (smb302-encrypted-required) に、�
   NTFS の Windows のサーバでは `::$DATA` が本体の stream なので切り詰めるはず (未実測)。再提起するなら、Windows か stream を有効にした Samba (`vfs objects = streams_xattr`) で `copy(x.txt → x.txt::$DATA, overwrite: true)` のコピー元の長さを採ってから
 - 記録 (受け入れ): error の型が `SMBCodecError.invalidValue` で、直す前の途中の失敗 (`short SMB copy`) と case が同じ (message で見分ける)。パスの検査の誤りを invalidValue にする慣習 (`normalize`・share 名) に合わせた。
   `overwrite: true` で `toPath` が不正かつコピー元が無いとき、以前の `notFound` (終了コード 4) が `invalidValue` (1) になる
-- [250](../250-bug-directory-copy-into-ancestor-can-overwrite-unread-source.md) に切り出した (container Samba で再現): 祖先への directory の copy (`copyDirectory(from: "a\\b", to: "a", overwrite: true)`) は、まだ読んでいないコピー元のファイルを OVERWRITE_IF で上書きしうる (P2 の参考。この差分の前からある)
+- [250](250-bug-directory-copy-into-ancestor-can-overwrite-unread-source.md) に切り出した (container Samba で再現): 祖先への directory の copy (`copyDirectory(from: "a\\b", to: "a", overwrite: true)`) は、まだ読んでいないコピー元のファイルを OVERWRITE_IF で上書きしうる (P2 の参考。この差分の前からある)
 
 ## 進捗
 

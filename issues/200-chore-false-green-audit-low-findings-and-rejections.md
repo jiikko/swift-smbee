@@ -18,7 +18,7 @@ false-green 監査 (forge Minimum+。2026-12-05。調査 3 体 + 相互の反証
 | medium: メソッドの数の下限の余り / テストクラスの定義が 2 か所 / macOS の一覧との差を取る案、low: `#else` の枝 | 197 |
 | medium: e2e.yml の追加の filter に「通った」の確認が無い | [183](183-test-operation-deadline-e2e-class-never-runs.md) に追記 |
 | medium: ローカルの smoke の marker | [198](198-test-local-smoke-marker-written-without-proof-tests-ran.md) (ユーザー判断) |
-| medium: sparse の E2E の assert、low: smoke-real-server の sparse の段 | [199](199-test-sparse-e2e-assertion-holds-without-a-hole.md) |
+| medium: sparse の E2E の assert、low: smoke-real-server の sparse の段 | [199](done/199-test-sparse-e2e-assertion-holds-without-a-hole.md) |
 | medium: compare-resource-performance の skip | 下の記録 1 |
 | low: pre-push の git diff の失敗 | 下の記録 2 |
 | low: stress の step が実行の件数を見ない | 下の記録 3 |
@@ -104,3 +104,4 @@ false-green 監査 (forge Minimum+。2026-12-05。調査 3 体 + 相互の反証
 - [ ] 記録 2・3 は 198・196 の作業のついでに見る
 - [x] high の check-test-discovery のクラスの検査は 197 で解消 (2026-12-05)。medium の残り (メソッドの数の下限の余り・テストクラスの定義が 2 か所・macOS の一覧との差を取る案) と
   low の `#else` の枝は、197 が案 1 (小さく直す) を採ったので残る。197 の「結果」の節に、検査の外に残るものを書いた
+- 2026-12-06: 199 は done (sparse の E2E が穴の位置まで確かめる)。この issue の残りは継続

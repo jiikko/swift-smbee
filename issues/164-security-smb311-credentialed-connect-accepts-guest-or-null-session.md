@@ -72,3 +72,26 @@ security 監査 (2026-12-05。audit skill → forge Minimum+) の発見。3 体�
   3.1.1 を通らない。3.1.1 で guest に落ちる profile を足して、資格情報つきは断ることと `.anonymous` で入れることを確かめる
 - wire の挙動を変えるので `make test` → `bin/e2e/container-samba.sh` → `make smoke` が要る
 - `docs/smb-protocol.md` の IS_GUEST の段落 (flag を消す攻撃だけを書いている) に、3.1.1 で立てる向きの扱いを同じ変更で足す
+
+## 進捗 (2026-12-05)
+
+- [x] 方針 1: `SMBSession.connect` は、資格情報つきの接続で最後の SESSION_SETUP 応答に IS_GUEST / IS_NULL が立っていたら、dialect に関わらず
+  `SMBError.protocolError` で断る (`requireEncryption` を指定した接続では先に `securityPolicyNotMet`)。エラー文には、サーバーが未知のユーザーや
+  誤ったパスワードを guest に写すことがあると添えた。commit「fix(security): 資格情報つきの guest / null を全 dialect で断り、署名した要求の応答に署名を求める (issue 164・165)」
+- [x] 3.1.1 の guest の成功を前提にしていた既存のテスト: `testSMB311GuestMappingRetains…` は消し、3.0.2 だけを見ていたテストを
+  全 dialect × IS_GUEST / IS_NULL の `SMBNegotiateValidationTests.testCredentialMappedToGuestOrNullFailsOnEveryDialect` に置き換え、
+  negotiatedSecurity と reconnect のテスト 2 本は `.anonymous` で繋ぐ形に書き換えた
+- [x] 実装をわざと壊して確かめた: guard を 3.0.x 限定に戻すと、上のテストが 3.1.1 で落ちる (`testRequireEncryptionRejectsEveryPlaintextOutcome` も落ちる)
+- [x] E2E: profile `smb311-signing-optional` (3.1.1・`map to guest = Bad User`) を足し、未知のユーザーが断られることと、`.anonymous` で `[guest]` share に
+  入れることを `SMBSessionProtectionE2ETests` で確かめた。`guest` profile (3.0.2) でも断りを回す。どちらも CI の matrix の `required_test` に入れた
+- [x] `docs/smb-protocol.md`・DocC (`SessionsAndTrees.md`)・`SMBNegotiatedSecurity.isGuest` の doc を更新した
+- 反証レビュー (opus 3 体。観点は迂回・偽の緑・実サーバとの回帰): P1 なし。取り込んだもの: 「3.1.1 だけ最後の応答を検証しない」という
+  コメントと文書の誤り (どの dialect でも flags は検証しない)、`.anonymous` で guest の share に入れるかはサーバーによること (Samba は入れる。
+  Windows の匿名ログオンが開ける share は未確認)、エラー文の補足
+- 受け入れたもの (ユーザー決定の範囲): 資格情報を渡して guest に落ちる構成 (Windows の Guest を含む) は、今後 `.anonymous` を渡す必要がある
+- 検証: Linux container (swift:6.2) の unit 82 suite・969 件・失敗 0 (skip 45)。E2E (Apple container の Samba 4.19): smb311-signing-optional・guest・
+  smb302-encrypted-required・smb311-signing-required の各 filter で失敗 0。この Mac には Xcode が無いので `make test` と `make smoke` は
+  回していない (CI の Test と E2E で確かめる)
+- 残り → [201](201-design-verify-final-session-setup-and-settle-protection-tier-once.md): 最後の SESSION_SETUP 応答の署名の検証 (判断が要る)、
+  connect の guest / null / 匿名の判定を 1 つにまとめる整理、`SMBCredential.isAnonymous` が public な `var` であること
+- 未確認: obaket が 3.1.1 の guest への落ち込みに頼っているか (この Mac に obaket の checkout が無い)

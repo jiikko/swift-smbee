@@ -78,3 +78,36 @@ done/021 の対応方針 2 は「signing key 確立後の平文応答は、**少
 - E2E: 署名を必須にせず暗号化もしない profile は `test/e2e/smb/guest.conf` だけで、匿名の smoke (`testGuestAnonymousSmoke`) にしか使っていない (鍵が無い session)。
   資格情報つきで鍵があり、署名を必須にしない profile (3.0.2 と 3.1.1) を足して全操作が通ることを確かめる
 - wire の挙動を変えるので `make test` → `bin/e2e/container-samba.sh` → `make smoke` が要る
+
+## 進捗 (2026-12-05)
+
+- [x] 方針 1: `SMBSessionSecurityContext.responseProtectionPolicy` は署名の鍵があれば `.signatureOrAEADRequired` を返し、
+  `SMBSession.validateResponseSlice` は署名して送った要求の最終応答に署名か AEAD を求める (STATUS_PENDING の中間応答は除外のまま)。
+  VALIDATE_NEGOTIATE だけに掛けていた検査はこの検査にまとめた。commit「fix(security): 資格情報つきの guest / null を全 dialect で断り、署名した要求の応答に署名を求める (issue 164・165)」
+- [x] 署名の鍵がある session に無署名の応答を返していた台本は、実サーバと同じく署名した応答を返すよう `SMBResponseSigningTransport` で包んだ
+  (73 か所・12 ファイル。数え方: `git grep 'SMBResponseSigningTransport('`、型を定義するファイルと、新しく足した `testSessionAcceptsSignedResponseToSignedRequestWithoutSigningRequired` の 1 か所を除く)。connect を通る 3.1.1 の perf テスト 3 本は、
+  NTLM の鍵と preauth hash から鍵を導く `SMBSessionSetupSigningTransport` で包む。台本の helper は oplock / lease break の通知 (MessageId 0xFFFF…FF)
+  には署名しない (実サーバと同じ)
+- [x] reject のテスト: readChunk・streamed READ・WRITE の転送・CHANGE_NOTIFY・`SMBClient.connect` の TREE_CONNECT の 5 経路
+  (`SMBSessionSetupSecurityTests`)。実装をわざと壊して確かめた: `responseProtectionPolicy` を旧い式に戻す → policy のテストと readChunk の reject が落ちる。
+  long-poll の登録の policy を `.sessionDefault` にする → CHANGE_NOTIFY が落ちる。`transitionTransferRequest` の登録の policy → streamed READ と WRITE が落ちる。
+  oplock break を捨てる前に無署名の frame を断る → `testUnsolicitedOplockBreakNotificationIsIgnoredByDemux` が落ちる
+- [x] perf: resource benchmark の応答に署名を付けた commit「perf(test): resource benchmark の応答に署名を付け、read を 8 MiB × 40 iteration にする (issue 165 の準備)」を
+  先に単独で push した (ユーザー決定 2026-12-05: 2 段で push する。その commit の Performance は workload が変わるので gate を飛ばす)
+- [x] E2E: smb311-signing-optional (3.1.1) と guest (3.0.2) の Samba 4.19 で、資格情報つきの session の応答が全部署名されることを確かめた
+  (list・200 KiB の upload / read・delete・ECHO・存在しないファイルのエラーの status・LOCK / UNLOCK)
+- 反証レビュー (opus 3 体): P1 なし。取り込んだもの: 経路ごとの reject のテスト、台本の helper が oplock break にも署名していて「無署名の通知を捨てる」
+  挙動の退行を隠していた点、connect を通る reject のテスト、E2E の `required_test` を複数にした点、ECHO・エラー・LOCK の E2E、文書の例外の書き方
+- 受け入れたリスク (未実測): 署名を必須にしないサーバーが、鍵を持つ session で署名の無いエラー応答 (STATUS_USER_SESSION_DELETED など) を返すと、
+  その要求 1 本ではなく接続全体がこの検査の codec error で閉じ、`watch` の再接続の対象にもならない。Samba の client はいくつかのエラーの status を
+  無署名で受けるとされる (ソースは未確認)。署名を必須にするサーバーでは前から同じ挙動。見直す trigger (実サーバの capture) は
+  `validateResponseSlice` のコメントと `docs/smb-protocol.md` に書いた
+- 未確認: macOS SMBX・Windows・ksmbd の NAS が、署名した要求の応答 (ECHO・CHANGE_NOTIFY の非同期の最終応答・エラーを含む) を全部署名するか
+  (Tier 3。実行はユーザーに委ねる)。MS-SMB2 §3.3.4.1.1 の条文は未照合 (docs/smb-protocol.md にもそう書いた。commit
+  「perf(test): resource benchmark の応答に署名を付け、read を 8 MiB × 40 iteration にする (issue 165 の準備)」の message は未照合と書かずに引いている)。`close()` は TREE_DISCONNECT / LOGOFF の失敗を握るので、
+  その 2 つの応答の署名は E2E でも見えていない
+- 残り → [201](201-design-verify-final-session-setup-and-settle-protection-tier-once.md): 保護の段階を 1 回決める整理 (上の「構造」節)。
+  転送の admit / commit が渡す policy が使われない形もそこに書いた
+- 164・165 の進捗と 201 の本文の反証レビュー (opus 1 体・read-only): 指摘 8 件 (P2 2・P3 6) を全部コードで確かめて直した
+  (VALIDATE_NEGOTIATE の IOCTL が ENCRYPT_DATA で平文になる例外・使われない policy の正確な経路・`isAnonymous` を立てると匿名ログオンになる・
+  包み直した数・§3.3.4.1.1 の未照合)。却下 0

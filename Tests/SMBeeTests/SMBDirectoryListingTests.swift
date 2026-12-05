@@ -345,4 +345,77 @@ final class SMBDirectoryListingTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(collector.entries.count, 0)
         XCTAssertEqual(try unframed(transport.outbound).count, 1)
     }
+
+    /// Samba refuses QUERY_DIRECTORY, QUERY_INFO and CHANGE_NOTIFY output buffers larger than the negotiated
+    /// MaxTransactSize with INVALID_PARAMETER (issue 179). Drives list, stat, securityInfo and a change watch through
+    /// a server that negotiates 32 KiB and checks every such request on the wire.
+    func testOutputBuffersStayWithinNegotiatedMaxTransactSize() async throws {
+        let maxTransactSize: UInt32 = 32 * 1024
+        let fileId = Array(UInt8(32)..<UInt8(48))
+        let treeId: UInt32 = 0x3344
+        let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(
+            authenticatedTreeResponses(treeId: treeId, maxTransactSize: maxTransactSize) + [
+                try smb2CreateResponse(fileId: fileId, messageId: 4, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 5, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: treeId),
+                try smb2CreateResponse(fileId: fileId, messageId: 7, treeId: treeId),
+                try smb2QueryInfoResponse(size: 5, messageId: 8, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 9, treeId: treeId),
+                try smb2CreateResponse(fileId: fileId, messageId: 10, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.queryInfo, messageId: 11, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 12, treeId: treeId),
+                try smb2CreateResponse(fileId: fileId, messageId: 13, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.changeNotify, messageId: 14, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 15, treeId: treeId),
+                try smb2CreateResponse(fileId: fileId, messageId: 16, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.queryInfo, messageId: 17, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 18, treeId: treeId)
+            ]
+        ))
+        let session = try await SMBClient.connect(
+            host: "server",
+            share: "share",
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: { transport }
+        )
+
+        _ = try await session.list(path: "dir")
+        _ = try await session.stat(path: "file.txt")
+        do {
+            _ = try await session.securityInfo(path: "file.txt")
+            XCTFail("expected the scripted ACCESS_DENIED for QUERY_INFO security")
+        } catch SMBError.accessDenied {}
+        do {
+            try await session.withChangeNotifications(path: "dir") { _ in }
+            XCTFail("expected the scripted ACCESS_DENIED for CHANGE_NOTIFY")
+        } catch SMBError.accessDenied {}
+        do {
+            _ = try await session.volumeInfo()
+            XCTFail("expected the scripted ACCESS_DENIED for QUERY_INFO filesystem")
+        } catch SMBError.accessDenied {}
+
+        let lengths = try outputBufferLengths(in: transport.outbound)
+        XCTAssertEqual(lengths.map(\.command), [
+            SMB2Commands.queryDirectory, SMB2Commands.queryInfo, SMB2Commands.queryInfo, SMB2Commands.changeNotify,
+            SMB2Commands.queryInfo
+        ])
+        for (command, length) in lengths {
+            XCTAssertLessThanOrEqual(length, maxTransactSize, "command 0x\(String(command, radix: 16))")
+        }
+    }
+
+    /// The OutputBufferLength of each QUERY_DIRECTORY, QUERY_INFO and CHANGE_NOTIFY request (MS-SMB2 2.2.33, 2.2.37, 2.2.35).
+    private func outputBufferLengths(in outbound: [UInt8]) throws -> [(command: UInt16, length: UInt32)] {
+        let offsets: [UInt16: Int] = [
+            SMB2Commands.queryDirectory: SMB2Header.encodedSize + 28,
+            SMB2Commands.queryInfo: SMB2Header.encodedSize + 4,
+            SMB2Commands.changeNotify: SMB2Header.encodedSize + 4
+        ]
+        return try unframed(outbound).compactMap { frame in
+            let command = try SMB2Header.decode(frame).command
+            guard let offset = offsets[command] else { return nil }
+            let length = frame[offset..<offset + 4].reversed().reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+            return (command, length)
+        }
+    }
 }

@@ -226,6 +226,7 @@ Samba profile:
 
 - `smb302-encrypted-required`: PR 必須代表。SMB 3.0.2 / signing mandatory / encryption required。同じ directory を `read only = yes` で出す `[readonly]` share も持つ（書き込み権限を求めない操作の E2E。issue 177）。
 - `smb302-signing-required`: SMB 3.0.2 / signing mandatory / encryption off。AES-CMAC signing-only 経路の検証用（issue 097 の実転送計測でも使う）。
+- `smb302-max-trans-32k`: `smb302-encrypted-required` に `smb2 max trans = 32768` を足したもの。QUERY_DIRECTORY / QUERY_INFO / CHANGE_NOTIFY の出力の長さを交渉した MaxTransactSize に収めることの検証用（Samba は超えた要求を `INVALID_PARAMETER` で断る。issue 179）。
 - `smb311-signing-required`: SMB 3.1.1 / signing mandatory / encryption off。GMAC signing-only 経路の検証用。
 - `smb311-encrypted-required`: SMB 3.1.1 / signing mandatory / encryption required。GCM transform 経路の検証用。
 - `smb311-cmac-signing`: SMB 3.1.1 / signing mandatory / encryption off / `server smb3 signing algorithms = AES-128-CMAC`（Samba 4.15 以降）。3.1.1 の CMAC 署名を実サーバーで検証する（暗号化した応答は署名を検証しないので暗号化は off）。署名の context を返さないサーバーは Samba では作れない（共通の署名アルゴリズムが無いと Samba 4.19 は NEGOTIATE を `INVALID_PARAMETER` で拒否する）ので、その経路は unit だけで見ている。

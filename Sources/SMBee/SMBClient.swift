@@ -375,8 +375,9 @@ actor SMBSession {
     private var sessionFlags: UInt16 = 0
     private var negotiateRequestSnapshot: SMBNegotiateRequestSnapshot?
     private var negotiateResponseResult: SMBProbeResult?
-    private var maxReadSize: UInt32 = UInt32.max
-    private var maxWriteSize: UInt32 = UInt32.max
+    private var maxReadSize: UInt32 { negotiateResponseResult?.maxReadSize ?? UInt32.max }
+    private var maxWriteSize: UInt32 { negotiateResponseResult?.maxWriteSize ?? UInt32.max }
+    private var maxTransactSize: UInt32 { negotiateResponseResult?.maxTransactSize ?? UInt32.max }
     private let creditWindow: SMB2CreditWindow
     private var pendingResponses: [UInt64: SMBPendingResponse] = [:]
     private var readTransfers: [UInt64: SMBSessionReadTransfer] = [:]
@@ -596,8 +597,6 @@ actor SMBSession {
         let result = try SMBNegotiateCodec.decodeResponse(negotiateResponse)
         negotiateResponseResult = result
         security.signingRequired = result.signingRequired
-        maxReadSize = result.maxReadSize
-        maxWriteSize = result.maxWriteSize
         guard SMBNegotiateCodec.supportsAuthenticatedConnection(dialect: result.dialect) else {
             throw SMBError.protocolError(SMBNegotiateCodec.authenticatedUnsupportedMessage)
         }
@@ -918,7 +917,8 @@ actor SMBSession {
         // Cap the output buffer by the granted credit window: requesting 256KiB with only
         // 1 granted credit would either be rejected by the server (CreditCharge too low)
         // or deadlock waiting for grants that never come. A smaller buffer just pages more.
-        let outputBufferLength = await creditCappedLength(SMB2QueryDirectory.outputBufferSize)
+        // MaxTransactSize caps it first: Samba refuses a larger buffer with INVALID_PARAMETER (issue 179).
+        let outputBufferLength = await creditCappedLength(transactOutputLength(SMB2QueryDirectory.outputBufferSize))
         let packet = try SMB2QueryDirectory.encodeRequest(
             messageId: nextMessageId(charge: SMB2Credit.charge(forPayloadLength: UInt64(outputBufferLength))),
             sessionId: sessionId,
@@ -977,7 +977,8 @@ actor SMBSession {
             treeId: treeId,
             fileId: fileId,
             completionFilter: filter,
-            watchTree: watchTree
+            watchTree: watchTree,
+            outputBufferLength: transactOutputLength(SMB2ChangeNotify.defaultOutputBufferLength)
         )
         debugDump("CHANGE_NOTIFY request", packet)
         let response = try await signedLongPollWireTransaction(packet: packet, responseLabel: "CHANGE_NOTIFY response")
@@ -994,7 +995,8 @@ actor SMBSession {
             messageId: nextMessageId(),
             sessionId: sessionId,
             treeId: treeId,
-            fileId: fileId
+            fileId: fileId,
+            outputBufferLength: transactOutputLength(SMB2QueryInfo.defaultOutputBufferLength)
         )
         debugDump("QUERY_INFO request", packet)
         let response = try await signedWireTransaction(packet: packet, responseLabel: "QUERY_INFO response")
@@ -1031,7 +1033,7 @@ actor SMBSession {
             fileId: fileId,
             infoType: SMB2QueryInfo.infoTypeSecurity,
             fileInfoClass: 0,
-            outputBufferLength: 65_536,
+            outputBufferLength: transactOutputLength(SMB2QueryInfo.defaultOutputBufferLength),
             additionalInformation: SMB2QueryInfo.securityOwner | SMB2QueryInfo.securityGroup | SMB2QueryInfo.securityDACL
         )
         debugDump("QUERY_INFO security request", packet)
@@ -1078,7 +1080,8 @@ actor SMBSession {
             treeId: treeId,
             fileId: fileId,
             infoType: SMB2QueryInfo.infoTypeFilesystem,
-            fileInfoClass: fileInfoClass
+            fileInfoClass: fileInfoClass,
+            outputBufferLength: transactOutputLength(SMB2QueryInfo.defaultOutputBufferLength)
         )
         debugDump("QUERY_INFO request", packet)
         let response = try await signedWireTransaction(packet: packet, responseLabel: "QUERY_INFO response")
@@ -1234,6 +1237,10 @@ actor SMBSession {
         )
     }
 
+    /// `maxOutputResponse` is not capped by MaxTransactSize the way `transactOutputLength` caps QUERY_INFO: Samba with
+    /// `smb2 max trans = 32768` answers a 64 KiB FSCTL_QUERY_ALLOCATED_RANGES (measured 2026-12-05), and a smaller cap
+    /// turns answers into BUFFER_OVERFLOW, which `dfsReferral` does not accept and `queryAllocatedRanges` truncates
+    /// (issue 176). Revisit when a server that refuses it is measured (MS-SMB2 3.3.5.15 lets the server refuse; issue 179).
     func ioctl(
         treeId: UInt32,
         fileId: [UInt8],
@@ -7963,6 +7970,12 @@ actor SMBSession {
             negotiatedLimit: maxWriteSize,
             transformOverhead: transformOverhead
         )
+    }
+
+    /// The output buffer of QUERY_DIRECTORY, QUERY_INFO and CHANGE_NOTIFY must not exceed the negotiated MaxTransactSize
+    /// (MS-SMB2 2.2.4): Samba refuses a larger one with INVALID_PARAMETER instead of truncating (issue 179).
+    private func transactOutputLength(_ requested: UInt32) -> UInt32 {
+        min(requested, maxTransactSize)
     }
 
     private func creditCappedLength(_ requested: UInt32) async -> UInt32 {

@@ -496,6 +496,7 @@ enum SMB2QueryInfo {
 
     private static let fixedPartSize = 40
     private static let bufferOffset = SMB2Header.encodedSize + fixedPartSize
+    static let defaultOutputBufferLength: UInt32 = 65_536
 
     static func encodeRequest(
         messageId: UInt64,
@@ -504,7 +505,7 @@ enum SMB2QueryInfo {
         fileId: [UInt8],
         infoType: UInt8 = infoTypeFile,
         fileInfoClass: UInt8 = fileNetworkOpenInformation,
-        outputBufferLength: UInt32 = 65_536,
+        outputBufferLength: UInt32 = defaultOutputBufferLength,
         additionalInformation: UInt32 = 0
     ) throws -> [UInt8] {
         guard fileId.count == 16 else { throw SMBCodecError.invalidValue("SMB FileId must be 16 bytes") }
@@ -1641,6 +1642,8 @@ enum SMB2QueryDirectory {
 }
 
 enum SMB2ChangeNotify {
+    static let defaultOutputBufferLength: UInt32 = 65_536
+
     static func encodeRequest(
         messageId: UInt64,
         sessionId: UInt64,
@@ -1648,7 +1651,7 @@ enum SMB2ChangeNotify {
         fileId: [UInt8],
         completionFilter: SMBChangeNotifyFilter = .default,
         watchTree: Bool = false,
-        outputBufferLength: UInt32 = 65_536
+        outputBufferLength: UInt32 = defaultOutputBufferLength
     ) throws -> [UInt8] {
         guard fileId.count == 16 else { throw SMBCodecError.invalidValue("SMB FileId must be 16 bytes") }
         let header = try SMB2Header(

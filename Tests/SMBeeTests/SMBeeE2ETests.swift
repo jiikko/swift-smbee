@@ -40,6 +40,10 @@ final class SMBeeE2ETests: SMBeeTestCase {
             XCTAssertNil(result.cipher)
             XCTAssertFalse(result.supportsEncryption)
             XCTAssertNil(result.preauthHashAlgorithm)
+        case "smb302-max-trans-32k":
+            XCTAssertEqual(result.dialect, SMBNegotiateConstants.dialect302)
+            XCTAssertTrue(result.signingRequired)
+            XCTAssertEqual(result.maxTransactSize, 32 * 1024)
         case "smb311-signing-required":
             XCTAssertEqual(result.dialect, SMBNegotiateConstants.dialect311)
             XCTAssertTrue(result.signingRequired)
@@ -166,7 +170,7 @@ final class SMBeeE2ETests: SMBeeTestCase {
         let wireSession = await session.wireSessionForTesting()
         let validationCounts = await wireSession.validateNegotiateCountsForTesting()
         switch environment["SMBEE_E2E_PROFILE"] ?? "smb302-encrypted-required" {
-        case "smb302-encrypted-required", "smb302-signing-required":
+        case "smb302-encrypted-required", "smb302-signing-required", "smb302-max-trans-32k":
             XCTAssertGreaterThanOrEqual(validationCounts.sent, 1)
             XCTAssertGreaterThanOrEqual(validationCounts.succeeded, 1)
             let beforeIPCTree = await wireSession.validateNegotiateCountsForTesting()
@@ -916,7 +920,61 @@ final class SMBeeE2ETests: SMBeeTestCase {
         }
         watcher.cancel()
 
+        // A watcher that failed (Samba refuses an oversized CHANGE_NOTIFY, issue 179) would otherwise only show up
+        // as a missing notification.
+        if !observed, case .failure(let error) = await watcher.result, !(error is CancellationError) {
+            XCTFail("the change watcher failed: \(error)")
+        }
         XCTAssertTrue(observed, "expected a CHANGE_NOTIFY notification for \(watchedFile)")
+    }
+
+    /// The server negotiates MaxTransactSize = 32 KiB (`smb2 max trans = 32768`). Samba refuses a larger output buffer
+    /// with INVALID_PARAMETER, so listing, stat, the security query and a change watch all have to fit it (issue 179).
+    func testOperationsFitASmallNegotiatedMaxTransactSize() async throws {
+        let target = try requireE2EProfile("smb302-max-trans-32k")
+        let session = try await SMBee.connect(host: target.host, port: target.port, credential: target.credential, share: target.share)
+        let directory = "smbee-e2e-max-trans-\(UUID().uuidString)"
+        try await session.makeDirectory(path: directory)
+        try await session.upload(path: "\(directory)\\first.txt", data: Array("first\n".utf8))
+
+        let names = try await session.list(path: directory).map(\.name).filter { $0 != "." && $0 != ".." }
+        XCTAssertEqual(names, ["first.txt"])
+        let stat = try await session.stat(path: "\(directory)\\first.txt")
+        XCTAssertEqual(stat.size, 6)
+        _ = try await session.securityInfo(path: "\(directory)\\first.txt")
+        _ = try await session.volumeInfo()
+        // IOCTL is not capped (`SMBSession.ioctl`): Samba answers a 64 KiB FSCTL_QUERY_ALLOCATED_RANGES under this limit.
+        _ = try await session.allocatedRanges(path: "\(directory)\\first.txt", length: 6)
+
+        let accumulator = DirectoryNameAccumulator()
+        let watcher = Task {
+            try await session.withChangeNotifications(path: directory) { event in
+                if case .changes(let changes) = event {
+                    for change in changes {
+                        await accumulator.record(change.name)
+                    }
+                }
+            }
+        }
+        // Let the watcher subscribe (CHANGE_NOTIFY must be registered before the create).
+        try await Task.sleep(nanoseconds: 1_500_000_000)
+        try await session.upload(path: "\(directory)\\second.txt", data: Array("second\n".utf8))
+        var observed = false
+        for _ in 0..<40 {
+            if await accumulator.contains("second.txt") {
+                observed = true
+                break
+            }
+            try await Task.sleep(nanoseconds: 250_000_000)
+        }
+        watcher.cancel()
+        if !observed, case .failure(let error) = await watcher.result, !(error is CancellationError) {
+            XCTFail("the change watcher failed: \(error)")
+        }
+        XCTAssertTrue(observed, "expected a CHANGE_NOTIFY notification for second.txt")
+
+        try await session.delete(path: directory, directory: true, recursive: true)
+        await session.close()
     }
 
     func testSparseFileZeroRangeAndAllocatedRanges() async throws {

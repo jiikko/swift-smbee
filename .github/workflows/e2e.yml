@@ -44,6 +44,14 @@ jobs:
           # authenticated read/write smoke for both 3.1.1 signing-only and
           # encrypted profiles. This catches GMAC/GCM regressions without making
           # the main feedback loop run the entire compatibility matrix.
+          # Issue 179: output buffers of QUERY_DIRECTORY / QUERY_INFO / CHANGE_NOTIFY fit a 32 KiB MaxTransactSize.
+          - swift_version: "6.2"
+            profile: smb302-max-trans-32k
+            scope: max-transact-size
+            test_filter: SMBeeE2ETests.testProbeNegotiatesExpectedProfile|SMBeeE2ETests.testOperationsFitASmallNegotiatedMaxTransactSize
+            required_test: >-
+              SMBeeE2ETests.testProbeNegotiatesExpectedProfile
+              SMBeeE2ETests.testOperationsFitASmallNegotiatedMaxTransactSize
           - swift_version: "6.2"
             profile: smb311-signing-required
             scope: authenticated-smoke

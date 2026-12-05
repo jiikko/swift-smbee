@@ -2271,7 +2271,10 @@ extension SMBeeTestHelpers {
     }
 
     func negotiateResponse(
-        messageId: UInt64, dialect: UInt16 = SMBNegotiateConstants.dialect302, capabilities: UInt32 = 0
+        messageId: UInt64,
+        dialect: UInt16 = SMBNegotiateConstants.dialect302,
+        capabilities: UInt32 = 0,
+        maxTransactSize: UInt32 = 1_048_576
     ) throws -> [UInt8] {
         var response = try SMB2Header(command: SMBNegotiateConstants.commandNegotiate, messageId: messageId).encode()
         response.append(contentsOf: Array(repeating: UInt8(0), count: 65))
@@ -2283,7 +2286,7 @@ extension SMBeeTestHelpers {
         }
         response.replaceSubrange(72..<88, with: Array(repeating: UInt8(0x42), count: 16))
         writeUInt32LE(capabilities, to: &response, at: 88)
-        writeUInt32LE(1_048_576, to: &response, at: 92)
+        writeUInt32LE(maxTransactSize, to: &response, at: 92)
         writeUInt32LE(1_048_576, to: &response, at: 96)
         writeUInt32LE(1_048_576, to: &response, at: 100)
         writeUInt16LE(UInt16(response.count), to: &response, at: 116)
@@ -2576,10 +2579,11 @@ extension SMBeeTestHelpers {
 
     func authenticatedTreeResponses(
         treeId: UInt32 = 0x3344,
-        credential: SMBCredential = SMBCredential(username: "user", password: "pass")
+        credential: SMBCredential = SMBCredential(username: "user", password: "pass"),
+        maxTransactSize: UInt32 = 1_048_576
     ) throws -> [[UInt8]] {
         var responses = [
-            try negotiateResponse(messageId: 0, dialect: SMBNegotiateConstants.dialect302),
+            try negotiateResponse(messageId: 0, dialect: SMBNegotiateConstants.dialect302, maxTransactSize: maxTransactSize),
             try sessionSetupChallengeResponse(messageId: 1, sessionId: 0x1122_3344_5566_7788),
             try sessionSetupSuccessResponse(messageId: 2),
             try smb2TreeConnectResponse(treeId: treeId, shareType: 1, shareFlags: 0, capabilities: 0, maximalAccess: 0x001f_01ff)

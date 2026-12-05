@@ -832,10 +832,10 @@ struct SetACL: AsyncParsableCommand {
     @Argument(help: "smb://user@host[:445]/share/path")
     var url: String
 
-    @Option(name: .long, parsing: .upToNextOption, help: "ACCESS_ALLOWED ACE as SID:MASK, repeatable")
+    @Option(name: .long, parsing: .upToNextOption, help: "ACCESS_ALLOWED ACE as SID:MASK, repeatable. Written after every --deny ACE")
     var allow: [String] = []
 
-    @Option(name: .long, parsing: .upToNextOption, help: "ACCESS_DENIED ACE as SID:MASK, repeatable")
+    @Option(name: .long, parsing: .upToNextOption, help: "ACCESS_DENIED ACE as SID:MASK, repeatable. Written before every --allow ACE")
     var deny: [String] = []
 
     @Option(name: .long, help: "Set owner SID (S-1-...). Requires WRITE_OWNER access.")
@@ -862,12 +862,7 @@ struct SetACL: AsyncParsableCommand {
     func run() async throws {
         debug.apply()
         let (endpoint, credential) = try makeReadEndpointAndCredential(url: url, auth: auth)
-        let aces = try allow.map { try parseACE($0, type: 0) } + deny.map { try parseACE($0, type: 1) }
-        guard !aces.isEmpty || owner != nil || group != nil else {
-            throw ValidationError("setacl requires --allow/--deny ACEs, --owner, or --group")
-        }
-        // ACE なしで owner/group だけ更新する場合は DACL を書かない (nil)。
-        let dacl: [SMBAccessControlEntry]? = aces.isEmpty ? nil : aces
+        let dacl = try makeDACL()
         try await transport.withOperationDeadline {
             try await SMBee.setSecurityInfo(
                 host: endpoint.host,
@@ -885,6 +880,17 @@ struct SetACL: AsyncParsableCommand {
         if json {
             print(try successJSONString(command: "setacl", path: endpoint.path))
         }
+    }
+
+    /// `nil` when only the owner or group changes: the DACL is then left as it is.
+    func makeDACL() throws -> [SMBAccessControlEntry]? {
+        let aces = SMBAccessControlEntry.canonicallyOrdered(
+            try allow.map { try parseACE($0, type: 0) } + deny.map { try parseACE($0, type: 1) }
+        )
+        guard !aces.isEmpty || owner != nil || group != nil else {
+            throw ValidationError("setacl requires --allow/--deny ACEs, --owner, or --group")
+        }
+        return aces.isEmpty ? nil : aces
     }
 
     private func parseACE(_ value: String, type: UInt8) throws -> SMBAccessControlEntry {

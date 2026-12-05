@@ -198,6 +198,28 @@ public struct SMBAccessControlEntry: Equatable, Sendable {
         self.accessMask = accessMask
         self.trusteeSID = trusteeSID
     }
+
+    /// Returns `dacl` in the preferred order of "Order of ACEs in a DACL" (Win32 docs, secauthz):
+    /// explicit access-denied ACEs, then the other explicit ACEs, then the inherited ACEs.
+    ///
+    /// Windows reads a DACL from the front and stops once the requested rights are granted, so a deny placed
+    /// after an allow that already grants those rights is never read (issue 175). Each group keeps the order
+    /// it was given in. Inherited ACEs are not reordered among themselves: the docs order them by inheritance
+    /// level (deny before allow within a level), and an ACE does not record its level.
+    ///
+    /// `setSecurityInfo` writes the DACL in the order given and never calls this, so a caller that wants a
+    /// non-canonical order still gets it.
+    public static func canonicallyOrdered(_ dacl: [SMBAccessControlEntry]) -> [SMBAccessControlEntry] {
+        let explicit = dacl.filter { !$0.isInherited }
+        return explicit.filter(\.isAccessDenied) + explicit.filter { !$0.isAccessDenied } + dacl.filter(\.isInherited)
+    }
+
+    /// INHERITED_ACE in AceFlags (MS-DTYP 2.4.4.1).
+    private var isInherited: Bool { flags & 0x10 != 0 }
+
+    /// ACCESS_DENIED, ACCESS_DENIED_OBJECT, ACCESS_DENIED_CALLBACK and ACCESS_DENIED_CALLBACK_OBJECT
+    /// in AceType (MS-DTYP 2.4.4.1).
+    private var isAccessDenied: Bool { [0x01, 0x06, 0x0A, 0x0C].contains(type) }
 }
 
 public enum SMBWellKnownSID {

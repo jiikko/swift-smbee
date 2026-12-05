@@ -812,6 +812,8 @@ public actor SMBClientSession {
     /// by the server. Setting owner/group requires WRITE_OWNER access on the open and,
     /// for arbitrary owners, server-side privilege — setting the caller's own SID is the
     /// portable case. SACL is intentionally unsupported (requires SeSecurityPrivilege).
+    /// The DACL's ACEs are written in the order given; ``SMBAccessControlEntry/canonicallyOrdered(_:)``
+    /// puts explicit denies first.
     public func setSecurityInfo(
         path: String,
         ownerSID: String?,

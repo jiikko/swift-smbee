@@ -41,6 +41,29 @@ final class SMBFileInfoCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         )
     }
 
+    func testCanonicallyOrderedPutsExplicitDenyFirstAndKeepsInheritedOrder() {
+        func ace(_ type: UInt8, inherited: Bool = false, _ sid: String) -> SMBAccessControlEntry {
+            SMBAccessControlEntry(type: type, flags: inherited ? 0x10 | 0x01 : 0x01, accessMask: 1, trusteeSID: sid)
+        }
+        let given = [
+            ace(0x00, inherited: true, "inherited-allow"),
+            ace(0x00, "allow-1"),
+            ace(0x01, inherited: true, "inherited-deny"),
+            ace(0x01, "deny-1"),
+            ace(0x05, "allow-object"),
+            ace(0x06, "deny-object"),
+            ace(0x0A, "deny-callback"),
+            ace(0x0C, "deny-callback-object"),
+            ace(0x00, "allow-2")
+        ]
+        XCTAssertEqual(SMBAccessControlEntry.canonicallyOrdered(given).map(\.trusteeSID), [
+            "deny-1", "deny-object", "deny-callback", "deny-callback-object",
+            "allow-1", "allow-object", "allow-2",
+            "inherited-allow", "inherited-deny"
+        ])
+        XCTAssertEqual(SMBAccessControlEntry.canonicallyOrdered([]), [])
+    }
+
     func testSetSecurityCreateRequestAddsWriteOwnerAccess() throws {
         let daclOnly = SMB2CreateRequest.setSecurity(path: "f")
         XCTAssertEqual(daclOnly.desiredAccess, 0x0004_0000)

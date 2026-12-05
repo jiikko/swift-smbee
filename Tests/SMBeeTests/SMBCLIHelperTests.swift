@@ -160,6 +160,19 @@ final class SMBCLIHelperTests: SMBeeTestCase {
         }
     }
 
+    func testSetACLWritesDenyACEsBeforeAllowACEs() throws {
+        let command = try SetACL.parse([
+            "smb://user@host/share/f",
+            "--allow", "S-1-1-0:0x1F01FF", "S-1-5-32-545:0x120089",
+            "--deny", "S-1-5-21-1-2-3-1001:0x00010000"
+        ])
+        let dacl = try XCTUnwrap(command.makeDACL())
+        XCTAssertEqual(dacl.map(\.type), [1, 0, 0])
+        XCTAssertEqual(dacl.map(\.trusteeSID), ["S-1-5-21-1-2-3-1001", "S-1-1-0", "S-1-5-32-545"])
+
+        XCTAssertNil(try SetACL.parse(["smb://user@host/share/f", "--owner", "S-1-5-32-544"]).makeDACL())
+    }
+
     func testSuccessJSONStringShape() throws {
         let data = try XCTUnwrap(successJSONString(command: "put", path: "dir\\file.txt").data(using: .utf8))
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])

@@ -388,9 +388,15 @@ public enum SMBee {
     /// Writes the file's DACL (read-modify-write: owner/group are preserved). A structural
     /// lockout guard rejects an empty or deny-only DACL unless `force` is set.
     ///
+    /// The ACEs are written in the order given, and Windows stops at the first ACEs that grant the
+    /// requested rights: pass the DACL through ``SMBAccessControlEntry/canonicallyOrdered(_:)`` to put
+    /// explicit denies first.
+    ///
     /// - Note: The server may normalize the requested access masks. Samba (POSIX-ACL backed)
     ///   maps NT masks to its canonical representation (e.g. a requested `0x00020000` reads back
-    ///   as `0x00120089`), so the round-trip is not guaranteed to be mask-exact.
+    ///   as `0x00120089`), so the round-trip is not guaranteed to be mask-exact. Without an ACL
+    ///   xattr module it also stores no ACCESS_DENIED ACE: the write succeeds, and the next read
+    ///   lacks the deny (observed with `test/e2e/smb/smb302-encrypted-required.conf`, issue 175).
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
     public static func setSecurityInfo(
         host: String,

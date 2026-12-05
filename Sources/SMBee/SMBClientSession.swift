@@ -1224,11 +1224,7 @@ public actor SMBClientSession {
             try handle.close()
             try await SMBDownloadTestSeams.beforeDestinationInstall?()
             try Task.checkCancellation()
-            if fileManager.fileExists(atPath: localFile.path) {
-                try smbReplaceItem(at: localFile, with: temporaryURL, fileManager: fileManager)
-            } else {
-                try fileManager.moveItem(at: temporaryURL, to: localFile)
-            }
+            try smbInstallDownloadedItem(temporaryURL, at: localFile, overwrite: overwrite, fileManager: fileManager)
         } catch {
             try? handle.close()
             try? fileManager.removeItem(at: temporaryURL)

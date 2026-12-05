@@ -119,6 +119,19 @@ final class SMBLocalUploadSource: @unchecked Sendable {
     }
 }
 
+/// Puts a finished download (file or staged directory) at `destination`. Without `overwrite`, a destination that appeared
+/// during the transfer is refused with the same error as the check before it, and left as it is (issue 160).
+func smbInstallDownloadedItem(_ downloaded: URL, at destination: URL, overwrite: Bool, fileManager: FileManager) throws {
+    if fileManager.fileExists(atPath: destination.path) {
+        guard overwrite else {
+            throw SMBCodecError.invalidValue("local destination already exists")
+        }
+        try smbReplaceItem(at: destination, with: downloaded, fileManager: fileManager)
+    } else {
+        try fileManager.moveItem(at: downloaded, to: destination)
+    }
+}
+
 /// Replaces `destination` (file or directory) with `source`. `replaceItemAt` gives an atomic swap on
 /// Darwin, but swift-corelibs-foundation implements it unreliably on Linux — it non-deterministically
 /// either throws "file doesn't exist" or returns without actually swapping, leaving the old content.

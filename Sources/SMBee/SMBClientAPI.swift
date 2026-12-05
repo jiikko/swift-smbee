@@ -1255,11 +1255,7 @@ public enum SMBClient {
             try await SMBDownloadTestSeams.beforeDestinationInstall?()
             try Task.checkCancellation()
             try handle.close()
-            if overwrite, fileManager.fileExists(atPath: destination.path) {
-                try smbReplaceItem(at: destination, with: temporary, fileManager: fileManager)
-            } else {
-                try fileManager.moveItem(at: temporary, to: destination)
-            }
+            try smbInstallDownloadedItem(temporary, at: destination, overwrite: overwrite, fileManager: fileManager)
             await progress.finishProgressNotifications()
         } catch {
             try? handle.close()
@@ -1408,28 +1404,15 @@ public enum SMBClient {
             )
             try failures.throwIfNeeded()
             if let stagingDirectory {
-                try replaceDownloadedDirectory(stagingDirectory, with: targetDirectory, overwrite: overwrite)
+                // Best-effort local atomicity: the tree is staged in a sibling directory and moved or swapped in at the end.
+                // The final rename is not transactional across filesystems or a crash during the replacement.
+                try smbInstallDownloadedItem(stagingDirectory, at: targetDirectory, overwrite: overwrite, fileManager: FileManager.default)
             }
         } catch {
             if let stagingDirectory {
                 try? FileManager.default.removeItem(at: stagingDirectory)
             }
             throw error
-        }
-    }
-
-    /// Best-effort local atomicity for directory downloads: stage in a sibling directory and then
-    /// move/replace the destination. This does not make the final rename transactional across
-    /// filesystems or process crashes during replacement.
-    private static func replaceDownloadedDirectory(_ stagingDirectory: URL, with destination: URL, overwrite: Bool) throws {
-        let fileManager = FileManager.default
-        if fileManager.fileExists(atPath: destination.path) {
-            guard overwrite else {
-                throw SMBCodecError.invalidValue("local destination already exists")
-            }
-            try smbReplaceItem(at: destination, with: stagingDirectory, fileManager: fileManager)
-        } else {
-            try fileManager.moveItem(at: stagingDirectory, to: destination)
         }
     }
 

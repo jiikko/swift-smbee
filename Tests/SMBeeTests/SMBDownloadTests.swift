@@ -80,6 +80,78 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
         }
     }
 
+    /// A destination another process creates during the transfer is kept without `overwrite`: the one-shot and the session
+    /// download both fail with the error of the check before the transfer and remove their temporary file (issue 160).
+    func testDownloadWithoutOverwriteKeepsADestinationCreatedDuringTheTransfer() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fileId = hexBytes("00112233445566778899aabbccddeeff")
+
+        let oneShotDestination = directory.appendingPathComponent("one-shot.txt")
+        let oneShotTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344),
+            smb2QueryInfoResponse(size: 5, messageId: 5, treeId: 0x3344),
+            smb2ReadResponse(Array("hello".utf8), messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+        ]))
+        SMBTransportTestOverride.factory = { oneShotTransport }
+        defer { SMBTransportTestOverride.factory = nil }
+        try await assertKeepsDestinationCreatedBeforeInstall(oneShotDestination, entry: "one-shot") {
+            try await SMBClient.download(
+                host: "server",
+                share: "share",
+                path: "remote.txt",
+                localFile: oneShotDestination,
+                overwrite: false,
+                credential: SMBCredential(username: "user", password: "pass")
+            )
+        }
+
+        let sessionDestination = directory.appendingPathComponent("session.txt")
+        let sessionTransport = InMemoryTransport(inbound: try framed([
+            smb2CreateResponse(fileId: fileId, messageId: 0, treeId: 0x3344),
+            smb2QueryInfoResponse(size: 5, messageId: 1, treeId: 0x3344),
+            smb2ReadResponse(Array("hello".utf8), messageId: 2, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 3, treeId: 0x3344)
+        ]), mode: .eofWhenDrained)
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: SMBResponseSigningTransport(sessionTransport),
+            signingKey: testSessionSigningKey
+        )
+        let client = SMBClientSession(session: session, treeId: 0x3344)
+        try await assertKeepsDestinationCreatedBeforeInstall(sessionDestination, entry: "session") {
+            try await client.download(path: "remote.txt", localFile: sessionDestination, overwrite: false)
+        }
+
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted(), ["one-shot.txt", "session.txt"],
+            "no temporary file is left"
+        )
+    }
+
+    private func assertKeepsDestinationCreatedBeforeInstall(
+        _ destination: URL,
+        entry: String,
+        download: @Sendable () async throws -> Void
+    ) async throws {
+        do {
+            try await SMBDownloadTestSeams.$beforeDestinationInstall.withValue({
+                try Data("created meanwhile".utf8).write(to: destination)
+            }, operation: download)
+            XCTFail("\(entry): the download replaced a destination created during the transfer")
+        } catch SMBCodecError.invalidValue("local destination already exists") {
+        } catch {
+            XCTFail("\(entry): expected the local destination error, got \(error)")
+        }
+        XCTAssertEqual(try Data(contentsOf: destination), Data("created meanwhile".utf8), entry)
+    }
+
     func testDownloadResumeAppendsFromExistingLocalSize() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
         let destination = directory.appendingPathComponent("download.txt")

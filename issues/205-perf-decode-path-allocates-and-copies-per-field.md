@@ -1,7 +1,74 @@
-# 205 (perf): decode と受信の経路が、欄 1 つ・応答 1 つごとに配列を確保して写す
+# 205 (perf): decode と受信の経路が、応答 1 つごとに配列を確保して写す
 
 起票日: 2026-12-05
 
 ## 概要
 
-performance 監査の発見。本文は反証レビューの後に入れる。
+応答を読む経路に、要らない確保と写しが 4 つの形である。どれも応答 1 つごと (C・D は frame・read 1 回ごと) に起きる。
+
+performance 監査 (forge Minimum+。2026-12-05) の発見。**効果は全部見積もりで、実測は無い**。[done/061](done/061-perf-create-measurement-driven-follow-up-issues.md)・[done/097](done/097-perf-samba-real-transfer-measurement.md) が「所要の 10% 以上の実測が無い候補は起票しない」と決めているので、
+この issue は「測る候補の一覧」として置き、**直す前に測る**。測って 10% に届かない項は、この issue に結果を書いて外す。
+
+## 詳細
+
+### A. SMBByteReader の整数の読みが、1 回ごとに配列を作る
+
+該当: `Sources/SMBee/BinaryCodec.swift` の `SMBByteReader.readUInt16LE`・`readUInt32LE`・`readUInt64LE`・`skip` → `readBytes(count:)`
+
+- `readUInt32LE` は `readBytes(count: 4)` を呼び、`readBytes` は `Array(bytes[offset..<offset + count])` で配列を作る。`skip` も `readBytes` を呼んで結果を捨てる (読み直した)
+- `SMBByteReader` を使うのは、応答 1 つにつき header の後ろの数欄 (StructureSize・Offset・Length など) だけ (`SMBByteReader(` は `Sources/SMBee` 全体で 22 か所)。
+  欄の多い所は確保しない関数を使っている: stat の `decodeNetworkOpenInformation` は offset を受ける `readUInt64LE(_:at:)`、列挙の entry は `ArraySlice` を受ける読み
+- 発火条件: 応答 1 つにつき小さい配列を 3〜5 個。entry の数には依らない。**単独で直す価値は小さく、B の置き換えと一緒に直す程度の扱い**
+  (調査の「欄ごとに確保し、列挙と stat で数が増える」は反証レビューで崩れた)
+
+### B. 応答の全体を、先頭の数 byte を読むために写す
+
+該当: `Sources/SMBee/SMB2ReadCodecs.swift` の `Array(bytes.dropFirst(SMB2Header.encodedSize))` の形が 12 行、`Sources/SMBee/SMBNegotiate.swift` に 1 行 (計 13 行。`grep -c 'Array(.*dropFirst'` の 14 行のうち 2 行は reparse の data の写しで別の形)。代表は `SMB2Read.decodeResponse`
+
+- READ の応答は最大約 1 MiB。header の後ろを配列に写してから、長さなどの 8 byte を読む (payload はその後でもう 1 回写す)
+- 発火条件: READ の応答ごと。1 GiB の read で約 1 GiB 分の余分な memcpy (見積もり)
+- A の reader に「開始位置を受ける init」を足せば、写さずに読める。READ だけを手で直すと、decode の読み方が 2 通りになる
+
+### C. 受信が容量を予約せずに伸ばす
+
+該当: `Sources/SMBee/SMBClient.swift` の `receiveExactly` (空の配列に `bytes += chunk` を繰り返す。読み直した)、`Sources/SMBee/POSIXSocketTransport.swift` の `receiveBlocking` (調査の報告: recv ごとに残りの量の分を確保する)
+
+- 発火条件: frame が複数の recv に分かれて届くとき (実回線の大きい応答)。性能の関門の fake の transport は 1 回で全部返すので、関門はこの形を見ない
+
+### D. readAll が総量を知っているのに予約しない
+
+該当: `Sources/SMBee/SMBClientAPI.swift` の `readAll`、`Sources/SMBee/SMBLocalTransferHelpers.swift` の `SMBReadAccumulator.append`
+
+- 見積もり (調査の報告): 1 GiB の全体の read で、伸ばす途中に最大約 1.5〜2 GiB が同時に生きる
+- 発火条件: 大きいファイルを `read` で全部メモリに読むとき
+
+## 対応方針
+
+1. 先に測る。AB/BA の比較は Performance の workflow (`bin/ci/run-resource-performance` → `bin/ci/compare-resource-performance`) で、測る操作は read_stream と write_stream だけ。
+   B は read_stream に出る。A がかかる stat・列挙はこの比較に含まれない (測るなら操作を足す)。`bin/ci/run-performance-regression` は debug の契約を手で回す道具で、所要の計測には使わない (冒頭のコメント)。
+   C・D は実回線でしか出ないので、network の計測の job で比べる。その job は今、テストの失敗を拾えない ([196](196-bug-performance-network-step-swallows-swift-test-exit-status.md))。196 を先に直す
+2. A: 範囲を確かめてから `bytes[offset]` を直接読んで組み立てる。`skip` は offset を進めるだけにする。返す値と、足りないときに throw する条件は変えない
+3. B: reader に開始位置を受ける init を足し、`Array(dropFirst)` の形を A と同じ変更でまとめて置き換える。[146](146-chore-duplication-audit-low-findings-and-rejections.md) の codec の寄せと同じ変更にできる
+4. C: `receiveExactly` の頭で `reserveCapacity(count)` (最初の chunk が全量なら、そのまま返す)。recv の長さに上限を付ける案は syscall の数が増える向きなので、測ってから別に決める。
+   呼び出し側のバッファへ受ける口は公開の protocol の拡張になるので、ここでは扱わない
+5. D: `SMBReadAccumulator` に予約の口を足す。range の read では長さが `UInt64.max` になりうるので、上限は解決した大きさで決める
+
+署名の検証・送信の packet の写し (`sign` の引数を inout にする案など) は、done/061・done/097 の決定に当たるので挙げない。
+
+## テスト
+
+- A・B: 今の decode のテストが、返す値と truncated の条件を固定している。置き換えは挙動を変えない commit として単独で入れる
+- 性能の効果は 1 の前後の実測で示す (テストでは固定しない)
+- decode の経路を変えるので `make test` → `bin/e2e/container-samba.sh`
+
+## 関連ファイル
+
+- `Sources/SMBee/BinaryCodec.swift`・`Sources/SMBee/SMB2ReadCodecs.swift`・`Sources/SMBee/SMBNegotiate.swift`
+- `Sources/SMBee/SMBClient.swift`・`Sources/SMBee/POSIXSocketTransport.swift`・`Sources/SMBee/SMBClientAPI.swift`・`Sources/SMBee/SMBLocalTransferHelpers.swift`
+- [138](138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md) (同じ reader の、範囲を確かめない読みの件)
+
+## 進捗
+
+- [ ] B〜D の前後の実測 (10% に届かない項は結果を書いて外す。A は B と一緒に直す)
+- [ ] reader の読みと開始位置の init
+- [ ] 受信と readAll の予約

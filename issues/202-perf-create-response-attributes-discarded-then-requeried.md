@@ -4,4 +4,67 @@
 
 ## 概要
 
-performance 監査の発見。本文は反証レビューの後に入れる。
+SMB2 の CREATE の応答 (MS-SMB2 2.2.14) は、開いたファイルの作成・更新などの時刻、割り当ての大きさ、EndofFile、属性を返す。
+`SMB2Create.decodeFileId` は応答から FileId の 16 byte だけを取り出し、残りを捨てる。stat・read・copy の経路は、同じ handle に QUERY_INFO をもう 1 往復打って同じ情報を取り直している。
+
+performance 監査 (forge Minimum+。2026-12-05) の発見。調査の 3 体が挙げた中で、往復を減らす幅が最も大きい。**効果は全部見積もりで、実測は無い** (この監査は build・test を回していない)。
+
+## 詳細
+
+該当: `Sources/SMBee/SMB2ReadCodecs.swift` の `SMB2Create.decodeFileId`。
+`decodeFileId` を呼ぶのは `SMBSession.create(treeId:request:)` (`SMBClient.swift`) の 1 か所で、全部の CREATE がここを通る。
+CREATE の直後に同じ handle へ QUERY_INFO を打つ経路 (反証レビューが実物で確かめた): `SMBClientSession` の stat / read / `withReadStreamCore` (private の `resolvedSize` を通る)・`SMBClientTreeSession.stat`・`SMBClient` の stat / read / `withReadStreamCore`・`SMBSession.copyFile`・`SMBClientSession.upload(resume:)` の最初の QUERY_INFO (`remoteSize`)。
+CREATE の応答の値を既に使っている経路は無い。
+
+- `decodeFileId` は header の status を確かめた後、`responseFileIdOffset` から 16 byte を返すだけ (読み直した)
+- 応答の欄の位置 (MS-SMB2 2.2.14): 時刻 4 つが 8〜32、AllocationSize が 40、EndofFile が 48、FileAttributes が 56、FileId が 64。`responseFileIdOffset` (header + 64) と合う。reparse tag は無い
+- 見積もり: ファイルの stat は CREATE → QUERY_INFO → CLOSE の 3 往復が 2 往復になる。全体の read は 4 往復が 3 往復になる。
+  ディレクトリの stat は `createForMetadata` が CREATE を打ち直すので今は 4 往復、reparse point は tag の QUERY_INFO でさらに 1 往復
+- 割合が大きいのは session の API (小さいファイルを多数扱う操作: 列挙の後の stat・サムネイル)。one-shot の API は接続・認証・tree connect を毎回含むので、1 往復の割合は小さい
+- 性能の関門 (`docs/agent-performance-verification.md`) との関係: `SMBeePerformanceRegressionTests` の `testPrefixReadUsesThreeCommandsAndExistingReadUsesFour`・`testRangedReadStreamSkipsQueryInfoWhenSizeIsKnown` が、今の command の数を契約として固定している。直すとこの契約を書き換えることになる
+
+### 発火条件
+
+大きさを知らない状態で stat・read・copy を呼ぶたび (毎回)。大きさを渡した ranged read は既に QUERY_INFO を打たない (上の 2 つ目のテストが固定している)。
+
+## 対応方針
+
+着手の順 (調査の相互の反証で出た前提を含む):
+
+1. **前提の実測**: CREATE の応答の値が、同じ handle の QUERY_INFO (FILE_NETWORK_OPEN 相当) の値と一致することを、実サーバで確かめる E2E を先に足す (`SMBeeWireCharacterizationTests` か `SMBeeE2ETests`)。
+   Samba の 3 profile で通ることを見てから先へ進む。macOS の SMBX と Windows は Tier 3 の手動の確認 (EndofFile を 0 で返すサーバがあるかは未確認)
+2. **テストの fake を先に寄せる**: CREATE の応答を 0 埋めで組む所が 6 ファイルに 8 か所ある (`grep -rn 'count: 88)' Tests`): `SMBeeTestSupport.swift` の `smb2CreateResponse`・`SMBeePerformanceRegressionTests.swift` の `smb2CreateResponse` (private)・
+   `SMBOperationDeadlineTests.swift`・`SMBChangeNotifyReceiveTimeoutTests.swift`・`SMBClientCloseReconnectTestSupport.swift` (3 か所)・`SMBRequestCodecTests.swift`。
+   関門に関わる最初の 2 つは必ず先に寄せる。残りをどこまで寄せるかは着手のときに決める。寄せる先は、大きさ・属性・時刻を引数に取り、省いたときは今と同じ 0 埋めの wire を返す関数。片方だけ直すと、関門の側の fake が 0 埋めのまま残り、QUERY_INFO を打たなくなった変更が「大きさ 0 の読み」で通ってしまう
+3. **codec**: 応答を 1 つの構造体に decode する関数を足し、`decodeFileId` はそれを呼ぶ薄い関数として残す ([146](146-chore-duplication-audit-low-findings-and-rejections.md) の codec の扱いと同じ向き)。
+   決めるのは `SMBSession.create` の戻り値の型を変えるかどうか (FileId だけを要る呼び出し元が多い)。
+   reparse tag は CREATE の応答に無い。FileAttributes に reparse の bit があるので、tag の QUERY_INFO はその bit が立つときだけ打てばよい
+4. **呼び出し側**: 大きさ・時刻の出所を create の結果 1 か所にする。経路ごとに出所が食い違わないようにする。
+   書いた後の取り直し (`copyFileServerSide` の後の検証・upload の再開の `verifiedSize`) は QUERY_INFO のまま残す (CREATE の時点の値は古い)。upload の再開の最初の `remoteSize` は CREATE の応答で足りる
+5. 関門の command の数の契約を、同じ変更で書き換える
+
+create が FileId と `SMBFileStat` の両方を返す形にするか、3 の形にするかは、調査の中で割れた。3 の形を推す (codec を 2 つに写さない)。
+
+### 採らなかった案
+
+- copy がコピー元の QUERY_INFO を省いて、列挙で得た大きさを使う: 列挙から open までの間にファイルが変わると古い値になる。開いた handle の値 (CREATE の応答) を使う
+- CLOSE の `SMB2_CLOSE_FLAG_POSTQUERY_ATTRIB` で、書いた後の大きさを CLOSE の応答から取る: 着想だけで、サーバの対応は未確認。この issue が済んでから検討する
+
+## テスト
+
+- 1 の E2E (CREATE の応答と QUERY_INFO の一致)
+- unit: 大きさを持つ CREATE の応答の fake で、stat・read が QUERY_INFO を打たないこと。QUERY_INFO を戻す変異で red を見る
+- wire の挙動を変えるので `make test` → `bin/e2e/container-samba.sh` → `make smoke`
+
+## 関連ファイル
+
+- `Sources/SMBee/SMB2ReadCodecs.swift`・`Sources/SMBee/SMBClient.swift`・`Sources/SMBee/SMBClientSession.swift`・`Sources/SMBee/SMBSession+Operations.swift`
+- `Tests/SMBeeTests/SMBeePerformanceRegressionTests.swift`・`Tests/SMBeeTests/SMBeeTestSupport.swift`
+- [067](067-perf-partial-read-api-for-thumbnails.md) (CREATE + READ + CLOSE の compound の案は 067 の側。この issue は compound にせず往復を 1 つ減らす)
+
+## 進捗
+
+- [ ] CREATE の応答と QUERY_INFO の一致の E2E
+- [ ] fake の CREATE の応答を 1 つに寄せる
+- [ ] codec と呼び出し側
+- [ ] 関門の契約の書き換えと、前後の実測

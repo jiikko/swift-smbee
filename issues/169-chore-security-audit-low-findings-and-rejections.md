@@ -1,7 +1,7 @@
 # 169 chore: security 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [164](164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [165](165-security-signed-session-accepts-unsigned-response-without-signing-required.md), [166](166-bug-fs-full-size-information-decode-traps-on-multiplication-overflow.md), [167](167-security-smbcli-text-output-prints-server-strings-with-control-characters.md), [168](168-security-negotiate-preauth-salt-is-all-zero.md), [063](063-api-credential-password-deprecation.md), [done/117](done/117-feat-aes256-cipher-negotiation.md), [121](121-refactor-smbsession-state-collaborators.md), [131](131-chore-design-audit-low-findings-and-rejections.md), [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md), [163](163-chore-entry-parity-audit-low-findings-and-rejections.md)
+関連: [164](done/164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [165](done/165-security-signed-session-accepts-unsigned-response-without-signing-required.md), [166](166-bug-fs-full-size-information-decode-traps-on-multiplication-overflow.md), [167](167-security-smbcli-text-output-prints-server-strings-with-control-characters.md), [168](168-security-negotiate-preauth-salt-is-all-zero.md), [063](063-api-credential-password-deprecation.md), [done/117](done/117-feat-aes256-cipher-negotiation.md), [121](121-refactor-smbsession-state-collaborators.md), [131](131-chore-design-audit-low-findings-and-rejections.md), [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md), [163](163-chore-entry-parity-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -87,3 +87,9 @@ MS-SMB2 の条文はどの体も照合していない。
 - debug のログ: 指定しなければ伏せる。暗号化した session の平文は `SMBEE_TRACE_WIRE` でも出さない
 - 依存: swift-crypto・argument-parser・SwiftLintPlugins は `Package.resolved` が revision で固定 (この repo のビルドに限る。`Package.swift` は `from:` の範囲の指定で、
   依存する側は自分の resolved を使う)
+
+## 進捗
+
+- 2026-12-05: 164・165 は done (`fix(security): 資格情報つきの guest / null を全 dialect で断り、署名した要求の応答に署名を求める (issue 164・165)`)。
+  上の表で 164・165 に送った medium 2 件 (3.1.1 の最後の SESSION_SETUP 応答の署名・保護の要求の判断が散らばっている) は
+  [201](201-design-verify-final-session-setup-and-settle-protection-tier-once.md) へ移した。low の profile の件は smb311-signing-optional を足して解消

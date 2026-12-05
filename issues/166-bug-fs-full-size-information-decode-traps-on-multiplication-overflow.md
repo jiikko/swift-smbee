@@ -18,7 +18,7 @@ Swift の `*` は overflow で trap するので、積が 2^64 を超える値�
 - 呼び出し元は `SMBSession.queryFilesystemFullSizeInfo` (→ `SMBee.volumeInfo`・`smbcli df` など、容量を問い合わせる経路)
 - 悪意のあるサーバか壊れたサーバが、例えば `TotalAllocationUnits = 2^63`・`SectorsPerAllocationUnit = 8`・`BytesPerSector = 512` を返す
 - 経路はサーバ自身のほか、応答を差し替えられる中間者も含む: 鍵の無い session (guest・匿名) と、署名の鍵があってもサーバが署名を必須にしていない session
-  ([165](165-security-signed-session-accepts-unsigned-response-without-signing-required.md))。暗号の鍵がある session では書き換えられない
+  ([165](done/165-security-signed-session-accepts-unsigned-response-without-signing-required.md))。暗号の鍵がある session では書き換えられない
 - エラーにならずプロセスが落ちる。ライブラリを組み込んだアプリ (obaket) では、容量の表示のためにアプリごと落ちる
 - 実行では再現していない (コードを読んで導いた)
 
@@ -36,3 +36,8 @@ done/011 (encoder の UInt16 への cast) と 145 (`--range` と FILETIME) は�
 - unit (`SMBFileInfoCodecTests`): 積がちょうど 2^64 になる入力と 2^64 − 1 に収まる入力。前者は `invalidValue`、後者は値が返る
 - `*` に戻す変異はプロセスが落ちる (赤ではなく実行の中断になる) ので、overflow の検査を外して丸める形の変異で赤を確かめる
 - codec を変えるので `make test` の後に `bin/e2e/container-samba.sh` を回す (正常な値で `df` が通ること)
+
+## 進捗
+
+- 2026-12-05: [165](done/165-security-signed-session-accepts-unsigned-response-without-signing-required.md) で解消 (継続): 署名の鍵がある session は、サーバが署名を必須にしているかに関わらず
+  応答の署名を確かめるようになった。中間者が応答を差し替えられるのは鍵の無い session (guest・匿名) だけになる。サーバ自身が返す経路は残るので、この issue は継続

@@ -1,7 +1,7 @@
 # 164 security: 3.1.1 で資格情報を渡した接続が guest / null の応答を受け入れ、鍵の無い session になる
 
 起票日: 2026-12-05
-関連: [165](165-security-signed-session-accepts-unsigned-response-without-signing-required.md), [done/117](done/117-feat-aes256-cipher-negotiation.md), [done/118](done/118-feat-security-policy-and-negotiated-state-api.md), [169](169-chore-security-audit-low-findings-and-rejections.md)
+関連: [165](165-security-signed-session-accepts-unsigned-response-without-signing-required.md), [done/117](117-feat-aes256-cipher-negotiation.md), [done/118](118-feat-security-policy-and-negotiated-state-api.md), [169](../169-chore-security-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -92,6 +92,6 @@ security 監査 (2026-12-05。audit skill → forge Minimum+) の発見。3 体�
 - 検証: Linux container (swift:6.2) の unit 82 suite・969 件・失敗 0 (skip 45)。E2E (Apple container の Samba 4.19): smb311-signing-optional・guest・
   smb302-encrypted-required・smb311-signing-required の各 filter で失敗 0。この Mac には Xcode が無いので `make test` と `make smoke` は
   回していない (CI の Test と E2E で確かめる)
-- 残り → [201](201-design-verify-final-session-setup-and-settle-protection-tier-once.md): 最後の SESSION_SETUP 応答の署名の検証 (判断が要る)、
+- 残り → [201](../201-design-verify-final-session-setup-and-settle-protection-tier-once.md): 最後の SESSION_SETUP 応答の署名の検証 (判断が要る)、
   connect の guest / null / 匿名の判定を 1 つにまとめる整理、`SMBCredential.isAnonymous` が public な `var` であること
 - 未確認: obaket が 3.1.1 の guest への落ち込みに頼っているか (この Mac に obaket の checkout が無い)

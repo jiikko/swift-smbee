@@ -1,7 +1,7 @@
 # 165 security: 署名の鍵がある session が、サーバが SIGNING_REQUIRED を立てていないと無署名の応答を受け入れる
 
 起票日: 2026-12-05
-関連: [164](164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [done/021](done/021-security-signed-session-accepts-unsigned-responses.md), [done/118](done/118-feat-security-policy-and-negotiated-state-api.md), [121](121-refactor-smbsession-state-collaborators.md), [169](169-chore-security-audit-low-findings-and-rejections.md)
+関連: [164](164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [done/021](021-security-signed-session-accepts-unsigned-responses.md), [done/118](118-feat-security-policy-and-negotiated-state-api.md), [121](../121-refactor-smbsession-state-collaborators.md), [169](../169-chore-security-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -67,7 +67,7 @@ done/021 の対応方針 2 は「signing key 確立後の平文応答は、**少
 保護の要求の判断が `connect` の guest / dialect の分岐・`requireEncryptionKeyIfDemanded`・`validateResponseSlice`・
 `SMBSessionSecurityContext.verify` に分かれ、`signingRequired: Bool` と鍵の Optional の組で「署名して送るが応答の署名は求めない」状態を
 表せる。SESSION_SETUP の完了時に保護の段階 (匿名 / guest / 署名だけ / 暗号) を 1 回決めて値で持ち、送る側と確かめる側がその値だけを読む形に寄せる。
-着手前に「段階 × 読み手」の表を作る。[121](121-refactor-smbsession-state-collaborators.md) (SMBSession の状態の分割) と範囲が重なるので、順番を決めてから始める。
+着手前に「段階 × 読み手」の表を作る。[121](../121-refactor-smbsession-state-collaborators.md) (SMBSession の状態の分割) と範囲が重なるので、順番を決めてから始める。
 
 ## テスト
 
@@ -106,7 +106,7 @@ done/021 の対応方針 2 は「signing key 確立後の平文応答は、**少
   (Tier 3。実行はユーザーに委ねる)。MS-SMB2 §3.3.4.1.1 の条文は未照合 (docs/smb-protocol.md にもそう書いた。commit
   「perf(test): resource benchmark の応答に署名を付け、read を 8 MiB × 40 iteration にする (issue 165 の準備)」の message は未照合と書かずに引いている)。`close()` は TREE_DISCONNECT / LOGOFF の失敗を握るので、
   その 2 つの応答の署名は E2E でも見えていない
-- 残り → [201](201-design-verify-final-session-setup-and-settle-protection-tier-once.md): 保護の段階を 1 回決める整理 (上の「構造」節)。
+- 残り → [201](../201-design-verify-final-session-setup-and-settle-protection-tier-once.md): 保護の段階を 1 回決める整理 (上の「構造」節)。
   転送の admit / commit が渡す policy が使われない形もそこに書いた
 - 164・165 の進捗と 201 の本文の反証レビュー (opus 1 体・read-only): 指摘 8 件 (P2 2・P3 6) を全部コードで確かめて直した
   (VALIDATE_NEGOTIATE の IOCTL が ENCRYPT_DATA で平文になる例外・使われない policy の正確な経路・`isAnonymous` を立てると匿名ログオンになる・

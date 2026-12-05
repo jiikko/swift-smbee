@@ -1,7 +1,7 @@
 # 168 security: NEGOTIATE の PREAUTH_INTEGRITY の Salt が 0 固定
 
 起票日: 2026-12-05
-関連: [164](164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [169](169-chore-security-audit-low-findings-and-rejections.md)
+関連: [164](done/164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [169](169-chore-security-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -32,3 +32,8 @@ MS-SMB2 は Salt を乱数で埋めると定めるはずだが (2.2.3.1.1 / 3.2.
 
 - 固定の wire を期待する fixture (NEGOTIATE の要求の形を確かめるテスト) が Salt の 0 を前提にしていないかを先に挙げる
 - wire を変えるので `make test` → `bin/e2e/container-samba.sh` (3.1.1 の profile を含む) → `make smoke` が要る
+
+## 進捗
+
+- 2026-12-05: [164](done/164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md) は done (資格情報つきの接続が guest / null になったら dialect に関わらず断る)。
+  この issue の Salt の扱いには影響しないので継続

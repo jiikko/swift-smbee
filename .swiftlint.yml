@@ -104,6 +104,21 @@ custom_rules:
     message: "Inherit SMBeeTestCase, which bounds every test with a hang watchdog (issue 013)"
     severity: error
 
+  no_direct_smb_session_init:
+    name: "Build production sessions through SMBClient.makeSession"
+    # SMBSession.init leaves requestTimeout nil (unbounded) when it is omitted, and keeps that default
+    # because more than 100 tests build sessions with it (issue 124). A production session built
+    # directly can forget the bound, as the one-shot APIs did. Detects `SMBSession(`, `SMBSession.init(` and
+    # `: SMBSession = .init(`. Not detected: a space before the parenthesis (`SMBSession (`; matching it would
+    # also match prose such as "one SMBSession (issue 121)" in comments), a bare `.init(` whose type comes from
+    # a return type or context, `Self(` inside SMBSession, a type alias, a metatype value. Comments and strings
+    # are matched too.
+    regex: '\bSMBSession(\.init)?\(|\bSMBSession\s*=\s*\.init\('
+    included: '(^|/)Sources/.*\.swift$'
+    excluded: '(^|/)Sources/SMBee/SMBSessionFactory\.swift$'
+    message: "Use SMBClient.makeSession / makeOneShotSession so every production session gets a request timeout (issue 124)"
+    severity: error
+
   no_fire_and_forget_session_close:
     name: "No fire-and-forget session close"
     # async cleanupを同期deferからTaskへ逃がすと、scope/process終了前の完了を保証できない。

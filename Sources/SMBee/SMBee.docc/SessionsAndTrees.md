@@ -52,6 +52,19 @@ print(security.dialect, security.encryption as Any)
 after a reconnect. The one-shot static operations (`list`, `download`, `upload` and the like)
 do not take a policy; use a session when the connection has to be encrypted.
 
+These one-shot operations do not take a `requestTimeout` either (`dfsReferral` takes both).
+Each request they send waits at most ``SMBClient/defaultRequestTimeout`` (60 seconds) for its
+response, counted from the moment the request has been sent in full, with the same
+exclusions as on a session: the CHANGE_NOTIFY of `withChangeNotifications` waits without a
+limit, and so does the RPC response that `listShares` and `lookupSIDs` read from a named pipe.
+The bound applies to each request, not to the whole operation. Against a server that stops
+answering, an operation that retries once after a lost connection fails after about twice
+that, plus the time to connect. A request whose single response takes longer, such as the
+FLUSH that `upload` and `copy` send after the data when the server writes it to slow disks,
+fails with the operation even though the data may have been written. A send that cannot
+finish, because the server stops reading during a large write, is not bounded by
+`requestTimeout`; pass `timeout` (the socket timeout of each send and receive) to bound it.
+
 Actors serialize session and tree state. Closures and progress callbacks are
 `@Sendable`; do not assume they run on the caller's executor. Callback placement,
 blocking behavior, and the progress-queue exception are described in

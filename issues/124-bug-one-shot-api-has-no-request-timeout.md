@@ -52,6 +52,9 @@ one-shot の API (`withSession` を通る操作と `listShares` / `lookupSIDs`) 
 
 ### 挙動の変更 (ユーザーに伝える)
 
+(2026-12-05 追記) 1 応答が長くなりうるのは COPYCHUNK のほかに FLUSH がある。`upload` (どの overload も `SMBClientSession.upload` を通る) と `copy`、それらで組み立てる `uploadDirectory` / `copyDirectory` はデータを送った後に FLUSH を送り、サーバが遅いディスクへ書き込むと 60 秒を超えうる。
+超えると、データが書けていても one-shot は `connectionLost` で失敗する (UPLOAD / COPY は再試行しない)。FLUSH は `.eligible` で、STATUS_PENDING を受けても timer は延びない。`SMBClient.connect` の session では前から同じ。DocC (SessionsAndTrees) に書いた。
+
 one-shot で、1 つの応答に 60 秒より長くかかる操作は、修正の後は `timedOut` で落ちる (idempotent なら 1 回再試行)。
 60 秒は 1 つの READ / WRITE の応答が低速回線でも収まる値として `defaultRequestTimeout` に選ばれている。サーバ側のコピー (FSCTL) のように 1 応答が長い操作が one-shot にあるかは、修正の前に `requestTimeoutPolicy` の指定を一覧して確かめる。
 
@@ -69,9 +72,40 @@ one-shot で、1 つの応答に 60 秒より長くかかる操作は、修正�
 ## 進捗
 
 - 123 は 2026-12-05 に解消した (前提の「123 を先に直す」は済み)。one-shot の再試行の方針は `SMBOneShotRetry` で選ぶ形になったので、この issue で `withSession` を触るときはその引数を保つ
-- [ ] `requestTimeoutPolicy` の一覧 (60 秒を超えうる one-shot の応答があるか)
-- [ ] named pipe の RPC の除外をどうするか決める (3b)
-- [ ] テストで赤を確認
-- [ ] 修正 (3 か所 + 生成の 1 本化)
-- [ ] DocC
+- [x] `requestTimeoutPolicy` の一覧 (2026-12-05、`grep -rn 'requestTimeoutPolicy:' Sources/SMBee`): 除外は CHANGE_NOTIFY (`.longPoll`)・待つ LOCK (`.blockingLock`)・named pipe の READ と TRANSCEIVE の 3 つだけで、ほかは `.eligible`。
+  1 応答が長くなりうる one-shot はサーバ側のコピー (`copy` の FSCTL_SRV_COPYCHUNK_WRITE) で、1 要求は `SMB2CopyChunkLimits` の初期値 (16 チャンク × 1 MiB = 16 MiB) まで。
+  `SMBClient.connect` の session では同じ要求に前から 60 秒が当たっているので、one-shot だけが厳しくなるわけではない
+- [x] named pipe の RPC の除外をどうするか決める (3b): 2026-12-05 ユーザー決定「RPC も上限に入れる」。issue 215 に切り出し、124 の後に実装する。除外を入れた commit (`feat: opt-in の release request timeout を追加 (issue 010 §修正方針 3, …)`) の message は「除外: … named-pipe READ・TRANSCEIVE」と書くだけで、理由はコードにも issue 010 にも無い (2026-12-05 に `git log -S'namedPipeReadOrTransceive'` と issues/・docs/ の grep で確かめた)。この issue では変えていない
+- [x] テストで赤を確認 (下の「修正」の変異)
+- [x] 修正 (3 か所 + 生成の 1 本化): `SMBClient.makeSession` (引数に省略時の値を持たない) と `makeOneShotSession` を `Sources/SMBee/SMBSessionFactory.swift` に置き、5 か所をそこへ通した。
+  one-shot の 3 か所は `defaultRequestTimeout` と、引数を取らない one-shot の API のための test seam `SMBOneShotSessionTestOverride.sessionTime` (session の時計。指定しなければ `.production()`) を渡す。
+  時計を差し替えるのは、timer が起きた後に応答の期限を session の時計と比べ直すため (`requestDidTimeOut`)。sleeper だけを差し替えて早く起こすと、期限前と判断して眠り直す (sleeper の呼び出しが 16 万回に達したのを観測して分かった)
+  再発止めは SwiftLint の `no_direct_smb_session_init` (Sources の中で `SMBSession(` / `SMBSession.init(` を factory のファイルの外で書くと error)。型の別名・metatype を通す生成は検出しない
+- [x] テスト: `SMBOneShotRequestTimeoutTests` (stat は 2 回の試行の両方で、listShares / lookupSIDs は 1 回で、TREE_CONNECT の後に応答を止めた transport に対して 応答を止めた送信の後に `defaultRequestTimeout` の timer が張られること、時計を進めると timer が発火して呼び出しが error で戻ること)。60 秒の timer は、各試行の送信の後に時計を止めたまま待って確かめる (次の試行の handshake の timer がまだ無く、時計を進めていないので長さが削れない)。
+  long-poll と named pipe の除外は session の層の既存テスト (`testLongPollDoesNotStartRequestTimeout` / `testBlockingLockAndNamedPipeTransactionsDoNotStartRequestTimeout`) が守っていて、one-shot は同じ session の経路を通る
+- [x] DocC (SessionsAndTrees) と `defaultRequestTimeout` の doc comment
+- 変異 (2026-12-05、`bin/mutate-verify`、Linux の container): `makeOneShotSession` の `requestTimeout` を `nil` にすると 3 本とも「request timeout closes the transport」で赤、`.seconds(30)` にすると 3 本とも「応答を止めた後に 60 秒の timer が無い」で赤 (2 周目の修正の後に取り直した値は下の 2 周目の項)。
+  lint: withSession を `SMBSession(...)` と `let session: SMBSession = .init(...)` に戻すと、どちらも build が `no_direct_smb_session_init` で落ちる
+- 敵対的レビュー (2026-12-05、opus の read-only 2 本。観点は「安全機構と本番の挙動を壊す」と「テストの false green」)。P1 なし。採ったもの:
+  - テストの 60 秒の確認は、handshake の要求の timer でも満たせた → 応答を止めた最初の送信の時点で記録の位置を控え、それより後の timer だけを見る形にした
+  - error の確認が緩かった → stat は `connectionLost(operation: "STAT")`、listShares / lookupSIDs は `timedOut` に絞った
+  - lint が `let s: SMBSession = .init(...)` を見逃す → 正規表現に足し、検出しない形 (戻り値の型から決まる `.init(`・`Self(`・型の別名・metatype) と、コメント・文字列にも当たることを規則のコメントに書いた
+  - DocC の「各要求は最大 60 秒」は CHANGE_NOTIFY に当てはまらず、「約 2 倍」は止まったサーバの場合だけ → 直した。FLUSH で失敗しうることも書いた (上の「挙動の変更」)
+  - issue の seam の名前が古かった → 直した
+  記録だけにしたもの:
+  - deadline を送信の完了からでなく session の開始から数える退行は、handshake の間に時計が止まっているので、このテストでは区別できない。session の層の `testRequestTimeoutDoesNotStartUntilBlockedTransportSendCompletes` が守る
+  - handshake の最後の要求の timer task が遅れて走ると、控えた位置より後に 60 秒を記録しうる。そのとき見逃すのは「応答を止めた要求だけが 60 秒と違う長さの timer を張る」退行。timer が無い退行は見逃さない (60 秒の timer を待つ所で必ず落ちる。2 周目のレビューの訂正)。偽の赤にはならない
+  - `SMBProbe.probe` (`smbcli probe`) は SMBSession を使わず、受信の上限の無い `POSIXSocketTransport()` で NEGOTIATE の応答を読むので、止まったサーバで戻らない。この issue の範囲外
+  - 時計を差し替えている間に作った session の cleanup の sleeper も偽の時計を使う。テストの後に残った task が起きないだけで、結果は変わらない
+  - lint の `included` の正規表現は、checkout の親に `Sources` という名前の dir があると Tests にも当たる (既存の規則と同じ書き方)
+  崩れなかった主張: Sources の `SMBSession(` は factory の中だけで 5 か所が通る / smbcli は `SMBSession` に届かない (internal) / `.production()` の sleep は connect の sleeper と同じ `Task.sleep` / seam を書く本番のコードは無い / 書き込みの one-shot はどれも `.never` で、timedOut の再試行で二重に書かない
+- 敵対的レビュー 2 周目 (2026-12-05、opus の read-only 1 本、1 周目の修正の差分に)。P1 なし。採ったもの:
+  - stat の 1 回目の試行の確認の範囲が、2 回目の試行の handshake の 60 秒の timer まで含んでいた (1 回目だけ 30 秒の退行を見逃す) → 範囲を後で切る形をやめ、各試行の送信の後に時計を止めたまま 60 秒の timer を待つ形にした
+  - 時計を並行して進めていたので、deadline を読んでから timer が now を読むまでの間に進むと 50 秒が記録され、偽の赤になりうる → 同じ修正で消えた (60 秒を確かめるまで時計を進めない)
+  - DocC の「約 2 倍で失敗」は、送信が終わらない場合 (大きな書き込みの途中でサーバが読むのを止める) に当てはまらない。timer は送信が終わってから張られ (`testRequestTimeoutDoesNotStartUntilBlockedTransportSendCompletes`)、one-shot の transport は `timeout` を渡さないと送信の上限が無い (`POSIXSocketTransport` の `SO_SNDTIMEO` は `timeout` が nil なら設定しない) → 上限が送信の完了から数えることと、`timeout` で送信を縛れることを書いた
+  - DocC の「one-shot は `requestTimeout` を取らない」に `dfsReferral` (`requestTimeout` と policy を取る) の例外を書いた
+  - issue の FLUSH を送る API の範囲が狭かった → 直した (上の「挙動の変更」)
+  変異を取り直した (2026-12-05、`bin/mutate-verify`): `requestTimeout` を `nil` にしても `.seconds(30)` にしても、3 本中 3 本が「attempt 1 arms a timer of defaultRequestTimeout after the silent send」で赤。直した後のテストは 3 回続けて緑
+  採らなかったもの: lint が `SMBSession (` (`(` の前の空白) を見逃す → 正規表現を広げると Sources のコメントの「one SMBSession (issue 121)」2 件に当たる (2026-12-05 に grep で確かめた)。広げず、検出しない形として規則のコメントに書いた
+  崩れなかった主張: 範囲の境界と XCTUnwrap / lock の順序 (transport → durations だけで逆が無い) / API ごとの error (stat は `.onConnectionLoss` で 1 回再試行して `connectionLost(operation: "STAT")`、listShares / lookupSIDs は pipe の CREATE が `.eligible` で `timedOut` をそのまま投げる) / lint の今の Sources での誤検出なし / DocC の除外と `.never` の記述
 - [ ] smoke E2E / verify-agent-push

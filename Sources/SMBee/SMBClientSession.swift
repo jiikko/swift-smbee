@@ -184,13 +184,14 @@ public actor SMBClientSession {
         guard !isClosed else {
             throw SMBError.connectionLost(operation: "RECONNECT")
         }
-        let newSession = SMBSession(
+        let newSession = SMBClient.makeSession(
             host: info.host,
             port: info.port,
             credential: credential,
             transport: info.makeTransport(),
             securityPolicy: info.securityPolicy,
             requestTimeout: info.requestTimeout,
+            sessionTime: .production(),
             requestTimeoutSleeper: info.requestTimeoutSleeper
         )
         reconnectCandidate = (taskID, newSession)

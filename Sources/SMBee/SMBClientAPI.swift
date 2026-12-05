@@ -133,7 +133,7 @@ public enum SMBClient {
         var retryConnectionLoss = retry.reconnectsAfterConnectionLoss
         while true {
             let transport = makeTransport()
-            let session = SMBSession(host: host, port: port, credential: credential, transport: transport)
+            let session = makeOneShotSession(host: host, port: port, credential: credential, transport: transport)
             do {
                 try await session.connect()
                 let treeId = try await session.treeConnect(share: share)
@@ -168,7 +168,8 @@ public enum SMBClient {
     /// named-pipe read) は `SMBRequestTimeoutPolicy` の除外により timer 対象外なので、
     /// この値を上げる必要はない。60s は 1 READ/WRITE 応答 (数 MiB frame) が低速回線でも
     /// 収まる寛容側の値。timeout 発火時は `requestDidTimeOut` が transport ごと閉じる
-    /// (CommandSequenceWindow の穴を作らないため)。
+    /// (CommandSequenceWindow の穴を作らないため)。引数で上限を受け取らない one-shot の API
+    /// (`stat` / `list` / `listShares` など) の session にもこの値が当たる (issue 124)。
     public static let defaultRequestTimeout: Duration = .seconds(60)
 
     /// - Parameters:
@@ -247,13 +248,14 @@ public enum SMBClient {
     ) async throws -> SMBClientSession {
         let makeTransport = resolvedTransportFactory(makeTransport, timeout: timeout)
         let credential = try await credentialProvider()
-        let session = SMBSession(
+        let session = makeSession(
             host: host,
             port: port,
             credential: credential,
             transport: makeTransport(),
             securityPolicy: securityPolicy,
             requestTimeout: requestTimeout,
+            sessionTime: .production(),
             requestTimeoutSleeper: requestTimeoutSleeper
         )
         do {
@@ -285,7 +287,7 @@ public enum SMBClient {
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws -> [SMBShareInfo] {
         let makeTransport = resolvedTransportFactory(makeTransport, timeout: timeout)
-        let session = SMBSession(host: host, port: port, credential: credential, transport: makeTransport())
+        let session = makeOneShotSession(host: host, port: port, credential: credential, transport: makeTransport())
         do {
             try await session.connect()
             let treeId = try await session.treeConnect(share: "IPC$")
@@ -324,7 +326,7 @@ public enum SMBClient {
     ) async throws -> [SMBResolvedSIDName?] {
         guard !sids.isEmpty else { return [] }
         let makeTransport = resolvedTransportFactory(makeTransport, timeout: timeout)
-        let session = SMBSession(host: host, port: port, credential: credential, transport: makeTransport())
+        let session = makeOneShotSession(host: host, port: port, credential: credential, transport: makeTransport())
         do {
             try await session.connect()
             let treeId = try await session.treeConnect(share: "IPC$")

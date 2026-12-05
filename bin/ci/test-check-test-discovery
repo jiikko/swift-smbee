@@ -109,4 +109,40 @@ base_tree empty-list
 list empty-list < /dev/null
 expect empty-list 1 "discovered test count 0 is below MIN_DISCOVERED_TESTS=1"
 
+# Attributes, modifiers and generic parameters before the base must not hide a class that sits in a
+# file next to a plainly declared one (the file-level check would not see it). The trailing comment
+# naming another class must not change the name read from the declaration.
+base_tree decorated-classes
+source_file decorated-classes DeltaTests.swift <<'SWIFT'
+final class DeltaTests: SMBeeTestCase {
+    func testFive() {}
+}
+@MainActor final class DeltaMainActorTests: SMBeeTestCase { // not class OtherTests
+    func testSix() {}
+}
+public final class DeltaPublicTests: SMBeeTestCase {
+    func testSeven() {}
+}
+open class DeltaOpenTests<Value>: XCTestCase {
+    func testEight() {}
+}
+SWIFT
+list decorated-classes <<'LIST'
+SMBeeTests.AlphaTests/testOne
+SMBeeTests.AlphaTests/testTwo
+SMBeeTests.BetaTests/testThree
+SMBeeTests.DeltaTests/testFive
+SMBeeTests.DeltaTests/testSix
+SMBeeTests.DeltaTests/testSeven
+SMBeeTests.DeltaTests/testEight
+LIST
+expect decorated-classes 1 "missing test classes in --list-tests: DeltaMainActorTests DeltaOpenTests DeltaPublicTests"
+
+# With no *Tests.swift at all, only the whole-tree class count can fail.
+mkdir -p "${temporary}/no-test-files/Tests"
+list no-test-files <<'LIST'
+SMBeeTests.AlphaTests/testOne
+LIST
+expect no-test-files 1 "no test class (base XCTestCase|SMBeeTestCase) found under"
+
 echo "test-check-test-discovery: ${scenarios} scenarios passed"

@@ -45,24 +45,26 @@ discovered_count=$(grep -cE '(^|[[:space:]])SMBeeTests[./][A-Za-z0-9_]+[./][A-Za
 # fails to be discovered, and every unconditional class should appear at least once in
 # --list-tests.
 #
-# A test class is one whose declaration names a base from TEST_CLASS_BASES. Test classes inherit
-# SMBeeTestCase (.swiftlint.yml no_direct_xctestcase_subclass); before issue 197 only XCTestCase was
-# matched, so all but one class fell outside the class check. A file with unconditional test
-# methods but no class matched this way fails, so a new intermediate base class cannot drop its
-# classes out of the check unnoticed.
+# A test class is one whose one-line declaration names a base from TEST_CLASS_BASES. Test classes
+# inherit SMBeeTestCase (.swiftlint.yml no_direct_xctestcase_subclass), so a new intermediate base
+# has to be added here; a file with unconditional test methods but no class matched this way fails,
+# which is what points at this list. Not matched (that file then fails the same way): a declaration
+# split over lines, a class whose base is another test class, and a file holding only an extension.
+# Classes inside `#if DEBUG` stay outside the class check although CI builds debug (issue 197 kept
+# that loss: the user chose the small fix).
 TEST_CLASS_BASES='XCTestCase|SMBeeTestCase'
 mapfile -t source_scan < <(
   find "$TEST_ROOT" -name '*Tests.swift' -print0 \
     | xargs -0 -n1 awk -v bases="$TEST_CLASS_BASES" '
-        BEGIN { class_re = "^[[:space:]]*(final[[:space:]]+)?class[[:space:]]+[A-Za-z0-9_]+[[:space:]]*:([^{]*[^A-Za-z0-9_])?(" bases ")([^A-Za-z0-9_]|$)" }
+        BEGIN { class_re = "^[[:space:]]*((@[A-Za-z_][A-Za-z0-9_]*|final|public|open|internal)[[:space:]]+)*class[[:space:]]+[A-Za-z0-9_]+(<[^>]*>)?[[:space:]]*:([^{]*[^A-Za-z0-9_])?(" bases ")([^A-Za-z0-9_]|$)" }
         /^[[:space:]]*#[[:space:]]*if/    { depth++; next }
         /^[[:space:]]*#[[:space:]]*endif/ { if (depth > 0) depth--; next }
         depth == 0 && /^[[:space:]]*(public[[:space:]]+|internal[[:space:]]+|private[[:space:]]+)?func[[:space:]]+test[A-Za-z0-9_]*[[:space:]]*\(/ { methods++ }
         depth == 0 && $0 ~ class_re {
-          line = $0
-          sub(/^.*class[[:space:]]+/, "", line)
-          sub(/[[:space:]]*:.*$/, "", line)
-          print "CLASS\t" line
+          match($0, /class[[:space:]]+[A-Za-z0-9_]+/)
+          name = substr($0, RSTART, RLENGTH)
+          sub(/^class[[:space:]]+/, "", name)
+          print "CLASS\t" name
           classes++
         }
         END { print "FILE\t" FILENAME "\t" (methods + 0) "\t" (classes + 0) }'

@@ -7,10 +7,7 @@ import XCTest
 final class SMBOneShotRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
     func testOneShotStatTimesOutAndRetriesOnceWhenServerGoesSilentAfterTreeConnect() async throws {
         // The retry's connection loss is reported as connectionLost of the operation (SMBClient.withSession).
-        try await assertOneShotTimesOutAfterTreeConnect(expectedAttempts: 2, expectedError: { error in
-            guard case SMBError.connectionLost(operation: "STAT") = error else { return false }
-            return true
-        }) { makeTransport in
+        try await assertOneShotTimesOutAfterTreeConnect(expectedAttempts: 2, expectedError: Self.isStatConnectionLost) { makeTransport in
             _ = try await SMBClient.stat(
                 host: "server",
                 share: "share",
@@ -40,6 +37,11 @@ final class SMBOneShotRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
                 makeTransport: makeTransport
             )
         }
+    }
+
+    private static func isStatConnectionLost(_ error: Error) -> Bool {
+        guard case SMBError.connectionLost(operation: "STAT") = error else { return false }
+        return true
     }
 
     private static func isRequestTimeout(_ error: Error) -> Bool {

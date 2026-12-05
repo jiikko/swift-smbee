@@ -1,7 +1,67 @@
-# 218 (test): hang guard の実装が 5 つあり、自己検査があるのは 1 つだけ
+# 218 (test): hang guard のうち 4 つが smbIssue102AwaitWithTimeout に寄っておらず、自己検査の外にある
 
 起票日: 2026-12-05
 
 ## 概要
 
-test-helpers 監査 (2026-12-05) の発見。本文は反証レビューの後に入れる。
+`docs/testing.md` は、テストの hang guard (止まった待ちを上限で赤にする helper) を `smbIssue102AwaitWithTimeout` に寄せると決めている。[013](013-linux-ci-intermittent-hang.md) の作業で 4 つの包み (`withHangGuard` 2 つと E2E 用の 2 つ) は 1 行の委譲になったが、自前の実装のまま残っているものが 4 つある。
+「取り消しに応じない操作でも上限で戻る」ことを自己検査している (`SMBTestTimeoutHelperTests`) のは `smbIssue102AwaitWithTimeout` だけなので、残りの 4 つが戻らない作りに退行しても検査は落ちない。
+
+test-helpers 監査 (2026-12-05。forge Minimum+) の発見。重さは low: 今の 5 つの実装はどれも上限で戻る作りで (反証レビューが 1 つずつ読んだ)、退行しても suite は止まり続けず、テストごとの見張りが 120 秒で終わらせる。失うのは、数秒で出るラベルつきの赤。
+
+013 が既に記録している事実 (自己検査が 1 つだけを試すこと・`waitForOutboundFrameCount` の sleeper) と重なる。この issue は、残りの寄せを作業として切り出したもの。
+
+## 詳細
+
+### 自前の実装のまま残っている 4 つ
+
+| 実装 | 置き場 |
+|---|---|
+| `SMBeeTestHelpers.awaitWithTimeout` | `SMBeeTestSupport.swift` |
+| private の `awaitWithTimeout` | `SMBWireDiagnosticsTests.swift` |
+| `awaitWithDeadlineHangGuard` (free function) | `SMBOperationDeadlineTests.swift` |
+| `SMBValidationHangGuard.run` | `SMBValidateNegotiateScriptTransport.swift` |
+
+正本の `smbIssue102AwaitWithTimeout` は `SMBClientCloseReconnectTestSupport.swift` (出現は 483、うち定義が 1、17 ファイル)。委譲済みの 4 つは、`SMBIdleReceiveTimeoutTests`・`SMBUnsentRequestActivationTests` の `withHangGuard` と、`SMBeeE2ETests` の `awaitWithTimeout`・`SMBeeSharedSessionRangedReadE2ETests` の `sharedSessionAwaitWithTimeout`。
+
+### 実装どうしの差 (反証レビューが読んだ)
+
+- 5 つとも、結果を 1 回だけ resume し、操作の Task を置いて戻る作り。task group の終わりを待つものは無い。`awaitWithDeadlineHangGuard` が待つ guard の Task は sleep しか await しないので、cancel ですぐ終わる
+- 取り消しと timeout の順が違う: `smbIssue102AwaitWithTimeout` は timeout の error で resume してから操作を cancel する。残りの 4 つは、先に操作を cancel してから timeout で resume する。後者では、取り消しに応じる操作が先に `CancellationError` で resume しうるので、ラベルつきの timeout の文が出ないことがある
+- 時間の引数が Double の秒と `Duration` で混ざる。timeout の error の型が別々
+
+### 発火条件
+
+残りの 4 つのどれかを、task group の終わりを待つ作り (または操作の Task の終わりを待つ作り) に書き換える退行。`SMBTestTimeoutHelperTests.testAwaitWithTimeoutReturnsWhileTheOperationIgnoresCancellation` が呼ぶのは `smbIssue102AwaitWithTimeout` だけなので緑のまま。
+その helper を使うテストが止まったとき、ラベルつきの 3〜5 秒の赤にならず、`SMBeeTestCase.invokeTest()` の `SMBTestHangWatchdog` (単体 120 秒・Samba を使うクラス 600 秒) がテスト名とスタックを出して process を終える。
+
+### 関連する小さい件: waitForOutboundFrameCount
+
+`SMBeeTestHelpers.waitForOutboundFrameCount` (`SMBeeTestSupport.swift`) は、名前を付けて作った `ManualSMBSleeper` を内側の待ちに渡すが、進める呼び出しが無いので、内側の 1 秒の timeout は発火しない (013 が記録済み。lint の `no_unfired_manual_sleeper_timeout` は、その場で作って `.sleep` を呼ぶ形だけを落とし、名前を付けた形は通す)。外側の `awaitWithTimeout` があるので止まらない。
+同じ関数のラベル `"outbound frame count (expectedCount)"` は、値が補間されていない (`\(expectedCount)` の書き損じ。反証レビューが見つけた)。
+
+## 対応方針
+
+1. 残りの 4 つを、署名を残したまま `smbIssue102AwaitWithTimeout` への委譲にする (呼び出し側は変えない)。委譲にすれば、取り消しと timeout の順も正本に揃う
+2. 委譲にする前に決めること: timeout の error の型を 1 つにするか (するなら、型を名指しする catch を同じ commit で直す)。時間の引数をどちらに揃えるか。`awaitWithDeadlineHangGuard` が guard の Task を待つ理由を、入れた commit の diff で読む
+3. 委譲にした後、正本を task group の作りに戻す変異で `SMBTestTimeoutHelperTests` が赤になることを見る (013 の変異の表の H5 と同じ)
+4. `waitForOutboundFrameCount`: 内側の sleeper に `{ try await Task.sleep(for: $0) }` を渡す形に直し、ラベルの補間を直す
+5. 名前から issue の番号 (`smbIssue102…`) を外すなら、別の commit にする
+
+`Sources/SMBee` は変えないので smoke は不要。`make test` を回す。
+
+## 関連
+
+- [013-linux-ci-intermittent-hang.md](013-linux-ci-intermittent-hang.md): 寄せの決定と、自己検査が 1 つだけを試すことの記録。待ちの上限の方針もそちら
+- `docs/testing.md` の hang guard の段落
+- [220-chore-test-helpers-audit-low-findings-and-rejections.md](220-chore-test-helpers-audit-low-findings-and-rejections.md)
+
+## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
+
+P1 3 件を反映した: 「suite が CI の job の上限まで止まる」は誤り (テストごとの見張りがある)、今は戻らない実装は無い、`withHangGuard` 2 つと E2E の 2 つは既に委譲。題と重さを直し、013 と `docs/testing.md` の既存の決定を引いた。崩せなかった主張: 自己検査が `smbIssue102AwaitWithTimeout` だけを試すこと、取り消しと timeout の順の差。
+
+## 進捗
+
+- [ ] 4 つを委譲にする
+- [ ] 変異で自己検査の赤を見る
+- [ ] waitForOutboundFrameCount を直す

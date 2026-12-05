@@ -102,6 +102,9 @@ commit「fix(ci): `| tee` を通す step を pipefail で起こし、テスト�
   - 直す前の 4 つの workflow では 4 つの step を名指しして rc 1、今の repo では 9 ファイル・4 step で rc 0。
   - 検査をわざと壊して確かめた 10 か所: step の shell を無視・外側の defaults を選ぶ・`|&` を見ない・stdbuf を見ない・PIPESTATUS の文面を認める・
     値の注釈を残す・行末の `\` を繋がない・`"bash" in shell` に緩める・decode の失敗を rc 2 にしない・composite action を読まない。どれも狙ったシナリオで落ちる。
+- [x] push した CI で走ったことを確かめた (2026-12-05、commit c6cd7c9 の run。`bin/ci/verify-agent-push` rc=0):
+  - Test の job「Workflow tee exit status」(run 47481811494) は「check-workflow-tee-status: 21 scenarios passed」と「checked 9 workflow files, 4 steps pipe into tee」を出して成功した。
+  - Performance の step「Measure real Samba latency and throughput」(run 47481811471) は `shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}` で起動し、`require-xctest-passed` が「SMBeeNetworkPerformanceE2ETests.testPersistentSessionReadWriteLatencyAndThroughput: passed once」を出した。verify-agent-performance も同じ行を出した。
 - [ ] 壊した commit で失敗を確かめる: 未着手。リモートにブランチを作る操作になるので、ユーザーの指示を待つ。
   代わりに step の script を手元で GitHub と同じ起こし方で流した。偽の container の script が失敗を返すと、直す前 (`bash -e`) は rc 0、直した後 (`bash -eo pipefail`) は rc 1。
   XCTSkip の行を出して rc 0 を返すと、直す前は rc 0、直した後は rc 1。passed の行なら両方 rc 0。

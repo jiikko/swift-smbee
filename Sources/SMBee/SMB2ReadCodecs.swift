@@ -1222,6 +1222,9 @@ enum SMB2CopyChunk {
     static let defaultMaxChunks: UInt32 = 256
     static let defaultMaxChunkSize: UInt32 = 1_048_576
     static let defaultMaxTotalSize: UInt32 = 16_777_216
+    /// Limit responses in a row without a successful COPYCHUNK before the copy fails: one is the expected first contact with
+    /// a server whose limits are below the defaults, the second covers a server that lowers them once more.
+    static let limitRetriesWithoutProgress = 2
 
     static func decodeResumeKeyResponse(_ output: [UInt8]) throws -> [UInt8] {
         guard output.count >= resumeKeySize else { throw SMBCodecError.truncated }

@@ -214,6 +214,62 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(readUInt32LE(requests[6], at: 168), 2)
     }
 
+    /// A limit response that does not shrink the request, or limit responses that keep coming without a successful COPYCHUNK,
+    /// fail the copy instead of retrying without moving the offset (issue 178). The script ends after the expected CLOSEs, so
+    /// a copy that keeps retrying reads a CLOSE response for its next IOCTL and fails with another error.
+    func testSessionCopyFileStopsWhenCopyChunkLimitsDoNotLetItProgress() async throws {
+        let sourceFileId = hexBytes("00112233445566778899aabbccddeeff")
+        let destinationFileId = hexBytes("ffeeddccbbaa99887766554433221100")
+        let resumeKey = Array(0x30...0x47).map(UInt8.init)
+        func limits(chunks: UInt32, chunkSize: UInt32, total: UInt32) -> [UInt8] {
+            var output: [UInt8] = []
+            appendUInt32LE(chunks, to: &output)
+            appendUInt32LE(chunkSize, to: &output)
+            appendUInt32LE(total, to: &output)
+            return output
+        }
+        let unchanged = limits(chunks: SMB2CopyChunk.defaultMaxChunks, chunkSize: SMB2CopyChunk.defaultMaxChunkSize, total: SMB2CopyChunk.defaultMaxTotalSize)
+        let shrinking = [limits(chunks: 1, chunkSize: 4, total: 4), limits(chunks: 1, chunkSize: 3, total: 3), limits(chunks: 1, chunkSize: 2, total: 2)]
+        for (name, limitResponses) in [("unchanged limits", [unchanged]), ("limits lowered on every response", shrinking)] {
+            var responses = [
+                try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344),
+                try smb2QueryInfoResponse(size: 7, messageId: 1, treeId: 0x3344),
+                try smb2CreateResponse(fileId: destinationFileId, messageId: 2, treeId: 0x3344),
+                try smb2IoctlResponse(output: resumeKey, status: SMB2Status.success, messageId: 3, treeId: 0x3344, fileId: sourceFileId, ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey)
+            ]
+            for (index, output) in limitResponses.enumerated() {
+                responses.append(try smb2IoctlResponse(
+                    output: output, status: SMB2Status.invalidParameter, messageId: UInt64(4 + index), treeId: 0x3344,
+                    fileId: destinationFileId, ctlCode: SMB2Ioctl.fsctlSrvCopychunkWrite
+                ))
+            }
+            let closeId = UInt64(4 + limitResponses.count)
+            responses.append(try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: closeId, treeId: 0x3344))
+            responses.append(try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: closeId + 1, treeId: 0x3344))
+            let transport = InMemoryTransport(inbound: try framed(responses), mode: .eofWhenDrained)
+            let session = SMBSession(
+                host: "server",
+                port: 445,
+                credential: SMBCredential(username: "user", password: "pass"),
+                transport: SMBResponseSigningTransport(transport),
+                signingKey: testSessionSigningKey
+            )
+
+            do {
+                try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: false)
+                XCTFail("\(name): the copy unexpectedly succeeded")
+            } catch {
+                XCTAssertEqual(
+                    error as? SMBCodecError, .invalidValue("SMB copychunk server limits did not let the copy make progress"), "\(name): \(error)"
+                )
+            }
+            let copyChunkRequests = try unframed(transport.outbound).filter {
+                (try? SMB2Header.decode($0))?.command == SMB2Commands.ioctl && readUInt32LE($0, at: 68) == SMB2Ioctl.fsctlSrvCopychunkWrite
+            }
+            XCTAssertEqual(copyChunkRequests.count, limitResponses.count, name)
+        }
+    }
+
     func testSessionCopyFileUsesOverwriteDispositionWhenRequested() async throws {
         let sourceFileId = hexBytes("00112233445566778899aabbccddeeff")
         let destinationFileId = hexBytes("ffeeddccbbaa99887766554433221100")

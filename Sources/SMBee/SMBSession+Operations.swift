@@ -77,6 +77,7 @@ extension SMBSession {
         let resumeKey = try await requestResumeKey(treeId: treeId, sourceFileId: sourceFileId)
         var limits = SMB2CopyChunkLimits()
         var offset: UInt64 = 0
+        var limitResponsesWithoutProgress = 0
         while offset < size {
             try Task.checkCancellation()
             let chunks = try makeCopyChunks(offset: offset, remaining: size - offset, limits: limits)
@@ -90,7 +91,15 @@ extension SMBSession {
                     throw SMBCodecError.invalidValue("SMB copychunk offset overflow")
                 }
                 offset = next.partialValue
+                limitResponsesWithoutProgress = 0
             } catch let limitError as SMBCopyChunkLimitError {
+                // The limit status asks to retry within the server's limits. A server that answers it again for a request
+                // those limits already allow, or keeps lowering them, would loop without moving `offset` (issue 178).
+                limitResponsesWithoutProgress += 1
+                let retried = try makeCopyChunks(offset: offset, remaining: size - offset, limits: limitError.limits)
+                guard retried != chunks, limitResponsesWithoutProgress <= SMB2CopyChunk.limitRetriesWithoutProgress else {
+                    throw SMBCodecError.invalidValue("SMB copychunk server limits did not let the copy make progress")
+                }
                 limits = limitError.limits
             }
         }

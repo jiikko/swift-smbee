@@ -62,9 +62,15 @@ enum SMBCLIMain {
             }
             return
         }
-        let stderr = FileHandle.standardError
-        stderr.write(Data("Error: \(error)\n".utf8))
+        writeStandardError("Error: \(cliErrorMessage(error))\n")
     }
+}
+
+/// A `validate()` failure reaches `main` wrapped by ArgumentParser, whose description is the
+/// `CommandError(commandStack: …, parserError: …)` dump rather than the message (issue 156).
+func cliErrorMessage(_ error: Error) -> String {
+    guard SMBCLI.exitCode(for: error) == .validationFailure else { return String(describing: error) }
+    return SMBCLI.message(for: error)
 }
 
 /// `smbcli probe smb://host[:445]` — NEGOTIATE して交渉結果
@@ -1825,7 +1831,7 @@ func successJSONString(command: String, path: String? = nil) throws -> String {
 func errorJSONString(_ error: Error) throws -> String {
     var object: [String: Any] = [
         "ok": false,
-        "error": String(describing: error)
+        "error": cliErrorMessage(error)
     ]
     if let smbError = error as? SMBError {
         object["category"] = "smb"

@@ -180,6 +180,20 @@ final class SMBCLIHelperTests: SMBeeTestCase {
         XCTAssertNotNil(object["error"] as? String)
     }
 
+    func testParseTimeValidationErrorsShowTheMessageNotTheParserWrapper() throws {
+        XCTAssertThrowsError(try SMBCLI.parseAsRoot(["get", "smb://u@h/s/f", "/tmp/x", "--dry-run"])) { error in
+            XCTAssertEqual(cliErrorMessage(error), "--dry-run requires --recursive")
+            guard let data = try? errorJSONString(error).data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                return XCTFail("error JSON did not encode")
+            }
+            XCTAssertEqual(object["error"] as? String, "--dry-run requires --recursive")
+            XCTAssertEqual(object["category"] as? String, "usage")
+        }
+        let smbError = SMBError.notFound(status: 0xc000_0034, operation: "CREATE")
+        XCTAssertEqual(cliErrorMessage(smbError), String(describing: smbError))
+    }
+
     func testSparseRangesJSONStringUsesStableNumericShape() throws {
         let json = try sparseRangesJSONString([
             SMBAllocatedRange(offset: 4096, length: 8192),

@@ -269,14 +269,17 @@ final class SMBCLIBatchTests: SMBeeTestCase {
     /// Issue 156: the single-file branch of get / put / cp never reads `--dry-run`, so it is refused at parse
     /// time instead of transferring. `rm` keeps it: its single-path delete honours the plan.
     func testDryRunWithoutRecursiveIsRefusedForTransfersButNotForRemove() throws {
-        let refusals: [(name: String, parse: () throws -> Void, message: (Error) -> String)] = [
-            ("get", { _ = try Get.parse(["smb://user@host/share/f", "/tmp/out", "--dry-run"]) }, { Get.message(for: $0) }),
-            ("put", { _ = try Put.parse(["/tmp/in", "smb://user@host/share/f", "--dry-run"]) }, { Put.message(for: $0) }),
-            ("cp", { _ = try Copy.parse(["smb://user@host/share/a", "smb://user@host/share/b", "--dry-run"]) }, { Copy.message(for: $0) })
+        let transfers = [
+            ["get", "smb://user@host/share/f", "/tmp/out"],
+            ["put", "/tmp/in", "smb://user@host/share/f"],
+            ["cp", "smb://user@host/share/a", "smb://user@host/share/b"]
         ]
-        for refusal in refusals {
-            XCTAssertThrowsError(try refusal.parse(), refusal.name) { error in
-                XCTAssertEqual(refusal.message(error), "--dry-run requires --recursive", refusal.name)
+        for transfer in transfers {
+            XCTAssertThrowsError(try SMBCLI.parseAsRoot(transfer + ["--dry-run"]), transfer[0]) { error in
+                XCTAssertEqual(cliErrorMessage(error), "--dry-run requires --recursive", transfer[0])
+            }
+            XCTAssertThrowsError(try SMBCLI.parseAsRoot(transfer + ["-r", "--dry-run", "--verify", "size"]), transfer[0]) { error in
+                XCTAssertEqual(cliErrorMessage(error), "--verify cannot be used with --dry-run", transfer[0])
             }
         }
 
@@ -284,10 +287,6 @@ final class SMBCLIBatchTests: SMBeeTestCase {
         XCTAssertTrue(try Put.parse(["/tmp/in", "smb://user@host/share/d", "-r", "--dry-run"]).dryRun)
         XCTAssertTrue(try Copy.parse(["smb://user@host/share/a", "smb://user@host/share/b", "-r", "--dry-run"]).dryRun)
         XCTAssertTrue(try Remove.parse(["smb://user@host/share/f", "--dry-run"]).dryRun)
-
-        XCTAssertThrowsError(try Get.parse(["smb://user@host/share/d", "/tmp/out", "-r", "--dry-run", "--verify", "size"])) { error in
-            XCTAssertEqual(Get.message(for: error), "--verify cannot be used with --dry-run")
-        }
     }
 
     func testVerifyHashModeParsesAndLocalHashMatchesKnownVector() throws {

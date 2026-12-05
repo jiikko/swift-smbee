@@ -32,6 +32,15 @@
   に入るだけで、それを読む箇所が無い。sender loop は `activeRecord.responseProtectionPolicy` から `SMBPendingResponse` を作る)。
   その 2 か所を `.sessionDefault` に変えても reject のテストは緑で、`transitionTransferRequest` の 1 か所を変えると READ と WRITE の
   reject のテストが赤になった。`postAuthActive` が false の枝は `enqueuePostAuthRequest` を呼ばず、`registerPendingResponse` へ別の引数で policy を渡す
+- テストが接続前の枝を試してしまう形 (165 の作業中に踏んだ。最初に書いた reject のテストは、connect も `installSenderLoopStateForTesting` も通さずに
+  `SMBSession(signingKey:)` で session を作ったので、`postAuthActive` が false のまま `registerPendingResponse` の枝を通り、接続済みの経路の退行を見ていなかった)。
+  `signingKey:` を渡すのはテストだけで、production の `SMBSession(` の 5 か所 (`SMBClientAPI.swift`・`SMBClientSession.swift`) はどれも渡さない。
+  構造で止める案: 接続前の枝 (`signedWireTransaction` の `if postAuthActive` の else) を通れるのを NEGOTIATE と SESSION_SETUP に限り、ほかのコマンドは throw する。
+  READ / WRITE の転送の else (`commitWriteTransferRequest`・`admitReadTransferRequest` の `registerPendingResponse`) は production から届かない見込み
+  (転送には tree が要り、tree connect は認証の後。呼び出し元を読んだだけで、その枝を壊してテストが落ちるかは確かめていない) なので消す。
+  費用: テストの `SMBSession(` は 271 か所・32 ファイルで、`installSenderLoopStateForTesting` は 105 か所。断りを入れると落ちるテストは未計数 (粗い見積もりで最大 150 前後)。
+  `installSenderLoopStateForTesting` を兼ねる共通の factory に寄せる。この節の作業と一緒に決める
+  (rule-harvest 2026-12-05: この罠を docs/testing.md に書く案は、121・201 で枝が変わると古くなり、テストを書く人が読む場所でもないので却下した。opus 3 体・sonnet 2 体の反証レビューの結論)
 - [121](121-refactor-smbsession-state-collaborators.md) (SMBSession の状態の分割) と範囲が重なるので、順番を決めてから始める。着手前に「段階 × 読み手」の表を作る
 
 ## 3. `SMBCredential.isAnonymous` が public な `var`

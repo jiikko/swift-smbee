@@ -333,8 +333,25 @@ extension SMBSession {
         try Task.checkCancellation()
         try SMBPath.validateRecursionDepth(depth)
         try SMBPath.validateRecursiveDeleteTarget(path)
-        if directory {
-            let fileId = try await create(treeId: treeId, path: path, directory: true)
+
+        func deleteTarget(asDirectory: Bool) async throws {
+            if dryRun {
+                await invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .delete, path: path))
+            } else {
+                let fileId = try await create(treeId: treeId, request: .delete(path: path, directory: asDirectory))
+                try await closeCreatedHandle(treeId: treeId, fileId: fileId)
+                await invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .delete, path: path))
+            }
+        }
+        func deleteTargetRecordingFailure(asDirectory: Bool) async throws {
+            do {
+                try await deleteTarget(asDirectory: asDirectory)
+            } catch {
+                guard continueOnError else { throw error }
+                collector.record(path: path, error: error)
+            }
+        }
+        func deleteChildren(listing fileId: [UInt8]) async throws {
             do {
                 try await queryDirectory(treeId: treeId, fileId: fileId) { entry in
                     try Task.checkCancellation()
@@ -380,17 +397,42 @@ extension SMBSession {
                 throw error
             }
         }
-        do {
-            if dryRun {
-                await invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .delete, path: path))
-            } else {
-                let fileId = try await create(treeId: treeId, request: .delete(path: path, directory: directory))
-                try await closeCreatedHandle(treeId: treeId, fileId: fileId)
-                await invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .delete, path: path))
+        func deleteDirectory(listing fileId: [UInt8]) async throws {
+            try await deleteChildren(listing: fileId)
+            try await deleteTargetRecordingFailure(asDirectory: true)
+        }
+
+        // Children take their kind from the listing. At depth 0 the caller's `directory` is only a hint that saves a round
+        // trip: the server's answer decides, so a directory declared as a file is still emptied and a file declared as a
+        // directory is still deleted (issue 158). Failing to open the target for listing throws instead of being recorded
+        // under `continueOnError`, as it does when `directory` is declared true. A symlink the server follows is treated as what it
+        // points to; the CREATE answer does not tell the two apart.
+        if depth == 0, directory || dryRun {
+            // The listing open only reads, so a dry run can use it to learn the kind.
+            let listing: [UInt8]?
+            do {
+                listing = try await create(treeId: treeId, path: path, directory: true)
+            } catch SMBError.notADirectory {
+                listing = nil
             }
-        } catch {
-            guard continueOnError else { throw error }
-            collector.record(path: path, error: error)
+            if let listing {
+                try await deleteDirectory(listing: listing)
+            } else {
+                try await deleteTargetRecordingFailure(asDirectory: false)
+            }
+        } else if directory {
+            try await deleteDirectory(listing: try await create(treeId: treeId, path: path, directory: true))
+        } else if depth == 0 {
+            do {
+                try await deleteTarget(asDirectory: false)
+            } catch SMBError.fileIsADirectory {
+                try await deleteDirectory(listing: try await create(treeId: treeId, path: path, directory: true))
+            } catch {
+                guard continueOnError else { throw error }
+                collector.record(path: path, error: error)
+            }
+        } else {
+            try await deleteTargetRecordingFailure(asDirectory: false)
         }
         if failures == nil {
             try collector.throwIfNeeded()

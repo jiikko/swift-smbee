@@ -928,6 +928,47 @@ final class SMBeeE2ETests: SMBeeTestCase {
         XCTAssertTrue(observed, "expected a CHANGE_NOTIFY notification for \(watchedFile)")
     }
 
+    /// The recursive delete takes the target's kind from Samba, not from `directory` (issue 158). This also pins the
+    /// statuses the unit scripts use: FILE_IS_A_DIRECTORY for a directory opened as a file and NOT_A_DIRECTORY for a file
+    /// opened as a directory.
+    func testRecursiveDeleteTakesTheTargetKindFromTheServer() async throws {
+        let target = try requireE2EProfile("smb302-encrypted-required")
+        let session = try await SMBee.connect(host: target.host, port: target.port, credential: target.credential, share: target.share)
+        let root = "smbee-e2e-delete-kind-\(UUID().uuidString)"
+        try await session.makeDirectory(path: root)
+        try await session.makeDirectory(path: "\(root)\\dir")
+        try await session.makeDirectory(path: "\(root)\\dir\\sub")
+        try await session.upload(path: "\(root)\\dir\\sub\\child.txt", data: Array("child\n".utf8))
+        try await session.upload(path: "\(root)\\file.txt", data: Array("file\n".utf8))
+
+        do {
+            _ = try await session.read(path: "\(root)\\dir")
+            XCTFail("expected FILE_IS_A_DIRECTORY for a directory opened as a file")
+        } catch SMBError.fileIsADirectory {}
+        do {
+            _ = try await session.list(path: "\(root)\\file.txt")
+            XCTFail("expected NOT_A_DIRECTORY for a file opened as a directory")
+        } catch SMBError.notADirectory {}
+
+        let planned = RecursiveActionRecorder()
+        try await session.delete(path: "\(root)\\dir", recursive: true, dryRun: true) { planned.append($0) }
+        XCTAssertEqual(planned.actions.map(\.path), ["\(root)\\dir\\sub\\child.txt", "\(root)\\dir\\sub", "\(root)\\dir"])
+        let untouched = try await session.stat(path: "\(root)\\dir\\sub\\child.txt")
+        XCTAssertEqual(untouched.size, 6)
+        do {
+            try await session.delete(path: "\(root)\\missing", recursive: true, dryRun: true)
+            XCTFail("expected the dry run's listing open to report a missing path")
+        } catch SMBError.notFound {}
+
+        try await session.delete(path: "\(root)\\dir", recursive: true)
+        try await session.delete(path: "\(root)\\file.txt", directory: true, recursive: true)
+        let remaining = try await session.list(path: root).map(\.name).filter { $0 != "." && $0 != ".." }
+        XCTAssertEqual(remaining, [])
+
+        try await session.delete(path: root, directory: true)
+        await session.close()
+    }
+
     /// The server negotiates MaxTransactSize = 32 KiB (`smb2 max trans = 32768`). Samba refuses a larger output buffer
     /// with INVALID_PARAMETER, so listing, stat, the security query and a change watch all have to fit it (issue 179).
     func testOperationsFitASmallNegotiatedMaxTransactSize() async throws {

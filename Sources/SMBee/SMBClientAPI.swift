@@ -2386,6 +2386,10 @@ public enum SMBClient {
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
     /// - Throws: ``SMBError/invalidRecursion(_:)`` when `recursive` is true and `path` names the share root (`""`, `/` or `\`), dry runs included.
+    ///   With `recursive` true, the server decides whether `path` is a file or a directory; `directory` only saves a round trip.
+    ///   A dry run opens `path` read-only to plan its contents, so it throws ``SMBError/notFound(status:operation:)`` for a missing
+    ///   path, and it can throw an open error such as ``SMBError/accessDenied(status:operation:)``. A symbolic link at `path`
+    ///   that the server follows is deleted as what it points to.
     public static func delete(
         host: String,
         port: UInt16 = 445,
@@ -2426,6 +2430,10 @@ public enum SMBClient {
 
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
     /// - Throws: ``SMBError/invalidRecursion(_:)`` when `recursive` is true and `path` names the share root (`""`, `/` or `\`), dry runs included.
+    ///   With `recursive` true, the server decides whether `path` is a file or a directory; `directory` only saves a round trip.
+    ///   A dry run opens `path` read-only to plan its contents, so it throws ``SMBError/notFound(status:operation:)`` for a missing
+    ///   path, and it can throw an open error such as ``SMBError/accessDenied(status:operation:)``. A symbolic link at `path`
+    ///   that the server follows is deleted as what it points to.
     public static func delete(
         host: String,
         port: UInt16 = 445,

@@ -74,6 +74,10 @@ TCP connect :445
 - decoded component に `/` または `\` が含まれる場合は受け付けない。区切り文字は URL の `/` だけを構造として扱う。
 - 空の path (`""`・`/`・`\`) は share の root を指す。再帰の delete (`recursive: true`。dry run を含む) に root を渡すと、
   share の中身を全部消すことになるので、最初の CREATE より前に `SMBError.invalidRecursion` で断る (issue 157)。
+- 再帰の delete は、対象 (depth 0) が directory かを `directory` の申告ではなくサーバの答えで決める (issue 158)。申告は往復を減らす手掛かりで、
+  directory と申告したファイルは `STATUS_NOT_A_DIRECTORY` の後にファイルとして消し、ファイルと申告した directory は `STATUS_FILE_IS_A_DIRECTORY` の後に
+  列挙して中身から消す。dry run は申告に関わらず列挙の open (読み取りだけ) で種類を確かめるので、無い path は error になる。
+  サーバが辿る symlink は指す先として扱う (CREATE の応答からは見分けられない)。
 - user / password も percent decode する。secret は debug log に出さない。
 
 Unicode normalization はサーバ実装差があり得るため、現時点では入力文字列を追加正規化せずそのまま

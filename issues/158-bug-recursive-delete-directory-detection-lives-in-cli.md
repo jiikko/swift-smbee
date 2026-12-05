@@ -49,8 +49,27 @@ depth 0 だけで種類を決める (depth > 0 は列挙の `entry.isDirectory` 
   サーバが返す属性からは symlink だと見分けられない。DocC に書く。E2E の fixture に POSIX の symlink が無いので、実サーバでは未実測 (fixture を足すときに確かめる)
 - 記録: 消す権限が無いとき、型の検査より先に ACCESS_DENIED が来ると開き直しは働かない (順序は未実測。権限を絞った share の E2E が無い)。親の要素がファイルの path (`a.txt\b`) で NOT_A_DIRECTORY が来ると、ファイルとして 1 回開き直して同じ error で終わる (往復 1 本だけ)
 
+### 実装
+
+- `deleteRecursively` (`Sources/SMBee/SMBSession+Operations.swift`) の depth 0 を上の設計の 4 枝にした。消す・列挙する手順は局所関数 (`deleteTarget`・`deleteChildren`・`deleteDirectory`) に寄せ、depth > 0 と同じものを通す
+- 公開の doc (`SMBClientSession.delete`・`SMBClient.delete` 2 つ・`SMBee.delete` 3 つ) と `docs/smb-protocol.md` に、種類はサーバが決めること・dry run が無い path で `notFound` を投げること・サーバが辿る symlink は指す先として消すことを書いた。
+  `README.md` と `docs/coverage.md` の「reparse point は follow しない」に、サーバが自分で辿る symlink は別だと書き足した
+- unit (`SMBSessionOperationTests`): directory と申告したファイル・ファイルと申告した directory・ファイルと申告したファイル (CREATE 1 本)・dry run の 2 方向 (申告がファイルの directory、申告が directory のファイル = `smbcli rm -r --dry-run file.txt` の形)・開き直しの後の列挙の open の失敗
+- E2E (`testRecursiveDeleteTakesTheTargetKindFromTheServer`、smb302-encrypted-required の `required_test`): Samba の status (`read(dir)` → FILE_IS_A_DIRECTORY、`list(file)` → NOT_A_DIRECTORY)・dry run・無い path の dry run・両方向の削除。
+  CLI は常に `directory: true` を渡すので、「CLI とライブラリで同じ結果」はこの E2E の `directory: true` のファイルの削除と unit の dry run で確かめる (CLI を起こすテストは足していない)
+- 変異 (unit で red を確認): `fileIsADirectory` からの開き直しを外す・`notADirectory` の catch を外す・`|| dryRun` を外す・開き直しの後の列挙の open を collector の中へ入れる・`notADirectory` の catch を dry run で働かなくする (`where !dryRun`)
+- E2E を書く途中で、再帰でない delete が空でない directory に成功を返すことを見つけた。[249](249-bug-non-recursive-delete-of-non-empty-directory-reports-success.md) に起こした
+
+### 反証レビュー (opus、実装) の扱い
+
+- 採った: 公開の doc に dry run の error と symlink を書いていなかった (P2)・申告が directory のファイルの dry run のテストが無い (P3。`catch SMBError.notADirectory where !dryRun` の変異が緑のままだった)・コメントの「子と同じく必ず throw」は誤り (子は `continueOnError` で記録される) (P3)・README と coverage の symlink の記述との食い違い (P3)
+- 記録 (未実測): dry run がファイルにも読み取りの CREATE (access 0x89) を送るようになった。サーバが型の検査より先にアクセス・共有の検査をするなら、読めないファイル・deny-read で開かれたファイルの dry run は計画せずに error になる。
+  Samba と MS-FSA の open の手順は型を先に見るはずだが確かめていない。再提起するなら、権限を絞ったファイルの dry run の status を Samba か Windows で採ってから
+- 反証できなかった: depth > 0 は base と同じ・申告が directory の directory は base と同じ CREATE の列・handle の close・`onAction` の重複なし・他の呼び出し元 (timeout のテスト・share root の拒否) の要求の列は変わらない
+
 ## 進捗
 
 - [x] 判定の形を決める (2026-12-06。上の設計)
-- [ ] 修正・unit・E2E
+- [x] 修正・unit・E2E (fix(session): 再帰の delete で対象の種類をサーバの答えで決める (issue 158))
+- [ ] push と verify-agent-push
 - 157 で解消 (2026-12-05) したのは root の再帰の delete を断ることだけ (ライブラリの `SMBPath.validateRecursiveDeleteTarget`)。この issue の本題 (directory の判定が CLI にある) は継続

@@ -298,4 +298,129 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(readUInt32LE(requests[2], at: 104), 0x0020_1001)
         XCTAssertEqual(Array(requests[3][72..<88]), linkFileId)
     }
+
+    // MARK: - The kind of the recursive delete target (issue 158)
+
+    private func recursiveDeleteSession(_ responses: [[UInt8]]) throws -> (SMBSession, InMemoryTransport) {
+        let transport = InMemoryTransport(inbound: try framed(responses))
+        let session = SMBSession(
+            host: "server", port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey
+        )
+        return (session, transport)
+    }
+
+    /// FILE_DIRECTORY_FILE (0x1) and FILE_NON_DIRECTORY_FILE (0x40) in the CreateOptions of each CREATE.
+    private func createKinds(_ outbound: [UInt8]) throws -> [String] {
+        try unframed(outbound).filter { try SMB2Header.decode($0).command == SMB2Commands.create }.map { request in
+            let options = readUInt32LE(request, at: 104)
+            return options & 0x1 != 0 ? "directory" : options & 0x40 != 0 ? "file" : "other"
+        }
+    }
+
+    func testRecursiveDeleteEmptiesADirectoryDeclaredAsAFile() async throws {
+        let tree: UInt32 = 0x3344
+        let (session, transport) = try recursiveDeleteSession([
+            try smb2StatusResponse(status: SMB2Status.fileIsADirectory, command: SMB2Commands.create, messageId: 0, treeId: tree),
+            try smb2CreateResponse(fileId: hexBytes("00000000000000000000000000000043"), messageId: 1, treeId: tree),
+            try smb2QueryDirectoryResponse(
+                entries: [makeDirectoryEntry(name: "child.txt", isDirectory: false, nextOffset: 0)],
+                messageId: 2, treeId: tree
+            ),
+            try smb2CreateResponse(fileId: hexBytes("00000000000000000000000000000044"), messageId: 3, treeId: tree),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 4, treeId: tree),
+            try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 5, treeId: tree),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: tree),
+            try smb2CreateResponse(fileId: hexBytes("00000000000000000000000000000045"), messageId: 7, treeId: tree),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 8, treeId: tree)
+        ])
+        let recorder = RecursiveActionRecorder()
+
+        try await session.deleteRecursively(treeId: tree, path: "root", directory: false) { recorder.append($0) }
+
+        XCTAssertEqual(recorder.actions, [
+            SMBRecursiveAction(kind: .delete, path: "root\\child.txt"),
+            SMBRecursiveAction(kind: .delete, path: "root")
+        ])
+        XCTAssertEqual(try createKinds(transport.outbound), ["file", "directory", "file", "directory"])
+    }
+
+    func testRecursiveDeleteRemovesAFileDeclaredAsADirectory() async throws {
+        let tree: UInt32 = 0x3344
+        let (session, transport) = try recursiveDeleteSession([
+            try smb2StatusResponse(status: SMB2Status.notADirectory, command: SMB2Commands.create, messageId: 0, treeId: tree),
+            try smb2CreateResponse(fileId: hexBytes("00000000000000000000000000000043"), messageId: 1, treeId: tree),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 2, treeId: tree)
+        ])
+        let recorder = RecursiveActionRecorder()
+
+        try await session.deleteRecursively(treeId: tree, path: "file.txt", directory: true) { recorder.append($0) }
+
+        XCTAssertEqual(recorder.actions, [SMBRecursiveAction(kind: .delete, path: "file.txt")])
+        XCTAssertEqual(try createKinds(transport.outbound), ["directory", "file"])
+    }
+
+    func testRecursiveDeleteOfAFileDeclaredAsAFileSendsOneCreate() async throws {
+        let tree: UInt32 = 0x3344
+        let (session, transport) = try recursiveDeleteSession([
+            try smb2CreateResponse(fileId: hexBytes("00000000000000000000000000000043"), messageId: 0, treeId: tree),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 1, treeId: tree)
+        ])
+
+        try await session.deleteRecursively(treeId: tree, path: "file.txt", directory: false)
+
+        XCTAssertEqual(try unframed(transport.outbound).count, 2)
+        XCTAssertEqual(try createKinds(transport.outbound), ["file"])
+    }
+
+    func testRecursiveDeleteDryRunPlansTheChildrenOfADirectoryDeclaredAsAFile() async throws {
+        let tree: UInt32 = 0x3344
+        let (session, transport) = try recursiveDeleteSession([
+            try smb2CreateResponse(fileId: hexBytes("00000000000000000000000000000043"), messageId: 0, treeId: tree),
+            try smb2QueryDirectoryResponse(
+                entries: [makeDirectoryEntry(name: "child.txt", isDirectory: false, nextOffset: 0)],
+                messageId: 1, treeId: tree
+            ),
+            try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 2, treeId: tree),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 3, treeId: tree)
+        ])
+        let recorder = RecursiveActionRecorder()
+
+        try await session.deleteRecursively(treeId: tree, path: "root", directory: false, dryRun: true) { recorder.append($0) }
+
+        XCTAssertEqual(recorder.actions, [
+            SMBRecursiveAction(kind: .delete, path: "root\\child.txt"),
+            SMBRecursiveAction(kind: .delete, path: "root")
+        ])
+        // Only the listing open: a dry run sends no CREATE that asks for DELETE access.
+        XCTAssertEqual(try createKinds(transport.outbound), ["directory"])
+    }
+
+    /// `smbcli rm -r --dry-run file.txt` declares the target a directory.
+    func testRecursiveDeleteDryRunPlansAFileDeclaredAsADirectory() async throws {
+        let tree: UInt32 = 0x3344
+        let (session, transport) = try recursiveDeleteSession([
+            try smb2StatusResponse(status: SMB2Status.notADirectory, command: SMB2Commands.create, messageId: 0, treeId: tree)
+        ])
+        let recorder = RecursiveActionRecorder()
+
+        try await session.deleteRecursively(treeId: tree, path: "file.txt", directory: true, dryRun: true) { recorder.append($0) }
+
+        XCTAssertEqual(recorder.actions, [SMBRecursiveAction(kind: .delete, path: "file.txt")])
+        XCTAssertEqual(try createKinds(transport.outbound), ["directory"])
+    }
+
+    func testRecursiveDeleteThrowsWhenTheListingOpenAfterTheKindCorrectionFails() async throws {
+        let tree: UInt32 = 0x3344
+        let (session, _) = try recursiveDeleteSession([
+            try smb2StatusResponse(status: SMB2Status.fileIsADirectory, command: SMB2Commands.create, messageId: 0, treeId: tree),
+            try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.create, messageId: 1, treeId: tree)
+        ])
+
+        do {
+            try await session.deleteRecursively(treeId: tree, path: "root", directory: false, continueOnError: true)
+            XCTFail("expected the listing open's ACCESS_DENIED")
+        } catch SMBError.accessDenied {}
+    }
 }

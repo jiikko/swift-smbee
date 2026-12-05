@@ -325,6 +325,43 @@ final class SMBCLIHelperTests: SMBeeTestCase {
         XCTAssertEqual(cliErrorText(incomplete), "Error: recursive operation incomplete\na: m\n")
     }
 
+    // MARK: - --replace / --no-replace (issue 226)
+
+    private func replacesExisting(_ arguments: [String]) throws -> Bool {
+        let command = try SMBCLI.parseAsRoot(arguments)
+        switch command {
+        case let get as Get: return try get.replacesExisting
+        case let put as Put: return try put.replacesExisting
+        case let copy as Copy: return try copy.replacesExisting
+        case let move as Move: return try move.replacesExisting
+        default: throw ValidationError("unexpected command \(type(of: command))")
+        }
+    }
+
+    func testReplaceFlagsStateTheDirectionAndOmittingThemKeepsEachCommandsOwn() throws {
+        let get = ["get", "smb://u@h/s/f", "/tmp/x"]
+        let put = ["put", "/tmp/x", "smb://u@h/s/f"]
+        let copy = ["cp", "smb://u@h/s/a", "smb://u@h/s/b"]
+        let move = ["mv", "smb://u@h/s/a", "smb://u@h/s/b"]
+
+        XCTAssertTrue(try replacesExisting(get))
+        XCTAssertTrue(try replacesExisting(put))
+        XCTAssertFalse(try replacesExisting(copy))
+        XCTAssertFalse(try replacesExisting(move))
+        for arguments in [get, put, copy, move] {
+            XCTAssertTrue(try replacesExisting(arguments + ["--replace"]), arguments[0])
+            XCTAssertFalse(try replacesExisting(arguments + ["--no-replace"]), arguments[0])
+            XCTAssertThrowsError(try SMBCLI.parseAsRoot(arguments + ["--replace", "--no-replace"]), arguments[0])
+        }
+        for arguments in [get, put] {
+            XCTAssertFalse(try replacesExisting(arguments + ["--no-overwrite"]), arguments[0])
+            XCTAssertFalse(try replacesExisting(arguments + ["--no-overwrite", "--no-replace"]), arguments[0])
+            XCTAssertThrowsError(try SMBCLI.parseAsRoot(arguments + ["--replace", "--no-overwrite"]), arguments[0]) { error in
+                XCTAssertEqual(cliErrorText(error), "Error: --replace and --no-overwrite cannot be used together\n")
+            }
+        }
+    }
+
     func testSparseRangesJSONStringUsesStableNumericShape() throws {
         let json = try sparseRangesJSONString([
             SMBAllocatedRange(offset: 4096, length: 8192),

@@ -50,6 +50,25 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。3 体が一致した。利�
 
 ## 進捗
 
-- [ ] 案の決定 (ユーザー判断)
+- [x] 案の決定 (ユーザー判断): 案 A (2026-12-06)
+- [x] CLI: `get`・`put`・`cp`・`mv` に共通の `--replace` / `--no-replace` (`Sources/smbcli/SMBCLI.swift` の `ReplaceOptions`)。省略時の向きは各コマンドのまま (`get`・`put` は上書き、`cp`・`mv` は失敗) で、help に書いた。`--skip-existing`・`--resume` は flag より先に効く (変更前の `--no-overwrite` と同じ。help と DocC に書いた)
+  - `get`・`put` の `--no-overwrite` は `--no-replace` と同じ意味で残す。`--replace` と一緒に付けるとエラー
+  - 各コマンドが使う値は `replacesExisting` (Get・Put・Copy・Move のプロパティ) 1 か所で決め、`run()` とテストが同じものを読む (Get・Put は `validate()` でも読み、`--replace` と `--no-overwrite` の衝突を parse のときに断る)
+- [x] DocC: `SMBee` に「Existing destinations」節 (download・upload は省略すると上書き、copy・rename は失敗)。`SMBClient`・`SMBClientSession` からその節を指す
+- [x] テスト: `SMBCLIHelperTests.testReplaceFlagsStateTheDirectionAndOmittingThemKeepsEachCommandsOwn` (parse から `replacesExisting` まで)。変異 3 本で red を確認: `mv` の省略時を上書きにする / `get` が `--no-overwrite` を渡さない / `--replace` と `--no-overwrite` の衝突を断らない
+- [ ] push と verify-agent-push
+- 未検証: `run()` が `replacesExisting` を転送の呼び出しへ渡す配線 (Get 2・Put 3・Copy 2・Move 1 か所)。unit は parse から `replacesExisting` までで、`run()` はサーバが要る。`run()` の枝で `!noOverwrite` に戻す退行はテストが緑のまま通る
+- 未決 (ユーザー判断): ライブラリの `replaceIfExists` を `overwrite` に寄せるか (古い名前は deprecated で残す)。案 A の決定では決めていない
+- スコープ外: `mget`・`mput` の `--no-overwrite` (既にあれば飛ばして続ける。意味が違うので `--no-replace` にしていない。163・140 で扱う)
+- smoke は不要 (CLI の引数と DocC だけ。wire は変わらない)
 
 - 2026-12-06: 160 は done (ディレクトリの download も overwrite: false で既にある宛先を残す)。旗の名前と省略時の挙動の違いはこの issue で継続
+
+## 敵対的レビュー (2026-12-06、opus の read-only サブエージェント 1 体)
+
+後方互換 (`cp`・`mv` の `--replace`、`get`・`put` の `--no-overwrite`、`-r` との衝突)、`!noOverwrite` の取り残し、DocC の省略時の値は崩せなかった。
+
+- 採用: `--no-replace` の help が「失敗する」と言い切るが、`--resume`・`--skip-existing` が先に効く → help と DocC に書いた
+- 採用: `SMBCLIBatchTests` の get・put が `noOverwrite` だけを見ていた → `replacesExisting == false` も見る
+- 記録: テストが `run()` を通らない (上の「未検証」)
+- 一部却下: 「ディレクトリの download は丸ごと差し替える」は `atomic: true` のときだけ (`SMBClient.downloadDirectory` の staging の分岐)。smbcli は `atomic` を使わないので、CLI では file ごとに書く。DocC はこの形で書いた

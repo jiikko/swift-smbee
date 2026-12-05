@@ -6,6 +6,15 @@ import Foundation
 /// 自作し、暗号プリミティブの計算はCommonCrypto、swift-crypto、検証用pure-Swift実装に委ねる。
 /// 対象サーバは SMB 3.x サーバ (macOS SMBX / Windows SMB Server / Samba)。
 /// 自動 E2E は Samba、手動 smoke は実サーバで確認する。
+///
+/// ## Existing destinations
+///
+/// When the destination already exists, the operations go different ways if the argument is omitted (issue 226):
+/// download and upload write over it (`overwrite: true`), while copy (`overwrite: false`) and rename
+/// (`replaceIfExists: false`) fail. Pass the argument to choose. A directory is written over file by file and keeps the
+/// files that only the destination has, except an `atomic` directory download, which replaces the whole local directory.
+/// Outside `atomic`, `resume` and `skipExisting` come first: they continue or skip an existing item whatever `overwrite`
+/// says. `smbcli` names the same choice `--replace` / `--no-replace` in `get`, `put`, `cp`, and `mv`.
 public enum SMBee {
     /// ライブラリのバージョン (暫定)。
     public static let version = "0.0.1"

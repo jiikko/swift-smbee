@@ -965,8 +965,11 @@ struct Get: AsyncParsableCommand {
     @Argument(help: "Local destination file")
     var destination: String
 
-    @Flag(help: "Fail if the destination exists")
+    @Flag(help: "Fail if the destination exists (the same as --no-replace)")
     var noOverwrite = false
+
+    @OptionGroup
+    var replacement: ReplaceOptions
 
     @Flag(name: .shortAndLong, help: "Recursively download a directory")
     var recursive = false
@@ -1010,12 +1013,18 @@ struct Get: AsyncParsableCommand {
     @OptionGroup
     var debug: DebugOptions
 
+    var replacesExisting: Bool {
+        get throws { try replacement.replacesExisting(whenOmitted: true, noOverwrite: noOverwrite) }
+    }
+
     func validate() throws {
         try validateTransferDryRun(dryRun: dryRun, recursive: recursive, verify: verify)
+        _ = try replacesExisting
     }
 
     func run() async throws {
         debug.apply()
+        let overwrite = try replacesExisting
         let (endpoint, credential) = try makeEndpointAndCredential(url: source, auth: auth)
         if recursive {
             let verifier = RecursiveTransferVerifier()
@@ -1029,7 +1038,7 @@ struct Get: AsyncParsableCommand {
                     share: endpoint.share,
                     path: endpoint.path,
                     localDirectory: URL(fileURLWithPath: destination),
-                    overwrite: !noOverwrite,
+                    overwrite: overwrite,
                     continueOnError: continueOnError,
                     skipExisting: skipExisting,
                     resume: resume,
@@ -1082,7 +1091,7 @@ struct Get: AsyncParsableCommand {
                 share: endpoint.share,
                 path: endpoint.path,
                 localFile: localFile,
-                overwrite: !noOverwrite,
+                overwrite: overwrite,
                 resume: resume,
                 timeout: transport.duration,
                 onProgress: onProgress
@@ -1142,8 +1151,11 @@ struct Put: AsyncParsableCommand {
     @Argument(help: "smb://user@host[:445]/share/path")
     var destination: String
 
-    @Flag(help: "Fail if the destination exists")
+    @Flag(help: "Fail if the destination exists (the same as --no-replace)")
     var noOverwrite = false
+
+    @OptionGroup
+    var replacement: ReplaceOptions
 
     @Flag(name: .shortAndLong, help: "Recursively upload a directory")
     var recursive = false
@@ -1187,12 +1199,18 @@ struct Put: AsyncParsableCommand {
     @OptionGroup
     var debug: DebugOptions
 
+    var replacesExisting: Bool {
+        get throws { try replacement.replacesExisting(whenOmitted: true, noOverwrite: noOverwrite) }
+    }
+
     func validate() throws {
         try validateTransferDryRun(dryRun: dryRun, recursive: recursive, verify: verify)
+        _ = try replacesExisting
     }
 
     func run() async throws {
         debug.apply()
+        let overwrite = try replacesExisting
         let (endpoint, credential) = try makeEndpointAndCredential(url: destination, auth: auth)
         if recursive {
             let verifier = RecursiveTransferVerifier()
@@ -1206,7 +1224,7 @@ struct Put: AsyncParsableCommand {
                     share: endpoint.share,
                     path: endpoint.path,
                     localDirectory: URL(fileURLWithPath: source),
-                    overwrite: !noOverwrite,
+                    overwrite: overwrite,
                     continueOnError: continueOnError,
                     skipExisting: skipExisting,
                     resume: resume,
@@ -1253,7 +1271,7 @@ struct Put: AsyncParsableCommand {
                     share: endpoint.share,
                     path: endpoint.path,
                     fileURL: URL(fileURLWithPath: source),
-                    overwrite: !noOverwrite,
+                    overwrite: overwrite,
                     resume: resume,
                     timeout: transport.duration,
                     onProgress: { progress in progressWriter.emit(progress) }
@@ -1277,7 +1295,7 @@ struct Put: AsyncParsableCommand {
                 share: endpoint.share,
                 path: endpoint.path,
                 localFile: URL(fileURLWithPath: source),
-                overwrite: !noOverwrite,
+                overwrite: overwrite,
                 resume: resume,
                 timeout: transport.duration
             )
@@ -1298,8 +1316,8 @@ struct Move: AsyncParsableCommand {
     @Argument(help: "smb://user@host[:445]/share/destination")
     var destination: String
 
-    @Flag(help: "Replace destination if it exists")
-    var replace = false
+    @OptionGroup
+    var replacement: ReplaceOptions
 
     @Flag(help: "Output a JSON success object")
     var json = false
@@ -1313,8 +1331,13 @@ struct Move: AsyncParsableCommand {
     @OptionGroup
     var debug: DebugOptions
 
+    var replacesExisting: Bool {
+        get throws { try replacement.replacesExisting(whenOmitted: false) }
+    }
+
     func run() async throws {
         debug.apply()
+        let replaceExisting = try replacesExisting
         let (from, credential) = try makeEndpointAndCredential(url: source, auth: auth)
         let to = try SMBURLParser.parseReadURL(destination)
         try validateSameShare(source: from, destination: to, commandName: "mv")
@@ -1326,7 +1349,7 @@ struct Move: AsyncParsableCommand {
                 share: from.share,
                 fromPath: from.path,
                 toPath: to.path,
-                replaceIfExists: replace,
+                replaceIfExists: replaceExisting,
                 timeout: transport.duration
             )
         }
@@ -1345,8 +1368,8 @@ struct Copy: AsyncParsableCommand {
     @Argument(help: "smb://user@host[:445]/share/destination")
     var destination: String
 
-    @Flag(help: "Replace destination if it exists")
-    var replace = false
+    @OptionGroup
+    var replacement: ReplaceOptions
 
     @Flag(name: .shortAndLong, help: "Recursively copy a directory")
     var recursive = false
@@ -1381,12 +1404,17 @@ struct Copy: AsyncParsableCommand {
     @OptionGroup
     var debug: DebugOptions
 
+    var replacesExisting: Bool {
+        get throws { try replacement.replacesExisting(whenOmitted: false) }
+    }
+
     func validate() throws {
         try validateTransferDryRun(dryRun: dryRun, recursive: recursive, verify: verify)
     }
 
     func run() async throws {
         debug.apply()
+        let overwrite = try replacesExisting
         let (from, credential) = try makeEndpointAndCredential(url: source, auth: auth)
         let to = try SMBURLParser.parseReadURL(destination)
         try validateSameShare(source: from, destination: to, commandName: "cp")
@@ -1400,7 +1428,7 @@ struct Copy: AsyncParsableCommand {
                     share: from.share,
                     fromPath: from.path,
                     toPath: to.path,
-                    overwrite: replace,
+                    overwrite: overwrite,
                     continueOnError: continueOnError,
                     skipExisting: skipExisting,
                     dryRun: dryRun,
@@ -1429,7 +1457,7 @@ struct Copy: AsyncParsableCommand {
                 share: from.share,
                 fromPath: from.path,
                 toPath: to.path,
-                overwrite: replace,
+                overwrite: overwrite,
                 timeout: transport.duration
             )
         }
@@ -1956,6 +1984,27 @@ func validateSameShare(
           source.share == destination.share
     else {
         throw ValidationError("\(commandName) source and destination must use the same user, host, port, and share")
+    }
+}
+
+/// `--replace` / `--no-replace` mean the same in every command that can write over an existing destination (issue 226).
+/// Omitted, each command keeps its own direction (get / put replace, cp / mv fail): changing it would break scripts
+/// that rely on it, so issue 226 only names the direction in the help and adds the flag that states it.
+struct ReplaceOptions: ParsableArguments {
+    @Flag(
+        inversion: .prefixedNo,
+        exclusivity: .exclusive,
+        help: "Replace an existing destination, or fail if it exists (--no-replace). Without either, get and put replace it; cp and mv fail. --skip-existing and --resume come first"
+    )
+    var replace: Bool?
+
+    /// `noOverwrite` is the older `--no-overwrite` of get / put, the same as `--no-replace`.
+    func replacesExisting(whenOmitted: Bool, noOverwrite: Bool = false) throws -> Bool {
+        guard noOverwrite else { return replace ?? whenOmitted }
+        guard replace != true else {
+            throw ValidationError("--replace and --no-overwrite cannot be used together")
+        }
+        return false
     }
 }
 

@@ -352,6 +352,7 @@ final class SMBCLIBatchTests: SMBeeTestCase {
         XCTAssertEqual(get.destination, "/tmp/out")
         XCTAssertTrue(get.recursive)
         XCTAssertTrue(get.noOverwrite)
+        XCTAssertFalse(try get.replacesExisting)
         XCTAssertTrue(get.progress)
         XCTAssertTrue(get.resume)
         XCTAssertEqual(get.verify, .size)
@@ -380,6 +381,7 @@ final class SMBCLIBatchTests: SMBeeTestCase {
         XCTAssertEqual(put.destination, "smb://user@host/share/file.txt")
         XCTAssertTrue(put.recursive)
         XCTAssertTrue(put.noOverwrite)
+        XCTAssertFalse(try put.replacesExisting)
         XCTAssertTrue(put.progress)
         XCTAssertTrue(put.resume)
         XCTAssertEqual(put.verify, .size)
@@ -395,7 +397,7 @@ final class SMBCLIBatchTests: SMBeeTestCase {
         let move = try Move.parse(["smb://user@host/share/old", "smb://user@host/share/new", "--replace"])
         XCTAssertEqual(move.source, "smb://user@host/share/old")
         XCTAssertEqual(move.destination, "smb://user@host/share/new")
-        XCTAssertTrue(move.replace)
+        XCTAssertTrue(try move.replacesExisting)
 
         let copy = try Copy.parse([
             "smb://user@host/share/source",
@@ -412,7 +414,7 @@ final class SMBCLIBatchTests: SMBeeTestCase {
         ])
         XCTAssertEqual(copy.source, "smb://user@host/share/source")
         XCTAssertEqual(copy.destination, "smb://user@host/share/destination")
-        XCTAssertTrue(copy.replace)
+        XCTAssertTrue(try copy.replacesExisting)
         XCTAssertTrue(copy.recursive)
         XCTAssertTrue(copy.json)
         XCTAssertEqual(copy.verify, .size)

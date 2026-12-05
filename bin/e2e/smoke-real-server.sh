@@ -185,12 +185,20 @@ fi
 
 smoke_step="sparse capability"
 echo "== sparse capability"
-if "${SMBCLI}" sparse --set-sparse --query \
-  "${TARGET}/${SMBEE_SMOKE_ROOT}/upload.txt" > "${tmpdir}/sparse.txt" 2>&1; then
-  sparse_observation="SET_SPARSE and QUERY_ALLOCATED_RANGES supported"
-else
-  sparse_observation="unsupported by server/filesystem (non-fatal)"
-fi
+sparse_status=0
+"${SMBCLI}" sparse --set-sparse --query \
+  "${TARGET}/${SMBEE_SMOKE_ROOT}/upload.txt" > "${tmpdir}/sparse.txt" 2>&1 || sparse_status=$?
+case "${sparse_status}" in
+  0) sparse_observation="SET_SPARSE and QUERY_ALLOCATED_RANGES supported" ;;
+  # Exit code 1 also covers protocol errors: docs/smbcli-exit-codes.md has no code for "not supported" alone (issue 199).
+  1) sparse_observation="unsupported by server/filesystem, or another exit-1 error (non-fatal): $(tail -n 1 "${tmpdir}/sparse.txt")" ;;
+  *)
+    # Authentication (3), not found (4), and connection (5) failures are not a missing capability.
+    cat "${tmpdir}/sparse.txt" >&2
+    echo "sparse capability probe failed with exit code ${sparse_status}" >&2
+    exit "${sparse_status}"
+    ;;
+esac
 
 smoke_step="recursive put / get"
 echo "== recursive put / get"

@@ -61,7 +61,9 @@ production は変えない。E2E のテストを変えるので、`bin/e2e/conta
 
 ## 進捗
 
-- [ ] CI の profile で穴が返るかの実測
-- [ ] assert を、穴が開いたことを確かめる形にする
-- [ ] skip にする status を絞る
-- [ ] smoke の sparse の段が失敗の理由を分ける
+- [x] CI の profile で穴が返るかの実測: container の Samba (smb302-encrypted-required、2026-12-06) で `testSparseFileZeroRangeAndAllocatedRanges` が通り、返った範囲は `[[0, 64 KiB], [128 KiB, 128 KiB]]` と一致した
+- [x] assert を、返った範囲が `[[0, 64 KiB], [128 KiB, 128 KiB]]` と一致する形にする (zeroRange の範囲の取り違え・何もしない・allocatedRanges の decode の取り違えで変わる)
+- [x] skip にする status を `STATUS_INVALID_DEVICE_REQUEST`・`STATUS_NOT_SUPPORTED` に絞る (ほかの `.unsupported` は失敗)。`e2e.yml` の smb302 の required_test に入れた
+- [x] smoke の sparse の段: 終了コード 3・4・5 は失敗にし、1 だけを「対応していない、か終了コード 1 の別の失敗」と記録する (最後の行を添える)
+- [x] zeroRange を何もしない形に壊して E2E が red になることを確かめた (`mutate-verify`。`SMBClientSession.zeroRange` の `setZeroData` を消すと `[[0, 262144]]` が返って赤)
+- [ ] push と verify-agent-push

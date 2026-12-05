@@ -1086,21 +1086,24 @@ final class SMBeeE2ETests: SMBeeTestCase {
         )
         let session = try await SMBee.connect(host: host, port: port, credential: credential, share: share)
         do {
-            // Sparse FSCTLs are filesystem-dependent; Samba on some backends returns
-            // STATUS_INVALID_DEVICE_REQUEST. Treat that as "not supported here" rather than fail.
+            // Sparse FSCTLs are filesystem-dependent: a backend without them answers STATUS_INVALID_DEVICE_REQUEST or
+            // STATUS_NOT_SUPPORTED, which skips. Every other status fails: `SMBErrorMapper` maps any status it does not
+            // know to `.unsupported`, so an FSCTL encoding the server rejects (STATUS_INVALID_PARAMETER) is not a skip (issue 199).
             do {
                 try await session.setSparse(path: path)
                 try await session.zeroRange(path: path, offset: 64 * 1024, length: 64 * 1024)
                 let ranges = try await session.allocatedRanges(path: path, length: 256 * 1024)
-                // The punched region must not be reported as fully allocated: either fewer
-                // bytes are allocated than the whole file, or the hole splits the ranges.
-                let allocated = ranges.reduce(UInt64(0)) { $0 + $1.length }
-                XCTAssertLessThanOrEqual(allocated, 256 * 1024)
-            } catch let error as SMBError {
-                if case .unsupported = error {
-                    throw XCTSkip("server filesystem does not support sparse FSCTLs")
-                }
-                throw error
+                // The CI profile's backend reports the punched hole exactly (issue 199), so a zeroRange that zeroes
+                // another range or nothing, or an allocatedRanges that misreads the ranges, changes this list.
+                let expected: [[UInt64]] = [[0, 64 * 1024], [128 * 1024, 128 * 1024]]
+                XCTAssertEqual(
+                    ranges.map { [$0.offset, $0.length] },
+                    expected,
+                    "the punched region [64 KiB, 128 KiB) is a hole"
+                )
+            } catch let SMBError.unsupported(status, operation)
+                where status == SMB2Status.invalidDeviceRequest || status == SMB2Status.notSupported {
+                throw XCTSkip("server filesystem does not support sparse FSCTLs (\(operation) status 0x\(String(status, radix: 16)))")
             }
             await session.close()
         } catch {

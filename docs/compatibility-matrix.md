@@ -27,7 +27,9 @@ size), `cat`, `get`, `put`, recursive transfer, byte-level resume, SHA-256
 verification, decomposed-Unicode path round trip, `mkdir`, `cp`, `mv`, `rm`,
 `df`, SID-resolving `acl`, `ping`, byte-range `lock`, and `watch` against a
 temporary directory. It also probes sparse FSCTL support without failing the
-whole smoke when the server/filesystem legitimately does not support it. The
+whole smoke when the server/filesystem legitimately does not support it (exit
+code 1, recorded with the last line of the error); authentication, not-found,
+and connection failures (exit codes 3, 4, 5) still fail the smoke. The
 watch check creates a file after subscribing and requires the matching change
 event within 10 seconds. The optional Markdown report records pass/fail, the
 failing step and exit code, client/server metadata, Unicode spelling behavior,

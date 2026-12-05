@@ -876,7 +876,8 @@ public actor SMBClientSession {
     /// FSCTL_QUERY_ALLOCATED_RANGES. An empty result means the region is fully sparse.
     public func allocatedRanges(path: String, offset: UInt64 = 0, length: UInt64) async throws -> [SMBAllocatedRange] {
         try ensureOpen()
-        let fileId = try await session.create(treeId: treeId, request: .sparse(path: path))
+        // A read-only open: the write access of `.sparse` fails on a read-only share or a read-only user (issue 177).
+        let fileId = try await session.create(treeId: treeId, request: .read(path: path, directory: false))
         do {
             let ranges = try await session.queryAllocatedRanges(treeId: treeId, fileId: fileId, offset: offset, length: length)
             await session.bestEffortClose(treeId: treeId, fileId: fileId)

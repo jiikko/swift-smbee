@@ -147,6 +147,13 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
             SMB2Ioctl.fsctlSetZeroData,
             SMB2Ioctl.fsctlQueryAllocatedRanges
         ])
+        // The writing FSCTLs open with FILE_WRITE_DATA; the query opens read-only so that a read-only share or user can run it (issue 177).
+        let createAccess = requests.compactMap { request -> UInt32? in
+            guard (try? SMB2Header.decode(request))?.command == SMB2Commands.create else { return nil }
+            return readUInt32LE(request, at: 88)
+        }
+        XCTAssertEqual(createAccess.map { $0 & 0x0000_0002 != 0 }, [true, true, false])
+        XCTAssertEqual(createAccess.last.map { $0 & 0x0000_0001 != 0 }, true)
     }
 
     func testDeleteNonRecursiveRetriesAsDirectoryWhenCreateReportsFileIsADirectory() async throws {

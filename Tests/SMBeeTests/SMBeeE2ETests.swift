@@ -969,6 +969,52 @@ final class SMBeeE2ETests: SMBeeTestCase {
         try await SMBee.delete(host: host, port: port, credential: credential, share: share, path: path)
     }
 
+    /// The allocated-ranges query only reads, so it works where the caller cannot write (issue 177). The `[readonly]` share
+    /// of the smb302-encrypted-required profile serves the same directory as `[public]` with `read only = yes`.
+    func testAllocatedRangesWorksOnAReadOnlyShare() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["SMBEE_E2E"] == "1" else {
+            throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")
+        }
+        guard (environment["SMBEE_E2E_PROFILE"] ?? "smb302-encrypted-required") == "smb302-encrypted-required" else {
+            throw XCTSkip("Only the smb302-encrypted-required profile has the [readonly] share")
+        }
+        let host = environment["SMBEE_E2E_HOST"] ?? "127.0.0.1"
+        guard let port = UInt16(environment["SMBEE_E2E_PORT"] ?? "445") else {
+            XCTFail("SMBEE_E2E_PORT must be a valid UInt16")
+            return
+        }
+        let credential = SMBCredential(
+            username: environment["SMBEE_E2E_USERNAME"] ?? "smbee",
+            password: environment["SMBEE_E2E_PASSWORD"] ?? "smbee"
+        )
+        let path = "smbee-e2e-readonly-ranges-\(UUID().uuidString).bin"
+        try await SMBee.upload(
+            host: host, port: port, credential: credential, share: "public",
+            path: path, data: Array(repeating: 0xCD, count: 64 * 1024)
+        )
+        let session = try await SMBee.connect(host: host, port: port, credential: credential, share: "readonly")
+        do {
+            // The share really refuses write access: the write-access open of setSparse fails there.
+            do {
+                try await session.setSparse(path: path)
+                XCTFail("setSparse on the [readonly] share unexpectedly succeeded")
+            } catch SMBError.accessDenied {}
+            do {
+                let ranges = try await session.allocatedRanges(path: path, length: 64 * 1024)
+                XCTAssertFalse(ranges.isEmpty, "a fully written file reports allocated data")
+            } catch SMBError.unsupported {
+                throw XCTSkip("server filesystem does not support FSCTL_QUERY_ALLOCATED_RANGES")
+            }
+            await session.close()
+        } catch {
+            await session.close()
+            try? await SMBee.delete(host: host, port: port, credential: credential, share: "public", path: path)
+            throw error
+        }
+        try await SMBee.delete(host: host, port: port, credential: credential, share: "public", path: path)
+    }
+
     func testByteRangeLockConflictAcrossSessions() async throws {
         guard ProcessInfo.processInfo.environment["SMBEE_E2E"] == "1" else {
             throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")

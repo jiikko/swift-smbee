@@ -375,8 +375,8 @@ struct SMB2CreateRequest {
         )
     }
 
-    /// Open an existing file with read+write data access for sparse FSCTLs
-    /// (SET_SPARSE / SET_ZERO_DATA / QUERY_ALLOCATED_RANGES).
+    /// Open an existing file with read+write data access for the sparse FSCTLs that write
+    /// (SET_SPARSE / SET_ZERO_DATA). QUERY_ALLOCATED_RANGES only reads and opens with `.read`.
     static func sparse(path: String) -> SMB2CreateRequest {
         SMB2CreateRequest(
             path: path,

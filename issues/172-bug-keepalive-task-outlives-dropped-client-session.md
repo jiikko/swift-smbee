@@ -42,3 +42,9 @@ keepalive を使わなければ、手放した時点で `SMBSession.deinit` が 
 - ECHO は回数で判定する (手放した後に増えないこと)
 - 修正を外す変異で赤くなること (解放を待つ側に上限を置き、超えたら赤にする)
 - wire の形は変えないが session の寿命が変わるので、`make test` の後に `bin/e2e/container-samba.sh` を回す
+
+## 追記 (2026-12-05。dead-code 監査)
+
+- [未確認] `stopKeepAlive` は取り消した keepalive の Task の終わりを待たず、loop の `catch` は `CancellationError` 以外を全部 `closeTransportAndWait` に流す。
+  取り消しが `echo()` の途中で別の error として出ると、止めただけの session の transport が閉じうる (取り消しの伝わり方は未確認)。この issue の作業で確かめる。
+  詳細は [186](186-chore-dead-code-audit-low-findings-and-rejections.md) の記録 2

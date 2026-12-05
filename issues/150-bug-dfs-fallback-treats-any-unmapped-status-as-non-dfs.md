@@ -58,3 +58,8 @@ referral の一覧が 64 KiB を超える namespace は、知らせずに「DFS 
 - [ ] warn とそのテスト
 - [ ] status の表のテスト (134 と一緒に)
 - [ ] 集合を名指しにする
+
+## 追記 (2026-12-05。dead-code 監査)
+
+- TREE_CONNECT の応答の `capabilities` と `SMBTreeConnectConstants.shareCapDFS` は decode・宣言されているが、本番は読んでいない。直し方を決めるときに、
+  share の `SHARE_CAP_DFS` を見て referral を試すかを決める形を候補に入れる。詳細は [186](186-chore-dead-code-audit-low-findings-and-rejections.md) の記録 4

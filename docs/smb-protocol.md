@@ -125,10 +125,25 @@ ServerSecurityMode・Dialect を NEGOTIATE 応答と完全一致させる。3.1.
 この IOCTL だけの例外で、認証の後の他の要求は暗号化の鍵があれば常に transform で包む。応答は AEAD 検証済み transform、または署名フラグと MAC が有効な平文だけを受け入れる。成功 status 以外、
 保護なし、壊れた署名 / AEAD、範囲外または短い Buffer、値の不一致はすべて接続失敗として transport を閉じる。FSCTL 非対応も
 fail-closed とする。匿名資格情報だけは SMBee のポリシー例外として検証を省略し、その経路では downgrade 検出を提供しない。
-資格情報を渡したのに 3.0.x の SESSION_SETUP が IS_GUEST / IS_NULL を返す場合は接続を失敗させる。
+資格情報を渡したのに SESSION_SETUP が IS_GUEST / IS_NULL を返す場合は、dialect に関わらず接続を失敗させる
+（`SMBError.protocolError`。`requireEncryption` を指定した接続では `securityPolicyNotMet`）。guest / null の session は鍵を
+作らないので、以後の要求と応答は署名も暗号化もない平文になる。最後の SESSION_SETUP の応答の署名はどの dialect でも検証して
+いない（3.0.x の VALIDATE_NEGOTIATE が確かめるのは NEGOTIATE の値だけ）ので、偽のサーバーや中間者が flag を立てるだけで
+その session を作れてしまう（issue 164）。guest で繋ぎたい呼び出し側は `SMBCredential.anonymous` を渡す。匿名の session で
+share を開けるかはサーバーによる（Samba は `guest ok` の share を開ける。Windows の匿名ログオンが開ける share は未確認）。
 
 SESSION_SETUP の `IS_GUEST` bit を消す攻撃は個別には検知しない。検証応答には NTLM 認証から導いた鍵の署名が必要で、guest 扱いのサーバーはその鍵で有効な署名を作れず、その鍵で署名できるなら鍵は共有されており downgrade ではない。
 この検証は成功した TREE_CONNECT ごとに同期 IOCTL を 1 往復増やす。MS-SMB2 §3.2.5.5 に従うコストとして受け入れる。
+
+### 署名した要求への応答
+
+署名の鍵があり暗号化の鍵が無い session では、認証の後の要求を全部署名する。その応答は、サーバーが NEGOTIATE で
+SIGNING_REQUIRED を宣言したかに関わらず、署名（または AEAD 検証済みの transform）を必須にする。サーバーは署名した要求への
+応答に署名する（MS-SMB2 §3.3.4.1.1 の定めと読んでいる。条文は未照合で、Samba 4.19.5 では E2E で確かめた）ので、署名の無い応答は中間者が差し替えたものとして扱い、接続を失敗させる（issue 165）。
+例外は STATUS_PENDING の中間応答で、最終応答には署名を求める。要求に対応しない frame（MessageId 0xFFFF…FF の oplock /
+lease break 通知、終わった要求や知らない MessageId への応答）は署名を確かめる前に捨てる。署名の無いエラー応答
+（STATUS_USER_SESSION_DELETED など）にも例外を設けないので、その応答は接続を閉じる。サーバーが鍵を持つ session で署名の無い
+エラー応答を返すのを観測したら見直す（issue 165）。
 
 ### NTLMv2（MS-NLMP）ⓥ
 

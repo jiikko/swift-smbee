@@ -165,8 +165,8 @@ final class SMBRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16),
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey,
             requestTimeout: .milliseconds(100),
             sessionTime: clock.source,
             requestTimeoutSleeper: { try await sleeper.sleep(for: $0) }
@@ -224,8 +224,8 @@ final class SMBRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16),
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey,
             requestTimeout: .milliseconds(100),
             requestTimeoutSleeper: { try await sleeper.sleep(for: $0) }
         )
@@ -286,8 +286,8 @@ final class SMBRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16),
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey,
             initialCredits: 2,
             requestTimeout: .milliseconds(300),
             sessionTime: clock.source,
@@ -374,8 +374,8 @@ final class SMBRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16),
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey,
             requestTimeout: .milliseconds(100),
             requestTimeoutSleeper: { try await sleeper.sleep(for: $0) }
         )
@@ -424,8 +424,8 @@ final class SMBRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16),
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey,
             initialCredits: 0,
             requestTimeout: .milliseconds(100),
             requestTimeoutSleeper: { try await sleeper.sleep(for: $0) }
@@ -477,8 +477,8 @@ final class SMBRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16),
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey,
             requestTimeout: .milliseconds(100),
             requestTimeoutSleeper: { try await sleeper.sleep(for: $0) }
         )
@@ -539,8 +539,8 @@ final class SMBRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16),
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey,
             initialCredits: 2,
             requestTimeout: .milliseconds(100),
             requestTimeoutSleeper: { try await sleeper.sleep(for: $0) }
@@ -625,8 +625,8 @@ final class SMBRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16),
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey,
             requestTimeout: .milliseconds(100),
             sessionTime: clock.source,
             requestTimeoutSleeper: { try await sleeper.sleep(for: $0) }

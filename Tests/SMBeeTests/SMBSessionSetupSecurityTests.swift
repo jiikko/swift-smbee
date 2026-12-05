@@ -248,6 +248,146 @@ final class SMBSessionSetupSecurityTests: SMBeeTestCase, SMBeeTestHelpers {
         }
     }
 
+    // Issue 165: the signed request needs a signed final even though the server did not declare
+    // SIGNING_REQUIRED at NEGOTIATE.
+    func testSessionRejectsUnsignedResponseToSignedRequestWithoutSigningRequired() async throws {
+        let fileId = hexBytes("00112233445566778899aabbccddeeff")
+        let transport = InMemoryTransport(inbound: try framed([
+            try smb2ReadResponse(Array("ok".utf8), messageId: 0, treeId: 0x3344)
+        ]))
+        let session = SMBSession(
+            host: "server", port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: transport, signingKey: testSessionSigningKey, signingRequired: false
+        )
+        do {
+            _ = try await session.readChunk(treeId: 0x3344, fileId: fileId, offset: 0, length: 2)
+            XCTFail("unsigned response to a signed request unexpectedly accepted")
+        } catch {
+            XCTAssertTrue(String(describing: error).contains("missing required signature"), String(describing: error))
+        }
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(try SMB2Header.decode(requests[0]).flags & SMB2Flags.signed, SMB2Flags.signed)
+    }
+
+    func testSessionAcceptsSignedResponseToSignedRequestWithoutSigningRequired() async throws {
+        let fileId = hexBytes("00112233445566778899aabbccddeeff")
+        let transport = InMemoryTransport(inbound: try framed([
+            try smb2ReadResponse(Array("ok".utf8), messageId: 0, treeId: 0x3344)
+        ]))
+        let session = SMBSession(
+            host: "server", port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey, signingRequired: false
+        )
+        let data = try await session.readChunk(treeId: 0x3344, fileId: fileId, offset: 0, length: 2)
+        XCTAssertEqual(data, Array("ok".utf8))
+    }
+
+    // Issue 165: the streamed READ, the WRITE transfer and CHANGE_NOTIFY register their requests on
+    // paths of their own, apart from readChunk's, and each must carry the session's policy.
+    func testStreamedReadRejectsUnsignedResponseToSignedRequest() async throws {
+        let fileId = hexBytes("00112233445566778899aabbccddeeff")
+        let transport = InMemoryTransport(inbound: try framed([
+            try serverSignedTestMessage(smb2CreateResponse(fileId: fileId, messageId: 0, treeId: 0x3344)),
+            try serverSignedTestMessage(smb2QueryInfoResponse(size: 5, messageId: 1, treeId: 0x3344)),
+            try smb2ReadResponse(Array("hello".utf8), messageId: 2, treeId: 0x3344)
+        ]))
+        let clientSession = SMBClientSession(session: await signedSessionWithoutSigningRequired(transport), treeId: 0x3344)
+        do {
+            _ = try await awaitWithTimeout("streamed READ") { try await clientSession.read(path: "file.txt") }
+            XCTFail("unsigned READ response to a signed request unexpectedly accepted")
+        } catch {
+            assertRefusedAsUnsigned(error, command: SMB2Commands.read)
+        }
+    }
+
+    func testWriteTransferRejectsUnsignedResponseToSignedRequest() async throws {
+        let fileId = hexBytes("00112233445566778899aabbccddeeff")
+        let transport = InMemoryTransport(inbound: try framed([
+            try smb2WriteResponse(count: 1, messageId: 0, treeId: 0x3344)
+        ]))
+        let session = await signedSessionWithoutSigningRequired(transport)
+        do {
+            try await awaitWithTimeout("WRITE transfer") {
+                try await session.write(treeId: 0x3344, fileId: fileId, data: [0x41])
+            }
+            XCTFail("unsigned WRITE response to a signed request unexpectedly accepted")
+        } catch {
+            assertRefusedAsUnsigned(error, command: SMB2Commands.write)
+        }
+    }
+
+    func testChangeNotifyRejectsUnsignedResponseToSignedRequest() async throws {
+        let fileId = hexBytes("00112233445566778899aabbccddeeff")
+        let transport = InMemoryTransport(inbound: try framed([
+            try smb2StatusResponse(status: SMB2Status.notifyEnumDir, command: SMB2Commands.changeNotify, messageId: 0, treeId: 0x3344)
+        ]))
+        let session = await signedSessionWithoutSigningRequired(transport)
+        let collector = ChangeNotifyCollector()
+        do {
+            try await awaitWithTimeout("CHANGE_NOTIFY") {
+                try await session.changeNotify(
+                    treeId: 0x3344,
+                    fileId: fileId,
+                    filter: .default,
+                    watchTree: false
+                ) { event in
+                    collector.append(event)
+                    throw CancellationError()
+                }
+            }
+            XCTFail("unsigned CHANGE_NOTIFY response to a signed request unexpectedly accepted")
+        } catch {
+            assertRefusedAsUnsigned(error, command: SMB2Commands.changeNotify)
+        }
+        XCTAssertEqual(collector.events, [])
+    }
+
+    // Issue 165 through SMBClient.connect: a server that signs but does not require signing leaves
+    // its TREE_CONNECT response unsigned, and the connect fails instead of handing out the tree.
+    func testConnectRejectsUnsignedTreeConnectResponseWhenSigningIsNotRequired() async throws {
+        let transport = SMBValidateNegotiateScriptTransport(
+            inbound: try framed(authenticatedTreeResponses()),
+            signsResponsesToSignedRequests: false
+        )
+        do {
+            let client = try await SMBClient.connect(
+                host: "server",
+                share: "share",
+                credential: SMBCredential(username: "user", password: "pass"),
+                makeTransport: { transport }
+            )
+            await client.close()
+            XCTFail("unsigned TREE_CONNECT response unexpectedly accepted")
+        } catch {
+            assertRefusedAsUnsigned(error, command: SMB2Commands.treeConnect)
+        }
+    }
+
+    // Post-auth, as SMBClient.connect leaves a session: a transfer then registers its request on
+    // the path a connected session uses, not on the one for a session that never authenticated.
+    private func signedSessionWithoutSigningRequired(_ transport: SMBTransport) async -> SMBSession {
+        let session = SMBSession(
+            host: "server", port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: transport, signingKey: testSessionSigningKey, signingRequired: false
+        )
+        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
+        return session
+    }
+
+    private func assertRefusedAsUnsigned(_ error: Error, command: UInt16, file: StaticString = #filePath, line: UInt = #line) {
+        let description = String(describing: error)
+        XCTAssertTrue(
+            description.contains("missing required signature") && description.contains("command=\(command)"),
+            description,
+            file: file,
+            line: line
+        )
+    }
+
     private func assertSessionSetupEncryptDataFailsClosed(credential: SMBCredential) async throws {
         let inbound = try framed([
             negotiateResponse(messageId: 0, capabilities: 0),

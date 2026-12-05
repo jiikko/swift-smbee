@@ -46,6 +46,12 @@ final class SMBeeE2ETests: SMBeeTestCase {
             XCTAssertEqual(result.signingAlgorithm, SMBNegotiateConstants.aesGMAC)
             XCTAssertNil(result.cipher)
             XCTAssertEqual(result.preauthHashAlgorithm, SMBNegotiateConstants.sha512)
+        case "smb311-signing-optional":
+            XCTAssertEqual(result.dialect, SMBNegotiateConstants.dialect311)
+            XCTAssertFalse(result.signingRequired)
+            XCTAssertEqual(result.signingAlgorithm, SMBNegotiateConstants.aesGMAC)
+            XCTAssertNil(result.cipher)
+            XCTAssertEqual(result.preauthHashAlgorithm, SMBNegotiateConstants.sha512)
         case "smb311-encrypted-required":
             XCTAssertEqual(result.dialect, SMBNegotiateConstants.dialect311)
             XCTAssertTrue(result.signingRequired)

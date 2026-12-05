@@ -31,6 +31,12 @@ plaintext, or that negotiate a dialect below a minimum. A server without encrypt
 null session, and anonymous credentials all fail with `SMBError.securityPolicyNotMet`.
 Reconnects of the returned session are held to the same policy.
 
+A connect with credentials also fails, with any policy, when the server maps them to a guest or
+null session: such a session has no key, so nothing after authentication would be signed or
+encrypted. The error is `SMBError.protocolError`, or `SMBError.securityPolicyNotMet` when the
+policy requires encryption. For guest access pass `SMBCredential.anonymous`. Whether an anonymous
+session can open a share depends on the server: Samba lets it open shares marked `guest ok`.
+
 ```swift
 let session = try await SMBee.connect(
     host: "files.example.com",

@@ -75,11 +75,23 @@ jobs:
             scope: aes256-ccm-encryption
             test_filter: SMB311NegotiatedAlgorithmsE2ETests|SMBeeE2ETests.testProbeNegotiatesExpectedProfile
             required_test: SMB311NegotiatedAlgorithmsE2ETests.testSMB311AES256CCMEncryptionRoundTrip
+          # Issues 164 and 165: a server that signs without requiring it, and maps unknown users to guest.
+          - swift_version: "6.2"
+            profile: smb311-signing-optional
+            scope: signing-optional
+            test_filter: SMBSessionProtectionE2ETests|SMBeeE2ETests.testProbeNegotiatesExpectedProfile
+            required_test: >-
+              SMBSessionProtectionE2ETests.testSigningOptionalServerSignsEveryResponseToASignedRequest
+              SMBSessionProtectionE2ETests.testCredentialsMappedToGuestAreRefused
+              SMBSessionProtectionE2ETests.testAnonymousConnectReachesAGuestShareOnSMB311
           - swift_version: "6.2"
             profile: guest
             scope: anonymous-smoke
-            test_filter: SMBeeE2ETests.testGuestAnonymousSmoke
-            required_test: SMBeeE2ETests.testGuestAnonymousSmoke
+            test_filter: SMBeeE2ETests.testGuestAnonymousSmoke|SMBSessionProtectionE2ETests
+            required_test: >-
+              SMBeeE2ETests.testGuestAnonymousSmoke
+              SMBSessionProtectionE2ETests.testCredentialsMappedToGuestAreRefused
+              SMBSessionProtectionE2ETests.testSigningOptionalServerSignsEveryResponseToASignedRequest
           - swift_version: "6.2"
             profile: msdfs
             scope: dfs-referral
@@ -139,13 +151,15 @@ jobs:
           if [ "$status" -ne 0 ]; then
             exit "$status"
           fi
-          # Every profile names the case it exists for: an empty filter match or a profile-gated
-          # XCTSkip would otherwise pass on exit status alone (issues/087, issues/102 #10).
+          # Every profile names the cases it exists for (space-separated): an empty filter match or a
+          # profile-gated XCTSkip would otherwise pass on exit status alone (issues/087, issues/102 #10).
           if [ -z "${REQUIRED_TEST}" ]; then
             echo "matrix.required_test must be set for every profile (${SMBEE_E2E_PROFILE})" >&2
             exit 1
           fi
-          bin/ci/require-xctest-passed e2e-api.log "${REQUIRED_TEST}"
+          for required in ${REQUIRED_TEST}; do
+            bin/ci/require-xctest-passed e2e-api.log "${required}"
+          done
 
       - name: Samba logs and teardown
         if: always()

@@ -168,6 +168,21 @@ final class SMBSessionSecurityContextTests: SMBeeTestCase {
         XCTAssertFalse(signingOnly.hasEncryptionKey)
     }
 
+    // Issue 165: a signing key alone makes a request demand a signed response, whatever the
+    // server declared at NEGOTIATE.
+    func testResponseProtectionPolicyFollowsTheSessionKeys() {
+        XCTAssertEqual(SMBSessionSecurityContext().responseProtectionPolicy, .sessionDefault)
+        let key = Array(repeating: UInt8(0x5a), count: 16)
+        for signingRequired in [false, true] {
+            var context = SMBSessionSecurityContext(
+                signingKey: key, signingAlgorithm: .aesCMAC, signingRequired: signingRequired
+            )
+            XCTAssertEqual(context.responseProtectionPolicy, .signatureOrAEADRequired, "signingRequired \(signingRequired)")
+            context.setEncryptionKeys(encryption: key, decryption: key)
+            XCTAssertEqual(context.responseProtectionPolicy, .encryptedRequest, "signingRequired \(signingRequired)")
+        }
+    }
+
     func testMissingKeysFailWithTheirOwnMessages() throws {
         var context = SMBSessionSecurityContext()
         let packet = try echoPacket()

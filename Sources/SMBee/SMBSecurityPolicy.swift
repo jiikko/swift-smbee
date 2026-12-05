@@ -38,6 +38,8 @@ public struct SMBNegotiatedSecurity: Hashable, Sendable {
     public let signing: SMBSessionSigningAlgorithm?
     /// nil when requests after authentication are sent in plaintext.
     public let encryption: SMBSessionEncryptionAlgorithm?
+    /// Only an anonymous connect can report a guest or null session: a connect with credentials
+    /// that the server maps to one fails.
     public let isGuest: Bool
     public let isNull: Bool
     public let isAnonymous: Bool

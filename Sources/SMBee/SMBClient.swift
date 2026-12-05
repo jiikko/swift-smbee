@@ -676,19 +676,17 @@ actor SMBSession {
             postAuthActive = true
             return
         }
-        let isGuestOrNull = (sessionFlags & (SMB2SessionSetup.sessionFlagIsGuest | SMB2SessionSetup.sessionFlagIsNull)) != 0
-        if isGuestOrNull {
+        if (sessionFlags & (SMB2SessionSetup.sessionFlagIsGuest | SMB2SessionSetup.sessionFlagIsNull)) != 0 {
+            // issue 164: refused on every dialect. A guest/null session has no key, so every later
+            // request and response would be plaintext and unsigned; no dialect verifies the flags of
+            // this final response (3.0.x VALIDATE_NEGOTIATE checks only the NEGOTIATE values), so a
+            // fake server or a MITM setting the flag would get that session.
+            // Callers that want guest access pass `.anonymous`. requireEncryption is checked first
+            // so its refusal stays securityPolicyNotMet.
             try requireEncryptionKeyIfDemanded(sessionFlags)
-        }
-        if isGuestOrNull,
-           result.dialect == SMBNegotiateConstants.dialect300 || result.dialect == SMBNegotiateConstants.dialect302 {
-            throw SMBError.protocolError("SMB 3.0.x credentials were mapped to a guest or null session")
-        }
-        if isGuestOrNull {
-            authenticationCredential = nil
-            try requireEncryptionKeyIfDemanded(sessionFlags)
-            postAuthActive = true
-            return
+            throw SMBError.protocolError(
+                "credentials were mapped to a guest or null session (a server can map an unknown user or a wrong password to guest)"
+            )
         }
         security.installSessionKeys(
             dialect: result.dialect,
@@ -6379,9 +6377,25 @@ actor SMBSession {
             throw SMBCodecError.invalidValue("SMB duplicate or post-final response for MessageId \(header.messageId)")
         }
 
-        if !isInterim, security.signingRequired, security.hasSigningKey {
+        // A signed request (its policy, issue 165) and a session the server declared
+        // SIGNING_REQUIRED both need a signed or sealed final response. STATUS_PENDING interim
+        // responses stay exempt, as before. Unsigned error finals get no exemption either, so an
+        // unsigned STATUS_USER_SESSION_DELETED closes the connection with this codec error instead of
+        // failing one request. Samba's client is said to accept a few error statuses unsigned
+        // (not checked against its source). Revisit with a capture of a server sending an unsigned
+        // error to a signed request on a session it still holds.
+        let requestDemandsProtection: Bool
+        if case .signatureOrAEADRequired = state.responseProtectionPolicy {
+            requestDemandsProtection = true
+        } else {
+            requestDemandsProtection = false
+        }
+        if !isInterim, requestDemandsProtection || (security.signingRequired && security.hasSigningKey) {
             guard protection == .signature || protection == .authenticatedEncryption else {
-                throw SMBCodecError.invalidValue("SMB response missing required signature")
+                throw SMBCodecError.invalidValue(
+                    "SMB response missing required signature MessageId \(header.messageId) " +
+                        "command=\(header.command) status=0x\(String(header.status, radix: 16))"
+                )
             }
         }
 
@@ -6413,13 +6427,6 @@ actor SMBSession {
             )
         }
 
-        if case .signatureOrAEADRequired = state.responseProtectionPolicy {
-            guard protection == .signature || protection == .authenticatedEncryption else {
-                throw SMBCodecError.invalidValue(
-                    "VALIDATE_NEGOTIATE_INFO response has no authenticated protection"
-                )
-            }
-        }
         state.finalSeen = true
         if tracksWireOrderState {
             stagedStates[identity] = state

@@ -272,8 +272,8 @@ final class SMBRPCCodecTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
         )
 
         let response = try await session.pipeTransceive(treeId: 0x3344, fileId: fileId, input: [0xaa], maxOutputResponse: 16)

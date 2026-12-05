@@ -114,8 +114,8 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
         )
 
         try await session.deleteNonRecursive(treeId: 0x3344, path: "dir", directory: false)
@@ -144,8 +144,8 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
         )
 
         let returned = try await session.createForMetadata(treeId: 0x3344, path: "folder")
@@ -175,7 +175,7 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
         let session = SMBSession(
             host: "server", port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport, signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey
         )
         let recorder = RecursiveActionRecorder()
         do {
@@ -222,8 +222,8 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
         )
         let recorder = RecursiveActionRecorder()
 

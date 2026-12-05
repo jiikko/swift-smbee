@@ -13,8 +13,8 @@ final class SMBSessionReadWriteDemuxTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
         )
 
         let first = try await session.readChunk(treeId: 0x3344, fileId: fileId, offset: 10, length: 5)
@@ -39,8 +39,8 @@ final class SMBSessionReadWriteDemuxTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
         )
         let firstRead = Task {
             try await session.readChunk(treeId: 0x3344, fileId: fileId, offset: 0, length: 5)
@@ -83,8 +83,8 @@ final class SMBSessionReadWriteDemuxTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
         )
 
         let firstRead = Task {
@@ -118,8 +118,8 @@ final class SMBSessionReadWriteDemuxTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: InMemoryTransport(),
-            signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(InMemoryTransport()),
+            signingKey: testSessionSigningKey
         )
 
         await session.failWireForTesting(error: SMBTransportError.timedOut)
@@ -159,8 +159,8 @@ final class SMBSessionReadWriteDemuxTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16),
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey,
             initialCredits: 2
         )
 
@@ -202,8 +202,8 @@ final class SMBSessionReadWriteDemuxTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
         )
 
         let read = Task {

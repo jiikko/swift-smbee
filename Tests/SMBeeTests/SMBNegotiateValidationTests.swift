@@ -220,53 +220,38 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
         }
     }
 
-    func testCredentialMappedToGuestFailsSMB302TreeConnect() async throws {
-        for sessionFlag in [SMB2SessionSetup.sessionFlagIsGuest, SMB2SessionSetup.sessionFlagIsNull] {
-            let transport = InMemoryTransport(inbound: try frame([
-                negotiateResponse(dialect: SMBNegotiateConstants.dialect302, securityMode: SMBNegotiateConstants.signingEnabled),
-                sessionSetupChallengeResponse(messageId: 1, sessionId: sessionId),
-                sessionSetupSuccessResponse(messageId: 2, sessionId: sessionId, flags: sessionFlag)
-            ]))
+    // Issue 164: credentials mapped to guest/null fail on every dialect, 3.1.1 included, before
+    // TREE_CONNECT; the 3.1.1 final SESSION_SETUP response carries no verified protection.
+    func testCredentialMappedToGuestOrNullFailsOnEveryDialect() async throws {
+        for dialect in [SMBNegotiateConstants.dialect300, SMBNegotiateConstants.dialect302, SMBNegotiateConstants.dialect311] {
+            for sessionFlag in [SMB2SessionSetup.sessionFlagIsGuest, SMB2SessionSetup.sessionFlagIsNull] {
+                let label = "dialect 0x\(String(dialect, radix: 16)) flag \(sessionFlag)"
+                let transport = InMemoryTransport(inbound: try frame([
+                    negotiateResponse(dialect: dialect, securityMode: SMBNegotiateConstants.signingEnabled),
+                    sessionSetupChallengeResponse(messageId: 1, sessionId: sessionId),
+                    sessionSetupSuccessResponse(messageId: 2, sessionId: sessionId, flags: sessionFlag),
+                    treeConnectResponse(messageId: 3, sessionId: sessionId)
+                ]))
 
-            do {
-                _ = try await SMBClient.connect(
-                    host: "server",
-                    share: "share",
-                    credential: SMBCredential(username: "user", password: "pass"),
-                    makeTransport: { transport }
+                do {
+                    _ = try await SMBClient.connect(
+                        host: "server",
+                        share: "share",
+                        credential: SMBCredential(username: "user", password: "pass"),
+                        makeTransport: { transport }
+                    )
+                    XCTFail("\(label): expected the guest/null mapping to fail")
+                } catch SMBError.protocolError(let message) {
+                    XCTAssertTrue(message.contains("guest or null"), "\(label): \(message)")
+                }
+
+                let outbound = try unframe(transport.outbound)
+                XCTAssertFalse(
+                    outbound.contains { (try? SMB2Header.decode($0).command) == SMB2Commands.treeConnect },
+                    label
                 )
-                XCTFail("expected SMB 3.0.2 guest/null mapping to fail")
-            } catch SMBError.protocolError(let message) {
-                XCTAssertTrue(message.contains("guest or null"), message)
             }
-
-            let outbound = try unframe(transport.outbound)
-            XCTAssertFalse(outbound.contains { (try? SMB2Header.decode($0).command) == SMB2Commands.treeConnect })
         }
-    }
-
-    func testSMB311GuestMappingRetainsFlagsAndHasNoSigningKey() async throws {
-        let transport = InMemoryTransport(inbound: try frame([
-            negotiateResponse(dialect: SMBNegotiateConstants.dialect311, securityMode: SMBNegotiateConstants.signingEnabled),
-            sessionSetupChallengeResponse(messageId: 1, sessionId: sessionId),
-            sessionSetupSuccessResponse(messageId: 2, sessionId: sessionId, flags: SMB2SessionSetup.sessionFlagIsGuest),
-            treeConnectResponse(messageId: 3, sessionId: sessionId)
-        ]))
-        let clientSession = try await SMBClient.connect(
-            host: "server",
-            share: "share",
-            credential: SMBCredential(username: "user", password: "pass"),
-            makeTransport: { transport }
-        )
-        let session = await clientSession.wireSessionForTesting()
-        let flags = await session.sessionFlagsForTesting()
-        let hasSigningKey = await session.hasSigningKeyForTesting()
-        let counts = await session.validateNegotiateCountsForTesting()
-        XCTAssertEqual(flags, SMB2SessionSetup.sessionFlagIsGuest)
-        XCTAssertFalse(hasSigningKey)
-        XCTAssertEqual(counts.sent, 0)
-        XCTAssertEqual(counts.succeeded, 0)
-        await session.closeTransport(cause: "unit_test")
     }
 
     // Issue 116: servers that predate SMB2_SIGNING_CAPABILITIES (Windows 10 / Server 2019, Samba < 4.15)
@@ -488,13 +473,13 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
         let clientSession = try await SMBClient.connect(
             host: "server",
             share: "share",
-            credential: SMBCredential(username: "user", password: "pass"),
+            credential: .anonymous,
             makeTransport: { transport }
         )
         let security = try await clientSession.negotiatedSecurity()
         await clientSession.wireSessionForTesting().closeTransport(cause: "unit_test")
         XCTAssertEqual(security, SMBNegotiatedSecurity(
-            dialect: .smb311, signing: nil, encryption: nil, isGuest: true, isNull: false, isAnonymous: false
+            dialect: .smb311, signing: nil, encryption: nil, isGuest: true, isNull: false, isAnonymous: true
         ))
         XCTAssertFalse(security.isSigned)
     }
@@ -529,8 +514,8 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
         await client.close()
     }
 
-    // The policy given to SMBClient.connect must reach the reconnect: the first server is 3.1.1 (guest, so
-    // TREE_CONNECT needs no signature), the reconnect lands on 3.0 and is refused by minimumDialect.
+    // The policy given to SMBClient.connect must reach the reconnect: the first server is 3.1.1 (anonymous,
+    // so TREE_CONNECT needs no signature), the reconnect lands on 3.0 and is refused by minimumDialect.
     func testConnectHandsItsSecurityPolicyToTheReconnect() async throws {
         let firstServer = InMemoryTransport(inbound: try frame([
             negotiateResponse(dialect: SMBNegotiateConstants.dialect311, securityMode: SMBNegotiateConstants.signingEnabled),
@@ -545,7 +530,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
         let client = try await SMBClient.connect(
             host: "server",
             share: "share",
-            credential: SMBCredential(username: "user", password: "pass"),
+            credential: .anonymous,
             securityPolicy: SMBSecurityPolicy(minimumDialect: .smb311),
             makeTransport: { servers.next() }
         )

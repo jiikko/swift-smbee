@@ -13,7 +13,6 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
     private let credential = SMBCredential(username: "user", password: "pass")
     private let fileId = Array(UInt8(0)..<UInt8(16))
     private let treeId: UInt32 = 0x3344
-    private let signingKey = Array(repeating: UInt8(0x11), count: 16)
 
     func testReadStreamingUsesExpectedReadCommandChunkAndByteCounts() async throws {
         let fileSize = 64 * 1024 * 2 + 123
@@ -36,7 +35,7 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
                 + [try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: closeMessageId, treeId: treeId)]
         )
         let transport = PerformanceInMemoryTransport(inbound: inbound)
-        let session = SMBSession(host: "server", port: 445, credential: credential, transport: transport, signingKey: signingKey, initialCredits: negotiatedServerCredits)
+        let session = SMBSession(host: "server", port: 445, credential: credential, transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey, initialCredits: negotiatedServerCredits)
         let clientSession = SMBClientSession(session: session, treeId: treeId)
         let sink = CountingChunkSink()
 
@@ -186,6 +185,7 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
                 ]
         )
         let transport = PerformanceInMemoryTransport(inbound: inbound)
+        let signingTransport = SMBSessionSetupSigningTransport(transport, credential: credential, algorithm: .aesGMAC)
         let source = try TemporaryCountingFile(byteCount: fileSize)
         defer { source.remove() }
 
@@ -195,7 +195,7 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
             path: "large.bin",
             localFile: source.url,
             credential: credential,
-            makeTransport: { transport }
+            makeTransport: { signingTransport }
         )
 
         let counter = try SMBCommandCounter(outbound: transport.outbound)
@@ -229,11 +229,12 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 14, treeId: treeId)
         ])
         let transport = PerformanceInMemoryTransport(inbound: inbound)
+        let signingTransport = SMBSessionSetupSigningTransport(transport, credential: credential, algorithm: .aesGMAC)
         let session = try await SMBClient.connect(
             host: "server",
             share: "share",
             credential: credential,
-            makeTransport: { transport }
+            makeTransport: { signingTransport }
         )
 
         _ = try await session.stat(path: "a.txt")
@@ -257,11 +258,12 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: treeId)
         ])
         let transport = PerformanceInMemoryTransport(inbound: inbound)
+        let signingTransport = SMBSessionSetupSigningTransport(transport, credential: credential, algorithm: .aesGMAC)
         let session = try await SMBClient.connect(
             host: "server",
             share: "share",
             credential: credential,
-            makeTransport: { transport }
+            makeTransport: { signingTransport }
         )
 
         _ = try await session.stat(path: "a.txt")
@@ -283,7 +285,7 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
     }
 
     private func makeClientSession(transport: PerformanceInMemoryTransport, initialCredits: UInt32 = 1) -> SMBClientSession {
-        let session = SMBSession(host: "server", port: 445, credential: credential, transport: transport, signingKey: signingKey, initialCredits: initialCredits)
+        let session = SMBSession(host: "server", port: 445, credential: credential, transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey, initialCredits: initialCredits)
         return SMBClientSession(session: session, treeId: treeId)
     }
 

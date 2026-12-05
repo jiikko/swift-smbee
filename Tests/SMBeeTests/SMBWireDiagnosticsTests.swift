@@ -3043,7 +3043,7 @@ final class SMBRequestRetirementPrimitiveTests: SMBeeTestCase {
             _ = try await session.processRawFrameForTesting(unsigned, generation: 1)
             XCTFail("request policy must reject an unsigned final before commit")
         } catch SMBCodecError.invalidValue(let message) {
-            XCTAssertTrue(message.contains("authenticated protection"), message)
+            XCTAssertTrue(message.contains("missing required signature"), message)
         }
 
         assertAwaitedEqual(await session.creditBalanceForTesting(), 0)
@@ -3636,7 +3636,7 @@ final class SMBRequestRetirementPrimitiveTests: SMBeeTestCase {
             }
             XCTFail("unsigned plaintext VALIDATE_NEGOTIATE_INFO must be rejected")
         } catch SMBCodecError.invalidValue(let message) {
-            XCTAssertTrue(message.contains("authenticated protection"), message)
+            XCTAssertTrue(message.contains("missing required signature"), message)
         }
 
         assertAwaitedEqual(await session.creditBalanceForTesting(), 3, "request charge remains consumed; response grant is not applied")

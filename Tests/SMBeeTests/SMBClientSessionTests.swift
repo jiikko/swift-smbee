@@ -26,8 +26,8 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
         )
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
 
@@ -77,8 +77,8 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
         )
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
 
@@ -114,8 +114,8 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
         )
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
         let progress = TransferProgressCollector()
@@ -144,7 +144,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let session = SMBSession(
             host: "server", port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport, signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey
         )
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
 
@@ -167,7 +167,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let session = SMBSession(
             host: "server", port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport, signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey
         )
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
 
@@ -184,7 +184,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let session = SMBSession(
             host: "server", port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport, signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey
         )
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
 
@@ -198,7 +198,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let session = SMBSession(
             host: "server", port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport, signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey
         )
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
         let task = Task {
@@ -223,7 +223,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let session = SMBSession(
             host: "server", port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport, signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey
         )
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
         let task = Task {
@@ -255,7 +255,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let session = SMBSession(
             host: "server", port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport, signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey
         )
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
 
@@ -273,7 +273,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let session = SMBSession(
             host: "server", port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport, signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey
         )
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
 
@@ -304,7 +304,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let session = SMBSession(
             host: "server", port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport, signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey
         )
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
 
@@ -335,7 +335,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let session = SMBSession(
             host: "server", port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport, signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey
         )
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
 
@@ -366,7 +366,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let session = SMBSession(
             host: "server", port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport, signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey
         )
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
 
@@ -391,7 +391,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let session = SMBSession(
             host: "server", port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport, signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey
         )
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
         let chunks = PrefixChunkCollector()
@@ -416,7 +416,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let session = SMBSession(
             host: "server", port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport, signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey
         )
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
         let chunks = PrefixChunkCollector()
@@ -441,7 +441,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let session = SMBSession(
             host: "server", port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport, signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey
         )
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
 
@@ -465,7 +465,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let session = SMBSession(
             host: "server", port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport, signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey
         )
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
         let chunks = LockedCounter()
@@ -494,7 +494,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let session = SMBSession(
             host: "server", port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport, signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey
         )
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
         let received = PrefixChunkCollector()
@@ -523,7 +523,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let session = SMBSession(
             host: "server", port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport, signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey
         )
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
         let chunkEntered = LockedCounter()
@@ -567,7 +567,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
             let session = SMBSession(
                 host: "server", port: 445,
                 credential: SMBCredential(username: "user", password: "pass"),
-                transport: transport, signingKey: Array(repeating: UInt8(0x11), count: 16)
+                transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey
             )
             let clientSession = SMBClientSession(session: session, treeId: 0x3344)
             let chunks = LockedCounter()
@@ -603,7 +603,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let session = SMBSession(
             host: "server", port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport, signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey
         )
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
         let chunkDelivered = SMBContinuationCountBarrier()
@@ -673,8 +673,8 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16),
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey,
             // 65 537 bytes must go out as ONE charge-2 WRITE (flush fixture is at messageId 3);
             // the credit-window chunk cap would split it if the server had only granted 1 credit.
             initialCredits: negotiatedServerCredits
@@ -865,8 +865,8 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16),
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey,
             // Same as the progress test above: keep the >64KiB payload a single charge-2 WRITE.
             initialCredits: negotiatedServerCredits
         )
@@ -905,8 +905,8 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
         )
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
         let fileURL = try writeTemporaryFile(bytes: Array("hello world".utf8))
@@ -942,8 +942,8 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let session = SMBSession(
             host: "server", port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
         )
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
         let fileURL = try writeTemporaryFile(bytes: Array("hello world".utf8))
@@ -973,8 +973,8 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let session = SMBSession(
             host: "server", port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16),
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey,
             initialCredits: negotiatedServerCredits
         )
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
@@ -1007,8 +1007,8 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
         )
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
         let fileURL = try writeTemporaryFile(bytes: [])
@@ -1034,8 +1034,8 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
         )
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
 
@@ -1060,8 +1060,8 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
         )
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
 
@@ -1110,7 +1110,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let session = SMBSession(
             host: "server", port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport, signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey
         )
         await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
@@ -1169,7 +1169,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let session = SMBSession(
             host: "server", port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport, signingKey: Array(repeating: UInt8(0x11), count: 16),
+            transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey,
             cleanupTimeout: .seconds(5),
             wireDrainGrace: .seconds(5),
             sessionTime: clock.source

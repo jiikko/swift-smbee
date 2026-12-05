@@ -117,8 +117,11 @@ E2E ハーネスの流れ（XCTest から driver 経由 ⓥ）:
   ECHO/list を含む 2MiB 超の encrypted large-I/O smoke で回す。これにより PR / push でも
   3.1.1 の GMAC signing-only path と GCM encrypted path を最低 1 本ずつ通す。
   `smb311-cmac-signing` と `smb311-ccm-encrypted` は issue 116 の 2 つの経路（3.1.1 の CMAC 署名、
-  CCM の transform）を、`smb311-aes256-encrypted` / `smb311-aes256-ccm-encrypted` は issue 117 の AES-256（GCM / CCM）の transform を通す。手元で回すときは
-  `SMBEE_E2E_TEST_FILTER=SMB311NegotiatedAlgorithmsE2ETests` を付ける（付けないと `SMBeeE2ETests` だけが走る）。
+  CCM の transform）を、`smb311-aes256-encrypted` / `smb311-aes256-ccm-encrypted` は issue 117 の AES-256（GCM / CCM）の transform を、
+  `smb311-signing-optional` は issue 164・165 の署名を必須にしないサーバーとの session を通す。手元で回すときは
+  `SMBEE_E2E_TEST_FILTER=SMB311NegotiatedAlgorithmsE2ETests`（signing-optional は `SMBSessionProtectionE2ETests`）を付ける
+  （付けないと `SMBeeE2ETests` だけが走る）。matrix の `required_test` は空白で区切って複数を書け、どれも 1 回 passed で
+  skip されていないことを `bin/ci/require-xctest-passed` で確かめる。
 - API E2E と compatibility matrix は `SMBOperationalCoverageE2ETests` も実行し、実サーバの
   allocation size と単一 read deadline を検証する。PR / push の primary profile はさらに
   `SMBUnicodePathE2ETests` と `SMBeeSharedSessionRangedReadE2ETests` を実行し、Unicode path と
@@ -221,6 +224,11 @@ Samba profile:
 - `smb311-ccm-encrypted`: SMB 3.1.1 / signing mandatory / encryption required / `server smb3 encryption algorithms = AES-128-CCM`（Samba 4.15 以降）。3.1.1 の CCM transform 経路の検証用。
 - `smb311-aes256-encrypted`: SMB 3.1.1 / signing mandatory / encryption required / `server smb3 encryption algorithms = AES-256-GCM`（Samba 4.15 以降）。32 byte の鍵（KDF の L=256）で Samba と鍵が一致することの検証用。
 - `smb311-aes256-ccm-encrypted`: 上と同じで、cipher を `AES-256-CCM` だけにしたもの。32 byte の鍵と 11 byte の nonce の CCM を実サーバと照合する。
+- `smb311-signing-optional`: SMB 3.1.1 / signing auto（要求しない）/ encryption off / `map to guest = Bad User`。
+  署名した要求への応答を Samba が SIGNING_REQUIRED なしでも署名すること（issue 165）と、未知のユーザーを guest に
+  写した接続を 3.1.1 でも断ること（issue 164）を `SMBSessionProtectionE2ETests` で確かめる。`.anonymous` は
+  `[guest]` share に 3.1.1 で入れることも同じクラスで見る。`guest` profile（3.0.2、signing auto）でも、guest の断りと、
+  資格情報つきの鍵のある session で応答が全部署名されること（ECHO・エラーの status・LOCK を含む）を同じテストで回す。
 
 ## Tier 3: 手動 smoke（実サーバ）— リリース前
 

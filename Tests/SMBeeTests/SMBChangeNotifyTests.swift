@@ -69,8 +69,8 @@ final class SMBChangeNotifyTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
         )
 
         let collector = ChangeNotifyCollector()
@@ -102,8 +102,8 @@ final class SMBChangeNotifyTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            signingKey: Array(repeating: UInt8(0x11), count: 16)
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
         )
 
         let task = Task {

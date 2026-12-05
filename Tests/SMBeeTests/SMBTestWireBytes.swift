@@ -59,6 +59,34 @@ func readValidatedSecurityBuffer(_ bytes: [UInt8], at offset: Int) throws -> [UI
     return readSecurityBuffer(bytes, at: offset)
 }
 
+/// The NTLM AUTHENTICATE message a SESSION_SETUP request carries, or nil for any other request.
+func testNTLMAuthenticateMessage(sessionSetupRequest packet: [UInt8]) -> [UInt8]? {
+    guard packet.count >= 88 else { return nil }
+    let securityOffset = Int(readUInt16LE(packet, at: 76))
+    let securityLength = Int(readUInt16LE(packet, at: 78))
+    guard securityOffset + securityLength <= packet.count,
+          let ntlm = try? SPNEGO.unwrapNTLMToken(Array(packet[securityOffset..<(securityOffset + securityLength)])),
+          ntlm.count >= 12,
+          readUInt32LE(ntlm, at: 8) == 3
+    else {
+        return nil
+    }
+    return ntlm
+}
+
+/// The session key a server recovers from the client's AUTHENTICATE message, the input of every
+/// SMB 3.x signing and encryption key.
+func testNTLMExportedSessionKey(authenticateMessage: [UInt8], credential: SMBCredential) throws -> [UInt8] {
+    let ntResponse = try readValidatedSecurityBuffer(authenticateMessage, at: 20)
+    let encryptedSessionKey = try readValidatedSecurityBuffer(authenticateMessage, at: 52)
+    guard ntResponse.count >= 16, encryptedSessionKey.count == 16 else {
+        throw SMBCodecError.invalidValue("NTLM AUTHENTICATE request does not carry an SMB session key")
+    }
+    let responseKey = try NTLM.ntowfv2(credential: credential)
+    let sessionBaseKey = SMBCrypto.hmacMD5(key: responseKey, message: Array(ntResponse.prefix(16)))
+    return RC4.crypt(key: sessionBaseKey, message: encryptedSessionKey)
+}
+
 func testPacketSignatureInput(_ packet: [UInt8]) -> [UInt8] {
     var normalized = packet
     normalized[16] |= UInt8(SMB2Flags.signed & 0xff)

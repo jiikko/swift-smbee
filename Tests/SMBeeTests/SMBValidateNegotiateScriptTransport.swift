@@ -123,6 +123,7 @@ final class SMBValidateNegotiateScriptTransport: SMBTransport, @unchecked Sendab
         let responseSteps: [ResponseStep]
         let request: SMBWireRequestDescriptor
         let requestWasEncrypted: Bool
+        let requestWasSigned: Bool
     }
 
     private let lock = NSLock()
@@ -130,6 +131,7 @@ final class SMBValidateNegotiateScriptTransport: SMBTransport, @unchecked Sendab
     private var responsePreparationError: Error?
     private let credential: SMBCredential
     private let blockWhenDrained: Bool
+    private let signsResponsesToSignedRequests: Bool
     private let requestDecoder: SMBWireRequestDecoder?
     private let beforeReceiveRegistration: (@Sendable () -> Void)?
     private var outboundStorage: [UInt8] = []
@@ -164,11 +166,13 @@ final class SMBValidateNegotiateScriptTransport: SMBTransport, @unchecked Sendab
         inbound: [UInt8],
         credential: SMBCredential = SMBCredential(username: "user", password: "pass"),
         blockWhenDrained: Bool = true,
+        signsResponsesToSignedRequests: Bool = true,
         requestDecoder: SMBWireRequestDecoder? = nil,
         beforeReceiveRegistration: (@Sendable () -> Void)? = nil
     ) {
         self.credential = credential
         self.blockWhenDrained = blockWhenDrained
+        self.signsResponsesToSignedRequests = signsResponsesToSignedRequests
         self.requestDecoder = requestDecoder
         self.beforeReceiveRegistration = beforeReceiveRegistration
         do {
@@ -189,6 +193,8 @@ final class SMBValidateNegotiateScriptTransport: SMBTransport, @unchecked Sendab
         try Task.checkCancellation()
         let packet = try Self.singlePacket(from: bytes)
         let requestWasEncrypted = packet.starts(with: SMB3TransformHeader.protocolId)
+        let requestWasSigned = !requestWasEncrypted && packet.count >= SMB2Header.encodedSize &&
+            (readUInt32LE(packet, at: 16) & SMB2Flags.signed) != 0
         let request = try decodeRequest(packet)
         let delivery = try lock.withLock { () throws -> SendDelivery? in
             guard !isClosed else { throw SMBTransportError.connectionClosed }
@@ -210,21 +216,27 @@ final class SMBValidateNegotiateScriptTransport: SMBTransport, @unchecked Sendab
             }
             outboundStorage.append(contentsOf: bytes)
             if request.identity.command == SMB2Commands.sessionSetup {
-                authenticationRequest = Self.type3Request(packet)
+                authenticationRequest = testNTLMAuthenticateMessage(sessionSetupRequest: packet)
             }
             return SendDelivery(
                 responseSteps: steps,
                 request: request,
-                requestWasEncrypted: requestWasEncrypted
+                requestWasEncrypted: requestWasEncrypted,
+                requestWasSigned: requestWasSigned
             )
         }
         guard let delivery else { return }
         let ready = try delivery.responseSteps.map { step -> [UInt8] in
             switch step {
             case .packet(let response):
-                let protectedResponse = try delivery.requestWasEncrypted
-                    ? protectResponseForEncryptedRequest(response, request: delivery.request)
-                    : response
+                let protectedResponse: [UInt8]
+                if delivery.requestWasEncrypted {
+                    protectedResponse = try protectResponseForEncryptedRequest(response, request: delivery.request)
+                } else if delivery.requestWasSigned, signsResponsesToSignedRequests {
+                    protectedResponse = try signResponseForSignedRequest(response)
+                } else {
+                    protectedResponse = response
+                }
                 return Self.directTCPFrame(protectedResponse)
             case .validateNegotiate(let validation):
                 return try Self.directTCPFrame(completeValidateNegotiateRequest(
@@ -255,8 +267,8 @@ final class SMBValidateNegotiateScriptTransport: SMBTransport, @unchecked Sendab
         }
         var response = packet
         writeUInt64LE(request.sessionId, to: &response, at: 40)
-        let exportedSessionKey = try Self.smb302ExportedSessionKey(
-            authenticationRequest: authenticationRequest,
+        let exportedSessionKey = try testNTLMExportedSessionKey(
+            authenticateMessage: authenticationRequest,
             credential: credential
         )
         return try Self.encryptServerPacket(
@@ -265,6 +277,16 @@ final class SMBValidateNegotiateScriptTransport: SMBTransport, @unchecked Sendab
             messageId: request.identity.messageId,
             key: SMBCrypto.smb302DecryptionKey(sessionKey: exportedSessionKey)
         )
+    }
+
+    /// A server signs its response to a signed request (issue 165 makes the client require it).
+    private func signResponseForSignedRequest(_ packet: [UInt8]) throws -> [UInt8] {
+        guard packet.count >= SMB2Header.encodedSize,
+              let authenticationRequest = lock.withLock({ authenticationRequest }) else {
+            throw SMBCodecError.invalidValue("signed SMB response fixture has no authenticated request")
+        }
+        let signingKey = try Self.smb302SigningKey(authenticationRequest: authenticationRequest, credential: credential)
+        return try signedTestPacket(packet, algorithm: .aesCMAC, key: signingKey, sender: .server)
     }
 
     func receive(maxLength: Int) async throws -> [UInt8] {
@@ -327,8 +349,8 @@ final class SMBValidateNegotiateScriptTransport: SMBTransport, @unchecked Sendab
         ).encode()
         response.append(contentsOf: validation.template.dropFirst(SMB2Header.encodedSize))
         if encryptResponse {
-            let exportedSessionKey = try Self.smb302ExportedSessionKey(
-                authenticationRequest: authenticationRequest,
+            let exportedSessionKey = try testNTLMExportedSessionKey(
+                authenticateMessage: authenticationRequest,
                 credential: credential
             )
             return try Self.encryptServerPacket(response, sessionId: request.sessionId, messageId: request.identity.messageId,
@@ -345,8 +367,8 @@ final class SMBValidateNegotiateScriptTransport: SMBTransport, @unchecked Sendab
         guard let authenticationRequest = lock.withLock({ authenticationRequest }) else {
             throw SMBCodecError.invalidValue("encrypted SMB request arrived before NTLM AUTHENTICATE")
         }
-        let exportedSessionKey = try Self.smb302ExportedSessionKey(
-            authenticationRequest: authenticationRequest,
+        let exportedSessionKey = try testNTLMExportedSessionKey(
+            authenticateMessage: authenticationRequest,
             credential: credential
         )
         let transform = try SMB3TransformHeader.decode(packet)
@@ -466,42 +488,14 @@ final class SMBValidateNegotiateScriptTransport: SMBTransport, @unchecked Sendab
         ] + packet
     }
 
-    private static func type3Request(_ packet: [UInt8]) -> [UInt8]? {
-        guard packet.count >= 88 else { return nil }
-        let securityOffset = Int(readUInt16LE(packet, at: 76))
-        let securityLength = Int(readUInt16LE(packet, at: 78))
-        guard securityOffset + securityLength <= packet.count,
-              let ntlm = try? SPNEGO.unwrapNTLMToken(Array(packet[securityOffset..<(securityOffset + securityLength)])),
-              ntlm.count >= 12,
-              readUInt32LE(ntlm, at: 8) == 3
-        else {
-            return nil
-        }
-        return ntlm
-    }
-
     private static func smb302SigningKey(
         authenticationRequest: [UInt8],
         credential: SMBCredential
     ) throws -> [UInt8] {
-        SMBCrypto.smb3SigningKey(sessionKey: try smb302ExportedSessionKey(
-            authenticationRequest: authenticationRequest,
+        SMBCrypto.smb3SigningKey(sessionKey: try testNTLMExportedSessionKey(
+            authenticateMessage: authenticationRequest,
             credential: credential
         ))
-    }
-
-    private static func smb302ExportedSessionKey(
-        authenticationRequest: [UInt8],
-        credential: SMBCredential
-    ) throws -> [UInt8] {
-        let ntResponse = try readValidatedSecurityBuffer(authenticationRequest, at: 20)
-        let encryptedSessionKey = try readValidatedSecurityBuffer(authenticationRequest, at: 52)
-        guard ntResponse.count >= 16, encryptedSessionKey.count == 16 else {
-            throw SMBCodecError.invalidValue("NTLM AUTHENTICATE request does not carry an SMB session key")
-        }
-        let responseKey = try NTLM.ntowfv2(credential: credential)
-        let sessionBaseKey = SMBCrypto.hmacMD5(key: responseKey, message: Array(ntResponse.prefix(16)))
-        return RC4.crypt(key: sessionBaseKey, message: encryptedSessionKey)
     }
 
     private static func encryptServerPacket(_ packet: [UInt8], sessionId: UInt64, messageId: UInt64, key: [UInt8]) throws -> [UInt8] {

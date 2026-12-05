@@ -295,7 +295,9 @@ private func m1WaitForInboundDrain(transport: M1WireTransport) async throws {
 
 private func m1Framed(_ messages: [[UInt8]]) throws -> [UInt8] {
     try messages.reduce(into: []) { result, message in
-        result.append(contentsOf: try DirectTCPFraming.frame(message))
+        // The session holds a signing key, so the script signs like a server (issue 165). Signing
+        // here instead of wrapping the transport keeps receiveCallCount, which these tests wait on.
+        result.append(contentsOf: try DirectTCPFraming.frame(try serverSignedTestMessage(message)))
     }
 }
 
@@ -327,7 +329,7 @@ private func m1Session(
         port: 445,
         credential: SMBCredential(username: "user", password: "pass"),
         transport: transport,
-        signingKey: Array(repeating: UInt8(0x11), count: 16),
+        signingKey: testSessionSigningKey,
         initialCredits: initialCredits
     )
 }

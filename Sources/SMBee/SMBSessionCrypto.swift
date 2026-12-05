@@ -162,9 +162,12 @@ struct SMBSessionSecurityContext {
     var hasSigningKey: Bool { signingKey != nil }
     var hasEncryptionKey: Bool { encryptionKey != nil }
 
-    /// The policy for a request that has no policy of its own: a sealed request needs a sealed response.
+    /// The policy for a request that has no policy of its own: a sealed request needs a sealed
+    /// response, and a signed request a signed one even when the server did not declare
+    /// SIGNING_REQUIRED (issue 165).
     var responseProtectionPolicy: SMBResponseProtectionPolicy {
-        hasEncryptionKey ? .encryptedRequest : .sessionDefault
+        if hasEncryptionKey { return .encryptedRequest }
+        return hasSigningKey ? .signatureOrAEADRequired : .sessionDefault
     }
 
     /// Does not rebuild the CMAC context; call `prepareSigningContext()` once the key is final.

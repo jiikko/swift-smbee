@@ -4,4 +4,77 @@
 
 ## 概要
 
-false-green 監査の発見。本文は反証レビューの後に入れる。
+`bin/e2e/smoke-all` は、3 つの profile で `bin/e2e/container-samba.sh` が終了コード 0 で終わると、push の前の関門 (`bin/hooks/pre-push`) が読む marker を書く。
+`container-samba.sh` は `swift test --filter ...` の終了コードだけを見る。filter に当たるテストが 0 件でも、当たったテストが全部 XCTSkip でも、`swift test` は 0 で終わるので marker が書かれる。
+CI の側は同じ穴を `bin/ci/require-xctest-passed` で塞いでいるが、ローカルの側には無い。
+
+false-green 監査 (forge Minimum+。2026-12-05) の発見。分類は F2 (対象 0 件が合格)・F4 (走っていないのに緑)。
+**発見に数えるかは調査の 3 体で割れた** (下の「既存の決定との関係」)。直すかはユーザーの判断が要る。
+
+## 詳細
+
+該当: `bin/e2e/container-samba.sh` (`swift test --filter "${SMBEE_E2E_TEST_FILTER}"` と、その後の追加の filter。4 本あり、profile ごとに走るのは最大 3 本)、`bin/e2e/smoke-all` (marker を書く所)、`bin/hooks/pre-push` (marker の有無だけを見る)
+
+- `container-samba.sh` は `SMBEE_E2E_TEST_FILTER` を環境から受け取り、無ければ `SMBeeE2ETests` を使う
+- `smoke-all` は 3 つ目の profile (`smb422-reparse`) にだけ `SMBEE_E2E_TEST_FILTER=SMBReparsePointE2ETests` を渡す。1 つ目と 2 つ目には渡さないので、呼んだシェルの環境の値がそのまま届く
+- `SMBEE_E2E_SKIP_EXTRA_API_TESTS`・`SMBEE_E2E_SKIP_CLI_SMOKE` も同じ受け取り方 (`${VAR:-0}`) で、`smoke-all` が渡すのは 3 つ目の profile だけ
+- marker には profile の名前が書かれるが、実行されたテストの数や名前は書かれない
+
+### この検査が名指ししている退行
+
+`Sources/SMBee` の wire の挙動の変更が、本物の Samba に対して壊れていること (CLAUDE.md「実装を変更したら smoke E2E を回す」)。pre-push は、その smoke が push する tree に対して通ったことを marker で確かめる。
+
+### 発火条件
+
+どれも、smoke は成功を表示し marker が書かれる。
+
+1. シェルに `SMBEE_E2E_TEST_FILTER` が残っている (失敗の調査で 1 本に絞った後など)。1 つ目と 2 つ目の profile がその filter で走り、絞った分だけしか確かめない。書き損じた値なら 0 件。`SMBEE_E2E_SKIP_EXTRA_API_TESTS=1`・`SMBEE_E2E_SKIP_CLI_SMOKE=1` が残っていれば、追加の filter と CLI の smoke が 1 つ目と 2 つ目の profile でも飛ぶ
+2. `SMBReparsePointE2ETests` を改名する・消す。3 つ目の profile は filter に当たるテストが 0 件になる (この profile は追加の filter と CLI の smoke も飛ばすので、確かめるものが probe だけになる)
+3. 追加の filter のクラス (`SMBOperationalCoverageE2ETests` など) を改名する。その段が 0 件になる
+4. テストの側の前提 (profile の名前・環境変数) がずれて、当たったテストが全部 XCTSkip になる。
+   この形は今も意図して起きている: `SMBUnicodePathE2ETests` は profile が `smb302-encrypted-required` でなければ XCTSkip するので、2 つ目の profile では毎回全部 skip になる
+
+### その退行を当てたら red になるか
+
+未確認。スクリプトを読んだ結果で、filter を外した状態で smoke を回してはいない (この Mac では container の smoke を回せない)。`swift test` が 0 件・全部 skip で 0 を返すことは、
+[done/087](done/087-refactor-e2e-launcher-runtime-difference.md) と `bin/ci/require-xctest-passed` の冒頭のコメントに記録がある。
+
+## 既存の決定との関係
+
+- [done/076](done/076-refactor-e2e-sentinel-constants-single-source.md) は「filter / skip の指定で fixture の検証なしに launcher が成功する」を、E2E のハーネスの既にある性質として記録し、その変更では扱わなかった
+- [done/087](done/087-refactor-e2e-launcher-runtime-difference.md) は、Apple container の側 (`container-samba.sh`) の成功を「CI の関門ではなく別の証跡」と決め、`require-xctest-passed` を CI にだけ入れた。
+  `require-xctest-passed` は Linux の XCTest の行の形だけを読む (macOS は `-[Module.Class method]` の形)
+- [183](183-test-operation-deadline-e2e-class-never-runs.md) の対応方針 2 も「`container-samba.sh` には付けられない」と書いている
+
+入った順 (`git log --diff-filter=A`): `bin/hooks/pre-push` と `smoke-all` の marker の関門は 2026-07-11 (issue 048)、[done/079](done/079-chore-smoke-marker-audit-trail.md) は 2026-08-01、087 の完了と `require-xctest-passed` は 2026-09-25。
+marker の関門は 087 より前からあった。087 の本文は marker にも pre-push にも触れていない。
+
+調査の 1 体は、076・087 の決定に当たるとして発見から外した。2 体は、087 が決めたのは「CI に載せない」ことまでで、marker が push の関門として読まれる点は扱っていない、として発見に数えた。
+087 は関門がある状態で「別の証跡」と書いたので、関門のことを承知の上で決めた、とも読める。どちらの読みかは本文からは決まらない。起票は後者の読みに立ち、決定を変える提案として扱う。
+
+## 対応方針 (ユーザー判断)
+
+1. 直す: profile ごとに、名指しのテスト 1 件が「通った 1 回・skip 0 回」でなければ `container-samba.sh` を落とす
+   - 判定の実装を 2 つにしない。`require-xctest-passed` に macOS の行の形も読ませ、`bin/ci/test-e2e-launchers` に macOS の形の fixture を足す
+   - 名指しするテストの名前は、CI の matrix (`required_test`) と別々に持たない。183 の作業と合わせて、出典を 1 か所にする
+   - `smoke-all` は 1 つ目と 2 つ目の profile でも、filter と 2 つの SKIP の変数を自分で渡す (呼んだシェルの値を受け取らない)
+   - 追加の filter ごとに「通った」を要求するなら、profile で意図して skip するもの (`SMBUnicodePathE2ETests` は smb302 だけ) は、その profile の要求から外す
+   - 失うもの: `SMBEE_E2E_TEST_FILTER` で絞った `container-samba.sh` の単独の実行が、名指しのテストを含まない filter では落ちるようになる (単独の実行では確認を飛ばす口が要る)
+2. 直さない: 076・087 の決定のまま。marker が言うのは「smoke のスクリプトが 0 で終わった」までだと、`bin/hooks/pre-push` か CLAUDE.md に書く
+
+## テスト
+
+- `bin/ci/test-e2e-launchers` に、0 件の出力・全部 skip の出力で `container-samba.sh` の判定が落ちる scenario を足す (fake の `swift` で macOS の形の行を出す)
+
+production は変えない。
+
+## 関連ファイル
+
+- `bin/e2e/container-samba.sh`・`bin/e2e/smoke-all`・`bin/hooks/pre-push`
+- `bin/ci/require-xctest-passed`・`bin/ci/test-e2e-launchers`
+
+## 進捗
+
+- [ ] 直すかを決める (ユーザー判断)
+- [ ] profile ごとの「実行された」の判定
+- [ ] smoke-all が filter と SKIP の変数を自分で渡す

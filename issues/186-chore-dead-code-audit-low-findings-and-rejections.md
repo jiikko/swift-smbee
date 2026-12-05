@@ -66,6 +66,7 @@
 10. **[未確認] 性能のテストの fixture 作りで `FileManager.createFile` の戻り値を捨てている** (`SMBeePerformanceRegressionTests`・`SMBeeNetworkPerformanceE2ETests`)。
     監査の報告では、直近の Test の run の compiler の警告はこの 2 ファイルの戻り値の未使用だけ。作成の失敗が表に出ないと、空の入力を測って緑になりうる (作成が失敗した例は確認していない)。
     条件: false-green の監査 (この後に回す) で、同じ形と合わせて扱う
+    → 2026-12-05 の false-green 監査で扱った。どちらのファイルも `createFile` の直後に `try FileHandle(forWritingTo:)` があり、作成に失敗すれば throw で落ちる。発見に数えない ([200](200-chore-false-green-audit-low-findings-and-rejections.md) の外した候補 7)
 11. **再発防止の検査の案**: 「本番が使わない写しをテストが検査する」形は 135・143・182・185 で出ている。
     案 (a) Sources の private / internal の宣言のうち、参照元が全部 `*ForTesting` の関数の中にあるものを挙げて落とす検査 (意図した差し込み口は理由つきの許可の一覧で持つ)。
     案 (b) テストの target を除いた build のログでもう 1 本 analyze を回す。**(b) は `dispatchReceivedPacket` のように ForTesting から呼ばれる private を未使用と数えない見込みが高い**ので、(a) の方が合う。

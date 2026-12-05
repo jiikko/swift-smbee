@@ -4,6 +4,56 @@
 
 ## 概要
 
-.swift-version・workflow の直書き・digest の固定。
+Linux の CI が使う Swift の container image は、job によって 3 通りの決め方をしている。
 
-(dependency 監査の発見。本文は反証レビューの後に入れる)
+| 決め方 | 使う場所 |
+|---|---|
+| `.swift-version` を読んで `swift:<バージョン>` (tag だけ) | `.github/workflows/test.yml` の Linux の unit・ASan・coverage (4 か所) |
+| workflow に `"6.2"` を直に書く | `e2e.yml` (12 行)・`samba-compat.yml` (7 行)・`wire-stress-e2e.yml`・`performance.yml`・`network-performance-study.yml` (各 1 行) の `swift_version`・`SWIFT_VERSION`。計 22 行。`test/e2e/run-swift-in-container.sh` が `swift:${SWIFT_VERSION}` を引く |
+| `.swift-version` と `.swift-image-digest` から `swift:<バージョン>@sha256:…` | `bin/ci/swift-image` (resource の性能の計測だけ。`bin/ci/run-resource-performance`・`bin/ci/run-performance-regression` が使う) |
+
+今はどれも 6.2 で揃っている。`.swift-version` を上げたとき、直書きの 22 行は追従せず、unit は新しい toolchain・E2E は古い toolchain で走る。どちらも緑になりうるので、食い違いに気づけない。
+
+dependency 監査 (2026-12-05。forge Minimum+) の発見。3 体が一致した。
+
+## 詳細
+
+- 直書きの行は `grep -nE 'swift_version|SWIFT_VERSION|swift:6' .github/workflows/*.yml | grep '6\.2'` で数えた (22 行)
+- tag だけの image (1・2 行目) は、同じ tag の中身が入れ替わる (6.2.x の patch の更新)。digest で固定しているのは resource の性能の計測だけで、[done/057](done/057-ci-perf-environment-metadata-and-image-pinning.md) が計測の再現のために入れた。同じ `performance.yml` の network の性能の job (`SWIFT_VERSION: "6.2"`) と `network-performance-study.yml` は tag で計測する (study は実行時の digest を記録するだけ)
+- 057 は unit・E2E を固定しない理由を書いていない (題と受け入れ条件が resource の性能だけを対象にしていて、unit・E2E には触れていない。意図した線引きの記録ではない。反証レビューが読んだ)。関係する記述は、`e2e.yml` の matrix のコメント (`test.yml` と同じく 6.2 だけ) と、`bin/ci/update-swift-image-digest`・`docs/performance-resource-baseline.md` の「`.swift-version` を変えたら digest を取り直す」
+- 監査の 2 体の観測が割れた点: 「`swift:6.2` の tag が今指す digest は `.swift-image-digest` と別物」(1 体。Docker Hub の API) と、「2026-12-05 の run では tag の側も 6.2.4 で、固定した側と同じ」(1 体。run のログ)。digest が違ってもバージョンが同じことはありうる (再 build)。どちらも自分では確かめていない
+
+### 発火条件
+
+`.swift-version` を 6.3 に上げる commit。`test.yml` の unit は 6.3 で、E2E・samba-compat・wire-stress は 6.2 のまま走る。6.3 でだけ出る不具合 (か 6.2 でだけ出る不具合) が、片方の job でしか検査されない。
+
+## 対応方針
+
+1. 直書きの `"6.2"` を無くし、`.swift-version` を 1 か所で読んで image を決める。`test/e2e/run-swift-in-container.sh` は、バージョンではなく image の名前を受け取る形にする (`bin/ci/swift-image` の出力をそのまま渡せる)
+2. 1 をすぐに入れないなら、つなぎとして「workflow の `swift_version` が `.swift-version` と一致する」検査を `bin/ci/` に足し、CI で回す
+3. unit・E2E の image も digest で固定するかを決める (ユーザー判断):
+
+| 案 | 何が起きるか | 失うもの |
+|---|---|---|
+| 固定する (`bin/ci/swift-image` に揃える) | 同じ commit の全 job が同じ toolchain で走る | toolchain の patch の更新 (security fix を含む) を、人が digest を書き換えて取り込む運用になる |
+| 固定しない | patch の更新は自動で入る | job によって patch のバージョンが違いうる。`swift --version` の全文を job の summary に出して、違いを見えるようにする |
+
+4. 今すぐ直すか、次に toolchain を上げるときに合わせるかも選べる (今は揃っていて、壊れるのは `.swift-version` を変えたときだけ)
+
+CI の yaml と script だけの変更で、smoke は不要。push の後に `bin/ci/verify-agent-push` を回す。E2E の launcher を変えるので、`bin/ci/test-e2e-launchers` が通ることを見る。
+
+## 関連
+
+- [done/057-ci-perf-environment-metadata-and-image-pinning.md](done/057-ci-perf-environment-metadata-and-image-pinning.md): 計測の image の固定
+- [233-chore-dependency-audit-low-findings-and-rejections.md](233-chore-dependency-audit-low-findings-and-rejections.md)
+
+## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
+
+P1 は無し。P2 2 件を反映した: digest で固定しているのは resource の性能だけ (network の性能は tag)。057 は unit・E2E を固定しない理由を書いていない (未確認と書いた点を埋めた)。
+崩せなかった主張: `test.yml` の 4 か所、直書き 22 行の内訳 (どれも image の tag に使われ、表示だけの行は無い)、E2E が `.swift-version` を読む経路が無いこと、バージョンの一致を検査する script が `bin/ci` に無いこと。
+確かめていない: `swift:6.2` の tag が今指す digest と `.swift-image-digest` の関係 (監査の 2 体の観測が割れたまま)。
+
+## 進捗
+
+- [ ] 直書きを無くす (か、一致の検査を足す)
+- [ ] digest の固定の範囲の決定 (ユーザー判断)

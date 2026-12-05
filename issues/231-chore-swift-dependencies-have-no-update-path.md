@@ -4,6 +4,48 @@
 
 ## 概要
 
-dependabot は github-actions だけで、Dependabot alerts は無効。
+`.github/dependabot.yml` が見るのは `github-actions` だけで、Swift の package (swift-crypto・swift-argument-parser・SwiftLintPlugins) は対象外。repo の Dependabot alerts も無効 (2026-12-05。`gh api repos/jiikko/swift-smbee/dependabot/alerts` が 403「Dependabot alerts are disabled for this repository」)。
+`Package.resolved` の更新は、人が `swift package update` を打つときだけ起きる。[230](230-security-swift-crypto-pin-in-advisory-range-and-upper-bound-blocks-fixes.md) の swift-crypto 4.5.0 は 2026-07-12 に固定したもので、その 4 日後の 4.5.1 (2026-07-16。critical の修正) に 4 か月以上気づいていなかった。
 
-(dependency 監査の発見。本文は反証レビューの後に入れる)
+dependency 監査 (2026-12-05。forge Minimum+) の発見。3 体が一致した。
+
+## 詳細
+
+- `.github/dependabot.yml`: `package-ecosystem: github-actions` の 1 つだけ (monthly。1 つの PR にまとめる)
+- `.github/workflows/auto-merge-dependabot.yml`: 週 1 回、`jiikko/shared-workflows` の reusable workflow を呼んで、dependabot の PR を merge する。dependabot.yml のコメントは「CI green を待って」と書くが、reusable workflow の実際の判定はそれより緩い (2026-12-05 に `gh api` で読んだ): 失敗・error・timeout・cancel などの check が 1 つも無く、走っている check も無ければ merge する。check が 0 件の PR も「all green (0 check(s))」として merge する。走っている check があれば「Retry next week」で次の週へ回す
+- CI の resolve: `bin/ci/prewarm-swiftpm-artifacts`・`bin/ci/swiftpm-resolve-then` と `.github/workflows/test.yml` に `--force-resolved-versions` は無い (`grep -rn 'force-resolved' bin .github Makefile` が 0 件)。`Package.swift` と `Package.resolved` が食い違ったとき、CI が `Package.resolved` を知らせずに解決し直すかは未実測 (SwiftPM 6.2 の挙動を確かめていない)
+
+### 発火条件
+
+依存に修正の release が出ても、この repo では何も起きない。気づくのは、誰かが release を見たときか、監査を回したときだけ。
+230 の表のとおり、swift-crypto の advisory 5 件のうち 4 件は GitHub の全体の一覧に載っていないので、Dependabot alerts を有効にしても、その 4 件は知らされない見込み (未確認)。バージョンの更新の PR (dependabot の `swift`) の方が、気づく経路としては確実。
+
+## 対応方針
+
+1. `dependabot.yml` に `package-ecosystem: swift` を足す。同時に決めること (ユーザー判断):
+
+| 決めること | 選択肢 | 失うもの・懸念 |
+|---|---|---|
+| swift-crypto の更新を自動で merge するか | する / 自動の merge から外して人が smoke を回す | する: bot の PR は手元の `make smoke` と pre-push の gate を通らない。CI の E2E が走って緑になったことも、上の判定では保証されない (失敗した check が無いことしか見ない。E2E が起動しなかった・skip された PR も merge される)。外す: PR が人を待って溜まる |
+| SwiftLintPlugins の更新 | 同じ group / 別の group | lint の規則が増えると、更新の PR で lint が赤になり、自動では入らない (それ自体は安全な止まり方) |
+| Dependabot alerts | 有効にする / しない | repo の設定なので、ユーザーが操作する |
+
+2. CI の resolve に `--force-resolved-versions` を付ける (手元の経路は今のまま)。先に、食い違ったときの今の挙動を 1 回実測する (`Package.resolved` を古い値に書き換えた branch で CI の resolve の出力を見る、または手元の一時の checkout で試す)
+3. dependabot の `swift` が `Package.resolved` だけを更新するか、`Package.swift` の範囲も触るかを、最初の PR で確かめる
+
+CI の yaml だけの変更で、smoke は不要。push の後に `bin/ci/verify-agent-push` を回す。
+
+## 関連
+
+- [230-security-swift-crypto-pin-in-advisory-range-and-upper-bound-blocks-fixes.md](230-security-swift-crypto-pin-in-advisory-range-and-upper-bound-blocks-fixes.md)
+- [233-chore-dependency-audit-low-findings-and-rejections.md](233-chore-dependency-audit-low-findings-and-rejections.md): reusable workflow を `@main` で参照している件
+
+## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
+
+P1 は無し。P2 1 件を反映した: 自動の merge は「CI の緑を待つ」のではなく、失敗した check が無ければ merge する (check が 0 件でも merge する)。P3: Dependabot alerts が無効であることを別の API で確かめた (403 の文)、固定した日。
+崩せなかった主張: dependabot.yml が github-actions だけであること、resolve を固定する flag が bin・.github・Makefile・test のどこにも無いこと。
+
+## 進捗
+
+- [ ] dependabot の swift と、自動の merge の範囲の決定 (ユーザー判断)
+- [ ] `--force-resolved-versions`

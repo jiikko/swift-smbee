@@ -1,5 +1,10 @@
 import ArgumentParser
 import Foundation
+#if os(Linux)
+import Glibc
+#else
+import Darwin
+#endif
 import SMBee
 @testable import smbcli
 import XCTest
@@ -79,18 +84,32 @@ final class SMBCLIBatchTests: SMBeeTestCase {
         }
     }
 
-    func testLocalRecursiveBatchGlobEntriesSkipsSymlinks() throws {
+    /// `mput` with and without `-r` picks only regular files: a symlink to a file outside the directory, a symlink to a
+    /// directory outside it (not descended into), a dangling symlink and a FIFO are skipped (issue 162).
+    func testLocalBatchGlobEntriesPickOnlyRegularFiles() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let outside = root.deletingLastPathComponent().appendingPathComponent("outside-(UUID().uuidString).secret")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let outside = root.deletingLastPathComponent().appendingPathComponent("outside-\(UUID().uuidString).secret")
+        let outsideDirectory = root.deletingLastPathComponent().appendingPathComponent("outside-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outsideDirectory, withIntermediateDirectories: true)
         try Data("secret".utf8).write(to: outside)
+        try Data("secret".utf8).write(to: outsideDirectory.appendingPathComponent("inner.txt"))
         defer {
             try? FileManager.default.removeItem(at: root)
             try? FileManager.default.removeItem(at: outside)
+            try? FileManager.default.removeItem(at: outsideDirectory)
         }
+        try Data("plain".utf8).write(to: root.appendingPathComponent("plain.txt"))
         try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("linked.txt"), withDestinationURL: outside)
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("linkdir"), withDestinationURL: outsideDirectory)
+        try FileManager.default.createSymbolicLink(
+            at: root.appendingPathComponent("dangling.txt"),
+            withDestinationURL: root.appendingPathComponent("missing")
+        )
+        XCTAssertEqual(mkfifo(root.appendingPathComponent("pipe.txt").path, 0o600), 0)
 
-        XCTAssertEqual(try localRecursiveBatchGlobEntries(directory: root.path, include: "*", exclude: []).map(\.name), [])
+        XCTAssertEqual(try localBatchGlobEntries(directory: root.path, include: "*", exclude: []).map(\.name), ["plain.txt"])
+        XCTAssertEqual(try localRecursiveBatchGlobEntries(directory: root.path, include: "*", exclude: []).map(\.name), ["plain.txt"])
     }
 
     func testMGetParsesPositionalsAndFlags() throws {

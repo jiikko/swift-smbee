@@ -338,13 +338,17 @@ func localBatchGlobEntries(directory: String, include pattern: String, exclude: 
         .filter { !isExcludedByGlob($0, exclude: exclude) }
         .compactMap { name in
             let url = directoryURL.appendingPathComponent(name)
-            var isDirectory: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue else {
-                return nil
-            }
-            return LocalBatchFile(name: name, url: url)
+            return try isLocalBatchUploadCandidate(url) ? LocalBatchFile(name: name, url: url) : nil
         }
         .sorted { $0.name < $1.name }
+}
+
+/// `mput` with or without `-r` sends only regular files. A symlink is skipped even when it points at a file, because the
+/// target may be outside the directory being sent (issue 162, done/028); FIFOs, sockets and devices can block the read.
+/// The resource values describe the link itself, not its target, so `isRegularFile` is false for every symlink
+/// (measured on Darwin and Linux, 2026-12-05); `fileExists(atPath:)` follows the link and must not be used here.
+func isLocalBatchUploadCandidate(_ url: URL) throws -> Bool {
+    try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
 }
 
 func localRecursiveBatchGlobEntries(directory: String, include pattern: String, exclude: [String]) throws -> [LocalBatchFile] {
@@ -352,7 +356,7 @@ func localRecursiveBatchGlobEntries(directory: String, include pattern: String, 
     let fileManager = FileManager.default
     guard let enumerator = fileManager.enumerator(
         at: rootURL,
-        includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
+        includingPropertiesForKeys: [.isRegularFileKey],
         options: [.skipsHiddenFiles]
     ) else {
         return []
@@ -362,11 +366,7 @@ func localRecursiveBatchGlobEntries(directory: String, include pattern: String, 
     var files: [LocalBatchFile] = []
     for case let url as URL in enumerator {
         let standardizedURL = url.standardizedFileURL
-        let values = try standardizedURL.resourceValues(forKeys: [.isRegularFileKey])
-        if (try? standardizedURL.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
-            continue
-        }
-        guard values.isRegularFile == true else { continue }
+        guard try isLocalBatchUploadCandidate(standardizedURL) else { continue }
         let fileComponents = SMBPath.splitPOSIXPathComponents(standardizedURL.path)
         guard fileComponents.count > rootComponents.count,
               Array(fileComponents.prefix(rootComponents.count)) == rootComponents else {

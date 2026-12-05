@@ -1002,6 +1002,46 @@ final class SMBeeE2ETests: SMBeeTestCase {
         await session.close()
     }
 
+    /// Before issue 250 copying `R\\b` into `R` with overwrite wrote `R\\b\\b\\*` over the unread `R\\b\\*` when the listing
+    /// returned the inner `b` first (measured on Samba), and every outer file was lost.
+    func testCopyIntoAnAncestorIsRefusedWhenTheSourceContainsItsOwnNameAndKeepsTheSource() async throws {
+        let target = try requireE2EProfile("smb302-encrypted-required")
+        let session = try await SMBee.connect(host: target.host, port: target.port, credential: target.credential, share: target.share)
+        let root = "smbee-e2e-copy-ancestor-\(UUID().uuidString)"
+        try await session.makeDirectory(path: root)
+        try await session.makeDirectory(path: "\(root)\\b")
+        try await session.makeDirectory(path: "\(root)\\b\\b")
+        let files = [
+            "\(root)\\b\\a.txt": "outer-a", "\(root)\\b\\z.txt": "outer-z",
+            "\(root)\\b\\b\\a.txt": "inner-a", "\(root)\\b\\b\\z.txt": "inner-z"
+        ]
+        for (path, text) in files {
+            try await session.upload(path: path, data: Array(text.utf8))
+        }
+
+        do {
+            try await session.copyDirectory(fromPath: "\(root)\\b", toPath: root, overwrite: true)
+            XCTFail("expected the copy into the ancestor to be refused")
+        } catch SMBError.invalidRecursion {}
+        for (path, text) in files {
+            let contents = try await session.read(path: path)
+            XCTAssertEqual(String(bytes: contents, encoding: .utf8), text, path)
+        }
+        let rootNames = try await session.list(path: root).map(\.name).filter { $0 != "." && $0 != ".." }
+        XCTAssertEqual(rootNames, ["b"], "nothing was copied into the ancestor")
+
+        // A source without its own name inside still flattens into the ancestor.
+        try await session.delete(path: "\(root)\\b\\b", directory: true, recursive: true)
+        try await session.copyDirectory(fromPath: "\(root)\\b", toPath: root, overwrite: true)
+        let flattened = try await session.read(path: "\(root)\\a.txt")
+        XCTAssertEqual(String(bytes: flattened, encoding: .utf8), "outer-a")
+        let source = try await session.read(path: "\(root)\\b\\a.txt")
+        XCTAssertEqual(String(bytes: source, encoding: .utf8), "outer-a")
+
+        try await session.delete(path: root, directory: true, recursive: true)
+        await session.close()
+    }
+
     /// The server negotiates MaxTransactSize = 32 KiB (`smb2 max trans = 32768`). Samba refuses a larger output buffer
     /// with INVALID_PARAMETER, so listing, stat, the security query and a change watch all have to fit it (issue 179).
     func testOperationsFitASmallNegotiatedMaxTransactSize() async throws {

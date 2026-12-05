@@ -91,4 +91,15 @@ CLI からは `smbcli cp -r --replace smb://h/s/a/b smb://h/s/a` で同じ経路
 
 - [x] 起票 (159 の反証レビューから切り出し)
 - [x] container Samba での再現
-- [ ] 案を選んで直す
+- [x] 案 F で直す (fix(session): 祖先への directory の copy で、source が自分の名前を含むなら断る (issue 250))
+  - `SMBPath.ancestorCopyOverlapPath` が宛先が source の祖先のときに `source\r` を返し、`SMBSession.refuseCopyThatOverwritesTheSource` が root の呼び出しで `overwrite` のときだけ
+    `createForMetadata` で在るかを 1 回確かめる。在れば何も書かずに `SMBError.invalidRecursion` で断る。`overwrite: false` は宛先の mkdir の名前の衝突で止まるので確かめない
+    (エラーの種類は今のまま `nameCollision`)。dry run も `overwrite` なら同じく断る
+  - root だけで足りる理由: source の中に書く宛先は全部 `r` で始まるので、`source\r` が無ければ子の段でも重ならない。copy の途中で別のクライアントが `source\r` を作る競合は残る
+  - 大文字小文字の扱いはサーバの CREATE に任せる (Samba が `B` を `b` と同じに開くなら断る)
+  - 6 か所の公開の入口の DocC に断る条件を書いた
+- [x] テスト: unit (`SMBPathAndURLTests.testAncestorCopyOverlapPathIsTheSourceJoinedWithItsRelativePath`・`SMBSessionCopyTests` の 3 本)、
+  E2E (`testCopyIntoAnAncestorIsRefusedWhenTheSourceContainsItsOwnNameAndKeepsTheSource`。断った後に 4 つの中身が残り、入れ子を消すと平らにする copy が通る。required_test に追加)。
+  Linux container で unit 34 件と、container Samba (smb302-encrypted-required) の `SMBeeE2ETests.testCopy*` が通った (2026-12-06)
+- [x] 検査を外す変異で red を確かめた (`mutate-verify-list`): copyDirectory から `refuseCopyThatOverwritesTheSource` の呼び出しを消す → `SMBSessionCopyTests.testSessionCopyDirectoryIntoAnAncestorIsRefusedBeforeWriting…` が赤。`ancestorCopyOverlapPath` が常に nil を返す → `SMBPathAndURLTests.testAncestorCopyOverlapPath…` が赤
+- [ ] push と verify-agent-push

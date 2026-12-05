@@ -903,4 +903,77 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         response.append(contentsOf: [9, 0, 0, 0, 0, 0, 0, 0, 0])
         return response
     }
+
+    // MARK: - Copy into an ancestor (issue 250)
+
+    func testSessionCopyDirectoryIntoAnAncestorIsRefusedBeforeWritingWhenTheSourceContainsItsOwnName() async throws {
+        let transport = InMemoryTransport(inbound: try framed([
+            try smb2CreateResponse(fileId: hexBytes("00000000000000000000000000000051"), messageId: 0, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 1, treeId: 0x3344)
+        ]), mode: .eofWhenDrained)
+        let session = copyTestSession(transport)
+
+        do {
+            try await session.copyDirectory(treeId: 0x3344, fromPath: "a\\b", toPath: "a", overwrite: true)
+            XCTFail("expected the copy into the ancestor to be refused")
+        } catch SMBError.invalidRecursion(let message) {
+            XCTAssertTrue(message.contains("a\\b\\b"), message)
+        }
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(requests.count, 2, "only the existence check of a\\b\\b and its CLOSE, no write")
+        XCTAssertEqual(try createRequestName(requests.first ?? []), "a\\b\\b")
+    }
+
+    func testSessionCopyDirectoryIntoAnAncestorProceedsWhenTheSourceLacksItsOwnName() async throws {
+        let transport = InMemoryTransport(inbound: try framed([
+            try smb2StatusResponse(status: SMB2Status.objectNameNotFound, command: SMB2Commands.create, messageId: 0, treeId: 0x3344),
+            try smb2CreateResponse(fileId: hexBytes("00000000000000000000000000000061"), messageId: 1, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.objectNameCollision, command: SMB2Commands.create, messageId: 2, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 3, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 4, treeId: 0x3344)
+        ]), mode: .eofWhenDrained)
+        let session = copyTestSession(transport)
+
+        try await session.copyDirectory(treeId: 0x3344, fromPath: "a\\b", toPath: "a", overwrite: true)
+
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(try requests.prefix(3).map(createRequestName), ["a\\b\\b", "a\\b", "a"])
+    }
+
+    /// Without `overwrite` the destination mkdir stops the copy before any file is written, so there is nothing to check.
+    func testSessionCopyDirectoryIntoAnAncestorWithoutOverwriteSendsNoExistenceCheck() async throws {
+        let transport = InMemoryTransport(inbound: try framed([
+            try smb2CreateResponse(fileId: hexBytes("00000000000000000000000000000071"), messageId: 0, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.objectNameCollision, command: SMB2Commands.create, messageId: 1, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 2, treeId: 0x3344)
+        ]), mode: .eofWhenDrained)
+        let session = copyTestSession(transport)
+
+        do {
+            try await session.copyDirectory(treeId: 0x3344, fromPath: "a\\b", toPath: "a", overwrite: false)
+            XCTFail("expected the name collision of the destination")
+        } catch SMBError.nameCollision {
+        }
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(try createRequestName(requests.first ?? []), "a\\b")
+    }
+
+    private func copyTestSession(_ transport: InMemoryTransport) -> SMBSession {
+        SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
+        )
+    }
+
+    private func createRequestName(_ request: [UInt8]) throws -> String {
+        guard request.count >= 112 else { throw SMBCodecError.truncated }
+        let offset = Int(request[108]) | Int(request[109]) << 8
+        let length = Int(request[110]) | Int(request[111]) << 8
+        guard offset + length <= request.count else { throw SMBCodecError.truncated }
+        let units = stride(from: offset, to: offset + length, by: 2).map { UInt16(request[$0]) | UInt16(request[$0 + 1]) << 8 }
+        return String(decoding: units, as: UTF16.self)
+    }
 }

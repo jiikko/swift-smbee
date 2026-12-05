@@ -78,6 +78,18 @@ final class SMBPathAndURLTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertNoThrow(try SMBPath.validateDirectoryCopyTarget(fromPath: "a", toPath: "b\\a"))
     }
 
+    /// The copy into an ancestor writes into the source exactly when the source contains its own relative path (issue 250).
+    func testAncestorCopyOverlapPathIsTheSourceJoinedWithItsRelativePath() throws {
+        XCTAssertEqual(try SMBPath.ancestorCopyOverlapPath(fromPath: "a\\b", toPath: "a"), "a\\b\\b")
+        XCTAssertEqual(try SMBPath.ancestorCopyOverlapPath(fromPath: "a\\b\\c", toPath: "a"), "a\\b\\c\\b\\c")
+        XCTAssertEqual(try SMBPath.ancestorCopyOverlapPath(fromPath: "b", toPath: ""), "b\\b", "the share root is every path's ancestor")
+        XCTAssertEqual(try SMBPath.ancestorCopyOverlapPath(fromPath: "A\\B", toPath: "a"), "A\\B\\B", "compared folded, spelled as the source")
+        XCTAssertNil(try SMBPath.ancestorCopyOverlapPath(fromPath: "a", toPath: "ab"))
+        XCTAssertNil(try SMBPath.ancestorCopyOverlapPath(fromPath: "a", toPath: "b\\a"))
+        XCTAssertNil(try SMBPath.ancestorCopyOverlapPath(fromPath: "ab\\c", toPath: "a"), "a component prefix, not a string prefix")
+        XCTAssertNil(try SMBPath.ancestorCopyOverlapPath(fromPath: "a", toPath: "a\\b"))
+    }
+
     func testSMBPathRecursionDepthCap() throws {
         XCTAssertNoThrow(try SMBPath.validateRecursionDepth(0))
         XCTAssertNoThrow(try SMBPath.validateRecursionDepth(SMBPath.maxRecursionDepth))

@@ -94,6 +94,22 @@ public struct SMBPath: Equatable, Sendable {
         }
     }
 
+    /// When a directory is copied into one of its ancestors (`a\b` into `a`), the copy of the child at the source's own
+    /// relative path `r` (`b`) writes into the source itself, before the source's files are read: with `overwrite`, files
+    /// the copy has not read yet are replaced (issue 250, measured on Samba). Returns `source\r`, the path whose existence
+    /// decides it, or nil when the destination is not an ancestor. Folds case and Unicode normalization like the checks above.
+    static func ancestorCopyOverlapPath(fromPath: String, toPath: String) throws -> String? {
+        let source = try normalize(fromPath)
+        let destination = try normalize(toPath)
+        let foldedSource = canonicalComparisonComponents(source)
+        let foldedDestination = canonicalComparisonComponents(destination)
+        guard foldedSource.count > foldedDestination.count, foldedSource.starts(with: foldedDestination) else {
+            return nil
+        }
+        let relative = SMBPathSeparator.split(source, kind: .backslash).dropFirst(foldedDestination.count)
+        return try join(source, relative.joined(separator: "\\"))
+    }
+
     /// With `overwrite` the destination CREATE uses OVERWRITE_IF and the source is opened with full share access, so copying a
     /// file onto itself truncates the source to zero length before it is read (issue 159, measured on Samba, also for a path
     /// that differs only in case). Without `overwrite` the destination CREATE fails with a name collision and nothing is lost.

@@ -253,6 +253,21 @@ extension SMBSession {
         return chunks
     }
 
+    /// Refuses a copy into an ancestor of the source when the source contains its own relative path (issue 250): that copy
+    /// writes into the source before reading it. Only the root call checks: every write target inside the source starts with
+    /// that path, so a source without it never overlaps. Another client creating it during the copy is not covered.
+    private func refuseCopyThatOverwritesTheSource(treeId: UInt32, fromPath: String, toPath: String) async throws {
+        guard let overlap = try SMBPath.ancestorCopyOverlapPath(fromPath: fromPath, toPath: toPath) else { return }
+        let fileId: [UInt8]
+        do {
+            fileId = try await createForMetadata(treeId: treeId, path: overlap)
+        } catch SMBError.notFound {
+            return
+        }
+        await bestEffortClose(treeId: treeId, fileId: fileId)
+        throw SMBError.invalidRecursion("destination is an ancestor of the source and the source contains \(overlap): the copy would overwrite source files before reading them")
+    }
+
     func copyDirectory(
         treeId: UInt32,
         fromPath: String,
@@ -273,6 +288,9 @@ extension SMBSession {
         try Task.checkCancellation()
         try SMBPath.validateRecursionDepth(depth)
         try SMBPath.validateDirectoryCopyTarget(fromPath: fromPath, toPath: toPath)
+        if depth == 0, overwrite {
+            try await refuseCopyThatOverwritesTheSource(treeId: treeId, fromPath: fromPath, toPath: toPath)
+        }
         let sourceFileId = try await create(treeId: treeId, path: fromPath, directory: true)
         do {
             if dryRun {

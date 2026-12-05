@@ -54,7 +54,29 @@ container の ubuntu:24.04 の distro Samba (smb302-encrypted-required) に、�
 案 B: `overwrite: true` のときだけ、`copyFile` の頭 (最初の CREATE の前) で同じパス (大小を無視して比べる) を断る。`overwrite: false` は今も名前の衝突で止まるので触らない。
 8.3 の短い名前や hard link のように、パスが違って実体が同じ組は防げない (この決定で受け入れた)。
 
+## 修正 (2026-12-06)
+
+- `SMBPath.validateFileCopyTarget(fromPath:toPath:overwrite:)` を足し、`SMBSession.copyFile` の頭 (最初の CREATE の前) で呼ぶ。`overwrite: true` のときだけ、
+  directory の copy と同じ `canonicalComparisonComponents` (大小と Unicode の正規化を畳む) で比べ、同じなら `SMBCodecError.invalidValue("copy destination is the source file")` を投げる。
+  入口 (`SMBClient.copy` 2 つ・`SMBee.copy` 2 つ・`SMBClientSession.copy`・`smbcli cp`・`copyDirectory` の子) は全部 `copyFile` を通る
+- 公開の copy の doc 5 つに Throws を書いた
+- unit (`SMBSessionCopyTests`): 同じパスと大小・区切りだけが違うパスは要求を 1 本も送らずに断る・別の directory の同じ名前は断らない (`cp -r --replace` の子の形)・`overwrite: false` は断らずサーバの名前の衝突に任せる
+- E2E (`testOverwritingCopyOntoTheSourceIsRefusedAndKeepsTheSource`、smb302-encrypted-required の `required_test`): 同じパスと大小違いを断り、コピー元が残る。`overwrite: false` は `nameCollision` で止まり、コピー元が残る
+- 変異で red を確認: 検査の呼び出しを外す・大小の畳みを外す (`normalize` の文字列で比べる)・`guard overwrite` を外す・ファイル名だけを比べる (`.last`)
+
+### 反証レビュー (opus、実装) の扱い
+
+- 採った: 別の directory の同じ名前を断らないことの対照が無く、ファイル名だけを比べる変異が緑のまま通った (P2。unit を足し、変異で red を確認)・doc の「ignoring case」は Unicode の正規化も畳むことを言っていない (P3)・
+  検出しない別名の一覧に symlink と `::$DATA` が無い (P3)・E2E が `overwrite: false` の同じパスを確かめていない (P3)・E2E の catch が直す前の失敗 (`short SMB copy`) も受け止める (P3。message を照合する)
+- 記録 (実測で再現しなかった): 既定の stream の別名 `x.txt::$DATA` と、ドットの無い ı (U+0131) が検査を素通りする (P2)。2026-12-06 に container の Samba で当てた結果、
+  `::$DATA` / `::$data` は `OBJECT_NAME_INVALID` で断られ (この profile は stream を扱わない)、`ınfo.txt` は別のファイルとして作られた。どちらもコピー元は残った。
+  NTFS の Windows のサーバでは `::$DATA` が本体の stream なので切り詰めるはず (未実測)。再提起するなら、Windows か stream を有効にした Samba (`vfs objects = streams_xattr`) で `copy(x.txt → x.txt::$DATA, overwrite: true)` のコピー元の長さを採ってから
+- 記録 (受け入れ): error の型が `SMBCodecError.invalidValue` で、直す前の途中の失敗 (`short SMB copy`) と case が同じ (message で見分ける)。パスの検査の誤りを invalidValue にする慣習 (`normalize`・share 名) に合わせた。
+  `overwrite: true` で `toPath` が不正かつコピー元が無いとき、以前の `notFound` (終了コード 4) が `invalidValue` (1) になる
+- 別の issue に切り出す: 祖先への directory の copy (`copyDirectory(from: "a\\b", to: "a", overwrite: true)`) は、まだ読んでいないコピー元のファイルを OVERWRITE_IF で上書きしうる (P2 の参考。この差分の前からある)
+
 ## 進捗
 
 - [x] E2E での再現 (2026-12-06。上の実測)
-- [ ] 案を選んで直す
+- [x] 案を選んで直す (fix(session): overwrite の copy で同じファイルへの copy を断る (issue 159))
+- [ ] push と verify-agent-push

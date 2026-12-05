@@ -27,6 +27,7 @@ extension SMBSession {
     }
 
     func copyFile(treeId: UInt32, fromPath: String, toPath: String, overwrite: Bool) async throws {
+        try SMBPath.validateFileCopyTarget(fromPath: fromPath, toPath: toPath, overwrite: overwrite)
         let sourceFileId = try await create(treeId: treeId, request: .read(path: fromPath, directory: false))
         do {
             let stat = try await queryInfo(treeId: treeId, fileId: sourceFileId)

@@ -94,6 +94,20 @@ public struct SMBPath: Equatable, Sendable {
         }
     }
 
+    /// With `overwrite` the destination CREATE uses OVERWRITE_IF and the source is opened with full share access, so copying a
+    /// file onto itself truncates the source to zero length before it is read (issue 159, measured on Samba, also for a path
+    /// that differs only in case). Without `overwrite` the destination CREATE fails with a name collision and nothing is lost.
+    /// Names that differ but reach the same file (8.3 short names, hard links, symlinks the server follows, the `::$DATA`
+    /// stream name on servers that accept it) are not detected: issue 159 accepted this instead of opening the source
+    /// deny-write, which would refuse to copy a file another client is writing. The comparison folds case and Unicode
+    /// normalization like the directory check, so it also refuses some pairs a case-sensitive server keeps apart.
+    static func validateFileCopyTarget(fromPath: String, toPath: String, overwrite: Bool) throws {
+        guard overwrite else { return }
+        guard canonicalComparisonComponents(try normalize(fromPath)) != canonicalComparisonComponents(try normalize(toPath)) else {
+            throw SMBCodecError.invalidValue("copy destination is the source file")
+        }
+    }
+
     /// A recursive delete of the share root would empty the whole share: the shape of
     /// `smbcli rm -r smb://host/share` with a forgotten or empty path (issue 157).
     static func validateRecursiveDeleteTarget(_ path: String) throws {

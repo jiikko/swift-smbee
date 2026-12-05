@@ -2178,6 +2178,8 @@ public enum SMBClient {
     }
 
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    /// - Throws: ``SMBCodecError/invalidValue(_:)`` when `overwrite` is true and `toPath` names `fromPath` (compared ignoring case and Unicode normalization),
+    ///   before the source is opened: the overwriting open would truncate the source before it is read.
     public static func copy(
         host: String,
         port: UInt16 = 445,
@@ -2194,6 +2196,8 @@ public enum SMBClient {
         }
     }
 
+    /// - Throws: ``SMBCodecError/invalidValue(_:)`` when `overwrite` is true and `toPath` names `fromPath` (compared ignoring case and Unicode normalization),
+    ///   before the source is opened: the overwriting open would truncate the source before it is read.
     public static func copy(
         host: String,
         port: UInt16 = 445,

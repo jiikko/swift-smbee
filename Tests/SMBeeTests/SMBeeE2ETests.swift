@@ -969,6 +969,39 @@ final class SMBeeE2ETests: SMBeeTestCase {
         await session.close()
     }
 
+    /// Before issue 159 an overwriting copy onto the same file (or onto a name that Samba matches case-insensitively)
+    /// truncated the source to zero length and then failed with "short SMB copy".
+    func testOverwritingCopyOntoTheSourceIsRefusedAndKeepsTheSource() async throws {
+        let target = try requireE2EProfile("smb302-encrypted-required")
+        let session = try await SMBee.connect(host: target.host, port: target.port, credential: target.credential, share: target.share)
+        let root = "smbee-e2e-copy-self-\(UUID().uuidString)"
+        let payload = Array("copy onto itself\n".utf8)
+        try await session.makeDirectory(path: root)
+        let sourcePath = "\(root)\\source.txt"
+        try await session.upload(path: sourcePath, data: payload)
+
+        for destination in [sourcePath, "\(root)\\SOURCE.TXT"] {
+            do {
+                try await session.copy(fromPath: sourcePath, toPath: destination, overwrite: true)
+                XCTFail("expected the copy onto \(destination) to be refused")
+            } catch SMBCodecError.invalidValue(let message) {
+                XCTAssertEqual(message, "copy destination is the source file", destination)
+            }
+            let source = try await session.read(path: sourcePath)
+            XCTAssertEqual(source, payload, "source after the copy onto \(destination)")
+        }
+        // Without overwrite the server's name collision stops the copy before anything is written.
+        do {
+            try await session.copy(fromPath: sourcePath, toPath: sourcePath, overwrite: false)
+            XCTFail("expected a name collision without overwrite")
+        } catch SMBError.nameCollision {}
+        let source = try await session.read(path: sourcePath)
+        XCTAssertEqual(source, payload, "source after the copy onto itself without overwrite")
+
+        try await session.delete(path: root, directory: true, recursive: true)
+        await session.close()
+    }
+
     /// The server negotiates MaxTransactSize = 32 KiB (`smb2 max trans = 32768`). Samba refuses a larger output buffer
     /// with INVALID_PARAMETER, so listing, stat, the security query and a change watch all have to fit it (issue 179).
     func testOperationsFitASmallNegotiatedMaxTransactSize() async throws {

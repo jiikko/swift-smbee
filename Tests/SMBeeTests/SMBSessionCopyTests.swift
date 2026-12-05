@@ -394,6 +394,83 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         }
     }
 
+    func testSessionCopyFileWithOverwriteRefusesTheSourceAsDestinationBeforeAnyRequest() async throws {
+        for (fromPath, toPath) in [("source.txt", "source.txt"), ("dir\\source.txt", "DIR/Source.TXT")] {
+            let transport = InMemoryTransport(inbound: [])
+            let session = SMBSession(
+                host: "server",
+                port: 445,
+                credential: SMBCredential(username: "user", password: "pass"),
+                transport: SMBResponseSigningTransport(transport),
+                signingKey: testSessionSigningKey
+            )
+
+            do {
+                try await session.copyFile(treeId: 0x3344, fromPath: fromPath, toPath: toPath, overwrite: true)
+                XCTFail("expected the copy of \(fromPath) onto \(toPath) to be refused")
+            } catch SMBCodecError.invalidValue(let message) {
+                XCTAssertEqual(message, "copy destination is the source file")
+            } catch {
+                XCTFail("expected invalidValue for \(fromPath) onto \(toPath), got \(error)")
+            }
+            XCTAssertTrue(transport.outbound.isEmpty, "\(fromPath) onto \(toPath)")
+        }
+    }
+
+    /// The children of `cp -r --replace` have the same file name in another directory: only the whole path may decide.
+    func testSessionCopyFileWithOverwriteCopiesTheSameNameIntoAnotherDirectory() async throws {
+        let sourceFileId = hexBytes("00112233445566778899aabbccddeeff")
+        let destinationFileId = hexBytes("ffeeddccbbaa99887766554433221100")
+        let inbound = try framed([
+            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344),
+            try smb2QueryInfoResponse(size: 0, messageId: 1, treeId: 0x3344),
+            try smb2CreateResponse(fileId: destinationFileId, messageId: 2, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 3, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 4, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 5, treeId: 0x3344)
+        ])
+        let transport = InMemoryTransport(inbound: inbound)
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
+        )
+
+        try await session.copyFile(treeId: 0x3344, fromPath: "a\\x.txt", toPath: "b\\x.txt", overwrite: true)
+
+        XCTAssertEqual(try unframed(transport.outbound).count, 6)
+    }
+
+    /// Without overwrite the destination CREATE fails with a name collision, which loses nothing, so the copy is not refused.
+    func testSessionCopyFileWithoutOverwriteLeavesTheSourceAsDestinationToTheServer() async throws {
+        let sourceFileId = hexBytes("00112233445566778899aabbccddeeff")
+        let inbound = try framed([
+            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344),
+            try smb2QueryInfoResponse(size: 5, messageId: 1, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.objectNameCollision, command: SMB2Commands.create, messageId: 2, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 3, treeId: 0x3344)
+        ])
+        let transport = InMemoryTransport(inbound: inbound)
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
+        )
+
+        do {
+            try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "source.txt", overwrite: false)
+            XCTFail("expected nameCollision")
+        } catch SMBError.nameCollision {
+            XCTAssertEqual(try unframed(transport.outbound).count, 4)
+        } catch {
+            XCTFail("expected nameCollision, got \(error)")
+        }
+    }
+
     func testSessionCopyDirectoryRecursivelyCopiesEntries() async throws {
         let sourceRootId = hexBytes("00000000000000000000000000000001")
         let destinationRootId = hexBytes("00000000000000000000000000000002")

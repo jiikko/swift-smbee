@@ -260,6 +260,9 @@ jobs:
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7
+      - name: Test the registration check
+        timeout-minutes: 5
+        run: bin/ci/test-check-test-discovery
       - name: Read Swift version
         id: swift-version
         run: echo "image=swift:$(tr -d '[:space:]' < .swift-version)" >> "$GITHUB_OUTPUT"

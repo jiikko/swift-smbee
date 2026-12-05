@@ -4,58 +4,88 @@ set -euo pipefail
 TEST_ROOT="${TEST_ROOT:-Tests/SMBeeTests}"
 MIN_DISCOVERED_TESTS="${MIN_DISCOVERED_TESTS:-1}"
 LIST_FILE="${LIST_FILE:-.build/discovered-tests.txt}"
+# LIST_INPUT names an existing `swift test --list-tests` output to check instead of running swift
+# (bin/ci/test-check-test-discovery feeds fixtures through it).
+LIST_INPUT="${LIST_INPUT:-}"
 
 if [[ ! -d "$TEST_ROOT" ]]; then
   echo "TEST_DISCOVERY_ERROR test root not found: $TEST_ROOT" >&2
   exit 1
 fi
 
-mkdir -p "$(dirname "$LIST_FILE")"
-
-echo "TEST_DISCOVERY_INFO command=swift test --list-tests"
-swift test --list-tests | tee "$LIST_FILE"
+if [[ -n "$LIST_INPUT" ]]; then
+  if [[ ! -f "$LIST_INPUT" ]]; then
+    echo "TEST_DISCOVERY_ERROR list input not found: $LIST_INPUT" >&2
+    exit 1
+  fi
+  LIST_FILE="$LIST_INPUT"
+  echo "TEST_DISCOVERY_INFO list=$LIST_INPUT"
+else
+  mkdir -p "$(dirname "$LIST_FILE")"
+  echo "TEST_DISCOVERY_INFO command=swift test --list-tests"
+  swift test --list-tests | tee "$LIST_FILE"
+fi
 
 # SwiftPM has used slightly different separators across XCTest / toolchain versions:
 #   Module.Class/testMethod
 #   Module.Class.testMethod
 # Keep the parser tolerant and only treat lines under SMBeeTests as discovered tests.
-discovered_count=$(grep -E '(^|[[:space:]])SMBeeTests[./][A-Za-z0-9_]+[./][A-Za-z0-9_]+' "$LIST_FILE" | wc -l | tr -d '[:space:]')
+# grep -c exits 1 when nothing matches; under pipefail the old `grep | wc -l` ended the script there
+# without an error line.
+discovered_count=$(grep -cE '(^|[[:space:]])SMBeeTests[./][A-Za-z0-9_]+[./][A-Za-z0-9_]+' "$LIST_FILE" || true)
 
-# Source-side XCTest discovery lower bound. This intentionally counts only XCTest-style
-# `func test...()` methods because the package currently uses XCTest, not swift-testing.
+# Source side, read per *Tests.swift file: the XCTest-style `func test...()` methods and the test
+# classes. The package uses XCTest, not swift-testing.
 #
-# Test methods inside `#if ... #endif` blocks (e.g. `#if canImport(Network)` macOS-only
-# NWConnectionTransport tests) are NOT compiled on every platform, so they must be excluded
-# from the lower bound: on Linux they are compiled out and are never discovered, which would
-# otherwise produce a false "discovered < source" failure. Counting only unconditional test
-# methods yields a lower bound that always holds on every platform while still catching a
-# newly added *unconditional* test method that fails to be discovered.
-source_test_count=$(find "$TEST_ROOT" -name '*Tests.swift' -print0 \
-  | xargs -0 cat \
-  | awk '
-      /^[[:space:]]*#[[:space:]]*if/    { depth++; next }
-      /^[[:space:]]*#[[:space:]]*endif/ { if (depth > 0) depth--; next }
-      depth == 0 && /^[[:space:]]*(public[[:space:]]+|internal[[:space:]]+|private[[:space:]]+)?func[[:space:]]+test[A-Za-z0-9_]*[[:space:]]*\(/ { count++ }
-      END { print count + 0 }')
-
-# Every unconditional XCTestCase class in a *Tests.swift file should appear at least once in
-# --list-tests. This catches newly added files/classes that compile but are not discovered by
-# SwiftPM/XCTest. Classes inside `#if ... #endif` (e.g. the macOS-only NWConnectionTransport
-# tests) are excluded by the same depth rule as the method lower bound above; otherwise Linux
-# reports them as missing although they are correctly compiled out.
-mapfile -t source_test_classes < <(
+# Test methods and classes inside `#if ... #endif` blocks (e.g. `#if canImport(Network)` macOS-only
+# NWConnectionTransport tests) are NOT compiled on every platform, so they are excluded: on Linux
+# they are compiled out and never discovered, which would otherwise produce a false
+# "discovered < source" failure. Counting only unconditional methods yields a lower bound that
+# holds on every platform while still catching a newly added *unconditional* test method that
+# fails to be discovered, and every unconditional class should appear at least once in
+# --list-tests.
+#
+# A test class is one whose declaration names a base from TEST_CLASS_BASES. Test classes inherit
+# SMBeeTestCase (.swiftlint.yml no_direct_xctestcase_subclass); before issue 197 only XCTestCase was
+# matched, so all but one class fell outside the class check. A file with unconditional test
+# methods but no class matched this way fails, so a new intermediate base class cannot drop its
+# classes out of the check unnoticed.
+TEST_CLASS_BASES='XCTestCase|SMBeeTestCase'
+mapfile -t source_scan < <(
   find "$TEST_ROOT" -name '*Tests.swift' -print0 \
-    | xargs -0 -n1 awk '
+    | xargs -0 -n1 awk -v bases="$TEST_CLASS_BASES" '
+        BEGIN { class_re = "^[[:space:]]*(final[[:space:]]+)?class[[:space:]]+[A-Za-z0-9_]+[[:space:]]*:([^{]*[^A-Za-z0-9_])?(" bases ")([^A-Za-z0-9_]|$)" }
         /^[[:space:]]*#[[:space:]]*if/    { depth++; next }
         /^[[:space:]]*#[[:space:]]*endif/ { if (depth > 0) depth--; next }
-        depth == 0 && /^[[:space:]]*(final[[:space:]]+)?class[[:space:]]+[A-Za-z0-9_]+[[:space:]]*:[^{]*XCTestCase/ {
+        depth == 0 && /^[[:space:]]*(public[[:space:]]+|internal[[:space:]]+|private[[:space:]]+)?func[[:space:]]+test[A-Za-z0-9_]*[[:space:]]*\(/ { methods++ }
+        depth == 0 && $0 ~ class_re {
           line = $0
           sub(/^.*class[[:space:]]+/, "", line)
           sub(/[[:space:]]*:.*$/, "", line)
-          print line
-        }' \
-    | sort -u
+          print "CLASS\t" line
+          classes++
+        }
+        END { print "FILE\t" FILENAME "\t" (methods + 0) "\t" (classes + 0) }'
 )
+
+source_test_count=0
+source_test_classes=()
+files_without_test_class=()
+for entry in "${source_scan[@]}"; do
+  IFS=$'\t' read -r kind first second third <<<"$entry"
+  case "$kind" in
+    CLASS) source_test_classes+=("$first") ;;
+    FILE)
+      source_test_count=$((source_test_count + second))
+      if (( second > 0 && third == 0 )); then
+        files_without_test_class+=("$first")
+      fi
+      ;;
+  esac
+done
+if (( ${#source_test_classes[@]} > 0 )); then
+  mapfile -t source_test_classes < <(printf '%s\n' "${source_test_classes[@]}" | sort -u)
+fi
 
 missing_classes=()
 for class_name in "${source_test_classes[@]}"; do
@@ -78,8 +108,20 @@ if (( discovered_count < source_test_count )); then
   exit 1
 fi
 
+if (( ${#source_test_classes[@]} == 0 )); then
+  echo "TEST_DISCOVERY_ERROR no test class (base ${TEST_CLASS_BASES}) found under ${TEST_ROOT}" >&2
+  exit 1
+fi
+
+if (( ${#files_without_test_class[@]} > 0 )); then
+  printf 'TEST_DISCOVERY_ERROR files with test methods but no class inheriting %s:' "$TEST_CLASS_BASES" >&2
+  printf ' %s' "${files_without_test_class[@]}" >&2
+  printf '\n' >&2
+  exit 1
+fi
+
 if (( ${#missing_classes[@]} > 0 )); then
-  printf 'TEST_DISCOVERY_ERROR missing XCTestCase classes in --list-tests:' >&2
+  printf 'TEST_DISCOVERY_ERROR missing test classes in --list-tests:' >&2
   printf ' %s' "${missing_classes[@]}" >&2
   printf '\n' >&2
   exit 1

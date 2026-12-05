@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Regression tests for scripts/check-test-discovery.sh (issue 197). Each scenario writes a test tree and a
+# `swift test --list-tests` output, runs the check through LIST_INPUT, and checks the rc and the reported line.
+set -euo pipefail
+unset CDPATH
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CHECK="${SCRIPT_DIR}/../../scripts/check-test-discovery.sh"
+
+temporary="$(mktemp -d)"
+trap 'rm -rf "${temporary}"' EXIT
+scenarios=0
+
+# expect <name> <rc> <fragment> : runs the check on ${temporary}/<name>/Tests with ${temporary}/<name>/list.txt.
+# The fragment is looked for in stderr when rc is 1 and in stdout when rc is 0.
+expect() {
+  local name="$1" want_rc="$2" fragment="$3" rc=0 stream
+  scenarios=$((scenarios + 1))
+  TEST_ROOT="${temporary}/${name}/Tests" LIST_INPUT="${temporary}/${name}/list.txt" \
+    bash "${CHECK}" >"${temporary}/${name}.out" 2>"${temporary}/${name}.err" || rc=$?
+  if [[ "${rc}" != "${want_rc}" ]]; then
+    echo "FAILED ${name}: rc=${rc}, want ${want_rc}" >&2
+    cat "${temporary}/${name}.out" "${temporary}/${name}.err" >&2
+    exit 1
+  fi
+  stream="${temporary}/${name}.err"
+  [[ "${want_rc}" == 0 ]] && stream="${temporary}/${name}.out"
+  if ! grep -Fq -- "${fragment}" "${stream}"; then
+    echo "FAILED ${name}: output lacks ${fragment}" >&2
+    cat "${temporary}/${name}.out" "${temporary}/${name}.err" >&2
+    exit 1
+  fi
+  echo "scenario: ${name}"
+}
+
+# source <scenario> <file name> : writes stdin as a test source file of the scenario.
+source_file() {
+  mkdir -p "${temporary}/$1/Tests"
+  cat > "${temporary}/$1/Tests/$2"
+}
+
+# list <scenario> : writes stdin as the scenario's --list-tests output.
+list() {
+  mkdir -p "${temporary}/$1"
+  cat > "${temporary}/$1/list.txt"
+}
+
+# base_tree <scenario> : a class on SMBeeTestCase with two methods and one on XCTestCase with one method.
+base_tree() {
+  source_file "$1" AlphaTests.swift <<'SWIFT'
+final class AlphaTests: SMBeeTestCase, SMBeeTestHelpers {
+    func testOne() {}
+    func testTwo() async throws {}
+}
+SWIFT
+  source_file "$1" BetaTests.swift <<'SWIFT'
+final class BetaTests: XCTestCase {
+    func testThree() {}
+}
+#if canImport(Network)
+final class NetworkOnlyTests: SMBeeTestCase {
+    func testOnlyOnApple() {}
+}
+#endif
+SWIFT
+}
+
+base_tree complete
+list complete <<'LIST'
+SMBeeTests.AlphaTests/testOne
+SMBeeTests.AlphaTests/testTwo
+SMBeeTests.BetaTests/testThree
+LIST
+expect complete 0 "TEST_DISCOVERY_OK discovered=3 source_lower_bound=3 classes=2"
+
+# The shape issue 197 found: a class on SMBeeTestCase is gone from the list, but the other methods keep the
+# count at the lower bound.
+base_tree missing-smbee-class
+list missing-smbee-class <<'LIST'
+SMBeeTests.BetaTests/testThree
+SMBeeTests.BetaTests/testExtra1
+SMBeeTests.BetaTests/testExtra2
+LIST
+expect missing-smbee-class 1 "missing test classes in --list-tests: AlphaTests"
+
+base_tree missing-method
+list missing-method <<'LIST'
+SMBeeTests.AlphaTests/testOne
+SMBeeTests.BetaTests/testThree
+LIST
+expect missing-method 1 "discovered test count 2 is below source XCTest method count 3"
+
+# A class on a base the check does not know would leave the class check without saying so.
+base_tree unknown-base
+source_file unknown-base GammaTests.swift <<'SWIFT'
+final class GammaTests: SomeNewBaseTestCase {
+    func testFour() {}
+}
+SWIFT
+list unknown-base <<'LIST'
+SMBeeTests.AlphaTests/testOne
+SMBeeTests.AlphaTests/testTwo
+SMBeeTests.BetaTests/testThree
+SMBeeTests.GammaTests/testFour
+LIST
+expect unknown-base 1 "files with test methods but no class inheriting XCTestCase|SMBeeTestCase:"
+
+base_tree empty-list
+list empty-list < /dev/null
+expect empty-list 1 "discovered test count 0 is below MIN_DISCOVERED_TESTS=1"
+
+echo "test-check-test-discovery: ${scenarios} scenarios passed"

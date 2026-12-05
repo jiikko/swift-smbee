@@ -137,6 +137,10 @@ E2E ハーネスの流れ（XCTest から driver 経由 ⓥ）:
   `bash -e` で起こすので、`swift test` の失敗が `tee` の終了コード 0 で消える）。`set +e` と `${PIPESTATUS[0]}` で取り出す step にも書く
   （`${PIPESTATUS[0]}` は直前の pipe しか守らず、後ろの `if ! grep … | tee -a …` は pipefail が無いと常に成功する）。
   `bin/ci/check-workflow-tee-status` が `test.yml` の `workflow-tee-status` job で落とす（issue 196。fixture のテストは `bin/ci/test-workflow-tee-status`）。
+- テストクラスを新しい基底クラスに載せる（`SMBeeTestCase` を継承しない中間の基底を足す）なら、`scripts/check-test-discovery.sh` の
+  `TEST_CLASS_BASES` に足す。足さないと、そのクラスのファイルは「テストメソッドがあるのにテストクラスが無い」で
+  `test.yml` の `test-registration-coverage` job が落ちる（issue 197）。スクリプトを変えたら `bin/ci/test-check-test-discovery`
+  （一覧を `LIST_INPUT` で渡す fixture のテスト。同じ job の最初の step）を回す。
 
 ### ローカル実行 — Apple container / macOS
 

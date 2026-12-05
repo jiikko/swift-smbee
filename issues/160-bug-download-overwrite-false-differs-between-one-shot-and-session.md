@@ -31,7 +31,11 @@ session の download を `overwrite: false` で呼び、転送の間に別のプ
 - [x] 仕上げの関数を 1 つにする
 - [x] テスト
 - [x] push と verify-agent-push (a420120 で rc=0。Test・E2E・Performance)
-- [ ] ディレクトリの download (`atomic: true`) で `overwrite: false` の拒否を見るテストを足し、呼び出しに `overwrite: true` を渡す変異で red を確かめる (反証レビューの指摘。リセット後に着手)
+- [x] ディレクトリの download (`atomic: true`) で `overwrite: false` の拒否を見るテストを足し、呼び出しに `overwrite: true` を渡す変異で red を確かめる (反証レビューの指摘)。
+  commit `test: atomic のディレクトリの download も overwrite: false なら既にある宛先を残す (issue 160)`: `testDownloadDirectoryAtomicWithoutOverwriteKeepsExistingDestination`。
+  変異 (`downloadDirectory` の `smbInstallDownloadedItem` に `overwrite: true`) は最初の XCTFail で red。成功のテストの台本は `twoFileDirectoryDownloadTransports` に寄せた。
+  反証レビュー (opus) は壊せなかった (`downloadDirectory` には staging の前の存在の検査が無いので、error は仕上げの関数からしか出ない)。記録: 2 本のファイルの transport が使い切られたことは見ていない
+- [ ] 872cc60 の verify-agent-push
 
 ## 結果 (2026-12-05)
 

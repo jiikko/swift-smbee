@@ -6,7 +6,7 @@
 ## 概要
 
 broken-code 監査 (2026-12-05。forge Minimum+) の発見 (architecture-reviewer が挙げ、swift-language-expert が grep で確かめた。重要度は medium / low に割れた)。
-**該当するサーバがあるかは未確認** (Samba は指定しなければ 8 MiB)。
+Samba で `smb2 max trans = 65536` にすると QUERY_DIRECTORY が断られることを実測した (下の「実測」。Samba は指定しなければ 8 MiB)。
 
 `SMBSession` は NEGOTIATE 応答の `maxReadSize` / `maxWriteSize` を控えて READ / WRITE の長さを絞るが、`maxTransactSize` は控えていない
 (`grep -n maxTransactSize Sources` は `SMBNegotiate.swift` の decode と、表示用の `SMBCLIOutput.swift`・`smbcli probe` だけ。main が確かめた)。
@@ -28,6 +28,18 @@ broken-code 監査 (2026-12-05。forge Minimum+) の発見 (architecture-reviewe
   QUERY_DIRECTORY・QUERY_INFO・IOCTL の MaxOutputResponse・CHANGE_NOTIFY の長さが同じ関数を通って絞られる形にする
 - 131 の L5 (chunk の上限の定数の置き場が read と write で非対称) と同じ場所を触るので、一緒に閉じる
 - 先に、Samba の `smb2 max trans = 65536` の profile で QUERY_DIRECTORY の応答を 1 回採る (断るか・切るか)。切るだけなら重要度は low に下げ、修正は仕様への準拠として入れる
+
+## 実測 (2026-12-05)
+
+`test/e2e/smb/smb302-encrypted-required.conf` に `smb2 max trans = 65536` を足した Samba (container の ubuntu:24.04 の distro Samba) に、
+`SMBeeE2ETests.testAuthenticatedTreeConnectAndListShowsKnownFile` を当てた (origin/master 082e915 の上)。
+
+- SMBee は `unsupported(status: 3221225485 (0xC000000D STATUS_INVALID_PARAMETER), operation: "QUERY_DIRECTORY")` で失敗した
+- Samba の log: `smbd_smb2_query_directory_send: client ignored max trans:source3/smbd/smb2_query_directory.c:330: 0x0003FFF8: 0x00010000` の直後に
+  `NT_STATUS_INVALID_PARAMETER`。送った OutputBufferLength は 262136 (256 KiB - 8)、交渉した MaxTransactSize は 65536
+- サーバは自分の上限で切らずに断る。`MaxTransactSize` が 256 KiB より小さいサーバでは `list`・再帰の転送・`delete -r` が全部使えない。重要度は medium のまま
+- 同じテストは指定しない profile (8 MiB) では CI の E2E で通っている。64 KiB の IOCTL / QUERY_INFO は、この設定では上限ちょうどなので断られない (65536 未満を Samba が受け付けるかは未実測)
+- 再現: 上の conf の `smb encrypt = required` の次に `smb2 max trans = 65536` を足して起こし、同じテストを当てる。修正では、この設定を `test/e2e/smb/` の profile として足し、E2E で残す
 
 ## テスト
 

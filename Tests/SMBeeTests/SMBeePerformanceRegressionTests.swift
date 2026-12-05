@@ -303,9 +303,10 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
 final class SMBeeResourcePerformanceTests: SMBeeTestCase {
     private let measuredRuns = 5
     private let payloadSize = 8 * 1024 * 1024
-    // 80 keeps a read sample above the 100 ms timing floor after the debug logger stopped
-    // rebuilding ProcessInfo.environment per packet (20 iterations took ~77 ms on the CI runner).
-    private let readIterationsPerSample = 80
+    // The responses are signed as a server signs its response to a signed request, so every
+    // iteration also verifies 8 MiB of READ responses. 40 keeps a read sample well above the
+    // 100 ms timing floor (docs/performance-resource-baseline.md, 2026-12-05).
+    private let readIterationsPerSample = 40
     private let writeIterationsPerSample = 14
     private let treeId: UInt32 = 0x3344
     private let fileId = Array(UInt8(0)..<UInt8(16))
@@ -506,7 +507,7 @@ final class SMBeeResourcePerformanceTests: SMBeeTestCase {
         let chunkSize = 64 * 1024
         let lengths = chunkLengths(fileSize: size, chunkSize: chunkSize)
         let inbound = try framed(
-            benchmarkConnectionResponses() + [
+            benchmarkConnectionResponses() + serverSigned([
                 try smb2CreateResponse(fileId: fileId, messageId: 5, treeId: treeId, sessionId: benchmarkSessionId),
                 try smb2QueryInfoResponse(
                     size: UInt64(size), messageId: 6, treeId: treeId, sessionId: benchmarkSessionId
@@ -526,7 +527,7 @@ final class SMBeeResourcePerformanceTests: SMBeeTestCase {
                     treeId: treeId,
                     sessionId: benchmarkSessionId
                 )
-            ]
+            ])
         )
         let transport = PerformanceInMemoryTransport(inbound: inbound)
         let client = try await makeAuthenticatedPerformanceSession(transport: transport)
@@ -555,7 +556,7 @@ final class SMBeeResourcePerformanceTests: SMBeeTestCase {
         let chunkSize = 64 * 1024
         let lengths = chunkLengths(fileSize: size, chunkSize: chunkSize)
         let inbound = try framed(
-            benchmarkConnectionResponses() + [
+            benchmarkConnectionResponses() + serverSigned([
                 try smb2CreateResponse(fileId: fileId, messageId: 5, treeId: treeId, sessionId: benchmarkSessionId)
             ] + lengths.enumerated().map { index, length in
                     try smb2WriteResponse(
@@ -576,7 +577,7 @@ final class SMBeeResourcePerformanceTests: SMBeeTestCase {
                         treeId: treeId,
                         sessionId: benchmarkSessionId
                     )
-                ]
+                ])
         )
         let transport = PerformanceInMemoryTransport(inbound: inbound, retainOutbound: retainOutbound)
         let client = try await makeAuthenticatedPerformanceSession(transport: transport)
@@ -611,18 +612,20 @@ final class SMBeeResourcePerformanceTests: SMBeeTestCase {
     }
 
     private func benchmarkConnectionResponses() throws -> [[UInt8]] {
-        [
+        try [
             try smb302NegotiateResponse(messageId: 0),
             try sessionSetupChallengeResponse(messageId: 1, sessionId: benchmarkSessionId),
-            try sessionSetupSuccessResponse(messageId: 2, sessionId: benchmarkSessionId),
+            try sessionSetupSuccessResponse(messageId: 2, sessionId: benchmarkSessionId)
+        ] + serverSigned([
             try smb2TreeConnectResponse(treeId: treeId, sessionId: benchmarkSessionId),
-            try signedPerformanceValidateNegotiateResponse(
-                messageId: 4,
-                treeId: treeId,
-                sessionId: benchmarkSessionId,
-                signingKey: signingKey
-            )
-        ]
+            try performanceValidateNegotiateResponse(messageId: 4, treeId: treeId, sessionId: benchmarkSessionId)
+        ])
+    }
+
+    /// Signs the responses after SESSION_SETUP with the benchmark key, as the server signs its
+    /// response to each signed request.
+    private func serverSigned(_ responses: [[UInt8]]) throws -> [[UInt8]] {
+        try responses.map { try signedTestPacket($0, algorithm: .aesCMAC, key: signingKey, sender: .server) }
     }
 
     private func assertBenchmarkConnectionCompletedBeforeMeasuredIO(
@@ -1084,15 +1087,14 @@ private func smb302NegotiateResponse(messageId: UInt64) throws -> [UInt8] {
     return response
 }
 
-private func signedPerformanceValidateNegotiateResponse(
+private func performanceValidateNegotiateResponse(
     messageId: UInt64,
     treeId: UInt32,
-    sessionId: UInt64,
-    signingKey: [UInt8]
+    sessionId: UInt64
 ) throws -> [UInt8] {
     var response = try SMB2Header(
         command: SMB2Commands.ioctl,
-        flags: 0x0000_0009,
+        flags: 0x0000_0001,
         messageId: messageId,
         treeId: treeId,
         sessionId: sessionId
@@ -1110,16 +1112,6 @@ private func signedPerformanceValidateNegotiateResponse(
     writeUInt16LE(SMBNegotiateConstants.signingEnabled, to: &output, at: 20)
     writeUInt16LE(SMBNegotiateConstants.dialect302, to: &output, at: 22)
     response.append(contentsOf: output)
-
-    var normalized = response
-    normalized.replaceSubrange(48..<64, with: Array(repeating: 0, count: 16))
-    let signature = try SMBSessionSigning.signatureForNormalizedPacket(
-        algorithm: .aesCMAC,
-        key: signingKey,
-        packet: normalized,
-        sender: .server
-    )
-    response.replaceSubrange(48..<64, with: signature)
     return response
 }
 

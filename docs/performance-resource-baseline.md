@@ -121,6 +121,16 @@ session の debug logger が packet ごとに `ProcessInfo.environment` を組�
 （640 MiB/sample）に増やした。上の baseline の数値は 20 iteration 時代のもので、以後の run とは同一 workload の
 比較にならない（履歴比較は `No comparable baseline` になる）。
 
+## 2026-12-05: 応答に署名を付け、read workload を 8 MiB × 40 iteration に変更
+
+それまでの fixture は SESSION_SETUP の後の応答 (TREE_CONNECT・CREATE・READ・WRITE・CLOSE ほか) に署名を
+付けていなかった。実サーバは署名した要求への応答に署名する (MS-SMB2 §3.3.4.1.1) ので、本番のクライアントは
+応答ごとに CMAC を検証しているのに、benchmark はその CPU を測っていなかった。issue 165 で、署名した要求への応答に
+署名か AEAD を必須にするため、fixture の応答をサーバと同じく署名する形に変えた (`SMBeeResourcePerformanceTests`
+の `serverSigned`)。read は 1 iteration で 8 MiB の応答を検証する分だけ 1 sample が重くなるので、80 から 40
+iteration に減らした。`iterations` が変わるので、この変更の run だけは前回の master と比べられず
+gate を飛ばす (`No comparable baseline`)。以後の run はこの workload どうしで比べる。
+
 ## History comparison
 
 master の `push` では、同一 workflow の直近の成功した `push` run（現在の run 自身を除く）にある、30日保持の

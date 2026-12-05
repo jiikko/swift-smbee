@@ -455,13 +455,13 @@ final class SMBFileInfoCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(info.availableBytes, 102_400)
     }
 
-    func testFileFsFullSizeInformationRefusesByteCountsThatOverflowUInt64() throws {
-        func payload(total: UInt64, available: UInt64) -> [UInt8] {
+    func testFileFsFullSizeInformationRefusesNegativeOrOverflowingCounts() throws {
+        func payload(total: UInt64, available: UInt64, sectorsPerUnit: UInt32 = 8, bytesPerSector: UInt32 = 512) -> [UInt8] {
             var bytes = Array(repeating: UInt8(0), count: 32)
             writeUInt64LE(total, to: &bytes, at: 0)
             writeUInt64LE(available, to: &bytes, at: 8)
-            writeUInt32LE(8, to: &bytes, at: 24)
-            writeUInt32LE(512, to: &bytes, at: 28)
+            writeUInt32LE(sectorsPerUnit, to: &bytes, at: 24)
+            writeUInt32LE(bytesPerSector, to: &bytes, at: 28)
             return bytes
         }
         // 4096 bytes per allocation unit: 2^52 units are exactly 2^64 bytes, one unit fewer still fits.
@@ -480,6 +480,20 @@ final class SMBFileInfoCodecTests: SMBeeTestCase, SMBeeTestHelpers {
                 )
             }
         }
+
+        // One byte per unit: a count with the top bit set fits UInt64 but is negative as the signed field the spec declares.
+        let negative = UInt64(Int64.max) + 1
+        for (total, available, field) in [(negative, 0, "TotalAllocationUnits"), (0, negative, "CallerAvailableAllocationUnits")] {
+            XCTAssertThrowsError(try SMB2QueryInfo.decodeFullSizeInformation(smb2QueryInfoResponse(
+                payload: payload(total: total, available: available, sectorsPerUnit: 1, bytesPerSector: 1)
+            ))) { error in
+                XCTAssertEqual(error as? SMBCodecError, .invalidValue("FILE_FS_FULL_SIZE_INFORMATION \(field) is negative"))
+            }
+        }
+        let largest = try SMB2QueryInfo.decodeFullSizeInformation(smb2QueryInfoResponse(
+            payload: payload(total: UInt64(Int64.max), available: 0, sectorsPerUnit: 1, bytesPerSector: 1)
+        ))
+        XCTAssertEqual(largest.totalBytes, UInt64(Int64.max))
     }
 
     func testFileFsAttributeInformationDecodesUTF16NameFromFixture() throws {

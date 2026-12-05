@@ -585,7 +585,12 @@ enum SMB2QueryInfo {
     /// The unit counts come from the server, and `*` traps on overflow: a server (or, on a session
     /// without keys, anyone who can rewrite the response) could crash the client (issue 166).
     /// An overflowing size is refused rather than clamped, so a wrong capacity is never shown as real.
+    /// The counts are signed 64-bit fields (LARGE_INTEGER in MS-FSCC FileFsFullSizeInformation): a count with the top
+    /// bit set is negative, and is refused for the same reason even when the product fits.
     private static func byteCount(units: UInt64, bytesPerUnit: UInt64, field: String) throws -> UInt64 {
+        guard units <= UInt64(Int64.max) else {
+            throw SMBCodecError.invalidValue("FILE_FS_FULL_SIZE_INFORMATION \(field) is negative")
+        }
         let (bytes, overflow) = units.multipliedReportingOverflow(by: bytesPerUnit)
         guard !overflow else {
             throw SMBCodecError.invalidValue("FILE_FS_FULL_SIZE_INFORMATION \(field) x bytes per allocation unit exceeds UInt64")

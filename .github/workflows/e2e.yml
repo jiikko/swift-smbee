@@ -36,7 +36,10 @@ jobs:
             test_filter: SMBeeE2ETests
             # The 4 GiB fixture is built by test/e2e/container-init.sh via the launcher;
             # require the case that reads it to have actually run (issues/087).
-            required_test: SMBeeE2ETests.testReadRangesAround4GiBBoundary
+            # The read-only share case skips on other profiles, so it is required here (issue 177).
+            required_test: >-
+              SMBeeE2ETests.testReadRangesAround4GiBBoundary
+              SMBeeE2ETests.testAllocatedRangesWorksOnAReadOnlyShare
           # Keep full 3.1.1 coverage in samba-compat.yml, but gate PR/push on an
           # authenticated read/write smoke for both 3.1.1 signing-only and
           # encrypted profiles. This catches GMAC/GCM regressions without making

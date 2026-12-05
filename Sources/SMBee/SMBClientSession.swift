@@ -877,6 +877,7 @@ public actor SMBClientSession {
     public func allocatedRanges(path: String, offset: UInt64 = 0, length: UInt64) async throws -> [SMBAllocatedRange] {
         try ensureOpen()
         // A read-only open: the write access of `.sparse` fails on a read-only share or a read-only user (issue 177).
+        // The FSCTL itself asks for no more: bits 14-15 (RequiredAccess) of its control code 0x940CF are FILE_READ_ACCESS.
         let fileId = try await session.create(treeId: treeId, request: .read(path: path, directory: false))
         do {
             let ranges = try await session.queryAllocatedRanges(treeId: treeId, fileId: fileId, offset: offset, length: length)

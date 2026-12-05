@@ -155,6 +155,10 @@ final class SMBCLIHelperTests: SMBeeTestCase {
         guard ProcessInfo.processInfo.environment["SMB_PASSWORD"] == nil, ProcessInfo.processInfo.environment["SMB_NT_HASH"] == nil else {
             throw XCTSkip("SMB_PASSWORD / SMB_NT_HASH would supply the credential without the URL")
         }
+        // With a terminal on stdin a regression would prompt for the password and wait instead of failing.
+        guard isatty(STDIN_FILENO) == 0 else {
+            throw XCTSkip("stdin is a terminal")
+        }
         let transport = InMemoryTransport(inbound: [], mode: .eofWhenDrained)
         SMBTransportTestOverride.factory = { transport }
         defer { SMBTransportTestOverride.factory = nil }

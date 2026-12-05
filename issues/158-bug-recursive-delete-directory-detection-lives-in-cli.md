@@ -1,7 +1,7 @@
 # 158 bug: 再帰の delete で対象が directory かを決める判断が CLI にしか無い
 
 起票日: 2026-12-05
-関連: [157](157-bug-recursive-delete-of-share-root-removes-contents.md), [163](163-chore-entry-parity-audit-low-findings-and-rejections.md)
+関連: [157](done/157-bug-recursive-delete-of-share-root-removes-contents.md), [163](163-chore-entry-parity-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -36,3 +36,4 @@ wire に出る要求が変わるので、make test → commit → smoke の順�
 
 - [ ] 判定の形を決める
 - [ ] 修正・unit・E2E
+- 157 で解消 (2026-12-05) したのは root の再帰の delete を断ることだけ (ライブラリの `SMBPath.validateRecursiveDeleteTarget`)。この issue の本題 (directory の判定が CLI にある) は継続

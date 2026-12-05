@@ -47,6 +47,8 @@ CI と、何も指定しないときの runner (`bin/e2e/container-samba.sh`・`
 - [ ] 手元の container で 1 回実行して、今通るかを見る
 - [ ] runner に足す + require-xctest-passed
 - [ ] クラスと filter の突き合わせの検査
+- 197 で解消 (2026-12-05) したのは check-test-discovery.sh のクラスの検査だけ。197 で一覧を外から渡す `LIST_INPUT` と回帰テスト `bin/ci/test-check-test-discovery` を足したので、
+  対応方針 3 の突き合わせはそれを共有できる (継続)
 
 ## 追記 (2026-12-05。false-green 監査)
 
@@ -57,4 +59,4 @@ CI と、何も指定しないときの runner (`bin/e2e/container-samba.sh`・`
 run 47453876994 で `SMBUnicodePathE2ETests` が通っていたのは 10 job のうち smb302 の full の 1 job だけで、残る 9 job は skip だった (反証レビューが全 job のログで数えた)。
 この skip はテストの guard による意図したもの (profile が `smb302-encrypted-required` のときだけ走る) なので、「通ることを要求するテスト」は smb302 にだけ置く。
 直すときは、profile ごとに「通ることを要求するテスト」を matrix の宣言として持たせ、名前の出典を CI とローカルの smoke で別々に持たない ([198](198-test-local-smoke-marker-written-without-proof-tests-ran.md))。
-対応方針 3 の検査は [197](197-bug-test-discovery-check-sees-one-class-after-smbeetestcase.md) と同じ job・同じ一覧を読む。
+対応方針 3 の検査は [197](done/197-bug-test-discovery-check-sees-one-class-after-smbeetestcase.md) と同じ job・同じ一覧を読む。

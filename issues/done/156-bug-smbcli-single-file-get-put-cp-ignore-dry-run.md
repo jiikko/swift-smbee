@@ -1,7 +1,7 @@
 # 156 bug: smbcli の単一ファイルの get / put / cp が --dry-run を受け付けて使わず、実際に転送する
 
 起票日: 2026-12-05
-関連: [163](163-chore-entry-parity-audit-low-findings-and-rejections.md)
+関連: [163](../163-chore-entry-parity-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -44,5 +44,30 @@ main が `grep -n dryRun Sources/smbcli/SMBCLI.swift` と `Get.run` の再帰で
 
 ## 進捗
 
-- [ ] 案 A / B の判断 (ユーザー)
-- [ ] 修正とテスト
+- [x] 案 A / B の判断 (ユーザー): 案 A
+- [x] 修正とテスト
+- [x] push と verify-agent-push (7857535。Performance run 47509051648。rc=0)
+
+## 結果 (2026-12-05)
+
+commit:
+- `fix(smbcli): get/put/cp の --dry-run は -r なしなら断る (issue 156)`: `validateTransferDryRun` を Get / Put / Copy の `validate()` から呼び、`-r` なしの `--dry-run` を
+  「--dry-run requires --recursive」で断る。`--verify` と `--dry-run` の併用の断りも `run()` から同じ `validate()` へ移した。`rm` は対象外 (単一の削除でも dry run を守る)。help の文を「requires --recursive」に揃えた
+- `fix(smbcli): parse 時の断りは ArgumentParser の包みでなく文言を出す (issue 156)`: `validate()` の断りは `CommandError` に包まれて main に届き、stderr と JSON の
+  `error` に `CommandError(commandStack: …)` の dump が出ていた (実測)。usage の失敗は `SMBCLI.message(for:)` の文言を出す (`cliErrorMessage`)
+- `refactor(smbcli): stderr の文を cliErrorText に寄せ、テストで固定する (issue 156)`: stderr に書く文を `cliErrorText` に切り出してテストで固定した
+
+テスト: `SMBCLIBatchTests.testDryRunWithoutRecursiveIsRefusedForTransfersButNotForRemove` (get / put / cp の 3 つで、`-r` なしの断りと `--verify` との併用の断り、
+`-r --dry-run` と `rm --dry-run` は通る)、`SMBCLIHelperTests.testParseTimeValidationErrorsShowTheMessageNotTheParserWrapper` (stderr の文と JSON の `error`)。
+
+変異 (mutate-verify、どれも想定のテストが red): `validateTransferDryRun` の recursive の guard を外す / Copy の `validate()` の呼び出しを外す (cp だけ red) /
+`cliErrorMessage` を `String(describing:)` に戻す / `cliErrorText` の最後の return を包みのまま出す形に戻す。
+Linux container の unit と SwiftLint strict は緑。smbcli だけの変更なので smoke は不要。
+
+対応 4 項の決着: 1 (判定を 1 つの関数に置き各 `validate()` から呼ぶ・help を直す) は実装した。2 (再帰の値を 1 つにまとめる構造の案) は 163 に記録したまま。
+3 (`--include` などの扱い) は決めていない (書き込みの結果を増やさないので重さが違う。必要になったら別の issue)。4 (テスト) は上のとおり。
+
+レビュー (opus の敵対的レビュー) の扱い:
+- 採った: P2 (断りの文が `CommandError` の dump で出る → 2 本目の commit)、P3 (`--verify` との併用を get でしか見ていない → 3 つとも見る形に)、
+  P3 (`printError` の文がテストされていない → `cliErrorText`)
+- 採らなかった: エラーに Usage が付かない点。これは [221](../221-bug-smbcli-argument-errors-print-commanderror-dump-without-usage.md) の残り (221 に書いた)

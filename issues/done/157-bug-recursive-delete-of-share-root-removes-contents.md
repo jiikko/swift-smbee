@@ -1,7 +1,7 @@
 # 157 bug: 再帰の delete に share の root (空の path) を渡すと、どの入口も断らずに中身を消しにいく
 
 起票日: 2026-12-05
-関連: [158](158-bug-recursive-delete-directory-detection-lives-in-cli.md), [163](163-chore-entry-parity-audit-low-findings-and-rejections.md)
+関連: [158](../158-bug-recursive-delete-directory-detection-lives-in-cli.md), [163](../163-chore-entry-parity-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -47,6 +47,29 @@ main が `deleteRecursively` の本体 (path の検査が depth と名前だけ)
 
 ## 進捗
 
-- [ ] 再現
-- [ ] 案の判断 (ユーザー)
-- [ ] 修正とテスト
+- [x] 再現: 取らないと決めた (断りは request を送る前に起きる。下の「結果」)
+- [x] 案の判断 (ユーザー): 案 A
+- [x] 修正とテスト
+- [x] push と verify-agent-push (7857535。Performance run 47509051648。rc=0)
+
+## 結果 (2026-12-05)
+
+commit `fix: share の root の再帰 delete はライブラリで断る (issue 157)`:
+- `SMBPath.validateRecursiveDeleteTarget(_:)`: `normalize` した結果が空 (`""`・`/`・`\`) なら `SMBError.invalidRecursion("refusing to recursively delete the share root")`
+- `SMBSession.deleteRecursively` が `validateRecursionDepth` の直後 (最初の CREATE より前) に呼ぶ。one-shot (`SMBClient.delete`) と session (`SMBClientSession.delete`) の両方がここを通る。
+  dry run も断る (dry run では列挙できるのに本番で断られる、という食い違いを作らない)。`recursive: false` の root の delete は従来どおり
+- 公開の delete の 6 つの overload の doc に Throws、`docs/smb-protocol.md` の URL / path の節に root の扱い、`smbcli rm` の `-r` の help に「share の root は断る」を足した
+
+テスト: `SMBSessionOperationTests.testRecursiveDeleteOfShareRootIsRefusedBeforeAnyCreate` (`""` / `/` / `\` × dryRun × one-shot / session で `invalidRecursion` になり、
+CREATE を 1 本も送らない。`recursive: false` の root と `dir`・`/dir/sub` は断らない)。
+変異: `deleteRecursively` から呼び出しを外すと red (mutate-verify。テストを書き足した後に当て直した)。Linux container の unit と SwiftLint strict は緑。
+
+再現 (対応方針 1) は取っていない: 断りは wire の request を送る前に起きるので、最後の root の delete の status は修正の確かめに要らない。既存の delete の経路の E2E は push の後の CI が回す。
+
+レビュー (opus の敵対的レビュー) の扱い:
+- 採った: P3 (`directory: false` の root も確かめる → テストのケースに足した)、P3 (doc と help に root の扱いが無い → 足した)
+- 採らなかった (記録だけ):
+  - root を指す symlink を delete の対象にする形: 脅威モデルの外 (書き忘れ・空の変数の事故を止める検査で、名指しした別名までは追わない)
+  - 不正な path (`.`・`..`・空の要素) のエラーが、`directory: false` の dry run と continueOnError のときに今までより早く出るようになった: エラーの種類は同じで、早く出て困る経路は無い
+  - root の dry run も断る: 意図した挙動 (上の一貫性)
+  - 再帰の各段で検査が走る: 1 回の normalize で、network の往復に比べて無視できる

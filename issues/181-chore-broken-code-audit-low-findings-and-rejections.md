@@ -1,7 +1,7 @@
 # 181 chore: broken-code 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [175](175-bug-smbcli-setacl-places-allow-aces-before-deny.md), [176](176-bug-allocated-ranges-silently-truncated-on-buffer-overflow.md), [177](177-bug-allocated-ranges-query-opens-file-with-write-access.md), [178](178-bug-server-side-copy-retries-chunk-limits-without-progress-check.md), [179](179-bug-query-directory-buffer-ignores-negotiated-max-transact-size.md), [180](180-bug-dfs-following-api-ignores-host-argument.md), [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [138](138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md), [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md), [168](168-security-negotiate-preauth-salt-is-all-zero.md)
+関連: [175](done/175-bug-smbcli-setacl-places-allow-aces-before-deny.md), [176](176-bug-allocated-ranges-silently-truncated-on-buffer-overflow.md), [177](177-bug-allocated-ranges-query-opens-file-with-write-access.md), [178](178-bug-server-side-copy-retries-chunk-limits-without-progress-check.md), [179](179-bug-query-directory-buffer-ignores-negotiated-max-transact-size.md), [180](180-bug-dfs-following-api-ignores-host-argument.md), [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [138](138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md), [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md), [168](168-security-negotiate-preauth-salt-is-all-zero.md)
 
 ## 概要
 
@@ -68,3 +68,7 @@
 - **GUID の修正で smoke の 3 profile を前提に手順を組む**: 変わるのは表示だけになりうるので、直す範囲を先に決める (記録 2)
 - **既にある issue と重なるもの**: 145・146・138・139・150・155・164・165・166・168・171・124・127 と done/102 の項 8。各体が重なりを確かめて発見から外した。
   再提起の条件を満たす新しい証拠は無かった
+
+## 進捗
+
+- [x] `setacl` の ACE の並びは 175 で解消 (2026-12-05)。記録 3 (owner / group だけを変えるときも WRITE_DAC を求める) は 175 では触っていない (継続)

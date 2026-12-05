@@ -1,7 +1,7 @@
 # 175 bug: smbcli setacl が allow の ACE を deny より前に並べる
 
 起票日: 2026-12-05
-関連: [181](181-chore-broken-code-audit-low-findings-and-rejections.md)
+関連: [181](../181-chore-broken-code-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -45,3 +45,35 @@ canonical な並びは deny が先 (MS-DTYP の条番号は未照合)。
   `test/e2e/smb/*.conf` と `bin/e2e` に `vfs objects` / `acl_xattr` の指定は無く (grep 0 件)、今の profile では NT ACL が POSIX ACL に写されるので、
   順の評価も ACE が 2 つとも読めることも再現しない見込みが高い。E2E を置くなら `acl_xattr` を入れた profile を先に足す
 - CLI だけの修正なら production の wire の codec は変わらないが、送る bytes が変わるので `bin/e2e/container-samba.sh` で `setacl` / `getacl` を通す
+
+## 進捗
+
+- [x] 1. CLI で deny を先に組む
+- [x] 3. canonical な並びに並べ替える helper を公開し、CLI もそれを使う
+- [x] unit のテストと変異
+- [x] Samba で setacl / getacl を通す (下。並びは Samba では確かめられない)
+- [x] push と verify-agent-push (7857535。Performance run 47509051648。rc=0)
+
+## 結果 (2026-12-05)
+
+commit `fix(smbcli): setacl は deny の ACE を allow より前に書く (issue 175)`:
+- `SMBAccessControlEntry.canonicallyOrdered(_:)` (公開): 明示の deny → 明示の allow → 継承の ACE (渡された順のまま) に並べる。deny は AceType 0x01 / 0x06 / 0x0A / 0x0C、
+  継承は AceFlags の INHERITED_ACE (0x10) で判定する (MS-DTYP 2.4.4.1)。並びの規則は Win32 の "Order of ACEs in a DACL" (明示が継承より前、明示の中では deny が先)。
+  継承の ACE は継承の段 (親・祖父母…) の情報が ACE に無いので並べ替えない
+- `SetACL.makeDACL()` がこの helper を通す。`--allow` / `--deny` の help に並びを書いた
+- ライブラリの `setSecurityInfo` は渡された順のまま書く (ユーザー決定)。`SMBee.setSecurityInfo` と `SMBClientSession.setSecurityInfo` の doc に helper を案内した
+
+テスト:
+- `SMBCLIHelperTests.testSetACLWritesDenyACEsBeforeAllowACEs`: `--allow` を先に打っても type の並びが [1, 0, 0]。変異: `makeDACL` から helper を外すと red
+- `SMBFileInfoCodecTests.testCanonicallyOrderedPutsExplicitDenyFirstAndKeepsInheritedOrder`: 4 種の deny、object の allow、継承の allow → deny の順が保たれる。
+  変異: 継承を区別せず deny を全部先に出す素朴な形に戻すと red
+
+テストの節の「送る security descriptor の bytes」の unit は置いていない: 並びを決めるのは `makeDACL` で、そこから bytes への encode は既存の codec のテストが守る。
+
+Samba での確認 (`smb302-encrypted-required` の profile、Linux container の smbcli。台本は使い捨て): put したファイルに
+`--allow <owner>:0x1F01FF --allow S-1-1-0:0x120089 --deny S-1-1-0:0x2` で setacl → rc=0 で受け付けた。読み直した DACL に deny の ACE は無かった
+(POSIX ACL の backend が保存しない。読み直すと allow が 5 つで、owner と group (S-1-22-2-1001) が 2 つずつと S-1-1-0)。よって Samba では並びも評価の順も確かめられない。
+このことを `SMBee.setSecurityInfo` の doc の Samba の注記に書いた。E2E は置かない (理由は同じ)。Windows と `acl_xattr` を入れた Samba での評価の順は未確認。
+
+レビュー (opus の敵対的レビュー) の扱い: 採った P3 は 2 つ (公開の `setSecurityInfo` の doc から helper へ案内が無い → 足した、
+送る bytes が変わるのに実サーバで通していない → 上の Samba の確認)。採らなかった指摘は無い。

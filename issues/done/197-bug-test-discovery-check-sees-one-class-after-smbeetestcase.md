@@ -79,11 +79,39 @@ production は変えないので smoke は要らない。
 - `.swiftlint.yml` (`no_direct_xctestcase_subclass`)
 - `Tests/SMBeeTests/SMBeeTestCase.swift`
 - `.github/workflows/test.yml`
-- [183](183-test-operation-deadline-e2e-class-never-runs.md) (対応方針 3 が同じ job に「E2E のクラスと runner の filter の突き合わせ」を足す。一覧を読む部分を共有できる)
+- [183](../183-test-operation-deadline-e2e-class-never-runs.md) (対応方針 3 が同じ job に「E2E のクラスと runner の filter の突き合わせ」を足す。一覧を読む部分を共有できる)
 
 ## 進捗
 
-- [ ] 修正の深さを決める (ユーザー判断)
-- [ ] クラスの検査が全部のテストクラスを見る
-- [ ] メソッドの単位の突き合わせ (案 2 を採るとき)
-- [ ] 欠けた一覧で落ちる回帰テスト
+- [x] 修正の深さを決める (ユーザー判断): 案 1
+- [x] クラスの検査が全部のテストクラスを見る (`#if DEBUG` の中のクラスと、下の「拾わない形」を除く)
+- [-] メソッドの単位の突き合わせ: 案 2 を採らないので対象外
+- [x] 欠けた一覧で落ちる回帰テスト
+- [x] push と verify-agent-push (7857535。Performance run 47509051648。rc=0)
+
+## 結果 (2026-12-05)
+
+commit:
+- `fix(ci): test discovery のクラスの検査が SMBeeTestCase のクラスも見る (issue 197)`: 拾う基底を `TEST_CLASS_BASES` (`XCTestCase|SMBeeTestCase`) にした
+  (実物の木で 1 → 82 クラス)。無条件のテストメソッドがあるのに拾えるクラスが 0 のファイルと、拾えるクラスが全体で 0 のときに落とす (中間の基底を足しても、
+  そのファイルが落ちて基底の一覧を直す場所を指す)。一覧を外から渡す `LIST_INPUT` を足し、回帰テスト `bin/ci/test-check-test-discovery` を
+  `test-registration-coverage` job の最初の step に置いた。一覧に 1 件も一致しないとき `grep | wc -l` が pipefail でエラーの行を出さずに抜けていたのを `grep -c || true` にした
+- `fix(ci): test discovery の検査が修飾子つき・generic のクラス宣言も拾う (issue 197)`: 属性・`final` / `public` / `open` / `internal`・generic の引数が付いた宣言も拾う。
+  クラス名を宣言の最初の `class <名前>` から取る (行末のコメントの `class X` に引きずられない)
+
+確かめたこと:
+- Linux container の実物の `--list-tests` で `TEST_DISCOVERY_OK classes=82 missing=0`。実物の一覧から `SMBPathAndURLTests` を消すと新しい検査は落ち、元のスクリプトは通る (classes=1)
+- 回帰テスト 7 シナリオ (揃っている / SMBeeTestCase のクラスが欠ける / メソッドが欠ける / 知らない基底 / 空の一覧 / 修飾子つきの宣言 / テストのファイルが無い) が
+  Mac (BSD awk) と ubuntu:24.04 の mawk 1.3.4 (CI の host と同じ) で緑
+- 変異 (mutate-verify): 一覧に無いクラスの検査を外す → missing-smbee-class が red / クラスの無いファイルの検査を外す → unknown-base が red /
+  `grep | wc -l` に戻す → empty-list が red / 基底を `XCTestCase` だけに戻す → complete が先に red
+
+検査の外に残るもの (スクリプトのコメントに書いた): `#if DEBUG` の中のクラス (`SMBSessionExecutorTests` など。CI は debug で build するが、案 1 を選んだので残す)、
+複数行に分けた宣言、テストクラスを基底にするクラス、extension だけのファイル (どれもそのファイルが「クラスが無い」で落ちるか、同じファイルの別のクラスで隠れる)。
+メソッドの数の比較は合計のままで、余り (`#if DEBUG` の中のメソッドの数) までの欠けは通る (案 2 を採らない分の残り)。
+
+レビュー (opus の敵対的レビュー) の扱い:
+- 採った: P2 (修飾子つき・generic の宣言を拾わず、同じファイルに素直な宣言があると見逃す → 2 本目の commit)、P3 (テストのファイルが 1 つも無い木の場面が無い → no-test-files)、
+  P3 (行末のコメントの `class X` でクラス名を取り違える → 取り出し方を変えた)
+- 採らなかった (記録だけ): `#if DEBUG` の中のクラス (ユーザーが案 1 で受け入れた)、上の「拾わない形」、`*Tests.swift` 以外の名前のファイル、
+  `private func test…` もメソッドの下限に数える点 (XCTest は private のメソッドを発見しないが、下限が増える向きなので見逃しは作らない)

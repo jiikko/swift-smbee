@@ -49,6 +49,16 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。3 体のうち 2 体が Argu
 P1 1 件を反映した: 方針 1 を `.validationFailure` の枝の全部に当てると、`run()` から投げた `ValidationError` にも Usage が付く。P2 1 件: 解析の失敗を text にする案は `docs/smbcli-json.md` の冒頭の契約と食い違う。
 崩せなかった主張: 引数の誤りが通る枝と `.validationFailure` の条件、引数なしの `smbcli` と `--help` が別の枝を通ること、`CommandError` が説明の文を持たないこと、argv の `--json` の判定。
 
+## 156 で済んだこと (2026-12-05)
+
+156 の commit `fix(smbcli): parse 時の断りは ArgumentParser の包みでなく文言を出す (issue 156)` が、対応方針 1 の一部を済ませた:
+`SMBCLI.exitCode(for:) == .validationFailure` のとき、text の stderr と JSON の `error` に `SMBCLI.message(for:)` の文言を出す (`cliErrorMessage`)。
+`CommandError(commandStack: …)` の dump は出なくなった。`.validationFailure` の枝の全部が対象だが、出すのは `message(for:)` (誤りの文だけ) なので、
+`run()` から投げた素の `ValidationError` にも Usage は付かない (対応方針 1 の懸念はこの形では起きない)。
+JSON の契約は変えていない (`--json` の判定は argv のまま)。stderr の文は `cliErrorText` に切り出し、`SMBCLIHelperTests.testParseTimeValidationErrorsShowTheMessageNotTheParserWrapper` が固定する。
+
+残り: 1 の Usage (`fullMessage(for:)` を `CommandError` のときだけ出す)、2 の `--json` の判定 (ユーザー判断)、3 の `Foundation.exit` を呼ばない関数への分割 (`exit(with:)` の終了コードの分類)。
+
 ## 進捗
 
 - [ ] 出力の形を実物で採って決める

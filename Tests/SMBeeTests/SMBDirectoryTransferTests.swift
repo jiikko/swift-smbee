@@ -8,6 +8,57 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
         let destination = root.appendingPathComponent("downloaded")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
+        let factory = try twoFileDirectoryDownloadTransports()
+
+        try await SMBClient.downloadDirectory(
+            host: "server",
+            share: "share",
+            path: "remote",
+            localDirectory: destination,
+            atomic: true,
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: factory.make
+        )
+
+        XCTAssertEqual(try String(contentsOf: destination.appendingPathComponent("a.txt"), encoding: .utf8), "alpha")
+        XCTAssertEqual(try String(contentsOf: destination.appendingPathComponent("b.txt"), encoding: .utf8), "beta")
+        XCTAssertEqual(try atomicStagingDirectories(in: root, destinationName: "downloaded"), [])
+    }
+
+    /// Without `overwrite`, the staged tree is not swapped in over an existing directory: the download fails with the
+    /// error of the single-file download, keeps the destination as it was and removes the staging directory (issue 160).
+    func testDownloadDirectoryAtomicWithoutOverwriteKeepsExistingDestination() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        let destination = root.appendingPathComponent("downloaded")
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        try Data("existing".utf8).write(to: destination.appendingPathComponent("old.txt"))
+        defer { try? FileManager.default.removeItem(at: root) }
+        let factory = try twoFileDirectoryDownloadTransports()
+
+        do {
+            try await SMBClient.downloadDirectory(
+                host: "server",
+                share: "share",
+                path: "remote",
+                localDirectory: destination,
+                overwrite: false,
+                atomic: true,
+                credential: SMBCredential(username: "user", password: "pass"),
+                makeTransport: factory.make
+            )
+            XCTFail("expected local destination error")
+        } catch SMBCodecError.invalidValue("local destination already exists") {
+        } catch {
+            XCTFail("expected local destination error, got \(error)")
+        }
+
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path), ["old.txt"])
+        XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent("old.txt")), Data("existing".utf8))
+        XCTAssertEqual(try atomicStagingDirectories(in: root, destinationName: "downloaded"), [])
+    }
+
+    /// Lists `remote` as `a.txt` ("alpha") and `b.txt` ("beta"), then serves each file on its own connection.
+    private func twoFileDirectoryDownloadTransports() throws -> TransportFactorySequence {
         let firstId = hexBytes("00112233445566778899aabbccddeeff")
         let secondId = hexBytes("102132435465768798a9babbdcddedef")
         let directoryId = hexBytes("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
@@ -40,21 +91,7 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
             smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
             smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
         ]))
-        let factory = TransportFactorySequence([listTransport, firstTransport, secondTransport])
-
-        try await SMBClient.downloadDirectory(
-            host: "server",
-            share: "share",
-            path: "remote",
-            localDirectory: destination,
-            atomic: true,
-            credential: SMBCredential(username: "user", password: "pass"),
-            makeTransport: factory.make
-        )
-
-        XCTAssertEqual(try String(contentsOf: destination.appendingPathComponent("a.txt"), encoding: .utf8), "alpha")
-        XCTAssertEqual(try String(contentsOf: destination.appendingPathComponent("b.txt"), encoding: .utf8), "beta")
-        XCTAssertEqual(try atomicStagingDirectories(in: root, destinationName: "downloaded"), [])
+        return TransportFactorySequence([listTransport, firstTransport, secondTransport])
     }
 
     func testDownloadDirectorySkipsReparsePointWithoutFollowingTarget() async throws {

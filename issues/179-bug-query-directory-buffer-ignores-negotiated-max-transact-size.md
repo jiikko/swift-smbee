@@ -41,7 +41,62 @@ Samba で `smb2 max trans = 65536` にすると QUERY_DIRECTORY が断られる�
 - 同じテストは指定しない profile (8 MiB) では CI の E2E で通っている。64 KiB の IOCTL / QUERY_INFO は、この設定では上限ちょうどなので断られない (65536 未満を Samba が受け付けるかは未実測)
 - 再現: 上の conf の `smb encrypt = required` の次に `smb2 max trans = 65536` を足して起こし、同じテストを当てる。修正では、この設定を `test/e2e/smb/` の profile として足し、E2E で残す
 
+### 32768 での追加の実測 (2026-12-05)
+
+`smb2 max trans = 32768` (Samba は 65536 未満も受け付けた) で、修正の前のコードに E2E を当てた。
+
+| 要求 | 送った長さ | 結果 |
+|---|---|---|
+| QUERY_DIRECTORY | 262136 | INVALID_PARAMETER |
+| CHANGE_NOTIFY | 65536 | INVALID_PARAMETER (`smb2_notify.c:82`)。SMBee は error を返さず、E2E は「通知が来ない」で落ちた (テストが watcher の error を捨てていた) |
+| IOCTL FSCTL_QUERY_ALLOCATED_RANGES | 65536 | 通った (Samba は IOCTL の MaxOutputResponse を max trans で断らない) |
+| QUERY_INFO (security) | 65536 | 修正の前は未測。修正の後は 32768 で通る |
+
 ## テスト
 
 - unit: NEGOTIATE の台本で `MaxTransactSize = 65536` を返し、続く QUERY_DIRECTORY の OutputBufferLength が 65536 以下であること。絞りを外す変異で赤
 - wire が変わるので `make test` → `bin/e2e/container-samba.sh` → `make smoke`
+
+## 修正 (2026-12-05)
+
+- `SMBSession` の `maxReadSize` / `maxWriteSize` / `maxTransactSize` を `negotiateResponseResult` から読む computed property にした (NEGOTIATE の前は `UInt32.max`)。
+  対応方針の「値の型にまとめる」は、値を 1 か所 (`negotiateResponseResult`) から読む形で足りるので採らなかった
+- `transactOutputLength(_:)` (`min(requested, maxTransactSize)`) を、QUERY_DIRECTORY (`queryDirectoryPage`。credit の絞りの前)・CHANGE_NOTIFY (`changeNotifyOnce`)・
+  QUERY_INFO の 3 か所 (`queryInfo`・`querySecurityInfo`・`queryFilesystemInfo`) に通した。`SMB2QueryInfo.defaultOutputBufferLength` / `SMB2ChangeNotify.defaultOutputBufferLength` を足し、codec の省略時の値もそこから読む
+- IOCTL は絞らない (`SMBSession.ioctl` の doc コメントに理由。上の実測で Samba は断らず、絞ると `dfsReferral` が受け付けない BUFFER_OVERFLOW と `queryAllocatedRanges` の切り詰め (176) が増える。断るサーバを測ったら見直す)
+- 131 の L5 (chunk の上限の定数の置き場) は今回は触っていない。131 に残る
+- profile `smb302-max-trans-32k` (`test/e2e/smb/smb302-max-trans-32k.conf`) を足し、e2e.yml の matrix で `testProbeNegotiatesExpectedProfile` (交渉した値が 32768) と
+  `testOperationsFitASmallNegotiatedMaxTransactSize` (list・stat・securityInfo・volumeInfo・allocatedRanges・change notify) を必須にした。`testChangeNotifyReceivesFileCreation` は watcher の error を XCTFail にする
+
+## テストと変異
+
+- unit `SMBDirectoryListingTests.testOutputBuffersStayWithinNegotiatedMaxTransactSize`: 32 KiB を交渉し、QUERY_DIRECTORY・QUERY_INFO (stat・security・filesystem)・CHANGE_NOTIFY の OutputBufferLength が 32768 以下
+- 変異で red: 絞りを全部外す / security の 65_536 を直書きに戻す / CHANGE_NOTIFY の長さを省略に戻す / `queryFilesystemInfo` の絞りを外す (`command 0x10` で落ちる)
+- E2E (32k profile、修正の後): 3 本 pass、samba.log に max trans の断りは 0 件
+
+## レビュー (opus、設計と実装の 2 周)
+
+採ったもの: 上限を `negotiateResponseResult` から読む (再接続で古い値が残らない) / E2E の watcher の error を捨てない / Samba を模した台本の unit /
+volumeInfo の経路を unit に足す / 交渉した 32768 を E2E で確かめる / allocatedRanges を 32k の E2E に足す / docs/testing.md に profile を足す /
+`transactOutputLength` の 0 の guard を外す (0 を交渉するサーバは仕様の外で、そのときは 0 の長さを送って相手の応答をそのまま返す。先に断る分岐を足す理由になる実例が無い)
+
+記録して採らなかったもの:
+
+- codec の省略時の値 (65_536) を消して必須にする案 (2 体が推した): 省略で上限を超える経路は今は session の外 (テスト) だけで、session の経路は op から辿る unit が守る。
+  新しい QUERY_INFO の呼び出しを足すときに省略すると絞りを素通りする。そうした呼び出しが増えたら必須に変える
+- SET_INFO の入力が max trans を超えたときに断られるか: 未実測
+- 大きな security descriptor が 32 KiB を超えると BUFFER_TOO_SMALL になりうる: 修正の前は INVALID_PARAMETER で必ず落ちていたので退行ではない
+- E2E の後始末が defer でない: 既存の E2E と同じ形
+
+
+### 2 周目 (opus、修正の commit に対して。P1・P2 なし)
+
+- 採った: 32 KiB の複数ページの一覧を実サーバで通していない → E2E で 100 文字の名前のファイル 250 本を列挙する (1 ページに約 100 件) / ioctl の doc コメントの「実測」が FSCTL_QUERY_ALLOCATED_RANGES 1 つだけ → DFS の referral と srvsvc の pipe は未実測と書いた
+- 記録: `make smoke` (push 前の gate) に 32k の profile が無い (CI の E2E で必須にしてあるので gate には足さない) / `testAuthenticatedTreeConnectAndListShowsKnownFile` に足した 32k の case は CI では走らない (手元で filter を付けずに回したとき Unknown profile で落ちないための case)
+- 壊せなかった主張: `negotiateResponseResult` は nil に戻らない (reconnect は新しい `SMBSession`)・QUERY_INFO / QUERY_DIRECTORY / CHANGE_NOTIFY の encode は全部絞られている (attribute tag は 8 byte 固定)・unit の offset は MS-SMB2 の配置と合う・CI の required_test は skip を落とす・credit の charge は送る長さから計算される
+
+## push (2026-12-06)
+
+- 2fe9678 (fix) と b15d975 (test) を push した。手元の `make smoke` はこの Mac の SwiftLint の plugin が sourcekitd を読み込めずに build で止まり、走らなかった。
+  実サーバの確認は Linux の container の 32k の E2E (上記) と、CI の E2E (全 profile) で見る
+- [ ] b15d975 の verify-agent-push

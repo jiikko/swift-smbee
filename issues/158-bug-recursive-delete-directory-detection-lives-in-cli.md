@@ -32,8 +32,25 @@ main が `Remove.run` の該当行・`deleteRecursively`・`deleteNonRecursive` 
 
 wire に出る要求が変わるので、make test → commit → smoke の順で進める。
 
+## 設計 (2026-12-06。opus の反証レビューの後)
+
+depth 0 だけで種類を決める (depth > 0 は列挙の `entry.isDirectory` のまま)。申告 (`directory`) は往復を減らすための手掛かりにし、結果は申告に依らない。
+
+- dryRun: 申告に関わらず list-open (読み取りの CREATE) で確かめる。通れば directory として計画、`notADirectory` ならファイルとして 1 行
+- 申告が directory: list-open。`notADirectory` ならファイルとして消す
+- 申告がファイル: delete-open。`fileIsADirectory` なら list-open から directory として再帰する
+- 開き直しは `continueOnError` の collector の外に置く (list-open の失敗は、申告が directory のときと同じく必ず throw)。種類の判定は 1 つの helper に寄せる
+- CLI の `directory || recursive` は残す (`rm -r dir` に 1 往復を足さないため)。CLI とライブラリで結果が同じことをテストで確かめる
+
+### 反証レビュー (opus、設計) の扱い
+
+- 採った: continueOnError と開き直しの順序 (P2)・dryRun を 1 つの規則にする (simpler shape)・CLI は true のまま (P2。delete の往復の契約は perf のテストに無いので新しく書く)・dryRun で無い path が error になることを DocC に書く (P2)
+- 決めた (P1): Samba が辿る symlink が directory を指すとき、申告がファイルのライブラリの呼び出しも、その先の中身を消す。今の CLI (`rm -r` は常に申告 directory) と depth > 0 の子 (Samba が directory と見せる symlink は辿る) と同じ扱いで、
+  サーバが返す属性からは symlink だと見分けられない。DocC に書く。E2E の fixture に POSIX の symlink が無いので、実サーバでは未実測 (fixture を足すときに確かめる)
+- 記録: 消す権限が無いとき、型の検査より先に ACCESS_DENIED が来ると開き直しは働かない (順序は未実測。権限を絞った share の E2E が無い)。親の要素がファイルの path (`a.txt\b`) で NOT_A_DIRECTORY が来ると、ファイルとして 1 回開き直して同じ error で終わる (往復 1 本だけ)
+
 ## 進捗
 
-- [ ] 判定の形を決める
+- [x] 判定の形を決める (2026-12-06。上の設計)
 - [ ] 修正・unit・E2E
 - 157 で解消 (2026-12-05) したのは root の再帰の delete を断ることだけ (ライブラリの `SMBPath.validateRecursiveDeleteTarget`)。この issue の本題 (directory の判定が CLI にある) は継続

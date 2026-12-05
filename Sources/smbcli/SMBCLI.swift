@@ -20,15 +20,30 @@ enum SMBCLIMain {
     // @main の entry point。呼び出し元はランタイムなので unused_declaration は誤検出する。
     // swiftlint:disable:next unused_declaration
     static func main() async {
+        let command: SMBCLIParsedCommand
         do {
-            var command = try await SMBCLI.asyncParseAsRoot()
-            if var asyncCommand = command as? AsyncParsableCommand {
-                try await asyncCommand.run()
-            } else {
-                try command.run()
-            }
+            command = SMBCLIParsedCommand(try await SMBCLI.asyncParseAsRoot())
         } catch {
             exit(with: error)
+        }
+        let interruption = SMBCLIInterruption()
+        let failure: Error?
+        do {
+            try await interruption.run { try await command.run() }
+            failure = nil
+        } catch {
+            failure = error
+        }
+        if interruption.wasInterrupted {
+            // Whatever the cancelled operation threw (CancellationError, a connection error from the closed transport),
+            // or a command that returned anyway with a result the cancellation cut short, the cause is the Ctrl-C.
+            if command.stopsOnInterrupt {
+                Foundation.exit(SMBCLIExitCode.success)
+            }
+            exit(with: SMBCLIInterrupted())
+        }
+        if let failure {
+            exit(with: failure)
         }
     }
 
@@ -45,12 +60,18 @@ enum SMBCLIMain {
             printError(smbError)
             Foundation.exit(SMBCLIExitCode.code(for: smbError))
         }
+        if error is SMBCLIInterrupted {
+            printError(error)
+            // `smbcliTerminateByInterrupt` does not flush; `nil` avoids the global `stdout`, which is not Sendable on Linux.
+            fflush(nil)
+            smbcliTerminateByInterrupt()
+        }
         printError(error)
         Foundation.exit(SMBCLIExitCode.other)
     }
 
     private static func printError(_ error: Error) {
-        if CommandLine.arguments.contains("--json") {
+        if smbcliJSONOutputRequested() {
             writeStandardError((try? errorJSONString(error)) ?? "{\"ok\":false,\"error\":\"failed to encode error\"}")
             writeStandardError("\n")
             return
@@ -221,7 +242,7 @@ final class DirectoryEntryCollector: @unchecked Sendable {
     }
 }
 
-struct Watch: AsyncParsableCommand {
+struct Watch: AsyncParsableCommand, SMBCLIStopsOnInterrupt {
     static let configuration = CommandConfiguration(commandName: "watch", abstract: "Watch an SMB directory for changes")
 
     @Argument(help: "smb://user@host[:445]/share/path")
@@ -305,17 +326,13 @@ struct Watch: AsyncParsableCommand {
                 ) { event in try emit(event) }
             }
         }
-        let sigint = makeSIGINTSource {
-            task.cancel()
-        }
-        sigint.resume()
-        defer {
-            task.cancel()
-            sigint.cancel()
-        }
-        do {
+        defer { task.cancel() }
+        // Ctrl-C cancels the command's task (`SMBCLIInterruption`); stopping is how `watch` ends, so it exits 0
+        // (`SMBCLIStopsOnInterrupt`) whatever the cancelled task throws.
+        try await withTaskCancellationHandler {
             try await task.value
-        } catch is CancellationError {
+        } onCancel: {
+            task.cancel()
         }
     }
 
@@ -328,13 +345,6 @@ struct Watch: AsyncParsableCommand {
         case .renamedNewName: return "renamed-new"
         case .other(let raw): return "other(\(raw))"
         }
-    }
-
-    private func makeSIGINTSource(_ handler: @escaping @Sendable () -> Void) -> DispatchSourceSignal {
-        signal(SIGINT, SIG_IGN)
-        let source = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
-        source.setEventHandler(handler: handler)
-        return source
     }
 }
 
@@ -763,7 +773,7 @@ struct ACL: AsyncParsableCommand {
             )
         }
         let resolvedNames = resolveSids
-            ? await lookupUnknownSIDs(info: info, endpoint: endpoint, credential: credential)
+            ? try await lookupUnknownSIDs(info: info, endpoint: endpoint, credential: credential)
             : [:]
         if json {
             print(try SMBCLIOutput.jsonString(for: info, resolveSIDs: resolveSids, resolvedNames: resolvedNames))
@@ -788,7 +798,7 @@ struct ACL: AsyncParsableCommand {
         info: SMBSecurityInfo,
         endpoint: SMBURLParser.ReadURL,
         credential: SMBCredential
-    ) async -> [String: String] {
+    ) async throws -> [String: String] {
         var candidates: [String] = []
         for sid in [info.ownerSID, info.groupSID] + (info.dacl ?? []).map(\.trusteeSID) {
             if let sid, SMBWellKnownSID.name(for: sid) == nil, !candidates.contains(sid) {
@@ -806,6 +816,8 @@ struct ACL: AsyncParsableCommand {
                 timeout: transport.duration
             )
         } catch {
+            // A Ctrl-C is not a lookup failure: stop instead of printing the ACL as if the lookup had failed (issue 173).
+            if Task.isCancelled { throw error }
             writeStandardError("Warning: could not resolve SID names, showing SIDs: \(error)\n")
             return [:]
         }
@@ -1845,6 +1857,9 @@ func errorJSONString(_ error: Error) throws -> String {
     } else if SMBCLI.exitCode(for: error) == .validationFailure {
         object["category"] = "usage"
         object["exitCode"] = Int(SMBCLIExitCode.usage)
+    } else if error is SMBCLIInterrupted {
+        object["category"] = "interrupted"
+        object["exitCode"] = Int(SMBCLIExitCode.interrupted)
     } else {
         object["category"] = "other"
         object["exitCode"] = Int(SMBCLIExitCode.other)

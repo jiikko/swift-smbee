@@ -7,6 +7,78 @@ import XCTest
 // smbcli の pure helper (run() の network 経路から独立した deterministic ロジック) の unit test。
 // run() 自体は実サーバ orchestration なので E2E で担保し、ここでは helper だけを対象にする。
 final class SMBCLIHelperTests: SMBeeTestCase {
+    // MARK: - SMBCLIInterruption (Ctrl-C, issue 173)
+
+    func testFirstCtrlCCancelsTheCommandAndGivesCleanupTheLimit() async {
+        let exits = ForcedExitRecorder()
+        let scheduled = ScheduledExitRecorder()
+        let interruption = SMBCLIInterruption(jsonOutput: false, forceExit: exits.record, scheduleExit: scheduled.record)
+        let task = interruption.adopt(Task { try await Task.sleep(for: .seconds(600)) })
+
+        interruption.receiveInterrupt()
+
+        let result = await task.result
+        XCTAssertThrowsError(try result.get()) { XCTAssertTrue($0 is CancellationError, "\($0)") }
+        XCTAssertTrue(interruption.wasInterrupted)
+        XCTAssertEqual(scheduled.delays, [.seconds(5)])
+        XCTAssertEqual(exits.reasons, [], "the first Ctrl-C waits for the cleanup")
+        scheduled.fire()
+        XCTAssertEqual(exits.reasons, [.cleanupTimedOut])
+    }
+
+    func testSecondCtrlCExitsWithoutWaitingForTheCleanup() {
+        let exits = ForcedExitRecorder()
+        let scheduled = ScheduledExitRecorder()
+        let interruption = SMBCLIInterruption(jsonOutput: false, forceExit: exits.record, scheduleExit: scheduled.record)
+        _ = interruption.adopt(Task { try await Task.sleep(for: .seconds(600)) })
+
+        interruption.receiveInterrupt()
+        interruption.receiveInterrupt()
+
+        XCTAssertEqual(exits.reasons, [.secondInterrupt])
+        XCTAssertEqual(scheduled.delays.count, 1)
+    }
+
+    /// A cancellation handler that blocks (removing a temporary file on a mount that does not answer) must not keep the
+    /// cleanup limit from being scheduled.
+    func testFirstCtrlCSchedulesTheCleanupLimitBeforeCancelling() async {
+        let events = EventLog()
+        let interruption = SMBCLIInterruption(
+            jsonOutput: false,
+            forceExit: { _ in },
+            scheduleExit: { _, _ in events.append("schedule") }
+        )
+        let task = interruption.adopt(Task {
+            try await withTaskCancellationHandler {
+                try await Task.sleep(for: .seconds(600))
+            } onCancel: {
+                events.append("cancel")
+            }
+        })
+
+        interruption.receiveInterrupt()
+        _ = await task.result
+
+        XCTAssertEqual(events.entries, ["schedule", "cancel"])
+    }
+
+    func testCtrlCBeforeTheCommandStartsCancelsItWhenAdopted() async {
+        let interruption = SMBCLIInterruption(jsonOutput: false, forceExit: { _ in }, scheduleExit: { _, _ in })
+        interruption.receiveInterrupt()
+
+        let task = interruption.adopt(Task { try await Task.sleep(for: .seconds(600)) })
+
+        let result = await task.result
+        XCTAssertThrowsError(try result.get()) { XCTAssertTrue($0 is CancellationError, "\($0)") }
+    }
+
+    func testInterruptedErrorReportsExitCode130() throws {
+        let json = try errorJSONString(SMBCLIInterrupted())
+        XCTAssertTrue(json.contains("\"exitCode\":130"), json)
+        XCTAssertTrue(json.contains("\"category\":\"interrupted\""), json)
+        XCTAssertEqual(cliErrorText(SMBCLIInterrupted()), "Error: interrupted\n")
+    }
+
     // MARK: - validateSameShare (mv / cp の same-share guard)
 
     private func readURL(_ url: String) throws -> SMBURLParser.ReadURL {
@@ -283,5 +355,49 @@ final class SMBCLIHelperTests: SMBeeTestCase {
         XCTAssertThrowsError(try ByteRangeLock.validateOptions(length: 1, holdSeconds: 999999999))
         XCTAssertThrowsError(try ByteRangeLock.validateOptions(length: 0, holdSeconds: 1))
         XCTAssertNoThrow(try ByteRangeLock.validateOptions(length: 1, holdSeconds: 7 * 24 * 60 * 60))
+    }
+}
+
+private final class ScheduledExitRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var scheduled: [(DispatchTimeInterval, @Sendable () -> Void)] = []
+
+    var delays: [DispatchTimeInterval] {
+        lock.withLock { scheduled.map(\.0) }
+    }
+
+    func record(_ delay: DispatchTimeInterval, _ exit: @escaping @Sendable () -> Void) {
+        lock.withLock { scheduled.append((delay, exit)) }
+    }
+
+    func fire() {
+        let exits = lock.withLock { scheduled.map(\.1) }
+        exits.forEach { $0() }
+    }
+}
+
+private final class ForcedExitRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [SMBCLIInterruption.ForcedExit] = []
+
+    var reasons: [SMBCLIInterruption.ForcedExit] {
+        lock.withLock { recorded }
+    }
+
+    func record(_ reason: SMBCLIInterruption.ForcedExit) {
+        lock.withLock { recorded.append(reason) }
+    }
+}
+
+private final class EventLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [String] = []
+
+    var entries: [String] {
+        lock.withLock { recorded }
+    }
+
+    func append(_ entry: String) {
+        lock.withLock { recorded.append(entry) }
     }
 }

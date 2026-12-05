@@ -7,6 +7,8 @@ public enum SMBCLIExitCode {
     public static let authentication: Int32 = 3
     public static let notFound: Int32 = 4
     public static let connection: Int32 = 5
+    /// Ctrl-C, by the shell convention 128 + SIGINT (issue 173).
+    public static let interrupted: Int32 = 130
 
     public static func code(for error: SMBError) -> Int32 {
         switch error {

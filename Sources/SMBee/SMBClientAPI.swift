@@ -1237,31 +1237,37 @@ public enum SMBClient {
         let temporary = temporaryFile.url
         let handle = temporaryFile.handle
         let progress = SMBReadStreamProgress()
-        do {
-            try await withReadStreamCore(
-                host: host,
-                port: port,
-                share: share,
-                path: path,
-                range: nil,
-                credential: credential,
-                timeout: timeout,
-                makeTransport: makeTransport,
-                onProgress: onProgress,
-                progress: progress
-            ) { chunk in
-                try handle.write(contentsOf: Data(chunk))
+        let removal = SMBDownloadTemporaryFileRemoval(url: temporary)
+        try await withTaskCancellationHandler {
+            do {
+                try await withReadStreamCore(
+                    host: host,
+                    port: port,
+                    share: share,
+                    path: path,
+                    range: nil,
+                    credential: credential,
+                    timeout: timeout,
+                    makeTransport: makeTransport,
+                    onProgress: onProgress,
+                    progress: progress
+                ) { chunk in
+                    try handle.write(contentsOf: Data(chunk))
+                }
+                try await SMBDownloadTestSeams.beforeDestinationInstall?()
+                try handle.close()
+                try removal.beginInstall()
+                SMBDownloadTestSeams.afterDestinationInstallBegins?()
+                try smbInstallDownloadedItem(temporary, at: destination, overwrite: overwrite, fileManager: fileManager)
+                await progress.finishProgressNotifications()
+            } catch {
+                try? handle.close()
+                try? fileManager.removeItem(at: temporary)
+                await progress.finishProgressNotifications()
+                throw error
             }
-            try await SMBDownloadTestSeams.beforeDestinationInstall?()
-            try Task.checkCancellation()
-            try handle.close()
-            try smbInstallDownloadedItem(temporary, at: destination, overwrite: overwrite, fileManager: fileManager)
-            await progress.finishProgressNotifications()
-        } catch {
-            try? handle.close()
-            try? fileManager.removeItem(at: temporary)
-            await progress.finishProgressNotifications()
-            throw error
+        } onCancel: {
+            removal.removeOnCancel()
         }
     }
 

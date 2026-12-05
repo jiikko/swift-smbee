@@ -75,8 +75,10 @@ Error output shape:
 {"category":"smb","error":"notFound(status: 3221225524, operation: \"CREATE\")","exitCode":4,"ok":false}
 ```
 
-`category` is `smb`, `usage`, or `other`. `exitCode` matches the process exit
-status.
+`category` is `smb`, `usage`, `interrupted`, or `other`. `exitCode` matches the process exit
+status. For `interrupted` (Ctrl-C) the process ends by SIGINT, which a shell reports as
+`$?` = 130, the same number as `exitCode`; the object is written on every way out (the
+command stopping, the 5-second cleanup limit, a second Ctrl-C).
 
 ## Compatibility and update policy
 

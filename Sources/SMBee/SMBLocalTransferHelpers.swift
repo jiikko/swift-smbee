@@ -18,6 +18,8 @@ enum SMBDownloadTestSeams {
     @TaskLocal static var beforeResumeAppendConnection: (@Sendable () async throws -> Void)?
     /// Lets deterministic tests exercise cancellation immediately before destination installation.
     @TaskLocal static var beforeDestinationInstall: (@Sendable () async throws -> Void)?
+    /// Lets deterministic tests cancel a download after `SMBDownloadTemporaryFileRemoval.beginInstall()`.
+    @TaskLocal static var afterDestinationInstallBegins: (@Sendable () -> Void)?
     /// Observes each progress snapshot queued by a READ stream in deterministic error-path tests.
     @TaskLocal static var afterStreamProgressEmittedForTesting: (@Sendable (UInt64) -> Void)?
     /// Marks the error path immediately before it waits for pending progress notifications.
@@ -187,6 +189,42 @@ func makeSMBDownloadTemporaryFile(
         return (url, FileHandle(fileDescriptor: descriptor, closeOnDealloc: true))
     }
     throw SMBCodecError.invalidValue("unable to create unique temporary download file")
+}
+
+/// Removes a download's temporary file at the moment its task is cancelled. The error path's own removal runs only after
+/// the transport teardown it awaits, and `smbcli` exits at most 5 seconds after Ctrl-C whether or not that teardown finished
+/// (issue 173). Once the install has begun the file is left to it: removing it mid-install could lose the destination on
+/// Linux, where `smbReplaceItem` moves the destination aside before moving the download in.
+final class SMBDownloadTemporaryFileRemoval: @unchecked Sendable {
+    private enum State {
+        case writing
+        case removed
+        case installing
+    }
+
+    private let lock = NSLock()
+    private var state = State.writing
+    private let url: URL
+
+    init(url: URL) {
+        self.url = url
+    }
+
+    func removeOnCancel() {
+        lock.withLock {
+            guard state == .writing else { return }
+            state = .removed
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    /// Throws `CancellationError` when cancellation already removed the file.
+    func beginInstall() throws {
+        try lock.withLock {
+            guard state == .writing else { throw CancellationError() }
+            state = .installing
+        }
+    }
 }
 
 func smbGlobMatches(_ pattern: String, _ value: String) -> Bool {

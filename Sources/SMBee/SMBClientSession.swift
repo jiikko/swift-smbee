@@ -1203,37 +1203,43 @@ public actor SMBClientSession {
         defer { try? handle.close() }
         let sink = SMBDownloadSink(handle: handle)
         let progress = SMBReadStreamProgress()
-        do {
-            try await withReadStreamCore(
-                path: path,
-                range: nil,
-                knownSize: nil,
-                onProgress: onProgress,
-                progress: progress,
-                onChunkIsUserCallback: false
-            ) { chunk in
-                try await sink.write(chunk)
+        let removal = SMBDownloadTemporaryFileRemoval(url: temporaryURL)
+        try await withTaskCancellationHandler {
+            do {
+                try await withReadStreamCore(
+                    path: path,
+                    range: nil,
+                    knownSize: nil,
+                    onProgress: onProgress,
+                    progress: progress,
+                    onChunkIsUserCallback: false
+                ) { chunk in
+                    try await sink.write(chunk)
+                }
+            } catch {
+                try? handle.close()
+                try? fileManager.removeItem(at: temporaryURL)
+                SMBDownloadTestSeams.beforeStreamReadErrorProgressFinishForTesting?()
+                await progress.finishProgressNotifications()
+                SMBDownloadTestSeams.beforeStreamReadErrorPropagationForTesting?()
+                throw error
             }
-        } catch {
-            try? handle.close()
-            try? fileManager.removeItem(at: temporaryURL)
-            SMBDownloadTestSeams.beforeStreamReadErrorProgressFinishForTesting?()
+            do {
+                try handle.close()
+                try await SMBDownloadTestSeams.beforeDestinationInstall?()
+                try removal.beginInstall()
+                SMBDownloadTestSeams.afterDestinationInstallBegins?()
+                try smbInstallDownloadedItem(temporaryURL, at: localFile, overwrite: overwrite, fileManager: fileManager)
+            } catch {
+                try? handle.close()
+                try? fileManager.removeItem(at: temporaryURL)
+                await progress.finishProgressNotifications()
+                throw error
+            }
             await progress.finishProgressNotifications()
-            SMBDownloadTestSeams.beforeStreamReadErrorPropagationForTesting?()
-            throw error
+        } onCancel: {
+            removal.removeOnCancel()
         }
-        do {
-            try handle.close()
-            try await SMBDownloadTestSeams.beforeDestinationInstall?()
-            try Task.checkCancellation()
-            try smbInstallDownloadedItem(temporaryURL, at: localFile, overwrite: overwrite, fileManager: fileManager)
-        } catch {
-            try? handle.close()
-            try? fileManager.removeItem(at: temporaryURL)
-            await progress.finishProgressNotifications()
-            throw error
-        }
-        await progress.finishProgressNotifications()
     }
 
     /// With `resume: true`, `overwrite` is not used: an existing file is continued after its matching prefix, and a missing

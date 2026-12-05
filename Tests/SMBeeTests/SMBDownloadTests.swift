@@ -152,6 +152,148 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(try Data(contentsOf: destination), Data("created meanwhile".utf8), entry)
     }
 
+    /// `smbcli` exits a few seconds after Ctrl-C whether or not the error path's removal ran (issue 173), so cancelling a
+    /// download removes its temporary file inside `cancel()`, before the cancelled task gets to its catch.
+    func testCancellingADownloadDuringTheStreamRemovesItsTemporaryFileInsideCancel() async throws {
+        for run in try await cancelBothDownloads(at: .afterFirstChunk) {
+            XCTAssertThrowsError(try run.result.get(), "\(run.entry): the cancelled download throws")
+            XCTAssertEqual(run.listings.first?.count, 1, "\(run.entry): the temporary file exists before cancel")
+            XCTAssertEqual(run.listings.last, [], "\(run.entry): cancel() removed the temporary file")
+            XCTAssertEqual(run.finalListing, [], run.entry)
+        }
+    }
+
+    func testCancellingADownloadBeforeTheInstallRemovesItsTemporaryFileAndKeepsTheDestinationAbsent() async throws {
+        for run in try await cancelBothDownloads(at: .beforeInstall) {
+            XCTAssertThrowsError(try run.result.get(), run.entry) { XCTAssertTrue($0 is CancellationError, "\(run.entry): \($0)") }
+            XCTAssertEqual(run.listings.first?.count, 1, "\(run.entry): the temporary file exists before cancel")
+            XCTAssertEqual(run.listings.last, [], "\(run.entry): cancel() removed the temporary file")
+            XCTAssertEqual(run.finalListing, [], run.entry)
+        }
+    }
+
+    /// Linux's install moves the destination aside before moving the temporary file in, so a cancellation that removed the
+    /// temporary file then could lose the destination: once the install began, the download finishes.
+    func testCancellingADownloadAfterTheInstallBeganLeavesTheDownloadedFile() async throws {
+        for run in try await cancelBothDownloads(at: .afterInstallBegins) {
+            XCTAssertNoThrow(try run.result.get(), run.entry)
+            XCTAssertEqual(run.listings.first?.count, 1, "\(run.entry): the temporary file exists before cancel")
+            XCTAssertEqual(run.listings.last?.count, 1, "\(run.entry): cancel() kept the temporary file being installed")
+            XCTAssertEqual(run.finalListing, [run.destination.lastPathComponent], run.entry)
+            XCTAssertEqual(try Data(contentsOf: run.destination), Data("hello".utf8), run.entry)
+        }
+    }
+
+    private enum DownloadCancelPoint {
+        case afterFirstChunk
+        case beforeInstall
+        case afterInstallBegins
+    }
+
+    private struct CancelledDownload {
+        let entry: String
+        let destination: URL
+        let result: Result<Void, Error>
+        let listings: [[String]]
+        let finalListing: [String]
+    }
+
+    /// Downloads a 5-byte file through the one-shot and the session entry, each into its own directory, and cancels the
+    /// download's task at `point`, listing the directory right before and right after `cancel()` returns.
+    private func cancelBothDownloads(at point: DownloadCancelPoint) async throws -> [CancelledDownload] {
+        let fileId = hexBytes("00112233445566778899aabbccddeeff")
+        let oneShotTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344),
+            smb2QueryInfoResponse(size: 5, messageId: 5, treeId: 0x3344),
+            smb2ReadResponse(Array("hello".utf8), messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+        ]))
+        SMBTransportTestOverride.factory = { oneShotTransport }
+        defer { SMBTransportTestOverride.factory = nil }
+        let oneShot = try await cancelDownload(entry: "one-shot", at: point) { destination in
+            try await SMBClient.download(
+                host: "server",
+                share: "share",
+                path: "remote.txt",
+                localFile: destination,
+                credential: SMBCredential(username: "user", password: "pass")
+            )
+        }
+
+        let sessionTransport = InMemoryTransport(inbound: try framed([
+            smb2CreateResponse(fileId: fileId, messageId: 0, treeId: 0x3344),
+            smb2QueryInfoResponse(size: 5, messageId: 1, treeId: 0x3344),
+            smb2ReadResponse(Array("hello".utf8), messageId: 2, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 3, treeId: 0x3344)
+        ]), mode: .eofWhenDrained)
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: SMBResponseSigningTransport(sessionTransport),
+            signingKey: testSessionSigningKey
+        )
+        let client = SMBClientSession(session: session, treeId: 0x3344)
+        let sessionRun = try await cancelDownload(entry: "session", at: point) { destination in
+            try await client.download(path: "remote.txt", localFile: destination)
+        }
+        return [oneShot, sessionRun]
+    }
+
+    private func cancelDownload(
+        entry: String,
+        at point: DownloadCancelPoint,
+        download: @escaping @Sendable (URL) async throws -> Void
+    ) async throws -> CancelledDownload {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let destination = directory.appendingPathComponent("\(entry).txt")
+        let listings = DirectoryListingRecorder()
+        let target = CancellationTarget()
+        // The READ loop may run in a child task, so the seam cancels the download's own task, not the current one.
+        let cancelAndList: @Sendable () -> Void = {
+            listings.record((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? ["<unreadable>"])
+            target.cancel()
+            listings.record((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? ["<unreadable>"])
+        }
+        let (started, start) = AsyncStream<Void>.makeStream()
+        let task = Task {
+            for await _ in started { break }
+            switch point {
+            case .afterFirstChunk:
+                let afterChunk: @Sendable (UInt64) -> Void = { _ in cancelAndList() }
+                try await SMBDownloadTestSeams.$afterStreamProgressEmittedForTesting.withValue(afterChunk) {
+                    try await download(destination)
+                }
+            case .beforeInstall:
+                let beforeInstall: @Sendable () async throws -> Void = { cancelAndList() }
+                try await SMBDownloadTestSeams.$beforeDestinationInstall.withValue(beforeInstall) {
+                    try await download(destination)
+                }
+            case .afterInstallBegins:
+                try await SMBDownloadTestSeams.$afterDestinationInstallBegins.withValue(cancelAndList) {
+                    try await download(destination)
+                }
+            }
+        }
+        target.set(task)
+        start.yield()
+        start.finish()
+        let result = await task.result
+        let recorded = listings.listings
+        XCTAssertEqual(recorded.count, 2, "\(entry): the seam ran once")
+        return CancelledDownload(
+            entry: entry,
+            destination: destination,
+            result: result,
+            listings: recorded,
+            finalListing: try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
+        )
+    }
+
     func testDownloadResumeAppendsFromExistingLocalSize() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
         let destination = directory.appendingPathComponent("download.txt")
@@ -191,5 +333,32 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
         )
 
         XCTAssertEqual(try Data(contentsOf: destination), Data("hello world".utf8))
+    }
+}
+
+private final class DirectoryListingRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [[String]] = []
+
+    var listings: [[String]] {
+        lock.withLock { recorded }
+    }
+
+    func record(_ listing: [String]) {
+        lock.withLock { recorded.append(listing) }
+    }
+}
+
+private final class CancellationTarget: @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: Task<Void, Error>?
+
+    func set(_ task: Task<Void, Error>) {
+        lock.withLock { self.task = task }
+    }
+
+    func cancel() {
+        let task = lock.withLock { self.task }
+        task?.cancel()
     }
 }

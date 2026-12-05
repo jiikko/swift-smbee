@@ -226,7 +226,7 @@ struct MPut: AsyncParsableCommand {
             let remotePath = try SMBPath.join(endpoint.path, file.name)
             let exists: Bool
             if recursive {
-                exists = await sessionPathExists(session: session, path: remotePath)
+                exists = try await sessionPathExists(session: session, path: remotePath)
             } else {
                 exists = remoteExisting.contains(file.name)
             }
@@ -276,11 +276,13 @@ struct MPut: AsyncParsableCommand {
         }
     }
 
-    private func sessionPathExists(session: SMBClientSession, path: String) async -> Bool {
+    private func sessionPathExists(session: SMBClientSession, path: String) async throws -> Bool {
         do {
             _ = try await session.stat(path: path)
             return true
         } catch {
+            // After Ctrl-C every stat fails; reading that as "missing" would plan uploads over existing files (issue 173).
+            if Task.isCancelled { throw error }
             return false
         }
     }

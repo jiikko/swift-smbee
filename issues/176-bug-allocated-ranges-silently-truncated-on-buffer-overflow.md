@@ -61,6 +61,11 @@ container の ubuntu:24.04 の distro Samba (smb302-encrypted-required) に、�
 
 方針 1 (続きを問い合わせる) は、`BUFFER_TOO_SMALL` のときに続きの起点が無い。区間を分けて問い合わせ直す (半分に割る) か、error にするかを決める必要がある。
 
+## ユーザー決定 (2026-12-06)
+
+方針 1: 全部を取り切る。`BUFFER_OVERFLOW` なら最後の範囲の終端から続きを問い合わせ、`BUFFER_TOO_SMALL` なら区間を半分に割って問い合わせ直し、つなげて返す。
+進まない応答と回数には上限を置く。戻り値の型は変えない。
+
 ## 進捗
 
 - 2026-12-05: [177](done/177-bug-allocated-ranges-query-opens-file-with-write-access.md) で解消 (allocatedRanges は読み取りだけの CREATE で開くようになった (読み取り専用の share の E2E つき))。この issue は継続

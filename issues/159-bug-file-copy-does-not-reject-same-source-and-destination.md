@@ -49,6 +49,11 @@ container の ubuntu:24.04 の distro Samba (smb302-encrypted-required) に、�
 
 重さは「未実測」から、利用者のデータを失う不具合に上がった。
 
+## ユーザー決定 (2026-12-06)
+
+案 B: `overwrite: true` のときだけ、`copyFile` の頭 (最初の CREATE の前) で同じパス (大小を無視して比べる) を断る。`overwrite: false` は今も名前の衝突で止まるので触らない。
+8.3 の短い名前や hard link のように、パスが違って実体が同じ組は防げない (この決定で受け入れた)。
+
 ## 進捗
 
 - [x] E2E での再現 (2026-12-06。上の実測)

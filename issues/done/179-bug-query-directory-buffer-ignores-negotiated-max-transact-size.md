@@ -1,7 +1,7 @@
 # 179 bug: QUERY_DIRECTORY の OutputBufferLength を交渉した MaxTransactSize で絞っていない
 
 起票日: 2026-12-05
-関連: [131](131-chore-design-audit-low-findings-and-rejections.md), [121](121-refactor-smbsession-state-collaborators.md), [181](181-chore-broken-code-audit-low-findings-and-rejections.md)
+関連: [131](../131-chore-design-audit-low-findings-and-rejections.md), [121](../121-refactor-smbsession-state-collaborators.md), [181](../181-chore-broken-code-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -99,4 +99,4 @@ volumeInfo の経路を unit に足す / 交渉した 32768 を E2E で確かめ
 
 - 2fe9678 (fix) と b15d975 (test) を push した。手元の `make smoke` はこの Mac の SwiftLint の plugin が sourcekitd を読み込めずに build で止まり、走らなかった。
   実サーバの確認は Linux の container の 32k の E2E (上記) と、CI の E2E (全 profile) で見る
-- [ ] b15d975 の verify-agent-push
+- [x] b15d975 の verify-agent-push (2026-12-06、rc=0。Test・E2E・Performance・Issues が成功)

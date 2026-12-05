@@ -76,7 +76,7 @@ performance 監査 (forge Minimum+。2026-12-05。調査 3 体 + 相互の反証
 
 - 本文の「状態」が open のまま (読み直した)
 - 反証レビューが実物と照らした結果: 方針 1 は対応済み (バッファは 256 KiB の `SMB2QueryDirectory.outputBufferSize` になり、credit で上限が付く)。方針 2 は一部 (entry の領域は `ArraySlice` で読む。header の後ろの全体の写しと名前の配列は残る)。方針 3・4 は対応していない
-- この内訳を 017 に書き足し、続きは [179](179-bug-query-directory-buffer-ignores-negotiated-max-transact-size.md) (同じ関数) と [205](205-perf-decode-path-allocates-and-copies-per-field.md) を指す。issue の整理 (`issue-sync`) の対象
+- この内訳を 017 に書き足し、続きは [179](done/179-bug-query-directory-buffer-ignores-negotiated-max-transact-size.md) (同じ関数) と [205](205-perf-decode-path-allocates-and-copies-per-field.md) を指す。issue の整理 (`issue-sync`) の対象
 
 ## 外した候補 (発見に数えなかったもの)
 
@@ -98,6 +98,7 @@ performance 監査 (forge Minimum+。2026-12-05。調査 3 体 + 相互の反証
 
 ## 進捗
 
+- 2026-12-06: [179](done/179-bug-query-directory-buffer-ignores-negotiated-max-transact-size.md) で解消 (QUERY_DIRECTORY の出力の長さを交渉した MaxTransactSize で絞る。64 KiB のバッファの大きさそのものは変えていない)。この issue は継続
 - [ ] 記録 1 の doc を直す
 - [ ] 記録 7 を 017 に書き足す
 - [ ] 記録 3 の意図を 125・126 の作業で確かめる

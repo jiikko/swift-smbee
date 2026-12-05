@@ -55,3 +55,12 @@
 - `Sources/SMBee/SMBClient.swift`: `SMBSession.connect`・`validateResponseSlice`・`transitionTransferRequest`・`enqueuePostAuthRequest`
 - `Sources/SMBee/SMBSessionCrypto.swift`: `responseProtectionPolicy`・`installSessionKeys`
 - `Sources/SMBee/NTLM.swift`: `SMBCredential`
+
+## ユーザー決定 (2026-12-06): §1 は (a) 条文どおり
+
+- 3.1.1 では、最後の SESSION_SETUP 応答に SMB2_FLAGS_SIGNED が無ければ error を返す ([MS-SMB2 §3.2.5.3.1](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/7fd079ca-17e6-4f02-8449-46b606ea289c))。AES-256 のときもこの検査は飛ばさない (鍵に依らない)
+- MAC の検証は Session.SigningRequired のときだけ行う ([§3.2.5.1.3](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-smb2/36172e53-ac81-48fb-b2e3-caa3761b9157))
+- 匿名・guest の扱いは、samba-compat の guest の job で Samba が最後の応答に署名するかを先に採ってから決める。資格情報つきで IS_GUEST が来たときの検査の順は、164 の判定 (`protocolError` / `securityPolicyNotMet`) を先に置き、error の型を変えない
+- 3.0.x は検証しない。理由は「残る影響が DoS だけ」と書く (「VALIDATE_NEGOTIATE がある」は理由にならない: VALIDATE_NEGOTIATE は SessionFlags を見ない)
+
+本文の「MS-SMB2 §3.2.5.3.1 は 3.1.1 の client に最後の応答の署名の検証を求める (条文の文面は未照合)」は、opus の反証レビュー (2026-12-06) が条文と照合して誤りと分かった。条文が求めるのは SIGNED のフラグの検査だけ。

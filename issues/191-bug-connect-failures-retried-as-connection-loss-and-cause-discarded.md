@@ -50,3 +50,15 @@
 ## 進捗
 
 - [ ] error の形を決める (139・188 と合わせる)
+
+## ユーザー決定 (2026-12-06): 139 の案 A と一緒に入れる
+
+接続が確立する前の失敗は包まずに `SMBTransportError` のまま投げ、smbcli は 139 の案 A で `SMBTransportError` も終了コード 5 に分類する。止まったサーバに `smbcli get/ls/stat` を打ったときの終了コード 5 と JSON の category は変えない (変わるなら同じ変更で docs/smbcli-exit-codes.md と smbcli-json.md を直す)。
+
+opus の反証レビュー (2026-12-06) が挙げた条件:
+- 「確立前」は `transport.connect` の失敗 (`transport_connect_failure`) に限る。`session.connect()` の全体にすると、NEGOTIATE の途中の一時的な断が再試行されなくなる
+- `SMBProbe.probe` も同じ再試行と `connectionLost("PROBE")` に包む処理を持つ。同じ止まったサーバで probe と get の終了コードが割れないよう、probe も同じ分類に寄せる
+- connect の時間切れが `SMBTransportError.timedOut` のまま出ると、`operationTimeout` の時間切れと見分けられなくなる (今は `connectionLost` なので見分けられる)。errno と操作を持つ構造のある値の形と一緒に決める
+- `EAI_AGAIN` をどの case で返すかは公開の値の意味の変更になる。`NWConnectionTransport` と利用者の transport には内部の分類が効かない (148)
+- 190 の `SMBRecursiveFailure.init(path:error:)` は `error as? SMBError` なので、one-shot の再帰の接続の失敗が素の `SMBTransportError` に変わると `error` が nil になる。190 の `SMBRecursiveFailure.error` の扱いを先に決める
+- done/123 のテストの断りは QUERY_DIRECTORY の後 (`SMBStaticListRetryScriptTransport`) なので、この変更とは衝突しない (レビューが確かめた)

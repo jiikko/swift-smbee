@@ -55,3 +55,14 @@ session の経路は、一部 (read の stream で chunk を渡した後・`ensu
 - [ ] 案 A / B を決める (130 と一緒に)
 - [ ] 表のテストで赤を確認
 - [ ] 修正と docs
+
+## ユーザー決定 (2026-12-06): 案 A
+
+分類を `SMBee` に 1 つ置き、再試行・再接続・終了コードの方針は別々に書く。smbcli は `SMBTransportError` も終了コード 5 に分類する (session の経路の mget の時間切れも 5 になる)。191 と合わせて決めた。
+
+案 B を採らない理由 (opus の反証レビュー、2026-12-06):
+- `docs/api-stability.md` は「operationTimeout は `SMBTransportError.timedOut` を報告する」と約束している。`SMBOperationDeadline.run` は public で session の操作も包み、session の中の request の時間切れ (`requestDidTimeOut`) と型が同じ。境界で写すと約束を破るか、`timedOut` を写さずに残して mget の時間切れが終了コード 1 のまま残る
+- 写し先は `connectionLost(operation:)` か `.transport(String)` しかなく、`timedOut` / `connectionClosed` / `socketFailure` の区別が消える
+- 境界は公開の 41 メソッド (`SMBClientSession` 34 + `SMBClientTreeSession` 7) に張ることになり、包み忘れをコンパイラが止めない
+
+実装の条件 (同じレビュー): 191 の「断られたは再試行しない」と 189 の「サーバの再起動中に断られても backoff して再接続する」は方針が違うので、分類の関数は共有し、方針の関数は分ける。`cancelled` は終了コード 5 で、再接続はしない。

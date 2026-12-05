@@ -84,3 +84,11 @@ production は変えない。
 - [ ] 直すかを決める (ユーザー判断)
 - [ ] profile ごとの「実行された」の判定
 - [ ] smoke-all が filter と SKIP の変数を自分で渡す
+
+## ユーザー決定 (2026-12-06): 1 (直す)
+
+対応方針 1 のとおりに直す。opus の反証レビュー (2026-12-06) が挙げた実装の条件:
+- 単独の実行で確認を飛ばす口を環境変数にするなら、呼んだシェルから `smoke-all` に漏れる。`smoke-all` はその変数も明示的に切る
+- `container-samba.sh` は `SMBEE_DEBUG=1 swift test` の出力を run ごとのファイルに残していないので、行を数える前に取り込みを足す
+- 名指しの 1 件が通っても、filter の他のテストが全部 skip したことは検出しない (この方針の射程の外。必要なら別に書く)
+- `require-xctest-passed` は Linux の行の形だけを読む (冒頭のコメント)。macOS の形を読ませるときは `bin/ci/test-e2e-launchers` に fixture を足す

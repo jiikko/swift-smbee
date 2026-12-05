@@ -56,3 +56,32 @@ do {
 - `bestEffortClose` を外す変異で赤くなること
 - 094 (resource lifecycle の回帰の検査) に寄せられるかを見る
 - 後始末の wire が変わるので、`make test` の後に `bin/e2e/container-samba.sh` を回す
+
+## 進捗
+
+- [x] QUERY_INFO の失敗で handle を閉じる修正とテスト
+- [x] push と verify-agent-push (4233d83 で rc=0。2026-12-05)
+- [ ] CREATE から CLOSE までを 1 つの関数に寄せ、関数の外の CREATE を lint で止める (対応方針の 2 つ目。未着手)
+
+## 結果 (2026-12-05)
+
+commit `fix: upload(resume: true) の QUERY_INFO が失敗したら開いた handle を閉じる (issue 170)`・`fix: resume の upload で無いファイルは FILE_CREATE で作る (issue 170)`・
+`docs: resume の upload は overwrite を使わず、無いファイルは上書きせずに作ると書く (issue 170)`:
+- `SMBClientSession.openForUploadResume(path:)` を切り出した。CREATE (`.uploadResume`) の後の QUERY_INFO が失敗したら、その handle を `bestEffortClose` してから rethrow する
+- QUERY_INFO の `notFound` は作り直さず失敗にする (handle が開いているので、ファイルが無いという意味ではない。作り直すと OVERWRITE_IF で切り詰める)
+- CREATE (FILE_OPEN) 自身の `notFound` で作り直すときは FILE_CREATE (`.upload(path:overwrite: false)`) にした。修正の前は呼び出し元の `overwrite` に関わらず OVERWRITE_IF で、
+  2 つの CREATE の間に別の client が作ったファイルを切り詰めえた。今はぶつかると `SMBError.nameCollision`。public の `upload(path:fileURL:overwrite:resume:onProgress:)` の doc に、
+  resume のときは `overwrite` を使わないことと合わせて書いた
+
+テスト (`SMBClientSessionTests`):
+- `testClientSessionUploadResumeClosesTheHandleWhenQueryInfoFails`: QUERY_INFO が accessDenied・cancelled・objectNameNotFound のそれぞれで、CREATE → QUERY_INFO → CLOSE (CLOSE の FileId は開いた handle)
+- `testClientSessionUploadResumeCreatesAMissingFileWithoutOverwriting`: CREATE が notFound → FILE_CREATE の CREATE → offset 0 の WRITE → FLUSH → CLOSE
+変異 (mutate-verify。どれも red): close を外す / QUERY_INFO の notFound で作り直す / FILE_CREATE を OVERWRITE_IF に戻す / CREATE の notFound の枝を消す。
+
+反証レビュー (opus を 2 周):
+- 1 周目: リークを再び起こす手順は無かった。採った: P2 (CREATE の notFound の枝をどのテストも通っていない) → テストを足した、P3 (その枝が `overwrite` を無視して OVERWRITE_IF) → FILE_CREATE にした。
+  記録だけ: P3 (Task の取り消しを試していない): サーバの STATUS_CANCELLED と Task の取り消しは、どちらも同じ汎用の `catch` に入って CLOSE するので、挙動は分かれない
+- 2 周目: 壊せなかった。採った: P3 (public の doc に書いていない) → doc の commit。記録だけ:
+  - ファイルは在るのに FILE_OPEN が OBJECT_NAME_NOT_FOUND を返すサーバ設定 (推測。Samba の `hide unreadable` など) では、修正の前は上書きで通り、今は nameCollision で失敗する。既存のファイルを切り詰めない側の変化なので退行と数えない
+  - directory の resume (`SMBClient.uploadDirectoryRecursive`) は、stat が notFound なら `overwrite: true` で upload する check-then-act の形のまま。「無い・大きさの違うファイルは上書きして upload する」と文書にある設計で、
+    FILE_CREATE にしても大きさの違う既存のファイルの上書きは残るので揃えていない

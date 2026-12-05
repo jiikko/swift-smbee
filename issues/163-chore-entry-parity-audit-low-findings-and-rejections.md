@@ -1,7 +1,7 @@
 # 163 chore: entry-parity 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [156](done/156-bug-smbcli-single-file-get-put-cp-ignore-dry-run.md), [157](done/157-bug-recursive-delete-of-share-root-removes-contents.md), [158](158-bug-recursive-delete-directory-detection-lives-in-cli.md), [159](159-bug-file-copy-does-not-reject-same-source-and-destination.md), [160](160-bug-download-overwrite-false-differs-between-one-shot-and-session.md), [161](161-bug-smbcli-shares-drops-url-password.md), [162](162-bug-smbcli-mput-non-recursive-follows-symlinks.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [129](129-bug-smbcli-mget-recursive-bypasses-library-guards.md), [140](140-bug-smbcli-mput-no-overwrite-existence-check-diverges-from-library.md), [141](141-design-local-recursive-walk-differs-between-put-and-mput.md), [144](144-refactor-smb-name-component-validation-rules-diverge.md), [145](145-bug-range-and-filetime-boundary-values-trap.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md)
+関連: [156](done/156-bug-smbcli-single-file-get-put-cp-ignore-dry-run.md), [157](done/157-bug-recursive-delete-of-share-root-removes-contents.md), [158](158-bug-recursive-delete-directory-detection-lives-in-cli.md), [159](159-bug-file-copy-does-not-reject-same-source-and-destination.md), [160](160-bug-download-overwrite-false-differs-between-one-shot-and-session.md), [161](done/161-bug-smbcli-shares-drops-url-password.md), [162](162-bug-smbcli-mput-non-recursive-follows-symlinks.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [129](129-bug-smbcli-mget-recursive-bypasses-library-guards.md), [140](140-bug-smbcli-mput-no-overwrite-existence-check-diverges-from-library.md), [141](141-design-local-recursive-walk-differs-between-put-and-mput.md), [144](144-refactor-smb-name-component-validation-rules-diverge.md), [145](145-bug-range-and-filetime-boundary-values-trap.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md)
 
 ## 概要
 
@@ -69,6 +69,8 @@ N3 (debug API の点検) は対象外 (この repo に debug API は無い)。
 次の entry-parity 監査は、rename・mkdir・ACL の読み取り・watch の入口を挙げたかを最初に確かめること (今回の発見に含まれていない)。`bin/` の script は入口として読まれたかが分からない。
 
 ## 進捗
+
+- 2026-12-05: [161](done/161-bug-smbcli-shares-drops-url-password.md) で解消 (smbcli shares は URL の password を使うようになった)。この issue は継続
 
 - [ ] 着手する条件が来た項目から、それぞれの issue で扱う (この issue は記録)
 - [x] 156 で解消 (2026-12-05): `-r` なしの `--dry-run` を `validate()` で断る (案 A)。「構造の案」は採らなかった (断る形なので、単一の枝から再帰の option が見える構造は残る。

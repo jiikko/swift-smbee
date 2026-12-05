@@ -1,7 +1,7 @@
 # 176 bug: allocatedRanges が STATUS_BUFFER_OVERFLOW で一覧を知らせずに切る
 
 起票日: 2026-12-05
-関連: [177](177-bug-allocated-ranges-query-opens-file-with-write-access.md), [150](150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md), [181](181-chore-broken-code-audit-low-findings-and-rejections.md)
+関連: [177](done/177-bug-allocated-ranges-query-opens-file-with-write-access.md), [150](150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md), [181](181-chore-broken-code-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -46,3 +46,7 @@ broken-code 監査 (2026-12-05。forge Minimum+) の発見 (3 体が独立に挙
   (待ちに上限を置き、取り消しではなく意図した error で終わることを見る)
 - 続きの問い合わせを外す変異で赤くなること
 - wire の呼び方が変わるので `make test` → `bin/e2e/container-samba.sh`。Samba で 4096 個を超える範囲を持つファイルを作れるなら E2E を 1 本置く (作れるかは未確認)
+
+## 進捗
+
+- 2026-12-05: [177](done/177-bug-allocated-ranges-query-opens-file-with-write-access.md) で解消 (allocatedRanges は読み取りだけの CREATE で開くようになった (読み取り専用の share の E2E つき))。この issue は継続

@@ -1,7 +1,7 @@
 # 166 bug: FILE_FS_FULL_SIZE_INFORMATION の decode が掛け算の overflow で trap する
 
 起票日: 2026-12-05
-関連: [138](138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md), [145](145-bug-range-and-filetime-boundary-values-trap.md), [169](169-chore-security-audit-low-findings-and-rejections.md)
+関連: [138](../138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md), [145](../145-bug-range-and-filetime-boundary-values-trap.md), [169](../169-chore-security-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -18,7 +18,7 @@ Swift の `*` は overflow で trap するので、積が 2^64 を超える値�
 - 呼び出し元は `SMBSession.queryFilesystemFullSizeInfo` (→ `SMBee.volumeInfo`・`smbcli df` など、容量を問い合わせる経路)
 - 悪意のあるサーバか壊れたサーバが、例えば `TotalAllocationUnits = 2^63`・`SectorsPerAllocationUnit = 8`・`BytesPerSector = 512` を返す
 - 経路はサーバ自身のほか、応答を差し替えられる中間者も含む: 鍵の無い session (guest・匿名) と、署名の鍵があってもサーバが署名を必須にしていない session
-  ([165](done/165-security-signed-session-accepts-unsigned-response-without-signing-required.md))。暗号の鍵がある session では書き換えられない
+  ([165](165-security-signed-session-accepts-unsigned-response-without-signing-required.md))。暗号の鍵がある session では書き換えられない
 - エラーにならずプロセスが落ちる。ライブラリを組み込んだアプリ (obaket) では、容量の表示のためにアプリごと落ちる
 - 実行では再現していない (コードを読んで導いた)
 
@@ -39,5 +39,26 @@ done/011 (encoder の UInt16 への cast) と 145 (`--range` と FILETIME) は�
 
 ## 進捗
 
-- 2026-12-05: [165](done/165-security-signed-session-accepts-unsigned-response-without-signing-required.md) で解消 (継続): 署名の鍵がある session は、サーバが署名を必須にしているかに関わらず
+- 2026-12-05: [165](165-security-signed-session-accepts-unsigned-response-without-signing-required.md) で解消 (継続): 署名の鍵がある session は、サーバが署名を必須にしているかに関わらず
   応答の署名を確かめるようになった。中間者が応答を差し替えられるのは鍵の無い session (guest・匿名) だけになる。サーバ自身が返す経路は残るので、この issue は継続
+- [x] 修正とテスト
+- [x] push と verify-agent-push (4233d83 で rc=0。2026-12-05)
+
+## 結果 (2026-12-05)
+
+commit `fix: FILE_FS_FULL_SIZE_INFORMATION の容量の掛け算が overflow したら断る (issue 166)` と `fix: FILE_FS_FULL_SIZE_INFORMATION の負の単位数も断る (issue 166)`:
+- `SMB2QueryInfo.decodeFullSizeInformation` は、単位数 × 1 単位のバイト数を `byteCount(units:bytesPerUnit:field:)` で掛ける。`multipliedReportingOverflow` で溢れたら
+  `invalidValue("FILE_FS_FULL_SIZE_INFORMATION <field> x bytes per allocation unit exceeds UInt64")`。丸めない (対応方針どおり)
+- 単位数は MS-FSCC では符号付きの 64 bit なので、`Int64.max` を超える値 (負) も `invalidValue("... <field> is negative")` で断る。1 単位 = 1 バイトのとき、溢れないまま 2^63 を超える偽の容量になっていた (反証レビューの P3)
+- 1 単位のバイト数 (UInt32 × UInt32 を UInt64 で掛ける) は溢れない
+
+テスト: `SMBFileInfoCodecTests.testFileFsFullSizeInformationRefusesNegativeOrOverflowingCounts` (4096 バイト / 単位で 2^52 − 1 単位は通り 2^52 単位は断る、
+1 バイト / 単位で `Int64.max` は通り `Int64.max + 1` は断る。total と available の両方)。
+変異 (mutate-verify): 溢れの guard を常に通すと red、符号の guard を常に通すと red。正常な値の E2E は `SMBeeE2ETests` の volumeInfo と smoke の `df` (push の後の CI)。
+
+反証レビュー (opus を 2 周):
+- 1 周目: 壊せなかった。採った: P3 (符号付きの値) → 上の 2 つ目の commit
+- 2 周目: 壊せなかった (正当なサーバで成功から失敗に変わるのは 1 単位 0 バイトのときだけで、単位数が負なのは仕様違反)。記録だけ:
+  - doc comment に MS-FSCC の条番号が無い: レビュワーは 2.5.4 と記憶で挙げたが、手元で条文を開けていない (MS-FSA / MS-FSCC の節ページは WebFetch で取れなかった)。確かめていない番号は書かない
+  - 同じく符号付きの EndOfFile・AllocationSize を、符号を確かめずに `readUInt64LE` で読む箇所が残る (`decodeFileInfo` の周辺・QUERY_DIRECTORY の解析)。
+    最上位の bit が立つと巨大なサイズとして stat・一覧に出るが、`Int(...)` などへの変換で落ちる経路は見つからなかった (レビュワーの grep)。表示だけの問題なので、この issue では扱わない

@@ -1,7 +1,7 @@
 # 174 chore: resource-leaks 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [170](170-bug-upload-resume-leaks-file-id-when-query-info-fails.md), [171](171-bug-dfs-referral-does-not-close-session-on-failure.md), [172](172-bug-keepalive-task-outlives-dropped-client-session.md), [173](173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md), [131](131-chore-design-audit-low-findings-and-rejections.md), [132](132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [148](148-bug-nwconnection-transport-errors-bypass-connection-loss-classification.md), [done/105](done/105-risk-m3-resident-reader-idle-pool-and-rcvtimeo.md)
+関連: [170](170-bug-upload-resume-leaks-file-id-when-query-info-fails.md), [171](done/171-bug-dfs-referral-does-not-close-session-on-failure.md), [172](172-bug-keepalive-task-outlives-dropped-client-session.md), [173](173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md), [131](131-chore-design-audit-low-findings-and-rejections.md), [132](132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [148](148-bug-nwconnection-transport-errors-bypass-connection-loss-classification.md), [done/105](done/105-risk-m3-resident-reader-idle-pool-and-rcvtimeo.md)
 
 ## 概要
 
@@ -65,3 +65,7 @@
   挙げた体が自分で外した。再提起するなら: 閉じた後の `SMBClientSession` が長く生き、件数が増え続ける経路を示す
 - **done で対応済みのもの**: 取り消し・close の後に残る continuation、cleanup の CLOSE、fd の close の競合、prefix-stream の寿命
   (done/018・019・040・041・065・066・070・073・077)。新しい発見は無かった
+
+## 進捗
+
+- 2026-12-05: [171](done/171-bug-dfs-referral-does-not-close-session-on-failure.md) で解消 (one-shot の dfsReferral は失敗しても接続した session を閉じるようになった)。この issue は継続

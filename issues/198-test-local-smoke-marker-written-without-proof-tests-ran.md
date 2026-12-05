@@ -75,6 +75,12 @@ production は変えない。
 
 ## 進捗
 
+- 2026-12-05 (177 の rule-harvest から): 177 は、他の profile では skip する E2E (`testAllocatedRangesWorksOnAReadOnlyShare`) を e2e.yml の smb302 の `required_test` に足して、
+  skip のまま緑になる穴を閉じた。「profile やサーバの対応で skip する E2E を足したら必須の一覧に入れる」を docs/testing.md の規範にする案は、この issue で名前の出典が動くので保留した。
+  反証レビューの 1 体は、文で書くより機械で止める形を推した: 各 job のログの `Test Case '...' skipped` を全部拾い、profile ごとの「skip してよい一覧」に無いものがあれば落とす。
+  2026-12-05 時点で E2E のテストは 42 本、e2e.yml と samba-compat.yml の `required_test` の和集合は 14 本 (レビュワーの数え。main は数え直していない)。
+  CI で走るのに必須でなく、サーバの対応で skip しうるものに `testSparseFileZeroRangeAndAllocatedRanges` などがある。出典を 1 か所にするときに、この形も選択肢に入れる
+
 - [ ] 直すかを決める (ユーザー判断)
 - [ ] profile ごとの「実行された」の判定
 - [ ] smoke-all が filter と SKIP の変数を自分で渡す

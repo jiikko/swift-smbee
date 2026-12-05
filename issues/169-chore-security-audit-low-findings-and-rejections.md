@@ -1,7 +1,7 @@
 # 169 chore: security 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [164](done/164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [165](done/165-security-signed-session-accepts-unsigned-response-without-signing-required.md), [166](166-bug-fs-full-size-information-decode-traps-on-multiplication-overflow.md), [167](167-security-smbcli-text-output-prints-server-strings-with-control-characters.md), [168](168-security-negotiate-preauth-salt-is-all-zero.md), [063](063-api-credential-password-deprecation.md), [done/117](done/117-feat-aes256-cipher-negotiation.md), [121](121-refactor-smbsession-state-collaborators.md), [131](131-chore-design-audit-low-findings-and-rejections.md), [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md), [163](163-chore-entry-parity-audit-low-findings-and-rejections.md)
+関連: [164](done/164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [165](done/165-security-signed-session-accepts-unsigned-response-without-signing-required.md), [166](done/166-bug-fs-full-size-information-decode-traps-on-multiplication-overflow.md), [167](167-security-smbcli-text-output-prints-server-strings-with-control-characters.md), [168](168-security-negotiate-preauth-salt-is-all-zero.md), [063](063-api-credential-password-deprecation.md), [done/117](done/117-feat-aes256-cipher-negotiation.md), [121](121-refactor-smbsession-state-collaborators.md), [131](131-chore-design-audit-low-findings-and-rejections.md), [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md), [163](163-chore-entry-parity-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -46,7 +46,7 @@ MS-SMB2 の条文はどの体も照合していない。
    利用者が選ぶ API に留める。条件: 131 の L8 (cache の鍵・リセットの口) か [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md) に着手するとき
 2. **`--nt-hash` の値と URL の中の password が argv に載る** (`AuthOptions` / `makeCredential`、`SMBURLParser`)。`ps` や shell の履歴から読める。
    `--nt-hash` の help と README に書き、`SMB_NT_HASH` か stdin を勧める。`--nt-hash-stdin` を足すか・URL の password を受けたときに stderr へ
-   警告を出すかは判断が要る。URL の password を断る変更は [161](161-bug-smbcli-shares-drops-url-password.md) の方向とぶつかるので採らない。
+   警告を出すかは判断が要る。URL の password を断る変更は [161](done/161-bug-smbcli-shares-drops-url-password.md) の方向とぶつかるので採らない。
    条件: 147 の「D1: 資格情報の種別」・163 の「password の読み方」と同じ作業で
 3. **`SMBCredential` を `String(describing:)` / `dump` / `Mirror` に渡すと `password` と `ntHash` が出る** (`NTLM.swift`。
    `CustomStringConvertible` / `CustomReflectable` の conformance は無い。main が grep で確かめた)。[063](063-api-credential-password-deprecation.md) が
@@ -89,6 +89,9 @@ MS-SMB2 の条文はどの体も照合していない。
   依存する側は自分の resolved を使う)
 
 ## 進捗
+
+- 2026-12-05: [161](done/161-bug-smbcli-shares-drops-url-password.md) で解消 (smbcli shares は URL の password を使うようになった)。この issue は継続
+- 2026-12-05: [166](done/166-bug-fs-full-size-information-decode-traps-on-multiplication-overflow.md) で解消 (FILE_FS_FULL_SIZE_INFORMATION の溢れと負の単位数を断るようになった)。この issue は継続
 
 - 2026-12-05: 164・165 は done (`fix(security): 資格情報つきの guest / null を全 dialect で断り、署名した要求の応答に署名を求める (issue 164・165)`)。
   上の表で 164・165 に送った medium 2 件 (3.1.1 の最後の SESSION_SETUP 応答の署名・保護の要求の判断が散らばっている) は

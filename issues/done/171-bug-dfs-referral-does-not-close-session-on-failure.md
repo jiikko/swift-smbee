@@ -1,7 +1,7 @@
 # 171 bug: SMBClient.dfsReferral が失敗時に session を close しない
 
 起票日: 2026-12-05
-関連: [150](150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md), [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [174](174-chore-resource-leaks-audit-low-findings-and-rejections.md)
+関連: [150](../150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md), [134](../134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [174](../174-chore-resource-leaks-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -33,8 +33,8 @@ return result
    150 の修正 (fallback の条件) と独立に入れられる
 2. 他のワンショットと同じ `withSession` に寄せる (architecture-reviewer と swift-language-expert が推す)。失敗の経路が他と揃い、TREE_CONNECT は 2 回から 1 回になる。
    share は `connect` の前に `dfsShare(from:)` で決まるので形は合う。妨げは別にある (反証レビューの指摘): `withSession` は `SMBSession` に `securityPolicy` と
-   `requestTimeout` を渡さない ([124](done/124-bug-one-shot-api-has-no-request-timeout.md))。今の `dfsReferral` は `connect` 経由で両方を渡しており、寄せるとそれを失う。124 の後にする。
-   [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md) (DFS の解決の切り出し) と同じ作業にするなら 2、先に漏れだけ塞ぐなら 1
+   `requestTimeout` を渡さない ([124](124-bug-one-shot-api-has-no-request-timeout.md))。今の `dfsReferral` は `connect` 経由で両方を渡しており、寄せるとそれを失う。124 の後にする。
+   [134](../134-refactor-dfs-resolution-embedded-in-one-shot-client.md) (DFS の解決の切り出し) と同じ作業にするなら 2、先に漏れだけ塞ぐなら 1
 
 取り消された Task の中で `close()` を呼んだとき (反証レビューがコードで読んだ範囲): `close` は後始末を unstructured な `Task` で、`SMBSession.disconnect` は
 `Task.detached` で走らせるので、呼び出し側の取り消しは届かない。ただし `performClose` は `guard cancelledRequestsDrained else { return }` を持ち、取り消した IOCTL の
@@ -50,3 +50,23 @@ return result
 ## 進捗
 
 - 2026-12-05 124 は done (`fix: one-shot API の session にも defaultRequestTimeout を当てる (issue 124)`)。one-shot の session は `SMBSessionFactory.makeOneShotSession` で作るようになった。この issue の「124 の後にする」の前提は満たされた (未着手)
+- [x] 修正とテスト (対応方針 1)
+- [x] push と verify-agent-push (4233d83 で rc=0。2026-12-05)
+
+## 結果 (2026-12-05)
+
+commit `fix: one-shot の dfsReferral は IOCTL が失敗しても接続した session を閉じる (issue 171)`:
+- `SMBClient.dfsReferral` (one-shot) は、`session.dfsReferral` が失敗しても `session.close()` してから rethrow する (対応方針 1)。
+  `withSession` に寄せる 2 は採らなかった: `withSession` は呼び出し元の `requestTimeout` と `securityPolicy` を `SMBSession` に渡さない。124 の後も one-shot の session は
+  `SMBSessionFactory.makeOneShotSession` で作るが、`withSession` の引数にこの 2 つは無い (2026-12-05 に `SMBClientAPI.swift` の `withSession` で確かめた)
+
+テスト: `SMBeeResourceLifecycleTests.testOneShotDFSReferralFailureClosesTheConnectedSession` (IOCTL に STATUS_NOT_SUPPORTED。`SMBError.unsupported` になり、最後の 4 つの要求が
+IOCTL・参照用の tree の TREE_DISCONNECT・主の tree の TREE_DISCONNECT・LOGOFF で、transport が閉じる)。
+変異 (mutate-verify): catch の中の close を外すと red。取り消しの場合のテストは書いていない (下)。
+
+反証レビュー (opus): 壊せなかった。記録だけ:
+- P3: 他の one-shot は失敗の経路で `closeTransportAndWait` (TCP を閉じるだけ) を呼ぶのに、ここは graceful な `close()` (TREE_DISCONNECT → LOGOFF) を送る。
+  採らなかった理由: 失敗の大半は DFS でない hop の STATUS_NOT_SUPPORTED で、session は健全。`close()` は persistent session の利用者が失敗の後に呼ぶのと同じ経路で、
+  取り消した IOCTL の回収 (`drainCancelledRequestsBeforeDisconnect`) は session の cleanup の上限で区切られる
+- P3: 取り消しの場合のテストが無い。対応方針の「呼び出し側の取り消しの場合も 1 本」は書いていない。取り消しで `performClose` が TREE_DISCONNECT と LOGOFF を飛ばす枝
+  (`guard cancelledRequestsDrained`) は修正の前から同じで、この修正は通る経路を増やしていない

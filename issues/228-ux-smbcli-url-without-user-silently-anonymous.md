@@ -50,7 +50,7 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。2 体が独立に報告し�
 
 - [163-chore-entry-parity-audit-low-findings-and-rejections.md](163-chore-entry-parity-audit-low-findings-and-rejections.md)
 - [147-chore-polymorphism-audit-findings-and-rejections.md](147-chore-polymorphism-audit-findings-and-rejections.md)
-- [161-bug-smbcli-shares-drops-url-password.md](161-bug-smbcli-shares-drops-url-password.md)
+- [161-bug-smbcli-shares-drops-url-password.md](done/161-bug-smbcli-shares-drops-url-password.md)
 - [done/044-ci-guest-anonymous-profile-is-not-covered.md](done/044-ci-guest-anonymous-profile-is-not-covered.md): user の無い URL を anonymous で扱う決定
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
@@ -59,6 +59,8 @@ P1 1 件を反映した: user の無い URL を anonymous で扱うのは done/0
 崩せなかった主張: `makeCredential` の読み (nil の username が anonymous の枝に入る・`guard let username` の else に届かない)、`SMB_PASSWORD` があるときの文。
 
 ## 進捗
+
+- 2026-12-05: [161](done/161-bug-smbcli-shares-drops-url-password.md) で解消 (smbcli shares は URL の password を使うようになった)。この issue は継続
 
 - [ ] 扱いの決定 (ユーザー判断)
 - [ ] `guard` の分割とテスト

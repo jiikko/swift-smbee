@@ -72,6 +72,8 @@ TCP connect :445
 - share 名と path component は URL component ごとに percent decode する。
 - `.` / `..` component は受け付けない。SMB サーバ上の正規化に依存して share root 外へ出る解釈を避ける。
 - decoded component に `/` または `\` が含まれる場合は受け付けない。区切り文字は URL の `/` だけを構造として扱う。
+- 空の path (`""`・`/`・`\`) は share の root を指す。再帰の delete (`recursive: true`。dry run を含む) に root を渡すと、
+  share の中身を全部消すことになるので、最初の CREATE より前に `SMBError.invalidRecursion` で断る (issue 157)。
 - user / password も percent decode する。secret は debug log に出さない。
 
 Unicode normalization はサーバ実装差があり得るため、現時点では入力文字列を追加正規化せずそのまま

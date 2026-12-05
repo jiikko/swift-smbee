@@ -94,6 +94,14 @@ public struct SMBPath: Equatable, Sendable {
         }
     }
 
+    /// A recursive delete of the share root would empty the whole share: the shape of
+    /// `smbcli rm -r smb://host/share` with a forgotten or empty path (issue 157).
+    static func validateRecursiveDeleteTarget(_ path: String) throws {
+        guard try !normalize(path).isEmpty else {
+            throw SMBError.invalidRecursion("refusing to recursively delete the share root")
+        }
+    }
+
     private static func canonicalComparisonComponents(_ path: String) -> [String] {
         SMBPathSeparator.split(path, kind: .backslash).map {
             $0

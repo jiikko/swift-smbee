@@ -1432,7 +1432,7 @@ struct Remove: AsyncParsableCommand {
     @Flag(help: "Open the target as a directory")
     var directory = false
 
-    @Flag(name: .shortAndLong, help: "Recursively delete a non-empty directory")
+    @Flag(name: .shortAndLong, help: "Recursively delete a non-empty directory (the share root is refused)")
     var recursive = false
 
     @Flag(help: "Continue recursive deletes after item failures")

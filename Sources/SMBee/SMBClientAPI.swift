@@ -2395,6 +2395,7 @@ public enum SMBClient {
 
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    /// - Throws: ``SMBError/invalidRecursion(_:)`` when `recursive` is true and `path` names the share root (`""`, `/` or `\`), dry runs included.
     public static func delete(
         host: String,
         port: UInt16 = 445,
@@ -2434,6 +2435,7 @@ public enum SMBClient {
     }
 
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    /// - Throws: ``SMBError/invalidRecursion(_:)`` when `recursive` is true and `path` names the share root (`""`, `/` or `\`), dry runs included.
     public static func delete(
         host: String,
         port: UInt16 = 445,

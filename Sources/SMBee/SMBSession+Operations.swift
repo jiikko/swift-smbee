@@ -323,6 +323,7 @@ extension SMBSession {
         let collector = failures ?? SMBRecursiveFailureCollector()
         try Task.checkCancellation()
         try SMBPath.validateRecursionDepth(depth)
+        try SMBPath.validateRecursiveDeleteTarget(path)
         if directory {
             let fileId = try await create(treeId: treeId, path: path, directory: true)
             do {

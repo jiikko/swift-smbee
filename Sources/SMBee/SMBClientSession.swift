@@ -1369,6 +1369,7 @@ public actor SMBClientSession {
     }
 
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    /// - Throws: ``SMBError/invalidRecursion(_:)`` when `recursive` is true and `path` names the share root (`""`, `/` or `\`), dry runs included.
     public func delete(
         path: String,
         directory: Bool = false,

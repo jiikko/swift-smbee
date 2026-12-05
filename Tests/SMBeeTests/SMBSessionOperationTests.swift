@@ -62,6 +62,53 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
         }
     }
 
+    func testRecursiveDeleteOfShareRootIsRefusedBeforeAnyCreate() async throws {
+        let rootRefusal = SMBError.invalidRecursion("refusing to recursively delete the share root")
+        let cases = [("", true), ("/", true), ("\\", true), ("", false)].flatMap { path, directory in
+            [false, true].map { dryRun in (path: path, directory: directory, dryRun: dryRun) }
+        }
+        for (path, directory, dryRun) in cases {
+            let oneShot = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+                smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 4, treeId: 0x3344),
+                smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 5, treeId: 0)
+            ]))
+            do {
+                try await SMBClient.delete(
+                    host: "server",
+                    share: "share",
+                    path: path,
+                    directory: directory,
+                    recursive: true,
+                    dryRun: dryRun,
+                    credential: SMBCredential(username: "user", password: "pass"),
+                    makeTransport: { oneShot }
+                )
+                XCTFail("one-shot delete of \(path.debugDescription) directory=\(directory) dryRun=\(dryRun) was not refused")
+            } catch {
+                XCTAssertEqual(error as? SMBError, rootRefusal, "one-shot path=\(path.debugDescription) directory=\(directory) dryRun=\(dryRun)")
+            }
+            XCTAssertFalse(try sentCommands(oneShot).contains(SMB2Commands.create), "one-shot path=\(path.debugDescription)")
+
+            let connected = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses(credential: .anonymous)))
+            SMBTransportTestOverride.factory = { connected }
+            defer { SMBTransportTestOverride.factory = nil }
+            let session = try await SMBee.connect(host: "server", credential: .anonymous, share: "share")
+            do {
+                try await session.delete(path: path, directory: directory, recursive: true, dryRun: dryRun)
+                XCTFail("session delete of \(path.debugDescription) directory=\(directory) dryRun=\(dryRun) was not refused")
+            } catch {
+                XCTAssertEqual(error as? SMBError, rootRefusal, "session path=\(path.debugDescription) directory=\(directory) dryRun=\(dryRun)")
+            }
+            XCTAssertFalse(try sentCommands(connected).contains(SMB2Commands.create), "session path=\(path.debugDescription)")
+        }
+        XCTAssertNoThrow(try SMBPath.validateRecursiveDeleteTarget("dir"))
+        XCTAssertNoThrow(try SMBPath.validateRecursiveDeleteTarget("/dir/sub"))
+    }
+
+    private func sentCommands(_ transport: SMBValidateNegotiateScriptTransport) throws -> [UInt16] {
+        try unframed(transport.outbound).map { try SMB2Header.decode($0).command }
+    }
+
     func testSparseSessionOperationsDriveFsctlsOverTransport() async throws {
         let fileId = hexBytes("00112233445566778899aabbccddeeff")
         var allocated = SMBByteWriter()

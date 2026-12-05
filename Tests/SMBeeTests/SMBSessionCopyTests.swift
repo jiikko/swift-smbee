@@ -267,13 +267,17 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
                 (try? SMB2Header.decode($0))?.command == SMB2Commands.ioctl && readUInt32LE($0, at: 68) == SMB2Ioctl.fsctlSrvCopychunkWrite
             }
             XCTAssertEqual(copyChunkRequests.count, limitResponses.count, name)
-            let closeRequests = try unframed(transport.outbound).filter { (try? SMB2Header.decode($0))?.command == SMB2Commands.close }
-            XCTAssertEqual(closeRequests.count, 2, "\(name): the source and the destination are closed")
+            let closedFileIds = try unframed(transport.outbound)
+                .filter { (try? SMB2Header.decode($0))?.command == SMB2Commands.close }
+                .map { Array($0[72..<88]) }
+            XCTAssertEqual(closedFileIds.count, 2, name)
+            XCTAssertEqual(Set(closedFileIds), [sourceFileId, destinationFileId], "\(name): the source and the destination are closed")
         }
     }
 
     /// A server may lower or change its limits again later in a long copy. Each successful COPYCHUNK starts the count of limit
-    /// responses again, so three limit responses with progress between them still complete the copy (issue 178).
+    /// responses again, so three limit responses with progress between them still complete the copy (issue 178). Each limit
+    /// response here lowers the limits below the refused request, as a server following MS-SMB2 3.3.5.15.6 does.
     func testSessionCopyFileCountsCopyChunkLimitResponsesOnlySinceTheLastProgress() async throws {
         let sourceFileId = hexBytes("00112233445566778899aabbccddeeff")
         let destinationFileId = hexBytes("ffeeddccbbaa99887766554433221100")
@@ -285,19 +289,19 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             appendUInt32LE(third, to: &output)
             return output
         }
-        // Each limit response changes the next request; each success writes the whole request.
+        // Each limit response refuses a request above the limits it returns; each success writes the whole request.
         let copyResponses: [(output: [UInt8], status: UInt32)] = [
-            (triple(1, 2, 2), SMB2Status.invalidParameter), // 6 bytes asked, limited to one 2-byte chunk
-            (triple(1, 2, 2), SMB2Status.success),          // [0, 2)
-            (triple(1, 1, 1), SMB2Status.invalidParameter), // 2 bytes asked, limited to 1
-            (triple(1, 1, 1), SMB2Status.success),          // [2, 3)
-            (triple(1, 2, 2), SMB2Status.invalidParameter), // 1 byte asked, raised to 2
-            (triple(1, 2, 2), SMB2Status.success),          // [3, 5)
-            (triple(1, 1, 1), SMB2Status.success)           // [5, 6)
+            (triple(1, 4, 4), SMB2Status.invalidParameter), // 10 bytes asked, limited to one 4-byte chunk
+            (triple(1, 4, 4), SMB2Status.success),          // [0, 4)
+            (triple(1, 3, 3), SMB2Status.invalidParameter), // 4 bytes asked, limited to 3
+            (triple(1, 3, 3), SMB2Status.success),          // [4, 7)
+            (triple(1, 2, 2), SMB2Status.invalidParameter), // 3 bytes asked, limited to 2
+            (triple(1, 2, 2), SMB2Status.success),          // [7, 9)
+            (triple(1, 1, 1), SMB2Status.success)           // [9, 10)
         ]
         var responses = [
             try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344),
-            try smb2QueryInfoResponse(size: 6, messageId: 1, treeId: 0x3344),
+            try smb2QueryInfoResponse(size: 10, messageId: 1, treeId: 0x3344),
             try smb2CreateResponse(fileId: destinationFileId, messageId: 2, treeId: 0x3344),
             try smb2IoctlResponse(output: resumeKey, status: SMB2Status.success, messageId: 3, treeId: 0x3344, fileId: sourceFileId, ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey)
         ]
@@ -309,7 +313,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         }
         let nextId = UInt64(4 + copyResponses.count)
         responses += [
-            try smb2QueryInfoResponse(size: 6, messageId: nextId, treeId: 0x3344),
+            try smb2QueryInfoResponse(size: 10, messageId: nextId, treeId: 0x3344),
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: nextId + 1, treeId: 0x3344),
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: nextId + 2, treeId: 0x3344),
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: nextId + 3, treeId: 0x3344)
@@ -330,7 +334,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         }
         // Source offset and length of the single chunk in each request.
         XCTAssertEqual(copyChunkRequests.map { [readUInt64LE($0, at: 152), UInt64(readUInt32LE($0, at: 168))] }, [
-            [0, 6], [0, 2], [2, 2], [2, 1], [3, 1], [3, 2], [5, 1]
+            [0, 10], [0, 4], [4, 4], [4, 3], [7, 3], [7, 2], [9, 1]
         ])
     }
 

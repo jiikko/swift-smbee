@@ -98,6 +98,9 @@ SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" put -r "${local_dir}/dir" "${SM
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" ls "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/uploaded-dir/child"
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" get -r "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/uploaded-dir" "${local_dir}/downloaded-dir"
 cmp "${local_dir}/dir/child/nested.txt" "${local_dir}/downloaded-dir/child/nested.txt"
+mkdir -p "${local_dir}/mget-recursive"
+SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mget --recursive "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/uploaded-dir" "*.txt" "${local_dir}/mget-recursive"
+cmp "${local_dir}/dir/child/nested.txt" "${local_dir}/mget-recursive/child/nested.txt"
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" cp -r "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/uploaded-dir" "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/copied-dir"
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" cat "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/copied-dir/child/nested.txt" | cmp "${local_dir}/dir/child/nested.txt" -
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" rm -r "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}"

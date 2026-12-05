@@ -100,7 +100,7 @@ struct MGet: AsyncParsableCommand {
         var skipped = 0
         for file in files {
             let remotePath = try SMBPath.join(endpoint.path, file.relativePath)
-            let localFile = URL(fileURLWithPath: localDirectory).appendingPathComponent(file.relativePath)
+            let localFile = file.localFile(under: URL(fileURLWithPath: localDirectory))
             if noOverwrite, FileManager.default.fileExists(atPath: localFile.path) {
                 skipped += 1
                 writeBatchAction(
@@ -324,6 +324,11 @@ struct LocalBatchFile: Equatable {
 struct RemoteBatchFile: Equatable {
     var name: String
     var relativePath: String
+
+    /// `relativePath` is joined with SMB separators, which POSIX does not split, so it is appended one component at a time.
+    func localFile(under directory: URL) -> URL {
+        SMBPath.splitSMBPathComponents(relativePath).reduce(directory) { $0.appendingPathComponent($1) }
+    }
 }
 
 func localBatchGlobEntries(directory: String, include pattern: String, exclude: [String]) throws -> [LocalBatchFile] {

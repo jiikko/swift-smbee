@@ -120,6 +120,17 @@ final class SMBCLIBatchTests: SMBeeTestCase {
         XCTAssertTrue(command.progress)
     }
 
+    /// Issue 137: `mget -r` saved `sub\a.txt` as one file named `sub\a.txt` instead of `sub/a.txt`.
+    func testRemoteBatchFileMapsSMBRelativePathToNestedLocalFile() throws {
+        let relativePath = try SMBPath.join(try SMBPath.join("sub", "deeper"), "a.txt")
+        let file = RemoteBatchFile(name: "a.txt", relativePath: relativePath)
+
+        let local = file.localFile(under: URL(fileURLWithPath: "/tmp/out"))
+
+        XCTAssertEqual(local.pathComponents.suffix(4), ["out", "sub", "deeper", "a.txt"])
+        XCTAssertEqual(RemoteBatchFile(name: "b.txt", relativePath: "b.txt").localFile(under: URL(fileURLWithPath: "/tmp/out")).lastPathComponent, "b.txt")
+    }
+
     func testMPutParsesPositionalsAndFlags() throws {
         let command = try MPut.parse([
             "/tmp/in",

@@ -1,7 +1,7 @@
 # 131 chore: design 監査 (2026-12-04) の low の発見と、外した候補の記録
 
 起票日: 2026-12-04
-関連: [123](done/123-bug-one-shot-list-retry-duplicates-entries.md), [124](124-bug-one-shot-api-has-no-request-timeout.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [126](126-perf-library-recursive-transfer-reconnects-per-file.md), [127](127-refactor-default-transport-factory-copied-28-places.md), [128](128-api-operation-timeout-missing-on-smbclient-upload-copy-delete.md), [129](129-bug-smbcli-mget-recursive-bypasses-library-guards.md), [130](130-design-cli-only-types-in-library-public-api.md), [121](121-refactor-smbsession-state-collaborators.md)
+関連: [123](done/123-bug-one-shot-list-retry-duplicates-entries.md), [124](done/124-bug-one-shot-api-has-no-request-timeout.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [126](126-perf-library-recursive-transfer-reconnects-per-file.md), [127](127-refactor-default-transport-factory-copied-28-places.md), [128](128-api-operation-timeout-missing-on-smbclient-upload-copy-delete.md), [129](129-bug-smbcli-mget-recursive-bypasses-library-guards.md), [130](130-design-cli-only-types-in-library-public-api.md), [121](121-refactor-smbsession-state-collaborators.md)
 
 ## 概要
 
@@ -90,3 +90,4 @@ main が確かめた範囲を各行に書く。
 ## 進捗
 
 - [ ] L1〜L7
+- 2026-12-05 124 は done。本番の `SMBSession` の生成は `SMBSessionFactory` (`makeSession` / `makeOneShotSession`) に寄せた。L9 を見直す前提が揃った (未着手)

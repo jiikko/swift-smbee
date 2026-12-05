@@ -1,7 +1,7 @@
 # 148 bug: NWConnectionTransport が NWError と CancellationError をそのまま投げ、接続断の分類を通らない
 
 起票日: 2026-12-05
-関連: [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [127](127-refactor-default-transport-factory-copied-28-places.md), [124](124-bug-one-shot-api-has-no-request-timeout.md), [done/062](done/062-design-cancel-tears-down-shared-session.md), [151](151-chore-leaky-abstraction-audit-low-findings-and-rejections.md)
+関連: [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [127](127-refactor-default-transport-factory-copied-28-places.md), [124](done/124-bug-one-shot-api-has-no-request-timeout.md), [done/062](done/062-design-cancel-tears-down-shared-session.md), [151](151-chore-leaky-abstraction-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -48,7 +48,7 @@ main が `NWConnectionTransport.connect`・`receive` と `isSMBConnectionLoss`�
 Network.framework は、経路が無い・相手が拒否したときに `.failed` ではなく `.waiting` に入って待ち続けることがある。その場合 `connect` は戻らない。
 **未実測**。この Mac で `127.0.0.1` の閉じたポートへ `NWConnection` を張り、状態の遷移を記録すれば分かる (修正の段で測る)。
 `.waiting` に入らないなら、この項は取り下げる。
-`makeTransport` を渡すと `timeout:` は接続に使われない (`resolvedTransportFactory` が `makeTransport ?? … { POSIXSocketTransport(timeout: timeout) }` の順で選ぶ)。これは今の挙動で、文書で決めた仕様ではない (docs/api-stability.md と [124](124-bug-one-shot-api-has-no-request-timeout.md) に、この扱いの記述は無い)。そのため `.waiting` に入ると、NW の connect を止めるのは利用者の cancel だけになる。
+`makeTransport` を渡すと `timeout:` は接続に使われない (`resolvedTransportFactory` が `makeTransport ?? … { POSIXSocketTransport(timeout: timeout) }` の順で選ぶ)。これは今の挙動で、文書で決めた仕様ではない (docs/api-stability.md と [124](done/124-bug-one-shot-api-has-no-request-timeout.md) に、この扱いの記述は無い)。そのため `.waiting` に入ると、NW の connect を止めるのは利用者の cancel だけになる。
 
 ### 4. receive の「空配列 = EOF」の doc と実装
 

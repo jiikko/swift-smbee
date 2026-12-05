@@ -1,7 +1,7 @@
 # 142 bug: 1µs 未満の timeout が、ライブラリでも CLI でも recv / send の上限なしになる (値域の検査がライブラリに無い)
 
 起票日: 2026-12-05
-関連: [124](124-bug-one-shot-api-has-no-request-timeout.md), [done/033](done/033-api-timeout-and-keepalive-values-are-not-range-validated.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md)
+関連: [124](done/124-bug-one-shot-api-has-no-request-timeout.md), [done/033](done/033-api-timeout-and-keepalive-values-are-not-range-validated.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -41,3 +41,4 @@ main が確かめたこと: `Sources/SMBee/POSIXSocketTransport.swift` の `time
 - [ ] 断るか切り上げるかを決める
 - [ ] テストで赤を確認
 - [ ] 修正
+- 2026-12-05 124 は done。124 は request の上限だけを扱い、timeout の値の範囲の検査は扱っていない。この issue は継続 (方針 5 の「124 と同じ作業」は外れた)

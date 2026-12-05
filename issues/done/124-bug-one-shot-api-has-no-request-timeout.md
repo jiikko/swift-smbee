@@ -1,7 +1,7 @@
 # 124 bug: one-shot API が requestTimeout を渡さず、応答を無期限に待つ
 
 起票日: 2026-12-04
-関連: [123-bug-one-shot-list-retry-duplicates-entries.md](done/123-bug-one-shot-list-retry-duplicates-entries.md), [done/080-bug-ci-multiflight-connection-closed.md](done/080-bug-ci-multiflight-connection-closed.md)
+関連: [123-bug-one-shot-list-retry-duplicates-entries.md](123-bug-one-shot-list-retry-duplicates-entries.md), [done/080-bug-ci-multiflight-connection-closed.md](080-bug-ci-multiflight-connection-closed.md)
 
 ## 概要
 
@@ -108,4 +108,6 @@ one-shot で、1 つの応答に 60 秒より長くかかる操作は、修正�
   変異を取り直した (2026-12-05、`bin/mutate-verify`): `requestTimeout` を `nil` にしても `.seconds(30)` にしても、3 本中 3 本が「attempt 1 arms a timer of defaultRequestTimeout after the silent send」で赤。直した後のテストは 3 回続けて緑
   採らなかったもの: lint が `SMBSession (` (`(` の前の空白) を見逃す → 正規表現を広げると Sources のコメントの「one SMBSession (issue 121)」2 件に当たる (2026-12-05 に grep で確かめた)。広げず、検出しない形として規則のコメントに書いた
   崩れなかった主張: 範囲の境界と XCTUnwrap / lock の順序 (transport → durations だけで逆が無い) / API ごとの error (stat は `.onConnectionLoss` で 1 回再試行して `connectionLost(operation: "STAT")`、listShares / lookupSIDs は pipe の CREATE が `.eligible` で `timedOut` をそのまま投げる) / lint の今の Sources での誤検出なし / DocC の除外と `.never` の記述
-- [ ] smoke E2E / verify-agent-push
+- [x] smoke E2E (2026-12-05): この Mac は Command Line Tools だけで XCTest が無く、`bin/e2e/smoke-all` が走らない。代わりに Linux の container (swift の image) から Samba の container へ `SMBeeE2ETests` を回した: SMB 3.0.2 encrypted-required で 15 本 (skip 2 本はこの変更と無関係)、SMB 3.1.1 signing で 4 本、全部緑
+- [x] verify-agent-push: `fix: one-shot API の session にも defaultRequestTimeout を当てる (issue 124)` の CI は SwiftLint (strict) で落ちた (`SMBOneShotRequestTimeoutTests` の stat の呼び出しが 2 つのクロージャを渡して末尾クロージャを使い、`multiple_closures_with_trailing_closure`)。手元の検査に CI の `swiftlint lint --strict` を入れていなかった。
+  `test: one-shot の timeout のテストで末尾クロージャを 1 つにする (SwiftLint strict)` で判定を static 関数にし、その commit の `bin/ci/verify-agent-push` が rc=0 (Test / E2E / Performance が success、regression gate PASS)

@@ -1,7 +1,7 @@
 # 123 bug: one-shot の LIST が接続断の再試行で同じ entry を 2 回渡す
 
 起票日: 2026-12-04
-関連: [124-bug-one-shot-api-has-no-request-timeout.md](../124-bug-one-shot-api-has-no-request-timeout.md), [125-refactor-operation-bodies-copied-across-three-entry-layers.md](../125-refactor-operation-bodies-copied-across-three-entry-layers.md)
+関連: [124-bug-one-shot-api-has-no-request-timeout.md](124-bug-one-shot-api-has-no-request-timeout.md), [125-refactor-operation-bodies-copied-across-three-entry-layers.md](../125-refactor-operation-bodies-copied-across-three-entry-layers.md)
 
 ## 概要
 

@@ -1,7 +1,7 @@
 # 191 bug: 接続前の失敗が接続の断として再試行され、原因 (errno・名前解決の結果) が捨てられる
 
 起票日: 2026-12-05
-関連: [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [124](124-bug-one-shot-api-has-no-request-timeout.md), [188](188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [148](148-bug-nwconnection-transport-errors-bypass-connection-loss-classification.md), [195](195-chore-error-handling-audit-low-findings-and-rejections.md)
+関連: [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [124](done/124-bug-one-shot-api-has-no-request-timeout.md), [188](188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [148](148-bug-nwconnection-transport-errors-bypass-connection-loss-classification.md), [195](195-chore-error-handling-audit-low-findings-and-rejections.md)
 
 ## 概要
 

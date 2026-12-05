@@ -33,7 +33,7 @@ return result
    150 の修正 (fallback の条件) と独立に入れられる
 2. 他のワンショットと同じ `withSession` に寄せる (architecture-reviewer と swift-language-expert が推す)。失敗の経路が他と揃い、TREE_CONNECT は 2 回から 1 回になる。
    share は `connect` の前に `dfsShare(from:)` で決まるので形は合う。妨げは別にある (反証レビューの指摘): `withSession` は `SMBSession` に `securityPolicy` と
-   `requestTimeout` を渡さない ([124](124-bug-one-shot-api-has-no-request-timeout.md))。今の `dfsReferral` は `connect` 経由で両方を渡しており、寄せるとそれを失う。124 の後にする。
+   `requestTimeout` を渡さない ([124](done/124-bug-one-shot-api-has-no-request-timeout.md))。今の `dfsReferral` は `connect` 経由で両方を渡しており、寄せるとそれを失う。124 の後にする。
    [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md) (DFS の解決の切り出し) と同じ作業にするなら 2、先に漏れだけ塞ぐなら 1
 
 取り消された Task の中で `close()` を呼んだとき (反証レビューがコードで読んだ範囲): `close` は後始末を unstructured な `Task` で、`SMBSession.disconnect` は
@@ -46,3 +46,7 @@ return result
   「TREE_DISCONNECT が送られる」だけを見ると、`withTree` の分で修正の前から通る。呼び出し側の取り消しの場合も 1 本
 - close を外す変異で赤くなること
 - wire の後始末が変わるので `make test` → `bin/e2e/container-samba.sh` (msdfs の profile を含む) → `make smoke`
+
+## 進捗
+
+- 2026-12-05 124 は done (`fix: one-shot API の session にも defaultRequestTimeout を当てる (issue 124)`)。one-shot の session は `SMBSessionFactory.makeOneShotSession` で作るようになった。この issue の「124 の後にする」の前提は満たされた (未着手)

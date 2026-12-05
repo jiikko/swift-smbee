@@ -1,7 +1,7 @@
 # 215 bug: named pipe の RPC の応答待ちが requestTimeout の対象から外れていて、listShares / lookupSIDs が戻らないことがある
 
 起票日: 2026-12-05
-関連: [124-bug-one-shot-api-has-no-request-timeout.md](124-bug-one-shot-api-has-no-request-timeout.md)
+関連: [124-bug-one-shot-api-has-no-request-timeout.md](done/124-bug-one-shot-api-has-no-request-timeout.md)
 
 ## 概要
 
@@ -57,3 +57,4 @@ RPC の応答待ちも上限に入れる。124 を push した後に実装する
 - [ ] テスト
 - [ ] DocC
 - [ ] smoke E2E / verify-agent-push
+- 2026-12-05 124 は done (この issue はその 3b の続き)

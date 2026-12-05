@@ -1,9 +1,75 @@
 # 195 chore: error-handling 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
+関連: [187](187-design-library-has-no-always-on-warn-sink-for-swallowed-failures.md), [188](188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [189](189-bug-watch-auto-reconnect-has-no-backoff-and-retries-non-connection-errors.md), [190](190-bug-continue-on-error-records-cancellation-and-connection-loss-as-item-failures.md), [191](191-bug-connect-failures-retried-as-connection-loss-and-cause-discarded.md), [192](192-design-overwrite-upload-truncates-destination-before-transfer-succeeds.md), [193](193-docs-cleanup-failed-file-resource-documented-but-never-thrown.md), [194](194-bug-mput-recursive-local-walk-skips-unreadable-directories-silently.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [173](173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md), [174](174-chore-resource-leaks-audit-low-findings-and-rejections.md), [181](181-chore-broken-code-audit-low-findings-and-rejections.md)
 
 ## 概要
 
-error-handling 監査の全数勘定と、個別の issue にしなかった発見・外した候補を記録する。
+2026-12-05 の error-handling 監査 (audit skill → forge Minimum+。3 体の調査 + 相互の反証 + 統合。読んだ木は 3b0f42a。Sources・Tests・docs は b48b265 と同じ) の全数勘定と、個別の issue にしなかった
+発見・外した候補を記録する。監査は done/123・124〜186 を読んだ上で回した。どの発見もコードを読んで導いたもので、build も実行もしていない。
 
-(本文は反証レビューの後に入れる。2026-12-05 の error-handling 監査の発見)
+監査の中心は 4 点だった: ライブラリに常に出る warn の出口が無い (187) / 失敗の原因が別の error に置き換わる経路が複数ある (188・190・191) /
+watch の再接続に待ちが無い (189) / 上書きの upload が途中の失敗で元の内容を失う (192)。
+相互の反証では、warn の出力先・接続の断の分類 (139) を先に決める順・公開の enum の形の変更、の 3 点が共通の論点になった。
+
+## 全数勘定
+
+統合の出力: high 0 / medium 12 / low 12 / 外した候補 2 / 評価が割れた点 2 (統合の要約文は medium を 10 件と書いたが、見出しは 12)。
+
+| 統合の項 | 行き先 |
+|---|---|
+| medium-1: 常に出る warn の出口が無い / medium-12: 握り潰しの形を止める lint が無い | 187 |
+| medium-2: `terminateTransportWithoutJoin` の原因が届かない | 188 |
+| medium-3: watch の再接続に待ちが無い / medium-4: reconnect 自身の失敗も再試行する | 189 |
+| medium-5: continueOnError が取り消しと接続の断を記録する / medium-6: `SMBRecursiveFailure.error` が型を落とす | 190 |
+| medium-7: 接続前の失敗を再試行して原因を落とす / medium-8: `connectBlocking` が理由を捨てる | 191 |
+| medium-9: 上書きの upload が元の内容を失う | 192 |
+| medium-10: `cleanupFailed(.file)` を作るコードが無い | 193 |
+| medium-11: `mput -r` の走査が読めない directory を飛ばす | 194 |
+| low-6・10・12 (warn に出すだけのもの) | 187 の一覧 |
+| low-1〜5・7〜9・11 | 下の記録 1〜9 |
+
+評価が割れた点 2: warn の出力先 (187 の対応方針)・親 directory の作成の `nameCollision` を今直すか (記録 7)。
+
+## 記録 (個別の issue にしなかった発見)
+
+「監査の報告」と書いたものは、起票のときに数え直していない。
+
+1. **upload の失敗の経路で `progress.finish()` を呼ばず、throw の後に `onProgress` が届きうる** (3 か所: `SMBSession.write(data:)` (`upload(data:)` と one-shot の `upload(data:)` が通る)・`SMBClientSession.upload(path:overwrite:totalBytes:nextChunk:)`・`upload(fileURL:)`。
+   download の側は呼んでいる)。174 の記録 3 が挙げた 2 つは後ろの 2 つで、`SMBSession.write(data:)` が 3 つ目。条件: 170 か 192 で upload の失敗の経路を触るときに、
+   3 か所の catch で throw の前に `finish()` を待ち、「error の後に `onProgress` を呼ばない」を DocC の Callbacks に書く。テストは throw の後に callback が来ないことを回数で見る
+2. **`smbcli getacl` の `lookupUnknownSIDs` が `try?` で失敗の理由と取り消しを捨てる** (`SMBCLI.swift`。181 の記録 10 が error-handling に回した点)。
+   SID の名前が引けないと、理由を出さずに SID のまま表示する。Ctrl-C と操作の期限切れも捨てて先へ進む。条件: 138・146 の DCE/RPC の作業か 167 (出力の整形) と同じ変更で、
+   取り消しと期限切れは投げ直し、それ以外は stderr に 1 行の warning を出して続ける (`--json` の stdout は壊さない)
+3. **[未確認] `smbcli watch` が `CancellationError` を全部 Ctrl-C とみなして終了コード 0 にする**。サーバが CHANGE_NOTIFY を `STATUS_CANCELLED` で終わらせる場面
+   (見ている directory の削除・tree の切断・別の接続からの LOGOFF) があると、異常の終了が正常に見える。`STATUS_CANCELLED` を `CancellationError` に写すこと自体は
+   `docs/api-stability.md` と done/102 で決めた仕様なので変えない。条件: container の Samba で上の 3 つの場面の status を採る。来るなら、SIGINT が来たかの flag (173 の SIGINT の扱いと同じ場所。
+   handler と main の Task で共有するので排他つきの値にする) を見て、立っていなければ error として返す。来なければ「来なかった」と書いて閉じる
+4. **[未確認] `POSIXSocketTransport.receiveBlocking` が `EINTR` を再試行しない** (send の側は再試行する、と監査は報告した)。`socketError` は `EINTR` を `EBADF` と並べて意図して `connectionClosed` に写している
+   (close による割り込みの扱い) ので、直す前にその理由を読む。Linux で `SO_RCVTIMEO` つきの socket の `recv` が
+   signal で `EINTR` を返すと、session が切れる。再現していない。条件: Linux の container で signal を送って `EINTR` が実際に届くかを測る。届くなら、接続が終わっていないときの `EINTR` は読み直す。
+   `shutdown` の後、終わりの印が立つ前に `EINTR` が来る順があるかも同時に確かめる
+5. **`SMBSessionSecurityContext.init` の `try? prepareSigningContext()` は本番では到達しない** (3 体一致。本番は connect の中で `try` つきで呼ぶ)。
+   条件: 121 でこの型を触るときに、init では用意せず呼ぶ側に任せるか、引数つきの init を `ForTesting` の名前に寄せる
+6. **`SMBDfsReferralTarget.init?` の `try? SMBShareName` が、不正な share 名の理由を落とす**。使えない target を捨てるのは正しい。残る target が 0 件のとき、
+   error が別の原因 (referral が空) を言う。条件: 134 で DFS の解決を切り出すときに、捨てた理由を「使える target が無い」の error に入れる
+7. **親 directory の作成が `nameCollision` を「既にある」と読み、同じ名前の普通のファイルがあっても先へ進む** (親の作成は `MPut.makeRemoteParentDirectories` と `SMBCLI.swift` の同名の関数の 2 か所。`SMBClientAPI.swift` の `createDirectoryIfNeeded` と `copyDirectory` の catch は、
+   親ではなく宛先の directory そのものの作成で同じ読み方をする)。後の子の操作が、別の path の error で失敗する。データは壊れない。評価が割れた (今直す価値があるか)。
+   条件: 125 でこの 4 か所を 1 つに寄せるときに、`nameCollision` の後に directory かを確かめる (往復が 1 つ増える)
+8. **起きないはずの分岐を何も出さずに通す箇所**: `pipeTransceive` の `try? DCERPC.callId(input)` (取れないと call id の照合を飛ばす)、smbcli の JSON の encode の fallback
+   (`recursiveActionLine` の fallback は path を落とす)。条件: 138 の作業で `callId` を `try` にする。JSON の方は、fallback が path を落とす点だけを 167 と同じ変更で直す
+9. **[未確認] `decodeUTF16LE` が対の無い surrogate を U+FFFD に置き換える。`decodeLxSymlink` は不正な UTF-8 を空文字にする** (`SMB2ReadCodecs.swift`)。
+   NTFS は対の無い surrogate を名前に許すので、別の名前の 2 つの entry が同じ名前に見えうる。throw にすると、そういう名前を 1 つ含む directory の一覧の全体が失敗する。
+   条件: 146 の「奇数の長さの UTF-16」の判断と一緒に、entry を飛ばして warn にするか・生の bytes を持つ型にするかを決める (公開の API の判断。ユーザーに伺う)
+
+## 外した候補 (再提起の条件つき)
+
+- **`lookupSIDs` が、応答の名前の数が合わないときに nil で埋める・切り捨てることを独立の発見にする**: 181 の記録 6 (decode の位置のずれ) を直せば起きない分岐。warn を足すのはその後でよい
+- **smbcli の JSON の encode の fallback を `preconditionFailure` にする**: String と Int だけの構造では encode は失敗しないので、CLI が落ちる経路を新しく作るだけになる
+- **`diagnosticError` をそのまま `failWire` に渡す** (188 の中で外した): 接続の断の分類から外れ、watch の再接続と smbcli の終了コードが変わる
+- **CLOSE の失敗を `cleanupFailed(.file)` として投げる** (193 の中で外した): `bestEffortClose` の意味を変え、done/069 の方針と合わない
+
+## 攻めたが見つからなかった範囲
+
+- 取り消しとキャッシュの miss のように正常に起きる分岐を warn にしていないことは、発見に数えていない
+- 合否を返す経路 (検査・gate・CI・終了コードの判定) は false-green の監査 (この後に回す) の担当として外した

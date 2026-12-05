@@ -1,9 +1,47 @@
 # 189 bug: watch の autoReconnect に待ちが無く、reconnect 自身の認証失敗なども回数の上限まで再試行する
 
 起票日: 2026-12-05
+関連: [132](132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [172](172-bug-keepalive-task-outlives-dropped-client-session.md), [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [187](187-design-library-has-no-always-on-warn-sink-for-swallowed-failures.md), [195](195-chore-error-handling-audit-low-findings-and-rejections.md)
 
 ## 概要
 
-`withChangeNotifications` の再接続の loop に待ちが無い。
+`SMBClientSession.withChangeNotifications(autoReconnect: true, maxReconnectAttempts: 5)` (`Sources/SMBee/SMBClientSession.swift`) の再接続の loop は次の形。
 
-(本文は反証レビューの後に入れる。2026-12-05 の error-handling 監査の発見)
+1. watch が失敗し、`isReconnectable(error)` が真なら `reconnect(expectedGeneration:)` を呼ぶ
+2. `reconnect` が失敗したら `reconnectAttempts += 1` して `continue` (上限に達したら最後の error を投げる)
+3. loop の頭に戻り、切れたままの session で CREATE を打って失敗し、1 に戻る
+
+問題は 2 つある。
+
+- **試行の間に待ちが無い**。サーバが接続を断る間 (再起動中など)、5 回の試行は接続の失敗が返る速さで使い切られる
+- **`reconnect` 自身の失敗には `isReconnectable` が掛からない**。`reconnect` が `logonFailure` や `accessDenied` で失敗しても `continue` し、次の CREATE の失敗 (接続の断) で
+  また `reconnect` を呼ぶ。doc コメントの「Cancellation and non-connection errors always propagate」と食い違う
+
+## 発火条件
+
+- サーバの再起動・NAS の sleep からの復帰のように、数秒〜数十秒だけ接続が断られる場面。autoReconnect を指定していても watch は 1 秒もたたずに error で終わる (見積もり。実測していない)
+- 再接続のときに資格情報が失効している場面 (パスワードの変更・アカウントの lock)。失敗する認証を上限の回数だけ繰り返す (lockout の回数を進める)
+- 実行では再現していない (コードを読んで導いた)
+
+## 対応方針
+
+- 試行の間に上限つきの指数 backoff を入れる。`reconnect(expectedGeneration:)` は private で、呼ぶのは `withChangeNotifications` と `reconnectForTesting` だけなので (132 の記述と同じ)、
+  置き場は watch の loop でも `reconnect` の中でもよい。再接続の入口を増やす予定があるなら `reconnect` の側に置く。
+  待ちは差し込める sleeper を通し (既にある形: `ReconnectInfo.requestTimeoutSleeper`・`closeSetupDeadlineSleeper`・`SMBOperationDeadline.sleeperForTesting`)、取り消しに応じる
+- 待ちを足すと、切れた session に他の操作が当たる時間と、132 の競合の窓が延びる。132 と順を決める
+- `reconnect` が接続の断でない error で失敗したら、1 回で投げる
+- `close()` が待ちの途中で呼ばれたときに loop を抜けることを確かめる (待ちを足すと生まれる新しい窓)
+- 試行ごとの失敗と発端の error を warn に出す (187)
+- `maxReconnectAttempts` の DocC に、試行の間隔を書く。時間の予算の引数 (`maxReconnectDuration` など) を足すかは公開の API の変更なので、足すならユーザーに伺う
+
+## テスト
+
+- N 回接続を断る fake の transport と、待ちを記録する sleeper で、待ちが入ること・回数を assert する (実時間は待たない)。backoff を外す変異で赤
+- `reconnect` が `logonFailure` を返す台本で、認証が 1 回しか試されないこと。判定を外す変異で赤
+- 待ちの途中で `close()` を呼び、loop が抜けること
+- サーバの再起動を起こす E2E は今は無い (Tests・bin・.github に restart は 0 件)。[done/046](done/046-ci-real-transport-cancellation-reconnect-and-cleanup-e2e-gap.md) が受け入れ条件に「再起動の後に autoReconnect が overflow を 1 回知らせる」を挙げ、
+  container の操作か proxy で起こす案を書いている (未実装) ので、E2E を置くならそこから始める。session の挙動が変わるので `make test` → `bin/e2e/container-samba.sh` → `make smoke`
+
+## 進捗
+
+- [ ] reconnect の側に寄せる設計

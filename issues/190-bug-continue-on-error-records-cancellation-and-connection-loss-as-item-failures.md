@@ -1,9 +1,56 @@
 # 190 bug: continueOnError の再帰操作が、取り消しと接続の断を項目ごとの失敗として記録して続ける
 
 起票日: 2026-12-05
+関連: [126](126-perf-library-recursive-transfer-reconnects-per-file.md), [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [195](195-chore-error-handling-audit-low-findings-and-rejections.md)
 
 ## 概要
 
-`guard continueOnError` の catch がエラーの種類を見ない。
+再帰の操作 (`copyDirectory`・`deleteRecursively`・`downloadDirectoryRecursive`・`uploadDirectoryRecursive`) の項目ごとの catch は次の形で、error の種類を見ない
+(`grep -rn 'guard continueOnError' Sources` で 9 か所。`SMBSession+Operations.swift` と `SMBClientAPI.swift`)。
 
-(本文は反証レビューの後に入れる。2026-12-05 の error-handling 監査の発見)
+```swift
+} catch {
+    guard continueOnError else { throw error }
+    collector.record(path: sourceChild, error: error)
+}
+```
+
+`continueOnError: true` のとき、`CancellationError`・接続の断・時間切れも「その項目の失敗」として記録され、次の項目へ進む。その後どう終わるかは入口で分かれる (発火条件)。
+
+記録の型にも同じ形がある: `SMBRecursiveFailure.init(path:error:)` (`SMBRecursiveOperation.swift`) は `self.error = error as? SMBError` で、transport の error (`SMBTransportError`) と
+`CancellationError` は `nil` になり、`message` の文字列だけが残る (DocC は「non-SMB failures retain nil」と書いており、今の形は文書どおり)。
+
+## 発火条件
+
+反証レビュー (2026-12-05) で、入口ごとに分かれると分かった。
+
+- **one-shot の `downloadDirectoryRecursive` / `uploadDirectoryRecursive`** (`SMBClientAPI.swift`): entry を先に配列で持ち、最後の項目の後に取り消しを確かめずに `failures.throwIfNeeded()` へ進む。
+  `continueOnError: true` で最後の項目の途中に取り消すと、`CancellationError` ではなく `recursiveOperationIncomplete` (記録つき) で終わる。接続の断は項目ごとに新しい接続を張るので (126)、
+  一時的な断は進行中の 1 項目の失敗として記録され、`withSession` が `SMBError.connectionLost` に包むので `error` は nil にならない
+- **session の `copyDirectory` / `deleteRecursively`** (`SMBSession+Operations.swift`): 取り消しが項目の失敗として記録されても、次のページを取りに行く `queryDirectoryPage` の頭の
+  `Task.checkCancellation()` が `CancellationError` を投げるので、多くの場合は正しく終わる。例外は `deleteRecursively` の root 自身を消す最後の CREATE で取り消したとき。
+  接続の断は、今のページの残りの項目が 1 つずつ記録された後、次のページの取得で transport の error が上がる。記録の `error` は nil (`SMBTransportError`)
+- どちらの入口でも、取り消し・接続の断が「項目の失敗」の記録に混ざる (最後は正しい error で終わる場合でも、`onAction` や記録を読む側には項目の失敗に見える)
+- 実行では再現していない (コードを読んで導いた)
+
+## 対応方針
+
+- **記録する前に分類する**: `CancellationError` と、session がもう使えない error (接続の断・操作全体の期限切れ) は記録せずに投げ直す。記録するのは、その項目に対するサーバの status の error と、
+  **項目ごとの期限 (`perFileTimeout`) の時間切れ**。`perFileTimeout` は `SMBOperationDeadline.run` が項目ごとに `SMBTransportError.timedOut` を投げる仕様で、記録して次へ進むのが意図。
+  session を閉じる request の時間切れと同じ型なので、**型だけでは分けられない**。どの期限の時間切れかを、投げる側で分かる形にする必要がある (139 の分類と合わせて決める)。
+  判定は 139 で 1 つにする分類の関数を使い、9 か所に条件を写さない (catch を 1 つの関数に寄せる)
+- 接続の断のときに「止める」か「再接続して続ける」かは 126 と一緒に決める
+- `SMBRecursiveFailure.error` は、`underlying: any Error` を持たせるか、分類の enum (接続の断 / サーバの error / その他) に置き換えるかを決める。公開の型なので `docs/api-stability.md` の判断が要る
+  (投げ直す側だけ直しても、項目の途中の `timedOut` などは nil のまま残る)
+
+## テスト
+
+- one-shot の download / upload で、最後の項目の途中に取り消し、`CancellationError` で終わること (今は `recursiveOperationIncomplete`)。`deleteRecursively` は root を消す CREATE で取り消す。
+  session の copy / delete の「最後の子 directory で取り消す」形は今でも緑なので、赤を見る入力にならない
+- 取り消し・接続の断が項目の失敗の記録に入らないこと、`perFileTimeout` の時間切れは記録されて続くこと。分類を外す変異で赤
+- 既存のテスト (`SMBDirectoryTransferTests` など) は status の失敗だけを固定していて、取り消しと接続の断は固定していない
+- wire は変わらないので `make test`
+
+## 進捗
+
+- [ ] 139 の分類の関数を待つか、先にこの catch だけ寄せるかを決める

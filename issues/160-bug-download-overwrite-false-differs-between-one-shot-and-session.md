@@ -30,7 +30,7 @@ session の download を `overwrite: false` で呼び、転送の間に別のプ
 
 - [x] 仕上げの関数を 1 つにする
 - [x] テスト
-- [ ] push と verify-agent-push
+- [x] push と verify-agent-push (a420120 で rc=0。Test・E2E・Performance)
 - [ ] ディレクトリの download (`atomic: true`) で `overwrite: false` の拒否を見るテストを足し、呼び出しに `overwrite: true` を渡す変異で red を確かめる (反証レビューの指摘。リセット後に着手)
 
 ## 結果 (2026-12-05)

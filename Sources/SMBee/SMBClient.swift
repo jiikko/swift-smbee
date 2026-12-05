@@ -1238,7 +1238,8 @@ actor SMBSession {
     }
 
     /// `maxOutputResponse` is not capped by MaxTransactSize the way `transactOutputLength` caps QUERY_INFO: Samba with
-    /// `smb2 max trans = 32768` answers a 64 KiB FSCTL_QUERY_ALLOCATED_RANGES (measured 2026-12-05), and a smaller cap
+    /// `smb2 max trans = 32768` answers a 64 KiB FSCTL_QUERY_ALLOCATED_RANGES (measured 2026-12-05; the DFS referral and the
+    /// srvsvc pipe transceive at that limit are not measured), and a smaller cap
     /// turns answers into BUFFER_OVERFLOW, which `dfsReferral` does not accept and `queryAllocatedRanges` truncates
     /// (issue 176). Revisit when a server that refuses it is measured (MS-SMB2 3.3.5.15 lets the server refuse; issue 179).
     func ioctl(

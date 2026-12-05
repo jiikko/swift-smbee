@@ -946,6 +946,16 @@ final class SMBeeE2ETests: SMBeeTestCase {
         // IOCTL is not capped (`SMBSession.ioctl`): Samba answers a 64 KiB FSCTL_QUERY_ALLOCATED_RANGES under this limit.
         _ = try await session.allocatedRanges(path: "\(directory)\\first.txt", length: 6)
 
+        // With 100-character names one 32 KiB QUERY_DIRECTORY page holds about 100 entries, so 250 files take several
+        // pages and exercise the resume path with the smaller page size.
+        let manyNames = (0..<250).map { String(format: "%03d-", $0) + String(repeating: "n", count: 96) }
+        for name in manyNames {
+            try await session.upload(path: "\(directory)\\\(name)", data: [])
+        }
+        let listed = try await session.list(path: directory).map(\.name).filter { $0 != "." && $0 != ".." }
+        XCTAssertEqual(Set(listed), Set(manyNames + ["first.txt"]))
+        XCTAssertEqual(listed.count, manyNames.count + 1)
+
         let accumulator = DirectoryNameAccumulator()
         let watcher = Task {
             try await session.withChangeNotifications(path: directory) { event in

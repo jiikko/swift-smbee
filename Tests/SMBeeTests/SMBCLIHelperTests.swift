@@ -150,7 +150,7 @@ final class SMBCLIHelperTests: SMBeeTestCase {
     }
 
     /// `smbcli shares` itself takes the credential from the URL: without the password it stops at the missing-password
-    /// ValidationError before connecting (no SMB_PASSWORD, no TTY under `swift test`), with it the run reaches the transport.
+    /// ValidationError before connecting (the guards below rule out the other password sources), with it the run reaches the transport.
     func testSharesCommandUsesTheURLPassword() async throws {
         guard ProcessInfo.processInfo.environment["SMB_PASSWORD"] == nil, ProcessInfo.processInfo.environment["SMB_NT_HASH"] == nil else {
             throw XCTSkip("SMB_PASSWORD / SMB_NT_HASH would supply the credential without the URL")

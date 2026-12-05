@@ -1,7 +1,7 @@
 # 176 bug: allocatedRanges が STATUS_BUFFER_OVERFLOW で一覧を知らせずに切る
 
 起票日: 2026-12-05
-関連: [177](done/177-bug-allocated-ranges-query-opens-file-with-write-access.md), [150](150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md), [181](181-chore-broken-code-audit-low-findings-and-rejections.md)
+関連: [177](177-bug-allocated-ranges-query-opens-file-with-write-access.md), [150](../150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md), [181](../181-chore-broken-code-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -53,7 +53,7 @@ container の ubuntu:24.04 の distro Samba (smb302-encrypted-required) に、�
 4200 × 8 KiB のファイル (34,406,400 byte) を upload して `setSparse` し、各 8 KiB の後半 4 KiB を `zeroRange` で穴にした (4200 回、12.6 秒)。
 
 - 全体の `allocatedRanges(length: 全長)` は `SMBError.unsupported(status: 0xC0000023)` を throw した。0xC0000023 は `STATUS_BUFFER_TOO_SMALL`
-- 先頭 4 組 (64 KiB) の問い合わせは 4 個の範囲を返した (Samba はこの backend で穴を報告する。[199](199-test-sparse-e2e-assertion-holds-without-a-hole.md) の前提)
+- 先頭 4 組 (64 KiB) の問い合わせは 4 個の範囲を返した (Samba はこの backend で穴を報告する。[199](../199-test-sparse-e2e-assertion-holds-without-a-hole.md) の前提)
 
 読み: Samba は範囲が出力に入り切らないと、先頭を返す `STATUS_BUFFER_OVERFLOW` ではなく `STATUS_BUFFER_TOO_SMALL` を返す。今のコードでは `.unsupported` の throw になり、
 `smbcli sparse --query` も「対応していない」と読める error で終わる。この issue が書いた「先頭の 4096 個だけを知らせずに返す」は、Samba では起きない。
@@ -103,7 +103,7 @@ container の ubuntu:24.04 の distro Samba (smb302-encrypted-required) に、�
 
 ## 進捗
 
-- 2026-12-05: [177](done/177-bug-allocated-ranges-query-opens-file-with-write-access.md) で解消 (allocatedRanges は読み取りだけの CREATE で開くようになった (読み取り専用の share の E2E つき))。この issue は継続
+- 2026-12-05: [177](177-bug-allocated-ranges-query-opens-file-with-write-access.md) で解消 (allocatedRanges は読み取りだけの CREATE で開くようになった (読み取り専用の share の E2E つき))。この issue は継続
 - [x] 方針 1 で実装 (fix(session): allocatedRanges が 64 KiB に収まらない一覧を全部取り切る (issue 176))
 - [x] 手元の検査 (2026-12-06): strict lint 0 件 (139 ファイル) / Linux container の全体のテスト 993 件 失敗 0 / Samba の E2E (`testAllocatedRanges*` 2 件) 成功
-- [ ] push と verify-agent-push
+- [x] push と verify-agent-push (fix(session): allocatedRanges が 64 KiB に収まらない一覧を全部取り切る (issue 176)。verify-agent-push rc=0、2026-12-06)

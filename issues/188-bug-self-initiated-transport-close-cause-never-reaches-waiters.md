@@ -51,3 +51,11 @@ watch の autoReconnect が再接続せずに止まり、one-shot の経路の s
 ## 進捗
 
 - [ ] 意図を決める (139・187・191 と合わせる)
+
+## 判断 (2026-12-06)
+
+ユーザー許可 (2026-12-06) により、opus の反証レビューの上で推奨を採った。
+
+- 方針 1 を採る: 原因は 187 の warn にだけ出し、待っている操作には今と同じ `connectionClosed` を返す。到達しない `?? diagnosticError` は消して理由をコメントに書く
+- レビューで確かめたこと: `terminateTransportWithoutJoin` の中で `failWire` が必ず `wireFailure` を入れるので、`?? diagnosticError` には届かない (消しても挙動は変わらない)
+- 残る条件: 187 の決定は「client / session の init に sink を渡す」だが、`SMBClient` と `SMBee` は static の API だけを持つ enum で init が無い。smbcli の get・ls・stat・put と 191 の `withSession` はこの one-shot の経路を通るので、one-shot へ sink を渡す道 (全部の overload に引数を足す / TaskLocal) を 187 で決めるまで、one-shot の経路では原因がどこにも出ない。187 の実装で先に決める

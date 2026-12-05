@@ -54,3 +54,12 @@
 ## 進捗
 
 - [ ] 139 の分類の関数を待つか、先にこの catch だけ寄せるかを決める
+
+## 判断 (2026-12-06)
+
+ユーザー許可 (2026-12-06) により、opus の反証レビューの上で推奨を採った。
+
+- 対応方針のとおり、記録する前に分類し、`CancellationError` と session がもう使えない error は投げ直す。レビューが挙げた次を条件にする
+  - 項目の期限の時間切れを「投げる側で分かる値」にするなら、`continueOnError: false` の `guard continueOnError else { throw error }` から内部の値がそのまま利用者へ出る。`docs/api-stability.md` は時間切れを `SMBTransportError.timedOut` と約束しているので、投げ直す前に戻す。記録するときも `message` が内部の型名 (`String(describing:)`) にならないようにする (smbcli は `message` を表示する)
+  - 191 の後は one-shot の接続の失敗が `connectionLost` (`SMBError`) から素の `SMBTransportError` に変わり、`SMBRecursiveFailure.init(path:error:)` の `error as? SMBError` で `error` が nil になる。191 と一緒に入れるなら、`SMBRecursiveFailure.error` の扱い (対応方針の 3 つ目) を先に決める
+- 投げ直しで記録が消える点は今と同じ (次のページの取得で `throwIfNeeded` を通らずに抜ける) ので、悪化ではない

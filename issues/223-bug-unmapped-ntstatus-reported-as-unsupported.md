@@ -4,6 +4,56 @@
 
 ## 概要
 
-share 名の誤りやアカウントの状態の失敗が「未対応」として exit 1 になる。
+`SMBErrorMapper.map` は、表に無い status を全部 `SMBError.unsupported(status:operation:)` に写す。share の名前の誤り (MS-SMB2 では STATUS_BAD_NETWORK_NAME 0xC00000CC) や、アカウントの状態による認証の失敗 (ロック・期限切れ・無効) も「未対応」になり、`smbcli` は exit 1 (other) で `Error: unsupported(status: …, operation: "TREE_CONNECT")` と出す。
+利用者は、機能が未対応なのか、入力を誤ったのかを区別できない。
 
-(ux 監査の発見。本文は反証レビューの後に入れる)
+ux 監査 (2026-12-05。forge Minimum+) の発見。3 体が独立に報告した。**実サーバが返す status は実測していない** (MS-SMB2 からの見込み)。
+
+## 詳細
+
+### 該当箇所
+
+- `Sources/SMBee/SMBError.swift` の `SMBErrorMapper.map`: `default: .unsupported(status: status, operation: operation)`。名指しで写す status は 17 個 (switch の case の中の `SMB2Status.` を数えた)
+- `SMB2Status` に BAD_NETWORK_NAME の定数は無い (`grep -rni 'badNetworkName\|0xC00000CC\|0xC000_00CC' Sources` が 0 件)
+- `Sources/SMBee/SMBCLIOutput.swift` の `SMBCLIExitCode.code(for:)`: `.unsupported` は other (1)。`.logonFailure`・`.accessDenied` は authentication (3)、`.notFound` は notFound (4)
+- `.unsupported` を合図に使っている場所がある: [150](150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md) (DFS の fallback が、写されなかった status を全部「DFS ではない」と読む)
+
+### 発火条件
+
+- 存在しない share を指定する (`smbcli ls smb://user@host/typo`)
+- アカウントがロック・無効・password の期限切れのサーバに接続する
+
+どちらも、サーバが表に無い status を返したときに `.unsupported` になる。Samba が実際にどの status を返すかは、container の Samba で実測してから写し方を決める。
+
+## 対応方針
+
+1. **先に実測する**: container の Samba に、存在しない share・無効にしたアカウントで接続し、返る status を採る (`bin/e2e/container-samba.sh` の profile。wire の trace で読む)
+2. 写し方を決める (ユーザー判断。監査の中で割れた):
+
+| 案 | 何が起きるか | 今から失われるもの・懸念 |
+|---|---|---|
+| a. `SMBErrorMapper` で既にある case へ写す (BAD_NETWORK_NAME → `.notFound`、アカウントの状態 → `.logonFailure`) | 公開の enum は増えない。CLI の終了コードは 4・3 になる | `.notFound` を「ファイルが無い」と読んで分岐している利用者が、share が無い場合も同じ枝に入る。150 の fallback の挙動も変わる (今は referral の取得中の認証の失敗が `.unsupported` で、fallback が受けている) |
+| b. ライブラリの写しは変えず、CLI の分類の関数が status を見て終了コードと文を決める | ライブラリの利用者には何も変わらない | ライブラリの利用者は `.unsupported` のまま。status の値を自分で見る必要が残る |
+| c. `.unmapped(status:operation:)` を足し、`.unsupported` を本当に未対応の機能に限る | 「未対応」と「知らない status」が分かれる | 公開の enum に case が増える (`docs/api-stability.md` の Error contract は「0.x の間は case を足しうる。利用者は fallback の枝を持つこと」と書いているので、方針の範囲)。`.unsupported` を合図にしている 150 の作業と同時に行う必要がある |
+
+3. `.unsupported` の DocC に、今の意味 (表に無い status は全部ここに入る) を書く。どの案でも先に入れられる
+4. wire の error の写しを変えるので、`make test` に加えて `bin/e2e/smoke-all` を回す。実測した status を E2E のテストに足す (存在しない share に接続して、決めた error になること)
+
+## 関連
+
+- [181-chore-broken-code-audit-low-findings-and-rejections.md](181-chore-broken-code-audit-low-findings-and-rejections.md) の記録 11 (`STATUS_USER_SESSION_DELETED`・`NETWORK_SESSION_EXPIRED` が `.unsupported` になる) と記録 12 (SRVSVC の WERROR が `.unsupported` に入る): 同じ根。写し方を決めるときに一緒に扱う
+- [150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md](150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md): `.unsupported` を合図に使う fallback。先に直すか、同じ作業にする
+- [222-ux-public-errors-have-no-readable-description.md](222-ux-public-errors-have-no-readable-description.md): status の名前の表
+- [139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md)
+
+## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
+
+P1 は無し。P2 2 件を反映した: 案 c の懸念は `docs/api-stability.md` の方針の範囲、181 の記録 11・12 が同じ根。P3: 案 a は 150 の fallback の挙動も変える。
+崩せなかった主張: 名指しで写す status は 17 個、BAD_NETWORK_NAME の定数は無い、TREE_CONNECT と SESSION_SETUP の失敗は `throwIfFailure` から `map` に入る、`.unsupported` を捕まえるのは DFS の解決だけ。
+確かめていない: Samba が実際に返す status。
+
+## 進捗
+
+- [ ] Samba で status を実測する
+- [ ] 写し方の決定 (ユーザー判断)
+- [ ] 実装と E2E

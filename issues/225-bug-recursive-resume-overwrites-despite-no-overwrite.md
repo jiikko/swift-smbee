@@ -1,9 +1,54 @@
-# 225 (bug): get -r / put -r の --resume が --no-overwrite の指定を無視して上書きする
+# 225 (bug): get / put の --resume が --no-overwrite の指定を無視して書き込む (-r では上書き、1 ファイルでは追記)
 
 起票日: 2026-12-05
 
 ## 概要
 
-サイズの違う既存のファイルを、--no-overwrite を付けていても上書きする。
+再帰の転送 (`smbcli get -r`・`put -r`、ライブラリの `downloadDirectory`・`uploadDirectory`) で `resume` を指定すると、転送先にあるサイズの違うファイルを、`overwrite` が false でも上書きする。
+CLI では `--no-overwrite` (help は「Fail if the destination exists」) と `--resume` (help は「Resume partial downloads when possible」) を一緒に付けられ、断られない。利用者が「既にあるものは守る」と指定したファイルが書き換わる。
 
-(ux 監査の発見。本文は反証レビューの後に入れる)
+ux 監査 (2026-12-05。forge Minimum+) の発見。ライブラリの DocC にはこの挙動が書いてある (下)。問題は、CLI の help がそれを言わず、組み合わせを断らないこと。
+
+## 詳細
+
+### 該当箇所
+
+- `Sources/SMBee/SMBClientAPI.swift` の再帰の download と upload の、ファイル 1 つを転送する呼び出し: `overwrite: resume ? true : overwrite` (2 か所。`grep -n 'resume ? true' -r Sources`)。その前で、`resume` かつサイズが一致するファイルは飛ばす
+- 同じファイルの `downloadDirectory`・`uploadDirectory` の DocC: 「サイズが一致するファイルを飛ばす。`resume` と `skipExisting` の両方が true なら `resume` が先。サイズで飛ばすだけで、byte 単位の続きではない」。download・upload のどちらも「無いファイルとサイズの違うファイルは、overwrite を有効にして転送する」とも書く (`SMBClientAPI.swift` と `SMBee.swift` の facade の両方)
+- `Sources/smbcli/SMBCLI.swift` の `Get`・`Put`: `--no-overwrite`・`--skip-existing`・`--resume` を別々の flag として持ち、`overwrite: !noOverwrite`・`resume: resume` をそのまま渡す。組み合わせの検査は無い
+- `--resume` の help は、1 ファイルの転送 (byte 単位で続きから) と再帰の転送 (サイズで飛ばす) で同じ文
+- [done/093](done/093-cli-json-recursive-output.md) は、`--resume` と `--skip-existing`・`--no-overwrite` の組み合わせの検査を「対象外のまま (必要なら別 issue)」と書いている。open の issue には引き継がれていなかった
+
+### 発火条件
+
+`smbcli get -r smb://…/dir ./dir --no-overwrite --resume` を、`./dir` の中にサイズの違う同名のファイルがある状態で打つ。そのファイルは remote の内容で上書きされる (`--resume` が無ければ、既にあることを理由に失敗する)。`put -r` も向きが逆なだけで同じ。
+`--skip-existing --resume` では、サイズの違うファイルは飛ばされずに上書きされる (DocC のとおり)。
+
+1 ファイルの `get`・`put` の `--resume` は別の経路 (転送済みの先頭を照合して続きから書く) だが、そこでも `--no-overwrite` は無視される: `downloadCore` の `guard overwrite || resume || !fileManager.fileExists(…)` があるので、`--no-overwrite --resume` では既にあるファイルに続きを書く。照合するのは先頭の 64KiB だけ (反証レビューが読んだ)。
+
+## 対応方針
+
+1. CLI の `validate()` で、`--resume` と `--no-overwrite` の組み合わせを断る (`-r` に限らない。1 ファイルの経路も同じ)。`Get`・`Put` に `validate()` は今は無い (文に、理由と代わりの指定を書く)。`--resume` と `--skip-existing` は DocC が順を決めているので、断るか help に書くかを選ぶ
+2. `-r` の `--resume` の help を、実際の挙動に合わせる (サイズが一致するファイルを飛ばし、違えば上書きする。byte 単位の続きではない)
+3. ライブラリでも `resume && !overwrite` を断るかは、公開 API の挙動の変更なのでユーザー判断。CLI だけで断ると、ライブラリを直接使う利用者には同じ罠が残る。DocC には今の挙動が既に書いてあるので、断らないなら CLI の help だけを直す
+4. テスト: flag の組み合わせの表 (resume × overwrite × skipExisting × 既にあるファイルのサイズ) を置く。`resume ? true :` を外す変異で赤になることを見る
+5. 1・2 は `Sources/smbcli` だけ。3 でライブラリを変えるなら、転送の挙動の変更なので smoke を回す
+
+重さ: 監査の中で medium と high に割れた (明示した指定に反してファイルを失う)。ここでは medium として扱う。
+
+## 関連
+
+- [226-ux-overwrite-default-and-flag-names-differ-by-entry.md](226-ux-overwrite-default-and-flag-names-differ-by-entry.md): 上書きの省略時の向きと名前
+- [163-chore-entry-parity-audit-low-findings-and-rejections.md](163-chore-entry-parity-audit-low-findings-and-rejections.md): `--no-overwrite` の意味が `get`・`put` と `mget`・`mput` で違う件
+- [done/093-cli-json-recursive-output.md](done/093-cli-json-recursive-output.md)
+
+## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
+
+P1 は無し。P2 2 件を反映した: download の側の DocC にも同じ文がある (upload の側にしか無い、は誤り)。1 ファイルの経路でも `--resume` が `--no-overwrite` を無視する (題と方針 1 を広げた)。
+崩せなかった主張: `resume ? true : overwrite` は 2 か所、`--resume` が無ければ既にあることを理由に失敗する、CLI に組み合わせの検査が無い、done/093 の引用。
+
+## 進捗
+
+- [ ] CLI の検査と help
+- [ ] ライブラリで断るかの決定 (ユーザー判断)
+- [ ] 組み合わせの表のテスト

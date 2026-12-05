@@ -4,6 +4,85 @@
 
 ## 概要
 
-単独の issue にしなかったものの記録。
+ux 監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture-reviewer・swiftui-test-expert の 3 体 + クロスレビュー) のうち、単独の issue にしなかったものの記録。対象は `Sources/smbcli` (2 ファイル) と、`Sources/SMBee` の公開の error・転送の API。監査は build・test を回していない。起票の前に、手元にあったバイナリ (`.build/debug/smbcli`) で引数の誤りの出力だけを実測した (221・224)。
 
-(ux 監査の発見。本文は反証レビューの後に入れる)
+全数: 統合の出力は high 2・medium 11・low 11・意見が割れた点 6・外した候補 5。
+
+| 統合の出力 | 行き先 |
+|---|---|
+| high-1 (CommandError の表示)・low-9 (argv の `--json`)・medium-11 の argv の部分・割れた点 2 | [221](221-bug-smbcli-argument-errors-print-commanderror-dump-without-usage.md) |
+| high-2 (error の説明)・割れた点 1・2・6 | [222](222-ux-public-errors-have-no-readable-description.md) |
+| medium-1 (表に無い status)・割れた点 4 | [223](223-bug-unmapped-ntstatus-reported-as-unsupported.md) |
+| medium-2 (URL の誤り)・medium-3 (`--verify`)・medium-10 (分類が散っている)・low-10 (表示のテストが無い)・割れた点 5 | [224](224-bug-smbcli-url-errors-exit-1-and-verify-mismatch-exits-2.md) |
+| medium-4・medium-8 (`--resume`)・割れた点 3 | [225](225-bug-recursive-resume-overwrites-despite-no-overwrite.md) |
+| medium-5 (上書きの向きと名前) | [226](226-ux-overwrite-default-and-flag-names-differ-by-entry.md) |
+| medium-6 (進捗の行) | [227](227-ux-smbcli-progress-line-mixes-with-error-and-json-output.md) |
+| medium-9 (user の無い URL)・medium-11 の環境の部分 | [228](228-ux-smbcli-url-without-user-silently-anonymous.md) |
+| medium-7・low-1〜8 | この issue の記録 1〜9 |
+| low-11 (全部が読み合わせ) | 各 issue に「実測していない」と書いた。221・224 の A は実測した |
+| 外した候補 5 | この issue の「外した候補」 |
+
+反証レビュー (2026-12-05。opus の read-only サブエージェント 1 体) は 221〜229 をまとめて見た。P1 は 2 件 (221 の方針 1 の範囲、228 が done/044 の決定に当たる) で、各 issue に反映した。226 は指摘なし。この issue への指摘は、外した候補 3 の一覧の漏れと番号の誤り (直した) と、記録 1 の未確認の点 (埋めた)。行き先の表に漏れと重複は無かった。
+
+## 記録
+
+### 1. --continue-on-error の部分失敗で、--json の error に失敗したパスが構造として入らない
+
+- 該当: `Sources/smbcli/SMBCLI.swift` の `errorJSONString` と `SMBError.recursiveOperationIncomplete(failures:)`。text ではパスごとの行を出す (`printError`)。JSON の error の欄は `String(describing: error)` で、`recursiveOperationIncomplete(failures: [SMBee.SMBRecursiveFailure(path: …, message: …, …)])` の形の 1 つの文字列になる。パスと文は文字列の中にあるが、キーにはならない (反証レビューが読んだ)
+- 進めるなら: error の object に `failures: [{path, message}]` を足す (キーを足すのは 0.x の互換の範囲)。[done/093](done/093-cli-json-recursive-output.md) の決定 (合図は error の object と終了コード) は変えない。`docs/smbcli-json.md` と形のテストを同じ commit で直す
+
+### 2. mget・mput が 0 件のとき、--json でも summary を出さない
+
+- 該当: `Sources/smbcli/BatchCommands.swift` の `MGet.run`・`MPut.run`。一致するファイルが無いと、stderr に `Warning: no files matched …` を出して return する。`writeBatchSummary` は通らない
+- `docs/smbcli-json.md` は「項目ごとの object の後に、summary の object が 1 つ」と書いている。0 件のときの記述は無い
+- 進めるなら: 0 件でも summary (count 0) を出す。0 件を失敗にするかは利用者に見える変更なので、ユーザー判断
+
+### 3. TransportOptions.validate の文が、どの option が範囲外かを言わない
+
+- 実測 (221 の表の 3 行目): 「timeout values must be finite, greater than zero, and at most 7 days」。`ByteRangeLock.validateOptions` は option の名前を出すので、入口で揃っていない
+- [142](142-bug-timeout-range-validated-only-in-cli.md) で範囲の検査をライブラリへ移すときに、文を揃える
+
+### 4. lock --wait・--hold-seconds、watch、--password-stdin が、待っている間に何も出さない
+
+- 該当: `Sources/smbcli/SMBCLI.swift` の `ByteRangeLock.run`・`Watch`・`readPassword`
+- 進めるなら: stderr に、取得・待ちの開始・解放の行を出す (stdout と `--json` の形は変えない)。`--password-stdin` で stdin が端末のときは案内を出す
+
+### 5. 引数だけで決まる誤りを、資格情報を読んだ後に検査している
+
+- 該当: `Get.run`・`Put.run`・`Copy.run` の「`--verify` と `--dry-run` は一緒に使えない」、`SetACL.run` の必須の option の検査。`makeEndpointAndCredential` (password の入力を待ちうる) の後にある。`Sparse`・`ByteRangeLock`・`MGet`・`MPut` は前で検査している
+- 進めるなら `validate()` へ移す。221 を先に直す (移した誤りも CommandError の形で出るため)
+
+### 6. 再帰のコマンドの text の出力に完了の要約が無く、--dry-run の行が本番の行と同じ
+
+- 該当: `Sources/smbcli/SMBCLI.swift` の `recursiveActionLine`
+- 見た目の決定なので、227 の 3 と一緒に見本で決める。JSON の形は変えない (done/093)
+
+### 7. mget の validateRemoteEntryName の error の文に、名前もディレクトリも理由も無い
+
+- 該当: `Sources/smbcli/BatchCommands.swift` の `validateRemoteEntryName`。名前を出すなら、[167](167-security-smbcli-text-output-prints-server-strings-with-control-characters.md) の制御文字の扱いに合わせる
+
+### 8. --operation-timeout が、--verify の各段でそれぞれ満額の上限を取る
+
+- 該当: `TransportOptions.withOperationDeadline` を、転送・`statForVerify`・`remoteHashForVerify` が別々に呼ぶ (監査の 1 体の報告)。help の「Overall」と合わない
+- [203](203-perf-smbcli-verify-and-parent-creation-repeat-connections-and-creates.md) (照合を同じ session で行う) の作業のときに、期限を 1 つにするか help を直すかを決める
+
+### 9. help の小さな食い違い
+
+- `get`・`put` の位置引数の help が「file」のまま (`-r` ではディレクトリを取る)。`cat --range` が終端を含むことを言わない。[145](145-bug-range-and-filetime-boundary-values-trap.md) の作業のときに直す
+
+## 外した候補
+
+1. **mkdir・put・mv・rm・setacl・sparse が、成功したとき text で何も出さない**: Unix の慣習の範囲。報告した 2 体も許容と書いた。再提起に要るのは、利用者が成功を確かめられずに困った例
+2. **rm -r・setacl・上書きに確認の prompt が無い**: `docs/smbcli-json.md` が、`mget`・`mput` について「stdin を script で使えるように、対話の確認は置かない。`--dry-run` で確かめる」と決めている。同じ理由がほかのコマンドにも当てはまる。3 体とも自分で外した
+3. **既にある issue と重なる候補**: sparse --query の片方の指定・get --create-dirs・`--per-file-timeout`・`--no-overwrite` の意味の差 ([163](163-chore-entry-parity-audit-low-findings-and-rejections.md))、1 ファイルの `--dry-run` ([156](156-bug-smbcli-single-file-get-put-cp-ignore-dry-run.md))、接続が切れたときの終了コード ([139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md))、制御文字 ([167](167-security-smbcli-text-output-prints-server-strings-with-control-characters.md))、shares の password ([161](161-bug-smbcli-shares-drops-url-password.md))、mget -r の照合 ([129](129-bug-smbcli-mget-recursive-bypasses-library-guards.md))、share の root の再帰の削除 ([157](157-bug-recursive-delete-of-share-root-removes-contents.md))、Ctrl-C の一時ファイル ([173](173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md))、errno を捨てる ([191](191-bug-connect-failures-retried-as-connection-loss-and-cause-discarded.md))、timedOut の 2 つの意味 ([151](151-chore-leaky-abstraction-audit-low-findings-and-rejections.md) が既にある項目として挙げている)。watch の Ctrl-C・setacl --force・`--resolve-sids` の失敗も、監査の 3 体が既にある issue と重なるとして外した (どの issue かは、統合の出力に番号の一覧しか無く、1 つずつは照合していない)
+4. **help の小さな食い違いを独立の issue にすること**: 記録 9 に留めた
+5. **「obaket が error の文字列を解析しているかが未確認」を、222 を止める理由にすること**: error の text は `docs/smbcli-json.md` が「安定した値として解析してはいけない」と書いている。確かめる価値はあるが、止める理由にはしない
+
+## 攻めたが見つからなかった範囲
+
+- 終了コードとデータ (stdout) の誤り: 見つかったのは 224 の 2 つだけ。ほかのコマンドの成功の出力の形は、done/093 と `docs/smbcli-json.md` のとおりだった (監査の報告)
+- 公開の API の引数の名前: 上書きの向き (226) のほかに、不揃いの報告は無い
+
+## 進捗
+
+- [x] 記録 (2026-12-05)

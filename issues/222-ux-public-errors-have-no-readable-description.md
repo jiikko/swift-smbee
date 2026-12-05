@@ -4,6 +4,63 @@
 
 ## 概要
 
-status が 10 進で出て、パスも次の手も分からない。
+`SMBError`・`SMBTransportError`・`SMBCodecError` は説明の文を持たない (`CustomStringConvertible` にも `LocalizedError` にも準拠していない)。`smbcli` は error を文字列補間して出すので、利用者が見るのは `Error: notFound(status: 3221225524, operation: "CREATE")` や `Error: invalidValue("expected smb://…")` のような、case の名前と関連値の並びになる。
+status は 10 進で、どのパスで失敗したかも、次に何を確かめればよいかも出ない。
 
-(ux 監査の発見。本文は反証レビューの後に入れる)
+ux 監査 (2026-12-05。forge Minimum+) の発見。3 体が独立に報告した。
+
+## 詳細
+
+### 該当箇所
+
+- `Sources/SMBee/SMBError.swift` の `SMBError`: status を持つ case の関連値は `status: UInt32` と `operation: String` (CREATE などの command の名前) で、パスは持たない。`transport(String)`・`recursiveOperationIncomplete`・`treeUnavailable`・`cleanupFailed`・`securityPolicyNotMet` などは別の関連値を持つ
+- `Sources/SMBee` で `CustomStringConvertible` に準拠している型は `SMBReparseKind` だけで、`LocalizedError` は 0 件 (`grep -rn 'CustomStringConvertible\|LocalizedError' Sources`)
+- `Sources/smbcli/SMBCLI.swift` の `printError`: `"Error: \(error)\n"`。JSON の error の欄も `String(describing: error)` を入れる (`errorJSONString`。反証レビューが読んだ)
+- 実測 (2026-12-05): `smbcli stat 'http://x'` の stderr は `Error: invalidValue("expected smb://[user@]host[:port]/share[/path]")`
+
+### 発火条件
+
+`smbcli` のどの失敗でも出る。ライブラリの利用者 (obaket など) が `error.localizedDescription` を画面に出すと、Foundation が作る汎用の文 (操作を完了できませんでした、の類) になる (未実測。Swift の error を NSError に橋渡ししたときの挙動からの見込み)。
+
+### 直すときに壊しうるもの
+
+- テストが error の文字列に依存している: `String(describing: error)` を使うテストは 10 か所・5 ファイル (`grep -rn 'String(describing: error)' Tests`。NegotiateValidation 3・SessionSetupSecurity 3・WireTraceRedaction 2・SessionOperation 1・TransferM4 1)。関連値の文字列の部分一致を見るものと、秘密が出ないことを見るもの (`SMBWireTraceRedactionTests`) がある。説明の文を足すと、これらが見る文字列が変わる
+- ライブラリの中にも依存が 2 か所ある: `SMBRecursiveOperation.swift` の `SMBRecursiveFailure.init(path:error:)` は `message` に `String(describing: error)` を入れる (案 a を採ると、公開の `SMBRecursiveFailure.message` の値と、CLI がパスごとに出す行が変わる)。`SMBClient.diagnosticError` も同じ
+- `docs/smbcli-json.md` の error の例 (`notFound(status: 3221225524, …)`) は、文を変えれば書き直しが要る
+- `docs/smbcli-json.md` は、error の text を「診断用で、安定した値として解析してはいけない」と書いている。text を変えること自体は契約の範囲
+
+## 対応方針
+
+決めること (ユーザー判断。監査の 3 体で割れた):
+
+| 案 | 何が起きるか | 今から失われるもの・懸念 |
+|---|---|---|
+| a. ライブラリの error に `CustomStringConvertible` を足す | `print`・文字列補間・`String(describing:)` が読める文になる。CLI はそのまま良くなる | ライブラリの利用者のログ・文字列補間の文字列が変わる。上の 10 か所のテストが見る文字列が変わる |
+| b. ライブラリは `LocalizedError.errorDescription` だけを足し、CLI は自分の関数で文を組む | `String(describing:)` は今のまま。`localizedDescription` だけが良くなる | 説明の文が 2 か所 (ライブラリと CLI) になる |
+| c. ライブラリは変えず、CLI の関数だけで文を組む | ライブラリの利用者には何も変わらない | ライブラリの利用者には説明が届かない |
+
+どの案でも:
+
+1. status は `0xC0000034 STATUS_OBJECT_NAME_NOT_FOUND` の形で出す。名前の表は `SMB2Status` と同じ場所に 1 つだけ置き、`SMBErrorMapper` と説明の文の両方がそこを引く (表を別々に持たない)
+2. パスと接続先は、CLI が知っている文脈なので CLI で前に付ける。ライブラリの error にパスを持たせるか (case に足す・文脈を包む型を挟む) は、`docs/api-stability.md` と照らして別に決める (case に関連値を足すと、関連値を束縛する pattern と error を作る側が壊れる。包む型を挟むと `catch SMBError.notFound` そのものが当たらなくなる)
+3. a・b を採るなら、説明の文に関連値の文字列を必ず含める (既存のテストの部分一致を保つ)。`SMBWireTraceRedactionTests` の検査が、変更の後も同じ文字列を見ていることを変異で確かめる (秘密を説明の文に入れる変異で赤になること)
+4. [221](221-bug-smbcli-argument-errors-print-commanderror-dump-without-usage.md)・[224](224-bug-smbcli-url-errors-exit-1-and-verify-mismatch-exits-2.md) の分類の関数を先に入れ、文を組む場所を 1 つにしてから足す
+
+重さ: 監査の中で high と medium に割れた (終了コードとデータは正しく、文の問題)。ここでは medium として扱う。
+
+## 関連
+
+- [223-bug-unmapped-ntstatus-reported-as-unsupported.md](223-bug-unmapped-ntstatus-reported-as-unsupported.md): status の名前の表を共有する
+- [130-design-cli-only-types-in-library-public-api.md](130-design-cli-only-types-in-library-public-api.md): CLI 用の型がライブラリにある件
+- [167-security-smbcli-text-output-prints-server-strings-with-control-characters.md](167-security-smbcli-text-output-prints-server-strings-with-control-characters.md): text の出力に入る文字の扱い
+
+## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
+
+P1 は無し。P2 2 件を反映した: テストの依存は 5 ファイル (9 と書いていた)、ライブラリの中の依存 2 か所。P3: 関連値の説明、関連値を足したときに壊れる範囲、docs の例。
+崩せなかった主張: 準拠は `SMBReparseKind` だけで `LocalizedError` は 0 件、text と JSON の error の欄が同じ文字列であること。
+
+## 進捗
+
+- [ ] 案の決定 (ユーザー判断)
+- [ ] status の名前の表
+- [ ] 説明の文とテスト

@@ -1,9 +1,50 @@
-# 227 (ux): smbcli の --progress の行が、error・action・JSON の行と同じ行に混ざる
+# 227 (ux): smbcli の --progress の行が、error・JSON の行と同じ行に混ざる
 
 起票日: 2026-12-05
 
 ## 概要
 
-失敗の経路で進捗の行を確定させる処理が呼ばれない。
+`smbcli` の `--progress` は、stderr に `\r` で同じ行を書き直す。行を確定させる改行は `TransferProgressWriter.finish()` が出すが、転送が失敗した経路では呼ばれない。error の文は、進捗の行の続きに出る。
+1 ファイルの `get` では、`finish()` が照合と成功の JSON の出力より後にある。
 
-(ux 監査の発見。本文は反証レビューの後に入れる)
+ux 監査 (2026-12-05。forge Minimum+) の発見。3 体が独立に報告した。**実行では確かめていない** (コードの読み合わせ。失敗する転送を起こすにはサーバが要る)。
+
+## 詳細
+
+### 該当箇所
+
+- `Sources/smbcli/SMBCLI.swift` の `TransferProgressWriter`: `emit` は `"\r<進捗>    "` を stderr に書き、`finish()` は 1 度でも `emit` していれば `"\n"` を書く
+- `Get.run`・`Put.run` (それぞれ再帰と 1 ファイルの 2 か所)、`BatchCommands.swift` の `MGet.run`・`MPut.run`: `finish()` は転送の呼び出しの後に、ふつうの文として置かれている (`defer` ではない)。転送が throw すると通らない (`finish()` の呼び出しは 6 か所。`grep -n 'finish()' Sources/smbcli/*.swift`)。`Copy` に `--progress` は無い
+- `Get.run` の 1 ファイルの経路: 転送 → `verifyTransfer` → 成功の JSON を `print` → `finish()` の順。照合が失敗すると `finish()` を通らない
+- 再帰の転送では、進捗の行にファイルの名前も件数も無い。action の行 (`writeRecursiveAction`) は stdout に出るので、進捗 (stderr) とは別の stream。ファイルや pipe に取れば混ざらず、stdout の NDJSON も壊れない。混ざって見えるのは、両方が同じ端末に出るときだけ
+- `printError` は、先に改行を出さない (反証レビューが読んだ)
+
+### 発火条件
+
+`smbcli get --progress …` の転送が途中で失敗する (接続が切れる・timeout)。stderr は `\r 45% …    Error: …` のように 1 行になる。端末では error の文が進捗の残りに重なり、stderr をファイルに取ると 1 行に繋がる。
+`--json --progress` では、stderr の error の JSON の前に進捗の文字が付き、その行を JSON として読めない。
+
+## 対応方針
+
+1. 進捗の行を確定させる処理を、経路によらず通す (`defer` か、進捗を持つ scope を 1 つの関数にする)。error を出す前に必ず改行が出る形にする。1 ファイルの `get`・`put` では、照合と JSON の出力より前に確定させる
+2. stderr が端末でないときは `\r` を使わない (行ごとに出すか、出さない) かを決める
+3. 再帰の進捗にファイルの名前を出すか・完了の要約を出すかは、見た目の決定。候補を端末に出した見本で並べて選んでもらってから入れる ([229](229-chore-ux-audit-low-findings-and-rejections.md) の記録 6 と一緒に)
+4. テスト: stderr の書き込み先を差し替え、転送が失敗する経路で、error の行が改行の後から始まることを見る。`finish()` を呼ばない形に戻す変異で赤になること
+
+`Sources/smbcli` だけの変更。`make test` を回す。
+
+## 関連
+
+- [221-bug-smbcli-argument-errors-print-commanderror-dump-without-usage.md](221-bug-smbcli-argument-errors-print-commanderror-dump-without-usage.md): error の出力を 1 つの関数にする作業
+- [173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md](173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md): 中断の経路の後始末
+
+## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
+
+P1 は無し。P2 2 件を反映した: `Copy.run` に進捗は無い。action の行は stdout で、進捗とは別の stream (未確認と書いた点を埋めた)。
+崩せなかった主張: `finish()` がどれも `defer` でないこと、1 ファイルの get・put の順 (転送 → 照合 → JSON → finish)、`printError` が先に改行を出さないこと。
+
+## 進捗
+
+- [ ] 失敗の経路で行を確定させる
+- [ ] 端末でない stderr の扱いの決定
+- [ ] 再帰の進捗の見た目 (見本で決める)

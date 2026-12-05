@@ -159,24 +159,61 @@ final class SMBRPCCodecTests: SMBeeTestCase, SMBeeTestHelpers {
     }
 
     func testDCERPCBindAckAcceptsAcceptedContext() throws {
+        XCTAssertNoThrow(try DCERPC.decodeBindAck(bindAck()))
+    }
+
+    /// A server can return the pipe name as the secondary address (`\PIPE\srvsvc` and a NUL, 13 bytes),
+    /// so the presentation context result follows a 1-byte pad instead of the 2-byte pad of an empty address.
+    func testDCERPCBindAckSkipsOddLengthSecondaryAddress() throws {
+        let address = Array("\\PIPE\\srvsvc".utf8) + [0]
+        XCTAssertNoThrow(try DCERPC.decodeBindAck(bindAck(secondaryAddress: address)))
+        XCTAssertThrowsError(try DCERPC.decodeBindAck(bindAck(secondaryAddress: address, result: 2))) { error in
+            guard case SMBCodecError.invalidValue(let message) = error else { return XCTFail("\(error)") }
+            XCTAssertTrue(message.contains("result 2"), message)
+        }
+    }
+
+    func testDCERPCBindAckRejectsAMissingPresentationContextResult() {
+        XCTAssertThrowsError(try DCERPC.decodeBindAck(bindAck(resultCount: 0))) { error in
+            XCTAssertEqual(error as? SMBCodecError, .truncated)
+        }
+    }
+
+    /// Issue 138: a bind_ack of 24 or 25 bytes used to read past the end and trap. Every prefix of a
+    /// valid bind_ack, with frag_length rewritten to the prefix length, must throw a codec error.
+    func testDCERPCBindAckRejectsEveryTruncatedPrefixWithoutTrapping() throws {
+        for ack in [bindAck(), bindAck(secondaryAddress: Array("\\PIPE\\srvsvc".utf8) + [0])] {
+            for length in 0..<ack.count {
+                var prefix = Array(ack[0..<length])
+                if length >= 10 {
+                    writeUInt16LE(UInt16(length), to: &prefix, at: 8)
+                }
+                XCTAssertThrowsError(try DCERPC.decodeBindAck(prefix), "length \(length) of \(ack.count)") { error in
+                    XCTAssertEqual(error as? SMBCodecError, .truncated, "length \(length) of \(ack.count)")
+                }
+            }
+        }
+    }
+
+    private func bindAck(secondaryAddress: [UInt8] = [], resultCount: UInt8 = 1, result: UInt16 = 0) -> [UInt8] {
         var ack: [UInt8] = [
             0x05, 0x00, DCERPC.pduTypeBindAck, 0x03,
             0x10, 0x00, 0x00, 0x00,
-            0x44, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00,
             0x01, 0x00, 0x00, 0x00
         ]
-        ack.append(contentsOf: [
-            0xb8, 0x10, 0xb8, 0x10, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00,
-            0x00, 0x00,
-            0x01, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00
-        ])
+        ack.append(contentsOf: [0xb8, 0x10, 0xb8, 0x10, 0x00, 0x00, 0x00, 0x00])
+        ack.append(contentsOf: [UInt8(secondaryAddress.count & 0xff), UInt8(secondaryAddress.count >> 8)])
+        ack.append(contentsOf: secondaryAddress)
+        while ack.count % 4 != 0 {
+            ack.append(0)
+        }
+        ack.append(contentsOf: [resultCount, 0x00, 0x00, 0x00])
+        ack.append(contentsOf: [UInt8(result & 0xff), UInt8(result >> 8), 0x00, 0x00])
         ack.append(contentsOf: hexBytes("045d888aeb1cc9119fe808002b104860"))
         ack.append(contentsOf: [0x02, 0x00, 0x00, 0x00])
-    writeUInt16LE(UInt16(ack.count), to: &ack, at: 8)
-
-        XCTAssertNoThrow(try DCERPC.decodeBindAck(ack))
+        writeUInt16LE(UInt16(ack.count), to: &ack, at: 8)
+        return ack
     }
 
     func testDCERPCResponseStubUsesFragmentLengthWhenAllocHintIsLarger() throws {

@@ -33,19 +33,19 @@ enum DCERPC {
         guard header.type == pduTypeBindAck else {
             throw SMBCodecError.invalidValue("expected DCE/RPC bind_ack, got pdu type \(header.type)")
         }
-        guard bytes.count >= 24 else { throw SMBCodecError.truncated }
-        var cursor = 16
-        cursor += 2 // max_xmit_frag
-        cursor += 2 // max_recv_frag
-        cursor += 4 // assoc_group_id
-        let secAddrLength = Int(readUInt16LE(bytes, at: cursor))
-        cursor += 2 + secAddrLength
-        cursor = align(cursor, to: 4)
-        guard cursor + 4 <= bytes.count else { throw SMBCodecError.truncated }
-        let resultCount = Int(bytes[cursor])
-        cursor += 4
-        guard resultCount > 0, cursor + 24 <= bytes.count else { throw SMBCodecError.truncated }
-        let result = readUInt16LE(bytes, at: cursor)
+        var reader = SMBByteReader(bytes: bytes)
+        try reader.skip(count: 16) // common header
+        try reader.skip(count: 2) // max_xmit_frag
+        try reader.skip(count: 2) // max_recv_frag
+        try reader.skip(count: 4) // assoc_group_id
+        let secAddrLength = Int(try reader.readUInt16LE())
+        try reader.skip(count: secAddrLength)
+        try reader.skip(count: align(reader.offset, to: 4) - reader.offset)
+        let resultCount = Int(try reader.readUInt8())
+        try reader.skip(count: 3) // reserved
+        guard resultCount > 0 else { throw SMBCodecError.truncated }
+        let result = try reader.readUInt16LE()
+        try reader.skip(count: 22) // reason and transfer syntax of the first p_result
         guard result == 0 else {
             throw SMBCodecError.invalidValue("DCE/RPC bind rejected presentation context result \(result)")
         }

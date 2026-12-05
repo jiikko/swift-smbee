@@ -52,6 +52,18 @@ named pipe の RPC (`listShares`・`lookupSIDs`) で、サーバが bind の応�
 
 ## 進捗
 
-- [ ] `decodeBindAck` の修正と回帰テスト
+- [x] `decodeBindAck` の修正と回帰テスト (2026-12-05、commit「fix(rpc): bind_ack を範囲を検査する読みで decode し、短い応答で落ちないようにする (issue 138)」)。
+  `SMBByteReader` のカーソルで書き直した。`testDCERPCBindAckRejectsEveryTruncatedPrefixWithoutTrapping` が、正しい bind_ack を長さ 0〜n-1 に切り
+  (frag_length を切った長さに書き換え) 全部が `SMBCodecError.truncated` を投げることを見る。修正を外すと、このテストは `DCERPC.swift` の旧い
+  `readUInt16LE` (位置 24) で crash した (Linux container)。E2E (Samba 4.19.5、smb302-encrypted-required・smb311-signing-required) で
+  `listShares`・`lookupSIDs` を通す 2 本を含む `SMBeeE2ETests` が失敗 0
+- 敵対的レビュー (opus 1 体、2026-12-05): 回帰と、まだ落ちる入力は見つからなかった。指摘を受けて、sec_addr が奇数長 (13 byte) の bind_ack・
+  result が 0 以外・resultCount が 0 のテストを足した (`sec_addr` を飛ばす skip を消す・`result == 0` の検査を外す・`resultCount > 0` の検査を外す、の
+  3 つの壊し方で、それぞれ足したテストが落ちることを確かめた)
+- 残り (前からある形。この修正の退行ではない): `decodeBindAck` が本体を読む上限は frag_length ではなく `bytes.count`。frag_length の後ろに
+  byte が続く応答では fragment の外を読んで受け入れる。`SMBByteReader.readBytes` の `offset + count` は count が Int.max 近くだと加算で trap する
+  (`decodeBindAck` からは count が 65535 以下なので届かない。ほかの呼び出し元は未確認。2 段目の表のテストで見る)
+- 同じファイルの残りの読み (`decodeResponseStub`・`validateResponseFragments`・`callId`) は、`decodeHeader` が frag_length を残りの長さ以下に限り、
+  読む前に `fragmentEnd >= cursor + 24` か `count >= 16` を確かめるので範囲の外を読まない (コードを読んで確かめた。prefix の表のテストでは未確認)
 - [ ] prefix の表のテスト
 - [ ] 落ちた decoder の置き換え

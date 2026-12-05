@@ -82,7 +82,7 @@ one-shot で、1 つの応答に 60 秒より長くかかる操作は、修正�
   時計を差し替えるのは、timer が起きた後に応答の期限を session の時計と比べ直すため (`requestDidTimeOut`)。sleeper だけを差し替えて早く起こすと、期限前と判断して眠り直す (sleeper の呼び出しが 16 万回に達したのを観測して分かった)
   再発止めは SwiftLint の `no_direct_smb_session_init` (Sources の中で `SMBSession(` / `SMBSession.init(` を factory のファイルの外で書くと error)。型の別名・metatype を通す生成は検出しない
 - [x] テスト: `SMBOneShotRequestTimeoutTests` (stat は 2 回の試行の両方で、listShares / lookupSIDs は 1 回で、TREE_CONNECT の後に応答を止めた transport に対して 応答を止めた送信の後に `defaultRequestTimeout` の timer が張られること、時計を進めると timer が発火して呼び出しが error で戻ること)。60 秒の timer は、各試行の送信の後に時計を止めたまま待って確かめる (次の試行の handshake の timer がまだ無く、時計を進めていないので長さが削れない)。
-  long-poll と named pipe の除外は session の層の既存テスト (`testLongPollDoesNotStartRequestTimeout` / `testBlockingLockAndNamedPipeTransactionsDoNotStartRequestTimeout`) が守っていて、one-shot は同じ session の経路を通る
+  long-poll と named pipe の除外は session の層の既存テスト (`testLongPollDoesNotStartRequestTimeout` / `testBlockingLockAndNamedPipeTransactionsDoNotStartRequestTimeout`) が守っていて、one-shot は同じ session の経路を通る (named pipe の除外は 215 で外し、後者は `testBlockingLockDoesNotStartRequestTimeout` になった)
 - [x] DocC (SessionsAndTrees) と `defaultRequestTimeout` の doc comment
 - 変異 (2026-12-05、`bin/mutate-verify`、Linux の container): `makeOneShotSession` の `requestTimeout` を `nil` にすると 3 本とも「request timeout closes the transport」で赤、`.seconds(30)` にすると 3 本とも「応答を止めた後に 60 秒の timer が無い」で赤 (2 周目の修正の後に取り直した値は下の 2 周目の項)。
   lint: withSession を `SMBSession(...)` と `let session: SMBSession = .init(...)` に戻すと、どちらも build が `no_direct_smb_session_init` で落ちる

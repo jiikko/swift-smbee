@@ -1250,15 +1250,9 @@ public actor SMBClientSession {
         let sourceSnapshot = try SMBLocalFileSnapshot(handle: handle)
         let totalBytes = sourceSnapshot.size
         let remoteSize: UInt64
-        var fileId: [UInt8]
+        let fileId: [UInt8]
         if resume {
-            do {
-                fileId = try await session.create(treeId: treeId, request: .uploadResume(path: path))
-                remoteSize = try await session.queryInfo(treeId: treeId, fileId: fileId).size
-            } catch SMBError.notFound {
-                remoteSize = 0
-                fileId = try await session.create(treeId: treeId, request: .upload(path: path, overwrite: true))
-            }
+            (fileId, remoteSize) = try await openForUploadResume(path: path)
             guard remoteSize <= totalBytes else {
                 await session.bestEffortClose(treeId: treeId, fileId: fileId)
                 throw SMBCodecError.invalidValue("remote file is larger than local source")
@@ -1317,6 +1311,25 @@ public actor SMBClientSession {
                 throw SMBCodecError.invalidValue("local source file changed during upload")
             }
             await session.bestEffortClose(treeId: treeId, fileId: fileId)
+        } catch {
+            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            throw error
+        }
+    }
+
+    /// Opens the resume target and reads how much of it is already there. A failure after the CREATE
+    /// closes that handle before it propagates, since the caller only closes the handle this returns (issue 170).
+    /// QUERY_INFO's `notFound` fails the upload instead of creating the file again: the handle is open,
+    /// so the status does not mean the file is missing, and an overwrite would truncate it.
+    private func openForUploadResume(path: String) async throws -> (fileId: [UInt8], remoteSize: UInt64) {
+        let fileId: [UInt8]
+        do {
+            fileId = try await session.create(treeId: treeId, request: .uploadResume(path: path))
+        } catch SMBError.notFound {
+            return (try await session.create(treeId: treeId, request: .upload(path: path, overwrite: true)), 0)
+        }
+        do {
+            return (fileId, try await session.queryInfo(treeId: treeId, fileId: fileId).size)
         } catch {
             await session.bestEffortClose(treeId: treeId, fileId: fileId)
             throw error

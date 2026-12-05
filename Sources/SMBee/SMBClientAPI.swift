@@ -398,9 +398,16 @@ public enum SMBClient {
             timeout: timeout, requestTimeout: requestTimeout,
             securityPolicy: securityPolicy, makeTransport: makeTransport
         )
-        let result = try await session.dfsReferral(share: share, path: path)
-        await session.close()
-        return result
+        // Not `withSession`: it does not carry the caller's requestTimeout and securityPolicy (issue 171).
+        // A failed IOCTL is the usual case here (a non-DFS hop answers unsupported), so close on both paths.
+        do {
+            let result = try await session.dfsReferral(share: share, path: path)
+            await session.close()
+            return result
+        } catch {
+            await session.close()
+            throw error
+        }
     }
 
     /// Resolve `path` through DFS referrals and connect using the same credential.

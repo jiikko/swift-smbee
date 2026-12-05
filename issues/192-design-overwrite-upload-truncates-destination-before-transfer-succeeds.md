@@ -34,6 +34,29 @@
 - 上書きの upload の途中で WRITE を失敗させ、採った方針どおりの宛先の状態 (元の内容が残る / 新しく作った宛先が消える) を fake の台本で assert する
 - wire が変わるので、commit してから `make test` → `bin/e2e/container-samba.sh` → `make smoke`
 
+## 設計案の反証レビュー (2026-12-06、opus の read-only サブエージェント 1 体)
+
+設計案: 内部の 1 つの核 (宛先を開く / flush の後に確定 / 失敗で捨てる) に upload 3 つ・copy・one-shot の data upload を寄せ、
+atomic は同じ親 dir の一時の名前へ FILE_CREATE (WRITE_DATA | READ_ATTRIBUTES | DELETE) で書き、同じ handle の SET_INFO FileRenameInformation
+(replaceIfExists = overwrite) で入れ替える。resume と atomicReplace は同時に指定できない。
+
+崩れた点 (設計へ取り込む):
+- 新しく作った宛先を失敗で消す処理は、単一ファイルの resume の経路 (`openForUploadResume` が宛先を FILE_CREATE で作る) を対象から外す。外さないと次の resume が 0 byte から始まる
+- 「directory の resume の size だけの判定は DocC に書くだけ」の推奨は前提が誤り: size が合っても中身が欠けうる。
+  (1) WRITE の pipelining で、前の offset が失敗し後ろの chunk が届くと、穴を残して size が total になる (`docs/api-stability.md` の WRITE pipelining の項)
+  (2) `upload(fileURL:)` が `local source file changed during upload` で失敗したとき、全 byte を書いた後なので、混ざった内容が size 一致で残る
+- 後片付け (一時ファイルの delete、照合の QUERY / SET_INFO) は、取り消された task の中で送ると取り消しに巻き込まれる (コードからの推定、実行は未確認)。
+  `bestEffortClose` と同じく detached で走らせる
+- 一時の名前は `.smbee-<UUID>.tmp` に固定する (宛先の名前を含めない)。含めると名前の長さの上限に早く当たり、`:` を含む名前が ADS の指定になり、`_` で始まる名前が `._` (AppleDouble) と重なる
+- rename の後の close は best-effort にし、失敗しても捨てる処理へ回さない (rename の済んだ宛先を消さない)
+- one-shot の `SMBClient.upload(fileURL:)` は session の upload を呼ぶだけなので、第 1 段の範囲を session だけに限る理由は弱い
+- 「失うもの」に足す: 宛先を他の client が開いていると rename が ACCESS_DENIED / SHARING_VIOLATION になりうる (記憶による、未確認。E2E で確かめる)。
+  親 dir への作成の権限と、一時的に元と同じだけの空き容量が要る。宛先が directory のときと overwrite: false の衝突は、転送を終えた後に分かる。symlink の宛先はリンク先でなくリンクそのものを置き換える
+- 新しく作った宛先を消す照合 (FileInternalInformation の IndexNumber) は、両方 0 なら照合できないとして消さない
+
+崩せなかった点: rename に DELETE が要る (既存の `.rename(path:)` と揃う)、share access 0x7 は自分の handle が rename と他の client の read を妨げない、
+CreateAction は CREATE の応答の header + 4、UUID の一時の名前を path で消しても他の client の file を消さない、resume と atomic の同時指定を断る。
+
 ## 進捗
 
 - [x] CREATE の disposition と resume の続きの決め方を実コードで確かめた (反証レビュー 2026-12-05)

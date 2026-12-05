@@ -573,9 +573,24 @@ enum SMB2QueryInfo {
         let bytesPerSector = UInt64(readUInt32LE(data, at: 28))
         let bytesPerAllocationUnit = sectorsPerAllocationUnit * bytesPerSector
         return (
-            totalBytes: totalAllocationUnits * bytesPerAllocationUnit,
-            availableBytes: callerAvailableAllocationUnits * bytesPerAllocationUnit
+            totalBytes: try byteCount(units: totalAllocationUnits, bytesPerUnit: bytesPerAllocationUnit, field: "TotalAllocationUnits"),
+            availableBytes: try byteCount(
+                units: callerAvailableAllocationUnits,
+                bytesPerUnit: bytesPerAllocationUnit,
+                field: "CallerAvailableAllocationUnits"
+            )
         )
+    }
+
+    /// The unit counts come from the server, and `*` traps on overflow: a server (or, on a session
+    /// without keys, anyone who can rewrite the response) could crash the client (issue 166).
+    /// An overflowing size is refused rather than clamped, so a wrong capacity is never shown as real.
+    private static func byteCount(units: UInt64, bytesPerUnit: UInt64, field: String) throws -> UInt64 {
+        let (bytes, overflow) = units.multipliedReportingOverflow(by: bytesPerUnit)
+        guard !overflow else {
+            throw SMBCodecError.invalidValue("FILE_FS_FULL_SIZE_INFORMATION \(field) x bytes per allocation unit exceeds UInt64")
+        }
+        return bytes
     }
 
     static func decodeAttributeInformation(_ bytes: [UInt8]) throws -> (filesystemName: String, maxComponentLength: UInt32, filesystemAttributes: UInt32) {

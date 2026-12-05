@@ -455,6 +455,33 @@ final class SMBFileInfoCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(info.availableBytes, 102_400)
     }
 
+    func testFileFsFullSizeInformationRefusesByteCountsThatOverflowUInt64() throws {
+        func payload(total: UInt64, available: UInt64) -> [UInt8] {
+            var bytes = Array(repeating: UInt8(0), count: 32)
+            writeUInt64LE(total, to: &bytes, at: 0)
+            writeUInt64LE(available, to: &bytes, at: 8)
+            writeUInt32LE(8, to: &bytes, at: 24)
+            writeUInt32LE(512, to: &bytes, at: 28)
+            return bytes
+        }
+        // 4096 bytes per allocation unit: 2^52 units are exactly 2^64 bytes, one unit fewer still fits.
+        let fits: UInt64 = (1 << 52) - 1
+        let info = try SMB2QueryInfo.decodeFullSizeInformation(smb2QueryInfoResponse(payload: payload(total: fits, available: fits)))
+        XCTAssertEqual(info.totalBytes, fits * 4096)
+        XCTAssertEqual(info.availableBytes, fits * 4096)
+
+        for (total, available, field) in [(UInt64(1) << 52, fits, "TotalAllocationUnits"), (fits, UInt64(1) << 52, "CallerAvailableAllocationUnits")] {
+            XCTAssertThrowsError(
+                try SMB2QueryInfo.decodeFullSizeInformation(smb2QueryInfoResponse(payload: payload(total: total, available: available)))
+            ) { error in
+                XCTAssertEqual(
+                    error as? SMBCodecError,
+                    .invalidValue("FILE_FS_FULL_SIZE_INFORMATION \(field) x bytes per allocation unit exceeds UInt64")
+                )
+            }
+        }
+    }
+
     func testFileFsAttributeInformationDecodesUTF16NameFromFixture() throws {
         var payload = Array(repeating: UInt8(0), count: 12)
         let name = NTLM.utf16le("NTFS")

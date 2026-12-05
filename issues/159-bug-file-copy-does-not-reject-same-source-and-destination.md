@@ -1,4 +1,4 @@
-# 159 bug: ファイルの copy が同じパスを断らず、overwrite のときコピー元を切り詰めうる (未実測)
+# 159 bug: ファイルの copy が同じパスを断らず、overwrite のときコピー元を長さ 0 に切り詰める
 
 起票日: 2026-12-05
 関連: [144](144-refactor-smb-name-component-validation-rules-diverge.md), [163](163-chore-entry-parity-audit-low-findings-and-rejections.md)
@@ -10,7 +10,7 @@ directory の copy は `SMBPath.validateDirectoryCopyTarget` で同じパス・�
 `SMB2CreateRequest` の `shareAccess` は 0x7 (読み・書き・削除を共有) なので、同じファイルを上書きで開く 2 つ目の CREATE は共有違反にならず、コピー元が長さ 0 に切り詰められる可能性がある。
 
 2026-12-05 の entry-parity 監査 (forge Minimum+) の発見 (N2)。main が `copyFile` の頭と `shareAccess` の値を読んで確かめた。
-**実サーバで切り詰めが起きるかは未実測**。
+実サーバで切り詰めが起きることを 2026-12-06 に確かめた (下の「実測」)。
 
 ## 詳細
 
@@ -23,7 +23,7 @@ directory の copy は `SMBPath.validateDirectoryCopyTarget` で同じパス・�
 
 ## 対応方針
 
-1. container の Samba の E2E で 1 回再現し、切り詰めが起きるかを確かめる (起きなければ重さを下げる)
+1. container の Samba の E2E で 1 回再現し、切り詰めが起きるかを確かめる (2026-12-06 に済んだ。起きた)
 2. 直し方を選ぶ (監査の中で割れた)
    - 案 A: 全部の入口が通る `copyFile` の頭 (最初の CREATE の前) に、directory と同じ比べ方の検査を置く。大小を区別する share で `a` → `A` のコピーも断ることになる
    - 案 B: `overwrite: true` のときだけ断る
@@ -33,7 +33,23 @@ directory の copy は `SMBPath.validateDirectoryCopyTarget` で同じパス・�
 
 wire に出る要求が変わるので smoke が要る。
 
+## 実測 (2026-12-06)
+
+container の ubuntu:24.04 の distro Samba (smb302-encrypted-required) に、使い捨ての E2E テスト (commit していない) で当てた。
+15 byte のファイルを upload し、`SMBClientSession.copy(fromPath:toPath:overwrite: true)` を当ててから、コピー元を読み直した。
+
+| コピー先 | copy の結果 | コピー元の長さ |
+|---|---|---|
+| 同じパス (`x-a.txt` → `x-a.txt`) | `invalidValue("short SMB copy: 15 bytes remaining")` を throw | 0 |
+| 大小だけが違うパス (`x-b.txt` → `x-B.TXT`) | 同じ | 0 |
+
+- コピー元は長さ 0 に切り詰められ、中身は失われた。copy は error で終わるが、終わった時点でデータは無い
+- この profile の Samba は大小を区別せずに名前を照合するので、大小だけが違うパスも同じファイルとして切り詰める
+- `overwrite: false` は `nameCollision` (0xC0000035、CREATE) で止まり、切り詰めない (上の 2 回目の copy で確かめた。コピー元は既に 0 だったので長さは見ていない)
+
+重さは「未実測」から、利用者のデータを失う不具合に上がった。
+
 ## 進捗
 
-- [ ] E2E での再現
+- [x] E2E での再現 (2026-12-06。上の実測)
 - [ ] 案を選んで直す

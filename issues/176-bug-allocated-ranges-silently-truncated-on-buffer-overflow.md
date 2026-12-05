@@ -47,6 +47,20 @@ broken-code 監査 (2026-12-05。forge Minimum+) の発見 (3 体が独立に挙
 - 続きの問い合わせを外す変異で赤くなること
 - wire の呼び方が変わるので `make test` → `bin/e2e/container-samba.sh`。Samba で 4096 個を超える範囲を持つファイルを作れるなら E2E を 1 本置く (作れるかは未確認)
 
+## 実測 (2026-12-06)
+
+container の ubuntu:24.04 の distro Samba (smb302-encrypted-required) に、使い捨ての E2E テスト (commit していない) で当てた。
+4200 × 8 KiB のファイル (34,406,400 byte) を upload して `setSparse` し、各 8 KiB の後半 4 KiB を `zeroRange` で穴にした (4200 回、12.6 秒)。
+
+- 全体の `allocatedRanges(length: 全長)` は `SMBError.unsupported(status: 0xC0000023)` を throw した。0xC0000023 は `STATUS_BUFFER_TOO_SMALL`
+- 先頭 4 組 (64 KiB) の問い合わせは 4 個の範囲を返した (Samba はこの backend で穴を報告する。[199](199-test-sparse-e2e-assertion-holds-without-a-hole.md) の前提)
+
+読み: Samba は範囲が出力に入り切らないと、先頭を返す `STATUS_BUFFER_OVERFLOW` ではなく `STATUS_BUFFER_TOO_SMALL` を返す。今のコードでは `.unsupported` の throw になり、
+`smbcli sparse --query` も「対応していない」と読める error で終わる。この issue が書いた「先頭の 4096 個だけを知らせずに返す」は、Samba では起きない。
+`STATUS_BUFFER_OVERFLOW` で先頭を返すサーバ (仕様の書き方では Windows) では、今のコードは知らせずに切る (未実測)。
+
+方針 1 (続きを問い合わせる) は、`BUFFER_TOO_SMALL` のときに続きの起点が無い。区間を分けて問い合わせ直す (半分に割る) か、error にするかを決める必要がある。
+
 ## 進捗
 
 - 2026-12-05: [177](done/177-bug-allocated-ranges-query-opens-file-with-write-access.md) で解消 (allocatedRanges は読み取りだけの CREATE で開くようになった (読み取り専用の share の E2E つき))。この issue は継続

@@ -40,7 +40,11 @@ main が確かめたこと: `Sources/smbcli/BatchCommands.swift` の enumerator 
 
 - 2026-12-05: 162 で、通常のファイルの判定 (`isLocalBatchUploadCandidate`) だけを mput の 2 つの走査で共有した。走査の統合・隠しファイル・upload の open の `O_NOFOLLOW` (162 の反証レビューの記録) はこの issue に残る
 
-- [ ] 隠しファイルの扱いの判断
+- [x] 隠しファイルの扱いの判断 (2026-12-06 ユーザー決定: (a) 送る側に揃える)
 - [ ] 走査を 1 つにする
 
 - 2026-12-06: 162 は done (872cc60 の verify rc=0)。この issue は open のまま
+
+## ユーザー決定 (2026-12-06)
+
+- (a) を採る: `mput -r` も隠しファイルを送る (put -r / `SMBee.uploadDirectory` に揃える)。`.skipsHiddenFiles` を外し、走査を 1 つにする

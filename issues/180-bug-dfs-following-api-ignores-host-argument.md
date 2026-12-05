@@ -45,3 +45,8 @@ server 名へ接続する。これを通る公開の入口 (`connectFollowingDFS
   `resolveDFS` / `listFollowingDFS` / `readFollowingDFS` は `makeTransport` を受け取らないので、unit からは `SMBTransportTestOverride.factory` で差し替える
 - E2E: msdfs の profile で、`host` と UNC の server 名を変えて引く case を足せるかを見る (container の名前解決しだい)
 - 接続先が変わるので `make test` → `bin/e2e/container-samba.sh` (msdfs) → `make smoke`
+
+## ユーザー決定 (2026-12-06)
+
+- 案 1 を採る: 1 hop 目と referral が無いときの接続は `host` 引数へ、2 hop 目からは referral の向き先へ接続する (`dfsReferral(host:)` と同じ意味)。
+  134 (DFS の解決の切り出し) と同じ作業にし、接続先と namespace の名前を 1 つの起点の型から引く

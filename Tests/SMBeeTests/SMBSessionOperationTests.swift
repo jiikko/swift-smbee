@@ -156,6 +156,126 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(createAccess.last.map { $0 & 0x0000_0001 != 0 }, true)
     }
 
+    func testAllocatedRangesContinueAfterTheLastRangeOfABufferOverflowPrefix() async throws {
+        let fileId = hexBytes("00112233445566778899aabbccddeeff")
+        let (session, transport) = try allocatedRangeSession([
+            smb2IoctlResponse(output: allocatedRangeBytes([(0, 10), (20, 10)]), status: SMB2Status.bufferOverflow, messageId: 0, treeId: 0x3344, fileId: fileId, ctlCode: SMB2Ioctl.fsctlQueryAllocatedRanges),
+            smb2IoctlResponse(output: allocatedRangeBytes([(40, 10)]), status: SMB2Status.success, messageId: 1, treeId: 0x3344, fileId: fileId, ctlCode: SMB2Ioctl.fsctlQueryAllocatedRanges)
+        ])
+
+        let ranges = try await session.queryAllocatedRanges(treeId: 0x3344, fileId: fileId, offset: 0, length: 100)
+
+        XCTAssertEqual(ranges, [SMBAllocatedRange(offset: 0, length: 10), SMBAllocatedRange(offset: 20, length: 10), SMBAllocatedRange(offset: 40, length: 10)])
+        XCTAssertEqual(try queriedAllocatedRangeWindows(transport.outbound), [[0, 100], [30, 70]])
+    }
+
+    /// Samba answers a list that does not fit with STATUS_BUFFER_TOO_SMALL and no prefix (measured 2026-12-06, issue 176).
+    func testAllocatedRangesQueryBothHalvesWhenTheServerReportsBufferTooSmall() async throws {
+        let fileId = hexBytes("00112233445566778899aabbccddeeff")
+        let (session, transport) = try allocatedRangeSession([
+            smb2IoctlResponse(output: [], status: SMB2Status.bufferTooSmall, messageId: 0, treeId: 0x3344, fileId: fileId, ctlCode: SMB2Ioctl.fsctlQueryAllocatedRanges),
+            smb2IoctlResponse(output: allocatedRangeBytes([(0, 10), (40, 10)]), status: SMB2Status.success, messageId: 1, treeId: 0x3344, fileId: fileId, ctlCode: SMB2Ioctl.fsctlQueryAllocatedRanges),
+            smb2IoctlResponse(output: allocatedRangeBytes([(50, 10), (80, 10)]), status: SMB2Status.success, messageId: 2, treeId: 0x3344, fileId: fileId, ctlCode: SMB2Ioctl.fsctlQueryAllocatedRanges)
+        ])
+
+        let ranges = try await session.queryAllocatedRanges(treeId: 0x3344, fileId: fileId, offset: 0, length: 100)
+
+        // [40, 50) and [50, 60) are one allocated run cut by the window boundary at 50.
+        XCTAssertEqual(ranges, [SMBAllocatedRange(offset: 0, length: 10), SMBAllocatedRange(offset: 40, length: 20), SMBAllocatedRange(offset: 80, length: 10)])
+        XCTAssertEqual(try queriedAllocatedRangeWindows(transport.outbound), [[0, 100], [0, 50], [50, 50]])
+    }
+
+    func testAllocatedRangesFailInsteadOfLoopingWhenTheServerMakesNoProgress() async throws {
+        let fileId = hexBytes("00112233445566778899aabbccddeeff")
+        let stuck: [(String, [[UInt8]])] = [
+            ("overflow without a range", [
+                try smb2IoctlResponse(output: [], status: SMB2Status.bufferOverflow, messageId: 0, treeId: 0x3344, fileId: fileId, ctlCode: SMB2Ioctl.fsctlQueryAllocatedRanges)
+            ]),
+            ("overflow ending before the window", [
+                try smb2IoctlResponse(output: allocatedRangeBytes([(0, 10)]), status: SMB2Status.bufferOverflow, messageId: 0, treeId: 0x3344, fileId: fileId, ctlCode: SMB2Ioctl.fsctlQueryAllocatedRanges),
+                try smb2IoctlResponse(output: allocatedRangeBytes([(0, 10)]), status: SMB2Status.bufferOverflow, messageId: 1, treeId: 0x3344, fileId: fileId, ctlCode: SMB2Ioctl.fsctlQueryAllocatedRanges)
+            ])
+        ]
+        for (label, responses) in stuck {
+            let (session, transport) = try allocatedRangeSession(responses)
+            do {
+                _ = try await session.queryAllocatedRanges(treeId: 0x3344, fileId: fileId, offset: 0, length: 100)
+                XCTFail("\(label): expected a protocol error")
+            } catch SMBError.protocolError {
+                XCTAssertEqual(try unframed(transport.outbound).count, responses.count, label)
+            } catch {
+                XCTFail("\(label): expected a protocol error, got \(error)")
+            }
+        }
+    }
+
+    /// A server that advances one byte per answer never stalls, so only the request cap ends the query.
+    func testAllocatedRangesStopAtTheRequestCapWhenTheServerAdvancesOneByteAtATime() async throws {
+        let fileId = hexBytes("00112233445566778899aabbccddeeff")
+        let responses = try (0..<3).map { index in
+            try smb2IoctlResponse(
+                output: allocatedRangeBytes([(UInt64(index), 1)]), status: SMB2Status.bufferOverflow,
+                messageId: UInt64(index), treeId: 0x3344, fileId: fileId, ctlCode: SMB2Ioctl.fsctlQueryAllocatedRanges
+            )
+        }
+        let (session, transport) = try allocatedRangeSession(responses)
+        do {
+            _ = try await session.queryAllocatedRanges(treeId: 0x3344, fileId: fileId, offset: 0, length: 100, maxQueries: 3)
+            XCTFail("expected a protocol error at the request cap")
+        } catch SMBError.protocolError(let message) {
+            XCTAssertTrue(message.contains("within 3 requests"), message)
+        }
+        XCTAssertEqual(try queriedAllocatedRangeWindows(transport.outbound), [[0, 100], [1, 99], [2, 98]])
+    }
+
+    /// Before issue 176 the single query threw the mapped status; a server that refuses even one byte keeps that error.
+    func testAllocatedRangesReportUnsupportedWhenTheServerIsTooSmallForOneByte() async throws {
+        let fileId = hexBytes("00112233445566778899aabbccddeeff")
+        let responses = try (0..<2).map { index in
+            try smb2IoctlResponse(
+                output: [], status: SMB2Status.bufferTooSmall,
+                messageId: UInt64(index), treeId: 0x3344, fileId: fileId, ctlCode: SMB2Ioctl.fsctlQueryAllocatedRanges
+            )
+        }
+        let (session, transport) = try allocatedRangeSession(responses)
+        do {
+            _ = try await session.queryAllocatedRanges(treeId: 0x3344, fileId: fileId, offset: 0, length: 2)
+            XCTFail("expected unsupported")
+        } catch SMBError.unsupported(let status, _) {
+            XCTAssertEqual(status, SMB2Status.bufferTooSmall)
+        }
+        XCTAssertEqual(try queriedAllocatedRangeWindows(transport.outbound), [[0, 2], [0, 1]])
+    }
+
+    /// Runs out of script with EOF so an unexpected extra request fails at once instead of waiting for the watchdog.
+    private func allocatedRangeSession(_ responses: [[UInt8]]) throws -> (SMBSession, InMemoryTransport) {
+        let transport = InMemoryTransport(inbound: try framed(responses), mode: .eofWhenDrained)
+        let session = SMBSession(
+            host: "server", port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey
+        )
+        return (session, transport)
+    }
+
+    private func allocatedRangeBytes(_ ranges: [(UInt64, UInt64)]) -> [UInt8] {
+        var writer = SMBByteWriter()
+        for (offset, length) in ranges {
+            writer.writeUInt64LE(offset)
+            writer.writeUInt64LE(length)
+        }
+        return writer.bytes
+    }
+
+    /// The (offset, length) input of each QUERY_ALLOCATED_RANGES request. InputOffset sits 24 bytes into the IOCTL body.
+    private func queriedAllocatedRangeWindows(_ outbound: [UInt8]) throws -> [[UInt64]] {
+        try unframed(outbound).filter { try SMB2Header.decode($0).command == SMB2Commands.ioctl }.map { request in
+            let inputOffset = Int(readUInt32LE(request, at: 64 + 24))
+            var reader = SMBByteReader(bytes: Array(request[inputOffset..<(inputOffset + 16)]))
+            return [try reader.readUInt64LE(), try reader.readUInt64LE()]
+        }
+    }
+
     func testDeleteNonRecursiveRetriesAsDirectoryWhenCreateReportsFileIsADirectory() async throws {
         let fileId = hexBytes("00112233445566778899aabbccddeeff")
         let inbound = try framed([

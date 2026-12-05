@@ -1067,6 +1067,29 @@ public struct SMBAllocatedRange: Equatable, Sendable {
     }
 }
 
+/// Joins the answers of several allocated-range queries in offset order. A range that crosses the boundary between two
+/// queried windows comes back once per window (clipped or whole, depending on the server), so the first range of an answer
+/// is merged into the previous one when they overlap or touch. Ranges inside one answer are kept as the server sent them.
+struct SMBAllocatedRangeList {
+    private(set) var ranges: [SMBAllocatedRange] = []
+
+    mutating func append(_ answer: [SMBAllocatedRange]) {
+        guard let first = answer.first else { return }
+        if let previous = ranges.last, first.offset <= Self.end(of: previous) {
+            let end = max(Self.end(of: previous), Self.end(of: first))
+            ranges[ranges.count - 1] = SMBAllocatedRange(offset: previous.offset, length: end - previous.offset)
+            ranges.append(contentsOf: answer.dropFirst())
+        } else {
+            ranges.append(contentsOf: answer)
+        }
+    }
+
+    private static func end(of range: SMBAllocatedRange) -> UInt64 {
+        let (end, overflows) = range.offset.addingReportingOverflow(range.length)
+        return overflows ? UInt64.max : end
+    }
+}
+
 enum SMB2SparseFile {
     /// FSCTL_SET_SPARSE input: a single SetSparse BOOLEAN (MS-FSCC 2.3.68). Empty input
     /// also sets sparse, but sending the explicit byte lets callers clear the flag too.

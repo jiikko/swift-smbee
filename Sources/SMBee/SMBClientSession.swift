@@ -874,6 +874,8 @@ public actor SMBClientSession {
 
     /// Query the allocated (non-hole) byte ranges within `[offset, offset+length)` via
     /// FSCTL_QUERY_ALLOCATED_RANGES. An empty result means the region is fully sparse.
+    /// A list longer than one answer (4096 ranges) is read with several queries, so a file written meanwhile can mix
+    /// states from different moments, and ranges are joined only where two queries meet.
     public func allocatedRanges(path: String, offset: UInt64 = 0, length: UInt64) async throws -> [SMBAllocatedRange] {
         try ensureOpen()
         // A read-only open: the write access of `.sparse` fails on a read-only share or a read-only user (issue 177).

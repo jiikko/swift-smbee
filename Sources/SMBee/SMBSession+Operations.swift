@@ -173,21 +173,64 @@ extension SMBSession {
         treeId: UInt32,
         fileId: [UInt8],
         offset: UInt64,
-        length: UInt64
+        length: UInt64,
+        maxQueries: Int = SMBSession.maxAllocatedRangeQueries
     ) async throws -> [SMBAllocatedRange] {
-        // STATUS_BUFFER_OVERFLOW: the range list is larger than our buffer; the returned
-        // prefix is still valid. A sparse file with many fragments could hit this, but the
-        // 64 KiB buffer holds 4096 ranges, which is plenty for typical files.
-        let response = try await ioctl(
-            treeId: treeId,
-            fileId: fileId,
-            ctlCode: SMB2Ioctl.fsctlQueryAllocatedRanges,
-            input: SMB2SparseFile.encodeQueryAllocatedRangesInput(offset: offset, length: length),
-            maxOutputResponse: 64 * 1024,
-            allowedStatuses: [SMB2Status.bufferOverflow]
-        )
-        return try SMB2SparseFile.decodeAllocatedRanges(response.output)
+        // The public contract is the complete list, so a list larger than one 64 KiB answer (4096 ranges) is fetched in
+        // pieces (issue 176). STATUS_BUFFER_OVERFLOW returns a valid prefix: continue after its last range.
+        // Samba answers STATUS_BUFFER_TOO_SMALL with no prefix instead (measured 2026-12-06): query the two halves.
+        let (requestedEnd, overflows) = offset.addingReportingOverflow(length)
+        var windows: [Range<UInt64>] = [offset..<(overflows ? UInt64.max : requestedEnd)]
+        var ranges = SMBAllocatedRangeList()
+        var queries = 0
+        while let window = windows.popLast() {
+            queries += 1
+            guard queries <= maxQueries else {
+                throw SMBError.protocolError("allocated-range query did not finish within \(maxQueries) requests")
+            }
+            let response = try await ioctl(
+                treeId: treeId,
+                fileId: fileId,
+                ctlCode: SMB2Ioctl.fsctlQueryAllocatedRanges,
+                input: SMB2SparseFile.encodeQueryAllocatedRangesInput(offset: window.lowerBound, length: window.upperBound - window.lowerBound),
+                maxOutputResponse: 64 * 1024,
+                allowedStatuses: [SMB2Status.bufferOverflow, SMB2Status.bufferTooSmall]
+            )
+            switch response.status {
+            case SMB2Status.bufferTooSmall:
+                guard window.upperBound - window.lowerBound > 1 else {
+                    // A server that cannot answer even one byte does not support the query in a usable way: keep the
+                    // error the single query threw before issue 176, which callers read as unsupported.
+                    throw SMBErrorMapper.map(status: SMB2Status.bufferTooSmall, operation: "IOCTL")
+                }
+                let middle = window.lowerBound + (window.upperBound - window.lowerBound) / 2
+                windows.append(middle..<window.upperBound)
+                windows.append(window.lowerBound..<middle)
+            case SMB2Status.bufferOverflow:
+                let prefix = try SMB2SparseFile.decodeAllocatedRanges(response.output)
+                guard let last = prefix.last else {
+                    throw SMBError.protocolError("server reported STATUS_BUFFER_OVERFLOW without any allocated range")
+                }
+                let (next, pastEnd) = last.offset.addingReportingOverflow(last.length)
+                guard !pastEnd, next > window.lowerBound else {
+                    throw SMBError.protocolError("allocated-range continuation does not advance past offset \(window.lowerBound)")
+                }
+                ranges.append(prefix)
+                if next < window.upperBound {
+                    windows.append(next..<window.upperBound)
+                }
+            default:
+                ranges.append(try SMB2SparseFile.decodeAllocatedRanges(response.output))
+            }
+        }
+        return ranges.ranges
     }
+
+    /// Bounds a server that keeps answering without finishing (one range per BUFFER_OVERFLOW answer, or BUFFER_TOO_SMALL
+    /// down to one byte). With ranges spread evenly, halving costs one request per 1024 to 2048 ranges (about 67 to 134
+    /// million ranges in all); clusters far apart cost extra requests for the empty windows between them. A file that needs
+    /// more requests fails with `protocolError` at the cap.
+    static let maxAllocatedRangeQueries = 65_536
 
     private func makeCopyChunks(offset: UInt64, remaining: UInt64, limits: SMB2CopyChunkLimits) throws -> [SMB2CopyChunkRange] {
         let maxChunks = max(1, limits.maxChunks)

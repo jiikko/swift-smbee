@@ -23,6 +23,7 @@ enum SMB2Status {
     static let noMoreFiles: UInt32 = 0x8000_0006
     static let noSuchFile: UInt32 = 0xc000_000f
     static let invalidParameter: UInt32 = 0xc000_000d
+    static let bufferTooSmall: UInt32 = 0xc000_0023
     static let invalidDeviceRequest: UInt32 = 0xc000_0010
     static let endOfFile: UInt32 = 0xc000_0011
     static let cancelled: UInt32 = 0xc000_0120

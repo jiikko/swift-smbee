@@ -1111,6 +1111,28 @@ final class SMBeeE2ETests: SMBeeTestCase {
         try await SMBee.delete(host: host, port: port, credential: credential, share: share, path: path)
     }
 
+    /// More ranges than one 64 KiB answer holds (4096). Samba answers STATUS_BUFFER_TOO_SMALL for the whole file, which the
+    /// query splits (issue 176); before, the caller got `unsupported`. Punching the 4200 holes takes about 13 seconds.
+    func testAllocatedRangesReturnsEveryRangeOfAHeavilyFragmentedFile() async throws {
+        let target = try requireE2EProfile("smb302-encrypted-required")
+        let session = try await SMBee.connect(host: target.host, port: target.port, credential: target.credential, share: target.share)
+        let path = "smbee-e2e-fragmented-\(UUID().uuidString).bin"
+        let block: UInt64 = 4096
+        let pairs: UInt64 = 4200
+        try await session.upload(path: path, data: Array(repeating: 0xCD, count: Int(pairs * 2 * block)))
+        try await session.setSparse(path: path)
+        for index in 0..<pairs {
+            try await session.zeroRange(path: path, offset: index * 2 * block + block, length: block)
+        }
+
+        let ranges = try await session.allocatedRanges(path: path, length: pairs * 2 * block)
+
+        XCTAssertEqual(ranges.count, Int(pairs))
+        XCTAssertEqual(ranges, (0..<pairs).map { SMBAllocatedRange(offset: $0 * 2 * block, length: block) })
+        try await session.delete(path: path)
+        await session.close()
+    }
+
     /// The allocated-ranges query only reads, so it works where the caller cannot write (issue 177). The `[readonly]` share
     /// of the smb302-encrypted-required profile serves the same directory as `[public]` with `read only = yes`.
     func testAllocatedRangesWorksOnAReadOnlyShare() async throws {

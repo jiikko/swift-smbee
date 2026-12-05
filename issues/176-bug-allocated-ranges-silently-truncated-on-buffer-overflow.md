@@ -66,6 +66,44 @@ container の ubuntu:24.04 の distro Samba (smb302-encrypted-required) に、�
 方針 1: 全部を取り切る。`BUFFER_OVERFLOW` なら最後の範囲の終端から続きを問い合わせ、`BUFFER_TOO_SMALL` なら区間を半分に割って問い合わせ直し、つなげて返す。
 進まない応答と回数には上限を置く。戻り値の型は変えない。
 
+## 実装 (fix(session): allocatedRanges が 64 KiB に収まらない一覧を全部取り切る (issue 176))
+
+- `SMBSession.queryAllocatedRanges` (`SMBSession+Operations.swift`) は窓 (`Range<UInt64>`) の作業リストで問い合わせる。最初の窓は `offset..<offset+length` (溢れたら `UInt64.max` で止める)
+  - `STATUS_BUFFER_OVERFLOW`: 先頭の最後の範囲の終わりから窓の終わりまでを次の窓にする。先頭が空・終わりが溢れる・窓の始まりより進まないなら `protocolError`
+  - `STATUS_BUFFER_TOO_SMALL` (`SMB2Status.bufferTooSmall` = 0xC0000023 を足した): 窓を半分に割って両方を問い合わせる。幅 1 の窓でも返るなら、以前の 1 回きりの問い合わせと同じ `SMBError.unsupported(status: 0xC0000023)` を投げる
+  - 問い合わせ回数の上限 `maxAllocatedRangeQueries` = 65,536 (`maxQueries:` 引数で差し替えられる。テスト用)
+- `SMBAllocatedRangeList` (`SMB2ReadCodecs.swift`) が答えをつなぎ、窓の境目で隣り合う・重なる範囲を 1 つにまとめる
+- 直したコメント: `SMBClient.ioctl` の doc (「truncates」)・公開の `SMBClientSession.allocatedRanges` の doc (複数回の問い合わせで、書き込み中のファイルでは時点が混ざる・まとめるのは境目だけ)
+
+## テスト
+
+- unit (`SMBSessionOperationTests`): BUFFER_OVERFLOW の続き (送った窓 `[[0,100],[30,70]]` も assert)・BUFFER_TOO_SMALL で半分に割って境目でまとめる・進まない応答 2 形で `protocolError`・
+  1 byte ずつ進む応答で上限 3 に当たる・幅 1 でも TOO_SMALL なら `unsupported`。余分な要求がすぐ落ちるよう、台本を使い切ると EOF にする transport (`.eofWhenDrained`) を使う
+- E2E: `SMBeeE2ETests.testAllocatedRangesReturnsEveryRangeOfAHeavilyFragmentedFile` (smb302-encrypted-required、`required_test` に入れた)。4200 個の穴を開け、4200 個の範囲が完全一致で返ること。
+  修正の前は上の「実測」のとおり `unsupported` を throw するので赤になる。手元の所要は 14〜16 秒
+- 変異で red を確認: 続きの問い合わせを外す / TOO_SMALL を許さない / 境目でまとめない / 進まない応答の guard を外す / 上限の guard を外す / 幅 1 で `protocolError` を投げる
+- 全体 993 tests (30 skipped) 0 failures、E2E pass (どちらも 2 周目のレビューの指摘を直す前の木。直した後は対象の unit と strict lint を回した)
+
+## 反証レビュー (実装、opus、2026-12-06、2 周)
+
+1 周目 (P1 0 / P2 1 / P3 7 / 未確認 4):
+- 採った: 上限を外しても落ちない (P2。上限を引数にしてテストを足した)・`ioctl` の古い doc・余分な要求が 120 秒の watchdog まで待つ・上限のコメントの見積もり・時点が混ざることを doc に書く・
+  幅 1 でも TOO_SMALL を返すサーバで `unsupported` が別の error に変わる (以前の error に戻した)
+- 採らなかった (記録):
+  - 1 つの答えの中の並び・窓の外の範囲を検査しない: 並ばない答えを返すサーバは知られておらず、以前もサーバの答えをそのまま返していた。再提起するなら、そう返すサーバの wire trace を添える
+  - 上限まで回るときのメモリ (最大で約 2.7 億個): 正当な巨大ファイルでは呼び出し側が求めた一覧そのもの。上限は応答が進まないサーバを止めるためで、メモリの上限ではない
+  - E2E が throw したときに 34 MB のファイルを残す: 隣の E2E と同じ書き方で、container は使い捨て
+  - ループの中の取り消しの検査が無い (未確認リスク (d)): ループの頭に `Task.checkCancellation()` を足して変異で外しても緑のままだった。取り消し済みのタスクの要求は送信の経路
+    (`SMBClient` の `cancelledBeforeRoute || (transferTicket == nil && Task.isCancelled)`) が送らないので、足した行は重複として外した
+- 未確認のまま: CI (Docker・ubuntu-24.04-arm) で 4 KiB の穴が開くか (開かなければ E2E が赤で止まる。黙って緑にはならない)
+
+2 周目 (P1 0 / P2 0 / P3 4):
+- 採った: 上限のコメントは範囲が一様なときの見積もりで、離れた塊では空の窓の分だけ増える・上限で止まり全部は読まない・`ioctl` の doc の Samba は BUFFER_TOO_SMALL を返す
+- 採らなかった: 上限の値そのものを守るテストが無い (値は応答が進まないサーバを止めるための目安で、どの値が正しいかをテストで決められない)・取り消しの検査のテストが無い (上の重複の件)
+
 ## 進捗
 
 - 2026-12-05: [177](done/177-bug-allocated-ranges-query-opens-file-with-write-access.md) で解消 (allocatedRanges は読み取りだけの CREATE で開くようになった (読み取り専用の share の E2E つき))。この issue は継続
+- [x] 方針 1 で実装 (fix(session): allocatedRanges が 64 KiB に収まらない一覧を全部取り切る (issue 176))
+- [x] 手元の検査 (2026-12-06): strict lint 0 件 (139 ファイル) / Linux container の全体のテスト 993 件 失敗 0 / Samba の E2E (`testAllocatedRanges*` 2 件) 成功
+- [ ] push と verify-agent-push

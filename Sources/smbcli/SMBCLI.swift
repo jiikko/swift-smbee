@@ -358,8 +358,7 @@ struct Shares: AsyncParsableCommand {
 
     func run() async throws {
         debug.apply()
-        let endpoint = try SMBURLParser.parseServerURL(url)
-        let credential = try makeCredential(username: endpoint.username, password: nil, auth: auth)
+        let (endpoint, credential) = try makeServerEndpointAndCredential(url: url, auth: auth)
         let shares = try await transport.withOperationDeadline {
             try await SMBee.listShares(
                 host: endpoint.host,
@@ -1960,6 +1959,12 @@ func validateTransferDryRun(dryRun: Bool, recursive: Bool, verify: TransferVerif
 
 func makeEndpointAndCredential(url: String, auth: AuthOptions) throws -> (SMBURLParser.ReadURL, SMBCredential) {
     let endpoint = try SMBURLParser.parseReadURL(url)
+    return (endpoint, try makeCredential(username: endpoint.username, password: endpoint.password, auth: auth))
+}
+
+/// The server-URL counterpart of `makeEndpointAndCredential`, for subcommands that take `smb://user[:pass]@host` without a share.
+func makeServerEndpointAndCredential(url: String, auth: AuthOptions) throws -> (SMBURLParser.ServerURL, SMBCredential) {
+    let endpoint = try SMBURLParser.parseServerURL(url)
     return (endpoint, try makeCredential(username: endpoint.username, password: endpoint.password, auth: auth))
 }
 

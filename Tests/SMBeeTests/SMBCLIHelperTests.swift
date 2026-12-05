@@ -1,6 +1,6 @@
 import ArgumentParser
 import Foundation
-import SMBee
+@testable import SMBee
 @testable import smbcli
 import XCTest
 
@@ -128,6 +128,46 @@ final class SMBCLIHelperTests: SMBeeTestCase {
         XCTAssertThrowsError(
             try makeCredential(username: "user", password: "pass", auth: auth)
         )
+    }
+
+    /// `shares` takes a server URL, and its password is used like the share URL's password of the other subcommands (issue 161).
+    func testServerURLCredentialUsesTheURLPasswordLikeTheShareURL() throws {
+        let (endpoint, credential) = try makeServerEndpointAndCredential(url: "smb://user:p%40ss@server:1445", auth: try AuthOptions.parse([]))
+        XCTAssertEqual(endpoint.host, "server")
+        XCTAssertEqual(endpoint.port, 1445)
+        XCTAssertEqual(credential.username, "user")
+        XCTAssertEqual(credential.password, "p@ss")
+        let shareCredential = try makeEndpointAndCredential(url: "smb://user:p%40ss@server:1445/share", auth: try AuthOptions.parse([])).1
+        XCTAssertEqual(credential.password, shareCredential.password)
+        XCTAssertEqual(credential.isAnonymous, shareCredential.isAnonymous)
+
+        for options in [["--anonymous"], ["--nt-hash", "00112233445566778899aabbccddeeff"]] {
+            XCTAssertThrowsError(
+                try makeServerEndpointAndCredential(url: "smb://user:pass@server", auth: try AuthOptions.parse(options)),
+                "a URL password with \(options) is refused, as for the share URL"
+            )
+        }
+    }
+
+    /// `smbcli shares` itself takes the credential from the URL: without the password it stops at the missing-password
+    /// ValidationError before connecting (no SMB_PASSWORD, no TTY under `swift test`), with it the run reaches the transport.
+    func testSharesCommandUsesTheURLPassword() async throws {
+        guard ProcessInfo.processInfo.environment["SMB_PASSWORD"] == nil, ProcessInfo.processInfo.environment["SMB_NT_HASH"] == nil else {
+            throw XCTSkip("SMB_PASSWORD / SMB_NT_HASH would supply the credential without the URL")
+        }
+        let transport = InMemoryTransport(inbound: [], mode: .eofWhenDrained)
+        SMBTransportTestOverride.factory = { transport }
+        defer { SMBTransportTestOverride.factory = nil }
+
+        do {
+            try await Shares.parse(["smb://user:pass@server"]).run()
+            XCTFail("shares unexpectedly succeeded against an empty transport")
+        } catch let error as ValidationError {
+            XCTFail("shares did not use the URL password: \(error)")
+        } catch {
+            // The empty transport fails the first receive.
+        }
+        XCTAssertFalse(transport.outbound.isEmpty, "shares connected and sent its NEGOTIATE")
     }
 
     // MARK: - TransportOptions.duration

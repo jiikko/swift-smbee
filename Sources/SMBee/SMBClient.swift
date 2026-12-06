@@ -4581,9 +4581,20 @@ actor SMBSession {
     }
 
     private func cancelPostAuthRequest(identity: SMBRequestIdentity) async {
-        guard activePostAuthRequestRecords[identity] != nil else { return }
+        guard let record = activePostAuthRequestRecords[identity] else { return }
+        // A READ / WRITE transfer request is cancelled by its window (`stopRead/WriteTransferForCancellation`), and the
+        // sender loop retires its unsent tickets without touching the wire or the session. Only the transactions'
+        // cancellation handlers (and `cancelPostAuthRequestForTesting` with a transaction) call this. Cancelling a
+        // transfer here would fail the whole wire with CancellationError, which issue 188 rules out for every fault path
+        // (issue 254).
+        guard record.transferOwner == nil else {
+            preconditionFailure("cancelPostAuthRequest is for transactions; transfer requests are cancelled by their window")
+        }
         if let index = queuedPostAuthRequests.firstIndex(where: { $0.identity == identity }) {
             let item = queuedPostAuthRequests.remove(at: index)
+            guard case .transaction(let continuation) = item.completionTarget else {
+                preconditionFailure("a transaction's record queued a transfer request")
+            }
             resumeSatisfiedTestingCountWaiters()
             cancelledBeforeEnqueue.remove(identity)
             updateActivePostAuthRecord(identity) {
@@ -4591,31 +4602,13 @@ actor SMBSession {
                 $0.send = .neverSubmitted
                 $0.queuedRequestOwned = false
             }
-            let transferTicket: SMBTransferTicket?
-            switch item.completionTarget {
-            case .transaction(let continuation):
-                transferTicket = nil
-                continuation.resume(throwing: CancellationError())
-            case .transfer(let ticket):
-                transferTicket = ticket
-                failTransferRequest(ticket, error: CancellationError())
-                failWire(error: CancellationError())
-                beginSessionFaultTerminalization(
-                    cause: "post_auth_transfer_cancel_before_send",
-                    error: CancellationError()
-                )
-                await creditFailureTask?.value
-            }
+            continuation.resume(throwing: CancellationError())
             if let cleanupKey = item.cleanupKey {
                 transitionCleanupLedger(cleanupKey, owner: item.identity, .abandonUnsent)
             }
             await refundCredit(charge: item.reservedCharge)
-            if transferTicket == nil {
-                updateActivePostAuthRecord(identity) { $0.credit = .refunded }
-                reclaimActivePostAuthRequestRecordIfEligible(identity)
-            } else {
-                completeOperationBarrierIfWireWorkIsComplete(for: identity)
-            }
+            updateActivePostAuthRecord(identity) { $0.credit = .refunded }
+            reclaimActivePostAuthRequestRecordIfEligible(identity)
             await completeReadyOperationBarriers()
             return
         }

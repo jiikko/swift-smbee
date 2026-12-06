@@ -63,7 +63,8 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
                     try smbReplaceItem(
                         at: directory.appendingPathComponent("file-\(index)"),
                         with: directory.appendingPathComponent("incoming-\(index)"),
-                        fileManager: FileManager()
+                        fileManager: FileManager(),
+                        cleanup: SMBLocalCleanup { _, _ in }
                     )
                 }
             }
@@ -241,7 +242,10 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
 
     /// Downloads a 5-byte file through the one-shot and the session entry, each into its own directory, and cancels the
     /// download's task at `point`, listing the directory right before and right after `cancel()` returns.
-    private func cancelBothDownloads(at point: DownloadCancelPoint) async throws -> [CancelledDownload] {
+    private func cancelBothDownloads(
+        at point: DownloadCancelPoint,
+        sessionWarningHandler: SMBWarningHandler? = nil
+    ) async throws -> [CancelledDownload] {
         let fileId = hexBytes("00112233445566778899aabbccddeeff")
         let oneShotTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
             smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344),
@@ -274,7 +278,8 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
             transport: SMBResponseSigningTransport(sessionTransport),
-            signingKey: testSessionSigningKey
+            signingKey: testSessionSigningKey,
+            warningHandler: sessionWarningHandler
         )
         let client = SMBClientSession(session: session, treeId: 0x3344)
         let sessionRun = try await cancelDownload(entry: "session", at: point) { destination in
@@ -375,6 +380,240 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
 
         XCTAssertEqual(try Data(contentsOf: destination), Data("hello world".utf8))
     }
+
+    /// A removal that fails and leaves the file is reported once, by the part SMBee generated (issue 253).
+    func testADownloadThatCannotRemoveItsTemporaryFileWarnsOnceNamingOnlyTheGeneratedName() async throws {
+        let recorder = WarningRecorder()
+        let runs = try await SMBDownloadTestSeams.$removeLocalItem.withValue(Self.failingRemoval) {
+            try await SMBClient.withWarningHandler(recorder.record) {
+                try await downloadBoth(failingTheRead: true, sessionWarningHandler: recorder.record)
+            }
+        }
+        for run in runs {
+            XCTAssertThrowsError(try run.result.get(), run.entry)
+            XCTAssertEqual(run.finalListing.count, 1, "\(run.entry): the temporary file is still there")
+            let generated = try XCTUnwrap(run.finalListing.first.flatMap(Self.generatedName), run.entry)
+            let messages = recorder.warnings.filter { $0.reason == "local_cleanup_failed" && $0.message.contains(generated) }
+                .map(\.message)
+            XCTAssertEqual(messages.count, 1, "\(run.entry): \(messages)")
+            XCTAssertTrue(messages.first?.hasSuffix(" item=\(generated) error=NSCocoaErrorDomain:513") == true, "\(messages)")
+        }
+        XCTAssertEqual(recorder.warnings.filter { $0.reason == "local_cleanup_failed" }.count, runs.count, "\(recorder.warnings)")
+    }
+
+    func testASuccessfulDownloadRemovesNothingAndWarnsNothing() async throws {
+        let recorder = WarningRecorder()
+        let removals = DirectoryListingRecorder()
+        let removeAndRecord: @Sendable (URL) throws -> Void = { url in
+            removals.record([url.lastPathComponent])
+            try FileManager.default.removeItem(at: url)
+        }
+        let runs = try await SMBDownloadTestSeams.$removeLocalItem.withValue(removeAndRecord) {
+            try await SMBClient.withWarningHandler(recorder.record) {
+                try await downloadBoth(failingTheRead: false, sessionWarningHandler: recorder.record)
+            }
+        }
+        for run in runs {
+            XCTAssertNoThrow(try run.result.get(), run.entry)
+            XCTAssertEqual(run.finalListing, ["\(run.entry).txt"], run.entry)
+        }
+        XCTAssertEqual(removals.listings, [], "the install moved the temporary file away")
+        XCTAssertEqual(recorder.warnings, [])
+    }
+
+    /// The cancellation removes the temporary file, and the error path that follows does not try again: a second failed
+    /// removal would warn twice about one file.
+    func testACancelledDownloadThatCannotRemoveItsTemporaryFileWarnsOnce() async throws {
+        let recorder = WarningRecorder()
+        let runs = try await SMBDownloadTestSeams.$removeLocalItem.withValue(Self.failingRemoval) {
+            try await SMBClient.withWarningHandler(recorder.record) {
+                try await cancelBothDownloads(at: .afterFirstChunk, sessionWarningHandler: recorder.record)
+            }
+        }
+        for run in runs {
+            XCTAssertThrowsError(try run.result.get(), run.entry)
+            XCTAssertEqual(run.finalListing.count, 1, "\(run.entry): the temporary file is still there")
+            let generated = try XCTUnwrap(run.finalListing.first.flatMap(Self.generatedName), run.entry)
+            let messages = recorder.warnings.filter { $0.reason == "local_cleanup_failed" && $0.message.contains(generated) }
+            XCTAssertEqual(messages.count, 1, "\(run.entry): \(recorder.warnings)")
+        }
+    }
+
+    func testAReplacementWhoseRestoreFailsThrowsTheMoveErrorAndWarnsWhereThePreviousContentsAre() throws {
+        let directory = try makeScratchDirectory()
+        let destination = directory.appendingPathComponent("report.txt")
+        let source = directory.appendingPathComponent("incoming")
+        try Data("old".utf8).write(to: destination)
+        try Data("new".utf8).write(to: source)
+        let recorder = WarningRecorder()
+        let cleanup = SMBLocalCleanup { recorder.record(SMBWarning(reason: $0.rawValue, message: $1)) }
+        var moves = 0
+
+        XCTAssertThrowsError(
+            try smbReplaceItemByMoving(at: destination, with: source, fileManager: .default, cleanup: cleanup) { from, to in
+                moves += 1
+                guard moves == 1 else { throw CocoaError(moves == 2 ? .fileWriteOutOfSpace : .fileWriteNoPermission) }
+                try FileManager.default.moveItem(at: from, to: to)
+            }
+        ) { XCTAssertEqual(($0 as NSError).code, CocoaError.fileWriteOutOfSpace.rawValue, "the first move's error") }
+
+        XCTAssertEqual(moves, 3)
+        let backups = try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.contains("smbee-backup-") }
+        XCTAssertEqual(backups.count, 1)
+        let backup = try XCTUnwrap(backups.first)
+        XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent(backup)), Data("old".utf8))
+        let generated = try XCTUnwrap(Self.generatedName(backup))
+        XCTAssertEqual(recorder.warnings, [
+            SMBWarning(reason: "local_restore_failed", message: "item=\(generated) error=NSCocoaErrorDomain:513")
+        ])
+    }
+
+    func testAReplacementThatCannotRemoveTheBackupWarnsNamingTheBackup() throws {
+        let directory = try makeScratchDirectory()
+        let destination = directory.appendingPathComponent("report.txt")
+        let source = directory.appendingPathComponent("incoming")
+        try Data("old".utf8).write(to: destination)
+        try Data("new".utf8).write(to: source)
+        let recorder = WarningRecorder()
+        let cleanup = SMBDownloadTestSeams.$removeLocalItem.withValue(Self.failingRemoval) {
+            SMBLocalCleanup { recorder.record(SMBWarning(reason: $0.rawValue, message: $1)) }
+        }
+
+        try smbReplaceItemByMoving(at: destination, with: source, fileManager: .default, cleanup: cleanup) {
+            try FileManager.default.moveItem(at: $0, to: $1)
+        }
+
+        XCTAssertEqual(try Data(contentsOf: destination), Data("new".utf8))
+        let backups = try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.contains("smbee-backup-") }
+        let generated = try XCTUnwrap(backups.first.flatMap(Self.generatedName))
+        XCTAssertEqual(recorder.warnings, [
+            SMBWarning(reason: "local_cleanup_failed", message: "item=\(generated) error=NSCocoaErrorDomain:513")
+        ])
+    }
+
+    /// The install moved the item away, or a cancellation removed it first: a removal that fails because nothing is there
+    /// left nothing behind.
+    func testRemovingAnItemThatIsAlreadyGoneWarnsNothing() throws {
+        let directory = try makeScratchDirectory()
+        let recorder = WarningRecorder()
+        let cleanup = SMBLocalCleanup { recorder.record(SMBWarning(reason: $0.rawValue, message: $1)) }
+
+        cleanup.remove(directory.appendingPathComponent(".smbee-\(UUID().uuidString).part"))
+
+        XCTAssertEqual(recorder.warnings, [])
+    }
+
+    /// A handler may call back into the removal (smbcli's handler writes to stderr, but a caller's could cancel), so the
+    /// removal reports after unlocking.
+    func testTheTemporaryFileRemovalReportsAfterUnlocking() throws {
+        let directory = try makeScratchDirectory()
+        let file = directory.appendingPathComponent(".smbee-\(UUID().uuidString).part")
+        try Data().write(to: file)
+        let box = RemovalBox()
+        let cleanup = SMBDownloadTestSeams.$removeLocalItem.withValue(Self.failingRemoval) {
+            SMBLocalCleanup { _, _ in box.removal?.removeOnCancel() }
+        }
+        box.removal = SMBDownloadTemporaryFileRemoval(url: file, cleanup: cleanup)
+        let finished = DispatchSemaphore(value: 0)
+
+        DispatchQueue.global().async {
+            box.removal?.removeAfterFailure()
+            finished.signal()
+        }
+
+        XCTAssertEqual(finished.wait(timeout: .now() + 10), .success, "the handler ran while the removal held its lock")
+    }
+
+    private static let failingRemoval: @Sendable (URL) throws -> Void = { _ in throw CocoaError(.fileWriteNoPermission) }
+
+    private static func generatedName(_ name: String) -> String? {
+        name.range(of: "smbee-", options: .backwards).map { String(name[$0.lowerBound...]) }
+    }
+
+    private func makeScratchDirectory() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        return directory
+    }
+
+    private struct FinishedDownload {
+        let entry: String
+        let result: Result<Void, Error>
+        let finalListing: [String]
+    }
+
+    /// Downloads a 5-byte file through the one-shot and the session entry, each into its own directory. With
+    /// `failingTheRead`, the server denies the READ.
+    private func downloadBoth(
+        failingTheRead: Bool,
+        sessionWarningHandler: SMBWarningHandler?
+    ) async throws -> [FinishedDownload] {
+        let fileId = hexBytes("00112233445566778899aabbccddeeff")
+        func read(messageId: UInt64) throws -> [UInt8] {
+            failingTheRead
+                ? try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.read, messageId: messageId, treeId: 0x3344)
+                : try smb2ReadResponse(Array("hello".utf8), messageId: messageId, treeId: 0x3344)
+        }
+        let oneShotTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344),
+            smb2QueryInfoResponse(size: 5, messageId: 5, treeId: 0x3344),
+            read(messageId: 6),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+        ]))
+        SMBTransportTestOverride.factory = { oneShotTransport }
+        defer { SMBTransportTestOverride.factory = nil }
+        let oneShot = try await finishDownload(entry: "one-shot") { destination in
+            try await SMBClient.download(
+                host: "server",
+                share: "share",
+                path: "remote.txt",
+                localFile: destination,
+                credential: SMBCredential(username: "user", password: "pass")
+            )
+        }
+
+        let sessionTransport = InMemoryTransport(inbound: try framed([
+            smb2CreateResponse(fileId: fileId, messageId: 0, treeId: 0x3344),
+            smb2QueryInfoResponse(size: 5, messageId: 1, treeId: 0x3344),
+            read(messageId: 2),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 3, treeId: 0x3344)
+        ]), mode: .eofWhenDrained)
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: SMBResponseSigningTransport(sessionTransport),
+            signingKey: testSessionSigningKey,
+            warningHandler: sessionWarningHandler
+        )
+        let client = SMBClientSession(session: session, treeId: 0x3344)
+        let sessionRun = try await finishDownload(entry: "session") { destination in
+            try await client.download(path: "remote.txt", localFile: destination)
+        }
+        return [oneShot, sessionRun]
+    }
+
+    private func finishDownload(
+        entry: String,
+        download: @Sendable (URL) async throws -> Void
+    ) async throws -> FinishedDownload {
+        let directory = try makeScratchDirectory()
+        let result: Result<Void, Error>
+        do {
+            try await download(directory.appendingPathComponent("\(entry).txt"))
+            result = .success(())
+        } catch {
+            result = .failure(error)
+        }
+        return FinishedDownload(
+            entry: entry,
+            result: result,
+            finalListing: try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
+        )
+    }
 }
 
 private final class DirectoryListingRecorder: @unchecked Sendable {
@@ -388,6 +627,10 @@ private final class DirectoryListingRecorder: @unchecked Sendable {
     func record(_ listing: [String]) {
         lock.withLock { recorded.append(listing) }
     }
+}
+
+private final class RemovalBox: @unchecked Sendable {
+    var removal: SMBDownloadTemporaryFileRemoval?
 }
 
 private final class CancellationTarget: @unchecked Sendable {

@@ -1225,6 +1225,7 @@ public enum SMBClient {
         onProgress: (@Sendable (SMBTransferProgress) -> Void)?
     ) async throws {
         try Task.checkCancellation()
+        let cleanup = SMBLocalCleanup.withoutSession()
         let fileManager = FileManager.default
         let destination = localFile.standardizedFileURL
         let directory = destination.deletingLastPathComponent()
@@ -1290,7 +1291,7 @@ public enum SMBClient {
         let temporary = temporaryFile.url
         let handle = temporaryFile.handle
         let progress = SMBReadStreamProgress()
-        let removal = SMBDownloadTemporaryFileRemoval(url: temporary)
+        let removal = SMBDownloadTemporaryFileRemoval(url: temporary, cleanup: cleanup)
         try await withTaskCancellationHandler {
             do {
                 try await withReadStreamCore(
@@ -1311,11 +1312,17 @@ public enum SMBClient {
                 try handle.close()
                 try removal.beginInstall()
                 SMBDownloadTestSeams.afterDestinationInstallBegins?()
-                try smbInstallDownloadedItem(temporary, at: destination, overwrite: overwrite, fileManager: FileManager.default)
+                try smbInstallDownloadedItem(
+                    temporary,
+                    at: destination,
+                    overwrite: overwrite,
+                    fileManager: FileManager.default,
+                    cleanup: cleanup
+                )
                 await progress.finishProgressNotifications()
             } catch {
                 smbCloseIgnoringFailure(handle)
-                smbRemoveLocalItemIgnoringFailure(at: temporary)
+                removal.removeAfterFailure()
                 await progress.finishProgressNotifications()
                 throw error
             }
@@ -1411,6 +1418,7 @@ public enum SMBClient {
         onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
+        let cleanup = SMBLocalCleanup.withoutSession()
         let targetDirectory = localDirectory.standardizedFileURL
         let downloadDirectory: URL
         let actionDirectory: URL?
@@ -1465,11 +1473,17 @@ public enum SMBClient {
             if let stagingDirectory {
                 // Best-effort local atomicity: the tree is staged in a sibling directory and moved or swapped in at the end.
                 // The final rename is not transactional across filesystems or a crash during the replacement.
-                try smbInstallDownloadedItem(stagingDirectory, at: targetDirectory, overwrite: overwrite, fileManager: FileManager.default)
+                try smbInstallDownloadedItem(
+                    stagingDirectory,
+                    at: targetDirectory,
+                    overwrite: overwrite,
+                    fileManager: FileManager.default,
+                    cleanup: cleanup
+                )
             }
         } catch {
             if let stagingDirectory {
-                smbRemoveLocalItemIgnoringFailure(at: stagingDirectory)
+                cleanup.remove(stagingDirectory)
             }
             throw error
         }

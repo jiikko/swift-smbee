@@ -144,6 +144,43 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
         try Data("old".utf8).write(to: destination.appendingPathComponent("keep.txt"))
         defer { try? FileManager.default.removeItem(at: root) }
+        try await downloadAtomicallyWithOneFileFailing(into: destination)
+
+        XCTAssertEqual(try String(contentsOf: destination.appendingPathComponent("keep.txt"), encoding: .utf8), "old")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.appendingPathComponent("ok.txt").path))
+        XCTAssertEqual(try atomicStagingDirectories(in: root, destinationName: "downloaded"), [])
+    }
+
+    func testAnAtomicDownloadDirectoryThatCannotRemoveItsStagingWarnsNamingOnlyTheGeneratedName() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        let destination = root.appendingPathComponent("downloaded")
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let recorder = WarningRecorder()
+
+        try await SMBDownloadTestSeams.$removeLocalItem.withValue(Self.failingRemoval) {
+            try await SMBClient.withWarningHandler(recorder.record) {
+                try await downloadAtomicallyWithOneFileFailing(into: destination)
+            }
+        }
+
+        let staging = try atomicStagingDirectories(in: root, destinationName: "downloaded")
+        XCTAssertEqual(staging.count, 1, "the staging directory is still there")
+        let name = try XCTUnwrap(staging.first)
+        let generated = String(name[try XCTUnwrap(name.range(of: "smbee-", options: .backwards)).lowerBound...])
+        let messages = recorder.warnings.filter { $0.reason == "local_cleanup_failed" }.map(\.message)
+        XCTAssertTrue(
+            messages.contains("local_cleanup_failed item=\(generated) error=NSCocoaErrorDomain:513"),
+            "\(messages)"
+        )
+        XCTAssertFalse(messages.contains { $0.contains("downloaded") || $0.contains(root.lastPathComponent) }, "\(messages)")
+    }
+
+    private static let failingRemoval: @Sendable (URL) throws -> Void = { _ in throw CocoaError(.fileWriteNoPermission) }
+
+    /// Downloads `remote` (ok.txt, then bad.txt whose READ is denied) into `destination` with `atomic` and
+    /// `continueOnError`, and asserts the run ends with one failure for bad.txt.
+    private func downloadAtomicallyWithOneFileFailing(into destination: URL) async throws {
         let firstId = hexBytes("00112233445566778899aabbccddeeff")
         let secondId = hexBytes("102132435465768798a9babbdcddedef")
         let directoryId = hexBytes("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
@@ -196,10 +233,6 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
         } catch {
             XCTFail("expected recursiveOperationIncomplete, got \(error)")
         }
-
-        XCTAssertEqual(try String(contentsOf: destination.appendingPathComponent("keep.txt"), encoding: .utf8), "old")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.appendingPathComponent("ok.txt").path))
-        XCTAssertEqual(try atomicStagingDirectories(in: root, destinationName: "downloaded"), [])
     }
 
     func testDownloadDirectoryAtomicDryRunDoesNotCreateDestinationOrStaging() async throws {

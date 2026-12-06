@@ -613,7 +613,7 @@ final class SMBWarningTests: SMBeeTestCase, SMBeeTestHelpers {
     }
 }
 
-private final class WarningRecorder: @unchecked Sendable {
+final class WarningRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var storage: [SMBWarning] = []
 

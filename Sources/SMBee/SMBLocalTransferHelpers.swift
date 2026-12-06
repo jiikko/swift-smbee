@@ -28,6 +28,8 @@ enum SMBDownloadTestSeams {
     @TaskLocal static var beforeStreamReadErrorPropagationForTesting: (@Sendable () -> Void)?
     /// Replaces exclusive temporary-file creation in tests, including partial-create failures.
     @TaskLocal static var createTemporaryFile: (@Sendable (URL) throws -> FileHandle)?
+    /// Replaces the removal in `SMBLocalCleanup`, read where the cleanup is built, so tests can fail it.
+    @TaskLocal static var removeLocalItem: (@Sendable (URL) throws -> Void)?
 }
 
 /// Extracts the `.size` file attribute as `UInt64`. On Darwin the value bridges to `NSNumber`, but on
@@ -123,12 +125,18 @@ final class SMBLocalUploadSource: @unchecked Sendable {
 
 /// Puts a finished download (file or staged directory) at `destination`. Without `overwrite`, a destination that appeared
 /// during the transfer is refused with the same error as the check before it, and left as it is (issue 160).
-func smbInstallDownloadedItem(_ downloaded: URL, at destination: URL, overwrite: Bool, fileManager: FileManager) throws {
+func smbInstallDownloadedItem(
+    _ downloaded: URL,
+    at destination: URL,
+    overwrite: Bool,
+    fileManager: FileManager,
+    cleanup: SMBLocalCleanup
+) throws {
     if fileManager.fileExists(atPath: destination.path) {
         guard overwrite else {
             throw SMBCodecError.invalidValue("local destination already exists")
         }
-        try smbReplaceItem(at: destination, with: downloaded, fileManager: fileManager)
+        try smbReplaceItem(at: destination, with: downloaded, fileManager: fileManager, cleanup: cleanup)
     } else {
         try fileManager.moveItem(at: downloaded, to: destination)
     }
@@ -138,26 +146,42 @@ func smbInstallDownloadedItem(_ downloaded: URL, at destination: URL, overwrite:
 /// Darwin, but swift-corelibs-foundation implements it unreliably on Linux — it non-deterministically
 /// either throws "file doesn't exist" or returns without actually swapping, leaving the old content.
 /// So on Linux use a plain remove + move (loses cross-crash atomicity, which is best-effort anyway).
-func smbReplaceItem(at destination: URL, with source: URL, fileManager: FileManager) throws {
+func smbReplaceItem(at destination: URL, with source: URL, fileManager: FileManager, cleanup: SMBLocalCleanup) throws {
 #if canImport(Darwin)
     _ = try fileManager.replaceItemAt(destination, withItemAt: source)
 #else
+    try smbReplaceItemByMoving(at: destination, with: source, fileManager: fileManager, cleanup: cleanup) {
+        try fileManager.moveItem(at: $0, to: $1)
+    }
+#endif
+}
+
+/// `smbReplaceItem` on Linux: moves `destination` aside, moves `source` in, then removes the backup. Built on every
+/// platform so that tests can fail `moveItem`.
+func smbReplaceItemByMoving(
+    at destination: URL,
+    with source: URL,
+    fileManager: FileManager,
+    cleanup: SMBLocalCleanup,
+    moveItem: (URL, URL) throws -> Void
+) throws {
     let backup = smbReplacementBackupURL(for: destination)
     let hadDestination = fileManager.fileExists(atPath: destination.path)
-    if hadDestination { try fileManager.moveItem(at: destination, to: backup) }
+    if hadDestination { try moveItem(destination, backup) }
     do {
-        try fileManager.moveItem(at: source, to: destination)
-        if hadDestination { smbRemoveLocalItemIgnoringFailure(at: backup, fileManager: fileManager) }
+        try moveItem(source, destination)
     } catch {
         if hadDestination, fileManager.fileExists(atPath: backup.path) {
-            // The move's own error is what the caller gets. A failed restore leaves the destination missing and
-            // the backup beside it, unreported (issue 253).
-            // swiftlint:disable:next unused_try_optional
-            try? fileManager.moveItem(at: backup, to: destination)
+            do {
+                try moveItem(backup, destination)
+            } catch let restoreError {
+                // The caller gets the first move's error; the warning tells where the previous contents are.
+                cleanup.report(.localRestoreFailed, item: backup, error: restoreError)
+            }
         }
         throw error
     }
-#endif
+    if hadDestination { cleanup.remove(backup) }
 }
 
 /// Where `smbReplaceItem` moves `destination` aside on Linux. Unique per call, so replacements running at the same time in
@@ -167,16 +191,76 @@ func smbReplacementBackupURL(for destination: URL) -> URL {
         .appendingPathComponent(".\(destination.lastPathComponent).smbee-backup-\(UUID().uuidString)")
 }
 
-// Local cleanup whose failure the caller has nothing to do about: the item is often already gone (a temporary file
-// that the install moved away, a handle closed earlier on the same path), and the operation's own result or error is
-// what reaches the caller. These are the only places where `unused_try_optional` lets a local cleanup failure go.
-// A failure that does leave a file behind is not reported yet: these helpers have no warning handler (issue 253).
+/// Removes what a download created beside its destination (a temporary file, a staging directory, a backup) and reports,
+/// as `local_cleanup_failed`, a removal that failed and left the item in place (issue 253). Built where the operation
+/// starts: a cancellation handler runs on the cancelling thread, whose task-local warning handler is the canceller's.
+///
+/// A warning names the item by the part SMBee generated (`smbee-<UUID>.tmp`), and the error by domain and code: the
+/// directory and the destination's name are the user's paths, which no warning carries.
+struct SMBLocalCleanup: Sendable {
+    struct Failure: Sendable {
+        let reason: SMBWarningReason
+        let detail: String
+    }
 
-func smbRemoveLocalItemIgnoringFailure(at url: URL, fileManager: FileManager = .default) {
-    // swiftlint:disable:next unused_try_optional
-    try? fileManager.removeItem(at: url)
+    private let send: @Sendable (SMBWarningReason, String) -> Void
+    private let removeItem: @Sendable (URL) throws -> Void
+
+    init(warn: @escaping @Sendable (SMBWarningReason, String) -> Void) {
+        send = warn
+        removeItem = SMBDownloadTestSeams.removeLocalItem ?? { try FileManager.default.removeItem(at: $0) }
+    }
+
+    /// For the one-shot APIs, whose session is closed by the time their cleanup runs: reports to the handler their
+    /// sessions take.
+    static func withoutSession() -> SMBLocalCleanup {
+        let handler = SMBClient.resolvedWarningHandler(nil)
+        return SMBLocalCleanup { reason, detail in
+            let message = "\(reason.rawValue) \(detail)"
+            handler?(SMBWarning(reason: reason.rawValue, message: message))
+            if SMBPerfLog.effectiveIsEnabled {
+                SMBPerfLog.line("[warn] \(message)")
+            }
+        }
+    }
+
+    func remove(_ url: URL) {
+        report(removeReportingLater(url))
+    }
+
+    /// For a caller that holds a lock: the handler may call back into it, so it gets the warning after unlocking.
+    func removeReportingLater(_ url: URL) -> Failure? {
+        do {
+            try removeItem(url)
+            return nil
+        } catch {
+            // Already gone (the install moved it, a cancellation removed it): nothing was left behind.
+            var status = stat()
+            guard lstat(url.path, &status) == 0 else { return nil }
+            return failure(.localCleanupFailed, item: url, error: error)
+        }
+    }
+
+    func report(_ failure: Failure?) {
+        guard let failure else { return }
+        send(failure.reason, failure.detail)
+    }
+
+    func report(_ reason: SMBWarningReason, item: URL, error: Error) {
+        report(failure(reason, item: item, error: error))
+    }
+
+    private func failure(_ reason: SMBWarningReason, item: URL, error: Error) -> Failure {
+        let name = item.lastPathComponent
+        let generated = name.range(of: "smbee-", options: .backwards).map { String(name[$0.lowerBound...]) } ?? "unknown"
+        let nsError = error as NSError
+        return Failure(reason: reason, detail: "item=\(generated) error=\(nsError.domain):\(nsError.code)")
+    }
 }
 
+/// Closes a handle whose close failure the caller has nothing to do about: on an error path the temporary file is
+/// removed right after, and a read handle leaves nothing on disk. The only place where `unused_try_optional` lets a
+/// local cleanup failure go.
 func smbCloseIgnoringFailure(_ handle: FileHandle) {
     // swiftlint:disable:next unused_try_optional
     try? handle.close()
@@ -194,7 +278,9 @@ func makeSMBDownloadTemporaryFile(
             do {
                 return (url, try createTemporaryFile(url))
             } catch {
-                smbRemoveLocalItemIgnoringFailure(at: url, fileManager: fileManager)
+                // Test seam only: a partial create that the test made.
+                // swiftlint:disable:next unused_try_optional
+                try? fileManager.removeItem(at: url)
                 throw error
             }
         }
@@ -215,10 +301,10 @@ func makeSMBDownloadTemporaryFile(
     throw SMBCodecError.invalidValue("unable to create unique temporary download file")
 }
 
-/// Removes a download's temporary file at the moment its task is cancelled. The error path's own removal runs only after
-/// the transport teardown it awaits, and `smbcli` exits at most 5 seconds after Ctrl-C whether or not that teardown finished
-/// (issue 173). Once the install has begun the file is left to it: removing it mid-install could lose the destination on
-/// Linux, where `smbReplaceItem` moves the destination aside before moving the download in.
+/// Removes a download's temporary file, once: at the moment its task is cancelled, or on its error path. The error path's
+/// own removal runs only after the transport teardown it awaits, and `smbcli` exits at most 5 seconds after Ctrl-C whether
+/// or not that teardown finished (issue 173). Once the install has begun the file is left to it: removing it mid-install
+/// could lose the destination on Linux, where `smbReplaceItem` moves the destination aside before moving the download in.
 final class SMBDownloadTemporaryFileRemoval: @unchecked Sendable {
     private enum State {
         case writing
@@ -229,17 +315,30 @@ final class SMBDownloadTemporaryFileRemoval: @unchecked Sendable {
     private let lock = NSLock()
     private var state = State.writing
     private let url: URL
+    private let cleanup: SMBLocalCleanup
 
-    init(url: URL) {
+    init(url: URL, cleanup: SMBLocalCleanup) {
         self.url = url
+        self.cleanup = cleanup
     }
 
     func removeOnCancel() {
-        lock.withLock {
-            guard state == .writing else { return }
+        remove(unless: [.removed, .installing])
+    }
+
+    /// The error path, after the install failed or never began. A file the install moved away is already gone.
+    func removeAfterFailure() {
+        remove(unless: [.removed])
+    }
+
+    /// Removes under the lock, so a cancellation never sees the file still there after `removeOnCancel` returned.
+    private func remove(unless skipped: Set<State>) {
+        let failure: SMBLocalCleanup.Failure? = lock.withLock {
+            guard !skipped.contains(state) else { return nil }
             state = .removed
-            smbRemoveLocalItemIgnoringFailure(at: url)
+            return cleanup.removeReportingLater(url)
         }
+        cleanup.report(failure)
     }
 
     /// Throws `CancellationError` when cancellation already removed the file.

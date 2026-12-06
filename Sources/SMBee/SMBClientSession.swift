@@ -1242,16 +1242,15 @@ public actor SMBClientSession {
         if !overwrite && FileManager.default.fileExists(atPath: localFile.path) {
             throw SMBCodecError.invalidValue("local destination already exists")
         }
-        let fileManager = FileManager.default
+        let warningSession = session
+        let cleanup = SMBLocalCleanup { warningSession.warn($0, $1) }
         let temporary = localFile.deletingLastPathComponent()
         let temporaryFile = try makeSMBDownloadTemporaryFile(in: temporary)
         let temporaryURL = temporaryFile.url
-        defer { smbRemoveLocalItemIgnoringFailure(at: temporaryURL, fileManager: fileManager) }
         let handle = temporaryFile.handle
-        defer { smbCloseIgnoringFailure(handle) }
         let sink = SMBDownloadSink(handle: handle)
         let progress = SMBReadStreamProgress()
-        let removal = SMBDownloadTemporaryFileRemoval(url: temporaryURL)
+        let removal = SMBDownloadTemporaryFileRemoval(url: temporaryURL, cleanup: cleanup)
         try await withTaskCancellationHandler {
             do {
                 try await withReadStreamCore(
@@ -1266,7 +1265,7 @@ public actor SMBClientSession {
                 }
             } catch {
                 smbCloseIgnoringFailure(handle)
-                smbRemoveLocalItemIgnoringFailure(at: temporaryURL)
+                removal.removeAfterFailure()
                 SMBDownloadTestSeams.beforeStreamReadErrorProgressFinishForTesting?()
                 await progress.finishProgressNotifications()
                 SMBDownloadTestSeams.beforeStreamReadErrorPropagationForTesting?()
@@ -1277,10 +1276,16 @@ public actor SMBClientSession {
                 try await SMBDownloadTestSeams.beforeDestinationInstall?()
                 try removal.beginInstall()
                 SMBDownloadTestSeams.afterDestinationInstallBegins?()
-                try smbInstallDownloadedItem(temporaryURL, at: localFile, overwrite: overwrite, fileManager: FileManager.default)
+                try smbInstallDownloadedItem(
+                    temporaryURL,
+                    at: localFile,
+                    overwrite: overwrite,
+                    fileManager: FileManager.default,
+                    cleanup: cleanup
+                )
             } catch {
                 smbCloseIgnoringFailure(handle)
-                smbRemoveLocalItemIgnoringFailure(at: temporaryURL)
+                removal.removeAfterFailure()
                 await progress.finishProgressNotifications()
                 throw error
             }

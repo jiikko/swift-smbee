@@ -203,7 +203,7 @@ final class SMBDebugOnlyDeclarationScannerSelfTests: SMBeeTestCase {
         XCTAssertGreaterThan(report.buildOnlyDeclarations.count, 0, report.summary)
     }
 
-    /// Shapes that once read as an unattributed brace, a modifier of the next line's declaration, or an accessor.
+    /// Shapes that look like an unattributed brace, a modifier of the next line's declaration, or an accessor, and are not.
     func testReadsClosuresCasesAndCompilerOnlyAttributesWithoutGuessing() {
         XCTAssertEqual(violations("""
         |struct Box {

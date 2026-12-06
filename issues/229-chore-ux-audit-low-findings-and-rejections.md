@@ -15,7 +15,7 @@ ux 監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture-re
 | medium-1 (表に無い status)・割れた点 4 | [223](223-bug-unmapped-ntstatus-reported-as-unsupported.md) |
 | medium-2 (URL の誤り)・medium-3 (`--verify`)・medium-10 (分類が散っている)・low-10 (表示のテストが無い)・割れた点 5 | [224](224-bug-smbcli-url-errors-exit-1-and-verify-mismatch-exits-2.md) |
 | medium-4・medium-8 (`--resume`)・割れた点 3 | [225](225-bug-recursive-resume-overwrites-despite-no-overwrite.md) |
-| medium-5 (上書きの向きと名前) | [226](226-ux-overwrite-default-and-flag-names-differ-by-entry.md) |
+| medium-5 (上書きの向きと名前) | [226](done/226-ux-overwrite-default-and-flag-names-differ-by-entry.md) |
 | medium-6 (進捗の行) | [227](227-ux-smbcli-progress-line-mixes-with-error-and-json-output.md) |
 | medium-9 (user の無い URL)・medium-11 の環境の部分 | [228](228-ux-smbcli-url-without-user-silently-anonymous.md) |
 | medium-7・low-1〜8 | この issue の記録 1〜9 |
@@ -90,3 +90,4 @@ ux 監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture-re
 - [x] 記録 (2026-12-05)
 - 重なる候補のうち、1 ファイルの `--dry-run` は 156、share の root の再帰の削除は 157 で解消 (2026-12-05)
 - 2026-12-06: 173 は done (smbcli の Ctrl-C で転送を取り消し、一時ファイルを片付けて SIGINT で終わる)。この issue の残りは継続
+- 2026-12-06: medium-5 (上書きの向きと名前) は 226 で解消

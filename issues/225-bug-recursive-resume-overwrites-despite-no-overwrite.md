@@ -38,7 +38,7 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。ライブラリの DocC に�
 
 ## 関連
 
-- [226-ux-overwrite-default-and-flag-names-differ-by-entry.md](226-ux-overwrite-default-and-flag-names-differ-by-entry.md): 上書きの省略時の向きと名前
+- [226-ux-overwrite-default-and-flag-names-differ-by-entry.md](done/226-ux-overwrite-default-and-flag-names-differ-by-entry.md): 上書きの省略時の向きと名前
 - [163-chore-entry-parity-audit-low-findings-and-rejections.md](163-chore-entry-parity-audit-low-findings-and-rejections.md): `--no-overwrite` の意味が `get`・`put` と `mget`・`mput` で違う件
 - [done/093-cli-json-recursive-output.md](done/093-cli-json-recursive-output.md)
 
@@ -52,3 +52,4 @@ P1 は無し。P2 2 件を反映した: download の側の DocC にも同じ文�
 - [ ] CLI の検査と help
 - [ ] ライブラリで断るかの決定 (ユーザー判断)
 - [ ] 組み合わせの表のテスト
+- 2026-12-06: 226 は done (CLI の `get`・`put`・`cp`・`mv` に `--replace` / `--no-replace`、ライブラリの rename は `overwrite:`)。`--resume` が `--no-replace` より先に効く組み合わせの扱いはこの issue で継続

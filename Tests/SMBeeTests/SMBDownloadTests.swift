@@ -36,6 +36,47 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertFalse(FileManager.default.fileExists(atPath: second.url.path))
     }
 
+    func testReplacementBackupNameIsUniquePerCallAndNamesTheDestination() {
+        let destination = URL(fileURLWithPath: "/tmp/smbee-dir/report.txt")
+        let first = smbReplacementBackupURL(for: destination)
+        let second = smbReplacementBackupURL(for: destination)
+        XCTAssertNotEqual(first, second)
+        for backup in [first, second] {
+            XCTAssertEqual(backup.deletingLastPathComponent().path, "/tmp/smbee-dir")
+            XCTAssertTrue(backup.lastPathComponent.hasPrefix(".report.txt.smbee-backup-"), backup.lastPathComponent)
+            XCTAssertNotNil(UUID(uuidString: String(backup.lastPathComponent.dropFirst(".report.txt.smbee-backup-".count))))
+        }
+    }
+
+    func testReplacingFilesInOneDirectoryAtTheSameTimeLeavesEveryNewContentAndNoBackup() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let count = 16
+        for index in 0..<count {
+            try Data("old-\(index)".utf8).write(to: directory.appendingPathComponent("file-\(index)"))
+            try Data("new-\(index)".utf8).write(to: directory.appendingPathComponent("incoming-\(index)"))
+        }
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for index in 0..<count {
+                group.addTask {
+                    try smbReplaceItem(
+                        at: directory.appendingPathComponent("file-\(index)"),
+                        with: directory.appendingPathComponent("incoming-\(index)"),
+                        fileManager: FileManager()
+                    )
+                }
+            }
+            try await group.waitForAll()
+        }
+        for index in 0..<count {
+            XCTAssertEqual(try Data(contentsOf: directory.appendingPathComponent("file-\(index)")), Data("new-\(index)".utf8))
+        }
+        let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        XCTAssertEqual(names.filter { $0.contains("smbee-backup") }, [])
+        XCTAssertEqual(names.count, count)
+    }
+
     func testDownloadTemporaryFileHonorsUmaskLikeFileManagerCreateFile() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

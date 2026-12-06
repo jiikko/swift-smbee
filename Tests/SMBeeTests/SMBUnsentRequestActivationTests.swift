@@ -2791,7 +2791,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             let pending = await session.wirePendingRecordCountForTesting()
             let credits = await session.creditBalanceForTesting()
             let requestSentCount = await session.requestSentCountForTesting()
-            XCTAssertTrue(closed, "full-send at (lateness) must lose to softAt")
+            XCTAssertTrue(closed, "full-send at \(lateness) must lose to softAt")
             XCTAssertEqual(pending, 0)
             XCTAssertEqual(requestSentCount, 0, "terminal is observed from the close event, never the sent-count waiter")
             XCTAssertEqual(credits, 0, "a committed cleanup charge is never refunded")

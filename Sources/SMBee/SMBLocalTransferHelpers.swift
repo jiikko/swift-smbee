@@ -142,8 +142,7 @@ func smbReplaceItem(at destination: URL, with source: URL, fileManager: FileMana
 #if canImport(Darwin)
     _ = try fileManager.replaceItemAt(destination, withItemAt: source)
 #else
-    let backup = destination.deletingLastPathComponent()
-        .appendingPathComponent(".(destination.lastPathComponent).smbee-backup-(UUID().uuidString)")
+    let backup = smbReplacementBackupURL(for: destination)
     let hadDestination = fileManager.fileExists(atPath: destination.path)
     if hadDestination { try fileManager.moveItem(at: destination, to: backup) }
     do {
@@ -159,6 +158,13 @@ func smbReplaceItem(at destination: URL, with source: URL, fileManager: FileMana
         throw error
     }
 #endif
+}
+
+/// Where `smbReplaceItem` moves `destination` aside on Linux. Unique per call, so replacements running at the same time in
+/// one directory, or a backup left by an earlier failed restore, do not make the move aside fail (issue 149).
+func smbReplacementBackupURL(for destination: URL) -> URL {
+    destination.deletingLastPathComponent()
+        .appendingPathComponent(".\(destination.lastPathComponent).smbee-backup-\(UUID().uuidString)")
 }
 
 // Local cleanup whose failure the caller has nothing to do about: the item is often already gone (a temporary file

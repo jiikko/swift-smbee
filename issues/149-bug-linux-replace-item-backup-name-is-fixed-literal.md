@@ -37,7 +37,27 @@ swift-corelibs-foundation の `moveItem` が、既に在る宛先で失敗する
 
 wire は変わらないので smoke は要らない。
 
+## 対応 (2026-12-06。253 の前提として 253 の作業の中で直した)
+
+- backup の名前を `smbReplacementBackupURL(for:)` (`Sources/SMBee/SMBLocalTransferHelpers.swift`) に出し、`".\(destination.lastPathComponent).smbee-backup-\(UUID().uuidString)"` に直した。
+  関数は `#if` の外に置き、macOS の `make test` からも呼べるようにした
+- テスト (`SMBDownloadTests`):
+  - `testReplacementBackupNameIsUniquePerCallAndNamesTheDestination`: 同じ宛先で 2 回呼ぶと名前が違い、どちらも `.<宛先の名前>.smbee-backup-<UUID>` の形
+  - `testReplacingFilesInOneDirectoryAtTheSameTimeLeavesEveryNewContentAndNoBackup`: 同じ dir の 16 個のファイルを並行に置き換え、全部が新しい中身になり、`smbee-backup` を含む名前が残らない (Linux で `#else` の枝を通る。macOS は `replaceItemAt`)
+- 変異 (mutate-verify、Linux container): 補間のバックスラッシュを 2 つとも外すと、上の 2 本が赤 (1 本目は名前が等しい・形が違う、2 本目は `moveItem` が `NSCocoaErrorDomain Code=516` / `POSIXError 17 File exists` で失敗)。他のテストは落ちなかった
+- 未確認だった「swift-corelibs-foundation の `moveItem` が既に在る宛先で失敗するか上書きするか」は、上の変異で失敗する (EEXIST) と分かった。発火条件 1・2 は本文どおり「失敗」だった
+
+### 同じ形の grep (補間のつもりの `(…)`)
+
+`Sources` と `Tests` の文字列リテラルの中で、バックスラッシュの付かない `(識別子)` を python で数えた (94 件)。ほとんどは `\(f(x))` の中の関数呼び出しと、文の中の括弧書き (`connect (timeout)`・`setsockopt(TCP_NODELAY)`) で誤検出。
+補間の書き損じは Tests の 2 か所で、どちらも assert の文: `SMBUnsentRequestActivationTests` の `"full-send at (lateness) must lose to softAt"` と、`SMBeeTestSupport.waitForOutboundFrameCount` の `"outbound frame count (expectedCount)"`。直した (`SMBeeWireCharacterizationTests` の同じ文は既に補間していた)。
+
+### lint の custom rule は足さない
+
+正規表現 1 本では、関数呼び出しの括弧・文の中の括弧書きと区別できない (上の 94 件のうち書き損じは 2 件。数えたのは `smbReplaceItem` を直した後)。SwiftSyntax で文字列リテラルの中の `(識別子)` を拾い、その名前が囲む scope で解決できるかまで見ないと誤検出が残る。
+今回の書き損じは「名前が毎回同じになる」という挙動の差で、上のテスト (名前が呼ぶたびに違う) が止める。再提起の条件: 同じ書き損じが本番の挙動の差で 2 回目に見つかったとき。
+
 ## 進捗
 
-- [ ] 修正と Linux の unit
-- [ ] 同じ形の grep と lint の検討
+- [x] 修正と Linux の unit (変異で赤を確認)
+- [x] 同じ形の grep と lint の検討 (lint は見送り。理由は上)

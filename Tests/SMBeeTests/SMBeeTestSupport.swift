@@ -2489,7 +2489,7 @@ extension SMBeeTestHelpers {
 
     func waitForOutboundFrameCount(_ expectedCount: Int, transport: ControlledReceiveTransport) async throws {
         let eventClock = ManualSMBSleeper()
-        try await awaitWithTimeout("outbound frame count (expectedCount)") {
+        try await awaitWithTimeout("outbound frame count \(expectedCount)") {
             try await transport.waitForOutboundFrameCount(
                 atLeast: expectedCount,
                 timeout: .seconds(1),

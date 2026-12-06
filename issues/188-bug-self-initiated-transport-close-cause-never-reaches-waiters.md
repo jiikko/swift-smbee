@@ -129,6 +129,12 @@ watch の autoReconnect が再接続せずに止まり、one-shot の経路の s
 - Samba に対する E2E (`SMBeeE2ETests`): smb302-encrypted-required が 22 件中 skip 3・失敗 0、smb311-signing-required が 22 件中 skip 9・失敗 0。
   `make smoke` はこの Mac で動かないので、この 2 つのプロファイルで代えた
 - 実装をわざと壊す確かめ 7 本 (上の「テスト」) は、2 周目のレビューの文書とテストの直しの前に回した。直しは文書・コメントと、テストの assert を足しただけ
+- push の後 (2026-12-06): dece707 は CI の Performance の Release のテストの build で落ちた。
+  `testWireDrainDeadlineReportsThatTheSessionClosedTheWire` が `#if DEBUG` の中だけにある `beginWireDrainTerminalizationForTesting` を
+  guard 無しで呼んでいた (`make test`・Test・E2E は debug で build するので緑)。3c0701a (test(warning): wire drain のテストを #if DEBUG で囲む)
+  で直し、`bin/ci/verify-agent-push 3c0701a…` は rc=0 (Test・E2E・Performance・Issues が成功)
+- 再発防止: repo の CLAUDE.md と docs/testing.md「Performance はテストを Release で build する」に書いた
+  (docs: テストが #if DEBUG の中の関数を呼ぶなら囲む)。push の前に機械で止める検査は [255](255-ci-debug-only-symbols-referenced-outside-debug.md) で決める
 
 ## 残り
 

@@ -134,7 +134,7 @@ watch の autoReconnect が再接続せずに止まり、one-shot の経路の s
   guard 無しで呼んでいた (`make test`・Test・E2E は debug で build するので緑)。3c0701a (test(warning): wire drain のテストを #if DEBUG で囲む)
   で直し、`bin/ci/verify-agent-push 3c0701a…` は rc=0 (Test・E2E・Performance・Issues が成功)
 - 再発防止: repo の CLAUDE.md と docs/testing.md「Performance はテストを Release で build する」に書いた
-  (docs: テストが #if DEBUG の中の関数を呼ぶなら囲む)。push の前に機械で止める検査は [255](../255-ci-debug-only-symbols-referenced-outside-debug.md) で決める
+  (docs: テストが #if DEBUG の中の関数を呼ぶなら囲む)。push の前に機械で止める検査は [255](255-ci-debug-only-symbols-referenced-outside-debug.md) で決める
 
 ## 残り
 

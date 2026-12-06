@@ -1,7 +1,7 @@
 # 255 (ci): `#if DEBUG` の中だけにある名前を DEBUG の外から参照する所を push の前に見つける
 
 起票日: 2026-12-06
-関連: [188](done/188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [106](done/106-feat-unsent-request-retirement-primitive.md), [186](186-chore-dead-code-audit-low-findings-and-rejections.md), [119](done/119-refactor-split-smbclient-and-test-monoliths.md), [100](done/100-retro-098-091-097-2026-09-30.md), [101](done/101-retro-075-2026-10-01.md)
+関連: [188](188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [106](106-feat-unsent-request-retirement-primitive.md), [186](../186-chore-dead-code-audit-low-findings-and-rejections.md), [119](119-refactor-split-smbclient-and-test-monoliths.md), [100](100-retro-098-091-097-2026-09-30.md), [101](101-retro-075-2026-10-01.md)
 
 ## 概要
 
@@ -285,5 +285,7 @@ accessor の `get throws` と、後ろが `}` の `set` も見るようにした
 
 - [x] D の設計・実装・文書 (fix(test): debug でだけ在る宣言を Sources から無くし、Tests の #if DEBUG を禁じて検査で止める (issue 255))
 - [x] opus の敵対的レビュー 5 周 (設計 1・実装 4)
-- [ ] push の後の verify-agent-push
+- [x] push の後の verify-agent-push: 4835ca9 (fix(test) の後に refresh-on-session のコメントの直しを積んだ tip) で rc=0。Test・E2E・
+  Performance・Issues が success、Performance の regression gate は PASS (https://github.com/jiikko/swift-smbee/actions/runs/47636457197)。
+  7d3dfa7 単独の verify は、コメントの直しを積むために途中で止めた (後の push が run を取り消すため)
 - 残り: なし。186 の案 (a) は 186 で扱う

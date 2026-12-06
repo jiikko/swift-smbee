@@ -60,6 +60,9 @@
 8. **`setSigningKey` / `setEncryptionKeys` (`SMBSessionCrypto.swift`) は、本番の入口 `installSessionKeys` を通らないテスト用の setter** (Sources で呼ぶのは
    `install…ForTesting` の 3 つ。Tests も `setEncryptionKeys` を 2 か所で直接呼ぶので、改名するとそこも変わる)。条件: 121 のときに名前へ `ForTesting` を付ける。**`#if DEBUG` で囲む案は採らない**: `installPerformanceSigningStateForTesting` を使う性能のテストには
    `swift test -c release` で走る経路 (`SMBeePerformanceRegressionTests` を回す `bin/ci/resource-performance-container`。`performance.yml` から呼ばれる) があり、release のテストの build から setter が消えて compile できなくなる
+   - 255 で継続 (2026-12-06): 255 は「`Sources` の private でない宣言は `#if DEBUG` の外に置き、本体だけを `#if DEBUG` に入れる」を
+     規則にし、`SMBDebugOnlyDeclarationTests` が違反を止める。この項の「`#if DEBUG` で囲む案は採らない」と同じ向きで、囲むと検査が落ちる。
+     改名 (`ForTesting` を付ける) はこの項に残る
 9. **`SMBCreditWindow.reset(initialCredits:)` は Sources からの呼び出しが無く、テストの 2 か所だけが呼ぶ。AESCMAC の `authenticationCode` の `#else` の枝は、対応する platform
    (macOS の CommonCrypto・Linux の CryptoExtras) のどちらでも compile されない** (支援する platform での話。Android・Windows なら唯一の枝になるが、今はどちらも build できない見込み)。`reset` は中身が本物の reset なので `ForTesting` への改名は合わない。
    `reset` は done/049 (a74f08f) で再接続のために入り、本番の呼び出しは b809c9b で消えた。条件: 本番で使う予定が無ければ消す。消すなら、done/049 の不変条件が「`connect()` は 1 回しか通らない」ことで満たされていると書く。`#else` の枝は消し、`pureSwiftAuthenticationCode` (テストが 2 か所で使う) の直上に「テストの oracle」と書く

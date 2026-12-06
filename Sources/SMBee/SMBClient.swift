@@ -470,6 +470,9 @@ actor SMBSession {
     private var receivedPacketDispatchCountForTestingStorage = 0
     private var lastFinalAcceptanceForTestingStorage: ContinuousClock.Instant?
     private var wireFailure: Error?
+    /// Set once the session warned that it ended its wire (`session_closed_on_fault`, `cleanup_ledger_limit`), so a
+    /// keepalive ECHO that failed on that end does not warn again.
+    private var wireEndReported = false
     private var creditGrantAfterAwaitHookForTesting: (@Sendable () async -> Void)?
     private let cleanupTimeout: Duration
     private let requestTimeout: Duration?
@@ -2061,6 +2064,7 @@ actor SMBSession {
     private func closeTransportAtCleanupLedgerLimit() {
         let error = SMBCodecError.invalidValue("SMB cleanup ledger limit exceeded")
         warn(.cleanupLedgerLimit, "unresolved_closes=\(retirementLedger.cleanupAttemptCount)", error: error)
+        wireEndReported = true
         closeTransport(cause: "cleanup_ledger_limit", diagnosticError: error)
     }
 
@@ -2078,9 +2082,15 @@ actor SMBSession {
 
     /// Makes the lifecycle terminal synchronously. Callers either join themselves
     /// (`closeTransportAndWait`, the drain terminalizers) or go through `closeTransport`.
+    /// `onFault`: the session ends the wire on a fault it found itself (a request timeout, a send failure, a drain
+    /// deadline), not because a caller asked (`close()`, a failed connect or operation, a reconnect), so the operations
+    /// that wait on the wire learn of the fault only through what this close gives them.
     @discardableResult
-    private func terminateTransportWithoutJoin(cause: String, diagnosticError: Error?) -> Bool {
+    private func terminateTransportWithoutJoin(cause: String, diagnosticError: Error?, onFault: Bool = false) -> Bool {
         guard !readerLifecycle.isTerminal else { return false }
+        // Read before the `failWire` below records `connectionClosed`: with no earlier fault the waiters get that,
+        // not the cause.
+        let waitersGetTheCause = wireFailure != nil
         if SMBPerfLog.effectiveIsEnabled {
             let diagnostic = diagnosticError.map(Self.diagnosticError) ?? "none"
             SMBPerfLog.line("[wire] close_transport session=\(diagnosticSessionId) cause=\(cause) error=\(diagnostic)")
@@ -2095,19 +2105,34 @@ actor SMBSession {
         for task in tasks { task.cancel() }
         for task in readerTasks.values { task.cancel() }
         transport.close()
+        // The waiters get `connectionClosed` here, not `diagnosticError` (issue 188): a `timedOut` would read as the
+        // waiter's own request running out of time, and an `invalidValue` or a `CancellationError` would stop a watch's
+        // reconnect and smbcli's exit code 5. The cause goes to `session_closed_on_fault` below.
         failWire(error: SMBTransportError.connectionClosed, recordFirstFault: false)
-        let terminalError = wireFailure ?? diagnosticError ?? SMBTransportError.connectionClosed
+        let terminalError = wireFailure ?? SMBTransportError.connectionClosed
         markReadTransfersTerminalClose(terminalError)
         markWriteTransfersTerminalClose(terminalError)
         transitionCleanupLedger(nil, .terminal)
+        if onFault, !waitersGetTheCause, let diagnosticError {
+            reportFaultClose(cause: cause, error: diagnosticError)
+        }
         return true
+    }
+
+    private func reportFaultClose(cause: String, error: Error) {
+        // Nothing to add for `connectionClosed` / `socketFailure`, which say what the waiters' `connectionClosed` says,
+        // or for a cancellation, which its caller already knows (a Ctrl-C would otherwise end in a warning). A reset that
+        // the transport reports as something else, such as a raw `NWError` (issue 148), is reported.
+        guard !error.isExpectedDuringCleanup else { return }
+        wireEndReported = true
+        warn(.sessionClosedOnFault, "cause=\(cause)", error: error)
     }
 
     /// Explicit teardown observes the owned reader, send operations, CANCEL operations and
     /// credit drain. Fault paths remain synchronous so a reader never joins its own Task.
-    func closeTransportAndWait(cause: String = "unspecified", diagnosticError: Error? = nil) async {
+    func closeTransportAndWait(cause: String = "unspecified", diagnosticError: Error? = nil, onFault: Bool = false) async {
         sessionExecutor.recordExecutionContextForTesting(.closeJoin)
-        terminateTransportWithoutJoin(cause: cause, diagnosticError: diagnosticError)
+        terminateTransportWithoutJoin(cause: cause, diagnosticError: diagnosticError, onFault: onFault)
         let requestTimerTasks = Array(activePostAuthRequestRecords.values).flatMap { record in
             [record.cleanupTimeoutTask, record.wireDrainTask].compactMap { $0 }
         }
@@ -4148,7 +4173,7 @@ actor SMBSession {
     /// Fault owners close synchronously, then hand the join to a distinct task so they never
     /// await a snapshot that can contain the reader/sender/send owner which found the fault.
     private func beginSessionFaultTerminalization(cause: String, error: Error) {
-        terminateTransportWithoutJoin(cause: cause, diagnosticError: error)
+        terminateTransportWithoutJoin(cause: cause, diagnosticError: error, onFault: true)
         scheduleTerminalJoin(cause: cause, diagnosticError: error)
     }
 
@@ -4797,7 +4822,7 @@ actor SMBSession {
            let identity = activePostAuthRequestRecords.first(where: { $0.value.wireDrainTimerIdentity == timerIdentity })?.key {
             updateActivePostAuthRecord(identity) { $0.wire = .sessionTerminal }
         }
-        terminateTransportWithoutJoin(cause: cause, diagnosticError: error)
+        terminateTransportWithoutJoin(cause: cause, diagnosticError: error, onFault: true)
         scheduleTerminalJoin(cause: cause, diagnosticError: error) { [self] in
             await finishWireDrainTerminalization(timerTask: timerTask, timerIdentity: timerIdentity)
         }
@@ -5324,7 +5349,7 @@ actor SMBSession {
             failPendingResponse(messageId: messageId, error: responseError)
             if !isCancellation || isTransferSend {
                 let cause = isTransferSend ? "transfer_send_failure" : "send_failure"
-                closeTransport(cause: cause, diagnosticError: error)
+                beginSessionFaultTerminalization(cause: cause, error: error)
             }
         }
     }
@@ -8144,8 +8169,18 @@ actor SMBSession {
     /// was gone before the request, or the error is a cancellation or a lost connection. A request that is in flight
     /// when the wire fails gets the wire's first fault and still warns (CLOSE is spared: a pending CLOSE makes the
     /// reader end the wire with `connectionClosed`).
+    /// A cleanup request that timed out itself still warns, though the session also warned that the timeout ended the
+    /// wire (`session_closed_on_fault`): this warning carries the request's own reason and detail (the file of a CLOSE or
+    /// an UNLOCK).
     nonisolated func warnRequestFailure(_ reason: SMBWarningReason, _ detail: String = "", error: Error, wireWasLive: Bool) {
         guard wireWasLive, !error.isExpectedDuringCleanup else { return }
+        warn(reason, detail, error: error)
+    }
+
+    /// The keepalive's warning, unless the session already warned that it ended its wire (issue 188): the ECHO failed on
+    /// that end (it timed out, or the cleanup ledger limit cut it), and that warning carries the error with the cause.
+    func warnUnlessWireEndReported(_ reason: SMBWarningReason, _ detail: String = "", error: Error) {
+        guard !wireEndReported else { return }
         warn(reason, detail, error: error)
     }
 
@@ -10109,7 +10144,8 @@ extension SMBSession {
             )
             await closeTransportAndWait(
                 cause: "read_transfer_drain_timeout",
-                diagnosticError: SMBTransportError.timedOut
+                diagnosticError: SMBTransportError.timedOut,
+                onFault: true
             )
         }
 
@@ -10739,7 +10775,7 @@ extension SMBSession {
     /// still be suspended in a user callback, while this separate task joins the wire owners
     /// and reclaims the session's active request records.
     private func beginTransferDrainTerminalization(cause: String, error: Error) {
-        terminateTransportWithoutJoin(cause: cause, diagnosticError: error)
+        terminateTransportWithoutJoin(cause: cause, diagnosticError: error, onFault: true)
         scheduleTerminalJoin(cause: cause, diagnosticError: error)
     }
 
@@ -10759,7 +10795,8 @@ extension SMBSession {
             )
             await closeTransportAndWait(
                 cause: "write_transfer_drain_timeout",
-                diagnosticError: SMBTransportError.timedOut
+                diagnosticError: SMBTransportError.timedOut,
+                onFault: true
             )
         }
         if state.window.terminallyClosed {

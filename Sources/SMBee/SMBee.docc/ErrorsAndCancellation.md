@@ -71,8 +71,8 @@ do {
 Some failures do not reach the caller as an error: the operation already has its own result, and the failure
 happened while cleaning up behind it, or the session dropped its own connection. A CLOSE or UNLOCK, or the
 TREE_DISCONNECT and LOGOFF that end a session, that the server refuses or that times out, an LSA policy handle that does not close, an upload's cleanup of
-its remote temporary file or of the destination it created, a keepalive ECHO that fails, a cleanup ledger that fills up, or a graceful close that runs
-out of time. These go to an ``SMBWarningHandler`` as ``SMBWarning`` values.
+its remote temporary file or of the destination it created, a keepalive ECHO that fails, a cleanup ledger that fills up, a graceful close that runs
+out of time, or a session that closes its connection on a fault it found itself (`session_closed_on_fault`). These go to an ``SMBWarningHandler`` as ``SMBWarning`` values.
 
 Pass the handler to `connect` (or `connectFollowingDFS`), or wrap one-shot calls in
 ``SMBClient/withWarningHandler(_:isolation:operation:)``:
@@ -95,7 +95,16 @@ the connection was up that then fails with the connection's first fault (a recei
 verify) still warns, so one lost connection can show up both as an error and as a warning. An upload's cleanup
 reports each step that did not go as planned, whatever the error, because what it leaves stays on the server. A
 keepalive ECHO reaches no caller's operation, so it warns on any failure but a cancellation, unless the connection was
-already gone before the ECHO. Failures in the socket transport itself (setting `TCP_NODELAY`), in local file cleanup
+already gone before the ECHO or the session reported the fault that ended it (below).
+
+When the session closes its connection on a fault it found itself (a request that timed out, a send that failed, a
+drain or cleanup deadline that passed, a receive that failed while a CLOSE was pending) and the operations waiting on
+it get ``SMBTransportError/connectionClosed`` instead of the cause (the timed-out request alone gets
+``SMBTransportError/timedOut``), the cause is reported once as `session_closed_on_fault`, with the error. Nothing is
+reported when the waiters get the fault as their own error (an ordinary receive failure), or when the error is
+``SMBTransportError/connectionClosed``, ``SMBTransportError/socketFailure(_:)`` or a cancellation. A keepalive ECHO
+that failed on that fault does not warn again. A cleanup request that timed out itself also warns, with its own reason
+and detail; one that was only waiting gets ``SMBTransportError/connectionClosed`` and stays quiet. Failures in the socket transport itself (setting `TCP_NODELAY`), in local file cleanup
 (removing a download's temporary file), and in disconnecting the tree that a `withTree` body or
 ``SMBClientTreeSession`` opened are not reported yet.
 

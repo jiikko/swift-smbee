@@ -109,15 +109,12 @@ final class SMBWarningTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server", share: "share", credential: .anonymous, makeTransport: { transport }, warningHandler: recorder.record
         )
         try await session.startKeepAlive(interval: .milliseconds(1))
-        try await awaitWithTimeout("the keepalive warning") {
-            while recorder.warnings.isEmpty {
-                try Task.checkCancellation()
-                await Task.yield()
-            }
-        }
+        let startedKeepAlive = await session.keepAliveTaskForTesting()
+        let keepAlive = try XCTUnwrap(startedKeepAlive)
+        try await awaitWithTimeout("the keepalive ends after its failed ECHO") { await keepAlive.value }
         await session.close()
 
-        XCTAssertEqual(recorder.warnings.first?.reason, "keepalive_failed")
+        XCTAssertEqual(recorder.warnings.map(\.reason), ["keepalive_failed"])
     }
 
     /// No caller's operation sees a failed ECHO, so a connection lost while the wire was live warns, unlike a cleanup.
@@ -268,6 +265,212 @@ final class SMBWarningTests: SMBeeTestCase, SMBeeTestHelpers {
         await after.closeTransport(cause: "test_cleanup")
     }
 
+    /// A request timeout ends the wire, and the other requests get `connectionClosed` (issue 188): the warning is the one
+    /// place the timeout shows for them.
+    func testRequestTimeoutReportsOnceThatTheSessionClosedTheWire() async throws {
+        let recorder = WarningRecorder()
+        let transport = ControlledReceiveTransport()
+        let sleeper = RequestTimeoutSleeperGate()
+        let clock = SMBActivationTestClock()
+        let session = timedSession(transport: transport, sleeper: sleeper, clock: clock, recorder: recorder)
+        defer { sleeper.reset() }
+        let requests = (0..<2).map { offset in
+            Task { try await session.readChunk(treeId: Self.treeId, fileId: Self.fileId, offset: UInt64(offset), length: 1) }
+        }
+        defer { requests.forEach { $0.cancel() } }
+        try await waitForOutboundFrameCount(2, transport: transport)
+        try await awaitWithTimeout("both READ timeouts installed") {
+            await session.waitForRequestSentCountForTesting(atLeast: 2)
+            try await sleeper.waitUntilCallCount(atLeast: 2)
+        }
+
+        clock.advance(by: .milliseconds(300), resumeDueSleeps: false)
+        sleeper.fireNext()
+        var errors: [SMBTransportError] = []
+        for request in requests {
+            do {
+                _ = try await awaitWithTimeout("a READ ends") { try await request.value }
+                XCTFail("a READ completed")
+            } catch let error as SMBTransportError {
+                errors.append(error)
+            }
+        }
+        await session.closeTransportAndWait(cause: "test_close")
+
+        XCTAssertEqual(errors.sorted { "\($0)" < "\($1)" }, [.connectionClosed, .timedOut])
+        XCTAssertEqual(recorder.warnings.map(\.reason), ["session_closed_on_fault"])
+        let message = try XCTUnwrap(recorder.warnings.first?.message)
+        XCTAssertTrue(message.contains("cause=request_timeout"), message)
+        XCTAssertTrue(message.contains("SMBTransportError: timedOut"), message)
+    }
+
+    /// A keepalive ECHO that times out ends the wire: the session's warning says so, and the keepalive's own
+    /// `keepalive_failed` would only repeat it.
+    func testKeepaliveEchoTimeoutReportsOnlyThatTheSessionClosedTheWire() async throws {
+        let recorder = WarningRecorder()
+        let transport = ControlledReceiveTransport()
+        let sleeper = RequestTimeoutSleeperGate()
+        let clock = SMBActivationTestClock()
+        let client = SMBClientSession(
+            session: timedSession(transport: transport, sleeper: sleeper, clock: clock, recorder: recorder),
+            treeId: Self.treeId
+        )
+        defer { sleeper.reset() }
+        try await client.startKeepAlive(interval: .milliseconds(1))
+        let startedKeepAlive = await client.keepAliveTaskForTesting()
+        let keepAlive = try XCTUnwrap(startedKeepAlive)
+        try await waitForOutboundFrameCount(1, transport: transport)
+        try await awaitWithTimeout("the ECHO timeout installed") { try await sleeper.waitUntilCallCount(atLeast: 1) }
+
+        clock.advance(by: .milliseconds(300), resumeDueSleeps: false)
+        sleeper.fireNext()
+        // The loop ends on its own only through the failed ECHO; `close()` would cancel it before the ECHO fails.
+        try await awaitWithTimeout("the keepalive ends after its failed ECHO") { await keepAlive.value }
+        await client.close()
+
+        XCTAssertEqual(recorder.warnings.map(\.reason), ["session_closed_on_fault"])
+        let message = try XCTUnwrap(recorder.warnings.first?.message)
+        XCTAssertTrue(message.contains("cause=request_timeout"), message)
+        XCTAssertTrue(message.contains("SMBTransportError: timedOut"), message)
+    }
+
+    /// A cleanup request that times out ends the wire like any other request, and still warns on its own: its warning
+    /// names the file whose lock may be left, which `session_closed_on_fault` does not.
+    func testCleanupUnlockThatTimesOutWarnsBesideTheSessionClose() async throws {
+        let recorder = WarningRecorder()
+        let transport = ControlledReceiveTransport()
+        let sleeper = RequestTimeoutSleeperGate()
+        let clock = SMBActivationTestClock()
+        let session = timedSession(transport: transport, sleeper: sleeper, clock: clock, recorder: recorder)
+        defer { sleeper.reset() }
+        let treeId = Self.treeId, fileId = Self.fileId
+        let unlock = Task { [session] in await session.bestEffortUnlock(treeId: treeId, fileId: fileId, offset: 0, length: 1) }
+        defer { unlock.cancel() }
+        try await waitForOutboundFrameCount(1, transport: transport)
+        try await awaitWithTimeout("the UNLOCK timeout installed") { try await sleeper.waitUntilCallCount(atLeast: 1) }
+
+        clock.advance(by: .milliseconds(300), resumeDueSleeps: false)
+        sleeper.fireNext()
+        try await awaitWithTimeout("the UNLOCK ends") { await unlock.value }
+        await session.closeTransportAndWait(cause: "test_close")
+
+        XCTAssertEqual(recorder.warnings.map(\.reason), ["session_closed_on_fault", "unlock_failed"])
+        let message = try XCTUnwrap(recorder.warnings.first?.message)
+        XCTAssertTrue(message.contains("cause=request_timeout"), message)
+    }
+
+    /// A drain deadline ends the wire without a request of its own to fail: the warning is the only place it shows.
+    func testWireDrainDeadlineReportsThatTheSessionClosedTheWire() async throws {
+        let recorder = WarningRecorder()
+        let transport = ControlledReceiveTransport()
+        let sleeper = RequestTimeoutSleeperGate()
+        let session = timedSession(transport: transport, sleeper: sleeper, clock: SMBActivationTestClock(), recorder: recorder)
+        defer { sleeper.reset() }
+        let treeId = Self.treeId, fileId = Self.fileId
+        let request = Task { [session] in try await session.readChunk(treeId: treeId, fileId: fileId, offset: 0, length: 1) }
+        defer { request.cancel() }
+        try await waitForOutboundFrameCount(1, transport: transport)
+
+        await session.beginWireDrainTerminalizationForTesting()
+        let result = try await awaitWithTimeout("the READ ends") { await request.result }
+        guard case .failure(let error) = result else { return XCTFail("the READ completed") }
+        XCTAssertEqual(error as? SMBTransportError, .connectionClosed)
+        await session.closeTransportAndWait(cause: "test_close")
+
+        XCTAssertEqual(recorder.warnings.map(\.reason), ["session_closed_on_fault"])
+        let message = try XCTUnwrap(recorder.warnings.first?.message)
+        XCTAssertTrue(message.contains("cause=test_wire_drain_terminalization"), message)
+    }
+
+    /// A send that fails with something other than a lost connection ends the wire with a cause the other requests do
+    /// not get; it warns once, and the keepalive does not warn again.
+    func testKeepaliveEchoSendTimeoutReportsOnlyThatTheSessionClosedTheWire() async throws {
+        let recorder = WarningRecorder()
+        let transport = EchoSendFailingTransport(SMBValidateNegotiateScriptTransport(
+            inbound: try framed(authenticatedTreeResponses(credential: .anonymous)),
+            credential: .anonymous
+        ), error: SMBTransportError.timedOut)
+        let session = try await SMBClient.connect(
+            host: "server", share: "share", credential: .anonymous, makeTransport: { transport }, warningHandler: recorder.record
+        )
+        try await session.startKeepAlive(interval: .milliseconds(1))
+        let startedKeepAlive = await session.keepAliveTaskForTesting()
+        let keepAlive = try XCTUnwrap(startedKeepAlive)
+        try await awaitWithTimeout("the keepalive ends after its failed ECHO") { await keepAlive.value }
+        await session.close()
+
+        XCTAssertEqual(recorder.warnings.map(\.reason), ["session_closed_on_fault"])
+        let message = try XCTUnwrap(recorder.warnings.first?.message)
+        XCTAssertTrue(message.contains("cause=send_failure"), message)
+        XCTAssertTrue(message.contains("SMBTransportError: timedOut"), message)
+    }
+
+    /// A receive failure is the wire's first fault, and every waiter gets it as its own error: nothing to warn about.
+    func testReceiveFailureDoesNotWarn() async throws {
+        let recorder = WarningRecorder()
+        let transport = ControlledReceiveTransport()
+        let sleeper = RequestTimeoutSleeperGate()
+        let session = timedSession(
+            transport: ReceiveFailingTransport(transport, error: SMBTransportError.timedOut),
+            sleeper: sleeper,
+            clock: SMBActivationTestClock(),
+            recorder: recorder
+        )
+        defer { sleeper.reset() }
+
+        do {
+            _ = try await awaitWithTimeout("the READ ends") {
+                try await session.readChunk(treeId: Self.treeId, fileId: Self.fileId, offset: 0, length: 1)
+            }
+            XCTFail("the READ completed")
+        } catch SMBTransportError.timedOut {}
+        await session.closeTransportAndWait(cause: "test_close")
+
+        XCTAssertEqual(recorder.warnings.map(\.reason), [])
+    }
+
+    /// A caller that closes the session gets no warning for the requests the close ends.
+    func testClosingDuringAPendingRequestDoesNotWarn() async throws {
+        let recorder = WarningRecorder()
+        let transport = ControlledReceiveTransport()
+        let sleeper = RequestTimeoutSleeperGate()
+        let clock = SMBActivationTestClock()
+        let session = timedSession(transport: transport, sleeper: sleeper, clock: clock, recorder: recorder)
+        defer { sleeper.reset() }
+        let treeId = Self.treeId, fileId = Self.fileId
+        let request = Task { [session] in try await session.readChunk(treeId: treeId, fileId: fileId, offset: 0, length: 1) }
+        defer { request.cancel() }
+        try await waitForOutboundFrameCount(1, transport: transport)
+
+        await session.closeTransportAndWait(cause: "test_close", diagnosticError: SMBTransportError.timedOut)
+        let result = try await awaitWithTimeout("the READ ends") { await request.result }
+        guard case .failure(let error) = result else { return XCTFail("the READ completed") }
+        XCTAssertEqual(error as? SMBTransportError, .connectionClosed)
+
+        XCTAssertEqual(recorder.warnings.map(\.reason), [])
+    }
+
+    /// A session without SESSION_SETUP whose requests time out through `sleeper`, as in `SMBRequestTimeoutTests`.
+    private func timedSession(
+        transport: some SMBTransport,
+        sleeper: RequestTimeoutSleeperGate,
+        clock: SMBActivationTestClock,
+        recorder: WarningRecorder
+    ) -> SMBSession {
+        SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey,
+            initialCredits: 2,
+            requestTimeout: .milliseconds(300),
+            sessionTime: clock.source,
+            requestTimeoutSleeper: { try await sleeper.sleep(for: $0) },
+            warningHandler: recorder.record
+        )
+    }
+
     /// docs/api-stability.md promises the reasons are stable, so its list is the set the code can send.
     func testEveryReasonIsListedInTheStabilityDoc() throws {
         let projectRoot = URL(fileURLWithPath: #filePath)
@@ -318,13 +521,15 @@ private final class WarningRecorder: @unchecked Sendable {
     }
 }
 
-/// Fails the send of an ECHO with `connectionClosed`, as a socket that breaks under the keepalive does, and passes the
-/// rest to `base`, so the wire is live when the ECHO starts.
+/// Fails the send of an ECHO with `error` (`connectionClosed` unless given: a socket that breaks under the keepalive)
+/// and passes the rest to `base`, so the wire is live when the ECHO starts.
 private final class EchoSendFailingTransport: SMBTransport, @unchecked Sendable {
     private let base: SMBValidateNegotiateScriptTransport
+    private let error: Error
 
-    init(_ base: SMBValidateNegotiateScriptTransport) {
+    init(_ base: SMBValidateNegotiateScriptTransport, error: Error = SMBTransportError.connectionClosed) {
         self.base = base
+        self.error = error
     }
 
     func connect(host: String, port: UInt16) async throws {
@@ -335,13 +540,40 @@ private final class EchoSendFailingTransport: SMBTransport, @unchecked Sendable 
         let commandOffset = 4 + 12
         if bytes.count >= commandOffset + 2,
            UInt16(bytes[commandOffset]) | UInt16(bytes[commandOffset + 1]) << 8 == SMB2Commands.echo {
-            throw SMBTransportError.connectionClosed
+            throw error
         }
         try await base.send(bytes)
     }
 
     func receive(maxLength: Int) async throws -> [UInt8] {
         try await base.receive(maxLength: maxLength)
+    }
+
+    func close() {
+        base.close()
+    }
+}
+
+/// Fails every receive with `error` and passes the rest to `base`.
+private final class ReceiveFailingTransport: SMBTransport, @unchecked Sendable {
+    private let base: ControlledReceiveTransport
+    private let error: Error
+
+    init(_ base: ControlledReceiveTransport, error: Error) {
+        self.base = base
+        self.error = error
+    }
+
+    func connect(host: String, port: UInt16) async throws {
+        try await base.connect(host: host, port: port)
+    }
+
+    func send(_ bytes: [UInt8]) async throws {
+        try await base.send(bytes)
+    }
+
+    func receive(maxLength: Int) async throws -> [UInt8] {
+        throw error
     }
 
     func close() {

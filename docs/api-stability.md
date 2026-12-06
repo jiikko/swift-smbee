@@ -142,7 +142,8 @@ FileId prefix, never by remote path. `[upload] cleanup_incomplete` (issue 192) n
 `SMBWarning` (issue 187) carries the same kind of line: `message` names the session by its diagnostic ID and files by
 FileId prefix, never by remote path or credential. `reason` is a stable identifier for filtering and counting
 (`cleanup_close_failed`, `unlock_failed`, `disconnect_failed`, `keepalive_failed`, `cleanup_ledger_limit`,
-`close_barrier_timeout`, `lsar_close_failed`, `upload_cleanup_incomplete`, `upload_cleanup_unexpected`); new reasons
+`close_barrier_timeout`, `lsar_close_failed`, `upload_cleanup_incomplete`, `upload_cleanup_unexpected`,
+`session_closed_on_fault`); new reasons
 may be added in 0.x, and the wording of `message` may change. Under `SMBEE_DEBUG=1` each warning is also a `[warn]`
 line in the session diagnostics.
 

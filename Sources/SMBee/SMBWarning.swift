@@ -24,6 +24,7 @@ enum SMBWarningReason: String, CaseIterable, Sendable {
     case lsarCloseFailed = "lsar_close_failed"
     case uploadCleanupIncomplete = "upload_cleanup_incomplete"
     case uploadCleanupUnexpected = "upload_cleanup_unexpected"
+    case sessionClosedOnFault = "session_closed_on_fault"
 }
 
 /// Receives ``SMBWarning`` values. SMBee calls it synchronously from whatever thread the failure is noticed on, possibly

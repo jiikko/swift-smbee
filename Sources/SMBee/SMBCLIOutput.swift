@@ -11,18 +11,21 @@ public enum SMBCLIExitCode {
     public static let interrupted: Int32 = 130
 
     public static func code(for error: SMBError) -> Int32 {
-        switch error {
-        case .logonFailure, .accessDenied:
+        code(for: SMBFailureKind(error))
+    }
+
+    /// smbcli's exit code for any error SMBee classifies; an `SMBTransportError` that a session call let through is a
+    /// connection failure like the one-shot calls' `SMBError.connectionLost` (issue 139).
+    package static func code(for kind: SMBFailureKind) -> Int32 {
+        switch kind {
+        case .authentication:
             authentication
         case .notFound:
             notFound
-        case .connectionLost, .transport, .networkNameDeleted, .cancelled:
+        case .transportClosed, .transportTimedOut, .invalidAddress, .connectionLost, .shareUnavailable, .treeUnavailable,
+             .cleanupFailed, .cancelledStatus:
             connection
-        case .treeUnavailable, .cleanupFailed:
-            connection
-        case .sharingViolation, .nameCollision, .directoryNotEmpty, .fileIsADirectory,
-             .notADirectory, .diskFull, .objectNameInvalid, .endOfFile, .lockConflict, .unsupported,
-             .protocolError, .invalidRecursion, .recursiveOperationIncomplete, .securityPolicyNotMet:
+        case .operationFailed, .cancellation, .unclassified:
             other
         }
     }

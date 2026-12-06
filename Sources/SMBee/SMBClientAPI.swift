@@ -2679,12 +2679,14 @@ final class SMBOneShotDelivery: @unchecked Sendable {
 }
 
 extension Error {
+    /// A raw transport loss that a one-shot call retries on a fresh connection and a stream reports as
+    /// `SMBError.connectionLost` once it has yielded. A loss SMBee already wrapped (`.connectionLost`) is not raw.
     var isSMBConnectionLoss: Bool {
-        guard let transportError = self as? SMBTransportError else { return false }
-        switch transportError {
-        case .connectionClosed, .socketFailure, .timedOut:
+        switch SMBFailureKind(self) {
+        case .transportClosed, .transportTimedOut:
             return true
-        case .invalidAddress:
+        case .invalidAddress, .connectionLost, .shareUnavailable, .treeUnavailable, .cleanupFailed, .cancelledStatus,
+             .authentication, .notFound, .operationFailed, .cancellation, .unclassified:
             return false
         }
     }

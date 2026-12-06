@@ -75,7 +75,9 @@ Error output shape:
 {"category":"smb","error":"notFound(status: 3221225524, operation: \"CREATE\")","exitCode":4,"ok":false}
 ```
 
-`category` is `smb`, `usage`, `interrupted`, or `other`. `exitCode` matches the process exit
+`category` is `smb`, `usage`, `interrupted`, or `other`. `smb` covers every `SMBError` and
+`SMBTransportError` (a connection that closed or timed out is `smb` with `exitCode` 5, whichever
+command met it); `other` is any other error (see [smbcli-exit-codes.md](smbcli-exit-codes.md)). `exitCode` matches the process exit
 status. For `interrupted` (Ctrl-C) the process ends by SIGINT, which a shell reports as
 `$?` = 130, the same number as `exitCode`; the object is written on every way out (the
 command stopping, the 5-second cleanup limit, a second Ctrl-C).

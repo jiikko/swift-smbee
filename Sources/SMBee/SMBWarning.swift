@@ -72,11 +72,11 @@ extension Error {
     /// already gone (its loss reaches the caller as the operation's own error). A timeout is not one of them: it leaves a
     /// handle in the session's retirement ledger.
     var isExpectedDuringCleanup: Bool {
-        if self is CancellationError { return true }
-        switch self as? SMBTransportError {
-        case .connectionClosed?, .socketFailure?:
+        switch SMBFailureKind(self) {
+        case .cancellation, .transportClosed:
             return true
-        default:
+        case .transportTimedOut, .invalidAddress, .connectionLost, .shareUnavailable, .treeUnavailable, .cleanupFailed,
+             .cancelledStatus, .authentication, .notFound, .operationFailed, .unclassified:
             return false
         }
     }

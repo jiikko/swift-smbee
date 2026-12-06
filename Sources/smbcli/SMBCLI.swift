@@ -51,26 +51,17 @@ enum SMBCLIMain {
     }
 
     private static func exit(with error: Error) -> Never {
-        let parserExitCode = SMBCLI.exitCode(for: error)
-        if parserExitCode.isSuccess {
+        // `--help` and `--version` end through here as ArgumentParser's clean exit.
+        if SMBCLI.exitCode(for: error).isSuccess {
             SMBCLI.exit(withError: error)
         }
-        if parserExitCode == .validationFailure {
-            printError(error)
-            Foundation.exit(SMBCLIExitCode.usage)
-        }
-        if let smbError = error as? SMBError {
-            printError(smbError)
-            Foundation.exit(SMBCLIExitCode.code(for: smbError))
-        }
+        printError(error)
         if error is SMBCLIInterrupted {
-            printError(error)
             // `smbcliTerminateByInterrupt` does not flush; `nil` avoids the global `stdout`, which is not Sendable on Linux.
             fflush(nil)
             smbcliTerminateByInterrupt()
         }
-        printError(error)
-        Foundation.exit(SMBCLIExitCode.other)
+        Foundation.exit(cliErrorOutcome(error).code)
     }
 
     /// A plain line, like the other warnings on stderr, also under `--json` (docs/smbcli-json.md keeps diagnostics on
@@ -1883,24 +1874,38 @@ func successJSONString(command: String, path: String? = nil) throws -> String {
     return string
 }
 
-func errorJSONString(_ error: Error) throws -> String {
-    var object: [String: Any] = [
-        "ok": false,
-        "error": cliErrorMessage(error)
-    ]
-    if let smbError = error as? SMBError {
-        object["category"] = "smb"
-        object["exitCode"] = Int(SMBCLIExitCode.code(for: smbError))
-    } else if SMBCLI.exitCode(for: error) == .validationFailure {
-        object["category"] = "usage"
-        object["exitCode"] = Int(SMBCLIExitCode.usage)
-    } else if error is SMBCLIInterrupted {
-        object["category"] = "interrupted"
-        object["exitCode"] = Int(SMBCLIExitCode.interrupted)
-    } else {
-        object["category"] = "other"
-        object["exitCode"] = Int(SMBCLIExitCode.other)
+struct SMBCLIErrorOutcome: Equatable {
+    let code: Int32
+    let category: String
+}
+
+/// The exit code and the `--json` category of a failure. `exit(with:)` and `errorJSONString` both read it, so the
+/// process status and the JSON `exitCode` cannot disagree (issue 139).
+func cliErrorOutcome(_ error: Error) -> SMBCLIErrorOutcome {
+    if SMBCLI.exitCode(for: error) == .validationFailure {
+        return SMBCLIErrorOutcome(code: SMBCLIExitCode.usage, category: "usage")
     }
+    if error is SMBCLIInterrupted {
+        return SMBCLIErrorOutcome(code: SMBCLIExitCode.interrupted, category: "interrupted")
+    }
+    let kind = SMBFailureKind(error)
+    switch kind {
+    case .transportClosed, .transportTimedOut, .invalidAddress, .connectionLost, .shareUnavailable, .treeUnavailable,
+         .cleanupFailed, .cancelledStatus, .authentication, .notFound, .operationFailed:
+        return SMBCLIErrorOutcome(code: SMBCLIExitCode.code(for: kind), category: "smb")
+    case .cancellation, .unclassified:
+        return SMBCLIErrorOutcome(code: SMBCLIExitCode.other, category: "other")
+    }
+}
+
+func errorJSONString(_ error: Error) throws -> String {
+    let outcome = cliErrorOutcome(error)
+    let object: [String: Any] = [
+        "ok": false,
+        "error": cliErrorMessage(error),
+        "category": outcome.category,
+        "exitCode": Int(outcome.code)
+    ]
     let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     guard let string = String(data: data, encoding: .utf8) else {
         throw ValidationError("failed to encode JSON")

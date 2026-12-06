@@ -55,3 +55,8 @@
   2. 191 の「断られたは再試行しない」と分類の関数を共有しない。サーバの再起動中 (ECONNREFUSED) に backoff して再接続するのがこの issue の目的で、方針 (再試行してよいか / 再接続してよいか) は別々に書く (139 の判断と合わせる)
   3. `close()` は `reconnectWaiters` を起こすが backoff の sleep は起こさない。close で backoff の待ちを起こす口を足し、close の後に watch の task が最長 1 回分の backoff だけ残らないことをテストで確かめる
 - 試行 5 回 (指定しないときの値) の backoff の合計がサーバの再起動 (数十秒) を覆うかは上限の値で決まる。値を決めたら DocC に間隔を書く
+
+## 139 からの引き継ぎ (2026-12-06)
+
+- 139 で分類を `SMBFailureKind` (`Sources/SMBee/SMBFailureKind.swift`) 1 つに寄せ、`SMBClientSession.isReconnectable` はそれを default の無い switch で受ける形にした (中身は前と同じ)。backoff と「断でない error は 1 回で投げる」は、この switch の上で再接続の方針として書く
+- `networkNameDeleted` (`.shareUnavailable`) は 139 では再接続の理由に数えたまま残した。share が消えただけで生きている session を閉じる件 (139 の concurrency 監査の追記) は、ここで backoff と組で決める。決めたら `isReconnectable` のコメントを直す

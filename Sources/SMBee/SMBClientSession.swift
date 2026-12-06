@@ -770,16 +770,15 @@ public actor SMBClientSession {
         }
     }
 
-    /// Connection-loss errors that justify a watch reconnect (vs. propagating).
-    private static func isReconnectable(_ error: Error) -> Bool {
-        switch error {
-        case SMBError.connectionLost, SMBError.transport, SMBError.networkNameDeleted:
+    /// Connection-loss errors that justify a watch reconnect (vs. propagating). `.shareUnavailable`
+    /// (STATUS_NETWORK_NAME_DELETED) reconnects as it did before issue 139; whether a dropped share is a loss to
+    /// reconnect through is issue 189's decision, made together with its backoff.
+    static func isReconnectable(_ error: Error) -> Bool {
+        switch SMBFailureKind(error) {
+        case .transportClosed, .transportTimedOut, .connectionLost, .shareUnavailable:
             return true
-        case SMBTransportError.connectionClosed, SMBTransportError.timedOut:
-            return true
-        case SMBTransportError.socketFailure:
-            return true
-        default:
+        case .invalidAddress, .treeUnavailable, .cleanupFailed, .cancelledStatus, .authentication, .notFound,
+             .operationFailed, .cancellation, .unclassified:
             return false
         }
     }

@@ -31,6 +31,9 @@ final class POSIXLoopbackServer: @unchecked Sendable {
     enum Mode {
         case echoOnce
         case acceptAndHold
+        /// Accepts every connection and closes it at once: the client's connect succeeds and its first read sees EOF,
+        /// the shape of a server that drops the connection.
+        case acceptAndCloseEach
         /// Reads Direct-TCP frames until the peer closes and writes the frames the responder
         /// returns for each request body.
         case serveFrames(@Sendable ([UInt8]) throws -> [[UInt8]])
@@ -92,6 +95,14 @@ final class POSIXLoopbackServer: @unchecked Sendable {
 
     func start() {
         DispatchQueue.global().async { [self] in
+            if case .acceptAndCloseEach = mode {
+                // Ends when `close()` shuts the listening socket down and `accept` fails.
+                while true {
+                    let clientFD = accept(listenFD, nil, nil)
+                    guard clientFD >= 0 else { return }
+                    closeFD(clientFD)
+                }
+            }
             let clientFD = accept(listenFD, nil, nil)
             guard clientFD >= 0 else { return }
             lock.lock()
@@ -107,7 +118,7 @@ final class POSIXLoopbackServer: @unchecked Sendable {
                     _ = buffer.withUnsafeBytes { send(clientFD, $0.baseAddress, count, 0) }
                 }
                 closeAccepted()
-            case .acceptAndHold:
+            case .acceptAndHold, .acceptAndCloseEach:
                 break
             case .serveFrames(let responder):
                 serveFrames(clientFD, responder: responder)
@@ -116,6 +127,12 @@ final class POSIXLoopbackServer: @unchecked Sendable {
     }
 
     func close() {
+        // On Linux close(2) does not wake a thread blocked in accept(); shutdown does, so the accept loop ends.
+        #if os(Linux)
+        _ = Glibc.shutdown(listenFD, Int32(SHUT_RDWR))
+        #else
+        _ = Darwin.shutdown(listenFD, SHUT_RDWR)
+        #endif
         closeFD(listenFD)
         closeAccepted()
     }

@@ -1,14 +1,16 @@
 # smbcli exit codes
 
-| Code | Meaning | SMBError mapping |
+| Code | Meaning | Error mapping |
 | ---: | --- | --- |
 | 0 | Success | Command completed successfully |
-| 1 | Other failure | `sharingViolation`, `nameCollision`, `directoryNotEmpty`, `fileIsADirectory`, `notADirectory`, `diskFull`, `objectNameInvalid`, `endOfFile`, `unsupported`, `protocolError`, `invalidRecursion`, and uncategorized non-usage errors |
+| 1 | Other failure | `SMBError` `sharingViolation`, `nameCollision`, `directoryNotEmpty`, `fileIsADirectory`, `notADirectory`, `diskFull`, `objectNameInvalid`, `endOfFile`, `lockConflict`, `unsupported`, `protocolError`, `invalidRecursion`, `recursiveOperationIncomplete`, `securityPolicyNotMet`, and any other error that is not a usage error: one from outside SMBee, an `SMBCodecError` (a reply SMBee could not parse), or a `CancellationError` without Ctrl-C (most calls report a server's STATUS_CANCELLED this way) |
 | 2 | Usage or arguments | ArgumentParser validation and parse failures, including `ValidationError` |
 | 3 | Authentication or authorization | `logonFailure`, `accessDenied` |
 | 4 | Not found | `notFound` |
-| 5 | Connection or transport | `connectionLost`, `transport`, `networkNameDeleted` |
+| 5 | Connection or transport | `SMBError` `connectionLost`, `transport`, `networkNameDeleted`, `cancelled`, `treeUnavailable`, `cleanupFailed`, and every `SMBTransportError`: the connection closed or reset, a time limit ran out (`timedOut`, including `--operation-timeout`), or the host name did not resolve (`invalidAddress`). The same loss gives 5 whether the command's library call reported it as `connectionLost` or let the `SMBTransportError` through (`shares`, `mget`, `mput`, `lock`, `sparse`, `watch --reconnect`) |
 | 130 | Interrupted (Ctrl-C) | Any end after the first Ctrl-C, whatever the cancelled operation threw or returned. `watch`, which Ctrl-C is the way to stop, exits 0 |
+
+ⓘ `get -r` and `put -r` with `--continue-on-error` use a connection per file, collect a connection loss on one file with the other failures, and end with `recursiveOperationIncomplete`, so they exit 1, not 5. `cp -r` and `rm -r` run in one session: a loss there stops the run with 5.
 
 ⓥ `networkNameDeleted` is classified as connection/transport because SMB servers commonly return it when a tree connection or network share disappears mid-operation.
 

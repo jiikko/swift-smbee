@@ -62,20 +62,6 @@ final class SMBCLIInterruptProcessTests: SMBeeTestCase {
         return InterruptedRun(reason: process.terminationReason, status: process.terminationStatus, stderr: output)
     }
 
-    private func smbcliExecutable() throws -> URL {
-        #if os(macOS)
-        let products = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
-        #else
-        let products = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
-        #endif
-        let executable = products.appendingPathComponent("smbcli")
-        guard FileManager.default.isExecutableFile(atPath: executable.path) else {
-            XCTFail("no smbcli next to the test bundle at \(executable.path); build the package (swift build) before swift test")
-            throw CocoaError(.fileNoSuchFile)
-        }
-        return executable
-    }
-
     private func waitUntil(_ what: String, condition: @Sendable () -> Bool) async throws {
         // The limit is a hang guard: both conditions hold within milliseconds when the wiring works.
         for _ in 0..<1_500 {

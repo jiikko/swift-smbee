@@ -28,6 +28,21 @@ class SMBeeTestCase: XCTestCase {
         defer { watchdog.cancel() }
         super.invokeTest()
     }
+
+    /// The `smbcli` executable that `swift build` put next to the test bundle, for tests that run it as a process.
+    func smbcliExecutable() throws -> URL {
+        #if os(macOS)
+        let products = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+        #else
+        let products = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+        #endif
+        let executable = products.appendingPathComponent("smbcli")
+        guard FileManager.default.isExecutableFile(atPath: executable.path) else {
+            XCTFail("no smbcli next to the test bundle at \(executable.path); build the package (swift build) before swift test")
+            throw CocoaError(.fileNoSuchFile)
+        }
+        return executable
+    }
 }
 
 /// Runs `onExpire` on a background queue unless cancelled within `limit`. The main thread of a hung test is

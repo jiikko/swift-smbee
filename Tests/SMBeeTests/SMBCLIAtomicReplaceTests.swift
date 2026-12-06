@@ -1,0 +1,166 @@
+import Foundation
+@testable import SMBee
+@testable import smbcli
+import XCTest
+
+/// `--atomic-replace` of `smbcli put` / `cp` / `mput` reaches the library's `atomicReplace` (issue 251): the transfer
+/// writes `.smbee-<UUID>.tmp` beside the destination and renames it over the destination.
+final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
+    private let treeId: UInt32 = 0x3344
+    private let share = "smb://user:pass@server/share"
+
+    func testPutAndMputUploadThroughATemporaryFileOnlyWithTheFlag() async throws {
+        try requireURLCredential()
+        let local = try makeLocalDirectory()
+        defer { try? FileManager.default.removeItem(at: local) }
+        let file = local.appendingPathComponent("a.txt")
+        try Data("hello".utf8).write(to: file)
+
+        let commands: [(name: String, run: ([String]) async throws -> Void)] = [
+            ("put", { try await Put.parse([file.path, "\(self.share)/a.txt"] + $0).run() }),
+            ("put --progress", { try await Put.parse([file.path, "\(self.share)/a.txt", "--progress"] + $0).run() }),
+            ("mput", { try await MPut.parse([local.path, "*.txt", self.share] + $0).run() })
+        ]
+        for command in commands {
+            let atomic = try uploadTransport(atomic: true)
+            try await run(command.run, ["--atomic-replace"], on: atomic)
+            try assertAtomicUpload(atomic, renamesOver: "a.txt")
+
+            let plain = try uploadTransport(atomic: false)
+            try await run(command.run, [], on: plain)
+            try assertWritesInPlace(plain, path: "a.txt", "\(command.name) without the flag")
+        }
+    }
+
+    func testCpCopiesThroughATemporaryFileOnlyWithTheFlag() async throws {
+        try requireURLCredential()
+        let copy: ([String]) async throws -> Void = { try await Copy.parse(["\(self.share)/a.txt", "\(self.share)/b.txt", "--replace"] + $0).run() }
+
+        let atomic = try copyTransport(atomic: true)
+        try await run(copy, ["--atomic-replace"], on: atomic)
+        try assertAtomicCopy(atomic, from: "a.txt", renamesOver: "b.txt")
+
+        let plain = try copyTransport(atomic: false)
+        try await run(copy, [], on: plain)
+        try assertWritesInPlace(plain, path: "b.txt", "cp without the flag", skippingSource: "a.txt")
+    }
+
+    func testTheOneShotCopiesPassAtomicReplaceThrough() async throws {
+        let credential = SMBCredential(username: "user", password: "pass")
+        let viaSMBee = try copyTransport(atomic: true)
+        try await run({ _ in
+            try await SMBee.copy(host: "server", credentialProvider: { credential }, share: "share", fromPath: "a.txt", toPath: "b.txt", overwrite: true, atomicReplace: true)
+        }, [], on: viaSMBee)
+        try assertAtomicCopy(viaSMBee, from: "a.txt", renamesOver: "b.txt")
+
+        let viaClient = try copyTransport(atomic: true)
+        try await SMBClient.copy(
+            host: "server", share: "share", fromPath: "a.txt", toPath: "b.txt", overwrite: true, atomicReplace: true,
+            credentialProvider: { credential }, makeTransport: { viaClient }
+        )
+        try assertAtomicCopy(viaClient, from: "a.txt", renamesOver: "b.txt")
+    }
+
+    func testTheFlagIsRefusedWithRecursiveTransfersAndASingleFileResume() throws {
+        let cases: [(name: String, parse: () throws -> Void)] = [
+            ("put --resume", { _ = try Put.parse(["/tmp/in", "\(self.share)/a.txt", "--atomic-replace", "--resume"]) }),
+            ("put -r", { _ = try Put.parse(["/tmp/in", "\(self.share)/dir", "--atomic-replace", "--recursive"]) }),
+            ("cp -r", { _ = try Copy.parse(["\(self.share)/a", "\(self.share)/b", "--atomic-replace", "--recursive"]) })
+        ]
+        for (name, parse) in cases {
+            XCTAssertThrowsError(try parse(), name) { error in
+                XCTAssertTrue(Put.message(for: error).contains("--atomic-replace cannot be used with"), "\(name): \(error)")
+            }
+        }
+        XCTAssertNoThrow(try Put.parse(["/tmp/in", "\(share)/a.txt", "--atomic-replace", "--no-replace"]))
+        XCTAssertNoThrow(try MPut.parse(["/tmp/in", "*.txt", share, "--atomic-replace", "--no-overwrite", "--recursive"]))
+    }
+
+    // MARK: - Helpers
+
+    private func requireURLCredential() throws {
+        guard ProcessInfo.processInfo.environment["SMB_PASSWORD"] == nil, ProcessInfo.processInfo.environment["SMB_NT_HASH"] == nil else {
+            throw XCTSkip("SMB_PASSWORD / SMB_NT_HASH would supply a credential other than the URL's")
+        }
+    }
+
+    private func makeLocalDirectory() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-cli-atomic-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    private func run(
+        _ command: ([String]) async throws -> Void,
+        _ options: [String],
+        on transport: SMBValidateNegotiateScriptTransport
+    ) async throws {
+        let made = LockedCounter()
+        SMBTransportTestOverride.factory = {
+            made.increment()
+            return transport
+        }
+        defer { SMBTransportTestOverride.factory = nil }
+        try await command(options)
+        XCTAssertEqual(made.value, 1, "the command connected through the scripted transport once")
+    }
+
+    /// A 5-byte upload: CREATE, WRITE, FLUSH, (atomic) the rename, CLOSE, and the teardown.
+    private func uploadTransport(atomic: Bool) throws -> SMBValidateNegotiateScriptTransport {
+        try scriptedTransport([SMB2Commands.create, SMB2Commands.write, SMB2Commands.flush] + (atomic ? [SMB2Commands.setInfo] : []) + [SMB2Commands.close])
+    }
+
+    /// An empty source, so the copy sends no chunk: CREATE and QUERY_INFO of the source, CREATE of the destination,
+    /// FLUSH, (atomic) the rename, the two CLOSEs, and the teardown.
+    private func copyTransport(atomic: Bool) throws -> SMBValidateNegotiateScriptTransport {
+        try scriptedTransport(
+            [SMB2Commands.create, SMB2Commands.queryInfo, SMB2Commands.create, SMB2Commands.flush]
+                + (atomic ? [SMB2Commands.setInfo] : [])
+                + [SMB2Commands.close, SMB2Commands.close]
+        )
+    }
+
+    private func scriptedTransport(_ commands: [UInt16]) throws -> SMBValidateNegotiateScriptTransport {
+        var responses = try authenticatedTreeResponses(treeId: treeId)
+        for (index, command) in (commands + [SMB2Commands.treeDisconnect, SMB2Commands.logoff]).enumerated() {
+            let messageId = UInt64(4 + index)
+            switch command {
+            case SMB2Commands.create:
+                responses.append(try smb2CreateResponse(fileId: Array(repeating: UInt8(index), count: 16), messageId: messageId, treeId: treeId, createAction: 2))
+            case SMB2Commands.write:
+                responses.append(try smb2WriteResponse(count: 5, messageId: messageId, treeId: treeId))
+            case SMB2Commands.queryInfo:
+                responses.append(try smb2QueryInfoResponse(size: 0, messageId: messageId, treeId: treeId))
+            default:
+                responses.append(try smb2StatusResponse(status: SMB2Status.success, command: command, messageId: messageId, treeId: command == SMB2Commands.logoff ? 0 : treeId))
+            }
+        }
+        return SMBValidateNegotiateScriptTransport(inbound: try framed(responses), credential: SMBCredential(username: "user", password: "pass"))
+    }
+
+    private func assertAtomicCopy(_ transport: SMBValidateNegotiateScriptTransport, from source: String, renamesOver name: String, file: StaticString = #filePath, line: UInt = #line) throws {
+        let requests = try unframed(transport.outbound)
+        let creates = requests.filter { (try? SMB2Header.decode($0).command) == SMB2Commands.create }
+        XCTAssertEqual(creates.count, 2, file: file, line: line)
+        XCTAssertEqual(try createRequestName(creates[0]), source, file: file, line: line)
+        assertTemporaryName(try createRequestName(creates[1]), beside: "", file: file, line: line)
+        let rename = try XCTUnwrap(requests.first { (try? SMB2Header.decode($0).command) == SMB2Commands.setInfo }, file: file, line: line)
+        XCTAssertEqual(rename[67], 10, "FileRenameInformation", file: file, line: line)
+        XCTAssertEqual(rename[96], 1, "ReplaceIfExists from --replace", file: file, line: line)
+        XCTAssertEqual(renameTarget(rename), name, file: file, line: line)
+    }
+
+    private func assertWritesInPlace(
+        _ transport: SMBValidateNegotiateScriptTransport,
+        path: String,
+        _ message: String,
+        skippingSource source: String? = nil,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        let requests = try unframed(transport.outbound)
+        let names = try requests.filter { (try? SMB2Header.decode($0).command) == SMB2Commands.create }.map(createRequestName)
+        XCTAssertEqual(names, (source.map { [$0] } ?? []) + [path], message, file: file, line: line)
+        XCTAssertFalse(requests.contains { (try? SMB2Header.decode($0).command) == SMB2Commands.setInfo }, message, file: file, line: line)
+    }
+}

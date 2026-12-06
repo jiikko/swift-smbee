@@ -2277,12 +2277,13 @@ public enum SMBClient {
         fromPath: String,
         toPath: String,
         overwrite: Bool = false,
+        atomicReplace: Bool = false,
         credential: SMBCredential,
         timeout: Duration? = nil,
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws {
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "COPY") { session, treeId in
-            try await session.copyFile(treeId: treeId, fromPath: fromPath, toPath: toPath, overwrite: overwrite, atomicReplace: false)
+            try await session.copyFile(treeId: treeId, fromPath: fromPath, toPath: toPath, overwrite: overwrite, atomicReplace: atomicReplace)
         }
     }
 
@@ -2295,6 +2296,7 @@ public enum SMBClient {
         fromPath: String,
         toPath: String,
         overwrite: Bool = false,
+        atomicReplace: Bool = false,
         credentialProvider: SMBCredentialProvider,
         makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
     ) async throws {
@@ -2305,6 +2307,7 @@ public enum SMBClient {
             fromPath: fromPath,
             toPath: toPath,
             overwrite: overwrite,
+            atomicReplace: atomicReplace,
             credential: try await credentialProvider(),
             makeTransport: makeTransport
         )

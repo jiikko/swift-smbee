@@ -76,7 +76,7 @@ duration. Work already appended to a resume destination is not rolled back.
   after the operation task finishes, so elapsed wall-clock time may exceed the duration.
 - Cancellation and timeout do not roll back completed local or remote side effects, with one exception: a
   non-resume upload or copy that created its destination deletes that file again, and an `atomicReplace` upload
-  deletes its temporary file, both best effort (issue 192; `SMBee` "Existing destinations"). An existing destination stays partly written unless `atomicReplace` was used.
+  or copy deletes its temporary file, both best effort (issue 192; `SMBee` "Existing destinations"). An existing destination stays partly written unless `atomicReplace` was used.
 - WRITE pipelining can leave data at offsets after the failing WRITE when an earlier offset
   fails; the API does not roll back an existing remote file (a file the upload created is deleted, as above).
   `upload(data:)` progress counts only the

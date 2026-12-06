@@ -175,6 +175,9 @@ struct MPut: AsyncParsableCommand {
     var progress = false
 
     @OptionGroup
+    var atomic: AtomicReplaceOptions
+
+    @OptionGroup
     var auth: AuthOptions
 
     @OptionGroup
@@ -260,7 +263,7 @@ struct MPut: AsyncParsableCommand {
             if progressWriter != nil {
                 writeStandardError("\(file.name)\n")
             }
-            try await session.upload(path: remotePath, fileURL: file.url, overwrite: !noOverwrite, onProgress: onProgress)
+            try await session.upload(path: remotePath, fileURL: file.url, overwrite: !noOverwrite, atomicReplace: atomic.atomicReplace, onProgress: onProgress)
             progressWriter?.finish()
             transferred += 1
             writeBatchAction(kind: .upload, source: file.url.path, destination: remotePath, json: json)

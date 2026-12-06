@@ -73,6 +73,24 @@ SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" put --resume "${local_dir}/file
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" cat "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/upload-resumed.txt" | cmp "${local_dir}/file.txt" -
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" cp "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/file.txt" "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/copied.txt"
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" cat "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/copied.txt" | cmp "${local_dir}/file.txt" -
+# --atomic-replace (issue 251): put, cp, and mput replace existing destinations through a renamed .smbee-<UUID>.tmp.
+printf "atomic replacement\n" > "${local_dir}/atomic-source.txt"
+printf "batch one, replaced\n" > "${local_dir}/batch-source/one.txt"
+SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" put "${local_dir}/file.txt" "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/atomic.txt"
+SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" put --atomic-replace "${local_dir}/atomic-source.txt" "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/atomic.txt"
+SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" cat "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/atomic.txt" | cmp "${local_dir}/atomic-source.txt" -
+SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" cp --replace --atomic-replace "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/file.txt" "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/atomic.txt"
+SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" cat "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/atomic.txt" | cmp "${local_dir}/file.txt" -
+SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mput --atomic-replace "${local_dir}/batch-source" "one.txt" "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/batch"
+SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" cat "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/batch/one.txt" | cmp "${local_dir}/batch-source/one.txt" -
+for atomic_dir in "${SMBEE_E2E_SMOKE_ROOT}" "${SMBEE_E2E_SMOKE_ROOT}/batch"; do
+  atomic_listing="$(SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" ls --json "${SMB_URL}/${atomic_dir}")"
+  grep -F -e '"name":"atomic.txt"' -e '"name":"one.txt"' <<<"${atomic_listing}" >/dev/null
+  if grep -F '.smbee-' <<<"${atomic_listing}"; then
+    echo "--atomic-replace left a temporary file in ${atomic_dir}" >&2
+    exit 1
+  fi
+done
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mv "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/copied.txt" "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/moved.txt"
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" cat "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/moved.txt" | cmp "${local_dir}/file.txt" -
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" rm "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/moved.txt"

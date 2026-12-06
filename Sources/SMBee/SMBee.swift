@@ -23,9 +23,8 @@ import Foundation
 /// A single-file `resume` upload keeps what it wrote, for the next resume to continue.
 ///
 /// `atomicReplace: true` writes to a temporary `.smbee-<UUID>.tmp` beside the destination and renames it over the
-/// destination once complete, so a failure leaves the destination as it was. The ``SMBClientSession`` single-file uploads
-/// and `copy` and the one-shot single-file uploads take it; the one-shot `copy`, both `copyDirectory`, and
-/// `uploadDirectory` do not. The result is a new file: the old file's ID, creation time, ACL, and alternate data streams
+/// destination once complete, so a failure leaves the destination as it was. The single-file uploads and `copy` of
+/// ``SMBClientSession`` and the one-shot ones take it; both `copyDirectory` and `uploadDirectory` do not. The result is a new file: the old file's ID, creation time, ACL, and alternate data streams
 /// are not kept, other hard links keep the old contents, and CHANGE_NOTIFY watchers see the temporary file created and
 /// written, then renamed, instead of a write to the destination. It needs permission to
 /// create and rename in the destination's directory and room for a second copy, it finds a directory at the destination
@@ -1342,6 +1341,7 @@ public enum SMBee {
         fromPath: String,
         toPath: String,
         overwrite: Bool = false,
+        atomicReplace: Bool = false,
         timeout: Duration? = nil
     ) async throws {
         try await SMBClient.copy(
@@ -1351,6 +1351,7 @@ public enum SMBee {
             fromPath: fromPath,
             toPath: toPath,
             overwrite: overwrite,
+            atomicReplace: atomicReplace,
             credential: credential,
             timeout: timeout
         )
@@ -1365,7 +1366,8 @@ public enum SMBee {
         share: String,
         fromPath: String,
         toPath: String,
-        overwrite: Bool = false
+        overwrite: Bool = false,
+        atomicReplace: Bool = false
     ) async throws {
         try await SMBClient.copy(
             host: host,
@@ -1374,6 +1376,7 @@ public enum SMBee {
             fromPath: fromPath,
             toPath: toPath,
             overwrite: overwrite,
+            atomicReplace: atomicReplace,
             credentialProvider: credentialProvider
         )
     }

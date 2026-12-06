@@ -1168,8 +1168,18 @@ struct Put: AsyncParsableCommand {
     @Flag(help: "Skip recursive items whose destination already exists")
     var skipExisting = false
 
-    @Flag(help: "Resume partial uploads when possible")
+    @Flag(
+        help: """
+        Resume a partial upload: a single file continues from the destination's size. With --recursive, files whose \
+        destination has the same size are skipped and the others go through a temporary file renamed over the \
+        destination, as with --atomic-replace. Without --resume, an interrupted upload normally deletes a destination \
+        it created
+        """
+    )
     var resume = false
+
+    @OptionGroup
+    var atomic: AtomicReplaceOptions
 
     @Flag(help: "Show planned recursive actions without modifying destinations (requires --recursive)")
     var dryRun = false
@@ -1208,6 +1218,7 @@ struct Put: AsyncParsableCommand {
     func validate() throws {
         try validateTransferDryRun(dryRun: dryRun, recursive: recursive, verify: verify)
         _ = try replacesExisting
+        try atomic.validateCombination(recursive: recursive, resume: resume)
     }
 
     func run() async throws {
@@ -1277,6 +1288,7 @@ struct Put: AsyncParsableCommand {
                     fileURL: URL(fileURLWithPath: source),
                     overwrite: overwrite,
                     resume: resume,
+                    atomicReplace: atomic.atomicReplace,
                     timeout: transport.duration,
                     onProgress: { progress in progressWriter.emit(progress) }
                 )
@@ -1301,6 +1313,7 @@ struct Put: AsyncParsableCommand {
                 localFile: URL(fileURLWithPath: source),
                 overwrite: overwrite,
                 resume: resume,
+                atomicReplace: atomic.atomicReplace,
                 timeout: transport.duration
             )
         }
@@ -1375,6 +1388,9 @@ struct Copy: AsyncParsableCommand {
     @OptionGroup
     var replacement: ReplaceOptions
 
+    @OptionGroup
+    var atomic: AtomicReplaceOptions
+
     @Flag(name: .shortAndLong, help: "Recursively copy a directory")
     var recursive = false
 
@@ -1414,6 +1430,7 @@ struct Copy: AsyncParsableCommand {
 
     func validate() throws {
         try validateTransferDryRun(dryRun: dryRun, recursive: recursive, verify: verify)
+        try atomic.validateCombination(recursive: recursive)
     }
 
     func run() async throws {
@@ -1462,6 +1479,7 @@ struct Copy: AsyncParsableCommand {
                 fromPath: from.path,
                 toPath: to.path,
                 overwrite: overwrite,
+                atomicReplace: atomic.atomicReplace,
                 timeout: transport.duration
             )
         }
@@ -2030,6 +2048,32 @@ struct ReplaceOptions: ParsableArguments {
             throw ValidationError("--replace and --no-overwrite cannot be used together")
         }
         return false
+    }
+}
+
+struct AtomicReplaceOptions: ParsableArguments {
+    @Flag(
+        help: """
+        Write to a temporary .smbee-<UUID>.tmp beside the destination and rename it over the destination once \
+        complete, so a failure leaves an existing destination as it was. Whether an existing destination may be \
+        replaced is chosen as without this flag (cp needs --replace), and a collision is found only after the \
+        transfer. The result is a new file (the old file ID, ACL, and creation time are not kept); it needs room for \
+        a second copy and permission to create and rename in the destination's directory, and the rename can fail \
+        while another client holds the destination open
+        """
+    )
+    var atomicReplace = false
+
+    /// `uploadDirectory` / `copyDirectory` take no `atomicReplace`, and a single-file resume continues the destination in
+    /// place, which a rename cannot do (the library refuses the pair).
+    func validateCombination(recursive: Bool, resume: Bool = false) throws {
+        guard atomicReplace else { return }
+        guard !recursive else {
+            throw ValidationError("--atomic-replace cannot be used with --recursive")
+        }
+        guard !resume else {
+            throw ValidationError("--atomic-replace cannot be used with --resume")
+        }
     }
 }
 

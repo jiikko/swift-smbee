@@ -471,6 +471,111 @@ final class SMBWarningTests: SMBeeTestCase, SMBeeTestHelpers {
         )
     }
 
+    // MARK: - The tree cleanup of withTree (issue 253)
+
+    func testWithTreeThatThrowsTheBodyErrorWarnsThatItsTreeCleanupFailed() async throws {
+        let recorder = WarningRecorder()
+        let (transport, session, client) = await scopedTreeClient(recorder: recorder)
+        let bodyFailure = SMBError.notFound(status: SMB2Status.objectNameNotFound, operation: "BODY")
+        let withTree: Task<Int, Error> = Task { try await client.withTree(share: "other") { _ in throw bodyFailure } }
+
+        try await completeScopedTree(transport, treeId: 0x6677, disconnectStatus: SMB2Status.accessDenied)
+
+        do {
+            _ = try await smbIssue102AwaitWithTimeout("withTree returns the body error") { try await withTree.value }
+            XCTFail("expected the body failure")
+        } catch let error as SMBError {
+            XCTAssertEqual(error, bodyFailure)
+        }
+        let warnings = recorder.warnings
+        XCTAssertEqual(warnings.map(\.reason), ["tree_cleanup_failed"])
+        XCTAssertTrue(warnings.first?.message.contains("tree=0x00006677 error=") == true, "\(warnings)")
+        await session.closeTransportAndWait(cause: "with_tree_cleanup_warning_test_complete")
+    }
+
+    func testWithTreeAfterABodyThatSucceededThrowsTheCleanupFailureWithoutAWarning() async throws {
+        let recorder = WarningRecorder()
+        let (transport, session, client) = await scopedTreeClient(recorder: recorder)
+        let withTree: Task<Int, Error> = Task { try await client.withTree(share: "other") { _ in 42 } }
+
+        try await completeScopedTree(transport, treeId: 0x5566, disconnectStatus: SMB2Status.accessDenied)
+
+        do {
+            _ = try await smbIssue102AwaitWithTimeout("withTree reports the cleanup failure") { try await withTree.value }
+            XCTFail("a successful body must report its TREE_DISCONNECT failure")
+        } catch SMBError.cleanupFailed(resource: .tree(treeId: 0x5566), underlying: _) {}
+        XCTAssertEqual(recorder.warnings, [], "the caller gets the failure as the error")
+        await session.closeTransportAndWait(cause: "with_tree_cleanup_error_test_complete")
+    }
+
+    func testClosingTheTreeInsideTheWithTreeBodyReportsTheCleanupFailureOnce() async throws {
+        let recorder = WarningRecorder()
+        let (transport, session, client) = await scopedTreeClient(recorder: recorder)
+        let bodyFailure = SMBError.notFound(status: SMB2Status.objectNameNotFound, operation: "BODY")
+        let withTree: Task<Int, Error> = Task {
+            try await client.withTree(share: "other") { tree in
+                await tree.close()
+                throw bodyFailure
+            }
+        }
+
+        try await completeScopedTree(transport, treeId: 0x7788, disconnectStatus: SMB2Status.accessDenied)
+
+        do {
+            _ = try await smbIssue102AwaitWithTimeout("withTree returns the body error") { try await withTree.value }
+            XCTFail("expected the body failure")
+        } catch let error as SMBError {
+            XCTAssertEqual(error, bodyFailure)
+        }
+        XCTAssertEqual(recorder.warnings.map(\.reason), ["tree_cleanup_failed"])
+        await session.closeTransportAndWait(cause: "with_tree_close_inside_body_test_complete")
+    }
+
+    func testWithTreeWhoseWireEndedDuringTheTreeCleanupDoesNotWarnAboutTheTree() async throws {
+        let recorder = WarningRecorder()
+        let (transport, session, client) = await scopedTreeClient(recorder: recorder)
+        let bodyFailure = SMBError.notFound(status: SMB2Status.objectNameNotFound, operation: "BODY")
+        let withTree: Task<Int, Error> = Task { try await client.withTree(share: "other") { _ in throw bodyFailure } }
+
+        try await smbIssue102AwaitWithTimeout("scoped TREE_CONNECT") { try await transport.waitForCommand(SMB2Commands.treeConnect) }
+        try transport.completeTreeConnect(treeId: 0x99aa)
+        try await smbIssue102AwaitWithTimeout("scoped TREE_DISCONNECT") { try await transport.waitForCommand(SMB2Commands.treeDisconnect) }
+        // A receive timeout is not an error that cleanup expects, so only the wire's end can keep the tree quiet.
+        transport.failConnection(with: SMBTransportError.timedOut)
+
+        do {
+            _ = try await smbIssue102AwaitWithTimeout("withTree returns the body error") { try await withTree.value }
+            XCTFail("expected the body failure")
+        } catch let error as SMBError {
+            XCTAssertEqual(error, bodyFailure)
+        }
+        XCTAssertFalse(recorder.warnings.map(\.reason).contains("tree_cleanup_failed"), "\(recorder.warnings)")
+        await session.closeTransportAndWait(cause: "with_tree_wire_end_test_complete")
+    }
+
+    private func scopedTreeClient(
+        recorder: WarningRecorder
+    ) async -> (SMBContinuationWatchTransport, SMBSession, SMBClientSession) {
+        let transport = SMBContinuationWatchTransport()
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: .anonymous,
+            transport: transport,
+            initialCredits: 8,
+            warningHandler: recorder.record
+        )
+        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
+        return (transport, session, SMBClientSession(session: session, treeId: 1))
+    }
+
+    private func completeScopedTree(_ transport: SMBContinuationWatchTransport, treeId: UInt32, disconnectStatus: UInt32) async throws {
+        try await smbIssue102AwaitWithTimeout("scoped TREE_CONNECT") { try await transport.waitForCommand(SMB2Commands.treeConnect) }
+        try transport.completeTreeConnect(treeId: treeId)
+        try await smbIssue102AwaitWithTimeout("scoped TREE_DISCONNECT") { try await transport.waitForCommand(SMB2Commands.treeDisconnect) }
+        try transport.completeTreeDisconnect(status: disconnectStatus)
+    }
+
     /// docs/api-stability.md promises the reasons are stable, so its list is the set the code can send.
     func testEveryReasonIsListedInTheStabilityDoc() throws {
         let projectRoot = URL(fileURLWithPath: #filePath)

@@ -410,7 +410,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         await lifecycle.release(lease)
         let joined = await lifecycle.close(owner: owner) {
             await events.record("duplicate-cleanup")
-            return .failed("must share the first worker")
+            return .notAttempted("must share the first worker")
         }
         guard case .joined(.success) = joined else { return XCTFail("the outside caller joins the existing worker") }
         await assertEventCount(events, "cleanup-ran", 1)
@@ -469,7 +469,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         }
         let joined = await lifecycle.close(owner: parent) {
             await events.record("duplicate-parent-cleanup")
-            return .failed("the first worker must remain shared")
+            return .notAttempted("the first worker must remain shared")
         }
         guard case .joined(.success) = joined else { return XCTFail("the outside close joins after release") }
         await assertEventCount(events, "parent-cleanup", 1)
@@ -561,7 +561,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         let secondClose = Task {
             await lifecycle.close(owner: parent) {
                 await events.record("second-cleanup")
-                return .failed("close result must be shared")
+                return .notAttempted("close result must be shared")
             }
         }
         await lifecycle.release(parentLease)
@@ -715,7 +715,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         if resumesAfterReparent == 1 {
             XCTAssertEqual(outcome, .success)
         } else {
-            XCTAssertEqual(outcome, .failed("operation lease barrier exceeded the cleanup soft deadline"))
+            XCTAssertEqual(outcome, .failed(SMBCleanupFailure(description: "operation lease barrier exceeded the cleanup soft deadline", isExpected: false)))
         }
         await lifecycle.release(childLease)
         await lifecycle.completeBarrier(childBarrier)

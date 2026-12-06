@@ -358,9 +358,38 @@ struct SMBOperationBarrierReceipt: Hashable, Sendable {
     let kind: SMBOperationBarrierKind
 }
 
+/// A cleanup that ran and failed, or ran out of time. `isExpected` is a failure the caller already sees through its own
+/// error (a cancellation, a connection that was gone before the request), which a warning would only repeat.
+struct SMBCleanupFailure: Equatable, Sendable {
+    let description: String
+    let isExpected: Bool
+}
+
 enum SMBOperationCloseOutcome: Equatable, Sendable {
     case success
-    case failed(String)
+    case failed(SMBCleanupFailure)
+    /// Nothing was sent: no cleanup intent could be registered, the cleanup owner changed, or the Tree is unavailable.
+    case notAttempted(String)
+    /// The cleanup started and the caller did not join it, so its result is not known here.
+    case startedOnly
+}
+
+extension SMBOperationCloseOutcome {
+    /// The error `withTree` throws after a body that succeeded, when the tree's cleanup did not.
+    func cleanupError(treeId: UInt32) -> SMBError? {
+        let underlying: String
+        switch self {
+        case .success:
+            return nil
+        case .failed(let failure):
+            underlying = failure.description
+        case .notAttempted(let reason):
+            underlying = reason
+        case .startedOnly:
+            underlying = "TREE_DISCONNECT cleanup started"
+        }
+        return SMBError.cleanupFailed(resource: .tree(treeId: treeId), underlying: underlying)
+    }
 }
 
 enum SMBOperationCloseDisposition: Sendable {
@@ -688,7 +717,10 @@ actor SMBOperationLeaseHarness {
                     await onWorkerEntry(owner)
                     let barrierSatisfied = await waitForBarrier(owner: owner, onEvaluation: onBarrierEvaluation)
                     guard barrierSatisfied else {
-                        return .failed("operation lease barrier exceeded the cleanup soft deadline")
+                        return .failed(SMBCleanupFailure(
+                            description: "operation lease barrier exceeded the cleanup soft deadline",
+                            isExpected: false
+                        ))
                     }
                     return await cleanup()
                 }

@@ -533,27 +533,26 @@ public actor SMBClientSession {
         // close cannot accidentally apply a stale TreeId to a replacement reconnect session.
         childTrees[childID] = ScopedTree(session: setupSession, treeId: childTreeId, child: child)
         finishTreeSetup(setupID)
+        func closeChild() async -> SMBOperationCloseOutcome {
+            let cleanup = await child.closeReporting(joinEvenInsideLease: true)
+            childTrees[childID] = nil
+            await setupSession.retireFacade(owner: childOwner)
+            return cleanup
+        }
+        // The closing session owns the child from here (`closeIfMatching` in `performClose`) and `withTree` returns
+        // without waiting for its TREE_DISCONNECT, so its failure is not reported: the session is ending the connection
+        // anyway (issue 253).
         guard !isClosed else {
             throw SMBError.connectionLost(operation: "SESSION")
         }
         guard let parentLease = await setupSession.acquireOperationLease(owner: facadeOwner, tree: nil) else {
-            let cleanup = await child.closeReporting(joinEvenInsideLease: true)
-            childTrees[childID] = nil
-            await setupSession.retireFacade(owner: childOwner)
-            if case .failed(let reason) = cleanup {
-                throw SMBError.cleanupFailed(resource: .tree(treeId: childTreeId), underlying: reason)
-            }
-            throw SMBError.treeUnavailable(treeId: childTreeId, operation: "withTree")
+            let cleanup = await closeChild()
+            throw cleanup.cleanupError(treeId: childTreeId) ?? SMBError.treeUnavailable(treeId: childTreeId, operation: "withTree")
         }
         guard let childLease = await setupSession.acquireOperationLease(owner: childOwner, tree: childIdentity) else {
             await setupSession.releaseOperationLease(parentLease)
-            let cleanup = await child.closeReporting(joinEvenInsideLease: true)
-            childTrees[childID] = nil
-            await setupSession.retireFacade(owner: childOwner)
-            if case .failed(let reason) = cleanup {
-                throw SMBError.cleanupFailed(resource: .tree(treeId: childTreeId), underlying: reason)
-            }
-            throw SMBError.treeUnavailable(treeId: childTreeId, operation: "withTree")
+            let cleanup = await closeChild()
+            throw cleanup.cleanupError(treeId: childTreeId) ?? SMBError.treeUnavailable(treeId: childTreeId, operation: "withTree")
         }
 
         let bodyResult: Result<T, Error> = await SMBOperationTaskContext.withLease(parentLease) {
@@ -563,24 +562,28 @@ public actor SMBClientSession {
         }
         await setupSession.releaseOperationLease(childLease)
         await setupSession.releaseOperationLease(parentLease)
-        let cleanup = await child.closeReporting(joinEvenInsideLease: true)
-        childTrees[childID] = nil
-        await setupSession.retireFacade(owner: childOwner)
+        let cleanup = await closeChild()
+        let thrownInstead: Error?
         if let operationContext = SMBOperationDeadline.operationContext,
            Task.isCancelled,
            operationContext.now() >= operationContext.deadline {
-            throw SMBTransportError.timedOut
+            thrownInstead = SMBTransportError.timedOut
+        } else if case .failure(let bodyError) = bodyResult {
+            thrownInstead = bodyError
+        } else if Task.isCancelled {
+            thrownInstead = CancellationError()
+        } else {
+            thrownInstead = nil
         }
-        switch bodyResult {
-        case .failure(let bodyError):
-            throw bodyError
-        case .success(let value):
-            if Task.isCancelled { throw CancellationError() }
-            if case .failed(let reason) = cleanup {
-                throw SMBError.cleanupFailed(resource: .tree(treeId: childTreeId), underlying: reason)
-            }
-            return value
+        if let thrownInstead {
+            // The caller gets this error, not the cleanup's; the warning is the only place the cleanup failure shows.
+            await setupSession.warnTreeCleanupFailure(cleanup, treeId: childTreeId)
+            throw thrownInstead
         }
+        if let cleanupError = cleanup.cleanupError(treeId: childTreeId) {
+            throw cleanupError
+        }
+        return try bodyResult.get()
     }
 
     /// Enumerate shares over IPC$ using this authenticated session.

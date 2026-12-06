@@ -19,6 +19,9 @@ public actor SMBClientTreeSession {
         self.facadeOwner = facadeOwner
     }
 
+    /// The outcome is dropped here and in `closeIfMatching`: every SMBClientTreeSession comes from `withTree`, which joins
+    /// the same cleanup on each of its exits and reports a failure (`warnTreeCleanupFailure`). Reporting here too would
+    /// report it twice.
     public func close() async {
         _ = await closeReporting()
     }
@@ -68,7 +71,7 @@ public actor SMBClientTreeSession {
         if let treeIdentity { resolvedIdentity = treeIdentity } else { resolvedIdentity = await session.ensureTreeIdentity(treeId: treeId) }
         guard let resolvedIdentity else {
             onEvent?(.returnedWithoutJoining)
-            return .failed("TREE_DISCONNECT could not register cleanup intent")
+            return .notAttempted("TREE_DISCONNECT could not register cleanup intent")
         }
         await session.registerFacade(owner: facadeOwner)
         let intent: SMBTreeCleanupIntent
@@ -82,7 +85,7 @@ public actor SMBClientTreeSession {
         } else {
             onEvent?(.returnedWithoutJoining)
             await session.retireFacade(owner: facadeOwner)
-            return .failed("TREE_DISCONNECT could not register cleanup intent")
+            return .notAttempted("TREE_DISCONNECT could not register cleanup intent")
         }
         cleanupIntent = intent
         let wireSession = session
@@ -99,7 +102,7 @@ public actor SMBClientTreeSession {
         switch disposition {
         case .startedOnly:
             if !(wasClosed && willJoinExistingCleanup) { onEvent?(.returnedWithoutJoining) }
-            return .failed("TREE_DISCONNECT cleanup started")
+            return .startedOnly
         case .joined(let outcome):
             closeOutcome = outcome
             await session.retireFacade(owner: facadeOwner)

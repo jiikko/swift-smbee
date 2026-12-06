@@ -75,7 +75,7 @@ watch の自動再接続の試行ごとの失敗が残らない件は 189 (試�
 - 3 (tree の後片付け): 報告するのは `withTree` だけにする。`close()` と `closeIfMatching` では warn にしない。
   - `SMBOperationCloseOutcome` を `.success` / `.failed(SMBCleanupFailure)` / `.notAttempted(String)` / `.startedOnly` に分ける。
   - `withTree` が body の失敗・時間切れ・取り消しを投げるときに、想定外の `.failed` を `tree_cleanup_failed` で知らせる。条件は、報告の時点で wire がまだ生きていること。
-  - `guard !isClosed` の経路も join して報告する。
+  - `guard !isClosed` の経路は報告しない (実装で変えた。下の「進捗」)。
 - 1 (ローカルの後片付け): 既存の `SMBDownloadTemporaryFileRemoval` を広げる (新しい状態機械は作らない)。session の `downloadCore` の 2 つの `defer` は消す。
   - 削除に失敗し、`lstat` でまだ在るときだけ `local_cleanup_failed` を出す。
   - 削除と `lstat` は lock の中で行い、handler は unlock の後に呼ぶ。
@@ -104,6 +104,14 @@ watch の自動再接続の試行ごとの失敗が残らない件は 189 (試�
 ## 進捗
 
 - [x] 1 / 2 / 3 / 4 の方針を決める
+- [x] 4: 「fix(cli): 進捗の行が開いている間に出す Warning / Error の行を、新しい行から始める (issue 253)」
+- [x] 3: 「fix(session): withTree が投げる error の陰で失敗した tree の後片付けを tree_cleanup_failed で知らせる (issue 253)」
+  - `guard !isClosed` の経路を join に変える案は採らなかった。`SMBClientCloseReconnectRaceTests.testCloseWaitsForScopedTreeSetupAndOwnsPublishedChild` が、
+    close が子の tree を引き取り、`withTree` が TREE_DISCONNECT の完了を待たずに `connectionLost` を返す形を決まりとして守っている (join にすると 3 秒の時間切れで落ちた)。
+    この経路の TREE_DISCONNECT は `performClose` の `closeIfMatching` が結果を捨てるので報告されない。session が接続を閉じる途中で起きるので、
+    失敗の多くは接続の終わりで、報告しても close の警告と重なる。理由は `withTree` のコメントに書いた
+  - `SMBClientSession.close` が body の実行中に走る経路のテストは足していない。`close()` で warn にする退行は
+    `testClosingTheTreeInsideTheWithTreeBodyReportsTheCleanupFailureOnce` が捕まえるが、`closeIfMatching` で warn にする退行を捕まえるテストは無い
 
 ## 反証レビュー (2026-12-06、opus の read-only サブエージェント 1 体)
 

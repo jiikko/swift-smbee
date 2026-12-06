@@ -114,8 +114,16 @@ it get ``SMBTransportError/connectionClosed`` instead of the cause (the timed-ou
 reported when the waiters get the fault as their own error (an ordinary receive failure), or when the error is
 ``SMBTransportError/connectionClosed``, ``SMBTransportError/socketFailure(_:)`` or a cancellation. A keepalive ECHO
 that failed on that fault does not warn again. A cleanup request that timed out itself also warns, with its own reason
-and detail; one that was only waiting gets ``SMBTransportError/connectionClosed`` and stays quiet. Failures in the socket transport itself (setting `TCP_NODELAY`), in local file cleanup
-(removing a download's temporary file), and in disconnecting the tree that a `withTree` body or
-``SMBClientTreeSession`` opened are not reported yet.
+and detail; one that was only waiting gets ``SMBTransportError/connectionClosed`` and stays quiet.
+
+The tree that ``SMBClientSession/withTree(share:operation:)`` opens is disconnected on every exit. When the body
+succeeds and the TREE_DISCONNECT fails, `withTree` throws ``SMBError/cleanupFailed(resource:underlying:)``. When
+`withTree` throws something else instead (the body's error, a timeout, a cancellation), a failed TREE_DISCONNECT is
+reported as `tree_cleanup_failed`, under the same rules as the other cleanup requests, and also not when the connection
+is gone by the time `withTree` throws. ``SMBClientTreeSession/close()`` reports nothing itself: `withTree` reports the
+same cleanup.
+
+Failures in the socket transport itself (setting `TCP_NODELAY`) and in local file cleanup (removing a download's
+temporary file) are not reported yet.
 
 `smbcli` prints each warning to stderr as a `Warning:` line.

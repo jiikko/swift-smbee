@@ -91,7 +91,8 @@ duration. Work already appended to a resume destination is not rolled back.
   Explicit session close remains terminal teardown. A scoped cleanup failure does not
   invalidate other Trees on the same session.
 - `withTree` throws a scoped cleanup error after a successful body, and preserves a body
-  error when both body and cleanup fail. `treeUnavailable` is a local Tree admission error,
+  error when both body and cleanup fail; the cleanup failure then goes to the warning handler
+  (`tree_cleanup_failed`). `treeUnavailable` is a local Tree admission error,
   not a reconnect signal. A `close()` issued from a callback that currently holds an active
   operation lease starts cleanup and returns; calls outside those callbacks join cleanup.
 
@@ -145,11 +146,11 @@ The diagnostic lines that `SMBEE_DEBUG=1` and `SMBEE_PERF=1` print (as opposed t
 FileId prefix, never by remote path. `[upload] cleanup_incomplete` (issue 192) names a temporary file by its
 `.smbee-<UUID>.tmp` name only.
 
-`SMBWarning` (issue 187) carries the same kind of line: `message` names the session by its diagnostic ID and files by
-FileId prefix, never by remote path or credential. `reason` is a stable identifier for filtering and counting
+`SMBWarning` (issue 187) carries the same kind of line: `message` names the session by its diagnostic ID, files by
+FileId prefix and trees by TreeId (`tree=0x…`), never by remote path or credential. `reason` is a stable identifier for filtering and counting
 (`cleanup_close_failed`, `unlock_failed`, `disconnect_failed`, `keepalive_failed`, `cleanup_ledger_limit`,
 `close_barrier_timeout`, `lsar_close_failed`, `upload_cleanup_incomplete`, `upload_cleanup_unexpected`,
-`session_closed_on_fault`, `one_shot_connection_lost`); new reasons
+`session_closed_on_fault`, `one_shot_connection_lost`, `tree_cleanup_failed`); new reasons
 may be added in 0.x, and the wording of `message` may change. Under `SMBEE_DEBUG=1` each warning is also a `[warn]`
 line in the session diagnostics.
 

@@ -1621,20 +1621,20 @@ actor SMBSession {
 
     func bestEffortTreeDisconnect(treeId: UInt32) async -> SMBOperationCloseOutcome {
         guard let identity = retirementLedger.treeIdentityByTreeId[treeId] else {
-            return .failed("TREE_DISCONNECT has no published Tree incarnation")
+            return .notAttempted("TREE_DISCONNECT has no published Tree incarnation")
         }
         let facadeOwner = SMBFacadeOwnerAllocator.make()
         await registerFacade(owner: facadeOwner)
         let intent = await prepareTreeCleanupIntent(identity, facadeOwner: facadeOwner)
         guard let intent else {
             await retireFacade(owner: facadeOwner)
-            return .failed("TREE_DISCONNECT Tree is unavailable")
+            return .notAttempted("TREE_DISCONNECT Tree is unavailable")
         }
         let disposition = await closeFacade(owner: facadeOwner) {
             await self.performTreeCleanup(intent, identity: identity)
         }
         switch disposition {
-        case .startedOnly: return .failed("TREE_DISCONNECT cleanup started")
+        case .startedOnly: return .startedOnly
         case .joined(let outcome):
             await retireFacade(owner: facadeOwner)
             return outcome
@@ -1901,19 +1901,21 @@ actor SMBSession {
 
     func performTreeCleanup(_ intent: SMBTreeCleanupIntent, identity: SMBTreeIdentity) async -> SMBOperationCloseOutcome {
         guard treeCleanupIntents[identity]?.owner == intent.owner else {
-            return .failed("TREE_DISCONNECT cleanup owner is no longer current")
+            return .notAttempted("TREE_DISCONNECT cleanup owner is no longer current")
         }
         if softExpiredCleanupOwners.contains(intent.owner) || sessionTime.now() >= intent.deadlines.softAt {
+            let timedOut = SMBCleanupFailure(description: String(describing: SMBTransportError.timedOut), isExpected: false)
             guard let timerIdentity = intent.timeoutIdentity else {
-                return .failed(String(describing: SMBTransportError.timedOut))
+                return .failed(timedOut)
             }
             await cleanupIntentSoftDeadlineDidFire(
                 identity: intent.owner,
                 timerIdentity: timerIdentity,
                 deadlines: intent.deadlines
             )
-            return .failed(String(describing: SMBTransportError.timedOut))
+            return .failed(timedOut)
         }
+        let wireWasLive = isWireLive
         do {
             let packet = try SMB2TreeDisconnect.encodeRequest(
                 messageId: nextMessageId(),
@@ -1946,7 +1948,10 @@ actor SMBSession {
                 _ = retirementLedger.transitionTreeLifecycle(identity, owner: intent.owner, event: .retireUnknown)
             }
             finishTreeCleanupIntent(identity, owner: intent.owner, forgetRetired: false)
-            return .failed(Self.diagnosticError(error))
+            return .failed(SMBCleanupFailure(
+                description: Self.diagnosticError(error),
+                isExpected: !wireWasLive || error.isExpectedDuringCleanup
+            ))
         }
     }
 
@@ -8179,6 +8184,14 @@ actor SMBSession {
     nonisolated func warnRequestFailure(_ reason: SMBWarningReason, _ detail: String = "", error: Error, wireWasLive: Bool) {
         guard wireWasLive, !error.isExpectedDuringCleanup else { return }
         warn(reason, detail, error: error)
+    }
+
+    /// The warning for a `withTree` whose tree cleanup failed while it throws the body's error, a timeout or a
+    /// cancellation instead (issue 253). Not when the wire is gone by now: a soft deadline or a lease barrier that ran out
+    /// because the connection closed (a `SMBClientSession.close` during the body) is the close's own warning.
+    func warnTreeCleanupFailure(_ outcome: SMBOperationCloseOutcome, treeId: UInt32) {
+        guard case .failed(let failure) = outcome, !failure.isExpected, isWireLive else { return }
+        warn(.treeCleanupFailed, String(format: "tree=0x%08x", treeId) + " error=\(failure.description)")
     }
 
     /// A warning about a failure that the end of the wire caused, unless the session already warned that it ended its wire

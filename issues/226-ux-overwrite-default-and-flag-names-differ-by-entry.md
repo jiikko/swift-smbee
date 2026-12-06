@@ -57,8 +57,15 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。3 体が一致した。利�
 - [x] DocC: `SMBee` に「Existing destinations」節 (download・upload は省略すると上書き、copy・rename は失敗)。`SMBClient`・`SMBClientSession` からその節を指す
 - [x] テスト: `SMBCLIHelperTests.testReplaceFlagsStateTheDirectionAndOmittingThemKeepsEachCommandsOwn` (parse から `replacesExisting` まで)。変異 3 本で red を確認: `mv` の省略時を上書きにする / `get` が `--no-overwrite` を渡さない / `--replace` と `--no-overwrite` の衝突を断らない
 - [x] push と verify-agent-push: verify-agent-push 43c2af9 rc=0 (Test・E2E・Performance 成功。ca9e4a3 の analyzer の失敗は 43c2af9 で直した)
-- 未検証: `run()` が `replacesExisting` を転送の呼び出しへ渡す配線 (Get 2・Put 3・Copy 2・Move 1 か所)。unit は parse から `replacesExisting` までで、`run()` はサーバが要る。`run()` の枝で `!noOverwrite` に戻す退行はテストが緑のまま通る
-- [ ] ライブラリの `replaceIfExists` を `overwrite` に寄せる (下の「決定 (2026-12-06)」)
+- 未検証: `run()` が `replacesExisting` を転送の呼び出しへ渡す配線 (Get 2・Put 3・Copy 2 か所。Move は下の rename の変更で `run()` を通すテストを足した)。unit は parse から `replacesExisting` までで、`run()` はサーバが要る。`run()` の枝で `!noOverwrite` に戻す退行はテストが緑のまま通る
+- [x] ライブラリの `replaceIfExists` を `overwrite` に寄せる (下の「決定 (2026-12-06)」の 1〜7): 「feat(api): rename の replaceIfExists: を overwrite: に寄せ、古い名前は deprecated で残す (issue 226)」
+  - `SMBee`・`SMBClient` の one-shot 4 つと `SMBClientSession.rename` に `overwrite: Bool = false`。`replaceIfExists:` の 5 つは deprecated の転送 (`renamed:` は overload ごとの完全な名前)
+  - CREATE → SET_INFO → CLOSE は `SMBSession.renamePath` (`SMBSession+Operations.swift`) に 1 つにした。one-shot と session が同じ手続きを通る
+  - smbcli `mv` は `overwrite:`。DocC「Existing destinations」と各 `- Parameter overwrite:`、docs/api-stability.md「Deprecated names」
+  - テスト `SMBRenameOverwriteTests`: 5 つの入口と deprecated の 5 overload と smbcli `mv` の `run()` が、SET_INFO の ReplaceIfExists の byte に選んだ値を載せる。省略すると 0。deprecated の `SMBClient` の 2 つは `makeTransport:` を転送する。引数を省いた・trailing closure の古い呼び出しはコンパイルだけで確かめる (`deprecatedRenameCallsWithOmittedArguments`)
+  - 変異 8 本: 7 本 red (古い overload が false を固定で渡す 4 本 / `makeTransport` を落とす / `mv` が false を渡す / session の省略時を true にする)。古い overload の `port` の省略時の値を外す変異は、互換の関数の行でビルドが落ちる
+  - 上の「未検証」だった `run()` の配線のうち `Move` は、このテストで通るようになった (Get・Put・Copy は未検証のまま)
+  - smoke は不要 (同じ SET_INFO を送る。wire は変わらない)
 - スコープ外: `mget`・`mput` の `--no-overwrite` (既にあれば飛ばして続ける。意味が違うので `--no-replace` にしていない。163・140 で扱う)
 - smoke は不要 (CLI の引数と DocC だけ。wire は変わらない)
 
@@ -94,3 +101,14 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。3 体が一致した。利�
 7. docs/api-stability.md に、repo で初めての deprecated であること・消す時期 (1.0)・関数値の参照が曖昧になることを書く
 
 壊せなかった主張: 名前を付けた呼び出しの overload 解決 (credential / credentialProvider・trailing closure の `makeTransport` を含む)、`SMBClientTreeSession` に rename が無いこと、deprecated の警告で CI が落ちないこと (`-warnings-as-errors` が無い)。内部の `SMBClient.rename(treeId:fileId:newPath:replaceIfExists:)` は MS-FSCC の名前に合わせた internal なので変えない。
+
+## 実装の反証レビュー (2026-12-06、opus の read-only サブエージェントで 2 周)
+
+1 周目 (実装の直後。壊す観点と素通りの観点の 2 体) の指摘はすべて直した: 古い overload の省略・trailing closure の形をコンパイルで確かめる / 省略時の 0 を 5 つの入口すべてで見る / deprecated の `makeTransport:` の転送 / smbcli `mv` の `run()` / `renamePath` の置き場所 (`SMBSession+Operations.swift` の冒頭の規約) / DocC の言い過ぎ / api-stability.md の注記。
+
+2 周目 (直した差分): 壊せなかったもの: 互換の関数 (参照されなくても型検査される。省略時の値・overload を消すとビルドが落ちる)、省略時の 0 の 5 入口、`makeTransport` の転送、`mv`、置き場所、api-stability.md。
+
+- 採用: DocC の 3 か所 → 「Replace an existing file at `toPath`」(ディレクトリへの置き換えはサーバが断るという指摘。MS-FSA 2.1.5.14.11 を記憶で引いたもので未実測)、大小だけ違う同じ file への rename は「サーバに任せる」と書く (コードはこの形を判定していない)、copy が断るのは「大小を無視して同じパス」(`SMBPath.validateFileCopyTarget` はパスの比較で、file の同一性は見ない)
+- 採用: どのテストも `fromPath` / `toPath` を確かめていなかった → CREATE の名前と SET_INFO の宛先を assert。転送で 2 つを入れ替える変異と `renamePath` が `toPath` を開く変異で red
+- 記録 (未テスト): `timeout`・`port` の転送 (scripted transport は connect の port も socket の timeout も記録しない)。`renamePath` の成功時の CLOSE を外す変異と、SET_INFO が失敗する枝 (catch の CLOSE と呼び出し元が受け取るエラー)。どちらも commit の前からの穴で、今は 5 つの入口が `renamePath` の 1 か所を通る
+- 記録: `testSmbcliMvSendsTheReplaceChoice` は `SMB_PASSWORD` / `SMB_NT_HASH` があると skip する (CI の unit の job は立てない)

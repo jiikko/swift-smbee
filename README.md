@@ -9,6 +9,7 @@ A pure-Swift SMB2/3 client.
 
 - macOS 15 以降。macOS 13/14 はこの package version の deployment target 外です。
 - Linux（arm64）with Swift 6.2 or later.
+- iOS は対象外。`Package.swift` に宣言が無く、CI でも build していない（issue 245）。
 - x86_64 Linux はサポートを段階的に外している。既存のコードはそのまま残すが、CI では確認せず、x86_64 のための新しい実装・修正はしない（2026-10-14。性能 gate を含む CI は arm64 の runner で回す）。
 
 SMB のプロトコル / framing / NTLMv2 フロー / SMB3 の crypto framing は本ライブラリで

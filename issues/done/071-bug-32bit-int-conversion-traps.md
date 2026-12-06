@@ -21,6 +21,7 @@ guard 先行に置換。64bit は挙動不変 (既存テスト green が担保)�
 
 - 現在の CI は 64bit のみ（macos-26 / ubuntu-latest）。**32bit のビルド・実行環境は無い**。
 - consumer（obaket）は macOS / iOS の 64bit のみ。
+  - 2026-12-07 追記: obaket は iOS の宣言を外し、今は macOS だけ（obaket の `shared/Package.swift` の `platforms`）。245 で確かめた。
 - よって現時点で実害は無く、優先度は低い。「32bit をサポートする」と決めたときに直すのでは
   なく、防御的変換（`UInt64` で `Int.max` にクランプしてから `Int` 化）として安く直せるなら
   直してよい、という位置づけ。

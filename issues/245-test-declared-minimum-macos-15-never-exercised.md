@@ -44,6 +44,19 @@ general の監査 (2026-12-05。forge Minimum+。読んだ木は master の 2a67
 
 ## 進捗
 
-- [ ] macos-15 の runner で 1 回回す
-- [ ] iOS から link しているかを確かめる
-- [ ] 結果で方針を決める (ユーザー判断)
+- [ ] macos-15 の runner で 1 回回す (workflow「macOS 15 probe」を足した。dispatch の結果は下に書く)
+- [x] iOS から link しているかを確かめる: link していない。README に iOS は対象外と書いた
+- [ ] 結果で方針を決める
+
+### 進め方の判断 (2026-12-07)
+
+ユーザー許可 (2026-12-06) により、opus の反証レビューの上で推奨を採った。レビューは私の推奨を 2 点で直した。
+
+- macos-15 で要るのは toolchain の導入ではない。test.yml の `build-test` は toolchain を入れず、runner の Xcode の Swift が `.swift-version` 以上かを見るだけ。
+  macos-15 では「Swift 6.2 以上の Xcode がイメージにあり、選べるか」を見ることになる。
+  そのため probe は、入っている Xcode と Swift を先に出し、`.swift-version` を満たす Xcode を選んでから build する。
+- probe は test.yml に job として足さない。test.yml は `workflow_dispatch` と `cancel-in-progress` を持ち、master で dispatch すると push の run を取り消す。
+  別のファイル (`.github/workflows/macos15-probe.yml`) にした。`bin/ci/verify-agent-push` は Test / E2E / Performance の push の run だけを見るので、判定に入らない。
+- iOS は確かめられた。この機械には親の repo の checkout が無いが、レビューと私が `gh api` で obaket の `shared/Package.swift` を読んだ。
+  `platforms` は macOS だけで、コメントに「`.iOS(.v17)` は aspirational な宣言だった」「iOS に着手するときに再追加」とある。
+  done/071 の「macOS / iOS」は古い。対応方針の「link していないなら」の枝に当たるので、README に iOS は対象外と書き、done/071 に追記した。

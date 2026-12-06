@@ -28,7 +28,11 @@ enum SMBCLIMain {
         let interruption = SMBCLIInterruption()
         let failure: Error?
         do {
-            try await interruption.run { try await command.run() }
+            // The command runs in a Task (SMBCLIInterruption.run), which inherits this handler with the other
+            // task-local values, so every session the command builds reports to it.
+            try await SMBee.withWarningHandler(reportWarning) {
+                try await interruption.run { try await command.run() }
+            }
             failure = nil
         } catch {
             failure = error
@@ -67,6 +71,12 @@ enum SMBCLIMain {
         }
         printError(error)
         Foundation.exit(SMBCLIExitCode.other)
+    }
+
+    /// A plain line, like the other warnings on stderr, also under `--json` (docs/smbcli-json.md keeps diagnostics on
+    /// stderr; the JSON error object stays on a line of its own).
+    static func reportWarning(_ warning: SMBWarning) {
+        writeStandardError("Warning: \(warning.message)\n")
     }
 
     private static func printError(_ error: Error) {

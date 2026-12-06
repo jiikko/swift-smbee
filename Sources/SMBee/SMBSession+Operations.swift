@@ -576,7 +576,7 @@ extension SMBSession {
             } catch {
                 // The names are already decoded. The server runs the policy handle down when the
                 // pipe (the RPC association) closes below, so the lookup still returns them.
-                debugLine("LsarClose failed, returning the resolved names: \(error)")
+                warn("lsar_close_failed", error: error)
             }
             await bestEffortClose(treeId: treeId, fileId: fileId)
             // Positional guarantee: pad if the server returned fewer entries than requested.

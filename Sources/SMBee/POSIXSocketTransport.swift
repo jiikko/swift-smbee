@@ -568,6 +568,8 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
             length
         )
         guard result.value != 0 else { return }
+        // Not an SMBWarning: the transport is built before its session and has no warning handler to report to
+        // (issue 253). The connection still works, only without TCP_NODELAY.
         guard ProcessInfo.processInfo.environment["SMBEE_DEBUG"] == "1" else { return }
         FileHandle.standardError.write(
             Data("setsockopt(TCP_NODELAY) failed: errno \(result.errno)\n".utf8)

@@ -33,7 +33,7 @@ public enum SMBTransferVerification {
     /// SHA-256 of a local file, streamed in bounded chunks. Hex-encoded.
     public static func localSHA256Hex(fileURL: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: fileURL)
-        defer { try? handle.close() }
+        defer { smbCloseIgnoringFailure(handle) }
         var hasher = SHA256()
         while true {
             guard let data = try handle.read(upToCount: 1 << 20), !data.isEmpty else { break }

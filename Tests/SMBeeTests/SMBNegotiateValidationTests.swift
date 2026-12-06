@@ -502,7 +502,8 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
                 makeTransport: { plaintextServer },
                 requestTimeout: nil,
                 requestTimeoutSleeper: { try await Task.sleep(for: $0) },
-                securityPolicy: SMBSecurityPolicy(requireEncryption: true)
+                securityPolicy: SMBSecurityPolicy(requireEncryption: true),
+                warningHandler: nil
             )
         )
         do {

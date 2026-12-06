@@ -30,6 +30,7 @@ public actor SMBClientSession {
         let requestTimeout: Duration?
         let requestTimeoutSleeper: @Sendable (Duration) async throws -> Void
         let securityPolicy: SMBSecurityPolicy
+        let warningHandler: SMBWarningHandler?
     }
 
     private struct ScopedTree: Sendable {
@@ -195,7 +196,8 @@ public actor SMBClientSession {
             requestTimeout: info.requestTimeout,
             sessionTime: .production(),
             requestTimeoutSleeper: info.requestTimeoutSleeper,
-            debugLogger: .environment
+            debugLogger: .environment,
+            warningHandler: info.warningHandler
         )
         reconnectCandidate = (taskID, newSession)
         do {
@@ -309,6 +311,9 @@ public actor SMBClientSession {
                 return .success
             }
             if case .joined(.failed) = disposition {
+                // The graceful close (drain, TREE_DISCONNECT, LOGOFF) did not finish in time; dropping the connection
+                // leaves the server to time the session out.
+                closingSession.warn("close_barrier_timeout")
                 await closingSession.closeTransportAndWait(
                     cause: "client_close_operation_barrier_timeout",
                     diagnosticError: SMBTransportError.timedOut
@@ -433,11 +438,11 @@ public actor SMBClientSession {
         }
         do {
             let result = try await body()
-            try? await session.lock(treeId: treeId, fileId: fileId, elements: [.unlock(offset: offset, length: length)])
+            await session.bestEffortUnlock(treeId: treeId, fileId: fileId, offset: offset, length: length)
             await session.bestEffortClose(treeId: treeId, fileId: fileId)
             return result
         } catch {
-            try? await session.lock(treeId: treeId, fileId: fileId, elements: [.unlock(offset: offset, length: length)])
+            await session.bestEffortUnlock(treeId: treeId, fileId: fileId, offset: offset, length: length)
             await session.bestEffortClose(treeId: treeId, fileId: fileId)
             throw error
         }
@@ -461,6 +466,7 @@ public actor SMBClientSession {
                 } catch is CancellationError {
                     break
                 } catch {
+                    session.warn("keepalive_failed", error: error)
                     await session.closeTransportAndWait(cause: "keepalive_echo", diagnosticError: error)
                     break
                 }
@@ -1222,9 +1228,9 @@ public actor SMBClientSession {
         let temporary = localFile.deletingLastPathComponent()
         let temporaryFile = try makeSMBDownloadTemporaryFile(in: temporary)
         let temporaryURL = temporaryFile.url
-        defer { try? fileManager.removeItem(at: temporaryURL) }
+        defer { smbRemoveLocalItemIgnoringFailure(at: temporaryURL, fileManager: fileManager) }
         let handle = temporaryFile.handle
-        defer { try? handle.close() }
+        defer { smbCloseIgnoringFailure(handle) }
         let sink = SMBDownloadSink(handle: handle)
         let progress = SMBReadStreamProgress()
         let removal = SMBDownloadTemporaryFileRemoval(url: temporaryURL)
@@ -1241,8 +1247,8 @@ public actor SMBClientSession {
                     try await sink.write(chunk)
                 }
             } catch {
-                try? handle.close()
-                try? FileManager.default.removeItem(at: temporaryURL)
+                smbCloseIgnoringFailure(handle)
+                smbRemoveLocalItemIgnoringFailure(at: temporaryURL)
                 SMBDownloadTestSeams.beforeStreamReadErrorProgressFinishForTesting?()
                 await progress.finishProgressNotifications()
                 SMBDownloadTestSeams.beforeStreamReadErrorPropagationForTesting?()
@@ -1255,8 +1261,8 @@ public actor SMBClientSession {
                 SMBDownloadTestSeams.afterDestinationInstallBegins?()
                 try smbInstallDownloadedItem(temporaryURL, at: localFile, overwrite: overwrite, fileManager: FileManager.default)
             } catch {
-                try? handle.close()
-                try? FileManager.default.removeItem(at: temporaryURL)
+                smbCloseIgnoringFailure(handle)
+                smbRemoveLocalItemIgnoringFailure(at: temporaryURL)
                 await progress.finishProgressNotifications()
                 throw error
             }
@@ -1287,7 +1293,7 @@ public actor SMBClientSession {
             throw SMBCodecError.invalidValue("resume and atomicReplace cannot be combined")
         }
         let handle = try FileHandle(forReadingFrom: fileURL)
-        defer { try? handle.close() }
+        defer { smbCloseIgnoringFailure(handle) }
         let sourceSnapshot = try SMBLocalFileSnapshot(handle: handle)
         let totalBytes = sourceSnapshot.size
         let remoteSize: UInt64

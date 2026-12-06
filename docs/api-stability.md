@@ -139,6 +139,13 @@ The diagnostic lines that `SMBEE_DEBUG=1` and `SMBEE_PERF=1` print (as opposed t
 FileId prefix, never by remote path. `[upload] cleanup_incomplete` (issue 192) names a temporary file by its
 `.smbee-<UUID>.tmp` name only.
 
+`SMBWarning` (issue 187) carries the same kind of line: `message` names the session by its diagnostic ID and files by
+FileId prefix, never by remote path or credential. `reason` is a stable identifier for filtering and counting
+(`cleanup_close_failed`, `unlock_failed`, `disconnect_failed`, `keepalive_failed`, `cleanup_ledger_limit`,
+`close_barrier_timeout`, `lsar_close_failed`, `upload_cleanup_incomplete`, `upload_cleanup_unexpected`); new reasons
+may be added in 0.x, and the wording of `message` may change. Under `SMBEE_DEBUG=1` each warning is also a `[warn]`
+line in the session diagnostics.
+
 ## Deprecated names
 
 The table below lists every deprecated name; the first came with issue 226. A renamed argument keeps its old name as

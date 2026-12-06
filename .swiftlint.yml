@@ -135,3 +135,35 @@ custom_rules:
     regex: 'try\?\s+await\s+close\(treeId:'
     message: "Use bestEffortClose for cleanup so caller cancellation does not skip SMB CLOSE (issues/041)"
     severity: warning
+
+  unused_try_optional:
+    name: "No discarded try? in production code"
+    # A `try?` whose result is not used drops the error unseen (issue 187). Report an SMB-side failure with
+    # SMBSession.warn, or route a local cleanup through smbRemoveLocalItemIgnoringFailure / smbCloseIgnoringFailure
+    # (SMBLocalTransferHelpers.swift). A deliberate drop takes `// swiftlint:disable:next unused_try_optional` and
+    # a comment that says why.
+    # Detects `try?` at the start of a statement (line start, after `{` or `;`) and `_ = try?`. Does not detect a
+    # `try?` whose value is used only to be thrown away later (`let x = try? f()` with `x` unused), or
+    # `(try? f())` in a discarded parenthesized expression. A single-expression body that returns the value writes
+    # `return try?`.
+    included: '(^|/)Sources/.*\.swift$'
+    regex: '(?:^|[{;])[ \t]*try\?[ \t]|\b_[ \t]*=[ \t]*try\?'
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - string
+    message: "Discarded try? hides the failure: warn through SMBSession.warn, use the local cleanup helpers, or disable with a reason (issue 187)"
+    severity: error
+
+  empty_catch_all:
+    name: "No empty catch-all in production code"
+    # An untyped `catch {}` drops every error unseen (issue 187). A typed catch (`catch SMBError.nameCollision {}`)
+    # names what it drops and is not flagged. Does not detect a catch-all whose body is only a comment or `_ = error`.
+    included: '(^|/)Sources/.*\.swift$'
+    regex: '\bcatch(?:[ \t]+let[ \t]+\w+)?[ \t]*\{\s*\}'
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - string
+    message: "Empty catch-all hides every error: handle it, warn, or catch the specific error you mean to drop (issue 187)"
+    severity: error

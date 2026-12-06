@@ -156,6 +156,8 @@ struct SMBSessionSecurityContext {
         self.signingKey = signingKey
         self.signingAlgorithm = signingAlgorithm
         self.signingRequired = signingRequired
+        // Dropped on purpose (see above): `connect` reports the same failure.
+        // swiftlint:disable:next unused_try_optional
         try? prepareSigningContext()
     }
 

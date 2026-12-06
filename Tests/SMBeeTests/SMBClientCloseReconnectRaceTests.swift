@@ -3160,7 +3160,8 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             makeTransport: makeTransport,
             requestTimeout: nil,
             requestTimeoutSleeper: { try await Task.sleep(for: $0) },
-            securityPolicy: SMBSecurityPolicy()
+            securityPolicy: SMBSecurityPolicy(),
+            warningHandler: nil
         )
         return SMBClientSession(session: oldSession, treeId: 0x3344, reconnectInfo: reconnectInfo)
     }

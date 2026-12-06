@@ -72,7 +72,7 @@ final class SMBOneShotRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
         }
         XCTAssertEqual(resolved.values, [[SMBResolvedSIDName(use: 4, domain: "BUILTIN", name: "Administrators")]])
         XCTAssertTrue(
-            lines.values.contains { $0.hasPrefix("LsarClose failed, returning the resolved names:") },
+            lines.values.contains { $0.hasPrefix("[warn] lsar_close_failed ") },
             "LsarClose failure is not logged"
         )
     }

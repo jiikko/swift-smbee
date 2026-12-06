@@ -53,7 +53,8 @@ public enum SMBClient {
         requestTimeout: Duration?,
         securityPolicy: SMBSecurityPolicy,
         makeTransport: (@Sendable () -> SMBTransport)?,
-        maxHops: Int
+        maxHops: Int,
+        warningHandler: SMBWarningHandler?
     ) async throws -> SMBDfsResolvedPath {
         guard maxHops > 0 else {
             throw SMBCodecError.invalidValue("DFS maxHops must be greater than zero")
@@ -72,7 +73,8 @@ public enum SMBClient {
                 let referral = try await cachedDFSReferral(
                     host: endpoint.host, port: port, credential: credential, path: currentPath,
                     timeout: timeout, requestTimeout: requestTimeout,
-                    securityPolicy: securityPolicy, makeTransport: makeTransport
+                    securityPolicy: securityPolicy, makeTransport: makeTransport,
+                    warningHandler: warningHandler
                 )
                 guard let target = referral.targets.first,
                       let networkAddress = referral.referrals.first(where: { $0.target == target })?.networkAddress else {
@@ -96,7 +98,8 @@ public enum SMBClient {
         host: String, port: UInt16, credential: SMBCredential, path: String,
         timeout: Duration?, requestTimeout: Duration?,
         securityPolicy: SMBSecurityPolicy,
-        makeTransport: (@Sendable () -> SMBTransport)?
+        makeTransport: (@Sendable () -> SMBTransport)?,
+        warningHandler: SMBWarningHandler?
     ) async throws -> SMBDfsReferralResult {
         let key = SMBDfsReferralCache.Key(
             host: host, port: port, path: path, credential: credential, securityPolicy: securityPolicy
@@ -105,7 +108,8 @@ public enum SMBClient {
         let referral = try await dfsReferral(
             host: host, port: port, credential: credential, path: path,
             timeout: timeout, requestTimeout: requestTimeout,
-            securityPolicy: securityPolicy, makeTransport: makeTransport
+            securityPolicy: securityPolicy, makeTransport: makeTransport,
+            warningHandler: warningHandler
         )
         if let ttl = referral.referrals.map(\.timeToLive).min(), ttl > 0 {
             await dfsReferralCache.put(referral, for: key, ttl: ttl)
@@ -183,6 +187,9 @@ public enum SMBClient {
     ///     `defaultRequestTimeout`; pass `nil` explicitly to keep response waits unbounded.
     ///   - securityPolicy: Requirements the connection must meet, such as encryption. Reconnects of the
     ///     returned session are held to it. The default accepts what the server negotiates.
+    ///   - warningHandler: Receives the failures that the session absorbs (``SMBWarning``). When omitted, the session takes
+    ///     the handler of an enclosing ``SMBClient/withWarningHandler(_:isolation:operation:)`` and, without one, reports
+    ///     nothing. The session keeps it for its lifetime, reconnects included.
     public static func connect(
         host: String,
         port: UInt16 = 445,
@@ -191,7 +198,8 @@ public enum SMBClient {
         timeout: Duration? = nil,
         requestTimeout: Duration? = SMBClient.defaultRequestTimeout,
         securityPolicy: SMBSecurityPolicy = SMBSecurityPolicy(),
-        makeTransport: (@Sendable () -> SMBTransport)? = nil
+        makeTransport: (@Sendable () -> SMBTransport)? = nil,
+        warningHandler: SMBWarningHandler? = nil
     ) async throws -> SMBClientSession {
         try await connect(
             host: host,
@@ -201,7 +209,8 @@ public enum SMBClient {
             timeout: timeout,
             requestTimeout: requestTimeout,
             securityPolicy: securityPolicy,
-            makeTransport: makeTransport
+            makeTransport: makeTransport,
+            warningHandler: warningHandler
         )
     }
 
@@ -214,6 +223,9 @@ public enum SMBClient {
     ///     `defaultRequestTimeout`; pass `nil` explicitly to keep response waits unbounded.
     ///   - securityPolicy: Requirements the connection must meet, such as encryption. Reconnects of the
     ///     returned session are held to it. The default accepts what the server negotiates.
+    ///   - warningHandler: Receives the failures that the session absorbs (``SMBWarning``). When omitted, the session takes
+    ///     the handler of an enclosing ``SMBClient/withWarningHandler(_:isolation:operation:)`` and, without one, reports
+    ///     nothing. The session keeps it for its lifetime, reconnects included.
     public static func connect(
         host: String,
         port: UInt16 = 445,
@@ -222,7 +234,8 @@ public enum SMBClient {
         timeout: Duration? = nil,
         requestTimeout: Duration? = SMBClient.defaultRequestTimeout,
         securityPolicy: SMBSecurityPolicy = SMBSecurityPolicy(),
-        makeTransport: (@Sendable () -> SMBTransport)? = nil
+        makeTransport: (@Sendable () -> SMBTransport)? = nil,
+        warningHandler: SMBWarningHandler? = nil
     ) async throws -> SMBClientSession {
         try await connectSession(
             host: host,
@@ -233,7 +246,8 @@ public enum SMBClient {
             requestTimeout: requestTimeout,
             securityPolicy: securityPolicy,
             makeTransport: makeTransport,
-            requestTimeoutSleeper: { try await Task.sleep(for: $0) }
+            requestTimeoutSleeper: { try await Task.sleep(for: $0) },
+            warningHandler: resolvedWarningHandler(warningHandler)
         )
     }
 
@@ -246,7 +260,8 @@ public enum SMBClient {
         requestTimeout: Duration?,
         securityPolicy: SMBSecurityPolicy,
         makeTransport: (@Sendable () -> SMBTransport)?,
-        requestTimeoutSleeper: @escaping @Sendable (Duration) async throws -> Void
+        requestTimeoutSleeper: @escaping @Sendable (Duration) async throws -> Void,
+        warningHandler: SMBWarningHandler?
     ) async throws -> SMBClientSession {
         let makeTransport = resolvedTransportFactory(makeTransport, timeout: timeout)
         let credential = try await credentialProvider()
@@ -259,7 +274,8 @@ public enum SMBClient {
             requestTimeout: requestTimeout,
             sessionTime: .production(),
             requestTimeoutSleeper: requestTimeoutSleeper,
-            debugLogger: .environment
+            debugLogger: .environment,
+            warningHandler: warningHandler
         )
         do {
             try await session.connect()
@@ -272,7 +288,8 @@ public enum SMBClient {
                 makeTransport: makeTransport,
                 requestTimeout: requestTimeout,
                 requestTimeoutSleeper: requestTimeoutSleeper,
-                securityPolicy: securityPolicy
+                securityPolicy: securityPolicy,
+                warningHandler: warningHandler
             )
             return SMBClientSession(session: session, treeId: treeId, reconnectInfo: reconnectInfo)
         } catch {
@@ -394,11 +411,32 @@ public enum SMBClient {
         securityPolicy: SMBSecurityPolicy = SMBSecurityPolicy(),
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws -> SMBDfsReferralResult {
+        try await dfsReferral(
+            host: host, port: port, credential: credential, path: path,
+            timeout: timeout, requestTimeout: requestTimeout,
+            securityPolicy: securityPolicy, makeTransport: makeTransport,
+            warningHandler: resolvedWarningHandler(nil)
+        )
+    }
+
+    /// `connectFollowingDFS` passes the handler it was given down to each referral hop.
+    static func dfsReferral(
+        host: String,
+        port: UInt16,
+        credential: SMBCredential,
+        path: String,
+        timeout: Duration?,
+        requestTimeout: Duration?,
+        securityPolicy: SMBSecurityPolicy,
+        makeTransport: (@Sendable () -> SMBTransport)?,
+        warningHandler: SMBWarningHandler?
+    ) async throws -> SMBDfsReferralResult {
         let share = try dfsShare(from: path)
         let session = try await connect(
             host: host, port: port, share: share, credential: credential,
             timeout: timeout, requestTimeout: requestTimeout,
-            securityPolicy: securityPolicy, makeTransport: makeTransport
+            securityPolicy: securityPolicy, makeTransport: makeTransport,
+            warningHandler: warningHandler
         )
         // Not `withSession`: it does not carry the caller's requestTimeout and securityPolicy (issue 171).
         // A failed IOCTL is the usual case here (a non-DFS hop answers unsupported), so close on both paths.
@@ -420,6 +458,9 @@ public enum SMBClient {
     ///   - requestTimeout: Per-request response timeout propagated to every referral-hop
     ///     connection and the returned target session. Defaults to
     ///     `SMBClient.defaultRequestTimeout`; pass `nil` explicitly to keep response waits unbounded.
+    ///   - warningHandler: Receives the failures that each session absorbs (``SMBWarning``). When omitted, each session takes
+    ///     the handler of an enclosing ``SMBClient/withWarningHandler(_:isolation:operation:)`` and, without one, reports
+    ///     nothing. Each session keeps it for its lifetime, reconnects included.
     public static func connectFollowingDFS(
         host: String,
         port: UInt16 = 445,
@@ -428,17 +469,21 @@ public enum SMBClient {
         timeout: Duration? = nil,
         requestTimeout: Duration? = SMBClient.defaultRequestTimeout,
         securityPolicy: SMBSecurityPolicy = SMBSecurityPolicy(),
-        makeTransport: (@Sendable () -> SMBTransport)? = nil
+        makeTransport: (@Sendable () -> SMBTransport)? = nil,
+        warningHandler: SMBWarningHandler? = nil
     ) async throws -> SMBDfsConnection {
+        let warningHandler = resolvedWarningHandler(warningHandler)
         let target = try await resolveDFSPath(
             host: host, port: port, credential: credential, path: path,
             timeout: timeout, requestTimeout: requestTimeout,
-            securityPolicy: securityPolicy, makeTransport: makeTransport, maxHops: 8
+            securityPolicy: securityPolicy, makeTransport: makeTransport, maxHops: 8,
+            warningHandler: warningHandler
         )
         let session = try await connect(
             host: target.host, port: port, share: target.share, credential: credential,
             timeout: timeout, requestTimeout: requestTimeout,
-            securityPolicy: securityPolicy, makeTransport: makeTransport
+            securityPolicy: securityPolicy, makeTransport: makeTransport,
+            warningHandler: warningHandler
         )
         return SMBDfsConnection(session: session, path: target.path, hops: target.hops)
     }
@@ -454,7 +499,8 @@ public enum SMBClient {
         try await resolveDFSPath(
             host: host, port: port, credential: credential, path: path,
             timeout: timeout, requestTimeout: SMBClient.defaultRequestTimeout,
-            securityPolicy: SMBSecurityPolicy(), makeTransport: makeTransport, maxHops: maxHops
+            securityPolicy: SMBSecurityPolicy(), makeTransport: makeTransport, maxHops: maxHops,
+            warningHandler: resolvedWarningHandler(nil)
         )
     }
 
@@ -1224,7 +1270,7 @@ public enum SMBClient {
                 try Task.checkCancellation()
                 try handle.close()
             } catch {
-                try? handle.close()
+                smbCloseIgnoringFailure(handle)
                 await progress.finishProgressNotifications()
                 throw error
             }
@@ -1263,8 +1309,8 @@ public enum SMBClient {
                 try smbInstallDownloadedItem(temporary, at: destination, overwrite: overwrite, fileManager: FileManager.default)
                 await progress.finishProgressNotifications()
             } catch {
-                try? handle.close()
-                try? FileManager.default.removeItem(at: temporary)
+                smbCloseIgnoringFailure(handle)
+                smbRemoveLocalItemIgnoringFailure(at: temporary)
                 await progress.finishProgressNotifications()
                 throw error
             }
@@ -1418,7 +1464,7 @@ public enum SMBClient {
             }
         } catch {
             if let stagingDirectory {
-                try? FileManager.default.removeItem(at: stagingDirectory)
+                smbRemoveLocalItemIgnoringFailure(at: stagingDirectory)
             }
             throw error
         }
@@ -1433,7 +1479,7 @@ public enum SMBClient {
     }
 
     private static func existingLocalFileSize(at url: URL, fileManager: FileManager) -> UInt64? {
-        try? localFileSize(at: url, fileManager: fileManager)
+        return try? localFileSize(at: url, fileManager: fileManager)
     }
 
     private static func remoteFileMatchesSize(

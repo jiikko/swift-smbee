@@ -478,6 +478,7 @@ actor SMBSession {
     private let cleanupTimeoutSleeper: @Sendable (Duration) async throws -> Void
     private let sessionTime: SMBSessionMonotonicTime
     private nonisolated let debugLogger: SMBSessionDebugLogger
+    private nonisolated let warningHandler: SMBWarningHandler?
 
     /// - Parameter requestTimeout: Per-request response timeout started only after the
     ///   complete request has been sent. It is independent of transport socket timeouts;
@@ -498,7 +499,8 @@ actor SMBSession {
         sessionTime: SMBSessionMonotonicTime = .production(),
         requestTimeoutSleeper: (@Sendable (Duration) async throws -> Void)? = nil,
         cleanupTimeoutSleeper: (@Sendable (Duration) async throws -> Void)? = nil,
-        debugLogger: SMBSessionDebugLogger = .environment
+        debugLogger: SMBSessionDebugLogger = .environment,
+        warningHandler: SMBWarningHandler? = nil
     ) {
         // A locked monotonic base-36 ID is short, non-secret, collision-free within a run, and reproducible.
         let diagnosticSessionId = Self.makeDiagnosticSessionId()
@@ -526,6 +528,7 @@ actor SMBSession {
         self.requestTimeoutSleeper = requestTimeoutSleeper ?? sessionTime.sleep
         self.cleanupTimeoutSleeper = cleanupTimeoutSleeper ?? sessionTime.sleep
         self.debugLogger = debugLogger
+        self.warningHandler = warningHandler
     }
 
     deinit {
@@ -1423,6 +1426,18 @@ actor SMBSession {
         try SMB2Lock.decodeResponse(response)
     }
 
+    /// The UNLOCK after a lock's body has run. A failure does not replace the body's result, and the CLOSE that follows
+    /// releases the range anyway; it is a warning because the range stays locked until that CLOSE gets through.
+    func bestEffortUnlock(treeId: UInt32, fileId: [UInt8], offset: UInt64, length: UInt64) async {
+        do {
+            try await lock(treeId: treeId, fileId: fileId, elements: [.unlock(offset: offset, length: length)])
+        } catch {
+            if !error.isExpectedDuringCleanup {
+                warn("unlock_failed", "file=\(Self.fileIdPrefix(fileId))", error: error)
+            }
+        }
+    }
+
     func flush(treeId: UInt32, fileId: [UInt8]) async throws {
         let packet = try SMB2Flush.encodeRequest(messageId: nextMessageId(), sessionId: sessionId, treeId: treeId, fileId: fileId)
         debugDump("FLUSH request", packet)
@@ -1524,6 +1539,9 @@ actor SMBSession {
             do {
                 try await self.close(treeId: treeId, fileId: fileId)
             } catch {
+                if !error.isExpectedDuringCleanup {
+                    warn("cleanup_close_failed", "file=\(Self.fileIdPrefix(fileId))", error: error)
+                }
                 if let started {
                     let elapsed = SMBPerfLog.milliseconds(ContinuousClock.now - started)
                     let timedOut = error is SMBTransportError && (error as? SMBTransportError) == .timedOut
@@ -1575,12 +1593,15 @@ actor SMBSession {
     /// The file is named by its FileId prefix and a temporary file by its `.smbee-<UUID>.tmp` name, never by its path:
     /// no other diagnostic line logs a remote path, and the perf log is what gets attached to bug reports.
     func noteUploadCleanup(step: String, fileId: [UInt8], temporaryPath: String?, error: Error?, leftBehind: Bool = true) {
+        let reason = leftBehind ? "upload_cleanup_incomplete" : "upload_cleanup_unexpected"
         var line = "[upload] \(leftBehind ? "cleanup_incomplete" : "cleanup_unexpected") session=\(diagnosticSessionId)"
         line += " step=\(step) file=\(Self.fileIdPrefix(fileId))"
         if let temporaryPath, let name = SMBPathSeparator.split(temporaryPath, kind: .backslash).last {
             line += " temporary=\(name)"
         }
         line += " error=\(error.map { Self.diagnosticError($0) } ?? "none")"
+        // Not `warn`: the `[upload]` line already goes to the debug and perf logs.
+        warningHandler?(SMBWarning(reason: reason, message: line))
         debugLine(line)
         if SMBPerfLog.effectiveIsEnabled {
             SMBPerfLog.line(line)
@@ -1636,8 +1657,7 @@ actor SMBSession {
             requestTimeout: requestTimeout
         )
         guard retirementLedger.cleanupAttemptCount < Self.maxCleanupAttempts else {
-            let error = SMBCodecError.invalidValue("SMB cleanup ledger limit exceeded")
-            closeTransport(cause: "cleanup_ledger_limit", diagnosticError: error)
+            closeTransportAtCleanupLedgerLimit()
             return nil
         }
         _ = retirementLedger.transitionTreeLifecycle(identity, owner: owner, event: .beginQuarantine)
@@ -2020,6 +2040,9 @@ actor SMBSession {
                 }
             } catch {
                 diagnosticError = error
+                if !error.isExpectedDuringCleanup {
+                    warn("disconnect_failed", error: error)
+                }
                 // A graceful cleanup response is missing or invalid. The connection is now
                 // suspect; closing it is the only bounded way to release server-side state.
             }
@@ -2035,6 +2058,13 @@ actor SMBSession {
     func closeTransport(cause: String = "unspecified", diagnosticError: Error? = nil) {
         guard terminateTransportWithoutJoin(cause: cause, diagnosticError: diagnosticError) else { return }
         scheduleTerminalJoin(cause: cause, diagnosticError: diagnosticError)
+    }
+
+    /// The operations that end here see only `connectionClosed`, so the warning is the one place the cause shows.
+    private func closeTransportAtCleanupLedgerLimit() {
+        let error = SMBCodecError.invalidValue("SMB cleanup ledger limit exceeded")
+        warn("cleanup_ledger_limit", "unresolved_closes=\(retirementLedger.cleanupAttemptCount)", error: error)
+        closeTransport(cause: "cleanup_ledger_limit", diagnosticError: error)
     }
 
     private func scheduleTerminalJoin(
@@ -3479,8 +3509,7 @@ actor SMBSession {
                 throw SMBCodecError.invalidValue("SMB FileId already has an unresolved CLOSE attempt")
             }
             guard retirementLedger.cleanupAttemptCount < Self.maxCleanupAttempts else {
-                let error = SMBCodecError.invalidValue("SMB cleanup ledger limit exceeded")
-                closeTransport(cause: "cleanup_ledger_limit", diagnosticError: error)
+                closeTransportAtCleanupLedgerLimit()
                 throw SMBTransportError.connectionClosed
             }
             transitionCleanupLedger(cleanupKey, owner: requestIdentity, .beginAttempt)
@@ -3618,8 +3647,7 @@ actor SMBSession {
                 throw SMBCodecError.invalidValue("SMB FileId already has an unresolved CLOSE attempt")
             }
             guard retirementLedger.cleanupAttemptCount < Self.maxCleanupAttempts else {
-                let error = SMBCodecError.invalidValue("SMB cleanup ledger limit exceeded")
-                closeTransport(cause: "cleanup_ledger_limit", diagnosticError: error)
+                closeTransportAtCleanupLedgerLimit()
                 throw SMBTransportError.connectionClosed
             }
             transitionCleanupLedger(cleanupKey, owner: identity, .beginAttempt)
@@ -8092,6 +8120,19 @@ actor SMBSession {
 
     func debugLine(_ message: String) {
         debugLogger.line(message)
+    }
+
+    /// Reports a failure that the session absorbed (issue 187). `detail` is `key=value` pairs; this adds the session ID
+    /// and `error`. Also written to the debug and perf logs, so `SMBEE_DEBUG` / `SMBEE_PERF=1` show it without a handler.
+    nonisolated func warn(_ reason: String, _ detail: String = "", error: Error? = nil) {
+        var message = "\(reason) session=\(diagnosticSessionId)"
+        if !detail.isEmpty { message += " \(detail)" }
+        if let error { message += " error=\(Self.diagnosticError(error))" }
+        warningHandler?(SMBWarning(reason: reason, message: message))
+        debugLogger.line("[warn] \(message)")
+        if SMBPerfLog.effectiveIsEnabled {
+            SMBPerfLog.line("[warn] \(message)")
+        }
     }
 
     /// Runs the callback from this actor's executor and keeps debug timing out of release builds.

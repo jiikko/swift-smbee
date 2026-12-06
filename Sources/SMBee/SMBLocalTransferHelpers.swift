@@ -148,14 +148,32 @@ func smbReplaceItem(at destination: URL, with source: URL, fileManager: FileMana
     if hadDestination { try fileManager.moveItem(at: destination, to: backup) }
     do {
         try fileManager.moveItem(at: source, to: destination)
-        if hadDestination { try? fileManager.removeItem(at: backup) }
+        if hadDestination { smbRemoveLocalItemIgnoringFailure(at: backup, fileManager: fileManager) }
     } catch {
         if hadDestination, fileManager.fileExists(atPath: backup.path) {
+            // The move's own error is what the caller gets. A failed restore leaves the destination missing and
+            // the backup beside it, unreported (issue 253).
+            // swiftlint:disable:next unused_try_optional
             try? fileManager.moveItem(at: backup, to: destination)
         }
         throw error
     }
 #endif
+}
+
+// Local cleanup whose failure the caller has nothing to do about: the item is often already gone (a temporary file
+// that the install moved away, a handle closed earlier on the same path), and the operation's own result or error is
+// what reaches the caller. These are the only places where `unused_try_optional` lets a local cleanup failure go.
+// A failure that does leave a file behind is not reported yet: these helpers have no warning handler (issue 253).
+
+func smbRemoveLocalItemIgnoringFailure(at url: URL, fileManager: FileManager = .default) {
+    // swiftlint:disable:next unused_try_optional
+    try? fileManager.removeItem(at: url)
+}
+
+func smbCloseIgnoringFailure(_ handle: FileHandle) {
+    // swiftlint:disable:next unused_try_optional
+    try? handle.close()
 }
 
 func makeSMBDownloadTemporaryFile(
@@ -170,7 +188,7 @@ func makeSMBDownloadTemporaryFile(
             do {
                 return (url, try createTemporaryFile(url))
             } catch {
-                try? fileManager.removeItem(at: url)
+                smbRemoveLocalItemIgnoringFailure(at: url, fileManager: fileManager)
                 throw error
             }
         }
@@ -214,7 +232,7 @@ final class SMBDownloadTemporaryFileRemoval: @unchecked Sendable {
         lock.withLock {
             guard state == .writing else { return }
             state = .removed
-            try? FileManager.default.removeItem(at: url)
+            smbRemoveLocalItemIgnoringFailure(at: url)
         }
     }
 

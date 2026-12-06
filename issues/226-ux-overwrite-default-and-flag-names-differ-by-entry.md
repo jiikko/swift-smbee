@@ -58,7 +58,7 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。3 体が一致した。利�
 - [x] テスト: `SMBCLIHelperTests.testReplaceFlagsStateTheDirectionAndOmittingThemKeepsEachCommandsOwn` (parse から `replacesExisting` まで)。変異 3 本で red を確認: `mv` の省略時を上書きにする / `get` が `--no-overwrite` を渡さない / `--replace` と `--no-overwrite` の衝突を断らない
 - [x] push と verify-agent-push: verify-agent-push 43c2af9 rc=0 (Test・E2E・Performance 成功。ca9e4a3 の analyzer の失敗は 43c2af9 で直した)
 - 未検証: `run()` が `replacesExisting` を転送の呼び出しへ渡す配線 (Get 2・Put 3・Copy 2・Move 1 か所)。unit は parse から `replacesExisting` までで、`run()` はサーバが要る。`run()` の枝で `!noOverwrite` に戻す退行はテストが緑のまま通る
-- 未決 (ユーザー判断): ライブラリの `replaceIfExists` を `overwrite` に寄せるか (古い名前は deprecated で残す)。案 A の決定では決めていない
+- [ ] ライブラリの `replaceIfExists` を `overwrite` に寄せる (下の「決定 (2026-12-06)」)
 - スコープ外: `mget`・`mput` の `--no-overwrite` (既にあれば飛ばして続ける。意味が違うので `--no-replace` にしていない。163・140 で扱う)
 - smoke は不要 (CLI の引数と DocC だけ。wire は変わらない)
 
@@ -72,3 +72,25 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。3 体が一致した。利�
 - 採用: `SMBCLIBatchTests` の get・put が `noOverwrite` だけを見ていた → `replacesExisting == false` も見る
 - 記録: テストが `run()` を通らない (上の「未検証」)
 - 一部却下: 「ディレクトリの download は丸ごと差し替える」は `atomic: true` のときだけ (`SMBClient.downloadDirectory` の staging の分岐)。smbcli は `atomic` を使わないので、CLI では file ごとに書く。DocC はこの形で書いた
+
+## 決定 (2026-12-06): rename の `replaceIfExists` を `overwrite` に寄せる (案 a)
+
+ユーザー指示 (「先回りで回答するものは opus で敵対レビューをさせた上で推奨を選択してよい」) に従い、opus の read-only サブエージェント 1 体に反証させてから推奨を選んだ。
+
+| 案 | 何が起きるか | 今から失われるもの |
+|---|---|---|
+| **a. `overwrite: Bool = false` の新しい overload を足し、`replaceIfExists:` の overload は deprecated で残す** [採用] | 名前が copy・upload・download と揃う。`replaceIfExists:` を付けた呼び出しは警告つきで動き続ける | rename を関数の値として参照する形 (`let f = session.rename`) が、新旧の 2 つで曖昧になる (docs/api-stability.md が保証の外に置いている形) |
+| b. 変えない。DocC に同じ意味だと書く | 何も壊れない | 名前が 2 つのまま残る (この issue の「名前が 2 つ」が片付かない) |
+| c. 名前を変えて古い名前を消す | 名前が 1 つになる | `replaceIfExists:` を付けた呼び出しがコンパイルできなくなる (docs/api-stability.md の 0.x の source 互換に反する) |
+
+反証レビューで採った修正 (実装で入れる):
+
+1. `renamed:` は overload ごとの完全な名前にする (`rename(fromPath:toPath:overwrite:)` が正しいのは `SMBClientSession` だけ)。`message:` も付ける
+2. 古い overload は `replaceIfExists` だけ省略時の値を外す (両方に省略時の値があると、引数を省いた呼び出しが曖昧になる)。`port`・`timeout`・`makeTransport` の省略時の値は残す
+3. 古い overload は新しい overload へ転送するだけにする
+4. テスト: 古い 5 overload の転送を source 互換のテストに足し、`replaceIfExists: true` と `overwrite: true` の両方で SET_INFO の ReplaceIfExists の byte が 1 になることを確かめる。古い overload が `false` を固定で渡す変異で red
+5. DocC の「Existing destinations」を `overwrite: false` にし、`overwrite: true` は大小だけ違う名前への rename も断らないと書く
+6. smbcli の `mv` を `overwrite:` に移す
+7. docs/api-stability.md に、repo で初めての deprecated であること・消す時期 (1.0)・関数値の参照が曖昧になることを書く
+
+壊せなかった主張: 名前を付けた呼び出しの overload 解決 (credential / credentialProvider・trailing closure の `makeTransport` を含む)、`SMBClientTreeSession` に rename が無いこと、deprecated の警告で CI が落ちないこと (`-warnings-as-errors` が無い)。内部の `SMBClient.rename(treeId:fileId:newPath:replaceIfExists:)` は MS-FSCC の名前に合わせた internal なので変えない。

@@ -57,4 +57,27 @@
 ## 進捗
 
 - [x] 出力先をユーザーに伺う (ユーザー決定の節)
-- [ ] one-shot の経路 (`SMBClient` / `SMBee` の static の API。init が無い) へ sink を渡す道を決める (全部の overload に引数を足す / TaskLocal)。188 の判断 (2026-12-06) が、これを 188・191 の「原因は warn へ」の前提にした
+- [x] one-shot の経路へ sink を渡す道を決める: T1 (下の「決定 (2026-12-06)」)。188 の判断 (2026-12-06) が、これを 188・191 の「原因は warn へ」の前提にした
+
+## 決定 (2026-12-06): one-shot の経路へ sink を渡す道は T1
+
+ユーザー指示 (「先回りで回答するものは opus で敵対レビューをさせた上で推奨を選択してよい」) に従い、opus の read-only サブエージェント 1 体に反証させてから推奨を選んだ。
+`SMBClientSession` の init は internal で、公開の入口は static の `connect` / `connectFollowingDFS` (SMBee と SMBClient に 3 つずつ) と、session を持たない one-shot の static (SMBee.swift に 68、SMBClientAPI.swift に 60)。
+
+| 案 | 何が起きるか | 今から失われるもの |
+|---|---|---|
+| **T1. `connect` / `connectFollowingDFS` の既存のシグネチャの末尾に `warningHandler:` (省略すると nil) を足し、one-shot は `SMBee.withWarningHandler(_:operation:)` (@TaskLocal) で囲んだ範囲が拾う** [採用] | session を作る 1 か所で handler を 1 回決め、instance に持つ。detached の後片付けも instance を読む | connect を関数の値として参照する形が変わる (保証の外)。handler は「呼んだ時点」でなく「session を作った時点」で決まる (doc comment に書く) |
+| T2. TaskLocal だけ | 道が 1 つになる | ユーザー決定の「init に渡す」から一番離れる |
+| T3. one-shot を含む全 overload に引数を足す | 道が引数だけになる | 128 の static に引数が増え、overload の解決が変わるおそれを全部が負う (issue 118 で `securityPolicy` を one-shot に足さなかったのと同じ理由) |
+
+反証レビューで採った修正 (実装で入れる):
+
+1. `ReconnectInfo` に handler を持たせ、`performReconnect` で引き継ぐ (無いと、watch の再接続の後の session は何も出さない)
+2. `connectFollowingDFS` → `resolveDFSPath` → `cachedDFSReferral` → `dfsReferral` → `connect` に、解決した handler を internal の引数で通す (無いと、referral の hop の session が何も出さない)
+3. transport の層 (`POSIXSocketTransport` の `TCP_NODELAY`・descriptor の lease) は transport が session より前に作られ、detached の thread で走るので、instance を通る道が無い。internal の capability の protocol で session から渡すか、対象外と明記する
+4. `SMBClientSession` は handler を持たず、`session` (`SMBSession`) から読む (one-shot の中で作る `SMBClientSession` に写しを持たせると nil のまま)
+5. connect の 6 つの入口は overload を増やさず、既存のシグネチャの末尾に足す。SMBee から SMBClient への転送も足す
+6. warn を出す関数の中では TaskLocal を読まない (読むと、detached の `bestEffortClose` の失敗が全部 nil に落ちる)。読むのは session を作る 1 か所だけ
+7. doc comment に、handler は session を作った時点で決まること・引数が TaskLocal より優先されること・handler は任意の thread から同期で呼ばれるので短く済ませること、を書く
+
+壊せなかった主張: one-shot の経路で session を作る前に detached の task を挟む箇所は無い (`withSession` / `listShares` / `lookupSIDs` の `makeOneShotSession` は呼び出し元の task の上で走り、手前は `SMBOperationDeadline.run` の task group だけ)。既存の @TaskLocal (`SMBOperationTaskContext.ancestry`) と衝突しない。smbcli の各コマンドは `Task {}` の中で走るので、main で 1 回囲めば全部に届く。

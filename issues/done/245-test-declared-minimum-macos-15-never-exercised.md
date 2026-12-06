@@ -7,7 +7,7 @@
 `Package.swift` は `platforms: [.macOS(.v15)]` を宣言し、README も「macOS 15 以降」と書いている。CI の macOS の job は全部 `macos-26` で、macOS 15 で build・test した記録が無い。
 macOS 26 でだけ使える API や実行時の動作に依っていても、今の検査では分からない。
 
-iOS は `platforms` に宣言が無い。一方で [done/071](done/071-bug-32bit-int-conversion-traps.md) は「consumer（obaket）は macOS / iOS の 64bit のみ」と書いていて、iOS の利用者がいる前提の記録が既にある。宣言と記録が食い違っている。
+iOS は `platforms` に宣言が無い。一方で [done/071](071-bug-32bit-int-conversion-traps.md) は「consumer（obaket）は macOS / iOS の 64bit のみ」と書いていて、iOS の利用者がいる前提の記録が既にある。宣言と記録が食い違っている。
 
 general の監査 (2026-12-05。forge Minimum+。読んだ木は master の 2a677cb) の発見。3 体が挙げた。重さは割れた (medium と、low の未確認リスク)。
 
@@ -16,7 +16,7 @@ general の監査 (2026-12-05。forge Minimum+。読んだ木は master の 2a67
 - `Package.swift`: `platforms: [.macOS(.v15)]`。
 - `.github/workflows/*.yml`: `macos-15` の指定は 0 件 (`grep -c 'macos-15'`)。macOS の job は `macos-26`。
 - compile の時点では、deployment target より新しい API を `@available` 無しで使うと error になるので、API の有無は macOS 26 の runner の build でも守られている。守られていないのは、実行時の動作の差 (Swift の runtime は OS に入っているものを使う) と、toolchain が macOS 15 で動くか。
-- 最低バージョンの経緯: [done/106](done/106-feat-unsent-request-retirement-primitive.md) に、2026-10-10 にユーザーが macOS 13 → 15 への引き上げを承認した記録がある (`TaskExecutor` が macOS 15 からの API で、利用側の obaket は macOS 15 以上が前提)。macOS 15 は意図して選んだ下限。
+- 最低バージョンの経緯: [done/106](106-feat-unsent-request-retirement-primitive.md) に、2026-10-10 にユーザーが macOS 13 → 15 への引き上げを承認した記録がある (`TaskExecutor` が macOS 15 からの API で、利用側の obaket は macOS 15 以上が前提)。macOS 15 は意図して選んだ下限。
 - iOS: `TaskExecutor` を `Sources/SMBee/SMBSessionExecutor.swift`・`SMBClient.swift`・`SMBLocalTransferHelpers.swift` の 3 つが使う (監査の報告では iOS 18 以降の API)。`platforms` に iOS が無いので、iOS から取り込むと SwiftPM が当てはめる古い最低バージョンで compile され、落ちる見込み (build していない)。
 
 ### 発火条件
@@ -39,8 +39,8 @@ general の監査 (2026-12-05。forge Minimum+。読んだ木は master の 2a67
 
 - `Package.swift`、`README.md`、`.github/workflows/test.yml`
 - `Sources/SMBee/SMBSessionExecutor.swift`、`Sources/SMBee/SMBClient.swift`、`Sources/SMBee/SMBLocalTransferHelpers.swift` (`TaskExecutor`)
-- [done/106](done/106-feat-unsent-request-retirement-primitive.md) (macOS 15 への引き上げの承認)、[done/071](done/071-bug-32bit-int-conversion-traps.md) (利用者は macOS / iOS の 64bit)
-- [232](232-ci-swift-toolchain-version-declared-in-three-places.md) (toolchain のバージョンの持ち方)
+- [done/106](106-feat-unsent-request-retirement-primitive.md) (macOS 15 への引き上げの承認)、[done/071](071-bug-32bit-int-conversion-traps.md) (利用者は macOS / iOS の 64bit)
+- [232](../232-ci-swift-toolchain-version-declared-in-three-places.md) (toolchain のバージョンの持ち方)
 
 ## 進捗
 
@@ -113,7 +113,7 @@ general の監査 (2026-12-05。forge Minimum+。読んだ木は master の 2a67
 - 対応方針の「push のたびに回す必要は薄い」を変えた理由: probe が見つけた 2 件 (Swift 6.2.4 の型の検査の時間切れ・nil の `executorPreference` の SIGSEGV) は、どちらも macos-26 と Linux の CI では緑のまま通った。master は直接 push で、branch protection は無く、verify-agent-push が唯一の門。週次の schedule (案 b) では、退行が master に載ってから最長 1 週間見えない
 - 費用: public repo なので macOS の runner は無料。job は約 4 分で、Test の workflow の中の最長の job (約 16 分) より短い。macOS の job が 5 本になり、runner の空き待ちは増えうる (無料の枠の同時数。GitHub の文書では確かめていない)。Performance (約 30 分) が検証の待ちを決めるので、待ちは延びない見込み
 - 形: Xcode の選び方を `bin/ci/select-xcode-for-swift-version` に出した。今の Swift が `.swift-version` を満たせば何も切り替えない (macos-26 の image にある beta の Xcode を選ばないため)。build-test・macos-tsan・probe もこれを使う。unit test の見張り (480 秒・`sample`・テストごとの上限) は `bin/ci/macos-unit-tests` に出し、build-test と macos-15 の job が使う (テストごとの上限は 4 秒。2 周目の反証レビューで 3 秒から上げた)。cancel / teardown の stress は macos-15 では回さない
-- 寿命: `.swift-version` を 6.3 に上げる ([232](232-ci-swift-toolchain-version-declared-in-three-places.md) の場面) と、macos-15 の image に Swift 6.3 の Xcode が無ければ job が落ちる。image から Swift 6.2 系の Xcode が消えたときも落ちる (`--same-minor`)。落ちたときの文言は、迫られる判断 (最低の macOS を上げるか、job を外すか) を書く。`macos-15` の label の廃止の予告 (brownout) でも赤くなる
+- 寿命: `.swift-version` を 6.3 に上げる ([232](../232-ci-swift-toolchain-version-declared-in-three-places.md) の場面) と、macos-15 の image に Swift 6.3 の Xcode が無ければ job が落ちる。image から Swift 6.2 系の Xcode が消えたときも落ちる (`--same-minor`)。落ちたときの文言は、迫られる判断 (最低の macOS を上げるか、job を外すか) を書く。`macos-15` の label の廃止の予告 (brownout) でも赤くなる
 - 範囲: runner の macOS 15.x と、`.swift-version` と同じ major.minor の Xcode のうち最も新しいもの (今は 26.3 / Swift 6.2.4) だけを見る。15.x の全部の release と、利用者の新しい compiler は見ない
 - probe (`macos15-probe.yml`) は、落ちたテストを調べる手動の道具として残した (`test_filter`・`lldb_test`・crash report の回収)
 - `bin/ci/verify-agent-push` の失敗の抜き出しに `signal code` を足した (signal での終了の行を出す)

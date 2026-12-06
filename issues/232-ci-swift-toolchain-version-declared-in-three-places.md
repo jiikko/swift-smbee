@@ -57,3 +57,4 @@ P1 は無し。P2 2 件を反映した: digest で固定しているのは resou
 
 - [ ] 直書きを無くす (か、一致の検査を足す)
 - [ ] digest の固定の範囲の決定 (ユーザー判断)
+- 245 で継続 (2026-12-07): macOS の job (`build-test`・`macos15-build-test`・`macos-tsan`・`macos15-probe.yml`) は `bin/ci/select-xcode-for-swift-version` で `.swift-version` を読み、満たす Xcode を選ぶようになった。macOS の側は `.swift-version` が 1 か所の出どころになった。Linux の直書きの 22 行はこの issue のまま

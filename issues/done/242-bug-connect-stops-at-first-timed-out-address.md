@@ -20,7 +20,7 @@ if isConnectionTerminal() { throw SMBTransportError.connectionClosed }
 if case SMBTransportError.timedOut = error { throw error }
 ```
 
-全部の宛先が失敗すると、ループの後で `SMBTransportError.socketFailure("connect failed")` を throw する (宛先ごとの原因を捨てる点は [191](done/191-bug-connect-failures-retried-as-connection-loss-and-cause-discarded.md) が扱う)。
+全部の宛先が失敗すると、ループの後で `SMBTransportError.socketFailure("connect failed")` を throw する (宛先ごとの原因を捨てる点は [191](191-bug-connect-failures-retried-as-connection-loss-and-cause-discarded.md) が扱う)。
 
 ### 発火条件
 
@@ -50,7 +50,7 @@ timeout を指定したときの上限は宛先ごとに掛かる (`connectSocke
 
 - `Sources/SMBee/POSIXSocketTransport.swift` (`connectBlocking`・`connectInstalledCandidate`・`POSIXSocketSyscalls`)
 - `Sources/SMBee/NWConnectionTransport.swift`、`Sources/SMBee/SMBee.docc/TransportRequirements.md`
-- [191](done/191-bug-connect-failures-retried-as-connection-loss-and-cause-discarded.md)
+- [191](191-bug-connect-failures-retried-as-connection-loss-and-cause-discarded.md)
 
 ## 進捗
 

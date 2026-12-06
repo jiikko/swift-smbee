@@ -10,10 +10,10 @@ general の監査 (2026-12-05。forge Minimum+。swift-language-expert・archite
 
 | 統合の出力 | 行き先 |
 |---|---|
-| medium-1、low-10・11・12 | [242](../242-bug-connect-stops-at-first-timed-out-address.md) |
+| medium-1、low-10・11・12 | [242](242-bug-connect-stops-at-first-timed-out-address.md) |
 | medium-2、low-9 | [243](../243-bug-overwrite-download-metadata-differs-between-darwin-and-linux.md) |
 | medium-3・5、low-13、意見が割れた点 1・4 | [244](244-docs-release-process-and-tags-missing-while-docs-assume-them.md) |
-| medium-4、意見が割れた点 2 | [245](../245-test-declared-minimum-macos-15-never-exercised.md) |
+| medium-4、意見が割れた点 2 | [245](245-test-declared-minimum-macos-15-never-exercised.md) |
 | low-1・2・7・8、外した候補 2 | [246](246-docs-agent-instructions-and-reference-docs-drift.md) (外した候補 2 は記録 5) |
 | low-3 | 記録 1 |
 | low-4、外した候補 3、意見が割れた点 3 | 記録 2 |

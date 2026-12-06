@@ -26,7 +26,9 @@ final class SMB311EncryptedLargeIOE2ETests: SMBeeTestCase {
         let path = "smbee-e2e-smb311-large-\(UUID().uuidString).bin"
         // Exceeds the 1 MiB local transfer limit, forcing multiple encrypted
         // credit-charged WRITE requests and streaming READ requests.
-        let payload = (0..<(2 * 1024 * 1024 + 123)).map { UInt8($0 & 0xff) }
+        // Apple Swift 6.2.4 (.swift-version allows 6.2) times out type-checking this as one expression.
+        let payloadCount: Int = 2 * 1024 * 1024 + 123
+        let payload: [UInt8] = (0..<payloadCount).map { UInt8($0 & 0xff) }
         let accumulator = SMB311LargeReadAccumulator()
 
         do {

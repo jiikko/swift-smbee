@@ -44,7 +44,7 @@ general の監査 (2026-12-05。forge Minimum+。読んだ木は master の 2a67
 
 ## 進捗
 
-- [ ] macos-15 の runner で 1 回回す (workflow「macOS 15 probe」を足した。dispatch の結果は下に書く)
+- [x] macos-15 の runner で 1 回回す (workflow「macOS 15 probe」。1 回目は test target の compile で落ちた。下の「probe の結果」)
 - [x] iOS から link しているかを確かめる: link していない。README に iOS は対象外と書いた
 - [ ] 結果で方針を決める
 
@@ -60,3 +60,17 @@ general の監査 (2026-12-05。forge Minimum+。読んだ木は master の 2a67
 - iOS は確かめられた。この機械には親の repo の checkout が無いが、レビューと私が `gh api` で obaket の `shared/Package.swift` を読んだ。
   `platforms` は macOS だけで、コメントに「`.iOS(.v17)` は aspirational な宣言だった」「iOS に着手するときに再追加」とある。
   done/071 の「macOS / iOS」は古い。対応方針の「link していないなら」の枝に当たるので、README に iOS は対象外と書き、done/071 に追記した。
+
+### probe の結果 (2026-12-07)
+
+1 回目: run https://github.com/jiikko/swift-smbee/actions/runs/47677211625 (commit ace65ac、failure)。
+
+- runner の Xcode: 16.0〜16.4 と 26.0〜26.3。何も選ばないと Xcode 16.4 (Swift 6.1.2) が使われる。probe は `.swift-version` (6.2) を満たすものから `Using /Applications/Xcode_26.3.0.app (Swift 6.2.4)` を選んだ。toolchain は runner のイメージにあり、入れる必要は無い
+- ライブラリの `SMBee` は error 0 で compile できた
+- test target が compile で落ちた: `Tests/SMBeeTests/SMB311EncryptedLargeIOE2ETests.swift` の `let payload = (0..<(2 * 1024 * 1024 + 123)).map { UInt8($0 & 0xff) }` で `the compiler is unable to type-check this expression in reasonable time`。
+  macos-26 の job の Swift 6.3.3 と、同じ 6.2.4 の Linux の `swift:6.2` の image では通っている (macOS の SDK と組んだときにだけ型の検査が長くなる。原因の内訳は調べていない)。同じ形で範囲の上限の演算が少ない式 (`SMBE2ETarget` の `(200 * 1024 + 7)`、`SMBeeE2ETests` の `(1024 * 1024)` と `(0..<2_097_153)`) は通った
+- そのため unit test は走っておらず、「macOS 15 の実行時の差」はまだ確かめていない
+
+直したこと: 数を `let payloadCount: Int` に出し、`payload` に `[UInt8]` と型を書いた。`.swift-version` の下限 (6.2) を上げる案は採らなかった。ライブラリは 6.2.4 で compile でき、落ちたのはテストの 1 式だけだったから。
+
+直した後の検査: Linux container (Swift 6.2.4) で `swift build --build-tests` rc=0 (変えたファイルが compile された行をログで確かめた)、strict SwiftLint 違反 0。macOS の Swift 6.2.4 で通るかは 2 回目の probe で見る。

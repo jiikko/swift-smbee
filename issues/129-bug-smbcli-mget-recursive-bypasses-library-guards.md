@@ -42,3 +42,4 @@ include / exclude の照合も別の実装で、`smbcli get -r` (`SMBee.download
 - [ ] 入口の一致のテストで赤を確認
 - [ ] 照合を 1 つにする
 - [ ] reparse point の検査と深さの上限を共有する
+- 247 から継続 (2026-12-07): 2 つの glob の照合 (`globMatches`・`smbGlobMatches`。どちらも `fnmatch(pattern, name, 0)`) を 1 つに寄せるときに、大小と NFC / NFD の扱いを決めて文書に書く。非 ASCII の名前の表のテストを先に書く。`FNM_CASEFOLD` を足すだけでは、OS の差と正規化の差が残る。

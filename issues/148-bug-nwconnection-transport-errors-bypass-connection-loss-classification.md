@@ -98,3 +98,4 @@ wire は変わらないので smoke は要らない。NW のテストは macOS �
 - 191 で継続 (2026-12-06): `POSIXSocketTransport` の connect の失敗は `SMBTransportError.connectFailed` に分類した。session の connect と probe は
   transport を問わず `SMBTransportError.normalizingConnectError` を通すが、写すのは `SMBTransportError.timedOut` / `socketFailure` だけで、`NWError` は写さない。
   NW の transport が refused で `.waiting` のまま返らない件と、NW の error の分類はここで扱う
+- 247 から継続 (2026-12-07): 直すときに、container の Samba に対する NWConnectionTransport の E2E (接続 → 一覧 → 読み取り) を 1 本足すかを決める。今は実サーバと照合する自動の検査が無い。`NWConnectionTransportTests` は loopback が使えないと skip し、e2e.yml は Linux だけ (Network.framework が無い)。

@@ -71,3 +71,27 @@ general の監査 (2026-12-05。forge Minimum+。swift-language-expert・archite
 - [x] 記録を残す
 - [x] 反証レビューの指摘を反映する
 - 139 で継続 (2026-12-06): error の分類と終了コードの表は `SMBFailureKind` と docs/smbcli-exit-codes.md に入った。この case に届く経路を数えて決める作業は残る
+- [x] 記録 4 を決めた (2026-12-07。commit「LsarLookupSids の結果の STATUS_CANCELLED も CancellationError にし…」)
+- [x] 記録 1〜3 の続きを、行き先の issue (148・231・129) に「247 から継続」の行として写した。記録 5 は却下のまま残す
+
+### 記録 4 の決着 (2026-12-07)
+
+ユーザー許可 (2026-12-06) により、opus の反証レビューの上で推奨を採った。
+
+`SMBError.cancelled(status:operation:)` を作るのは `SMBErrorMapper.map` だけで、map を直接呼ぶのは 4 か所。
+本番で STATUS_CANCELLED を `.cancelled` にしていたのは、そのうち 1 か所だけだった。LsarLookupSids の RPC の結果を読む `LSARPC.decodeLookupSidsResponse`。
+
+- SESSION_SETUP#1 は前段で `throwIfFailure` を通す。
+- IOCTL の pipe transceive は、`SMB2Ioctl.decodeResponseWithStatus` が許可外の status を `throwIfFailure` に通す。
+- 残る 1 か所は固定の `bufferTooSmall` を渡す。
+
+私の最初の推奨は「case を残し、LsarLookupSids からだけ来ると doc に書く」だった。レビューはこれを反証した。
+同じ `lookupSIDs` の中で、LsarOpenPolicy2 の結果は `throwIfFailure` を通る (`CancellationError`)。この非対称を契約にしてしまう。
+smbcli では、OpenPolicy2 から来ると exit 1、LookupSids から来ると connection の exit 5 に分かれる。`docs/api-stability.md` の「サーバの STATUS_CANCELLED は CancellationError」とも食い違う。
+
+採った形:
+
+- LsarLookupSids の結果も `throwIfFailure` を通すようにした。STATUS_SOME_NOT_MAPPED と STATUS_NONE_MAPPED は今までどおり受ける。これで本番に `.cancelled` を作る経路は無い。
+- case は利用者の switch を壊さないために残し (deprecated にもしない)、doc に「SMBee は作らない」と書いた。`SMBFailureKind.cancelledStatus` の doc も合わせた。
+- `docs/api-stability.md` の「Breaking changes」に 1 行足した (244)。
+- テスト: `SMBRPCCodecTests.testLSARPCStatusCancelledInEitherReplyIsCancellationError`。実装を旧い `map` に戻すと、このテストだけが落ちることを確かめた (mutate-verify rc=0)。

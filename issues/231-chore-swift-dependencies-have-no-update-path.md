@@ -49,3 +49,4 @@ P1 は無し。P2 1 件を反映した: 自動の merge は「CI の緑を待つ
 
 - [ ] dependabot の swift と、自動の merge の範囲の決定 (ユーザー判断)
 - [ ] `--force-resolved-versions`
+- 247 から継続 (2026-12-07): 依存を上げる手順を書くとき (230 を含む) に、CLAUDE.md の「smoke が要る変更」に依存の更新を足す。macOS の側の暗号の経路は、手元の smoke でしか実サーバと照合されない。pre-push の smoke の印は `Sources/SMBee` の subtree の hash に結び付くので、`Package.resolved` だけを変えても古い印が有効なまま。印の鍵に `Package.resolved` を入れる案は、247 の監査で意見が割れて採っていない。

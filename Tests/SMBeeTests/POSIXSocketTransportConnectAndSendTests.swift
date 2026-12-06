@@ -303,6 +303,8 @@ final class POSIXSocketTransportConnectAndSendTests: SMBeeTestCase, SMBeeTestHel
                 shutdown: fake.shutdown,
                 close: fake.close
             )
+            let recorder = WarningRecorder()
+            transport.installWarningSink { recorder.record(SMBWarning(reason: $0.rawValue, message: $1)) }
 
             do {
                 try await transport.connect(host: "127.0.0.1", port: 445)
@@ -310,6 +312,11 @@ final class POSIXSocketTransportConnectAndSendTests: SMBeeTestCase, SMBeeTestHel
                 XCTFail("TCP_NODELAY failure with \(testCase.name) failed the connection: \(error)")
                 continue
             }
+            XCTAssertEqual(
+                recorder.warnings,
+                [SMBWarning(reason: "socket_option_failed", message: "option=TCP_NODELAY errno=\(testCase.errno)")],
+                testCase.name
+            )
             XCTAssertEqual(fake.failedSocketOptionCount, 1, testCase.name)
             XCTAssertEqual(fake.connectCount, 1, testCase.name)
             XCTAssertEqual(fake.restoreCount, 1, testCase.name)

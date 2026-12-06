@@ -549,14 +549,14 @@ final class LivePOSIXSyscallProbe: @unchecked Sendable {
         return POSIXSocketTransport.liveReader(descriptor, buffer, maxLength)
     }
 
-    func shutdown(_ descriptor: Int32) {
+    func shutdown(_ descriptor: Int32) -> Int32 {
         lock.withLock { insideAtShutdownStorage.append(enteredStorage > returnedStorage) }
-        POSIXSocketTransport.liveShutdown(descriptor)
+        return POSIXSocketTransport.liveShutdown(descriptor)
     }
 
-    func close(_ descriptor: Int32) {
+    func close(_ descriptor: Int32) -> Int32 {
         lock.withLock { insideAtCloseStorage.append(enteredStorage > returnedStorage) }
-        POSIXSocketTransport.liveClose(descriptor)
+        return POSIXSocketTransport.liveClose(descriptor)
     }
 }
 
@@ -647,21 +647,31 @@ final class POSIXLifecycleRecorder: @unchecked Sendable {
     var shutdownCount: Int { lock.withLock { shutdownCountStorage } }
     var closeCount: Int { lock.withLock { closeCountStorage } }
     var events: [POSIXLifecycleEvent] { lock.withLock { eventsStorage } }
+    /// The errno that `shutdown` / `close` return (0: success).
+    private let shutdownErrno: Int32
+    private let closeErrno: Int32
 
-    func shutdown(_ descriptor: Int32) {
+    init(shutdownErrno: Int32 = 0, closeErrno: Int32 = 0) {
+        self.shutdownErrno = shutdownErrno
+        self.closeErrno = closeErrno
+    }
+
+    func shutdown(_ descriptor: Int32) -> Int32 {
         lock.withLock {
             shutdownCountStorage += 1
             eventsStorage.append(POSIXLifecycleEvent(operation: .shutdown, descriptor: descriptor))
         }
         shutdownCounter.increment()
+        return shutdownErrno
     }
 
-    func close(_ descriptor: Int32) {
+    func close(_ descriptor: Int32) -> Int32 {
         lock.withLock {
             closeCountStorage += 1
             eventsStorage.append(POSIXLifecycleEvent(operation: .close, descriptor: descriptor))
         }
         closeCounter.increment()
+        return closeErrno
     }
 
     func waitForClose() async {
@@ -916,14 +926,16 @@ final class POSIXConnectSyscallFake: @unchecked Sendable {
         )
     }
 
-    func shutdown(_ descriptor: Int32) {
+    func shutdown(_ descriptor: Int32) -> Int32 {
         XCTAssertEqual(descriptor, self.descriptor)
         events.append(.shutdown)
+        return 0
     }
 
-    func close(_ descriptor: Int32) {
+    func close(_ descriptor: Int32) -> Int32 {
         XCTAssertEqual(descriptor, self.descriptor)
         events.append(.close)
+        return 0
     }
 
     func waitForPollStart() async {

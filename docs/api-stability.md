@@ -153,7 +153,7 @@ FileId prefix and trees by TreeId (`tree=0x…`), local items by the part SMBee 
 (`cleanup_close_failed`, `unlock_failed`, `disconnect_failed`, `keepalive_failed`, `cleanup_ledger_limit`,
 `close_barrier_timeout`, `lsar_close_failed`, `upload_cleanup_incomplete`, `upload_cleanup_unexpected`,
 `session_closed_on_fault`, `one_shot_connection_lost`, `tree_cleanup_failed`, `local_cleanup_failed`,
-`local_restore_failed`); new reasons
+`local_restore_failed`, `socket_option_failed`, `socket_close_failed`, `transport_invariant_broken`); new reasons
 may be added in 0.x, and the wording of `message` may change. Under `SMBEE_DEBUG=1` each warning of a session is also
 a `[warn]` line in the session diagnostics; those sessionless local warnings are `[warn]` lines under `SMBEE_PERF=1`
 only.

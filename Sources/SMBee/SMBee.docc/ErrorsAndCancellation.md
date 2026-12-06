@@ -134,6 +134,11 @@ fails and moving the previous contents back fails too, the download throws the f
 (`smbee-<UUID>.tmp`, `smbee-<UUID>.part`, `smbee-backup-<UUID>`) and the error by domain and code, never by path.
 Those of the one-shot `download` and `downloadDirectory` come after their session is closed, so they name no session.
 
-Failures in the socket transport itself (setting `TCP_NODELAY`) are not reported yet.
+The socket transport that SMBee builds (``POSIXSocketTransport``) reports to its session: `socket_option_failed` when
+setting `TCP_NODELAY` fails (the connection goes on without it; each connect candidate tries it),
+`socket_close_failed` once per transport when `shutdown` or `close` finds the socket closed by someone else (`EBADF`,
+or `ENOTSOCK` from `shutdown`; the errors a peer that went away causes are not reported), and
+`transport_invariant_broken` once per transport when its descriptor bookkeeping finds a descriptor it does not know. A
+transport that wraps it, or a caller's own transport, reports nothing.
 
 `smbcli` prints each warning to stderr as a `Warning:` line.

@@ -29,6 +29,9 @@ enum SMBWarningReason: String, CaseIterable, Sendable {
     case treeCleanupFailed = "tree_cleanup_failed"
     case localCleanupFailed = "local_cleanup_failed"
     case localRestoreFailed = "local_restore_failed"
+    case socketOptionFailed = "socket_option_failed"
+    case socketCloseFailed = "socket_close_failed"
+    case transportInvariantBroken = "transport_invariant_broken"
 }
 
 /// Receives ``SMBWarning`` values. SMBee calls it synchronously from whatever thread the failure is noticed on, possibly

@@ -194,12 +194,14 @@ private final class POSIXReceiveLifecycleRecorder: @unchecked Sendable {
     var shutdownCount: Int { events.filter { if case .shutdown = $0 { true } else { false } }.count }
     var closeCount: Int { events.filter { if case .close = $0 { true } else { false } }.count }
 
-    func shutdown(_ descriptor: Int32) {
+    func shutdown(_ descriptor: Int32) -> Int32 {
         lock.withLock { eventsStorage.append(.shutdown(descriptor)) }
+        return 0
     }
 
-    func close(_ descriptor: Int32) {
+    func close(_ descriptor: Int32) -> Int32 {
         lock.withLock { eventsStorage.append(.close(descriptor)) }
+        return 0
     }
 }
 

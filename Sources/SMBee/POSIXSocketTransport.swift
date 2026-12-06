@@ -8,7 +8,8 @@ import Darwin
 
 internal typealias POSIXSocketWriter = @Sendable (Int32, [UInt8], Int) throws -> Int
 internal typealias POSIXSocketReader = @Sendable (Int32, UnsafeMutableRawPointer?, Int) -> Int
-internal typealias POSIXSocketLifecycleHook = @Sendable (Int32) -> Void
+/// Returns the call's errno, or 0 when it succeeded.
+internal typealias POSIXSocketLifecycleHook = @Sendable (Int32) -> Int32
 internal typealias POSIXSocketSendEnqueueHook = @Sendable () -> Void
 
 internal struct POSIXSocketCallResult<Value> {
@@ -182,6 +183,11 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
     // closeClaimedDescriptorIfNeeded only removes a record that is still the closed one.
     // If candidates are ever connected in parallel, key this by a (generation, fd) identity.
     private var descriptorLeaseRecords: [Int32: DescriptorLeaseRecord] = [:]
+    // Guarded by connectionLock (issue 253).
+    private var warningSink: (@Sendable (SMBWarningReason, String) -> Void)?
+    private var socketCloseFailureReported = false
+    private var invariantBreakReported = false
+    private var pendingInvariantBreak: String?
     private let timeout: Duration?
     private let writer: POSIXSocketWriter
     private let reader: POSIXSocketReader
@@ -243,8 +249,8 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
         socketFileDescriptor: Int32 = 1,
         writer: @escaping POSIXSocketWriter,
         reader: @escaping POSIXSocketReader = POSIXSocketTransport.liveReader,
-        shutdown: @escaping POSIXSocketLifecycleHook = { _ in },
-        close: @escaping POSIXSocketLifecycleHook = { _ in },
+        shutdown: @escaping POSIXSocketLifecycleHook = { _ in 0 },
+        close: @escaping POSIXSocketLifecycleHook = { _ in 0 },
         sendEnqueued: @escaping POSIXSocketSendEnqueueHook = {}
     ) {
         self.timeout = nil
@@ -319,6 +325,51 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
         retireAndInterruptDescriptors(transitionToTerminal(.closed))
     }
 
+    /// Where this transport reports the failures it absorbs (issue 253). `SMBSession.init` installs its `warn` here; the
+    /// first install wins, so a transport that two sessions receive reports to the first.
+    func installWarningSink(_ sink: @escaping @Sendable (SMBWarningReason, String) -> Void) {
+        connectionLock.withLock {
+            if warningSink == nil { warningSink = sink }
+        }
+    }
+
+    private func warn(_ reason: SMBWarningReason, _ detail: String) {
+        let sink = connectionLock.withLock { warningSink }
+        sink?(reason, detail)
+    }
+
+    /// `shutdown` and `close` fail with ECONNRESET, ENOTCONN, EINVAL or EINTR when the peer has gone, which is not news.
+    /// EBADF (and ENOTSOCK from `shutdown`) means the descriptor was closed by someone else, a sign of a double close.
+    /// Reported once per transport: one descriptor closed elsewhere fails both the shutdown and the close.
+    private func noteLifecycleFailure(_ call: String, errno: Int32) {
+        guard errno == EBADF || (call == "shutdown" && errno == ENOTSOCK) else { return }
+        let first = connectionLock.withLock {
+            defer { socketCloseFailureReported = true }
+            return !socketCloseFailureReported
+        }
+        guard first else { return }
+        warn(.socketCloseFailed, "call=\(call) errno=\(errno)")
+    }
+
+    /// Marks a broken lease invariant. Called with `connectionLock` held: the report waits for
+    /// `reportPendingInvariantBreak`, because the warning handler may call back into this transport.
+    private func noteInvariantBreakLocked(_ check: String) {
+        guard !invariantBreakReported, pendingInvariantBreak == nil else { return }
+        pendingInvariantBreak = check
+    }
+
+    /// Called without `connectionLock`. Reports the first broken invariant, once per transport.
+    func reportPendingInvariantBreak() {
+        let check: String? = connectionLock.withLock {
+            guard let check = pendingInvariantBreak else { return nil }
+            pendingInvariantBreak = nil
+            invariantBreakReported = true
+            return check
+        }
+        guard let check else { return }
+        warn(.transportInvariantBroken, "check=\(check)")
+    }
+
     // Task cancel 時に blocking syscall を「起こす」ための操作。
     // Linux では別スレッドが blocking recv()/send() 中の fd を close() しても
     // その syscall は起きない (POSIX 上、close は他スレッドの blocking I/O を
@@ -369,7 +420,7 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
                 failures.append(ConnectCandidateFailure(errno: socketResult.errno, operation: "socket"))
             } else {
                 guard installConnectingDescriptor(descriptor) else {
-                    closeDescriptor(descriptor)
+                    noteLifecycleFailure("close", errno: closeDescriptor(descriptor))
                     throw SMBTransportError.connectionClosed
                 }
                 do {
@@ -661,12 +712,8 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
             length
         )
         guard result.value != 0 else { return }
-        // Not an SMBWarning: the transport is built before its session and has no warning handler to report to
-        // (issue 253). The connection still works, only without TCP_NODELAY.
-        guard ProcessInfo.processInfo.environment["SMBEE_DEBUG"] == "1" else { return }
-        FileHandle.standardError.write(
-            Data("setsockopt(TCP_NODELAY) failed: errno \(result.errno)\n".utf8)
-        )
+        // The connection still works, only without TCP_NODELAY. Each connect candidate tries it.
+        warn(.socketOptionFailed, "option=TCP_NODELAY errno=\(result.errno)")
     }
 
     private func applySocketTimeoutIfNeeded(_ descriptor: Int32) throws {
@@ -749,7 +796,9 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
     private func releaseDescriptorLease(_ descriptor: Int32) {
         connectionLock.lock()
         guard var record = descriptorLeaseRecords[descriptor] else {
+            noteInvariantBreakLocked("release_unknown_lease")
             connectionLock.unlock()
+            reportPendingInvariantBreak()
             assertionFailure("released an unknown POSIX descriptor lease")
             return
         }
@@ -823,6 +872,8 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
         connectionLock.lock()
         defer { connectionLock.unlock() }
         guard var record = descriptorLeaseRecords[descriptor] else {
+            // Reported by `closeClaimedDescriptorIfNeeded`, which every caller runs next.
+            noteInvariantBreakLocked("finish_unknown_candidate")
             assertionFailure("finished an unknown POSIX connecting descriptor")
             return (false, false)
         }
@@ -886,6 +937,8 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
 
         for descriptor in descriptors {
             guard var record = descriptorLeaseRecords[descriptor] else {
+                // Reported by `retireAndInterruptDescriptors`, which every caller runs next.
+                noteInvariantBreakLocked("terminal_unknown_descriptor")
                 assertionFailure("terminal transition found an unknown POSIX descriptor")
                 continue
             }
@@ -902,8 +955,9 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
     }
 
     private func retireAndInterruptDescriptors(_ descriptors: [Int32]) {
+        reportPendingInvariantBreak()
         for descriptor in descriptors {
-            shutdownDescriptor(descriptor)
+            noteLifecycleFailure("shutdown", errno: shutdownDescriptor(descriptor))
             markShutdownAttemptCompleted(descriptor)
         }
     }
@@ -911,7 +965,9 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
     private func markShutdownAttemptCompleted(_ descriptor: Int32) {
         connectionLock.lock()
         guard var record = descriptorLeaseRecords[descriptor] else {
+            noteInvariantBreakLocked("shutdown_unknown_descriptor")
             connectionLock.unlock()
+            reportPendingInvariantBreak()
             assertionFailure("completed shutdown for an unknown POSIX descriptor")
             return
         }
@@ -936,8 +992,9 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
     }
 
     private func closeClaimedDescriptorIfNeeded(_ descriptor: Int32, claimed: Bool) {
+        reportPendingInvariantBreak()
         guard claimed else { return }
-        closeDescriptor(descriptor)
+        noteLifecycleFailure("close", errno: closeDescriptor(descriptor))
 
         connectionLock.lock()
         if descriptorLeaseRecords[descriptor]?.closeClaimed == true {
@@ -1150,21 +1207,25 @@ private enum DarwinOrGlibc {
         #endif
     }
 
-    static func close(_ fd: Int32) {
+    /// Returns errno, or 0 when the call succeeded.
+    static func close(_ fd: Int32) -> Int32 {
         #if os(Linux)
-        _ = Glibc.close(fd)
+        let result = Glibc.close(fd)
         #else
-        _ = Darwin.close(fd)
+        let result = Darwin.close(fd)
         #endif
+        return result < 0 ? errnoValue : 0
     }
 
-    static func shutdown(_ fd: Int32) {
+    /// Returns errno, or 0 when the call succeeded.
+    static func shutdown(_ fd: Int32) -> Int32 {
         // SHUT_RDWR で read/write 両方向を落とす。blocking recv/send を「起こす」ための操作。
         #if os(Linux)
-        _ = Glibc.shutdown(fd, Int32(SHUT_RDWR))
+        let result = Glibc.shutdown(fd, Int32(SHUT_RDWR))
         #else
-        _ = Darwin.shutdown(fd, SHUT_RDWR)
+        let result = Darwin.shutdown(fd, SHUT_RDWR)
         #endif
+        return result < 0 ? errnoValue : 0
     }
 
     static func connect(_ fd: Int32, _ address: UnsafePointer<sockaddr>?, _ length: socklen_t) -> Int32 {

@@ -532,6 +532,11 @@ actor SMBSession {
         self.cleanupTimeoutSleeper = cleanupTimeoutSleeper ?? sessionTime.sleep
         self.debugLogger = debugLogger
         self.warningHandler = warningHandler
+        // The transport is built before its session (`makeTransport`), so it learns where to report here. A wrapped or a
+        // caller's own transport reports nothing (issue 253).
+        (transport as? POSIXSocketTransport)?.installWarningSink { [weak self] reason, detail in
+            self?.warn(reason, detail)
+        }
     }
 
     deinit {

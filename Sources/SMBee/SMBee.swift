@@ -11,8 +11,8 @@ import Foundation
 ///
 /// When the destination already exists, the operations go different ways if the argument is omitted (issue 226):
 /// download and upload write over it (`overwrite: true`), while copy and rename (`overwrite: false`) fail. Pass the
-/// argument to choose. Copy with `overwrite: true` refuses a `toPath` that names the same file as `fromPath`; rename
-/// does not, whatever `overwrite` says (such as a change of letter case), and the server decides. A directory is written over file by file and keeps the
+/// argument to choose. Copy with `overwrite: true` refuses a `toPath` that is the same path as `fromPath`, ignoring
+/// letter case; rename does not, whatever `overwrite` says, and the server decides. A directory is written over file by file and keeps the
 /// files that only the destination has, except an `atomic` directory download, which replaces the whole local directory.
 /// Outside `atomic`, `resume` and `skipExisting` come first: they continue or skip an existing item whatever `overwrite`
 /// says. `smbcli` names the same choice `--replace` / `--no-replace` in `get`, `put`, `cp`, and `mv`.
@@ -1488,8 +1488,9 @@ public enum SMBee {
     }
 
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
-    /// - Parameter overwrite: Replace an existing `toPath`. When false, an existing `toPath` fails the call, unless it
-    ///   names the file being renamed. See ``SMBee`` ("Existing destinations").
+    /// - Parameter overwrite: Replace an existing file at `toPath`. When false, an existing `toPath` fails the call. A
+    ///   `toPath` that names the file being renamed (a change of letter case) is left to the server. See ``SMBee``
+    ///   ("Existing destinations").
     public static func rename(
         host: String,
         port: UInt16 = 445,
@@ -1512,8 +1513,9 @@ public enum SMBee {
         )
     }
 
-    /// - Parameter overwrite: Replace an existing `toPath`. When false, an existing `toPath` fails the call, unless it
-    ///   names the file being renamed. See ``SMBee`` ("Existing destinations").
+    /// - Parameter overwrite: Replace an existing file at `toPath`. When false, an existing `toPath` fails the call. A
+    ///   `toPath` that names the file being renamed (a change of letter case) is left to the server. See ``SMBee``
+    ///   ("Existing destinations").
     public static func rename(
         host: String,
         port: UInt16 = 445,

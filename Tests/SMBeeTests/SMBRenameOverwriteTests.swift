@@ -123,10 +123,23 @@ final class SMBRenameOverwriteTests: SMBeeTestCase, SMBeeTestHelpers {
         return try transports.flatMap { try replaceIfExistsBytes(in: $0.outbound) }
     }
 
+    /// Also checks that each rename opened `a` and renamed it to `b`, the paths every call here passes.
     private func replaceIfExistsBytes(in outbound: [UInt8]) throws -> [UInt8] {
-        try unframed(outbound)
-            .filter { try SMB2Header.decode($0).command == SMB2Commands.setInfo }
-            .map { $0[Self.replaceIfExistsOffset] }
+        let packets = try unframed(outbound)
+        let creates = try packets.filter { try SMB2Header.decode($0).command == SMB2Commands.create }
+        let setInfos = try packets.filter { try SMB2Header.decode($0).command == SMB2Commands.setInfo }
+        XCTAssertEqual(creates.map(createName), Array(repeating: "a", count: creates.count), "CREATE opens fromPath")
+        XCTAssertEqual(setInfos.map(renameTarget), Array(repeating: "b", count: setInfos.count), "SET_INFO renames to toPath")
+        return setInfos.map { $0[Self.replaceIfExistsOffset] }
+    }
+
+    /// The Buffer named by NameOffset / NameLength of an SMB2 CREATE request (MS-SMB2 2.2.13).
+    private func createName(_ request: [UInt8]) -> String? {
+        let offset = Int(readUInt16LE(request, at: 108))
+        let length = Int(readUInt16LE(request, at: 110))
+        guard request.count >= offset + length else { return nil }
+        let units = stride(from: offset, to: offset + length, by: 2).map { UInt16(request[$0]) | UInt16(request[$0 + 1]) << 8 }
+        return String(decoding: units, as: UTF16.self)
     }
 }
 

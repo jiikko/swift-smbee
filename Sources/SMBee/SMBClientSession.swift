@@ -1424,8 +1424,9 @@ public actor SMBClientSession {
         )
     }
 
-    /// - Parameter overwrite: Replace an existing `toPath`. When false, an existing `toPath` fails the call, unless it
-    ///   names the file being renamed. See ``SMBee`` ("Existing destinations").
+    /// - Parameter overwrite: Replace an existing file at `toPath`. When false, an existing `toPath` fails the call. A
+    ///   `toPath` that names the file being renamed (a change of letter case) is left to the server. See ``SMBee``
+    ///   ("Existing destinations").
     public func rename(fromPath: String, toPath: String, overwrite: Bool = false) async throws {
         try ensureOpen()
         try await session.renamePath(treeId: treeId, fromPath: fromPath, toPath: toPath, overwrite: overwrite)

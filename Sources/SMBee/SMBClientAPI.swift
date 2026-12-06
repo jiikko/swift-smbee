@@ -2373,8 +2373,9 @@ public enum SMBClient {
     }
 
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
-    /// - Parameter overwrite: Replace an existing `toPath`. When false, an existing `toPath` fails the call, unless it
-    ///   names the file being renamed. See ``SMBee`` ("Existing destinations").
+    /// - Parameter overwrite: Replace an existing file at `toPath`. When false, an existing `toPath` fails the call. A
+    ///   `toPath` that names the file being renamed (a change of letter case) is left to the server. See ``SMBee``
+    ///   ("Existing destinations").
     public static func rename(
         host: String,
         port: UInt16 = 445,
@@ -2391,8 +2392,9 @@ public enum SMBClient {
         }
     }
 
-    /// - Parameter overwrite: Replace an existing `toPath`. When false, an existing `toPath` fails the call, unless it
-    ///   names the file being renamed. See ``SMBee`` ("Existing destinations").
+    /// - Parameter overwrite: Replace an existing file at `toPath`. When false, an existing `toPath` fails the call. A
+    ///   `toPath` that names the file being renamed (a change of letter case) is left to the server. See ``SMBee``
+    ///   ("Existing destinations").
     public static func rename(
         host: String,
         port: UInt16 = 445,

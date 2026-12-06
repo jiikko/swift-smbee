@@ -98,8 +98,81 @@ final class SMBConnectFailureTests: SMBeeTestCase {
         XCTAssertEqual(addresses.freedCount, 2)
     }
 
-    /// The connect timeout is per address: a timeout ends the connect instead of spending another on the next address.
-    func testPOSIXConnectStopsAtTheFirstAddressThatTimesOut() async throws {
+    /// The first address of two gets half of the connect timeout; when it does not answer, the second is tried in the
+    /// time left (issue 242).
+    func testPOSIXConnectTriesTheNextAddressWhenOneDoesNotAnswerInItsShare() async throws {
+        let fake = POSIXConnectSyscallFake(
+            connectResults: [POSIXSocketCallResult(-1, errno: EINPROGRESS), POSIXSocketCallResult(-1, errno: EINPROGRESS)],
+            pollSteps: [
+                POSIXConnectFakePollStep(result: 0, clockAdvance: .milliseconds(50)),
+                POSIXConnectFakePollStep(result: 1, revents: Int16(POLLOUT))
+            ]
+        )
+        let addresses = FakeAddressList(count: 2)
+        var syscalls = fake.syscalls
+        addresses.install(into: &syscalls)
+        let transport = POSIXSocketTransport(
+            timeout: .milliseconds(100), syscalls: syscalls, shutdown: fake.shutdown, close: fake.close
+        )
+
+        try await transport.connect(host: "server", port: 445)
+
+        XCTAssertEqual(fake.connectCount, 2)
+        XCTAssertEqual(fake.pollTimeouts, [50, 50])
+        XCTAssertEqual(addresses.freedCount, 2)
+        transport.close()
+    }
+
+    /// Without a timeout, an address the system gave up on (ETIMEDOUT) is a failed address like a refused one.
+    func testPOSIXConnectTriesTheNextAddressAfterTheSystemTimesOutOnOne() async throws {
+        let fake = POSIXConnectSyscallFake(
+            connectResults: [POSIXSocketCallResult(-1, errno: EINPROGRESS), POSIXSocketCallResult(-1, errno: EINPROGRESS)],
+            pollSteps: [
+                POSIXConnectFakePollStep(result: 1, revents: Int16(POLLOUT)),
+                POSIXConnectFakePollStep(result: 1, revents: Int16(POLLOUT))
+            ],
+            socketErrors: [POSIXSocketCallResult(ETIMEDOUT), POSIXSocketCallResult(0)]
+        )
+        let addresses = FakeAddressList(count: 2)
+        var syscalls = fake.syscalls
+        addresses.install(into: &syscalls)
+        let transport = POSIXSocketTransport(timeout: nil, syscalls: syscalls, shutdown: fake.shutdown, close: fake.close)
+
+        try await transport.connect(host: "server", port: 445)
+
+        XCTAssertEqual(fake.connectCount, 2)
+        transport.close()
+    }
+
+    func testPOSIXConnectWhoseEveryAddressTheSystemGaveUpOnHasTimedOut() async throws {
+        let fake = POSIXConnectSyscallFake(
+            connectResults: [POSIXSocketCallResult(-1, errno: EINPROGRESS), POSIXSocketCallResult(-1, errno: EINPROGRESS)],
+            pollSteps: [
+                POSIXConnectFakePollStep(result: 1, revents: Int16(POLLOUT)),
+                POSIXConnectFakePollStep(result: 1, revents: Int16(POLLOUT))
+            ],
+            socketErrors: [POSIXSocketCallResult(ETIMEDOUT), POSIXSocketCallResult(ETIMEDOUT)]
+        )
+        let addresses = FakeAddressList(count: 2)
+        var syscalls = fake.syscalls
+        addresses.install(into: &syscalls)
+        let transport = POSIXSocketTransport(timeout: nil, syscalls: syscalls, shutdown: fake.shutdown, close: fake.close)
+
+        do {
+            try await transport.connect(host: "server", port: 445)
+            XCTFail("connect unexpectedly succeeded")
+        } catch SMBTransportError.connectFailed(let failure) {
+            XCTAssertEqual(failure.reason, .timedOut)
+            XCTAssertEqual(failure.attempts, [
+                SMBConnectFailure.Attempt(operation: "connect", code: ETIMEDOUT),
+                SMBConnectFailure.Attempt(operation: "connect", code: ETIMEDOUT)
+            ])
+        }
+        XCTAssertEqual(fake.connectCount, 2)
+    }
+
+    /// Once the whole connect timeout has run out, no further address is tried.
+    func testPOSIXConnectStopsWhenTheWholeTimeoutRunsOut() async throws {
         let fake = POSIXConnectSyscallFake(pollSteps: [POSIXConnectFakePollStep(result: 0, clockAdvance: .milliseconds(100))])
         let addresses = FakeAddressList(count: 2)
         var syscalls = fake.syscalls
@@ -117,6 +190,123 @@ final class SMBConnectFailureTests: SMBeeTestCase {
         }
         XCTAssertEqual(fake.connectCount, 1)
         XCTAssertEqual(addresses.freedCount, 2)
+    }
+
+    /// Each untried address gets an even share of the time left: after the first of three refused at once, the second
+    /// gets half of the 100 ms, and the third the rest.
+    func testPOSIXConnectSharesTheTimeLeftAmongTheUntriedAddresses() async throws {
+        let fake = POSIXConnectSyscallFake(
+            connectResults: [
+                POSIXSocketCallResult(-1, errno: ECONNREFUSED),
+                POSIXSocketCallResult(-1, errno: EINPROGRESS),
+                POSIXSocketCallResult(-1, errno: EINPROGRESS)
+            ],
+            pollSteps: [
+                POSIXConnectFakePollStep(result: 0, clockAdvance: .milliseconds(50)),
+                POSIXConnectFakePollStep(result: 1, revents: Int16(POLLOUT))
+            ]
+        )
+        let addresses = FakeAddressList(count: 3)
+        var syscalls = fake.syscalls
+        addresses.install(into: &syscalls)
+        let transport = POSIXSocketTransport(
+            timeout: .milliseconds(100), syscalls: syscalls, shutdown: fake.shutdown, close: fake.close
+        )
+
+        try await transport.connect(host: "server", port: 445)
+
+        XCTAssertEqual(fake.connectCount, 3)
+        XCTAssertEqual(fake.pollTimeouts, [50, 50])
+        transport.close()
+    }
+
+    /// An address whose socket() failed is tried, so it no longer takes a share of the time.
+    func testPOSIXConnectCountsAnAddressWhoseSocketFailedAsTried() async throws {
+        let fake = POSIXConnectSyscallFake(
+            connectResults: [POSIXSocketCallResult(-1, errno: EINPROGRESS), POSIXSocketCallResult(-1, errno: EINPROGRESS)],
+            pollSteps: [
+                POSIXConnectFakePollStep(result: 0, clockAdvance: .milliseconds(50)),
+                POSIXConnectFakePollStep(result: 1, revents: Int16(POLLOUT))
+            ]
+        )
+        let socketCalls = LockedCounter()
+        let base = fake.syscalls
+        var syscalls = POSIXSocketSyscalls(
+            socket: { family, type, protocolValue in
+                socketCalls.increment()
+                guard socketCalls.value > 1 else { return POSIXSocketCallResult(-1, errno: EAFNOSUPPORT) }
+                return base.socket(family, type, protocolValue)
+            },
+            connect: base.connect,
+            fcntl: base.fcntl,
+            poll: base.poll,
+            getSocketError: base.getSocketError,
+            setSocketOption: base.setSocketOption,
+            now: base.now
+        )
+        let addresses = FakeAddressList(count: 3)
+        addresses.install(into: &syscalls)
+        let transport = POSIXSocketTransport(
+            timeout: .milliseconds(100), syscalls: syscalls, shutdown: fake.shutdown, close: fake.close
+        )
+
+        try await transport.connect(host: "server", port: 445)
+
+        XCTAssertEqual(fake.connectCount, 2)
+        XCTAssertEqual(fake.pollTimeouts, [50, 50])
+        transport.close()
+    }
+
+    /// The system gave up on the last address before the whole connect's deadline: the caller did not wait out its
+    /// timeout, so the reason comes from every address.
+    func testPOSIXConnectWhoseLastAddressTimedOutBeforeTheDeadlineSummarizesTheAddresses() async throws {
+        let fake = POSIXConnectSyscallFake(
+            connectResults: [POSIXSocketCallResult(-1, errno: ECONNREFUSED), POSIXSocketCallResult(-1, errno: EINPROGRESS)],
+            pollSteps: [POSIXConnectFakePollStep(result: 1, revents: Int16(POLLOUT))],
+            socketErrors: [POSIXSocketCallResult(ETIMEDOUT)]
+        )
+        let addresses = FakeAddressList(count: 2)
+        var syscalls = fake.syscalls
+        addresses.install(into: &syscalls)
+        let transport = POSIXSocketTransport(
+            timeout: .milliseconds(100), syscalls: syscalls, shutdown: fake.shutdown, close: fake.close
+        )
+
+        do {
+            try await transport.connect(host: "server", port: 445)
+            XCTFail("connect unexpectedly succeeded")
+        } catch SMBTransportError.connectFailed(let failure) {
+            XCTAssertEqual(failure.reason, .refused)
+        }
+        XCTAssertEqual(fake.connectCount, 2)
+    }
+
+    /// The last address runs into the whole connect's deadline after the first refused: the caller waited out its
+    /// timeout, and is told so.
+    func testPOSIXConnectThatRanOutOfTimeOnTheLastAddressHasTimedOut() async throws {
+        let fake = POSIXConnectSyscallFake(
+            connectResults: [POSIXSocketCallResult(-1, errno: ECONNREFUSED), POSIXSocketCallResult(-1, errno: EINPROGRESS)],
+            pollSteps: [POSIXConnectFakePollStep(result: 0, clockAdvance: .milliseconds(100))]
+        )
+        let addresses = FakeAddressList(count: 2)
+        var syscalls = fake.syscalls
+        addresses.install(into: &syscalls)
+        let transport = POSIXSocketTransport(
+            timeout: .milliseconds(100), syscalls: syscalls, shutdown: fake.shutdown, close: fake.close
+        )
+
+        do {
+            try await transport.connect(host: "server", port: 445)
+            XCTFail("connect unexpectedly succeeded")
+        } catch SMBTransportError.connectFailed(let failure) {
+            XCTAssertEqual(failure.reason, .timedOut)
+            XCTAssertEqual(failure.attempts, [
+                SMBConnectFailure.Attempt(operation: "connect", code: ECONNREFUSED),
+                SMBConnectFailure.Attempt(operation: "connect (timeout)", code: nil)
+            ])
+        }
+        XCTAssertEqual(fake.connectCount, 2)
+        XCTAssertEqual(fake.pollTimeouts, [100])
     }
 
     func testPOSIXConnectReportsTheSocketFailureOfEveryAddress() async throws {
@@ -191,6 +381,12 @@ final class SMBConnectFailureTests: SMBeeTestCase {
         // An IPv6 address the system cannot use (EAFNOSUPPORT, `.other`) does not hide that IPv4 ran out of descriptors.
         XCTAssertEqual(Reason(summarizing: [.other, .localResources], stoppedByTimeout: false), .localResources)
         XCTAssertEqual(Reason(summarizing: [.other], stoppedByTimeout: false), .other)
+        // An address that did not answer in time says more than one with no route (an IPv6 address on a network
+        // without IPv6), and less than one that refused.
+        XCTAssertEqual(Reason(summarizing: [.timedOut, .unreachable], stoppedByTimeout: false), .timedOut)
+        XCTAssertEqual(Reason(summarizing: [.timedOut, .refused], stoppedByTimeout: false), .refused)
+        XCTAssertEqual(Reason(summarizing: [.notPermitted, .timedOut], stoppedByTimeout: false), .timedOut)
+        XCTAssertEqual(Reason(summarizing: [.timedOut, .other], stoppedByTimeout: false), .timedOut)
         XCTAssertEqual(Reason(summarizing: [], stoppedByTimeout: false), .other)
         // The caller waited out the timeout, so that is the reason even after an earlier address refused.
         XCTAssertEqual(Reason(summarizing: [.refused, .timedOut], stoppedByTimeout: true), .timedOut)

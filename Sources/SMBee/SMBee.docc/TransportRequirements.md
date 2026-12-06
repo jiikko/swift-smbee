@@ -42,6 +42,12 @@ or ``SMBTransportError/invalidAddress`` for an unknown host. A session reads `ti
 `connect` as a connect failure too. Throw ``SMBTransportError/connectionClosed`` from `connect` only when `close()`
 interrupted it: a session cannot tell that from a failure, and the one-shot calls retry it as a lost connection.
 
+A connect timeout, if the transport has one, bounds the whole `connect` after the name has resolved, not each address
+the name resolves to. An address that does not answer in its part of that time is a failed address: try the next one
+(issue 242). The built-in POSIX transport gives each untried address an even share of the time left, and without a
+timeout waits as long as the system does for each address in turn. `NWConnectionTransport` has no connect
+timeout of its own and leaves the addresses to Network.framework.
+
 ## Example shape
 
 An implementation with blocking socket calls should isolate the worker from the

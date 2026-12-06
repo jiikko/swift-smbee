@@ -55,10 +55,34 @@ timeout を指定したときの上限は宛先ごとに掛かる (`connectSocke
 ## 進捗
 
 - [x] timedOut の throw を入れた commit を読む (b87495a。意図の記述なし)
-- [ ] 解決の差し替え口を足し、赤いテストを書く
-- [ ] deadline と error の規則を決めて直す
+- [x] 解決の差し替え口を足し、赤いテストを書く (口は 191 が足した `getAddressInfo` / `freeAddressInfo` をそのまま使った)
+- [x] deadline と error の規則を決めて直す (下の「決めたこと」)
 - 191 で継続 (2026-12-06): 宛先ごとの失敗を集める形と、getaddrinfo の差し込み口 (`POSIXSocketSyscalls` の `getAddressInfo` / `freeAddressInfo`。テストは
   `SMBConnectFailureTests` の `FakeAddressList` で複数の宛先を作る) が入った。上の対応方針 3 の口はこれで足りる。時間切れで残りの宛先を試さない挙動は 191 では変えず、
   `connectError(failures, stoppedByTimeout: true)` で `connectFailed(.timedOut)` を返す (`testPOSIXConnectStopsAtTheFirstAddressThatTimesOut` がこの挙動を固定している)。
   ここで次の宛先へ進むようにするなら、そのテストを書き換え、全部の宛先が失敗したときの規則 (今は refused > unreachable > notPermitted > localResources > other、
   時間切れで止まったら timedOut) で、時間切れを含む組をどう要約するかを決め直す
+
+### 決めたこと (2026-12-07)
+
+ユーザー許可 (2026-12-06) により、opus の反証レビューの上で推奨を採った。
+
+- `POSIXSocketTransport` の `timeout` は接続全体の上限にする。`connectBlocking` が最初に deadline を 1 つ作り、宛先ごとに「残り時間 ÷ 未試行の宛先の数」を配る (`candidateDeadline(within:sharedBy:)`)。宛先が 1 つなら全部を使う。
+  全部を 1 つ目に渡すと、応答しない 1 つ目が全体を使い切り、2 つ目を試す時間が残らない。等分にしたので、遅いが届く 1 つ目 (配分より長くかかる) は失敗し、次の宛先へ進む。
+- 宛先の時間切れ (配分の deadline、timeout が無いときの kernel の ETIMEDOUT) は、拒否と同じく「その宛先の失敗」として次へ進む。全体の deadline を過ぎたら、次の宛先へ進む前に `connectFailed(.timedOut)` を投げる。
+- 全部の宛先が失敗したとき: 最後の宛先が全体の deadline で時間切れなら `timedOut` (前の宛先の拒否より、待ち切ったことを伝える。191 の規則のまま)。それ以外は要約の規則 `refused > timedOut > unreachable > notPermitted > localResources > other` (`SMBConnectFailure.Reason(summarizing:stoppedByTimeout:)`) で決める。
+  timedOut を unreachable の前に置いたのは、典型の「IPv6 の経路が無い網で AAAA が先に返る」では IPv6 が unreachable になり、配分で切られた IPv4 の方が利用者の手がかりになるため (2 周目のレビュー)。timeout が無く全部の宛先を kernel が諦めたときは `timedOut` になる (以前の規則には timedOut が無く `other` になった)。
+- 契約は `TransportRequirements.md` に 1 か所で書いた (timeout を持つ transport は接続全体を区切る。応答しない宛先は失敗として次へ進む)。`NWConnectionTransport` は接続の timeout を持たず、宛先は Network.framework に任せる。`POSIXSocketTransport.init(timeout:)` の DocC にも配分を書いた。
+- 宛先を並行に試す形 (RFC 8305) は今回も扱わない。配分で切った宛先を、後ろの宛先が早く失敗して余った時間でもう一度試す案も採らない
+  (socket を作り直すと途中まで進んだ handshake を捨てるので、試し直しは並行の connect と同じ規模の作り直しになる)。性質として DocC に書いた。
+- 名前の解決 (`getaddrinfo`) は上限の外。timeout を渡さないときは、宛先ごとに kernel の待ちを順に待つ (宛先の数だけ伸びる)。どちらも `init(timeout:)` の DocC と TransportRequirements に書いた。
+- 呼び出し側の分類は変わらない (2 周目のレビューで確かめた): `SMBFailureKind` は reason を読まない、smbcli の終了コードは 5 のまま、`connectFailed` は再試行しない。
+  上の層の `operationTimeout` は接続の待ちを切る (名前の解決は切らない)。
+
+### 確かめたこと (2026-12-07)
+
+- 2 周目の反証レビュー (opus) で採ったもの: 要約の順の入れ替え・ループの頭でも close を先に判定する (全体の deadline の判定より前)・DocC の言い過ぎを直す・古いテストの doc の行を消す・宛先 3 つのテスト 3 本。
+- テスト (`SMBConnectFailureTests`): 1 つ目が配分の 50 ms で応答せず 2 つ目で繋がる (poll の待ちが `[50, 50]`)・timeout 無しで 1 つ目が ETIMEDOUT でも 2 つ目へ進む・全部が ETIMEDOUT なら `timedOut`・全体の timeout が 1 つ目で尽きたら 2 つ目を試さない・1 つ目が拒否で 2 つ目が全体の deadline に当たったら `timedOut`。要約の規則に timedOut の位置の assert を足した。2 周目で足した 3 本: 3 つの宛先の 1 つ目が即座に拒否なら残りの 2 つが 50 ms ずつ (`[50, 50]`)・1 つ目の `socket()` が失敗しても同じ・最後の宛先を kernel が全体の deadline より前に諦めたら、宛先全体の要約 (`refused`)。
+- 変異で赤を確かめた: ①時間切れで打ち切る元の throw を戻す ②配分をやめる (宛先が何個でも全体の deadline を渡す) ③要約の規則から timedOut を外す。3 本とも `SMBConnectFailureTests` が赤。
+- Linux container の unit 1143 本 (skip 30) が通った。macOS の `swift build` (CommandLineTools) が通った。
+- E2E は、この Mac で `make smoke` が動かないので、Linux container の SMBeeE2ETests を Samba の smb302-encrypted-required (20 本が走った) と smb311-signing-required (14 本) で回して代えた。どちらも失敗 0。宛先が 1 つの経路しか通らず、複数の宛先と応答しない宛先は unit でしか確かめていない。

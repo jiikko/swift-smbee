@@ -5,7 +5,7 @@ public struct SMBConnectFailure: Error, Equatable, Sendable, CustomStringConvert
     public enum Reason: Equatable, Sendable {
         /// An address refused the connection: the host is up, nothing listens on the port.
         case refused
-        /// The connect timeout ran out.
+        /// The connect timeout ran out, or the system gave up on an address that never answered.
         case timedOut
         /// No route to the host or its network.
         case unreachable
@@ -59,14 +59,16 @@ public struct SMBConnectFailure: Error, Equatable, Sendable, CustomStringConvert
 }
 
 extension SMBConnectFailure.Reason {
-    /// The reason for a connect that tried every address. A timeout stops the connect at that address and wins
-    /// (`stoppedByTimeout`), so a caller that waited out its timeout is not told the first address refused.
+    /// The reason for a connect whose addresses all failed. Running out of the whole connect's timeout wins
+    /// (`stoppedByTimeout`), so a caller that waited out its timeout is not told the first address refused. Otherwise
+    /// a refusal (the host is up) beats an address that did not answer in time, which beats one with no route (often
+    /// an IPv6 address on a network without IPv6, issue 242), and all of them beat a local cause.
     init(summarizing reasons: [SMBConnectFailure.Reason], stoppedByTimeout: Bool) {
         if stoppedByTimeout {
             self = .timedOut
             return
         }
-        let order: [SMBConnectFailure.Reason] = [.refused, .unreachable, .notPermitted, .localResources]
+        let order: [SMBConnectFailure.Reason] = [.refused, .timedOut, .unreachable, .notPermitted, .localResources]
         self = order.first(where: reasons.contains) ?? .other
     }
 }

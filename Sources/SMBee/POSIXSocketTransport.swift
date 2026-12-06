@@ -218,6 +218,11 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
 
     // POSIX is used instead of SwiftNIO for Phase 0 to keep the transport dependency-free
     // while still providing the Linux path required by the E2E plan.
+    /// - Parameter timeout: Bounds `connect` once the host name has resolved (name resolution itself is not bounded),
+    ///   and then each send and receive. When the name resolves to several addresses, each untried address gets an even
+    ///   share of the connect time left, and one that does not answer in its share fails over to the next. An address
+    ///   that would have answered later than its share is not waited for, even when the addresses after it fail at once.
+    ///   nil waits as long as the system does for each address in turn.
     public init(timeout: Duration? = nil) {
         self.timeout = timeout
         self.writer = Self.liveWriter
@@ -407,9 +412,25 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
         }
         defer { syscalls.freeAddressInfo(result) }
 
+        // The timeout bounds the whole connect (issue 242). Each address gets an even share of the time left, so an
+        // address that never answers does not use up the time of the ones after it.
+        let connectDeadline = timeout.map { syscalls.now().advanced(by: $0) }
+        var untriedCount = 0
+        var counted: UnsafeMutablePointer<addrinfo>? = first
+        while let node = counted {
+            untriedCount += 1
+            counted = node.pointee.ai_next
+        }
+
         var failures: [ConnectCandidateFailure] = []
         var current: UnsafeMutablePointer<addrinfo>? = first
         while let candidate = current {
+            if isConnectionTerminal() { throw SMBTransportError.connectionClosed }
+            if let connectDeadline, !failures.isEmpty, syscalls.now() >= connectDeadline {
+                throw Self.connectError(failures, stoppedByTimeout: true)
+            }
+            let candidateDeadline = connectDeadline.map { self.candidateDeadline(within: $0, sharedBy: untriedCount) }
+            untriedCount -= 1
             let socketResult = syscalls.socket(
                 candidate.pointee.ai_family,
                 candidate.pointee.ai_socktype,
@@ -427,7 +448,8 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
                     try connectInstalledCandidate(
                         descriptor,
                         address: candidate.pointee.ai_addr,
-                        length: candidate.pointee.ai_addrlen
+                        length: candidate.pointee.ai_addrlen,
+                        deadline: candidateDeadline
                     )
                     return
                 } catch {
@@ -435,14 +457,26 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
                     let failure = error as? ConnectCandidateFailure
                         ?? ConnectCandidateFailure(operation: "connect (\(error))", code: nil, reason: .other)
                     failures.append(failure)
-                    // A timeout ends the connect here rather than spending another timeout on the next address.
-                    if failure.reason == .timedOut { throw Self.connectError(failures, stoppedByTimeout: true) }
                 }
             }
             current = candidate.pointee.ai_next
         }
         if isConnectionTerminal() { throw SMBTransportError.connectionClosed }
-        throw Self.connectError(failures, stoppedByTimeout: false)
+        // The last address ran into the whole connect's deadline: the caller waited out its timeout, and is told so
+        // rather than what an earlier address said.
+        let stoppedByTimeout = failures.last?.reason == .timedOut
+            && connectDeadline.map { syscalls.now() >= $0 } == true
+        throw Self.connectError(failures, stoppedByTimeout: stoppedByTimeout)
+    }
+
+    private func candidateDeadline(
+        within connectDeadline: ContinuousClock.Instant,
+        sharedBy untriedCount: Int
+    ) -> ContinuousClock.Instant {
+        let now = syscalls.now()
+        let left = now.duration(to: connectDeadline)
+        guard untriedCount > 1, left > .zero else { return connectDeadline }
+        return now.advanced(by: left / untriedCount)
     }
 
     private static func connectError(_ failures: [ConnectCandidateFailure], stoppedByTimeout: Bool) -> SMBTransportError {
@@ -549,7 +583,8 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
     private func connectInstalledCandidate(
         _ descriptor: Int32,
         address: UnsafePointer<sockaddr>?,
-        length: socklen_t
+        length: socklen_t,
+        deadline: ContinuousClock.Instant?
     ) throws {
         var candidateFinished = false
         defer {
@@ -560,7 +595,7 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
         }
 
         try disableSIGPIPEIfNeeded(descriptor)
-        try connectSocket(descriptor, address: address, length: length)
+        try connectSocket(descriptor, address: address, length: length, deadline: deadline)
         applyTCPNoDelayIfNeeded(descriptor)
         try applySocketTimeoutIfNeeded(descriptor)
 
@@ -570,8 +605,12 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
         guard completion.promoted else { throw SMBTransportError.connectionClosed }
     }
 
-    private func connectSocket(_ descriptor: Int32, address: UnsafePointer<sockaddr>?, length: socklen_t) throws {
-        let deadline = timeout.map { syscalls.now().advanced(by: $0) }
+    private func connectSocket(
+        _ descriptor: Int32,
+        address: UnsafePointer<sockaddr>?,
+        length: socklen_t,
+        deadline: ContinuousClock.Instant?
+    ) throws {
         guard descriptorAllowsSyscall(descriptor) else { throw SMBTransportError.connectionClosed }
         let getFlagsResult = syscalls.fcntl(descriptor, F_GETFL, 0)
         let flags = getFlagsResult.value

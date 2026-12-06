@@ -468,8 +468,12 @@ public actor SMBClientSession {
                 } catch is CancellationError {
                     break
                 } catch {
-                    // After a reconnect this loop still holds the replaced, closed session (issue 172).
-                    session.warnRequestFailure(.keepaliveFailed, error: error, wireWasLive: wireWasLive)
+                    // Not `warnRequestFailure`: no caller's operation sees a failed ECHO, so a lost connection found
+                    // here warns too. Only a wire that was already gone stays quiet, such as the replaced, closed
+                    // session that this loop still holds after a reconnect (issue 172).
+                    if wireWasLive {
+                        session.warn(.keepaliveFailed, error: error)
+                    }
                     await session.closeTransportAndWait(cause: "keepalive_echo", diagnosticError: error)
                     break
                 }

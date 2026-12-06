@@ -161,7 +161,8 @@ custom_rules:
     name: "No empty catch-all in production code"
     # An untyped `catch {}` drops every error unseen (issue 187). A typed catch (`catch SMBError.nameCollision {}`)
     # names what it drops and is not flagged. Covers `catch {}`, `catch _ {}`, `catch let e {}`, `catch var e {}` and
-    # `catch let e as any Error {}`. Does not detect a catch-all whose body is only a comment or `_ = error`.
+    # `catch let e as any Error {}`. Does not detect a catch-all whose body is only a comment or `_ = error`, nor
+    # `catch is Error {}`, `catch _ as Error {}`, `catch let e as Swift.Error {}` or `catch let e as (any Error) {}`.
     included: '(^|/)Sources/.*\.swift$'
     regex: '\bcatch(?:[ \t]+_|[ \t]+(?:let|var)[ \t]+\w+(?:[ \t]+as[ \t]+(?:any[ \t]+)?Error)?)?[ \t]*\{\s*\}'
     excluded_match_kinds:

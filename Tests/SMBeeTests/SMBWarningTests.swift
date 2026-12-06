@@ -120,6 +120,28 @@ final class SMBWarningTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(recorder.warnings.first?.reason, "keepalive_failed")
     }
 
+    /// No caller's operation sees a failed ECHO, so a connection lost while the wire was live warns, unlike a cleanup.
+    func testKeepaliveEchoLostOnALiveWireIsReported() async throws {
+        let recorder = WarningRecorder()
+        let transport = EchoSendFailingTransport(SMBValidateNegotiateScriptTransport(
+            inbound: try framed(authenticatedTreeResponses(credential: .anonymous)),
+            credential: .anonymous
+        ))
+        let session = try await SMBClient.connect(
+            host: "server", share: "share", credential: .anonymous, makeTransport: { transport }, warningHandler: recorder.record
+        )
+        try await session.startKeepAlive(interval: .milliseconds(1))
+        try await awaitWithTimeout("the keepalive warning") {
+            while recorder.warnings.isEmpty {
+                try Task.checkCancellation()
+                await Task.yield()
+            }
+        }
+        await session.close()
+
+        XCTAssertEqual(recorder.warnings.map(\.reason), ["keepalive_failed"])
+    }
+
     /// A reconnect builds a new wire session from `ReconnectInfo`, which carries the handler.
     func testReconnectedSessionKeepsTheHandler() async throws {
         let recorder = WarningRecorder()
@@ -268,5 +290,36 @@ private final class WarningRecorder: @unchecked Sendable {
 
     func record(_ warning: SMBWarning) {
         lock.withLock { storage.append(warning) }
+    }
+}
+
+/// Fails the send of an ECHO with `connectionClosed`, as a socket that breaks under the keepalive does, and passes the
+/// rest to `base`, so the wire is live when the ECHO starts.
+private final class EchoSendFailingTransport: SMBTransport, @unchecked Sendable {
+    private let base: SMBValidateNegotiateScriptTransport
+
+    init(_ base: SMBValidateNegotiateScriptTransport) {
+        self.base = base
+    }
+
+    func connect(host: String, port: UInt16) async throws {
+        try await base.connect(host: host, port: port)
+    }
+
+    func send(_ bytes: [UInt8]) async throws {
+        let commandOffset = 4 + 12
+        if bytes.count >= commandOffset + 2,
+           UInt16(bytes[commandOffset]) | UInt16(bytes[commandOffset + 1]) << 8 == SMB2Commands.echo {
+            throw SMBTransportError.connectionClosed
+        }
+        try await base.send(bytes)
+    }
+
+    func receive(maxLength: Int) async throws -> [UInt8] {
+        try await base.receive(maxLength: maxLength)
+    }
+
+    func close() {
+        base.close()
     }
 }

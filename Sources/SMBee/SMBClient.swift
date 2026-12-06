@@ -8132,7 +8132,7 @@ actor SMBSession {
         }
     }
 
-    /// Read before a request whose failure the session absorbs, for
+    /// Read before a request whose failure the session absorbs (a cleanup, a keepalive ECHO), for
     /// ``warnRequestFailure(_:_:error:wireWasLive:)``. Once the wire has failed, every request fails with the wire's
     /// first fault (a receive timeout, a signature fault): the caller already got it from its own operation, yet it is
     /// not one of `isExpectedDuringCleanup`'s errors.
@@ -8140,9 +8140,10 @@ actor SMBSession {
         wireFailure == nil && readerLifecycle.activeGeneration != nil
     }
 
-    /// The warning for a request that failed and that the session absorbs (a cleanup, a keepalive ECHO), unless the
-    /// failure repeats what the caller already saw: the wire was gone before the request, or the error is a
-    /// cancellation or a lost connection. A wire that fails between reading `isWireLive` and the request still warns.
+    /// The warning for a cleanup request that failed, unless the failure repeats what the caller already saw: the wire
+    /// was gone before the request, or the error is a cancellation or a lost connection. A request that is in flight
+    /// when the wire fails gets the wire's first fault and still warns (CLOSE is spared: a pending CLOSE makes the
+    /// reader end the wire with `connectionClosed`).
     nonisolated func warnRequestFailure(_ reason: SMBWarningReason, _ detail: String = "", error: Error, wireWasLive: Bool) {
         guard wireWasLive, !error.isExpectedDuringCleanup else { return }
         warn(reason, detail, error: error)

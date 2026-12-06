@@ -4,10 +4,13 @@
 package enum SMBFailureKind: Equatable, Sendable {
     /// `SMBTransportError.connectionClosed` / `.socketFailure`, raw from a session.
     case transportClosed
-    /// `SMBTransportError.timedOut`: a request, the connect, or `SMBOperationDeadline` ran out of time.
+    /// `SMBTransportError.timedOut`: a request or `SMBOperationDeadline` ran out of time. A connect that ran out of time
+    /// is `.connectFailed`.
     case transportTimedOut
     /// `SMBTransportError.invalidAddress`: the host name did not resolve.
     case invalidAddress
+    /// `SMBTransportError.connectFailed`: the connection was never established (issue 191).
+    case connectFailed
     /// `SMBError.connectionLost` / `.transport`: SMBee already reported the loss as its own error.
     case connectionLost
     /// `SMBError.networkNameDeleted`: the server dropped the share or the tree connect.
@@ -48,6 +51,8 @@ package enum SMBFailureKind: Equatable, Sendable {
             self = .transportTimedOut
         case .invalidAddress:
             self = .invalidAddress
+        case .connectFailed:
+            self = .connectFailed
         }
     }
 

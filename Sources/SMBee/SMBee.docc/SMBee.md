@@ -33,6 +33,7 @@ are not currently supported.
 - ``SMBClientTreeSession``
 - ``SMBError``
 - ``SMBTransportError``
+- ``SMBConnectFailure``
 - ``SMBWarning``
 - <doc:TransportRequirements>
 - ``SMBCodecError``

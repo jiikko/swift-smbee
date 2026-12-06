@@ -775,7 +775,7 @@ public actor SMBClientSession {
     /// reconnect through is issue 189's decision, made together with its backoff.
     static func isReconnectable(_ error: Error) -> Bool {
         switch SMBFailureKind(error) {
-        case .transportClosed, .transportTimedOut, .connectionLost, .shareUnavailable:
+        case .transportClosed, .transportTimedOut, .connectFailed, .connectionLost, .shareUnavailable:
             return true
         case .invalidAddress, .treeUnavailable, .cleanupFailed, .cancelledStatus, .authentication, .notFound,
              .operationFailed, .cancellation, .unclassified:

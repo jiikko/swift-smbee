@@ -62,7 +62,8 @@ list its shares or resolve the names fails the call. A STATUS_PENDING interim re
 not extend the limit.
 The bound applies to each request, not to the whole operation. Against a server that stops
 answering, an operation that retries once after a lost connection fails after about twice
-that, plus the time to connect. A request whose single response takes longer, such as the
+that, plus the time to connect. A connect that fails is not retried
+(``SMBTransportError/connectFailed(_:)``). A request whose single response takes longer, such as the
 FLUSH that `upload` and `copy` send after the data when the server writes it to slow disks,
 fails with the operation even though the data may have been written; the failure then
 deletes a destination the transfer created, and an `atomicReplace` transfer leaves the

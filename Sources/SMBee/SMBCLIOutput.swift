@@ -22,7 +22,7 @@ public enum SMBCLIExitCode {
             authentication
         case .notFound:
             notFound
-        case .transportClosed, .transportTimedOut, .invalidAddress, .connectionLost, .shareUnavailable, .treeUnavailable,
+        case .transportClosed, .transportTimedOut, .invalidAddress, .connectFailed, .connectionLost, .shareUnavailable, .treeUnavailable,
              .cleanupFailed, .cancelledStatus:
             connection
         case .operationFailed, .cancellation, .unclassified:

@@ -110,6 +110,12 @@ duration. Work already appended to a resume destination is not rolled back.
 New cases may be added during 0.x. Consumers should use a fallback branch when switching
 over errors and should not parse human-readable associated strings.
 
+- `SMBTransportError.connectFailed(_:)` (issue 191) means the connection was never established, as opposed to an
+  established connection lost (`connectionClosed`, `socketFailure`) and an operation deadline (`timedOut`). The
+  one-shot calls throw it as it is: they neither retry it nor wrap it in `SMBError.connectionLost`. Its
+  `SMBConnectFailure.Reason` may gain cases too. `SMBConnectFailure.Attempt.code` is a platform value (`errno`, or a
+  `getaddrinfo` code), for diagnostics only. An unknown host stays `invalidAddress`.
+
 The same applies to `SMBDialect`, `SMBSessionSigningAlgorithm`, and `SMBSessionEncryptionAlgorithm`
 (new dialects and algorithms) and to the fields of `SMBNegotiatedSecurity`: read the values a
 session returns rather than constructing `SMBNegotiatedSecurity` yourself.
@@ -143,7 +149,7 @@ FileId prefix, never by remote path. `[upload] cleanup_incomplete` (issue 192) n
 FileId prefix, never by remote path or credential. `reason` is a stable identifier for filtering and counting
 (`cleanup_close_failed`, `unlock_failed`, `disconnect_failed`, `keepalive_failed`, `cleanup_ledger_limit`,
 `close_barrier_timeout`, `lsar_close_failed`, `upload_cleanup_incomplete`, `upload_cleanup_unexpected`,
-`session_closed_on_fault`); new reasons
+`session_closed_on_fault`, `one_shot_connection_lost`); new reasons
 may be added in 0.x, and the wording of `message` may change. Under `SMBEE_DEBUG=1` each warning is also a `[warn]`
 line in the session diagnostics.
 

@@ -6,6 +6,9 @@ public enum SMBTransportError: Error, Equatable, Sendable {
     case invalidAddress
     case socketFailure(String)
     case timedOut
+    /// The connection was never established (issue 191). A connection that was established and then lost is
+    /// ``connectionClosed`` or ``socketFailure(_:)``.
+    case connectFailed(SMBConnectFailure)
 }
 
 /// A single-connection SMB byte transport.

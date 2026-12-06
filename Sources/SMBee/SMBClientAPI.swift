@@ -154,7 +154,12 @@ public enum SMBClient {
                 guard error.isSMBConnectionLoss else {
                     throw error
                 }
-                guard retryConnectionLoss, !retry.hasDeliveredData else {
+                let retrying = retryConnectionLoss && !retry.hasDeliveredData
+                // The cause, which the retry absorbs or `connectionLost` drops (issue 191).
+                await session.warnUnlessWireEndReported(
+                    .oneShotConnectionLost, "operation=\(operationName) retry=\(retrying)", error: error
+                )
+                guard retrying else {
                     throw SMBError.connectionLost(operation: operationName)
                 }
                 retryConnectionLoss = false
@@ -2632,7 +2637,8 @@ public enum SMBClient {
 
 }
 
-/// Whether `SMBClient.withSession` runs the operation again on a new connection after a connection loss.
+/// Whether `SMBClient.withSession` runs the operation again on a new connection after a connection loss. A connect
+/// that never succeeded is not a loss (`connectFailed`, issue 191) and is never run again.
 ///
 /// An operation that hands data to a caller callback (`onEntry`, `onChunk`) has to pick
 /// `.onConnectionLossBeforeDelivery`: a second attempt starts from the beginning, so it would hand the
@@ -2685,8 +2691,10 @@ extension Error {
         switch SMBFailureKind(self) {
         case .transportClosed, .transportTimedOut:
             return true
-        case .invalidAddress, .connectionLost, .shareUnavailable, .treeUnavailable, .cleanupFailed, .cancelledStatus,
-             .authentication, .notFound, .operationFailed, .cancellation, .unclassified:
+        // A connect that never succeeded is not a loss: it is neither retried nor wrapped (issue 191). Trying again at
+        // once rarely helps an address that refused or could not be reached, and doubles the wait of a timeout.
+        case .invalidAddress, .connectFailed, .connectionLost, .shareUnavailable, .treeUnavailable, .cleanupFailed,
+             .cancelledStatus, .authentication, .notFound, .operationFailed, .cancellation, .unclassified:
             return false
         }
     }

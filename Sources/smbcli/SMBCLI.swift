@@ -1890,7 +1890,7 @@ func cliErrorOutcome(_ error: Error) -> SMBCLIErrorOutcome {
     }
     let kind = SMBFailureKind(error)
     switch kind {
-    case .transportClosed, .transportTimedOut, .invalidAddress, .connectionLost, .shareUnavailable, .treeUnavailable,
+    case .transportClosed, .transportTimedOut, .invalidAddress, .connectFailed, .connectionLost, .shareUnavailable, .treeUnavailable,
          .cleanupFailed, .cancelledStatus, .authentication, .notFound, .operationFailed:
         return SMBCLIErrorOutcome(code: SMBCLIExitCode.code(for: kind), category: "smb")
     case .cancellation, .unclassified:

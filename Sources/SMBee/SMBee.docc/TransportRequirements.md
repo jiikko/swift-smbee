@@ -33,6 +33,11 @@ without a peer response; future I/O must fail. A receive waiting for bytes must
 also be released. Do not hold a state lock while doing I/O, calling user code, or
 joining tasks. Reconnection uses a new transport instance.
 
+When `connect` fails, throw ``SMBTransportError/connectFailed(_:)`` with the ``SMBConnectFailure`` reason you know,
+or ``SMBTransportError/invalidAddress`` for an unknown host. A session reads `timedOut` and `socketFailure(_:)` from
+`connect` as a connect failure too. Throw ``SMBTransportError/connectionClosed`` from `connect` only when `close()`
+interrupted it: a session cannot tell that from a failure, and the one-shot calls retry it as a lost connection.
+
 ## Example shape
 
 An implementation with blocking socket calls should isolate the worker from the

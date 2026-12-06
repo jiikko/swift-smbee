@@ -36,6 +36,11 @@ final class SMBFailureKindTests: SMBeeTestCase {
             Expected(kind: .invalidAddress, retriesOneShot: false, reconnectsWatch: false, quietInCleanup: false, outcome: Self.connection),
             "invalidAddress"
         )
+        assertPolicies(
+            SMBTransportError.connectFailed(SMBConnectFailure(reason: .refused)),
+            Expected(kind: .connectFailed, retriesOneShot: false, reconnectsWatch: true, quietInCleanup: false, outcome: Self.connection),
+            "connectFailed"
+        )
     }
 
     func testErrorsOutsideSMBee() {

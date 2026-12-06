@@ -31,11 +31,44 @@ internal struct POSIXSocketErrorValue {
     let socketError: Int32
 }
 
+/// Why one candidate address did not connect (issue 191). `connectBlocking` collects these into
+/// ``SMBTransportError/connectFailed(_:)``.
+private struct ConnectCandidateFailure: Error {
+    static let deadline = ConnectCandidateFailure(operation: "connect (timeout)", code: nil, reason: .timedOut)
+
+    let operation: String
+    let code: Int32?
+    let reason: SMBConnectFailure.Reason
+
+    init(operation: String, code: Int32?, reason: SMBConnectFailure.Reason) {
+        self.operation = operation
+        self.code = code
+        self.reason = reason
+    }
+
+    init(errno code: Int32, operation: String) {
+        self.init(operation: operation, code: code, reason: SMBConnectFailure.Reason(errno: code))
+    }
+}
+
 /// The syscall boundary used while establishing a POSIX connection.
 ///
 /// Each operation captures its return value and `errno` together so a test fake (and the
 /// live implementation) cannot observe an `errno` subsequently changed by another call.
 internal struct POSIXSocketSyscalls: @unchecked Sendable {
+    /// `getaddrinfo`: its return code, and `errno` for `EAI_SYSTEM`. A replacement that returns 0 must hand back a
+    /// list that `freeAddressInfo` frees, and one that returns anything else must leave the result nil.
+    var getAddressInfo: @Sendable (
+        String,
+        String,
+        UnsafePointer<addrinfo>,
+        UnsafeMutablePointer<UnsafeMutablePointer<addrinfo>?>
+    ) -> POSIXSocketCallResult<Int32> = { host, service, hints, result in
+        let code = DarwinOrGlibc.getaddrinfo(host, service, hints, result)
+        return POSIXSocketCallResult(code, errno: code == EAI_SYSTEM ? DarwinOrGlibc.errnoValue : 0)
+    }
+    /// `freeaddrinfo`, for the list `getAddressInfo` handed back.
+    var freeAddressInfo: @Sendable (UnsafeMutablePointer<addrinfo>?) -> Void = { freeaddrinfo($0) }
     let socket: @Sendable (Int32, Int32, Int32) -> POSIXSocketCallResult<Int32>
     let connect: @Sendable (
         Int32,
@@ -295,11 +328,14 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
         hints.ai_protocol = Int32(IPPROTO_TCP)
         var result: UnsafeMutablePointer<addrinfo>?
         let service = String(port)
-        guard getaddrinfo(host, service, &hints, &result) == 0, let first = result else {
-            throw SMBTransportError.invalidAddress
+        let resolution = syscalls.getAddressInfo(host, service, &hints, &result)
+        guard resolution.value == 0, let first = result else {
+            if isConnectionTerminal() { throw SMBTransportError.connectionClosed }
+            throw Self.resolutionError(code: resolution.value, errno: resolution.errno)
         }
-        defer { freeaddrinfo(result) }
+        defer { syscalls.freeAddressInfo(result) }
 
+        var failures: [ConnectCandidateFailure] = []
         var current: UnsafeMutablePointer<addrinfo>? = first
         while let candidate = current {
             let socketResult = syscalls.socket(
@@ -308,7 +344,9 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
                 candidate.pointee.ai_protocol
             )
             let descriptor = socketResult.value
-            if descriptor >= 0 {
+            if descriptor < 0 {
+                failures.append(ConnectCandidateFailure(errno: socketResult.errno, operation: "socket"))
+            } else {
                 guard installConnectingDescriptor(descriptor) else {
                     closeDescriptor(descriptor)
                     throw SMBTransportError.connectionClosed
@@ -322,12 +360,53 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
                     return
                 } catch {
                     if isConnectionTerminal() { throw SMBTransportError.connectionClosed }
-                    if case SMBTransportError.timedOut = error { throw error }
+                    let failure = error as? ConnectCandidateFailure
+                        ?? ConnectCandidateFailure(operation: "connect (\(error))", code: nil, reason: .other)
+                    failures.append(failure)
+                    // A timeout ends the connect here rather than spending another timeout on the next address.
+                    if failure.reason == .timedOut { throw Self.connectError(failures, stoppedByTimeout: true) }
                 }
             }
             current = candidate.pointee.ai_next
         }
-        throw SMBTransportError.socketFailure("connect failed")
+        if isConnectionTerminal() { throw SMBTransportError.connectionClosed }
+        throw Self.connectError(failures, stoppedByTimeout: false)
+    }
+
+    private static func connectError(_ failures: [ConnectCandidateFailure], stoppedByTimeout: Bool) -> SMBTransportError {
+        .connectFailed(SMBConnectFailure(
+            reason: SMBConnectFailure.Reason(summarizing: failures.map(\.reason), stoppedByTimeout: stoppedByTimeout),
+            attempts: failures.map { SMBConnectFailure.Attempt(operation: $0.operation, code: $0.code) }
+        ))
+    }
+
+    /// An unknown host stays ``SMBTransportError/invalidAddress``, as before issue 191. Only the codes that say the
+    /// resolver could not answer for now, or this machine ran short, become `connectFailed`. The GNU-only codes
+    /// (`EAI_NODATA`, `EAI_ADDRFAMILY`) are not named: they need `_GNU_SOURCE` on glibc, and they mean an unknown host.
+    static func resolutionError(code: Int32, errno: Int32) -> SMBTransportError {
+        let resolve = SMBConnectFailure.Attempt(operation: "getaddrinfo", code: code)
+        switch code {
+        case EAI_AGAIN, EAI_FAIL:
+            return .connectFailed(SMBConnectFailure(reason: .nameResolution, attempts: [resolve]))
+        case EAI_MEMORY:
+            return .connectFailed(SMBConnectFailure(reason: .localResources, attempts: [resolve]))
+        case EAI_SYSTEM:
+            return .connectFailed(SMBConnectFailure(
+                reason: SMBConnectFailure.Reason(errno: errno),
+                attempts: [resolve, SMBConnectFailure.Attempt(operation: "getaddrinfo (errno)", code: errno)]
+            ))
+        default:
+            return .invalidAddress
+        }
+    }
+
+    /// A failure of the connect syscalls for one candidate address, unless the transport is closing (`connectionClosed`).
+    /// EBADF and EINTR mean a concurrent close, as in ``socketError(operation:descriptor:errnoValue:)``.
+    private func candidateFailure(operation: String, errnoValue: Int32) -> Error {
+        if isConnectionTerminal() || errnoValue == EBADF || errnoValue == EINTR {
+            return SMBTransportError.connectionClosed
+        }
+        return ConnectCandidateFailure(errno: errnoValue, operation: operation)
     }
 
     private func sendBlocking(
@@ -425,18 +504,16 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
         let getFlagsResult = syscalls.fcntl(descriptor, F_GETFL, 0)
         let flags = getFlagsResult.value
         guard flags >= 0 else {
-            throw socketError(
+            throw candidateFailure(
                 operation: "fcntl(F_GETFL)",
-                descriptor: descriptor,
                 errnoValue: getFlagsResult.errno
             )
         }
         guard descriptorAllowsSyscall(descriptor) else { throw SMBTransportError.connectionClosed }
         let setNonblockingResult = syscalls.fcntl(descriptor, F_SETFL, flags | DarwinOrGlibc.oNonBlock)
         guard setNonblockingResult.value >= 0 else {
-            throw socketError(
+            throw candidateFailure(
                 operation: "fcntl(F_SETFL)",
-                descriptor: descriptor,
                 errnoValue: setNonblockingResult.errno
             )
         }
@@ -451,9 +528,8 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
         case EINTR, EINPROGRESS, EALREADY:
             break
         default:
-            throw socketError(
+            throw candidateFailure(
                 operation: "connect",
-                descriptor: descriptor,
                 errnoValue: connectResult.errno
             )
         }
@@ -468,43 +544,41 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
                 // For a finite connect, an early poll timeout is likewise not terminal
                 // until the absolute monotonic deadline has actually elapsed.
                 guard descriptorAllowsSyscall(descriptor) else { throw SMBTransportError.connectionClosed }
-                if let deadline, syscalls.now() >= deadline { throw SMBTransportError.timedOut }
+                if let deadline, syscalls.now() >= deadline { throw ConnectCandidateFailure.deadline }
                 continue
             }
             if pollResult.value.result < 0 {
                 guard descriptorAllowsSyscall(descriptor) else { throw SMBTransportError.connectionClosed }
                 if pollResult.errno == EINTR {
-                    if let deadline, syscalls.now() >= deadline { throw SMBTransportError.timedOut }
+                    if let deadline, syscalls.now() >= deadline { throw ConnectCandidateFailure.deadline }
                     continue
                 }
                 // In particular, Darwin's poll(2) EAGAIN is a syscall failure, not a
                 // connect timeout (the generic socket error normalizer maps EAGAIN).
-                throw SMBTransportError.socketFailure("poll failed: errno \(pollResult.errno)")
+                throw candidateFailure(operation: "poll", errnoValue: pollResult.errno)
             }
 
             let revents = pollResult.value.revents
             if revents & Int16(POLLNVAL) != 0 {
-                throw SMBTransportError.socketFailure("poll lease invariant violated: POLLNVAL")
+                throw ConnectCandidateFailure(operation: "poll (POLLNVAL)", code: nil, reason: .other)
             }
             let completionEvents = Int16(POLLOUT | POLLERR | POLLHUP)
             guard revents & completionEvents != 0 else {
-                throw SMBTransportError.socketFailure("poll returned unexpected events: \(revents)")
+                throw ConnectCandidateFailure(operation: "poll (revents \(revents))", code: nil, reason: .other)
             }
 
             // SO_ERROR is meaningful only after poll reports a positive completion event.
             guard descriptorAllowsSyscall(descriptor) else { throw SMBTransportError.connectionClosed }
             let socketErrorResult = syscalls.getSocketError(descriptor)
             guard socketErrorResult.value.result == 0 else {
-                throw socketError(
+                throw candidateFailure(
                     operation: "getsockopt(SO_ERROR)",
-                    descriptor: descriptor,
                     errnoValue: socketErrorResult.errno
                 )
             }
             let socketErrorValue = socketErrorResult.value.socketError
             guard socketErrorValue == 0 else {
-                if socketErrorValue == ETIMEDOUT { throw SMBTransportError.timedOut }
-                throw SMBTransportError.socketFailure("connect failed: errno \(socketErrorValue)")
+                throw ConnectCandidateFailure(errno: socketErrorValue, operation: "connect")
             }
 
             try restoreBlockingFlags(flags, descriptor: descriptor)
@@ -515,7 +589,7 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
     private func connectPollTimeout(deadline: ContinuousClock.Instant?) throws -> Int32 {
         guard let deadline else { return 100 }
         let remaining = syscalls.now().duration(to: deadline)
-        guard remaining > .zero else { throw SMBTransportError.timedOut }
+        guard remaining > .zero else { throw ConnectCandidateFailure.deadline }
         return remaining.pollMillisecondsCeiling(maximum: 100)
     }
 
@@ -526,9 +600,8 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
         guard descriptorAllowsSyscall(descriptor) else { throw SMBTransportError.connectionClosed }
         let restoreResult = syscalls.fcntl(descriptor, F_SETFL, flags)
         guard restoreResult.value >= 0 else {
-            throw socketError(
+            throw candidateFailure(
                 operation: "fcntl(F_SETFL restore)",
-                descriptor: descriptor,
                 errnoValue: restoreResult.errno
             )
         }
@@ -547,9 +620,8 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
         guard descriptorAllowsSyscall(descriptor) else { throw SMBTransportError.connectionClosed }
         let result = syscalls.setSocketOption(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &enabled, length)
         guard result.value == 0 else {
-            throw socketError(
+            throw candidateFailure(
                 operation: "setsockopt(SO_NOSIGPIPE)",
-                descriptor: descriptor,
                 errnoValue: result.errno
             )
         }
@@ -583,9 +655,8 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
         guard descriptorAllowsSyscall(descriptor) else { throw SMBTransportError.connectionClosed }
         let receiveResult = syscalls.setSocketOption(descriptor, SOL_SOCKET, SO_RCVTIMEO, &value, length)
         guard receiveResult.value == 0 else {
-            throw socketError(
+            throw candidateFailure(
                 operation: "setsockopt(SO_RCVTIMEO)",
-                descriptor: descriptor,
                 errnoValue: receiveResult.errno
             )
         }
@@ -593,9 +664,8 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
         guard descriptorAllowsSyscall(descriptor) else { throw SMBTransportError.connectionClosed }
         let sendResult = syscalls.setSocketOption(descriptor, SOL_SOCKET, SO_SNDTIMEO, &sendValue, length)
         guard sendResult.value == 0 else {
-            throw socketError(
+            throw candidateFailure(
                 operation: "setsockopt(SO_SNDTIMEO)",
-                descriptor: descriptor,
                 errnoValue: sendResult.errno
             )
         }
@@ -1035,6 +1105,19 @@ private enum DarwinOrGlibc {
         Int32(Glibc.O_NONBLOCK)
         #else
         Int32(Darwin.O_NONBLOCK)
+        #endif
+    }
+
+    static func getaddrinfo(
+        _ host: String,
+        _ service: String,
+        _ hints: UnsafePointer<addrinfo>,
+        _ result: UnsafeMutablePointer<UnsafeMutablePointer<addrinfo>?>
+    ) -> Int32 {
+        #if os(Linux)
+        Glibc.getaddrinfo(host, service, hints, result)
+        #else
+        Darwin.getaddrinfo(host, service, hints, result)
         #endif
     }
 

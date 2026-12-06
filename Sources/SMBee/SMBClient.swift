@@ -471,7 +471,7 @@ actor SMBSession {
     private var lastFinalAcceptanceForTestingStorage: ContinuousClock.Instant?
     private var wireFailure: Error?
     /// Set once the session warned that it ended its wire (`session_closed_on_fault`, `cleanup_ledger_limit`), so a
-    /// keepalive ECHO that failed on that end does not warn again.
+    /// keepalive ECHO that failed on that end, or a one-shot call that lost the connection to it, does not warn again.
     private var wireEndReported = false
     private var creditGrantAfterAwaitHookForTesting: (@Sendable () async -> Void)?
     private let cleanupTimeout: Duration
@@ -566,8 +566,10 @@ actor SMBSession {
             try await transport.connect(host: host, port: port)
         } catch {
             if isGenerationActive(generation) {
+                let error = SMBTransportError.normalizingConnectError(error)
                 failWire(error: error)
                 closeTransport(cause: "transport_connect_failure", diagnosticError: error)
+                throw error
             } else {
                 // A transport may publish its connection after close() returned. Re-close
                 // after connect unwinds so that late candidate cannot outlive this session.
@@ -8177,8 +8179,9 @@ actor SMBSession {
         warn(reason, detail, error: error)
     }
 
-    /// The keepalive's warning, unless the session already warned that it ended its wire (issue 188): the ECHO failed on
-    /// that end (it timed out, or the cleanup ledger limit cut it), and that warning carries the error with the cause.
+    /// A warning about a failure that the end of the wire caused, unless the session already warned that it ended its wire
+    /// (issue 188): that warning carries the error with the cause. Used for a failed keepalive ECHO (it timed out, or the
+    /// cleanup ledger limit cut it) and for a one-shot call that lost its connection (issue 191).
     func warnUnlessWireEndReported(_ reason: SMBWarningReason, _ detail: String = "", error: Error) {
         guard !wireEndReported else { return }
         warn(reason, detail, error: error)

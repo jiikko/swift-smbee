@@ -25,6 +25,7 @@ enum SMBWarningReason: String, CaseIterable, Sendable {
     case uploadCleanupIncomplete = "upload_cleanup_incomplete"
     case uploadCleanupUnexpected = "upload_cleanup_unexpected"
     case sessionClosedOnFault = "session_closed_on_fault"
+    case oneShotConnectionLost = "one_shot_connection_lost"
 }
 
 /// Receives ``SMBWarning`` values. SMBee calls it synchronously from whatever thread the failure is noticed on, possibly
@@ -76,7 +77,7 @@ extension Error {
         switch SMBFailureKind(self) {
         case .cancellation, .transportClosed:
             return true
-        case .transportTimedOut, .invalidAddress, .connectionLost, .shareUnavailable, .treeUnavailable, .cleanupFailed,
+        case .transportTimedOut, .invalidAddress, .connectFailed, .connectionLost, .shareUnavailable, .treeUnavailable, .cleanupFailed,
              .cancelledStatus, .authentication, .notFound, .operationFailed, .unclassified:
             return false
         }

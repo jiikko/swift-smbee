@@ -31,7 +31,11 @@ public enum SMBProbe {
         port: UInt16,
         transport: SMBTransport
     ) async throws -> SMBProbeResult {
-        try await transport.connect(host: host, port: port)
+        do {
+            try await transport.connect(host: host, port: port)
+        } catch {
+            throw SMBTransportError.normalizingConnectError(error)
+        }
 
         let request = try SMBNegotiateCodec.encodeRequest(clientGuid: UUID())
         if ProcessInfo.processInfo.environment["SMBEE_DEBUG"] == "1" {

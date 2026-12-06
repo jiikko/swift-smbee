@@ -373,7 +373,10 @@ final class POSIXSocketTransportConnectAndSendTests: SMBeeTestCase, SMBeeTestHel
         do {
             try await transport.connect(host: "127.0.0.1", port: 445)
             XCTFail("connect unexpectedly outlived its absolute deadline")
-        } catch SMBTransportError.timedOut {
+        } catch SMBTransportError.connectFailed(let failure) {
+            // A connect timeout, not an operation deadline's `timedOut` (issue 191).
+            XCTAssertEqual(failure.reason, .timedOut)
+            XCTAssertEqual(failure.attempts, [SMBConnectFailure.Attempt(operation: "connect (timeout)", code: nil)])
         }
         XCTAssertEqual(fake.pollTimeouts, [100, 90])
         XCTAssertEqual(fake.getSocketErrorCount, 0)
@@ -396,10 +399,15 @@ final class POSIXSocketTransportConnectAndSendTests: SMBeeTestCase, SMBeeTestHel
     }
 
     func testPOSIXConnectSocketErrorTable() async throws {
-        let cases: [(name: String, socketError: Int32, timedOut: Bool)] = [
-            ("success", 0, false),
-            ("ECONNREFUSED", ECONNREFUSED, false),
-            ("ETIMEDOUT", ETIMEDOUT, true)
+        let cases: [(name: String, socketError: Int32, reason: SMBConnectFailure.Reason?)] = [
+            ("success", 0, nil),
+            ("ECONNREFUSED", ECONNREFUSED, .refused),
+            ("ETIMEDOUT", ETIMEDOUT, .timedOut),
+            ("EHOSTUNREACH", EHOSTUNREACH, .unreachable),
+            ("ENETUNREACH", ENETUNREACH, .unreachable),
+            ("EACCES", EACCES, .notPermitted),
+            ("EADDRNOTAVAIL", EADDRNOTAVAIL, .localResources),
+            ("EIO", EIO, .other)
         ]
 
         for testCase in cases {
@@ -414,16 +422,15 @@ final class POSIXSocketTransportConnectAndSendTests: SMBeeTestCase, SMBeeTestHel
             )
             do {
                 try await transport.connect(host: "127.0.0.1", port: 445)
-                XCTAssertEqual(testCase.socketError, 0, testCase.name)
+                XCTAssertNil(testCase.reason, testCase.name)
                 transport.close()
-            } catch SMBTransportError.timedOut {
-                XCTAssertTrue(testCase.timedOut, testCase.name)
-            } catch let error as SMBTransportError {
-                guard case .socketFailure = error else {
-                    XCTFail("\(testCase.name): unexpected error \(error)")
-                    continue
-                }
-                XCTAssertEqual(testCase.socketError, ECONNREFUSED, testCase.name)
+            } catch SMBTransportError.connectFailed(let failure) {
+                XCTAssertEqual(failure.reason, testCase.reason, testCase.name)
+                XCTAssertEqual(
+                    failure.attempts,
+                    [SMBConnectFailure.Attempt(operation: "connect", code: testCase.socketError)],
+                    testCase.name
+                )
             }
             XCTAssertEqual(fake.getSocketErrorCount, 1, testCase.name)
         }
@@ -445,16 +452,15 @@ final class POSIXSocketTransportConnectAndSendTests: SMBeeTestCase, SMBeeTestHel
         do {
             try await transport.connect(host: "127.0.0.1", port: 445)
             XCTFail("POLLNVAL unexpectedly completed connect")
-        } catch let error as SMBTransportError {
-            guard case .socketFailure = error else {
-                return XCTFail("unexpected error \(error)")
-            }
+        } catch SMBTransportError.connectFailed(let failure) {
+            XCTAssertEqual(failure.reason, .other)
+            XCTAssertEqual(failure.attempts, [SMBConnectFailure.Attempt(operation: "poll (POLLNVAL)", code: nil)])
         }
         XCTAssertEqual(fake.getSocketErrorCount, 0)
         XCTAssertEqual(fake.restoreCount, 0)
     }
 
-    func testPOSIXConnectPollEAGAINIsSocketFailureNotTimeout() async throws {
+    func testPOSIXConnectPollEAGAINIsLocalResourcesNotTimeout() async throws {
         let fake = POSIXConnectSyscallFake(
             pollSteps: [POSIXConnectFakePollStep(result: -1, errno: EAGAIN)]
         )
@@ -468,12 +474,10 @@ final class POSIXSocketTransportConnectAndSendTests: SMBeeTestCase, SMBeeTestHel
         do {
             try await transport.connect(host: "127.0.0.1", port: 445)
             XCTFail("poll EAGAIN unexpectedly completed connect")
-        } catch SMBTransportError.timedOut {
-            XCTFail("poll EAGAIN was incorrectly normalized to timedOut")
-        } catch let error as SMBTransportError {
-            guard case .socketFailure = error else {
-                return XCTFail("unexpected error \(error)")
-            }
+        } catch SMBTransportError.connectFailed(let failure) {
+            // Darwin's poll(2) EAGAIN is a resource shortage; read as a timeout it would stop the connect early.
+            XCTAssertEqual(failure.reason, .localResources)
+            XCTAssertEqual(failure.attempts, [SMBConnectFailure.Attempt(operation: "poll", code: EAGAIN)])
         }
     }
 
@@ -491,10 +495,9 @@ final class POSIXSocketTransportConnectAndSendTests: SMBeeTestCase, SMBeeTestHel
         do {
             try await transport.connect(host: "127.0.0.1", port: 445)
             XCTFail("connect unexpectedly promoted after restoration failure")
-        } catch let error as SMBTransportError {
-            guard case .socketFailure = error else {
-                return XCTFail("unexpected error \(error)")
-            }
+        } catch SMBTransportError.connectFailed(let failure) {
+            XCTAssertEqual(failure.reason, .other)
+            XCTAssertEqual(failure.attempts, [SMBConnectFailure.Attempt(operation: "fcntl(F_SETFL restore)", code: EIO)])
         }
         XCTAssertEqual(fake.restoreCount, 1)
         XCTAssertEqual(fake.events.events.suffix(3), [.restoreStarted, .restoreReturned, .close])

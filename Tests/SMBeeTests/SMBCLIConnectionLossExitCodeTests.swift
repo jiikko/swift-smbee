@@ -6,8 +6,10 @@ import XCTest
 
 /// One connection loss ends every smbcli command with exit code 5 and the `--json` category `smb` (issue 139), whichever
 /// library path the command takes: most one-shot calls wrap a loss in `SMBError.connectionLost`, while `listShares` and
-/// the commands that keep a session (mget, mput, lock, watch --reconnect) let the `SMBTransportError` through. Both fakes
-/// fail the connect, so the `watch --reconnect` row covers the connect, not a reconnect that runs out of attempts.
+/// the commands that keep a session (mget, mput, lock, watch --reconnect) let the `SMBTransportError` through. The first
+/// two fakes connect and then lose the connection before NEGOTIATE completes; the third never connects
+/// (`connectFailed`, which no command retries or wraps, issue 191). None reaches a session, so the `watch --reconnect` row
+/// covers the first connect, not a reconnect that runs out of attempts.
 final class SMBCLIConnectionLossExitCodeTests: SMBeeTestCase {
     func testEveryCommandReportsAClosedConnectionAsAConnectionFailure() async throws {
         try await assertEveryCommandReportsAConnectionFailure { InMemoryTransport(inbound: [], mode: .eofWhenDrained) }
@@ -15,6 +17,12 @@ final class SMBCLIConnectionLossExitCodeTests: SMBeeTestCase {
 
     func testEveryCommandReportsATimedOutConnectionAsAConnectionFailure() async throws {
         try await assertEveryCommandReportsAConnectionFailure { ReceiveFailingTransport(error: SMBTransportError.timedOut) }
+    }
+
+    func testEveryCommandReportsARefusedConnectAsAConnectionFailure() async throws {
+        try await assertEveryCommandReportsAConnectionFailure {
+            FailingConnectTransport(failure: SMBTransportError.connectFailed(SMBConnectFailure(reason: .refused)))
+        }
     }
 
     /// The process exits with the code `cliErrorOutcome` gives: `exit(with:)` and the JSON error object read the same
@@ -26,9 +34,17 @@ final class SMBCLIConnectionLossExitCodeTests: SMBeeTestCase {
         let local = try makeLocalDirectory()
         let share = "smb://user:pass@127.0.0.1:\(server.port)/share"
 
+        // A port that nothing listens on: the real POSIX connect is refused (`connectFailed`, issue 191).
+        let closedServer = try POSIXLoopbackServer(mode: .acceptAndCloseEach)
+        let closedPort = closedServer.port
+        closedServer.close()
+        let refusedShare = "smb://user:pass@127.0.0.1:\(closedPort)/share"
+
         for arguments in [
             ["get", "\(share)/a.log", local.appendingPathComponent("out.log").path, "--json"],
-            ["mget", share, "*.log", local.path, "--json"]
+            ["mget", share, "*.log", local.path, "--json"],
+            ["get", "\(refusedShare)/a.log", local.appendingPathComponent("out.log").path, "--json"],
+            ["mget", refusedShare, "*.log", local.path, "--json"]
         ] {
             let run = try await runSmbcli(arguments)
             let object = try XCTUnwrap(

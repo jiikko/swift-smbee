@@ -70,8 +70,9 @@ do {
 
 Some failures do not reach the caller as an error: the operation already has its own result, and the failure
 happened while cleaning up behind it, or the session dropped its own connection. A CLOSE, UNLOCK, TREE_DISCONNECT, or
-LOGOFF that the server refuses or that times out, a keepalive ECHO that fails, a cleanup ledger that fills up, or a
-graceful close that runs out of time. These go to an ``SMBWarningHandler`` as ``SMBWarning`` values.
+LOGOFF that the server refuses or that times out, an LSA policy handle that does not close, a remote temporary file
+that an upload leaves behind, a keepalive ECHO that fails, a cleanup ledger that fills up, or a graceful close that runs
+out of time. These go to an ``SMBWarningHandler`` as ``SMBWarning`` values.
 
 Pass the handler to `connect` (or `connectFollowingDFS`), or wrap one-shot calls in
 ``SMBClient/withWarningHandler(_:isolation:operation:)``:
@@ -84,12 +85,13 @@ try await SMBee.withWarningHandler({ warning in
 }
 ```
 
-A session takes its handler when it is built and keeps it, reconnects included: the argument wins over an enclosing
-`withWarningHandler`, and without either the session reports nothing. The handler is called synchronously, from
+A session takes its handler when it is built and keeps it, reconnects included: a non-nil argument wins over an
+enclosing `withWarningHandler` (passing `nil` does not opt out of it), and without either the session reports nothing. The handler is called synchronously, from
 whatever thread notices the failure, possibly from several at once, so keep it short and thread-safe.
 
 A cancelled operation and a connection that is already gone do not warn: their failure reaches the caller as the
-operation's own error. Failures in the socket transport itself (setting `TCP_NODELAY`) and in local file cleanup
+operation's own error. An upload's remote temporary file is the exception: it warns whatever stopped the cleanup,
+because the file stays on the server. Failures in the socket transport itself (setting `TCP_NODELAY`) and in local file cleanup
 (removing a download's temporary file) are not reported yet.
 
 `smbcli` prints each warning to stderr as a `Warning:` line.

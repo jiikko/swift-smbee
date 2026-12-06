@@ -147,8 +147,8 @@ final class SMBWarningTests: SMBeeTestCase, SMBeeTestHelpers {
         let after = await client.wireSessionForTesting()
         XCTAssertFalse(before === after, "the reconnect built a new wire session")
 
-        after.warn("test_reason")
-        XCTAssertEqual(recorder.warnings.map(\.reason), ["test_reason"])
+        after.warn(.keepaliveFailed)
+        XCTAssertEqual(recorder.warnings.map(\.reason), ["keepalive_failed"])
         await after.closeTransport(cause: "test_cleanup")
     }
 
@@ -176,6 +176,65 @@ final class SMBWarningTests: SMBeeTestCase, SMBeeTestHelpers {
 
         XCTAssertEqual(factory.makeCount, 2)
         XCTAssertEqual(recorder.warnings.map(\.reason), ["disconnect_failed"])
+    }
+
+    /// Once the wire has failed, every request fails with its first fault (here a receive timeout), which the caller
+    /// already got from its own operation; the CLOSE, the UNLOCK and the TREE_DISCONNECT that follow do not warn again.
+    func testCleanupAfterTheWireFailedDoesNotWarn() async throws {
+        let recorder = WarningRecorder()
+        let transport = SMBValidateNegotiateScriptTransport(
+            inbound: try framed(authenticatedTreeResponses(credential: .anonymous)),
+            credential: .anonymous
+        )
+        let session = try await SMBClient.connect(
+            host: "server", share: "share", credential: .anonymous, makeTransport: { transport }, warningHandler: recorder.record
+        )
+        let wire = await session.wireSessionForTesting()
+        await wire.failWireForTesting(error: SMBTransportError.timedOut)
+        await wire.closeTransport(cause: "test_receive_timeout")
+
+        await wire.bestEffortClose(treeId: Self.treeId, fileId: Self.fileId)
+        await wire.bestEffortUnlock(treeId: Self.treeId, fileId: Self.fileId, offset: 0, length: 1)
+        await session.close()
+
+        XCTAssertEqual(recorder.warnings.map(\.reason), [])
+    }
+
+    /// `connect` gives `ReconnectInfo` the handler it resolved, so the session that a reconnect builds reports to it.
+    func testConnectedSessionKeepsTheHandlerAcrossAReconnect() async throws {
+        let recorder = WarningRecorder()
+        let factory = TransportFactorySequence([
+            SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses(credential: .anonymous)), credential: .anonymous),
+            SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses(credential: .anonymous)), credential: .anonymous)
+        ])
+        let session = try await SMBClient.connect(
+            host: "server", share: "share", credential: .anonymous, makeTransport: factory.make, warningHandler: recorder.record
+        )
+        let before = await session.wireSessionForTesting()
+        try await session.reconnectForTesting(onRequest: {})
+        let after = await session.wireSessionForTesting()
+        XCTAssertFalse(before === after, "the reconnect built a new wire session")
+        XCTAssertEqual(factory.makeCount, 2)
+
+        after.warn(.keepaliveFailed)
+        XCTAssertEqual(recorder.warnings.map(\.reason), ["keepalive_failed"])
+        await after.closeTransport(cause: "test_cleanup")
+    }
+
+    /// docs/api-stability.md promises the reasons are stable, so its list is the set the code can send.
+    func testEveryReasonIsListedInTheStabilityDoc() throws {
+        let projectRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let doc = try String(contentsOf: projectRoot.appendingPathComponent("docs/api-stability.md"), encoding: .utf8)
+        let paragraph = try XCTUnwrap(doc.components(separatedBy: "\n\n").first { $0.hasPrefix("`SMBWarning`") })
+        let regex = try NSRegularExpression(pattern: "`([a-z]+(?:_[a-z]+)+)`")
+        let listed = regex.matches(in: paragraph, range: NSRange(paragraph.startIndex..., in: paragraph)).compactMap {
+            Range($0.range(at: 1), in: paragraph).map { String(paragraph[$0]) }
+        }
+        XCTAssertEqual(listed.count, Set(listed).count, "a reason is listed twice: \(listed)")
+        XCTAssertEqual(Set(listed), Set(SMBWarningReason.allCases.map(\.rawValue)))
     }
 
     func testCancellationAndALostConnectionAreExpectedDuringCleanupButATimeoutIsNot() {

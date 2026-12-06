@@ -144,8 +144,10 @@ custom_rules:
     # a comment that says why.
     # Detects `try?` at the start of a statement (line start, after `{` or `;`) and `_ = try?`. Does not detect a
     # `try?` whose value is used only to be thrown away later (`let x = try? f()` with `x` unused), or
-    # `(try? f())` in a discarded parenthesized expression. A single-expression body that returns the value writes
-    # `return try?`.
+    # `(try? f())` / `_ = (try? f())` in a discarded parenthesized expression, or a `try?` after `in` or `case …:` on
+    # the same line. Also matches a used value that starts a continuation line (`let x =` then `try? f()` on the next
+    # line); join the lines. A single-expression body that returns the value writes `return try?` (the `{` anchor is
+    # what catches `defer { try? handle.close() }`).
     included: '(^|/)Sources/.*\.swift$'
     regex: '(?:^|[{;])[ \t]*try\?[ \t]|\b_[ \t]*=[ \t]*try\?'
     excluded_match_kinds:
@@ -158,9 +160,10 @@ custom_rules:
   empty_catch_all:
     name: "No empty catch-all in production code"
     # An untyped `catch {}` drops every error unseen (issue 187). A typed catch (`catch SMBError.nameCollision {}`)
-    # names what it drops and is not flagged. Does not detect a catch-all whose body is only a comment or `_ = error`.
+    # names what it drops and is not flagged. Covers `catch {}`, `catch _ {}`, `catch let e {}`, `catch var e {}` and
+    # `catch let e as any Error {}`. Does not detect a catch-all whose body is only a comment or `_ = error`.
     included: '(^|/)Sources/.*\.swift$'
-    regex: '\bcatch(?:[ \t]+let[ \t]+\w+)?[ \t]*\{\s*\}'
+    regex: '\bcatch(?:[ \t]+_|[ \t]+(?:let|var)[ \t]+\w+(?:[ \t]+as[ \t]+(?:any[ \t]+)?Error)?)?[ \t]*\{\s*\}'
     excluded_match_kinds:
       - comment
       - doccomment

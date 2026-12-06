@@ -313,7 +313,7 @@ public actor SMBClientSession {
             if case .joined(.failed) = disposition {
                 // The graceful close (drain, TREE_DISCONNECT, LOGOFF) did not finish in time; dropping the connection
                 // leaves the server to time the session out.
-                closingSession.warn("close_barrier_timeout")
+                closingSession.warn(.closeBarrierTimeout)
                 await closingSession.closeTransportAndWait(
                     cause: "client_close_operation_barrier_timeout",
                     diagnosticError: SMBTransportError.timedOut
@@ -459,14 +459,17 @@ public actor SMBClientSession {
         let session = session
         keepAliveTask = Task {
             while !Task.isCancelled {
+                var wireWasLive = false
                 do {
                     try await Task.sleep(for: interval)
                     try Task.checkCancellation()
+                    wireWasLive = await session.isWireLive
                     try await session.echo()
                 } catch is CancellationError {
                     break
                 } catch {
-                    session.warn("keepalive_failed", error: error)
+                    // After a reconnect this loop still holds the replaced, closed session (issue 172).
+                    session.warnRequestFailure(.keepaliveFailed, error: error, wireWasLive: wireWasLive)
                     await session.closeTransportAndWait(cause: "keepalive_echo", diagnosticError: error)
                     break
                 }

@@ -571,12 +571,13 @@ extension SMBSession {
                 opnum: LSARPC.opnumClose,
                 stub: try LSARPC.encodeCloseRequest(handle: handle)
             )
+            let wireWasLive = isWireLive
             do {
                 _ = try await pipeTransceive(treeId: treeId, fileId: fileId, input: closeRequest)
             } catch {
                 // The names are already decoded. The server runs the policy handle down when the
                 // pipe (the RPC association) closes below, so the lookup still returns them.
-                warn("lsar_close_failed", error: error)
+                warnRequestFailure(.lsarCloseFailed, error: error, wireWasLive: wireWasLive)
             }
             await bestEffortClose(treeId: treeId, fileId: fileId)
             // Positional guarantee: pad if the server returned fewer entries than requested.

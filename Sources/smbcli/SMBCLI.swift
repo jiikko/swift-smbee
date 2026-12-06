@@ -81,8 +81,8 @@ enum SMBCLIMain {
 
     private static func printError(_ error: Error) {
         if smbcliJSONOutputRequested() {
-            writeStandardError((try? errorJSONString(error)) ?? "{\"ok\":false,\"error\":\"failed to encode error\"}")
-            writeStandardError("\n")
+            // One write: a warning from another thread must not land between the object and its newline.
+            writeStandardError(((try? errorJSONString(error)) ?? "{\"ok\":false,\"error\":\"failed to encode error\"}") + "\n")
             return
         }
         writeStandardError(cliErrorText(error))

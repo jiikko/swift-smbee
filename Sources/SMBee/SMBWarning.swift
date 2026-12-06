@@ -12,6 +12,20 @@ public struct SMBWarning: Sendable, Equatable {
     }
 }
 
+/// The values of ``SMBWarning/reason`` that SMBee sends. `reason` stays a `String` in the public API so that a reason
+/// added later does not break a caller's exhaustive `switch`.
+enum SMBWarningReason: String, CaseIterable, Sendable {
+    case cleanupCloseFailed = "cleanup_close_failed"
+    case unlockFailed = "unlock_failed"
+    case disconnectFailed = "disconnect_failed"
+    case keepaliveFailed = "keepalive_failed"
+    case cleanupLedgerLimit = "cleanup_ledger_limit"
+    case closeBarrierTimeout = "close_barrier_timeout"
+    case lsarCloseFailed = "lsar_close_failed"
+    case uploadCleanupIncomplete = "upload_cleanup_incomplete"
+    case uploadCleanupUnexpected = "upload_cleanup_unexpected"
+}
+
 /// Receives ``SMBWarning`` values. SMBee calls it synchronously from whatever thread the failure is noticed on, possibly
 /// several at once, so keep it short and thread-safe.
 public typealias SMBWarningHandler = @Sendable (SMBWarning) -> Void

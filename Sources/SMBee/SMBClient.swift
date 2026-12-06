@@ -1429,12 +1429,11 @@ actor SMBSession {
     /// The UNLOCK after a lock's body has run. A failure does not replace the body's result, and the CLOSE that follows
     /// releases the range anyway; it is a warning because the range stays locked until that CLOSE gets through.
     func bestEffortUnlock(treeId: UInt32, fileId: [UInt8], offset: UInt64, length: UInt64) async {
+        let wireWasLive = isWireLive
         do {
             try await lock(treeId: treeId, fileId: fileId, elements: [.unlock(offset: offset, length: length)])
         } catch {
-            if !error.isExpectedDuringCleanup {
-                warn("unlock_failed", "file=\(Self.fileIdPrefix(fileId))", error: error)
-            }
+            warnRequestFailure(.unlockFailed, "file=\(Self.fileIdPrefix(fileId))", error: error, wireWasLive: wireWasLive)
         }
     }
 
@@ -1533,15 +1532,14 @@ actor SMBSession {
 
     /// Cleanup path: do not inherit caller cancellation while trying to release a handle.
     func bestEffortClose(treeId: UInt32, fileId: [UInt8]) async {
+        let wireWasLive = isWireLive
         let task = Task.detached(executorPreference: sessionExecutor) { [self] in
             sessionExecutor.recordExecutionContextForTesting(.cleanupCloseTask)
             let started = SMBPerfLog.effectiveIsEnabled ? ContinuousClock.now : nil
             do {
                 try await self.close(treeId: treeId, fileId: fileId)
             } catch {
-                if !error.isExpectedDuringCleanup {
-                    warn("cleanup_close_failed", "file=\(Self.fileIdPrefix(fileId))", error: error)
-                }
+                warnRequestFailure(.cleanupCloseFailed, "file=\(Self.fileIdPrefix(fileId))", error: error, wireWasLive: wireWasLive)
                 if let started {
                     let elapsed = SMBPerfLog.milliseconds(ContinuousClock.now - started)
                     let timedOut = error is SMBTransportError && (error as? SMBTransportError) == .timedOut
@@ -1593,7 +1591,7 @@ actor SMBSession {
     /// The file is named by its FileId prefix and a temporary file by its `.smbee-<UUID>.tmp` name, never by its path:
     /// no other diagnostic line logs a remote path, and the perf log is what gets attached to bug reports.
     func noteUploadCleanup(step: String, fileId: [UInt8], temporaryPath: String?, error: Error?, leftBehind: Bool = true) {
-        let reason = leftBehind ? "upload_cleanup_incomplete" : "upload_cleanup_unexpected"
+        let reason: SMBWarningReason = leftBehind ? .uploadCleanupIncomplete : .uploadCleanupUnexpected
         var line = "[upload] \(leftBehind ? "cleanup_incomplete" : "cleanup_unexpected") session=\(diagnosticSessionId)"
         line += " step=\(step) file=\(Self.fileIdPrefix(fileId))"
         if let temporaryPath, let name = SMBPathSeparator.split(temporaryPath, kind: .backslash).last {
@@ -1601,7 +1599,7 @@ actor SMBSession {
         }
         line += " error=\(error.map { Self.diagnosticError($0) } ?? "none")"
         // Not `warn`: the `[upload]` line already goes to the debug and perf logs.
-        warningHandler?(SMBWarning(reason: reason, message: line))
+        warningHandler?(SMBWarning(reason: reason.rawValue, message: line))
         debugLine(line)
         if SMBPerfLog.effectiveIsEnabled {
             SMBPerfLog.line(line)
@@ -2028,6 +2026,7 @@ actor SMBSession {
 
     func disconnect(treeId: UInt32) async {
         let timeout = cleanupTimeout
+        let wireWasLive = isWireLive
         let task = Task.detached(executorPreference: sessionExecutor) { [self] in
             sessionExecutor.recordExecutionContextForTesting(.cleanupDisconnectTask)
             var diagnosticError: Error?
@@ -2040,9 +2039,7 @@ actor SMBSession {
                 }
             } catch {
                 diagnosticError = error
-                if !error.isExpectedDuringCleanup {
-                    warn("disconnect_failed", error: error)
-                }
+                warnRequestFailure(.disconnectFailed, error: error, wireWasLive: wireWasLive)
                 // A graceful cleanup response is missing or invalid. The connection is now
                 // suspect; closing it is the only bounded way to release server-side state.
             }
@@ -2063,7 +2060,7 @@ actor SMBSession {
     /// The operations that end here see only `connectionClosed`, so the warning is the one place the cause shows.
     private func closeTransportAtCleanupLedgerLimit() {
         let error = SMBCodecError.invalidValue("SMB cleanup ledger limit exceeded")
-        warn("cleanup_ledger_limit", "unresolved_closes=\(retirementLedger.cleanupAttemptCount)", error: error)
+        warn(.cleanupLedgerLimit, "unresolved_closes=\(retirementLedger.cleanupAttemptCount)", error: error)
         closeTransport(cause: "cleanup_ledger_limit", diagnosticError: error)
     }
 
@@ -8124,15 +8121,31 @@ actor SMBSession {
 
     /// Reports a failure that the session absorbed (issue 187). `detail` is `key=value` pairs; this adds the session ID
     /// and `error`. Also written to the debug and perf logs, so `SMBEE_DEBUG` / `SMBEE_PERF=1` show it without a handler.
-    nonisolated func warn(_ reason: String, _ detail: String = "", error: Error? = nil) {
-        var message = "\(reason) session=\(diagnosticSessionId)"
+    nonisolated func warn(_ reason: SMBWarningReason, _ detail: String = "", error: Error? = nil) {
+        var message = "\(reason.rawValue) session=\(diagnosticSessionId)"
         if !detail.isEmpty { message += " \(detail)" }
         if let error { message += " error=\(Self.diagnosticError(error))" }
-        warningHandler?(SMBWarning(reason: reason, message: message))
+        warningHandler?(SMBWarning(reason: reason.rawValue, message: message))
         debugLogger.line("[warn] \(message)")
         if SMBPerfLog.effectiveIsEnabled {
             SMBPerfLog.line("[warn] \(message)")
         }
+    }
+
+    /// Read before a request whose failure the session absorbs, for
+    /// ``warnRequestFailure(_:_:error:wireWasLive:)``. Once the wire has failed, every request fails with the wire's
+    /// first fault (a receive timeout, a signature fault): the caller already got it from its own operation, yet it is
+    /// not one of `isExpectedDuringCleanup`'s errors.
+    var isWireLive: Bool {
+        wireFailure == nil && readerLifecycle.activeGeneration != nil
+    }
+
+    /// The warning for a request that failed and that the session absorbs (a cleanup, a keepalive ECHO), unless the
+    /// failure repeats what the caller already saw: the wire was gone before the request, or the error is a
+    /// cancellation or a lost connection. A wire that fails between reading `isWireLive` and the request still warns.
+    nonisolated func warnRequestFailure(_ reason: SMBWarningReason, _ detail: String = "", error: Error, wireWasLive: Bool) {
+        guard wireWasLive, !error.isExpectedDuringCleanup else { return }
+        warn(reason, detail, error: error)
     }
 
     /// Runs the callback from this actor's executor and keeps debug timing out of release builds.

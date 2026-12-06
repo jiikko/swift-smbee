@@ -40,7 +40,7 @@ performance 監査 (forge Minimum+。2026-12-05) の発見。**効果は見積�
    - 理由: 落ちる実サーバが未確認で、効果も未実測。READ と WRITE の window が同じ credit を取り合うので、credit が 1 のときに互いを待って止まらないかを先に確かめる必要がある
    - 再提起の条件: client 側へ落ちる実サーバの名前と、その経路の転送の速さの実測
    - COPYCHUNK が使えないと分かった tree を覚えて IOCTL を省く案: 今の落ちる条件は上の 2 つの status だけなので、覚えるのもその 2 つに限る (落ちる条件を広げるときに、一時的な失敗まで覚えないようにする)
-   - [192](192-design-overwrite-upload-truncates-destination-before-transfer-succeeds.md)・[159](done/159-bug-file-copy-does-not-reject-same-source-and-destination.md) と同じ関数なので、順番を先に決める
+   - [192](done/192-design-overwrite-upload-truncates-destination-before-transfer-succeeds.md)・[159](done/159-bug-file-copy-does-not-reject-same-source-and-destination.md) と同じ関数なので、順番を先に決める
 
 ### 関連する形: callback を session の executor の上で走らせる扱いが入口ごとに違う
 
@@ -65,3 +65,4 @@ performance 監査 (forge Minimum+。2026-12-05) の発見。**効果は見積�
 - [ ] B を見送るか決め、見送るならコメントを残す
 - [ ] callback を executor の外へ出す部品を 1 つにする
 - 2026-12-06: 159 で解消 (同じファイルへの copy を断る検査が入った)。この issue の順番の判断は 192 と残る。継続
+- 2026-12-06: 192 で解消 (同じ関数の開き方を `SMBUploadTarget` に寄せた。A を window に載せるときは 192 の後の形の上で測る)。継続

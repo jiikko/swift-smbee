@@ -1,7 +1,7 @@
 # 192 design: 上書きの upload / copy は CREATE で宛先を切り詰めるので、途中の失敗で元の内容を失う
 
 起票日: 2026-12-05
-関連: [173](done/173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md), [170](170-bug-upload-resume-leaks-file-id-when-query-info-fails.md), [163](163-chore-entry-parity-audit-low-findings-and-rejections.md), [195](195-chore-error-handling-audit-low-findings-and-rejections.md)
+関連: [173](173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md), [170](../170-bug-upload-resume-leaks-file-id-when-query-info-fails.md), [163](../163-chore-entry-parity-audit-low-findings-and-rejections.md), [195](../195-chore-error-handling-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -172,5 +172,6 @@ CreateAction は CREATE の応答の header + 4、UUID の一時の名前を pat
 - [x] 変異 24 本すべて red (一覧は commit message)。期限の 3 本は予測した assert で落ちた: `earlyreturn` は「送った要求を待つ」、`opdeadline` は「期限を持つ record が 0 件」、`notimer` は「期限の sleep が始まる」
 - [x] E2E (Linux container の Samba): `testAtomicReplaceAndFailedUploadCleanupAgainstRealServer` 緑。smoke の代わりに `SMBeeE2ETests` 全部を smb302-encrypted-required (22 本・skip 3) と smb311-signing-required (22 本・skip 9) で緑
   - `make smoke` はこの Mac に XCTest が無く回せない (SwiftLint の build plugin も sourcekitd を読めない)。smb422-reparse の profile (reparse point だけを見る) は回していない
-- [ ] CI (`bin/ci/verify-agent-push`)
+- [x] CI: `bin/ci/verify-agent-push c4fda76` rc=0 (2026-12-06。Test / E2E / Performance / Issues すべて success・regression gate PASS)。c4fda76 は 7189c69 の実装に docs/coverage.md の 1 行を足した tip で、7189c69 の run は c4fda76 の push で取り消した
+  - commit「docs(coverage): 失敗した upload の後片付けを best effort と atomicReplace の一時ファイルに合わせる (issue 192)」: refresh-on-session で見つけた docs の追従漏れ
 - 残り: smbcli の `put` / `cp` の atomicReplace の flag は 251。lint-analyze は CI の `swiftlint-analyze` に任せる

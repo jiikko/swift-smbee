@@ -51,6 +51,27 @@ private struct ConnectCandidateFailure: Error {
     }
 }
 
+extension SMBConnectFailure.Reason {
+    /// The reason one failed call gives, by its `errno`.
+    init(errno code: Int32) {
+        switch code {
+        case ECONNREFUSED:
+            self = .refused
+        case ETIMEDOUT:
+            self = .timedOut
+        case EHOSTUNREACH, ENETUNREACH, EHOSTDOWN, ENETDOWN:
+            self = .unreachable
+        // EADDRNOTAVAIL and EAGAIN from connect(2) mean that no local port was left (Linux).
+        case EMFILE, ENFILE, ENOBUFS, ENOMEM, EADDRNOTAVAIL, EAGAIN:
+            self = .localResources
+        case EPERM, EACCES:
+            self = .notPermitted
+        default:
+            self = .other
+        }
+    }
+}
+
 /// The syscall boundary used while establishing a POSIX connection.
 ///
 /// Each operation captures its return value and `errno` together so a test fake (and the

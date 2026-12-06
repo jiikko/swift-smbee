@@ -1,10 +1,3 @@
-import Foundation
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Glibc)
-import Glibc
-#endif
-
 /// Why a connection was never established (``SMBTransportError/connectFailed(_:)``, issue 191): the name did not resolve
 /// for a reason other than an unknown host, or no address accepted the connection.
 public struct SMBConnectFailure: Error, Equatable, Sendable, CustomStringConvertible {
@@ -66,25 +59,6 @@ public struct SMBConnectFailure: Error, Equatable, Sendable, CustomStringConvert
 }
 
 extension SMBConnectFailure.Reason {
-    /// The reason one failed call gives, by its `errno`.
-    init(errno code: Int32) {
-        switch code {
-        case ECONNREFUSED:
-            self = .refused
-        case ETIMEDOUT:
-            self = .timedOut
-        case EHOSTUNREACH, ENETUNREACH, EHOSTDOWN, ENETDOWN:
-            self = .unreachable
-        // EADDRNOTAVAIL and EAGAIN from connect(2) mean that no local port was left (Linux).
-        case EMFILE, ENFILE, ENOBUFS, ENOMEM, EADDRNOTAVAIL, EAGAIN:
-            self = .localResources
-        case EPERM, EACCES:
-            self = .notPermitted
-        default:
-            self = .other
-        }
-    }
-
     /// The reason for a connect that tried every address. A timeout stops the connect at that address and wins
     /// (`stoppedByTimeout`), so a caller that waited out its timeout is not told the first address refused.
     init(summarizing reasons: [SMBConnectFailure.Reason], stoppedByTimeout: Bool) {

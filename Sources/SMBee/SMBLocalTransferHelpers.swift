@@ -192,11 +192,11 @@ func smbReplacementBackupURL(for destination: URL) -> URL {
 }
 
 /// Removes what a download created beside its destination (a temporary file, a staging directory, a backup) and reports,
-/// as `local_cleanup_failed`, a removal that failed and left the item in place (issue 253). Built where the operation
-/// starts: a cancellation handler runs on the cancelling thread, whose task-local warning handler is the canceller's.
+/// as `local_cleanup_failed`, a removal that failed unless the item is known to be gone (issue 253). Built where the operation
+/// starts, so its reports go to that scope's handler whichever task or thread later runs the cleanup.
 ///
-/// A warning names the item by the part SMBee generated (`smbee-<UUID>.tmp`), and the error by domain and code: the
-/// directory and the destination's name are the user's paths, which no warning carries.
+/// A warning names the item by the part SMBee generated (`smbee-<UUID>.part`, `smbee-backup-<UUID>`), and the error by
+/// domain and code: the directory and the destination's name are the user's paths, which no warning carries.
 struct SMBLocalCleanup: Sendable {
     struct Failure: Sendable {
         let reason: SMBWarningReason
@@ -235,8 +235,12 @@ struct SMBLocalCleanup: Sendable {
             return nil
         } catch {
             // Already gone (the install moved it, a cancellation removed it): nothing was left behind.
-            var status = stat()
-            if lstat(url.path, &status) != 0, errno == ENOENT || errno == ENOTDIR { return nil }
+            let lookupError = url.withUnsafeFileSystemRepresentation { path -> Int32 in
+                var status = stat()
+                guard let path, lstat(path, &status) != 0 else { return 0 }
+                return errno
+            }
+            if lookupError == ENOENT || lookupError == ENOTDIR { return nil }
             return failure(.localCleanupFailed, item: url, error: error)
         }
     }

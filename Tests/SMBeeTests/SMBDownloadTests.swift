@@ -440,16 +440,12 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
         }
     }
 
-    /// A file system may refuse to remove a file that is still open, as it is when the cancellation runs.
+    /// A file system may refuse to remove a file that is still open, as it is when the cancellation runs; the error path
+    /// removes it after the close.
     func testTheErrorPathRemovesATemporaryFileThatTheCancellationCouldNot() async throws {
         let recorder = WarningRecorder()
         let attempts = DirectoryListingRecorder()
-        let failingTheFirstAttempt: @Sendable (URL) throws -> Void = { url in
-            let isFirst = attempts.recordReturningIsFirst(url.lastPathComponent)
-            if isFirst { throw CocoaError(.fileWriteNoPermission) }
-            try FileManager.default.removeItem(at: url)
-        }
-        let runs = try await SMBDownloadTestSeams.$removeLocalItem.withValue(failingTheFirstAttempt) {
+        let runs = try await SMBDownloadTestSeams.$removeLocalItem.withValue(Self.refusingOpenFiles(recordingIn: attempts)) {
             try await SMBClient.withWarningHandler(recorder.record) {
                 try await cancelBothDownloads(at: .afterFirstChunk, sessionWarningHandler: recorder.record)
             }
@@ -462,8 +458,25 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(recorder.warnings, [])
     }
 
-    /// A one-shot call reports to the handler in scope when its cleanup was made, not where the cleanup later runs (a
-    /// cancellation runs on the cancelling thread).
+    /// The one-shot entry is cancelled before it closes its handle, so the cancellation cannot remove the file; the download
+    /// must still stop and not install.
+    func testADownloadCancelledBeforeTheInstallWhoseRemovalWasRefusedDoesNotInstall() async throws {
+        let recorder = WarningRecorder()
+        let attempts = DirectoryListingRecorder()
+        let runs = try await SMBDownloadTestSeams.$removeLocalItem.withValue(Self.refusingOpenFiles(recordingIn: attempts)) {
+            try await SMBClient.withWarningHandler(recorder.record) {
+                try await cancelBothDownloads(at: .beforeInstall, sessionWarningHandler: recorder.record)
+            }
+        }
+        for run in runs {
+            XCTAssertThrowsError(try run.result.get(), run.entry) { XCTAssertTrue($0 is CancellationError, "\(run.entry): \($0)") }
+            XCTAssertEqual(run.finalListing, [], run.entry)
+        }
+        XCTAssertEqual(attempts.listings.map(\.count), [2, 1], "the one-shot entry still had its handle open at the cancellation")
+        XCTAssertEqual(recorder.warnings, [])
+    }
+
+    /// A one-shot call's cleanup reports to the handler in scope where the call started, whichever task it reports from.
     func testAOneShotCleanupReportsToTheHandlerInScopeWhereItWasMade() async throws {
         let recorder = WarningRecorder()
         let cleanup = await SMBClient.withWarningHandler(recorder.record) { SMBLocalCleanup.withoutSession() }
@@ -549,6 +562,27 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
         #endif
     }
 
+    /// A removal that fails where no item can be looked up warns: SMBee cannot tell that nothing was left.
+    func testARemovalWhoseItemCannotBeLookedUpWarnsAndOneUnderAFileDoesNot() throws {
+        let directory = try makeScratchDirectory()
+        let file = directory.appendingPathComponent("file")
+        try Data().write(to: file)
+        let loop = directory.appendingPathComponent("loop")
+        try FileManager.default.createSymbolicLink(atPath: loop.path, withDestinationPath: "loop")
+        let recorder = WarningRecorder()
+        let cleanup = SMBDownloadTestSeams.$removeLocalItem.withValue(Self.failingRemoval) {
+            SMBLocalCleanup { recorder.record(SMBWarning(reason: $0.rawValue, message: $1)) }
+        }
+
+        cleanup.remove(file.appendingPathComponent(".smbee-a.part"))
+        XCTAssertEqual(recorder.warnings, [], "ENOTDIR: nothing can be there")
+        cleanup.remove(loop.appendingPathComponent(".smbee-b.part"))
+
+        XCTAssertEqual(recorder.warnings, [
+            SMBWarning(reason: "local_cleanup_failed", message: "item=smbee-b.part error=NSCocoaErrorDomain:513")
+        ], "ELOOP")
+    }
+
     /// The install moved the item away, or a cancellation removed it first: a removal that fails because nothing is there
     /// left nothing behind.
     func testRemovingAnItemThatIsAlreadyGoneWarnsNothing() throws {
@@ -583,6 +617,23 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
     }
 
     private static let failingRemoval: @Sendable (URL) throws -> Void = { _ in throw CocoaError(.fileWriteNoPermission) }
+
+    /// Refuses to remove a file that a descriptor of this process still has open, as some file systems do.
+    private static func refusingOpenFiles(recordingIn attempts: DirectoryListingRecorder) -> @Sendable (URL) throws -> Void {
+        { url in
+            attempts.recordGrouped(url.lastPathComponent)
+            var target = stat()
+            if lstat(url.path, &target) == 0 {
+                for descriptor in Int32(0)..<4_096 {
+                    var status = stat()
+                    if fstat(descriptor, &status) == 0, status.st_dev == target.st_dev, status.st_ino == target.st_ino {
+                        throw CocoaError(.fileWriteNoPermission)
+                    }
+                }
+            }
+            try FileManager.default.removeItem(at: url)
+        }
+    }
 
     private static func generatedName(_ name: String) -> String? {
         name.range(of: "smbee-", options: .backwards).map { String(name[$0.lowerBound...]) }
@@ -687,15 +738,14 @@ private final class DirectoryListingRecorder: @unchecked Sendable {
         lock.withLock { recorded.append(listing) }
     }
 
-    /// Records one name per call, grouped by name; true on the name's first call.
-    func recordReturningIsFirst(_ name: String) -> Bool {
+    /// Records one name per call, grouped by name.
+    func recordGrouped(_ name: String) {
         lock.withLock {
             if let index = recorded.firstIndex(where: { $0.first == name }) {
                 recorded[index].append(name)
-                return false
+            } else {
+                recorded.append([name])
             }
-            recorded.append([name])
-            return true
         }
     }
 }

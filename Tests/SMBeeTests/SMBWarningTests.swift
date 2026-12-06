@@ -142,6 +142,31 @@ final class SMBWarningTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(recorder.warnings.map(\.reason), ["keepalive_failed"])
     }
 
+    /// A keepalive on a wire that was already gone (the closed session it still holds after a reconnect, issue 172)
+    /// fails its ECHO without a warning: the loss reached the caller's operation.
+    func testKeepaliveOnAWireThatWasAlreadyGoneStaysQuiet() async throws {
+        let recorder = WarningRecorder()
+        let transport = SMBValidateNegotiateScriptTransport(
+            inbound: try framed(authenticatedTreeResponses(credential: .anonymous)),
+            credential: .anonymous
+        )
+        let session = try await SMBClient.connect(
+            host: "server", share: "share", credential: .anonymous, makeTransport: { transport }, warningHandler: recorder.record
+        )
+        let wire = await session.wireSessionForTesting()
+        await wire.failWireForTesting(error: SMBTransportError.timedOut)
+        await wire.closeTransport(cause: "test_receive_timeout")
+
+        try await session.startKeepAlive(interval: .milliseconds(1))
+        let startedKeepAlive = await session.keepAliveTaskForTesting()
+        let keepAlive = try XCTUnwrap(startedKeepAlive)
+        // The loop ends on its own only through the failed ECHO; `close()` would cancel it before the ECHO.
+        try await awaitWithTimeout("the keepalive ends after its failed ECHO") { await keepAlive.value }
+        await session.close()
+
+        XCTAssertEqual(recorder.warnings.map(\.reason), [])
+    }
+
     /// A reconnect builds a new wire session from `ReconnectInfo`, which carries the handler.
     func testReconnectedSessionKeepsTheHandler() async throws {
         let recorder = WarningRecorder()

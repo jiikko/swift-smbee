@@ -165,6 +165,10 @@ public actor SMBClientSession {
         reconnectTask
     }
 
+    func keepAliveTaskForTesting() -> Task<Void, Never>? {
+        keepAliveTask
+    }
+
     func treeSetupCountForTesting() -> Int {
         treeSetupSessions.count
     }
@@ -471,6 +475,11 @@ public actor SMBClientSession {
                     // Not `warnRequestFailure`: no caller's operation sees a failed ECHO, so a lost connection found
                     // here warns too. Only a wire that was already gone stays quiet, such as the replaced, closed
                     // session that this loop still holds after a reconnect (issue 172).
+                    // Known extra warning: the wire can end between the `isWireLive` read and the ECHO's reply, because
+                    // the session closed it on purpose (`reconnect_old_session`, `cleanup_ledger_limit`) or because another
+                    // operation hit the first fault, which that operation's caller already got. Telling those apart needs
+                    // the session to keep why its wire ended as a value, not as the `cause:` string; revisit with issue
+                    // 188, which carries that cause to the waiters. At most one such warning per session, as the loop ends.
                     if wireWasLive {
                         session.warn(.keepaliveFailed, error: error)
                     }

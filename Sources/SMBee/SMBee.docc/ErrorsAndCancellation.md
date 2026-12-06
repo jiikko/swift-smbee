@@ -89,10 +89,13 @@ A session takes its handler when it is built and keeps it, reconnects included: 
 enclosing `withWarningHandler` (passing `nil` does not opt out of it), and without either the session reports nothing. The handler is called synchronously, from
 whatever thread notices the failure, possibly from several at once, so keep it short and thread-safe.
 
-A cleanup that a cancellation or a lost connection stopped does not warn: the operation's own error already tells
-the caller. Two kinds warn whatever the error. An upload's cleanup reports each step that did not go as planned,
-because what it leaves stays on the server. A failed keepalive ECHO reaches no caller's operation, so it warns unless
-the connection was already gone. Failures in the socket transport itself (setting `TCP_NODELAY`) and in local file cleanup
+A cleanup request does not warn when the connection was already gone before it was sent, or when a cancellation or
+the connection closing stopped it: the operation's own error already tells the caller. A cleanup request sent while
+the connection was up that then fails with the connection's first fault (a receive timeout, a signature that does not
+verify) still warns, so one lost connection can show up both as an error and as a warning. An upload's cleanup
+reports each step that did not go as planned, whatever the error, because what it leaves stays on the server. A
+keepalive ECHO reaches no caller's operation, so it warns on any failure but a cancellation, unless the connection was
+already gone before the ECHO. Failures in the socket transport itself (setting `TCP_NODELAY`) and in local file cleanup
 (removing a download's temporary file) are not reported yet.
 
 `smbcli` prints each warning to stderr as a `Warning:` line.

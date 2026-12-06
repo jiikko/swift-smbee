@@ -3,7 +3,9 @@
 `smbcli` keeps stdout machine-readable when `--json` is supported. Diagnostics
 and progress remain on stderr unless a command documents otherwise. With
 `--json`, errors are emitted to stderr as a structured JSON object before the
-process exits with the same non-zero exit code.
+process exits with the same non-zero exit code. A diagnostic line (a warning,
+the JSON error object) always starts on a line of its own, even when it is
+written while a `--progress` line is open.
 
 Commands with stable JSON output:
 

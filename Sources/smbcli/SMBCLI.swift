@@ -1030,6 +1030,7 @@ struct Get: AsyncParsableCommand {
             let verifier = RecursiveTransferVerifier()
             let localDirectory = URL(fileURLWithPath: destination).standardizedFileURL
             let progressWriter = progress ? TransferProgressWriter() : nil
+            defer { progressWriter?.finish() }
             try await transport.withOperationDeadline {
                 try await SMBee.downloadDirectory(
                     host: endpoint.host,
@@ -1073,6 +1074,7 @@ struct Get: AsyncParsableCommand {
             return
         }
         let progressWriter = progress ? TransferProgressWriter() : nil
+        defer { progressWriter?.finish() }
         let onProgress: (@Sendable (SMBTransferProgress) -> Void)?
         if let progressWriter {
             onProgress = { progress in progressWriter.emit(progress) }
@@ -1097,11 +1099,11 @@ struct Get: AsyncParsableCommand {
                 onProgress: onProgress
             )
         }
+        progressWriter?.finish()
         try await verifyTransfer(mode: verify, download: true, endpoint: endpoint, credential: credential, localFile: URL(fileURLWithPath: destination), transport: transport)
         if json {
             print(try successJSONString(command: "get", path: endpoint.path))
         }
-        progressWriter?.finish()
     }
 }
 
@@ -1216,6 +1218,7 @@ struct Put: AsyncParsableCommand {
             let verifier = RecursiveTransferVerifier()
             let localDirectory = URL(fileURLWithPath: source).standardizedFileURL
             let progressWriter = progress ? TransferProgressWriter() : nil
+            defer { progressWriter?.finish() }
             try await transport.withOperationDeadline {
                 try await SMBee.uploadDirectory(
                     host: endpoint.host,
@@ -1260,6 +1263,7 @@ struct Put: AsyncParsableCommand {
         }
         if progress {
             let progressWriter = TransferProgressWriter()
+            defer { progressWriter.finish() }
             try await transport.withOperationDeadline {
                 if createDirs {
                     try await makeRemoteParentDirectories(endpoint: endpoint, credential: credential, remotePath: endpoint.path, timeout: transport.duration)
@@ -1277,11 +1281,11 @@ struct Put: AsyncParsableCommand {
                     onProgress: { progress in progressWriter.emit(progress) }
                 )
             }
+            progressWriter.finish()
             try await verifyTransfer(mode: verify, download: false, endpoint: endpoint, credential: credential, localFile: URL(fileURLWithPath: source), transport: transport)
             if json {
                 print(try successJSONString(command: "put", path: endpoint.path))
             }
-            progressWriter.finish()
             return
         }
         try await transport.withOperationDeadline {
@@ -1922,22 +1926,29 @@ func sparseRangesJSONString(_ ranges: [SMBAllocatedRange]) throws -> String {
     return result
 }
 
+/// Commands call `finish()` on the error path too (a `defer`): the session upload of `mput` can deliver progress after it
+/// throws, and that update would reopen the progress line after the `Error:` line.
 final class TransferProgressWriter: @unchecked Sendable {
     private let lock = NSLock()
-    private var didEmit = false
+    private var finished = false
+    private let output: SMBCLIStandardError
+
+    init(output: SMBCLIStandardError = .shared) {
+        self.output = output
+    }
 
     func emit(_ progress: SMBTransferProgress) {
-        lock.lock()
-        defer { lock.unlock() }
-        didEmit = true
-        writeStandardError("\r\(formatTransferProgress(progress))    ")
+        lock.withLock {
+            guard !finished else { return }
+            output.writeProgress("\(formatTransferProgress(progress))    ")
+        }
     }
 
     func finish() {
-        lock.lock()
-        defer { lock.unlock() }
-        if didEmit {
-            writeStandardError("\n")
+        lock.withLock {
+            guard !finished else { return }
+            finished = true
+            output.endProgressLine()
         }
     }
 }
@@ -2157,10 +2168,6 @@ private func formatByteCount(_ bytes: UInt64) -> String {
     return String(format: "%.1f %@", value, units[unitIndex])
 }
 
-func writeStandardError(_ string: String) {
-    FileHandle.standardError.write(Data(string.utf8))
-}
-
 func recursiveActionLine(_ action: SMBRecursiveAction, json: Bool) -> String {
     guard json else {
         return "\(action.kind.rawValue) \(action.path)"
@@ -2176,7 +2183,7 @@ func recursiveActionLine(_ action: SMBRecursiveAction, json: Bool) -> String {
 }
 
 func writeRecursiveAction(_ action: SMBRecursiveAction, json: Bool = false) {
-    FileHandle.standardOutput.write(Data((recursiveActionLine(action, json: json) + "\n").utf8))
+    SMBCLIStandardError.shared.writeStandardOutput(recursiveActionLine(action, json: json) + "\n")
 }
 
 func parseRange(_ value: String) throws -> SMBReadRange {

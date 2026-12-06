@@ -61,9 +61,49 @@ watch の自動再接続の試行ごとの失敗が残らない件は 189 (試�
   download が成功した経路で警告が出ないことを assert する
 - 3: 取り消した `withTree` で警告が出ないこと、body が失敗し tree の後片付けも失敗したときに 1 回出ること、`withTree` の中で `close()` を呼んだときに二重に出ないこと
 
+## 決めたこと (2026-12-06)
+
+ユーザー許可 (2026-12-06) により、opus の反証レビューの上で推奨を採った。設計は part ごとに 1 体ずつ、計 4 体の opus に反証させ、採った指摘を下に書いた。
+
+- 4 (smbcli の表示): `Sources/smbcli/SMBCLIStandardError.swift` を stderr の唯一の書き手にする。
+  - 進捗の行が開いているかをプロセスで 1 つの状態として持つ。開いている間に書く行は、先頭に改行を付けて 1 回の書き込みで出す (lock の中)。
+  - `writeRecursiveAction` (stdout) も同じ lock の中で書く。行を閉じるのは、fd 1 と 2 が同じファイル (`fstat` の dev と ino が同じ) のときだけ。stdout をファイルへ向けたときに進捗の行が 1 ファイルごとに改行されないようにするため。
+  - `TransferProgressWriter` は `finish()` の後の進捗を捨てる。各コマンドは `defer` で失敗の経路でも `finish()` する (`mput` の session の upload は投げた後にも進捗を届けうる)。
+  - 単一ファイルの `get` / `put` は、成功の JSON を出す前に `finish()` する。
+  - SwiftLint の `smbcli_stderr_through_shared_writer` が `Sources/smbcli` の `FileHandle.standardError` / `fputs(` / `FileHandle(fileDescriptor: 2` を止める。
+  - `isatty` で分ける案は採らない (テストできない枝が残る)。
+- 3 (tree の後片付け): 報告するのは `withTree` だけにする。`close()` と `closeIfMatching` では warn にしない。
+  - `SMBOperationCloseOutcome` を `.success` / `.failed(SMBCleanupFailure)` / `.notAttempted(String)` / `.startedOnly` に分ける。
+  - `withTree` が body の失敗・時間切れ・取り消しを投げるときに、想定外の `.failed` を `tree_cleanup_failed` で知らせる。条件は、報告の時点で wire がまだ生きていること。
+  - `guard !isClosed` の経路も join して報告する。
+- 1 (ローカルの後片付け): 既存の `SMBDownloadTemporaryFileRemoval` を広げる (新しい状態機械は作らない)。session の `downloadCore` の 2 つの `defer` は消す。
+  - 削除に失敗し、`lstat` でまだ在るときだけ `local_cleanup_failed` を出す。
+  - 削除と `lstat` は lock の中で行い、handler は unlock の後に呼ぶ。
+  - 名前は SMBee が付けた部分 (`smbee-<UUID>.tmp` など) だけを出し、dir と宛先の名前は出さない。error は `<domain>:<code>` で出し、説明の文字列 (パスを含む) は出さない。
+  - close の失敗は warn にしない。失敗の経路ではその直後に一時ファイルを消し、成功の経路の close は呼び出し元へ投げ、読み取りの handle はディスクに何も残さない。
+  - Linux の backup の戻しの失敗は `local_restore_failed` で知らせ、元の error はそのまま投げる。
+- 2 (transport の層): `SMBSession.init` が、組み込みの `POSIXSocketTransport` に internal の口で sink を渡す。最初に渡したものを使う。
+  - `setsockopt(TCP_NODELAY)` の失敗は `socket_option_failed`。
+  - close / shutdown の戻り値は、EBADF と ENOTSOCK (shutdown) と EBADF (close) だけを `socket_close_failed` で、transport ごとに 1 回出す。ECONNRESET・ENOTCONN・EINVAL・EINTR は相手の切断で起きるので数えない。
+  - lease の不変条件の破れは `transport_invariant_broken` で transport ごとに 1 回出す。lock の中では印だけを付け、報告は unlock の後に行う。
+  - 包んだ transport と自作の transport は何も報告しない (DocC に書く)。
+
+### 反証レビュー (設計、2026-12-06、opus 4 体)
+
+採った指摘:
+- 4 (P2 2 件・P3 2 件): stdout の書き込みが lock の外で進捗と競合する。stdout を別のファイルへ向けると進捗が書き換わらなくなる。失敗の後の進捗が行を開き直す。stdout 側の変更にテストが無い。
+- 3 (P2 1 件・P3 3 件): 接続が既に切れた後の barrier の時間切れが `tree_cleanup_failed` になり、`close_barrier_timeout` と二重に出る (報告の時点で wire が生きているかで決める)。変異とテストの対応の誤り。api-stability の TreeId の書き方。`String(format:)`。
+- 1 (P2 2 件・P3 4 件): 取り消しの経路の削除を lock の外に出すと、投げた後に一時ファイルが残る。`error=` がパスを含む。149 の修正を使う。戻しの失敗の文言 (宛先は「無い」とは限らず、途中まで書かれていることがある)。macOS では落ちないテスト。close の警告は新しい事実を足さない。
+- 2 (P2 3 件・P3 2 件): Darwin の `close` は相手の reset の後に ECONNRESET を返しうる (未実測)。外から閉じられた fd が shutdown と close の 2 回の警告になる。lock の中から報告すると自己 deadlock する。TCP_NODELAY は「接続ごとに 1 回」ではなく「候補の descriptor ごとに 1 回」。同じ transport を 2 つの session が受け取ったら最初の sink を使う。
+
+採らなかった指摘と理由:
+- 4: 強制終了の経路で `lock.try()` を使う案は採らない。stderr が詰まっていれば今も `write(2)` で止まるので、lock を足しても新しい止まり方は増えない (レビューも「許容できる」と判定)。
+- 3: `closeReporting` の再入の競合 (後から来た呼び出しが `.notAttempted` を受け取り、本当の失敗を見ない) は直さない。187 より前からある形で、`withTree` が後から来る側になる狭い時間差でだけ起きる。この警告を取りこぼすだけで、error の伝わり方は変わらない。
+- 3: `SMBOperationCloseOutcome.startedOnly` の名前の重複は残す。disposition と outcome は別の層の型で、片方から作る 1 か所でしか対応しない。
+
 ## 進捗
 
-- [ ] 1 / 2 / 3 / 4 の方針を決める
+- [x] 1 / 2 / 3 / 4 の方針を決める
 
 ## 反証レビュー (2026-12-06、opus の read-only サブエージェント 1 体)
 

@@ -186,3 +186,21 @@ custom_rules:
       - string
     message: "Empty catch-all hides every error: handle it, warn, or catch the specific error you mean to drop (issue 187)"
     severity: error
+
+  smbcli_stderr_through_shared_writer:
+    name: "smbcli writes stderr through SMBCLIStandardError"
+    # The progress line is written with `\r` and no newline. A stderr write that bypasses SMBCLIStandardError does
+    # not know the line is open, and lands at its end (issue 253). Detects `FileHandle.standardError`, `fputs(`
+    # and `FileHandle(fileDescriptor: 2` / `FileHandle(fileDescriptor: STDERR_FILENO` in Sources/smbcli. Does not
+    # detect `write(2, …)`, a variable that already holds the handle, `print(…, to:)` into a stream type, or the
+    # library's own stderr writers (SMBDebug, SMBPerfLog, POSIXSocketTransport), which only `--debug`,
+    # `--trace-wire` and SMBEE_PERF reach.
+    included: '(^|/)Sources/smbcli/.*\.swift$'
+    excluded: '(^|/)Sources/smbcli/SMBCLIStandardError\.swift$'
+    regex: 'FileHandle\.standardError|\bfputs\(|FileHandle\(fileDescriptor:\s*(2\b|STDERR_FILENO)'
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - string
+    message: "Write stderr through SMBCLIStandardError (writeStandardError) so a line written during a progress line starts on its own (issue 253)"
+    severity: error

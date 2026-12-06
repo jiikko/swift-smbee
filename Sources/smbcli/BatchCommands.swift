@@ -122,6 +122,7 @@ struct MGet: AsyncParsableCommand {
             }
             try FileManager.default.createDirectory(at: localFile.deletingLastPathComponent(), withIntermediateDirectories: true)
             let progressWriter = progress ? TransferProgressWriter() : nil
+            defer { progressWriter?.finish() }
             var onProgress: (@Sendable (SMBTransferProgress) -> Void)?
             if let progressWriter {
                 onProgress = { progressWriter.emit($0) }
@@ -251,6 +252,7 @@ struct MPut: AsyncParsableCommand {
             }
             try await makeRemoteParentDirectories(session: session, remotePath: remotePath)
             let progressWriter = progress ? TransferProgressWriter() : nil
+            defer { progressWriter?.finish() }
             var onProgress: (@Sendable (SMBTransferProgress) -> Void)?
             if let progressWriter {
                 onProgress = { progressWriter.emit($0) }

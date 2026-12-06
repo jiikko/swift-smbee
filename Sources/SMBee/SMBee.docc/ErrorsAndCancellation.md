@@ -69,8 +69,8 @@ do {
 ## Warnings
 
 Some failures do not reach the caller as an error: the operation already has its own result, and the failure
-happened while cleaning up behind it, or the session dropped its own connection. A CLOSE, UNLOCK, TREE_DISCONNECT, or
-LOGOFF that the server refuses or that times out, an LSA policy handle that does not close, an upload's cleanup of
+happened while cleaning up behind it, or the session dropped its own connection. A CLOSE or UNLOCK, or the
+TREE_DISCONNECT and LOGOFF that end a session, that the server refuses or that times out, an LSA policy handle that does not close, an upload's cleanup of
 its remote temporary file or of the destination it created, a keepalive ECHO that fails, a cleanup ledger that fills up, or a graceful close that runs
 out of time. These go to an ``SMBWarningHandler`` as ``SMBWarning`` values.
 
@@ -95,7 +95,8 @@ the connection was up that then fails with the connection's first fault (a recei
 verify) still warns, so one lost connection can show up both as an error and as a warning. An upload's cleanup
 reports each step that did not go as planned, whatever the error, because what it leaves stays on the server. A
 keepalive ECHO reaches no caller's operation, so it warns on any failure but a cancellation, unless the connection was
-already gone before the ECHO. Failures in the socket transport itself (setting `TCP_NODELAY`) and in local file cleanup
-(removing a download's temporary file) are not reported yet.
+already gone before the ECHO. Failures in the socket transport itself (setting `TCP_NODELAY`), in local file cleanup
+(removing a download's temporary file), and in disconnecting the tree that a `withTree` body or
+``SMBClientTreeSession`` opened are not reported yet.
 
 `smbcli` prints each warning to stderr as a `Warning:` line.

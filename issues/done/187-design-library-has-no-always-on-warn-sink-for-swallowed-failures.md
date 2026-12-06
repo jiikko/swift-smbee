@@ -1,7 +1,7 @@
 # 187 design: ライブラリに常に出る warn の出口が無く、握り潰した失敗が SMBEE_PERF / SMBEE_DEBUG のときしか見えない
 
 起票日: 2026-12-05
-関連: [131](../131-chore-design-audit-low-findings-and-rejections.md), [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [174](../174-chore-resource-leaks-audit-low-findings-and-rejections.md), [188](../188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [195](../195-chore-error-handling-audit-low-findings-and-rejections.md)
+関連: [131](../131-chore-design-audit-low-findings-and-rejections.md), [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [174](../174-chore-resource-leaks-audit-low-findings-and-rejections.md), [188](188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [195](../195-chore-error-handling-audit-low-findings-and-rejections.md)
 
 ## 概要
 

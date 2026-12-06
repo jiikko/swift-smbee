@@ -1,7 +1,7 @@
 # 255 (ci): `#if DEBUG` の中だけにある名前を DEBUG の外から参照する所を push の前に見つける
 
 起票日: 2026-12-06
-関連: [188](188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [106](done/106-feat-unsent-request-retirement-primitive.md), [186](186-chore-dead-code-audit-low-findings-and-rejections.md), [119](done/119-refactor-split-smbclient-and-test-monoliths.md), [100](done/100-retro-098-091-097-2026-09-30.md), [101](done/101-retro-075-2026-10-01.md)
+関連: [188](done/188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [106](done/106-feat-unsent-request-retirement-primitive.md), [186](186-chore-dead-code-audit-low-findings-and-rejections.md), [119](done/119-refactor-split-smbclient-and-test-monoliths.md), [100](done/100-retro-098-091-097-2026-09-30.md), [101](done/101-retro-075-2026-10-01.md)
 
 ## 概要
 
@@ -92,3 +92,4 @@ master に直接 push する運用なので、赤い間は他の作業者の pus
 
 - 「196 (performance.yml の network 計測の step が tee で rc を失う) のせいで、C の『Performance が止める』は resource の側だけで成り立つ」:
   performance.yml の該当の step は `shell: bash` (pipefail) になっていて、tee が rc を隠す形は今は無い。resource の計測の job も同じ Release の build で落ちる
+- 188 で継続 (2026-12-06): 188 は done (dece707 の Release の build の失敗は 3c0701a で直した)。再発を止める検査はここで決める

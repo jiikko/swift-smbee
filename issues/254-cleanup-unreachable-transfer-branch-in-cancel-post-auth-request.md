@@ -1,7 +1,7 @@
 # 254 cleanup: `cancelPostAuthRequest` の `.transfer` の枝は本番から届かず、届けば wire に CancellationError を入れる
 
 起票日: 2026-12-06
-関連: [188](188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md)
+関連: [188](done/188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md)
 
 ## 概要
 
@@ -40,3 +40,4 @@ beginSessionFaultTerminalization(cause: "post_auth_transfer_cancel_before_send",
 ## 進捗
 
 - [ ] 方針を決める
+- 188 で継続 (2026-12-06): 188 は done。この枝は 188 の方針 (待ちには `connectionClosed`、原因は `session_closed_on_fault`) に揃えるか消すかをここで決める

@@ -1,7 +1,7 @@
 # 191 bug: 接続前の失敗が接続の断として再試行され、原因 (errno・名前解決の結果) が捨てられる
 
 起票日: 2026-12-05
-関連: [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [124](done/124-bug-one-shot-api-has-no-request-timeout.md), [188](188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [148](148-bug-nwconnection-transport-errors-bypass-connection-loss-classification.md), [195](195-chore-error-handling-audit-low-findings-and-rejections.md)
+関連: [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [124](done/124-bug-one-shot-api-has-no-request-timeout.md), [188](done/188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [148](148-bug-nwconnection-transport-errors-bypass-connection-loss-classification.md), [195](195-chore-error-handling-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -155,3 +155,4 @@ getAddressInfo の doc に「0 以外を返すなら result を nil のまま」
 - one-shot の再帰 (download / upload の項目ごと) の接続の失敗は、記録の error が nil になる (SMBRecursiveFailure は SMBError だけを
   持つ)。190 で扱う
 - smbcli のエラー文は `connect failed (refused): connect: 61` の形に変わる (終了コードと category は同じ)
+- 188 で解消 (2026-12-06): session が自分で wire を閉じた原因は `session_closed_on_fault` の警告に出る。one-shot の `one_shot_connection_lost` はその後では出さない (`warnUnlessWireEndReported`)

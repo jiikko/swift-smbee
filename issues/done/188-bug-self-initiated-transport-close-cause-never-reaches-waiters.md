@@ -1,7 +1,7 @@
 # 188 bug: 自分で transport を閉じた原因 (diagnosticError) が、待っている操作に届かない
 
 起票日: 2026-12-05
-関連: [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [187](done/187-design-library-has-no-always-on-warn-sink-for-swallowed-failures.md), [191](191-bug-connect-failures-retried-as-connection-loss-and-cause-discarded.md), [195](195-chore-error-handling-audit-low-findings-and-rejections.md)
+関連: [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [187](187-design-library-has-no-always-on-warn-sink-for-swallowed-failures.md), [191](../191-bug-connect-failures-retried-as-connection-loss-and-cause-discarded.md), [195](../195-chore-error-handling-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -134,7 +134,7 @@ watch の autoReconnect が再接続せずに止まり、one-shot の経路の s
   guard 無しで呼んでいた (`make test`・Test・E2E は debug で build するので緑)。3c0701a (test(warning): wire drain のテストを #if DEBUG で囲む)
   で直し、`bin/ci/verify-agent-push 3c0701a…` は rc=0 (Test・E2E・Performance・Issues が成功)
 - 再発防止: repo の CLAUDE.md と docs/testing.md「Performance はテストを Release で build する」に書いた
-  (docs: テストが #if DEBUG の中の関数を呼ぶなら囲む)。push の前に機械で止める検査は [255](255-ci-debug-only-symbols-referenced-outside-debug.md) で決める
+  (docs: テストが #if DEBUG の中の関数を呼ぶなら囲む)。push の前に機械で止める検査は [255](../255-ci-debug-only-symbols-referenced-outside-debug.md) で決める
 
 ## 残り
 

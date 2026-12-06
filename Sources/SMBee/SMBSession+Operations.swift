@@ -26,6 +26,17 @@ extension SMBSession {
         }
     }
 
+    func renamePath(treeId: UInt32, fromPath: String, toPath: String, overwrite: Bool) async throws {
+        let fileId = try await create(treeId: treeId, request: .rename(path: fromPath))
+        do {
+            try await rename(treeId: treeId, fileId: fileId, newPath: toPath, replaceIfExists: overwrite)
+            await bestEffortClose(treeId: treeId, fileId: fileId)
+        } catch {
+            await bestEffortClose(treeId: treeId, fileId: fileId)
+            throw error
+        }
+    }
+
     func copyFile(treeId: UInt32, fromPath: String, toPath: String, overwrite: Bool, atomicReplace: Bool) async throws {
         try SMBPath.validateFileCopyTarget(fromPath: fromPath, toPath: toPath, overwrite: overwrite)
         let sourceFileId = try await create(treeId: treeId, request: .read(path: fromPath, directory: false))

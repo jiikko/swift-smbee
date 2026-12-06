@@ -10,8 +10,9 @@ import Foundation
 /// ## Existing destinations
 ///
 /// When the destination already exists, the operations go different ways if the argument is omitted (issue 226):
-/// download and upload write over it (`overwrite: true`), while copy (`overwrite: false`) and rename
-/// (`replaceIfExists: false`) fail. Pass the argument to choose. A directory is written over file by file and keeps the
+/// download and upload write over it (`overwrite: true`), while copy and rename (`overwrite: false`) fail. Pass the
+/// argument to choose. Copy with `overwrite: true` refuses a `toPath` that names the same file as `fromPath`; rename
+/// does not, whatever `overwrite` says (such as a change of letter case), and the server decides. A directory is written over file by file and keeps the
 /// files that only the destination has, except an `atomic` directory download, which replaces the whole local directory.
 /// Outside `atomic`, `resume` and `skipExisting` come first: they continue or skip an existing item whatever `overwrite`
 /// says. `smbcli` names the same choice `--replace` / `--no-replace` in `get`, `put`, `cp`, and `mv`.
@@ -1487,6 +1488,8 @@ public enum SMBee {
     }
 
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    /// - Parameter overwrite: Replace an existing `toPath`. When false, an existing `toPath` fails the call, unless it
+    ///   names the file being renamed. See ``SMBee`` ("Existing destinations").
     public static func rename(
         host: String,
         port: UInt16 = 445,
@@ -1494,7 +1497,7 @@ public enum SMBee {
         share: String,
         fromPath: String,
         toPath: String,
-        replaceIfExists: Bool = false,
+        overwrite: Bool = false,
         timeout: Duration? = nil
     ) async throws {
         try await SMBClient.rename(
@@ -1503,12 +1506,14 @@ public enum SMBee {
             share: share,
             fromPath: fromPath,
             toPath: toPath,
-            replaceIfExists: replaceIfExists,
+            overwrite: overwrite,
             credential: credential,
             timeout: timeout
         )
     }
 
+    /// - Parameter overwrite: Replace an existing `toPath`. When false, an existing `toPath` fails the call, unless it
+    ///   names the file being renamed. See ``SMBee`` ("Existing destinations").
     public static func rename(
         host: String,
         port: UInt16 = 445,
@@ -1516,7 +1521,7 @@ public enum SMBee {
         share: String,
         fromPath: String,
         toPath: String,
-        replaceIfExists: Bool = false
+        overwrite: Bool = false
     ) async throws {
         try await SMBClient.rename(
             host: host,
@@ -1524,8 +1529,60 @@ public enum SMBee {
             share: share,
             fromPath: fromPath,
             toPath: toPath,
-            replaceIfExists: replaceIfExists,
+            overwrite: overwrite,
             credentialProvider: credentialProvider
+        )
+    }
+
+    @available(
+        *, deprecated,
+        renamed: "rename(host:port:credential:share:fromPath:toPath:overwrite:timeout:)",
+        message: "Use overwrite: (same meaning)."
+    )
+    public static func rename(
+        host: String,
+        port: UInt16 = 445,
+        credential: SMBCredential,
+        share: String,
+        fromPath: String,
+        toPath: String,
+        replaceIfExists: Bool,
+        timeout: Duration? = nil
+    ) async throws {
+        try await rename(
+            host: host,
+            port: port,
+            credential: credential,
+            share: share,
+            fromPath: fromPath,
+            toPath: toPath,
+            overwrite: replaceIfExists,
+            timeout: timeout
+        )
+    }
+
+    @available(
+        *, deprecated,
+        renamed: "rename(host:port:credentialProvider:share:fromPath:toPath:overwrite:)",
+        message: "Use overwrite: (same meaning)."
+    )
+    public static func rename(
+        host: String,
+        port: UInt16 = 445,
+        credentialProvider: SMBCredentialProvider,
+        share: String,
+        fromPath: String,
+        toPath: String,
+        replaceIfExists: Bool
+    ) async throws {
+        try await rename(
+            host: host,
+            port: port,
+            credentialProvider: credentialProvider,
+            share: share,
+            fromPath: fromPath,
+            toPath: toPath,
+            overwrite: replaceIfExists
         )
     }
 

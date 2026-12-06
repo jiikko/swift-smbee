@@ -139,6 +139,18 @@ The diagnostic lines that `SMBEE_DEBUG=1` and `SMBEE_PERF=1` print (as opposed t
 FileId prefix, never by remote path. `[upload] cleanup_incomplete` (issue 192) names a temporary file by its
 `.smbee-<UUID>.tmp` name only.
 
+## Deprecated names
+
+The table below lists every deprecated name; the first came with issue 226. A renamed argument keeps its old name as
+a deprecated overload that forwards to the new one, until 1.0. The old overload has no default for the renamed
+argument, so a call that omits it resolves to the new overload; a reference to the method as a function value can
+become ambiguous (see "Not currently guaranteed"). There are no release tags yet, so "Since" names the issue that made
+the rename.
+
+| Deprecated | Replacement | Since |
+| --- | --- | --- |
+| `rename(..., replaceIfExists:)` on `SMBee`, `SMBClient`, and `SMBClientSession` | `rename(..., overwrite:)` (same meaning) | issue 226 |
+
 ## Credential migration
 
 `SMBCredential.password` remains source-compatible in 0.1, but direct secret reads and

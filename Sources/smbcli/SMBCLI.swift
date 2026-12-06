@@ -1348,7 +1348,7 @@ struct Move: AsyncParsableCommand {
                 share: from.share,
                 fromPath: from.path,
                 toPath: to.path,
-                replaceIfExists: replaceExisting,
+                overwrite: replaceExisting,
                 timeout: transport.duration
             )
         }

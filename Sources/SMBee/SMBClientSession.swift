@@ -1424,16 +1424,16 @@ public actor SMBClientSession {
         )
     }
 
-    public func rename(fromPath: String, toPath: String, replaceIfExists: Bool = false) async throws {
+    /// - Parameter overwrite: Replace an existing `toPath`. When false, an existing `toPath` fails the call, unless it
+    ///   names the file being renamed. See ``SMBee`` ("Existing destinations").
+    public func rename(fromPath: String, toPath: String, overwrite: Bool = false) async throws {
         try ensureOpen()
-        let fileId = try await session.create(treeId: treeId, request: .rename(path: fromPath))
-        do {
-            try await session.rename(treeId: treeId, fileId: fileId, newPath: toPath, replaceIfExists: replaceIfExists)
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-        } catch {
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            throw error
-        }
+        try await session.renamePath(treeId: treeId, fromPath: fromPath, toPath: toPath, overwrite: overwrite)
+    }
+
+    @available(*, deprecated, renamed: "rename(fromPath:toPath:overwrite:)", message: "Use overwrite: (same meaning).")
+    public func rename(fromPath: String, toPath: String, replaceIfExists: Bool) async throws {
+        try await rename(fromPath: fromPath, toPath: toPath, overwrite: replaceIfExists)
     }
 
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.

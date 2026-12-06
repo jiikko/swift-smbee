@@ -2373,36 +2373,33 @@ public enum SMBClient {
     }
 
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    /// - Parameter overwrite: Replace an existing `toPath`. When false, an existing `toPath` fails the call, unless it
+    ///   names the file being renamed. See ``SMBee`` ("Existing destinations").
     public static func rename(
         host: String,
         port: UInt16 = 445,
         share: String,
         fromPath: String,
         toPath: String,
-        replaceIfExists: Bool = false,
+        overwrite: Bool = false,
         credential: SMBCredential,
         timeout: Duration? = nil,
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws {
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "RENAME") { session, treeId in
-            let fileId = try await session.create(treeId: treeId, request: .rename(path: fromPath))
-            do {
-                try await session.rename(treeId: treeId, fileId: fileId, newPath: toPath, replaceIfExists: replaceIfExists)
-                await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            } catch {
-                await session.bestEffortClose(treeId: treeId, fileId: fileId)
-                throw error
-            }
+            try await session.renamePath(treeId: treeId, fromPath: fromPath, toPath: toPath, overwrite: overwrite)
         }
     }
 
+    /// - Parameter overwrite: Replace an existing `toPath`. When false, an existing `toPath` fails the call, unless it
+    ///   names the file being renamed. See ``SMBee`` ("Existing destinations").
     public static func rename(
         host: String,
         port: UInt16 = 445,
         share: String,
         fromPath: String,
         toPath: String,
-        replaceIfExists: Bool = false,
+        overwrite: Bool = false,
         credentialProvider: SMBCredentialProvider,
         makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
     ) async throws {
@@ -2412,8 +2409,64 @@ public enum SMBClient {
             share: share,
             fromPath: fromPath,
             toPath: toPath,
-            replaceIfExists: replaceIfExists,
+            overwrite: overwrite,
             credential: try await credentialProvider(),
+            makeTransport: makeTransport
+        )
+    }
+
+    @available(
+        *, deprecated,
+        renamed: "rename(host:port:share:fromPath:toPath:overwrite:credential:timeout:makeTransport:)",
+        message: "Use overwrite: (same meaning)."
+    )
+    public static func rename(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        fromPath: String,
+        toPath: String,
+        replaceIfExists: Bool,
+        credential: SMBCredential,
+        timeout: Duration? = nil,
+        makeTransport: (@Sendable () -> SMBTransport)? = nil
+    ) async throws {
+        try await rename(
+            host: host,
+            port: port,
+            share: share,
+            fromPath: fromPath,
+            toPath: toPath,
+            overwrite: replaceIfExists,
+            credential: credential,
+            timeout: timeout,
+            makeTransport: makeTransport
+        )
+    }
+
+    @available(
+        *, deprecated,
+        renamed: "rename(host:port:share:fromPath:toPath:overwrite:credentialProvider:makeTransport:)",
+        message: "Use overwrite: (same meaning)."
+    )
+    public static func rename(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        fromPath: String,
+        toPath: String,
+        replaceIfExists: Bool,
+        credentialProvider: SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+    ) async throws {
+        try await rename(
+            host: host,
+            port: port,
+            share: share,
+            fromPath: fromPath,
+            toPath: toPath,
+            overwrite: replaceIfExists,
+            credentialProvider: credentialProvider,
             makeTransport: makeTransport
         )
     }

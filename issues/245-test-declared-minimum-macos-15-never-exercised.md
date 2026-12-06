@@ -82,3 +82,8 @@ general の監査 (2026-12-05。forge Minimum+。読んだ木は master の 2a67
   `SMBCleanupPreparationTests.testActiveLeaseCallbackDoesNotJoinAnotherFacadeClose` (最後に始まったテスト)。同じテストは macos-26 と Linux では通っている
 - このテストは task-local の lease (`SMBOperationTaskContext.withLease`) を持ったまま別の facade の close を呼び、close の worker を起こす。TaskExecutor は macOS 15 で入った runtime の機能で、macOS 15 では OS に入っている Swift の runtime が動く。原因は確かめていない (crash report を取っていない)
 - 次の観測: probe に `test_filter` の入力と、落ちたときに crash report (`~/Library/Logs/DiagnosticReports/*.ips`) を artifact に上げる段を足した。落ちた suite だけを回して、毎回落ちるかと crash したスタックを見る
+
+3 回目: run https://github.com/jiikko/swift-smbee/actions/runs/47678288473 (commit fb6b156、`test_filter=SMBCleanupPreparationTests`、failure)。
+
+- 同じテスト (suite の最初のテスト) で、また signal 11 で落ちた。2 回続けて同じ位置なので、たまたまではない
+- runner の `~/Library/Logs/DiagnosticReports` に checkout より新しい .ips は無かった (collected 0)。次は lldb の下でそのテスト 1 本を走らせ、全 thread のスタックを出す段 (入力 `lldb_test`) を足した

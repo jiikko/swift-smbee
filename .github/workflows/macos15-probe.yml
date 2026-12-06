@@ -11,6 +11,10 @@ on:
         description: Optional swift test --filter (e.g. SMBCleanupPreparationTests). Empty runs every unit test.
         required: false
         default: ""
+      lldb_test:
+        description: Optional XCTest id (e.g. SMBeeTests.SMBCleanupPreparationTests/testX) to run once under lldb and print every thread's backtrace.
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -50,6 +54,20 @@ jobs:
         run: bin/ci/swiftpm-resolve-then
       - name: Build
         run: swift build --build-tests
+      # The runner left no .ips for the signal 11 in runs 47677722696 and 47678288473, so take the stack from lldb instead.
+      - name: Backtrace one test under lldb
+        if: inputs.lldb_test != ''
+        env:
+          LLDB_TEST: ${{ inputs.lldb_test }}
+        run: |
+          bundle="$(swift build --show-bin-path)/SMBeePackageTests.xctest"
+          [ -d "$bundle" ] || { echo "missing $bundle" >&2; exit 1; }
+          xcrun lldb --batch \
+            -o run \
+            -k 'thread backtrace all' \
+            -k 'register read' \
+            -k quit \
+            -- "$(xcrun -f xctest)" -XCTest "$LLDB_TEST" "$bundle"
       - name: Unit tests
         env:
           TEST_FILTER: ${{ inputs.test_filter }}

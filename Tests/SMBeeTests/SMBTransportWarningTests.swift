@@ -62,7 +62,7 @@ final class SMBTransportWarningTests: SMBeeTestCase {
         XCTAssertEqual(POSIXSocketTransport.liveShutdown(descriptors[0]), ENOTSOCK)
         XCTAssertEqual(POSIXSocketTransport.liveClose(descriptors[0]), 0)
         XCTAssertEqual(POSIXSocketTransport.liveClose(descriptors[1]), 0)
-        XCTAssertEqual(POSIXSocketTransport.liveClose(descriptors[1]), EBADF)
+        XCTAssertEqual(POSIXSocketTransport.liveClose(-1), EBADF)
     }
 
     /// The handler may call back into the transport; it runs with no transport lock held.
@@ -139,8 +139,13 @@ final class SMBTransportWarningTests: SMBeeTestCase {
         XCTAssertNotNil(session)
 
         session = nil
-        await lifecycle.waitForClose()
+        // Bounded: a session whose deinit no longer closes the transport would otherwise hang the suite.
+        let deadline = ContinuousClock.now + .seconds(10)
+        while lifecycle.closeCount == 0, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
 
+        XCTAssertEqual(lifecycle.closeCount, 1, "the session's deinit closed its transport")
         XCTAssertEqual(recorder.warnings.map(\.reason), ["socket_close_failed"])
     }
 

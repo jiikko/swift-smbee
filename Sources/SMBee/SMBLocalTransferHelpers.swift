@@ -193,9 +193,10 @@ func smbReplacementBackupURL(for destination: URL) -> URL {
 
 /// Removes what a download created beside its destination (a temporary file, a staging directory, a backup) and reports,
 /// as `local_cleanup_failed`, a removal that failed unless the item is known to be gone (issue 253). Built where the operation
-/// starts, so its reports go to that scope's handler whichever task or thread later runs the cleanup.
+/// starts with where it reports (its session, or for a one-shot call the handler in scope there), whichever task or thread
+/// later runs the cleanup.
 ///
-/// A warning names the item by the part SMBee generated (`smbee-<UUID>.part`, `smbee-backup-<UUID>`), and the error by
+/// A warning names the item by the part SMBee generated (`smbee-<UUID>.tmp`, `.part`, `smbee-backup-<UUID>`), and the error by
 /// domain and code: the directory and the destination's name are the user's paths, which no warning carries.
 struct SMBLocalCleanup: Sendable {
     struct Failure: Sendable {

@@ -532,8 +532,8 @@ actor SMBSession {
         self.cleanupTimeoutSleeper = cleanupTimeoutSleeper ?? sessionTime.sleep
         self.debugLogger = debugLogger
         self.warningHandler = warningHandler
-        // The transport is built before its session (`makeTransport`), so it learns where to report here. A wrapped or a
-        // caller's own transport reports nothing (issue 253). The sink holds the session's values, not the session: the
+        // The transport is built before its session (`makeTransport`), so it learns where to report here. A wrapped transport
+        // or one of another type reports nothing (issue 253). The sink holds the session's values, not the session: the
         // transport may close after the session is gone (its `deinit` closes it), and that close still reports.
         (transport as? POSIXSocketTransport)?.installWarningSink { reason, detail in
             Self.emitWarning(

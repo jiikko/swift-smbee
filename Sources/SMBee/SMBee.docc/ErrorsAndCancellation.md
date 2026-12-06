@@ -97,7 +97,9 @@ try await SMBee.withWarningHandler({ warning in
 
 A session takes its handler when it is built and keeps it, reconnects included: a non-nil argument wins over an
 enclosing `withWarningHandler` (passing `nil` does not opt out of it), and without either the session reports nothing. The handler is called synchronously, from
-whatever thread notices the failure, possibly from several at once, so keep it short and thread-safe.
+whatever thread notices the failure, possibly from several at once, from a task's cancellation handler, or from the
+`deinit` of a session you let go (it closes its socket), so keep it short and thread-safe, and do not wait in it for an
+SMBee call or a task, or take a lock you hold where you let a session go.
 
 A cleanup request does not warn when the connection was already gone before it was sent, or when a cancellation or
 the connection closing stopped it: the operation's own error already tells the caller. A cleanup request sent while
@@ -135,12 +137,12 @@ fails and moving the previous contents back fails too, the download throws the f
 Those of the one-shot `download` and `downloadDirectory` come after their session is closed, so they name no session.
 
 The socket transport that SMBee builds (``POSIXSocketTransport``) reports to its session: `socket_option_failed` when
-setting `TCP_NODELAY` fails (the connection goes on without it; each connect candidate tries it; not for `EINVAL`, which
-Darwin returns for a socket that is shut down or that the peer reset),
+setting `TCP_NODELAY` fails (the connection goes on without it; each connect candidate tries it; not for `EINVAL`, on
+any platform: Darwin returns it for a socket that is shut down or that the peer reset),
 `socket_close_failed` once per transport when `shutdown` or `close` finds the socket closed by someone else (`EBADF`,
 or `ENOTSOCK` from `shutdown`; the errors a peer that went away causes are not reported), and
 `transport_invariant_broken` once per transport when its descriptor bookkeeping finds a descriptor it does not know. A
-transport that wraps it, a caller's own transport, and one that no session took (as ``SMBProbe`` builds) report
+transport that wraps it, a transport of another type, and one that no session took (as ``SMBProbe`` builds) report
 nothing.
 
 `smbcli` prints each warning to stderr as a `Warning:` line.

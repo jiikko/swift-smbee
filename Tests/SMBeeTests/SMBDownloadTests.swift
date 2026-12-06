@@ -296,7 +296,7 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        let destination = directory.appendingPathComponent("\(entry).txt")
+        let destination = directory.appendingPathComponent("smbee-\(entry).txt")
         let listings = DirectoryListingRecorder()
         let target = CancellationTarget()
         // The READ loop may run in a child task, so the seam cancels the download's own task, not the current one.
@@ -397,6 +397,8 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
                 .map(\.message)
             XCTAssertEqual(messages.count, 1, "\(run.entry): \(messages)")
             XCTAssertTrue(messages.first?.hasSuffix(" item=\(generated) error=NSCocoaErrorDomain:513") == true, "\(messages)")
+            let start = run.entry == "session" ? "local_cleanup_failed session=" : "local_cleanup_failed item="
+            XCTAssertTrue(messages.first?.hasPrefix(start) == true, "\(run.entry): \(messages)")
         }
         XCTAssertEqual(recorder.warnings.filter { $0.reason == "local_cleanup_failed" }.count, runs.count, "\(recorder.warnings)")
     }
@@ -415,14 +417,13 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
         }
         for run in runs {
             XCTAssertNoThrow(try run.result.get(), run.entry)
-            XCTAssertEqual(run.finalListing, ["\(run.entry).txt"], run.entry)
+            XCTAssertEqual(run.finalListing, ["smbee-\(run.entry).txt"], run.entry)
         }
         XCTAssertEqual(removals.listings, [], "the install moved the temporary file away")
         XCTAssertEqual(recorder.warnings, [])
     }
 
-    /// The cancellation removes the temporary file, and the error path that follows does not try again: a second failed
-    /// removal would warn twice about one file.
+    /// The error path tries once more after the cancellation's removal failed, and warns once about the file.
     func testACancelledDownloadThatCannotRemoveItsTemporaryFileWarnsOnce() async throws {
         let recorder = WarningRecorder()
         let runs = try await SMBDownloadTestSeams.$removeLocalItem.withValue(Self.failingRemoval) {
@@ -437,6 +438,41 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
             let messages = recorder.warnings.filter { $0.reason == "local_cleanup_failed" && $0.message.contains(generated) }
             XCTAssertEqual(messages.count, 1, "\(run.entry): \(recorder.warnings)")
         }
+    }
+
+    /// A file system may refuse to remove a file that is still open, as it is when the cancellation runs.
+    func testTheErrorPathRemovesATemporaryFileThatTheCancellationCouldNot() async throws {
+        let recorder = WarningRecorder()
+        let attempts = DirectoryListingRecorder()
+        let failingTheFirstAttempt: @Sendable (URL) throws -> Void = { url in
+            let isFirst = attempts.recordReturningIsFirst(url.lastPathComponent)
+            if isFirst { throw CocoaError(.fileWriteNoPermission) }
+            try FileManager.default.removeItem(at: url)
+        }
+        let runs = try await SMBDownloadTestSeams.$removeLocalItem.withValue(failingTheFirstAttempt) {
+            try await SMBClient.withWarningHandler(recorder.record) {
+                try await cancelBothDownloads(at: .afterFirstChunk, sessionWarningHandler: recorder.record)
+            }
+        }
+        for run in runs {
+            XCTAssertThrowsError(try run.result.get(), run.entry)
+            XCTAssertEqual(run.finalListing, [], run.entry)
+        }
+        XCTAssertEqual(attempts.listings.map(\.count), [2, 2], "each run tried twice: at the cancellation, then after the close")
+        XCTAssertEqual(recorder.warnings, [])
+    }
+
+    /// A one-shot call reports to the handler in scope when its cleanup was made, not where the cleanup later runs (a
+    /// cancellation runs on the cancelling thread).
+    func testAOneShotCleanupReportsToTheHandlerInScopeWhereItWasMade() async throws {
+        let recorder = WarningRecorder()
+        let cleanup = await SMBClient.withWarningHandler(recorder.record) { SMBLocalCleanup.withoutSession() }
+
+        cleanup.report(.localCleanupFailed, item: URL(fileURLWithPath: "/d/.smbee-a.tmp"), error: CocoaError(.fileWriteNoPermission))
+
+        XCTAssertEqual(recorder.warnings, [
+            SMBWarning(reason: "local_cleanup_failed", message: "local_cleanup_failed item=smbee-a.tmp error=NSCocoaErrorDomain:513")
+        ])
     }
 
     func testAReplacementWhoseRestoreFailsThrowsTheMoveErrorAndWarnsWhereThePreviousContentsAre() throws {
@@ -489,6 +525,28 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(recorder.warnings, [
             SMBWarning(reason: "local_cleanup_failed", message: "item=\(generated) error=NSCocoaErrorDomain:513")
         ])
+    }
+
+    /// Through the install, which on Linux replaces by moving the destination aside.
+    func testAnOverwritingInstallThatCannotRemoveTheBackupWarnsOnLinux() throws {
+        #if canImport(Darwin)
+        throw XCTSkip("replaceItemAt makes no backup of SMBee's")
+        #else
+        let directory = try makeScratchDirectory()
+        let destination = directory.appendingPathComponent("report.txt")
+        let downloaded = directory.appendingPathComponent(".smbee-\(UUID().uuidString).part")
+        try Data("old".utf8).write(to: destination)
+        try Data("new".utf8).write(to: downloaded)
+        let recorder = WarningRecorder()
+        let cleanup = SMBDownloadTestSeams.$removeLocalItem.withValue(Self.failingRemoval) {
+            SMBLocalCleanup { recorder.record(SMBWarning(reason: $0.rawValue, message: $1)) }
+        }
+
+        try smbInstallDownloadedItem(downloaded, at: destination, overwrite: true, fileManager: .default, cleanup: cleanup)
+
+        XCTAssertEqual(try Data(contentsOf: destination), Data("new".utf8))
+        XCTAssertEqual(recorder.warnings.map(\.reason), ["local_cleanup_failed"])
+        #endif
     }
 
     /// The install moved the item away, or a cancellation removed it first: a removal that fails because nothing is there
@@ -603,7 +661,8 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
         let directory = try makeScratchDirectory()
         let result: Result<Void, Error>
         do {
-            try await download(directory.appendingPathComponent("\(entry).txt"))
+            // A destination name with `smbee-` in it, which the warning must not repeat.
+            try await download(directory.appendingPathComponent("smbee-\(entry).txt"))
             result = .success(())
         } catch {
             result = .failure(error)
@@ -626,6 +685,18 @@ private final class DirectoryListingRecorder: @unchecked Sendable {
 
     func record(_ listing: [String]) {
         lock.withLock { recorded.append(listing) }
+    }
+
+    /// Records one name per call, grouped by name; true on the name's first call.
+    func recordReturningIsFirst(_ name: String) -> Bool {
+        lock.withLock {
+            if let index = recorded.firstIndex(where: { $0.first == name }) {
+                recorded[index].append(name)
+                return false
+            }
+            recorded.append([name])
+            return true
+        }
     }
 }
 

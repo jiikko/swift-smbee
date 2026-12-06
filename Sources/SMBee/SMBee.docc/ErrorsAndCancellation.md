@@ -129,7 +129,8 @@ item is still there. On Linux, a replacement moves the destination aside before 
 fails and moving the previous contents back fails too, the download throws the first error and reports
 `local_restore_failed`. The destination may then be missing or partly written, and the previous contents are in the
 `.<name>.smbee-backup-<UUID>` file beside it. These warnings name the item by the part SMBee generated
-(`smbee-<UUID>.tmp`) and the error by domain and code, never by path.
+(`smbee-<UUID>.tmp`) and the error by domain and code, never by path. Those of the one-shot `download` and
+`downloadDirectory` come after their session is closed, so they name no session.
 
 Failures in the socket transport itself (setting `TCP_NODELAY`) are not reported yet.
 

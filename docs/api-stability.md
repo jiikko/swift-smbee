@@ -147,13 +147,16 @@ FileId prefix, never by remote path. `[upload] cleanup_incomplete` (issue 192) n
 `.smbee-<UUID>.tmp` name only.
 
 `SMBWarning` (issue 187) carries the same kind of line: `message` names the session by its diagnostic ID, files by
-FileId prefix and trees by TreeId (`tree=0x…`), never by remote path or credential. `reason` is a stable identifier for filtering and counting
+FileId prefix and trees by TreeId (`tree=0x…`), local items by the part SMBee generated (`item=smbee-<UUID>.tmp`),
+never by remote path, local path or credential. The local warnings of the one-shot `download` and
+`downloadDirectory` come after their session is closed and name no session. `reason` is a stable identifier for filtering and counting
 (`cleanup_close_failed`, `unlock_failed`, `disconnect_failed`, `keepalive_failed`, `cleanup_ledger_limit`,
 `close_barrier_timeout`, `lsar_close_failed`, `upload_cleanup_incomplete`, `upload_cleanup_unexpected`,
 `session_closed_on_fault`, `one_shot_connection_lost`, `tree_cleanup_failed`, `local_cleanup_failed`,
 `local_restore_failed`); new reasons
-may be added in 0.x, and the wording of `message` may change. Under `SMBEE_DEBUG=1` each warning is also a `[warn]`
-line in the session diagnostics.
+may be added in 0.x, and the wording of `message` may change. Under `SMBEE_DEBUG=1` each warning of a session is also
+a `[warn]` line in the session diagnostics; those sessionless local warnings are `[warn]` lines under `SMBEE_PERF=1`
+only.
 
 ## Deprecated names
 

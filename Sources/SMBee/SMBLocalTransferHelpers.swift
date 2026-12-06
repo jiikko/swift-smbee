@@ -236,7 +236,7 @@ struct SMBLocalCleanup: Sendable {
         } catch {
             // Already gone (the install moved it, a cancellation removed it): nothing was left behind.
             var status = stat()
-            guard lstat(url.path, &status) == 0 else { return nil }
+            if lstat(url.path, &status) != 0, errno == ENOENT || errno == ENOTDIR { return nil }
             return failure(.localCleanupFailed, item: url, error: error)
         }
     }
@@ -259,8 +259,7 @@ struct SMBLocalCleanup: Sendable {
 }
 
 /// Closes a handle whose close failure the caller has nothing to do about: on an error path the temporary file is
-/// removed right after, and a read handle leaves nothing on disk. The only place where `unused_try_optional` lets a
-/// local cleanup failure go.
+/// removed right after, and a read handle leaves nothing on disk.
 func smbCloseIgnoringFailure(_ handle: FileHandle) {
     // swiftlint:disable:next unused_try_optional
     try? handle.close()
@@ -301,14 +300,19 @@ func makeSMBDownloadTemporaryFile(
     throw SMBCodecError.invalidValue("unable to create unique temporary download file")
 }
 
-/// Removes a download's temporary file, once: at the moment its task is cancelled, or on its error path. The error path's
+/// Removes a download's temporary file: at the moment its task is cancelled, or on its error path. The error path's
 /// own removal runs only after the transport teardown it awaits, and `smbcli` exits at most 5 seconds after Ctrl-C whether
 /// or not that teardown finished (issue 173). Once the install has begun the file is left to it: removing it mid-install
 /// could lose the destination on Linux, where `smbReplaceItem` moves the destination aside before moving the download in.
+///
+/// A cancellation's removal runs while the handle is still open, which a file system may refuse; the error path, after
+/// the close, tries once more and only then warns. If the process exits before the error path runs (the teardown it
+/// awaits hangs past `smbcli`'s 5 seconds), that file is left without a warning.
 final class SMBDownloadTemporaryFileRemoval: @unchecked Sendable {
     private enum State {
         case writing
         case removed
+        case cancelRemovalFailed
         case installing
     }
 
@@ -323,18 +327,17 @@ final class SMBDownloadTemporaryFileRemoval: @unchecked Sendable {
     }
 
     func removeOnCancel() {
-        remove(unless: [.removed, .installing])
+        lock.withLock {
+            guard state == .writing else { return }
+            state = cleanup.removeReportingLater(url) == nil ? .removed : .cancelRemovalFailed
+        }
     }
 
     /// The error path, after the install failed or never began. A file the install moved away is already gone.
     func removeAfterFailure() {
-        remove(unless: [.removed])
-    }
-
-    /// Removes under the lock, so a cancellation never sees the file still there after `removeOnCancel` returned.
-    private func remove(unless skipped: Set<State>) {
+        // Under the lock, so a cancellation never sees the file still there after `removeOnCancel` returned.
         let failure: SMBLocalCleanup.Failure? = lock.withLock {
-            guard !skipped.contains(state) else { return nil }
+            guard state != .removed else { return nil }
             state = .removed
             return cleanup.removeReportingLater(url)
         }

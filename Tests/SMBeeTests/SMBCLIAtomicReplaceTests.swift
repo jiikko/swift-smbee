@@ -45,6 +45,32 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
         try assertWritesInPlace(plain, path: "b.txt", "cp without the flag", skippingSource: "a.txt")
     }
 
+    /// The flag does not decide whether an existing destination may be replaced: the rename sends ReplaceIfExists = 0
+    /// where the command would not replace without the flag.
+    func testTheRenameReplacesOnlyWhereTheCommandWouldWithoutTheFlag() async throws {
+        try requireURLCredential()
+        let local = try makeLocalDirectory()
+        defer { try? FileManager.default.removeItem(at: local) }
+        let file = local.appendingPathComponent("a.txt")
+        try Data("hello".utf8).write(to: file)
+
+        let put = try uploadTransport(atomic: true)
+        try await run({ try await Put.parse([file.path, "\(self.share)/a.txt", "--no-replace"] + $0).run() }, ["--atomic-replace"], on: put)
+        try assertRename(put, to: "a.txt", replaceIfExists: 0, "put --no-replace")
+
+        let copy = try copyTransport(atomic: true)
+        try await run({ try await Copy.parse(["\(self.share)/a.txt", "\(self.share)/b.txt"] + $0).run() }, ["--atomic-replace"], on: copy)
+        try assertRename(copy, to: "b.txt", replaceIfExists: 0, "cp without --replace")
+
+        // --no-overwrite lists the destination directory first (empty here), then uploads what is not there.
+        let mput = try scriptedTransport([
+            SMB2Commands.create, SMB2Commands.queryDirectory, SMB2Commands.close,
+            SMB2Commands.create, SMB2Commands.write, SMB2Commands.flush, SMB2Commands.setInfo, SMB2Commands.close
+        ])
+        try await run({ try await MPut.parse([local.path, "*.txt", self.share, "--no-overwrite"] + $0).run() }, ["--atomic-replace"], on: mput)
+        try assertRename(mput, to: "a.txt", replaceIfExists: 0, "mput --no-overwrite")
+    }
+
     func testTheOneShotCopiesPassAtomicReplaceThrough() async throws {
         let credential = SMBCredential(username: "user", password: "pass")
         let viaSMBee = try copyTransport(atomic: true)
@@ -131,6 +157,8 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
                 responses.append(try smb2WriteResponse(count: 5, messageId: messageId, treeId: treeId))
             case SMB2Commands.queryInfo:
                 responses.append(try smb2QueryInfoResponse(size: 0, messageId: messageId, treeId: treeId))
+            case SMB2Commands.queryDirectory:
+                responses.append(try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: command, messageId: messageId, treeId: treeId))
             default:
                 responses.append(try smb2StatusResponse(status: SMB2Status.success, command: command, messageId: messageId, treeId: command == SMB2Commands.logoff ? 0 : treeId))
             }
@@ -148,6 +176,21 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(rename[67], 10, "FileRenameInformation", file: file, line: line)
         XCTAssertEqual(rename[96], 1, "ReplaceIfExists from --replace", file: file, line: line)
         XCTAssertEqual(renameTarget(rename), name, file: file, line: line)
+    }
+
+    private func assertRename(
+        _ transport: SMBValidateNegotiateScriptTransport,
+        to name: String,
+        replaceIfExists: UInt8,
+        _ message: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        let requests = try unframed(transport.outbound)
+        let rename = try XCTUnwrap(requests.first { (try? SMB2Header.decode($0).command) == SMB2Commands.setInfo }, message, file: file, line: line)
+        XCTAssertEqual(rename[67], 10, "FileRenameInformation: \(message)", file: file, line: line)
+        XCTAssertEqual(rename[96], replaceIfExists, "ReplaceIfExists: \(message)", file: file, line: line)
+        XCTAssertEqual(renameTarget(rename), name, message, file: file, line: line)
     }
 
     private func assertWritesInPlace(

@@ -1172,8 +1172,8 @@ struct Put: AsyncParsableCommand {
         help: """
         Resume a partial upload: a single file continues from the destination's size. With --recursive, files whose \
         destination has the same size are skipped and the others go through a temporary file renamed over the \
-        destination, as with --atomic-replace. Without --resume, an interrupted upload normally deletes a destination \
-        it created
+        destination, as with --atomic-replace, replacing it whatever --no-replace says. Without --resume, an \
+        interrupted upload normally deletes a destination it created
         """
     )
     var resume = false
@@ -2057,9 +2057,10 @@ struct AtomicReplaceOptions: ParsableArguments {
         Write to a temporary .smbee-<UUID>.tmp beside the destination and rename it over the destination once \
         complete, so a failure leaves an existing destination as it was. Whether an existing destination may be \
         replaced is chosen as without this flag (cp needs --replace), and a collision is found only after the \
-        transfer. The result is a new file (the old file ID, ACL, and creation time are not kept); it needs room for \
-        a second copy and permission to create and rename in the destination's directory, and the rename can fail \
-        while another client holds the destination open
+        transfer, as is a directory at the destination. The result is a new file (the old file ID, ACL, and creation \
+        time are not kept); it needs room for a second copy and permission to create and rename in the destination's \
+        directory, the rename can fail while another client holds the destination open, and a lost connection can \
+        leave the temporary file behind
         """
     )
     var atomicReplace = false

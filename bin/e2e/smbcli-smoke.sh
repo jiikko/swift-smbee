@@ -83,9 +83,10 @@ SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" cp --replace --atomic-replace "
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" cat "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/atomic.txt" | cmp "${local_dir}/file.txt" -
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mput --atomic-replace "${local_dir}/batch-source" "one.txt" "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/batch"
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" cat "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/batch/one.txt" | cmp "${local_dir}/batch-source/one.txt" -
-for atomic_dir in "${SMBEE_E2E_SMOKE_ROOT}" "${SMBEE_E2E_SMOKE_ROOT}/batch"; do
+for atomic_check in "${SMBEE_E2E_SMOKE_ROOT}:atomic.txt" "${SMBEE_E2E_SMOKE_ROOT}/batch:one.txt"; do
+  atomic_dir="${atomic_check%%:*}"
   atomic_listing="$(SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" ls --json "${SMB_URL}/${atomic_dir}")"
-  grep -F -e '"name":"atomic.txt"' -e '"name":"one.txt"' <<<"${atomic_listing}" >/dev/null
+  grep -F "\"name\":\"${atomic_check#*:}\"" <<<"${atomic_listing}" >/dev/null
   if grep -F '.smbee-' <<<"${atomic_listing}"; then
     echo "--atomic-replace left a temporary file in ${atomic_dir}" >&2
     exit 1

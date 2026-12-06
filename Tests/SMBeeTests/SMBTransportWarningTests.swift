@@ -1,10 +1,8 @@
 import XCTest
 @testable import SMBee
 
-#if os(Linux)
+#if canImport(Glibc)
 import Glibc
-#else
-import Darwin
 #endif
 
 final class SMBTransportWarningTests: SMBeeTestCase {

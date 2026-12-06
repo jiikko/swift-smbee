@@ -92,6 +92,11 @@ profile の使い分け・SMB 3.1.1 だけ確認する起動例・wire trace は
 
 「テストで守れない変更」だと判断したら、その理由を PR / commit に一行残す。
 
+`#if DEBUG` と `…ForTesting` を触るとき: テストから `#if DEBUG` の中にしか無い関数を呼ぶなら、そのテストも
+`#if DEBUG` で囲む (関数を `#if DEBUG` へ移すときは既存の呼び出し元も。Performance のテストが呼ぶ関数は
+移さない)。Performance はテストを `-c release` で build するので、`make test` が緑でも push の後に落ちる。
+手元での確かめ方は docs/testing.md「Performance はテストを Release で build する」。
+
 ### smoke が要る変更 / 要らない変更
 
 - **要る**: CREATE/READ/WRITE/QUERY_*/SET_INFO 等の codec、署名（CMAC/GMAC）、暗号（CCM/GCM）、

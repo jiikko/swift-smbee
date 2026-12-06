@@ -288,6 +288,31 @@ summaryに理由を表示する。この場合、performance-sensitiveな修正�
 扱わない。まとまった修正やtransport / codec / crypto / read-write pathの変更では、push後にworkflowの完了、
 job summary、20ペアの中央値、effect size、95% CI、spreadを確認し、run URLとbefore/afterを作業結果へ記録する。
 
+### Performance はテストを Release で build する
+
+Performance の 2 つの計測はテストの target 全体を Release で build する。resource 計測は
+`bin/ci/resource-performance-container` の `swift test -c release`、network 計測は `performance.yml` の
+`swift test -c release --filter SMBeeNetworkPerformanceE2ETests`。`make test`・Test workflow・E2E は debug だけを
+build する。`#if DEBUG` の中にしか無い production の関数 (`…ForTesting` の一部) をテストが guard 無しで
+呼ぶと、Performance だけが compile error で落ちる。`make test` と Test は緑のまま通る (done/106 の 988bcba、
+188 の dece707)。
+
+- その関数を呼ぶテストは、テストの関数か helper ごと `#if DEBUG` で囲む。関数を `#if DEBUG` の中へ
+  移すときは、既に呼んでいるテストも同じ変更で囲む
+- Performance のテストが呼ぶ関数は `#if DEBUG` に入れない (Release で build できなくなる)。例:
+  `installPerformanceSigningStateForTesting` は `SMBeePerformanceRegressionTests` が呼ぶ (186)。移す前に
+  `rg -n '<関数名>' Tests/SMBeeTests/*Performance*` で確かめる
+- 手元で確かめるときは repo の root から Linux container で回す。filter に関係なくテストの target 全体が
+  Release で build される (`<suite>` は `SMBeePerformanceRegressionTests` など):
+
+  ```sh
+  container run --rm -m 8G -c 8 -v "$PWD:/workspace" -w /workspace "$(bin/ci/swift-image)" \
+    bash -c "swift test -c release --scratch-path /tmp/rel --filter <suite>"
+  ```
+
+  build だけなら `swift build -c release --build-tests -Xswiftc -enable-testing`。`-enable-testing` が無いと
+  `@testable import` が「not compiled for testing」で通らない
+
 ## Test workflow の手動起動（red の実証）
 
 `Test` workflow は `workflow_dispatch` を持つので、テストが本当に赤くなることを実証したいときに

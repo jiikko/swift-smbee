@@ -220,7 +220,7 @@ while IFS=$'\t' read -r name status conclusion run_id run_url; do
   if "${GH_RETRY}" gh run view "${run_id}" --log-failed >"${failed_log}" 2>/dev/null; then
     echo "  Failed log highlights:" >&2
     if ! grep -Ei \
-      '##\[error\]|:[0-9]+: error:|Test (Case|Suite).*failed|XCTAssert|Assertion|fatal:|Exception|Process completed|timed out|timeout' \
+      '##\[error\]|:[0-9]+: error:|Test (Case|Suite).*failed|XCTAssert|Assertion|fatal:|Exception|Process completed|timed out|timeout|signal code' \
       "${failed_log}" | tail -120 >&2; then
       tail -120 "${failed_log}" >&2
     fi

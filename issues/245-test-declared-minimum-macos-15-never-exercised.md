@@ -46,7 +46,7 @@ general の監査 (2026-12-05。forge Minimum+。読んだ木は master の 2a67
 
 - [x] macos-15 の runner で 1 回回す (workflow「macOS 15 probe」。1 回目は test target の compile で落ちた。下の「probe の結果」)
 - [x] iOS から link しているかを確かめる: link していない。README に iOS は対象外と書いた
-- [ ] 結果で方針を決める
+- [x] 結果で方針を決める: test.yml に macos-15 の job を足し、push ごとに回す (下の「残し方の判断」)
 
 ### 進め方の判断 (2026-12-07)
 
@@ -101,3 +101,67 @@ general の監査 (2026-12-05。forge Minimum+。読んだ木は master の 2a67
 - 戻ってくるのを機械で止めるものは無い (macos-26 と Linux の CI では緑のまま)。守りはコードのコメントと、この probe
 - 検証: Linux container で unit 1139 本 失敗 0 (skip 30)、macOS の swift build rc=0、strict SwiftLint 違反 0。smoke は回していない (wire に出るものは変わらない。push の E2E の workflow が回る)
 - 残り: filter なしの probe で全体が macOS 15 で通るかを見る。suite の途中で落ちていたので、`SMBCleanupPreparationTests` より後の suite はまだ macOS 15 で走っていない
+
+5 回目: run https://github.com/jiikko/swift-smbee/actions/runs/47679464819 (commit 202019d、filter なし、success)。
+`Using /Applications/Xcode_26.3.0.app (Swift 6.2.4)`、`Executed 1151 tests, with 31 tests skipped and 0 failures`。前に落ちた `testActiveLeaseCallbackDoesNotJoinAnotherFacadeClose` と `SMBSessionExecutorTests` (nil の指定を含む) も passed。
+
+### 残し方の判断 (2026-12-07)
+
+ユーザー許可 (2026-12-06) により、opus の反証レビューの上で推奨を採った。
+
+- 採った案: test.yml に `macos15-build-test` (runs-on macos-15) を足し、push ごとに回す。`bin/ci/verify-agent-push` は Test の workflow の結論を見るので、この job が落ちれば push の検証も落ちる
+- 対応方針の「push のたびに回す必要は薄い」を変えた理由: probe が見つけた 2 件 (Swift 6.2.4 の型の検査の時間切れ・nil の `executorPreference` の SIGSEGV) は、どちらも macos-26 と Linux の CI では緑のまま通った。master は直接 push で、branch protection は無く、verify-agent-push が唯一の門。週次の schedule (案 b) では、退行が master に載ってから最長 1 週間見えない
+- 費用: public repo なので macOS の runner は無料。job は約 4 分で、Test の workflow の中の最長の job (約 16 分) より短い。macOS の job が 5 本になり、runner の空き待ちは増えうる (無料の枠の同時数。GitHub の文書では確かめていない)。Performance (約 30 分) が検証の待ちを決めるので、待ちは延びない見込み
+- 形: Xcode の選び方を `bin/ci/select-xcode-for-swift-version` に出した。今の Swift が `.swift-version` を満たせば何も切り替えない (macos-26 の image にある beta の Xcode を選ばないため)。build-test・macos-tsan・probe もこれを使う。unit test の見張り (480 秒・`sample`・テストごとの上限) は `bin/ci/macos-unit-tests` に出し、build-test と macos-15 の job が使う (テストごとの上限は 4 秒。2 周目の反証レビューで 3 秒から上げた)。cancel / teardown の stress は macos-15 では回さない
+- 寿命: `.swift-version` を 6.3 に上げる ([232](232-ci-swift-toolchain-version-declared-in-three-places.md) の場面) と、macos-15 の image に Swift 6.3 の Xcode が無ければ job が落ちる。image から Swift 6.2 系の Xcode が消えたときも落ちる (`--same-minor`)。落ちたときの文言は、迫られる判断 (最低の macOS を上げるか、job を外すか) を書く。`macos-15` の label の廃止の予告 (brownout) でも赤くなる
+- 範囲: runner の macOS 15.x と、`.swift-version` と同じ major.minor の Xcode のうち最も新しいもの (今は 26.3 / Swift 6.2.4) だけを見る。15.x の全部の release と、利用者の新しい compiler は見ない
+- probe (`macos15-probe.yml`) は、落ちたテストを調べる手動の道具として残した (`test_filter`・`lldb_test`・crash report の回収)
+- `bin/ci/verify-agent-push` の失敗の抜き出しに `signal code` を足した (signal での終了の行を出す)
+
+### 反証レビューの結果 (2026-12-07)
+
+opus に新しい job と 2 つの script を壊させた (実行はせず、diff・script・run 47679464819 と 47673953389 のログを読んだ)。P2 2 件・P3 5 件。
+
+- 採った (P2): 満たす中で最も新しい Xcode を選ぶと、image に Swift 6.3 の Xcode が入ったときに job が気づかないうちに 6.3 へ移り、6.2.4 でしか出なかった型の検査の時間切れを見なくなる。`--same-minor` を足し、macos-15 の job と probe は `.swift-version` と同じ major.minor の Swift を選ぶ。beta と release candidate の Xcode は選ばない
+- 採った (P2): テストごとの 3 秒の上限に対し、最も遅いテスト (`SMBReadPipelineTests.testEarlyShortFinalStopsReadAdmissionBeforeSendReturns`) が macos-26 で 2.049 秒・macos-15 で 2.205 秒かかる。script のコメントの「~0.4s」は job を足す前から古かった。コメントを実測に直し、macos-15 の job は `--case-limit 4` (狙う最短の待ちの 5 秒より短い)。このテストが約 2 秒かかる理由は調べていない
+- 採った (P3): build-test と macos-tsan で、Xcode を選ぶ手順が Resolve の後にあった (切り替えると、解決と build が別の toolchain になる)。checkout の直後へ移し、名前を「Select an Xcode whose Swift satisfies .swift-version」にした。docs の「macOS の job は最初に通す」を、対象の job を名指す文に直した。空の `.swift-version` を rc=2 で拒む
+- 確かめる (P3): script はまだ CI で一度も走っていない (probe の run 5 は前の inline の手順)。push の後の verify で、macos-15 の job が `Using /Applications/Xcode_26.3.0.app` を出して緑になることを見る
+- 記録だけ (P3): runner の空き待ちが延びない見込みは未実測。run 47673953389 では 4 本の macOS の job のうち 3 本が run の開始から約 10 分後に始まった
+- 壊せなかった: `set -euo pipefail` の下の `macos-unit-tests` は前の inline の手順と同じ挙動 (pipe が無い・`|| true` と `wait … || test_status=$?` の扱いが同じ)。SIGSEGV は `swift test` の非 0 で赤くなる (probe の run 2)。型の検査の時間切れは `--skip` しても test の file を compile するので赤くなる。`xcode-select` は後の step にも残る (probe の run 2 の Build が 6.2.4 で compile した)。verify の `signal code` は source と test の文字列に無く、雑音を足さない
+- 手元で確かめたこと: 偽の swift を PATH に置いて 10 通り (満たす / 満たさない / `--same-minor` で 6.3.3 と 6.20.1 を拒む / 空の `.swift-version` / 引数 2 つ / swift が失敗する) で期待の rc と文言。Xcode を探す枝はこの Mac に Xcode が無いので CI でだけ通る
+
+### 反証レビューの結果 (2 周目、2026-12-07)
+
+直した差分に opus をもう一度当てた (読み取りだけ。過去の run のログと runner-images の README を読んだ)。P2 1 件・P3 8 件。
+
+- 採った (P2): macos-26 の build-test に残した 3 秒にも余裕が無い。最新の run 47679465032 (202019d) で最も遅いテストは 2.322 秒で、macos-15 の 2.205 秒より遅い (「macos-15 だけ遅い」は逆だった)。中身は 1 MiB の payload を組む CPU の仕事で、runner の速さで揺れる。`macos-unit-tests` の上限を指定しなければ 4 秒にし、macos-15 の job の `--case-limit 4` を外した (狙う最短の実際の待ちは 5 秒のまま)
+- 採った (P3): `xcode-select` の後に Swift を読み直して判定し、満たさなければ rc=1。
+  `DEVELOPER_DIR` や PATH の前の swift のせいで切り替わらないまま緑になる形を止める。
+  `Xcode_26.4_RC.app` のような RC の名前も除く。`--same-minor` で見つからないときの文言を、`.swift-version` を上げた直後と image が系統を落としたときの両方に合わせた。test.yml の job のコメントを「6.2 系で最も新しい Xcode (今は 6.2.4)」に直した。`macos-unit-tests` の rc 2 の説明に「log にテストが 0 件」を足し、`--case-limit 0` を最初に拒む。docs に RC を書いた
+- 記録だけ (P3): 除外は名前で見るので、beta の本体を指す名前に beta の無い symlink は除けない。今の 2 つの image の README に beta の Xcode は載っていない。`find -type d` で実体だけを見る案は採らない: 今選んでいる `Xcode_26.3.0.app` が symlink で、選べなくなる
+- 記録だけ (P3): swiftlint と swiftlint-analyze の job も macos-26 で build するが、Swift のバージョンを確かめる段を持たない。前から持っていない (今回の回帰ではない)
+- 壊せなかった:
+  - `accepts` の比較。`sort -V` で 6.2.10 を受け、`--same-minor` で 6.20.1・6.3・6.10・7.0 を拒む
+  - macos-15 の README の path で、`sort -rV` が最初に `Xcode_26.3.0.app` を出す
+  - errexit と pipefail の下の失敗の扱い。`check-xctest-durations` は 0 件で赤になる
+  - swift-testing のテストが無いので、duration の検査に取りこぼしが無い
+  - build-test と macos-tsan の挙動、verify-agent-push が新しい job を見ること
+- 手元で確かめたこと: `--case-limit` の 0・0.0・00・x は rc=2、0.5・4・1.5 は受ける。
+  除外の正規表現は `Xcode_26.4_RC.app`・`Xcode_26.4-rc2.app`・`Xcode_26.1_Release_Candidate.app`・`Xcode-beta.app` を除く。
+  `Xcode_26.3.0.app`・`Xcode_16.4.app`・`Xcode_26.2.app` は残す
+
+
+### 反証レビューの結果 (3 周目、2026-12-07)
+
+2 周目の直しに opus をもう一度当てた (読み取りだけ)。P1 なし・P2 1 件・P3 5 件。偽の緑と、正規の Xcode を除く形は見つからなかった。
+
+- 採った (P2): build-test の Test step のコメントに「3s per-case budget」が残っていた。上限は 4 秒になったので「per-case limit」に直した (数字はスクリプトだけに置く)
+- 採った (P3): 切り替えた後の素の `swift --version` が errexit の下にあり、失敗すると案内を出さずに swift の rc で終わった。出力を 1 回だけ取って表示と判定に使う形にした
+- 採った (P3): ヘッダと `--help` に「切り替えても反映されない」ときの rc=1 と、RC を除くことを足した
+- 採った (P3): RC の除外が `Xcode_26.4.RC.app`・`Xcode_26.4rc.app`・`Xcode_26.4 RC.app` を取りこぼした。
+  `rc` の前後が英字でないときに除く形 (`(^|[^a-z])rc[0-9]*([^a-z]|$)`、`release[_ -]?candidate`) にした。
+  macOS の grep で、上の 3 つと 2 周目の名前を除き、`Xcode_26.3.0.app`・`Xcode_16.4.app`・`Xcode.app`・`Xcode_26.0.1.app`・`Xcode_26.4_arc.app`・`Xcode_26.4_ARC.app` を残すことを確かめた
+- 採った (P3): `--case-limit` に上限が無く、5 以上を渡すと 5 秒の cleanup の時間切れを待ったテストを通した。5 未満だけを受ける (5・5.0・600 は rc=2)
+- 採った (P3): 見つからないときの文言。`--same-minor` なしでは「job を外す」を勧めず、runner の image を移す (最小の macOS の job なら Package.swift の最小も上げる) と書く。
+  `--same-minor` でパッチだけを上げたときの場合を足した
+- 確かめていない: runner の image の Xcode の実際の名前の付け方、`xcode-select` の後の読み直しが CI で通るか (push の後の run で見る)

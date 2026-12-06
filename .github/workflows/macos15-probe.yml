@@ -1,8 +1,8 @@
 name: macOS 15 probe
 
-# Package.swift が宣言する最低バージョンの macOS 15 で、build と unit test が通るかを手で 1 回確かめる (issue 245)。
-# push では起動しない。test.yml に job として足さないのは、test.yml が workflow_dispatch と
-# cancel-in-progress を持ち、master で dispatch すると push の run を取り消すから。
+# macOS 15 で落ちたテストを調べるための手動の workflow (issue 245)。push ごとの検査は test.yml の macos15-build-test が持つ。
+# ここは test_filter で suite を絞り、lldb_test で 1 本を lldb の下で走らせてスタックを出し、落ちたら crash report を上げる。
+# test.yml に入れないのは、test.yml が workflow_dispatch と cancel-in-progress を持ち、master で dispatch すると push の run を取り消すから。
 # bin/ci/verify-agent-push は Test / E2E / Performance の push の run だけを見るので、この workflow は判定に入らない。
 on:
   workflow_dispatch:
@@ -34,22 +34,8 @@ jobs:
           ls -d /Applications/Xcode*.app
           xcode-select -p
           swift --version
-      - name: Select an Xcode whose Swift satisfies .swift-version
-        run: |
-          required="$(tr -d '[:space:]' < .swift-version)"
-          for app in $(find /Applications -maxdepth 1 -name 'Xcode*.app' | sort -rV); do
-            actual="$(DEVELOPER_DIR="$app/Contents/Developer" xcrun swift --version 2>/dev/null | sed -n 's/.*Swift version \([0-9][0-9.]*\).*/\1/p' | head -n 1)"
-            [ -n "$actual" ] || { echo "$app: could not read its Swift version"; continue; }
-            lowest="$(printf '%s\n%s\n' "$required" "$actual" | sort -V | head -n 1)"
-            if [ "$lowest" = "$required" ]; then
-              echo "Using $app (Swift $actual)"
-              sudo xcode-select -s "$app/Contents/Developer"
-              exit 0
-            fi
-            echo "$app has Swift $actual, older than $required"
-          done
-          echo "No Xcode on this runner has Swift ${required} or later" >&2
-          exit 1
+      - name: Select the newest Xcode with the .swift-version Swift line
+        run: bin/ci/select-xcode-for-swift-version --same-minor
       - name: Resolve packages (retry transient download failures)
         run: bin/ci/swiftpm-resolve-then
       - name: Build

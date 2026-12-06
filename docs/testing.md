@@ -141,6 +141,17 @@ E2E ハーネスの流れ（XCTest から driver 経由 ⓥ）:
   `bash -e` で起こすので、`swift test` の失敗が `tee` の終了コード 0 で消える）。`set +e` と `${PIPESTATUS[0]}` で取り出す step にも書く
   （`${PIPESTATUS[0]}` は直前の pipe しか守らず、後ろの `if ! grep … | tee -a …` は pipefail が無いと常に成功する）。
   `bin/ci/check-workflow-tee-status` が `test.yml` の `workflow-tee-status` job で落とす（issue 196。fixture のテストは `bin/ci/test-workflow-tee-status`）。
+- `test.yml` で swift を build・test する macOS の job（`build-test`・`macos15-build-test`・`macos-tsan`）は、checkout の直後に
+  `bin/ci/select-xcode-for-swift-version` を通す。runner の Swift が `.swift-version` を満たせば、何も切り替えない。
+  満たさなければ、満たす Xcode のうち最も新しいもの（名前に beta・RC・release candidate を含むものを除く）を選ぶ。
+  選んだ後に、切り替わったことを確かめる。
+  unit test は `bin/ci/macos-unit-tests` で回す。`swift test --skip SMBeeE2ETests` に、480 秒の見張りとテストごとの上限
+  （指定しなければ 4 秒）を付けたもの。最も遅いテストは macos-26 で 2.3 秒、macos-15 で 2.2 秒かかる。
+  `macos15-build-test` は、宣言した最低バージョンの macOS 15 で build と unit test を回す。
+  macOS 15 の OS の Concurrency runtime でだけ落ちる形が見つかったため（issue 245）。
+  この job は `--same-minor` で `.swift-version` と同じ major.minor の Swift を選ぶ（image に新しい Xcode が入っても 6.2 系で build し続ける）。
+  macOS 15 で落ちたテストを調べるときは `macos15-probe.yml` を dispatch する。`test_filter` で suite を絞り、`lldb_test` で 1 本を lldb の下で走らせてスタックを出す
+  （`gh workflow run macos15-probe.yml --ref master -f lldb_test=SMBeeTests.<Class>/<test>`）。
 - テストクラスを新しい基底クラスに載せる（`SMBeeTestCase` を継承しない中間の基底を足す）なら、`scripts/check-test-discovery.sh` の
   `TEST_CLASS_BASES` に足す。足さないと、そのクラスのファイルは「テストメソッドがあるのにテストクラスが無い」で
   `test.yml` の `test-registration-coverage` job が落ちる（issue 197）。スクリプトを変えたら `bin/ci/test-check-test-discovery`

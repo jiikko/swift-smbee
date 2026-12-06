@@ -52,70 +52,17 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
+      - name: Select an Xcode whose Swift satisfies .swift-version
+        run: bin/ci/select-xcode-for-swift-version
       - name: Resolve packages (retry transient download failures)
         run: bin/ci/swiftpm-resolve-then
-      - name: Verify Swift version compatibility
-        run: |
-          required="$(tr -d '[:space:]' < .swift-version)"
-          # macOS prints "Apple Swift version 6.3.2 ..." while Linux prints
-          # "Swift version 6.2 ...", so match "Swift version" unanchored (not ^) to
-          # handle the "Apple " prefix on macOS runners.
-          actual="$(swift --version | sed -n 's/.*Swift version \([0-9][0-9.]*\).*/\1/p' | head -n 1)"
-          swift --version
-          if [ -z "$actual" ]; then
-            echo "Could not parse swift --version output" >&2
-            exit 1
-          fi
-          lowest="$(printf '%s\n%s\n' "$required" "$actual" | sort -V | head -n 1)"
-          if [ "$lowest" != "$required" ]; then
-            echo "Swift ${actual} is older than required .swift-version ${required}" >&2
-            exit 1
-          fi
-          echo "Swift ${actual} satisfies .swift-version ${required}"
       # swift build は SwiftLintBuildToolPlugin も実行する (lint は brew でなく plugin)。
       - name: Build
         run: swift build
       - name: Test
         timeout-minutes: 10
-        # Samba-backed tests run in the E2E workflows. Keep the generic macOS
-        # check to deterministic unit/vector coverage; macos-26 can hang after
-        # compiling when the skipped async E2E XCTest cases are included.
-        # xctest block-buffers stdout (a few KiB to 16 KiB) into the log, so a hung run can show
-        # no test lines at all (issues/013). SMBeeTestCase's watchdog names a hung test and
-        # dumps its stacks on stderr after 120s; the 480s bound and sample below cover a
-        # hang outside a test (before the first one or after the last one).
-        # The per-case duration gate catches completed tests that waited on a real
-        # request/cleanup timeout.
-        # 3s sits below the shortest real wait it targets (5s cleanup, 60s request timeout)
-        # and far above the slowest legitimate case (~0.4s locally) to absorb slower runners.
-        run: |
-          test_log="${RUNNER_TEMP:-/tmp}/swift-test.log"
-          swift test --skip SMBeeE2ETests >"$test_log" 2>&1 &
-          test_pid=$!
-          tail -n +1 -f "$test_log" &
-          tail_pid=$!
-          for _ in $(seq 1 480); do
-            kill -0 "$test_pid" 2>/dev/null || break
-            sleep 1
-          done
-          if kill -0 "$test_pid" 2>/dev/null; then
-            echo "::error::swift test still running after 480s; sampling hung processes (issues/013)"
-            for pid in $(pgrep -x xctest) $(pgrep -f SMBeePackageTests); do
-              echo "--- sample of pid $pid ---"
-              sample "$pid" 5 2>/dev/null || true
-            done
-            kill -9 "$test_pid" 2>/dev/null || true
-            kill "$tail_pid" 2>/dev/null || true
-            exit 1
-          fi
-          test_status=0
-          wait "$test_pid" || test_status=$?
-          kill "$tail_pid" 2>/dev/null || true
-          wait "$tail_pid" 2>/dev/null || true
-          if [ "$test_status" -ne 0 ]; then
-            exit "$test_status"
-          fi
-          bin/ci/check-xctest-durations "$test_log" 3
+        # The hang guards (480s bound, sample, per-case limit) and why they exist are in the script.
+        run: bin/ci/macos-unit-tests
 
       - name: Cancel and teardown bounded stress
         timeout-minutes: 5
@@ -145,29 +92,37 @@ jobs:
             wait "$test_pid"
           done
 
+  macos15-build-test:
+    # Package.swift declares macOS 15 as the minimum. Code built with the .swift-version Swift line runs on
+    # the macOS 15 Concurrency runtime only here: macos-26 and Linux did not show the SIGSEGV of
+    # Task.detached(executorPreference: nil) or the Swift 6.2.4 type-check timeout that this runner found (issue 245).
+    # Covers the runner's macOS 15.x and the newest Xcode with the .swift-version line (--same-minor; 6.2.4 now),
+    # not the older 6.2.x the image also has, every 15.x release, or a consumer's newer compiler. The cancel/teardown stress loop of build-test is not repeated here.
+    name: macos-15 / .swift-version
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Select the newest Xcode with the .swift-version Swift line
+        run: bin/ci/select-xcode-for-swift-version --same-minor
+      - name: Resolve packages (retry transient download failures)
+        run: bin/ci/swiftpm-resolve-then
+      - name: Build
+        run: swift build
+      - name: Test
+        timeout-minutes: 10
+        run: bin/ci/macos-unit-tests
+
   macos-tsan:
     name: macos-tsan / .swift-version
     runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      - name: Select an Xcode whose Swift satisfies .swift-version
+        run: bin/ci/select-xcode-for-swift-version
       - name: Resolve packages (retry transient download failures)
         run: bin/ci/swiftpm-resolve-then
-      - name: Verify Swift version compatibility
-        run: |
-          required="$(tr -d '[:space:]' < .swift-version)"
-          actual="$(swift --version | sed -n 's/.*Swift version \([0-9][0-9.]*\).*/\1/p' | head -n 1)"
-          swift --version
-          if [ -z "$actual" ]; then
-            echo "Could not parse swift --version output" >&2
-            exit 1
-          fi
-          lowest="$(printf '%s\n%s\n' "$required" "$actual" | sort -V | head -n 1)"
-          if [ "$lowest" != "$required" ]; then
-            echo "Swift ${actual} is older than required .swift-version ${required}" >&2
-            exit 1
-          fi
-          echo "Swift ${actual} satisfies .swift-version ${required}"
       - name: Thread Sanitizer tests
         timeout-minutes: 15
         run: |

@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# Make sure the Swift used by this CI job satisfies .swift-version (a minimum, not an exact pin).
+#
+# Without options, a current `swift --version` that already satisfies it is kept: the runner image's default
+# Xcode stays selected. Otherwise, on macOS, the newest /Applications/Xcode*.app whose Swift satisfies it is
+# selected with `sudo xcode-select -s`. The macos-15 image defaults to Xcode 16.4 (Swift 6.1.2) and also ships
+# Xcode 26.x (issue 245).
+#
+# --same-minor also requires the major.minor of .swift-version, so a job that exists to build with the oldest
+# Swift line the package claims keeps doing so when the image adds a newer Xcode (the Swift 6.2.4 type-check
+# timeout of issue 245 did not reproduce with 6.3).
+#
+# Beta and release-candidate Xcodes are never selected, by their names (a symlink without beta / RC in its name
+# is not recognised; the images link versioned names such as Xcode_26.3.0.app to released Xcodes).
+#
+# Exit status: 0 when a matching Swift is selected, 1 when none is available or the switch does not take effect,
+# 2 on usage errors.
+set -euo pipefail
+unset CDPATH
+
+usage() {
+  cat <<'USAGE'
+usage: bin/ci/select-xcode-for-swift-version [--same-minor] [--help]
+
+Reads .swift-version in the current directory and makes the selected Swift satisfy it:
+- prints "Swift X satisfies .swift-version Y" and changes nothing when the current swift already does;
+- on macOS, otherwise selects the newest Xcode in /Applications whose name has no beta or RC and whose
+  Swift does (prints "Using <Xcode> (Swift X)"), then checks that swift now reports it;
+- exits 1 with the decision it forces when no installed toolchain does, and 1 when swift still reports
+  another version after the switch (DEVELOPER_DIR or PATH).
+--same-minor: also require the major.minor of .swift-version (6.2 accepts 6.2.x, not 6.3), even when the
+  current swift is newer. For jobs that check the oldest Swift line the package claims.
+Run it from the repository root, right after checkout and before the first swift command of a job.
+USAGE
+}
+
+same_minor=false
+case "${1:-}" in
+  --help | -h) usage; exit 0 ;;
+  --same-minor) same_minor=true ;;
+  "") ;;
+  *) usage >&2; exit 2 ;;
+esac
+if [[ $# -gt 1 ]]; then
+  usage >&2
+  exit 2
+fi
+
+if [[ ! -f .swift-version ]]; then
+  echo ".swift-version not found in $(pwd)" >&2
+  exit 2
+fi
+required="$(tr -d '[:space:]' <.swift-version)"
+if [[ ! "$required" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+  echo ".swift-version must hold a version such as 6.2 (got '${required}')" >&2
+  exit 2
+fi
+required_line="$(printf '%s\n' "$required" | cut -d. -f1-2)"
+
+# macOS prints "Apple Swift version 6.3.2 ..." and Linux "Swift version 6.2 ...", so the match is unanchored.
+swift_version_of() {
+  sed -n 's/.*Swift version \([0-9][0-9.]*\).*/\1/p' | head -n 1
+}
+
+accepts() {
+  local lowest
+  lowest="$(printf '%s\n%s\n' "$required" "$1" | sort -V | head -n 1)"
+  [[ "$lowest" == "$required" ]] || return 1
+  if $same_minor; then
+    [[ "$1" == "$required_line" || "$1" == "$required_line".* ]] || return 1
+  fi
+}
+
+if $same_minor; then
+  wanted="Swift ${required_line}.x at or above ${required}"
+else
+  wanted="Swift ${required} or later"
+fi
+
+# A toolchain that fails to report its version counts as unreadable, not as a script error (errexit and pipefail are on).
+version_output="$(swift --version 2>&1)" || version_output=""
+printf '%s\n' "$version_output"
+current="$(printf '%s\n' "$version_output" | swift_version_of)" || current=""
+if [[ -z "$current" ]]; then
+  echo "Could not read the current Swift version"
+elif accepts "$current"; then
+  echo "Swift ${current} satisfies .swift-version ${required}"
+  exit 0
+else
+  echo "Swift ${current} is not ${wanted} (.swift-version)"
+fi
+
+if [[ "$(uname -s)" != Darwin ]]; then
+  echo "No other toolchain to select on $(uname -s)" >&2
+  exit 1
+fi
+
+while IFS= read -r app; do
+  actual="$(DEVELOPER_DIR="$app/Contents/Developer" xcrun swift --version 2>/dev/null | swift_version_of)" || actual=""
+  if [[ -z "$actual" ]]; then
+    echo "$app: could not read its Swift version"
+    continue
+  fi
+  if accepts "$actual"; then
+    echo "Using $app (Swift $actual)"
+    sudo xcode-select -s "$app/Contents/Developer"
+    # DEVELOPER_DIR or another swift earlier in PATH would keep the old one.
+    switched_output="$(swift --version 2>&1)" || switched_output=""
+    printf '%s\n' "$switched_output"
+    switched="$(printf '%s\n' "$switched_output" | swift_version_of)" || switched=""
+    if [[ -z "$switched" ]] || ! accepts "$switched"; then
+      echo "swift still reports '${switched}' after xcode-select; check DEVELOPER_DIR and PATH" >&2
+      exit 1
+    fi
+    exit 0
+  fi
+  echo "$app has Swift $actual, not ${wanted}"
+done < <(find /Applications -maxdepth 1 -name 'Xcode*.app' | grep -viE 'beta|release[_ -]?candidate|(^|[^a-z])rc[0-9]*([^a-z]|$)' | sort -rV)
+
+echo "No Xcode on this runner has ${wanted}." >&2
+if $same_minor; then
+  echo "If .swift-version was just raised to a new line, this image has no Xcode of that line: raise the minimum macOS in" >&2
+  echo "Package.swift (and the runs-on of the job) or drop this job. If the image dropped the line, raise" >&2
+  echo ".swift-version to a line it has or drop this job. If only the patch was raised, the image's Xcode of that line" >&2
+  echo "is older than it: wait for the image or keep the patch the image has (issues 245 and 232)." >&2
+else
+  echo "Move the job to a runner image that has one. If the job builds for the minimum macOS, raise the minimum" >&2
+  echo "macOS in Package.swift with it (issues 245 and 232)." >&2
+fi
+exit 1

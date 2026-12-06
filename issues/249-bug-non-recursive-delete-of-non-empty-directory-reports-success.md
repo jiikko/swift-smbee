@@ -49,7 +49,11 @@ master の `deleteRecursively` は、子の削除が `continueOnError` で記録
 
 ## 対応方針 (案)
 
-どれを採っても、`SMB2SetInfo` (`Sources/SMBee/SMB2ReadCodecs.swift`) に FileDispositionInformation (class 13) の encoder が要る (今あるのは rename・basic・security だけ)。
+**決定 (2026-12-07)**: E2E で測った結果 (下の「進捗」) から方針 1 を採った。SET_INFO は directory の削除だけに送る。
+ユーザー許可 (2026-12-06) により、opus の反証レビューの上で推奨を採った。
+
+訂正: 起票時は「FileDispositionInformation の encoder が要る」と書いたが、192 で `SMB2SetInfo.encodeDeletePendingRequest` と
+`SMBSession.setDeletePending` が既に入っていた (upload が作った宛先の片付けで使う)。これを使った。
 `docs/smb-protocol.md` の「delete(SET_INFO FileDispositionInformation)」は今の実装 (CREATE の delete-on-close + CLOSE) と食い違っているので、どの方針でも直す。
 
 1. delete-on-close で開いた後に SET_INFO の FileDispositionInformation (DeletePending = 1) を送る。空でない directory には `STATUS_DIRECTORY_NOT_EMPTY` が返るはずで、`SMBError.directoryNotEmpty` が既にある (未実測)。
@@ -78,3 +82,40 @@ master の `deleteRecursively` は、子の削除が `continueOnError` で記録
 - 反証できなかった: 経路 (`deleteNonRecursive` が消えたかを確かめない)・CREATE の flags・開き直し・`close` の throw・`SMBError.directoryNotEmpty` の実在・「directory は消えていない」 (同じパスへの後の列挙の open が通り、`STATUS_DELETE_PENDING` も無い)・まだ直っていないこと
 
 - 2026-12-06: 158 は done (再帰の delete の種類の判断)。この issue (再帰でない delete が消えたかを確かめない) は継続
+
+## 進捗
+
+- [x] E2E で各段の status を測る (2026-12-07。ubuntu:24.04 の distro Samba、smb302-encrypted-required と smb311-signing-required で同じ結果。
+  使い捨ての probe で、commit していない)
+  - 今の再帰でない delete (`directory: false`) を空でない directory に当てる: success。子は残る (起票時の観測を master の後の木で再現)
+  - delete-on-close の CREATE (`directory: true`): success。続く SET_INFO の disposition: `STATUS_DIRECTORY_NOT_EMPTY`。続く CLOSE: success。directory は残る
+  - delete-on-close を付けない DELETE access の CREATE + SET_INFO: 同じく `STATUS_DIRECTORY_NOT_EMPTY`
+  - 空の directory・ファイルに delete-on-close の CREATE + SET_INFO + CLOSE: どれも success で消える
+  - 別の handle が開いている空の directory: SET_INFO は success、その間の stat は `STATUS_DELETE_PENDING` (0xC0000056)、その handle を閉じると消える
+  - 「未確認のこと」の CLOSE の status は success と確かめた。Samba のソースと仕様の条番号は照合していない
+- [x] 「fix(delete): directory の削除に SET_INFO の disposition を挟み、空でない directory を成功と報告しない (issue 249)」
+  - `deleteOnClose` (`Sources/SMBee/SMBSession+Operations.swift`) に寄せ、`deleteNonRecursive` (開き直しを含む) と再帰の delete の `deleteTarget` が通る。
+    directory のときだけ CLOSE の前に SET_INFO を送り、失敗したら `bestEffortClose` で閉じて error を返す。ファイルの削除は CREATE と CLOSE のまま
+  - reparse point の子の削除 (`.deleteReparsePoint`、FILE_OPEN_REPARSE_POINT) は変えていない
+  - delete の DocC 6 か所に `directoryNotEmpty` を足し、`docs/smb-protocol.md` の delete の行を直した
+  - テスト: unit 3 本 (空でない directory が失敗し CLOSE を送る・ファイルには SET_INFO を送らない・continueOnError の再帰で親が failures に載り `.delete` が出ない)、
+    台本の既存 3 本に SET_INFO の応答を足した。E2E `testDeleteWithoutRecursionRefusesADirectoryThatIsNotEmpty` (2 プロファイル)。
+    smoke の `rm --directory` の後の `stat` が rc=4、中身のある directory への `rm --directory` が rc=1 で中身が残る
+  - 検証: Linux container で `SMBSessionOperationTests` 24 本 失敗 0、E2E 2 プロファイル 通過、smbcli の smoke (smb302) rc=0、strict SwiftLint 違反 0、macOS の `swift build` rc=0
+- 変異 (802c14f、Linux の container、`mutate-verify`): SET_INFO を送らない・ファイルにも送る・再帰の `deleteTarget` を CREATE + CLOSE に戻す・
+  開き直しを CREATE + CLOSE に戻す、はどれも想定したテストで red。SET_INFO の失敗の後の `bestEffortClose` を消す変異は、想定したテストが
+  要求の数を見た後に添字で読んでプロセスごと落ちたので、要求の数を guard してから読む形に直した。df0f4bf で当て直し、この変異と開き直しの変異は
+  想定したテストの assert で red (プロセスは落ちない)
+- 実装の反証レビュー (opus 2 体、802c14f。実サーバと呼び出し元 / テストの素通りと退行): P1・P2 無し。採った P3 は
+  「fix(delete): 非再帰の dry run が中身のある directory も消すと報告することを DocC に書き、249 の E2E を CI の必須にする (issue 249)」で直した
+  (非再帰の dry run は何も送らず中身のある directory も消すと報告する・DocC の字下げ・新しい E2E を `e2e.yml` の `required_test` に足す・E2E の失敗時の片付け・unit の guard)
+  - 採らなかった: SET_INFO が取り消し・timeout で落ちたとき、空の directory は後の `bestEffortClose` の CLOSE で消えるのに error が返る
+    (continueOnError の再帰では消えた親が failures に載る)。修正の前も CLOSE の失敗で同じことが起きた。directory だけ delete-on-close を外して
+    CREATE → SET_INFO → CLOSE にすれば失敗のときに消えない (往復の数は同じ)。「error なのに消えていた」の報告が来たら、delete-on-close を外した CREATE を
+    空の directory で測ってから切り替える
+  - 採らなかった: reparse point の子の削除 (`.deleteReparsePoint`) は SET_INFO を送らないので、中身のある reparse の directory
+    (Cloud Files の placeholder など、名前の置き換えでない tag) では同じ空振りが残りうる。symlink / junction は link そのものを開くので空。
+    起きるかは推測で、今回の変更で悪くなっていない
+  - 未確認: Windows・macOS SMBX での SET_INFO の答え (DocC の「空でない directory は directoryNotEmpty」は Samba で測ったもの)。
+    `smb422-reparse` の `SMBReparsePointE2ETests` は手元で回していない (CI の e2e が判定する)
+  - テスト計画の「E2E: continueOnError の再帰で親が failures に載る」は unit だけにした。Samba で子を消せない状態を作るには ACL の準備が要る

@@ -17,7 +17,7 @@ concurrency 監査 (2026-12-05。forge Minimum+。swift-language-expert・archit
 | medium-5 (precondition の trap) | 207 の対応方針 3 |
 | low-1・low-3・low-4 | この issue の記録 1〜3 |
 | low-2 (回帰テストの同期点) | 207・208 の対応方針 1 |
-| low-5 (networkNameDeleted) | [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md) に追記 |
+| low-5 (networkNameDeleted) | [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md) に追記 |
 | 意見が割れた点 3 つ (207・208・209 の直し方) | 各 issue の対応方針の表 (ユーザー判断) |
 
 実行で再現した発見は 1 つも無い (どれもコードの読み合わせ)。監査は build・test を回していない。
@@ -64,3 +64,4 @@ concurrency 監査 (2026-12-05。forge Minimum+。swift-language-expert・archit
 ## 進捗
 
 - [x] 記録 (2026-12-05)
+- 139 で継続 (2026-12-06): low-5 (`networkNameDeleted` を再接続の理由に数える) は 139 では変えず、189 で backoff と組で決める

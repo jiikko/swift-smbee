@@ -1,7 +1,7 @@
 # 253 (bug): 187 の警告 (SMBWarning) が届かない失敗: ローカルの後片付け・transport の層・tree の後片付け
 
 起票日: 2026-12-06
-関連: [187](187-design-library-has-no-always-on-warn-sink-for-swallowed-failures.md), [149](149-bug-linux-replace-item-backup-name-is-fixed-literal.md), [188](188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [189](189-bug-watch-auto-reconnect-has-no-backoff-and-retries-non-connection-errors.md)
+関連: [187](done/187-design-library-has-no-always-on-warn-sink-for-swallowed-failures.md), [149](149-bug-linux-replace-item-backup-name-is-fixed-literal.md), [188](188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [189](189-bug-watch-auto-reconnect-has-no-backoff-and-retries-non-connection-errors.md)
 
 ## 概要
 
@@ -72,3 +72,4 @@ DocC が 187 の時点で TREE_DISCONNECT について誤っている・`closeIf
 全部を本文に反映した (DocC の誤りは 187 の commit で直した。再接続の試行の失敗は 189 が既に「試行ごとの失敗を warn に出す」を持つので、そちらを指した)。
 壊せなかった主張: helper の呼び出し元の 4 ファイル (Tests は 0 件)、backup の戻しが `try?` のまま、`SMBOperationCloseOutcome` の 2 つの case、`withTree` が後片付けの結果を捨てる経路と成功の経路の `cleanupFailed`、
 `performTreeCleanup` の catch で warn にすると二重になること、transport の lease の `assertionFailure` が 4 か所、進捗の `\r`、187・188・149 の参照、列挙した箇所が HEAD に全部残っていること。
+- 187 は 2026-12-06 に done (verify-agent-push db56d00 rc=0、Test・E2E・Performance は 90ffe67)。ここに挙げた失敗は 187 の外

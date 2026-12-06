@@ -1,7 +1,7 @@
 # 181 chore: broken-code 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [175](done/175-bug-smbcli-setacl-places-allow-aces-before-deny.md), [176](done/176-bug-allocated-ranges-silently-truncated-on-buffer-overflow.md), [177](done/177-bug-allocated-ranges-query-opens-file-with-write-access.md), [178](done/178-bug-server-side-copy-retries-chunk-limits-without-progress-check.md), [179](done/179-bug-query-directory-buffer-ignores-negotiated-max-transact-size.md), [180](180-bug-dfs-following-api-ignores-host-argument.md), [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [138](138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md), [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md), [168](168-security-negotiate-preauth-salt-is-all-zero.md)
+関連: [175](done/175-bug-smbcli-setacl-places-allow-aces-before-deny.md), [176](done/176-bug-allocated-ranges-silently-truncated-on-buffer-overflow.md), [177](done/177-bug-allocated-ranges-query-opens-file-with-write-access.md), [178](done/178-bug-server-side-copy-retries-chunk-limits-without-progress-check.md), [179](done/179-bug-query-directory-buffer-ignores-negotiated-max-transact-size.md), [180](180-bug-dfs-following-api-ignores-host-argument.md), [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [138](138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md), [168](168-security-negotiate-preauth-salt-is-all-zero.md)
 
 ## 概要
 
@@ -55,7 +55,7 @@
     (`decodeBindAck` は max_xmit / max_recv を読み飛ばすので、サーバが返した上限は控えていない。サーバの応答は未実測)。
     直すなら 100 件ずつに分けて呼ぶ。`smbcli` の `lookupUnknownSIDs` の `try?` は失敗の理由を捨てている (error-handling の監査で扱う)
 11. **`STATUS_USER_SESSION_DELETED` / `STATUS_NETWORK_SESSION_EXPIRED` が `SMBErrorMapper` の表に無く `.unsupported` になる**。再接続の対象にならず、
-    `smbcli` の終了コードも接続の失敗にならない。条件: [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md) (接続の断の分類を 1 つにする) と同じ作業で
+    `smbcli` の終了コードも接続の失敗にならない。条件: [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md) (接続の断の分類を 1 つにする) と同じ作業で
 12. **SRVSVC の NetrShareEnum の WERROR を、NTSTATUS 用の `SMBError.unsupported` に入れている** (`SRVSVC.decodeNetrShareEnumResponse`)。
     WERROR 5 (access denied) が「未対応」に見える。条件: 139 と同じ作業で、WERROR からの対応を 1 か所に作る
 13. **公開の `SMBNegotiateCodec.encodeRequest` が、0x0311 を含まない `offeredDialects` でも 3.1.1 の negotiate context を付ける**。ライブラリの中の呼び出しは必ず
@@ -77,3 +77,4 @@
 - 2026-12-06: [176](done/176-bug-allocated-ranges-silently-truncated-on-buffer-overflow.md) で解消 (allocatedRanges は BUFFER_OVERFLOW の続きを問い直して一覧を全部取り切る。4096 を超える範囲の E2E つき)。この issue は継続
 
 - [x] `setacl` の ACE の並びは 175 で解消 (2026-12-05)。記録 3 (owner / group だけを変えるときも WRITE_DAC を求める) は 175 では触っていない (継続)
+- 139 で継続 (2026-12-06): 139 は `SMBErrorMapper` の status の表と WERROR の対応を変えていない。11・12 は未着手のまま (分類を足すなら `SMBFailureKind` の写しに入る)

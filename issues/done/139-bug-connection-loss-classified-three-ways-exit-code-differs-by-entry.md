@@ -1,7 +1,7 @@
 # 139 bug: 接続断の分類が 3 通りあり、smbcli の終了コードが入口ごとに 5 と 1 に割れる
 
 起票日: 2026-12-05
-関連: [130](130-design-cli-only-types-in-library-public-api.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [done/123](done/123-bug-one-shot-list-retry-duplicates-entries.md)
+関連: [130](../130-design-cli-only-types-in-library-public-api.md), [146](../146-chore-duplication-audit-low-findings-and-rejections.md), [done/123](123-bug-one-shot-list-retry-duplicates-entries.md)
 
 ## 概要
 
@@ -48,7 +48,7 @@ session の経路は、一部 (read の stream で chunk を渡した後・`ensu
 
 ## concurrency 監査からの追記 (2026-12-05)
 
-`SMBClientSession.isReconnectable` は `SMBError.networkNameDeleted` も再接続の理由に数える。これは share が消えたという status で、接続そのものは生きていることがある。そのとき `performReconnect` は生きている共有の session を `reconnect_old_session` で閉じるので、同じ session のほかの操作と、`withTree` の子の tree (別の share) も一緒に切れる (監査の 1 体の指摘。未再現)。share が本当に消えていると、新しい session の TREE_CONNECT も失敗し、`session` は閉じた古いもののまま残るので、監視のほかの操作も失敗し続ける。[189](189-bug-watch-auto-reconnect-has-no-backoff-and-retries-non-connection-errors.md) の再試行の件と組み合わさる (反証レビューの指摘)。`isReconnectable` の case を並べ直すときに、`networkNameDeleted` を接続断に数えるかも決める。
+`SMBClientSession.isReconnectable` は `SMBError.networkNameDeleted` も再接続の理由に数える。これは share が消えたという status で、接続そのものは生きていることがある。そのとき `performReconnect` は生きている共有の session を `reconnect_old_session` で閉じるので、同じ session のほかの操作と、`withTree` の子の tree (別の share) も一緒に切れる (監査の 1 体の指摘。未再現)。share が本当に消えていると、新しい session の TREE_CONNECT も失敗し、`session` は閉じた古いもののまま残るので、監視のほかの操作も失敗し続ける。[189](../189-bug-watch-auto-reconnect-has-no-backoff-and-retries-non-connection-errors.md) の再試行の件と組み合わさる (反証レビューの指摘)。`isReconnectable` の case を並べ直すときに、`networkNameDeleted` を接続断に数えるかも決める。
 
 ## 進捗
 

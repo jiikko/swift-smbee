@@ -1,7 +1,7 @@
 # 188 bug: 自分で transport を閉じた原因 (diagnosticError) が、待っている操作に届かない
 
 起票日: 2026-12-05
-関連: [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [187](187-design-library-has-no-always-on-warn-sink-for-swallowed-failures.md), [191](191-bug-connect-failures-retried-as-connection-loss-and-cause-discarded.md), [195](195-chore-error-handling-audit-low-findings-and-rejections.md)
+関連: [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [187](done/187-design-library-has-no-always-on-warn-sink-for-swallowed-failures.md), [191](191-bug-connect-failures-retried-as-connection-loss-and-cause-discarded.md), [195](195-chore-error-handling-audit-low-findings-and-rejections.md)
 
 ## 概要
 

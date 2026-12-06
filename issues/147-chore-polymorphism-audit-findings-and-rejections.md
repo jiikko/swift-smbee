@@ -1,7 +1,7 @@
 # 147 chore: polymorphism 監査 (2026-12-05) の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [121](121-refactor-smbsession-state-collaborators.md), [130](130-design-cli-only-types-in-library-public-api.md), [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [136](136-chore-responsibility-audit-low-findings-and-rejections.md), [131](131-chore-design-audit-low-findings-and-rejections.md)
+関連: [121](121-refactor-smbsession-state-collaborators.md), [130](130-design-cli-only-types-in-library-public-api.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [136](136-chore-responsibility-audit-low-findings-and-rejections.md), [131](131-chore-design-audit-low-findings-and-rejections.md)
 
 ## 概要
 

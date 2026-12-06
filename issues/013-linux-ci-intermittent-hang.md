@@ -383,3 +383,9 @@ macOS の 1 件（54b0251）は、010 の修正より前の commit で起きた�
 - issue 010 §修正方針 1（session 所有の single reader）は、hang の原因が何であれ**構造上のデッドロック B を取り除く**ので、再現を待たずに着手できる
 
 （2026-09-08 に waiting へ移したときの記述は git の履歴にある）
+
+## 2026-12-06: `SMBSessionReaderLifecycleTests` の 1 回だけの失敗 (止まりではない)
+
+- CI の macos-tsan (05f56bb、issue 187): `testNextSendCanRestartReaderBeforeThePreviousTaskReturns` が 1 回落ち、同じ commit の再実行で通った
+- Linux container の全体のテスト (90ffe67、issue 139): `testSessionReaderStartsAfterEachFullSendAndStopsWhenNoResponseIsOutstanding` が 1 回落ち、再実行で通った
+- どちらの変更も reader の起動・停止の経路を触っていない。止まり (hang) ではなく assert の失敗。3 回目が出たら、落ちた assert とその時点の reader の状態を見てから別の issue に切り出す

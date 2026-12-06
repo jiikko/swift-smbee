@@ -44,7 +44,7 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。3 体が独立に報告し�
 - [181-chore-broken-code-audit-low-findings-and-rejections.md](181-chore-broken-code-audit-low-findings-and-rejections.md) の記録 11 (`STATUS_USER_SESSION_DELETED`・`NETWORK_SESSION_EXPIRED` が `.unsupported` になる) と記録 12 (SRVSVC の WERROR が `.unsupported` に入る): 同じ根。写し方を決めるときに一緒に扱う
 - [150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md](150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md): `.unsupported` を合図に使う fallback。先に直すか、同じ作業にする
 - [222-ux-public-errors-have-no-readable-description.md](222-ux-public-errors-have-no-readable-description.md): status の名前の表
-- [139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md)
+- [139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md)
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 
@@ -57,3 +57,4 @@ P1 は無し。P2 2 件を反映した: 案 c の懸念は `docs/api-stability.m
 - [ ] Samba で status を実測する
 - [ ] 写し方の決定 (ユーザー判断)
 - [ ] 実装と E2E
+- 139 で継続 (2026-12-06): error の分類は `SMBFailureKind` 1 か所になり、smbcli の終了コードはそれで決まる。写していない NTSTATUS の扱いはこの issue に残る

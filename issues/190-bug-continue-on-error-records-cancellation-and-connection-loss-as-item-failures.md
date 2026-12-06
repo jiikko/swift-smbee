@@ -1,7 +1,7 @@
 # 190 bug: continueOnError の再帰操作が、取り消しと接続の断を項目ごとの失敗として記録して続ける
 
 起票日: 2026-12-05
-関連: [126](126-perf-library-recursive-transfer-reconnects-per-file.md), [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [195](195-chore-error-handling-audit-low-findings-and-rejections.md)
+関連: [126](126-perf-library-recursive-transfer-reconnects-per-file.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [195](195-chore-error-handling-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -63,3 +63,4 @@
   - 項目の期限の時間切れを「投げる側で分かる値」にするなら、`continueOnError: false` の `guard continueOnError else { throw error }` から内部の値がそのまま利用者へ出る。`docs/api-stability.md` は時間切れを `SMBTransportError.timedOut` と約束しているので、投げ直す前に戻す。記録するときも `message` が内部の型名 (`String(describing:)`) にならないようにする (smbcli は `message` を表示する)
   - 191 の後は one-shot の接続の失敗が `connectionLost` (`SMBError`) から素の `SMBTransportError` に変わり、`SMBRecursiveFailure.init(path:error:)` の `error as? SMBError` で `error` が nil になる。191 と一緒に入れるなら、`SMBRecursiveFailure.error` の扱い (対応方針の 3 つ目) を先に決める
 - 投げ直しで記録が消える点は今と同じ (次のページの取得で `throwIfNeeded` を通らずに抜ける) ので、悪化ではない
+- 139 で継続 (2026-12-06): `--continue-on-error` の recursive 転送の接続断を 5 にするかは 139 で決めず、docs/smbcli-exit-codes.md に注記した (今は 1)

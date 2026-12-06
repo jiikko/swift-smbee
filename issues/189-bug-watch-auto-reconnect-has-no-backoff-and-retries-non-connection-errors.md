@@ -1,7 +1,7 @@
 # 189 bug: watch の autoReconnect に待ちが無く、reconnect 自身の認証失敗なども回数の上限まで再試行する
 
 起票日: 2026-12-05
-関連: [132](132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [172](172-bug-keepalive-task-outlives-dropped-client-session.md), [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [187](187-design-library-has-no-always-on-warn-sink-for-swallowed-failures.md), [195](195-chore-error-handling-audit-low-findings-and-rejections.md)
+関連: [132](132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [172](172-bug-keepalive-task-outlives-dropped-client-session.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [187](done/187-design-library-has-no-always-on-warn-sink-for-swallowed-failures.md), [195](195-chore-error-handling-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -60,3 +60,5 @@
 
 - 139 で分類を `SMBFailureKind` (`Sources/SMBee/SMBFailureKind.swift`) 1 つに寄せ、`SMBClientSession.isReconnectable` はそれを default の無い switch で受ける形にした (中身は前と同じ)。backoff と「断でない error は 1 回で投げる」は、この switch の上で再接続の方針として書く
 - `networkNameDeleted` (`.shareUnavailable`) は 139 では再接続の理由に数えたまま残した。share が消えただけで生きている session を閉じる件 (139 の concurrency 監査の追記) は、ここで backoff と組で決める。決めたら `isReconnectable` のコメントを直す
+- 187 で継続 (2026-12-06): 試行ごとの失敗は `SMBSession.warn` に reason を足して出す。handler は `ReconnectInfo` が新しい session へ運ぶ
+- 139 で継続 (2026-12-06): `isReconnectable` は `SMBFailureKind` の default の無い switch になった。`networkNameDeleted` (`.shareUnavailable`) は真のままで、backoff と組でここで決める。`watch --reconnect` の再接続を使い切った後の終了コードのテストもここで足す

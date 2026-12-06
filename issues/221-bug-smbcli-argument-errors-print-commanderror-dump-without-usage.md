@@ -41,7 +41,7 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。3 体のうち 2 体が Argu
 ## 関連
 
 - [224-bug-smbcli-url-errors-exit-1-and-verify-mismatch-exits-2.md](224-bug-smbcli-url-errors-exit-1-and-verify-mismatch-exits-2.md): 同じ `exit(with:)` の分類
-- [139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md): (code, category) を決める関数
+- [139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md): (code, category) を決める関数
 - [229-chore-ux-audit-low-findings-and-rejections.md](229-chore-ux-audit-low-findings-and-rejections.md)
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
@@ -70,3 +70,4 @@ JSON の契約は変えていない (`--json` の判定は argv のまま)。std
 
 - 対応方針 2 は `docs/smbcli-json.md` の契約を変えない側を採る: 解析に失敗したときも `--json` を argv から読み、JSON で出す。argv を読む関数を 1 つに分け、`--` の後ろの値は数えない (`--include --json` は ArgumentParser が値として取らないので、位置引数の値が `--json` になるのは `--` の後ろだけ)
 - 対応方針 1 の「`CommandError` だけを対象にする」は型では書けない (ArgumentParser 1.8.2 の `CommandError` は internal)。`main` の do / catch を 2 つに分け、`asyncParseAsRoot` が投げた error だけに Usage を付ける。`run()` から投げた素の `ValidationError` に `fullMessage` を使うと、root の `[SMBCLI]` の Usage が出る (`MessageInfo` が包む) ので使わない。解析に成功したときは、解析した `json` の値を使う
+- 139 で継続 (2026-12-06): smbcli の (code, category) は `cliErrorOutcome(_:)` (`Sources/smbcli/SMBCLI.swift`) が決める。usage の誤り (`validationFailure`) は先頭で 2 / usage

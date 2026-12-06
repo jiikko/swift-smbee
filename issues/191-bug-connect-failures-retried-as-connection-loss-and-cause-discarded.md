@@ -1,7 +1,7 @@
 # 191 bug: 接続前の失敗が接続の断として再試行され、原因 (errno・名前解決の結果) が捨てられる
 
 起票日: 2026-12-05
-関連: [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [124](done/124-bug-one-shot-api-has-no-request-timeout.md), [188](188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [148](148-bug-nwconnection-transport-errors-bypass-connection-loss-classification.md), [195](195-chore-error-handling-audit-low-findings-and-rejections.md)
+関連: [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [124](done/124-bug-one-shot-api-has-no-request-timeout.md), [188](188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [148](148-bug-nwconnection-transport-errors-bypass-connection-loss-classification.md), [195](195-chore-error-handling-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -62,3 +62,5 @@ opus の反証レビュー (2026-12-06) が挙げた条件:
 - `EAI_AGAIN` をどの case で返すかは公開の値の意味の変更になる。`NWConnectionTransport` と利用者の transport には内部の分類が効かない (148)
 - 190 の `SMBRecursiveFailure.init(path:error:)` は `error as? SMBError` なので、one-shot の再帰の接続の失敗が素の `SMBTransportError` に変わると `error` が nil になる。190 の `SMBRecursiveFailure.error` の扱いを先に決める
 - done/123 のテストの断りは QUERY_DIRECTORY の後 (`SMBStaticListRetryScriptTransport`) なので、この変更とは衝突しない (レビューが確かめた)
+- 187 で継続 (2026-12-06): 包む前の原因の warn は `SMBSession.warn` に reason を足して出せる (one-shot は入口の `withWarningHandler` の handler が session に渡る)。reason は `SMBWarningReason` と docs/api-stability.md の一覧を揃える
+- 139 で継続 (2026-12-06): 案 A が入った。smbcli は素の `SMBTransportError` も 5 / smb に分類する (`cliErrorOutcome`)。接続前の失敗を包まずに投げても、止まったサーバへの get / ls / stat の終了コード 5 は変わらない

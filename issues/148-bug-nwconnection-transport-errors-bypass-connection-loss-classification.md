@@ -1,7 +1,7 @@
 # 148 bug: NWConnectionTransport が NWError と CancellationError をそのまま投げ、接続断の分類を通らない
 
 起票日: 2026-12-05
-関連: [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [127](127-refactor-default-transport-factory-copied-28-places.md), [124](done/124-bug-one-shot-api-has-no-request-timeout.md), [done/062](done/062-design-cancel-tears-down-shared-session.md), [151](151-chore-leaky-abstraction-audit-low-findings-and-rejections.md)
+関連: [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [127](127-refactor-default-transport-factory-copied-28-places.md), [124](done/124-bug-one-shot-api-has-no-request-timeout.md), [done/062](done/062-design-cancel-tears-down-shared-session.md), [151](151-chore-leaky-abstraction-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -24,6 +24,7 @@ main が `NWConnectionTransport.connect`・`receive` と `isSMBConnectionLoss`�
 - `NWConnectionTransport.receive` は completion の `error` (`NWError`) をそのまま返す。`sendFrame` も同じ (`NWBatchSendCompletion` が `NWError` を持つ)
 - `Error.isSMBConnectionLoss` (`SMBClientAPI.swift`) は `self as? SMBTransportError` が nil なら false を返す
 - `SMBClientSession.isReconnectable` は `SMBError` 3 種と `SMBTransportError` 3 種だけを true にする
+- 139 (2026-12-06) の後: 上の 2 つと `isExpectedDuringCleanup`・smbcli の終了コードは `SMBFailureKind(error)` (`Sources/SMBee/SMBFailureKind.swift`) で分類してから判定する。`NWError` は `.unclassified` になり、どの方針でも接続断にならない (smbcli は 1 / other)。NW の error をどこで `SMBTransportError` に写すか (この issue の対応方針) は変わらず、写せば 4 つの方針が揃って効く
 - `isSMBConnectionLoss` を使う箇所はほかに `SMBProbe.probe` (`makeTransport` を受ける) と、`SMBClientSession` の streaming の READ が `connectionLost(operation: "READ")` へ写す 2 か所
 - 途中で `NWError` を包む経路は無い (反証レビューが reader・send・connect の catch を読んだ: `runActorRawReader` → `readerDidExit` → `failWire` は error をそのまま流す。`SMBError.transport(` を作るコードは `Sources` に 0 件)
 - `close()` の後、待っていた receive・send は `NWError` (ECANCELED) で戻る

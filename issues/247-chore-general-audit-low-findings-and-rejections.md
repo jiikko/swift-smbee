@@ -43,7 +43,7 @@ general の監査 (2026-12-05。forge Minimum+。swift-language-expert・archite
 ### 4. `SMBError.cancelled` が実質届かず、exit code の文書と食い違う
 
 - 該当: `Sources/SMBee/SMBError.swift` の `SMBError.cancelled(status:operation:)`。サーバの `STATUS_CANCELLED` は `CancellationError` に変換される (`docs/api-stability.md` の Error contract にもそう書いてある) ので、この case が利用者へ届く経路は LSA RPC の status だけ、というのが監査の報告。ただし `SMBError.swift` には、汎用の status の変換で `SMB2Status.cancelled` を `.cancelled(status:operation:)` にする枝がある。どの呼び出しがこの枝を通るかは追っていないので、「届かない」は未確認。
-- 起票しない。[139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md) が error の分類と exit code の表を直すので、そのときに、この case へ届く経路を数えてから、deprecated にするか届く経路を文書に書くかを決める。
+- 起票しない。[139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md) が error の分類と exit code の表を直すので、そのときに、この case へ届く経路を数えてから、deprecated にするか届く経路を文書に書くかを決める。
 
 ### 5. 外した候補
 
@@ -70,3 +70,4 @@ general の監査 (2026-12-05。forge Minimum+。swift-language-expert・archite
 
 - [x] 記録を残す
 - [x] 反証レビューの指摘を反映する
+- 139 で継続 (2026-12-06): error の分類と終了コードの表は `SMBFailureKind` と docs/smbcli-exit-codes.md に入った。この case に届く経路を数えて決める作業は残る

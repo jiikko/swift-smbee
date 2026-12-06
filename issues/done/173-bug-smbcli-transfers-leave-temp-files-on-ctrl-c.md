@@ -1,7 +1,7 @@
 # 173 bug: smbcli の転送コマンドが Ctrl-C で一時ファイルを残す
 
 起票日: 2026-12-05
-関連: [139](../139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [149](../149-bug-linux-replace-item-backup-name-is-fixed-literal.md), [174](../174-chore-resource-leaks-audit-low-findings-and-rejections.md)
+関連: [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [149](../149-bug-linux-replace-item-backup-name-is-fixed-literal.md), [174](../174-chore-resource-leaks-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -26,7 +26,7 @@ resource-leaks 監査 (2026-12-05。forge Minimum+) の発見 (2 体が挙げ、
 
 - `watch` の「SIGINT → `task.cancel()`」を CLI 共通の helper に出し、転送のコマンド全部に通す。取り消しでライブラリの後片付けが走る
 - 2 回目の Ctrl-C は待たずに終わる (後片付けがサーバの応答待ちで止まったときの逃げ道)
-- 終了コードは [139](../139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md) の分類に合わせる (取り消しを何番で返すかを 139 と一緒に決める。
+- 終了コードは [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md) の分類に合わせる (取り消しを何番で返すかを 139 と一緒に決める。
   shell の慣習は 130)
 - 取り消しの後の削除 (反証レビューが読んだ): 2 つの `downloadCore` の削除はどちらも同期の `try? removeItem` で、session の方は `defer` も持つ。ワンショットの方は
   `withSession` の `closeTransportAndWait` (await) の後に走るので、transport を閉じ終わるまで待つ

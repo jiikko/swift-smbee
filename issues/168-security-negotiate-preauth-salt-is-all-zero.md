@@ -24,7 +24,7 @@ MS-SMB2 は Salt を乱数で埋めると定めるはずだが (2.2.3.1.1 / 3.2.
 - `connect` で `SystemRandomNumberGenerator` から 32 byte を取って渡す。preauth hash は送った bytes から計算するので、整合は保たれる
 - `encodeRequest` の `salt` の省いたときの値 (0) を外し、呼び出し側が必ず渡す形にする (省くと弱い値が入る引数を残さない)。
   `SMBNegotiateCodec.encodeRequest(clientGuid:messageId:salt:offeredDialects:)` は `public` なので、省いて呼んでいる利用者の source が壊れる
-  (`docs/api-stability.md` では provisional な低レベルの API)。CHANGELOG に書く。
+  (`docs/api-stability.md` では provisional な低レベルの API)。`docs/api-stability.md` の「Breaking changes」の表に書く (CHANGELOG は置かないと 244 で決めた)。
   `SMBProbe` の呼び出しと、テストの呼び出し (`grep -rn 'salt:' Tests` は 3 件。省いている呼び出しは `SMBNegotiateValidationTests` に 1 件と `SMBProbe`) を直す。テストは固定の Salt を明示で渡す
 - 再接続・再試行のたびに新しい Salt を取ること (1 回取った値を使い回さない) をテストで固定する: 2 回の `connect` の NEGOTIATE の bytes から Salt を取り出し、違うこと
 

@@ -18,7 +18,7 @@ Removing or restricting the property immediately would break pre-1.0 source user
 3. Deprecate direct reads and writes of `SMBCredential.password` only after that
    replacement ships, with a compiler message naming the migration API.
 4. Remove the public property at 1.0 at the earliest. Keep initializer/provider source
-   migration documented in release notes.
+   migration documented in the "Breaking changes" table of `docs/api-stability.md` (issue 244).
 5. Retain the regression that an authenticated session releases its credential material
    after setup, and keep debug/wire output redaction tests green.
 

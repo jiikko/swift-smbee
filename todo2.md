@@ -145,6 +145,7 @@ Windows SMB Server 対応: **pending**（実サーバ smoke 環境待ち）。�
 - 0.1 public API freeze、通常のsource compatibility、Sendable / actor isolation、public error taxonomy、cooperative cancellation / timeout semanticsを`docs/api-stability.md`に固定済み。
 - `SMBCredential.password`の段階的deprecation planはissue 063、DocC catalogとpublic-import compile examplesは追加済み。
 - pre-1.0 / 1.0 の source・binary artifact 配布方針は本 backlog の対象外。
+- tag は打たない。利用者が手を入れる必要のある変更は、`docs/api-stability.md`の「Breaking changes」の表に issue と日付で書く (issue 244)。
 
 残: なし。
 

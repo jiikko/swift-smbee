@@ -2,6 +2,8 @@
 
 SMBee is currently a pre-1.0 SwiftPM package (`0.0.1`). Consumers build it from source
 together with their application. This document is the public API freeze note for 0.1.
+No release has been tagged: "0.1" names this contract, not a published version. Consumers take
+SMBee by revision (a SwiftPM branch pin or a submodule).
 
 ## 0.1 source contract
 
@@ -16,7 +18,7 @@ The supported high-level surface consists of:
 
 Ordinary named calls on this surface receive best-effort source compatibility throughout
 the 0.x series. Public wire codecs, crypto helpers, constants, and raw SMB headers remain
-provisional low-level APIs until 1.0; consumers that use them should pin an exact version.
+provisional low-level APIs until 1.0; consumers that use them should pin an exact revision.
 
 Existing nonescaping `SMBCredentialProvider` forwarding calls are compile-tested.
 Deadline-enabled provider overloads require an explicit `operationTimeout` argument so
@@ -108,8 +110,10 @@ duration. Work already appended to a resume destination is not rolled back.
 - `CancellationError` represents cooperative Swift task cancellation. A server
   `STATUS_CANCELLED` is translated to `CancellationError`; it is not a timeout.
 
-New cases may be added during 0.x. Consumers should use a fallback branch when switching
-over errors and should not parse human-readable associated strings.
+New cases may be added during 0.x. When switching over an error or a value enum, list the cases you
+handle and end with `@unknown default:`. A new case then compiles with a warning that names it. A plain
+`default:` takes the new case without a warning, and a switch with no fallback stops compiling. Do not
+parse human-readable associated strings.
 
 - `SMBTransportError.connectFailed(_:)` (issue 191) means the connection was never established, as opposed to an
   established connection lost (`connectionClosed`, `socketFailure`) and an operation deadline (`timedOut`). The
@@ -170,6 +174,19 @@ the rename.
 | --- | --- | --- |
 | `rename(..., replaceIfExists:)` on `SMBee`, `SMBClient`, and `SMBClientSession` | `rename(..., overwrite:)` (same meaning) | issue 226 |
 
+## Breaking changes
+
+There are no release tags, so a change that a consumer may need to act on is listed here, newest first,
+with the issue that made it and its date. The list covers the 0.1 source contract, changed behavior of
+existing calls, and the keys and types of `smbcli --json` ([smbcli-json.md](smbcli-json.md)). A rename that
+keeps a deprecated overload is listed under "Deprecated names" instead, and new enum cases are not listed
+(see "Error contract"). The list starts with issue 249; earlier changes are only in the git log.
+
+| Date | Issue | Change | What to do |
+| --- | --- | --- | --- |
+| 2026-12-07 | 247 | `STATUS_CANCELLED` in the result of the LSA SID lookup (`lookupSIDs`) throws `CancellationError`, as every other server `STATUS_CANCELLED` does. It threw `SMBError.cancelled(status:operation:)`, which SMBee no longer produces | Handle `CancellationError` where you handled `SMBError.cancelled` |
+| 2026-12-07 | 249 | `delete` without `recursive` throws `SMBError.directoryNotEmpty(status:operation:)` for a directory that is not empty, and the directory stays. Against Samba it used to return without an error, and the directory stayed | Catch `directoryNotEmpty`, or pass `recursive` to delete the contents too |
+
 ## Credential migration
 
 `SMBCredential.password` remains source-compatible in 0.1, but direct secret reads and
@@ -189,5 +206,5 @@ called whenever credentials are needed, so it can return a fresh credential for 
 - A stable binary framework or other binary release artifact. Artifact distribution is
   outside the scope of the current release backlog.
 
-Consumers should rebuild after updating the package and use an exact version or revision
-when they need a frozen pre-1.0 API.
+Consumers should rebuild after updating the package, read "Breaking changes" for the range they
+update over, and pin an exact revision when they need a frozen pre-1.0 API.

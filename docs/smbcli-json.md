@@ -96,7 +96,8 @@ Within 0.x:
 - existing keys, value types, and NDJSON record order are not removed or renamed;
 - new optional keys or new discriminator values may be added;
 - consumers should ignore unknown keys and handle unknown discriminator values;
-- a required-key or type change needs a documented migration and a release note;
+- a required-key or type change needs a documented migration and a row in the "Breaking changes" table of
+  [api-stability.md](api-stability.md);
 - human-readable text in `error` is diagnostic and must not be parsed as a stable enum.
 
 Every JSON output change updates these items in the same commit:

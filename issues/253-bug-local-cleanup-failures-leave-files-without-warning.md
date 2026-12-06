@@ -149,6 +149,9 @@ watch の自動再接続の試行ごとの失敗が残らない件は 189 (試�
   - 2 周目の修正の変異 (Linux の container): close の前に消し直す・取り消しの削除が断られた後に install へ進む・lstat の失敗を全部「無い」と読む・ENOTDIR を外す・
     TCP_NODELAY の EINVAL も報告する・sink を `[weak self]` に戻す・sink を lock の中で呼ぶ・live の close が 0 を返す・shutdown の ENOTSOCK を外す
   - 採らなかった: handler の再入のテストは shutdown の失敗の経路だけを通る。どの経路も同じ private の `warn` を通るので、`warn` を lock の中に入れる退行は捕まえる
+- CI (eaaaf3d) の `swiftlint-analyze` (unused_import) が、2 の commit で足した `Tests/SMBeeTests/SMBTransportWarningTests.swift` の `import Darwin` を落とした
+  (macOS では XCTest が Foundation を通じて Darwin を再 export する)。「fix(test): SMBTransportWarningTests の使われない import Darwin を外す (issue 253)」で
+  `#if canImport(Glibc)` の形にした。verify-agent-push eaaaf3d (issues だけの commit なので 781463a の run を使う) で落ちたのはこの job だけで、E2E・Performance は緑。analyzer はこの Mac で動かないので CI で確かめる
 
 ## 反証レビュー (2026-12-06、opus の read-only サブエージェント 1 体)
 

@@ -74,3 +74,11 @@ general の監査 (2026-12-05。forge Minimum+。読んだ木は master の 2a67
 直したこと: 数を `let payloadCount: Int` に出し、`payload` に `[UInt8]` と型を書いた。`.swift-version` の下限 (6.2) を上げる案は採らなかった。ライブラリは 6.2.4 で compile でき、落ちたのはテストの 1 式だけだったから。
 
 直した後の検査: Linux container (Swift 6.2.4) で `swift build --build-tests` rc=0 (変えたファイルが compile された行をログで確かめた)、strict SwiftLint 違反 0。macOS の Swift 6.2.4 で通るかは 2 回目の probe で見る。
+
+2 回目: run https://github.com/jiikko/swift-smbee/actions/runs/47677722696 (commit 9c9845a、failure)。
+
+- `Using /Applications/Xcode_26.3.0.app (Swift 6.2.4)`、`Build complete! (144.99s)`。上の直しで test target も compile できた
+- unit test の途中で test の process が `error: Exited with unexpected signal code 11` (SIGSEGV) で落ちた。始まったテスト 169 本のうち、結果が出ずに終わったのは
+  `SMBCleanupPreparationTests.testActiveLeaseCallbackDoesNotJoinAnotherFacadeClose` (最後に始まったテスト)。同じテストは macos-26 と Linux では通っている
+- このテストは task-local の lease (`SMBOperationTaskContext.withLease`) を持ったまま別の facade の close を呼び、close の worker を起こす。TaskExecutor は macOS 15 で入った runtime の機能で、macOS 15 では OS に入っている Swift の runtime が動く。原因は確かめていない (crash report を取っていない)
+- 次の観測: probe に `test_filter` の入力と、落ちたときに crash report (`~/Library/Logs/DiagnosticReports/*.ips`) を artifact に上げる段を足した。落ちた suite だけを回して、毎回落ちるかと crash したスタックを見る

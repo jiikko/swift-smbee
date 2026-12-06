@@ -6,6 +6,11 @@ name: macOS 15 probe
 # bin/ci/verify-agent-push は Test / E2E / Performance の push の run だけを見るので、この workflow は判定に入らない。
 on:
   workflow_dispatch:
+    inputs:
+      test_filter:
+        description: Optional swift test --filter (e.g. SMBCleanupPreparationTests). Empty runs every unit test.
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -46,4 +51,33 @@ jobs:
       - name: Build
         run: swift build --build-tests
       - name: Unit tests
-        run: swift test --skip-build --skip SMBeeE2ETests
+        env:
+          TEST_FILTER: ${{ inputs.test_filter }}
+        run: |
+          if [ -n "$TEST_FILTER" ]; then
+            swift test --skip-build --skip SMBeeE2ETests --filter "$TEST_FILTER"
+          else
+            swift test --skip-build --skip SMBeeE2ETests
+          fi
+      # A crash of the test process (signal 11 in run 47677722696) leaves a report here; the log only says which test was running.
+      - name: Collect crash reports
+        if: failure()
+        run: |
+          mkdir -p .build/probe-crash
+          reports="$HOME/Library/Logs/DiagnosticReports"
+          if [ ! -d "$reports" ]; then
+            echo "::warning::$reports does not exist; no crash report to collect"
+            exit 0
+          fi
+          find "$reports" -maxdepth 1 -name '*.ips' -newer Package.swift -print -exec cp {} .build/probe-crash/ \;
+          count="$(find .build/probe-crash -name '*.ips' | wc -l | tr -d ' ')"
+          echo "collected ${count} crash report(s)"
+          [ "$count" -gt 0 ] || echo "::warning::no crash report newer than the checkout"
+      - name: Upload crash reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos15-probe-crash-${{ github.run_id }}
+          retention-days: 30
+          path: .build/probe-crash/*.ips
+          if-no-files-found: warn

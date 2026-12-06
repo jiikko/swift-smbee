@@ -19,6 +19,8 @@ public enum SMBError: Error, Equatable, Sendable {
     case objectNameInvalid(status: UInt32, operation: String)
     case endOfFile(status: UInt32, operation: String)
     case lockConflict(status: UInt32, operation: String)
+    /// SMBee does not produce this case: a server `STATUS_CANCELLED`, in an SMB2 reply or in the result of an RPC call,
+    /// becomes `CancellationError`. The case stays so that code matching on it keeps compiling.
     case cancelled(status: UInt32, operation: String)
     case unsupported(status: UInt32, operation: String)
     case connectionLost(operation: String)

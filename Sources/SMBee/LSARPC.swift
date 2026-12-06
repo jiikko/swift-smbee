@@ -146,8 +146,8 @@ enum LSARPC {
         }
         _ = try reader.readUInt32() // MappedCount
         let status = try reader.readUInt32()
-        guard status == 0 || status == statusSomeNotMapped || status == statusNoneMapped else {
-            throw SMBErrorMapper.map(status: status, operation: "LsarLookupSids")
+        if status != statusSomeNotMapped && status != statusNoneMapped {
+            try SMBErrorMapper.throwIfFailure(status: status, operation: "LsarLookupSids")
         }
         return results
     }

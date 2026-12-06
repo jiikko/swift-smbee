@@ -119,7 +119,29 @@ final class SMBRPCCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         failed.writeUInt32(0)
         failed.writeUInt32(0)
         failed.writeUInt32(0xc000_0022) // STATUS_ACCESS_DENIED
-        XCTAssertThrowsError(try LSARPC.decodeLookupSidsResponse(failed.bytes))
+        XCTAssertThrowsError(try LSARPC.decodeLookupSidsResponse(failed.bytes)) { error in
+            guard case SMBError.accessDenied = error else {
+                return XCTFail("expected accessDenied, got \(error)")
+            }
+        }
+    }
+
+    func testLSARPCStatusCancelledInEitherReplyIsCancellationError() {
+        var policy = Array(repeating: UInt8(0x22), count: 20)
+        policy.append(contentsOf: [0x20, 0x01, 0x00, 0xc0]) // STATUS_CANCELLED
+        XCTAssertThrowsError(try LSARPC.decodePolicyHandleResponse(policy, operation: "LsarOpenPolicy2")) { error in
+            XCTAssertTrue(error is CancellationError, "expected CancellationError, got \(error)")
+        }
+
+        var lookup = NDRWriter()
+        lookup.writeUInt32(0)
+        lookup.writeUInt32(0)
+        lookup.writeUInt32(0)
+        lookup.writeUInt32(0)
+        lookup.writeUInt32(SMB2Status.cancelled)
+        XCTAssertThrowsError(try LSARPC.decodeLookupSidsResponse(lookup.bytes)) { error in
+            XCTAssertTrue(error is CancellationError, "expected CancellationError, got \(error)")
+        }
     }
 
     func testResolvedSIDNameQualifiedNameFallsBackWithoutDomain() {

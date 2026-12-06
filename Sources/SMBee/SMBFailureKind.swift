@@ -17,8 +17,8 @@ package enum SMBFailureKind: Equatable, Sendable {
     case shareUnavailable
     case treeUnavailable
     case cleanupFailed
-    /// `SMBError.cancelled`: STATUS_CANCELLED from the few calls that map the status themselves. Most calls turn
-    /// STATUS_CANCELLED into `CancellationError` (`SMBErrorMapper.throwIfFailure`), which is `.cancellation`.
+    /// `SMBError.cancelled`, which SMBee does not produce. A server's STATUS_CANCELLED becomes `CancellationError`,
+    /// which is `.cancellation`.
     case cancelledStatus
     case authentication
     case notFound

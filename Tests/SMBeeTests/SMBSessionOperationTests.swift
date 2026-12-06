@@ -281,7 +281,8 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
         let inbound = try framed([
             try smb2StatusResponse(status: SMB2Status.fileIsADirectory, command: SMB2Commands.create, messageId: 0, treeId: 0x3344),
             try smb2CreateResponse(fileId: fileId, messageId: 1, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 2, treeId: 0x3344)
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.setInfo, messageId: 2, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 3, treeId: 0x3344)
         ])
         let transport = InMemoryTransport(inbound: inbound)
         let session = SMBSession(
@@ -295,13 +296,14 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
         try await session.deleteNonRecursive(treeId: 0x3344, path: "dir", directory: false)
 
         let requests = try unframed(transport.outbound)
-        XCTAssertEqual(requests.count, 3)
+        XCTAssertEqual(requests.count, 4)
         XCTAssertEqual(try SMB2Header.decode(requests[0]).command, SMB2Commands.create)
         XCTAssertEqual(readUInt32LE(requests[0], at: 104), 0x0000_1040)
         XCTAssertEqual(try SMB2Header.decode(requests[1]).command, SMB2Commands.create)
         XCTAssertEqual(readUInt32LE(requests[1], at: 104), 0x0000_1001)
-        XCTAssertEqual(try SMB2Header.decode(requests[2]).command, SMB2Commands.close)
-        XCTAssertEqual(Array(requests[2][72..<88]), fileId)
+        assertDeletePending(requests[2], fileId: fileId)
+        XCTAssertEqual(try SMB2Header.decode(requests[3]).command, SMB2Commands.close)
+        XCTAssertEqual(Array(requests[3][72..<88]), fileId)
     }
 
     func testCreateForMetadataRetriesAsDirectoryWhenFileIsADirectory() async throws {
@@ -389,7 +391,8 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
             try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 4, treeId: 0x3344),
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 5, treeId: 0x3344),
             try smb2CreateResponse(fileId: deleteRootFileId, messageId: 6, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344)
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.setInfo, messageId: 7, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 8, treeId: 0x3344)
         ])
         let transport = InMemoryTransport(inbound: inbound)
         let session = SMBSession(
@@ -417,6 +420,80 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(try SMB2Header.decode(requests[2]).command, SMB2Commands.create)
         XCTAssertEqual(readUInt32LE(requests[2], at: 104), 0x0020_1001)
         XCTAssertEqual(Array(requests[3][72..<88]), linkFileId)
+    }
+
+    // MARK: - A directory that is not empty (issue 249)
+
+    func testDeleteOfADirectoryThatIsNotEmptyThrowsAndClosesTheHandle() async throws {
+        let tree: UInt32 = 0x3344
+        let fileId = hexBytes("00000000000000000000000000000046")
+        let (session, transport) = try recursiveDeleteSession([
+            try smb2CreateResponse(fileId: fileId, messageId: 0, treeId: tree),
+            try smb2StatusResponse(status: SMB2Status.directoryNotEmpty, command: SMB2Commands.setInfo, messageId: 1, treeId: tree),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 2, treeId: tree)
+        ])
+
+        do {
+            try await session.deleteNonRecursive(treeId: tree, path: "dir", directory: true)
+            XCTFail("expected directoryNotEmpty")
+        } catch let error as SMBError {
+            XCTAssertEqual(error, .directoryNotEmpty(status: SMB2Status.directoryNotEmpty, operation: "SET_INFO disposition"))
+        }
+
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(requests.count, 3)
+        assertDeletePending(requests[1], fileId: fileId)
+        XCTAssertEqual(try SMB2Header.decode(requests[2]).command, SMB2Commands.close)
+        XCTAssertEqual(Array(requests[2][72..<88]), fileId)
+    }
+
+    func testDeleteOfAFileSendsNoDisposition() async throws {
+        let tree: UInt32 = 0x3344
+        let (session, transport) = try recursiveDeleteSession([
+            try smb2CreateResponse(fileId: hexBytes("00000000000000000000000000000047"), messageId: 0, treeId: tree),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 1, treeId: tree)
+        ])
+
+        try await session.deleteNonRecursive(treeId: tree, path: "file.txt", directory: false)
+
+        XCTAssertEqual(try unframed(transport.outbound).map { try SMB2Header.decode($0).command }, [SMB2Commands.create, SMB2Commands.close])
+    }
+
+    /// A child that could not be deleted keeps its parent: the parent is a failure, not a `.delete` action.
+    func testRecursiveDeleteRecordsTheParentOfAChildItCouldNotDelete() async throws {
+        let tree: UInt32 = 0x3344
+        let (session, transport) = try recursiveDeleteSession([
+            try smb2CreateResponse(fileId: hexBytes("00000000000000000000000000000043"), messageId: 0, treeId: tree),
+            try smb2QueryDirectoryResponse(
+                entries: [makeDirectoryEntry(name: "child.txt", isDirectory: false, nextOffset: 0)],
+                messageId: 1, treeId: tree
+            ),
+            try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.create, messageId: 2, treeId: tree),
+            try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 3, treeId: tree),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 4, treeId: tree),
+            try smb2CreateResponse(fileId: hexBytes("00000000000000000000000000000045"), messageId: 5, treeId: tree),
+            try smb2StatusResponse(status: SMB2Status.directoryNotEmpty, command: SMB2Commands.setInfo, messageId: 6, treeId: tree),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: tree)
+        ])
+        let recorder = RecursiveActionRecorder()
+
+        do {
+            try await session.deleteRecursively(treeId: tree, path: "root", directory: true, continueOnError: true) { recorder.append($0) }
+            XCTFail("expected recursiveOperationIncomplete")
+        } catch let SMBError.recursiveOperationIncomplete(failures) {
+            XCTAssertEqual(failures.map(\.path), ["root\\child.txt", "root"])
+            XCTAssertEqual(failures.last?.error, .directoryNotEmpty(status: SMB2Status.directoryNotEmpty, operation: "SET_INFO disposition"))
+        }
+        XCTAssertTrue(recorder.actions.isEmpty)
+        XCTAssertEqual(try unframed(transport.outbound).count, 8)
+    }
+
+    /// SET_INFO FILE_DISPOSITION_INFORMATION (class 13) with DeletePending = 1 on `fileId`.
+    private func assertDeletePending(_ request: [UInt8], fileId: [UInt8], file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(try SMB2Header.decode(request).command, SMB2Commands.setInfo, file: file, line: line)
+        XCTAssertEqual(request[67], 13, "FileDispositionInformation", file: file, line: line)
+        XCTAssertEqual(Array(request[80..<96]), fileId, file: file, line: line)
+        XCTAssertEqual(request[96], 1, "DeletePending", file: file, line: line)
     }
 
     // MARK: - The kind of the recursive delete target (issue 158)
@@ -453,7 +530,8 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
             try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 5, treeId: tree),
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: tree),
             try smb2CreateResponse(fileId: hexBytes("00000000000000000000000000000045"), messageId: 7, treeId: tree),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 8, treeId: tree)
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.setInfo, messageId: 8, treeId: tree),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 9, treeId: tree)
         ])
         let recorder = RecursiveActionRecorder()
 

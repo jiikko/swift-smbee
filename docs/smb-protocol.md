@@ -62,7 +62,7 @@ TCP connect :445
 
 1. **probe**: TCP + NEGOTIATE + 応答 parse → 交渉された dialect / signing / cipher / preauth hash を表示
 2. **read**: SESSION_SETUP(NTLMv2) → TREE_CONNECT → CREATE → QUERY_DIRECTORY(list) / QUERY_INFO(stat) / READ(range)
-3. **write**: CREATE(disposition) + WRITE / mkdir(CREATE dir) / rename(SET_INFO FileRenameInformation) / delete(SET_INFO FileDispositionInformation)
+3. **write**: CREATE(disposition) + WRITE / mkdir(CREATE dir) / rename(SET_INFO FileRenameInformation) / delete(CREATE の delete-on-close + CLOSE。directory は間に SET_INFO FileDispositionInformation を挟み、空でない directory の `STATUS_DIRECTORY_NOT_EMPTY` を受け取る。issue 249)
 
 ### SMB URL / path handling
 

@@ -18,12 +18,27 @@ extension SMBSession {
 
     func deleteNonRecursive(treeId: UInt32, path: String, directory: Bool) async throws {
         do {
-            let fileId = try await create(treeId: treeId, request: .delete(path: path, directory: directory))
-            try await closeCreatedHandle(treeId: treeId, fileId: fileId)
+            try await deleteOnClose(treeId: treeId, path: path, directory: directory)
         } catch SMBError.fileIsADirectory where !directory {
-            let fileId = try await create(treeId: treeId, request: .delete(path: path, directory: true))
-            try await closeCreatedHandle(treeId: treeId, fileId: fileId)
+            try await deleteOnClose(treeId: treeId, path: path, directory: true)
         }
+    }
+
+    /// A directory also gets the delete disposition before the close: Samba grants a delete-on-close open of a non-empty
+    /// directory and closes it with success without deleting, while the disposition answers `STATUS_DIRECTORY_NOT_EMPTY`
+    /// (issue 249, measured on Ubuntu 24.04's Samba with SMB 3.0.2 and 3.1.1). A file needs no disposition, so its delete
+    /// stays at CREATE and CLOSE.
+    func deleteOnClose(treeId: UInt32, path: String, directory: Bool) async throws {
+        let fileId = try await create(treeId: treeId, request: .delete(path: path, directory: directory))
+        if directory {
+            do {
+                try await setDeletePending(treeId: treeId, fileId: fileId)
+            } catch {
+                await bestEffortClose(treeId: treeId, fileId: fileId)
+                throw error
+            }
+        }
+        try await closeCreatedHandle(treeId: treeId, fileId: fileId)
     }
 
     func renamePath(treeId: UInt32, fromPath: String, toPath: String, overwrite: Bool) async throws {
@@ -412,8 +427,7 @@ extension SMBSession {
             if dryRun {
                 await invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .delete, path: path))
             } else {
-                let fileId = try await create(treeId: treeId, request: .delete(path: path, directory: asDirectory))
-                try await closeCreatedHandle(treeId: treeId, fileId: fileId)
+                try await deleteOnClose(treeId: treeId, path: path, directory: asDirectory)
                 await invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .delete, path: path))
             }
         }

@@ -969,6 +969,36 @@ final class SMBeeE2ETests: SMBeeTestCase {
         await session.close()
     }
 
+    /// Samba grants a delete-on-close open of a directory that is not empty and closes it with success without deleting it;
+    /// the delete disposition is what reports DIRECTORY_NOT_EMPTY (issue 249).
+    func testDeleteWithoutRecursionRefusesADirectoryThatIsNotEmpty() async throws {
+        let target = try requireE2EProfile("smb302-encrypted-required", "smb311-signing-required")
+        let session = try await SMBee.connect(host: target.host, port: target.port, credential: target.credential, share: target.share)
+        let root = "smbee-e2e-delete-not-empty-\(UUID().uuidString)"
+        try await session.makeDirectory(path: root)
+        try await session.makeDirectory(path: "\(root)\\sub")
+        try await session.upload(path: "\(root)\\sub\\child.txt", data: Array("child\n".utf8))
+        try await session.makeDirectory(path: "\(root)\\empty")
+
+        for (label, path, directory) in [("as a directory", root, true), ("as a file", root, false), ("a nested one", "\(root)\\sub", true)] {
+            do {
+                try await session.delete(path: path, directory: directory)
+                XCTFail("expected directoryNotEmpty deleting \(label)")
+            } catch SMBError.directoryNotEmpty {}
+        }
+        let kept = try await session.stat(path: "\(root)\\sub\\child.txt")
+        XCTAssertEqual(kept.size, 6)
+
+        try await session.delete(path: "\(root)\\empty", directory: true)
+        do {
+            _ = try await session.stat(path: "\(root)\\empty")
+            XCTFail("expected the empty directory to be gone")
+        } catch SMBError.notFound {}
+
+        try await session.delete(path: root, recursive: true)
+        await session.close()
+    }
+
     /// Before issue 159 an overwriting copy onto the same file (or onto a name that Samba matches case-insensitively)
     /// truncated the source to zero length and then failed with "short SMB copy".
     func testOverwritingCopyOntoTheSourceIsRefusedAndKeepsTheSource() async throws {

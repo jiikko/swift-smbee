@@ -97,6 +97,22 @@ SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" cat "${SMB_URL}/${SMBEE_E2E_SMO
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" rm "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/moved.txt"
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mkdir "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/empty-dir"
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" rm --directory "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/empty-dir"
+stat_rc=0
+SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" stat "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/empty-dir" >/dev/null || stat_rc=$?
+if [ "${stat_rc}" -ne 4 ]; then
+  echo "stat of the deleted empty-dir exited ${stat_rc}, expected 4 (not found)" >&2
+  exit 1
+fi
+SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mkdir "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/full-dir"
+SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" put "${local_dir}/file.txt" "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/full-dir/kept.txt"
+rm_rc=0
+SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" rm --directory "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/full-dir" || rm_rc=$?
+if [ "${rm_rc}" -ne 1 ]; then
+  echo "rm --directory of a directory that is not empty exited ${rm_rc}, expected 1 (directoryNotEmpty)" >&2
+  exit 1
+fi
+SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" cat "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/full-dir/kept.txt" | cmp "${local_dir}/file.txt" -
+SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" rm --recursive "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/full-dir"
 watch_output="${local_dir}/watch.jsonl"
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" watch --json "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}" > "${watch_output}" &
 watch_pid="$!"

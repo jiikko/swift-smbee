@@ -1,7 +1,7 @@
 # 191 bug: 接続前の失敗が接続の断として再試行され、原因 (errno・名前解決の結果) が捨てられる
 
 起票日: 2026-12-05
-関連: [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [124](done/124-bug-one-shot-api-has-no-request-timeout.md), [188](done/188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [148](148-bug-nwconnection-transport-errors-bypass-connection-loss-classification.md), [195](195-chore-error-handling-audit-low-findings-and-rejections.md)
+関連: [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [124](124-bug-one-shot-api-has-no-request-timeout.md), [188](188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [148](../148-bug-nwconnection-transport-errors-bypass-connection-loss-classification.md), [195](../195-chore-error-handling-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -146,6 +146,10 @@ getaddrinfo の差し込み口の関数から close() を呼んでも lock を�
 決定的)。採ったもの: ループの後の close の検査のテスト / TransportBox を weak に / socket() の失敗のテストに解放の数の assert /
 getAddressInfo の doc に「0 以外を返すなら result を nil のまま」。記録だけ: 2 候補の fake は同じ node なので候補の順は見ていない
 (順は主張に含めない)。
+- push の後 (2026-12-06): 5348b76 の CI は swiftlint-analyze だけが落ちた。`SMBConnectFailure.swift` の `import Foundation` と `import Darwin` を
+  unused_import と報告した (このファイルが libc から使うのは errno の定数だけ)。45db9ac (fix(lint): errno から reason を決める init を
+  POSIXSocketTransport へ移し、SMBConnectFailure.swift の import を外す) で直した。analyze はこの Mac では動かない (XCTest と
+  sourcekitdInProc が無い)。`bin/ci/verify-agent-push 45db9ac…` は rc=0 (Test・E2E・Performance・Issues が成功)
 
 ## 残り
 

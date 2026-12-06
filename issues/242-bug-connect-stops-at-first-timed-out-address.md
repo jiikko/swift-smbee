@@ -20,7 +20,7 @@ if isConnectionTerminal() { throw SMBTransportError.connectionClosed }
 if case SMBTransportError.timedOut = error { throw error }
 ```
 
-全部の宛先が失敗すると、ループの後で `SMBTransportError.socketFailure("connect failed")` を throw する (宛先ごとの原因を捨てる点は [191](191-bug-connect-failures-retried-as-connection-loss-and-cause-discarded.md) が扱う)。
+全部の宛先が失敗すると、ループの後で `SMBTransportError.socketFailure("connect failed")` を throw する (宛先ごとの原因を捨てる点は [191](done/191-bug-connect-failures-retried-as-connection-loss-and-cause-discarded.md) が扱う)。
 
 ### 発火条件
 
@@ -50,10 +50,15 @@ timeout を指定したときの上限は宛先ごとに掛かる (`connectSocke
 
 - `Sources/SMBee/POSIXSocketTransport.swift` (`connectBlocking`・`connectInstalledCandidate`・`POSIXSocketSyscalls`)
 - `Sources/SMBee/NWConnectionTransport.swift`、`Sources/SMBee/SMBee.docc/TransportRequirements.md`
-- [191](191-bug-connect-failures-retried-as-connection-loss-and-cause-discarded.md)
+- [191](done/191-bug-connect-failures-retried-as-connection-loss-and-cause-discarded.md)
 
 ## 進捗
 
 - [x] timedOut の throw を入れた commit を読む (b87495a。意図の記述なし)
 - [ ] 解決の差し替え口を足し、赤いテストを書く
 - [ ] deadline と error の規則を決めて直す
+- 191 で継続 (2026-12-06): 宛先ごとの失敗を集める形と、getaddrinfo の差し込み口 (`POSIXSocketSyscalls` の `getAddressInfo` / `freeAddressInfo`。テストは
+  `SMBConnectFailureTests` の `FakeAddressList` で複数の宛先を作る) が入った。上の対応方針 3 の口はこれで足りる。時間切れで残りの宛先を試さない挙動は 191 では変えず、
+  `connectError(failures, stoppedByTimeout: true)` で `connectFailed(.timedOut)` を返す (`testPOSIXConnectStopsAtTheFirstAddressThatTimesOut` がこの挙動を固定している)。
+  ここで次の宛先へ進むようにするなら、そのテストを書き換え、全部の宛先が失敗したときの規則 (今は refused > unreachable > notPermitted > localResources > other、
+  時間切れで止まったら timedOut) で、時間切れを含む組をどう要約するかを決め直す

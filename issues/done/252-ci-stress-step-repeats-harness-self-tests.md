@@ -5,7 +5,7 @@
 ## 概要
 
 `.github/workflows/test.yml` の job build-test の step「Cancel and teardown bounded stress」は
-`swift test --skip SMBeeE2ETests --filter 'KeepAlive|Cancel'` を 20 回回す（[done/051](done/051-ci-cancel-teardown-interleaving-soak.md) で入れた。
+`swift test --skip SMBeeE2ETests --filter 'KeepAlive|Cancel'` を 20 回回す（[done/051](051-ci-cancel-teardown-interleaving-soak.md) で入れた。
 狙いは遅い runner でだけ出る製品の cancel × teardown の interleaving）。
 filter はテスト名の部分一致なので、テスト基盤そのものを確かめるテストも名前に `Cancel` を含むと選ばれる。
 fake と基盤だけを通るテストは製品の interleaving を試さないので、繰り返しても検出は増えず、時間だけが増える。
@@ -28,7 +28,7 @@ build-test のログを step の境界（`Run for i in $(seq 1 20)` の行）で
 - 基盤の自己テストのクラス名を `SMBTest…Tests` に揃え、stress の step で `--skip '\.SMBTest[A-Za-z0-9]*Tests/'` として名前の規約で外す。
   クラスを列挙しないので、規約どおりに名付けた基盤のテストは今後も自動で外れる
 - 規約から外れていた `SMBHangWatchdogWiringTests` を `SMBTestHangWatchdogWiringTests` に改名する（今は filter に当たらないが、規約を例外の無い形にする）。
-  開いている [013](013-linux-ci-intermittent-hang.md) の、実装をわざと壊して確かめた結果の表には旧名が残る（その時点の記録なので書き換えない）
+  開いている [013](../013-linux-ci-intermittent-hang.md) の、実装をわざと壊して確かめた結果の表には旧名が残る（その時点の記録なので書き換えない）
 - 本物の `SMBSession` を通る `testCancellingBlockedSendDoesNotCancelSharedSessionSendTask`（48acbba の issue 062 の修正の回帰テスト。fd605c4 で `SMBTestTransportTests` へ移っていた）は
   `SMBCancellationCorrelationTests` へ移し、stress に残す
 - 規約（`SMBTest…Tests` には製品を通るテストを置かない）は `docs/testing.md` の Tier 1 に書く。機械の検査は無い
@@ -53,7 +53,7 @@ build-test のログを step の境界（`Run for i in $(seq 1 20)` の行）で
 
 ## 範囲外
 
-- stress の各回が実行の件数を見ない（filter に当たるテストが 0 件でも、skip が当たりすぎても緑になる）点は [200](200-chore-false-green-audit-low-findings-and-rejections.md) の記録 3
+- stress の各回が実行の件数を見ない（filter に当たるテストが 0 件でも、skip が当たりすぎても緑になる）点は [200](../200-chore-false-green-audit-low-findings-and-rejections.md) の記録 3
 
 ## 関連ファイル
 
@@ -69,4 +69,9 @@ build-test のログを step の境界（`Run for i in $(seq 1 20)` の行）で
 - [ ] ~~ローカルで stress の 1 回分を流す~~ → できなかった（2026-12-06）。build の SwiftLint plugin が `Loading sourcekitdInProc.framework/Versions/A/sourcekitdInProc failed` で落ちる。
   変更していないファイル（`SMBRequestCodecTests.swift`）に `swiftlint lint --no-cache` を当てても同じように落ちるので、この変更とは関係ない
   （SwiftLint 0.65.0・Command Line Tools 27.0・Xcode なし）。`TOOLCHAIN_DIR=/Library/Developer/CommandLineTools` で lint は通るが、今度はコンパイルが `XCTest` を解決できない
-- [ ] push 後の CI の build-test で、stress の各回が実行 103 件・`SMBTest…Tests` 0 件・`SMBCancellationCorrelationTests.testCancellingBlockedSendDoesNotCancelSharedSessionSendTask` が passed であることを確かめる
+- [x] push 後の CI で確かめた（commit「ci: cancel/teardown の stress の step でテスト基盤の自己テストを繰り返さない (issue 252)」、`bin/ci/verify-agent-push` rc=0、Test の run 47589738388 の job build-test）
+  - stress の 20 回すべてで `Executed 103 tests`（各回 2 行で計 40 行）
+  - `SMBTest…Tests` の Test Case は 0 件
+  - `SMBCancellationCorrelationTests.testCancellingBlockedSendDoesNotCancelSharedSessionSendTask` は 20 回 passed
+  - テストケースの所要の累計は 69.4 → 54.9 秒、step の通しは約 111 → 約 100 秒（step の最初の行から最後の `Executed` の行まで）。
+    run はそれぞれ 1 回ずつで、runner の揺れを含む

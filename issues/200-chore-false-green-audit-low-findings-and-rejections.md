@@ -60,6 +60,7 @@ false-green 監査 (forge Minimum+。2026-12-05。調査 3 体 + 相互の反証
 
 - filter に当たるテストが 0 件でも `swift test` は 0 で終わり、20 回とも成功する。テストの名前を揃えて変える改名で起きる
 - 今は run 47359119182 の job build-test で、各回 `Executed 101 tests, with 2 tests skipped` (反証レビューがログで確かめた)
+- [252](done/252-ci-stress-step-repeats-harness-self-tests.md) で `--skip '\.SMBTest[A-Za-z0-9]*Tests/'` を足し、各回 `Executed 103 tests` になった (run 47589738388)。skip が当たりすぎても緑になる点も、この記録の直し方 (件数の下限) で見る
 - 直すなら: 各回の出力をファイルに落とし、`Executed N tests` の N が下限以上であることを確かめる。同じ workflow の `bin/ci/check-xctest-durations` は 0 件のとき rc=2 で落ちるので、それを通す形でもよい
 
 ## 外した候補 (発見に数えなかったもの)

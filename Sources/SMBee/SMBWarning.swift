@@ -35,7 +35,8 @@ enum SMBWarningReason: String, CaseIterable, Sendable {
 }
 
 /// Receives ``SMBWarning`` values. SMBee calls it synchronously from whatever thread the failure is noticed on, possibly
-/// several at once, so keep it short and thread-safe.
+/// several at once and possibly from a task's cancellation handler, so keep it short and thread-safe, and do not wait in
+/// it for an SMBee call or a task to finish.
 public typealias SMBWarningHandler = @Sendable (SMBWarning) -> Void
 
 /// The handler that ``SMBClient/withWarningHandler(_:isolation:operation:)`` sets for the sessions built inside it.

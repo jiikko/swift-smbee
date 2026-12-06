@@ -287,9 +287,11 @@ final class POSIXSocketTransportConnectAndSendTests: SMBeeTestCase, SMBeeTestHel
     }
 
     func testPOSIXConnectContinuesWhenTCPNoDelayFails() async throws {
-        let cases: [(name: String, errno: Int32)] = [
-            ("EINVAL", EINVAL),
-            ("EAGAIN", EAGAIN)
+        // EINVAL is what Darwin returns for a socket that is shut down or that the peer reset: not reported.
+        let cases: [(name: String, errno: Int32, warns: Bool)] = [
+            ("EINVAL", EINVAL, false),
+            ("EAGAIN", EAGAIN, true),
+            ("ENOPROTOOPT", ENOPROTOOPT, true)
         ]
 
         for testCase in cases {
@@ -314,7 +316,9 @@ final class POSIXSocketTransportConnectAndSendTests: SMBeeTestCase, SMBeeTestHel
             }
             XCTAssertEqual(
                 recorder.warnings,
-                [SMBWarning(reason: "socket_option_failed", message: "option=TCP_NODELAY errno=\(testCase.errno)")],
+                testCase.warns
+                    ? [SMBWarning(reason: "socket_option_failed", message: "option=TCP_NODELAY errno=\(testCase.errno)")]
+                    : [],
                 testCase.name
             )
             XCTAssertEqual(fake.failedSocketOptionCount, 1, testCase.name)

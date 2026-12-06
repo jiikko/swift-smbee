@@ -42,6 +42,45 @@ final class SMBTransportWarningTests: SMBeeTestCase {
         }
     }
 
+    /// `ENOTSOCK` from `shutdown`: the descriptor now names something that is not a socket, reused after a close elsewhere.
+    func testAShutdownOfADescriptorReusedForAnotherFileWarnsOnce() async {
+        let lifecycle = POSIXLifecycleRecorder(shutdownErrno: ENOTSOCK)
+        let transport = openTransport(lifecycle)
+        let recorder = WarningRecorder()
+        transport.installWarningSink { recorder.record(SMBWarning(reason: $0.rawValue, message: $1)) }
+
+        transport.close()
+        await lifecycle.waitForClose()
+
+        XCTAssertEqual(recorder.warnings, [SMBWarning(reason: "socket_close_failed", message: "call=shutdown errno=\(ENOTSOCK)")])
+    }
+
+    func testTheLiveShutdownAndCloseReturnTheirErrno() {
+        var descriptors: [Int32] = [-1, -1]
+        XCTAssertEqual(pipe(&descriptors), 0)
+
+        XCTAssertEqual(POSIXSocketTransport.liveShutdown(descriptors[0]), ENOTSOCK)
+        XCTAssertEqual(POSIXSocketTransport.liveClose(descriptors[0]), 0)
+        XCTAssertEqual(POSIXSocketTransport.liveClose(descriptors[1]), 0)
+        XCTAssertEqual(POSIXSocketTransport.liveClose(descriptors[1]), EBADF)
+    }
+
+    /// The handler may call back into the transport; it runs with no transport lock held.
+    func testAHandlerThatCallsBackIntoTheTransportDoesNotDeadlock() {
+        let lifecycle = POSIXLifecycleRecorder(shutdownErrno: EBADF)
+        let transport = openTransport(lifecycle)
+        let handlerReturned = DispatchSemaphore(value: 0)
+        transport.installWarningSink { _, _ in
+            transport.installWarningSink { _, _ in }
+            transport.close()
+            handlerReturned.signal()
+        }
+
+        DispatchQueue.global().async { transport.close() }
+
+        XCTAssertEqual(handlerReturned.wait(timeout: .now() + 10), .success, "the handler ran while the transport held its lock")
+    }
+
     func testACloseOfADescriptorClosedElsewhereWarnsWhenItsShutdownSucceeded() async {
         let lifecycle = POSIXLifecycleRecorder(closeErrno: EBADF)
         let transport = openTransport(lifecycle)
@@ -78,12 +117,31 @@ final class SMBTransportWarningTests: SMBeeTestCase {
         await lifecycle.waitForClose()
 
         XCTAssertEqual(first.warnings.map(\.reason), ["socket_close_failed"])
-        XCTAssertTrue(
-            first.warnings.first?.message.hasPrefix("socket_close_failed session=") == true,
-            "\(first.warnings)"
-        )
+        let message = first.warnings.first?.message ?? ""
+        XCTAssertTrue(message.hasPrefix("socket_close_failed session="), message)
+        XCTAssertTrue(message.hasSuffix(" call=shutdown errno=\(EBADF)"), message)
         XCTAssertEqual(second.warnings, [])
         withExtendedLifetime((firstSession, secondSession)) {}
+    }
+
+    /// A session that is let go without `close()` closes its transport in `deinit`; that close still reports.
+    func testTheCloseOfASessionThatIsGoneStillReportsToItsHandler() async {
+        let lifecycle = POSIXLifecycleRecorder(shutdownErrno: EBADF)
+        let transport = openTransport(lifecycle)
+        let recorder = WarningRecorder()
+        var session: SMBSession? = SMBSession(
+            host: "server",
+            port: 445,
+            credential: .anonymous,
+            transport: transport,
+            warningHandler: recorder.record
+        )
+        XCTAssertNotNil(session)
+
+        session = nil
+        await lifecycle.waitForClose()
+
+        XCTAssertEqual(recorder.warnings.map(\.reason), ["socket_close_failed"])
     }
 
     private func openTransport(_ lifecycle: POSIXLifecycleRecorder) -> POSIXSocketTransport {

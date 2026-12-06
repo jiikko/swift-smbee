@@ -711,7 +711,9 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
             &enabled,
             length
         )
-        guard result.value != 0 else { return }
+        // Darwin refuses the option with EINVAL once the socket is shut down (a cancellation or close() racing the
+        // connect) or the peer reset it, which the operation reports itself (measured on macOS 27.0.1, 2026-12-07).
+        guard result.value != 0, result.errno != EINVAL else { return }
         // The connection still works, only without TCP_NODELAY. Each connect candidate tries it.
         warn(.socketOptionFailed, "option=TCP_NODELAY errno=\(result.errno)")
     }

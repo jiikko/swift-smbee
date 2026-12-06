@@ -533,9 +533,17 @@ actor SMBSession {
         self.debugLogger = debugLogger
         self.warningHandler = warningHandler
         // The transport is built before its session (`makeTransport`), so it learns where to report here. A wrapped or a
-        // caller's own transport reports nothing (issue 253).
-        (transport as? POSIXSocketTransport)?.installWarningSink { [weak self] reason, detail in
-            self?.warn(reason, detail)
+        // caller's own transport reports nothing (issue 253). The sink holds the session's values, not the session: the
+        // transport may close after the session is gone (its `deinit` closes it), and that close still reports.
+        (transport as? POSIXSocketTransport)?.installWarningSink { reason, detail in
+            Self.emitWarning(
+                reason,
+                detail,
+                error: nil,
+                sessionId: diagnosticSessionId,
+                handler: warningHandler,
+                logger: debugLogger
+            )
         }
     }
 
@@ -8161,11 +8169,29 @@ actor SMBSession {
     /// Reports a failure that the session absorbed (issue 187). `detail` is `key=value` pairs; this adds the session ID
     /// and `error`. Also written to the debug and perf logs, so `SMBEE_DEBUG` / `SMBEE_PERF=1` show it without a handler.
     nonisolated func warn(_ reason: SMBWarningReason, _ detail: String = "", error: Error? = nil) {
-        var message = "\(reason.rawValue) session=\(diagnosticSessionId)"
+        Self.emitWarning(
+            reason,
+            detail,
+            error: error,
+            sessionId: diagnosticSessionId,
+            handler: warningHandler,
+            logger: debugLogger
+        )
+    }
+
+    private static func emitWarning(
+        _ reason: SMBWarningReason,
+        _ detail: String,
+        error: Error?,
+        sessionId: String,
+        handler: SMBWarningHandler?,
+        logger: SMBSessionDebugLogger
+    ) {
+        var message = "\(reason.rawValue) session=\(sessionId)"
         if !detail.isEmpty { message += " \(detail)" }
-        if let error { message += " error=\(Self.diagnosticError(error))" }
-        warningHandler?(SMBWarning(reason: reason.rawValue, message: message))
-        debugLogger.line("[warn] \(message)")
+        if let error { message += " error=\(diagnosticError(error))" }
+        handler?(SMBWarning(reason: reason.rawValue, message: message))
+        logger.line("[warn] \(message)")
         if SMBPerfLog.effectiveIsEnabled {
             SMBPerfLog.line("[warn] \(message)")
         }

@@ -135,10 +135,12 @@ fails and moving the previous contents back fails too, the download throws the f
 Those of the one-shot `download` and `downloadDirectory` come after their session is closed, so they name no session.
 
 The socket transport that SMBee builds (``POSIXSocketTransport``) reports to its session: `socket_option_failed` when
-setting `TCP_NODELAY` fails (the connection goes on without it; each connect candidate tries it),
+setting `TCP_NODELAY` fails (the connection goes on without it; each connect candidate tries it; not for `EINVAL`, which
+Darwin returns for a socket that is shut down or that the peer reset),
 `socket_close_failed` once per transport when `shutdown` or `close` finds the socket closed by someone else (`EBADF`,
 or `ENOTSOCK` from `shutdown`; the errors a peer that went away causes are not reported), and
 `transport_invariant_broken` once per transport when its descriptor bookkeeping finds a descriptor it does not know. A
-transport that wraps it, or a caller's own transport, reports nothing.
+transport that wraps it, a caller's own transport, and one that no session took (as ``SMBProbe`` builds) report
+nothing.
 
 `smbcli` prints each warning to stderr as a `Warning:` line.

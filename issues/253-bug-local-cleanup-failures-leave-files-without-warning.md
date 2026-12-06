@@ -112,6 +112,43 @@ watch の自動再接続の試行ごとの失敗が残らない件は 189 (試�
     失敗の多くは接続の終わりで、報告しても close の警告と重なる。理由は `withTree` のコメントに書いた
   - `SMBClientSession.close` が body の実行中に走る経路のテストは足していない。`close()` で warn にする退行は
     `testClosingTheTreeInsideTheWithTreeBodyReportsTheCleanupFailureOnce` が捕まえるが、`closeIfMatching` で warn にする退行を捕まえるテストは無い
+- [x] 1: 「fix(local): download が消せずに残した一時ファイル・staging・backup を local_cleanup_failed で知らせる (issue 253)」と
+  「fix(local): 取り消しで消せなかった一時ファイルを close の後にもう一度消し、そのときだけ警告する (issue 253)」
+  - 変異 (Linux の container、`mutate-verify`) で赤を確かめた: 取り消しで install 中のファイルも消す・報告を lock の中へ移す・lstat を外す・
+    宛先の名前ごと出す・戻しの失敗を報告しない・session の download に `defer` の削除を戻す (6 本、想定したテストで赤)。
+    修正の分は 2 周目の節に書く
+  - 反証レビュー (opus 1 体、36a7d3b): P1 なし。採った指摘は 2 つ目の commit の message に書いた
+    (取り消しの削除が失敗した後に消し直さない回帰 (P2)・lstat の errno・session の handler と task-local の区別・`smbee-` を含む宛先・Linux の配線・one-shot の警告の形・コメントの誤り)
+  - 採らなかった指摘 (範囲外。前からある形):
+    - atomic な `downloadDirectory` の staging は取り消しの時点では消さず、catch (transport の後片付けの後) で消す。smbcli が Ctrl-C から 5 秒で終わると、staging は警告なしで残る
+    - macOS の `replaceItemAt` が失敗して元の宛先を一時の場所に残す形 (`NSFileOriginalItemLocationKey`) は `local_restore_failed` の対象外。DocC は戻しの警告を Linux に限って書いている。macOS の実際の挙動は未確認
+    - atomic で staging の中の一時ファイルも staging も消せないとき、警告が 2 件出る (名前はそれぞれ違うので、別の残骸として読める)
+  - 1 周目の修正 (61c32af) の変異 5 本 (取り消しの失敗を消し直さない・前から名前を探す・handler を報告の時点で読む・Linux の配線に何もしない cleanup・
+    session の download を one-shot の cleanup に替える) は、どれも想定したテストで赤
+  - 2 周目の反証レビュー (opus 1 体、61c32af): 本番の挙動を壊す順序は見つからなかった。テストの素通り 2 件 (P2) と文書のずれを
+    「test(local): 開いたファイルの削除を断る FS を模して、close の後の消し直しと取り消した install を固定する (issue 253)」で直した。
+    1 周目の commit に書いた「lstat の判定はテストできない」は誤りで、ELOOP と ENOTDIR で固定した
+  - 取り消しの削除が失敗した後、error の経路が走る前にプロセスが終わると警告なしで残る (`SMBDownloadTemporaryFileRemoval` のコメントと DocC に書いた)
+  - 採らなかった: download の途中で宛先の親ディレクトリを移すと、移した先の一時ファイルは警告なしで残る (path で lstat するので ENOENT になる)。
+    前からある形で、利用者が自分で移したディレクトリの取りこぼし
+- [x] 2: 「fix(transport): POSIXSocketTransport が捨てていた失敗を、その session の警告として知らせる (issue 253)」と
+  「fix(transport): Darwin の EINVAL で TCP_NODELAY の警告を出さず、session が消えた後の close の警告も届ける (issue 253)」
+  - 変異 4 本 (errno を絞らない・1 回の印を外す・sink を後から上書きする・TCP_NODELAY の警告を消す) は、どれも想定したテストで赤
+  - 反証レビュー (opus 1 体、b478d00): lock の中から sink を呼ぶ経路と、印を付けて報告しない経路は無かった。採った指摘は 2 つ目の commit の message に書いた。
+    Darwin の `setsockopt(TCP_NODELAY)` は自分の shutdown の後と相手の RST の後に EINVAL を返す (macOS 27.0.1 で 2026-12-07 に実測。
+    loopback の TCP、相手の FIN の後は成功)。これを数えないことにした。ECONNRESET は観測していないので足していない
+  - 報告するのは「知らない descriptor」の 4 か所 (release_unknown_lease・finish_unknown_candidate・terminal_unknown_descriptor・shutdown_unknown_descriptor)。
+    「決めたこと」の「lease の不変条件の破れ」より狭い。`assert(record.leaseCount > 0)` (release と finish) と `assert(record.shutdownRequired)` は release ビルドでは黙ったまま
+  - 採らなかった:
+    - session を通らない transport (`SMBProbe` が作るもの) は何も報告しない。以前は `SMBEE_DEBUG` のとき TCP_NODELAY の失敗を stderr に出していた。DocC に書いた
+    - `connectBlocking` の `installConnectingDescriptor` が失敗する枝のテストは無い (起きる頻度が低い)
+    - shutdown が EBADF / ENOTSOCK を返した fd も直後に close する (前からある形)。再利用された他人の fd を閉じうる。今は警告で気づけるようになった。直すなら別の issue
+- 3 周目の反証レビュー (opus 1 体、0231384 と 6eed686): P1・P2 は無く、P3 だけ。
+  「docs(warning): handler が session の deinit から呼ばれることを書き、transport の警告のテストの待ちに上限を付ける (issue 253)」で直した
+  (handler が手放した session の deinit から呼ばれること・待ちの上限・fd 番号の再利用・doc のずれ)
+  - 2 周目の修正の変異 (Linux の container): close の前に消し直す・取り消しの削除が断られた後に install へ進む・lstat の失敗を全部「無い」と読む・ENOTDIR を外す・
+    TCP_NODELAY の EINVAL も報告する・sink を `[weak self]` に戻す・sink を lock の中で呼ぶ・live の close が 0 を返す・shutdown の ENOTSOCK を外す
+  - 採らなかった: handler の再入のテストは shutdown の失敗の経路だけを通る。どの経路も同じ private の `warn` を通るので、`warn` を lock の中に入れる退行は捕まえる
 
 ## 反証レビュー (2026-12-06、opus の read-only サブエージェント 1 体)
 

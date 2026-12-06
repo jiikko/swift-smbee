@@ -296,7 +296,9 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
         try await session.deleteNonRecursive(treeId: 0x3344, path: "dir", directory: false)
 
         let requests = try unframed(transport.outbound)
-        XCTAssertEqual(requests.count, 4)
+        guard requests.count == 4 else {
+            return XCTFail("expected CREATE, CREATE, SET_INFO and CLOSE, sent \(try requests.map { try SMB2Header.decode($0).command })")
+        }
         XCTAssertEqual(try SMB2Header.decode(requests[0]).command, SMB2Commands.create)
         XCTAssertEqual(readUInt32LE(requests[0], at: 104), 0x0000_1040)
         XCTAssertEqual(try SMB2Header.decode(requests[1]).command, SMB2Commands.create)
@@ -441,7 +443,9 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
         }
 
         let requests = try unframed(transport.outbound)
-        XCTAssertEqual(requests.count, 3)
+        guard requests.count == 3 else {
+            return XCTFail("expected CREATE, SET_INFO and CLOSE, sent \(try requests.map { try SMB2Header.decode($0).command })")
+        }
         assertDeletePending(requests[1], fileId: fileId)
         XCTAssertEqual(try SMB2Header.decode(requests[2]).command, SMB2Commands.close)
         XCTAssertEqual(Array(requests[2][72..<88]), fileId)

@@ -43,6 +43,7 @@ jobs:
               SMBeeE2ETests.testAllocatedRangesReturnsEveryRangeOfAHeavilyFragmentedFile
               SMBeeE2ETests.testSparseFileZeroRangeAndAllocatedRanges
               SMBeeE2ETests.testRecursiveDeleteTakesTheTargetKindFromTheServer
+              SMBeeE2ETests.testDeleteWithoutRecursionRefusesADirectoryThatIsNotEmpty
               SMBeeE2ETests.testOverwritingCopyOntoTheSourceIsRefusedAndKeepsTheSource
               SMBeeE2ETests.testCopyIntoAnAncestorIsRefusedWhenTheSourceContainsItsOwnNameAndKeepsTheSource
           # Keep full 3.1.1 coverage in samba-compat.yml, but gate PR/push on an

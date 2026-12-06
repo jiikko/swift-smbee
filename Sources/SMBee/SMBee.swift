@@ -1614,7 +1614,8 @@ public enum SMBee {
     ///   A dry run opens `path` read-only to plan its contents, so it throws ``SMBError/notFound(status:operation:)`` for a missing
     ///   path, and it can throw an open error such as ``SMBError/accessDenied(status:operation:)``. A symbolic link at `path`
     ///   that the server follows is deleted as what it points to.
-///   Without `recursive`, a directory that is not empty throws ``SMBError/directoryNotEmpty(status:operation:)`` and stays as it was.
+    ///   Without `recursive`, a directory that is not empty throws ``SMBError/directoryNotEmpty(status:operation:)`` and stays
+    ///   as it was. A dry run without `recursive` sends nothing, so it reports such a directory as deleted.
     public static func delete(
         host: String,
         port: UInt16 = 445,
@@ -1652,7 +1653,8 @@ public enum SMBee {
     ///   A dry run opens `path` read-only to plan its contents, so it throws ``SMBError/notFound(status:operation:)`` for a missing
     ///   path, and it can throw an open error such as ``SMBError/accessDenied(status:operation:)``. A symbolic link at `path`
     ///   that the server follows is deleted as what it points to.
-///   Without `recursive`, a directory that is not empty throws ``SMBError/directoryNotEmpty(status:operation:)`` and stays as it was.
+    ///   Without `recursive`, a directory that is not empty throws ``SMBError/directoryNotEmpty(status:operation:)`` and stays
+    ///   as it was. A dry run without `recursive` sends nothing, so it reports such a directory as deleted.
     public static func delete(
         host: String,
         port: UInt16 = 445,
@@ -1685,7 +1687,8 @@ public enum SMBee {
     ///   A dry run opens `path` read-only to plan its contents, so it throws ``SMBError/notFound(status:operation:)`` for a missing
     ///   path, and it can throw an open error such as ``SMBError/accessDenied(status:operation:)``. A symbolic link at `path`
     ///   that the server follows is deleted as what it points to.
-///   Without `recursive`, a directory that is not empty throws ``SMBError/directoryNotEmpty(status:operation:)`` and stays as it was.
+    ///   Without `recursive`, a directory that is not empty throws ``SMBError/directoryNotEmpty(status:operation:)`` and stays
+    ///   as it was. A dry run without `recursive` sends nothing, so it reports such a directory as deleted.
     public static func delete(
         host: String,
         port: UInt16 = 445,

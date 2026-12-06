@@ -979,7 +979,18 @@ final class SMBeeE2ETests: SMBeeTestCase {
         try await session.makeDirectory(path: "\(root)\\sub")
         try await session.upload(path: "\(root)\\sub\\child.txt", data: Array("child\n".utf8))
         try await session.makeDirectory(path: "\(root)\\empty")
+        do {
+            try await assertNonRecursiveDeleteRefusesNotEmpty(session, root: root)
+        } catch {
+            try? await session.delete(path: root, recursive: true)
+            await session.close()
+            throw error
+        }
+        try await session.delete(path: root, recursive: true)
+        await session.close()
+    }
 
+    private func assertNonRecursiveDeleteRefusesNotEmpty(_ session: SMBClientSession, root: String) async throws {
         for (label, path, directory) in [("as a directory", root, true), ("as a file", root, false), ("a nested one", "\(root)\\sub", true)] {
             do {
                 try await session.delete(path: path, directory: directory)
@@ -994,9 +1005,6 @@ final class SMBeeE2ETests: SMBeeTestCase {
             _ = try await session.stat(path: "\(root)\\empty")
             XCTFail("expected the empty directory to be gone")
         } catch SMBError.notFound {}
-
-        try await session.delete(path: root, recursive: true)
-        await session.close()
     }
 
     /// Before issue 159 an overwriting copy onto the same file (or onto a name that Samba matches case-insensitively)

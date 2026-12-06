@@ -54,5 +54,26 @@ general の監査 (2026-12-05。forge Minimum+。読んだ木は master の 2a67
 
 ## 進捗
 
-- [ ] 手順の正本をどちらに寄せるか決める (ユーザー判断)
-- [ ] 2〜4 を直す
+- [x] 手順の正本をどちらに寄せるか決める: `CLAUDE.md` に寄せた
+- [x] 2〜4 を直した (同じ commit「AGENTS.md を CLAUDE.md への案内にし…」)
+
+### 1 の判断 (2026-12-07)
+
+ユーザー許可 (2026-12-06) により、opus の反証レビューの上で推奨を採った。
+私の最初の推奨は、正本を `AGENTS.md` に寄せて `CLAUDE.md` から `@AGENTS.md` で読む形だった。レビューはこれを 2 点で反証し、代案を採った。
+
+- obaket の `AGENTS.md` は「repository-root の `CLAUDE.md` を読め」の形で、同じユーザーの前例が逆向きだった。
+- dotfiles の点検の道具は `CLAUDE.md` を対象に書かれている。skill の `claude-md-refresh` と `claude-md-compact`、rule の `claude-md-maintenance.md`。
+  正本を `AGENTS.md` へ移すと、それらの対象から外れる。
+
+直した形:
+
+- `AGENTS.md` は `CLAUDE.md` への案内にした。破ると CI の run を 1 本むだにする 2 項 (push の後の verify、連続 push では最後の tip に 1 回) だけを重ねて書く。
+- `AGENTS.md` にだけあった 3 項を `CLAUDE.md` の「push後のCI確認」へ移した。落ちた job の扱い、性能に関わる作業の報告の要件、性能の gate を緩めないことの 3 つ。
+- bin/・テスト・workflow で 2 つの文書の文言を検査している所は 0 件 (レビューの grep)。2 つの文書の共通の項は 2 項だけなので、食い違いの検査は置いていない。
+
+### 2〜4
+
+- 2: ` ``SMBSession`` ` を地の文 (a session task) にした。`send` の 2 つの overload は、どちらも引数ラベルが `_` でリンクの書き方では区別できない。リンクをやめて code voice (`send(_ segments: [[UInt8]])`) で書いた。この機械には docc が無い (CommandLineTools に入っておらず、swift-docc-plugin も依存に無い)。警告が消えたかは未確認。
+- 3: 「Preserve stream and close behavior」に 2 つを足した。相手が閉じた接続への書き込みは SIGPIPE を出さずに throw すること。socket の transport での止め方 (Darwin は `SO_NOSIGPIPE`、Linux は send ごとの `MSG_NOSIGNAL`)。
+- 4: `docs/coverage.md` の cancel の行から、存在しない `SMBSession.sendCancel` を消した。

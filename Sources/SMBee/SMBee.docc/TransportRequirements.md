@@ -1,6 +1,6 @@
 # Custom Transport Requirements
 
-``SMBTransport`` methods can be called while an ``SMBSession`` task is using a
+``SMBTransport`` methods can be called while a session task is using a
 session-owned custom executor. Conformers must not rely on a particular executor,
 thread, or thread affinity. The same contract applies to the protocol's default
 segmented-send implementation.
@@ -16,8 +16,8 @@ method `async`, `nonisolated`, or `nonisolated(nonsending)` does not move its wo
 to another executor.
 
 Short setup and byte copying can remain in the async method. In particular, the
-default ``SMBTransport/send(segments:)`` overload joins them before
-calling ``SMBTransport/send(_:)``. Large copies can consume CPU, but that is
+default `send(_ segments: [[UInt8]])` overload joins them before
+calling `send(_ bytes: [UInt8])`. Large copies can consume CPU, but that is
 separate from the blocking-I/O contract.
 
 ## Preserve stream and close behavior
@@ -25,6 +25,10 @@ separate from the blocking-I/O contract.
 Each `send` invocation is one logical byte stream: concurrent sends may appear in
 either order, but bytes from different invocations must not interleave. The
 segmented overload sends the concatenation as one stream.
+
+A write to a connection the peer has closed must throw, not raise `SIGPIPE`: the signal ends the whole
+process. A socket-based transport turns it off for its socket (`SO_NOSIGPIPE` on Darwin, `MSG_NOSIGNAL` on
+each Linux send), as the built-in POSIX transport does.
 
 `close()` is terminal, idempotent, and short-running. It must begin interruption
 without waiting for the peer, a send queue to drain, or an I/O task to finish.

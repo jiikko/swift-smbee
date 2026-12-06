@@ -50,7 +50,7 @@ find issues -type f -name '[0-9][0-9][0-9]-*.md' | sed 's|.*/||' |
 
 ## 番号の一意性は機械が守る
 
-`bin/ci/test-issue-conventions`（`.github/workflows/test.yml` の `issue-conventions` job から実行）が
+`bin/ci/test-issue-conventions`（`.github/workflows/issues.yml` の `issue-conventions` job から実行）が
 次を検査する:
 
 - 番号の重複

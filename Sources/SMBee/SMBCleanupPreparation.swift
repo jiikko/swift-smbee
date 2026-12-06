@@ -712,8 +712,7 @@ actor SMBOperationLeaseHarness {
             } else {
                 let onWorkerEntry = onWorkerEntryForTesting
                 let onBarrierEvaluation = onBarrierEvaluationForTesting
-                let executor = facadeExecutors[owner]
-                worker = Task.detached(executorPreference: executor) { [self] in
+                let work: @Sendable () async -> SMBOperationCloseOutcome = { [self] in
                     await onWorkerEntry(owner)
                     let barrierSatisfied = await waitForBarrier(owner: owner, onEvaluation: onBarrierEvaluation)
                     guard barrierSatisfied else {
@@ -723,6 +722,15 @@ actor SMBOperationLeaseHarness {
                         ))
                     }
                     return await cleanup()
+                }
+                // Never pass a nil executorPreference: code built with Swift 6.2.4 crashes on the macOS 15 Concurrency
+                // runtime in swift_task_create_commonImpl (swift_getObjectType on nil) when it is nil (issue 245, macos-15 probe).
+                // The owner has no executor when it was registered without one, was never registered, or was retired
+                // while another close of the same facade was between registerFacade and this close.
+                if let executor = facadeExecutors[owner] {
+                    worker = Task.detached(executorPreference: executor, operation: work)
+                } else {
+                    worker = Task.detached(operation: work)
                 }
                 closeWorkers[owner] = worker
             }

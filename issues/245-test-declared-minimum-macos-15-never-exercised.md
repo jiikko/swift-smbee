@@ -87,3 +87,17 @@ general の監査 (2026-12-05。forge Minimum+。読んだ木は master の 2a67
 
 - 同じテスト (suite の最初のテスト) で、また signal 11 で落ちた。2 回続けて同じ位置なので、たまたまではない
 - runner の `~/Library/Logs/DiagnosticReports` に checkout より新しい .ips は無かった (collected 0)。次は lldb の下でそのテスト 1 本を走らせ、全 thread のスタックを出す段 (入力 `lldb_test`) を足した
+
+4 回目: run https://github.com/jiikko/swift-smbee/actions/runs/47678648514 (commit 97b11ef、そのテスト 1 本を lldb の下で)。
+
+- 落ちた thread: `EXC_BAD_ACCESS (code=1, address=0x0)`、`libswiftCore swift_getObjectType + 40` ← `libswift_Concurrency swift_task_create_commonImpl + 280` ← `SMBOperationLeaseHarness.transitionOperationLifecycle(event=beginClose)` (`SMBCleanupPreparation.swift` の `Task.detached(executorPreference: executor)`)。register の x0 は 0
+- `executor` は `facadeExecutors[owner]` で、このテストは facade を executor なしで登録するので nil。Swift 6.2.4 で build したコードを macOS 15 の OS の Concurrency runtime で動かすと、nil の `executorPreference` で task を作るときに落ちる (macos-26 の runtime と Linux では落ちない)
+
+### 直したこと (2026-12-07)
+
+- `SMBOperationLeaseHarness` の close の worker: executor があれば `Task.detached(executorPreference:)`、無ければ `Task.detached` で起こす。nil を渡さない。新しい runtime では、両者は同じ動き (優先度・task-local・executor の指定)
+- production にも届く: 同じ tree の close が 2 本重なり、片方の `retireFacade` が、もう片方の `registerFacade` と `closeFacade` の間に入ると、`facadeExecutors[owner]` が消えた後に close が来る (opus の反証レビューが示した順序。再現はしていない)。直す前は macOS 15 で落ちていた。直した後は executor の指定なしで worker を起こす (2 回目の cleanup が走る挙動は前からあり、この変更の範囲の外)
+- 他の `executorPreference:` / `withTaskExecutorPreference` の 44 か所は、宣言を読むと全部 non-optional の `SMBSessionExecutor` を渡している。Optional なのは harness の登録の引数だけ。テストの `withTaskExecutorPreference(nil, …)` は、stdlib の実装では task を作らずに抜ける (レビューの記憶。macOS 15 では未確認)
+- 戻ってくるのを機械で止めるものは無い (macos-26 と Linux の CI では緑のまま)。守りはコードのコメントと、この probe
+- 検証: Linux container で unit 1139 本 失敗 0 (skip 30)、macOS の swift build rc=0、strict SwiftLint 違反 0。smoke は回していない (wire に出るものは変わらない。push の E2E の workflow が回る)
+- 残り: filter なしの probe で全体が macOS 15 で通るかを見る。suite の途中で落ちていたので、`SMBCleanupPreparationTests` より後の suite はまだ macOS 15 で走っていない

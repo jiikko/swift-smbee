@@ -1,7 +1,7 @@
 # 173 bug: smbcli の転送コマンドが Ctrl-C で一時ファイルを残す
 
 起票日: 2026-12-05
-関連: [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [149](../149-bug-linux-replace-item-backup-name-is-fixed-literal.md), [174](../174-chore-resource-leaks-audit-low-findings-and-rejections.md)
+関連: [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [149](149-bug-linux-replace-item-backup-name-is-fixed-literal.md), [174](../174-chore-resource-leaks-audit-low-findings-and-rejections.md)
 
 ## 概要
 

@@ -32,7 +32,7 @@ lint-from-done の監査 (2026-12-05。forge Minimum+。swift-language-expert・
 
 ## 記録
 
-### 1. 補間を書き損じた `(UUID()…)` の形が Tests にもある ([149](149-bug-linux-replace-item-backup-name-is-fixed-literal.md) と同じ形)
+### 1. 補間を書き損じた `(UUID()…)` の形が Tests にもある ([149](done/149-bug-linux-replace-item-backup-name-is-fixed-literal.md) と同じ形)
 
 - 該当: `Tests/SMBeeTests/SMBCLIBatchTests.swift` の `"outside-(UUID().uuidString).secret"` (`\(` の `\` が無いので、名前は毎回同じ文字列になる)。149 が扱う `Sources/SMBee/SMBLocalTransferHelpers.swift` の `smbee-backup-(UUID().uuidString)` と同じ書き損じ。
 - 数え方: `grep -rn '(UUID()' Sources Tests` から `\(UUID()` を除くと 7 行。文字列の中にあるのはこの 2 行 (残りは引数として渡している正しい呼び出し)。
@@ -122,3 +122,4 @@ lint-from-done の監査 (2026-12-05。forge Minimum+。swift-language-expert・
 ## 進捗
 
 - [x] 記録を残す
+- 149 で継続 (2026-12-07): 記録 1 の Tests の `outside-(UUID…)` は 162 の commit (「fix(smbcli): mput は -r が無くても…」) で既に補間に直っていた。149 は残りの Tests 2 か所 (assert の文) を直し、文字列の中の `(識別子)` を拾う lint は見送った (理由と再提起の条件は done/149)。記録 1 の根の案 (一時 dir を作って片付ける helper) と、記録 9 の `no_direct_replace_item_at` は手つかずのまま残る

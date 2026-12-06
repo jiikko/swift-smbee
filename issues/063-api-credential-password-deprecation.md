@@ -26,3 +26,7 @@ Removing or restricting the property immediately would break pre-1.0 source user
 
 The property is frozen for 0.1 source compatibility but is not part of the intended 1.0
 surface. A deprecation attribute without a usable replacement is explicitly disallowed.
+
+## Progress
+
+- 244 で継続 (2026-12-07): the "Breaking changes" table in `docs/api-stability.md` now exists (added in 244). This issue's migration is still open.

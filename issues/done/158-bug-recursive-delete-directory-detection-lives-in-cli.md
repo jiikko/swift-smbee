@@ -58,7 +58,7 @@ depth 0 だけで種類を決める (depth > 0 は列挙の `entry.isDirectory` 
 - E2E (`testRecursiveDeleteTakesTheTargetKindFromTheServer`、smb302-encrypted-required の `required_test`): Samba の status (`read(dir)` → FILE_IS_A_DIRECTORY、`list(file)` → NOT_A_DIRECTORY)・dry run・無い path の dry run・両方向の削除。
   CLI は常に `directory: true` を渡すので、「CLI とライブラリで同じ結果」はこの E2E の `directory: true` のファイルの削除と unit の dry run で確かめる (CLI を起こすテストは足していない)
 - 変異 (unit で red を確認): `fileIsADirectory` からの開き直しを外す・`notADirectory` の catch を外す・`|| dryRun` を外す・開き直しの後の列挙の open を collector の中へ入れる・`notADirectory` の catch を dry run で働かなくする (`where !dryRun`)
-- E2E を書く途中で、再帰でない delete が空でない directory に成功を返すことを見つけた。[249](../249-bug-non-recursive-delete-of-non-empty-directory-reports-success.md) に起こした
+- E2E を書く途中で、再帰でない delete が空でない directory に成功を返すことを見つけた。[249](249-bug-non-recursive-delete-of-non-empty-directory-reports-success.md) に起こした
 
 ### 反証レビュー (opus、実装) の扱い
 

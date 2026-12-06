@@ -1,7 +1,7 @@
 # 249 bug: 空でない directory の再帰でない delete が、何も消さずに成功を返す
 
 起票日: 2026-12-06
-関連: [158](done/158-bug-recursive-delete-directory-detection-lives-in-cli.md)
+関連: [158](158-bug-recursive-delete-directory-detection-lives-in-cli.md)
 
 ## 概要
 

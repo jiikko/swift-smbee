@@ -47,15 +47,16 @@ Linux で、permission を絞ったファイル (例: 0600) や所有者が自�
 
 クロスレビューは a を推した (b は macOS の動作を安全でない向きに変える)。
 
-テスト: `smbReplaceItem` の `#else` の枝は macOS では compile されず、差し替えの口も無い。置き換えの方針 (何を写すか) を OS に依らない関数に切り出して両方の OS で unit にするか、Linux の CI の unit で実際に通ることを確かめる。[149](149-bug-linux-replace-item-backup-name-is-fixed-literal.md) が同じ関数の同じ枝を直すので、同じ変更で扱う。
+テスト: `smbReplaceItem` の `#else` の枝は macOS では compile されず、差し替えの口も無い。置き換えの方針 (何を写すか) を OS に依らない関数に切り出して両方の OS で unit にするか、Linux の CI の unit で実際に通ることを確かめる。[149](done/149-bug-linux-replace-item-backup-name-is-fixed-literal.md) が同じ関数の同じ枝を直すので、同じ変更で扱う。
 
 ## 関連ファイル
 
 - `Sources/SMBee/SMBLocalTransferHelpers.swift` (`smbReplaceItem`・`makeSMBDownloadTemporaryFile`)
-- [149](149-bug-linux-replace-item-backup-name-is-fixed-literal.md)、[done/034](done/034-linux-overwrite-replacement-can-delete-good-destination-first.md)
+- [149](done/149-bug-linux-replace-item-backup-name-is-fixed-literal.md)、[done/034](done/034-linux-overwrite-replacement-can-delete-good-destination-first.md)
 
 ## 進捗
 
 - [ ] Linux と Darwin の結果を実測する (mode・所有者)
 - [ ] 契約を決める (ユーザー判断)
 - [ ] 149 と一緒に直す
+- 149 で継続 (2026-12-07): 149 は backup の名前だけを直し (`smbReplacementBackupURL(for:)`)、置き換えで写す mode・所有者は変えていない。「149 と一緒に直す」は、149 が先に閉じたので、この issue だけで直す

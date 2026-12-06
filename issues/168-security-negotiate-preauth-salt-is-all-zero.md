@@ -37,3 +37,4 @@ MS-SMB2 は Salt を乱数で埋めると定めるはずだが (2.2.3.1.1 / 3.2.
 
 - 2026-12-05: [164](done/164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md) は done (資格情報つきの接続が guest / null になったら dialect に関わらず断る)。
   この issue の Salt の扱いには影響しないので継続
+- 244 で継続 (2026-12-07): 移行の記録先にした `docs/api-stability.md` の「Breaking changes」の表は 244 で置いた。この issue の Salt の扱いは変わらない

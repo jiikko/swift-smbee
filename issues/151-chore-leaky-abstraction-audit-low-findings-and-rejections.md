@@ -1,7 +1,7 @@
 # 151 chore: leaky-abstraction 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [148](148-bug-nwconnection-transport-errors-bypass-connection-loss-classification.md), [149](149-bug-linux-replace-item-backup-name-is-fixed-literal.md), [150](150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md), [127](127-refactor-default-transport-factory-copied-28-places.md), [136](136-chore-responsibility-audit-low-findings-and-rejections.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md)
+関連: [148](148-bug-nwconnection-transport-errors-bypass-connection-loss-classification.md), [149](done/149-bug-linux-replace-item-backup-name-is-fixed-literal.md), [150](150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md), [127](127-refactor-default-transport-factory-copied-28-places.md), [136](136-chore-responsibility-audit-low-findings-and-rejections.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md)
 
 ## 概要
 
@@ -61,3 +61,4 @@ L4 (capability の嘘)・L7 (投機的な抽象) の発見は 0 件。L1 (依存
 
 - [ ] 着手する条件が来た項目から、それぞれの issue で扱う (この issue は記録)
 - 139 で継続 (2026-12-06): 139 は案 A (分類を 1 つ置く) を採り、案 B は採らなかった。L5 の typed throws の条件 (139 の案 B を採るとき) は満たされていない
+- 149 で解消 (2026-12-07): 全数勘定の medium (`smbReplaceItem` の Linux の枝の backup の名前) は `smbReplacementBackupURL(for:)` で呼ぶたびに一意になった (commit「fix(local): Linux の smbReplaceItem の backup の名前を呼び出しごとに一意にする (issue 149)」)

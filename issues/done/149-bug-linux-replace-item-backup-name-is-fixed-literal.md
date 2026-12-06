@@ -1,7 +1,7 @@
 # 149 bug: smbReplaceItem の Linux の枝で backup の名前が固定の文字列になっている
 
 起票日: 2026-12-05
-関連: [151](151-chore-leaky-abstraction-audit-low-findings-and-rejections.md)
+関連: [151](../151-chore-leaky-abstraction-audit-low-findings-and-rejections.md)
 
 ## 概要
 

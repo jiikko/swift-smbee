@@ -138,12 +138,10 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         let testChunkSize = chunkSize
         let transport = SMBReadPipelineScriptTransport()
         let session = makeSession(transport: transport, credits: 81)
-#if DEBUG
         let (executorEvents, executorEventContinuation) = AsyncStream.makeStream(of: SMBSessionExecutorObservation.self)
         session.sessionExecutor.setExecutionObserverForTesting { observation in
             executorEventContinuation.yield(observation)
         }
-#endif
         let client = SMBClientSession(session: session, treeId: 1)
         let callbackEntered = SMBContinuationCountBarrier()
         let callbackExecution = SMBCallbackExecutionRecorder()
@@ -160,9 +158,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
                 let chunkNumber = collector.append(data)
                 if chunkNumber == 1 {
                     callbackExecution.record(on: session.sessionExecutor)
-#if DEBUG
                     session.sessionExecutor.recordExecutionContextForTesting(.readCallback)
-#endif
                     callbackEntered.signal()
                     try await callbackGate.suspend(
                         timeout: .seconds(30),
@@ -207,7 +203,6 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         let pendingAfterSuccess = await session.pendingCountForTesting()
         XCTAssertEqual(pendingAfterSuccess, 0)
         await session.closeTransportAndWait(cause: "read_pipeline_test_complete")
-#if DEBUG
         executorEventContinuation.finish()
         var callbackObservation: SMBSessionExecutorObservation?
         for await observation in executorEvents where observation.point == .readCallback {
@@ -219,10 +214,8 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         let callbackExecutorContext = try XCTUnwrap(callbackExecution.observation)
         XCTAssertTrue(callbackExecutorContext.isOnExecutorQueue)
         XCTAssertTrue(callbackExecutorContext.taskExecutorMatches)
-#endif
     }
 
-#if DEBUG
     func testStoppedReadRetiresQueuedUnsentRequestsBeforeMIDCommit() async throws {
         let testChunkSize = chunkSize
         let transport = SMBReadPipelineScriptTransport()
@@ -981,21 +974,17 @@ final class SMBReadPipelineTests: SMBeeTestCase {
             // Cancellation or the deliberately failed transport terminates the transfer.
         }
     }
-#endif
 
-#if DEBUG
     func testClientSessionReadUsesFourPipelinedReadsAndReturnsOffsetOrderedBytes() async throws {
         let testChunkSize = chunkSize
         let totalSize = testChunkSize * 5
         let transport = SMBReadPipelineScriptTransport()
         let session = makeSession(transport: transport, credits: 81)
-#if DEBUG
         let (executorEvents, executorEventContinuation) = AsyncStream.makeStream(of: SMBSessionExecutorObservation.self)
         session.sessionExecutor.setExecutionObserverForTesting { observation in
             executorEventContinuation.yield(observation)
         }
         let sessionExecutorContext = await session.executionContextForTesting()
-#endif
         let client = SMBClientSession(session: session, treeId: 1)
         let progress = SMBReadPipelineProgressCollector()
         defer { transport.failConnection() }
@@ -1055,7 +1044,6 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         XCTAssertFalse(transport.sentCommands.contains(SMB2Commands.cancel))
         let pendingAfterSuccess = await session.pendingCountForTesting()
         XCTAssertEqual(pendingAfterSuccess, 0)
-#if DEBUG
         let activeRecordsAfterSuccess = await session.activePostAuthRequestRecordCountForTesting()
         let lifecycleAfterSuccess = await session.transferLifecycleCountsForTesting()
         XCTAssertEqual(activeRecordsAfterSuccess, 0, "successful READ delivery reclaims canonical records before session close")
@@ -1064,9 +1052,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         XCTAssertEqual(lifecycleAfterSuccess.readTimers, 0)
         XCTAssertEqual(lifecycleAfterSuccess.slotLeases, 0)
         XCTAssertEqual(transport.closeCount, 0, "the recovery oracle runs on an open session")
-#endif
         await session.closeTransportAndWait(cause: "read_driver_executor_placement_test")
-#if DEBUG
         executorEventContinuation.finish()
 
         var observations: [SMBSessionExecutorProbePoint: SMBSessionExecutorObservation] = [:]
@@ -1082,9 +1068,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         let progressContext = try XCTUnwrap(observations[.progressCallback])
         XCTAssertFalse(progressContext.isOnExecutorQueue)
         XCTAssertFalse(progressContext.taskExecutorMatches)
-#endif
     }
-#endif
 
     func testClientSessionReadShortChunkThenEOFKeepsShortReadErrorAndProgress() async throws {
         let requested = 64 * 1024

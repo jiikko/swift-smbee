@@ -295,13 +295,28 @@ Performance の 2 つの計測はテストの target 全体を Release で build
 `swift test -c release --filter SMBeeNetworkPerformanceE2ETests`。`make test`・Test workflow・E2E は debug だけを
 build する。`#if DEBUG` の中にしか無い production の関数 (`…ForTesting` の一部) をテストが guard 無しで
 呼ぶと、Performance だけが compile error で落ちる。`make test` と Test は緑のまま通る (done/106 の 988bcba、
-188 の dece707)。
+188 の dece707)。そのため次の形にしている (255):
 
-- その関数を呼ぶテストは、テストの関数か helper ごと `#if DEBUG` で囲む。関数を `#if DEBUG` の中へ
-  移すときは、既に呼んでいるテストも同じ変更で囲む
-- Performance のテストが呼ぶ関数は `#if DEBUG` に入れない (Release で build できなくなる)。例:
-  `installPerformanceSigningStateForTesting` は `SMBeePerformanceRegressionTests` が呼ぶ (186)。移す前に
-  `rg -n '<関数名>' Tests/SMBeeTests/*Performance*` で確かめる
+- `Sources` の private / fileprivate でない宣言は `#if DEBUG` の外に置く。debug でだけ持つ storage (hook・数え上げ) を触る
+  行だけを宣言の中で `#if DEBUG` に入れ、`#else` は `preconditionFailure` か何もしない形にする。`#if DEBUG` と `#else` に
+  同じ宣言を 1 つずつ置く形も採らない (字面で対を照合すると、属性・型・`async` の違いを取りこぼす)。
+  `SMBDebugOnlyDeclarationTests` が `Sources/*` の `#if DEBUG` の中を読み、private でない宣言を挙げて落ちる
+- テストには `#if DEBUG` も `#if !DEBUG` も書かない (SwiftLint `no_debug_only_tests`。`#if !DEBUG` の `#else` は debug でだけ
+  compile される)。build の構成で分けたいテストは `_isDebugAssertConfiguration()` を読む
+- テストの target は Release で compile できるが、Release で全部が通るとは限らない。debug でだけ持つ hook・数え上げの中身は
+  Release では `preconditionFailure` で止まり、`setExecutionObserverForTesting` などは何もしない (observer を待つテストは
+  Release では時間切れで落ちる)。Performance の suite からは呼ばない
+- 検査が見ないもの: 関数の中の `#if DEBUG` で宣言した local を外で使う形と、同じファイルの private な debug 専用の宣言を
+  `#if DEBUG` の外で使う形、`DEBUG` 以外の `-D` の条件。前の 2 つは Sources を `swift build -c release` すると
+  compile error になるが、push の前の検査 (`make test`・pre-push) はこれを回さない。**Sources の `#if DEBUG` を書き換えたら、
+  push の前に macOS で `swift build -c release` を回す** (XCTest は要らない。回さなければ今までどおり push の後の Performance で
+  落ちる)。`#if !DEBUG` の中 (Release にだけ在る) の private でない宣言も同じく挙げる。読めない形 (`DEBUG` を他の条件と
+  組み合わせた `#if`・行の途中の `#if` / `#else` / `#endif`・`#if` の分岐をまたいで開いたままの括弧・一部の build にしか無い
+  属性や修飾子 (`@inline` など compile のしかただけを変える属性は除く)・宣言と結び付けられない `{` の中の `#if DEBUG`・
+  閉じないコメントや文字列・regex literal・改行の無い `\r`) は推測せず `unsupported` として落ちる。`/…/` の regex literal は
+  文字列やコメントの始まりと読み違えることがあり、拾えない形が残る (issue 255「検出しないもの」)
+- scanner そのもののテスト (`SMBDebugOnlyDeclarationScannerSelfTests`) は `make test` が外し、`make test-self` と
+  Test workflow が回す。scanner を変えたら `make test-self` も回す
 - 手元で確かめるときは repo の root から Linux container で回す。filter に関係なくテストの target 全体が
   Release で build される (`<suite>` は `SMBeePerformanceRegressionTests` など):
 

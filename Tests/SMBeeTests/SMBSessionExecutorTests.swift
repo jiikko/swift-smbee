@@ -1,7 +1,6 @@
 import XCTest
 @testable import SMBee
 
-#if DEBUG
 final class SMBSessionExecutorTests: SMBeeTestCase {
     func testTaskPreferenceForDirectAndStructuredTasks() async throws {
         let executor = SMBSessionExecutor(label: "SMBee.session.executor-test")
@@ -279,4 +278,3 @@ final class SMBSessionExecutorTests: SMBeeTestCase {
         return response
     }
 }
-#endif

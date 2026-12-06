@@ -22,10 +22,7 @@ final class AESCCMBenchmarkTests: SMBeeTestCase {
             key: key, nonce: nonce, plaintext: plaintext, authenticatedData: aad
         )
 
-        var configuration = "debug"
-        #if !DEBUG
-        configuration = "release"
-        #endif
+        let configuration = _isDebugAssertConfiguration() ? "debug" : "release"
 
         let sealStart = ContinuousClock.now
         for _ in 0..<chunkCount {

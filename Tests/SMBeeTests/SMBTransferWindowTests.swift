@@ -1138,7 +1138,6 @@ final class SMBTransferWindowTests: SMBeeTestCase {
         XCTAssertNil(window.beginPreparing(candidateLength: 4))
     }
 
-#if DEBUG
     func testTerminalJoinKeepsCallbackLeaseUntilItsOwnerReleasesExactlyOnce() throws {
         for direction in [SMBTransferDirection.read, .write] {
             let window = SMBTransferWindow(
@@ -1167,7 +1166,6 @@ final class SMBTransferWindowTests: SMBeeTestCase {
             XCTAssertEqual(window.committedSlotCount, 0)
         }
     }
-#endif
 
     func testEachStaleTicketFieldIsRejectedAndCorrectFinalIsRetained() throws {
         let alter: [(SMBTransferTicket) -> SMBTransferTicket] = [

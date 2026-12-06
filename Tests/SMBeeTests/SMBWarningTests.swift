@@ -359,7 +359,6 @@ final class SMBWarningTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertTrue(message.contains("cause=request_timeout"), message)
     }
 
-#if DEBUG // beginWireDrainTerminalizationForTesting exists only in debug builds; the Performance jobs build Release.
     /// A drain deadline ends the wire without a request of its own to fail: the warning is the only place it shows.
     func testWireDrainDeadlineReportsThatTheSessionClosedTheWire() async throws {
         let recorder = WarningRecorder()
@@ -382,7 +381,6 @@ final class SMBWarningTests: SMBeeTestCase, SMBeeTestHelpers {
         let message = try XCTUnwrap(recorder.warnings.first?.message)
         XCTAssertTrue(message.contains("cause=test_wire_drain_terminalization"), message)
     }
-#endif
 
     /// A send that fails with something other than a lost connection ends the wire with a cause the other requests do
     /// not get; it warns once, and the keepalive does not warn again.

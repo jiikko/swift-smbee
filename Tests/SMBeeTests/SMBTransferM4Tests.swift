@@ -5,7 +5,6 @@ import XCTest
 final class SMBTransferM4Tests: SMBeeTestCase {
     private let chunkSize = 1_048_576
 
-#if DEBUG
     func testMixedReadWriteAndOrdinaryRequestsShareTheMIDSequenceAcrossUnsentRetirement() async throws {
         let transport = SMBM4HeaderRecordingTransport()
         let testChunkSize = chunkSize
@@ -1069,7 +1068,6 @@ final class SMBTransferM4Tests: SMBeeTestCase {
         await session.setReaderTaskJoinSnapshotHookForTesting(nil)
         await session.setTerminalJoinCompletedHookForTesting(nil)
     }
-#endif
 
     func testMIDAllocatorHasOneWireCommitSiteAndNoTransferSpecificCursor() throws {
         let root = URL(fileURLWithPath: #filePath)
@@ -1110,7 +1108,6 @@ final class SMBTransferM4Tests: SMBeeTestCase {
         XCTAssertFalse(body.contains("startTransferRetirementEffectPumpIfNeeded"))
     }
 
-#if DEBUG
     private func makeSession(transport: SMBWritePipelineScriptTransport, credits: UInt32) -> SMBSession {
         SMBSession(
             host: "server",
@@ -1187,10 +1184,8 @@ final class SMBTransferM4Tests: SMBeeTestCase {
             }
         }
     }
-#endif
 }
 
-#if DEBUG
 private enum SMBM4InjectedFailure: Error {
     case callback
     case source
@@ -1235,8 +1230,6 @@ private struct SMBM4LifecycleSnapshot: Sendable {
     let deliveryLeases: Int
     let slotLeases: Int
 }
-
-#endif
 
 private class SMBM4HeaderRecordingTransport: SMBWritePipelineScriptTransport, @unchecked Sendable {
     private let headerLock = NSLock()
@@ -1314,7 +1307,6 @@ private final class SMBM4Counter: @unchecked Sendable {
     var value: Int { lock.withLock { countStorage } }
 }
 
-#if DEBUG
 private enum SMBM4TerminalOperationOutcome: Equatable, Sendable {
     case succeeded
     case connectionClosed
@@ -1364,9 +1356,7 @@ private final class SMBM4TimerCancellationGate: @unchecked Sendable {
         releaseGate.release()
     }
 }
-#endif
 
-#if DEBUG
 private final class SMBM4OwnershipRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var snapshots: [SMBTransferRequestOwnershipSnapshot] = []
@@ -1385,4 +1375,3 @@ private final class SMBM4OwnershipRecorder: @unchecked Sendable {
         lock.withLock { snapshots.first(where: predicate) }
     }
 }
-#endif

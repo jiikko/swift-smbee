@@ -42,7 +42,7 @@ synthetic frame なので「自分のエンコードを自分でデコードし�
 （実サーバが `INVALID_PARAMETER` を返す類）。実サーバ照合は smoke でしか担保できない。
 
 ```sh
-make test                           # 1. まず unit（サーバ不要・必須）。swift build → swift test --skip SMBeeE2ETests (CI の macOS と同じ)
+make test                           # 1. まず unit（サーバ不要・必須）。swift build → swift test --skip SMBeeE2ETests (CI の macOS と同じ。検査の道具の自己テストだけ外す)
 bin/e2e/container-samba.sh          # 2. production を触ったら container Samba E2E smoke
 ```
 
@@ -92,10 +92,12 @@ profile の使い分け・SMB 3.1.1 だけ確認する起動例・wire trace は
 
 「テストで守れない変更」だと判断したら、その理由を PR / commit に一行残す。
 
-`#if DEBUG` と `…ForTesting` を触るとき: テストから `#if DEBUG` の中にしか無い関数を呼ぶなら、そのテストも
-`#if DEBUG` で囲む (関数を `#if DEBUG` へ移すときは既存の呼び出し元も。Performance のテストが呼ぶ関数は
-移さない)。Performance はテストを `-c release` で build するので、`make test` が緑でも push の後に落ちる。
-手元での確かめ方は docs/testing.md「Performance はテストを Release で build する」。
+`#if DEBUG` と `…ForTesting` を触るとき: `Sources` の private でない宣言は `#if DEBUG` の外に置き、中身
+(debug でだけ持つ storage を触る行) だけを `#if DEBUG` に入れて `#else` は `preconditionFailure` か何もしない形にする。テストには `#if DEBUG` も
+`#if !DEBUG` も書かない。Performance はテストを `-c release` で build するので、debug でしか無い宣言をテストが呼ぶと `make test` が緑でも
+push の後に落ちる。`SMBDebugOnlyDeclarationTests` と SwiftLint `no_debug_only_tests` が止める。Sources の `#if DEBUG` を
+書き換えたら push の前に `swift build -c release` も回す (検査が見ない形がある)。詳細は
+docs/testing.md「Performance はテストを Release で build する」。
 
 ### smoke が要る変更 / 要らない変更
 

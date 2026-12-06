@@ -85,7 +85,7 @@ struct SMBSessionDebugLogger: Sendable {
 #if DEBUG
     /// Queues diagnostics from latency-sensitive session work so a blocked stderr sink
     /// cannot occupy the session executor.
-    func enqueueLine(_ message: String) {
+    fileprivate func enqueueLine(_ message: String) {
         Self.outputQueue.async { self.line(message) }
     }
 #endif
@@ -99,15 +99,24 @@ struct SMBCallbackDurationMeasurement: Sendable {
     private let sessionID: String
     private let label: String
     private let startedAt: ContinuousClock.Instant?
+#endif
 
     init(logger: SMBSessionDebugLogger, sessionID: String, label: String) {
+#if DEBUG
         self.logger = logger
         self.sessionID = sessionID
         self.label = label
         self.startedAt = logger.isEnabled ? ContinuousClock.now : nil
+#else
+        _ = logger
+        _ = sessionID
+        _ = label
+#endif
     }
 
+    @inline(__always)
     func finish() {
+#if DEBUG
         guard let startedAt else { return }
         let duration = ContinuousClock.now - startedAt
         guard duration >= .milliseconds(100) else { return }
@@ -115,17 +124,8 @@ struct SMBCallbackDurationMeasurement: Sendable {
             "[callback] slow session=\(sessionID) name=\(label) " +
                 "duration_ms=\(SMBPerfLog.milliseconds(duration)) threshold_ms=100"
         )
-    }
-#else
-    init(logger: SMBSessionDebugLogger, sessionID: String, label: String) {
-        _ = logger
-        _ = sessionID
-        _ = label
-    }
-
-    @inline(__always)
-    func finish() {}
 #endif
+    }
 }
 
 @concurrent

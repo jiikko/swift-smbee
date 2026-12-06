@@ -265,7 +265,6 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "final_file_admission_guard_test")
     }
 
-#if DEBUG
     func testM3FileIdRefusalRetiresReadTransferLocally() async throws {
         try await assertM3FileIdTransferRefusal(operation: .read)
     }
@@ -954,7 +953,6 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
     func testM3MalformedFileIdDescriptorIsASeparateCodecFault() async throws {
         try await assertM3FileIdDescriptorCodecFault(truncatePacket: true)
     }
-#endif
 
     func testCommittedChargeThreeRetirementPreservesRangeAndRemainingCredit() async throws {
         let transport = SMBActivationEventTransport()
@@ -3914,7 +3912,6 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         )
     }
 
-#if DEBUG
     private enum M3FileTransferOperation: Sendable {
         case read
         case write
@@ -4218,7 +4215,6 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "m3_file_descriptor_codec_fault_test")
         try await withHangGuard("codec fault blocker exits after terminal cleanup") { _ = await blocker.result }
     }
-#endif
 
     private func runFinalAndOwnerBoundary(
         finalAt: Duration,

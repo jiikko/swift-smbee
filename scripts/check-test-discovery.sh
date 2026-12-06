@@ -50,8 +50,8 @@ discovered_count=$(grep -cE '(^|[[:space:]])SMBeeTests[./][A-Za-z0-9_]+[./][A-Za
 # has to be added here; a file with unconditional test methods but no class matched this way fails,
 # which is what points at this list. Not matched (that file then fails the same way): a declaration
 # split over lines, a class whose base is another test class, and a file holding only an extension.
-# Classes inside `#if DEBUG` stay outside the class check although CI builds debug (issue 197 kept
-# that loss: the user chose the small fix).
+# Classes inside `#if` stay outside the class check (issue 197 kept that loss: the user chose the
+# small fix). Tests no longer use `#if DEBUG` (SwiftLint no_debug_only_tests, issue 255).
 TEST_CLASS_BASES='XCTestCase|SMBeeTestCase'
 mapfile -t source_scan < <(
   find "$TEST_ROOT" -name '*Tests.swift' -print0 \

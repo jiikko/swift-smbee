@@ -104,6 +104,21 @@ custom_rules:
     message: "Inherit SMBeeTestCase, which bounds every test with a hang watchdog (issue 013)"
     severity: error
 
+  no_debug_only_tests:
+    name: "No #if DEBUG in tests"
+    # The Performance workflow builds the whole test target with -c release; make test and the Test workflow build debug
+    # only. Test code that only debug builds compile either calls a debug-only declaration (green before the push, a build
+    # failure in Performance after it) or is dropped by release unseen (issue 255). Sources keeps the declarations tests
+    # call in every build and puts only their bodies under #if DEBUG (SMBDebugOnlyDeclarationTests). `#if !DEBUG` is
+    # flagged too: its #else branch compiles only in debug. A test that needs the build configuration reads
+    # _isDebugAssertConfiguration().
+    # Detects #if / #elseif lines that name DEBUG (SMBEE_DEBUG does not count). Swift does not compile a condition split
+    # across lines. Also matches a line of a multi-line string or block comment that starts with #if and names DEBUG.
+    regex: '^[ \t]*#(?:if|elseif)\b[^\n]*\bDEBUG\b'
+    included: '(^|/)Tests/.*\.swift$'
+    message: "Do not put test code under #if DEBUG / #if !DEBUG: Performance builds the tests with -c release. Keep the Sources declaration in every build (issue 255)"
+    severity: error
+
   no_direct_smb_session_init:
     name: "Build production sessions through SMBClient.makeSession"
     # SMBSession.init leaves requestTimeout nil (unbounded) when it is omitted, and keeps that default

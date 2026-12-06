@@ -82,33 +82,29 @@ final class SMBSessionExecutor: SerialExecutor, TaskExecutor, @unchecked Sendabl
         UnownedTaskExecutor(ordinary: self)
     }
 
-#if DEBUG
+    @inline(__always)
     func setExecutionObserverForTesting(
         _ observer: (@Sendable (SMBSessionExecutorObservation) -> Void)?
     ) {
+#if DEBUG
         observerLock.withLock {
             observerForTesting = observer
         }
+#else
+        _ = observer
+#endif
     }
 
+    @inline(__always)
     func recordExecutionContextForTesting(_ point: SMBSessionExecutorProbePoint) {
+#if DEBUG
         let observer = observerLock.withLock { observerForTesting }
         guard let observer else { return }
         observer(executionContextForTesting(point))
-    }
 #else
-    @inline(__always)
-    func setExecutionObserverForTesting(
-        _ observer: (@Sendable (SMBSessionExecutorObservation) -> Void)?
-    ) {
-        _ = observer
-    }
-
-    @inline(__always)
-    func recordExecutionContextForTesting(_ point: SMBSessionExecutorProbePoint) {
         _ = point
-    }
 #endif
+    }
 
     func executionContextForTesting(
         _ point: SMBSessionExecutorProbePoint

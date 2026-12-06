@@ -87,7 +87,6 @@ enum SMBTransferStopReason {
     case readBoundary(offset: UInt64, requestedLength: UInt32, receivedLength: UInt32)
 }
 
-#if DEBUG
 struct SMBTransferWindowSlotSnapshotForTesting: Equatable, Sendable {
     let transferIdentifier: UInt64
     let epoch: UInt64
@@ -107,7 +106,6 @@ struct SMBTransferWindowSlotSnapshotForTesting: Equatable, Sendable {
     let payload: [UInt8]?
     let hasFailure: Bool
 }
-#endif
 
 /// Synchronous transfer ownership state. The session actor is the only production owner.
 final class SMBTransferWindow {
@@ -195,14 +193,12 @@ final class SMBTransferWindow {
         }
     }
 
-#if DEBUG
     var callbackLeaseCountsForTesting: (delivery: Int, retirement: Int) {
         (
             delivery: slots.filter { $0.phase == .delivering }.count,
             retirement: slots.filter { $0.phase == .retiring }.count
         )
     }
-#endif
 
     var hasReadyRetirement: Bool {
         readyRetirementSlotIndex != nil
@@ -442,7 +438,6 @@ final class SMBTransferWindow {
         return slots[slotIndex].phase == .vacant
     }
 
-#if DEBUG
     func slotSnapshotForTesting(_ slotIndex: Int) -> SMBTransferWindowSlotSnapshotForTesting? {
         guard slots.indices.contains(slotIndex) else { return nil }
         let slot = slots[slotIndex]
@@ -484,7 +479,6 @@ final class SMBTransferWindow {
             hasFailure: hasFailure
         )
     }
-#endif
 
     func epochReady() -> Bool {
         Self.isEpochReady(

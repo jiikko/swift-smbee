@@ -2207,7 +2207,6 @@ actor SMBSession {
         failWire(error: error)
     }
 
-#if DEBUG
     func executionContextForTesting() -> SMBSessionExecutorObservation {
         preconditionIsolated()
         return sessionExecutor.executionContextForTesting(.sessionActor)
@@ -2220,7 +2219,6 @@ actor SMBSession {
             error: SMBTransportError.timedOut
         )
     }
-#endif
 
     func failPendingResponseForTesting(messageId: UInt64, error: Error = CancellationError()) {
         failPendingResponse(messageId: messageId, error: error)
@@ -2287,15 +2285,23 @@ actor SMBSession {
         terminalJoinCompletedHookForTesting = hook
     }
 
-#if DEBUG
     func setReadTransferDrainTimerCancellationHookForTesting(_ hook: (@Sendable (UUID) async -> Void)?) {
+#if DEBUG
         readTransferDrainTimerCancellationHookForTesting = hook
+#else
+        _ = hook
+        preconditionFailure("setReadTransferDrainTimerCancellationHookForTesting needs a debug build: only debug builds keep the hook")
+#endif
     }
 
     func setReadTransferDrainTimerWillJoinHookForTesting(_ hook: (@Sendable (UUID) -> Void)?) {
+#if DEBUG
         readTransferDrainTimerWillJoinHookForTesting = hook
-    }
+#else
+        _ = hook
+        preconditionFailure("setReadTransferDrainTimerWillJoinHookForTesting needs a debug build: only debug builds keep the hook")
 #endif
+    }
 
     func setTransferRequestOwnershipHookForTesting(
         _ hook: (@Sendable (SMBTransferRequestOwnershipSnapshot) -> Void)?
@@ -2369,11 +2375,14 @@ actor SMBSession {
         senderPrecommitAdmissionHookForTesting = hook
     }
 
-#if DEBUG
     func setPostAuthPacketMutationHookForTesting(_ hook: (@Sendable (UInt16, [UInt8]) -> [UInt8])?) {
+#if DEBUG
         postAuthPacketMutationHookForTesting = hook
-    }
+#else
+        _ = hook
+        preconditionFailure("setPostAuthPacketMutationHookForTesting needs a debug build: only debug builds keep the hook")
 #endif
+    }
 
     func setCreditReservationAcquiredHookForTesting(_ hook: (@Sendable (UInt16) async -> Void)?) async {
         await creditWindow.setReservationAcquiredHookForTesting(hook)
@@ -2459,7 +2468,6 @@ actor SMBSession {
         activePostAuthRequestRecords.count
     }
 
-#if DEBUG
     func transferLifecycleCountsForTesting() -> (
         readTransfers: Int,
         writeTransfers: Int,
@@ -2486,7 +2494,11 @@ actor SMBSession {
     }
 
     func transferRetirementEffectPumpStartCountForTesting() -> Int {
+#if DEBUG
         transferRetirementEffectPumpStartCountForTestingStorage
+#else
+        preconditionFailure("transferRetirementEffectPumpStartCountForTesting needs a debug build: only debug builds count the starts")
+#endif
     }
 
     @discardableResult
@@ -2527,7 +2539,6 @@ actor SMBSession {
     func senderTaskCountForTesting() -> Int {
         activeSendTasks.count + activeCancelTasks.count + (senderLoopTask == nil ? 0 : 1)
     }
-#endif
 
     func activePostAuthRequestDeadlineCountForTesting() -> Int {
         activePostAuthRequestRecords.values.filter { $0.operationDeadline != nil }.count
@@ -2898,7 +2909,6 @@ actor SMBSession {
         try await flush(treeId: treeId, fileId: fileId)
     }
 
-#if DEBUG
     func readTransferThroughPipelineForTesting(
         treeId: UInt32,
         fileId: [UInt8],
@@ -2913,7 +2923,6 @@ actor SMBSession {
             progress: SMBReadStreamProgress()
         )
     }
-#endif
 
     func retireFileIdForTesting(_ fileId: [UInt8], treeId: UInt32 = 0) {
         guard fileId.count == 16 else { return }
@@ -10470,7 +10479,6 @@ extension SMBSession {
         await timer?.value
     }
 
-#if DEBUG
     func waitForReadTransfersStoppedForTesting() async {
         while let state = readTransfers.values.first(where: { !$0.window.isStopped }) {
             await waitForReadTransferEvent(state.handle, after: state.revision)
@@ -10490,7 +10498,6 @@ extension SMBSession {
             counts.retirement += stateCounts.retirement
         }
     }
-#endif
 
     private func removeReadTransfer(_ state: SMBSessionReadTransfer) async {
         readTransfers.removeValue(forKey: state.handle.identifier)

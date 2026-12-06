@@ -201,7 +201,6 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         XCTAssertEqual(transport.writeRequests.flatMap(\.data), data)
     }
 
-#if DEBUG
     func testZeroCreditWithNoCommittedWriteStillCallsSupplier() async throws {
         let transport = SMBWritePipelineScriptTransport()
         let session = makeSession(transport: transport, credits: 1)
@@ -276,19 +275,16 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         XCTAssertEqual(activeRequestRecords, 0, "no-ticket supplier failure reclaims its canonical chunk record")
         let activeIdentities = await session.activeRequestIdentityCountForTesting()
         XCTAssertEqual(activeIdentities, 0)
-#if DEBUG
         let noTicketLifecycle = await session.transferLifecycleCountsForTesting()
         XCTAssertEqual(noTicketLifecycle.writeTransfers, 0)
         XCTAssertEqual(noTicketLifecycle.writeTimers, 0)
         XCTAssertEqual(noTicketLifecycle.slotLeases, 0)
         let retirementPumpStarts = await session.transferRetirementEffectPumpStartCountForTesting()
         XCTAssertEqual(retirementPumpStarts, 0)
-#endif
         XCTAssertEqual(transport.closeCount, 0, "no-ticket supplier failure is recovered while the session remains open")
         await session.setTransferRequestOwnershipHookForTesting(nil)
         await session.closeTransportAndWait(cause: "write_zero_credit_supplier_test_complete")
     }
-#endif
 
     func testTransferRefundPumpDispatchesThirdEffectWhileTwoRefundsAreGated() async throws {
         let transport = SMBWritePipelineScriptTransport()
@@ -1063,7 +1059,6 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         XCTAssertEqual(pending, 0)
     }
 
-#if DEBUG
     func testFourWritesStayOutstandingAndReverseResponsesPreserveOffsetData() async throws {
         let transport = SMBWritePipelineScriptTransport()
         let session = makeSession(transport: transport, credits: 81)
@@ -1101,7 +1096,6 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         XCTAssertFalse(transport.sentCommands.contains(SMB2Commands.cancel))
         let pending = await session.pendingCountForTesting()
         XCTAssertEqual(pending, 0)
-#if DEBUG
         let activeRecords = await session.activePostAuthRequestRecordCountForTesting()
         let lifecycle = await session.transferLifecycleCountsForTesting()
         XCTAssertEqual(activeRecords, 0, "successful WRITE delivery reclaims canonical records before session close")
@@ -1110,10 +1104,8 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         XCTAssertEqual(lifecycle.writeTimers, 0)
         XCTAssertEqual(lifecycle.slotLeases, 0)
         XCTAssertEqual(transport.closeCount, 0, "the recovery oracle runs on an open session")
-#endif
         await session.closeTransportAndWait(cause: "write_pipeline_success_test_complete")
     }
-#endif
 
     func testAsyncSupplierReentersSessionAndOversizedChunkSplitsUntilEOF() async throws {
         let transport = SMBWritePipelineScriptTransport()
@@ -1574,7 +1566,6 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "write_deadline_test_complete")
     }
 
-#if DEBUG
     func testWriteDrainDeadlineJoinsWireOwnersWhileAsyncSupplierIsSuspended() async throws {
         let transport = SMBWritePipelineScriptTransport()
         let virtualTime = SMBWritePipelineVirtualClock()
@@ -1726,7 +1717,6 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         XCTAssertEqual(lifecycleAfterSupplierReturn.wireOperationBarriers, 0)
         await session.setTransferRequestOwnershipHookForTesting(nil)
     }
-#endif
 
     func testTransportDisconnectTerminalizesAndJoinsWrites() async throws {
         let transport = SMBWritePipelineScriptTransport()
@@ -1763,13 +1753,11 @@ final class SMBWritePipelineTests: SMBeeTestCase {
     func testSingleCreditWritesKeepSerialLengthsAndMessageIds() async throws {
         let transport = SMBWritePipelineScriptTransport()
         let session = makeSession(transport: transport, credits: 1)
-#if DEBUG
         let (executorEvents, executorEventContinuation) = AsyncStream.makeStream(of: SMBSessionExecutorObservation.self)
         session.sessionExecutor.setExecutionObserverForTesting { observation in
             executorEventContinuation.yield(observation)
         }
         let sessionExecutorContext = await session.executionContextForTesting()
-#endif
         let client = SMBClientSession(session: session, treeId: 1)
         let data = patternedBytes(count: 130_000)
         defer { transport.failConnection() }
@@ -1794,7 +1782,6 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         XCTAssertTrue(transport.sentCommands.contains(SMB2Commands.flush))
         XCTAssertFalse(transport.sentCommands.contains(SMB2Commands.cancel))
         await session.closeTransportAndWait(cause: "write_single_credit_test_complete")
-#if DEBUG
         executorEventContinuation.finish()
 
         var observations: [SMBSessionExecutorProbePoint: SMBSessionExecutorObservation] = [:]
@@ -1807,7 +1794,6 @@ final class SMBWritePipelineTests: SMBeeTestCase {
             XCTAssertTrue(observation.taskExecutorMatches)
             XCTAssertEqual(observation.executorIdentity, sessionExecutorContext.executorIdentity)
         }
-#endif
     }
 
     private func makeSession(

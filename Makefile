@@ -3,18 +3,27 @@
 # 外すときは SERIAL_RUN_MAKE_DISABLE=1。組み込み方は ~/dotfiles/docs/tools/serial-run.md
 -include $(HOME)/dotfiles/make/serial-run.mk
 
-.PHONY: setup-hooks smoke smoke-verbose verify-push lint-analyze build test test-all
+.PHONY: setup-hooks smoke smoke-verbose verify-push lint-analyze build test test-all test-self test-self-all
 
 build:
 	swift build
 
 # unit (サーバ不要)。CI の macOS の build-test (.github/workflows/test.yml) と同じ swift build → swift test --skip SMBeeE2ETests
+# (検査の道具の自己テストだけは外す。下の test-self)
 test:
 	@+$(serial_run) $(MAKE) --no-print-directory test-all
 
 # 本体。test の中で $(MAKE) test を呼ばない (包まないときに自分を呼び続ける)
 test-all: build
-	swift test --skip SMBeeE2ETests
+	swift test --skip SMBeeE2ETests --skip SMBDebugOnlyDeclarationScannerSelfTests
+
+# 検査の道具 (Tests の中の scanner) の自己テスト。make test は道具の出す結果 (SMBDebugOnlyDeclarationTests) だけを見る。
+# CI の Test workflow は両方を回す
+test-self:
+	@+$(serial_run) $(MAKE) --no-print-directory test-self-all
+
+test-self-all: build
+	swift test --filter SMBDebugOnlyDeclarationScannerSelfTests
 
 setup-hooks:
 	git config core.hooksPath bin/hooks

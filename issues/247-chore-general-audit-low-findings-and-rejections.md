@@ -87,7 +87,8 @@ general の監査 (2026-12-05。forge Minimum+。swift-language-expert・archite
 
 私の最初の推奨は「case を残し、LsarLookupSids からだけ来ると doc に書く」だった。レビューはこれを反証した。
 同じ `lookupSIDs` の中で、LsarOpenPolicy2 の結果は `throwIfFailure` を通る (`CancellationError`)。この非対称を契約にしてしまう。
-smbcli では、OpenPolicy2 から来ると exit 1、LookupSids から来ると connection の exit 5 に分かれる。`docs/api-stability.md` の「サーバの STATUS_CANCELLED は CancellationError」とも食い違う。
+私はここで「smbcli の exit code が 1 と 5 に分かれる」とも書いたが、誤りだった (commit message にも同じ誤りがある)。
+smbcli が `lookupSIDs` を呼ぶのは `acl --resolve-sids` の 1 か所だけ。その catch は、`Task.isCancelled` でなければ warning を出して名前なしで続ける。exit code は前後で変わらない。`docs/api-stability.md` の「サーバの STATUS_CANCELLED は CancellationError」とも食い違う。
 
 採った形:
 
@@ -95,3 +96,16 @@ smbcli では、OpenPolicy2 から来ると exit 1、LookupSids から来ると 
 - case は利用者の switch を壊さないために残し (deprecated にもしない)、doc に「SMBee は作らない」と書いた。`SMBFailureKind.cancelledStatus` の doc も合わせた。
 - `docs/api-stability.md` の「Breaking changes」に 1 行足した (244)。
 - テスト: `SMBRPCCodecTests.testLSARPCStatusCancelledInEitherReplyIsCancellationError`。実装を旧い `map` に戻すと、このテストだけが落ちることを確かめた (mutate-verify rc=0)。
+
+### push の前の敵対的レビュー (2026-12-07、opus 1 体。247・246・244・245 の 4 commit)
+
+P1 0・P2 1・P3 6。全部を実物で確かめて直した (commit「敵対的レビューの指摘を直す…」)。
+
+- P2: 「Breaking changes」の 249 の行が、再帰の delete の変化を落としていた (途中で空でなくなった directory が失敗として出る)。行を書き足した。
+- P3: 上の exit code の誤り。DocC の `catch is CancellationError` の例のコメント (サーバの STATUS_CANCELLED も来る。`Task.isCancelled` で分ける)。
+  `SMBConnectFailure.Reason` の doc の「fallback branch」。一覧の「every other server STATUS_CANCELLED」は言い過ぎだった (NetrShareEnum の WERROR は `unsupported` になる)。
+  CLAUDE.md へ移した性能の報告の要件が、codec のバグ修正すべてに掛かる読み方になっていた (旧 AGENTS.md どおり 2 文に分けた)。
+  macOS 15 の probe は beta の Xcode を選びうるので、245 に結果を書くときに選ばれた Xcode の行を添える。
+- あわせて `SMBErrorMapper.map` の doc に、サーバの status には先に `throwIfFailure` を通すことを書いた (この誤りが再び入りうる唯一の場所)。
+- 壊せなかった点: 条件の書き換えの同値性 (status 0・許可された status・他の失敗)。「SMBee は `.cancelled` を作らない」(`allowedStatuses` に STATUS_CANCELLED を入れる呼び出しも 0 件)。
+  probe が push の run と verify-agent-push の判定に干渉しないこと。旧 AGENTS.md の項目の行き先。SIGPIPE の記述と実装の一致。

@@ -1,7 +1,7 @@
 /// Why a connection was never established (``SMBTransportError/connectFailed(_:)``, issue 191): the name did not resolve
 /// for a reason other than an unknown host, or no address accepted the connection.
 public struct SMBConnectFailure: Error, Equatable, Sendable, CustomStringConvertible {
-    /// What went wrong, for deciding what to do. New cases may be added; switch with a fallback branch.
+    /// What went wrong, for deciding what to do. New cases may be added; end a switch with `@unknown default:`.
     public enum Reason: Equatable, Sendable {
         /// An address refused the connection: the host is up, nothing listens on the port.
         case refused

@@ -64,7 +64,8 @@ do {
     // destination this upload created, or its atomicReplace temporary file, is deleted again when the best-effort
     // cleanup gets through (see SMBee, "Existing destinations").
 } catch is CancellationError {
-    // The surrounding Swift task was cancelled.
+    // The surrounding Swift task was cancelled, or the server answered STATUS_CANCELLED.
+    // Check Task.isCancelled to tell them apart.
 } catch let error as SMBError {
     // Handle mapped server status.
 } catch let error as SMBCodecError {

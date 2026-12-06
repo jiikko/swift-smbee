@@ -35,8 +35,9 @@ AB/BA順序、regression gate、raw artifact、統計再計算も検証する。
 （取り消しも起きない）。そのcommitのverifyは、直近のコードを含む祖先のrunと`Issues` workflowで判定される。
 
 - 必須のjobが落ちたら、落ちたstepとjobのlogを読み、作業の範囲内なら直してpushし、置き換えのrunを確かめる。
-- 大きな変更と性能に関わる変更では、push後にPerformanceのjobのsummaryとlogを読む。性能に関わるのは、
-  SMBのtransport・framing・codec・署名・暗号・read/writeの経路・性能のテスト・性能のCIを触る変更。完了と言えるのは、runのURLを記録し、
+- 大きな変更と、SMBのtransport・framing・codec・署名・暗号・read/writeの経路・性能のテスト・性能のCIを
+  触る変更では、push後にPerformanceのjobのsummaryとlogを読む。
+- 性能を変える・改善するための作業で完了と言えるのは、runのURLを記録し、
   同じrunnerで交互に測った今のcommitと前のmasterの20ペアの中央値を比べた後。効果量・95%信頼区間・
   Holmで補正したp-value・ばらつきを報告し、1つの生の値やp-valueだけで改善と言わない。
 - push時の性能のregression gateは必須。緑にする目的でしきい値を緩めたり迂回したりしない。runnerの情報を

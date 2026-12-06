@@ -39,6 +39,9 @@ public enum SMBError: Error, Equatable, Sendable {
 }
 
 enum SMBErrorMapper {
+    /// For a status from a server, call `throwIfFailure(status:operation:)` first: a server STATUS_CANCELLED must
+    /// become `CancellationError` (docs/api-stability.md, Error contract), and this function turns it into
+    /// `SMBError.cancelled`, which SMBee does not produce.
     static func map(status: UInt32, operation: String) -> SMBError {
         switch status {
         case SMB2Status.objectNameNotFound, SMB2Status.objectPathNotFound:

@@ -1778,21 +1778,15 @@ public enum SMBClient {
         path: String,
         data: [UInt8],
         overwrite: Bool = true,
+        atomicReplace: Bool = false,
         credential: SMBCredential,
         timeout: Duration? = nil,
         makeTransport: (@Sendable () -> SMBTransport)? = nil,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "UPLOAD") { session, treeId in
-            let fileId = try await session.create(treeId: treeId, request: .upload(path: path, overwrite: overwrite))
-            do {
-                try await session.write(treeId: treeId, fileId: fileId, data: data, onProgress: onProgress)
-                try await session.flush(treeId: treeId, fileId: fileId)
-                await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            } catch {
-                await session.bestEffortClose(treeId: treeId, fileId: fileId)
-                throw error
-            }
+            let clientSession = SMBClientSession(session: session, treeId: treeId)
+            try await clientSession.upload(path: path, data: data, overwrite: overwrite, atomicReplace: atomicReplace, onProgress: onProgress)
         }
     }
 
@@ -1806,6 +1800,7 @@ public enum SMBClient {
         fileURL: URL,
         overwrite: Bool = true,
         resume: Bool = false,
+        atomicReplace: Bool = false,
         credential: SMBCredential,
         timeout: Duration? = nil,
         makeTransport: (@Sendable () -> SMBTransport)? = nil,
@@ -1813,7 +1808,14 @@ public enum SMBClient {
     ) async throws {
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "UPLOAD") { session, treeId in
             let clientSession = SMBClientSession(session: session, treeId: treeId)
-            try await clientSession.upload(path: path, fileURL: fileURL, overwrite: overwrite, resume: resume, onProgress: onProgress)
+            try await clientSession.upload(
+                path: path,
+                fileURL: fileURL,
+                overwrite: overwrite,
+                resume: resume,
+                atomicReplace: atomicReplace,
+                onProgress: onProgress
+            )
         }
     }
 
@@ -1826,6 +1828,7 @@ public enum SMBClient {
         fileURL: URL,
         overwrite: Bool = true,
         resume: Bool = false,
+        atomicReplace: Bool = false,
         credentialProvider: SMBCredentialProvider,
         makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() },
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
@@ -1838,6 +1841,7 @@ public enum SMBClient {
             fileURL: fileURL,
             overwrite: overwrite,
             resume: resume,
+            atomicReplace: atomicReplace,
             credential: try await credentialProvider(),
             makeTransport: makeTransport,
             onProgress: onProgress
@@ -1851,6 +1855,7 @@ public enum SMBClient {
         path: String,
         data: [UInt8],
         overwrite: Bool = true,
+        atomicReplace: Bool = false,
         credentialProvider: SMBCredentialProvider,
         makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
     ) async throws {
@@ -1861,15 +1866,19 @@ public enum SMBClient {
             path: path,
             data: data,
             overwrite: overwrite,
+            atomicReplace: atomicReplace,
             credential: try await credentialProvider(),
             makeTransport: makeTransport
         )
     }
 
     /// - Parameter resume: When true, skips files whose remote destination size already matches the local source
-    ///   size. Files that are missing or size-mismatched are uploaded with overwrite enabled. If both `resume`
-    ///   and `skipExisting` are true, `resume` takes precedence. This is size-based skip only, not byte-level
+    ///   size. Files that are missing or size-mismatched are uploaded with overwrite enabled, each written to a temporary
+    ///   file and renamed over its destination (`atomicReplace`), so a failed upload does not leave a destination whose
+    ///   size matches. If both `resume` and `skipExisting` are true, `resume` takes precedence. This is size-based skip only, not byte-level
     ///   partial-file resume.
+    ///   An interrupted run can leave `.smbee-<UUID>.tmp` files behind. See ``SMBee`` ("Existing destinations") for the
+    ///   permissions this needs.
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
@@ -2060,6 +2069,7 @@ public enum SMBClient {
                                 path: remoteChild,
                                 localFile: localChild,
                                 overwrite: resume ? true : overwrite,
+                                atomicReplace: resume,
                                 credential: credential,
                                 timeout: timeout,
                                 makeTransport: makeTransport,
@@ -2083,9 +2093,12 @@ public enum SMBClient {
     }
 
     /// - Parameter resume: When true, skips files whose remote destination size already matches the local source
-    ///   size. Files that are missing or size-mismatched are uploaded with overwrite enabled. If both `resume`
-    ///   and `skipExisting` are true, `resume` takes precedence. This is size-based skip only, not byte-level
+    ///   size. Files that are missing or size-mismatched are uploaded with overwrite enabled, each written to a temporary
+    ///   file and renamed over its destination (`atomicReplace`), so a failed upload does not leave a destination whose
+    ///   size matches. If both `resume` and `skipExisting` are true, `resume` takes precedence. This is size-based skip only, not byte-level
     ///   partial-file resume.
+    ///   An interrupted run can leave `.smbee-<UUID>.tmp` files behind. See ``SMBee`` ("Existing destinations") for the
+    ///   permissions this needs.
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
     public static func uploadDirectory(
@@ -2138,6 +2151,7 @@ public enum SMBClient {
         localFile: URL,
         overwrite: Bool = true,
         resume: Bool = false,
+        atomicReplace: Bool = false,
         credential: SMBCredential,
         timeout: Duration? = nil,
         makeTransport: (@Sendable () -> SMBTransport)? = nil,
@@ -2151,6 +2165,7 @@ public enum SMBClient {
             fileURL: localFile,
             overwrite: overwrite,
             resume: resume,
+            atomicReplace: atomicReplace,
             credential: credential,
             timeout: timeout,
             makeTransport: makeTransport,
@@ -2167,6 +2182,7 @@ public enum SMBClient {
         localFile: URL,
         overwrite: Bool = true,
         resume: Bool = false,
+        atomicReplace: Bool = false,
         credentialProvider: SMBCredentialProvider,
         makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() },
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
@@ -2179,6 +2195,7 @@ public enum SMBClient {
             localFile: localFile,
             overwrite: overwrite,
             resume: resume,
+            atomicReplace: atomicReplace,
             credential: try await credentialProvider(),
             makeTransport: makeTransport,
             onProgress: onProgress
@@ -2200,7 +2217,7 @@ public enum SMBClient {
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws {
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "COPY") { session, treeId in
-            try await session.copyFile(treeId: treeId, fromPath: fromPath, toPath: toPath, overwrite: overwrite)
+            try await session.copyFile(treeId: treeId, fromPath: fromPath, toPath: toPath, overwrite: overwrite, atomicReplace: false)
         }
     }
 

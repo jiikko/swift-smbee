@@ -304,11 +304,18 @@ enum SMB2Create {
     }
 
     static func decodeFileId(_ bytes: [UInt8]) throws -> [UInt8] {
+        try decodeOpenedFile(bytes).fileId
+    }
+
+    /// CreateAction (MS-SMB2 2.2.14) when the CREATE made a new file (FILE_SUPERSEDED 0 / FILE_OPENED 1 / FILE_CREATED 2 / FILE_OVERWRITTEN 3).
+    static let createActionCreated: UInt32 = 2
+
+    static func decodeOpenedFile(_ bytes: [UInt8]) throws -> (fileId: [UInt8], createAction: UInt32) {
         let header = try SMB2Header.decode(bytes)
         try SMBErrorMapper.throwIfFailure(status: header.status, operation: "CREATE")
         let offset = responseFileIdOffset
         guard bytes.count >= offset + 16 else { throw SMBCodecError.truncated }
-        return Array(bytes[offset..<offset + 16])
+        return (Array(bytes[offset..<offset + 16]), readUInt32LE(bytes, at: SMB2Header.encodedSize + 4))
     }
 }
 
@@ -372,6 +379,29 @@ struct SMB2CreateRequest {
             desiredAccess: 0x0000_0002 | 0x0000_0080,
             createDisposition: overwrite ? 0x0000_0005 : 0x0000_0002,
             createOptions: 0x0000_0040
+        )
+    }
+
+    /// The temporary file of an `atomicReplace` upload (issue 192). FILE_CREATE never opens someone else's file, and DELETE lets the
+    /// same handle rename it over the destination: opening it again by path would let another client swap the file in between.
+    static func uploadTemporary(path: String) -> SMB2CreateRequest {
+        SMB2CreateRequest(
+            path: path,
+            desiredAccess: 0x0000_0002 | 0x0000_0080 | 0x0001_0000,
+            createDisposition: 0x0000_0002,
+            createOptions: 0x0000_0040
+        )
+    }
+
+    /// Opens a destination that a failed upload created, to check it is still that file before deleting it (issue 192).
+    /// Unlike ``delete(path:directory:)`` it sets no delete-on-close: the delete comes from SET_INFO only after the check.
+    /// FILE_OPEN_REPARSE_POINT keeps a link put in its place from sending the delete to the link's target.
+    static func deleteAfterCheck(path: String) -> SMB2CreateRequest {
+        SMB2CreateRequest(
+            path: path,
+            desiredAccess: 0x0001_0000 | 0x0000_0080,
+            createDisposition: 0x0000_0001,
+            createOptions: 0x0000_0040 | 0x0020_0000
         )
     }
 
@@ -486,6 +516,7 @@ enum SMB2QueryInfo {
     static let infoTypeFilesystem: UInt8 = 0x02
     static let infoTypeSecurity: UInt8 = 0x03
     static let fileNetworkOpenInformation: UInt8 = 34
+    static let fileInternalInformation: UInt8 = 6
     static let fileAttributeTagInformation: UInt8 = 35
     static let fileFsVolumeInformation: UInt8 = 1
     static let fileFsAttributeInformation: UInt8 = 5
@@ -563,6 +594,13 @@ enum SMB2QueryInfo {
             attributes: readUInt32LE(data, at: 0),
             reparseTag: readUInt32LE(data, at: 4)
         )
+    }
+
+    /// FILE_INTERNAL_INFORMATION (MS-FSCC 2.4.26): the 8-byte IndexNumber. Some servers return 0, which identifies nothing.
+    static func decodeInternalInformation(_ bytes: [UInt8]) throws -> UInt64 {
+        let data = try decodeOutputBuffer(bytes)
+        guard data.count >= 8 else { throw SMBCodecError.truncated }
+        return readUInt64LE(data, at: 0)
     }
 
     static func decodeFullSizeInformation(_ bytes: [UInt8]) throws -> (totalBytes: UInt64, availableBytes: UInt64) {
@@ -1338,6 +1376,11 @@ enum SMB2SetInfo {
             fileInfoClass: 10,
             buffer: buffer.bytes
         )
+    }
+
+    /// FILE_DISPOSITION_INFORMATION (MS-FSCC 2.4.11) with DeletePending set: the file goes when its last handle closes.
+    static func encodeDeletePendingRequest(messageId: UInt64, sessionId: UInt64, treeId: UInt32, fileId: [UInt8]) throws -> [UInt8] {
+        try encodeRequest(messageId: messageId, sessionId: sessionId, treeId: treeId, fileId: fileId, fileInfoClass: 13, buffer: [1])
     }
 
     static func encodeBasicInfoRequest(

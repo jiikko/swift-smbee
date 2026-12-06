@@ -1317,6 +1317,148 @@ final class SMBeeE2ETests: SMBeeTestCase {
         await session.close()
     }
 
+    /// Issue 192: `atomicReplace` writes beside the destination and renames over it, and a failure never leaves a partly
+    /// written file — neither the temporary file nor, without `atomicReplace`, a destination the upload created.
+    func testAtomicReplaceAndFailedUploadCleanupAgainstRealServer() async throws {
+        let target = try requireE2EProfile("smb302-encrypted-required")
+        let session = try await SMBee.connect(host: target.host, port: target.port, credential: target.credential, share: target.share)
+        let root = "smbee-e2e-atomic-\(UUID().uuidString)"
+        try await session.makeDirectory(path: root)
+        let scenario: Result<Void, Error>
+        do {
+            try await atomicReplaceScenario(session: session, target: target, root: root)
+            scenario = .success(())
+        } catch {
+            scenario = .failure(error)
+        }
+        await session.close()
+        // A fresh connection: the cancelled uploads may have closed the first one.
+        let cleanup = try await SMBee.connect(host: target.host, port: target.port, credential: target.credential, share: target.share)
+        try await cleanup.delete(path: root, directory: true, recursive: true)
+        await cleanup.close()
+        try scenario.get()
+    }
+
+    private func atomicReplaceScenario(session: SMBClientSession, target: SMBE2ETarget, root: String) async throws {
+        let destination = "\(root)\\destination.txt"
+        let original = Array("the original, longer contents\n".utf8)
+        try await session.upload(path: destination, data: original)
+        let names: @Sendable () async throws -> [String] = { try await Self.e2eNames(session, root) }
+
+        let replacement = Array("replaced\n".utf8)
+        try await session.upload(path: destination, data: replacement, atomicReplace: true)
+        let observed1 = try await session.read(path: destination)
+        XCTAssertEqual(observed1, replacement)
+        let observed2 = try await names()
+        XCTAssertEqual(observed2, ["destination.txt"], "the temporary file was renamed, not left beside it")
+
+        do {
+            try await session.upload(path: destination, data: original, overwrite: false, atomicReplace: true)
+            XCTFail("expected a name collision without overwrite")
+        } catch SMBError.nameCollision {}
+        let observed3 = try await session.read(path: destination)
+        XCTAssertEqual(observed3, replacement)
+        let observed4 = try await names()
+        XCTAssertEqual(observed4, ["destination.txt"], "the collision deleted the temporary file")
+
+        struct SupplierFailed: Error {}
+        let failingChunks: @Sendable (Int) async throws -> [UInt8] = { _ in throw SupplierFailed() }
+        do {
+            try await session.upload(path: destination, atomicReplace: true, totalBytes: 4, nextChunk: failingChunks)
+            XCTFail("expected the supplier failure")
+        } catch is SupplierFailed {}
+        let observed5 = try await session.read(path: destination)
+        XCTAssertEqual(observed5, replacement, "a failed atomic upload keeps the destination")
+        let observed6 = try await names()
+        XCTAssertEqual(observed6, ["destination.txt"])
+
+        do {
+            try await session.upload(path: "\(root)\\created.txt", totalBytes: 4, nextChunk: failingChunks)
+            XCTFail("expected the supplier failure")
+        } catch is SupplierFailed {}
+        let observed7 = try await names()
+        XCTAssertEqual(observed7, ["destination.txt"], "the destination the failed upload created was deleted again")
+
+        let source = "\(root)\\source.txt"
+        try await session.upload(path: source, data: original)
+        try await session.copy(fromPath: source, toPath: destination, overwrite: true, atomicReplace: true)
+        let observed8 = try await session.read(path: destination)
+        XCTAssertEqual(observed8, original)
+        let observed9 = try await names()
+        XCTAssertEqual(observed9, ["destination.txt", "source.txt"])
+
+        // FILE_OVERWRITE_IF on an existing file reports it overwritten, so the failure leaves the file in place.
+        do {
+            try await session.upload(path: destination, totalBytes: 4, nextChunk: failingChunks)
+            XCTFail("expected the supplier failure")
+        } catch is SupplierFailed {}
+        let observed10 = try await names()
+        XCTAssertEqual(observed10, ["destination.txt", "source.txt"], "a failed upload does not delete a file it overwrote")
+
+        // Another client holds the destination open (sharing read, write and delete) while the rename replaces it. The
+        // server may refuse the rename; either way the destination is whole and no temporary file is left.
+        // Known contents first: the failed upload above left the destination empty, and a refused rename must keep these.
+        try await session.upload(path: destination, data: original)
+        let other = try await SMBee.connect(host: target.host, port: target.port, credential: target.credential, share: target.share)
+        let held = Array("written while another client had it open\n".utf8)
+        let renameError: Error? = try await other.withFileLock(path: destination, offset: 0, length: 1, shared: true) {
+            do {
+                try await session.upload(path: destination, data: held, atomicReplace: true)
+                return nil
+            } catch {
+                return error
+            }
+        }
+        await other.close()
+        print("E2E issue 192: atomic rename over a destination another client holds open: \(renameError.map { "\($0)" } ?? "succeeded")")
+        let observed11 = try await session.read(path: destination)
+        XCTAssertEqual(observed11, renameError == nil ? held : original, "the destination is either the new contents or untouched")
+        let observed12 = try await names()
+        XCTAssertEqual(observed12, ["destination.txt", "source.txt"])
+
+        // A cancelled atomic upload deletes its temporary file. Cancelling can close the connection, which leaves the
+        // cleanup nothing to send on: then a fresh connection records what was left and removes it for the next case.
+        let large = Array(repeating: UInt8(0x5A), count: 8 * 1024 * 1024)
+        let kept = ["destination.txt", "source.txt"]
+        var current = session
+        var opened: [SMBClientSession] = []
+        for (name, atomic) in [("cancelled-atomic.bin", true), ("cancelled-created.bin", false)] {
+            let uploader = current
+            let upload = Task { try await uploader.upload(path: "\(root)\\\(name)", data: large, atomicReplace: atomic) }
+            try await Task.sleep(for: .milliseconds(100))
+            upload.cancel()
+            switch try await awaitWithTimeout(operation: { await upload.result }) {
+            case .success:
+                print("E2E issue 192: upload \(name) finished before the cancellation reached it")
+                try await uploader.delete(path: "\(root)\\\(name)")
+                continue
+            case .failure(let error):
+                XCTAssertTrue(error is CancellationError || error.isSMBConnectionLoss, "cancelled \(name): \(error)")
+            }
+            do {
+                let observed13 = try await awaitWithTimeout { try await Self.e2eNames(uploader, root) }
+                print("E2E issue 192: cancelled upload \(name) cleaned up on the same connection")
+                XCTAssertEqual(observed13, kept, "nothing left behind by the cancelled \(name)")
+            } catch {
+                let fresh = try await SMBee.connect(host: target.host, port: target.port, credential: target.credential, share: target.share)
+                opened.append(fresh)
+                current = fresh
+                let left = try await Self.e2eNames(fresh, root).filter { !kept.contains($0) }
+                print("E2E issue 192: cancelled upload \(name) closed the connection (\(error)); left behind: \(left)")
+                for leftover in left {
+                    try await fresh.delete(path: "\(root)\\\(leftover)")
+                }
+            }
+        }
+        for fresh in opened {
+            await fresh.close()
+        }
+    }
+
+    private static func e2eNames(_ session: SMBClientSession, _ root: String) async throws -> [String] {
+        try await session.list(path: root).map(\.name).filter { $0 != "." && $0 != ".." }.sorted()
+    }
+
     func testCancelledUploadAllowsSubsequentOperations() async throws {
         let details = try e2eConnectionDetails()
         let (host, port, credential, share) = (details.host, details.port, details.credential, details.share)

@@ -859,6 +859,10 @@ actor SMBSession {
     }
 
     func create(treeId: UInt32, request: SMB2CreateRequest) async throws -> [UInt8] {
+        try await createOpenedFile(treeId: treeId, request: request).fileId
+    }
+
+    func createOpenedFile(treeId: UInt32, request: SMB2CreateRequest) async throws -> (fileId: [UInt8], createAction: UInt32) {
         let packet = try SMB2Create.encodeRequest(
             messageId: nextMessageId(),
             sessionId: sessionId,
@@ -867,9 +871,9 @@ actor SMBSession {
         )
         debugDump("CREATE request", packet)
         let response = try await signedWireTransaction(packet: packet, responseLabel: "CREATE response")
-        let fileId = try SMB2Create.decodeFileId(response)
-        debugLine("CREATE response FileId: \(SMBDebug.hex(fileId))")
-        return fileId
+        let opened = try SMB2Create.decodeOpenedFile(response)
+        debugLine("CREATE response FileId: \(SMBDebug.hex(opened.fileId)) CreateAction: \(opened.createAction)")
+        return opened
     }
 
     /// - Note: `searchPattern` は MS-SMB2 の正式な機能だが、**SMBee 内部に利用者はいない**
@@ -1023,6 +1027,22 @@ actor SMBSession {
         let header = try SMB2Header.decode(response)
         try SMBErrorMapper.throwIfFailure(status: header.status, operation: "QUERY_INFO")
         return try SMB2QueryInfo.decodeAttributeTagInformation(response)
+    }
+
+    func queryInternalIndexNumber(treeId: UInt32, fileId: [UInt8]) async throws -> UInt64 {
+        let packet = try SMB2QueryInfo.encodeRequest(
+            messageId: nextMessageId(),
+            sessionId: sessionId,
+            treeId: treeId,
+            fileId: fileId,
+            fileInfoClass: SMB2QueryInfo.fileInternalInformation,
+            outputBufferLength: 8
+        )
+        debugDump("QUERY_INFO internal request", packet)
+        let response = try await signedWireTransaction(packet: packet, responseLabel: "QUERY_INFO internal response")
+        let header = try SMB2Header.decode(response)
+        try SMBErrorMapper.throwIfFailure(status: header.status, operation: "QUERY_INFO")
+        return try SMB2QueryInfo.decodeInternalInformation(response)
     }
 
     func querySecurityInfo(treeId: UInt32, fileId: [UInt8]) async throws -> SMBSecurityInfo {
@@ -1426,6 +1446,19 @@ actor SMBSession {
         try SMBErrorMapper.throwIfFailure(status: header.status, operation: "SET_INFO rename")
     }
 
+    func setDeletePending(treeId: UInt32, fileId: [UInt8]) async throws {
+        let packet = try SMB2SetInfo.encodeDeletePendingRequest(
+            messageId: nextMessageId(),
+            sessionId: sessionId,
+            treeId: treeId,
+            fileId: fileId
+        )
+        debugDump("SET_INFO disposition request", packet)
+        let response = try await signedWireTransaction(packet: packet, responseLabel: "SET_INFO disposition response")
+        let header = try SMB2Header.decode(response)
+        try SMBErrorMapper.throwIfFailure(status: header.status, operation: "SET_INFO disposition")
+    }
+
     func setBasicInfo(treeId: UInt32, fileId: [UInt8], update: SMBFileMetadataUpdate) async throws {
         let packet = try SMB2SetInfo.encodeBasicInfoRequest(
             messageId: nextMessageId(),
@@ -1499,6 +1532,59 @@ actor SMBSession {
             }
         }
         await task.value
+    }
+
+    /// Cleanup path for a failed upload (issue 192): like ``bestEffortClose(treeId:fileId:)``, the caller's cancellation must
+    /// not stop it. A detached task does not inherit the caller's operation deadline, and the cleanup's QUERY_INFO, CREATE and
+    /// SET_INFO carry no cleanup deadline of their own (only CLOSE does). At `cleanupTimeout` the chain is cancelled, so it
+    /// sends nothing more but its CLOSEs, and this returns `SMBTransportError.timedOut` once the chain has ended. A request
+    /// already sent keeps the chain until its final response or its `wireDrainGrace`, which ends the connection.
+    ///
+    /// Waits for that request instead of returning at `cleanupTimeout`: a SET_INFO delete-pending answered late would
+    /// otherwise delete the file that the caller's retry has opened again by then (FILE_OVERWRITE_IF keeps the same file).
+    /// Not ``SMBOperationDeadline/run(timeout:operation:)``: its deadline goes into each request's record, and a request
+    /// cancelled past that deadline ends the connection at once instead of waiting `wireDrainGrace` for its final response.
+    func runDetachedCleanup(_ body: @escaping @Sendable (SMBSession) async -> Void) async -> Error? {
+        let timeout = cleanupTimeout
+        let sleeper = cleanupTimeoutSleeper
+        let task = Task.detached(executorPreference: sessionExecutor) { [self] () -> Error? in
+            // Leaving the group waits for the cancelled chain.
+            await withTaskGroup(of: Error?.self) { group in
+                group.addTask {
+                    await body(self)
+                    return nil
+                }
+                group.addTask {
+                    do {
+                        try await sleeper(timeout)
+                        return SMBTransportError.timedOut
+                    } catch {
+                        return error
+                    }
+                }
+                let first = await group.next() ?? nil
+                group.cancelAll()
+                return first
+            }
+        }
+        return await task.value
+    }
+
+    /// A failed upload's cleanup did not end as planned. With `leftBehind`, a temporary file or a partly written destination
+    /// may remain on the server. The library has no warning channel of its own, so this goes to both diagnostic logs.
+    /// The file is named by its FileId prefix and a temporary file by its `.smbee-<UUID>.tmp` name, never by its path:
+    /// no other diagnostic line logs a remote path, and the perf log is what gets attached to bug reports.
+    func noteUploadCleanup(step: String, fileId: [UInt8], temporaryPath: String?, error: Error?, leftBehind: Bool = true) {
+        var line = "[upload] \(leftBehind ? "cleanup_incomplete" : "cleanup_unexpected") session=\(diagnosticSessionId)"
+        line += " step=\(step) file=\(Self.fileIdPrefix(fileId))"
+        if let temporaryPath, let name = SMBPathSeparator.split(temporaryPath, kind: .backslash).last {
+            line += " temporary=\(name)"
+        }
+        line += " error=\(error.map { Self.diagnosticError($0) } ?? "none")"
+        debugLine(line)
+        if SMBPerfLog.effectiveIsEnabled {
+            SMBPerfLog.line(line)
+        }
     }
 
     func treeDisconnect(treeId: UInt32) async throws {

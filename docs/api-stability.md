@@ -74,9 +74,12 @@ duration. Work already appended to a resume destination is not rolled back.
   SMB2 CANCEL or drain its response to preserve session correlation before returning.
 - `operationTimeout` is also cooperative. It reports `SMBTransportError.timedOut` only
   after the operation task finishes, so elapsed wall-clock time may exceed the duration.
-- Cancellation and timeout do not roll back completed local or remote side effects.
+- Cancellation and timeout do not roll back completed local or remote side effects, with one exception: a
+  non-resume upload or copy that created its destination deletes that file again, and an `atomicReplace` upload
+  deletes its temporary file, both best effort (issue 192; `SMBee` "Existing destinations"). An existing destination stays partly written unless `atomicReplace` was used.
 - WRITE pipelining can leave data at offsets after the failing WRITE when an earlier offset
-  fails; the API does not roll back the remote file. `upload(data:)` progress counts only the
+  fails; the API does not roll back an existing remote file (a file the upload created is deleted, as above).
+  `upload(data:)` progress counts only the
   contiguous prefix confirmed by successful WRITE responses. Supplier-based uploads report
   bytes supplied to the transfer, so that progress can include bytes whose WRITE has not yet
   been acknowledged when the operation fails.
@@ -131,6 +134,10 @@ packets are redacted to their label and byte count even in full-trace mode. This
 to outbound packets before encryption, inbound packets after decryption, and the
 VALIDATE_NEGOTIATE_INFO exception send path. Encrypted transform ciphertext may still be
 shown in full. Sessions without an encryption key keep the existing trace behavior.
+
+The diagnostic lines that `SMBEE_DEBUG=1` and `SMBEE_PERF=1` print (as opposed to the packet hex) name files by
+FileId prefix, never by remote path. `[upload] cleanup_incomplete` (issue 192) names a temporary file by its
+`.smbee-<UUID>.tmp` name only.
 
 ## Credential migration
 

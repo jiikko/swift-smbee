@@ -8,7 +8,8 @@ struct SMBOperationContext: Sendable {
 /// A timeout requests cancellation of the operation task and reports
 /// `SMBTransportError.timedOut` after that task finishes. Because cancellation is
 /// cooperative, this call may return after the configured duration. It does not roll
-/// back local or remote side effects that already completed.
+/// back local or remote side effects that already completed, except that a non-resume upload or copy tries to delete a
+/// destination it created and an `atomicReplace` temporary file (best effort; ``SMBee``, "Existing destinations").
 /// Callers should inspect or reconcile destination state before retrying mutating operations.
 public enum SMBOperationDeadline {
     /// Absolute monotonic deadline inherited by nested operations and their child tasks.

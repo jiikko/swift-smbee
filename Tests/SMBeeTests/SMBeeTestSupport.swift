@@ -2203,6 +2203,37 @@ final class TestContinuationResumer<Success: Sendable>: @unchecked Sendable {
 protocol SMBeeTestHelpers {}
 
 extension SMBeeTestHelpers {
+    func requestCommands(_ requests: [[UInt8]]) -> [UInt16?] {
+        requests.map { try? SMB2Header.decode($0).command }
+    }
+
+    /// The name field of a CREATE request (NameOffset at 108, NameLength at 110).
+    func createRequestName(_ request: [UInt8]) throws -> String {
+        guard request.count >= 112 else { throw SMBCodecError.truncated }
+        let offset = Int(readUInt16LE(request, at: 108))
+        let length = Int(readUInt16LE(request, at: 110))
+        guard offset + length <= request.count else { throw SMBCodecError.truncated }
+        let units = stride(from: offset, to: offset + length, by: 2).map { UInt16(request[$0]) | UInt16(request[$0 + 1]) << 8 }
+        return String(decoding: units, as: UTF16.self)
+    }
+
+    /// FileRenameInformation in a SET_INFO buffer at 96: ReplaceIfExists, 7 reserved bytes, RootDirectory,
+    /// FileNameLength at +16, name at +20.
+    func renameTarget(_ request: [UInt8]) -> String? {
+        guard request.count >= 116 else { return nil }
+        let length = Int(readUInt32LE(request, at: 112))
+        guard request.count >= 116 + length else { return nil }
+        let units = stride(from: 116, to: 116 + length, by: 2).map { UInt16(request[$0]) | UInt16(request[$0 + 1]) << 8 }
+        return String(decoding: units, as: UTF16.self)
+    }
+
+    /// An upload's temporary name (issue 192): `.smbee-<UUID>.tmp` in the destination's directory.
+    func assertTemporaryName(_ name: String, beside parent: String, file: StaticString = #filePath, line: UInt = #line) {
+        let prefix = parent.isEmpty ? "" : parent + "\\"
+        let pattern = "^" + NSRegularExpression.escapedPattern(for: prefix) + "\\.smbee-[0-9A-F-]{36}\\.tmp$"
+        XCTAssertNotNil(name.range(of: pattern, options: .regularExpression), "temporary name \(name)", file: file, line: line)
+    }
+
     // 無制限に await するテスト内 Task (例: session.readChunk の Task.value) を、
     // 明示タイムアウトで包む安全網。順序前提の破れ等で continuation が resume されない
     // と CI job 全体が 10 分 hang する (issue 007) ので、テスト側で bound して即 fail させる。
@@ -2268,6 +2299,14 @@ extension SMBeeTestHelpers {
             let end = value.index(start, offsetBy: 2)
             return UInt8(value[start..<end], radix: 16)!
         }
+    }
+
+    /// A local upload source; the caller removes it.
+    func writeTemporaryFile(bytes: [UInt8]) throws -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("smbee-stream-upload-\(UUID().uuidString)")
+        try Data(bytes).write(to: url)
+        return url
     }
 
     func negotiateResponse(
@@ -2459,10 +2498,12 @@ extension SMBeeTestHelpers {
         }
     }
 
-    func smb2CreateResponse(fileId: [UInt8], messageId: UInt64, treeId: UInt32, credits: UInt16 = 1) throws -> [UInt8] {
+    /// `createAction` 0 is FILE_SUPERSEDED, which no upload request asks for: pass 2 (FILE_CREATED) to model a CREATE that made the file.
+    func smb2CreateResponse(fileId: [UInt8], messageId: UInt64, treeId: UInt32, credits: UInt16 = 1, createAction: UInt32 = 0) throws -> [UInt8] {
         var response = try SMB2Header(command: SMB2Commands.create, credits: credits, messageId: messageId, treeId: treeId).encode()
         response.append(contentsOf: Array(repeating: UInt8(0), count: 88))
         writeUInt16LE(89, to: &response, at: 64)
+        writeUInt32LE(createAction, to: &response, at: 68)
         response.replaceSubrange(128..<144, with: fileId)
         return response
     }
@@ -2542,6 +2583,24 @@ extension SMBeeTestHelpers {
 
     func outboundFrames(_ transport: SMBValidateNegotiateScriptTransport, containCommand command: UInt16) throws -> Bool {
         try outboundFrames(transport.outbound, containCommand: command)
+    }
+
+    /// The upload went to `.smbee-<UUID>.tmp` with FILE_CREATE and was renamed over `name` with ReplaceIfExists (issue 192).
+    func assertAtomicUpload(
+        _ transport: SMBValidateNegotiateScriptTransport,
+        renamesOver name: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        let requests = try unframed(transport.outbound)
+        let create = try XCTUnwrap(requests.first { (try? SMB2Header.decode($0).command) == SMB2Commands.create }, file: file, line: line)
+        let parent = SMBPathSeparator.split(name, kind: .backslash).dropLast().joined(separator: "\\")
+        assertTemporaryName(try createRequestName(create), beside: parent, file: file, line: line)
+        XCTAssertEqual(readUInt32LE(create, at: 100), 2, "FILE_CREATE", file: file, line: line)
+        let rename = try XCTUnwrap(requests.first { (try? SMB2Header.decode($0).command) == SMB2Commands.setInfo }, file: file, line: line)
+        XCTAssertEqual(rename[67], 10, "FileRenameInformation", file: file, line: line)
+        XCTAssertEqual(rename[96], 1, "ReplaceIfExists", file: file, line: line)
+        XCTAssertEqual(renameTarget(rename), name, file: file, line: line)
     }
 
     func outboundFrames(_ bytes: [UInt8], containCommand command: UInt16) throws -> Bool {

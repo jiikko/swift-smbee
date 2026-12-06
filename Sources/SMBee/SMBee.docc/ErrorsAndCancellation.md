@@ -54,7 +54,9 @@ do {
         operationTimeout: .seconds(30)
     )
 } catch SMBTransportError.timedOut {
-    // Inspect remote state before retrying; completed writes are not rolled back.
+    // Inspect remote state before retrying: an existing destination keeps the completed writes, while a
+    // destination this upload created, or its atomicReplace temporary file, is deleted again when the best-effort
+    // cleanup gets through (see SMBee, "Existing destinations").
 } catch is CancellationError {
     // The surrounding Swift task was cancelled.
 } catch let error as SMBError {

@@ -27,7 +27,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             signingKey: testSessionSigningKey
         )
 
-        try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: false)
+        try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: false, atomicReplace: false)
 
         let requests = try unframed(transport.outbound)
         XCTAssertEqual(requests.map { try? SMB2Header.decode($0).command }, [
@@ -88,7 +88,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             signingKey: testSessionSigningKey
         )
 
-        try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: false)
+        try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: false, atomicReplace: false)
 
         let requests = try unframed(transport.outbound)
         XCTAssertEqual(requests.map { try? SMB2Header.decode($0).command }, [
@@ -139,7 +139,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             signingKey: testSessionSigningKey
         )
 
-        try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: false)
+        try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: false, atomicReplace: false)
 
         let requests = try unframed(transport.outbound)
         XCTAssertEqual(requests.map { try? SMB2Header.decode($0).command }, [
@@ -200,7 +200,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             signingKey: testSessionSigningKey
         )
 
-        try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: false)
+        try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: false, atomicReplace: false)
 
         let requests = try unframed(transport.outbound)
         XCTAssertEqual(readUInt32LE(requests[4], at: 144), 1)
@@ -256,7 +256,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             )
 
             do {
-                try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: false)
+                try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: false, atomicReplace: false)
                 XCTFail("\(name): the copy unexpectedly succeeded")
             } catch {
                 XCTAssertEqual(
@@ -327,7 +327,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             signingKey: testSessionSigningKey
         )
 
-        try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: false)
+        try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: false, atomicReplace: false)
 
         let copyChunkRequests = try unframed(transport.outbound).filter {
             (try? SMB2Header.decode($0))?.command == SMB2Commands.ioctl && readUInt32LE($0, at: 68) == SMB2Ioctl.fsctlSrvCopychunkWrite
@@ -358,7 +358,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             signingKey: testSessionSigningKey
         )
 
-        try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: true)
+        try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: true, atomicReplace: false)
 
         let requests = try unframed(transport.outbound)
         XCTAssertEqual(readUInt32LE(requests[2], at: 100), 0x0000_0005)
@@ -382,7 +382,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         )
 
         do {
-            try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: false)
+            try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: false, atomicReplace: false)
             XCTFail("expected nameCollision")
         } catch SMBError.nameCollision {
             let requests = try unframed(transport.outbound)
@@ -406,7 +406,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             )
 
             do {
-                try await session.copyFile(treeId: 0x3344, fromPath: fromPath, toPath: toPath, overwrite: true)
+                try await session.copyFile(treeId: 0x3344, fromPath: fromPath, toPath: toPath, overwrite: true, atomicReplace: false)
                 XCTFail("expected the copy of \(fromPath) onto \(toPath) to be refused")
             } catch SMBCodecError.invalidValue(let message) {
                 XCTAssertEqual(message, "copy destination is the source file")
@@ -438,7 +438,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             signingKey: testSessionSigningKey
         )
 
-        try await session.copyFile(treeId: 0x3344, fromPath: "a\\x.txt", toPath: "b\\x.txt", overwrite: true)
+        try await session.copyFile(treeId: 0x3344, fromPath: "a\\x.txt", toPath: "b\\x.txt", overwrite: true, atomicReplace: false)
 
         XCTAssertEqual(try unframed(transport.outbound).count, 6)
     }
@@ -462,7 +462,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         )
 
         do {
-            try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "source.txt", overwrite: false)
+            try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "source.txt", overwrite: false, atomicReplace: false)
             XCTFail("expected nameCollision")
         } catch SMBError.nameCollision {
             XCTAssertEqual(try unframed(transport.outbound).count, 4)
@@ -966,14 +966,5 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             transport: SMBResponseSigningTransport(transport),
             signingKey: testSessionSigningKey
         )
-    }
-
-    private func createRequestName(_ request: [UInt8]) throws -> String {
-        guard request.count >= 112 else { throw SMBCodecError.truncated }
-        let offset = Int(request[108]) | Int(request[109]) << 8
-        let length = Int(request[110]) | Int(request[111]) << 8
-        guard offset + length <= request.count else { throw SMBCodecError.truncated }
-        let units = stride(from: offset, to: offset + length, by: 2).map { UInt16(request[$0]) | UInt16(request[$0 + 1]) << 8 }
-        return String(decoding: units, as: UTF16.self)
     }
 }

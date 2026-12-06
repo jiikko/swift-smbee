@@ -1,0 +1,647 @@
+import Foundation
+import XCTest
+@testable import SMBee
+
+/// What an upload or a copy leaves at its destination when it ends (issue 192).
+final class SMBUploadTargetTests: SMBeeTestCase, SMBeeTestHelpers {
+    private var destinationId: [UInt8] { hexBytes("00112233445566778899aabbccddeeff") }
+    private var reopenedId: [UInt8] { hexBytes("ffeeddccbbaa99887766554433221100") }
+    private let treeId: UInt32 = 0x3344
+
+    func testAtomicUploadWritesATemporaryFileAndRenamesItOverTheDestinationThroughTheSameHandle() async throws {
+        let (transport, clientSession) = try makeClientSession([
+            try smb2CreateResponse(fileId: destinationId, messageId: 0, treeId: treeId, createAction: 2),
+            try smb2WriteResponse(count: 5, messageId: 1, treeId: treeId),
+            try ok(SMB2Commands.flush, 2),
+            try ok(SMB2Commands.setInfo, 3),
+            try ok(SMB2Commands.close, 4)
+        ])
+
+        try await clientSession.upload(path: "dir\\file.bin", data: Array("hello".utf8), atomicReplace: true)
+
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(requestCommands(requests), [
+            SMB2Commands.create, SMB2Commands.write, SMB2Commands.flush, SMB2Commands.setInfo, SMB2Commands.close
+        ])
+        try assertTemporaryName(createRequestName(requests[0]), beside: "dir")
+        XCTAssertEqual(readUInt32LE(requests[0], at: 88), 0x0001_0082, "WRITE_DATA | READ_ATTRIBUTES | DELETE, so the handle can rename")
+        XCTAssertEqual(readUInt32LE(requests[0], at: 100), 0x0000_0002, "FILE_CREATE never opens another client's file")
+        XCTAssertEqual(requests[3][67], 10, "FileRenameInformation")
+        XCTAssertEqual(Array(requests[3][80..<96]), destinationId, "the rename goes through the handle that wrote the data")
+        XCTAssertEqual(requests[3][96], 1, "overwrite replaces an existing destination")
+        XCTAssertEqual(renameTarget(requests[3]), "dir\\file.bin")
+        XCTAssertEqual(cleanupLog, [])
+    }
+
+    func testAtomicUploadFailureDeletesTheTemporaryFileByPathAndNeverTouchesTheDestination() async throws {
+        let (transport, clientSession) = try makeClientSession([
+            try smb2CreateResponse(fileId: destinationId, messageId: 0, treeId: treeId, createAction: 2),
+            try status(SMB2Status.diskFull, SMB2Commands.write, 1),
+            try ok(SMB2Commands.close, 2),
+            try smb2CreateResponse(fileId: reopenedId, messageId: 3, treeId: treeId),
+            try ok(SMB2Commands.close, 4)
+        ])
+
+        do {
+            try await clientSession.upload(path: "file.bin", data: Array("hello".utf8), atomicReplace: true)
+            XCTFail("expected the WRITE failure")
+        } catch SMBError.diskFull {
+            // Expected.
+        }
+
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(requestCommands(requests), [
+            SMB2Commands.create, SMB2Commands.write, SMB2Commands.close, SMB2Commands.create, SMB2Commands.close
+        ])
+        let temporary = try createRequestName(requests[0])
+        XCTAssertEqual(try createRequestName(requests[3]), temporary)
+        XCTAssertNotEqual(readUInt32LE(requests[3], at: 104) & 0x0000_1000, 0, "the temporary file is opened delete-on-close")
+        XCTAssertEqual(cleanupLog, [])
+    }
+
+    func testAtomicUploadNameCollisionOnTheRenameDeletesTheTemporaryFileAndThrowsTheCollision() async throws {
+        let (transport, clientSession) = try makeClientSession([
+            try smb2CreateResponse(fileId: destinationId, messageId: 0, treeId: treeId, createAction: 2),
+            try smb2WriteResponse(count: 5, messageId: 1, treeId: treeId),
+            try ok(SMB2Commands.flush, 2),
+            try status(SMB2Status.objectNameCollision, SMB2Commands.setInfo, 3),
+            try ok(SMB2Commands.close, 4),
+            try smb2CreateResponse(fileId: reopenedId, messageId: 5, treeId: treeId),
+            try ok(SMB2Commands.close, 6)
+        ])
+
+        do {
+            try await clientSession.upload(path: "file.bin", data: Array("hello".utf8), overwrite: false, atomicReplace: true)
+            XCTFail("expected the name collision")
+        } catch SMBError.nameCollision {
+            // Expected.
+        }
+
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(requestCommands(requests), [
+            SMB2Commands.create, SMB2Commands.write, SMB2Commands.flush, SMB2Commands.setInfo,
+            SMB2Commands.close, SMB2Commands.create, SMB2Commands.close
+        ])
+        XCTAssertEqual(requests[3][96], 0, "overwrite: false keeps an existing destination")
+        XCTAssertEqual(try createRequestName(requests[5]), try createRequestName(requests[0]))
+        XCTAssertEqual(cleanupLog, [])
+    }
+
+    /// An authenticated session, as in production: only there does a request from a cancelled task stop before it is sent
+    /// (`enqueuePostAuthRequest`), so only there does a cleanup that inherits the caller's cancellation lose its requests.
+    func testAtomicUploadCancelledMidTransferStillDeletesTheTemporaryFile() async throws {
+        let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses(treeId: treeId) + [
+            try smb2CreateResponse(fileId: destinationId, messageId: 4, treeId: treeId, createAction: 2),
+            try smb2WriteResponse(count: 1, messageId: 5, treeId: treeId),
+            try ok(SMB2Commands.close, 6),
+            try smb2CreateResponse(fileId: reopenedId, messageId: 7, treeId: treeId),
+            try ok(SMB2Commands.close, 8),
+            try ok(SMB2Commands.treeDisconnect, 9),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 10, treeId: 0)
+        ]))
+        let clientSession = try await SMBClient.connect(
+            host: "server",
+            share: "share",
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: { transport }
+        )
+        let supplier = AsyncChunkSupplierRecorder(chunks: [])
+        let uploadTask = Task {
+            try await clientSession.upload(
+                path: "cancelled.bin",
+                atomicReplace: true,
+                totalBytes: 2,
+                nextChunk: { maxLength in
+                    if supplier.recordRequest(maxLength: maxLength) == 1 { return [0x41] }
+                    try await Task.sleep(for: .seconds(3_600))
+                    return []
+                }
+            )
+        }
+        try await awaitWithTimeout("second chunk request") {
+            while supplier.requestedSizes.count < 2 {
+                try await Task.sleep(for: .milliseconds(1))
+            }
+        }
+        uploadTask.cancel()
+
+        do {
+            try await uploadTask.value
+            XCTFail("expected cancellation")
+        } catch is CancellationError {
+            // Expected.
+        }
+        await clientSession.close()
+
+        let requests = try unframed(transport.outbound).filter {
+            guard let command = try? SMB2Header.decode($0).command else { return false }
+            return [SMB2Commands.create, SMB2Commands.write, SMB2Commands.close].contains(command)
+        }
+        XCTAssertEqual(requestCommands(requests), [
+            SMB2Commands.create, SMB2Commands.write, SMB2Commands.close, SMB2Commands.create, SMB2Commands.close
+        ], "the cleanup runs although the caller was cancelled")
+        XCTAssertEqual(try createRequestName(requests[3]), try createRequestName(requests[0]))
+    }
+
+    func testResumeAndAtomicReplaceTogetherAreRefusedBeforeAnythingIsSent() async throws {
+        let (transport, clientSession) = try makeClientSession([])
+        let fileURL = try writeTemporaryFile(bytes: Array("hello".utf8))
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        do {
+            try await clientSession.upload(path: "file.bin", fileURL: fileURL, resume: true, atomicReplace: true)
+            XCTFail("expected the combination to be refused")
+        } catch SMBCodecError.invalidValue {
+            // Expected.
+        }
+
+        XCTAssertTrue(try unframed(transport.outbound).isEmpty)
+        XCTAssertEqual(cleanupLog, [])
+    }
+
+    func testFailedUploadDeletesTheDestinationItCreatedWhenTheReopenedFileHasTheSameNumber() async throws {
+        let (transport, clientSession) = try makeClientSession(try createdThenFailed(reopenedIndex: 0x1234) + [
+            try ok(SMB2Commands.setInfo, 5),
+            try ok(SMB2Commands.close, 6),
+            try ok(SMB2Commands.close, 7)
+        ])
+
+        try await expectWriteFailure { try await clientSession.upload(path: "dir\\file.bin", data: Array("hello".utf8)) }
+
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(requestCommands(requests), [
+            SMB2Commands.create, SMB2Commands.write, SMB2Commands.queryInfo, SMB2Commands.create,
+            SMB2Commands.queryInfo, SMB2Commands.setInfo, SMB2Commands.close, SMB2Commands.close
+        ])
+        XCTAssertEqual(requests[2][67], 6, "FileInternalInformation")
+        XCTAssertEqual(Array(requests[2][88..<104]), destinationId, "the number is read through the handle that created the file")
+        XCTAssertEqual(try createRequestName(requests[3]), "dir\\file.bin")
+        XCTAssertEqual(readUInt32LE(requests[3], at: 88), 0x0001_0080)
+        XCTAssertEqual(readUInt32LE(requests[3], at: 100), 0x0000_0001, "FILE_OPEN: a missing file is not created again")
+        XCTAssertEqual(readUInt32LE(requests[3], at: 104), 0x0020_0040, "no delete-on-close; FILE_OPEN_REPARSE_POINT")
+        XCTAssertEqual(Array(requests[4][88..<104]), reopenedId)
+        XCTAssertEqual(requests[5][67], 13, "FileDispositionInformation")
+        XCTAssertEqual(requests[5][96], 1, "DeletePending")
+        XCTAssertEqual(Array(requests[5][80..<96]), reopenedId)
+        XCTAssertEqual(Array(requests[6][72..<88]), destinationId, "our handle stays open until the check is done")
+        XCTAssertEqual(Array(requests[7][72..<88]), reopenedId)
+        XCTAssertEqual(cleanupLog, [])
+    }
+
+    func testFailedUploadKeepsADestinationThatThePathNoLongerNames() async throws {
+        let (transport, clientSession) = try makeClientSession(try createdThenFailed(reopenedIndex: 0x9999) + [
+            try ok(SMB2Commands.close, 5),
+            try ok(SMB2Commands.close, 6)
+        ])
+
+        try await expectWriteFailure { try await clientSession.upload(path: "file.bin", data: Array("hello".utf8)) }
+
+        XCTAssertEqual(requestCommands(try unframed(transport.outbound)), [
+            SMB2Commands.create, SMB2Commands.write, SMB2Commands.queryInfo, SMB2Commands.create,
+            SMB2Commands.queryInfo, SMB2Commands.close, SMB2Commands.close
+        ])
+        XCTAssertEqual(cleanupLog, ["[upload] cleanup_incomplete step=created_replaced file=00112233 error=none"])
+    }
+
+    func testFailedUploadKeepsTheDestinationWhenTheServerNumbersFilesZero() async throws {
+        let (transport, clientSession) = try makeClientSession([
+            try smb2CreateResponse(fileId: destinationId, messageId: 0, treeId: treeId, createAction: 2),
+            try status(SMB2Status.diskFull, SMB2Commands.write, 1),
+            try smb2QueryInfoResponse(payload: indexNumber(0), messageId: 2),
+            try ok(SMB2Commands.close, 3)
+        ])
+
+        try await expectWriteFailure { try await clientSession.upload(path: "file.bin", data: Array("hello".utf8)) }
+
+        XCTAssertEqual(requestCommands(try unframed(transport.outbound)), [
+            SMB2Commands.create, SMB2Commands.write, SMB2Commands.queryInfo, SMB2Commands.close
+        ])
+        XCTAssertEqual(cleanupLog, ["[upload] cleanup_incomplete step=index_number_zero file=00112233 error=none"])
+    }
+
+    func testFailedUploadLeavesADestinationItOverwroteInsteadOfDeletingIt() async throws {
+        let (transport, clientSession) = try makeClientSession([
+            try smb2CreateResponse(fileId: destinationId, messageId: 0, treeId: treeId, createAction: 3),
+            try status(SMB2Status.diskFull, SMB2Commands.write, 1),
+            try ok(SMB2Commands.close, 2)
+        ])
+
+        try await expectWriteFailure { try await clientSession.upload(path: "file.bin", data: Array("hello".utf8)) }
+
+        XCTAssertEqual(requestCommands(try unframed(transport.outbound)), [SMB2Commands.create, SMB2Commands.write, SMB2Commands.close])
+        XCTAssertEqual(cleanupLog, [])
+    }
+
+    func testFailedResumeKeepsTheFileItCreatedForTheNextResume() async throws {
+        let (transport, clientSession) = try makeClientSession([
+            try status(SMB2Status.objectNameNotFound, SMB2Commands.create, 0),
+            try smb2CreateResponse(fileId: destinationId, messageId: 1, treeId: treeId, createAction: 2),
+            try status(SMB2Status.diskFull, SMB2Commands.write, 2),
+            try ok(SMB2Commands.close, 3)
+        ])
+        let fileURL = try writeTemporaryFile(bytes: Array("hello".utf8))
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        try await expectWriteFailure { try await clientSession.upload(path: "file.bin", fileURL: fileURL, resume: true) }
+
+        XCTAssertEqual(requestCommands(try unframed(transport.outbound)), [
+            SMB2Commands.create, SMB2Commands.create, SMB2Commands.write, SMB2Commands.close
+        ])
+        XCTAssertEqual(cleanupLog, [])
+    }
+
+    func testAtomicCopyRenamesItsTemporaryFileOverTheDestination() async throws {
+        let sourceId = hexBytes("0102030405060708090a0b0c0d0e0f10")
+        let transport = InMemoryTransport(inbound: try framed([
+            try smb2CreateResponse(fileId: sourceId, messageId: 0, treeId: treeId),
+            try smb2QueryInfoResponse(size: 0, messageId: 1, treeId: treeId),
+            try smb2CreateResponse(fileId: destinationId, messageId: 2, treeId: treeId, createAction: 2),
+            try ok(SMB2Commands.flush, 3),
+            try ok(SMB2Commands.setInfo, 4),
+            try ok(SMB2Commands.close, 5),
+            try ok(SMB2Commands.close, 6)
+        ]))
+        let session = makeSession(transport)
+
+        try await session.copyFile(treeId: treeId, fromPath: "source.txt", toPath: "dir\\copy.txt", overwrite: false, atomicReplace: true)
+
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(requestCommands(requests), [
+            SMB2Commands.create, SMB2Commands.queryInfo, SMB2Commands.create, SMB2Commands.flush,
+            SMB2Commands.setInfo, SMB2Commands.close, SMB2Commands.close
+        ])
+        try assertTemporaryName(createRequestName(requests[2]), beside: "dir")
+        XCTAssertEqual(renameTarget(requests[4]), "dir\\copy.txt")
+        XCTAssertEqual(requests[4][96], 0)
+        XCTAssertEqual(Array(requests[5][72..<88]), destinationId)
+        XCTAssertEqual(Array(requests[6][72..<88]), sourceId)
+        XCTAssertEqual(cleanupLog, [])
+    }
+
+    func testFailedFileUploadDeletesTheDestinationItCreated() async throws {
+        let (transport, clientSession) = try makeClientSession(try createdThenFailed(reopenedIndex: 0x1234) + [
+            try ok(SMB2Commands.setInfo, 5),
+            try ok(SMB2Commands.close, 6),
+            try ok(SMB2Commands.close, 7)
+        ])
+        let fileURL = try writeTemporaryFile(bytes: Array("hello".utf8))
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        try await expectWriteFailure { try await clientSession.upload(path: "file.bin", fileURL: fileURL) }
+
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(requestCommands(requests), createdDeletedCommands)
+        XCTAssertEqual(requests[5][67], 13, "FileDispositionInformation")
+        XCTAssertEqual(cleanupLog, [])
+    }
+
+    func testFailedStreamingUploadDeletesTheDestinationItCreated() async throws {
+        let (transport, clientSession) = try makeClientSession(try createdThenFailed(reopenedIndex: 0x1234) + [
+            try ok(SMB2Commands.setInfo, 5),
+            try ok(SMB2Commands.close, 6),
+            try ok(SMB2Commands.close, 7)
+        ])
+        let supplier = AsyncChunkSupplierRecorder(chunks: [Array("hello".utf8), []])
+
+        try await expectWriteFailure {
+            try await clientSession.upload(path: "file.bin", totalBytes: 5, nextChunk: { supplier.nextChunk(maxLength: $0) })
+        }
+
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(requestCommands(requests), createdDeletedCommands)
+        XCTAssertEqual(requests[5][67], 13, "FileDispositionInformation")
+        XCTAssertEqual(cleanupLog, [])
+    }
+
+    func testAtomicStreamingUploadThatEndsEarlyIsNotRenamedOverTheDestination() async throws {
+        let (transport, clientSession) = try makeClientSession([
+            try smb2CreateResponse(fileId: destinationId, messageId: 0, treeId: treeId, createAction: 2),
+            try smb2WriteResponse(count: 1, messageId: 1, treeId: treeId),
+            try ok(SMB2Commands.close, 2),
+            try smb2CreateResponse(fileId: reopenedId, messageId: 3, treeId: treeId),
+            try ok(SMB2Commands.close, 4)
+        ])
+        let supplier = AsyncChunkSupplierRecorder(chunks: [[0x41], []])
+
+        do {
+            try await clientSession.upload(
+                path: "file.bin",
+                atomicReplace: true,
+                totalBytes: 5,
+                nextChunk: { supplier.nextChunk(maxLength: $0) }
+            )
+            XCTFail("expected the short stream to be refused")
+        } catch SMBCodecError.invalidValue {
+            // Expected.
+        }
+
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(requestCommands(requests), [
+            SMB2Commands.create, SMB2Commands.write, SMB2Commands.close, SMB2Commands.create, SMB2Commands.close
+        ], "no FLUSH or rename once the stream came up short")
+        XCTAssertEqual(try createRequestName(requests[3]), try createRequestName(requests[0]))
+        XCTAssertEqual(cleanupLog, [])
+    }
+
+    func testFailedAtomicCopyDeletesItsTemporaryFile() async throws {
+        let sourceId = hexBytes("0102030405060708090a0b0c0d0e0f10")
+        let transport = InMemoryTransport(inbound: try framed([
+            try smb2CreateResponse(fileId: sourceId, messageId: 0, treeId: treeId),
+            try smb2QueryInfoResponse(size: 0, messageId: 1, treeId: treeId),
+            try smb2CreateResponse(fileId: destinationId, messageId: 2, treeId: treeId, createAction: 2),
+            try status(SMB2Status.diskFull, SMB2Commands.flush, 3),
+            try ok(SMB2Commands.close, 4),
+            try smb2CreateResponse(fileId: reopenedId, messageId: 5, treeId: treeId),
+            try ok(SMB2Commands.close, 6),
+            try ok(SMB2Commands.close, 7)
+        ]))
+        let session = makeSession(transport)
+
+        try await expectWriteFailure {
+            try await session.copyFile(treeId: treeId, fromPath: "source.txt", toPath: "copy.txt", overwrite: true, atomicReplace: true)
+        }
+
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(requestCommands(requests), [
+            SMB2Commands.create, SMB2Commands.queryInfo, SMB2Commands.create, SMB2Commands.flush,
+            SMB2Commands.close, SMB2Commands.create, SMB2Commands.close, SMB2Commands.close
+        ])
+        XCTAssertEqual(try createRequestName(requests[5]), try createRequestName(requests[2]))
+        XCTAssertEqual(Array(requests[7][72..<88]), sourceId)
+        XCTAssertEqual(cleanupLog, [])
+    }
+
+    func testFailedCopyDeletesTheDestinationItCreated() async throws {
+        let sourceId = hexBytes("0102030405060708090a0b0c0d0e0f10")
+        let transport = InMemoryTransport(inbound: try framed([
+            try smb2CreateResponse(fileId: sourceId, messageId: 0, treeId: treeId),
+            try smb2QueryInfoResponse(size: 0, messageId: 1, treeId: treeId),
+            try smb2CreateResponse(fileId: destinationId, messageId: 2, treeId: treeId, createAction: 2),
+            try status(SMB2Status.diskFull, SMB2Commands.flush, 3)
+        ] + (try createdCleanup(from: 4, reopenedIndex: 0x1234)) + [
+            try ok(SMB2Commands.setInfo, 7),
+            try ok(SMB2Commands.close, 8),
+            try ok(SMB2Commands.close, 9),
+            try ok(SMB2Commands.close, 10)
+        ]))
+        let session = makeSession(transport)
+
+        try await expectWriteFailure {
+            try await session.copyFile(treeId: treeId, fromPath: "source.txt", toPath: "copy.txt", overwrite: false, atomicReplace: false)
+        }
+
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(requestCommands(requests), [
+            SMB2Commands.create, SMB2Commands.queryInfo, SMB2Commands.create, SMB2Commands.flush,
+            SMB2Commands.queryInfo, SMB2Commands.create, SMB2Commands.queryInfo, SMB2Commands.setInfo,
+            SMB2Commands.close, SMB2Commands.close, SMB2Commands.close
+        ])
+        XCTAssertEqual(requests[7][67], 13, "FileDispositionInformation")
+        XCTAssertEqual(Array(requests[10][72..<88]), sourceId)
+        XCTAssertEqual(cleanupLog, [])
+    }
+
+    func testTemporaryFileAlreadyGoneIsNotReportedAsLeftBehind() async throws {
+        let (transport, clientSession) = try makeClientSession([
+            try smb2CreateResponse(fileId: destinationId, messageId: 0, treeId: treeId, createAction: 2),
+            try smb2WriteResponse(count: 5, messageId: 1, treeId: treeId),
+            try ok(SMB2Commands.flush, 2),
+            try status(SMB2Status.accessDenied, SMB2Commands.setInfo, 3),
+            try ok(SMB2Commands.close, 4),
+            try status(SMB2Status.objectNameNotFound, SMB2Commands.create, 5)
+        ])
+
+        do {
+            try await clientSession.upload(path: "file.bin", data: Array("hello".utf8), atomicReplace: true)
+            XCTFail("expected the rename failure")
+        } catch SMBError.accessDenied {
+            // Expected.
+        }
+
+        XCTAssertEqual(requestCommands(try unframed(transport.outbound)), [
+            SMB2Commands.create, SMB2Commands.write, SMB2Commands.flush, SMB2Commands.setInfo, SMB2Commands.close, SMB2Commands.create
+        ])
+        XCTAssertEqual(cleanupLog.map(withoutTemporaryName), [
+            "[upload] cleanup_unexpected step=temporary_missing file=00112233 temporary=<tmp> error=none"
+        ])
+    }
+
+    func testFailedTemporaryDeleteIsLoggedByNameNotPath() async throws {
+        let (_, clientSession) = try makeClientSession([
+            try smb2CreateResponse(fileId: destinationId, messageId: 0, treeId: treeId, createAction: 2),
+            try status(SMB2Status.diskFull, SMB2Commands.write, 1),
+            try ok(SMB2Commands.close, 2),
+            try status(SMB2Status.accessDenied, SMB2Commands.create, 3)
+        ])
+
+        try await expectWriteFailure {
+            try await clientSession.upload(path: "secret\\file.bin", data: Array("hello".utf8), atomicReplace: true)
+        }
+
+        let lines = cleanupLog
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertTrue(lines.first?.hasPrefix("[upload] cleanup_incomplete step=delete_temporary file=00112233 temporary=.smbee-") == true, "\(lines)")
+        XCTAssertFalse(lines.joined().contains("secret"), "no remote path in the log")
+    }
+
+    func testCleanupThatGetsNoAnswerIsCancelledAtTheCleanupTimeout() async throws {
+        // Authenticated, so the requests go through the post-auth path, where cancelling sends CANCEL and starts the
+        // wire-drain timer; a bare session's wait does not end on cancellation and would hang here.
+        let transport = SMBValidateNegotiateScriptTransport(
+            inbound: try framed(authenticatedTreeResponses(treeId: treeId) + [
+                try smb2CreateResponse(fileId: destinationId, messageId: 4, treeId: treeId, createAction: 2),
+                try status(SMB2Status.diskFull, SMB2Commands.write, 5)
+            ]),
+            // 7 on the wire: the scripted responses are numbered without the VALIDATE_NEGOTIATE request.
+            unansweredRequests: [SMBWireRequestIdentity(messageId: 7, command: SMB2Commands.queryInfo)]
+        )
+        defer { transport.close() }
+        // The session has no request timeout, so only the cleanup timeout can end the wait for the unanswered QUERY_INFO.
+        let clock = SMBActivationTestClock()
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: transport,
+            // Far longer than the waits below, so a cleanup timed on the real clock loses to them.
+            cleanupTimeout: .seconds(600),
+            // Longer than the cleanup timeout, so the cancelled QUERY_INFO is still waiting after the cleanup deadline.
+            wireDrainGrace: .seconds(3600),
+            sessionTime: clock.source,
+            debugLogger: SMBSessionDebugLogger(
+                configuration: SMBSessionDebugConfiguration(enabled: true, traceWire: false, traceWireFull: false),
+                sink: { [log] in log.append($0) }
+            )
+        )
+        try await session.connect()
+        let clientSession = SMBClientSession(session: session, treeId: try await session.treeConnect(share: "share"))
+        let sleepsBeforeUpload = clock.sleepCallCount
+        let upload = Task {
+            try await clientSession.upload(path: "file.bin", data: Array("hello".utf8))
+        }
+        defer { upload.cancel() }
+
+        try await awaitWithTimeout("the cleanup's QUERY_INFO goes out") {
+            while !Self.hasSent(SMB2Commands.queryInfo, in: transport.outbound) {
+                try await Task.sleep(for: .milliseconds(1))
+            }
+        }
+        let deadlineRecords = await session.activePostAuthRequestDeadlineCountForTesting()
+        XCTAssertEqual(deadlineRecords, 0, "a cleanup request cancelled at the deadline waits for its final response")
+        try await awaitWithTimeout("the cleanup deadline starts") {
+            await clock.waitForSleepCount(atLeast: sleepsBeforeUpload + 1)
+        }
+        clock.advance(by: .seconds(600), resumeDueSleeps: true)
+        // The deadline cancels the chain, and the cancelled QUERY_INFO waits for its final response until the wire drain ends.
+        try await awaitWithTimeout("the cancelled QUERY_INFO starts its wire-drain timer") {
+            await clock.waitForSleepCount(atLeast: sleepsBeforeUpload + 2)
+        }
+        // sleep-ok: negative check: the upload must not return while a request it sent may still be answered, and no event
+        // marks "has not returned"; a version that returns at the deadline logs step=deadline within this window.
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertFalse(cleanupLog.contains { $0.contains("step=deadline") }, "the upload waits for the request it sent")
+        XCTAssertEqual(transport.closeCount, 0, "the connection outlives the cleanup deadline")
+        XCTAssertFalse(Self.hasSent(SMB2Commands.close, in: transport.outbound), "the CLOSE waits behind the QUERY_INFO")
+
+        clock.advance(by: .seconds(3600), resumeDueSleeps: true)
+        try await awaitWithTimeout("upload returns once the wire drain ends") {
+            do {
+                try await upload.value
+                XCTFail("expected the WRITE failure")
+            } catch SMBError.diskFull {
+                // Expected.
+            }
+        }
+        let steps = cleanupLog.compactMap { line in line.range(of: #"step=\S+"#, options: .regularExpression).map { String(line[$0]) } }
+        XCTAssertEqual(steps, ["step=query_created", "step=deadline"], log.messages.joined(separator: "\n"))
+        XCTAssertTrue(cleanupLog.last?.hasPrefix("[upload] cleanup_incomplete step=deadline") == true, "\(cleanupLog)")
+        XCTAssertTrue(cleanupLog.last?.hasSuffix("error=SMBee.SMBTransportError: timedOut") == true, "\(cleanupLog)")
+        XCTAssertGreaterThan(transport.closeCount, 0, "the wire-drain deadline ends the connection")
+    }
+
+    func testOneShotUploadPassesAtomicReplaceThrough() async throws {
+        let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses(treeId: treeId) + [
+            try smb2CreateResponse(fileId: destinationId, messageId: 4, treeId: treeId, createAction: 2),
+            try smb2WriteResponse(count: 5, messageId: 5, treeId: treeId),
+            try ok(SMB2Commands.flush, 6),
+            try ok(SMB2Commands.setInfo, 7),
+            try ok(SMB2Commands.close, 8),
+            try ok(SMB2Commands.treeDisconnect, 9),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 10, treeId: 0)
+        ]))
+
+        try await SMBClient.upload(
+            host: "server",
+            share: "share",
+            path: "dir\\file.bin",
+            data: Array("hello".utf8),
+            atomicReplace: true,
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: { transport }
+        )
+
+        try assertAtomicUpload(transport, renamesOver: "dir\\file.bin")
+    }
+
+    // MARK: - Helpers
+
+    private func ok(_ command: UInt16, _ messageId: UInt64) throws -> [UInt8] {
+        try smb2StatusResponse(status: SMB2Status.success, command: command, messageId: messageId, treeId: treeId)
+    }
+
+    private func status(_ status: UInt32, _ command: UInt16, _ messageId: UInt64) throws -> [UInt8] {
+        try smb2StatusResponse(status: status, command: command, messageId: messageId, treeId: treeId)
+    }
+
+    /// CREATE that made the file, a failed WRITE, then the number read through our handle (0x1234), the second open of
+    /// the path, and the number read through it.
+    private func createdThenFailed(reopenedIndex: UInt64) throws -> [[UInt8]] {
+        [
+            try smb2CreateResponse(fileId: destinationId, messageId: 0, treeId: treeId, createAction: 2),
+            try status(SMB2Status.diskFull, SMB2Commands.write, 1)
+        ] + (try createdCleanup(from: 2, reopenedIndex: reopenedIndex))
+    }
+
+    /// The cleanup of a created destination up to the second query, starting at `messageId`.
+    private func createdCleanup(from messageId: UInt64, reopenedIndex: UInt64) throws -> [[UInt8]] {
+        [
+            try smb2QueryInfoResponse(payload: indexNumber(0x1234), messageId: messageId),
+            try smb2CreateResponse(fileId: reopenedId, messageId: messageId + 1, treeId: treeId),
+            try smb2QueryInfoResponse(payload: indexNumber(reopenedIndex), messageId: messageId + 2)
+        ]
+    }
+
+    /// A created destination whose upload failed: the number through our handle, the second open, the number through it,
+    /// DeletePending, and both closes.
+    private var createdDeletedCommands: [UInt16?] {
+        [
+            SMB2Commands.create, SMB2Commands.write, SMB2Commands.queryInfo, SMB2Commands.create,
+            SMB2Commands.queryInfo, SMB2Commands.setInfo, SMB2Commands.close, SMB2Commands.close
+        ]
+    }
+
+    private func withoutTemporaryName(_ line: String) -> String {
+        line.replacingOccurrences(of: #"\.smbee-[0-9A-F-]{36}\.tmp"#, with: "<tmp>", options: .regularExpression)
+    }
+
+    private func indexNumber(_ value: UInt64) -> [UInt8] {
+        var payload = Array(repeating: UInt8(0), count: 8)
+        writeUInt64LE(value, to: &payload, at: 0)
+        return payload
+    }
+
+    private func expectWriteFailure(_ operation: () async throws -> Void) async throws {
+        do {
+            try await operation()
+            XCTFail("expected the WRITE failure")
+        } catch SMBError.diskFull {
+            // Expected.
+        }
+    }
+
+    /// The scripted transport refuses a request it has no response for before recording it in `outbound`, and the cleanup
+    /// only logs its failures. So an unexpected cleanup request shows up in this log, not in `outbound`.
+    private let log = SMBTraceLogCapture()
+
+    private var cleanupLog: [String] {
+        log.messages.filter { $0.hasPrefix("[upload] cleanup_") }.map { line in
+            line.replacingOccurrences(of: #"session=\S+ "#, with: "", options: .regularExpression)
+        }
+    }
+
+    private func makeSession(
+        _ transport: InMemoryTransport,
+        cleanupTimeoutSleeper: (@Sendable (Duration) async throws -> Void)? = nil
+    ) -> SMBSession {
+        SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey,
+            cleanupTimeoutSleeper: cleanupTimeoutSleeper,
+            debugLogger: SMBSessionDebugLogger(
+                configuration: SMBSessionDebugConfiguration(enabled: true, traceWire: false, traceWireFull: false),
+                sink: { [log] in log.append($0) }
+            )
+        )
+    }
+
+    private func makeClientSession(_ responses: [[UInt8]]) throws -> (InMemoryTransport, SMBClientSession) {
+        let transport = InMemoryTransport(inbound: try framed(responses))
+        return (transport, SMBClientSession(session: makeSession(transport), treeId: treeId))
+    }
+
+    /// Static so a `@Sendable` sleeper can call it without capturing the test case.
+    private static func hasSent(_ command: UInt16, in outbound: [UInt8]) -> Bool {
+        var cursor = 0
+        while cursor + 4 <= outbound.count {
+            guard let length = try? DirectTCPFraming.length(from: Array(outbound[cursor..<cursor + 4])) else { return false }
+            let start = cursor + 4
+            guard start + length <= outbound.count else { return false }
+            if (try? SMB2Header.decode(Array(outbound[start..<start + length])).command) == command { return true }
+            cursor = start + length
+        }
+        return false
+    }
+}

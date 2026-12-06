@@ -26,12 +26,13 @@ extension SMBSession {
         }
     }
 
-    func copyFile(treeId: UInt32, fromPath: String, toPath: String, overwrite: Bool) async throws {
+    func copyFile(treeId: UInt32, fromPath: String, toPath: String, overwrite: Bool, atomicReplace: Bool) async throws {
         try SMBPath.validateFileCopyTarget(fromPath: fromPath, toPath: toPath, overwrite: overwrite)
         let sourceFileId = try await create(treeId: treeId, request: .read(path: fromPath, directory: false))
         do {
             let stat = try await queryInfo(treeId: treeId, fileId: sourceFileId)
-            let destinationFileId = try await create(treeId: treeId, request: .upload(path: toPath, overwrite: overwrite))
+            let destination = try await openUploadTarget(treeId: treeId, path: toPath, overwrite: overwrite, atomicReplace: atomicReplace)
+            let destinationFileId = destination.fileId
             do {
                 if stat.size > 0 {
                     do {
@@ -41,10 +42,10 @@ extension SMBSession {
                     }
                 }
                 try await flush(treeId: treeId, fileId: destinationFileId)
-                await bestEffortClose(treeId: treeId, fileId: destinationFileId)
+                try await commitUploadTarget(treeId: treeId, destination)
                 await bestEffortClose(treeId: treeId, fileId: sourceFileId)
             } catch {
-                await bestEffortClose(treeId: treeId, fileId: destinationFileId)
+                await abandonUploadTarget(treeId: treeId, destination)
                 throw error
             }
         } catch {
@@ -359,7 +360,7 @@ extension SMBSession {
                             await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .copy, path: destinationChild))
                         } else {
                             try await SMBOperationDeadline.run(timeout: perFileTimeout) {
-                                try await self.copyFile(treeId: treeId, fromPath: sourceChild, toPath: destinationChild, overwrite: overwrite)
+                                try await self.copyFile(treeId: treeId, fromPath: sourceChild, toPath: destinationChild, overwrite: overwrite, atomicReplace: false)
                             }
                             await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .copy, path: destinationChild))
                         }

@@ -1265,11 +1265,4 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertFalse(commands.contains(SMB2Commands.treeDisconnect), "\(commands)")
         XCTAssertFalse(commands.contains(SMB2Commands.logoff), "\(commands)")
     }
-
-    private func writeTemporaryFile(bytes: [UInt8]) throws -> URL {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("smbee-stream-upload-\(UUID().uuidString)")
-        try Data(bytes).write(to: url)
-        return url
-    }
 }

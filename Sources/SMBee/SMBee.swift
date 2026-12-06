@@ -15,6 +15,29 @@ import Foundation
 /// files that only the destination has, except an `atomic` directory download, which replaces the whole local directory.
 /// Outside `atomic`, `resume` and `skipExisting` come first: they continue or skip an existing item whatever `overwrite`
 /// says. `smbcli` names the same choice `--replace` / `--no-replace` in `get`, `put`, `cp`, and `mv`.
+///
+/// An upload or a copy writes into its destination as it goes, so a failure leaves an existing destination partly
+/// written (issue 192). A destination that the failed transfer created is deleted again when the server numbers its files
+/// (FileInternalInformation) and the path still names that file, so a later `resume: true` starts from the first byte.
+/// A single-file `resume` upload keeps what it wrote, for the next resume to continue.
+///
+/// `atomicReplace: true` writes to a temporary `.smbee-<UUID>.tmp` beside the destination and renames it over the
+/// destination once complete, so a failure leaves the destination as it was. The ``SMBClientSession`` single-file uploads
+/// and `copy` and the one-shot single-file uploads take it; the one-shot `copy`, both `copyDirectory`, and
+/// `uploadDirectory` do not. The result is a new file: the old file's ID, creation time, ACL, and alternate data streams
+/// are not kept, other hard links keep the old contents, and CHANGE_NOTIFY watchers see the temporary file created and
+/// written, then renamed, instead of a write to the destination. It needs permission to
+/// create and rename in the destination's directory and room for a second copy, it finds a directory at the destination
+/// or an `overwrite: false` collision only after the transfer, and the rename can fail while another client holds the
+/// destination open (Samba let it through an open that shares delete access). `resume` and `atomicReplace` cannot be
+/// combined. A directory upload with `resume` uploads each file with `atomicReplace`, so it needs the same permissions.
+///
+/// The cleanup after a failure is best effort. At the session's cleanup timeout it stops sending requests, and the
+/// failed call returns once the request already sent gets its response, or after 60 seconds, when SMBee gives up on that
+/// response and ends the connection. When the cleanup does not finish, a `.smbee-<UUID>.tmp` or a partly written new
+/// file can remain, and only the debug and perf logs report it (`[upload] cleanup_incomplete`). A cancellation while the opening CREATE waits
+/// for its response can also leave an empty new file or temporary file, with no log line. When the rename's response is
+/// lost, the call can fail after the destination already holds the complete new contents.
 public enum SMBee {
     /// ライブラリのバージョン (暫定)。
     public static let version = "0.0.1"
@@ -923,6 +946,7 @@ public enum SMBee {
         path: String,
         data: [UInt8],
         overwrite: Bool = true,
+        atomicReplace: Bool = false,
         timeout: Duration? = nil,
         operationTimeout: Duration? = nil,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
@@ -930,7 +954,7 @@ public enum SMBee {
         try await SMBOperationDeadline.run(timeout: operationTimeout) {
             try await SMBClient.upload(
                 host: host, port: port, share: share, path: path, data: data,
-                overwrite: overwrite, credential: credential, timeout: timeout, onProgress: onProgress
+                overwrite: overwrite, atomicReplace: atomicReplace, credential: credential, timeout: timeout, onProgress: onProgress
             )
         }
     }
@@ -942,7 +966,8 @@ public enum SMBee {
         share: String,
         path: String,
         data: [UInt8],
-        overwrite: Bool = true
+        overwrite: Bool = true,
+        atomicReplace: Bool = false
     ) async throws {
         try await SMBClient.upload(
             host: host,
@@ -951,6 +976,7 @@ public enum SMBee {
             path: path,
             data: data,
             overwrite: overwrite,
+            atomicReplace: atomicReplace,
             credentialProvider: credentialProvider
         )
     }
@@ -963,6 +989,7 @@ public enum SMBee {
         path: String,
         data: [UInt8],
         overwrite: Bool = true,
+        atomicReplace: Bool = false,
         operationTimeout: Duration?
     ) async throws {
         try await SMBOperationDeadline.run(timeout: operationTimeout) {
@@ -973,6 +1000,7 @@ public enum SMBee {
                 path: path,
                 data: data,
                 overwrite: overwrite,
+                atomicReplace: atomicReplace,
                 credentialProvider: credentialProvider
             )
         }
@@ -989,6 +1017,7 @@ public enum SMBee {
         fileURL: URL,
         overwrite: Bool = true,
         resume: Bool = false,
+        atomicReplace: Bool = false,
         timeout: Duration? = nil,
         operationTimeout: Duration? = nil,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
@@ -996,7 +1025,7 @@ public enum SMBee {
         try await SMBOperationDeadline.run(timeout: operationTimeout) {
             try await SMBClient.upload(
                 host: host, port: port, share: share, path: path, fileURL: fileURL,
-                overwrite: overwrite, resume: resume, credential: credential, timeout: timeout, onProgress: onProgress
+                overwrite: overwrite, resume: resume, atomicReplace: atomicReplace, credential: credential, timeout: timeout, onProgress: onProgress
             )
         }
     }
@@ -1011,6 +1040,7 @@ public enum SMBee {
         fileURL: URL,
         overwrite: Bool = true,
         resume: Bool = false,
+        atomicReplace: Bool = false,
         timeout: Duration? = nil,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
@@ -1022,6 +1052,7 @@ public enum SMBee {
             fileURL: fileURL,
             overwrite: overwrite,
             resume: resume,
+            atomicReplace: atomicReplace,
             credential: try await credentialProvider(),
             timeout: timeout,
             onProgress: onProgress
@@ -1038,6 +1069,7 @@ public enum SMBee {
         fileURL: URL,
         overwrite: Bool = true,
         resume: Bool = false,
+        atomicReplace: Bool = false,
         timeout: Duration? = nil,
         operationTimeout: Duration?,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
@@ -1051,6 +1083,7 @@ public enum SMBee {
                 fileURL: fileURL,
                 overwrite: overwrite,
                 resume: resume,
+                atomicReplace: atomicReplace,
                 credential: try await credentialProvider(),
                 timeout: timeout,
                 onProgress: onProgress
@@ -1059,9 +1092,12 @@ public enum SMBee {
     }
 
     /// - Parameter resume: When true, skips files whose remote destination size already matches the local source
-    ///   size. Missing or size-mismatched files are uploaded with overwrite enabled. If both `resume` and
-    ///   `skipExisting` are true, `resume` takes precedence. This is size-based skip only, not byte-level
+    ///   size. Missing or size-mismatched files are uploaded with overwrite enabled, each written to a temporary file
+    ///   and renamed over its destination (`atomicReplace`), so a failed upload does not leave a destination whose size
+    ///   matches. If both `resume` and `skipExisting` are true, `resume` takes precedence. This is size-based skip only, not byte-level
     ///   partial-file resume.
+    ///   An interrupted run can leave `.smbee-<UUID>.tmp` files behind. See ``SMBee`` ("Existing destinations") for the
+    ///   permissions this needs.
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
@@ -1109,9 +1145,12 @@ public enum SMBee {
     }
 
     /// - Parameter resume: When true, skips files whose remote destination size already matches the local source
-    ///   size. Missing or size-mismatched files are uploaded with overwrite enabled. If both `resume` and
-    ///   `skipExisting` are true, `resume` takes precedence. This is size-based skip only, not byte-level
+    ///   size. Missing or size-mismatched files are uploaded with overwrite enabled, each written to a temporary file
+    ///   and renamed over its destination (`atomicReplace`), so a failed upload does not leave a destination whose size
+    ///   matches. If both `resume` and `skipExisting` are true, `resume` takes precedence. This is size-based skip only, not byte-level
     ///   partial-file resume.
+    ///   An interrupted run can leave `.smbee-<UUID>.tmp` files behind. See ``SMBee`` ("Existing destinations") for the
+    ///   permissions this needs.
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
     public static func uploadDirectory(
@@ -1205,6 +1244,7 @@ public enum SMBee {
         localFile: URL,
         overwrite: Bool = true,
         resume: Bool = false,
+        atomicReplace: Bool = false,
         timeout: Duration? = nil,
         operationTimeout: Duration? = nil
     ) async throws {
@@ -1217,6 +1257,7 @@ public enum SMBee {
                 localFile: localFile,
                 overwrite: overwrite,
                 resume: resume,
+                atomicReplace: atomicReplace,
                 credential: credential,
                 timeout: timeout
             )
@@ -1231,7 +1272,8 @@ public enum SMBee {
         path: String,
         localFile: URL,
         overwrite: Bool = true,
-        resume: Bool = false
+        resume: Bool = false,
+        atomicReplace: Bool = false
     ) async throws {
         try await SMBClient.upload(
             host: host,
@@ -1241,6 +1283,7 @@ public enum SMBee {
             localFile: localFile,
             overwrite: overwrite,
             resume: resume,
+            atomicReplace: atomicReplace,
             credentialProvider: credentialProvider
         )
     }
@@ -1254,6 +1297,7 @@ public enum SMBee {
         localFile: URL,
         overwrite: Bool = true,
         resume: Bool = false,
+        atomicReplace: Bool = false,
         operationTimeout: Duration?
     ) async throws {
         try await SMBOperationDeadline.run(timeout: operationTimeout) {
@@ -1265,6 +1309,7 @@ public enum SMBee {
                 localFile: localFile,
                 overwrite: overwrite,
                 resume: resume,
+                atomicReplace: atomicReplace,
                 credentialProvider: credentialProvider
             )
         }

@@ -134,6 +134,8 @@ final class SMBValidateNegotiateScriptTransport: SMBTransport, @unchecked Sendab
     private let signsResponsesToSignedRequests: Bool
     private let requestDecoder: SMBWireRequestDecoder?
     private let beforeReceiveRegistration: (@Sendable () -> Void)?
+    /// Recorded when sent and never answered, for a test that needs a request left waiting.
+    private let unansweredRequests: Set<SMBWireRequestIdentity>
     private var outboundStorage: [UInt8] = []
     private var sentRequestIds: Set<UInt64> = []
     private var authenticationRequest: [UInt8]?
@@ -168,8 +170,10 @@ final class SMBValidateNegotiateScriptTransport: SMBTransport, @unchecked Sendab
         blockWhenDrained: Bool = true,
         signsResponsesToSignedRequests: Bool = true,
         requestDecoder: SMBWireRequestDecoder? = nil,
-        beforeReceiveRegistration: (@Sendable () -> Void)? = nil
+        beforeReceiveRegistration: (@Sendable () -> Void)? = nil,
+        unansweredRequests: Set<SMBWireRequestIdentity> = []
     ) {
+        self.unansweredRequests = unansweredRequests
         self.credential = credential
         self.blockWhenDrained = blockWhenDrained
         self.signsResponsesToSignedRequests = signsResponsesToSignedRequests
@@ -202,6 +206,13 @@ final class SMBValidateNegotiateScriptTransport: SMBTransport, @unchecked Sendab
             if request.identity.command == SMB2Commands.cancel {
                 guard sentRequestIds.contains(request.identity.messageId) else {
                     throw SMBCodecError.invalidValue("CANCEL does not identify a previously sent request")
+                }
+                outboundStorage.append(contentsOf: bytes)
+                return nil
+            }
+            if unansweredRequests.contains(request.identity) {
+                guard sentRequestIds.insert(request.identity.messageId).inserted else {
+                    throw SMBCodecError.invalidValue("duplicate SMB request MessageId \(request.identity.messageId)")
                 }
                 outboundStorage.append(contentsOf: bytes)
                 return nil

@@ -64,7 +64,9 @@ The bound applies to each request, not to the whole operation. Against a server 
 answering, an operation that retries once after a lost connection fails after about twice
 that, plus the time to connect. A request whose single response takes longer, such as the
 FLUSH that `upload` and `copy` send after the data when the server writes it to slow disks,
-fails with the operation even though the data may have been written. A send that cannot
+fails with the operation even though the data may have been written; the failure then
+deletes a destination the transfer created, and an `atomicReplace` transfer leaves the
+destination as it was (``SMBee``, "Existing destinations"). A send that cannot
 finish, because the server stops reading during a large write, is not bounded by
 `requestTimeout`; pass `timeout` (the socket timeout of each send and receive) to bound it.
 

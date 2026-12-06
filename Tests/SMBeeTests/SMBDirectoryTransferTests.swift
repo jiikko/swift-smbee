@@ -426,9 +426,10 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
             smb2CreateResponse(fileId: mismatchUploadId, messageId: 4, treeId: 0x3344),
             smb2WriteResponse(count: 6, messageId: 5, treeId: 0x3344),
             smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 6, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.setInfo, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 8, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 9, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 10, treeId: 0)
         ]))
         let missingStatTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
             smb2StatusResponse(status: SMB2Status.objectNameNotFound, command: SMB2Commands.create, messageId: 4, treeId: 0x3344),
@@ -439,9 +440,10 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
             smb2CreateResponse(fileId: missingUploadId, messageId: 4, treeId: 0x3344),
             smb2WriteResponse(count: 3, messageId: 5, treeId: 0x3344),
             smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 6, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.setInfo, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 8, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 9, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 10, treeId: 0)
         ]))
         let factory = TransportFactorySequence([
             doneStatTransport,
@@ -458,6 +460,7 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
             share: "share",
             path: "",
             localDirectory: localDirectory,
+            overwrite: false,
             resume: true,
             credential: SMBCredential(username: "user", password: "pass"),
             makeTransport: factory.make,
@@ -467,6 +470,10 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
 
         XCTAssertEqual(factory.makeCount, 5)
         XCTAssertFalse(try outboundFrames(doneStatTransport, containCommand: SMB2Commands.write))
+        // Each resumed file goes through a temporary file renamed over its destination (issue 192), so a failed upload
+        // cannot leave a destination whose size matches for the next resume to skip.
+        try assertAtomicUpload(mismatchUploadTransport, renamesOver: "mismatch.txt")
+        try assertAtomicUpload(missingUploadTransport, renamesOver: "missing.txt")
         XCTAssertEqual(progress.snapshots.map(\.bytesTransferred), [6, 3])
         XCTAssertEqual(progress.snapshots.map(\.totalBytes), [6, 3])
         XCTAssertEqual(recorder.actions, [

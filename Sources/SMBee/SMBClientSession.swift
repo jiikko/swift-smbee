@@ -1108,21 +1108,24 @@ public actor SMBClientSession {
         try await session.closeCreatedHandle(treeId: treeId, fileId: fileId)
     }
 
+    /// - Parameter atomicReplace: Write to a temporary file beside `path` and rename it over `path` once complete, so a
+    ///   failure leaves `path` as it was. See ``SMBee`` ("Existing destinations").
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
     public func upload(
         path: String,
         data: [UInt8],
         overwrite: Bool = true,
+        atomicReplace: Bool = false,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
         try ensureOpen()
-        let fileId = try await session.create(treeId: treeId, request: .upload(path: path, overwrite: overwrite))
+        let target = try await session.openUploadTarget(treeId: treeId, path: path, overwrite: overwrite, atomicReplace: atomicReplace)
         do {
-            try await session.write(treeId: treeId, fileId: fileId, data: data, onProgress: onProgress)
-            try await session.flush(treeId: treeId, fileId: fileId)
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            try await session.write(treeId: treeId, fileId: target.fileId, data: data, onProgress: onProgress)
+            try await session.flush(treeId: treeId, fileId: target.fileId)
+            try await session.commitUploadTarget(treeId: treeId, target)
         } catch {
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            await session.abandonUploadTarget(treeId: treeId, target)
             throw error
         }
     }
@@ -1131,16 +1134,21 @@ public actor SMBClientSession {
     /// maximum chunk size for each request. Returning an empty chunk completes the byte stream.
     /// Progress is emitted after the supplier returns a non-empty chunk and before its WRITE is sent.
     /// - Parameter nextChunk: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    /// - Parameter atomicReplace: Write to a temporary file beside `path` and rename it over `path` once complete, so a
+    ///   failure leaves `path` as it was. A stream that supplies a byte count other than `totalBytes` throws
+    ///   ``SMBCodecError/invalidValue(_:)`` instead of being renamed. See ``SMBee`` ("Existing destinations").
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
     public func upload(
         path: String,
         overwrite: Bool = true,
+        atomicReplace: Bool = false,
         totalBytes: UInt64,
         nextChunk: @escaping @Sendable (Int) async throws -> [UInt8],
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
         try ensureOpen()
-        let fileId = try await session.create(treeId: treeId, request: .upload(path: path, overwrite: overwrite))
+        let target = try await session.openUploadTarget(treeId: treeId, path: path, overwrite: overwrite, atomicReplace: atomicReplace)
+        let fileId = target.fileId
         let progress = SMBTransferProgressEmitter(totalBytes: totalBytes, onProgress: onProgress)
         let progressDelivery: SMBWriteTransferProgressDelivery?
         if onProgress == nil {
@@ -1148,19 +1156,33 @@ public actor SMBClientSession {
         } else {
             progressDelivery = .transferEmitter(progress)
         }
+        let supplied = atomicReplace ? SMBSuppliedByteCount() : nil
+        let countedNextChunk: @Sendable (Int) async throws -> [UInt8]
+        if let supplied {
+            countedNextChunk = { maximumLength in
+                let chunk = try await nextChunk(maximumLength)
+                supplied.add(chunk.count)
+                return chunk
+            }
+        } else {
+            countedNextChunk = nextChunk
+        }
         do {
             try await session.write(
                 treeId: treeId,
                 fileId: fileId,
                 offset: 0,
-                nextChunk: nextChunk,
+                nextChunk: countedNextChunk,
                 progressDelivery: progressDelivery
             )
             await progress.finish()
+            if let supplied, supplied.value != totalBytes {
+                throw SMBCodecError.invalidValue("upload stream supplied \(supplied.value) of \(totalBytes) bytes")
+            }
             try await session.flush(treeId: treeId, fileId: fileId)
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            try await session.commitUploadTarget(treeId: treeId, target)
         } catch {
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            await session.abandonUploadTarget(treeId: treeId, target)
             throw error
         }
     }
@@ -1247,31 +1269,42 @@ public actor SMBClientSession {
     /// With `resume: true`, `overwrite` is not used: an existing file is continued after its matching prefix, and a missing
     /// file is created without overwriting, so the upload fails with ``SMBError/nameCollision(status:operation:)`` if
     /// another client creates it first.
+    /// - Throws: ``SMBCodecError/invalidValue(_:)`` when `resume` and `atomicReplace` are both true, before anything is sent: a
+    ///   resume continues the destination's own contents, which a temporary file would not have.
+    /// - Parameter atomicReplace: Write to a temporary file beside `path` and rename it over `path` once complete, so a
+    ///   failure leaves `path` as it was. See ``SMBee`` ("Existing destinations").
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
     public func upload(
         path: String,
         fileURL: URL,
         overwrite: Bool = true,
         resume: Bool = false,
+        atomicReplace: Bool = false,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
         try ensureOpen()
+        guard !(resume && atomicReplace) else {
+            throw SMBCodecError.invalidValue("resume and atomicReplace cannot be combined")
+        }
         let handle = try FileHandle(forReadingFrom: fileURL)
         defer { try? handle.close() }
         let sourceSnapshot = try SMBLocalFileSnapshot(handle: handle)
         let totalBytes = sourceSnapshot.size
         let remoteSize: UInt64
-        let fileId: [UInt8]
+        let target: SMBUploadTarget
         if resume {
-            (fileId, remoteSize) = try await openForUploadResume(path: path)
+            let opened = try await openForUploadResume(path: path)
+            remoteSize = opened.remoteSize
+            target = .resuming(fileId: opened.fileId, path: path)
             guard remoteSize <= totalBytes else {
-                await session.bestEffortClose(treeId: treeId, fileId: fileId)
+                await session.bestEffortClose(treeId: treeId, fileId: target.fileId)
                 throw SMBCodecError.invalidValue("remote file is larger than local source")
             }
         } else {
             remoteSize = 0
-            fileId = try await session.create(treeId: treeId, request: .upload(path: path, overwrite: overwrite))
+            target = try await session.openUploadTarget(treeId: treeId, path: path, overwrite: overwrite, atomicReplace: atomicReplace)
         }
+        let fileId = target.fileId
         let progress = SMBTransferProgressEmitter(totalBytes: totalBytes, onProgress: onProgress)
         let source = SMBLocalUploadSource(
             handle: handle,
@@ -1321,9 +1354,9 @@ public actor SMBClientSession {
             guard try SMBLocalFileSnapshot(handle: handle) == sourceSnapshot else {
                 throw SMBCodecError.invalidValue("local source file changed during upload")
             }
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            try await session.commitUploadTarget(treeId: treeId, target)
         } catch {
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            await session.abandonUploadTarget(treeId: treeId, target)
             throw error
         }
     }
@@ -1351,9 +1384,11 @@ public actor SMBClientSession {
 
     /// - Throws: ``SMBCodecError/invalidValue(_:)`` when `overwrite` is true and `toPath` names `fromPath` (compared ignoring case and Unicode normalization),
     ///   before the source is opened: the overwriting open would truncate the source before it is read.
-    public func copy(fromPath: String, toPath: String, overwrite: Bool = false) async throws {
+    /// - Parameter atomicReplace: Write the copy to a temporary file beside `toPath` and rename it over `toPath` once complete,
+    ///   so a failure leaves `toPath` as it was. See ``SMBee`` ("Existing destinations").
+    public func copy(fromPath: String, toPath: String, overwrite: Bool = false, atomicReplace: Bool = false) async throws {
         try ensureOpen()
-        try await session.copyFile(treeId: treeId, fromPath: fromPath, toPath: toPath, overwrite: overwrite)
+        try await session.copyFile(treeId: treeId, fromPath: fromPath, toPath: toPath, overwrite: overwrite, atomicReplace: atomicReplace)
     }
 
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.

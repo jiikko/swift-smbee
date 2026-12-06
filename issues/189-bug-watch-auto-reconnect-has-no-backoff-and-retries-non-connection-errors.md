@@ -62,3 +62,14 @@
 - `networkNameDeleted` (`.shareUnavailable`) は 139 では再接続の理由に数えたまま残した。share が消えただけで生きている session を閉じる件 (139 の concurrency 監査の追記) は、ここで backoff と組で決める。決めたら `isReconnectable` のコメントを直す
 - 187 で継続 (2026-12-06): 試行ごとの失敗は `SMBSession.warn` に reason を足して出す。handler は `ReconnectInfo` が新しい session へ運ぶ
 - 139 で継続 (2026-12-06): `isReconnectable` は `SMBFailureKind` の default の無い switch になった。`networkNameDeleted` (`.shareUnavailable`) は真のままで、backoff と組でここで決める。`watch --reconnect` の再接続を使い切った後の終了コードのテストもここで足す
+
+## 191 からの引き継ぎ (2026-12-06)
+
+- 191 で、接続を確立できなかった失敗は `SMBTransportError.connectFailed(SMBConnectFailure)` になった。`SMBFailureKind.connectFailed` は
+  `isReconnectable` が真・`isSMBConnectionLoss` が偽。POSIX の transport では getaddrinfo の `EAI_AGAIN` / `EAI_FAIL` が `.nameResolution` になり
+  (前は `invalidAddress`)、上の判断 1 の前提 (`EAI_AGAIN` の分離) は満たされた
+- ただし macOS の offline の getaddrinfo が `EAI_AGAIN` を返すかは測っていない (online の存在しない名前は `EAI_NONAME` 8 を返した)。
+  `EAI_NONAME` なら、macOS では DNS の一時的な失敗が今も `invalidAddress` で、判断 1 の心配が残る。「1 回で投げる」を入れる前に offline で測る
+- watch の reconnect の中の connect の失敗は、今も `isReconnectable` を通らずに回数を数えるだけ。`connectFailed` の行は、watch の本体が
+  connect の失敗を受け取るようになったときに使われる (191 のテストでは実行時に観測できない)
+- 判断 2 (分類の関数を共有しない) は 191 でも守った: one-shot の再試行は `isSMBConnectionLoss`、再接続は `isReconnectable` で別々に決める

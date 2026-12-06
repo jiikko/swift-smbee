@@ -64,3 +64,6 @@
   - 191 の後は one-shot の接続の失敗が `connectionLost` (`SMBError`) から素の `SMBTransportError` に変わり、`SMBRecursiveFailure.init(path:error:)` の `error as? SMBError` で `error` が nil になる。191 と一緒に入れるなら、`SMBRecursiveFailure.error` の扱い (対応方針の 3 つ目) を先に決める
 - 投げ直しで記録が消える点は今と同じ (次のページの取得で `throwIfNeeded` を通らずに抜ける) ので、悪化ではない
 - 139 で継続 (2026-12-06): `--continue-on-error` の recursive 転送の接続断を 5 にするかは 139 で決めず、docs/smbcli-exit-codes.md に注記した (今は 1)
+
+- 191 で継続 (2026-12-06): one-shot の再帰 (download / upload の項目ごと) の接続の失敗は `SMBTransportError.connectFailed` になり (`SMBError` ではない)、
+  `SMBRecursiveFailure` の記録の `error` が nil になる。191 では `SMBRecursiveFailure` に欄を足さず、ここ (対応方針の 3 つ目) で扱う

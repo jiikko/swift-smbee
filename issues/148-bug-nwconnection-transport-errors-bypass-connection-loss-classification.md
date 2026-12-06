@@ -94,3 +94,7 @@ wire は変わらないので smoke は要らない。NW のテストは macOS �
 - [ ] NW の写しと契約テスト
 - [ ] `.waiting` の実測
 - [ ] InMemory の cancel の mode と回帰テスト
+
+- 191 で継続 (2026-12-06): `POSIXSocketTransport` の connect の失敗は `SMBTransportError.connectFailed` に分類した。session の connect と probe は
+  transport を問わず `SMBTransportError.normalizingConnectError` を通すが、写すのは `SMBTransportError.timedOut` / `socketFailure` だけで、`NWError` は写さない。
+  NW の transport が refused で `.waiting` のまま返らない件と、NW の error の分類はここで扱う

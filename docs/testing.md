@@ -47,6 +47,10 @@ throw する待ちは `CancellationError` を投げ、throw しない待ちは�
 古い commit へ写して比べるため `XCTestCase` を直接継承し、見張りを持たない。デバッガでテストを止めるときは
 `SMBEE_TEST_HANG_WATCHDOG=off` で見張りを外す。
 
+テスト基盤（fake transport・hang guard・見張り）そのものを確かめるクラスは `SMBTest…Tests` と名付け、本物の `SMBSession` や client を通るテストは置かない。
+CI の stress の step（test.yml「Cancel and teardown bounded stress」）はこの名前で外す。製品の cancel / teardown の interleaving を繰り返すための step で、基盤の自己テストを 20 回回しても何も増えないため（issue 252）。
+製品を通るテストを `SMBTest…Tests` に置くと、stress から気づかれずに外れる。
+
 SMBSession の reader は full-send success の後、`.sent` の応答待ちがある間だけ動き、idle 中は receive しない。
 test transport は同時 receive 数、full-send gate、close 後の receive 解放を計測する。reader の受け渡しは
 `SMBReaderTaskExitGate` と close の join の hook で順序を固定して検査する。Performance fixture

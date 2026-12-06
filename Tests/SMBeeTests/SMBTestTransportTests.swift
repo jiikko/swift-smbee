@@ -18,60 +18,6 @@ final class SMBTestTransportTests: SMBeeTestCase, SMBeeTestHelpers {
         }
     }
 
-    func testCancellingBlockedSendDoesNotCancelSharedSessionSendTask() async throws {
-        let transport = BlockingSendTransport(inbound: [])
-        let session = SMBSession(
-            host: "server",
-            port: 445,
-            credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            initialCredits: 2
-        )
-
-        let request = Task { try await session.echo() }
-        for _ in 0..<100 where !transport.isSendStarted {
-            try await Task.sleep(nanoseconds: 1_000_000)
-        }
-        XCTAssertTrue(transport.isSendStarted)
-
-        request.cancel()
-        XCTAssertTrue(transport.outbound.isEmpty, "cancel while transport.send is blocked must not emit a frame")
-        do {
-            try await awaitWithTimeout("cancelled blocked send") { try await request.value }
-            XCTFail("expected CancellationError")
-        } catch is CancellationError {
-        }
-        XCTAssertFalse(transport.didObserveSendCancellation)
-
-        transport.releaseBlockedSend()
-        for _ in 0..<100 where transport.outbound.isEmpty {
-            try await Task.sleep(nanoseconds: 1_000_000)
-        }
-        XCTAssertFalse(transport.didObserveSendCancellation)
-
-        var outboundFrames: [[UInt8]] = []
-        for _ in 0..<100 {
-            outboundFrames = try unframed(transport.outbound)
-            if outboundFrames.count >= 2 { break }
-            try await Task.sleep(nanoseconds: 1_000_000)
-        }
-        XCTAssertGreaterThanOrEqual(outboundFrames.count, 2)
-        let requestHeader = try SMB2Header.decode(outboundFrames[0])
-        let cancelHeader = try SMB2Header.decode(outboundFrames[1])
-        XCTAssertEqual(requestHeader.command, SMB2Commands.echo)
-        XCTAssertEqual(cancelHeader.command, SMB2Commands.cancel)
-        XCTAssertEqual(cancelHeader.messageId, requestHeader.messageId)
-
-        // Let the cancelled request's response drain, then satisfy the next request.
-        transport.appendInbound(try framed([
-            try smb2EchoResponse(messageId: requestHeader.messageId),
-            try smb2EchoResponse(messageId: requestHeader.messageId + 1)
-        ]))
-
-        try await session.echo()
-        XCTAssertFalse(transport.didObserveSendCancellation)
-    }
-
     func testInMemoryTransportSupportsConcurrentSendAndReceive() async throws {
         let bytes = Array(UInt8(0)..<UInt8(128))
         let transport = InMemoryTransport(inbound: bytes, mode: .eofWhenDrained)

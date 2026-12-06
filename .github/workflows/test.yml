@@ -121,11 +121,13 @@ jobs:
         timeout-minutes: 5
         # SMBEE_DEBUG=1 keeps the wire/credit trace in the job log — this failure class
         # only reproduces on slow CI runners, so this trace is the primary observation.
+        # The SMBTest...Tests classes check the test harness itself (fake transports, hang guards);
+        # their names can match the filter, but repeating them adds nothing (issue 252, docs/testing.md).
         env:
           SMBEE_DEBUG: "1"
         run: |
           for i in $(seq 1 20); do
-            swift test --skip SMBeeE2ETests --filter 'KeepAlive|Cancel' &
+            swift test --skip SMBeeE2ETests --skip '\.SMBTest[A-Za-z0-9]*Tests/' --filter 'KeepAlive|Cancel' &
             test_pid=$!
             for _ in $(seq 1 30); do
               kill -0 "$test_pid" 2>/dev/null || break

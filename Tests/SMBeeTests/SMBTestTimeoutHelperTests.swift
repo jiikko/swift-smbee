@@ -96,7 +96,7 @@ private final class SMBTimeoutObserved: @unchecked Sendable {
     }
 }
 
-final class SMBHangWatchdogWiringTests: SMBeeTestCase {
+final class SMBTestHangWatchdogWiringTests: SMBeeTestCase {
     override static var hangWatchdogLimit: Duration { .seconds(321) }
 
     func testInvokeTestArmsTheWatchdogWithTheTestNameAndTheClassLimit() {

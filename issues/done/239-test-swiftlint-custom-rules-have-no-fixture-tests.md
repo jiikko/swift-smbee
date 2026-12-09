@@ -67,3 +67,4 @@ custom rule の `regex`・`included`・`excluded` を書き換えたとき、Swi
 - [x] rule を 1 本ずつ壊して赤を確かめる: 11 本それぞれの regex を当たらない文字列に替えると全部 rc=1 で、その rule の名前で expect の行数だけ「not reported」が出た。`excluded` を外す変異 (`no_character_based_smb_path_separator`・`smbcli_stderr_through_shared_writer`・`no_direct_replace_item_at`) も rc=1。`TOOLCHAIN_DIR` を付けずに sourcekitd が読めない環境で回すと rc=1 (`swiftlint did not run to completion`)。
 - 2026-12-09 の時点の検査: rules=12、fixtures=7、expected_hits=38。opus の反証レビューは P1 なし、P3 3 件 (240 に書いた 2 件と、`clean:` の前に `//` の無い印が数えられていない 1 件)。3 件とも直した。
 - 検出しないもの (スクリプトの冒頭に書いた): built-in rule・analyzer rules・fixture に書いていない変種。
+- 2026-12-09 (done の後): 入口を `make lint` から `make test-lint-rules` に分けた (238 に理由)。CI では job `swiftlint` の step 「Check every custom rule against its fixtures」が回す。

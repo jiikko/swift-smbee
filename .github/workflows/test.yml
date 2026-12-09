@@ -30,9 +30,11 @@ jobs:
         # The command plugin uses the repository-pinned SwiftLint binary from
         # SwiftLintPlugins. --strict promotes every warning to an error.
         # The command lives in the Makefile so the local entry (make lint) runs the same check.
-        # make lint also runs bin/ci/test-swiftlint-custom-rules, which checks every custom rule
-        # against the fixtures in test/swiftlint-custom-rules (issue 239).
         run: make lint
+      - name: Check every custom rule against its fixtures
+        # Self-test of .swiftlint.yml (issue 239): test/swiftlint-custom-rules marks the lines each custom rule must
+        # and must not report. Kept out of make lint, the check run before a push.
+        run: make test-lint-rules
 
   swiftlint-analyze:
     name: SwiftLint analyzer rules (unused_declaration / unused_import)

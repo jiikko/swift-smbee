@@ -61,9 +61,10 @@ bin/e2e/container-samba.sh          # 2. production を触ったら container Sa
 外すときは `SERIAL_RUN_MAKE_DISABLE=1 make test`。
 
 Swift のファイルを変えたら push の前に `make lint` も回す（CI の job `SwiftLint (strict)` と同じコマンドで、warning も落とす。
-`make test` の build tool plugin の lint は `--strict` を渡さないので warning では止まらない。続けて custom rule を
-`test/swiftlint-custom-rules/` の fixture に当てる。custom rule を足す・regex を変えるときは fixture も直す。Xcode の無い Mac では
-`TOOLCHAIN_DIR=/Library/Developer/CommandLineTools make lint`）。`make lint-analyze` は別の検査で、片方では代えられない。
+`make test` の build tool plugin の lint は `--strict` を渡さないので warning では止まらない。Xcode の無い Mac では
+`TOOLCHAIN_DIR=/Library/Developer/CommandLineTools make lint`）。custom rule を足す・regex や included / excluded を変えたら、
+`test/swiftlint-custom-rules/` の fixture も直して `make test-lint-rules` を回す（lint の設定の自己テスト。`make lint` には入れず、CI の
+job `SwiftLint (strict)` が毎回回す）。`make lint-analyze` は別の検査で、片方では代えられない。
 
 関数・型・import を置き換えたり消したりしたら（参照だけを消して宣言が未使用になったときも）`make lint-analyze` も回す（unused_declaration /
 unused_import。`swift build` の lint plugin では走らない analyzer rules で、CI の `swiftlint-analyze`

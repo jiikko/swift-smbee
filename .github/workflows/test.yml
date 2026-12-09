@@ -36,8 +36,21 @@ jobs:
         # and must not report. Kept out of make lint, the check run before a push.
         run: make test-lint-rules
 
+  analyzer-rules:
+    # matrix の規則を .swiftlint.yml の analyzer_rules から作る。`--only-rule` は設定の規則の一覧を読まないので、
+    # 手で書いた一覧だと、yml に足した規則を CI が回さないまま緑になる (issue 235 の反証レビュー)。
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rules: ${{ steps.rules.outputs.rules }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: rules
+        run: echo "rules=$(bin/ci/analyzer-rules --json)" >> "$GITHUB_OUTPUT"
+
   swiftlint-analyze:
     name: SwiftLint analyzer rule ${{ matrix.rule }}
+    needs: analyzer-rules
     runs-on: macos-26
     timeout-minutes: 30
     # 規則ごとに job を分けて並べる。1 つの job で両方を回すと 23〜29 分かかり、上限の 30 分に近かった (issue 235。
@@ -46,7 +59,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        rule: [unused_import, unused_declaration]
+        rule: ${{ fromJSON(needs.analyzer-rules.outputs.rules) }}
     steps:
       - name: Note the start time
         run: echo "ANALYZE_STARTED=$(date +%s)" >> "$GITHUB_ENV"

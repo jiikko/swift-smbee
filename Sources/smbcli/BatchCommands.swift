@@ -257,9 +257,7 @@ struct MPut: AsyncParsableCommand {
                 )
                 continue
             }
-            try await withBatchFileContext(path: remotePath) {
-                try await makeRemoteParentDirectories(session: session, remotePath: remotePath)
-            }
+            try await makeRemoteParentDirectories(session: session, remotePath: remotePath)
             let progressWriter = progress ? TransferProgressWriter() : nil
             defer { progressWriter?.finish() }
             var onProgress: (@Sendable (SMBTransferProgress) -> Void)?
@@ -282,9 +280,12 @@ struct MPut: AsyncParsableCommand {
 
     private func makeRemoteParentDirectories(session: SMBClientSession, remotePath: String) async throws {
         for path in try remoteParentDirectoryPaths(for: remotePath) {
-            do {
-                try await session.makeDirectory(path: path)
-            } catch SMBError.nameCollision {
+            // Named by the directory that failed, not the file it was made for (issue 222).
+            try await withBatchFileContext(path: path) {
+                do {
+                    try await session.makeDirectory(path: path)
+                } catch SMBError.nameCollision {
+                }
             }
         }
     }

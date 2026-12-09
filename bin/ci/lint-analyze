@@ -28,6 +28,17 @@ rm -rf "$scratch"
 mkdir -p "$scratch"
 log="$scratch/compile.log"
 
+# `--only-rule` は設定の analyzer_rules を読まないので、一覧に無い名前 (綴りの誤り・消した規則) を渡すと、設定と
+# 違う検査が走る。一覧にある名前だけを受け付ける (issue 235)。
+previous=""
+for argument in "$@"; do
+  if [ "$previous" = "--only-rule" ] && ! bin/ci/analyzer-rules | grep -qxF -- "$argument"; then
+    echo "lint-analyze: --only-rule $argument is not in analyzer_rules of .swiftlint.yml" >&2
+    exit 1
+  fi
+  previous="$argument"
+done
+
 echo "lint-analyze: clean verbose build -> $log"
 swift build -v --build-tests --scratch-path "$scratch/build" > "$log" 2> "$scratch/compile.err"
 

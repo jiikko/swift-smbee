@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# .swiftlint.yml の analyzer_rules の一覧を出す。CI の swiftlint-analyze の matrix を作る (issue 235)。
+#   bin/ci/analyzer-rules          1 行に 1 つ
+#   bin/ci/analyzer-rules --json   JSON の配列 (GitHub Actions の fromJSON に渡す)
+# SMBEE_SWIFTLINT_CONFIG で読む設定のファイルを替えられる (検査の確かめ用)。
+# 一覧が空なら rc=1 (matrix が空になると analyze が 1 本も走らないまま緑になる)。
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+rules=$(awk '
+  /^analyzer_rules:/ { inside = 1; next }
+  inside && /^  - / { sub(/^  - /, ""); sub(/[[:space:]]*(#.*)?$/, ""); print; next }
+  inside { exit }
+' "${SMBEE_SWIFTLINT_CONFIG:-.swiftlint.yml}")
+if [ -z "$rules" ]; then
+  echo "analyzer-rules: no analyzer_rules in .swiftlint.yml" >&2
+  exit 1
+fi
+if [ "${1:-}" = "--json" ]; then
+  printf '%s\n' "$rules" | awk 'BEGIN { printf "[" } { printf "%s\"%s\"", (NR > 1 ? "," : ""), $0 } END { print "]" }'
+else
+  printf '%s\n' "$rules"
+fi

@@ -1039,17 +1039,21 @@ final class SMBeeE2ETests: SMBeeTestCase {
         } catch SMBError.notFound {}
     }
 
-    /// Before issue 159 an overwriting copy onto the same file (or onto a name that Samba matches case-insensitively)
-    /// truncated the source to zero length and then failed with "short SMB copy".
     /// The resume compares the bytes already on the server with pipelined READs (issue 204): a matching prefix resumes,
-    /// one changed byte refuses it.
+    /// and one changed byte refuses it, in the first chunk and in the last.
     func testUploadResumeComparesTheRemotePrefixAgainstRealServer() async throws {
         let target = try requireE2EProfile("smb302-encrypted-required")
         let session = try await SMBee.connect(host: target.host, port: target.port, credential: target.credential, share: target.share)
         let root = "smbee-e2e-resume-\(UUID().uuidString)"
         try await session.makeDirectory(path: root)
         let path = "\(root)\\file.bin"
-        let full = (0..<(4 * 1_048_576 + 17)).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ $0 >> 9) }
+        var state: UInt64 = 0x9e37_79b9_7f4a_7c15
+        let full = (0..<(4 * 1_048_576 + 17)).map { _ -> UInt8 in
+            state ^= state << 13
+            state ^= state >> 7
+            state ^= state << 17
+            return UInt8(truncatingIfNeeded: state)
+        }
         let prefixLength = 3 * 1_048_576 + 5
         let localURL = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-e2e-resume-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: localURL) }
@@ -1061,20 +1065,24 @@ final class SMBeeE2ETests: SMBeeTestCase {
         XCTAssertEqual(resumed.count, full.count)
         XCTAssertTrue(resumed == full, "the resumed upload does not match the local file")
 
-        var changed = full
-        changed[prefixLength - 1] ^= 0xff
-        try await session.upload(path: path, data: Array(changed.prefix(prefixLength)))
-        do {
-            try await session.upload(path: path, fileURL: localURL, overwrite: false, resume: true)
-            XCTFail("expected the changed prefix to refuse the resume")
-        } catch SMBCodecError.invalidValue(let message) {
-            XCTAssertEqual(message, "remote upload resume prefix does not match local source")
+        for changedOffset in [1_000, prefixLength - 1] {
+            var changed = full
+            changed[changedOffset] ^= 0xff
+            try await session.upload(path: path, data: Array(changed.prefix(prefixLength)))
+            do {
+                try await session.upload(path: path, fileURL: localURL, overwrite: false, resume: true)
+                XCTFail("expected the byte changed at \(changedOffset) to refuse the resume")
+            } catch SMBCodecError.invalidValue(let message) {
+                XCTAssertEqual(message, "remote upload resume prefix does not match local source")
+            }
         }
 
         try await session.delete(path: root, directory: true, recursive: true)
         await session.close()
     }
 
+    /// Before issue 159 an overwriting copy onto the same file (or onto a name that Samba matches case-insensitively)
+    /// truncated the source to zero length and then failed with "short SMB copy".
     func testOverwritingCopyOntoTheSourceIsRefusedAndKeepsTheSource() async throws {
         let target = try requireE2EProfile("smb302-encrypted-required")
         let session = try await SMBee.connect(host: target.host, port: target.port, credential: target.credential, share: target.share)

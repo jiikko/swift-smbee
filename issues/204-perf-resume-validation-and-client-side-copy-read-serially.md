@@ -66,6 +66,10 @@ performance 監査 (forge Minimum+。2026-12-05) の発見。**効果は見積�
   - E2E: `SMBeeE2ETests.testUploadResumeComparesTheRemotePrefixAgainstRealServer` を足した (今まで upload の再開を実サーバで通すテストが無かった)。4 MiB + 17 byte のうち 3 MiB + 5 byte まで書いた後の再開で読み戻しが一致し、最後の 1 byte を変えた prefix では断る。smb302-encrypted-required で緑
   - **前後の実測は無い**: Performance の計測は read_stream・write_stream だけで再開の照合を含まず、手元の container Samba は RTT が小さく直列と window の差が出ない。再提起・計測の trigger: RTT のある回線 (実 NAS・Tier 3) で大きいファイルの再開を測る機会
   - 全体 1198 本 (skip 31) 失敗 0 (Linux container)、E2E 2 プロファイル 失敗 0、make lint rc=0、macOS の swift build rc=0
+  - 反証レビュー (opus、2026-12-09): P1 なし。onChunk は offset の順に 1 本ずつ呼ばれ、照合が終わるまで streamRead は戻らない (concurrent の queue でも重ならない)・食い違いの error は形を変えずに返る・長いサーバが length を超えて渡すことは無い、を壊せなかった
+    - P2 (採った): unit テストが READ に答えず照合を一度も走らせていなかった → 実データで答え、2 本目の chunk の 1 byte の食い違いと、最後の chunk が短く残りの READ が END_OF_FILE になる場合に断ることを確かめる形にした。照合を外す変異・`received == remoteSize` を `<=` に緩める変異の両方で赤、3 回続けて緑。E2E のデータは 128 KiB で繰り返す式だったので、xorshift の列にし、食い違いを最初の chunk と最後の chunk の 2 か所に置いた (smb302-encrypted-required で緑)
+    - P3 (採った): E2E のテストを issue 159 の doc コメントと copy のテストの間に入れていた → コメントを copy のテストへ戻した
+    - P3 (記録だけ): 食い違いの後の drain が `cleanupTimeout` を超えると、`SMBTransferWindow.selectedStopReason` が期限切れを offset の失敗より上に置くので、利用者には食い違いでなく `timedOut` が返る。直列のときは起きなかった。drain が期限を超えるのは接続が詰まっているときで、そのとき再開を断る結果は同じなので直さない。再提起の条件: 食い違いの後に timedOut が返った実例
 - [x] B は見送り (2026-12-09、推奨どおり): `copyFileClientSide` の直近に、直列であること・見送った理由 (落ちる実サーバが未確認・READ と WRITE の window が同じ credit を取り合う)・再提起の条件 (落ちる実サーバの名前と転送の速さの実測) を書いた
 - [ ] callback を executor の外へ出す部品を 1 つにする: 一部済み (2026-12-09)。upload の source・download の sink に写されていた「queue + continuation」を `SMBLocalFileIO.run` に寄せ、照合もそれを使う。one-shot の download と `smbcli cat` が `onChunk` の中で同期に書く形は残る (125 で入口を寄せるときに載せる)
 - 2026-12-06: 159 で解消 (同じファイルへの copy を断る検査が入った)。この issue の順番の判断は 192 と残る。継続

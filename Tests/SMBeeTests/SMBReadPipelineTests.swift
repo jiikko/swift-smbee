@@ -975,15 +975,24 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         }
     }
 
-    /// The comparison of the bytes already uploaded runs on the READ window: a second READ goes out before the first is
-    /// answered (issue 204).
+    /// The comparison of the bytes already uploaded runs on the READ window: all its READs go out before the first is
+    /// answered, and a changed byte in a middle chunk or a remote that comes back short refuses the resume (issue 204).
     func testUploadResumeComparesTheRemotePrefixWithPipelinedReads() async throws {
-        let remoteSize = UInt64(chunkSize * 3)
+        try await assertUploadResumeRefuses(changingByteOfChunk: 1)
+        try await assertUploadResumeRefuses(shorteningLastChunkBy: 1)
+    }
+
+    private func assertUploadResumeRefuses(
+        changingByteOfChunk changedChunk: Int? = nil,
+        shorteningLastChunkBy shortening: Int = 0
+    ) async throws {
+        let chunkCount = 3
+        let local = (0..<(chunkSize * 4)).map { UInt8(truncatingIfNeeded: $0 / 7 &+ $0 % 251) }
         let transport = SMBReadPipelineScriptTransport()
         let session = makeSession(transport: transport, credits: 81)
         let client = SMBClientSession(session: session, treeId: 1)
         let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-resume-\(UUID().uuidString)")
-        try Data(count: chunkSize * 4).write(to: fileURL)
+        try Data(local).write(to: fileURL)
         defer {
             transport.failConnection()
             try? FileManager.default.removeItem(at: fileURL)
@@ -994,12 +1003,31 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         try transport.completeCreate()
         await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 1)
         try await waitForCommand(transport, SMB2Commands.queryInfo, label: "resume QUERY_INFO")
-        try transport.completeQueryInfo(fileSize: remoteSize)
-        try await waitForReadCount(transport, 2)
+        try transport.completeQueryInfo(fileSize: UInt64(chunkSize * chunkCount))
+        try await waitForReadCount(transport, chunkCount)
 
-        XCTAssertEqual(transport.readRequests.prefix(2).map(\.offset), [0, UInt64(chunkSize)])
-        transport.failConnection()
-        _ = await upload.result
+        let reads = Array(transport.readRequests.prefix(chunkCount))
+        XCTAssertEqual(reads.map(\.offset), (0..<chunkCount).map { UInt64($0 * chunkSize) })
+        for (index, request) in reads.enumerated() {
+            let start = Int(request.offset)
+            var payload = Array(local[start..<(start + chunkSize)])
+            if index == changedChunk { payload[chunkSize / 2] ^= 0xff }
+            if index == chunkCount - 1 { payload.removeLast(shortening) }
+            try transport.respond(to: request, payload: payload, credits: 16)
+        }
+        if shortening > 0 {
+            // The driver asks for the rest of a short chunk; END_OF_FILE says the remote has nothing more.
+            try await waitForReadCount(transport, chunkCount + 1)
+            try transport.respond(to: transport.readRequests[chunkCount], status: SMB2Status.endOfFile, credits: 16)
+        }
+        try await waitForCommand(transport, SMB2Commands.close, label: "resume CLOSE after the refusal")
+        try transport.completeClose()
+        do {
+            try await smbIssue102AwaitWithTimeout("resume refusal") { try await upload.value }
+            XCTFail("the resume must be refused")
+        } catch let error as SMBCodecError {
+            XCTAssertEqual(error, .invalidValue("remote upload resume prefix does not match local source"))
+        }
     }
 
     func testClientSessionReadUsesFourPipelinedReadsAndReturnsOffsetOrderedBytes() async throws {

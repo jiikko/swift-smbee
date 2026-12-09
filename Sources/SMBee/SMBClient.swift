@@ -709,9 +709,9 @@ actor SMBSession {
         }
         if (sessionFlags & (SMB2SessionSetup.sessionFlagIsGuest | SMB2SessionSetup.sessionFlagIsNull)) != 0 {
             // issue 164: refused on every dialect. A guest/null session has no key, so every later
-            // request and response would be plaintext and unsigned; no dialect verifies the flags of
-            // this final response (3.0.x VALIDATE_NEGOTIATE checks only the NEGOTIATE values), so a
-            // fake server or a MITM setting the flag would get that session.
+            // request and response would be plaintext and unsigned. Its final response carries no
+            // signature, so 3.1.1's check (`verifyFinalSessionSetupResponse`) cannot run before this,
+            // and 3.0.x has no check, so a fake server or a MITM setting the flag would get that session.
             // Callers that want guest access pass `.anonymous`. requireEncryption is checked first
             // so its refusal stays securityPolicyNotMet.
             try requireEncryptionKeyIfDemanded(sessionFlags)
@@ -5989,8 +5989,9 @@ actor SMBSession {
     /// error. Anonymous sessions return before this: they have no key to sign with.
     private func verifyFinalSessionSetupResponse(_ response: [UInt8], header: SMB2Header, dialect: UInt16) throws {
         // 3.0.x is not checked: the server signs this response only under signing, and what an attacker gains by
-        // changing its SessionFlags after issue 164 is a failed connect (IS_GUEST / IS_NULL) or nothing (ENCRYPT_DATA:
-        // requests are sealed whenever the session has an encryption key). VALIDATE_NEGOTIATE does not cover
+        // changing its SessionFlags after issue 164 is a failed connect (IS_GUEST / IS_NULL), or, by clearing
+        // ENCRYPT_DATA, a VALIDATE_NEGOTIATE IOCTL sent signed but unencrypted (it carries only the NEGOTIATE values;
+        // other requests are sealed whenever the session has an encryption key). VALIDATE_NEGOTIATE does not cover
         // SessionFlags, so it is not the reason. Revisit if a 3.0.x flag starts to lower protection (issue 201).
         guard dialect == SMBNegotiateConstants.dialect311 else { return }
         // MS-SMB2 §3.2.5.3.1: a 3.1.1 final SESSION_SETUP response without SMB2_FLAGS_SIGNED is an error.

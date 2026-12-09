@@ -537,6 +537,14 @@ final class SMBeeResourcePerformanceTests: SMBeeTestCase {
         return ResourcePerformanceSample(size: size, elapsedSeconds: elapsed, before: before, after: after)
     }
 
+    // The measuring tests run only in release, which `make test` and the Test workflow do not build. This replays
+    // their scripts once in every configuration (issue 202: the read script kept a QUERY_INFO the client had stopped
+    // sending, and only the push's Performance job would have caught it).
+    func testResourceScriptsMatchTheClientRequestSequence() async throws {
+        _ = try await measureRead(size: 64 * 1024 * 2 + 17)
+        _ = try await measureWrite(size: 64 * 1024 * 2 + 17)
+    }
+
     private func requireReleaseConfiguration() throws {
         if _isDebugAssertConfiguration() {
             throw XCTSkip("Resource performance metrics run only with swift test -c release")

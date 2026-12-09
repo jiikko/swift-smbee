@@ -50,6 +50,36 @@
 164 の断りに掛からない (`negotiatedSecurity().isAnonymous` は true を返す)。立てられるのは呼び出し側だけで、ネットワークの攻撃者ではない (red team の P3)。
 `public private(set)` にするかは公開 API の変更なので判断が要る。
 
+## 進捗
+
+- [x] §1 (2026-12-09、be6a9ab「fix(session): 3.1.1 は最後の SESSION_SETUP の応答に SIGNED を求め、SigningRequired なら署名も確かめる」):
+  `SMBSession.verifyFinalSessionSetupResponse`。164 の guest / null の断りの後で、3.1.1 だけ SIGNED を求め、SigningRequired のときだけ MAC を照合する。
+  AES-256 の cipher では MAC だけ飛ばす (L が Windows で未確認。SIGNED は確かめる)。変異 6 本 (SIGNED の検査・順序・SigningRequired の条件・AES-256 の例外を外す / SIGNED の前へ動かす・MAC の照合) が全部赤
+  - E2E (Linux container、Samba): smb311-signing-required・smb311-encrypted-required・smb311-aes256-encrypted・smb311-cmac-signing・smb302-encrypted-required・guest が緑。
+    smb311-signing-optional (signing auto) も `SMBSessionProtectionE2ETests` 3 本が緑で、Samba は署名を求めないときもこの応答に SIGNED を立てる。
+    signing-required では MAC の照合が Samba で通った (AES-128 と cipher なし)。Windows・macOS SMBX は測っていない
+  - 匿名・guest の扱いは測らずに決めた: 匿名は鍵が無く照合の前に返り、SIGNED の印だけを見ても中間者が立てられるので守りにならない。資格情報つきの guest / null は 164 が先に断る
+  - 反証レビュー (opus、2026-12-09): P1 なし
+    - P2 (確かめた): 実サーバが SIGNED を立てるかは unit で分からない → 上の E2E で Samba の 7 プロファイルを通した
+    - P3 (直した): AES-256 の例外を SIGNED の検査の前へ動かす変異が緑だった → AES-256 で SIGNED が無い応答を断るテストを足した (その変異で赤)
+    - P3 (直した): 3.0.x を確かめない理由のコメントが、ENCRYPT_DATA を消すと VALIDATE_NEGOTIATE が平文で送られる例外を落としていた。`installSessionKeys` のコメントと docs/smb-protocol.md の AES-256 の段落が「cipher があれば照合しない」のままだった
+    - P3 (記録): SIGNED が無いと `protocolError`、MAC が合わないと応答ごとの検査と同じ `SMBCodecError.invalidValue("SMB signature verification failed")` で、呼び出し側は接続時の改ざんと区別できない。どちらも再試行されないので直していない
+    - 壊せなかったもの: MAC を計算するバイト列 (受け取ったフレームそのまま)・鍵 (最後の要求までの preauth hash)・署名の algorithm・SESSION_SETUP を組む経路が connect の 2 か所だけであること・dialect / SIGNING_REQUIRED / cipher を偽る回避 (preauth hash に入るので鍵がずれる)
+- [x] rule-harvest の代わりに機械で止めた: release でだけ走る計測のテストの script が client の要求の並びに追従しないこと (202 の反証の P1) を、
+  `SMBeeResourcePerformanceTests.testResourceScriptsMatchTheClientRequestSequence` が debug でも 1 回流して止める (read の CREATE から大きさを外す変異で赤)
+
+## 決定 (2026-12-09、opus の反証 1 体の後)
+
+- §2: 安く閉じられる 3 つを今やる: `demuxedWireTransaction` の `responseProtectionPolicy` から `.sessionDefault` の省略時の値を外す
+  (呼び出し元 4 か所が policy を書き忘れると compile が止める)、書かれるだけで読まれない `SMBQueuedPostAuthRequest.responseProtectionPolicy` を消す、
+  connect の匿名・guest / null・鍵ありの判定を 1 つの関数にまとめる。record の policy を表の操作に寄せる作業と接続前の枝の制限
+  (テストの `SMBSession(signingKey:)` を最大 150 前後直す) は、121 の候補 3 か、送信の経路・transfer の engine に機能を足すときに回す
+  - 反証が確かめた今の状態: 要求を誤った policy で登録する production の経路は無い (非転送は `enqueuePostAuthRequest` が record に、
+    転送は `transitionTransferRequest(.beginPreparing)` が `security.responseProtectionPolicy` を入れ、鍵が変わるのは connect の中だけ)
+- §3: `public private(set)` にしない。0.1 の source 互換 (docs/api-stability.md) に掛かり、`.anonymous` に username を足す逆向きは塞げない。
+  connect の入口で、匿名の印と username・password・NT hash が同時にある資格情報を断る (API は変えない)。資格情報の表し方の作り直しは
+  [063](063-api-credential-password-deprecation.md) に任せる
+
 ## 関連ファイル
 
 - `Sources/SMBee/SMBClient.swift`: `SMBSession.connect`・`validateResponseSlice`・`transitionTransferRequest`・`enqueuePostAuthRequest`

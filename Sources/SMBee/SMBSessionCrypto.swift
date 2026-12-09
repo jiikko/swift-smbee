@@ -207,8 +207,9 @@ struct SMBSessionSecurityContext {
             // MS-SMB2 §3.2.5.3.1 derives AES-256 keys from Session.FullSessionKey; NTLM's exported session
             // key is always 16 bytes, so it is both the SessionKey and the FullSessionKey. The signing key
             // keeps L=128 for every cipher. Unverified against Windows: Linux cifs (generate_key) uses L=256 under
-            // an AES-256 cipher. With a cipher every post-auth request is sealed and the final SESSION_SETUP
-            // response signature is not verified, so this key never reaches the wire. Confirm against Windows
+            // an AES-256 cipher. With a cipher every post-auth request is sealed, and under an AES-256 cipher the
+            // final SESSION_SETUP response's MAC is not verified (`verifyFinalSessionSetupResponse`), so this key never
+            // reaches the wire. Confirm against Windows
             // Server 2022+ before adding a path that signs under an AES-256 cipher (issue 117).
             if serverSupportsEncryption {
                 let keyLength = encryptionAlgorithm.keyLength

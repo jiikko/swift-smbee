@@ -106,9 +106,9 @@ UTF-16LE encode する。macOS SMBX / Samba での NFC/NFD 実測は compatibili
   §3.1.4.2 は L を cipher で決めると書き、署名の鍵を除くとは書いていない。Samba（`libcli/smb/smb2_signing.c`）は署名の鍵を
   16 byte で作るが、L の値までは読めていない。Linux の cifs（`fs/smb/client/smb2transport.c` の `generate_key`）は cipher が
   AES-256 なら署名の鍵も L=256 で導出する。**どちらが Windows と一致するかは未確認**。cipher があると認証の後の要求は全部
-  transform で包み、最後の SESSION_SETUP の応答の署名も今は検証しないので、署名の鍵は wire で使われず、E2E もどちらの L でも通る。
-  署名の鍵を使う経路を足すとき（SESSION_SETUP の応答の署名検証など）は、Windows Server 2022 以降の AES-256 で確かめてから
-  決める（issue 117）
+  transform で包み、AES-256 の cipher では最後の SESSION_SETUP の応答の MAC を確かめない（issue 201。SIGNED の検査はする）ので、
+  署名の鍵は wire で使われず、E2E もどちらの L でも通る。AES-256 で署名の鍵を使う経路を足すとき（その応答の MAC の照合など）は、
+  Windows Server 2022 以降の AES-256 で確かめてから決める（issue 117）
 3.0.2 では negotiate contexts は返らず、signing/encryption は CMAC/CCM 系として扱う。
 
 ### SMB2 メッセージ構文 ⓥ
@@ -133,9 +133,14 @@ ServerSecurityMode・Dialect を NEGOTIATE 応答と完全一致させる。3.1.
 fail-closed とする。匿名資格情報だけは SMBee のポリシー例外として検証を省略し、その経路では downgrade 検出を提供しない。
 資格情報を渡したのに SESSION_SETUP が IS_GUEST / IS_NULL を返す場合は、dialect に関わらず接続を失敗させる
 （`SMBError.protocolError`。`requireEncryption` を指定した接続では `securityPolicyNotMet`）。guest / null の session は鍵を
-作らないので、以後の要求と応答は署名も暗号化もない平文になる。最後の SESSION_SETUP の応答の署名はどの dialect でも検証して
-いない（3.0.x の VALIDATE_NEGOTIATE が確かめるのは NEGOTIATE の値だけ）ので、偽のサーバーや中間者が flag を立てるだけで
-その session を作れてしまう（issue 164）。guest で繋ぎたい呼び出し側は `SMBCredential.anonymous` を渡す。匿名の session で
+作らないので、以後の要求と応答は署名も暗号化もない平文になる。guest / null の応答には署名が無く、3.0.x は最後の SESSION_SETUP の
+応答の署名を確かめない（VALIDATE_NEGOTIATE が確かめるのは NEGOTIATE の値だけ）ので、断らなければ偽のサーバーや中間者が flag を
+立てるだけでその session を作れてしまう（issue 164）。
+
+3.1.1 では、最後の SESSION_SETUP の応答に SMB2_FLAGS_SIGNED が無ければ接続を失敗させる（§3.2.5.3.1、`protocolError`）。MAC は
+Session.SigningRequired のときだけ確かめる（§3.2.5.1.3）。AES-256 の cipher では MAC を確かめない（署名の鍵の L が Windows と
+一致するか未確認、issue 117）。この検査は guest / null の断りの後で行い、匿名の接続は鍵が無いので通らない。3.0.x は確かめない
+（issue 164 の後に SessionFlags を書き換えて得られるのは接続の失敗だけ。issue 201）。guest で繋ぎたい呼び出し側は `SMBCredential.anonymous` を渡す。匿名の session で
 share を開けるかはサーバーによる（Samba は `guest ok` の share を開ける。Windows の匿名ログオンが開ける share は未確認）。
 
 SESSION_SETUP の `IS_GUEST` bit を消す攻撃は個別には検知しない。検証応答には NTLM 認証から導いた鍵の署名が必要で、guest 扱いのサーバーはその鍵で有効な署名を作れず、その鍵で署名できるなら鍵は共有されており downgrade ではない。

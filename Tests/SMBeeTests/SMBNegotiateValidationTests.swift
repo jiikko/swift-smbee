@@ -221,7 +221,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
     }
 
     // Issue 164: credentials mapped to guest/null fail on every dialect, 3.1.1 included, before
-    // TREE_CONNECT; the 3.1.1 final SESSION_SETUP response carries no verified protection.
+    // TREE_CONNECT; a guest/null final SESSION_SETUP response carries no signature.
     func testCredentialMappedToGuestOrNullFailsOnEveryDialect() async throws {
         for dialect in [SMBNegotiateConstants.dialect300, SMBNegotiateConstants.dialect302, SMBNegotiateConstants.dialect311] {
             for sessionFlag in [SMB2SessionSetup.sessionFlagIsGuest, SMB2SessionSetup.sessionFlagIsNull] {
@@ -615,6 +615,17 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
             finalResponse: .signed(other)
         )
         await session.closeTransport(cause: "unit_test")
+        do {
+            let unsigned = try await connectSMB311(
+                contexts: [.sha512Preauth, .ciphers(SMBNegotiateConstants.aes256GCM), cmac],
+                signingRequired: true,
+                finalResponse: .unsigned
+            )
+            await unsigned.closeTransport(cause: "unit_test")
+            XCTFail("expected the SIGNED check to run under an AES-256 cipher too")
+        } catch SMBError.protocolError(let message) {
+            XCTAssertTrue(message.contains("not signed"), message)
+        }
         do {
             let refused = try await connectSMB311(
                 contexts: [.sha512Preauth, .ciphers(SMBNegotiateConstants.aes128GCM), cmac],

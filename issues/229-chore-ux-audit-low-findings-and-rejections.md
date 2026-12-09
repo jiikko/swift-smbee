@@ -17,7 +17,7 @@ ux 監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture-re
 | medium-4・medium-8 (`--resume`)・割れた点 3 | [225](225-bug-recursive-resume-overwrites-despite-no-overwrite.md) |
 | medium-5 (上書きの向きと名前) | [226](done/226-ux-overwrite-default-and-flag-names-differ-by-entry.md) |
 | medium-6 (進捗の行) | [227](227-ux-smbcli-progress-line-mixes-with-error-and-json-output.md) |
-| medium-9 (user の無い URL)・medium-11 の環境の部分 | [228](228-ux-smbcli-url-without-user-silently-anonymous.md) |
+| medium-9 (user の無い URL)・medium-11 の環境の部分 | [228](done/228-ux-smbcli-url-without-user-silently-anonymous.md) |
 | medium-7・low-1〜8 | この issue の記録 1〜9 |
 | low-11 (全部が読み合わせ) | 各 issue に「実測していない」と書いた。221・224 の A は実測した |
 | 外した候補 5 | この issue の「外した候補」 |

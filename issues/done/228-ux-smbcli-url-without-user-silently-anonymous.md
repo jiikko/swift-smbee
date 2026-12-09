@@ -10,7 +10,7 @@
 
 ux 監査 (2026-12-05。forge Minimum+) の発見。2 体が独立に報告し、クロスレビューが実装で確かめた。
 
-**user の無い URL を anonymous で扱うこと自体は、既に決めた仕様** ([done/044](done/044-ci-guest-anonymous-profile-is-not-covered.md) が「CLI の username なしの URL」を保証の対象に挙げ、`test/e2e/smb/guest.conf` と `.github/workflows/e2e.yml` の guest の profile が `smbcli ls smb://…/public` を `--guest` なしで打っている)。この issue が扱うのは、知らせ方と断る文。重さは low。
+**user の無い URL を anonymous で扱うこと自体は、既に決めた仕様** ([done/044](044-ci-guest-anonymous-profile-is-not-covered.md) が「CLI の username なしの URL」を保証の対象に挙げ、`test/e2e/smb/guest.conf` と `.github/workflows/e2e.yml` の guest の profile が `smbcli ls smb://…/public` を `--guest` なしで打っている)。この issue が扱うのは、知らせ方と断る文。重さは low。
 
 ## 詳細
 
@@ -29,7 +29,7 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。2 体が独立に報告し�
 
 ### 既にある記録との関係
 
-[163](163-chore-entry-parity-audit-low-findings-and-rejections.md) は「空の username を anonymous に読み替える判断が CLI にしか無い」ことを、条件つきの記録として持っている ([147](147-chore-polymorphism-audit-findings-and-rejections.md) は資格情報の種別の表し方の記録で、条件の出どころ)。この issue は別の面 (利用者への知らせ方と、届かない `guard`) で、資格情報の作業のときに一緒に決める。
+[163](../163-chore-entry-parity-audit-low-findings-and-rejections.md) は「空の username を anonymous に読み替える判断が CLI にしか無い」ことを、条件つきの記録として持っている ([147](../147-chore-polymorphism-audit-findings-and-rejections.md) は資格情報の種別の表し方の記録で、条件の出どころ)。この issue は別の面 (利用者への知らせ方と、届かない `guard`) で、資格情報の作業のときに一緒に決める。
 
 ## 対応方針
 
@@ -48,10 +48,10 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。2 体が独立に報告し�
 
 ## 関連
 
-- [163-chore-entry-parity-audit-low-findings-and-rejections.md](163-chore-entry-parity-audit-low-findings-and-rejections.md)
-- [147-chore-polymorphism-audit-findings-and-rejections.md](147-chore-polymorphism-audit-findings-and-rejections.md)
-- [161-bug-smbcli-shares-drops-url-password.md](done/161-bug-smbcli-shares-drops-url-password.md)
-- [done/044-ci-guest-anonymous-profile-is-not-covered.md](done/044-ci-guest-anonymous-profile-is-not-covered.md): user の無い URL を anonymous で扱う決定
+- [163-chore-entry-parity-audit-low-findings-and-rejections.md](../163-chore-entry-parity-audit-low-findings-and-rejections.md)
+- [147-chore-polymorphism-audit-findings-and-rejections.md](../147-chore-polymorphism-audit-findings-and-rejections.md)
+- [161-bug-smbcli-shares-drops-url-password.md](161-bug-smbcli-shares-drops-url-password.md)
+- [done/044-ci-guest-anonymous-profile-is-not-covered.md](044-ci-guest-anonymous-profile-is-not-covered.md): user の無い URL を anonymous で扱う決定
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 
@@ -60,7 +60,7 @@ P1 1 件を反映した: user の無い URL を anonymous で扱うのは done/0
 
 ## 進捗
 
-- 2026-12-05: [161](done/161-bug-smbcli-shares-drops-url-password.md) で解消 (smbcli shares は URL の password を使うようになった)。この issue は継続
+- 2026-12-05: [161](161-bug-smbcli-shares-drops-url-password.md) で解消 (smbcli shares は URL の password を使うようになった)。この issue は継続
 
 - [x] 扱いの決定 (2026-12-09): b。下の「判断」
 - [x] `guard` の分割とテスト (2026-12-09): `makeCredential` は `--anonymous` の断り (「--anonymous cannot be combined with …」) と、user の無い URL に秘密を添えた断り (「A password or NT hash was given, but the SMB URL has no username …」) を分けた。user の無い URL を `--anonymous` なしで打つと、anonymous で接続し、stderr に `Warning: the SMB URL has no username, so smbcli connects anonymously (pass --anonymous to say so)` を 1 行出す (`--json` でも同じ行。docs/smbcli-json.md の診断の扱い)。`--anonymous`・`--guest` を付けたときは出さない。届かなかった `guard let username` は、user の無い URL の枝に置き換えた。環境は引数 (`environment:`)、警告の出し先も引数 (`warn:`) にした

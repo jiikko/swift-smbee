@@ -130,7 +130,7 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
 
     /// `knownSize` を渡しつつ、その size を超える range を要求したら loud に落とす。
     /// 黙って短く返すと silent truncation になり、API doc の宣言と食い違う。
-    /// (QUERY_INFO 由来の size なら従来どおり EOF クランプで短くしてよい。)
+    /// (CREATE の応答の size なら従来どおり EOF クランプで短くしてよい。)
     func testRangedReadStreamRejectsRangeBeyondKnownSize() async throws {
         let inbound = try framed([
             try makeSMB2CreateResponse(fileId: fileId, messageId: 0, treeId: treeId),
@@ -504,14 +504,13 @@ final class SMBeeResourcePerformanceTests: SMBeeTestCase {
         let lengths = chunkLengths(fileSize: size, chunkSize: chunkSize)
         let inbound = try framed(
             benchmarkConnectionResponses() + serverSigned([
-                try makeSMB2CreateResponse(fileId: fileId, messageId: 5, treeId: treeId, sessionId: benchmarkSessionId),
-                try smb2QueryInfoResponse(
-                    size: UInt64(size), messageId: 6, treeId: treeId, sessionId: benchmarkSessionId
+                try makeSMB2CreateResponse(
+                    fileId: fileId, messageId: 5, treeId: treeId, sessionId: benchmarkSessionId, size: UInt64(size)
                 )
             ] + lengths.enumerated().map { index, length in
                 try smb2ReadResponse(
                     Array(repeating: UInt8(index & 0xff), count: length),
-                    messageId: UInt64(index + 7),
+                    messageId: UInt64(index + 6),
                     treeId: treeId,
                     sessionId: benchmarkSessionId
                 )
@@ -519,7 +518,7 @@ final class SMBeeResourcePerformanceTests: SMBeeTestCase {
                 try smb2StatusResponse(
                     status: SMB2Status.success,
                     command: SMB2Commands.close,
-                    messageId: UInt64(lengths.count + 7),
+                    messageId: UInt64(lengths.count + 6),
                     treeId: treeId,
                     sessionId: benchmarkSessionId
                 )
@@ -1026,22 +1025,6 @@ private func smb2WriteResponse(
     response.append(contentsOf: Array(repeating: UInt8(0), count: 16))
     writeUInt16LE(17, to: &response, at: 64)
     writeUInt32LE(UInt32(count), to: &response, at: 68)
-    return response
-}
-
-private func smb2QueryInfoResponse(
-    size: UInt64, messageId: UInt64, treeId: UInt32, sessionId: UInt64 = 0
-) throws -> [UInt8] {
-    var payload = Array(repeating: UInt8(0), count: 56)
-    writeUInt64LE(size, to: &payload, at: 40)
-    var response = try SMB2Header(
-        command: SMB2Commands.queryInfo, messageId: messageId, treeId: treeId, sessionId: sessionId
-    ).encode()
-    response.append(contentsOf: Array(repeating: UInt8(0), count: 8))
-    writeUInt16LE(9, to: &response, at: 64)
-    writeUInt16LE(72, to: &response, at: 66)
-    writeUInt32LE(UInt32(payload.count), to: &response, at: 68)
-    response.append(contentsOf: payload)
     return response
 }
 

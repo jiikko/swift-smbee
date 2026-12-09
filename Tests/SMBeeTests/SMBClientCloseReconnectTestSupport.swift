@@ -957,7 +957,7 @@ class SMBContinuationScriptTransport: SMBTransport, @unchecked Sendable {
 }
 
 class SMBContinuationWatchTransport: SMBContinuationScriptTransport, @unchecked Sendable {
-    /// The EndofFile of a CREATE response that names no size: the size the client reads for a stat or a read (issue 202).
+    /// The EndOfFile of a CREATE response that names no size: the size the client reads for a stat or a read (issue 202).
     var createFileSize: UInt64 = 0
     private let watchLock = NSLock()
     private let autoRespondChangeNotify: Bool
@@ -966,7 +966,6 @@ class SMBContinuationWatchTransport: SMBContinuationScriptTransport, @unchecked 
     private var completedCreateCount = 0
     private var treeConnectRequest: SMB2Header?
     private var treeDisconnectRequest: SMB2Header?
-    private var queryInfoRequest: SMB2Header?
     private var closeRequest: SMB2Header?
     private var changeNotifyRequest: SMB2Header?
     private var watchedCommands: [UInt16] = []
@@ -994,7 +993,6 @@ class SMBContinuationWatchTransport: SMBContinuationScriptTransport, @unchecked 
             case SMB2Commands.treeDisconnect:
                 treeDisconnectRequest = header
                 treeDisconnectTreeIDs.append(header.treeId)
-            case SMB2Commands.queryInfo: queryInfoRequest = header
             case SMB2Commands.changeNotify: changeNotifyRequest = header
             default: break
             }
@@ -1102,24 +1100,6 @@ class SMBContinuationWatchTransport: SMBContinuationScriptTransport, @unchecked 
             throw SMBCodecError.invalidValue("test transport has no CLOSE request")
         }
         try respond(status: status, to: request)
-    }
-
-    func completeQueryInfo(fileSize: UInt64 = 0) throws {
-        guard let request = watchLock.withLock({ queryInfoRequest }) else {
-            throw SMBCodecError.invalidValue("test transport has no QUERY_INFO request")
-        }
-        var response = try SMB2Header(
-            command: SMB2Commands.queryInfo,
-            credits: 4,
-            messageId: request.messageId,
-            treeId: request.treeId,
-            sessionId: request.sessionId
-        ).encode()
-        response.append(contentsOf: [9, 0, 72, 0, 56, 0, 0, 0])
-        var information = Array(repeating: UInt8(0), count: 56)
-        writeUInt64LE(fileSize, to: &information, at: 40)
-        response.append(contentsOf: information)
-        try enqueue(response)
     }
 
     func completeChangeNotify(status: UInt32 = SMB2Status.notifyEnumDir) throws {

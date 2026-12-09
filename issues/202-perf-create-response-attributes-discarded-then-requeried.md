@@ -78,4 +78,11 @@ create が FileId と `SMBFileStat` の両方を返す形にするか、3 の形
 - [x] 関門の契約の書き換え (2026-12-09): `testPrefixReadUsesThreeCommandsAndExistingReadUsesFour` → `testPrefixReadAndExistingReadEachUseThreeCommands` (read の QUERY_INFO 1 → 0)、`testRangedReadStreamSkipsQueryInfoWhenSizeIsKnown` → `testRangedReadStreamUsesThreeCommandsWithOrWithoutKnownSize` (大きさを渡さない ranged read も QUERY_INFO 0)、`testReadStreamingUsesExpectedReadCommandChunkAndByteCounts` は CREATE の応答に大きさを入れた。
   変異: read が QUERY_INFO で大きさを取り直す → 関門の 4 本が赤
   - 検査: Linux の unit 全 1203 本 (`--parallel`、E2E を除く) 緑。`make lint` 緑。macOS の `swift build` 緑 (この Mac の CommandLineTools には XCTest が無く、テストの build は Linux だけ)
+- [x] 反証レビュー (opus 1 体、2026-12-09。生存 1 + P3 4 / 却下 0):
+  - P1 (直した): `SMBeeResourcePerformanceTests.measureRead` (release でだけ走る。debug の全体の run は飛ばしていた) の fixture が CREATE の後に QUERY_INFO を残し、CREATE に大きさが無かった。今の実装では大きさ 0 で READ を打たず、CI の Performance の job が赤になるはずだった。CREATE に大きさを入れ、QUERY_INFO を消して id を詰めた。Linux の release で `SMBee(PerformanceRegression|ResourcePerformance)Tests` 12 本が緑 (直す前の赤は再実行していない)
+  - P3 (直した): 呼ばれなくなった `SMBContinuationWatchTransport.completeQueryInfo(fileSize:)` と、関門の file の private な `smb2QueryInfoResponse` を消した。テストの文言 2 か所を CREATE の応答に直した
+  - P3 (記録): `SMBStaticReadRetryScriptTransport` の QUERY_INFO の枝は read では通らなくなったが、届いた QUERY_INFO に答える fake として残す
+  - P3 (記録): `testTreeDisconnectSoftExpiryKeepsOtherTreeOperationsAliveThroughDrain` が別の tree の drain の間に持つ要求は、開いた handle の QUERY_INFO から CREATE に変わった。開いた FileId に結びつく要求が drain を越えることを他のテストが見ているかは未確認
+  - P3 (記録): 比べたのは Samba だけで、`readMetadata` の CREATE (FILE_OPEN_REPARSE_POINT) だけ。read・copy・再開の `.read` / `.uploadResume` の CREATE の値を QUERY_INFO と比べる E2E は無い。macOS SMBX・Windows・NAS で EndOfFile が古い・0 なら read は error でなく短い結果で終わる。前の QUERY_INFO も同じ handle の 1 往復後の値で、新しさは変わらない。サーバの癖の危険として Tier 3 の確認に残す
+- [x] E2E (2026-12-09、d298b52): smb302-encrypted-required 27 本 (skip 3)・smb311-signing-required 27 本 (skip 11)・smb422-reparse の `SMBReparsePointE2ETests` 2 本が緑。skip の数は変更の前の run と同じ
 - [ ] 前後の実測: 往復の数は unit が固定した (ファイルの stat 3 → 2・read 4 → 3)。時間の効果は未実測。push の後の Performance の job (同じ runner で今の commit と前の master を 20 ペア交互に測る) の結果をここに書く

@@ -849,7 +849,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         XCTAssertEqual(
             nextMIDAfterBothTreesComplete,
             100 + UInt64(transport.sentCommands.count),
-            "Tree A's cancelled request leaves no sequence hole across Tree B CREATE, QUERY_INFO, and CLOSE"
+            "Tree A's cancelled request leaves no sequence hole across Tree B CREATE and CLOSE"
         )
         await closeA.value
         let wasClosedAfterGrant = await session.isTransportClosedForTesting()

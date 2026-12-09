@@ -2927,7 +2927,7 @@ final class RecursiveActionRecorder: @unchecked Sendable {
     }
 }
 
-/// A CREATE response. `size` and `attributes` are the EndofFile and FileAttributes the client reads as the stat of the
+/// A CREATE response. `size` and `attributes` are the EndOfFile and FileAttributes the client reads as the stat of the
 /// open (issue 202), so a fake of a file read or stat'ed gives its size here.
 func makeSMB2CreateResponse(
     fileId: [UInt8],

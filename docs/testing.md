@@ -82,7 +82,7 @@ probe   : NEGOTIATE 結果 (dialect/signing/contexts) が想定 (macOS mirror: 3
 shares  : IPC$ + SRVSVC NetrShareEnum で public share が列挙できるか（既存 SMBCredential による認証必須。
           guest/anonymous share discovery は未サポート）
 ls      : QUERY_DIRECTORY
-stat    : QUERY_INFO
+stat    : CREATE の応答の大きさと属性 (reparse point は tag の QUERY_INFO)
 cat     : READ（full / range）。download sha256 を期待値と照合
 put     : WRITE（streaming、large file >4GiB 含む）
 mkdir / rename / rm : SET_INFO / CREATE / disposition

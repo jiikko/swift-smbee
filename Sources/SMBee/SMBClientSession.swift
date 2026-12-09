@@ -1001,9 +1001,8 @@ public actor SMBClientSession {
     }
 
     /// - Parameter knownSize: 呼び出し側が既に知っているファイルサイズ。渡すと EOF
-    ///   クランプに CREATE の応答の大きさの代わりにそれを使う。listing で size を
-    ///   得ている consumer が、同一ファイルを複数の range に分けて読むときに効く
-    ///   (`issues/067` の「動画 range read profile」)。値が実サイズより大きい場合は
+    ///   クランプに CREATE の応答の大きさの代わりにそれを使う (往復の数は変わらない。
+    ///   issue 202)。値が実サイズより大きい場合は
     ///   short read として loud に失敗する (`resolvedSize` の doc 参照)。
     /// - Parameter operationTimeout: Deadline from CREATE through all READs and CLOSE.
     /// - Parameter onChunk: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.

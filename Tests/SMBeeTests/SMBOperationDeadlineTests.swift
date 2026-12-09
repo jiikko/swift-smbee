@@ -207,7 +207,7 @@ final class SMBOperationDeadlineTests: SMBeeTestCase {
             return
         }
         XCTAssertEqual(snapshot.bytesTransferred, 4)
-        XCTAssertEqual(snapshot.totalBytes, 4, "download progress retains QUERY_INFO's known size")
+        XCTAssertEqual(snapshot.totalBytes, 4, "download progress retains the size from the CREATE response")
         XCTAssertGreaterThan(snapshot.bytesPerSecond, 0, "download progress retains the stream's measured rate")
     }
 

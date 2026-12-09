@@ -321,8 +321,8 @@ func uploadUnlessNameIsTaken(noOverwrite: Bool, _ upload: () async throws -> Voi
 /// a file. Measured on Samba (2026-12-09): a CREATE of `file\\child` answers STATUS_OBJECT_PATH_NOT_FOUND, so the exit code
 /// stays the one the upload's own CREATE gave before this check.
 ///
-/// An ancestor that exists costs the failed MKDIR and a stat (CREATE, QUERY_INFO, CLOSE; a directory's stat sends a second
-/// CREATE) once per run, where each file used to cost one failed MKDIR per ancestor. A batch of a few files into a deep
+/// An ancestor that exists costs the failed MKDIR and a stat (CREATE and CLOSE; a directory's stat sends a second CREATE)
+/// once per run, where each file used to cost one failed MKDIR per ancestor. A batch of a few files into a deep
 /// existing tree therefore sends more than before; the check is what tells a directory from a file.
 final class RemoteParentDirectoryMaker {
     private let session: SMBClientSession

@@ -79,6 +79,6 @@ API の契約の変更なので **ユーザー判断**。132 の対応方針 2 (
   - 崩せなかった: `SMB2Lock.decodeResponse` は署名・暗号の経路でも status を見る。`.byteRangeLock` は durable handle を求めない。`cleanupFailed(.tree)` だけを前提にした分岐は無い (`SMBErrorDescription`・`SMBFailureKind`・`isReconnectable`)。`smbcli lock` は exit code 5。E2E の `withFileLock` は body の間 open が残るので UNLOCK は通る
   - 未確認: 長さ 0 の lock の UNLOCK を Samba が受けるか (ライブラリは長さ 0 を許し、CLI は断る)
 - 直した後: 全体 1197 本 (skip 31) 失敗 0 (Linux container)、E2E smb302-encrypted-required・smb311-signing-required 失敗 0、make lint rc=0、macOS の swift build rc=0
-- [ ] CI
-- [ ] サーバが接続断で lock を外す時点を Samba で測る
+- [x] CI (2026-12-09): `bin/ci/verify-agent-push` が f251df2 (この issue の commit を含む tip) で rc=0
+- [x] サーバが接続断で lock を外す時点を Samba で測る (2026-12-09): E2E `testLockIsReleasedWhenTheHolderSessionGoesAwayInsideTheBody` を足した。body の中で holder の session を `close()` した後と、`reconnectForTesting` で古い transport を TREE_DISCONNECT なしで閉じた後に、別の session が同じ範囲を取れるまでを 100 ms 刻み・100 回まで試す。Samba (smb302-encrypted-required) ではどちらも 1 回目の試行で取れた (close の後 5 ms、接続断の後 7 ms)。どちらの場合も `withFileLock` は `cleanupFailed` を投げる。macOS SMBX・Windows は測っていない
 - 187 で継続 (2026-12-06): `withFileLock` の UNLOCK の失敗は `unlock_failed` の警告に出るようになった (wire が先に切れていれば出さない)

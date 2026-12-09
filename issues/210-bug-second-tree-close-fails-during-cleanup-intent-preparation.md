@@ -76,4 +76,4 @@ P1 2 件を反映した: 4 の await は処理中の request があるときだ�
 - 実装の反証レビュー (2026-12-09、opus の read-only 1 体が commit を `git show` で読んだ): P1・P2 なし。崩せなかった: 印から起こすまでの間に return も throw も無く (早い return は全部印より前)、取り消しでも止まらないので待ちは取り残されない。印と待ちを外から読む・消す箇所は無い。間の await (harness の `beginBarrier` / `completeBarrier`・`creditWindow.cancelWaiters`・`refundCredit`) はどれも待たず `SMBClientTreeSession` に触れないので循環しない。hook が nil のときは await が無い
   - P3 (記録・今回より前からある形): 別の facade (`bestEffortTreeDisconnect` の owner) の 2 本目が 1 本目の intent を受け取ると、request の barrier は 1 本目の owner に付いているので 2 本目の `closeFacade` は止まらず、2 つの worker が `performTreeCleanup` の owner の確認を通りうる。前の `existing` の経路も同じで、今回はそれより早く起こさない。TREE_DISCONNECT が 2 本出るかは確かめていない
   - P3 (記録・前からある形): 1 本目が止まっている間に別の後片付けが intent を消すと、待っていた側も 1 本目と同じく古い intent を受け取り `.notAttempted("…owner is no longer current")` になる
-- [ ] CI
+- [x] CI (2026-12-09): `bin/ci/verify-agent-push` が f251df2 (この issue の commit を含む tip) で rc=0

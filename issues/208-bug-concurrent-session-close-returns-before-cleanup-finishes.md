@@ -81,4 +81,4 @@ concurrency 監査 (2026-12-05。forge Minimum+) の発見 (型は K1: check-the
 - 実装の反証レビュー (2026-12-09、opus の read-only 1 体が 5d953c1 を読んだ): P1・P2 なし。崩せなかった: 消した `guard !isClosed` は届かない (`isClosed`・`closePreparationTask`・`closeTask` の書き手はそれぞれ 1 か所で、`isClosed = true` から `closeTask = task` までに await が無い)。準備の Task が受け継ぐ lease の祖先は前の `closeTask` と同じで、準備の経路 (`registerFacade`・`prepareCloseIntentIfMatching`・`prepareTreeCleanupIntent`) は `SMBOperationTaskContext` も取り消しも読まない。`beginTreeRequestBarrier` は lease の終わりを待たないので、lease の中から準備を待っても循環しない。`closingChildren` は前と同じく同期に控える
   - P3 (採った): `if let closeTask` の lease の枝で準備を待つ行を消しても緑だった → `testCloseInsideWithTreeAfterAnOutsideCloseWaitsForThePreparation` を足した (外の `close()` の準備を止めている間に body の中で `close()` を呼ぶ)。その行を消す変異で赤
   - P3 (採った): 順序のテストが「100ms の間に CREATE が出ない」で判定していて、遅い machine では準備を待たない変異を見逃しうる → 準備を止めている間に body の中の `close()` が戻らないことで判定する形に書き換えた。準備を待たない変異で赤
-- [ ] CI
+- [x] CI (2026-12-09): `bin/ci/verify-agent-push` が f251df2 (この issue の commit を含む tip) で rc=0

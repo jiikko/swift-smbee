@@ -75,5 +75,5 @@ A が終わった後に B が同じ ID を取る順序では trap は起きな�
 - [x] 直し方の決定 (2026-12-09、ユーザーが opus の反証を経た判断を任せた): 案 B。opus の read-only 1 体の反証で崩せなかった: 連番の値・harness ごとであること・0 から始まることに頼る箇所は無い (`SMBOperationLeaseID` の生成・`activeLeaseIDs`・harness の `leases`・`hasActiveLease` と、source の形の検査の正規表現だけ。lease の ID で並べる箇所も無い)。B は 211 の付記 (harness の `hasActiveLease(in:)` が別の session の同じ (owner, 0) を取り違える件) も一緒に閉じる。案 A は ancestry の frame の全部に世代を持たせないと閉じないので、B より安全ではない
 - [x] 実装・smoke (2026-12-09): `SMBOperationLeaseID.make(owner:)` (lock つきの static の採番) にし、harness の `nextLeaseSequence` を消した。source の形の検査の正規表現からも `nextLeaseSequence` を外した。全体 1189 本 (skip 31) 失敗 0 (Linux container)、E2E smb302-encrypted-required 24 本・smb311-signing-required 24 本 失敗 0、make lint rc=0、macOS の swift build rc=0
 - 実装の反証レビュー (2026-12-09、opus の read-only 1 体): 崩せなかった。`SMBOperationLeaseID` を作るのは lock の中の `make(owner:)` だけで、harness の `hasActiveLease` (`leases[frame.leaseID]` と owner の確認) もプロセス全体の集合も、プロセスで一意な ID を見る。`nextBarrierSequence` は harness ごとのままだが、barrier の受け取りはプロセス全体の集合に入らない
-- [ ] CI
+- [x] CI (2026-12-09): `bin/ci/verify-agent-push` が f251df2 (この issue の commit を含む tip) で rc=0
 - [x] ID が重なったときの扱いの決定 (2026-12-09): `precondition` を残す。`withLease` の呼び出し元は `withTree` (親と子の別の lease) と `SMBClientTreeSession.withOperationLease` (毎回新しい lease) だけで、B の後に重なる経路は挙がっていない

@@ -1334,6 +1334,53 @@ final class SMBeeE2ETests: SMBeeTestCase {
         try await SMBee.delete(host: host, port: port, credential: credential, share: "public", path: path)
     }
 
+    /// When the holder's session goes away inside a `withFileLock` body, the server drops the lock and the body's result is
+    /// not returned (issue 209). Measured on Samba: after `close()` (TREE_DISCONNECT, LOGOFF) and after a dropped connection
+    /// (the old transport closed with no TREE_DISCONNECT) another session takes the range within the polling bound.
+    func testLockIsReleasedWhenTheHolderSessionGoesAwayInsideTheBody() async throws {
+        let target = try requireE2EProfile("smb302-encrypted-required")
+        let path = "smbee-e2e-lock-lost-\(UUID().uuidString).bin"
+        try await SMBee.upload(host: target.host, port: target.port, credential: target.credential, share: target.share,
+                               path: path, data: Array(repeating: 0xAB, count: 256))
+        let contender = try await SMBee.connect(host: target.host, port: target.port, credential: target.credential, share: target.share)
+
+        for dropsConnection in [false, true] {
+            let label = dropsConnection ? "dropped connection" : "close()"
+            let holder = try await SMBee.connect(host: target.host, port: target.port, credential: target.credential, share: target.share)
+            do {
+                _ = try await holder.withFileLock(path: path, offset: 0, length: 128) { () async throws -> Bool in
+                    do {
+                        _ = try await contender.withFileLock(path: path, offset: 0, length: 128) { true }
+                        XCTFail("\(label): the range must be locked before the holder goes away")
+                    } catch SMBError.lockConflict {}
+                    if dropsConnection {
+                        try await holder.reconnectForTesting(onRequest: {})
+                    } else {
+                        await holder.close()
+                    }
+                    let start = ContinuousClock.now
+                    var attempts = 0
+                    while true {
+                        attempts += 1
+                        do {
+                            _ = try await contender.withFileLock(path: path, offset: 0, length: 128) { true }
+                            break
+                        } catch SMBError.lockConflict where attempts < 100 {
+                            try await Task.sleep(for: .milliseconds(100)) // sleep-ok: polling interval for the server's release
+                        }
+                    }
+                    print("E2E-LOCK-RELEASE \(label): taken on attempt \(attempts) after \(ContinuousClock.now - start)")
+                    return true
+                }
+                XCTFail("\(label): the body's result must not be returned once the lock may be lost")
+            } catch SMBError.cleanupFailed {}
+            await holder.close()
+        }
+
+        await contender.close()
+        try await SMBee.delete(host: target.host, port: target.port, credential: target.credential, share: target.share, path: path)
+    }
+
     func testByteRangeLockConflictAcrossSessions() async throws {
         guard ProcessInfo.processInfo.environment["SMBEE_E2E"] == "1" else {
             throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")

@@ -50,7 +50,7 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。3 体が独立に報告し�
 
 ## 関連
 
-- [223-bug-unmapped-ntstatus-reported-as-unsupported.md](223-bug-unmapped-ntstatus-reported-as-unsupported.md): status の名前の表を共有する
+- [223-bug-unmapped-ntstatus-reported-as-unsupported.md](done/223-bug-unmapped-ntstatus-reported-as-unsupported.md): status の名前の表を共有する
 - [130-design-cli-only-types-in-library-public-api.md](130-design-cli-only-types-in-library-public-api.md): CLI 用の型がライブラリにある件
 - [167-security-smbcli-text-output-prints-server-strings-with-control-characters.md](167-security-smbcli-text-output-prints-server-strings-with-control-characters.md): text の出力に入る文字の扱い
 

@@ -28,15 +28,15 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。3 体が独立に報告し�
 
 1. 進捗の行を確定させる処理を、経路によらず通す (`defer` か、進捗を持つ scope を 1 つの関数にする)。error を出す前に必ず改行が出る形にする。1 ファイルの `get`・`put` では、照合と JSON の出力より前に確定させる
 2. stderr が端末でないときは `\r` を使わない (行ごとに出すか、出さない) かを決める
-3. 再帰の進捗にファイルの名前を出すか・完了の要約を出すかは、見た目の決定。候補を端末に出した見本で並べて選んでもらってから入れる ([229](229-chore-ux-audit-low-findings-and-rejections.md) の記録 6 と一緒に)
+3. 再帰の進捗にファイルの名前を出すか・完了の要約を出すかは、見た目の決定。候補を端末に出した見本で並べて選んでもらってから入れる ([229](../229-chore-ux-audit-low-findings-and-rejections.md) の記録 6 と一緒に)
 4. テスト: stderr の書き込み先を差し替え、転送が失敗する経路で、error の行が改行の後から始まることを見る。`finish()` を呼ばない形に戻す変異で赤になること
 
 `Sources/smbcli` だけの変更。`make test` を回す。
 
 ## 関連
 
-- [221-bug-smbcli-argument-errors-print-commanderror-dump-without-usage.md](done/221-bug-smbcli-argument-errors-print-commanderror-dump-without-usage.md): error の出力を 1 つの関数にする作業
-- [173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md](done/173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md): 中断の経路の後始末
+- [221-bug-smbcli-argument-errors-print-commanderror-dump-without-usage.md](221-bug-smbcli-argument-errors-print-commanderror-dump-without-usage.md): error の出力を 1 つの関数にする作業
+- [173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md](173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md): 中断の経路の後始末
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 
@@ -45,7 +45,7 @@ P1 は無し。P2 2 件を反映した: `Copy.run` に進捗は無い。action �
 
 ## 進捗
 
-- [x] 失敗の経路で行を確定させる: [253](done/253-bug-local-cleanup-failures-leave-files-without-warning.md) の commit「fix(cli): 進捗の行が開いている間に出す Warning / Error の行を、新しい行から始める (issue 253)」で済んだ (2026-12-09 に確かめた)。`SMBCLIStandardError` が stderr の唯一の書き手で、進捗の行が開いていれば改行を付けて 1 回で書く。各コマンドは `defer { progressWriter?.finish() }` を持ち、1 ファイルの get・put は照合と成功の JSON の前に `finish()` する。方針 4 のテストは `SMBCLIStandardErrorTests` (開いた行の後の書き込みが改行から始まる・finish の後の進捗を捨てる・複数 thread)
+- [x] 失敗の経路で行を確定させる: [253](253-bug-local-cleanup-failures-leave-files-without-warning.md) の commit「fix(cli): 進捗の行が開いている間に出す Warning / Error の行を、新しい行から始める (issue 253)」で済んだ (2026-12-09 に確かめた)。`SMBCLIStandardError` が stderr の唯一の書き手で、進捗の行が開いていれば改行を付けて 1 回で書く。各コマンドは `defer { progressWriter?.finish() }` を持ち、1 ファイルの get・put は照合と成功の JSON の前に `finish()` する。方針 4 のテストは `SMBCLIStandardErrorTests` (開いた行の後の書き込みが改行から始まる・finish の後の進捗を捨てる・複数 thread)
 - [x] 端末でない stderr の扱いの決定: 253 の決定で「`isatty` で分けない」(テストできない枝が残る)。`\r` はファイルにも出るが、error の行は改行から始まる
 - [x] 再帰の進捗の見た目 (2026-12-09、ユーザーが見本の案 C (最後に要約) を「おすすめで」と選んだ): `get -r`・`put -r`・`cp -r`・`rm -r` の text の出力は、最後に mget・mput と同じ形の要約 (`downloaded: 3, skipped: 1`・`--dry-run` では `planned: 3`) を stdout に 1 行出す。`--json` では出さない (記録は action の行と成功の object)。`--dry-run` の text の行は `would download …` (skip はそのまま。JSON の形は変えない)。mget・mput の `--dry-run` の行も同じにした。見本の要約の形 (`downloaded 3 files (4.0 MiB) in 0.7 s`) は採らず、既にある mget の形に揃えた (byte 数と時間は、再帰の API が全体の量を返さないので出せない)
   - 案 C の「進捗の行を要約で置き換える」は採らなかった: 反証レビュー (opus の read-only 1 体) の P2。stdout と stderr を 1 つのログ (`>run.log 2>&1`・`2>&1 | tee`) に取ると、`fstat` で同じ file と見えて空白で消す枝に入り、要約が進捗の文字と同じ物理行に繋がる (`grep '^downloaded:'` が外れる)。端末とファイルを分けるには `isatty` が要り、253 はそれを採らないと決めている。進捗の行を改行で閉じ (action の行と同じ扱い)、その下に要約を出す

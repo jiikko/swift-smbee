@@ -56,6 +56,7 @@ lint-from-done の監査 (2026-12-05。forge Minimum+。swift-language-expert・
 
 - 該当: `Sources/smbcli/BatchCommands.swift` の `MPut.remoteExistingFileNames`・`MPut.upload`。Swift の `String` の `==` と `Set<String>` は正規等価で比べるので、サーバの上でバイトの違う 2 つの名前を同じとみなす (上書きしない指定のときに、誤って skip する向き)。
 - [140](done/140-bug-smbcli-mput-no-overwrite-existence-check-diverges-from-library.md) の方針 2 (事前の照合をやめる) を採れば消える。140 を直すときにこの変種も確かめる。
+- 140 で解消 (2026-12-09): `remoteExistingFileNames` の照合は消え、名前が同じかはサーバが決める (stat と CREATE の結果)。手元の `String` の比較は残っていない
 - lint にしない理由: 名前で字句を照合する rule は今の木で当たりが 2 件で、うち 1 件は意図した例外、140 の後は 1 件以下になる (監査の報告。regex が報告に無く、件数は再現していない)。
 
 ### 5. one-shot の retry の使い分けが、呼び出しごとの手書き ([done/123](done/123-bug-one-shot-list-retry-duplicates-entries.md))

@@ -28,6 +28,7 @@ performance 監査 (forge Minimum+。2026-12-05) の発見。調査の 3 体が�
 - 見積もり: 既にある祖先 1 段につき、失敗する CREATE が 1 往復 (作成は FILE_CREATE なので nameCollision で終わり、CLOSE は打たない)。1000 ファイル・深さ 3 で約 3000 往復に、新しく作った段の CREATE + CLOSE が足される
   (祖先には URL の path の段も入る。調査の報告の「約 6000 往復」は CLOSE を数えた分だけ多い)。同じディレクトリのファイルが続いても、毎回打ち直す
 - `-r` ではファイルごとに stat もする。これは [140](done/140-bug-smbcli-mput-no-overwrite-existence-check-diverges-from-library.md) の方針 2 と同じ所
+  - 140 で解消 (2026-12-09): `sessionPathExists` は消えた。`--no-overwrite` の本番の upload は stat を打たず、CREATE の衝突で skip を決める。stat が残るのは `--dry-run` と `--atomic-replace` のときだけ (ファイルごとに 1 往復の CREATE・QUERY_INFO・CLOSE。所要は未実測)
 
 ## 対応方針
 

@@ -639,6 +639,31 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
         }
     }
 
+    // Issue 201 §3: an anonymous credential that also names a user or holds a secret would log on anonymously
+    // and skip issue 164's guest refusal; both ways of building one are refused before anything is sent.
+    func testAnonymousCredentialCarryingAUserOrSecretIsRefusedBeforeAnyTraffic() async throws {
+        var named = SMBCredential.anonymous
+        named.username = "user"
+        var secret = SMBCredential.anonymous
+        secret.password = "pass"
+        var flagged = SMBCredential(username: "user", password: "pass")
+        flagged.isAnonymous = true
+        var hashed = try SMBCredential(username: "", ntHash: Array(repeating: 1, count: 16))
+        hashed.isAnonymous = true
+        for (label, credential) in [("username", named), ("password", secret), ("flag", flagged), ("hash", hashed)] {
+            let transport = InMemoryTransport(inbound: [])
+            let session = SMBSession(host: "server", port: 445, credential: credential, transport: transport)
+            do {
+                try await session.connect()
+                XCTFail("\(label): expected the credential to be refused")
+            } catch SMBCodecError.invalidValue(let message) {
+                XCTAssertTrue(message.contains("anonymous credential"), "\(label): \(message)")
+            }
+            XCTAssertTrue(transport.outbound.isEmpty, "\(label): nothing may be sent")
+            await session.closeTransport(cause: "unit_test")
+        }
+    }
+
     private func connectSMB311(
         contexts: [NegotiateContextFixture],
         credential: SMBCredential = SMBCredential(username: "user", password: "pass"),

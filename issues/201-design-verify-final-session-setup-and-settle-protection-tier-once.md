@@ -65,6 +65,14 @@
     - P3 (直した): 3.0.x を確かめない理由のコメントが、ENCRYPT_DATA を消すと VALIDATE_NEGOTIATE が平文で送られる例外を落としていた。`installSessionKeys` のコメントと docs/smb-protocol.md の AES-256 の段落が「cipher があれば照合しない」のままだった
     - P3 (記録): SIGNED が無いと `protocolError`、MAC が合わないと応答ごとの検査と同じ `SMBCodecError.invalidValue("SMB signature verification failed")` で、呼び出し側は接続時の改ざんと区別できない。どちらも再試行されないので直していない
     - 壊せなかったもの: MAC を計算するバイト列 (受け取ったフレームそのまま)・鍵 (最後の要求までの preauth hash)・署名の algorithm・SESSION_SETUP を組む経路が connect の 2 か所だけであること・dialect / SIGNING_REQUIRED / cipher を偽る回避 (preauth hash に入るので鍵がずれる)
+- [x] §2 の安い 3 つ (2026-12-10): `demuxedWireTransaction` の `responseProtectionPolicy` の省略時の値を外した (NEGOTIATE・SESSION_SETUP は
+  `unsignedWireTransaction` が `.sessionDefault` を明示する)。`enqueuePostAuthRequest` の policy と transfer の ticket を `SMBPostAuthEnqueueTarget`
+  (`.request(policy)` / `.transfer(ticket)`) 1 つにし、読まれない `SMBQueuedPostAuthRequest.responseProtectionPolicy` と、transfer が渡して誰も読まない policy を消した。
+  connect の判定を `SMBSessionSetupOutcome` (anonymous / mappedToGuestOrNull / keyed) にし、`requireEncryptionKeyIfDemanded` の呼び出しを 3 か所から 1 か所にした
+  (順は前と同じ: 暗号の方針の断り → guest / null の断り)。その呼び出しを keyed の枝だけに移す変異で 2 本が赤 (`testRequireEncryptionRejectsEveryPlaintextOutcome`・`testAnonymousSessionSetupEncryptDataFailsClosed`)。
+  匿名で暗号の方針に断られたとき、資格情報を手放すのが deinit まで遅れる (匿名なので秘密は無い)
+- [x] §3 (2026-12-10): connect の入口で、`isAnonymous` が true で username・password・NT hash のどれかを持つ資格情報を、何も送る前に断る
+  (`SMBCodecError.invalidValue`)。`.anonymous` に名前を足す向き・資格情報に印を立てる向きの 4 通りをテストし、断りを外す変異で赤。docs/api-stability.md の Breaking changes に行を足した
 - [x] rule-harvest の代わりに機械で止めた: release でだけ走る計測のテストの script が client の要求の並びに追従しないこと (202 の反証の P1) を、
   `SMBeeResourcePerformanceTests.testResourceScriptsMatchTheClientRequestSequence` が debug でも 1 回流して止める (read の CREATE から大きさを外す変異で赤)
 

@@ -30,3 +30,4 @@ surface. A deprecation attribute without a usable replacement is explicitly disa
 ## Progress
 
 - 244 で継続 (2026-12-07): the "Breaking changes" table in `docs/api-stability.md` now exists (added in 244). This issue's migration is still open.
+- 201 で継続 (2026-12-10): connect は `isAnonymous` が true で username・password・NT hash を持つ資格情報を断るようになった。匿名と名前・秘密を同時に持てない表し方は、この issue の手順 2 で作る。

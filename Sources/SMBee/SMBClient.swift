@@ -246,6 +246,38 @@ private enum SMBPostAuthSendKind {
     case validateNegotiate(encrypt: Bool)
 }
 
+/// How SESSION_SETUP ended, decided once in `SMBSession.connect`.
+enum SMBSessionSetupOutcome: Equatable {
+    /// The caller asked for anonymous; no key.
+    case anonymous
+    /// Credentials were sent but the server answered IS_GUEST or IS_NULL (refused, issue 164).
+    case mappedToGuestOrNull
+    /// The session derives signing and, when offered, encryption keys.
+    case keyed
+
+    init(credentialIsAnonymous: Bool, sessionFlags: UInt16) {
+        if credentialIsAnonymous {
+            self = .anonymous
+        } else if (sessionFlags & (SMB2SessionSetup.sessionFlagIsGuest | SMB2SessionSetup.sessionFlagIsNull)) != 0 {
+            self = .mappedToGuestOrNull
+        } else {
+            self = .keyed
+        }
+    }
+}
+
+/// What completes a post-auth request. A transfer's record already holds its response policy
+/// (`transitionTransferRequest(.beginPreparing)`), so only a request carries one here.
+private enum SMBPostAuthEnqueueTarget {
+    case request(SMBResponseProtectionPolicy)
+    case transfer(SMBTransferTicket)
+
+    var isTransfer: Bool {
+        if case .transfer = self { return true }
+        return false
+    }
+}
+
 private struct SMBQueuedPostAuthRequest {
     let identity: SMBRequestIdentity
     var packet: [UInt8]?
@@ -256,7 +288,6 @@ private struct SMBQueuedPostAuthRequest {
     let responseLabel: String
     let longPoll: Bool
     let requestTimeoutPolicy: SMBRequestTimeoutPolicy
-    let responseProtectionPolicy: SMBResponseProtectionPolicy
     let cleanupKey: SMBFileIdLedgerKey?
     let treeIdentity: SMBTreeIdentity?
     let cleanupTreeIdentity: SMBTreeIdentity?
@@ -582,6 +613,12 @@ actor SMBSession {
         guard let credential = authenticationCredential else {
             throw SMBCodecError.invalidValue("SMB session authentication credential is unavailable")
         }
+        // Issue 201 §3: `isAnonymous` is a public var, so a credential can carry a name or a secret and still log on
+        // anonymously (NTLM sends neither), which also skips issue 164's guest refusal. Refuse it before any traffic.
+        // A credential representation that cannot hold both is issue 063's work.
+        if credential.isAnonymous, !credential.username.isEmpty || !credential.password.isEmpty || credential.ntHash != nil {
+            throw SMBCodecError.invalidValue("an anonymous credential cannot carry a username, password, or NT hash")
+        }
         connectAttempted = true
         connectInFlight = true
         defer { finishConnectAttempt() }
@@ -697,37 +734,37 @@ actor SMBSession {
         try SMBErrorMapper.throwIfFailure(status: authHeader.status, operation: "SESSION_SETUP")
         sessionId = authHeader.sessionId
         sessionFlags = try SMB2SessionSetup.decodeSessionFlags(authResponse)
-        if credential.isAnonymous {
+        let outcome = SMBSessionSetupOutcome(credentialIsAnonymous: credential.isAnonymous, sessionFlags: sessionFlags)
+        if case .keyed = outcome {
+            security.installSessionKeys(
+                dialect: result.dialect,
+                sessionKey: authenticate.exportedSessionKey,
+                preauthMessages: preauthMessages,
+                serverSupportsEncryption: result.supportsEncryption
+            )
+        }
+        // After the keys, so its refusal (securityPolicyNotMet) comes before the guest / null one on every outcome.
+        try requireEncryptionKeyIfDemanded(sessionFlags)
+        switch outcome {
+        case .anonymous:
             // ⓥ Anonymous NTLM does not provide session key material, so SMB signing/encryption keys
             // cannot be derived here. If a server requires signing/encryption for guest access, the
             // later signed or encrypted operation is expected to fail until guest E2E coverage defines
             // a server-specific fallback.
-            authenticationCredential = nil
-            try requireEncryptionKeyIfDemanded(sessionFlags)
-            postAuthActive = true
-            return
-        }
-        if (sessionFlags & (SMB2SessionSetup.sessionFlagIsGuest | SMB2SessionSetup.sessionFlagIsNull)) != 0 {
+            break
+        case .mappedToGuestOrNull:
             // issue 164: refused on every dialect. A guest/null session has no key, so every later
             // request and response would be plaintext and unsigned. Its final response carries no
             // signature, so 3.1.1's check (`verifyFinalSessionSetupResponse`) cannot run before this,
             // and 3.0.x has no check, so a fake server or a MITM setting the flag would get that session.
-            // Callers that want guest access pass `.anonymous`. requireEncryption is checked first
-            // so its refusal stays securityPolicyNotMet.
-            try requireEncryptionKeyIfDemanded(sessionFlags)
+            // Callers that want guest access pass `.anonymous`.
             throw SMBError.protocolError(
                 "credentials were mapped to a guest or null session (a server can map an unknown user or a wrong password to guest)"
             )
+        case .keyed:
+            try security.prepareSigningContext()
+            try verifyFinalSessionSetupResponse(authResponse, header: authHeader, dialect: result.dialect)
         }
-        security.installSessionKeys(
-            dialect: result.dialect,
-            sessionKey: authenticate.exportedSessionKey,
-            preauthMessages: preauthMessages,
-            serverSupportsEncryption: result.supportsEncryption
-        )
-        try requireEncryptionKeyIfDemanded(sessionFlags)
-        try security.prepareSigningContext()
-        try verifyFinalSessionSetupResponse(authResponse, header: authHeader, dialect: result.dialect)
         // Swift cannot guarantee zeroization of copied String/Array backing storage. Releasing the
         // session's owning reference here still bounds the plaintext credential lifetime instead of
         // retaining it for every subsequent operation.
@@ -3228,6 +3265,9 @@ actor SMBSession {
             responseLabel: responseLabel,
             longPoll: false,
             requestTimeoutPolicy: .eligible,
+            // NEGOTIATE and SESSION_SETUP: no key yet. connect checks the final SESSION_SETUP response itself
+            // (`verifyFinalSessionSetupResponse`).
+            responseProtectionPolicy: .sessionDefault,
             send: { [weak self] packet, messageId, preparedCreditCharge in
                 guard let self else { throw CancellationError() }
                 try await self.sendUnsigned(
@@ -3526,7 +3566,7 @@ actor SMBSession {
         responseLabel: String,
         longPoll: Bool,
         requestTimeoutPolicy: SMBRequestTimeoutPolicy,
-        responseProtectionPolicy: SMBResponseProtectionPolicy = .sessionDefault,
+        responseProtectionPolicy: SMBResponseProtectionPolicy,
         cleanupFileId: [UInt8]? = nil,
         cleanupTreeIdentity: SMBTreeIdentity? = nil,
         cleanupDeadlines: SMBCleanupDeadlines? = nil,
@@ -3600,7 +3640,7 @@ actor SMBSession {
                 responseLabel: responseLabel,
                 longPoll: longPoll,
                 requestTimeoutPolicy: requestTimeoutPolicy,
-                responseProtectionPolicy: responseProtectionPolicy,
+                target: .request(responseProtectionPolicy),
                 cleanupKey: cleanupKey,
                 treeIdentity: requestTreeIdentity,
                 cleanupTreeIdentity: cleanupTreeIdentity,
@@ -3741,14 +3781,13 @@ actor SMBSession {
         responseLabel: String,
         longPoll: Bool,
         requestTimeoutPolicy: SMBRequestTimeoutPolicy,
-        responseProtectionPolicy: SMBResponseProtectionPolicy,
+        target: SMBPostAuthEnqueueTarget,
         cleanupKey: SMBFileIdLedgerKey?,
         treeIdentity: SMBTreeIdentity?,
         cleanupTreeIdentity: SMBTreeIdentity?,
         cleanupDeadlines: SMBCleanupDeadlines?,
         creditReservation: SMBPreReservedCredit?,
-        sendKind: SMBPostAuthSendKind,
-        transferTicket: SMBTransferTicket? = nil
+        sendKind: SMBPostAuthSendKind
     ) async throws -> SMBReceivedFrame? {
         if let cleanupKey {
             guard retirementLedger.cleanupLedger[cleanupKey] == nil else {
@@ -3792,7 +3831,7 @@ actor SMBSession {
         } else {
             requestFileId = nil
         }
-        if transferTicket == nil {
+        if case .request(let responseProtectionPolicy) = target {
             activePostAuthRequestRecords[identity] = SMBSessionActiveRequestRecord(
                 identity: identity,
                 command: header.command,
@@ -3854,7 +3893,7 @@ actor SMBSession {
                 throw error
             }
             let cancelledBeforeRoute = cancelledBeforeEnqueue.remove(identity) != nil
-            if cancelledBeforeRoute || (transferTicket == nil && Task.isCancelled) {
+            if cancelledBeforeRoute || (!target.isTransfer && Task.isCancelled) {
                 await refundCredit(charge: reservedCharge)
                 let cleanupRetiredForDeadline = retireCleanupFileIdForDeadlineIfNeeded(cleanupKey, owner: identity)
                 updateActivePostAuthRecord(identity) {
@@ -3876,7 +3915,7 @@ actor SMBSession {
                 $0.credit = .prepared(maximumCharge: maximumCreditCharge, actualCharge: reservedCharge)
                 $0.queuedRequestOwned = true
             }
-            if let transferTicket {
+            if case .transfer(let transferTicket) = target {
                 queuedPostAuthRequests.append(SMBQueuedPostAuthRequest(
                     identity: identity,
                     packet: preparedPacket,
@@ -3887,7 +3926,6 @@ actor SMBSession {
                     responseLabel: responseLabel,
                     longPoll: longPoll,
                     requestTimeoutPolicy: requestTimeoutPolicy,
-                    responseProtectionPolicy: responseProtectionPolicy,
                     cleanupKey: cleanupKey,
                     treeIdentity: treeIdentity,
                     cleanupTreeIdentity: cleanupTreeIdentity,
@@ -3916,7 +3954,6 @@ actor SMBSession {
                     responseLabel: responseLabel,
                     longPoll: longPoll,
                     requestTimeoutPolicy: requestTimeoutPolicy,
-                    responseProtectionPolicy: responseProtectionPolicy,
                     cleanupKey: cleanupKey,
                     treeIdentity: treeIdentity,
                     cleanupTreeIdentity: cleanupTreeIdentity,
@@ -9672,14 +9709,13 @@ extension SMBSession {
                     responseLabel: "WRITE transfer response",
                     longPoll: false,
                     requestTimeoutPolicy: .eligible,
-                    responseProtectionPolicy: security.responseProtectionPolicy,
+                    target: .transfer(ticket),
                     cleanupKey: nil,
                     treeIdentity: preparationCredit.treeIdentity,
                     cleanupTreeIdentity: nil,
                     cleanupDeadlines: nil,
                     creditReservation: creditReservation,
-                    sendKind: .signed,
-                    transferTicket: ticket
+                    sendKind: .signed
                 )
             } catch {
                 if let refusal = activePostAuthRequestRecords[requestIdentity]?.transferOwner?.admissionRefusal {
@@ -10114,14 +10150,13 @@ extension SMBSession {
                     responseLabel: "READ transfer response",
                     longPoll: false,
                     requestTimeoutPolicy: .eligible,
-                    responseProtectionPolicy: security.responseProtectionPolicy,
+                    target: .transfer(ticket),
                     cleanupKey: nil,
                     treeIdentity: preparationCredit.treeIdentity,
                     cleanupTreeIdentity: nil,
                     cleanupDeadlines: nil,
                     creditReservation: reservation,
-                    sendKind: .signed,
-                    transferTicket: ticket
+                    sendKind: .signed
                 )
             } catch {
                 if let refusal = activePostAuthRequestRecords[requestIdentity]?.transferOwner?.admissionRefusal {

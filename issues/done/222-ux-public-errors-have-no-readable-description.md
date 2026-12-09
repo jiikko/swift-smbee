@@ -44,15 +44,15 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。3 体が独立に報告し�
 1. status は `0xC0000034 STATUS_OBJECT_NAME_NOT_FOUND` の形で出す。名前の表は `SMB2Status` と同じ場所に 1 つだけ置き、`SMBErrorMapper` と説明の文の両方がそこを引く (表を別々に持たない)
 2. パスと接続先は、CLI が知っている文脈なので CLI で前に付ける。ライブラリの error にパスを持たせるか (case に足す・文脈を包む型を挟む) は、`docs/api-stability.md` と照らして別に決める (case に関連値を足すと、関連値を束縛する pattern と error を作る側が壊れる。包む型を挟むと `catch SMBError.notFound` そのものが当たらなくなる)
 3. a・b を採るなら、説明の文に関連値の文字列を必ず含める (既存のテストの部分一致を保つ)。`SMBWireTraceRedactionTests` の検査が、変更の後も同じ文字列を見ていることを変異で確かめる (秘密を説明の文に入れる変異で赤になること)
-4. [221](done/221-bug-smbcli-argument-errors-print-commanderror-dump-without-usage.md)・[224](done/224-bug-smbcli-url-errors-exit-1-and-verify-mismatch-exits-2.md) の分類の関数を先に入れ、文を組む場所を 1 つにしてから足す
+4. [221](221-bug-smbcli-argument-errors-print-commanderror-dump-without-usage.md)・[224](224-bug-smbcli-url-errors-exit-1-and-verify-mismatch-exits-2.md) の分類の関数を先に入れ、文を組む場所を 1 つにしてから足す
 
 重さ: 監査の中で high と medium に割れた (終了コードとデータは正しく、文の問題)。ここでは medium として扱う。
 
 ## 関連
 
-- [223-bug-unmapped-ntstatus-reported-as-unsupported.md](done/223-bug-unmapped-ntstatus-reported-as-unsupported.md): status の名前の表を共有する
-- [130-design-cli-only-types-in-library-public-api.md](130-design-cli-only-types-in-library-public-api.md): CLI 用の型がライブラリにある件
-- [167-security-smbcli-text-output-prints-server-strings-with-control-characters.md](167-security-smbcli-text-output-prints-server-strings-with-control-characters.md): text の出力に入る文字の扱い
+- [223-bug-unmapped-ntstatus-reported-as-unsupported.md](223-bug-unmapped-ntstatus-reported-as-unsupported.md): status の名前の表を共有する
+- [130-design-cli-only-types-in-library-public-api.md](../130-design-cli-only-types-in-library-public-api.md): CLI 用の型がライブラリにある件
+- [167-security-smbcli-text-output-prints-server-strings-with-control-characters.md](../167-security-smbcli-text-output-prints-server-strings-with-control-characters.md): text の出力に入る文字の扱い
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 
@@ -73,7 +73,7 @@ P1 は無し。P2 2 件を反映した: テストの依存は 5 ファイル (9 
   - mget・mput に付ける理由 (反証役の P2): glob で広げたファイルは利用者が書いたパスではなく、失敗した 1 ファイルが error から分からなかった (`--progress` のときだけ stderr に名前が出ていた)
   - 形: `SMBCLIFileFailure(path:underlying:)` で包み、`cliErrorOutcome` と `cliErrorMessage` の 2 か所だけが中を読む (終了コードと category は中の error のもの。包んだ error の型で分岐する箇所が他に無いことを、`withBatchSession`・`SMBOperationDeadline.run` を読んで確かめた)。text と JSON の `error` は同じ文字列 (`dir\a.txt: The file …`)。包むのはリモートの操作 (mget の download、mput の親ディレクトリの作成と upload) だけで、`ValidationError` は包まない
   - テスト: `testABatchFileFailureNamesTheFileAndKeepsTheUnderlyingExitCode` (6 種の error で終了コードと category が変わらないこと・JSON)・`testBatchFileContextWrapsOnceAndPassesResultsThrough`。変異: `cliErrorOutcome` の中を読む行を外す → 6 つの assert が赤 / パスの前置きを外す → 7 つの assert が赤 (Linux container)。全体 1178 本 (skip 30) 失敗 0
-  - 受容: mget・mput のループの中の配線 (どの呼び出しを包んだか) は、session の fake が無くテストしていない。`cp`・`mv` の CREATE の失敗が元と先のどちらかは出ない (どちらかを error が言わないので、両方を付けると誤解させる)。サーバから来たファイル名の制御文字は、同じ名前を出す action の行と同じく [167](167-security-smbcli-text-output-prints-server-strings-with-control-characters.md) で扱う
+  - 受容: mget・mput のループの中の配線 (どの呼び出しを包んだか) は、session の fake が無くテストしていない。`cp`・`mv` の CREATE の失敗が元と先のどちらかは出ない (どちらかを error が言わないので、両方を付けると誤解させる)。サーバから来たファイル名の制御文字は、同じ名前を出す action の行と同じく [167](../167-security-smbcli-text-output-prints-server-strings-with-control-characters.md) で扱う
 
 - 2026-12-09: 221 は done。終了コードと stderr の文は `cliFailureReport(_:jsonOutput:showsUsage:)` (`Sources/smbcli/SMBCLI.swift`) が決める (継続)。
 
@@ -99,4 +99,4 @@ P1 は無し。P2 2 件を反映した: テストの依存は 5 ファイル (9 
 - P3 (受容): 再帰の失敗のうち `SMBError` でないもの (transport・codec・手元の `CocoaError`) は、`SMBRecursiveFailure` が `error` を持たない (`init(path:error:)` が `SMBError` だけを残す) ので case の並びのまま。`SMBRecursiveFailure.error` の型を広げるのは公開の API の変更なので、要る例が出たら別に起こす
 - P3 (受容): `cleanupFailed` の resource と `connectFailed` の内訳は、値の並び (`file(treeId: 1, fileId: [...])`) のまま文に入る。値は正しく、診断に要る
 - CI (2026-12-09): `bin/ci/verify-agent-push c9a6dc1` rc=0 (106c5b9・0f565fa を含む tip。Test・E2E・Performance・Issues が success、gate は PASS。Test run 48256515100)。macOS の `localizedDescription` のテストもこの run の macOS の job で通った
-- 実装の反証レビュー (2026-12-09、opus の read-only 1 体。7f73704 の push の後): P1 なし。P3 (直した): mput の親ディレクトリの作成の失敗に、ディレクトリではなくファイルのパスが付いていた → ディレクトリごとにそのパスで包む。P3 (受容): mget の download の中の手元の失敗 (書き込み・`--no-overwrite`) にもリモートのパスが付く (未確認。どのファイルの転送かは合っている)。サーバから来た名前の改行が text の error に入る (同じ名前を `--progress` の行が既に出す。[167](167-security-smbcli-text-output-prints-server-strings-with-control-characters.md))。崩せなかった主張: `main` の終了コード・Ctrl-C・期限・`catch SMBError.nameCollision`・包んだ error を読む他の箇所 (0 件)・秘密 (share の中のパスだけ)
+- 実装の反証レビュー (2026-12-09、opus の read-only 1 体。7f73704 の push の後): P1 なし。P3 (直した): mput の親ディレクトリの作成の失敗に、ディレクトリではなくファイルのパスが付いていた → ディレクトリごとにそのパスで包む。P3 (受容): mget の download の中の手元の失敗 (書き込み・`--no-overwrite`) にもリモートのパスが付く (未確認。どのファイルの転送かは合っている)。サーバから来た名前の改行が text の error に入る (同じ名前を `--progress` の行が既に出す。[167](../167-security-smbcli-text-output-prints-server-strings-with-control-characters.md))。崩せなかった主張: `main` の終了コード・Ctrl-C・期限・`catch SMBError.nameCollision`・包んだ error を読む他の箇所 (0 件)・秘密 (share の中のパスだけ)

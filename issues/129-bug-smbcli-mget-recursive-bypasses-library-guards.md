@@ -43,3 +43,4 @@ include / exclude の照合も別の実装で、`smbcli get -r` (`SMBee.download
 - [ ] 照合を 1 つにする
 - [ ] reparse point の検査と深さの上限を共有する
 - 247 から継続 (2026-12-07): 2 つの glob の照合 (`globMatches`・`smbGlobMatches`。どちらも `fnmatch(pattern, name, 0)`) を 1 つに寄せるときに、大小と NFC / NFD の扱いを決めて文書に書く。非 ASCII の名前の表のテストを先に書く。`FNM_CASEFOLD` を足すだけでは、OS の差と正規化の差が残る。
+- 137 から継続 (2026-12-09): ローカルへ書く側の衝突は、`mget -r` とライブラリの `get -r` の両方にある。APFS では NFC と NFD・大小だけが違う 2 つのリモート名が同じファイルに写り、`--no-overwrite` を通り抜けうる。macOS の `:` も同じ問題を起こしうる (どれも未確認)。保存先の途中のパスにある symlink も辿る (`out/child -> /elsewhere` なら `/elsewhere/nested.txt` に書く)。2 つの経路を 1 つに寄せるときに、扱いを一緒に決める。`--progress` の行は `\` 区切りの相対パスのまま出る (表示の問題だけ)

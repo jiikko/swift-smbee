@@ -1,7 +1,7 @@
 # 137 bug: smbcli の mget -r が、SMB の相対パス (`\` 区切り) をそのまま 1 つのローカルのファイル名にする
 
 起票日: 2026-12-05
-関連: [129](129-bug-smbcli-mget-recursive-bypasses-library-guards.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md)
+関連: [129](../129-bug-smbcli-mget-recursive-bypasses-library-guards.md), [146](../146-chore-duplication-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -54,6 +54,9 @@ main が確かめたこと: `Sources/smbcli/BatchCommands.swift` の `remoteRecu
   - P3 (記録): `--progress` の行は `\` 区切りの `relativePath` のまま (表示だけ)。
 
 ## 残り
+
+2026-12-09: 下の残りは 129 の進捗に「137 から継続」として移した。この issue は done にする。
+
 
 - 対応方針 4 (APFS の NFC/NFD・大小文字の同一視・macOS の `:` の衝突) は未着手。ライブラリの `get -r` にも同じ衝突がある。
 - 129 で扱うもの: reparse point を飛ばさない・深さの上限が無い・死んでいる `appendRemoteRecursiveBatchGlobEntries(endpoint:…)` の overload。

@@ -450,6 +450,8 @@ public actor SMBClientSession {
         _ body: @Sendable () async throws -> T
     ) async throws -> T {
         try ensureOpen()
+        let session = session
+        let treeId = treeId
         let fileId = try await session.create(treeId: treeId, request: .byteRangeLock(path: path))
         do {
             try await session.lock(

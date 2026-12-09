@@ -141,6 +141,38 @@ final class SMBWarningTests: SMBeeTestCase, SMBeeTestHelpers {
         await session.close()
     }
 
+    /// A reconnect during the body replaces the session. The UNLOCK must still go to the open the lock was taken on, not
+    /// to the new connection, where the old FileId may name another open and the UNLOCK would succeed (issue 209).
+    func testReconnectDuringTheLockBodyThrowsCleanupFailed() async throws {
+        let first = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses(credential: .anonymous) + [
+            smb2CreateResponse(fileId: Self.fileId, messageId: 4, treeId: Self.treeId),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.lock, messageId: 5, treeId: Self.treeId) + [4, 0, 0, 0]
+        ]), credential: .anonymous)
+        let second = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses(credential: .anonymous) + [
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.lock, messageId: 4, treeId: Self.treeId) + [4, 0, 0, 0],
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 5, treeId: Self.treeId),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 6, treeId: Self.treeId),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 7, treeId: 0)
+        ]), credential: .anonymous)
+        let transports = SMBContinuationTransportFactory(transports: [first, second])
+        let session = try await SMBClient.connect(
+            host: "server", share: "share", credential: .anonymous, makeTransport: { transports.makeTransport() }
+        )
+        do {
+            _ = try await session.withFileLock(path: "a", offset: 0, length: 1) {
+                try await session.reconnectForTesting(onRequest: {})
+                return 42
+            }
+            XCTFail("a lock lost with the old connection must not return the body's result")
+        } catch SMBError.cleanupFailed(resource: .file(treeId: Self.treeId, fileId: Self.fileId), underlying: _) {
+        }
+        XCTAssertEqual(transports.makeCount, 2)
+        let sentOnTheNewConnection = try unframed(second.outbound).map { try SMB2Header.decode($0).command }
+        XCTAssertFalse(sentOnTheNewConnection.contains(SMB2Commands.lock), "the old open's UNLOCK went to the new connection")
+        XCTAssertFalse(sentOnTheNewConnection.contains(SMB2Commands.close), "the old open's CLOSE went to the new connection")
+        await session.close()
+    }
+
     private func unlockFailingLockTransport() throws -> SMBValidateNegotiateScriptTransport {
         SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses(credential: .anonymous) + [
             smb2CreateResponse(fileId: Self.fileId, messageId: 4, treeId: Self.treeId),

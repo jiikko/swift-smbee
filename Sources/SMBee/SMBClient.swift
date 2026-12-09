@@ -1449,7 +1449,7 @@ actor SMBSession {
         try SMB2Lock.decodeResponse(response)
     }
 
-    /// The UNLOCK after a lock's body has run. A failure does not replace the body's result, and the CLOSE that follows
+    /// The UNLOCK after a lock's body threw. A failure does not replace the body's error, and the CLOSE that follows
     /// releases the range anyway; it is a warning because the range stays locked until that CLOSE gets through.
     func bestEffortUnlock(treeId: UInt32, fileId: [UInt8], offset: UInt64, length: UInt64) async {
         let wireWasLive = isWireLive

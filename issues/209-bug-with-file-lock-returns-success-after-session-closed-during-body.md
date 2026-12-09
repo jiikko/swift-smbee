@@ -70,6 +70,15 @@ API の契約の変更なので **ユーザー判断**。132 の対応方針 2 (
 - [x] 回帰テスト (2026-12-09、SMBWarningTests): body が成功して UNLOCK が失敗 → `cleanupFailed(.file)` で warn なし (`testFailedUnlockAfterASuccessfulLockBodyThrowsCleanupFailed`。前の `testFailedUnlockAfterTheLockBodyIsReported` を置き換えた)、body の中で session を `close()` → `cleanupFailed` (`testSessionClosedDuringTheLockBodyThrowsCleanupFailed`)、body が throw → body の error と `unlock_failed` の warn (`testFailedUnlockAfterAThrowingLockBodyKeepsTheBodyErrorAndIsReported`)、body の中で取り消し → `CancellationError` (`testCancellationAfterTheLockBodyDoesNotReturnTheResult`)。3 回続けて緑
   - 変異: UNLOCK の失敗を捨てる (前の形) → 前の 2 本が赤。取り消しで結果を返す → 取り消しのテストが赤
 - [x] 実装・DocC・smoke (2026-12-09): `SMBSession.unlockAfterLockedBody` が失敗を返し、`bestEffortUnlock` と UNLOCK の送信を `unlockFailure` で共有する。`withFileLock` の doc・DocC の ErrorsAndCancellation・`docs/api-stability.md` の表を書いた。全体 1196 本 (skip 31) 失敗 0 (Linux container)、E2E smb302-encrypted-required・smb311-signing-required 失敗 0 (取り消しの扱いを直す前)、make lint rc=0、macOS の swift build rc=0
+- 実装の反証レビュー (2026-12-09、opus の read-only 1 体が 2e3cd83 を読んだ):
+  - P2 (採った): `withFileLock` は body の後に `session` と `treeId` を読み直していた。body の間の再接続で新しい接続へ古い FileId の UNLOCK が出て、新しい接続で同じ FileId が別の open を指せばその lock を外して成功し、lock なしの body を成功と返す (Samba は FileId がランダムで起きにくいが、macOS SMBX・Windows は測っていない)。lock を取る前に控えた組へ UNLOCK と CLOSE を送るよう直し、body の中で `reconnectForTesting` を呼ぶ `testReconnectDuringTheLockBodyThrowsCleanupFailed` を足した。控えを外す変異で赤 (結果が返り、UNLOCK と CLOSE が新しい接続へ出る)
+  - P3 (記録): `testSessionClosedDuringTheLockBodyThrowsCleanupFailed` は、close の後に何も送られず (`readerLifecycle.activeGeneration == nil`) 手元で失敗する経路を見る。wire が生きている間に TREE_DISCONNECT が通り、サーバが UNLOCK を断る経路は、UNLOCK を `accessDenied` で断るテストが代わりに見る
+  - P3 (記録): 取り消しのテストでは UNLOCK は送られず (送る前の取り消しの確認で止まる)、CLOSE が出ることは確かめていない。`bestEffortClose` は取り消しから切り離されているので CLOSE は出る
+  - P3 (記録・決定の既知の誤りの範囲): body が戻った後、UNLOCK の前に `close()`・request の timeout・keepalive の失敗が来ると、body の間は lock が保たれていても `cleanupFailed` になる
+  - P3 (記録): UNLOCK の transport の断・timeout は `underlying` の文にしか残らず、`cleanupFailed` は接続の断として分類されない。`withTree` の後片付けの失敗と同じ扱いで、「lock を失ったかもしれない」は DocC と api-stability の表に書いた
+  - 崩せなかった: `SMB2Lock.decodeResponse` は署名・暗号の経路でも status を見る。`.byteRangeLock` は durable handle を求めない。`cleanupFailed(.tree)` だけを前提にした分岐は無い (`SMBErrorDescription`・`SMBFailureKind`・`isReconnectable`)。`smbcli lock` は exit code 5。E2E の `withFileLock` は body の間 open が残るので UNLOCK は通る
+  - 未確認: 長さ 0 の lock の UNLOCK を Samba が受けるか (ライブラリは長さ 0 を許し、CLI は断る)
+- 直した後: 全体 1197 本 (skip 31) 失敗 0 (Linux container)、E2E smb302-encrypted-required・smb311-signing-required 失敗 0、make lint rc=0、macOS の swift build rc=0
 - [ ] CI
 - [ ] サーバが接続断で lock を外す時点を Samba で測る
 - 187 で継続 (2026-12-06): `withFileLock` の UNLOCK の失敗は `unlock_failed` の警告に出るようになった (wire が先に切れていれば出さない)

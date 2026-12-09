@@ -68,3 +68,4 @@ main はコードの形を確かめた。**実行での再現はしていない*
 - [ ] 回帰テストで赤を確認 (赤にならなければ理由を書いて閉じる)
 - [ ] `withFileLock` と、要求の無い await を挟む操作から直す
 - [ ] 控え忘れを型で止める (125 の後)
+- 209 で継続 (2026-12-09): `withFileLock` は session と treeId を lock を取る前に控え、body の後の UNLOCK と CLOSE をその組へ送る。body の間に再接続すると古い session は閉じているので UNLOCK が失敗し、`SMBError.cleanupFailed(.file)` を投げる (新しい接続へは何も送らない)。`withFileLock` についてはこの issue の窓は閉じた。ほかの操作 (要求の無い await を挟むもの) は残る

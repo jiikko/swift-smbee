@@ -76,8 +76,8 @@ do {
 ## Warnings
 
 Some failures do not reach the caller as an error: the operation already has its own result, and the failure
-happened while cleaning up behind it, or the session dropped its own connection. A CLOSE or UNLOCK, or the
-TREE_DISCONNECT and LOGOFF that end a session, that the server refuses or that times out, an LSA policy handle that does not close, an upload's cleanup of
+happened while cleaning up behind it, or the session dropped its own connection. A CLOSE, the UNLOCK after a
+`withFileLock` body that threw, or the TREE_DISCONNECT and LOGOFF that end a session, that the server refuses or that times out, an LSA policy handle that does not close, an upload's cleanup of
 its remote temporary file or of the destination it created, a keepalive ECHO that fails, a cleanup ledger that fills up, a graceful close that runs
 out of time, or a session that closes its connection on a fault it found itself (`session_closed_on_fault`). A
 one-shot call that loses its connection reports the loss with its error (`one_shot_connection_lost`, with `retry=true`

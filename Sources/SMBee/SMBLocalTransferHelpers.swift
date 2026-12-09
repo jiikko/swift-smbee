@@ -145,7 +145,8 @@ func smbInstallDownloadedItem(
 /// Replaces `destination` (file or directory) with `source`. `replaceItemAt` gives an atomic swap on
 /// Darwin, but swift-corelibs-foundation implements it unreliably on Linux — it non-deterministically
 /// either throws "file doesn't exist" or returns without actually swapping, leaving the old content.
-/// So on Linux use a plain remove + move (loses cross-crash atomicity, which is best-effort anyway).
+/// So on Linux move the destination aside and move `source` in (`smbReplaceItemByMoving`; loses cross-crash atomicity,
+/// which is best-effort anyway).
 func smbReplaceItem(at destination: URL, with source: URL, fileManager: FileManager, cleanup: SMBLocalCleanup) throws {
 #if canImport(Darwin)
     _ = try fileManager.replaceItemAt(destination, withItemAt: source)

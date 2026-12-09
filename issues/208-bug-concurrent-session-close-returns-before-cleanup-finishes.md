@@ -72,7 +72,10 @@ concurrency 監査 (2026-12-05。forge Minimum+) の発見 (型は K1: check-the
 
 ## 進捗
 
-- [ ] 回帰テスト (3 つの時点。順序を固定するテストも)
+- [x] 回帰テスト (2026-12-09、SMBClientCloseReconnectRaceTests): `testConcurrentSessionCloseDuringPreparationJoinsTheFirstCleanup` (準備の中で止める hook `setClosePreparationHookForTesting` を足し、1 本目を `registerFacade` の直後で止めて 2 本目を呼ぶ。2 本目が `.joinedExistingCleanup` を出し、TREE_DISCONNECT が終わるまで戻らない) と `testCloseInsideWithTreeReturnsOnlyAfterTheChildRefusesOperations` (`withTree` の body の中の `close()` が戻った直後の子の `stat` が `treeUnavailable` で断られ、準備の間に CREATE が出ない)。どちらも 3 回続けて緑
+  - 変異: 直す前の形 (4 を actor の中で await してから `closeTask` を入れる) に戻す → 窓のテストが赤 (2 本目が `.returnedWithoutJoining`)。案 A (4 を Task へ移し、lease の中の戻りで準備を待たない) → 順序のテストが赤 (子が CREATE を送る)
+  - 2 つ目の時点 (「子の prepare の中」) は、1 つ目と同じ窓 (準備の Task の中) なので別のテストにしていない。source の形の検査は置いていない (窓のテストが同じ退行で赤になる)
 - [x] 直し方の決定 (2026-12-09、opus の反証を経た判断を任された): 案 A / C (4 を Task の中へ移す) は採らない。反証で崩れた: lease の中から呼んだ `close()` は `.returnedWithoutJoining` で戻り、harness の `beginClose` (受け付けを止める) は Task の中の `closeFacade` でしか走らないので、戻った直後の子の操作を断るのは `prepareCloseIntentIfMatching` が立てる子の `isClosed` だけ。4 を Task へ移すと `withTree` の body の `await client.close(); try await tree.stat(…)` が新しい lease を取って要求を送れる (これを固定するテストは無い)
   - 採る形: `isClosed = true` と同じ同期の区間で `prepareTask = Task { 4 }` と `closeTask = Task { await prepareTask.value; 残り }` を公開する。合流しないで戻る経路 (lease の中の 1 本目と、`if let closeTask` の lease の枝) は、戻る前に `prepareTask.value` を待つ。今の順序を保ったまま窓が無くなる。4 の await (`registerFacade`・`ensureTreeIdentity`・`beginBarrier`) は lease を待たないので、待ち合わせの循環は増えない。`closingChildren` の写しは Task の外で取る
-- [ ] 実装・smoke・CI
+- [x] 実装・smoke (2026-12-09): 上の決定の形。`isClosed` を立てると同じ同期の区間で `closeTask` も入るので、その後の `guard !isClosed` の枝は届かなくなり、消した。全体 1192 本 (skip 31) 失敗 0 (Linux container)、E2E smb302-encrypted-required・smb311-signing-required 失敗 0、make lint rc=0、macOS の swift build rc=0
+- [ ] CI

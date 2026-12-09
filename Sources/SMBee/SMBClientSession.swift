@@ -47,7 +47,14 @@ public actor SMBClientSession {
     private let reconnectInfo: ReconnectInfo?
     private var keepAliveTask: Task<Void, Never>?
     private var isClosed = false
+    /// Published in the same synchronous section as `isClosed = true`, so a concurrent `close()` always finds the
+    /// shared cleanup to join (issue 208). The preparation (registering the facade and setting each child Tree's close
+    /// intent) is a separate task: a `close()` called inside an operation lease returns without joining the cleanup, and
+    /// it must still return only after the children refuse new operations, since the harness stops admission only once
+    /// the close worker reaches `closeFacade`.
+    private var closePreparationTask: Task<Void, Never>?
     private var closeTask: Task<Void, Never>?
+    private var closePreparationHookForTesting: (@Sendable () async -> Void)?
     private var closeSetupDeadlineTask: Task<Void, Never>?
     private var closeSetupDrainWaiterID: UUID?
     private var closeSetupDrainContinuation: CheckedContinuation<Void, Never>?
@@ -157,6 +164,10 @@ public actor SMBClientSession {
     }
 
     /// Test entry point keeps deterministic concurrency tests on the same reconnect path.
+    func setClosePreparationHookForTesting(_ hook: (@Sendable () async -> Void)?) {
+        closePreparationHookForTesting = hook
+    }
+
     func reconnectForTesting(onRequest: @escaping @Sendable () -> Void) async throws {
         try await reconnect(expectedGeneration: sessionGeneration, onRequest: onRequest)
     }
@@ -265,15 +276,12 @@ public actor SMBClientSession {
     private func close(onEvent: (@Sendable (SMBClientCloseEvent) -> Void)?) async {
         if let closeTask {
             guard !SMBOperationTaskContext.hasActiveLease() else {
+                await closePreparationTask?.value
                 onEvent?(.returnedWithoutJoining)
                 return
             }
             onEvent?(.joinedExistingCleanup)
             await closeTask.value
-            return
-        }
-        guard !isClosed else {
-            onEvent?(.returnedWithoutJoining)
             return
         }
 
@@ -293,14 +301,21 @@ public actor SMBClientSession {
         self.keepAliveTask = nil
         keepAliveTask?.cancel()
 
-        await closingSession.registerFacade(owner: facadeOwner)
-        for child in closingChildren {
-            await child.child.prepareCloseIntentIfMatching(
-                session: child.session,
-                treeId: child.treeId
-            )
+        let facadeOwner = self.facadeOwner
+        let preparationHook = closePreparationHookForTesting
+        let preparation = Task {
+            await closingSession.registerFacade(owner: facadeOwner)
+            await preparationHook?()
+            for child in closingChildren {
+                await child.child.prepareCloseIntentIfMatching(
+                    session: child.session,
+                    treeId: child.treeId
+                )
+            }
         }
+        closePreparationTask = preparation
         let task = Task {
+            await preparation.value
             let disposition = await closingSession.closeFacade(
                 owner: facadeOwner,
                 joinEvenInsideLease: true,
@@ -326,6 +341,7 @@ public actor SMBClientSession {
         }
         closeTask = task
         guard !SMBOperationTaskContext.hasActiveLease() else {
+            await preparation.value
             onEvent?(.returnedWithoutJoining)
             return
         }

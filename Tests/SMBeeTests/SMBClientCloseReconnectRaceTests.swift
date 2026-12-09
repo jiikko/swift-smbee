@@ -126,6 +126,97 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         XCTAssertEqual(cleanupSleeper.pendingSleepCount, 0)
     }
 
+    /// A second `close()` that arrives while the first is still preparing (registering the facade, setting the children's
+    /// close intents) joins the first cleanup and returns only after it (issue 208).
+    func testConcurrentSessionCloseDuringPreparationJoinsTheFirstCleanup() async throws {
+        let transport = SMBContinuationWatchTransport()
+        defer { if transport.closeCount == 0 { transport.failConnection() } }
+        let session = SMBSession(host: "server", port: 445, credential: .anonymous, transport: transport, initialCredits: 4)
+        let client = SMBClientSession(session: session, treeId: 1)
+        let preparationEntered = SMBTreeQuarantineGate()
+        let resumePreparation = SMBTreeQuarantineGate()
+        await client.setClosePreparationHookForTesting {
+            await preparationEntered.open()
+            await resumePreparation.wait()
+        }
+
+        let firstClose = Task { await client.close() }
+        await preparationEntered.wait()
+        let secondCloseEvent = SMBContinuationCloseEventLatch()
+        let secondCloseCompleted = SMBContinuationCountBarrier()
+        defer { secondCloseEvent.reset() }
+        let secondClose = Task {
+            await client.closeForTesting(onEvent: secondCloseEvent.signal)
+            secondCloseCompleted.signal()
+        }
+        let event = try await smbIssue102AwaitWithTimeout("second close join or early return") {
+            try await secondCloseEvent.wait()
+        }
+        XCTAssertEqual(event, .joinedExistingCleanup)
+        await resumePreparation.open()
+        try await smbIssue102AwaitWithTimeout("TREE_DISCONNECT") {
+            try await transport.waitForCommand(SMB2Commands.treeDisconnect)
+        }
+        try await assertDoesNotComplete(secondCloseCompleted, label: "second session close before TREE_DISCONNECT completes")
+
+        try transport.completeTreeDisconnect()
+        try await smbIssue102AwaitWithTimeout("first session close") { await firstClose.value }
+        try await smbIssue102AwaitWithTimeout("second session close") { await secondClose.value }
+        XCTAssertEqual(transport.sentCommands.filter { $0 == SMB2Commands.treeDisconnect }.count, 1)
+    }
+
+    /// A `close()` called inside a `withTree` body returns without joining the cleanup, but only after the child Tree
+    /// refuses new operations: the harness stops admission later, when the close worker reaches `closeFacade` (issue 208).
+    func testCloseInsideWithTreeReturnsOnlyAfterTheChildRefusesOperations() async throws {
+        let transport = SMBContinuationWatchTransport()
+        defer { if transport.closeCount == 0 { transport.failConnection() } }
+        let session = SMBSession(host: "server", port: 445, credential: .anonymous, transport: transport, initialCredits: 8)
+        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
+        let client = SMBClientSession(session: session, treeId: 1)
+        let preparationEntered = SMBTreeQuarantineGate()
+        let resumePreparation = SMBTreeQuarantineGate()
+        await client.setClosePreparationHookForTesting {
+            await preparationEntered.open()
+            await resumePreparation.wait()
+        }
+        let withTree: Task<String, Error> = Task {
+            try await client.withTree(share: "other") { tree in
+                await client.close()
+                do {
+                    _ = try await tree.stat(path: "file")
+                    return "sent"
+                } catch SMBError.treeUnavailable {
+                    return "refused"
+                }
+            }
+        }
+        try await smbIssue102AwaitWithTimeout("scoped TREE_CONNECT") {
+            try await transport.waitForCommand(SMB2Commands.treeConnect)
+        }
+        try transport.completeTreeConnect(treeId: 0x5566)
+        await preparationEntered.wait()
+
+        // Nothing to wait for: the child must not send anything while the close is still preparing.
+        let createWhilePreparing = try? await smbIssue102AwaitWithTimeout("CREATE while preparing", timeout: .milliseconds(100)) {
+            try await transport.waitForCommand(SMB2Commands.create)
+        }
+        XCTAssertNil(createWhilePreparing, "close() returned inside the lease before the child refused operations")
+        await resumePreparation.open()
+        if createWhilePreparing != nil {
+            transport.failConnection()
+            _ = await withTree.result
+            return
+        }
+
+        try await smbIssue102AwaitWithTimeout("scoped TREE_DISCONNECT") {
+            try await transport.waitForCommand(SMB2Commands.treeDisconnect)
+        }
+        try transport.completeTreeDisconnect()
+        let result = try await smbIssue102AwaitWithTimeout("withTree") { try await withTree.value }
+        XCTAssertEqual(result, "refused")
+        XCTAssertFalse(transport.sentCommands.contains(SMB2Commands.create))
+    }
+
     func testScopedTreeCloseWaitsForFirstCleanup() async throws {
         let cleanupSleeper = SMBContinuationSleeperGate()
         let transport = SMBContinuationWatchTransport()

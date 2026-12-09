@@ -2349,7 +2349,7 @@ func writeRecursiveAction(_ action: SMBRecursiveAction, json: Bool = false, dryR
     SMBCLIStandardError.shared.writeStandardOutput(recursiveActionLine(action, json: json, dryRun: dryRun) + "\n")
 }
 
-/// Counts a recursive command's actions for the closing text line, in the form `mget`/`mput` print (`downloaded: 3,
+/// Counts a recursive command's actions for the summary line, in the form `mget`/`mput` print (`downloaded: 3,
 /// skipped: 1`, or `planned: 3` with `--dry-run`), so the same transfer ends the same way from either command (issue 227).
 final class RecursiveActionTally: @unchecked Sendable {
     private let lock = NSLock()
@@ -2371,7 +2371,7 @@ final class RecursiveActionTally: @unchecked Sendable {
         }
     }
 
-    /// The closing line, after `--verify` so that it is not printed on a run that fails. It goes on a line of its own:
+    /// The summary line, after `--verify` so that it is not printed on a run that fails. It goes on a line of its own:
     /// blanking the progress line instead would glue the two in a log that takes both streams (issue 227).
     func writeSummary(command: String, verb: String, dryRun: Bool, json: Bool) {
         guard let line = summaryLine(command: command, verb: verb, dryRun: dryRun, json: json) else { return }

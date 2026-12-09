@@ -63,6 +63,21 @@ cache の entry の数 (push ごとに約 300 MB) はこの修正では減らな
 
 ## 進捗
 
-- [ ] 変更の前の pair 1 の build の秒数を 3 run 分控える
-- [ ] 案を決めて入れる
-- [ ] 変更の後の秒数と job の所要を比べ、ここに書く
+- [x] 変更の前の pair 1 の build の秒数を控える (2026-12-09。job `resource-performance` のログの `Build complete!`、pair 1 は current → reference の順)
+
+  | run | commit | current | reference | job の所要 |
+  |---|---|---|---|---|
+  | 48216900455 | 3cac783 | 201.56 秒 | 368.64 秒 | 26.9 分 |
+  | 48213106376 | 9ac7f59 | 154.30 秒 | 228.85 秒 | 20.9 分 |
+  | 47713078386 | 3eed7f3 | 146.45 秒 | 219.44 秒 | 20.0 分 |
+  | 47679465084 | 202019d | 235.81 秒 | 360.43 秒 | 27.2 分 |
+
+  reference − current は 73〜167 秒。
+
+- [x] 案を決めて入れる (2026-12-09): 案 A の変形。復元した key を step の出力から取れるかは未確認なので、key に頼らない形にした。
+  - job が成功したら step `Record the commit of the cached build` が `.build/performance-build-sha` に `GITHUB_SHA` を書く (actions/cache は job が成功したときだけ、全 step の後に `.build` を保存する)。
+  - 次の run の step `Prepare previous successful master` は、reference の worktree を作った後、この印が reference の commit と一致するときだけ `cp -a .build <reference の worktree>/.build` する。ログに `PERF_REFERENCE_BUILD_SEED seeded=true|false` を出す。
+  - 守ること 1〜4: 写しは測定の step (current の build) より前。`reference_skip_build` は false のまま (写しは差分 build の入力)。log と jsonl は今と同じく pair 1 で書き直される。`PERF_BUILD_CACHE exact_hit` の意味は変えていない。
+  - 守ること 5 (pair 1 の process の値): reference の build の量が減るので、current との差の向きは今と変わりうる。gate はこの値を使わない。build を測定の外の step に出す案は入れていない (237 の記録 6 は残る)。
+  - `.build` の持ち主: container は root で動くが、`.build` の最上位は runner が作り (`mkdir -p`)、復元も runner が展開する。container の中の成果物は終了前に読み取りの権限を足している (docs の「CI build cost」)。`cp -a` と印の書き込みが通るかは push の後の run で確かめる。
+- [ ] 変更の後の秒数と job の所要を比べ、ここに書く。印はこの変更の最初の run が書くので、seed が効くのは 2 本目の run から

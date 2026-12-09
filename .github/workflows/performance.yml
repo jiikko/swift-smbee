@@ -80,6 +80,18 @@ jobs:
           echo "Preparing previous successful master ${previous_sha}."
           git worktree add --detach "${reference_dir}" "${previous_sha}"
           echo "PERFORMANCE_REFERENCE_DIR=${reference_dir}" >> "${GITHUB_ENV}"
+          # The restored .build is usually the previous run's current build, which is this reference commit
+          # (issue 234). Seed the reference worktree with it before the current build changes .build, so pair 1
+          # rebuilds only the reference's own modules instead of every dependency. The marker is written by the
+          # step "Record the commit of the cached build"; restore keys do not say which entry matched.
+          # reference_skip_build stays false: the copy is only the input of an incremental build.
+          cached_sha="$(cat .build/performance-build-sha 2>/dev/null || true)"
+          if [ -n "${cached_sha}" ] && [ "${cached_sha}" = "${previous_sha}" ]; then
+            cp -a .build "${reference_dir}/.build"
+            echo "PERF_REFERENCE_BUILD_SEED seeded=true sha=${previous_sha}"
+          else
+            echo "PERF_REFERENCE_BUILD_SEED seeded=false cached=${cached_sha:-none} reference=${previous_sha}"
+          fi
       - name: Alternating paired Release resource metrics
         timeout-minutes: 60
         env:
@@ -128,6 +140,10 @@ jobs:
               run_current
             fi
           done
+      - name: Record the commit of the cached build
+        # actions/cache saves .build after the job when the job succeeds. The next run reads this marker to
+        # decide whether the restored build matches its reference commit (step "Prepare previous successful master").
+        run: echo "${GITHUB_SHA}" > .build/performance-build-sha
       - name: Build resource metrics artifact
         if: always()
         run: |

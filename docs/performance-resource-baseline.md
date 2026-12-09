@@ -200,6 +200,12 @@ buildは109.00秒（cold 193.51秒比43.7%減）だった。そこでcommit SHA�
 193.51秒に対する再buildは0秒となり、50%削減目標を満たした。同runのwrite throughputは12.558 MiB/sで、
 cacheによって測定対象が省略されていないことも確認した。
 
+paired runのreferenceは別のworktreeでbuildするため、prefix restoreした`.build`を使わずpair 1でゼロからbuildしていた
+（issue 234。2026-12のrunでreferenceのbuildは219〜369秒、currentは146〜236秒）。復元した`.build`はほとんどの場合、
+前回成功したmaster = referenceのcommitのcurrent buildなので、job成功時に`.build/performance-build-sha`へcommitを記録し、
+次のrunは記録がreferenceのcommitと一致するときだけ`.build`をreferenceのworktreeへ写す（log: `PERF_REFERENCE_BUILD_SEED`）。
+referenceは写した後も`--skip-build`にしない（SHAの完全一致でも、写しはcheckoutのtimestampが違う差分buildの入力）。
+
 ## Issue 060: AES-CMAC profile and optimization
 
 ### Measurement identity

@@ -66,4 +66,7 @@ P1・P2 は無し。P3 を反映した: 一致した体の数、GHSA-9m44 の重
   - Linux の container の unit 全体: 1167 本 (skip 30)・失敗 0。`SMBCryptoPrimitiveTests` を含む
   - macOS の `swift build` rc=0 (macOS は CommonCrypto の経路なので、swift-crypto の計算は通らない)
   - E2E: この Mac では Linux の Swift から Samba の container へ繋ぐ手順が文書に無く、手元では回していない。push の後の `bin/ci/verify-agent-push` が待つ CI の Linux の E2E で確かめる
-- [ ] 5.x で build と test を回し、上限を広げる
+- [x] 5.x で build と test を回し、上限を広げる (2026-12-09): `Package.swift` の宣言を `"4.0.0"..<"6.0.0"` にし、`swift package update swift-crypto` で 5.2.0 に解決した
+  - Linux の container の unit 全体: 1167 本 (skip 30)・失敗 0 (4.5.2 と同じ本数)。macOS の `swift build` rc=0
+  - 4.5.2 でも同じ日に unit 全体と macOS の build が通った (上の項)。下限の 4.0.0 は残した: CI は固定した 5.2.0 しか build しないので、4.x で build が通るかを見続ける経路は無い ([233](233-chore-dependency-audit-low-findings-and-rejections.md) の記録 2 で継続)
+  - E2E は push の後の CI で確かめる

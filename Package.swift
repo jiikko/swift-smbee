@@ -11,7 +11,7 @@ let package = Package(
     dependencies: [
         // 暗号プリミティブ (AES-GCM / HMAC / SHA) は自作せず swift-crypto に委ねる。
         // SMB protocol / framing は SMBee 自身で実装する。
-        .package(url: "https://github.com/apple/swift-crypto.git", from: "4.0.0"),
+        .package(url: "https://github.com/apple/swift-crypto.git", "4.0.0"..<"6.0.0"),
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.3.0"),
         .package(url: "https://github.com/SimplyDanny/SwiftLintPlugins", from: "0.63.0"),
     ],

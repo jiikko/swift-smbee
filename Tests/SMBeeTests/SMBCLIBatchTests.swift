@@ -197,7 +197,8 @@ final class SMBCLIBatchTests: SMBeeTestCase {
         }
 
         XCTAssertThrowsError(try localRecursiveBatchGlobEntries(directory: root.path, include: "*", exclude: [])) { error in
-            XCTAssertEqual((error as? SMBCLIFileFailure)?.path, locked.standardizedFileURL.path, "the message names the directory")
+            let named = (error as? SMBCLIFileFailure).map { URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().path }
+            XCTAssertEqual(named, locked.resolvingSymlinksInPath().path, "the message names the directory")
         }
         do {
             _ = try await libraryDryRunUploads(of: root)

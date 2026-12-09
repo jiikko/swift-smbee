@@ -1,7 +1,7 @@
 # 138 bug: DCERPC.decodeBindAck が 24〜25 byte の bind_ack で範囲外を読んで落ちる (範囲を検査しない LE 読みの写しが 6 ファイルにある)
 
 起票日: 2026-12-05
-関連: [146](146-chore-duplication-audit-low-findings-and-rejections.md), [121](121-refactor-smbsession-state-collaborators.md)
+関連: [146](../146-chore-duplication-audit-low-findings-and-rejections.md), [121](../121-refactor-smbsession-state-collaborators.md)
 
 ## 概要
 
@@ -65,5 +65,7 @@ named pipe の RPC (`listShares`・`lookupSIDs`) で、サーバが bind の応�
   (`decodeBindAck` からは count が 65535 以下なので届かない。ほかの呼び出し元は未確認。2 段目の表のテストで見る)
 - 同じファイルの残りの読み (`decodeResponseStub`・`validateResponseFragments`・`callId`) は、`decodeHeader` が frag_length を残りの長さ以下に限り、
   読む前に `fragmentEnd >= cursor + 24` か `count >= 16` を確かめるので範囲の外を読まない (コードを読んで確かめた。prefix の表のテストでは未確認)
-- [ ] prefix の表のテスト
-- [ ] 落ちた decoder の置き換え
+- [x] prefix の表のテスト (2026-12-09): `SMBDecoderTruncationTests.testServerReplyDecodersSurviveEveryPrefixAndOneByteChange` (SMB2 header・NEGOTIATE・TREE_CONNECT・CREATE・READ・WRITE・QUERY_INFO の network open・QUERY_DIRECTORY・CHANGE_NOTIFY・IOCTL・DCERPC の bind_ack と response・NetrShareEnum の stub・NTLM の challenge) と `SMBIoctlCodecTests.testSMB2DfsReferralResponseSurvivesEveryPrefixAndOneByteChange`。共有の `assertDecoderSurvivesPrefixesAndOneByteChanges` が、正しい frame を長さ 0〜n に切り、それぞれをそのままと 1 byte を書き換えた形 (0x00・0xff・切った長さ) で decode する。書き換えた値に切った長さを入れるのは、長さの欄が切った長さと合って外側の検査を通り、その先の読みまで届くようにするため (最初に書いた「prefix だけ」と「全体の 1 byte だけ」の形は、旧い `decodeBindAck` を戻しても緑だった。frag_length が元の長さのままなので header の検査で先に断られる)
+  - 変異 (Linux container): 旧い `decodeBindAck` の読み (24 byte 以上を確かめた後、位置 24 を範囲の検査なしで読む) を戻す → `Index out of range` で落ちる / DFS の `entryOffset + size <= bytes.count` の検査を外す → 同じく落ちる。今の実装では 15 の decoder のどれも落ちず、所要は 0.24 秒
+- [x] 落ちた decoder の置き換え: 表のテストで落ちた decoder は無かったので、置き換えはしない (対応方針 3 の「落ちたものだけ置き換える」のとおり)。範囲を検査しない `readUInt*LE` の写しは残る (写しの統合は [146](../146-chore-duplication-audit-low-findings-and-rejections.md) の low)
+- 残り (146 へ移した): 表に入れていない decoder (SMB3 の transform header・LSARPC の LookupSids・security descriptor・reparse point・copychunk・allocated ranges・validate negotiate・session setup の flags)。`decodeBindAck` が frag_length でなく `bytes.count` まで読むこと。`SMBByteReader.readBytes` の `offset + count` の加算の overflow (表のテストでは届かなかった)

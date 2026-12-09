@@ -260,6 +260,16 @@ final class SMBIoctlCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(decoded.referrals[0].networkAddress, "\\\\target\\share")
     }
 
+    func testSMB2DfsReferralResponseSurvivesEveryPrefixAndOneByteChange() throws {
+        let response = makeDfsReferralResponse(entries: [
+            makeDfsReferralV3Entry(
+                serverType: 1, flags: 0, ttl: 120, dfsPath: "\\\\server\\dfsroot", alternatePath: "\\\\server\\alt",
+                networkAddress: "\\\\target-a\\share"
+            )
+        ])
+        try assertDecoderSurvivesPrefixesAndOneByteChanges("DFS referral", response) { _ = try SMB2DfsReferral.decodeResponse($0) }
+    }
+
     func testSMB2DfsReferralResponseRejectsOutOfBoundsStringOffset() throws {
         var entry = makeDfsReferralV3Entry(
             serverType: 0,

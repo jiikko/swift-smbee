@@ -65,7 +65,7 @@ performance 監査 (forge Minimum+。2026-12-05) の発見。**効果は全部�
 
 - `Sources/SMBee/BinaryCodec.swift`・`Sources/SMBee/SMB2ReadCodecs.swift`・`Sources/SMBee/SMBNegotiate.swift`
 - `Sources/SMBee/SMBClient.swift`・`Sources/SMBee/POSIXSocketTransport.swift`・`Sources/SMBee/SMBClientAPI.swift`・`Sources/SMBee/SMBLocalTransferHelpers.swift`
-- [138](138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md) (同じ reader の、範囲を確かめない読みの件)
+- [138](done/138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md) (同じ reader の、範囲を確かめない読みの件)
 
 ## 進捗
 

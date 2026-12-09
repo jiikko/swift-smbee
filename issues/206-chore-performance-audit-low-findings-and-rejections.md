@@ -61,7 +61,7 @@ performance 監査 (forge Minimum+。2026-12-05。調査 3 体 + 相互の反証
 該当: `Sources/SMBee/DCERPC.swift` の `validateResponseFragments`・`decodeResponseStub`
 
 - `validateResponseFragments` は fragment ごとに残りの全体を配列に写し、それを chunk が届くたびにやり直す。見積もり (1 体の報告): 上限 (256 fragment・16 MiB) まで送るサーバで、検査 1 回につき約 2 GiB の memcpy (通しではそれより多い見込み)。悪意のあるサーバか、巨大な share の一覧でだけ起きる
-- [138](138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md) と同じファイルなので、138 を直すときに一緒に見る
+- [138](done/138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md) と同じファイルなので、138 を直すときに一緒に見る
 
 ### 記録 6: debugLine が文字列を先に組み立てる (low)
 

@@ -10,6 +10,43 @@ import SMBee
 import XCTest
 
 final class SMBCLIBatchTests: SMBeeTestCase {
+    func testNoOverwriteReadsOnlyNotFoundAsAFreeName() async throws {
+        let found = try await remoteNameIsTaken {}
+        XCTAssertTrue(found)
+        let missing = try await remoteNameIsTaken { throw SMBError.notFound(status: 0xc000_003a, operation: "CREATE") }
+        XCTAssertFalse(missing)
+        let stops: [Error] = [
+            SMBError.accessDenied(status: 0xc000_0022, operation: "CREATE"),
+            SMBError.connectionLost(operation: "CREATE"),
+            SMBTransportError.timedOut,
+            CancellationError()
+        ]
+        for failure in stops {
+            do {
+                _ = try await remoteNameIsTaken { throw failure }
+                XCTFail("\(failure) was read as a free name")
+            } catch {
+                XCTAssertEqual(String(describing: error), String(describing: failure))
+            }
+        }
+    }
+
+    func testNoOverwriteCountsANameCollisionAtUploadAsASkip() async throws {
+        let collision = SMBError.nameCollision(status: 0xc000_0035, operation: "CREATE")
+        let uploaded = try await uploadUnlessNameIsTaken(noOverwrite: true) {}
+        XCTAssertTrue(uploaded)
+        let skipped = try await uploadUnlessNameIsTaken(noOverwrite: true) { throw collision }
+        XCTAssertFalse(skipped)
+        do {
+            _ = try await uploadUnlessNameIsTaken(noOverwrite: false) { throw collision }
+            XCTFail("a collision without --no-overwrite is a failure")
+        } catch SMBError.nameCollision {}
+        do {
+            _ = try await uploadUnlessNameIsTaken(noOverwrite: true) { throw SMBError.connectionLost(operation: "WRITE") }
+            XCTFail("only a name collision is a skip")
+        } catch SMBError.connectionLost {}
+    }
+
     func testGlobMatchesAsterisk() {
         XCTAssertTrue(globMatches("*.log", "a.log"))
         XCTAssertFalse(globMatches("*.log", "b.txt"))

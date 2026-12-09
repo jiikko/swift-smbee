@@ -62,9 +62,9 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
         try await run({ try await Copy.parse(["\(self.share)/a.txt", "\(self.share)/b.txt"] + $0).run() }, ["--atomic-replace"], on: copy)
         try assertRename(copy, to: "b.txt", replaceIfExists: 0, "cp without --replace")
 
-        // --no-overwrite lists the destination directory first (empty here), then uploads what is not there.
+        // --no-overwrite asks the server for each name first (not found here), then uploads.
         let mput = try scriptedTransport([
-            SMB2Commands.create, SMB2Commands.queryDirectory, SMB2Commands.close,
+            Self.createNotFound,
             SMB2Commands.create, SMB2Commands.write, SMB2Commands.flush, SMB2Commands.setInfo, SMB2Commands.close
         ])
         try await run({ try await MPut.parse([local.path, "*.txt", self.share, "--no-overwrite"] + $0).run() }, ["--atomic-replace"], on: mput)
@@ -102,7 +102,53 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertNoThrow(try MPut.parse(["/tmp/in", "*.txt", share, "--atomic-replace", "--no-overwrite", "--recursive"]))
     }
 
+    // MARK: - mput --no-overwrite asks the server whether a name is taken (issue 140)
+
+    func testMPutNoOverwriteSkipsANameTheServerHasAndCountsACollisionAtUploadAsASkip() async throws {
+        try requireURLCredential()
+        let local = try makeLocalDirectory()
+        defer { try? FileManager.default.removeItem(at: local) }
+        try Data("hello".utf8).write(to: local.appendingPathComponent("a.txt"))
+        let mput = { (transport: SMBValidateNegotiateScriptTransport) in
+            try await self.run({ _ in try await MPut.parse([local.path, "*.txt", self.share, "--no-overwrite"]).run() }, [], on: transport)
+        }
+
+        // The stat finds the name (a file, a directory, or a name differing in case: the server decides).
+        let taken = try scriptedTransport([SMB2Commands.create, SMB2Commands.queryInfo, SMB2Commands.close])
+        try await mput(taken)
+        XCTAssertEqual(try commands(taken), [SMB2Commands.create, SMB2Commands.queryInfo, SMB2Commands.close], "skipped without an upload")
+
+        // Another client creates the name between the stat and the upload.
+        let raced = try scriptedTransport([Self.createNotFound, Self.createCollision])
+        try await mput(raced)
+        XCTAssertEqual(try commands(raced), [SMB2Commands.create, SMB2Commands.create], "the collision was a skip, not a failure")
+
+        // A stat that fails for another reason stops the batch instead of reading as a free name.
+        let denied = try scriptedTransport([Self.createAccessDenied])
+        do {
+            try await mput(denied)
+            XCTFail("access denied was read as a free name")
+        } catch let failure as SMBCLIFileFailure {
+            guard case SMBError.accessDenied = failure.underlying else { return XCTFail("\(failure.underlying)") }
+            XCTAssertEqual(failure.path, "a.txt")
+        }
+        XCTAssertEqual(try commands(denied), [SMB2Commands.create], "nothing was uploaded")
+    }
+
     // MARK: - Helpers
+
+    /// Script entries for a CREATE the server refuses.
+    private static let createNotFound: UInt16 = 0xFFF0
+    private static let createCollision: UInt16 = 0xFFF1
+    private static let createAccessDenied: UInt16 = 0xFFF2
+
+    /// The commands the client sent after the tree connect, without the validate-negotiate IOCTL and the teardown.
+    private func commands(_ transport: SMBValidateNegotiateScriptTransport) throws -> [UInt16] {
+        let sent = try unframed(transport.outbound).compactMap { try? SMB2Header.decode($0).command }
+        let start = try XCTUnwrap(sent.firstIndex(of: SMB2Commands.treeConnect)) + 1
+        let setup: Set<UInt16> = [SMB2Commands.ioctl, SMB2Commands.treeDisconnect, SMB2Commands.logoff]
+        return sent[start...].filter { !setup.contains($0) }
+    }
 
     private func requireURLCredential() throws {
         guard ProcessInfo.processInfo.environment["SMB_PASSWORD"] == nil, ProcessInfo.processInfo.environment["SMB_NT_HASH"] == nil else {
@@ -151,14 +197,19 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
         for (index, command) in (commands + [SMB2Commands.treeDisconnect, SMB2Commands.logoff]).enumerated() {
             let messageId = UInt64(4 + index)
             switch command {
+            case Self.createNotFound, Self.createCollision, Self.createAccessDenied:
+                let status = [
+                    Self.createNotFound: SMB2Status.objectNameNotFound,
+                    Self.createCollision: SMB2Status.objectNameCollision,
+                    Self.createAccessDenied: SMB2Status.accessDenied
+                ][command] ?? SMB2Status.success
+                responses.append(try smb2StatusResponse(status: status, command: SMB2Commands.create, messageId: messageId, treeId: treeId))
             case SMB2Commands.create:
                 responses.append(try smb2CreateResponse(fileId: Array(repeating: UInt8(index), count: 16), messageId: messageId, treeId: treeId, createAction: 2))
             case SMB2Commands.write:
                 responses.append(try smb2WriteResponse(count: 5, messageId: messageId, treeId: treeId))
             case SMB2Commands.queryInfo:
                 responses.append(try smb2QueryInfoResponse(size: 0, messageId: messageId, treeId: treeId))
-            case SMB2Commands.queryDirectory:
-                responses.append(try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: command, messageId: messageId, treeId: treeId))
             default:
                 responses.append(try smb2StatusResponse(status: SMB2Status.success, command: command, messageId: messageId, treeId: command == SMB2Commands.logoff ? 0 : treeId))
             }

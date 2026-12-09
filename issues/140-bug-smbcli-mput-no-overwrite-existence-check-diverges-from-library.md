@@ -38,5 +38,8 @@ main が確かめたこと: `Sources/smbcli/BatchCommands.swift` の `sessionPat
 
 ## 進捗
 
-- [ ] テストで赤を確認
-- [ ] 修正
+- [x] 修正 (2026-12-09): 事前の照合を、再帰でない経路と `-r` の両方で `session.stat` の 1 つにした (`remoteNameIsTaken`)。stat が `SMBError.notFound` を返したときだけ「無い」と読み、ほかの失敗 (Ctrl-C・接続断・権限) は batch を止める。大小だけが違う名前・同名のディレクトリは、サーバの判定で「在る」になる。upload の `nameCollision` は `--no-overwrite` のとき skip として数える (`uploadUnlessNameIsTaken`。ライブラリの `uploadDirectory(skipExisting:)` と同じ)。これで check-then-act の窓も skip になる。stat は `--no-overwrite` のときだけ打つ (前は `-r` で `--no-overwrite` が無くても打っていた)
+  - 対応方針 2 (事前の照合をやめる) は採らなかった: `--dry-run` は照合が要り、`--atomic-replace` は一時ファイルへ全部を送った後の rename で衝突に気づくので、照合が無いと送り終わってから skip になる。1 ファイルに 1 往復の stat を残し、照合はサーバに任せた。対応方針 3 (`SMBDirectoryEntrySelection` を package にする) は、stat に寄せたので要らなくなった
+  - テスト: unit 2 本 (`testNoOverwriteReadsOnlyNotFoundAsAFreeName`・`testNoOverwriteCountsANameCollisionAtUploadAsASkip`)。scripted transport で mput を通す `testMPutNoOverwriteSkipsANameTheServerHasAndCountsACollisionAtUploadAsASkip` (stat が見つける → upload しない / stat は無い・upload の CREATE が衝突 → 成功で終わる / stat が access denied → 止まる)。smoke (`bin/e2e/smbcli-smoke.sh`) に、リモートの `one.txt` に対するローカルの `ONE.txt` と、リモートのディレクトリ `dir.txt` に対するローカルのファイル `dir.txt` を、再帰でない経路と `-r` で `--no-overwrite` で送り、2 件とも skip になる段を足した
+  - 変異 (Linux container): 衝突の catch を外す → 2 本が赤 / stat のどの失敗も「無い」と読む (前の挙動) → 2 本・5 assert が赤 / 事前の照合を外す → 2 本が赤。smoke は、commit 済みの `BatchCommands.swift` で build した smbcli だと `ONE.txt: The name already exists (… STATUS_OBJECT_NAME_COLLISION)` で落ち、直した後は通る (Apple container の Samba、smb302-encrypted-required。container-samba.sh の `swift test` はこの Mac で動かないので、Samba の container だけを同じ設定で起こし、macOS で build した smbcli で smoke を回した)
+  - 全体 1181 本 (skip 30) 失敗 0、make lint rc=0、macOS の swift build rc=0

@@ -36,6 +36,9 @@ printf "hello smbee command smoke\n" > "${local_dir}/file.txt"
 printf "nested payload\n" > "${local_dir}/dir/child/nested.txt"
 printf "batch one\n" > "${local_dir}/batch-source/one.txt"
 printf "batch two\n" > "${local_dir}/batch-source/two.txt"
+mkdir -p "${local_dir}/batch-taken"
+printf "other one\n" > "${local_dir}/batch-taken/ONE.txt"
+printf "not a dir\n" > "${local_dir}/batch-taken/dir.txt"
 
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" ls "${SMB_URL}"
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" ls --json "${SMB_URL}" | grep -F '"name":"known.txt"'
@@ -46,6 +49,14 @@ SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mkdir "${SMB_URL}/${SMBEE_E2E_S
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mput --dry-run --json "${local_dir}/batch-source" "*.txt" "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/batch" | grep -F '"command":"mput"' | grep -F '"dryRun":true'
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mput --json "${local_dir}/batch-source" "*.txt" "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/batch" | grep -F '"command":"mput"' | grep -F '"action":"uploaded"'
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mput --no-overwrite --json "${local_dir}/batch-source" "*.txt" "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/batch" | grep -F '"command":"mput"' | grep -F '"skipped":2'
+# --no-overwrite asks the server whether the name is taken (issue 140): a name that differs only in case, and a remote
+# directory with the name, are skipped on both the plain and the -r paths instead of stopping the batch.
+SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mkdir "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/batch/dir.txt"
+for flag in "" "--recursive"; do
+  # shellcheck disable=SC2086 # the empty flag must vanish
+  SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mput --no-overwrite --json ${flag} "${local_dir}/batch-taken" "*.txt" "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/batch" | grep -F '"command":"mput"' | grep -F '"skipped":2'
+done
+SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" rm "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/batch/dir.txt"
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mget --dry-run --json "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/batch" "*.txt" "${local_dir}/batch-plan" | grep -F '"command":"mget"' | grep -F '"dryRun":true'
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mget --json "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/batch" "*.txt" "${local_dir}/batch-download" | grep -F '"command":"mget"' | grep -F '"action":"downloaded"'
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mget --no-overwrite --json "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/batch" "*.txt" "${local_dir}/batch-download" | grep -F '"command":"mget"' | grep -F '"skipped":2'

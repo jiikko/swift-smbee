@@ -208,36 +208,24 @@ struct MPut: AsyncParsableCommand {
         try await transport.withOperationDeadline {
             let session = try await SMBClient.connect(host: endpoint.host, port: endpoint.port, share: endpoint.share, credential: credential, timeout: transport.duration)
             try await withBatchSession(session) {
-                let remoteExisting = try await remoteExistingFileNames(session: session, path: endpoint.path)
-                try await upload(files: files, endpoint: endpoint, credential: credential, remoteExisting: remoteExisting, session: session)
+                try await upload(files: files, endpoint: endpoint, credential: credential, session: session)
             }
         }
-    }
-
-    private func remoteExistingFileNames(session: SMBClientSession, path: String) async throws -> Set<String> {
-        guard noOverwrite else { return [] }
-        let entries = try await remoteDirectoryEntries(session: session, path: path)
-        return Set(entries.filter { !$0.isDirectory }.map(\.name))
     }
 
     private func upload(
         files: [LocalBatchFile],
         endpoint: SMBURLParser.ReadURL,
         credential: SMBCredential,
-        remoteExisting: Set<String>,
         session: SMBClientSession
     ) async throws {
         var transferred = 0
         var skipped = 0
         for file in files {
             let remotePath = try SMBPath.join(endpoint.path, file.name)
-            let exists: Bool
-            if recursive {
-                exists = try await sessionPathExists(session: session, path: remotePath)
-            } else {
-                exists = remoteExisting.contains(file.name)
-            }
-            if noOverwrite, exists {
+            if noOverwrite, try await withBatchFileContext(path: remotePath, {
+                try await remoteNameIsTaken { _ = try await session.stat(path: remotePath) }
+            }) {
                 skipped += 1
                 writeBatchAction(
                     kind: .skip,
@@ -267,10 +255,19 @@ struct MPut: AsyncParsableCommand {
             if progressWriter != nil {
                 writeStandardError("\(file.name)\n")
             }
-            try await withBatchFileContext(path: remotePath) {
-                try await session.upload(path: remotePath, fileURL: file.url, overwrite: !noOverwrite, atomicReplace: atomic.atomicReplace, onProgress: onProgress)
+            let uploaded = try await withBatchFileContext(path: remotePath) {
+                try await uploadUnlessNameIsTaken(noOverwrite: noOverwrite) {
+                    try await session.upload(
+                        path: remotePath, fileURL: file.url, overwrite: !noOverwrite, atomicReplace: atomic.atomicReplace, onProgress: onProgress
+                    )
+                }
             }
             progressWriter?.finish()
+            guard uploaded else {
+                skipped += 1
+                writeBatchAction(kind: .skip, source: file.url.path, destination: remotePath, json: json)
+                continue
+            }
             transferred += 1
             writeBatchAction(kind: .upload, source: file.url.path, destination: remotePath, json: json)
         }
@@ -289,16 +286,30 @@ struct MPut: AsyncParsableCommand {
             }
         }
     }
+}
 
-    private func sessionPathExists(session: SMBClientSession, path: String) async throws -> Bool {
-        do {
-            _ = try await session.stat(path: path)
-            return true
-        } catch {
-            // After Ctrl-C every stat fails; reading that as "missing" would plan uploads over existing files (issue 173).
-            if Task.isCancelled { throw error }
-            return false
-        }
+/// `mput --no-overwrite` asks the server whether the name is taken instead of matching a listing: the server decides
+/// whether names that differ only in case are the same file, and a directory with the name blocks the upload too
+/// (issue 140). Only "not found" means free; any other failure (Ctrl-C, a lost connection, access denied) stops the batch
+/// instead of being read as free (issue 173).
+func remoteNameIsTaken(_ stat: () async throws -> Void) async throws -> Bool {
+    do {
+        try await stat()
+        return true
+    } catch SMBError.notFound {
+        return false
+    }
+}
+
+/// Another client can create the file after `remoteNameIsTaken` said it was free; the upload's FILE_CREATE then fails with
+/// a name collision, which `--no-overwrite` counts as a skip, as `SMBClient.uploadDirectory(skipExisting:)` does.
+/// Returns false for that skip.
+func uploadUnlessNameIsTaken(noOverwrite: Bool, _ upload: () async throws -> Void) async throws -> Bool {
+    do {
+        try await upload()
+        return true
+    } catch SMBError.nameCollision where noOverwrite {
+        return false
     }
 }
 

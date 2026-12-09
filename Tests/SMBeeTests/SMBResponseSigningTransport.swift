@@ -77,8 +77,8 @@ final class SMBResponseSigningTransport: SMBTransport, @unchecked Sendable {
 
 /// Signs responses as a server does after authentication, with the key the server derives from
 /// what the client sent: the NTLM session key, and on SMB 3.1.1 the preauth integrity hash of the
-/// NEGOTIATE and SESSION_SETUP exchange. Messages up to the final SESSION_SETUP response pass
-/// unchanged. Each frame is signed when the session reads it, so a script handed over in one
+/// NEGOTIATE and SESSION_SETUP exchange. Messages before the final SESSION_SETUP response pass
+/// unchanged; that response is the first one signed, as a server signs it (MS-SMB2 §3.3.5.5.3). Each frame is signed when the session reads it, so a script handed over in one
 /// piece still has its post-auth responses signed after the AUTHENTICATE request went out.
 final class SMBSessionSetupSigningTransport: SMBTransport, @unchecked Sendable {
     let inner: SMBTransport
@@ -177,7 +177,9 @@ final class SMBSessionSetupSigningTransport: SMBTransport, @unchecked Sendable {
         } else if header.command == SMB2Commands.sessionSetup, header.status == SMB2Status.moreProcessingRequired {
             preauthMessages.append(packet)
         } else if header.command == SMB2Commands.sessionSetup, header.status == SMB2Status.success {
-            signingKey = try deriveSigningKeyLocked()
+            let key = try deriveSigningKeyLocked()
+            signingKey = key
+            return prefix + (try serverSignedTestMessage(packet, key: key, algorithm: algorithm))
         }
         return prefix + packet
     }

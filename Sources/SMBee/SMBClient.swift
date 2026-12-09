@@ -727,6 +727,7 @@ actor SMBSession {
         )
         try requireEncryptionKeyIfDemanded(sessionFlags)
         try security.prepareSigningContext()
+        try verifyFinalSessionSetupResponse(authResponse, header: authHeader, dialect: result.dialect)
         // Swift cannot guarantee zeroization of copied String/Array backing storage. Releasing the
         // session's owning reference here still bounds the plaintext credential lifetime instead of
         // retaining it for every subsequent operation.
@@ -5984,6 +5985,28 @@ actor SMBSession {
     /// MS-SMB2 §3.2.5.3.1: a session whose SESSION_SETUP response sets SMB2_SESSION_FLAG_ENCRYPT_DATA must
     /// not send plaintext. Without an encryption key (anonymous session, or a server that did not advertise
     /// encryption support) fail closed instead of letting sendSigned fall back to signed/unsigned plaintext.
+    /// Runs after the guest / null refusal (issue 164), so a credentialed connect mapped to guest keeps that
+    /// error. Anonymous sessions return before this: they have no key to sign with.
+    private func verifyFinalSessionSetupResponse(_ response: [UInt8], header: SMB2Header, dialect: UInt16) throws {
+        // 3.0.x is not checked: the server signs this response only under signing, and what an attacker gains by
+        // changing its SessionFlags after issue 164 is a failed connect (IS_GUEST / IS_NULL) or nothing (ENCRYPT_DATA:
+        // requests are sealed whenever the session has an encryption key). VALIDATE_NEGOTIATE does not cover
+        // SessionFlags, so it is not the reason. Revisit if a 3.0.x flag starts to lower protection (issue 201).
+        guard dialect == SMBNegotiateConstants.dialect311 else { return }
+        // MS-SMB2 §3.2.5.3.1: a 3.1.1 final SESSION_SETUP response without SMB2_FLAGS_SIGNED is an error.
+        guard (header.flags & SMB2Flags.signed) != 0 else {
+            throw SMBError.protocolError("the final SESSION_SETUP response of an SMB 3.1.1 session is not signed")
+        }
+        // §3.2.5.1.3 verifies the signature only when Session.SigningRequired.
+        guard security.signingRequired else { return }
+        // Under an AES-256 cipher the signing key is derived with L=128 (`installSessionKeys`), which matches Samba
+        // but is unverified against Windows (issue 117). Every later request is sealed, so this response is the only
+        // place the key would meet the wire; a wrong L would refuse every such connect. Verify here once Windows
+        // Server 2022+ is shown to agree.
+        if security.hasEncryptionKey, security.encryptionAlgorithm.keyLength == 32 { return }
+        _ = try security.verify(response, header: header, decryptedFromTransform: false)
+    }
+
     private func requireEncryptionKeyIfDemanded(_ sessionFlags: UInt16) throws {
         // The caller's policy is checked first so every refusal under it reports securityPolicyNotMet.
         if securityPolicy.requireEncryption, !security.hasEncryptionKey {

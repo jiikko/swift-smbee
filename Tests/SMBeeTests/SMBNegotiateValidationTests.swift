@@ -549,21 +549,109 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
         return (0..<count).map { UInt16(negotiate[100 + 2 * $0]) | UInt16(negotiate[101 + 2 * $0]) << 8 }
     }
 
+    enum FinalSessionSetupSigning {
+        case unsigned
+        /// SMB2_FLAGS_SIGNED with a zero signature.
+        case flagOnly
+        /// Signed with the key the server derives from `signer`'s password.
+        case signed(SMBCredential)
+
+        var setsFlagWithoutSigning: Bool {
+            if case .flagOnly = self { return true }
+            return false
+        }
+    }
+
+    // Issue 201 §1 (MS-SMB2 §3.2.5.3.1): a 3.1.1 final SESSION_SETUP response must carry SMB2_FLAGS_SIGNED.
+    func testSMB311FinalSessionSetupResponseWithoutTheSignedFlagIsRefused() async throws {
+        do {
+            let session = try await connectSMB311(contexts: [.sha512Preauth], finalResponse: .unsigned)
+            await session.closeTransport(cause: "unit_test")
+            XCTFail("expected an unsigned final SESSION_SETUP response to be refused")
+        } catch SMBError.protocolError(let message) {
+            XCTAssertTrue(message.contains("not signed"), message)
+        }
+    }
+
+    // Issue 164's guest / null refusal keeps its error when the response is also unsigned, as a server does not
+    // sign a guest session's response.
+    func testSMB311GuestMappingIsRefusedAsGuestBeforeTheSignedCheck() async throws {
+        for flag in [SMB2SessionSetup.sessionFlagIsGuest, SMB2SessionSetup.sessionFlagIsNull] {
+            do {
+                let session = try await connectSMB311(contexts: [.sha512Preauth], sessionFlags: flag, finalResponse: .unsigned)
+                await session.closeTransport(cause: "unit_test")
+                XCTFail("expected flag \(flag) to be refused")
+            } catch SMBError.protocolError(let message) {
+                XCTAssertTrue(message.contains("guest or null"), message)
+            }
+        }
+    }
+
+    // §3.2.5.1.3: the signature is verified only when Session.SigningRequired.
+    func testSMB311FinalSessionSetupSignatureIsVerifiedOnlyWhenSigningIsRequired() async throws {
+        let user = SMBCredential(username: "user", password: "pass")
+        let other = SMBCredential(username: "user", password: "other")
+        let session = try await connectSMB311(contexts: [.sha512Preauth], signingRequired: true, finalResponse: .signed(user))
+        await session.closeTransport(cause: "unit_test")
+        let optional = try await connectSMB311(contexts: [.sha512Preauth], signingRequired: false, finalResponse: .signed(other))
+        await optional.closeTransport(cause: "unit_test")
+        do {
+            let refused = try await connectSMB311(contexts: [.sha512Preauth], signingRequired: true, finalResponse: .signed(other))
+            await refused.closeTransport(cause: "unit_test")
+            XCTFail("expected a final SESSION_SETUP response signed with another key to be refused")
+        } catch SMBCodecError.invalidValue(let message) {
+            XCTAssertTrue(message.contains("signature verification failed"), message)
+        }
+    }
+
+    // The AES-256 exception in `verifyFinalSessionSetupResponse`: the signing key's L under an AES-256 cipher is
+    // unverified against Windows (issue 117), so the MAC is not checked there. Remove this test with the exception.
+    func testSMB311FinalSessionSetupSignatureIsNotVerifiedUnderAnAES256Cipher() async throws {
+        let other = SMBCredential(username: "user", password: "other")
+        let cmac = NegotiateContextFixture.signing(SMBNegotiateConstants.aesCMAC)
+        let session = try await connectSMB311(
+            contexts: [.sha512Preauth, .ciphers(SMBNegotiateConstants.aes256GCM), cmac],
+            signingRequired: true,
+            finalResponse: .signed(other)
+        )
+        await session.closeTransport(cause: "unit_test")
+        do {
+            let refused = try await connectSMB311(
+                contexts: [.sha512Preauth, .ciphers(SMBNegotiateConstants.aes128GCM), cmac],
+                signingRequired: true,
+                finalResponse: .signed(other)
+            )
+            await refused.closeTransport(cause: "unit_test")
+            XCTFail("expected an AES-128 session to verify the final SESSION_SETUP signature")
+        } catch SMBCodecError.invalidValue(let message) {
+            XCTAssertTrue(message.contains("signature verification failed"), message)
+        }
+    }
+
     private func connectSMB311(
         contexts: [NegotiateContextFixture],
         credential: SMBCredential = SMBCredential(username: "user", password: "pass"),
         sessionFlags: UInt16 = 0,
-        securityPolicy: SMBSecurityPolicy = SMBSecurityPolicy()
+        securityPolicy: SMBSecurityPolicy = SMBSecurityPolicy(),
+        signingRequired: Bool = false,
+        finalResponse: FinalSessionSetupSigning = .flagOnly
     ) async throws -> SMBSession {
-        let transport = InMemoryTransport(inbound: try frame([
+        let inner = InMemoryTransport(inbound: try frame([
             negotiateResponse(
                 dialect: SMBNegotiateConstants.dialect311,
-                securityMode: SMBNegotiateConstants.signingEnabled,
+                securityMode: SMBNegotiateConstants.signingEnabled | (signingRequired ? SMBNegotiateConstants.signingRequired : 0),
                 smb311Contexts: contexts
             ),
             sessionSetupChallengeResponse(messageId: 1, sessionId: sessionId),
-            sessionSetupSuccessResponse(messageId: 2, sessionId: sessionId, flags: sessionFlags)
+            sessionSetupSuccessResponse(
+                messageId: 2, sessionId: sessionId, flags: sessionFlags, signedFlag: finalResponse.setsFlagWithoutSigning
+            )
         ]))
+        let transport: SMBTransport
+        switch finalResponse {
+        case .unsigned, .flagOnly: transport = inner
+        case .signed(let signer): transport = SMBSessionSetupSigningTransport(inner, credential: signer, algorithm: .aesCMAC)
+        }
         let session = SMBSession(
             host: "server",
             port: 445,
@@ -957,9 +1045,12 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
         return packet
     }
 
-    private func sessionSetupSuccessResponse(messageId: UInt64, sessionId: UInt64, flags: UInt16) throws -> [UInt8] {
+    private func sessionSetupSuccessResponse(
+        messageId: UInt64, sessionId: UInt64, flags: UInt16, signedFlag: Bool = false
+    ) throws -> [UInt8] {
         var packet = try SMB2Header(
             command: SMB2Commands.sessionSetup,
+            flags: signedFlag ? SMB2Flags.signed : 0,
             messageId: messageId,
             sessionId: sessionId
         ).encode()

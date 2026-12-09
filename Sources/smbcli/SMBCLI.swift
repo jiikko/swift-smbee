@@ -1731,32 +1731,78 @@ struct RemoteVerifyReader: Sendable {
     }
 }
 
+/// The session of a recursive `--verify`. A file whose check loses the connection is checked again once on a new session,
+/// as the one-shot calls it replaced did (`SMBClient.withSession`'s retry on `isSMBConnectionLoss`): a NAS that drops an
+/// idle session while a large local file is hashed would otherwise end the run (issue 203).
+actor RemoteVerifyConnection {
+    private let connect: @Sendable () async throws -> SMBClientSession
+    private var session: SMBClientSession
+
+    init(connect: @escaping @Sendable () async throws -> SMBClientSession) async throws {
+        self.connect = connect
+        session = try await connect()
+    }
+
+    func run<T: Sendable>(_ body: @Sendable (SMBClientSession) async throws -> T) async throws -> T {
+        do {
+            return try await body(session)
+        } catch where Self.isConnectionLoss(error) {
+            await session.close()
+            session = try await connect()
+            return try await body(session)
+        }
+    }
+
+    func close() async {
+        await session.close()
+    }
+
+    private static func isConnectionLoss(_ error: Error) -> Bool {
+        switch SMBFailureKind(error) {
+        case .transportClosed, .transportTimedOut:
+            true
+        case .invalidAddress, .connectFailed, .connectionLost, .shareUnavailable, .treeUnavailable, .cleanupFailed,
+             .cancelledStatus, .authentication, .notFound, .operationFailed, .cancellation, .unclassified:
+            false
+        }
+    }
+}
+
 func withRemoteVerifySession<T: Sendable>(
     endpoint: SMBURLParser.ReadURL,
     credential: SMBCredential,
     transport: TransportOptions,
     _ body: (RemoteVerifyReader) async throws -> T
 ) async throws -> T {
-    let session = try await transport.withOperationDeadline {
-        try await SMBClient.connect(
-            host: endpoint.host,
-            port: endpoint.port,
-            share: endpoint.share,
-            credential: credential,
-            timeout: transport.duration
-        )
+    let connection = try await transport.withOperationDeadline {
+        try await RemoteVerifyConnection {
+            try await SMBClient.connect(
+                host: endpoint.host,
+                port: endpoint.port,
+                share: endpoint.share,
+                credential: credential,
+                timeout: transport.duration
+            )
+        }
     }
     let reader = RemoteVerifyReader(
         stat: { path in
-            try await transport.withOperationDeadline { try await session.stat(path: path) }
+            try await transport.withOperationDeadline { try await connection.run { try await $0.stat(path: path) } }
         },
         sha256Hex: { path in
             try await transport.withOperationDeadline {
-                try await SMBTransferVerification.remoteSHA256Hex(session: session, path: path)
+                try await connection.run { try await SMBTransferVerification.remoteSHA256Hex(session: $0, path: path) }
             }
         }
     )
-    return try await withBatchSession(session) { try await body(reader) }
+    do {
+        let result = try await body(reader)
+        await connection.close()
+        return result
+    } catch {
+        await connection.close()
+        throw error
+    }
 }
 
 private func verifyDownloadedSize(path: String, reader: RemoteVerifyReader, localFile: URL) async throws {
@@ -2009,7 +2055,6 @@ struct SMBCLIFileFailure: Error {
     let underlying: Error
 }
 
-/// Runs one file's work of a batch command, naming the file when it fails.
 /// `put --create-dirs` makes the parents on one session instead of one connection per ancestor (issue 203).
 private func makeRemoteParentDirectories(
     endpoint: SMBURLParser.ReadURL,
@@ -2029,6 +2074,7 @@ private func makeRemoteParentDirectories(
     }
 }
 
+/// Runs one file's work of a batch command, naming the file when it fails.
 func withBatchFileContext<T>(path: String, _ body: () async throws -> T) async throws -> T {
     do {
         return try await body()

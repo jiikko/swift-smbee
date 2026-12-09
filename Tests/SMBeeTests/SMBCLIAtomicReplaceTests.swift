@@ -188,7 +188,9 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
             try await run({ _ in try await MPut.parse([local.path, "*.txt", self.share, "--recursive"]).run() }, [], on: transport)
             XCTFail("a file named like the parent was read as the directory")
         } catch let failure as SMBCLIFileFailure {
-            guard case SMBError.notADirectory = failure.underlying else { return XCTFail("\(failure.underlying)") }
+            // STATUS_OBJECT_PATH_NOT_FOUND, the status Samba gives a CREATE through a file: the exit code stays 4.
+            guard case SMBError.notFound = failure.underlying else { return XCTFail("\(failure.underlying)") }
+            XCTAssertEqual(SMBCLIExitCode.code(for: SMBFailureKind(failure.underlying)), SMBCLIExitCode.notFound)
             XCTAssertEqual(failure.path, "sub")
         }
         XCTAssertEqual(
@@ -240,6 +242,40 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
             .filter { (try? SMB2Header.decode($0).command) == SMB2Commands.create }
             .map { try createRequestName($0) }
         XCTAssertEqual(names, ["dir\\a.txt", "copy\\a.txt", "dir\\b.txt", "copy\\b.txt"])
+    }
+
+    func testRecursiveVerifyChecksAFileAgainOnANewConnectionAfterALoss() async throws {
+        try requireURLCredential()
+        let local = try makeLocalDirectory()
+        defer { try? FileManager.default.removeItem(at: local) }
+        for name in ["a.txt", "b.txt"] {
+            try Data("hello".utf8).write(to: local.appendingPathComponent(name))
+        }
+        let (endpoint, credential) = try makeReadEndpointAndCredential(url: share + "/dir", auth: AuthOptions.parse([]))
+        let stat = [SMB2Commands.create, Self.queryInfoFiveBytes, SMB2Commands.close]
+        // The first connection answers a.txt and then closes; b.txt is checked on the second.
+        let transports = [try scriptedTransport(stat, teardown: false), try scriptedTransport(stat)]
+        let made = LockedCounter()
+        SMBTransportTestOverride.factory = {
+            let index = made.value
+            made.increment()
+            return transports[min(index, transports.count - 1)]
+        }
+        defer { SMBTransportTestOverride.factory = nil }
+        try await verifyRecursiveUploads(
+            mode: .size,
+            continueOnError: false,
+            actions: [SMBRecursiveAction(kind: .upload, path: "dir\\a.txt"), SMBRecursiveAction(kind: .upload, path: "dir\\b.txt")],
+            endpoint: endpoint,
+            credential: credential,
+            localDirectory: local,
+            transport: try TransportOptions.parse([])
+        )
+        XCTAssertEqual(made.value, 2, "one new connection after the loss")
+        let names = try unframed(transports[1].outbound)
+            .filter { (try? SMB2Header.decode($0).command) == SMB2Commands.create }
+            .map { try createRequestName($0) }
+        XCTAssertEqual(names, ["dir\\b.txt"])
     }
 
     // MARK: - Helpers
@@ -305,9 +341,10 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
         )
     }
 
-    private func scriptedTransport(_ commands: [UInt16]) throws -> SMBValidateNegotiateScriptTransport {
+    /// Without `teardown` the script ends after `commands`, so the next request finds the connection closed.
+    private func scriptedTransport(_ commands: [UInt16], teardown: Bool = true) throws -> SMBValidateNegotiateScriptTransport {
         var responses = try authenticatedTreeResponses(treeId: treeId)
-        for (index, command) in (commands + [SMB2Commands.treeDisconnect, SMB2Commands.logoff]).enumerated() {
+        for (index, command) in (commands + (teardown ? [SMB2Commands.treeDisconnect, SMB2Commands.logoff] : [])).enumerated() {
             let messageId = UInt64(4 + index)
             switch command {
             case Self.createNotFound, Self.createCollision, Self.createAccessDenied:

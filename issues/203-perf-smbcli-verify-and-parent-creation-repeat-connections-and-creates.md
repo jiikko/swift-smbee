@@ -62,3 +62,11 @@ performance 監査 (forge Minimum+。2026-12-05) の発見。調査の 3 体が�
   - CLI の smoke (container Samba、smb302-encrypted-required・smb311-signing-required): `put -r --verify hash`・`put -r --replace --verify size`・`mput -r` を 2 回 (2 回目は祖先が既にある)・`put --create-dirs --verify hash`・祖先の名前がファイルのとき `STATUS_NOT_A_DIRECTORY` で止まる・`cp -r --verify hash`・`cp -r --replace --verify size`・`get -r --verify hash` の読み戻しが元と一致。両プロファイルとも Samba の起動待ちが 1 回時間切れになり、回し直しで通った
   - 全体 1201 本 (skip 31) 失敗 0 (Linux container)、make lint rc=0、macOS の swift build rc=0
   - 往復の数の前後の実測は無い (手元の container は RTT が小さい)。見積もりは本文の「詳細」のまま
+- [x] 反証レビュー (opus、read-only、e39d252 を読んだだけ。2026-12-09)。指摘 P2 2 件・P3 4 件。2 件を直し、残りは記録
+  - 直した (P2): 再帰の --verify が、接続が切れたときの再試行を失っていた。以前は 1 ファイルごとの one-shot が `SMBClient.withSession` の再試行 (`isSMBConnectionLoss`) を通っていた。大きなローカルのファイルを hash する間に NAS が idle の session を切ると、次のファイルで exit 5 になって残りが照合されない。`RemoteVerifyConnection` (SMBCLI.swift) で、transport が閉じた・時間切れのときに新しい session で 1 度だけ照合し直す。テスト `testRecursiveVerifyChecksAFileAgainOnANewConnectionAfterALoss` は、再試行を外す変異で赤
+  - 直した (P2): 親の名前がファイルのとき、作った status `notADirectory` (exit 1) を返していた。Samba で測ると (2026-12-09、smb302-encrypted-required)、ファイルを通るパスの CREATE も MKDIR も `STATUS_OBJECT_PATH_NOT_FOUND` (exit 4) を返す。`RemoteParentDirectoryMaker` を `notFound` (0xC000003A) に変え、exit code を以前と同じ 4 に戻した (`put --create-dirs --json` は `"exitCode":4`)。Windows・macOS SMBX は測っていない
+  - 直した (P3): doc コメントの位置 (`withBatchFileContext` の説明が `makeRemoteParentDirectories` の上へずれていた)
+  - 記録 (P3): 既にある祖先は、失敗する MKDIR に加えて stat (CREATE・QUERY_INFO・CLOSE。ディレクトリでは Samba が最初の CREATE を FILE_IS_A_DIRECTORY で断るので CREATE が 2 回) が 1 回の実行に 1 度かかる。以前はファイルごとに祖先 1 段あたり MKDIR が 1 往復だった。数ファイルを深い既存の木へ送る `mput` では往復が増える。ディレクトリとファイルを見分けるための費用として受け入れ、`RemoteParentDirectoryMaker` のコメントに書いた。前後の往復の数は測っていない
+  - 記録 (P3): hash の検証・`verifyRecursiveDownloads`・`put --create-dirs` の 1 本の session は unit のテストが固定していない (one-shot に戻しても緑のまま。CLI の smoke でだけ通る)
+  - 記録 (P3): `--operation-timeout` は 1 ファイルの照合ごとに掛かり、最後の session の close は deadline の外で走る。照合が時間切れになった後、close の待ちの分だけ上限を超えうる。以前は one-shot の close が deadline の中だった。close の待ちは transport の上限で止まるので、ここでは直していない
+  - 反証できなかったもの: 1 ファイルごとの deadline、`--continue-on-error` の扱い、`cp -r` が同じ share に限られること、集合の鍵、dry run、symlink の stat、消した helper の呼び出し元が 0 件であること

@@ -317,7 +317,13 @@ func uploadUnlessNameIsTaken(noOverwrite: Bool, _ upload: () async throws -> Voi
 
 /// Makes the parent directories of remote paths on one session, and asks the server about each ancestor only once per run
 /// (issue 203). A name collision is not read as "the directory exists": a plain file with that name collides too, so the
-/// ancestor is stat'ed once and a file stops the run (issue 195, record 7).
+/// ancestor is stat'ed once and a file stops the run (issue 195, record 7) with the status the server gives a path through
+/// a file. Measured on Samba (2026-12-09): a CREATE of `file\\child` answers STATUS_OBJECT_PATH_NOT_FOUND, so the exit code
+/// stays the one the upload's own CREATE gave before this check.
+///
+/// An ancestor that exists costs the failed MKDIR and a stat (CREATE, QUERY_INFO, CLOSE; a directory's stat sends a second
+/// CREATE) once per run, where each file used to cost one failed MKDIR per ancestor. A batch of a few files into a deep
+/// existing tree therefore sends more than before; the check is what tells a directory from a file.
 final class RemoteParentDirectoryMaker {
     private let session: SMBClientSession
     private let namesFailedDirectory: Bool
@@ -346,8 +352,7 @@ final class RemoteParentDirectoryMaker {
             try await session.makeDirectory(path: path)
         } catch SMBError.nameCollision {
             guard try await session.stat(path: path).isDirectory else {
-                // STATUS_NOT_A_DIRECTORY: the status the server gives when a path goes through a file.
-                throw SMBError.notADirectory(status: 0xc000_0103, operation: "MKDIR")
+                throw SMBError.notFound(status: 0xc000_003a, operation: "MKDIR") // STATUS_OBJECT_PATH_NOT_FOUND
             }
         }
     }

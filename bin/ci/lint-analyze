@@ -39,7 +39,7 @@ done
 
 # `swift build -v` は swiftc の呼び出しにも -v を付ける。analyze はその引数を SourceKit に渡すので、要求のたびに
 # driver がバージョンの行を出し、job のログが約 20 万行になっていた。build のログは verbose のまま残し、analyze には
-# -v を外した写しを渡す。外しても job の所要は縮まなかった (issue 235。所要の対策はまだ無い)。
+# -v を外した写しを渡す。外しても job の所要は縮まなかった (issue 235)。
 analyze_log="$scratch/compile-for-analyze.log"
 sed -E 's/ -v( |$)/ \1/g' "$log" > "$analyze_log"
 echo "lint-analyze: removed -v from $(grep -cE -- ' -v( |$)' "$log" || true) compiler log lines"

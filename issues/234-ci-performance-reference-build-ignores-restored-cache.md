@@ -80,4 +80,7 @@ cache の entry の数 (push ごとに約 300 MB) はこの修正では減らな
   - 守ること 1〜4: 写しは測定の step (current の build) より前。`reference_skip_build` は false のまま (写しは差分 build の入力)。log と jsonl は今と同じく pair 1 で書き直される。`PERF_BUILD_CACHE exact_hit` の意味は変えていない。
   - 守ること 5 (pair 1 の process の値): reference の build の量が減るので、current との差の向きは今と変わりうる。gate はこの値を使わない。build を測定の外の step に出す案は入れていない (237 の記録 6 は残る)。
   - `.build` の持ち主: container は root で動くが、`.build` の最上位は runner が作り (`mkdir -p`)、復元も runner が展開する。container の中の成果物は終了前に読み取りの権限を足している (docs の「CI build cost」)。`cp -a` と印の書き込みが通るかは push の後の run で確かめる。
-- [ ] 変更の後の秒数と job の所要を比べ、ここに書く。印はこの変更の最初の run が書くので、seed が効くのは 2 本目の run から
+- [x] 変更の後の秒数と job の所要を比べ、ここに書く。印はこの変更の最初の run が書くので、seed が効くのは 2 本目の run から
+  - 1 本目 (3b2bcec の run): `PERF_REFERENCE_BUILD_SEED seeded=false cached=none`。印を書く step は成功した
+  - 2 本目 (3a89d23 の run https://github.com/jiikko/swift-smbee/actions/runs/48246502646、2026-12-09): `seeded=true sha=3b2bcec…`。pair 1 の build は current 127.21 s・reference 126.63 s (pair 1 は current → reference の順。`.github/workflows/performance.yml` の `run_current` / `run_reference`)。変更の前の reference は 219〜369 s、current は 146〜236 s。run 1 本の値で、揺れの幅は測っていない
+  - `cp -a` と印の書き込みは権限の誤りなく通った (2 本とも step が成功)

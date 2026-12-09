@@ -404,6 +404,10 @@ actor SMBSession {
     private var nextRequestSequence: UInt64 = 0
     private var retirementLedger = SMBResourceRetirementLedger()
     private var treeCleanupIntents: [SMBTreeIdentity: SMBTreeCleanupIntent] = [:]
+    /// A Tree whose cleanup intent is being prepared: quarantine has begun but the intent is stored only after the
+    /// request barriers, which await. A second preparation for the same Tree waits here for the first one's intent
+    /// instead of reading the quarantine as a refusal (issue 210).
+    private var treeCleanupIntentPreparationWaiters: [SMBTreeIdentity: [CheckedContinuation<SMBTreeCleanupIntent?, Never>]] = [:]
     private var treeCreditPreparations: [SMBRequestIdentity: SMBTreeCreditPreparation] = [:]
     private var softExpiredCleanupOwners: Set<SMBRequestIdentity> = []
     private let operationLeaseHarness = SMBOperationLeaseHarness()
@@ -444,6 +448,7 @@ actor SMBSession {
     private var cleanupTimeoutIdentityCheckHookForTesting: (@Sendable (Bool) -> Void)?
     private var writeTransferDrainTimerScheduledHookForTesting: (@Sendable () -> Void)?
     private var treeCleanupIntentPreparedHookForTesting: (@Sendable (SMBTreeIdentity) async -> Void)?
+    private var treeCleanupQuarantineBegunHookForTesting: (@Sendable (SMBTreeIdentity) async -> Void)?
     private var transferCreditSnapshotHookForTesting: (@Sendable (SMBTreeIdentity, UInt32) async -> Void)?
     private var transferCreditRetirementHookForTesting: (@Sendable (SMBRequestIdentity) async -> Void)?
     private var cleanupFullSendBoundaryHookForTesting: (@Sendable (UInt64) async -> Void)?
@@ -1663,6 +1668,11 @@ actor SMBSession {
             return nil
         }
         if let existing = treeCleanupIntents[identity] { return existing }
+        if treeCleanupIntentPreparationWaiters[identity] != nil {
+            return await withCheckedContinuation { continuation in
+                treeCleanupIntentPreparationWaiters[identity, default: []].append(continuation)
+            }
+        }
         guard retirementLedger.treeLifecycle[identity] == nil else { return nil }
 
         guard let owner = makeRequestIdentity(generation: identity.generation) else { return nil }
@@ -1678,6 +1688,8 @@ actor SMBSession {
         }
         _ = retirementLedger.transitionTreeLifecycle(identity, owner: owner, event: .beginQuarantine)
         _ = retirementLedger.transitionTreeCleanupLedger(identity, owner: owner, event: .beginAttempt)
+        treeCleanupIntentPreparationWaiters[identity] = []
+        if let hook = treeCleanupQuarantineBegunHookForTesting { await hook(identity) }
 
         let refusal = SMBError.treeUnavailable(treeId: identity.treeId, operation: "TREE_DISCONNECT")
         let refusalTime = sessionTime.now()
@@ -1908,6 +1920,8 @@ actor SMBSession {
         }
         await completeReadyOperationBarriers()
         intent = treeCleanupIntents[identity] ?? intent
+        let preparedIntent = intent
+        treeCleanupIntentPreparationWaiters.removeValue(forKey: identity)?.forEach { $0.resume(returning: preparedIntent) }
         if let hook = treeCleanupIntentPreparedHookForTesting { await hook(identity) }
         return intent
     }
@@ -2371,6 +2385,14 @@ actor SMBSession {
 
     func setTreeCleanupIntentPreparedHookForTesting(_ hook: (@Sendable (SMBTreeIdentity) async -> Void)?) {
         treeCleanupIntentPreparedHookForTesting = hook
+    }
+
+    func setTreeCleanupQuarantineBegunHookForTesting(_ hook: (@Sendable (SMBTreeIdentity) async -> Void)?) {
+        treeCleanupQuarantineBegunHookForTesting = hook
+    }
+
+    func treeCleanupIntentPreparationWaiterCountForTesting(_ identity: SMBTreeIdentity) -> Int {
+        treeCleanupIntentPreparationWaiters[identity]?.count ?? 0
     }
 
     func setTransferCreditSnapshotHookForTesting(

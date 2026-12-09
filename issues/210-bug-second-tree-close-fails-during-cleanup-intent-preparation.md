@@ -70,6 +70,7 @@ P1 2 件を反映した: 4 の await は処理中の request があるときだ�
   - 採らない近道: intent を barrier より先に入れる形。2 本目が intent を受け取り、close の worker の `waitForBarrier` が止めるものを見つけられず、要求が途中のまま TREE_DISCONNECT を送りうる
   - 計画 3 は要らない: tree identity ごとに持ち主の `SMBClientTreeSession` は 1 つで、nil の枝が retire するのは数行上で自分が登録した `facadeOwner`。計画 2 の後に nil の枝へ来るのは identity が古いときと cleanup の ledger の上限のときだけで、どちらも retire してよい
   - 本文の古い所: `closeReporting` の nil の枝は今 `.failed` でなく `.notAttempted("TREE_DISCONNECT could not register cleanup intent")` を返す。`withTree` はこれを `cleanupFailed` として投げる
-- [ ] 再現のテスト
-- [ ] retire が `beginClose` の後に着く順序 (TREE_DISCONNECT が 2 本出るか) を確かめる
-- [ ] 実装・smoke・CI
+- [x] 再現のテスト (2026-12-09): `SMBClientCloseReconnectRaceTests.testSecondTreeCloseDuringIntentPreparationJoinsTheFirstCleanup`。quarantine を始めた直後で止める hook (`setTreeCleanupQuarantineBegunHookForTesting`) を足し、1 本目をそこで止めて、2 本目が待ちに入る (`treeCleanupIntentPreparationWaiterCountForTesting`) か戻るまで待ってから進める。処理中の request は置かない (hook の await が窓を作る)。2 本目の待ちを外す変異で赤: 2 本目が `.notAttempted("TREE_DISCONNECT could not register cleanup intent")` を返す (issue の不具合を再現した)。直した後は 3 回続けて緑
+- [x] retire が `beginClose` の後に着く順序: 直した後は、重なった 2 本目が nil の枝 (retire) へ来ないので、この順序は起きない。直す前の木での確かめはしていない
+- [x] 実装・smoke (2026-12-09): `SMBSession.treeCleanupIntentPreparationWaiters` を足し、quarantine を始めた同期の区間で印を入れ、関数の終わりで 1 本目が返すのと同じ intent で待っている側を起こす。全体 1190 本 (skip 31) 失敗 0 (Linux container)、E2E smb302-encrypted-required・smb311-signing-required 失敗 0、make lint rc=0、macOS の swift build rc=0
+- [ ] CI

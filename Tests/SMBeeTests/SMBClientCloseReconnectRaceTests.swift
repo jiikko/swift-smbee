@@ -565,6 +565,60 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "tree_quarantine_isolation_test_complete")
     }
 
+    /// A second close of the same Tree that arrives while the first is still preparing the cleanup intent (quarantine
+    /// begun, intent not yet stored) joins the first cleanup instead of reporting that no intent could be registered
+    /// (issue 210).
+    func testSecondTreeCloseDuringIntentPreparationJoinsTheFirstCleanup() async throws {
+        let transport = SMBContinuationWatchTransport()
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: .anonymous,
+            transport: transport,
+            initialCredits: 8
+        )
+        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
+        let optionalIdentity = await session.ensureTreeIdentity(treeId: 0x00a)
+        let identity = try XCTUnwrap(optionalIdentity)
+        let tree = SMBClientTreeSession(session: session, treeId: 0x00a, treeIdentity: identity)
+        let quarantineBegun = SMBTreeQuarantineGate()
+        let resumePreparation = SMBTreeQuarantineGate()
+        await session.setTreeCleanupQuarantineBegunHookForTesting { _ in
+            await quarantineBegun.open()
+            await resumePreparation.wait()
+        }
+
+        let firstClose = Task { await tree.closeReporting() }
+        await quarantineBegun.wait()
+        await session.setTreeCleanupQuarantineBegunHookForTesting(nil)
+        let secondReturned = SMBContinuationCountBarrier()
+        let secondClose = Task {
+            let outcome = await tree.closeReporting()
+            secondReturned.signal()
+            return outcome
+        }
+        // Hold the first preparation until the second close has either parked behind it or returned on its own, so the
+        // second really overlaps the window.
+        try await smbIssue102AwaitWithTimeout("second close reaches the preparation") {
+            while await session.treeCleanupIntentPreparationWaiterCountForTesting(identity) == 0 {
+                if secondReturned.currentCount > 0 { return }
+                await Task.yield()
+            }
+        }
+        await resumePreparation.open()
+
+        try await smbIssue102AwaitWithTimeout("TREE_DISCONNECT") {
+            try await transport.waitForCommand(SMB2Commands.treeDisconnect)
+        }
+        try transport.completeTreeDisconnect()
+        let first = try await smbIssue102AwaitWithTimeout("first tree close") { await firstClose.value }
+        let second = try await smbIssue102AwaitWithTimeout("second tree close") { await secondClose.value }
+        XCTAssertEqual(first, .success)
+        XCTAssertEqual(second, .success, "the second close joins the first cleanup")
+        XCTAssertEqual(transport.sentCommands.filter { $0 == SMB2Commands.treeDisconnect }.count, 1)
+        await session.closeTransportAndWait(cause: "tree_close_preparation_join_test_complete")
+    }
+
     func testTreeQuarantineCancelsOnlyItsProductionCreditWaiter() async throws {
         let transport = SMBContinuationWatchTransport()
         let cleanupClock = ManualSMBSleeper()

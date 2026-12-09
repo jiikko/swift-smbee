@@ -62,5 +62,8 @@ P1・P2 は無し。P3 を反映した: 一致した体の数、GHSA-9m44 の重
 
 ## 進捗
 
-- [ ] 4.5.2 に上げて検証する
+- [x] 4.5.2 に上げる (2026-12-09): `swift package update swift-crypto` で `Package.resolved` の swift-crypto だけが 4.5.0 → 4.5.2 (swift-asn1 は 1.7.1 のまま)
+  - Linux の container の unit 全体: 1167 本 (skip 30)・失敗 0。`SMBCryptoPrimitiveTests` を含む
+  - macOS の `swift build` rc=0 (macOS は CommonCrypto の経路なので、swift-crypto の計算は通らない)
+  - E2E: この Mac では Linux の Swift から Samba の container へ繋ぐ手順が文書に無く、手元では回していない。push の後の `bin/ci/verify-agent-push` が待つ CI の Linux の E2E で確かめる
 - [ ] 5.x で build と test を回し、上限を広げる

@@ -1724,7 +1724,7 @@ public enum SMBClient {
         progress: SMBReadStreamProgress,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws -> [UInt8] {
-        let result = SMBReadAccumulator()
+        let result = SMBReadAccumulator(expectedLength: length)
         // Keep the caller responsible for finishing progress after the remote handle cleanup.
         try await streamRead(
             session: session,

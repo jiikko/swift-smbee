@@ -1085,6 +1085,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
             try await operation.value
         }
         XCTAssertEqual(data, (1...5).flatMap { Array(repeating: UInt8($0), count: testChunkSize) })
+        XCTAssertLessThan(data.capacity, totalSize + 4096, "the whole read lands in one buffer sized up front, not regrown by doubling")
         let snapshots = progress.snapshots
         XCTAssertFalse(snapshots.isEmpty)
         XCTAssertEqual(snapshots.last?.bytesTransferred, UInt64(totalSize))
@@ -1231,6 +1232,48 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         XCTAssertEqual(data, expected)
         let pendingAfterRebase = await session.pendingCountForTesting()
         XCTAssertEqual(pendingAfterRebase, 0)
+    }
+
+    func testClientSessionReadOfAForgedHugeSizeFailsAsShortReadInsteadOfTrapping() async throws {
+        for forgedSize in [UInt64.max, UInt64(1) << 63, UInt64(1) << 40] {
+            let transport = SMBReadPipelineScriptTransport()
+            let session = makeSession(transport: transport, credits: 1)
+            let client = SMBClientSession(session: session, treeId: 1)
+            defer { transport.failConnection() }
+
+            let operation = Task { try await client.read(path: "forged.bin") }
+            try await waitForCommand(transport, SMB2Commands.create, label: "forged-size readAll CREATE")
+            try transport.completeCreate(fileSize: forgedSize)
+            try await waitForReadCount(transport, 1)
+            try transport.respond(to: transport.readRequests[0], status: SMB2Status.endOfFile, credits: 1)
+
+            do {
+                _ = try await smbIssue102AwaitWithTimeout("forged-size readAll result") { try await operation.value }
+                XCTFail("a size the server never backs with data must end as a short read")
+            } catch let SMBCodecError.invalidValue(message) {
+                XCTAssertEqual(message, "short SMB read: expected \(forgedSize) bytes, got 0")
+            }
+        }
+    }
+
+    func testReadAccumulatorReservesTheExpectedLengthUpToTheLimit() {
+        let limit = SMBReadAccumulator.reservationLimit
+        XCTAssertLessThanOrEqual(SMBReadAccumulator(expectedLength: UInt64.max).capacity, limit + 4096)
+        XCTAssertLessThanOrEqual(SMBReadAccumulator(expectedLength: UInt64(limit) * 4).capacity, limit + 4096)
+
+        let expected = 3 * 1024 * 1024 + 17
+        let accumulator = SMBReadAccumulator(expectedLength: UInt64(expected))
+        let reserved = accumulator.capacity
+        XCTAssertGreaterThanOrEqual(reserved, expected)
+        let chunk = [UInt8](repeating: 0xA5, count: 64 * 1024)
+        var appended = 0
+        while appended < expected {
+            let count = min(chunk.count, expected - appended)
+            accumulator.append(Array(chunk[0..<count]))
+            appended += count
+        }
+        XCTAssertEqual(accumulator.bytes.count, expected)
+        XCTAssertEqual(accumulator.capacity, reserved, "reading exactly the expected length must not regrow the buffer")
     }
 
     func testClientSessionReadEOFAndEmptySuccessKeepShortReadError() async throws {

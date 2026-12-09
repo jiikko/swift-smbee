@@ -723,8 +723,27 @@ final class SMBDirectoryEntryCollector: @unchecked Sendable {
 }
 
 final class SMBReadAccumulator: @unchecked Sendable {
+    // The expected length comes from the server's CREATE response (or the caller's knownSize), so a
+    // forged size must not buy an allocation the server never backs with data: an allocation failure
+    // traps. Untouched reserved pages cost address space, not RSS, so the cap only bounds that.
+    // 256 MiB keeps the measured 192 MiB whole-file read free of the doubling copy (peak RSS growth
+    // 196 -> 128 MiB, issue 205); a 64 MiB cap would not, because growth past it still doubles through
+    // 128 -> 256 MiB. Raise it only after checking that iOS without extended virtual addressing can
+    // reserve the new size.
+    static let reservationLimit = 256 * 1024 * 1024
+
     private let lock = NSLock()
     private var storage: [UInt8] = []
+
+    init(expectedLength: UInt64) {
+        storage.reserveCapacity(Int(min(expectedLength, UInt64(Self.reservationLimit))))
+    }
+
+    var capacity: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage.capacity
+    }
 
     var bytes: [UInt8] {
         lock.lock()

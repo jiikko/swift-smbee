@@ -888,7 +888,10 @@ actor SMBSession {
         try await createOpenedFile(treeId: treeId, request: request).fileId
     }
 
-    func createOpenedFile(treeId: UInt32, request: SMB2CreateRequest) async throws -> (fileId: [UInt8], createAction: UInt32) {
+    func createOpenedFile(
+        treeId: UInt32,
+        request: SMB2CreateRequest
+    ) async throws -> (fileId: [UInt8], createAction: UInt32, stat: SMBFileStat) {
         let packet = try SMB2Create.encodeRequest(
             messageId: nextMessageId(),
             sessionId: sessionId,

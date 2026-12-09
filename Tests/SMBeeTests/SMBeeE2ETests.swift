@@ -1081,6 +1081,32 @@ final class SMBeeE2ETests: SMBeeTestCase {
         await session.close()
     }
 
+    /// The CREATE response carries the same sizes, times and attributes as a QUERY_INFO of the handle (issue 202). The
+    /// last access time is printed rather than compared: a server may update it on the open.
+    func testCreateResponseReportsTheSameStatAsQueryInfo() async throws {
+        let target = try requireE2EProfile("smb302-encrypted-required", "smb311-signing-required")
+        let session = try await SMBee.connect(host: target.host, port: target.port, credential: target.credential, share: target.share)
+        let root = "smbee-e2e-create-stat-\(UUID().uuidString)"
+        try await session.makeDirectory(path: root)
+        let file = "\(root)\\file.bin"
+        try await session.upload(path: file, data: Array(repeating: 0x5A, count: 70_001))
+        let empty = "\(root)\\empty.bin"
+        try await session.upload(path: empty, data: [])
+
+        for (path, directory) in [(file, false), (empty, false), (root, true)] {
+            let stats = try await session.createAndQueryInfoStatsForTesting(path: path, directory: directory)
+            print("E2E-CREATE-STAT \(path) create=\(stats.create) queryInfo=\(stats.queryInfo)")
+            var create = stats.create
+            var queried = stats.queryInfo
+            create.lastAccessTime = nil
+            queried.lastAccessTime = nil
+            XCTAssertEqual(create, queried, path)
+        }
+
+        try await session.delete(path: root, directory: true, recursive: true)
+        await session.close()
+    }
+
     /// Before issue 159 an overwriting copy onto the same file (or onto a name that Samba matches case-insensitively)
     /// truncated the source to zero length and then failed with "short SMB copy".
     func testOverwritingCopyOntoTheSourceIsRefusedAndKeepsTheSource() async throws {

@@ -172,6 +172,21 @@ public actor SMBClientSession {
         try await reconnect(expectedGeneration: sessionGeneration, onRequest: onRequest)
     }
 
+    /// The stat decoded from the CREATE response and the QUERY_INFO of the same handle, for the E2E that measures whether
+    /// the server reports the same values in both (issue 202).
+    func createAndQueryInfoStatsForTesting(path: String, directory: Bool) async throws -> (create: SMBFileStat, queryInfo: SMBFileStat) {
+        try ensureOpen()
+        let opened = try await session.createOpenedFile(treeId: treeId, request: .readMetadata(path: path, directory: directory))
+        do {
+            let queried = try await session.queryInfo(treeId: treeId, fileId: opened.fileId)
+            await session.bestEffortClose(treeId: treeId, fileId: opened.fileId)
+            return (opened.stat, queried)
+        } catch {
+            await session.bestEffortClose(treeId: treeId, fileId: opened.fileId)
+            throw error
+        }
+    }
+
     func reconnectTaskForTesting() -> Task<Void, Never>? {
         reconnectTask
     }

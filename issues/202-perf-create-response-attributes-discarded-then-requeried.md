@@ -64,7 +64,9 @@ create が FileId と `SMBFileStat` の両方を返す形にするか、3 の形
 
 ## 進捗
 
-- [ ] CREATE の応答と QUERY_INFO の一致の E2E
+- [x] CREATE の応答と QUERY_INFO の一致の E2E (2026-12-09): `SMB2Create.decodeOpenedFile` が応答の 8 byte 目から stat を読む (`SMB2QueryInfo.networkOpenStat` を QUERY_INFO の decode と共有)。まだ production の経路では使わない。E2E `testCreateResponseReportsTheSameStatAsQueryInfo` が、テストの入口 `SMBClientSession.createAndQueryInfoStatsForTesting` で同じ handle の 2 つの stat を比べる (stat と同じ `readMetadata` の CREATE。lastAccessTime は比べず出力だけ)
+  - 実測 (Samba、smb302-encrypted-required・smb311-signing-required): 70001 byte のファイル・空のファイル・ディレクトリのどれも、大きさ・AllocationSize・属性・時刻 3 つが一致した (lastAccessTime も出力上は同じ値)。smb422-reparse (reparse point) と macOS SMBX・Windows は測っていない
+  - codec の unit `testCreateResponseDecodesTheStatFieldsBeforeTheFileId`: 読む位置を 8 byte ずらす変異で赤
 - [ ] fake の CREATE の応答を 1 つに寄せる
 - [ ] codec と呼び出し側
 - [ ] 関門の契約の書き換えと、前後の実測

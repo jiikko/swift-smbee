@@ -391,6 +391,34 @@ final class SMBRequestCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(try SMB2Create.decodeFileId(response), expectedFileId)
     }
 
+    /// The CREATE response carries the FILE_NETWORK_OPEN_INFORMATION fields from byte 8 of its body (issue 202).
+    func testCreateResponseDecodesTheStatFieldsBeforeTheFileId() throws {
+        var response = try SMB2Header(command: SMB2Commands.create, messageId: 10, treeId: 0x3344, sessionId: 0x1122).encode()
+        response.append(contentsOf: Array(repeating: UInt8(0), count: 88))
+        writeUInt16LE(89, to: &response, at: 64)
+        writeUInt32LE(SMB2Create.createActionCreated, to: &response, at: 68)
+        let creation: UInt64 = 133_000_000_000_000_000
+        for (index, time) in [creation, creation + 10_000_000, creation + 20_000_000, creation + 30_000_000].enumerated() {
+            writeUInt64LE(time, to: &response, at: 72 + index * 8)
+        }
+        writeUInt64LE(8192, to: &response, at: 104)
+        writeUInt64LE(5000, to: &response, at: 112)
+        writeUInt32LE(0x10 | 0x20, to: &response, at: 120)
+        writeUInt32LE(0xdead_beef, to: &response, at: 124) // Reserved2: not the attributes.
+
+        let opened = try SMB2Create.decodeOpenedFile(response)
+        XCTAssertEqual(opened.createAction, SMB2Create.createActionCreated)
+        XCTAssertEqual(opened.stat.size, 5000)
+        XCTAssertEqual(opened.stat.allocationSize, 8192)
+        XCTAssertEqual(opened.stat.attributes, 0x30)
+        XCTAssertTrue(opened.stat.isDirectory)
+        XCTAssertNil(opened.stat.reparseTag)
+        let base = try XCTUnwrap(opened.stat.creationTime)
+        XCTAssertEqual(opened.stat.lastAccessTime?.timeIntervalSince(base), 1)
+        XCTAssertEqual(opened.stat.modifiedTime?.timeIntervalSince(base), 2)
+        XCTAssertEqual(opened.stat.changeTime?.timeIntervalSince(base), 3)
+    }
+
     func testReadRequestUsesOffsetLengthFileIdAndOneByteBuffer() throws {
         let fileId = (0..<16).map(UInt8.init)
         let request = try SMB2Read.encodeRequest(

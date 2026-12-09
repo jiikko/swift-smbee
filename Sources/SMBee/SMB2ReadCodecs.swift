@@ -310,12 +310,18 @@ enum SMB2Create {
     /// CreateAction (MS-SMB2 2.2.14) when the CREATE made a new file (FILE_SUPERSEDED 0 / FILE_OPENED 1 / FILE_CREATED 2 / FILE_OVERWRITTEN 3).
     static let createActionCreated: UInt32 = 2
 
-    static func decodeOpenedFile(_ bytes: [UInt8]) throws -> (fileId: [UInt8], createAction: UInt32) {
+    /// The CREATE response (MS-SMB2 2.2.14) carries, from byte 8, the same times, sizes and attributes as
+    /// FILE_NETWORK_OPEN_INFORMATION. The stat has no reparse tag: the response does not carry one.
+    static func decodeOpenedFile(_ bytes: [UInt8]) throws -> (fileId: [UInt8], createAction: UInt32, stat: SMBFileStat) {
         let header = try SMB2Header.decode(bytes)
         try SMBErrorMapper.throwIfFailure(status: header.status, operation: "CREATE")
         let offset = responseFileIdOffset
         guard bytes.count >= offset + 16 else { throw SMBCodecError.truncated }
-        return (Array(bytes[offset..<offset + 16]), readUInt32LE(bytes, at: SMB2Header.encodedSize + 4))
+        return (
+            Array(bytes[offset..<offset + 16]),
+            readUInt32LE(bytes, at: SMB2Header.encodedSize + 4),
+            SMB2QueryInfo.networkOpenStat(bytes, at: SMB2Header.encodedSize + 8)
+        )
     }
 }
 
@@ -561,20 +567,21 @@ enum SMB2QueryInfo {
     static func decodeNetworkOpenInformation(_ bytes: [UInt8]) throws -> SMBFileStat {
         let data = try decodeOutputBuffer(bytes)
         guard data.count >= 56 else { throw SMBCodecError.truncated }
-        // FILE_NETWORK_OPEN_INFORMATION (MS-FSCC 2.4.65):
-        //   CreationTime 0 / LastAccessTime 8 / LastWriteTime 16 / ChangeTime 24 /
-        //   AllocationSize 32 / EndOfFile 40 / FileAttributes 48 / Reserved 52.
-        // 旧実装は LastAccess/LastWrite/ChangeTime を 8 byte ずらして読み、FileAttributes を
-        // Reserved (offset 52) から読んでいたため isDirectory が常に false だった
-        // (size = EndOfFile 40 だけ偶然正しい)。directory stat の isDirectory が効かない
-        // 原因だったので正しい offset に修正する。
-        let creationTime = readUInt64LE(data, at: 0)
-        let lastAccessTime = readUInt64LE(data, at: 8)
-        let lastWriteTime = readUInt64LE(data, at: 16)
-        let changeTime = readUInt64LE(data, at: 24)
-        let allocationSize = readUInt64LE(data, at: 32)
-        let endOfFile = readUInt64LE(data, at: 40)
-        let attributes = readUInt32LE(data, at: 48)
+        return networkOpenStat(data, at: 0)
+    }
+
+    /// FILE_NETWORK_OPEN_INFORMATION (MS-FSCC 2.4.65) from `base`: CreationTime 0 / LastAccessTime 8 / LastWriteTime 16 /
+    /// ChangeTime 24 / AllocationSize 32 / EndOfFile 40 / FileAttributes 48. The caller checks that 52 bytes are there.
+    /// 旧実装は LastAccess/LastWrite/ChangeTime を 8 byte ずらして読み、FileAttributes を Reserved (offset 52) から
+    /// 読んでいたため isDirectory が常に false だった (size = EndOfFile 40 だけ偶然正しい)。
+    static func networkOpenStat(_ data: [UInt8], at base: Int) -> SMBFileStat {
+        let creationTime = readUInt64LE(data, at: base)
+        let lastAccessTime = readUInt64LE(data, at: base + 8)
+        let lastWriteTime = readUInt64LE(data, at: base + 16)
+        let changeTime = readUInt64LE(data, at: base + 24)
+        let allocationSize = readUInt64LE(data, at: base + 32)
+        let endOfFile = readUInt64LE(data, at: base + 40)
+        let attributes = readUInt32LE(data, at: base + 48)
         return SMBFileStat(
             size: endOfFile,
             modifiedTime: filetimeToDate(lastWriteTime),

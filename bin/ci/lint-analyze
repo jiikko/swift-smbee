@@ -38,9 +38,8 @@ for module in SMBee smbcli SMBeeTests; do
 done
 
 # `swift build -v` は swiftc の呼び出しにも -v を付ける。analyze はその引数を SourceKit に渡すので、要求のたびに
-# driver が verbose で走る (CI の 29.1 分の run で `Apple Swift version` が約 20 万行)。手元の製品の target 56 ファイルで、
-# -v ありは 15 分で収集が 16 ファイル目まで、-v を外した写しは全部を 184 秒で終えた (issue 235)。
-# build のログは verbose のまま残し、analyze には -v を外した写しを渡す。
+# driver がバージョンの行を出し、job のログが約 20 万行になっていた。build のログは verbose のまま残し、analyze には
+# -v を外した写しを渡す。外しても job の所要は縮まなかった (issue 235。所要の対策はまだ無い)。
 analyze_log="$scratch/compile-for-analyze.log"
 sed -E 's/ -v( |$)/ \1/g' "$log" > "$analyze_log"
 echo "lint-analyze: removed -v from $(grep -cE -- ' -v( |$)' "$log" || true) compiler log lines"

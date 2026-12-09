@@ -83,5 +83,8 @@ ci の監査 (2026-12-05。forge Minimum+。3 体 + クロスレビュー) の�
   - 同じログの swiftc の行から ` -v ` を外すと、全部 (56 ファイル) を 184 秒で終え、`Apple Swift version` は 0 行。違反は 190 件 (テストの target が無いので出る unused_declaration。前に既定の build system のログ (-v なし) で測った数と同じ)。
   - CI の 208,152 行は、analyze が swiftc の引数の `-v` を SourceKit に渡し、要求のたびに driver がバージョンの行を出していた、で説明が付く。
 - [x] 案 a として `bin/ci/lint-analyze` で compile.log の swiftc の行から `-v` を外した写しを analyze に渡す (build は今と同じ `swift build -v`。`-v` を外すのは analyze が読む写しだけ)。
-- [ ] push の後、`swiftlint-analyze` の所要と違反の数 (0 件) を run で確かめ、ここに書く
-- [ ] 所要の見張り (job summary に所要を書く) は、上の効果を見てから決める
+- [x] push の後の run で確かめた (2026-12-09、run 48241925029、3b2bcec): 違反は 0 件のまま、`Apple Swift version` は 208,152 行 → 0 行 (job のログは約 1,300 行)。**所要は縮まなかった**: job は 29.0 分 (06:16:08〜06:45:09)。build 4 分 12 秒、`Collecting` は 4 分 37 秒 → 1 分 39 秒に縮んだが、`Analyzing` が 19 分 26 秒 → 22 分 07 秒に伸び、analyze の全体は約 24 分で前と同じ。1 run なので揺れ (同じ設定の run で 15〜26 分) と区別できないが、所要の原因が -v だという仮説は支えられなかった。
+  - 手元の A/B の差 (15 分たっても 16 ファイル対 184 秒) は CI で再現しなかった。手元の -v ありの run で何が遅かったかは調べていない (同じ時刻に SourceKitService が 1 つ常駐していた以外、条件の違いを控えていない)。
+  - 変更は戻さずに残した: ログを読める大きさにする効果があり、検出は変わらない。コメントから所要の主張を外した。
+- [ ] 所要の対策は未定 (ユーザー判断)。次に測るなら、遅いファイル (SMBClient.swift・SMBUnsentRequestActivationTests・SMBWireDiagnosticsTests) の 1 ファイルあたりの時間が何で決まるか (SourceKit の要求の数か、ファイルの大きさか) を、手元の製品の target の analyze で分けて測る。案 c (timeout を延ばす) は 29.0 分の run が続く今、赤の手前にいる事実は変わらない
+- [ ] 所要の見張り (job summary に所要を書く) は、対策と一緒に決める

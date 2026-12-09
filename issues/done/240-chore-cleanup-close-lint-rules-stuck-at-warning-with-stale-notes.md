@@ -15,7 +15,7 @@ lint-from-done の監査 (2026-12-05。forge Minimum+) の発見。3 体が同�
 
 - `no_fire_and_forget_session_close`: 注記「現存箇所はissues/040で追跡し、解消後にseverityをerrorへ上げる」、`severity: warning`。
 - `no_cancellable_cleanup_close`: 注記「現存箇所はissues/041で追跡し、解消後にseverityをerrorへ上げる」、`severity: warning`。
-- CI の strict lint は warning も落とすので、今も違反は CI で止まる。warning と error で変わるのは build tool plugin の側。手元の `swift build` で止まるかどうか ([238](../238-chore-no-local-entry-for-ci-strict-swiftlint.md)) と、依存する側の build。2 本の rule には `included` が無く、SMBee の target の plugin は依存する側 (obaket) の build でも走るので、error にすると、Sources に違反が入ったときに obaket の build も落ちる ([233](../233-chore-dependency-audit-low-findings-and-rejections.md) の記録 1)。今の Sources の違反は、どちらの形も 0 件。
+- CI の strict lint は warning も落とすので、今も違反は CI で止まる。warning と error で変わるのは build tool plugin の側。手元の `swift build` で止まるかどうか ([238](238-chore-no-local-entry-for-ci-strict-swiftlint.md)) と、依存する側の build。2 本の rule には `included` が無く、SMBee の target の plugin は依存する側 (obaket) の build でも走るので、error にすると、Sources に違反が入ったときに obaket の build も落ちる ([233](../233-chore-dependency-audit-low-findings-and-rejections.md) の記録 1)。今の Sources の違反は、どちらの形も 0 件。
 - done/040 と done/041 に決着の節は無く、severity を上げるかどうかは issue に記録されていない。[done/042](042-ci-swiftlint-does-not-lint-test-target.md) の受け入れ条件に「warning運用中custom ruleをerrorへ段階的に昇格する」がある。
 
 ### 2. 正規表現の取りこぼし

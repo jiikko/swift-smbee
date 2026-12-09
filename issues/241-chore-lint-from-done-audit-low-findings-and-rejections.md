@@ -12,7 +12,7 @@ lint-from-done の監査 (2026-12-05。forge Minimum+。swift-language-expert・
 
 | 統合の出力 | 行き先 |
 |---|---|
-| medium-1 strict lint の入口 | [238](238-chore-no-local-entry-for-ci-strict-swiftlint.md) |
+| medium-1 strict lint の入口 | [238](done/238-chore-no-local-entry-for-ci-strict-swiftlint.md) |
 | medium-2 custom rule の fixture | [239](done/239-test-swiftlint-custom-rules-have-no-fixture-tests.md) |
 | low-1 と medium-5、意見が割れた点 1 | [240](done/240-chore-cleanup-close-lint-rules-stuck-at-warning-with-stale-notes.md) |
 | medium-3、low-12 | 記録 1 |
@@ -126,3 +126,5 @@ lint-from-done の監査 (2026-12-05。forge Minimum+。swift-language-expert・
 - 記録 9 (2026-12-09): custom rule `no_direct_replace_item_at` を足した (`\breplaceItemAt\(`、Sources だけ、`SMBLocalTransferHelpers.swift` を除く、コメントと文字列は除く、error)。今の木の当たりは 0 件。[239](done/239-test-swiftlint-custom-rules-have-no-fixture-tests.md) の fixture に当たる行・当たらない行 (除外のファイル・Tests・コメント) を足し、regex を壊す変異と excluded を外す変異の両方で検査が赤になった。
 - 238・239・240 の対応は各 issue に書いた。この issue に残るのは、記録 1 の根の案 (一時 dir の helper)、記録 11 (done の本文の状態行。ユーザー判断)、記録 12 (NTLM の大文字化。実測待ち)
 - 2026-12-09: 239・240 で解消 (done)。記録 1 の根の案・記録 11・記録 12 で継続。
+
+- 2026-12-09: [238](done/238-chore-no-local-entry-for-ci-strict-swiftlint.md) は done (pre-push・make test には入れない)

@@ -21,7 +21,7 @@ general の監査 (2026-12-05。forge Minimum+。読んだ木は master の 2a67
 - `AGENTS.md` に無いもの: production の wire を変えたら smoke を回すという条件 (`CLAUDE.md` が「最重要」と書く節。`AGENTS.md` は `make smoke` が何を確かめるかだけを書く)、連続して push するなら verify は最後の tip に 1 回だけ (`grep -c 'cancel-in-progress\|last tip' AGENTS.md` が 0)、wire の変更は commit してから smoke、issue は `issues/*.md`、Docker は使わない、`make lint-analyze` を回す条件 (lint の語が 0 件)。
 - `CLAUDE.md` から届かないもの: gate のしきい値を緩めないことと、性能に関わる作業の報告の要件 (run の URL・20 ペアの中央値の比較) を作業の完了の条件にすること。`AGENTS.md` にだけある。統計の中身 (95% CI・再計算) は `CLAUDE.md` が正本としてリンクする `docs/agent-performance-verification.md` にあるので、届いている。
 - 発火条件: 片方のエージェントが、もう片方の文書にだけある手順を踏まない。例: Codex が中間の commit に verify を回し、後続の push に run を取り消される。
-- [238](../238-chore-no-local-entry-for-ci-strict-swiftlint.md) は lint の入口についてだけ、この 2 つのファイルに触れている。
+- [238](238-chore-no-local-entry-for-ci-strict-swiftlint.md) は lint の入口についてだけ、この 2 つのファイルに触れている。
 
 ### 2. DocC の解決できないリンク
 

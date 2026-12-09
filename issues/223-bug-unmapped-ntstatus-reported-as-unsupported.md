@@ -39,6 +39,20 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。3 体が独立に報告し�
 3. `.unsupported` の DocC に、今の意味 (表に無い status は全部ここに入る) を書く。どの案でも先に入れられる
 4. wire の error の写しを変えるので、`make test` に加えて `bin/e2e/smoke-all` を回す。実測した status を E2E のテストに足す (存在しない share に接続して、決めた error になること)
 
+## 実測 (2026-12-09)
+
+container の Samba (`bin/e2e/container-samba.sh` の smb302-encrypted-required、Samba 4.19.5-Ubuntu) に、手元の `smbcli` (222 の説明の文が入った木) で繋いだ。アカウントは `container exec` の `smbpasswd` / `pdbedit` で変え、測った後に戻して container を消した。
+
+| 状態 | 返った status | 今の写し | smbcli の exit |
+|---|---|---|---|
+| 存在しない share (`ls smb://smbee@…/typo-share`) | TREE_CONNECT: 0xC00000CC (STATUS_BAD_NETWORK_NAME) | `.unsupported` | 1 |
+| password の誤り | SESSION_SETUP: 0xC000006D | `.logonFailure` | 3 |
+| 無効にしたアカウント (`smbpasswd -d`) | SESSION_SETUP: 0xC0000072 (STATUS_ACCOUNT_DISABLED) | `.unsupported` | 1 |
+| ロックしたアカウント (policy「bad lockout attempt」= 2 で 3 回誤る) | SESSION_SETUP: 0xC0000234 (STATUS_ACCOUNT_LOCKED_OUT) | `.unsupported` | 1 |
+| 期限切れのアカウント・password | 測れなかった (この pdbedit に `--pwd-must-change-time` が無く、`-K 0` では接続が通った) | — | — |
+
+監査の見込み (MS-SMB2 からの読み) は、測った 3 つについて当たっていた。
+
 ## 関連
 
 - [181-chore-broken-code-audit-low-findings-and-rejections.md](181-chore-broken-code-audit-low-findings-and-rejections.md) の記録 11 (`STATUS_USER_SESSION_DELETED`・`NETWORK_SESSION_EXPIRED` が `.unsupported` になる) と記録 12 (SRVSVC の WERROR が `.unsupported` に入る): 同じ根。写し方を決めるときに一緒に扱う

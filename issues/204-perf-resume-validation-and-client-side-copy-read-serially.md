@@ -61,8 +61,12 @@ performance 監査 (forge Minimum+。2026-12-05) の発見。**効果は見積�
 
 ## 進捗
 
-- [ ] A を window に載せる (前後の実測つき)
-- [ ] B を見送るか決め、見送るならコメントを残す
-- [ ] callback を executor の外へ出す部品を 1 つにする
+- [x] A を window に載せる (2026-12-09): 照合を `SMBClient.streamRead` (`onChunkIsUserCallback: false`、`allowsShortRead: true`) に載せ、ローカルの読みと比較は `SMBUploadResumePrefixComparer` が `SMBLocalFileIO` の queue で行う (`Data.elementsEqual` で、`Array(local)` の写しは無い)。届いた量が `remoteSize` に足りないときと 1 byte でも違うときは、今までと同じ `invalidValue("remote upload resume prefix does not match local source")`
+  - テスト: `SMBReadPipelineTests.testUploadResumeComparesTheRemotePrefixWithPipelinedReads` (READ に 1 本も答えないうちに offset 0 と 1 MiB の 2 本が出る)。3 回続けて緑。直列の `readChunk` のループに戻す変異で赤 (2 本目の READ が出ない)。今までの照合のテスト (`SMBClientSessionTests` の再開・食い違い) は変えずに緑
+  - E2E: `SMBeeE2ETests.testUploadResumeComparesTheRemotePrefixAgainstRealServer` を足した (今まで upload の再開を実サーバで通すテストが無かった)。4 MiB + 17 byte のうち 3 MiB + 5 byte まで書いた後の再開で読み戻しが一致し、最後の 1 byte を変えた prefix では断る。smb302-encrypted-required で緑
+  - **前後の実測は無い**: Performance の計測は read_stream・write_stream だけで再開の照合を含まず、手元の container Samba は RTT が小さく直列と window の差が出ない。再提起・計測の trigger: RTT のある回線 (実 NAS・Tier 3) で大きいファイルの再開を測る機会
+  - 全体 1198 本 (skip 31) 失敗 0 (Linux container)、E2E 2 プロファイル 失敗 0、make lint rc=0、macOS の swift build rc=0
+- [x] B は見送り (2026-12-09、推奨どおり): `copyFileClientSide` の直近に、直列であること・見送った理由 (落ちる実サーバが未確認・READ と WRITE の window が同じ credit を取り合う)・再提起の条件 (落ちる実サーバの名前と転送の速さの実測) を書いた
+- [ ] callback を executor の外へ出す部品を 1 つにする: 一部済み (2026-12-09)。upload の source・download の sink に写されていた「queue + continuation」を `SMBLocalFileIO.run` に寄せ、照合もそれを使う。one-shot の download と `smbcli cat` が `onChunk` の中で同期に書く形は残る (125 で入口を寄せるときに載せる)
 - 2026-12-06: 159 で解消 (同じファイルへの copy を断る検査が入った)。この issue の順番の判断は 192 と残る。継続
 - 2026-12-06: 192 で解消 (同じ関数の開き方を `SMBUploadTarget` に寄せた。A を window に載せるときは 192 の後の形の上で測る)。継続

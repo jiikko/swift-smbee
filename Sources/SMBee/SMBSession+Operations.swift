@@ -80,6 +80,10 @@ extension SMBSession {
         }
     }
 
+    // One READ and one WRITE at a time, unlike the read and upload windows. Not moved onto them (issue 204): this runs
+    // only when the server refuses the server-side copy (`SMBServerSideCopyFallback.allowedStatuses`), no tested server
+    // does that, and a READ window and a WRITE window would compete for the same credits, which has to be shown not to
+    // stall at one credit first. Reconsider with the name of a server that takes this path and a measured transfer rate.
     private func copyFileClientSide(treeId: UInt32, sourceFileId: [UInt8], destinationFileId: [UInt8], size: UInt64) async throws {
         var offset: UInt64 = 0
         var remaining = size

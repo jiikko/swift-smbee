@@ -1368,21 +1368,22 @@ public actor SMBClientSession {
         )
         do {
             if remoteSize > 0 {
-                try handle.seek(toOffset: 0)
-                var compared: UInt64 = 0
-                while compared < remoteSize {
-                    let requested = min(remoteSize - compared, UInt64(Self.localWriteChunkLimit))
-                    let remote = try await session.readChunk(
-                        treeId: treeId,
-                        fileId: fileId,
-                        offset: compared,
-                        length: requested
-                    )
-                    let local = try handle.read(upToCount: remote.count) ?? Data()
-                    guard !remote.isEmpty, local.count == remote.count, Array(local) == remote else {
-                        throw SMBCodecError.invalidValue("remote upload resume prefix does not match local source")
-                    }
-                    compared += UInt64(remote.count)
+                let comparer = try SMBUploadResumePrefixComparer(handle: handle)
+                let readProgress = SMBReadStreamProgress()
+                try await SMBClient.streamRead(
+                    session: session,
+                    treeId: treeId,
+                    fileId: fileId,
+                    offset: 0,
+                    length: remoteSize,
+                    progress: readProgress,
+                    allowsShortRead: true,
+                    onChunkIsUserCallback: false
+                ) { remote in
+                    try await comparer.compare(remote)
+                }
+                guard readProgress.received == remoteSize else {
+                    throw SMBUploadResumePrefixComparer.mismatch
                 }
                 let verifiedSize = try await session.queryInfo(treeId: treeId, fileId: fileId).size
                 guard verifiedSize == remoteSize else {

@@ -79,13 +79,43 @@ struct SMBLocalFileSnapshot: Equatable {
     }
 }
 
+/// Runs blocking local file I/O off the session's serial executor, which the transfer callbacks run on (issue 204).
+enum SMBLocalFileIO {
+    private static let queue = DispatchQueue(label: "SMBee.local-file-io", attributes: .concurrent)
+
+    static func run<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                continuation.resume(with: Result { try body() })
+            }
+        }
+    }
+}
+
+/// Compares the bytes already on the server with the local file from its start, chunk by chunk in offset order, before an
+/// upload resumes after them. The caller hands the chunks over one at a time.
+final class SMBUploadResumePrefixComparer: @unchecked Sendable {
+    static let mismatch = SMBCodecError.invalidValue("remote upload resume prefix does not match local source")
+
+    private let handle: FileHandle
+
+    init(handle: FileHandle) throws {
+        self.handle = handle
+        try handle.seek(toOffset: 0)
+    }
+
+    func compare(_ remote: [UInt8]) async throws {
+        try await SMBLocalFileIO.run { [self] in
+            let local = try handle.read(upToCount: remote.count) ?? Data()
+            guard local.count == remote.count, local.elementsEqual(remote) else {
+                throw Self.mismatch
+            }
+        }
+    }
+}
+
 /// Serialized file-backed WRITE source. The transfer owner invokes `nextChunk` one at a time.
 final class SMBLocalUploadSource: @unchecked Sendable {
-    private static let fileIOQueue = DispatchQueue(
-        label: "SMBee.upload-file-io",
-        attributes: .concurrent
-    )
-
     let handle: FileHandle
     let totalBytes: UInt64
     let progress: SMBTransferProgressEmitter
@@ -99,26 +129,19 @@ final class SMBLocalUploadSource: @unchecked Sendable {
     }
 
     func nextChunk(maximumLength: Int) async throws -> [UInt8] {
-        try await withCheckedThrowingContinuation { continuation in
-            Self.fileIOQueue.async { [self] in
-                do {
-                    let remaining = totalBytes - bytesTransferred
-                    guard remaining > 0 else {
-                        continuation.resume(returning: [])
-                        return
-                    }
-                    let length = min(maximumLength, SMBClientSession.localWriteChunkLimit, Int(clamping: remaining))
-                    let data = try handle.read(upToCount: length) ?? Data()
-                    guard !data.isEmpty else {
-                        throw SMBCodecError.invalidValue("local source file ended before its initial size")
-                    }
-                    bytesTransferred += UInt64(data.count)
-                    progress.emit(bytesTransferred: bytesTransferred)
-                    continuation.resume(returning: Array(data))
-                } catch {
-                    continuation.resume(throwing: error)
-                }
+        try await SMBLocalFileIO.run { [self] in
+            let remaining = totalBytes - bytesTransferred
+            guard remaining > 0 else {
+                return []
             }
+            let length = min(maximumLength, SMBClientSession.localWriteChunkLimit, Int(clamping: remaining))
+            let data = try handle.read(upToCount: length) ?? Data()
+            guard !data.isEmpty else {
+                throw SMBCodecError.invalidValue("local source file ended before its initial size")
+            }
+            bytesTransferred += UInt64(data.count)
+            progress.emit(bytesTransferred: bytesTransferred)
+            return Array(data)
         }
     }
 }
@@ -717,11 +740,6 @@ final class SMBReadAccumulator: @unchecked Sendable {
 }
 
 final class SMBDownloadSink: @unchecked Sendable {
-    private static let fileIOQueue = DispatchQueue(
-        label: "SMBee.download-file-io",
-        attributes: .concurrent
-    )
-
     let handle: FileHandle
 
     init(handle: FileHandle) {
@@ -729,15 +747,8 @@ final class SMBDownloadSink: @unchecked Sendable {
     }
 
     func write(_ chunk: [UInt8]) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            Self.fileIOQueue.async { [self] in
-                do {
-                    try handle.write(contentsOf: Data(chunk))
-                    continuation.resume()
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
+        try await SMBLocalFileIO.run { [self] in
+            try handle.write(contentsOf: Data(chunk))
         }
     }
 }

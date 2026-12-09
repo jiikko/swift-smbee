@@ -975,6 +975,33 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         }
     }
 
+    /// The comparison of the bytes already uploaded runs on the READ window: a second READ goes out before the first is
+    /// answered (issue 204).
+    func testUploadResumeComparesTheRemotePrefixWithPipelinedReads() async throws {
+        let remoteSize = UInt64(chunkSize * 3)
+        let transport = SMBReadPipelineScriptTransport()
+        let session = makeSession(transport: transport, credits: 81)
+        let client = SMBClientSession(session: session, treeId: 1)
+        let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-resume-\(UUID().uuidString)")
+        try Data(count: chunkSize * 4).write(to: fileURL)
+        defer {
+            transport.failConnection()
+            try? FileManager.default.removeItem(at: fileURL)
+        }
+
+        let upload = Task { try await client.upload(path: "file.bin", fileURL: fileURL, overwrite: false, resume: true) }
+        try await waitForCommand(transport, SMB2Commands.create, label: "resume CREATE")
+        try transport.completeCreate()
+        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 1)
+        try await waitForCommand(transport, SMB2Commands.queryInfo, label: "resume QUERY_INFO")
+        try transport.completeQueryInfo(fileSize: remoteSize)
+        try await waitForReadCount(transport, 2)
+
+        XCTAssertEqual(transport.readRequests.prefix(2).map(\.offset), [0, UInt64(chunkSize)])
+        transport.failConnection()
+        _ = await upload.result
+    }
+
     func testClientSessionReadUsesFourPipelinedReadsAndReturnsOffsetOrderedBytes() async throws {
         let testChunkSize = chunkSize
         let totalSize = testChunkSize * 5

@@ -76,6 +76,12 @@ ci の監査 (2026-12-05。forge Minimum+。3 体 + クロスレビュー) の�
 
 ## 進捗
 
-- [ ] 所要の内訳を手元と CI で測る
-- [ ] 間の run の所要を取り、伸びた時期を特定する
-- [ ] 案を決める (ユーザー判断)
+- [x] 所要の内訳を CI で測る (2026-12-09、run 47598869498・29.1 分): job の開始から analyze の開始まで 4 分 49 秒、最初の `Analyzing` の前の `Collecting` に 4 分 37 秒、144 ファイルの analyze に 19 分 26 秒。遅いファイルは SMBClient.swift 93 秒、SMBUnsentRequestActivationTests 59 秒、SMBWireDiagnosticsTests 51 秒、SMBeeTestSupport 43 秒、SMBReadPipelineTests 41 秒。ログには `Apple Swift version` の行が 208,152 行あった。
+- [x] 間の run の所要を取り、伸びた時期を特定する (104 run): 9/25〜10/4 は 8〜12 分、10/6〜10/14 に 17〜20 分へ伸び、その後は 15〜26 分。Swift のファイル数と行数 (b809c9b 69 ファイル 51.6k 行 → 643c50b 87・79.3k → HEAD 157・98.7k) の増え方と所要は比例していない。
+- [x] 原因の候補を手元で測る (2026-12-09、この Mac・CommandLineTools の Swift 6.4、製品の target だけ (56 ファイル) の `swift build -v --build-system native` のログ):
+  - `-v` が付いたままのログを analyze に渡すと、15 分たっても `Collecting` が 16 ファイル目までで、止めた (`Apple Swift version` が 1,017 行)。
+  - 同じログの swiftc の行から ` -v ` を外すと、全部 (56 ファイル) を 184 秒で終え、`Apple Swift version` は 0 行。違反は 190 件 (テストの target が無いので出る unused_declaration。前に既定の build system のログ (-v なし) で測った数と同じ)。
+  - CI の 208,152 行は、analyze が swiftc の引数の `-v` を SourceKit に渡し、要求のたびに driver がバージョンの行を出していた、で説明が付く。
+- [x] 案 a として `bin/ci/lint-analyze` で compile.log の swiftc の行から `-v` を外した写しを analyze に渡す (build は今と同じ `swift build -v`。`-v` を外すのは analyze が読む写しだけ)。
+- [ ] push の後、`swiftlint-analyze` の所要と違反の数 (0 件) を run で確かめ、ここに書く
+- [ ] 所要の見張り (job summary に所要を書く) は、上の効果を見てから決める

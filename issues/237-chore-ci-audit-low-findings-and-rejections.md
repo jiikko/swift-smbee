@@ -89,3 +89,4 @@ ci の監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture
 ## 進捗
 
 - [x] 記録を残す
+- 2026-12-09: 起票した 234・235・236 に着手した (236 は案 a を入れた。234 は reference の worktree へ .build を写す形を入れ、効果は run で測る。235 は analyze が読むログから `-v` を外した)。記録 6 は 234 の後も残る (reference の build の量が減るだけで、build を測定の外へ出してはいない)。記録 1〜5 は再提起の条件を待つ。

@@ -37,6 +37,14 @@ for module in SMBee smbcli SMBeeTests; do
   fi
 done
 
+# `swift build -v` (native build system) also passes -v to every swiftc invocation. analyze hands those arguments to
+# SourceKit, which then runs the driver verbosely for every request: the CI log had about 208,000 `Apple Swift version`
+# lines, and on this repository's 56 product files the analyze with -v had collected only 16 files after 15 minutes
+# while the same log without -v finished the whole run (issue 235). Analyze a copy of the log with the flag removed.
+analyze_log="$scratch/compile-for-analyze.log"
+sed -E 's/ -v( |$)/ \1/g' "$log" > "$analyze_log"
+echo "lint-analyze: removed -v from $(grep -cE -- ' -v( |$)' "$log" || true) compiler log lines"
+
 echo "lint-analyze: swiftlint analyze --strict"
 swift package plugin --allow-writing-to-package-directory swiftlint -- \
-  analyze --strict --compiler-log-path "$log" "$@"
+  analyze --strict --compiler-log-path "$analyze_log" "$@"

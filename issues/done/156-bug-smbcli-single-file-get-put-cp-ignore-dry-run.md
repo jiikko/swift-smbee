@@ -70,4 +70,4 @@ Linux container の unit と SwiftLint strict は緑。smbcli だけの変更な
 レビュー (opus の敵対的レビュー) の扱い:
 - 採った: P2 (断りの文が `CommandError` の dump で出る → 2 本目の commit)、P3 (`--verify` との併用を get でしか見ていない → 3 つとも見る形に)、
   P3 (`printError` の文がテストされていない → `cliErrorText`)
-- 採らなかった: エラーに Usage が付かない点。これは [221](../221-bug-smbcli-argument-errors-print-commanderror-dump-without-usage.md) の残り (221 に書いた)
+- 採らなかった: エラーに Usage が付かない点。これは [221](221-bug-smbcli-argument-errors-print-commanderror-dump-without-usage.md) の残り (221 に書いた)

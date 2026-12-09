@@ -19,7 +19,7 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。3 体のうち 2 体が Argu
 | `smbcli get --json` | 2 | `{"category":"usage","error":"CommandError(commandStack: …)","exitCode":2,"ok":false}` |
 | `smbcli ls smb://127.0.0.1/s --operation-timeout 0` | 2 | `Error: CommandError(commandStack: [smbcli.SMBCLI, smbcli.List], parserError: ArgumentParser.ParserError.userValidationError(timeout values must be finite, greater than zero, and at most 7 days))` |
 
-3 行目は `TransportOptions.validate` の範囲の検査で、文の本体は入っているが型の中身に包まれている (どの option が範囲外かも言わない。[229](229-chore-ux-audit-low-findings-and-rejections.md) の記録 3)。
+3 行目は `TransportOptions.validate` の範囲の検査で、文の本体は入っているが型の中身に包まれている (どの option が範囲外かも言わない。[229](../229-chore-ux-audit-low-findings-and-rejections.md) の記録 3)。
 
 ### 該当箇所
 
@@ -33,16 +33,16 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。3 体のうち 2 体が Argu
 
 ## 対応方針
 
-1. 解析の失敗 (`CommandError`) のとき、text では `SMBCLI.fullMessage(for:)` (誤りの文と Usage) を stderr に出す。JSON のときは error の欄に `SMBCLI.message(for:)` を入れる。`.validationFailure` の枝の全部を対象にしない: `run()` から投げた素の `ValidationError` (照合の不一致・`local file size unavailable`・`setacl requires …` など) も ArgumentParser は `.validationFailure` に数えるので、枝の全部に Usage を付けると、引数の誤りでない失敗にも Usage が出る。[224](224-bug-smbcli-url-errors-exit-1-and-verify-mismatch-exits-2.md) の B を先に直すか、`CommandError` だけを対象にする。出力の形を、直す前に実物で採る (ArgumentParser が返す文が何行で、Usage と help の案内をどこまで含むか)
+1. 解析の失敗 (`CommandError`) のとき、text では `SMBCLI.fullMessage(for:)` (誤りの文と Usage) を stderr に出す。JSON のときは error の欄に `SMBCLI.message(for:)` を入れる。`.validationFailure` の枝の全部を対象にしない: `run()` から投げた素の `ValidationError` (照合の不一致・`local file size unavailable`・`setacl requires …` など) も ArgumentParser は `.validationFailure` に数えるので、枝の全部に Usage を付けると、引数の誤りでない失敗にも Usage が出る。[224](../224-bug-smbcli-url-errors-exit-1-and-verify-mismatch-exits-2.md) の B を先に直すか、`CommandError` だけを対象にする。出力の形を、直す前に実物で採る (ArgumentParser が返す文が何行で、Usage と help の案内をどこまで含むか)
 2. `--json` かどうかは、解析できたコマンドの値から取る。解析に失敗したとき (コマンドの値が無い) に text で出す案は、`docs/smbcli-json.md` の冒頭の契約 (「`--json` を付けると、error は stderr に JSON の object で出る」) を書き換える変更になる (JSON を読む script は、引数を誤ったとき text を受け取る。同じ文書が求める形のテストと smoke の更新も対象)。ユーザー判断が要る。契約を変えないなら、argv を読む関数を 1 つに分け、位置引数の値を数えない形にする
-3. error から (終了コード・text・JSON) を決める部分を、`Foundation.exit` を呼ばない関数に分け、`SMBCLI.parseAsRoot` が投げた error を渡すテストを置く: 出力が `CommandError(` を含まず、`Usage:` を含むこと。[224](224-bug-smbcli-url-errors-exit-1-and-verify-mismatch-exits-2.md) の分類の関数と同じ関数にする
+3. error から (終了コード・text・JSON) を決める部分を、`Foundation.exit` を呼ばない関数に分け、`SMBCLI.parseAsRoot` が投げた error を渡すテストを置く: 出力が `CommandError(` を含まず、`Usage:` を含むこと。[224](../224-bug-smbcli-url-errors-exit-1-and-verify-mismatch-exits-2.md) の分類の関数と同じ関数にする
 4. `Sources/smbcli` だけの変更で wire は変わらないので、smoke は不要。`make test` を回す。smoke の script が usage の誤りの stderr を読んでいないかを、直す前に `bin/` と `test/` で grep する
 
 ## 関連
 
-- [224-bug-smbcli-url-errors-exit-1-and-verify-mismatch-exits-2.md](224-bug-smbcli-url-errors-exit-1-and-verify-mismatch-exits-2.md): 同じ `exit(with:)` の分類
-- [139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md): (code, category) を決める関数
-- [229-chore-ux-audit-low-findings-and-rejections.md](229-chore-ux-audit-low-findings-and-rejections.md)
+- [224-bug-smbcli-url-errors-exit-1-and-verify-mismatch-exits-2.md](../224-bug-smbcli-url-errors-exit-1-and-verify-mismatch-exits-2.md): 同じ `exit(with:)` の分類
+- [139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md): (code, category) を決める関数
+- [229-chore-ux-audit-low-findings-and-rejections.md](../229-chore-ux-audit-low-findings-and-rejections.md)
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 

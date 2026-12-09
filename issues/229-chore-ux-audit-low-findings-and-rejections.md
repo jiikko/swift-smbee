@@ -10,7 +10,7 @@ ux 監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture-re
 
 | 統合の出力 | 行き先 |
 |---|---|
-| high-1 (CommandError の表示)・low-9 (argv の `--json`)・medium-11 の argv の部分・割れた点 2 | [221](221-bug-smbcli-argument-errors-print-commanderror-dump-without-usage.md) |
+| high-1 (CommandError の表示)・low-9 (argv の `--json`)・medium-11 の argv の部分・割れた点 2 | [221](done/221-bug-smbcli-argument-errors-print-commanderror-dump-without-usage.md) |
 | high-2 (error の説明)・割れた点 1・2・6 | [222](222-ux-public-errors-have-no-readable-description.md) |
 | medium-1 (表に無い status)・割れた点 4 | [223](223-bug-unmapped-ntstatus-reported-as-unsupported.md) |
 | medium-2 (URL の誤り)・medium-3 (`--verify`)・medium-10 (分類が散っている)・low-10 (表示のテストが無い)・割れた点 5 | [224](224-bug-smbcli-url-errors-exit-1-and-verify-mismatch-exits-2.md) |
@@ -92,3 +92,5 @@ ux 監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture-re
 - 2026-12-06: 173 は done (smbcli の Ctrl-C で転送を取り消し、一時ファイルを片付けて SIGINT で終わる)。この issue の残りは継続
 - 2026-12-06: medium-5 (上書きの向きと名前) は 226 で解消
 - 191 で解消 (2026-12-06): errno を捨てる件。接続の失敗は `SMBConnectFailure` (reason と errno の `attempts`) を持つ。smbcli の文は `connect failed (refused): connect: 61` の形になる
+
+- 2026-12-09: 221 は done。終了コードと stderr の文は `cliFailureReport(_:jsonOutput:showsUsage:)` (`Sources/smbcli/SMBCLI.swift`) が決める (継続)。

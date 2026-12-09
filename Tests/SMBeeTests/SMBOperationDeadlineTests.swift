@@ -34,10 +34,9 @@ final class SMBOperationDeadlineTests: SMBeeTestCase {
     func testClientSessionStreamDeadlineWaitsForCloseCompletion() async throws {
         let fileId = deadlineFileId
         let transport = try makeDeadlineTransport([
-            deadlineCreateResponse(fileId: fileId, messageId: 0),
-            deadlineQueryInfoResponse(size: 4, messageId: 1),
-            deadlineReadResponse(Array("data".utf8), messageId: 2),
-            deadlineStatusResponse(command: SMB2Commands.close, messageId: 3)
+            deadlineCreateResponse(fileId: fileId, messageId: 0, size: 4),
+            deadlineReadResponse(Array("data".utf8), messageId: 1),
+            deadlineStatusResponse(command: SMB2Commands.close, messageId: 2)
         ])
         let session = SMBSession(
             host: "server",
@@ -129,10 +128,9 @@ final class SMBOperationDeadlineTests: SMBeeTestCase {
         let destination = directory.appendingPathComponent("download.bin")
         let fileId = deadlineFileId
         let transport = try makeDeadlineTransport([
-            deadlineCreateResponse(fileId: fileId, messageId: 0),
-            deadlineQueryInfoResponse(size: 4, messageId: 1),
-            deadlineReadResponse(Array("data".utf8), messageId: 2),
-            deadlineStatusResponse(command: SMB2Commands.close, messageId: 3)
+            deadlineCreateResponse(fileId: fileId, messageId: 0, size: 4),
+            deadlineReadResponse(Array("data".utf8), messageId: 1),
+            deadlineStatusResponse(command: SMB2Commands.close, messageId: 2)
         ])
         let session = SMBSession(host: "server", port: 445, credential: .anonymous, transport: transport)
         let client = SMBClientSession(session: session, treeId: deadlineTreeId)
@@ -188,10 +186,9 @@ final class SMBOperationDeadlineTests: SMBeeTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let transport = try makeDeadlineTransport([
-            deadlineCreateResponse(fileId: deadlineFileId, messageId: 0),
-            deadlineQueryInfoResponse(size: 4, messageId: 1),
-            deadlineReadResponse(Array("data".utf8), messageId: 2),
-            deadlineStatusResponse(command: SMB2Commands.close, messageId: 3)
+            deadlineCreateResponse(fileId: deadlineFileId, messageId: 0, size: 4),
+            deadlineReadResponse(Array("data".utf8), messageId: 1),
+            deadlineStatusResponse(command: SMB2Commands.close, messageId: 2)
         ])
         let session = SMBSession(host: "server", port: 445, credential: .anonymous, transport: transport)
         let client = SMBClientSession(session: session, treeId: deadlineTreeId)
@@ -717,34 +714,17 @@ private func makeDeadlineTransport(_ packets: [[UInt8]]) throws -> SMBDeadlineTr
 private func makeResumeTransport(readBytes: [UInt8], fileSize: UInt64 = 11) throws -> SMBDeadlineTransport {
     let sessionPackets = try SMBIssue102WireFixtures.anonymousSessionResponses()
     let fileOperations = [
-        try deadlineCreateResponse(fileId: deadlineFileId, messageId: 4),
-        try deadlineQueryInfoResponse(size: fileSize, messageId: 5),
-        try deadlineReadResponse(readBytes, messageId: 6),
-        try deadlineStatusResponse(command: SMB2Commands.close, messageId: 7, sessionId: 0x1122_3344_5566_7788),
-        try deadlineStatusResponse(command: SMB2Commands.treeDisconnect, messageId: 8, sessionId: 0x1122_3344_5566_7788),
-        try SMB2Header(command: SMB2Commands.logoff, messageId: 9, sessionId: 0x1122_3344_5566_7788).encode()
+        try deadlineCreateResponse(fileId: deadlineFileId, messageId: 4, size: fileSize),
+        try deadlineReadResponse(readBytes, messageId: 5),
+        try deadlineStatusResponse(command: SMB2Commands.close, messageId: 6, sessionId: 0x1122_3344_5566_7788),
+        try deadlineStatusResponse(command: SMB2Commands.treeDisconnect, messageId: 7, sessionId: 0x1122_3344_5566_7788),
+        try SMB2Header(command: SMB2Commands.logoff, messageId: 8, sessionId: 0x1122_3344_5566_7788).encode()
     ]
     return SMBDeadlineTransport(inbound: try SMBIssue102WireFixtures.framed(sessionPackets + fileOperations))
 }
 
-private func deadlineCreateResponse(fileId: [UInt8], messageId: UInt64) throws -> [UInt8] {
-    var response = try SMB2Header(command: SMB2Commands.create, messageId: messageId, treeId: deadlineTreeId).encode()
-    response.append(contentsOf: Array(repeating: UInt8(0), count: 88))
-    writeUInt16LE(89, to: &response, at: 64)
-    response.replaceSubrange(128..<144, with: fileId)
-    return response
-}
-
-private func deadlineQueryInfoResponse(size: UInt64, messageId: UInt64) throws -> [UInt8] {
-    var payload = Array(repeating: UInt8(0), count: 56)
-    writeUInt64LE(size, to: &payload, at: 40)
-    var response = try SMB2Header(command: SMB2Commands.queryInfo, messageId: messageId, treeId: deadlineTreeId).encode()
-    response.append(contentsOf: Array(repeating: UInt8(0), count: 8))
-    writeUInt16LE(9, to: &response, at: 64)
-    writeUInt16LE(72, to: &response, at: 66)
-    writeUInt32LE(UInt32(payload.count), to: &response, at: 68)
-    response.append(contentsOf: payload)
-    return response
+private func deadlineCreateResponse(fileId: [UInt8], messageId: UInt64, size: UInt64 = 0) throws -> [UInt8] {
+    try makeSMB2CreateResponse(fileId: fileId, messageId: messageId, treeId: deadlineTreeId, size: size)
 }
 
 private func deadlineReadResponse(_ payload: [UInt8], messageId: UInt64) throws -> [UInt8] {

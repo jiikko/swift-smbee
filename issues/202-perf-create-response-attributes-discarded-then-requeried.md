@@ -68,6 +68,14 @@ create が FileId と `SMBFileStat` の両方を返す形にするか、3 の形
   - 実測 (Samba、smb302-encrypted-required・smb311-signing-required): 70001 byte のファイル・空のファイル・ディレクトリのどれも、大きさ・AllocationSize・属性・時刻 3 つが一致した (lastAccessTime も出力上は同じ値)。macOS SMBX・Windows は測っていない
   - 実測 (smb422-reparse、Samba 4.22 / debian:13-slim): symlink の reparse point も、tag を除いて一致した。CREATE の応答の属性に reparse の bit (0x400) が立つ (属性 1056 = 0x420)。tag は QUERY_INFO の FileAttributeTagInformation でしか取れない。E2E `SMBReparsePointE2ETests.testCreateResponseOfAReparsePointReportsTheSameStatAsQueryInfo`
   - codec の unit `testCreateResponseDecodesTheStatFieldsBeforeTheFileId`: 読む位置を 8 byte ずらす変異で赤
-- [ ] fake の CREATE の応答を 1 つに寄せる
-- [ ] codec と呼び出し側
-- [ ] 関門の契約の書き換えと、前後の実測
+- [x] fake の CREATE の応答を 1 つに寄せる (2026-12-09): `SMBeeTestSupport.swift` の自由関数 `makeSMB2CreateResponse(fileId:messageId:treeId:sessionId:credits:createAction:size:attributes:)` が EndofFile (応答の 112 byte 目) と属性 (120 byte 目) を書く。protocol の `smb2CreateResponse` と、関門の `SMBeePerformanceRegressionTests` (private の写しを消した)・`SMBOperationDeadlineTests` の `deadlineCreateResponse` はこれを呼ぶ。
+  `SMBClientCloseReconnectTestSupport.swift` の 3 か所 (`createResponse(for:fileSize:)`・`respondToCreate(_:credits:fileSize:)`) は大きさを書くようにしたが、header の credits・FileId の作り方が違うので関数は寄せていない。`SMBChangeNotifyReceiveTimeoutTests`・`SMBRequestCodecTests` は大きさを読まない経路なので 0 埋めのまま
+  - fixture の書き換え: CREATE の直後の `smb2QueryInfoResponse(size:)` を CREATE の `size:` に畳み、後ろの messageId を 1 つずつ詰めた (48 か所・8 ファイル)。command の列・`requests[i]` の添字・件数の assert も同じだけ詰めた
+- [x] codec と呼び出し側 (2026-12-09): `SMBOpenedHandle` (FileId と CREATE の応答の stat) を `SMBSession.openHandle(treeId:request:)`・`openForMetadata(treeId:path:)` が返す。stat (`stat(treeId:path:)`。one-shot・tree・client session の 3 つの入口が呼ぶ)・read・`withReadStream`・copy のコピー元・upload の再開の `remoteSize` が、CREATE の応答の大きさを使い QUERY_INFO を打たない。
+  reparse point (属性の 0x400) だけ `completedStat` が FileAttributeTagInformation を 1 回打って tag を足す。書いた後の取り直し (copy の後の検証・upload の再開の `verifiedSize`) は QUERY_INFO のまま
+  - 消したテスト: `SMBClientSessionTests.testClientSessionUploadResumeClosesTheHandleWhenQueryInfoFails`。upload の再開は CREATE の後に QUERY_INFO を打たなくなり、「QUERY_INFO が失敗したら handle を閉じる」経路が無くなった (失敗の後の CLOSE は `verifiedSize` の側の既存の経路が持つ)
+  - unit `SMBSessionOperationTests.testStatOfAFileSendsOnlyCreateAndClose`・`testStatOfAReparsePointQueriesOnlyItsTag`。変異: stat が QUERY_INFO で大きさを取り直す → 2 本とも赤。tag の QUERY_INFO を打たない → reparse の 1 本が赤
+- [x] 関門の契約の書き換え (2026-12-09): `testPrefixReadUsesThreeCommandsAndExistingReadUsesFour` → `testPrefixReadAndExistingReadEachUseThreeCommands` (read の QUERY_INFO 1 → 0)、`testRangedReadStreamSkipsQueryInfoWhenSizeIsKnown` → `testRangedReadStreamUsesThreeCommandsWithOrWithoutKnownSize` (大きさを渡さない ranged read も QUERY_INFO 0)、`testReadStreamingUsesExpectedReadCommandChunkAndByteCounts` は CREATE の応答に大きさを入れた。
+  変異: read が QUERY_INFO で大きさを取り直す → 関門の 4 本が赤
+  - 検査: Linux の unit 全 1203 本 (`--parallel`、E2E を除く) 緑。`make lint` 緑。macOS の `swift build` 緑 (この Mac の CommandLineTools には XCTest が無く、テストの build は Linux だけ)
+- [ ] 前後の実測: 往復の数は unit が固定した (ファイルの stat 3 → 2・read 4 → 3)。時間の効果は未実測。push の後の Performance の job (同じ runner で今の commit と前の master を 20 ペア交互に測る) の結果をここに書く

@@ -627,7 +627,7 @@ final class SMBStaticReadRetryScriptTransport: SMBContinuationScriptTransport, @
 
         switch header.command {
         case SMB2Commands.create:
-            try enqueue(Self.createResponse(for: header))
+            try enqueue(Self.createResponse(for: header, fileSize: fileSize))
         case SMB2Commands.queryInfo:
             try enqueue(Self.queryInfoResponse(for: header, fileSize: fileSize))
         case SMB2Commands.read:
@@ -681,7 +681,7 @@ final class SMBStaticReadRetryScriptTransport: SMBContinuationScriptTransport, @
         waiters.forEach { $0.resume(returning: request) }
     }
 
-    fileprivate static func createResponse(for request: SMB2Header) throws -> [UInt8] {
+    fileprivate static func createResponse(for request: SMB2Header, fileSize: UInt64 = 0) throws -> [UInt8] {
         var response = try SMB2Header(
             command: SMB2Commands.create,
             credits: 16,
@@ -691,6 +691,7 @@ final class SMBStaticReadRetryScriptTransport: SMBContinuationScriptTransport, @
         ).encode()
         response.append(contentsOf: Array(repeating: 0, count: 88))
         writeUInt16LE(89, to: &response, at: 64)
+        writeUInt64LE(fileSize, to: &response, at: 112)
         response.replaceSubrange(128..<144, with: Array(repeating: 0x55, count: 16))
         return response
     }
@@ -956,6 +957,8 @@ class SMBContinuationScriptTransport: SMBTransport, @unchecked Sendable {
 }
 
 class SMBContinuationWatchTransport: SMBContinuationScriptTransport, @unchecked Sendable {
+    /// The EndofFile of a CREATE response that names no size: the size the client reads for a stat or a read (issue 202).
+    var createFileSize: UInt64 = 0
     private let watchLock = NSLock()
     private let autoRespondChangeNotify: Bool
     private let holdCloseResponses: Bool
@@ -1022,7 +1025,7 @@ class SMBContinuationWatchTransport: SMBContinuationScriptTransport, @unchecked 
         watchLock.withLock { afterCommandSignalHook = hook }
     }
 
-    func completeCreate(credits: UInt16 = 1) throws {
+    func completeCreate(credits: UInt16 = 1, fileSize: UInt64? = nil) throws {
         guard let request = watchLock.withLock({ () -> SMB2Header? in
             guard createRequests.indices.contains(completedCreateCount) else { return nil }
             defer { completedCreateCount += 1 }
@@ -1030,10 +1033,10 @@ class SMBContinuationWatchTransport: SMBContinuationScriptTransport, @unchecked 
         }) else {
             throw SMBCodecError.invalidValue("test transport has no CREATE request")
         }
-        try respondToCreate(request, credits: credits)
+        try respondToCreate(request, credits: credits, fileSize: fileSize)
     }
 
-    func respondToCreate(_ request: SMB2Header, credits: UInt16) throws {
+    func respondToCreate(_ request: SMB2Header, credits: UInt16, fileSize: UInt64? = nil) throws {
         var response = try SMB2Header(
             command: SMB2Commands.create,
             credits: credits,
@@ -1043,6 +1046,7 @@ class SMBContinuationWatchTransport: SMBContinuationScriptTransport, @unchecked 
         ).encode()
         response.append(contentsOf: Array(repeating: 0, count: 88))
         writeUInt16LE(89, to: &response, at: 64)
+        writeUInt64LE(fileSize ?? createFileSize, to: &response, at: 112)
         // A server never hands two concurrently open handles the same FileId. Derive it from
         // the CREATE's MessageId so reentrant opens (an async supplier's nested `stat`) get
         // distinct handles, as File-scoped cleanup refusal keys on the full FileId.
@@ -1185,24 +1189,24 @@ final class SMBIssue108WatchFaultTransport: SMBContinuationScriptTransport, @unc
     }
 }
 
-/// Answers CREATE immediately and lets tests release QUERY_INFO finals by the request
+/// Lets tests release CREATE finals (a stat's only round trip before its CLOSE, issue 202) by the request
 /// header that was actually sent. Requests are matched by TreeId rather than by a global
 /// command ordinal, so unrelated traffic cannot shift which response a test releases.
 final class SMBTreeCleanupDrainTransport: SMBContinuationWatchTransport, @unchecked Sendable {
-    private struct QueryInfoWaiter {
+    private struct CreateWaiter {
         let id: UUID
         let continuation: CheckedContinuation<SMB2Header, Error>
     }
 
-    private enum QueryInfoWaitRegistration {
+    private enum CreateWaitRegistration {
         case cancelled
         case request(SMB2Header)
         case waiting
     }
 
-    private let queryInfoLock = NSLock()
-    private var queryInfoRequests: [UInt32: [SMB2Header]] = [:]
-    private var queryInfoWaiters: [UInt32: [QueryInfoWaiter]] = [:]
+    private let createLock = NSLock()
+    private var createRequestsByTree: [UInt32: [SMB2Header]] = [:]
+    private var createWaiters: [UInt32: [CreateWaiter]] = [:]
 
     override func send(_ bytes: [UInt8]) async throws {
         guard let packet = try smbPacketInDirectTCPStream(bytes) else {
@@ -1214,15 +1218,13 @@ final class SMBTreeCleanupDrainTransport: SMBContinuationWatchTransport, @unchec
 
         switch header.command {
         case SMB2Commands.create:
-            try respondToCreate(header, credits: 1)
-        case SMB2Commands.queryInfo:
-            let waiter = queryInfoLock.withLock { () -> QueryInfoWaiter? in
-                if var waiters = queryInfoWaiters[header.treeId], !waiters.isEmpty {
+            let waiter = createLock.withLock { () -> CreateWaiter? in
+                if var waiters = createWaiters[header.treeId], !waiters.isEmpty {
                     let waiter = waiters.removeFirst()
-                    queryInfoWaiters[header.treeId] = waiters.isEmpty ? nil : waiters
+                    createWaiters[header.treeId] = waiters.isEmpty ? nil : waiters
                     return waiter
                 }
-                queryInfoRequests[header.treeId, default: []].append(header)
+                createRequestsByTree[header.treeId, default: []].append(header)
                 return nil
             }
             waiter?.continuation.resume(returning: header)
@@ -1231,18 +1233,18 @@ final class SMBTreeCleanupDrainTransport: SMBContinuationWatchTransport, @unchec
         }
     }
 
-    func waitForQueryInfo(treeId: UInt32) async throws -> SMB2Header {
+    func waitForCreate(treeId: UInt32) async throws -> SMB2Header {
         let waiterID = UUID()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                let registration = queryInfoLock.withLock { () -> QueryInfoWaitRegistration in
+                let registration = createLock.withLock { () -> CreateWaitRegistration in
                     if Task.isCancelled { return .cancelled }
-                    if var requests = queryInfoRequests[treeId], !requests.isEmpty {
+                    if var requests = createRequestsByTree[treeId], !requests.isEmpty {
                         let request = requests.removeFirst()
-                        queryInfoRequests[treeId] = requests.isEmpty ? nil : requests
+                        createRequestsByTree[treeId] = requests.isEmpty ? nil : requests
                         return .request(request)
                     }
-                    queryInfoWaiters[treeId, default: []].append(QueryInfoWaiter(
+                    createWaiters[treeId, default: []].append(CreateWaiter(
                         id: waiterID,
                         continuation: continuation
                     ))
@@ -1258,35 +1260,24 @@ final class SMBTreeCleanupDrainTransport: SMBContinuationWatchTransport, @unchec
                 }
             }
         } onCancel: {
-            cancelQueryInfoWaiter(waiterID)
+            cancelCreateWaiter(waiterID)
         }
     }
 
-    func completeQueryInfo(_ request: SMB2Header, fileSize: UInt64) throws {
-        var response = try SMB2Header(
-            command: SMB2Commands.queryInfo,
-            credits: 4,
-            messageId: request.messageId,
-            treeId: request.treeId,
-            sessionId: request.sessionId
-        ).encode()
-        response.append(contentsOf: [9, 0, 72, 0, 56, 0, 0, 0])
-        var information = Array(repeating: UInt8(0), count: 56)
-        writeUInt64LE(fileSize, to: &information, at: 40)
-        response.append(contentsOf: information)
-        try enqueue(response)
+    func completeCreate(_ request: SMB2Header, fileSize: UInt64) throws {
+        try respondToCreate(request, credits: 4, fileSize: fileSize)
     }
 
-    private func cancelQueryInfoWaiter(_ waiterID: UUID) {
-        let continuation = queryInfoLock.withLock { () -> CheckedContinuation<SMB2Header, Error>? in
-            for treeId in queryInfoWaiters.keys {
-                guard var waiters = queryInfoWaiters[treeId],
+    private func cancelCreateWaiter(_ waiterID: UUID) {
+        let continuation = createLock.withLock { () -> CheckedContinuation<SMB2Header, Error>? in
+            for treeId in createWaiters.keys {
+                guard var waiters = createWaiters[treeId],
                       let index = waiters.firstIndex(where: { $0.id == waiterID })
                 else {
                     continue
                 }
                 let waiter = waiters.remove(at: index)
-                queryInfoWaiters[treeId] = waiters.isEmpty ? nil : waiters
+                createWaiters[treeId] = waiters.isEmpty ? nil : waiters
                 return waiter.continuation
             }
             return nil
@@ -1426,11 +1417,12 @@ class SMBWritePipelineScriptTransport: SMBReadPipelineScriptTransport, @unchecke
     private let writeLock = NSLock()
     private var writeRequestsStorage: [WriteRequest] = []
     private let writeRequestBarrier = SMBContinuationCountBarrier()
-    private let queryInfoFileSize: UInt64
+    private let remoteFileSize: UInt64
 
-    init(queryInfoFileSize: UInt64 = 1_234) {
-        self.queryInfoFileSize = queryInfoFileSize
+    init(remoteFileSize: UInt64 = 1_234) {
+        self.remoteFileSize = remoteFileSize
         super.init()
+        createFileSize = remoteFileSize
     }
 
     override func send(_ bytes: [UInt8]) async throws {
@@ -1526,7 +1518,7 @@ class SMBWritePipelineScriptTransport: SMBReadPipelineScriptTransport, @unchecke
         ).encode()
         response.append(contentsOf: [9, 0, 72, 0, 56, 0, 0, 0])
         var info = Array(repeating: UInt8(0), count: 56)
-        writeUInt64LE(queryInfoFileSize, to: &info, at: 40)
+        writeUInt64LE(remoteFileSize, to: &info, at: 40)
         writeUInt64LE(4_096, to: &info, at: 32)
         response.append(contentsOf: info)
         try enqueue(response)

@@ -139,15 +139,7 @@ public actor SMBClientTreeSession {
 
     public func stat(path: String) async throws -> SMBFileStat {
         try await withOperationLease(operation: "QUERY_INFO") {
-            let fileId = try await session.createForMetadata(treeId: treeId, path: path)
-            do {
-                let stat = try await session.queryInfo(treeId: treeId, fileId: fileId)
-                await session.bestEffortClose(treeId: treeId, fileId: fileId)
-                return stat
-            } catch {
-                await session.bestEffortClose(treeId: treeId, fileId: fileId)
-                throw error
-            }
+            try await session.stat(treeId: treeId, path: path)
         }
     }
 

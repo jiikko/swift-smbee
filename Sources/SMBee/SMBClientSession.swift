@@ -832,15 +832,7 @@ public actor SMBClientSession {
 
     public func stat(path: String) async throws -> SMBFileStat {
         try ensureOpen()
-        let fileId = try await session.createForMetadata(treeId: treeId, path: path)
-        do {
-            let stat = try await session.queryInfo(treeId: treeId, fileId: fileId)
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            return stat
-        } catch {
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            throw error
-        }
+        return try await session.stat(treeId: treeId, path: path)
     }
 
     public func readlink(path: String) async throws -> SMBReparsePoint {
@@ -971,7 +963,7 @@ public actor SMBClientSession {
     }
 
     /// - Parameter knownSize: `withReadStream(path:range:knownSize:...)` と同じ意味
-    ///   (渡すと QUERY_INFO を送らない)。
+    ///   (渡すと CREATE の応答の大きさの代わりにそれを使う)。
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
     public func read(
         path: String,
@@ -980,10 +972,11 @@ public actor SMBClientSession {
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws -> [UInt8] {
         try ensureOpen()
-        let fileId = try await session.create(treeId: treeId, path: path, directory: false)
+        let opened = try await session.openHandle(treeId: treeId, request: .read(path: path, directory: false))
+        let fileId = opened.fileId
         let progress = SMBReadStreamProgress()
         do {
-            let size = try await resolvedSize(knownSize: knownSize, fileId: fileId)
+            let size = resolvedSize(knownSize: knownSize, opened: opened)
             let (start, requested) = try readBounds(size: size, range: range, sizeIsCallerProvided: knownSize != nil)
             let data = try await SMBClient.readAll(
                 session: session,
@@ -1008,7 +1001,7 @@ public actor SMBClientSession {
     }
 
     /// - Parameter knownSize: 呼び出し側が既に知っているファイルサイズ。渡すと EOF
-    ///   クランプのための **QUERY_INFO を送らない** (往復 1 回の削減)。listing で size を
+    ///   クランプに CREATE の応答の大きさの代わりにそれを使う。listing で size を
     ///   得ている consumer が、同一ファイルを複数の range に分けて読むときに効く
     ///   (`issues/067` の「動画 range read profile」)。値が実サイズより大きい場合は
     ///   short read として loud に失敗する (`resolvedSize` の doc 参照)。
@@ -1053,9 +1046,10 @@ public actor SMBClientSession {
     ) async throws {
         try ensureOpen()
         try Task.checkCancellation()
-        let fileId = try await session.create(treeId: treeId, path: path, directory: false)
+        let opened = try await session.openHandle(treeId: treeId, request: .read(path: path, directory: false))
+        let fileId = opened.fileId
         do {
-            let size = try await resolvedSize(knownSize: knownSize, fileId: fileId)
+            let size = resolvedSize(knownSize: knownSize, opened: opened)
             let (start, requested) = try readBounds(size: size, range: range, sizeIsCallerProvided: knownSize != nil)
             try await SMBClient.streamRead(
                 session: session,
@@ -1431,24 +1425,15 @@ public actor SMBClientSession {
         }
     }
 
-    /// Opens the resume target and reads how much of it is already there. A failure after the CREATE
-    /// closes that handle before it propagates, since the caller only closes the handle this returns (issue 170).
-    /// QUERY_INFO's `notFound` fails the upload instead of creating the file again: the handle is open,
-    /// so the status does not mean the file is missing, and an overwrite would truncate it.
+    /// Opens the resume target and reads how much of it is already there, from the CREATE response (issue 202).
     /// A missing file is created with FILE_CREATE: if another client creates it between the two CREATEs, the upload
     /// fails with a name collision instead of truncating that file.
     private func openForUploadResume(path: String) async throws -> (fileId: [UInt8], remoteSize: UInt64) {
-        let fileId: [UInt8]
         do {
-            fileId = try await session.create(treeId: treeId, request: .uploadResume(path: path))
+            let opened = try await session.openHandle(treeId: treeId, request: .uploadResume(path: path))
+            return (opened.fileId, opened.stat.size)
         } catch SMBError.notFound {
             return (try await session.create(treeId: treeId, request: .upload(path: path, overwrite: false)), 0)
-        }
-        do {
-            return (fileId, try await session.queryInfo(treeId: treeId, fileId: fileId).size)
-        } catch {
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            throw error
         }
     }
 
@@ -1566,7 +1551,7 @@ public actor SMBClientSession {
 
     /// - Parameter sizeIsCallerProvided: `size` が `knownSize` 由来か。
     ///
-    ///   QUERY_INFO 由来 (= サーバの現在値) なら、要求 range が末尾を超えていても
+    ///   CREATE の応答由来 (= 開いた時点のサーバの値) なら、要求 range が末尾を超えていても
     ///   **EOF クランプとして黙って短くしてよい** (従来どおりの正当な挙動)。
     ///   一方 `knownSize` 由来のときに range がその size を超えるのは **caller 内部の
     ///   矛盾**で、黙って短く返すと silent truncation になる。API doc が「silent
@@ -1590,8 +1575,7 @@ public actor SMBClientSession {
         return (start, min(range.length, available))
     }
 
-    /// EOF クランプに使うファイルサイズを決める。`knownSize` が渡されていれば
-    /// QUERY_INFO を **送らずに** それを使う (往復 1 回の削減)。
+    /// EOF クランプに使うファイルサイズを決める。`knownSize` が無ければ CREATE の応答の大きさを使う (issue 202)。
     ///
     /// `knownSize` が **実サイズより大きい** と、要求長がファイル末尾を超えるため READ が
     /// 要求より少なく返り、呼び出し元の契約 (`read` は short read = error、`withReadStream`
@@ -1600,9 +1584,8 @@ public actor SMBClientSession {
     /// (= caller が宣言した範囲を読む)。range を明示しつつ `knownSize` を超える長さを
     /// 要求した場合は `readBounds` が loud に落とす。いずれも silent truncation にはしない。
     /// 正しい size を渡す責任は呼び出し側にある。
-    private func resolvedSize(knownSize: UInt64?, fileId: [UInt8]) async throws -> UInt64 {
-        if let knownSize { return knownSize }
-        return try await session.queryInfo(treeId: treeId, fileId: fileId).size
+    private func resolvedSize(knownSize: UInt64?, opened: SMBOpenedHandle) -> UInt64 {
+        knownSize ?? opened.stat.size
     }
 }
 

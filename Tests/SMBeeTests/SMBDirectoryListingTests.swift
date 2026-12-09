@@ -358,18 +358,17 @@ final class SMBDirectoryListingTests: SMBeeTestCase, SMBeeTestHelpers {
                 try smb2CreateResponse(fileId: fileId, messageId: 4, treeId: treeId),
                 try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 5, treeId: treeId),
                 try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: treeId),
-                try smb2CreateResponse(fileId: fileId, messageId: 7, treeId: treeId),
-                try smb2QueryInfoResponse(size: 5, messageId: 8, treeId: treeId),
-                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 9, treeId: treeId),
-                try smb2CreateResponse(fileId: fileId, messageId: 10, treeId: treeId),
-                try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.queryInfo, messageId: 11, treeId: treeId),
-                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 12, treeId: treeId),
-                try smb2CreateResponse(fileId: fileId, messageId: 13, treeId: treeId),
-                try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.changeNotify, messageId: 14, treeId: treeId),
-                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 15, treeId: treeId),
-                try smb2CreateResponse(fileId: fileId, messageId: 16, treeId: treeId),
-                try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.queryInfo, messageId: 17, treeId: treeId),
-                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 18, treeId: treeId)
+                try smb2CreateResponse(fileId: fileId, messageId: 7, treeId: treeId, size: 5),
+                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 8, treeId: treeId),
+                try smb2CreateResponse(fileId: fileId, messageId: 9, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.queryInfo, messageId: 10, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 11, treeId: treeId),
+                try smb2CreateResponse(fileId: fileId, messageId: 12, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.changeNotify, messageId: 13, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 14, treeId: treeId),
+                try smb2CreateResponse(fileId: fileId, messageId: 15, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.queryInfo, messageId: 16, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 17, treeId: treeId)
             ]
         ))
         let session = try await SMBClient.connect(
@@ -396,8 +395,7 @@ final class SMBDirectoryListingTests: SMBeeTestCase, SMBeeTestHelpers {
 
         let lengths = try outputBufferLengths(in: transport.outbound)
         XCTAssertEqual(lengths.map(\.command), [
-            SMB2Commands.queryDirectory, SMB2Commands.queryInfo, SMB2Commands.queryInfo, SMB2Commands.changeNotify,
-            SMB2Commands.queryInfo
+            SMB2Commands.queryDirectory, SMB2Commands.queryInfo, SMB2Commands.changeNotify, SMB2Commands.queryInfo
         ])
         for (command, length) in lengths {
             XCTAssertLessThanOrEqual(length, maxTransactSize, "command 0x\(String(command, radix: 16))")

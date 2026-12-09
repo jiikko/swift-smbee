@@ -707,15 +707,7 @@ public enum SMBClient {
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws -> SMBFileStat {
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .onConnectionLoss, operationName: "STAT") { session, treeId in
-            let fileId = try await session.createForMetadata(treeId: treeId, path: path)
-            do {
-                let stat = try await session.queryInfo(treeId: treeId, fileId: fileId)
-                await session.bestEffortClose(treeId: treeId, fileId: fileId)
-                return stat
-            } catch {
-                await session.bestEffortClose(treeId: treeId, fileId: fileId)
-                throw error
-            }
+            try await session.stat(treeId: treeId, path: path)
         }
     }
 
@@ -980,9 +972,10 @@ public enum SMBClient {
                     // One progress per attempt: a reconnect retry must not carry the previous
                     // attempt's received bytes or its pending notifications into this one.
                     let progress = SMBReadStreamProgress()
-                    let fileId = try await session.create(treeId: treeId, path: path, directory: false)
+                    let opened = try await session.openHandle(treeId: treeId, request: .read(path: path, directory: false))
+                    let fileId = opened.fileId
                     do {
-                        let stat = try await session.queryInfo(treeId: treeId, fileId: fileId)
+                        let stat = opened.stat
                         let start = range?.offset ?? 0
                         guard start <= stat.size else {
                             throw SMBCodecError.invalidValue("read range starts past end of file")
@@ -1089,9 +1082,10 @@ public enum SMBClient {
     ) async throws {
         try Task.checkCancellation()
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .onConnectionLossBeforeDelivery(hasDelivered: { progress.startedYielding }), operationName: "READ") { session, treeId in
-            let fileId = try await session.create(treeId: treeId, path: path, directory: false)
+            let opened = try await session.openHandle(treeId: treeId, request: .read(path: path, directory: false))
+            let fileId = opened.fileId
             do {
-                let stat = try await session.queryInfo(treeId: treeId, fileId: fileId)
+                let stat = opened.stat
                 let start = range?.offset ?? 0
                 guard start <= stat.size else {
                     throw SMBCodecError.invalidValue("read range starts past end of file")

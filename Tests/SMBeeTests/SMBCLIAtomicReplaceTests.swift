@@ -120,9 +120,9 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(try commands(plain), [SMB2Commands.create], "one CREATE, skipped")
 
         // A dry run sends no CREATE, so it asks with a stat; the stat finds the name.
-        let taken = try scriptedTransport([SMB2Commands.create, SMB2Commands.queryInfo, SMB2Commands.close])
+        let taken = try scriptedTransport([SMB2Commands.create, SMB2Commands.close])
         try await mput(taken, ["--dry-run"])
-        XCTAssertEqual(try commands(taken), [SMB2Commands.create, SMB2Commands.queryInfo, SMB2Commands.close], "skipped without an upload")
+        XCTAssertEqual(try commands(taken), [SMB2Commands.create, SMB2Commands.close], "skipped without an upload")
 
         // An atomic upload asks first; another client creates the name before the rename, which then collides. The
         // temporary file is deleted (CLOSE, then a delete-on-close CREATE and CLOSE) and the file counts as a skip.
@@ -166,7 +166,7 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
         // "sub" exists: its MKDIR collides and one stat finds a directory. "sub\\deep" is made. b.txt and c.txt ask
         // nothing about "sub" again.
         let transport = try scriptedTransport(
-            [Self.createCollision, SMB2Commands.create, Self.queryInfoDirectory, SMB2Commands.close] + upload
+            [Self.createCollision, Self.createDirectory, SMB2Commands.close] + upload
                 + upload
                 + [SMB2Commands.create, SMB2Commands.close] + upload
         )
@@ -183,7 +183,7 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
         defer { try? FileManager.default.removeItem(at: local) }
         try FileManager.default.createDirectory(at: local.appendingPathComponent("sub"), withIntermediateDirectories: true)
         try Data("hello".utf8).write(to: local.appendingPathComponent("sub/a.txt"))
-        let transport = try scriptedTransport([Self.createCollision, SMB2Commands.create, SMB2Commands.queryInfo, SMB2Commands.close])
+        let transport = try scriptedTransport([Self.createCollision, SMB2Commands.create, SMB2Commands.close])
         do {
             try await run({ _ in try await MPut.parse([local.path, "*.txt", self.share, "--recursive"]).run() }, [], on: transport)
             XCTFail("a file named like the parent was read as the directory")
@@ -195,7 +195,7 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
         }
         XCTAssertEqual(
             try commands(transport),
-            [SMB2Commands.create, SMB2Commands.create, SMB2Commands.queryInfo, SMB2Commands.close],
+            [SMB2Commands.create, SMB2Commands.create, SMB2Commands.close],
             "nothing was uploaded"
         )
     }
@@ -211,7 +211,7 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
         }
         let (endpoint, credential) = try makeReadEndpointAndCredential(url: share + "/dir", auth: AuthOptions.parse([]))
         let transport = try TransportOptions.parse([])
-        let stat = [SMB2Commands.create, Self.queryInfoFiveBytes, SMB2Commands.close]
+        let stat = [Self.createFiveBytes, SMB2Commands.close]
         let uploads = try scriptedTransport(stat + stat)
         try await run({ _ in
             try await verifyRecursiveUploads(
@@ -252,7 +252,7 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
             try Data("hello".utf8).write(to: local.appendingPathComponent(name))
         }
         let (endpoint, credential) = try makeReadEndpointAndCredential(url: share + "/dir", auth: AuthOptions.parse([]))
-        let stat = [SMB2Commands.create, Self.queryInfoFiveBytes, SMB2Commands.close]
+        let stat = [Self.createFiveBytes, SMB2Commands.close]
         // The first connection answers a.txt and then closes; b.txt is checked on the second.
         let transports = [try scriptedTransport(stat, teardown: false), try scriptedTransport(stat)]
         let made = LockedCounter()
@@ -286,10 +286,10 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
     private static let createAccessDenied: UInt16 = 0xFFF2
     /// A rename (SET_INFO) the server refuses because the name is taken.
     private static let renameCollision: UInt16 = 0xFFF3
-    /// A stat (QUERY_INFO) of a directory.
-    private static let queryInfoDirectory: UInt16 = 0xFFF4
-    /// A stat (QUERY_INFO) of a 5-byte file.
-    private static let queryInfoFiveBytes: UInt16 = 0xFFF5
+    /// The CREATE of a stat of a directory.
+    private static let createDirectory: UInt16 = 0xFFF4
+    /// The CREATE of a stat of a 5-byte file.
+    private static let createFiveBytes: UInt16 = 0xFFF5
 
     /// The commands the client sent after the tree connect, without the validate-negotiate IOCTL and the teardown.
     private func commands(_ transport: SMBValidateNegotiateScriptTransport) throws -> [UInt16] {
@@ -331,11 +331,11 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
         try scriptedTransport([SMB2Commands.create, SMB2Commands.write, SMB2Commands.flush] + (atomic ? [SMB2Commands.setInfo] : []) + [SMB2Commands.close])
     }
 
-    /// An empty source, so the copy sends no chunk: CREATE and QUERY_INFO of the source, CREATE of the destination,
+    /// An empty source, so the copy sends no chunk: CREATE of the source, CREATE of the destination,
     /// FLUSH, (atomic) the rename, the two CLOSEs, and the teardown.
     private func copyTransport(atomic: Bool) throws -> SMBValidateNegotiateScriptTransport {
         try scriptedTransport(
-            [SMB2Commands.create, SMB2Commands.queryInfo, SMB2Commands.create, SMB2Commands.flush]
+            [SMB2Commands.create, SMB2Commands.create, SMB2Commands.flush]
                 + (atomic ? [SMB2Commands.setInfo] : [])
                 + [SMB2Commands.close, SMB2Commands.close]
         )
@@ -362,12 +362,14 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
                 responses.append(try smb2CreateResponse(fileId: Array(repeating: UInt8(index), count: 16), messageId: messageId, treeId: treeId, createAction: 2))
             case SMB2Commands.write:
                 responses.append(try smb2WriteResponse(count: 5, messageId: messageId, treeId: treeId))
-            case Self.queryInfoFiveBytes:
-                responses.append(try smb2QueryInfoResponse(size: 5, messageId: messageId, treeId: treeId))
-            case Self.queryInfoDirectory:
-                responses.append(try smb2QueryInfoResponse(size: 0, messageId: messageId, treeId: treeId, attributes: 0x10))
-            case SMB2Commands.queryInfo:
-                responses.append(try smb2QueryInfoResponse(size: 0, messageId: messageId, treeId: treeId))
+            case Self.createFiveBytes, Self.createDirectory:
+                responses.append(try smb2CreateResponse(
+                    fileId: Array(repeating: UInt8(index), count: 16),
+                    messageId: messageId,
+                    treeId: treeId,
+                    size: command == Self.createFiveBytes ? 5 : 0,
+                    attributes: command == Self.createDirectory ? 0x10 : 0
+                ))
             default:
                 responses.append(try smb2StatusResponse(status: SMB2Status.success, command: command, messageId: messageId, treeId: command == SMB2Commands.logoff ? 0 : treeId))
             }

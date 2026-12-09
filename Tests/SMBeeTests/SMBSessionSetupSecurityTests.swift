@@ -290,9 +290,8 @@ final class SMBSessionSetupSecurityTests: SMBeeTestCase, SMBeeTestHelpers {
     func testStreamedReadRejectsUnsignedResponseToSignedRequest() async throws {
         let fileId = hexBytes("00112233445566778899aabbccddeeff")
         let transport = InMemoryTransport(inbound: try framed([
-            try serverSignedTestMessage(smb2CreateResponse(fileId: fileId, messageId: 0, treeId: 0x3344)),
-            try serverSignedTestMessage(smb2QueryInfoResponse(size: 5, messageId: 1, treeId: 0x3344)),
-            try smb2ReadResponse(Array("hello".utf8), messageId: 2, treeId: 0x3344)
+            try serverSignedTestMessage(smb2CreateResponse(fileId: fileId, messageId: 0, treeId: 0x3344, size: 5)),
+            try smb2ReadResponse(Array("hello".utf8), messageId: 1, treeId: 0x3344)
         ]))
         let clientSession = SMBClientSession(session: await signedSessionWithoutSigningRequired(transport), treeId: 0x3344)
         do {

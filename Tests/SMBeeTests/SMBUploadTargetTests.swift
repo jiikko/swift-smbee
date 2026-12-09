@@ -253,13 +253,12 @@ final class SMBUploadTargetTests: SMBeeTestCase, SMBeeTestHelpers {
     func testAtomicCopyRenamesItsTemporaryFileOverTheDestination() async throws {
         let sourceId = hexBytes("0102030405060708090a0b0c0d0e0f10")
         let transport = InMemoryTransport(inbound: try framed([
-            try smb2CreateResponse(fileId: sourceId, messageId: 0, treeId: treeId),
-            try smb2QueryInfoResponse(size: 0, messageId: 1, treeId: treeId),
-            try smb2CreateResponse(fileId: destinationId, messageId: 2, treeId: treeId, createAction: 2),
-            try ok(SMB2Commands.flush, 3),
-            try ok(SMB2Commands.setInfo, 4),
-            try ok(SMB2Commands.close, 5),
-            try ok(SMB2Commands.close, 6)
+            try smb2CreateResponse(fileId: sourceId, messageId: 0, treeId: treeId, size: 0),
+            try smb2CreateResponse(fileId: destinationId, messageId: 1, treeId: treeId, createAction: 2),
+            try ok(SMB2Commands.flush, 2),
+            try ok(SMB2Commands.setInfo, 3),
+            try ok(SMB2Commands.close, 4),
+            try ok(SMB2Commands.close, 5)
         ]))
         let session = makeSession(transport)
 
@@ -267,14 +266,14 @@ final class SMBUploadTargetTests: SMBeeTestCase, SMBeeTestHelpers {
 
         let requests = try unframed(transport.outbound)
         XCTAssertEqual(requestCommands(requests), [
-            SMB2Commands.create, SMB2Commands.queryInfo, SMB2Commands.create, SMB2Commands.flush,
+            SMB2Commands.create, SMB2Commands.create, SMB2Commands.flush,
             SMB2Commands.setInfo, SMB2Commands.close, SMB2Commands.close
         ])
-        try assertTemporaryName(createRequestName(requests[2]), beside: "dir")
-        XCTAssertEqual(renameTarget(requests[4]), "dir\\copy.txt")
-        XCTAssertEqual(requests[4][96], 0)
-        XCTAssertEqual(Array(requests[5][72..<88]), destinationId)
-        XCTAssertEqual(Array(requests[6][72..<88]), sourceId)
+        try assertTemporaryName(createRequestName(requests[1]), beside: "dir")
+        XCTAssertEqual(renameTarget(requests[3]), "dir\\copy.txt")
+        XCTAssertEqual(requests[3][96], 0)
+        XCTAssertEqual(Array(requests[4][72..<88]), destinationId)
+        XCTAssertEqual(Array(requests[5][72..<88]), sourceId)
         XCTAssertEqual(cleanupLog, [])
     }
 
@@ -346,14 +345,13 @@ final class SMBUploadTargetTests: SMBeeTestCase, SMBeeTestHelpers {
     func testFailedAtomicCopyDeletesItsTemporaryFile() async throws {
         let sourceId = hexBytes("0102030405060708090a0b0c0d0e0f10")
         let transport = InMemoryTransport(inbound: try framed([
-            try smb2CreateResponse(fileId: sourceId, messageId: 0, treeId: treeId),
-            try smb2QueryInfoResponse(size: 0, messageId: 1, treeId: treeId),
-            try smb2CreateResponse(fileId: destinationId, messageId: 2, treeId: treeId, createAction: 2),
-            try status(SMB2Status.diskFull, SMB2Commands.flush, 3),
-            try ok(SMB2Commands.close, 4),
-            try smb2CreateResponse(fileId: reopenedId, messageId: 5, treeId: treeId),
-            try ok(SMB2Commands.close, 6),
-            try ok(SMB2Commands.close, 7)
+            try smb2CreateResponse(fileId: sourceId, messageId: 0, treeId: treeId, size: 0),
+            try smb2CreateResponse(fileId: destinationId, messageId: 1, treeId: treeId, createAction: 2),
+            try status(SMB2Status.diskFull, SMB2Commands.flush, 2),
+            try ok(SMB2Commands.close, 3),
+            try smb2CreateResponse(fileId: reopenedId, messageId: 4, treeId: treeId),
+            try ok(SMB2Commands.close, 5),
+            try ok(SMB2Commands.close, 6)
         ]))
         let session = makeSession(transport)
 
@@ -363,26 +361,25 @@ final class SMBUploadTargetTests: SMBeeTestCase, SMBeeTestHelpers {
 
         let requests = try unframed(transport.outbound)
         XCTAssertEqual(requestCommands(requests), [
-            SMB2Commands.create, SMB2Commands.queryInfo, SMB2Commands.create, SMB2Commands.flush,
+            SMB2Commands.create, SMB2Commands.create, SMB2Commands.flush,
             SMB2Commands.close, SMB2Commands.create, SMB2Commands.close, SMB2Commands.close
         ])
-        XCTAssertEqual(try createRequestName(requests[5]), try createRequestName(requests[2]))
-        XCTAssertEqual(Array(requests[7][72..<88]), sourceId)
+        XCTAssertEqual(try createRequestName(requests[4]), try createRequestName(requests[1]))
+        XCTAssertEqual(Array(requests[6][72..<88]), sourceId)
         XCTAssertEqual(cleanupLog, [])
     }
 
     func testFailedCopyDeletesTheDestinationItCreated() async throws {
         let sourceId = hexBytes("0102030405060708090a0b0c0d0e0f10")
         let transport = InMemoryTransport(inbound: try framed([
-            try smb2CreateResponse(fileId: sourceId, messageId: 0, treeId: treeId),
-            try smb2QueryInfoResponse(size: 0, messageId: 1, treeId: treeId),
-            try smb2CreateResponse(fileId: destinationId, messageId: 2, treeId: treeId, createAction: 2),
-            try status(SMB2Status.diskFull, SMB2Commands.flush, 3)
-        ] + (try createdCleanup(from: 4, reopenedIndex: 0x1234)) + [
-            try ok(SMB2Commands.setInfo, 7),
+            try smb2CreateResponse(fileId: sourceId, messageId: 0, treeId: treeId, size: 0),
+            try smb2CreateResponse(fileId: destinationId, messageId: 1, treeId: treeId, createAction: 2),
+            try status(SMB2Status.diskFull, SMB2Commands.flush, 2)
+        ] + (try createdCleanup(from: 3, reopenedIndex: 0x1234)) + [
+            try ok(SMB2Commands.setInfo, 6),
+            try ok(SMB2Commands.close, 7),
             try ok(SMB2Commands.close, 8),
-            try ok(SMB2Commands.close, 9),
-            try ok(SMB2Commands.close, 10)
+            try ok(SMB2Commands.close, 9)
         ]))
         let session = makeSession(transport)
 
@@ -392,12 +389,12 @@ final class SMBUploadTargetTests: SMBeeTestCase, SMBeeTestHelpers {
 
         let requests = try unframed(transport.outbound)
         XCTAssertEqual(requestCommands(requests), [
-            SMB2Commands.create, SMB2Commands.queryInfo, SMB2Commands.create, SMB2Commands.flush,
+            SMB2Commands.create, SMB2Commands.create, SMB2Commands.flush,
             SMB2Commands.queryInfo, SMB2Commands.create, SMB2Commands.queryInfo, SMB2Commands.setInfo,
             SMB2Commands.close, SMB2Commands.close, SMB2Commands.close
         ])
-        XCTAssertEqual(requests[7][67], 13, "FileDispositionInformation")
-        XCTAssertEqual(Array(requests[10][72..<88]), sourceId)
+        XCTAssertEqual(requests[6][67], 13, "FileDispositionInformation")
+        XCTAssertEqual(Array(requests[9][72..<88]), sourceId)
         XCTAssertEqual(cleanupLog, [])
     }
 

@@ -560,14 +560,14 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         try await cleanupClock.waitUntilCallCount(atLeast: 1)
 
         let inFlightOnTreeB = Task { try await treeB.stat(path: "in-flight-before-soft") }
-        let inFlightQuery = try await smbIssue102AwaitWithTimeout("Tree B QUERY_INFO is held before Tree A soft expiry") {
-            try await transport.waitForQueryInfo(treeId: treeBId)
+        let inFlightQuery = try await smbIssue102AwaitWithTimeout("Tree B CREATE is held before Tree A soft expiry") {
+            try await transport.waitForCreate(treeId: treeBId)
         }
         XCTAssertEqual(inFlightQuery.treeId, treeBId)
         let tombstonesBeforeSoftExpiry = await session.cleanupTombstoneCountForTesting()
         XCTAssertEqual(tombstonesBeforeSoftExpiry, 0)
 
-        XCTAssertTrue(cleanupClock.fireNext(), "expire Tree A cleanup soft deadline while Tree B QUERY_INFO is held")
+        XCTAssertTrue(cleanupClock.fireNext(), "expire Tree A cleanup soft deadline while Tree B CREATE is held")
         try await smbIssue102AwaitWithTimeout("Tree A cleanup caller returns at soft expiry") {
             await closeTreeA.value
         }
@@ -584,7 +584,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         XCTAssertEqual(tombstonesDuringDrain, 1)
         XCTAssertEqual(transport.closeCount, 0, "Tree A is draining while the shared transport remains open")
 
-        try transport.completeQueryInfo(inFlightQuery, fileSize: 101)
+        try transport.completeCreate(inFlightQuery, fileSize: 101)
         let inFlightResult = try await smbIssue102AwaitWithTimeout("Tree B operation sent before soft expiry succeeds during drain") {
             try await inFlightOnTreeB.value
         }
@@ -592,11 +592,11 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         XCTAssertEqual(transport.closeCount, 0)
 
         let startedDuringDrain = Task { try await treeB.stat(path: "started-during-drain") }
-        let drainingQuery = try await smbIssue102AwaitWithTimeout("new Tree B QUERY_INFO starts during Tree A drain") {
-            try await transport.waitForQueryInfo(treeId: treeBId)
+        let drainingQuery = try await smbIssue102AwaitWithTimeout("new Tree B CREATE starts during Tree A drain") {
+            try await transport.waitForCreate(treeId: treeBId)
         }
         XCTAssertEqual(drainingQuery.treeId, treeBId)
-        try transport.completeQueryInfo(drainingQuery, fileSize: 202)
+        try transport.completeCreate(drainingQuery, fileSize: 202)
         let drainingResult = try await smbIssue102AwaitWithTimeout("new Tree B operation succeeds during Tree A drain") {
             try await startedDuringDrain.value
         }
@@ -607,10 +607,10 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
 
         try transport.completeTreeDisconnect()
         let usableAfterDrain = Task { try await treeB.stat(path: "after-drain") }
-        let afterDrainQuery = try await smbIssue102AwaitWithTimeout("Tree B QUERY_INFO after Tree A final") {
-            try await transport.waitForQueryInfo(treeId: treeBId)
+        let afterDrainQuery = try await smbIssue102AwaitWithTimeout("Tree B CREATE after Tree A final") {
+            try await transport.waitForCreate(treeId: treeBId)
         }
-        try transport.completeQueryInfo(afterDrainQuery, fileSize: 303)
+        try transport.completeCreate(afterDrainQuery, fileSize: 303)
         let afterDrainResult = try await smbIssue102AwaitWithTimeout("Tree B remains usable after the cleanup final") {
             try await usableAfterDrain.value
         }
@@ -704,11 +704,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         try await smbIssue102AwaitWithTimeout("Tree B CREATE while Tree A cleanup is pending") {
             try await transport.waitForCommand(SMB2Commands.create)
         }
-        try transport.completeCreate()
-        try await smbIssue102AwaitWithTimeout("Tree B QUERY_INFO while Tree A cleanup is pending") {
-            try await transport.waitForCommand(SMB2Commands.queryInfo)
-        }
-        try transport.completeQueryInfo(fileSize: 123)
+        try transport.completeCreate(fileSize: 123)
         let result = try await smbIssue102AwaitWithTimeout("Tree B stat completes before Tree A cleanup") {
             try await stat.value
         }
@@ -832,10 +828,8 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         try await transport.waitForCommand(SMB2Commands.create)
         try await transport.waitForCommand(SMB2Commands.treeDisconnect)
         XCTAssertEqual(transport.sentCommands.count, 2, "only Tree B CREATE and Tree A TREE_DISCONNECT commit before stat continues")
-        try transport.completeCreate()
+        try transport.completeCreate(fileSize: 77)
         try transport.completeTreeDisconnect()
-        try await transport.waitForCommand(SMB2Commands.queryInfo)
-        try transport.completeQueryInfo(fileSize: 77)
 
         let statAResult = await statA.result
         guard case .failure(let statAError) = statAResult,
@@ -1050,15 +1044,11 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         try await smbIssue102AwaitWithTimeout("production stat CREATE") {
             try await transport.waitForCommand(SMB2Commands.create)
         }
-        try transport.completeCreate()
-        try await smbIssue102AwaitWithTimeout("production stat QUERY_INFO") {
-            try await transport.waitForCommand(SMB2Commands.queryInfo)
-        }
-        try transport.completeQueryInfo(fileSize: 123)
+        try transport.completeCreate(fileSize: 123)
         try await smbIssue102AwaitWithTimeout("production File CLOSE is full-sent") {
             try await transport.waitForCommand(SMB2Commands.close)
         }
-        await session.waitForRequestSentCountForTesting(atLeast: 3)
+        await session.waitForRequestSentCountForTesting(atLeast: 2)
         try await smbIssue102AwaitWithTimeout("File CLOSE soft timer is registered") {
             try await cleanupClock.waitUntilCallCount(atLeast: 1)
         }
@@ -1405,10 +1395,8 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         await session.grantCreditsForTesting(8)
         try await transport.waitForCommand(SMB2Commands.create, occurrence: 2)
         try await transport.waitForCommand(SMB2Commands.treeDisconnect)
-        try transport.completeCreate(credits: 1)
+        try transport.completeCreate(credits: 1, fileSize: 1)
         try transport.completeTreeDisconnect()
-        try await transport.waitForCommand(SMB2Commands.queryInfo)
-        try transport.completeQueryInfo(fileSize: 1)
 
         let transferResult = await transferA.result
         guard case .failure(let transferError) = transferResult,

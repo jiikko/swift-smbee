@@ -76,20 +76,18 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
             smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 10, treeId: 0)
         ]))
         let firstTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
-            smb2CreateResponse(fileId: firstId, messageId: 4, treeId: 0x3344),
-            smb2QueryInfoResponse(size: 5, messageId: 5, treeId: 0x3344),
-            smb2ReadResponse(Array("alpha".utf8), messageId: 6, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+            smb2CreateResponse(fileId: firstId, messageId: 4, treeId: 0x3344, size: 5),
+            smb2ReadResponse(Array("alpha".utf8), messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 8, treeId: 0)
         ]))
         let secondTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
-            smb2CreateResponse(fileId: secondId, messageId: 4, treeId: 0x3344),
-            smb2QueryInfoResponse(size: 4, messageId: 5, treeId: 0x3344),
-            smb2ReadResponse(Array("beta".utf8), messageId: 6, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+            smb2CreateResponse(fileId: secondId, messageId: 4, treeId: 0x3344, size: 4),
+            smb2ReadResponse(Array("beta".utf8), messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 8, treeId: 0)
         ]))
         return TransportFactorySequence([listTransport, firstTransport, secondTransport])
     }
@@ -198,20 +196,18 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
             smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 10, treeId: 0)
         ]))
         let firstTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
-            smb2CreateResponse(fileId: firstId, messageId: 4, treeId: 0x3344),
-            smb2QueryInfoResponse(size: 2, messageId: 5, treeId: 0x3344),
-            smb2ReadResponse(Array("ok".utf8), messageId: 6, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+            smb2CreateResponse(fileId: firstId, messageId: 4, treeId: 0x3344, size: 2),
+            smb2ReadResponse(Array("ok".utf8), messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 8, treeId: 0)
         ]))
         let secondTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
-            smb2CreateResponse(fileId: secondId, messageId: 4, treeId: 0x3344),
-            smb2QueryInfoResponse(size: 3, messageId: 5, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.read, messageId: 6, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+            smb2CreateResponse(fileId: secondId, messageId: 4, treeId: 0x3344, size: 3),
+            smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.read, messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 8, treeId: 0)
         ]))
         let factory = TransportFactorySequence([listTransport, firstTransport, secondTransport])
 
@@ -350,12 +346,11 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
             smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
         ]))
         let partialTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
-            smb2CreateResponse(fileId: partialId, messageId: 4, treeId: 0x3344),
-            smb2QueryInfoResponse(size: 7, messageId: 5, treeId: 0x3344),
-            smb2ReadResponse(Array("updated".utf8), messageId: 6, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+            smb2CreateResponse(fileId: partialId, messageId: 4, treeId: 0x3344, size: 7),
+            smb2ReadResponse(Array("updated".utf8), messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 8, treeId: 0)
         ]))
         let factory = TransportFactorySequence([listTransport, partialTransport])
         let recorder = RecursiveActionRecorder()
@@ -442,18 +437,16 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
         let mismatchUploadId = hexBytes("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
         let missingUploadId = hexBytes("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
         let doneStatTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
-            smb2CreateResponse(fileId: doneId, messageId: 4, treeId: 0x3344),
-            smb2QueryInfoResponse(size: 4, messageId: 5, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 8, treeId: 0)
+            smb2CreateResponse(fileId: doneId, messageId: 4, treeId: 0x3344, size: 4),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 7, treeId: 0)
         ]))
         let mismatchStatTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
-            smb2CreateResponse(fileId: mismatchStatId, messageId: 4, treeId: 0x3344),
-            smb2QueryInfoResponse(size: 1, messageId: 5, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 8, treeId: 0)
+            smb2CreateResponse(fileId: mismatchStatId, messageId: 4, treeId: 0x3344, size: 1),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 7, treeId: 0)
         ]))
         let mismatchUploadTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
             smb2CreateResponse(fileId: mismatchUploadId, messageId: 4, treeId: 0x3344),
@@ -526,18 +519,16 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
         let doneId = hexBytes("00112233445566778899aabbccddeeff")
         let mismatchId = hexBytes("102132435465768798a9babbdcddedef")
         let doneStatTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
-            smb2CreateResponse(fileId: doneId, messageId: 4, treeId: 0x3344),
-            smb2QueryInfoResponse(size: 4, messageId: 5, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 8, treeId: 0)
+            smb2CreateResponse(fileId: doneId, messageId: 4, treeId: 0x3344, size: 4),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 7, treeId: 0)
         ]))
         let mismatchStatTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
-            smb2CreateResponse(fileId: mismatchId, messageId: 4, treeId: 0x3344),
-            smb2QueryInfoResponse(size: 1, messageId: 5, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 8, treeId: 0)
+            smb2CreateResponse(fileId: mismatchId, messageId: 4, treeId: 0x3344, size: 1),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 7, treeId: 0)
         ]))
         let factory = TransportFactorySequence([doneStatTransport, mismatchStatTransport])
         let recorder = RecursiveActionRecorder()

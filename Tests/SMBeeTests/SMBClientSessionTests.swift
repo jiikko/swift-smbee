@@ -17,9 +17,8 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
             ),
             try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 2, treeId: 0x3344),
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 3, treeId: 0x3344),
-            try smb2CreateResponse(fileId: statFileId, messageId: 4, treeId: 0x3344),
-            try smb2QueryInfoResponse(size: 7, messageId: 5, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344)
+            try smb2CreateResponse(fileId: statFileId, messageId: 4, treeId: 0x3344, size: 7),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 5, treeId: 0x3344)
         ])
         let transport = InMemoryTransport(inbound: inbound)
         let session = SMBSession(
@@ -43,7 +42,6 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
             SMB2Commands.queryDirectory,
             SMB2Commands.close,
             SMB2Commands.create,
-            SMB2Commands.queryInfo,
             SMB2Commands.close
         ])
         XCTAssertTrue(requests.allSatisfy { (try? SMB2Header.decode($0).treeId) == 0x3344 })
@@ -103,11 +101,10 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
     func testClientSessionReadProgressIsMonotonicAndFinishesAtTotal() async throws {
         let fileId = hexBytes("00112233445566778899aabbccddeeff")
         let inbound = try framed([
-            try smb2CreateResponse(fileId: fileId, messageId: 0, treeId: 0x3344),
-            try smb2QueryInfoResponse(size: 5, messageId: 1, treeId: 0x3344),
-            try smb2ReadResponse(Array("hel".utf8), messageId: 2, treeId: 0x3344),
-            try smb2ReadResponse(Array("lo".utf8), messageId: 3, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 4, treeId: 0x3344)
+            try smb2CreateResponse(fileId: fileId, messageId: 0, treeId: 0x3344, size: 5),
+            try smb2ReadResponse(Array("hel".utf8), messageId: 1, treeId: 0x3344),
+            try smb2ReadResponse(Array("lo".utf8), messageId: 2, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 3, treeId: 0x3344)
         ])
         let transport = InMemoryTransport(inbound: inbound)
         let session = SMBSession(
@@ -892,13 +889,12 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
     func testClientSessionStreamingUploadResumeWritesFromRemoteSize() async throws {
         let uploadFileId = hexBytes("ffeeddccbbaa99887766554433221100")
         let inbound = try framed([
-            try smb2CreateResponse(fileId: uploadFileId, messageId: 0, treeId: 0x3344),
-            try smb2QueryInfoResponse(size: 6, messageId: 1, treeId: 0x3344),
-            try smb2ReadResponse(Array("hello ".utf8), messageId: 2, treeId: 0x3344),
-            try smb2QueryInfoResponse(size: 6, messageId: 3, treeId: 0x3344),
-            try smb2WriteResponse(count: 5, messageId: 4, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 5, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344)
+            try smb2CreateResponse(fileId: uploadFileId, messageId: 0, treeId: 0x3344, size: 6),
+            try smb2ReadResponse(Array("hello ".utf8), messageId: 1, treeId: 0x3344),
+            try smb2QueryInfoResponse(size: 6, messageId: 2, treeId: 0x3344),
+            try smb2WriteResponse(count: 5, messageId: 3, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 4, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 5, treeId: 0x3344)
         ])
         let transport = InMemoryTransport(inbound: inbound)
         let session = SMBSession(
@@ -917,7 +913,6 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let requests = try unframed(transport.outbound)
         XCTAssertEqual(requests.map { try? SMB2Header.decode($0).command }, [
             SMB2Commands.create,
-            SMB2Commands.queryInfo,
             SMB2Commands.read,
             SMB2Commands.queryInfo,
             SMB2Commands.write,
@@ -926,17 +921,16 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         ])
         XCTAssertEqual(readUInt32LE(requests[0], at: 100), 0x0000_0001)
         XCTAssertEqual(readUInt32LE(requests[0], at: 88), 0x0000_0083)
-        XCTAssertEqual(readUInt64LE(requests[4], at: 72), 6)
-        XCTAssertEqual(try writePayload(from: requests[4]), Array("world".utf8))
+        XCTAssertEqual(readUInt64LE(requests[3], at: 72), 6)
+        XCTAssertEqual(try writePayload(from: requests[3]), Array("world".utf8))
     }
 
     func testClientSessionStreamingUploadRejectsMismatchedRemoteResumePrefix() async throws {
         let fileId = hexBytes("ffeeddccbbaa99887766554433221100")
         let inbound = try framed([
-            try smb2CreateResponse(fileId: fileId, messageId: 0, treeId: 0x3344),
-            try smb2QueryInfoResponse(size: 6, messageId: 1, treeId: 0x3344),
-            try smb2ReadResponse(Array("wrong!".utf8), messageId: 2, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 3, treeId: 0x3344)
+            try smb2CreateResponse(fileId: fileId, messageId: 0, treeId: 0x3344, size: 6),
+            try smb2ReadResponse(Array("wrong!".utf8), messageId: 1, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 2, treeId: 0x3344)
         ])
         let transport = InMemoryTransport(inbound: inbound)
         let session = SMBSession(
@@ -957,39 +951,8 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         }
         let requests = try unframed(transport.outbound)
         XCTAssertEqual(requests.compactMap { try? SMB2Header.decode($0).command }, [
-            SMB2Commands.create, SMB2Commands.queryInfo, SMB2Commands.read, SMB2Commands.close
+            SMB2Commands.create, SMB2Commands.read, SMB2Commands.close
         ])
-    }
-
-    func testClientSessionUploadResumeClosesTheHandleWhenQueryInfoFails() async throws {
-        let fileId = hexBytes("ffeeddccbbaa99887766554433221100")
-        for status in [SMB2Status.accessDenied, SMB2Status.cancelled, SMB2Status.objectNameNotFound] {
-            let inbound = try framed([
-                try smb2CreateResponse(fileId: fileId, messageId: 0, treeId: 0x3344),
-                try smb2StatusResponse(status: status, command: SMB2Commands.queryInfo, messageId: 1, treeId: 0x3344),
-                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 2, treeId: 0x3344)
-            ])
-            let transport = InMemoryTransport(inbound: inbound)
-            let session = SMBSession(
-                host: "server", port: 445,
-                credential: SMBCredential(username: "user", password: "pass"),
-                transport: SMBResponseSigningTransport(transport),
-                signingKey: testSessionSigningKey
-            )
-            let clientSession = SMBClientSession(session: session, treeId: 0x3344)
-            let fileURL = try writeTemporaryFile(bytes: Array("hello world".utf8))
-            defer { try? FileManager.default.removeItem(at: fileURL) }
-
-            do {
-                try await clientSession.upload(path: "file.bin", fileURL: fileURL, resume: true)
-                XCTFail("expected the QUERY_INFO failure for status \(status)")
-            } catch {}
-            let requests = try unframed(transport.outbound)
-            XCTAssertEqual(requests.compactMap { try? SMB2Header.decode($0).command }, [
-                SMB2Commands.create, SMB2Commands.queryInfo, SMB2Commands.close
-            ], "status \(status)")
-            XCTAssertEqual(requests.count == 3 ? Array(requests[2][72..<88]) : [], fileId, "status \(status)")
-        }
     }
 
     /// A resume upload to a missing file creates it with FILE_CREATE and writes from offset 0, so a file another client

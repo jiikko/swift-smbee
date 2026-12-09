@@ -2523,13 +2523,18 @@ extension SMBeeTestHelpers {
     }
 
     /// `createAction` 0 is FILE_SUPERSEDED, which no upload request asks for: pass 2 (FILE_CREATED) to model a CREATE that made the file.
-    func smb2CreateResponse(fileId: [UInt8], messageId: UInt64, treeId: UInt32, credits: UInt16 = 1, createAction: UInt32 = 0) throws -> [UInt8] {
-        var response = try SMB2Header(command: SMB2Commands.create, credits: credits, messageId: messageId, treeId: treeId).encode()
-        response.append(contentsOf: Array(repeating: UInt8(0), count: 88))
-        writeUInt16LE(89, to: &response, at: 64)
-        writeUInt32LE(createAction, to: &response, at: 68)
-        response.replaceSubrange(128..<144, with: fileId)
-        return response
+    func smb2CreateResponse(
+        fileId: [UInt8],
+        messageId: UInt64,
+        treeId: UInt32,
+        credits: UInt16 = 1,
+        createAction: UInt32 = 0,
+        size: UInt64 = 0,
+        attributes: UInt32 = 0
+    ) throws -> [UInt8] {
+        try makeSMB2CreateResponse(
+            fileId: fileId, messageId: messageId, treeId: treeId, credits: credits, createAction: createAction, size: size, attributes: attributes
+        )
     }
 
     func smb2ReadResponse(
@@ -2920,4 +2925,28 @@ final class RecursiveActionRecorder: @unchecked Sendable {
         defer { lock.unlock() }
         return storage
     }
+}
+
+/// A CREATE response. `size` and `attributes` are the EndofFile and FileAttributes the client reads as the stat of the
+/// open (issue 202), so a fake of a file read or stat'ed gives its size here.
+func makeSMB2CreateResponse(
+    fileId: [UInt8],
+    messageId: UInt64,
+    treeId: UInt32,
+    sessionId: UInt64 = 0,
+    credits: UInt16 = 1,
+    createAction: UInt32 = 0,
+    size: UInt64 = 0,
+    attributes: UInt32 = 0
+) throws -> [UInt8] {
+    var response = try SMB2Header(
+        command: SMB2Commands.create, credits: credits, messageId: messageId, treeId: treeId, sessionId: sessionId
+    ).encode()
+    response.append(contentsOf: Array(repeating: UInt8(0), count: 88))
+    writeUInt16LE(89, to: &response, at: 64)
+    writeUInt32LE(createAction, to: &response, at: 68)
+    writeUInt64LE(size, to: &response, at: 112)
+    writeUInt32LE(attributes, to: &response, at: 120)
+    response.replaceSubrange(128..<144, with: fileId)
+    return response
 }

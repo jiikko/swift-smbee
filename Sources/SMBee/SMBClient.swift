@@ -131,6 +131,13 @@ private struct SMBResponseCorrelationState {
     var finalSeen: Bool
 }
 
+/// A handle and the stat its CREATE response carries (issue 202). The stat is as of the open: after a write through the
+/// handle, QUERY_INFO reads the new size.
+struct SMBOpenedHandle: Sendable {
+    let fileId: [UInt8]
+    let stat: SMBFileStat
+}
+
 struct SMBFileIdLedgerKey: Hashable, Sendable {
     // FileIds are fixed at 16 bytes. Keeping their two words inline avoids allocating a
     // short Array every time a request is admitted or rechecked before MID commit.
@@ -1035,10 +1042,17 @@ actor SMBSession {
         let response = try await signedWireTransaction(packet: packet, responseLabel: "QUERY_INFO response")
         let header = try SMB2Header.decode(response)
         try SMBErrorMapper.throwIfFailure(status: header.status, operation: "QUERY_INFO")
-        var stat = try SMB2QueryInfo.decodeNetworkOpenInformation(response)
-        guard stat.isReparsePoint else { return stat }
-        let tagInfo = try await queryAttributeTagInfo(treeId: treeId, fileId: fileId)
-        stat.reparseTag = tagInfo.reparseTag
+        return try await completedStat(
+            treeId: treeId, fileId: fileId, created: SMB2QueryInfo.decodeNetworkOpenInformation(response)
+        )
+    }
+
+    /// FILE_NETWORK_OPEN_INFORMATION (in a QUERY_INFO or a CREATE response, issue 202) has no reparse tag: a reparse
+    /// point's is read with FileAttributeTagInformation.
+    func completedStat(treeId: UInt32, fileId: [UInt8], created: SMBFileStat) async throws -> SMBFileStat {
+        guard created.isReparsePoint else { return created }
+        var stat = created
+        stat.reparseTag = try await queryAttributeTagInfo(treeId: treeId, fileId: fileId).reparseTag
         return stat
     }
 

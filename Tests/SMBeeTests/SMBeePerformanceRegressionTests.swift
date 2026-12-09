@@ -23,15 +23,14 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
         )
         let expectedChunks = ceilDiv(fileSize, effectiveReadChunkSize)
         // A READ larger than 64 KiB carries CreditCharge > 1 and advances MessageId by that
-        // charge (MS-SMB2 §3.2.4.1.6), so the CLOSE id is not 2 + chunk count. A wrong id here
+        // charge (MS-SMB2 §3.2.4.1.6), so the CLOSE id is not 1 + chunk count. A wrong id here
         // makes the cleanup CLOSE fail silently inside bestEffortClose while the test stays green.
         let readCharges = chunkLengths(fileSize: fileSize, chunkSize: effectiveReadChunkSize)
             .map { max(1, ceilDiv($0, 64 * 1024)) }
-        let closeMessageId = UInt64(2 + readCharges.reduce(0, +))
+        let closeMessageId = UInt64(1 + readCharges.reduce(0, +))
         let inbound = try framed(
-            [try smb2CreateResponse(fileId: fileId, messageId: 0, treeId: treeId),
-             try smb2QueryInfoResponse(size: UInt64(fileSize), messageId: 1, treeId: treeId)]
-                + readResponses(fileSize: fileSize, chunkSize: effectiveReadChunkSize, firstMessageId: 2)
+            [try makeSMB2CreateResponse(fileId: fileId, messageId: 0, treeId: treeId, size: UInt64(fileSize))]
+                + readResponses(fileSize: fileSize, chunkSize: effectiveReadChunkSize, firstMessageId: 1)
                 + [try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: closeMessageId, treeId: treeId)]
         )
         let transport = PerformanceInMemoryTransport(inbound: inbound)
@@ -59,15 +58,15 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
         XCTAssertEqual(pendingCount, 0)
     }
 
-    func testPrefixReadUsesThreeCommandsAndExistingReadUsesFour() async throws {
+    /// A read takes the size from its CREATE response, so it needs no QUERY_INFO (issue 202).
+    func testPrefixReadAndExistingReadEachUseThreeCommands() async throws {
         let inbound = try framed([
-            try smb2CreateResponse(fileId: fileId, messageId: 0, treeId: treeId),
+            try makeSMB2CreateResponse(fileId: fileId, messageId: 0, treeId: treeId),
             try smb2ReadResponse(Array("abc".utf8), messageId: 1, treeId: treeId),
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 2, treeId: treeId),
-            try smb2CreateResponse(fileId: fileId, messageId: 3, treeId: treeId),
-            try smb2QueryInfoResponse(size: 3, messageId: 4, treeId: treeId),
-            try smb2ReadResponse(Array("abc".utf8), messageId: 5, treeId: treeId),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: treeId)
+            try makeSMB2CreateResponse(fileId: fileId, messageId: 3, treeId: treeId, size: 3),
+            try smb2ReadResponse(Array("abc".utf8), messageId: 4, treeId: treeId),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 5, treeId: treeId)
         ])
         let transport = PerformanceInMemoryTransport(inbound: inbound)
         let session = makeClientSession(transport: transport, initialCredits: negotiatedServerCredits)
@@ -84,28 +83,26 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
         let readData = try await session.read(path: "existing.bin")
         XCTAssertEqual(readData, Array("abc".utf8))
         let readCounter = try SMBCommandCounter(outbound: Array(transport.outbound.dropFirst(readStart)))
-        readCounter.assertMetric("read.commands.QUERY_INFO", command: SMB2Commands.queryInfo, expected: 1)
+        readCounter.assertMetric("read.commands.QUERY_INFO", command: SMB2Commands.queryInfo, expected: 0)
         readCounter.assertMetric("read.commands.CREATE", command: SMB2Commands.create, expected: 1)
         readCounter.assertMetric("read.commands.READ", command: SMB2Commands.read, expected: 1)
         readCounter.assertMetric("read.commands.CLOSE", command: SMB2Commands.close, expected: 1)
     }
 
-    /// issue 067「動画 range read profile」: 同一ファイルを複数 range に分けて読む
-    /// consumer は listing で size を持っているので、EOF クランプのためだけの
-    /// QUERY_INFO は range ごとに 1 往復まるごと無駄になる。`knownSize:` でそれを
-    /// 省けることを **往復回数** (環境非依存の指標) で固定する。
-    func testRangedReadStreamSkipsQueryInfoWhenSizeIsKnown() async throws {
+    /// issue 067「動画 range read profile」: 同一ファイルを複数 range に分けて読む consumer の 1 range は、
+    /// `knownSize:` の有無に関わらず CREATE + READ + CLOSE の 3 往復で済む (EOF のクランプに使う大きさは
+    /// CREATE の応答が運ぶ。issue 202)。**往復回数** (環境非依存の指標) で固定する。
+    func testRangedReadStreamUsesThreeCommandsWithOrWithoutKnownSize() async throws {
         let payload = Array("abc".utf8)
         let inbound = try framed([
-            // 1 本目: knownSize なし = CREATE + QUERY_INFO + READ + CLOSE の 4 往復。
-            try smb2CreateResponse(fileId: fileId, messageId: 0, treeId: treeId),
-            try smb2QueryInfoResponse(size: 3, messageId: 1, treeId: treeId),
-            try smb2ReadResponse(payload, messageId: 2, treeId: treeId),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 3, treeId: treeId),
-            // 2 本目: knownSize あり = QUERY_INFO が消えて 3 往復。
-            try smb2CreateResponse(fileId: fileId, messageId: 4, treeId: treeId),
-            try smb2ReadResponse(payload, messageId: 5, treeId: treeId),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: treeId)
+            // 1 本目: knownSize なし。
+            try makeSMB2CreateResponse(fileId: fileId, messageId: 0, treeId: treeId, size: 3),
+            try smb2ReadResponse(payload, messageId: 1, treeId: treeId),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 2, treeId: treeId),
+            // 2 本目: knownSize あり。
+            try makeSMB2CreateResponse(fileId: fileId, messageId: 3, treeId: treeId),
+            try smb2ReadResponse(payload, messageId: 4, treeId: treeId),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 5, treeId: treeId)
         ])
         let transport = PerformanceInMemoryTransport(inbound: inbound)
         let session = makeClientSession(transport: transport, initialCredits: negotiatedServerCredits)
@@ -115,7 +112,7 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
         try await session.withReadStream(path: "ranged.bin", range: range) { unknownSink.record($0) }
         let unknownCounter = try SMBCommandCounter(outbound: transport.outbound)
         unknownCounter.assertMetric("read_stream_ranged.commands.CREATE", command: SMB2Commands.create, expected: 1)
-        unknownCounter.assertMetric("read_stream_ranged.commands.QUERY_INFO", command: SMB2Commands.queryInfo, expected: 1)
+        unknownCounter.assertMetric("read_stream_ranged.commands.QUERY_INFO", command: SMB2Commands.queryInfo, expected: 0)
         unknownCounter.assertMetric("read_stream_ranged.commands.READ", command: SMB2Commands.read, expected: 1)
         unknownCounter.assertMetric("read_stream_ranged.commands.CLOSE", command: SMB2Commands.close, expected: 1)
         unknownSink.assertMetric("read_stream_ranged.bytes", actual: unknownSink.byteCount, expected: payload.count)
@@ -136,7 +133,7 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
     /// (QUERY_INFO 由来の size なら従来どおり EOF クランプで短くしてよい。)
     func testRangedReadStreamRejectsRangeBeyondKnownSize() async throws {
         let inbound = try framed([
-            try smb2CreateResponse(fileId: fileId, messageId: 0, treeId: treeId),
+            try makeSMB2CreateResponse(fileId: fileId, messageId: 0, treeId: treeId),
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 1, treeId: treeId)
         ])
         let transport = PerformanceInMemoryTransport(inbound: inbound)
@@ -176,7 +173,7 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
                 try sessionSetupChallengeResponse(messageId: 1, sessionId: 0x1122_3344_5566_7788),
                 try sessionSetupSuccessResponse(messageId: 2),
                 try smb2TreeConnectResponse(treeId: treeId),
-                try smb2CreateResponse(fileId: fileId, messageId: 4, treeId: treeId)
+                try makeSMB2CreateResponse(fileId: fileId, messageId: 4, treeId: treeId)
             ]
                 + writeResponses(fileSize: fileSize, chunkSize: effectiveWriteChunkSize, firstMessageId: 5)
                 + [
@@ -212,21 +209,19 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
             try sessionSetupChallengeResponse(messageId: 1, sessionId: 0x1122_3344_5566_7788),
             try sessionSetupSuccessResponse(messageId: 2),
             try smb2TreeConnectResponse(treeId: treeId),
-            try smb2CreateResponse(fileId: statFileId, messageId: 4, treeId: treeId),
-            try smb2QueryInfoResponse(size: 3, messageId: 5, treeId: treeId),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: treeId),
-            try smb2CreateResponse(fileId: readFileId, messageId: 7, treeId: treeId),
-            try smb2QueryInfoResponse(size: 3, messageId: 8, treeId: treeId),
-            try smb2ReadResponse(Array("abc".utf8), messageId: 9, treeId: treeId),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 10, treeId: treeId),
-            try smb2CreateResponse(fileId: directoryFileId, messageId: 11, treeId: treeId),
+            try makeSMB2CreateResponse(fileId: statFileId, messageId: 4, treeId: treeId, size: 3),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 5, treeId: treeId),
+            try makeSMB2CreateResponse(fileId: readFileId, messageId: 6, treeId: treeId, size: 3),
+            try smb2ReadResponse(Array("abc".utf8), messageId: 7, treeId: treeId),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 8, treeId: treeId),
+            try makeSMB2CreateResponse(fileId: directoryFileId, messageId: 9, treeId: treeId),
             try smb2QueryDirectoryResponse(
                 entries: [makeDirectoryEntry(name: "a.txt", isDirectory: false, fileSize: 3, nextOffset: 0)],
-                messageId: 12,
+                messageId: 10,
                 treeId: treeId
             ),
-            try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 13, treeId: treeId),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 14, treeId: treeId)
+            try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 11, treeId: treeId),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 12, treeId: treeId)
         ])
         let transport = PerformanceInMemoryTransport(inbound: inbound)
         let signingTransport = SMBSessionSetupSigningTransport(transport, credential: credential, algorithm: .aesGMAC)
@@ -253,9 +248,8 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
             try sessionSetupChallengeResponse(messageId: 1, sessionId: 0x1122_3344_5566_7788),
             try sessionSetupSuccessResponse(messageId: 2),
             try smb2TreeConnectResponse(treeId: treeId),
-            try smb2CreateResponse(fileId: fileId, messageId: 4, treeId: treeId),
-            try smb2QueryInfoResponse(size: 3, messageId: 5, treeId: treeId),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: treeId)
+            try makeSMB2CreateResponse(fileId: fileId, messageId: 4, treeId: treeId, size: 3),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 5, treeId: treeId)
         ])
         let transport = PerformanceInMemoryTransport(inbound: inbound)
         let signingTransport = SMBSessionSetupSigningTransport(transport, credential: credential, algorithm: .aesGMAC)
@@ -510,7 +504,7 @@ final class SMBeeResourcePerformanceTests: SMBeeTestCase {
         let lengths = chunkLengths(fileSize: size, chunkSize: chunkSize)
         let inbound = try framed(
             benchmarkConnectionResponses() + serverSigned([
-                try smb2CreateResponse(fileId: fileId, messageId: 5, treeId: treeId, sessionId: benchmarkSessionId),
+                try makeSMB2CreateResponse(fileId: fileId, messageId: 5, treeId: treeId, sessionId: benchmarkSessionId),
                 try smb2QueryInfoResponse(
                     size: UInt64(size), messageId: 6, treeId: treeId, sessionId: benchmarkSessionId
                 )
@@ -559,7 +553,7 @@ final class SMBeeResourcePerformanceTests: SMBeeTestCase {
         let lengths = chunkLengths(fileSize: size, chunkSize: chunkSize)
         let inbound = try framed(
             benchmarkConnectionResponses() + serverSigned([
-                try smb2CreateResponse(fileId: fileId, messageId: 5, treeId: treeId, sessionId: benchmarkSessionId)
+                try makeSMB2CreateResponse(fileId: fileId, messageId: 5, treeId: treeId, sessionId: benchmarkSessionId)
             ] + lengths.enumerated().map { index, length in
                     try smb2WriteResponse(
                         count: length, messageId: UInt64(index + 6), treeId: treeId, sessionId: benchmarkSessionId
@@ -1007,18 +1001,6 @@ private func hexBytes(_ string: String) -> [UInt8] {
         index = next
     }
     return bytes
-}
-
-private func smb2CreateResponse(
-    fileId: [UInt8], messageId: UInt64, treeId: UInt32, sessionId: UInt64 = 0
-) throws -> [UInt8] {
-    var response = try SMB2Header(
-        command: SMB2Commands.create, messageId: messageId, treeId: treeId, sessionId: sessionId
-    ).encode()
-    response.append(contentsOf: Array(repeating: UInt8(0), count: 88))
-    writeUInt16LE(89, to: &response, at: 64)
-    response.replaceSubrange(128..<144, with: fileId)
-    return response
 }
 
 private func smb2ReadResponse(

@@ -31,7 +31,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
     func testSessionDownloadClosesAndCleansLocalTempBeforePendingProgressFinishesAfterReadError() async throws {
         let testChunkSize = chunkSize
         let fileSize = UInt64(testChunkSize * 3)
-        let transport = SMBWritePipelineScriptTransport(queryInfoFileSize: fileSize)
+        let transport = SMBWritePipelineScriptTransport(remoteFileSize: fileSize)
         let session = makeSession(transport: transport, credits: 81)
         let client = SMBClientSession(session: session, treeId: 1)
         let progressCallbackGate = SMBBlockingCallbackGate()
@@ -88,7 +88,6 @@ final class SMBReadPipelineTests: SMBeeTestCase {
 
         try await transport.waitForCommand(SMB2Commands.create)
         try transport.completeCreate()
-        try await transport.waitForCommand(SMB2Commands.queryInfo)
         try await transport.waitForCommand(SMB2Commands.read, occurrence: 3)
         let requests = transport.readRequests
         XCTAssertEqual(requests.count, 3)
@@ -1000,10 +999,8 @@ final class SMBReadPipelineTests: SMBeeTestCase {
 
         let upload = Task { try await client.upload(path: "file.bin", fileURL: fileURL, overwrite: false, resume: true) }
         try await waitForCommand(transport, SMB2Commands.create, label: "resume CREATE")
-        try transport.completeCreate()
+        try transport.completeCreate(fileSize: UInt64(chunkSize * chunkCount))
         await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 1)
-        try await waitForCommand(transport, SMB2Commands.queryInfo, label: "resume QUERY_INFO")
-        try transport.completeQueryInfo(fileSize: UInt64(chunkSize * chunkCount))
         try await waitForReadCount(transport, chunkCount)
 
         let reads = Array(transport.readRequests.prefix(chunkCount))

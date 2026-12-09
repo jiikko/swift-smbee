@@ -8,12 +8,34 @@ extension SMBSession {
     /// directory どちらの path でも stat が通る (実 Samba / macOS SMB server は
     /// directory を directory:false の CREATE で拒否する)。常に directory:true で
     /// 開かないのは、そうすると file の open が壊れるサーバがあり得るため。
-    func createForMetadata(treeId: UInt32, path: String) async throws -> [UInt8] {
+    func openForMetadata(treeId: UInt32, path: String) async throws -> SMBOpenedHandle {
         do {
-            return try await create(treeId: treeId, request: .readMetadata(path: path, directory: false))
+            return try await openHandle(treeId: treeId, request: .readMetadata(path: path, directory: false))
         } catch SMBError.fileIsADirectory {
-            return try await create(treeId: treeId, request: .readMetadata(path: path, directory: true))
+            return try await openHandle(treeId: treeId, request: .readMetadata(path: path, directory: true))
         }
+    }
+
+    /// The handle and the stat of `path`, from the CREATE response; a reparse point costs one QUERY_INFO for its tag.
+    func openForStat(treeId: UInt32, path: String) async throws -> SMBOpenedHandle {
+        let opened = try await openForMetadata(treeId: treeId, path: path)
+        do {
+            return SMBOpenedHandle(fileId: opened.fileId, stat: try await completedStat(treeId: treeId, fileId: opened.fileId, created: opened.stat))
+        } catch {
+            await bestEffortClose(treeId: treeId, fileId: opened.fileId)
+            throw error
+        }
+    }
+
+    func stat(treeId: UInt32, path: String) async throws -> SMBFileStat {
+        let opened = try await openForStat(treeId: treeId, path: path)
+        await bestEffortClose(treeId: treeId, fileId: opened.fileId)
+        return opened.stat
+    }
+
+    func openHandle(treeId: UInt32, request: SMB2CreateRequest) async throws -> SMBOpenedHandle {
+        let opened = try await createOpenedFile(treeId: treeId, request: request)
+        return SMBOpenedHandle(fileId: opened.fileId, stat: opened.stat)
     }
 
     func deleteNonRecursive(treeId: UInt32, path: String, directory: Bool) async throws {
@@ -54,9 +76,10 @@ extension SMBSession {
 
     func copyFile(treeId: UInt32, fromPath: String, toPath: String, overwrite: Bool, atomicReplace: Bool) async throws {
         try SMBPath.validateFileCopyTarget(fromPath: fromPath, toPath: toPath, overwrite: overwrite)
-        let sourceFileId = try await create(treeId: treeId, request: .read(path: fromPath, directory: false))
+        let source = try await openHandle(treeId: treeId, request: .read(path: fromPath, directory: false))
+        let sourceFileId = source.fileId
         do {
-            let stat = try await queryInfo(treeId: treeId, fileId: sourceFileId)
+            let stat = source.stat
             let destination = try await openUploadTarget(treeId: treeId, path: toPath, overwrite: overwrite, atomicReplace: atomicReplace)
             let destinationFileId = destination.fileId
             do {
@@ -291,7 +314,7 @@ extension SMBSession {
         guard let overlap = try SMBPath.ancestorCopyOverlapPath(fromPath: fromPath, toPath: toPath) else { return }
         let fileId: [UInt8]
         do {
-            fileId = try await createForMetadata(treeId: treeId, path: overlap)
+            fileId = try await openForMetadata(treeId: treeId, path: overlap).fileId
         } catch SMBError.notFound {
             return
         }

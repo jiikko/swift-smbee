@@ -6,10 +6,68 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         let sourceFileId = hexBytes("00112233445566778899aabbccddeeff")
         let destinationFileId = hexBytes("ffeeddccbbaa99887766554433221100")
         let inbound = try framed([
-            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344),
-            try smb2QueryInfoResponse(size: 5, messageId: 1, treeId: 0x3344),
-            try smb2CreateResponse(fileId: destinationFileId, messageId: 2, treeId: 0x3344),
-            try smb2IoctlResponse(output: [], status: SMB2Status.notSupported, messageId: 3, treeId: 0x3344, fileId: sourceFileId, ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey),
+            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344, size: 5),
+            try smb2CreateResponse(fileId: destinationFileId, messageId: 1, treeId: 0x3344),
+            try smb2IoctlResponse(output: [], status: SMB2Status.notSupported, messageId: 2, treeId: 0x3344, fileId: sourceFileId, ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey),
+            try smb2ReadResponse(Array("hel".utf8), messageId: 3, treeId: 0x3344),
+            try smb2WriteResponse(count: 3, messageId: 4, treeId: 0x3344),
+            try smb2ReadResponse(Array("lo".utf8), messageId: 5, treeId: 0x3344),
+            try smb2WriteResponse(count: 2, messageId: 6, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 7, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 8, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 9, treeId: 0x3344)
+        ])
+        let transport = InMemoryTransport(inbound: inbound)
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
+        )
+
+        try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: false, atomicReplace: false)
+
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(requests.map { try? SMB2Header.decode($0).command }, [
+            SMB2Commands.create,
+            SMB2Commands.create,
+            SMB2Commands.ioctl,
+            SMB2Commands.read,
+            SMB2Commands.write,
+            SMB2Commands.read,
+            SMB2Commands.write,
+            SMB2Commands.flush,
+            SMB2Commands.close,
+            SMB2Commands.close
+        ])
+        XCTAssertEqual(readUInt32LE(requests[1], at: 100), 0x0000_0002)
+        XCTAssertEqual(readUInt32LE(requests[2], at: 68), SMB2Ioctl.fsctlSrvRequestResumeKey)
+        XCTAssertEqual(Array(requests[2][72..<88]), sourceFileId)
+        XCTAssertEqual(readUInt64LE(requests[3], at: 72), 0)
+        XCTAssertEqual(readUInt32LE(requests[3], at: 68), 5)
+        XCTAssertEqual(readUInt64LE(requests[4], at: 72), 0)
+        XCTAssertEqual(Array(requests[4][112..<requests[4].count]), Array("hel".utf8))
+        XCTAssertEqual(readUInt64LE(requests[5], at: 72), 3)
+        XCTAssertEqual(readUInt32LE(requests[5], at: 68), 2)
+        XCTAssertEqual(readUInt64LE(requests[6], at: 72), 3)
+        XCTAssertEqual(Array(requests[6][112..<requests[6].count]), Array("lo".utf8))
+        XCTAssertEqual(Array(requests[8][72..<88]), destinationFileId)
+        XCTAssertEqual(Array(requests[9][72..<88]), sourceFileId)
+    }
+
+    func testSessionCopyFileFallsBackWhenCopyChunkReturnsErrorFormatResponse() async throws {
+        // Real Samba (on filesystems without copy offload) replies to FSCTL_SRV_COPYCHUNK_WRITE
+        // with a StructureSize-9 SMB2 ERROR response carrying STATUS_INVALID_DEVICE_REQUEST,
+        // not an IOCTL response. The client must treat it as "unsupported" and fall back.
+        let sourceFileId = hexBytes("00112233445566778899aabbccddeeff")
+        let destinationFileId = hexBytes("ffeeddccbbaa99887766554433221100")
+        let resumeKey = Array(0x30...0x47).map(UInt8.init)
+        let inbound = try framed([
+            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344, size: 5),
+            try smb2CreateResponse(fileId: destinationFileId, messageId: 1, treeId: 0x3344),
+            try smb2IoctlResponse(output: resumeKey, status: SMB2Status.success, messageId: 2, treeId: 0x3344, fileId: sourceFileId, ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey),
+            try smb2ErrorResponse(status: SMB2Status.invalidDeviceRequest, command: SMB2Commands.ioctl, messageId: 3, treeId: 0x3344),
             try smb2ReadResponse(Array("hel".utf8), messageId: 4, treeId: 0x3344),
             try smb2WriteResponse(count: 3, messageId: 5, treeId: 0x3344),
             try smb2ReadResponse(Array("lo".utf8), messageId: 6, treeId: 0x3344),
@@ -32,8 +90,8 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         let requests = try unframed(transport.outbound)
         XCTAssertEqual(requests.map { try? SMB2Header.decode($0).command }, [
             SMB2Commands.create,
-            SMB2Commands.queryInfo,
             SMB2Commands.create,
+            SMB2Commands.ioctl,
             SMB2Commands.ioctl,
             SMB2Commands.read,
             SMB2Commands.write,
@@ -43,72 +101,10 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             SMB2Commands.close,
             SMB2Commands.close
         ])
-        XCTAssertEqual(readUInt32LE(requests[2], at: 100), 0x0000_0002)
-        XCTAssertEqual(readUInt32LE(requests[3], at: 68), SMB2Ioctl.fsctlSrvRequestResumeKey)
-        XCTAssertEqual(Array(requests[3][72..<88]), sourceFileId)
-        XCTAssertEqual(readUInt64LE(requests[4], at: 72), 0)
-        XCTAssertEqual(readUInt32LE(requests[4], at: 68), 5)
-        XCTAssertEqual(readUInt64LE(requests[5], at: 72), 0)
+        XCTAssertEqual(readUInt32LE(requests[2], at: 68), SMB2Ioctl.fsctlSrvRequestResumeKey)
+        XCTAssertEqual(readUInt32LE(requests[3], at: 68), SMB2Ioctl.fsctlSrvCopychunkWrite)
         XCTAssertEqual(Array(requests[5][112..<requests[5].count]), Array("hel".utf8))
-        XCTAssertEqual(readUInt64LE(requests[6], at: 72), 3)
-        XCTAssertEqual(readUInt32LE(requests[6], at: 68), 2)
-        XCTAssertEqual(readUInt64LE(requests[7], at: 72), 3)
         XCTAssertEqual(Array(requests[7][112..<requests[7].count]), Array("lo".utf8))
-        XCTAssertEqual(Array(requests[9][72..<88]), destinationFileId)
-        XCTAssertEqual(Array(requests[10][72..<88]), sourceFileId)
-    }
-
-    func testSessionCopyFileFallsBackWhenCopyChunkReturnsErrorFormatResponse() async throws {
-        // Real Samba (on filesystems without copy offload) replies to FSCTL_SRV_COPYCHUNK_WRITE
-        // with a StructureSize-9 SMB2 ERROR response carrying STATUS_INVALID_DEVICE_REQUEST,
-        // not an IOCTL response. The client must treat it as "unsupported" and fall back.
-        let sourceFileId = hexBytes("00112233445566778899aabbccddeeff")
-        let destinationFileId = hexBytes("ffeeddccbbaa99887766554433221100")
-        let resumeKey = Array(0x30...0x47).map(UInt8.init)
-        let inbound = try framed([
-            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344),
-            try smb2QueryInfoResponse(size: 5, messageId: 1, treeId: 0x3344),
-            try smb2CreateResponse(fileId: destinationFileId, messageId: 2, treeId: 0x3344),
-            try smb2IoctlResponse(output: resumeKey, status: SMB2Status.success, messageId: 3, treeId: 0x3344, fileId: sourceFileId, ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey),
-            try smb2ErrorResponse(status: SMB2Status.invalidDeviceRequest, command: SMB2Commands.ioctl, messageId: 4, treeId: 0x3344),
-            try smb2ReadResponse(Array("hel".utf8), messageId: 5, treeId: 0x3344),
-            try smb2WriteResponse(count: 3, messageId: 6, treeId: 0x3344),
-            try smb2ReadResponse(Array("lo".utf8), messageId: 7, treeId: 0x3344),
-            try smb2WriteResponse(count: 2, messageId: 8, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 9, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 10, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 11, treeId: 0x3344)
-        ])
-        let transport = InMemoryTransport(inbound: inbound)
-        let session = SMBSession(
-            host: "server",
-            port: 445,
-            credential: SMBCredential(username: "user", password: "pass"),
-            transport: SMBResponseSigningTransport(transport),
-            signingKey: testSessionSigningKey
-        )
-
-        try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: false, atomicReplace: false)
-
-        let requests = try unframed(transport.outbound)
-        XCTAssertEqual(requests.map { try? SMB2Header.decode($0).command }, [
-            SMB2Commands.create,
-            SMB2Commands.queryInfo,
-            SMB2Commands.create,
-            SMB2Commands.ioctl,
-            SMB2Commands.ioctl,
-            SMB2Commands.read,
-            SMB2Commands.write,
-            SMB2Commands.read,
-            SMB2Commands.write,
-            SMB2Commands.flush,
-            SMB2Commands.close,
-            SMB2Commands.close
-        ])
-        XCTAssertEqual(readUInt32LE(requests[3], at: 68), SMB2Ioctl.fsctlSrvRequestResumeKey)
-        XCTAssertEqual(readUInt32LE(requests[4], at: 68), SMB2Ioctl.fsctlSrvCopychunkWrite)
-        XCTAssertEqual(Array(requests[6][112..<requests[6].count]), Array("hel".utf8))
-        XCTAssertEqual(Array(requests[8][112..<requests[8].count]), Array("lo".utf8))
     }
 
     func testSessionCopyFileUsesServerSideCopyChunkAndVerifiesSize() async throws {
@@ -120,15 +116,14 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         appendUInt32LE(5, to: &copyResponse)
         appendUInt32LE(5, to: &copyResponse)
         let inbound = try framed([
-            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344),
-            try smb2QueryInfoResponse(size: 5, messageId: 1, treeId: 0x3344),
-            try smb2CreateResponse(fileId: destinationFileId, messageId: 2, treeId: 0x3344),
-            try smb2IoctlResponse(output: resumeKey, status: SMB2Status.success, messageId: 3, treeId: 0x3344, fileId: sourceFileId, ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey),
-            try smb2IoctlResponse(output: copyResponse, status: SMB2Status.success, messageId: 4, treeId: 0x3344, fileId: destinationFileId, ctlCode: SMB2Ioctl.fsctlSrvCopychunkWrite),
-            try smb2QueryInfoResponse(size: 5, messageId: 5, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 6, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 8, treeId: 0x3344)
+            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344, size: 5),
+            try smb2CreateResponse(fileId: destinationFileId, messageId: 1, treeId: 0x3344),
+            try smb2IoctlResponse(output: resumeKey, status: SMB2Status.success, messageId: 2, treeId: 0x3344, fileId: sourceFileId, ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey),
+            try smb2IoctlResponse(output: copyResponse, status: SMB2Status.success, messageId: 3, treeId: 0x3344, fileId: destinationFileId, ctlCode: SMB2Ioctl.fsctlSrvCopychunkWrite),
+            try smb2QueryInfoResponse(size: 5, messageId: 4, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 5, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344)
         ])
         let transport = InMemoryTransport(inbound: inbound)
         let session = SMBSession(
@@ -144,7 +139,6 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         let requests = try unframed(transport.outbound)
         XCTAssertEqual(requests.map { try? SMB2Header.decode($0).command }, [
             SMB2Commands.create,
-            SMB2Commands.queryInfo,
             SMB2Commands.create,
             SMB2Commands.ioctl,
             SMB2Commands.ioctl,
@@ -153,13 +147,13 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             SMB2Commands.close,
             SMB2Commands.close
         ])
-        XCTAssertEqual(readUInt32LE(requests[3], at: 68), SMB2Ioctl.fsctlSrvRequestResumeKey)
-        XCTAssertEqual(readUInt32LE(requests[4], at: 68), SMB2Ioctl.fsctlSrvCopychunkWrite)
-        XCTAssertEqual(Array(requests[4][120..<144]), resumeKey)
-        XCTAssertEqual(readUInt32LE(requests[4], at: 144), 1)
-        XCTAssertEqual(readUInt64LE(requests[4], at: 152), 0)
-        XCTAssertEqual(readUInt64LE(requests[4], at: 160), 0)
-        XCTAssertEqual(readUInt32LE(requests[4], at: 168), 5)
+        XCTAssertEqual(readUInt32LE(requests[2], at: 68), SMB2Ioctl.fsctlSrvRequestResumeKey)
+        XCTAssertEqual(readUInt32LE(requests[3], at: 68), SMB2Ioctl.fsctlSrvCopychunkWrite)
+        XCTAssertEqual(Array(requests[3][120..<144]), resumeKey)
+        XCTAssertEqual(readUInt32LE(requests[3], at: 144), 1)
+        XCTAssertEqual(readUInt64LE(requests[3], at: 152), 0)
+        XCTAssertEqual(readUInt64LE(requests[3], at: 160), 0)
+        XCTAssertEqual(readUInt32LE(requests[3], at: 168), 5)
     }
 
     func testSessionCopyFileRetriesCopyChunkWithServerLimits() async throws {
@@ -179,17 +173,16 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         appendUInt32LE(2, to: &secondCopy)
         appendUInt32LE(2, to: &secondCopy)
         let inbound = try framed([
-            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344),
-            try smb2QueryInfoResponse(size: 7, messageId: 1, treeId: 0x3344),
-            try smb2CreateResponse(fileId: destinationFileId, messageId: 2, treeId: 0x3344),
-            try smb2IoctlResponse(output: resumeKey, status: SMB2Status.success, messageId: 3, treeId: 0x3344, fileId: sourceFileId, ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey),
-            try smb2IoctlResponse(output: limits, status: SMB2Status.invalidParameter, messageId: 4, treeId: 0x3344, fileId: destinationFileId, ctlCode: SMB2Ioctl.fsctlSrvCopychunkWrite),
-            try smb2IoctlResponse(output: firstCopy, status: SMB2Status.success, messageId: 5, treeId: 0x3344, fileId: destinationFileId, ctlCode: SMB2Ioctl.fsctlSrvCopychunkWrite),
-            try smb2IoctlResponse(output: secondCopy, status: SMB2Status.success, messageId: 6, treeId: 0x3344, fileId: destinationFileId, ctlCode: SMB2Ioctl.fsctlSrvCopychunkWrite),
-            try smb2QueryInfoResponse(size: 7, messageId: 7, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 8, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 9, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 10, treeId: 0x3344)
+            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344, size: 7),
+            try smb2CreateResponse(fileId: destinationFileId, messageId: 1, treeId: 0x3344),
+            try smb2IoctlResponse(output: resumeKey, status: SMB2Status.success, messageId: 2, treeId: 0x3344, fileId: sourceFileId, ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey),
+            try smb2IoctlResponse(output: limits, status: SMB2Status.invalidParameter, messageId: 3, treeId: 0x3344, fileId: destinationFileId, ctlCode: SMB2Ioctl.fsctlSrvCopychunkWrite),
+            try smb2IoctlResponse(output: firstCopy, status: SMB2Status.success, messageId: 4, treeId: 0x3344, fileId: destinationFileId, ctlCode: SMB2Ioctl.fsctlSrvCopychunkWrite),
+            try smb2IoctlResponse(output: secondCopy, status: SMB2Status.success, messageId: 5, treeId: 0x3344, fileId: destinationFileId, ctlCode: SMB2Ioctl.fsctlSrvCopychunkWrite),
+            try smb2QueryInfoResponse(size: 7, messageId: 6, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 7, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 8, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 9, treeId: 0x3344)
         ])
         let transport = InMemoryTransport(inbound: inbound)
         let session = SMBSession(
@@ -203,15 +196,15 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: false, atomicReplace: false)
 
         let requests = try unframed(transport.outbound)
-        XCTAssertEqual(readUInt32LE(requests[4], at: 144), 1)
-        XCTAssertEqual(readUInt32LE(requests[4], at: 168), 7)
-        XCTAssertEqual(readUInt32LE(requests[5], at: 144), 2)
-        XCTAssertEqual(readUInt32LE(requests[5], at: 168), 3)
-        XCTAssertEqual(readUInt32LE(requests[5], at: 192), 2)
-        XCTAssertEqual(readUInt32LE(requests[6], at: 144), 1)
-        XCTAssertEqual(readUInt64LE(requests[6], at: 152), 5)
-        XCTAssertEqual(readUInt64LE(requests[6], at: 160), 5)
-        XCTAssertEqual(readUInt32LE(requests[6], at: 168), 2)
+        XCTAssertEqual(readUInt32LE(requests[3], at: 144), 1)
+        XCTAssertEqual(readUInt32LE(requests[3], at: 168), 7)
+        XCTAssertEqual(readUInt32LE(requests[4], at: 144), 2)
+        XCTAssertEqual(readUInt32LE(requests[4], at: 168), 3)
+        XCTAssertEqual(readUInt32LE(requests[4], at: 192), 2)
+        XCTAssertEqual(readUInt32LE(requests[5], at: 144), 1)
+        XCTAssertEqual(readUInt64LE(requests[5], at: 152), 5)
+        XCTAssertEqual(readUInt64LE(requests[5], at: 160), 5)
+        XCTAssertEqual(readUInt32LE(requests[5], at: 168), 2)
     }
 
     /// A limit response that does not shrink the request, or limit responses that keep coming without a successful COPYCHUNK,
@@ -232,18 +225,17 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         let shrinking = [limits(chunks: 1, chunkSize: 4, total: 4), limits(chunks: 1, chunkSize: 3, total: 3), limits(chunks: 1, chunkSize: 2, total: 2)]
         for (name, limitResponses) in [("unchanged limits", [unchanged]), ("limits lowered on every response", shrinking)] {
             var responses = [
-                try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344),
-                try smb2QueryInfoResponse(size: 7, messageId: 1, treeId: 0x3344),
-                try smb2CreateResponse(fileId: destinationFileId, messageId: 2, treeId: 0x3344),
-                try smb2IoctlResponse(output: resumeKey, status: SMB2Status.success, messageId: 3, treeId: 0x3344, fileId: sourceFileId, ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey)
+                try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344, size: 7),
+                try smb2CreateResponse(fileId: destinationFileId, messageId: 1, treeId: 0x3344),
+                try smb2IoctlResponse(output: resumeKey, status: SMB2Status.success, messageId: 2, treeId: 0x3344, fileId: sourceFileId, ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey)
             ]
             for (index, output) in limitResponses.enumerated() {
                 responses.append(try smb2IoctlResponse(
-                    output: output, status: SMB2Status.invalidParameter, messageId: UInt64(4 + index), treeId: 0x3344,
+                    output: output, status: SMB2Status.invalidParameter, messageId: UInt64(3 + index), treeId: 0x3344,
                     fileId: destinationFileId, ctlCode: SMB2Ioctl.fsctlSrvCopychunkWrite
                 ))
             }
-            let closeId = UInt64(4 + limitResponses.count)
+            let closeId = UInt64(3 + limitResponses.count)
             responses.append(try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: closeId, treeId: 0x3344))
             responses.append(try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: closeId + 1, treeId: 0x3344))
             let transport = InMemoryTransport(inbound: try framed(responses), mode: .eofWhenDrained)
@@ -300,18 +292,17 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             (triple(1, 1, 1), SMB2Status.success)           // [9, 10)
         ]
         var responses = [
-            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344),
-            try smb2QueryInfoResponse(size: 10, messageId: 1, treeId: 0x3344),
-            try smb2CreateResponse(fileId: destinationFileId, messageId: 2, treeId: 0x3344),
-            try smb2IoctlResponse(output: resumeKey, status: SMB2Status.success, messageId: 3, treeId: 0x3344, fileId: sourceFileId, ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey)
+            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344, size: 10),
+            try smb2CreateResponse(fileId: destinationFileId, messageId: 1, treeId: 0x3344),
+            try smb2IoctlResponse(output: resumeKey, status: SMB2Status.success, messageId: 2, treeId: 0x3344, fileId: sourceFileId, ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey)
         ]
         for (index, response) in copyResponses.enumerated() {
             responses.append(try smb2IoctlResponse(
-                output: response.output, status: response.status, messageId: UInt64(4 + index), treeId: 0x3344,
+                output: response.output, status: response.status, messageId: UInt64(3 + index), treeId: 0x3344,
                 fileId: destinationFileId, ctlCode: SMB2Ioctl.fsctlSrvCopychunkWrite
             ))
         }
-        let nextId = UInt64(4 + copyResponses.count)
+        let nextId = UInt64(3 + copyResponses.count)
         responses += [
             try smb2QueryInfoResponse(size: 10, messageId: nextId, treeId: 0x3344),
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: nextId + 1, treeId: 0x3344),
@@ -342,12 +333,11 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         let sourceFileId = hexBytes("00112233445566778899aabbccddeeff")
         let destinationFileId = hexBytes("ffeeddccbbaa99887766554433221100")
         let inbound = try framed([
-            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344),
-            try smb2QueryInfoResponse(size: 0, messageId: 1, treeId: 0x3344),
-            try smb2CreateResponse(fileId: destinationFileId, messageId: 2, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 3, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 4, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 5, treeId: 0x3344)
+            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344, size: 0),
+            try smb2CreateResponse(fileId: destinationFileId, messageId: 1, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 2, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 3, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 4, treeId: 0x3344)
         ])
         let transport = InMemoryTransport(inbound: inbound)
         let session = SMBSession(
@@ -361,16 +351,15 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: true, atomicReplace: false)
 
         let requests = try unframed(transport.outbound)
-        XCTAssertEqual(readUInt32LE(requests[2], at: 100), 0x0000_0005)
+        XCTAssertEqual(readUInt32LE(requests[1], at: 100), 0x0000_0005)
     }
 
     func testSessionCopyFileClosesSourceWhenDestinationCreateFails() async throws {
         let sourceFileId = hexBytes("00112233445566778899aabbccddeeff")
         let inbound = try framed([
-            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344),
-            try smb2QueryInfoResponse(size: 5, messageId: 1, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.objectNameCollision, command: SMB2Commands.create, messageId: 2, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 3, treeId: 0x3344)
+            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344, size: 5),
+            try smb2StatusResponse(status: SMB2Status.objectNameCollision, command: SMB2Commands.create, messageId: 1, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 2, treeId: 0x3344)
         ])
         let transport = InMemoryTransport(inbound: inbound)
         let session = SMBSession(
@@ -386,9 +375,9 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             XCTFail("expected nameCollision")
         } catch SMBError.nameCollision {
             let requests = try unframed(transport.outbound)
-            XCTAssertEqual(requests.count, 4)
-            XCTAssertEqual(try SMB2Header.decode(requests[3]).command, SMB2Commands.close)
-            XCTAssertEqual(Array(requests[3][72..<88]), sourceFileId)
+            XCTAssertEqual(requests.count, 3)
+            XCTAssertEqual(try SMB2Header.decode(requests[2]).command, SMB2Commands.close)
+            XCTAssertEqual(Array(requests[2][72..<88]), sourceFileId)
         } catch {
             XCTFail("expected nameCollision, got \(error)")
         }
@@ -422,12 +411,11 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         let sourceFileId = hexBytes("00112233445566778899aabbccddeeff")
         let destinationFileId = hexBytes("ffeeddccbbaa99887766554433221100")
         let inbound = try framed([
-            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344),
-            try smb2QueryInfoResponse(size: 0, messageId: 1, treeId: 0x3344),
-            try smb2CreateResponse(fileId: destinationFileId, messageId: 2, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 3, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 4, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 5, treeId: 0x3344)
+            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344, size: 0),
+            try smb2CreateResponse(fileId: destinationFileId, messageId: 1, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 2, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 3, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 4, treeId: 0x3344)
         ])
         let transport = InMemoryTransport(inbound: inbound)
         let session = SMBSession(
@@ -440,17 +428,16 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
 
         try await session.copyFile(treeId: 0x3344, fromPath: "a\\x.txt", toPath: "b\\x.txt", overwrite: true, atomicReplace: false)
 
-        XCTAssertEqual(try unframed(transport.outbound).count, 6)
+        XCTAssertEqual(try unframed(transport.outbound).count, 5)
     }
 
     /// Without overwrite the destination CREATE fails with a name collision, which loses nothing, so the copy is not refused.
     func testSessionCopyFileWithoutOverwriteLeavesTheSourceAsDestinationToTheServer() async throws {
         let sourceFileId = hexBytes("00112233445566778899aabbccddeeff")
         let inbound = try framed([
-            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344),
-            try smb2QueryInfoResponse(size: 5, messageId: 1, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.objectNameCollision, command: SMB2Commands.create, messageId: 2, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 3, treeId: 0x3344)
+            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344, size: 5),
+            try smb2StatusResponse(status: SMB2Status.objectNameCollision, command: SMB2Commands.create, messageId: 1, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 2, treeId: 0x3344)
         ])
         let transport = InMemoryTransport(inbound: inbound)
         let session = SMBSession(
@@ -465,7 +452,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "source.txt", overwrite: false, atomicReplace: false)
             XCTFail("expected nameCollision")
         } catch SMBError.nameCollision {
-            XCTAssertEqual(try unframed(transport.outbound).count, 4)
+            XCTAssertEqual(try unframed(transport.outbound).count, 3)
         } catch {
             XCTFail("expected nameCollision, got \(error)")
         }
@@ -489,29 +476,28 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
                 messageId: 3,
                 treeId: 0x3344
             ),
-            try smb2CreateResponse(fileId: sourceFileId, messageId: 4, treeId: 0x3344),
-            try smb2QueryInfoResponse(size: 4, messageId: 5, treeId: 0x3344),
-            try smb2CreateResponse(fileId: destinationFileId, messageId: 6, treeId: 0x3344),
-            try smb2IoctlResponse(output: [], status: SMB2Status.notSupported, messageId: 7, treeId: 0x3344, fileId: sourceFileId, ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey),
-            try smb2ReadResponse(Array("data".utf8), messageId: 8, treeId: 0x3344),
-            try smb2WriteResponse(count: 4, messageId: 9, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 10, treeId: 0x3344),
+            try smb2CreateResponse(fileId: sourceFileId, messageId: 4, treeId: 0x3344, size: 4),
+            try smb2CreateResponse(fileId: destinationFileId, messageId: 5, treeId: 0x3344),
+            try smb2IoctlResponse(output: [], status: SMB2Status.notSupported, messageId: 6, treeId: 0x3344, fileId: sourceFileId, ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey),
+            try smb2ReadResponse(Array("data".utf8), messageId: 7, treeId: 0x3344),
+            try smb2WriteResponse(count: 4, messageId: 8, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 9, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 10, treeId: 0x3344),
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 11, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 12, treeId: 0x3344),
             try smb2QueryDirectoryResponse(
                 entries: [
                     makeDirectoryEntry(name: "child", isDirectory: true, nextOffset: 0)
                 ],
-                messageId: 13,
+                messageId: 12,
                 treeId: 0x3344
             ),
-            try smb2CreateResponse(fileId: sourceChildDirectoryId, messageId: 14, treeId: 0x3344),
-            try smb2CreateResponse(fileId: destinationChildDirectoryId, messageId: 15, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 16, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 17, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 18, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 19, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 20, treeId: 0x3344)
+            try smb2CreateResponse(fileId: sourceChildDirectoryId, messageId: 13, treeId: 0x3344),
+            try smb2CreateResponse(fileId: destinationChildDirectoryId, messageId: 14, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 15, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 16, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 17, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 18, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 19, treeId: 0x3344)
         ])
         let transport = InMemoryTransport(inbound: inbound)
         let session = SMBSession(
@@ -531,7 +517,6 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             SMB2Commands.close,
             SMB2Commands.queryDirectory,
             SMB2Commands.create,
-            SMB2Commands.queryInfo,
             SMB2Commands.create,
             SMB2Commands.ioctl,
             SMB2Commands.read,
@@ -549,10 +534,10 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             SMB2Commands.close
         ])
         XCTAssertEqual(readUInt32LE(requests[1], at: 100), 0x0000_0002)
-        XCTAssertEqual(readUInt32LE(requests[6], at: 100), 0x0000_0002)
-        XCTAssertEqual(readUInt32LE(requests[7], at: 68), SMB2Ioctl.fsctlSrvRequestResumeKey)
-        XCTAssertEqual(Array(requests[9][112..<requests[9].count]), Array("data".utf8))
-        XCTAssertEqual(readUInt32LE(requests[15], at: 100), 0x0000_0002)
+        XCTAssertEqual(readUInt32LE(requests[5], at: 100), 0x0000_0002)
+        XCTAssertEqual(readUInt32LE(requests[6], at: 68), SMB2Ioctl.fsctlSrvRequestResumeKey)
+        XCTAssertEqual(Array(requests[8][112..<requests[8].count]), Array("data".utf8))
+        XCTAssertEqual(readUInt32LE(requests[14], at: 100), 0x0000_0002)
     }
 
     func testSessionCopyDirectoryContinueOnErrorAggregatesAndContinues() async throws {
@@ -570,23 +555,21 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
                 messageId: 3,
                 treeId: 0x3344
             ),
-            try smb2CreateResponse(fileId: failedSourceId, messageId: 4, treeId: 0x3344),
-            try smb2QueryInfoResponse(size: 0, messageId: 5, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.create, messageId: 6, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
+            try smb2CreateResponse(fileId: failedSourceId, messageId: 4, treeId: 0x3344, size: 0),
+            try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.create, messageId: 5, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
             try smb2QueryDirectoryResponse(
                 entries: [makeDirectoryEntry(name: "ok.txt", isDirectory: false, fileSize: 0, nextOffset: 0)],
-                messageId: 8,
+                messageId: 7,
                 treeId: 0x3344
             ),
-            try smb2CreateResponse(fileId: okSourceId, messageId: 9, treeId: 0x3344),
-            try smb2QueryInfoResponse(size: 0, messageId: 10, treeId: 0x3344),
-            try smb2CreateResponse(fileId: okDestinationId, messageId: 11, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 12, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 13, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 14, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 15, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 16, treeId: 0x3344)
+            try smb2CreateResponse(fileId: okSourceId, messageId: 8, treeId: 0x3344, size: 0),
+            try smb2CreateResponse(fileId: okDestinationId, messageId: 9, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 10, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 11, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 12, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 13, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 14, treeId: 0x3344)
         ])
         let transport = InMemoryTransport(inbound: inbound)
         let session = SMBSession(
@@ -611,8 +594,8 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             XCTAssertEqual(failures[0].path, "src\\bad.txt")
             XCTAssertEqual(failures[0].error, .accessDenied(status: SMB2Status.accessDenied, operation: "CREATE"))
             let requests = try unframed(transport.outbound)
-            XCTAssertEqual(requests.count, 17)
-            XCTAssertEqual(try SMB2Header.decode(requests[9]).command, SMB2Commands.create)
+            XCTAssertEqual(requests.count, 15)
+            XCTAssertEqual(try SMB2Header.decode(requests[8]).command, SMB2Commands.create)
         } catch {
             XCTFail("expected recursiveOperationIncomplete, got \(error)")
         }
@@ -631,11 +614,10 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
                 messageId: 3,
                 treeId: 0x3344
             ),
-            try smb2CreateResponse(fileId: failedSourceId, messageId: 4, treeId: 0x3344),
-            try smb2QueryInfoResponse(size: 0, messageId: 5, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.create, messageId: 6, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 8, treeId: 0x3344)
+            try smb2CreateResponse(fileId: failedSourceId, messageId: 4, treeId: 0x3344, size: 0),
+            try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.create, messageId: 5, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344)
         ])
         let transport = InMemoryTransport(inbound: inbound)
         let session = SMBSession(
@@ -651,7 +633,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             XCTFail("expected accessDenied")
         } catch SMBError.accessDenied {
             let requests = try unframed(transport.outbound)
-            XCTAssertEqual(requests.count, 9)
+            XCTAssertEqual(requests.count, 8)
         } catch {
             XCTFail("expected accessDenied, got \(error)")
         }
@@ -670,12 +652,11 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
                 messageId: 3,
                 treeId: 0x3344
             ),
-            try smb2CreateResponse(fileId: sourceFileId, messageId: 4, treeId: 0x3344),
-            try smb2QueryInfoResponse(size: 0, messageId: 5, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.objectNameCollision, command: SMB2Commands.create, messageId: 6, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 8, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 9, treeId: 0x3344)
+            try smb2CreateResponse(fileId: sourceFileId, messageId: 4, treeId: 0x3344, size: 0),
+            try smb2StatusResponse(status: SMB2Status.objectNameCollision, command: SMB2Commands.create, messageId: 5, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 7, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 8, treeId: 0x3344)
         ])
         let transport = InMemoryTransport(inbound: inbound)
         let session = SMBSession(

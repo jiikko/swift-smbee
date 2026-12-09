@@ -132,12 +132,11 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
 
         let oneShotDestination = directory.appendingPathComponent("one-shot.txt")
         let oneShotTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
-            smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344),
-            smb2QueryInfoResponse(size: 5, messageId: 5, treeId: 0x3344),
-            smb2ReadResponse(Array("hello".utf8), messageId: 6, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+            smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344, size: 5),
+            smb2ReadResponse(Array("hello".utf8), messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 8, treeId: 0)
         ]))
         SMBTransportTestOverride.factory = { oneShotTransport }
         defer { SMBTransportTestOverride.factory = nil }
@@ -154,10 +153,9 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
 
         let sessionDestination = directory.appendingPathComponent("session.txt")
         let sessionTransport = InMemoryTransport(inbound: try framed([
-            smb2CreateResponse(fileId: fileId, messageId: 0, treeId: 0x3344),
-            smb2QueryInfoResponse(size: 5, messageId: 1, treeId: 0x3344),
-            smb2ReadResponse(Array("hello".utf8), messageId: 2, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 3, treeId: 0x3344)
+            smb2CreateResponse(fileId: fileId, messageId: 0, treeId: 0x3344, size: 5),
+            smb2ReadResponse(Array("hello".utf8), messageId: 1, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 2, treeId: 0x3344)
         ]), mode: .eofWhenDrained)
         let session = SMBSession(
             host: "server",
@@ -248,12 +246,11 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
     ) async throws -> [CancelledDownload] {
         let fileId = hexBytes("00112233445566778899aabbccddeeff")
         let oneShotTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
-            smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344),
-            smb2QueryInfoResponse(size: 5, messageId: 5, treeId: 0x3344),
-            smb2ReadResponse(Array("hello".utf8), messageId: 6, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+            smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344, size: 5),
+            smb2ReadResponse(Array("hello".utf8), messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 8, treeId: 0)
         ]))
         SMBTransportTestOverride.factory = { oneShotTransport }
         defer { SMBTransportTestOverride.factory = nil }
@@ -268,10 +265,9 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
         }
 
         let sessionTransport = InMemoryTransport(inbound: try framed([
-            smb2CreateResponse(fileId: fileId, messageId: 0, treeId: 0x3344),
-            smb2QueryInfoResponse(size: 5, messageId: 1, treeId: 0x3344),
-            smb2ReadResponse(Array("hello".utf8), messageId: 2, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 3, treeId: 0x3344)
+            smb2CreateResponse(fileId: fileId, messageId: 0, treeId: 0x3344, size: 5),
+            smb2ReadResponse(Array("hello".utf8), messageId: 1, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 2, treeId: 0x3344)
         ]), mode: .eofWhenDrained)
         let session = SMBSession(
             host: "server",
@@ -349,20 +345,18 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
 
         let fileId = hexBytes("00112233445566778899aabbccddeeff")
         let prefixTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
-            smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344),
-            smb2QueryInfoResponse(size: 11, messageId: 5, treeId: 0x3344),
-            smb2ReadResponse(Array("hello ".utf8), messageId: 6, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+            smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344, size: 11),
+            smb2ReadResponse(Array("hello ".utf8), messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 8, treeId: 0)
         ]))
         let resumeTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
-            smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344),
-            smb2QueryInfoResponse(size: 11, messageId: 5, treeId: 0x3344),
-            smb2ReadResponse(Array("world".utf8), messageId: 6, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+            smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344, size: 11),
+            smb2ReadResponse(Array("world".utf8), messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 8, treeId: 0)
         ]))
         let factory = TransportFactorySequence([prefixTransport, resumeTransport])
         SMBTransportTestOverride.factory = { factory.make() }
@@ -806,12 +800,11 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
                 : try smb2ReadResponse(Array("hello".utf8), messageId: messageId, treeId: 0x3344)
         }
         let oneShotTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
-            smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344),
-            smb2QueryInfoResponse(size: 5, messageId: 5, treeId: 0x3344),
-            read(messageId: 6),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+            smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344, size: 5),
+            read(messageId: 5),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 8, treeId: 0)
         ]))
         SMBTransportTestOverride.factory = { oneShotTransport }
         defer { SMBTransportTestOverride.factory = nil }
@@ -826,10 +819,9 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
         }
 
         let sessionTransport = InMemoryTransport(inbound: try framed([
-            smb2CreateResponse(fileId: fileId, messageId: 0, treeId: 0x3344),
-            smb2QueryInfoResponse(size: 5, messageId: 1, treeId: 0x3344),
-            read(messageId: 2),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 3, treeId: 0x3344)
+            smb2CreateResponse(fileId: fileId, messageId: 0, treeId: 0x3344, size: 5),
+            read(messageId: 1),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 2, treeId: 0x3344)
         ]), mode: .eofWhenDrained)
         let session = SMBSession(
             host: "server",

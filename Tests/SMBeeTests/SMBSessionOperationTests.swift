@@ -2,6 +2,58 @@ import XCTest
 @testable import SMBee
 
 final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
+    /// A stat takes the size and attributes from its CREATE response: one round trip before the CLOSE (issue 202).
+    func testStatOfAFileSendsOnlyCreateAndClose() async throws {
+        let fileId = hexBytes("00112233445566778899aabbccddeeff")
+        let transport = InMemoryTransport(inbound: try framed([
+            try smb2CreateResponse(fileId: fileId, messageId: 0, treeId: 0x3344, size: 7, attributes: 0x20),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 1, treeId: 0x3344)
+        ]))
+        let session = SMBSession(
+            host: "server", port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
+        )
+
+        let stat = try await session.stat(treeId: 0x3344, path: "file.txt")
+
+        XCTAssertEqual(stat.size, 7)
+        XCTAssertEqual(stat.attributes, 0x20)
+        XCTAssertEqual(try unframed(transport.outbound).compactMap { try? SMB2Header.decode($0).command }, [
+            SMB2Commands.create, SMB2Commands.close
+        ])
+    }
+
+    /// The CREATE response carries no reparse tag, so a reparse point alone asks for it with one QUERY_INFO (issue 202).
+    func testStatOfAReparsePointQueriesOnlyItsTag() async throws {
+        let fileId = hexBytes("00112233445566778899aabbccddeeff")
+        var tag = Array(repeating: UInt8(0), count: 8)
+        writeUInt32LE(SMBFileAttributes.reparsePoint, to: &tag, at: 0)
+        writeUInt32LE(SMBReparseTags.symlink, to: &tag, at: 4)
+        let transport = InMemoryTransport(inbound: try framed([
+            try smb2CreateResponse(
+                fileId: fileId, messageId: 0, treeId: 0x3344, size: 3, attributes: SMBFileAttributes.reparsePoint
+            ),
+            try smb2QueryInfoResponse(payload: tag, messageId: 1),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 2, treeId: 0x3344)
+        ]))
+        let session = SMBSession(
+            host: "server", port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
+        )
+
+        let stat = try await session.stat(treeId: 0x3344, path: "link")
+
+        XCTAssertEqual(stat.size, 3)
+        XCTAssertEqual(stat.reparseTag, SMBReparseTags.symlink)
+        XCTAssertEqual(try unframed(transport.outbound).compactMap { try? SMB2Header.decode($0).command }, [
+            SMB2Commands.create, SMB2Commands.queryInfo, SMB2Commands.close
+        ])
+    }
+
     func testRecursiveFailureCollectorPreservesTypedSMBError() throws {
         let error = SMBError.accessDenied(status: SMB2Status.accessDenied, operation: "CREATE")
         let collector = SMBRecursiveFailureCollector()
@@ -326,7 +378,7 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
             signingKey: testSessionSigningKey
         )
 
-        let returned = try await session.createForMetadata(treeId: 0x3344, path: "folder")
+        let returned = try await session.openForMetadata(treeId: 0x3344, path: "folder").fileId
 
         XCTAssertEqual(returned, fileId)
         let requests = try unframed(transport.outbound)

@@ -490,7 +490,7 @@ final class SMBeeE2ETests: SMBeeTestCase {
         var entries = try await SMBee.list(host: host, port: port, credential: credential, share: share)
         XCTAssertTrue(entries.contains { $0.name == directory && $0.isDirectory })
 
-        // S0c: directory 自身を stat できる (createForMetadata が directory:false→true に
+        // S0c: directory 自身を stat できる (openForMetadata が directory:false→true に
         // 自動 retry する。実 Samba は directory を directory:false の CREATE で拒否する)。
         let directoryStat = try await SMBee.stat(host: host, port: port, credential: credential, share: share, path: directory)
         XCTAssertTrue(directoryStat.isDirectory)

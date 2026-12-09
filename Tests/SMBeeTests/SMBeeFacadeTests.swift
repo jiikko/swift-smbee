@@ -49,11 +49,10 @@ final class SMBeeFacadeTests: SMBeeTestCase, SMBeeTestHelpers {
             try sessionSetupSuccessResponse(messageId: 2),
             smb2TreeConnectResponse(treeId: 0x3344, shareType: 1, shareFlags: 0, capabilities: 0, maximalAccess: 0x001f_01ff),
             try SMBValidateNegotiateScript.responseTemplate(),
-            smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344),
-            smb2QueryInfoResponse(size: 7, messageId: 5, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 8, treeId: 0)
+            smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344, size: 7),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 7, treeId: 0)
         ])
         let transport = SMBValidateNegotiateScriptTransport(inbound: inbound, credential: providerCredential)
         let providerCalls = LockedCounter()
@@ -80,11 +79,10 @@ final class SMBeeFacadeTests: SMBeeTestCase, SMBeeTestHelpers {
     func testSMBeeFacadeStatUsesTransportOverride() async throws {
         let fileId = hexBytes("00112233445566778899aabbccddeeff")
         let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
-            smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344),
-            smb2QueryInfoResponse(size: 7, messageId: 5, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 8, treeId: 0)
+            smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344, size: 7),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 7, treeId: 0)
         ]))
         SMBTransportTestOverride.factory = { transport }
         defer { SMBTransportTestOverride.factory = nil }
@@ -98,7 +96,7 @@ final class SMBeeFacadeTests: SMBeeTestCase, SMBeeTestHelpers {
 
         XCTAssertEqual(stat.size, 7)
         let requests = try unframed(transport.outbound)
-        XCTAssertEqual(requests.count, 10)
+        XCTAssertEqual(requests.count, 9)
     }
 
     func testSMBeeFacadeCredentialProviderReadUsesTransportOverride() async throws {
@@ -106,12 +104,11 @@ final class SMBeeFacadeTests: SMBeeTestCase, SMBeeTestHelpers {
         let providerCredential = SMBCredential(username: "provider-user", password: "provider-pass")
         let transport = SMBValidateNegotiateScriptTransport(
             inbound: try framed(authenticatedTreeResponses(credential: providerCredential) + [
-            smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344),
-            smb2QueryInfoResponse(size: 5, messageId: 5, treeId: 0x3344),
-            smb2ReadResponse(Array("hello".utf8), messageId: 6, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+            smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344, size: 5),
+            smb2ReadResponse(Array("hello".utf8), messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 8, treeId: 0)
             ]),
             credential: providerCredential
         )
@@ -132,7 +129,7 @@ final class SMBeeFacadeTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(data, Array("hello".utf8))
         XCTAssertEqual(providerCalls.value, 1)
         let requests = try unframed(transport.outbound)
-        XCTAssertEqual(requests.count, 11)
+        XCTAssertEqual(requests.count, 10)
     }
 
     func testSMBeeFacadeListStreamsDirectoryEntriesUsingTransportOverride() async throws {

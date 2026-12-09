@@ -44,7 +44,7 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。3 体が独立に報告し�
 1. status は `0xC0000034 STATUS_OBJECT_NAME_NOT_FOUND` の形で出す。名前の表は `SMB2Status` と同じ場所に 1 つだけ置き、`SMBErrorMapper` と説明の文の両方がそこを引く (表を別々に持たない)
 2. パスと接続先は、CLI が知っている文脈なので CLI で前に付ける。ライブラリの error にパスを持たせるか (case に足す・文脈を包む型を挟む) は、`docs/api-stability.md` と照らして別に決める (case に関連値を足すと、関連値を束縛する pattern と error を作る側が壊れる。包む型を挟むと `catch SMBError.notFound` そのものが当たらなくなる)
 3. a・b を採るなら、説明の文に関連値の文字列を必ず含める (既存のテストの部分一致を保つ)。`SMBWireTraceRedactionTests` の検査が、変更の後も同じ文字列を見ていることを変異で確かめる (秘密を説明の文に入れる変異で赤になること)
-4. [221](done/221-bug-smbcli-argument-errors-print-commanderror-dump-without-usage.md)・[224](224-bug-smbcli-url-errors-exit-1-and-verify-mismatch-exits-2.md) の分類の関数を先に入れ、文を組む場所を 1 つにしてから足す
+4. [221](done/221-bug-smbcli-argument-errors-print-commanderror-dump-without-usage.md)・[224](done/224-bug-smbcli-url-errors-exit-1-and-verify-mismatch-exits-2.md) の分類の関数を先に入れ、文を組む場所を 1 つにしてから足す
 
 重さ: 監査の中で high と medium に割れた (終了コードとデータは正しく、文の問題)。ここでは medium として扱う。
 

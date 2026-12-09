@@ -13,7 +13,7 @@ ux 監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture-re
 | high-1 (CommandError の表示)・low-9 (argv の `--json`)・medium-11 の argv の部分・割れた点 2 | [221](done/221-bug-smbcli-argument-errors-print-commanderror-dump-without-usage.md) |
 | high-2 (error の説明)・割れた点 1・2・6 | [222](222-ux-public-errors-have-no-readable-description.md) |
 | medium-1 (表に無い status)・割れた点 4 | [223](223-bug-unmapped-ntstatus-reported-as-unsupported.md) |
-| medium-2 (URL の誤り)・medium-3 (`--verify`)・medium-10 (分類が散っている)・low-10 (表示のテストが無い)・割れた点 5 | [224](224-bug-smbcli-url-errors-exit-1-and-verify-mismatch-exits-2.md) |
+| medium-2 (URL の誤り)・medium-3 (`--verify`)・medium-10 (分類が散っている)・low-10 (表示のテストが無い)・割れた点 5 | [224](done/224-bug-smbcli-url-errors-exit-1-and-verify-mismatch-exits-2.md) |
 | medium-4・medium-8 (`--resume`)・割れた点 3 | [225](225-bug-recursive-resume-overwrites-despite-no-overwrite.md) |
 | medium-5 (上書きの向きと名前) | [226](done/226-ux-overwrite-default-and-flag-names-differ-by-entry.md) |
 | medium-6 (進捗の行) | [227](227-ux-smbcli-progress-line-mixes-with-error-and-json-output.md) |

@@ -179,9 +179,80 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             await preparationEntered.open()
             await resumePreparation.wait()
         }
-        let withTree: Task<String, Error> = Task {
+        let closeReturned = SMBContinuationCountBarrier()
+        let withTree = startWithTreeThatClosesThenStats(client: client, closeReturned: closeReturned)
+        try await smbIssue102AwaitWithTimeout("scoped TREE_CONNECT") {
+            try await transport.waitForCommand(SMB2Commands.treeConnect)
+        }
+        try transport.completeTreeConnect(treeId: 0x5566)
+        await preparationEntered.wait()
+
+        guard try await closeInsideTheBodyWaitsForThePreparation(
+            closeReturned, resumePreparation: resumePreparation, transport: transport, withTree: withTree
+        ) else { return }
+        try await smbIssue102AwaitWithTimeout("scoped TREE_DISCONNECT") {
+            try await transport.waitForCommand(SMB2Commands.treeDisconnect)
+        }
+        try transport.completeTreeDisconnect()
+        let result = try await smbIssue102AwaitWithTimeout("withTree") { try await withTree.value }
+        XCTAssertEqual(result, "refused")
+        XCTAssertFalse(transport.sentCommands.contains(SMB2Commands.create))
+    }
+
+    /// The same, when another `close()` from outside the lease started first: the `close()` inside the body finds the
+    /// shared cleanup and returns without joining it, still only after the preparation (issue 208).
+    func testCloseInsideWithTreeAfterAnOutsideCloseWaitsForThePreparation() async throws {
+        let transport = SMBContinuationWatchTransport()
+        defer { if transport.closeCount == 0 { transport.failConnection() } }
+        let session = SMBSession(host: "server", port: 445, credential: .anonymous, transport: transport, initialCredits: 8)
+        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
+        let client = SMBClientSession(session: session, treeId: 1)
+        let preparationEntered = SMBTreeQuarantineGate()
+        let resumePreparation = SMBTreeQuarantineGate()
+        await client.setClosePreparationHookForTesting {
+            await preparationEntered.open()
+            await resumePreparation.wait()
+        }
+        let bodyEntered = SMBTreeQuarantineGate()
+        let bodyMayClose = SMBTreeQuarantineGate()
+        let closeReturned = SMBContinuationCountBarrier()
+        let withTree = startWithTreeThatClosesThenStats(client: client, closeReturned: closeReturned) {
+            await bodyEntered.open()
+            await bodyMayClose.wait()
+        }
+        try await smbIssue102AwaitWithTimeout("scoped TREE_CONNECT") {
+            try await transport.waitForCommand(SMB2Commands.treeConnect)
+        }
+        try transport.completeTreeConnect(treeId: 0x5566)
+        await bodyEntered.wait()
+        let outsideClose = Task { await client.close() }
+        await preparationEntered.wait()
+        await bodyMayClose.open()
+
+        guard try await closeInsideTheBodyWaitsForThePreparation(
+            closeReturned, resumePreparation: resumePreparation, transport: transport, withTree: withTree
+        ) else { return }
+        try await smbIssue102AwaitWithTimeout("scoped TREE_DISCONNECT") {
+            try await transport.waitForCommand(SMB2Commands.treeDisconnect)
+        }
+        try transport.completeTreeDisconnect()
+        let result = try await smbIssue102AwaitWithTimeout("withTree") { try await withTree.value }
+        XCTAssertEqual(result, "refused")
+        XCTAssertFalse(transport.sentCommands.contains(SMB2Commands.create))
+        transport.failConnection()
+        try await smbIssue102AwaitWithTimeout("outside close") { await outsideClose.value }
+    }
+
+    private func startWithTreeThatClosesThenStats(
+        client: SMBClientSession,
+        closeReturned: SMBContinuationCountBarrier,
+        beforeClose: @escaping @Sendable () async -> Void = {}
+    ) -> Task<String, Error> {
+        Task {
             try await client.withTree(share: "other") { tree in
+                await beforeClose()
                 await client.close()
+                closeReturned.signal()
                 do {
                     _ = try await tree.stat(path: "file")
                     return "sent"
@@ -190,31 +261,25 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
                 }
             }
         }
-        try await smbIssue102AwaitWithTimeout("scoped TREE_CONNECT") {
-            try await transport.waitForCommand(SMB2Commands.treeConnect)
-        }
-        try transport.completeTreeConnect(treeId: 0x5566)
-        await preparationEntered.wait()
+    }
 
-        // Nothing to wait for: the child must not send anything while the close is still preparing.
-        let createWhilePreparing = try? await smbIssue102AwaitWithTimeout("CREATE while preparing", timeout: .milliseconds(100)) {
-            try await transport.waitForCommand(SMB2Commands.create)
-        }
-        XCTAssertNil(createWhilePreparing, "close() returned inside the lease before the child refused operations")
+    /// The `close()` inside the body must still be waiting while the preparation is held. A close that returned would
+    /// let the child admit `stat`, since its close intent is not set yet.
+    /// Returns false, after tearing the test down, when the close returned early.
+    private func closeInsideTheBodyWaitsForThePreparation(
+        _ closeReturned: SMBContinuationCountBarrier,
+        resumePreparation: SMBTreeQuarantineGate,
+        transport: SMBContinuationWatchTransport,
+        withTree: Task<String, Error>
+    ) async throws -> Bool {
+        try await assertDoesNotComplete(closeReturned, label: "close() inside the lease while the preparation is held")
         await resumePreparation.open()
-        if createWhilePreparing != nil {
+        guard closeReturned.currentCount == 0 else {
             transport.failConnection()
             _ = await withTree.result
-            return
+            return false
         }
-
-        try await smbIssue102AwaitWithTimeout("scoped TREE_DISCONNECT") {
-            try await transport.waitForCommand(SMB2Commands.treeDisconnect)
-        }
-        try transport.completeTreeDisconnect()
-        let result = try await smbIssue102AwaitWithTimeout("withTree") { try await withTree.value }
-        XCTAssertEqual(result, "refused")
-        XCTAssertFalse(transport.sentCommands.contains(SMB2Commands.create))
+        return true
     }
 
     func testScopedTreeCloseWaitsForFirstCleanup() async throws {

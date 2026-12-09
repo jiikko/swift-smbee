@@ -77,3 +77,10 @@ P1 は無し。P2 2 件を反映した: URL の解析の throw は 12 か所 (10
 - B の終了コード: 新しい番号を足さず 1 (other)。新しい番号はライブラリの公開の `SMBCLIExitCode` に定数を足すことになる (130 が既に問題にしている)。JSON の category も `other` のまま: 推奨の段では `verification` を足す案だったが、レビューが `docs/smbcli-json.md` の category の一覧 (`smb`・`usage`・`interrupted`・`other`) は閉じた一覧で、足すと契約の変更になると指摘したので採らなかった
 - B の再帰: レビューの指摘で「最初の不一致で止める」を `--continue-on-error` のときだけ全部を照合する形に改めた (flag を渡した利用者に、途中で止まる挙動を help で約束しない)
 - A: 推奨の段では `run()` の中で呼ぶ wrapper だったが、レビューが「`run()` から投げると 221 の形では Usage が付かず、他の引数の誤りと揃わない」と指摘したので、解析の段 (`validate()`) で検査する形にした。`ExpressibleByArgument` は ArgumentParser の文が引数の値 (password を含む URL) を出すので採らない。`parseProbeURL` は使われていないので wrapper を作らない
+
+## 反証レビュー (2026-12-09、opus の read-only サブエージェント 1 体)
+
+P1・P2 は無し。崩せなかった主張: 全サブコマンドで URL の検査が走る (protocol の extension の `validate()` が witness になり、自分の `validate()` を持つ get・put・cp は先に呼ぶ。`TransportOptions.validate` も今までどおり走る)・検査と `run()` が同じ parser を使う・理由の文に URL が入らない。
+- P3 (直した): 照合の失敗でない error の例を、doc コメントに「開けない手元のファイル」も足した (`attributesOfItem` の CocoaError は `--continue-on-error` でもそこで止める)
+- P3 (受容): `put -r --verify --continue-on-error` の一覧で、手元のサイズが読めなかった行だけが手元のパス、ほかは宛先の SMB のパスになる。理由の文 (`local file size unavailable`) で手元の行と分かり、手元のパスの方が直す手がかりになるので変えない
+

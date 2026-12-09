@@ -74,3 +74,8 @@ JSON の契約は変えていない (`--json` の判定は argv のまま)。std
 - 対応方針 2 は `docs/smbcli-json.md` の契約を変えない側を採る: 解析に失敗したときも `--json` を argv から読み、JSON で出す。argv を読む関数を 1 つに分け、`--` の後ろの値は数えない (`--include --json` は ArgumentParser が値として取らないので、位置引数の値が `--json` になるのは `--` の後ろだけ)
 - 対応方針 1 の「`CommandError` だけを対象にする」は型では書けない (ArgumentParser 1.8.2 の `CommandError` は internal)。`main` の do / catch を 2 つに分け、`asyncParseAsRoot` が投げた error だけに Usage を付ける。`run()` から投げた素の `ValidationError` に `fullMessage` を使うと、root の `[SMBCLI]` の Usage が出る (`MessageInfo` が包む) ので使わない。解析に成功したときは、解析した `json` の値を使う
 - 139 で継続 (2026-12-06): smbcli の (code, category) は `cliErrorOutcome(_:)` (`Sources/smbcli/SMBCLI.swift`) が決める。usage の誤り (`validationFailure`) は先頭で 2 / usage
+
+## 反証レビュー (2026-12-09、opus の read-only サブエージェント 1 体。221・224・225・228 をまとめて)
+
+- P3 (受容): `SMBCLIMain.main` の配線 (解析の段の呼び出しが `showsUsage: true`・実行の段が `false`、解析の後の `--json` を `command.jsonOutput` から取ること) はテストが無い。テストは `cliFailureReport` に引数を直接渡す。`main` は呼び出しが 1 か所ずつで、process を起こすテストを置く費用に見合わないので受容した。再提起するなら、`main` の 2 か所の引数を入れ替える退行が実際に起きた例を添える
+

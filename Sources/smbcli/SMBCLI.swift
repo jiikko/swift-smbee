@@ -1377,9 +1377,8 @@ struct Move: AsyncParsableCommand {
     func run() async throws {
         debug.apply()
         let replaceExisting = try replacesExisting
-        let (from, credential) = try makeEndpointAndCredential(url: source, auth: auth)
-        let to = try SMBURLParser.parseReadURL(destination)
-        try validateSameShare(source: from, destination: to, commandName: "mv")
+        let (from, to) = try sameShareEndpoints(source: source, destination: destination, commandName: "mv")
+        let credential = try makeCredential(username: from.username, password: from.password, auth: auth)
         try await transport.withOperationDeadline {
             try await SMBee.rename(
                 host: from.host,
@@ -1459,9 +1458,8 @@ struct Copy: AsyncParsableCommand {
     func run() async throws {
         debug.apply()
         let overwrite = try replacesExisting
-        let (from, credential) = try makeEndpointAndCredential(url: source, auth: auth)
-        let to = try SMBURLParser.parseReadURL(destination)
-        try validateSameShare(source: from, destination: to, commandName: "cp")
+        let (from, to) = try sameShareEndpoints(source: source, destination: destination, commandName: "cp")
+        let credential = try makeCredential(username: from.username, password: from.password, auth: auth)
         if recursive {
             let verifier = RecursiveTransferVerifier()
             try await transport.withOperationDeadline {
@@ -1630,7 +1628,8 @@ struct SMBCLIVerificationFailure: Error, CustomStringConvertible {
 
 /// Checks each file of a recursive transfer. Without `--continue-on-error` the first failure ends the command; with it every
 /// file is checked and the failures end as `recursiveOperationIncomplete` (one line per path, exit 1), like a failed transfer
-/// under that flag. An error that is not a verification failure (the connection) still ends the command at once.
+/// under that flag. An error that is not a verification failure (the connection, a local file that cannot be opened) still
+/// ends the command at once.
 func verifyEach<Item>(
     _ items: [Item],
     continueOnError: Bool,
@@ -2080,6 +2079,19 @@ func makeReadEndpointAndCredential(url: String, auth: AuthOptions) throws -> (SM
 // mv / cp は同一 authenticated session / tree 内の操作なので、source と destination が
 // 同じ user/host/port/share を指すことを要求する。Move/Copy で重複していた guard を集約し、
 // 単体テスト可能な pure helper にした (挙動は従来どおり、不一致で ValidationError)。
+/// Refuses a different user, host, port or share before the credential is made, so a refusal never follows the warning
+/// for a URL without a user (issue 228).
+func sameShareEndpoints(
+    source: String,
+    destination: String,
+    commandName: String
+) throws -> (from: SMBURLParser.ReadURL, to: SMBURLParser.ReadURL) {
+    let from = try SMBURLParser.parseReadURL(source)
+    let to = try SMBURLParser.parseReadURL(destination)
+    try validateSameShare(source: from, destination: to, commandName: commandName)
+    return (from, to)
+}
+
 func validateSameShare(
     source: SMBURLParser.ReadURL,
     destination: SMBURLParser.ReadURL,

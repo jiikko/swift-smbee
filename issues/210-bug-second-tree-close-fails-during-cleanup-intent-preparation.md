@@ -66,6 +66,10 @@ P1 2 件を反映した: 4 の await は処理中の request があるときだ�
 
 ## 進捗
 
+- 方針 (2026-12-09、opus の反証を経た判断を任された): 計画 2 を採る。反証で崩せなかった: quarantine から intent を入れるまでの await は `beginTreeRequestBarrier` から harness の `beginBarrier` への hop だけで、barrier を記録するだけで待たない。2 本目は lease・barrier・continuation を持たない (`withTree` の `closeChild` は `closeReporting` の前に 2 つの lease を返す) ので、`SMBSession` に置いた準備中の Task を 2 本目が待っても循環しない
+  - 採らない近道: intent を barrier より先に入れる形。2 本目が intent を受け取り、close の worker の `waitForBarrier` が止めるものを見つけられず、要求が途中のまま TREE_DISCONNECT を送りうる
+  - 計画 3 は要らない: tree identity ごとに持ち主の `SMBClientTreeSession` は 1 つで、nil の枝が retire するのは数行上で自分が登録した `facadeOwner`。計画 2 の後に nil の枝へ来るのは identity が古いときと cleanup の ledger の上限のときだけで、どちらも retire してよい
+  - 本文の古い所: `closeReporting` の nil の枝は今 `.failed` でなく `.notAttempted("TREE_DISCONNECT could not register cleanup intent")` を返す。`withTree` はこれを `cleanupFailed` として投げる
 - [ ] 再現のテスト
 - [ ] retire が `beginClose` の後に着く順序 (TREE_DISCONNECT が 2 本出るか) を確かめる
 - [ ] 実装・smoke・CI

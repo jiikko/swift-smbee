@@ -59,7 +59,11 @@ API の契約の変更なので **ユーザー判断**。132 の対応方針 2 (
 
 ## 進捗
 
-- [ ] 方針の決定 (ユーザー判断。132 と一緒に)
+- [x] 方針の決定 (2026-12-09、opus の反証を経た判断を任された): 案 1 を、「生きているか」を UNLOCK の結果で決める形で採る。`isWireLive` や session の世代で見る形は、明示の `close()` が wire の生きている間に TREE_DISCONNECT を送るので、body の後の確認が「生きている」と読んでもサーバは lock を外している (競合する)。同じ FileId への UNLOCK の成功は、open と lock が body の間残ったことを示し、TREE_DISCONNECT・LOGOFF・transport の断はどれも UNLOCK を失敗させる
+  - body が error を投げたら、その error を返す (`lockLost` で上書きしない)。body の取り消しも上書きしない
+  - 既知の誤り: UNLOCK 自体の timeout・取り消しは、lock が body の間保たれていても `lockLost` と報告する。132 が (session, treeId) を最初に控えるまで、再接続の後の新しい接続へ送った UNLOCK が別の handle の FileId と重なると成功と読む (重なりは起きにくい)
+  - `SMBError` に case を足すのは 0.x では許される (`docs/api-stability.md` の「New cases may be added during 0.x」、利用者は `@unknown default`)。成功が error に変わるので、同じ文書の変更の表に行を足す
+  - 132 は 209 を決めていない (132 の方針 2 は `withFileLock` が接続の替わりを知らせるかを開けたまま)。案 1 は 132 の (session, treeId) を最初に控える直しと噛み合う
 - [ ] 回帰テスト
 - [ ] 実装・DocC・smoke・CI
 - [ ] サーバが接続断で lock を外す時点を Samba で測る

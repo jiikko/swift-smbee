@@ -792,6 +792,36 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         await assertEventCount(events, "close-returned", 1)
     }
 
+    /// A reconnect replaces the wire session while a `withTree` body still holds the parent lease taken on the old one,
+    /// and the client session keeps its facade owner. The lease the new session hands out first must not reuse the ID
+    /// of the one still active, or `withLease` traps (issue 207).
+    func testLeasesFromTwoWireSessionsForTheSameOwnerStayDistinctWhileBothAreActive() async throws {
+        let owner = SMBFacadeOwnerAllocator.make()
+        let oldSession = SMBSession(host: "server", port: 445, credential: .anonymous, transport: InMemoryTransport())
+        let newSession = SMBSession(host: "server", port: 445, credential: .anonymous, transport: InMemoryTransport())
+        await oldSession.registerFacade(owner: owner)
+        await newSession.registerFacade(owner: owner)
+        let optionalOldLease = await oldSession.acquireOperationLease(owner: owner, tree: nil)
+        let optionalNewLease = await newSession.acquireOperationLease(owner: owner, tree: nil)
+        let oldLease = try XCTUnwrap(optionalOldLease)
+        let newLease = try XCTUnwrap(optionalNewLease)
+        guard oldLease.id != newLease.id else {
+            // Entering both would trap the test process; fail instead so the regression reads as one failure.
+            XCTFail("the new wire session reused the active lease ID \(newLease.id)")
+            return
+        }
+
+        let bothActive = await SMBOperationTaskContext.withLease(oldLease) {
+            await SMBOperationTaskContext.withLease(newLease) {
+                SMBOperationTaskContext.hasActiveLease()
+            }
+        }
+        XCTAssertTrue(bothActive)
+        await oldSession.releaseOperationLease(oldLease)
+        await newSession.releaseOperationLease(newLease)
+        XCTAssertFalse(SMBOperationTaskContext.hasActiveLease())
+    }
+
     func testSourceShapeOperationLifecycleWritesStayInsideTransition() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -801,7 +831,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         let source = try String(contentsOf: sourceURL, encoding: .utf8)
         let nsSource = source as NSString
         let mutation = try NSRegularExpression(
-            pattern: "(facadeParents|facadeExecutors|knownFacades|leases|subtreeLeaseCounts|subtreeBarrierCounts|barriers|closing|closeWorkers|barrierWaiters|nextLeaseSequence|nextBarrierSequence)"
+            pattern: "(facadeParents|facadeExecutors|knownFacades|leases|subtreeLeaseCounts|subtreeBarrierCounts|barriers|closing|closeWorkers|barrierWaiters|nextBarrierSequence)"
                 + "\\s*(\\[[^\\]]*\\])?\\s*(=|\\.(insert|remove|removeValue|updateValue|removeAll)\\b|\\+=)"
         )
         let matches = mutation.matches(in: source, range: NSRange(location: 0, length: nsSource.length))

@@ -73,5 +73,6 @@ concurrency 監査 (2026-12-05。forge Minimum+) の発見 (型は K1: check-the
 ## 進捗
 
 - [ ] 回帰テスト (3 つの時点。順序を固定するテストも)
-- [ ] 直し方の決定 (ユーザー判断)
+- [x] 直し方の決定 (2026-12-09、opus の反証を経た判断を任された): 案 A / C (4 を Task の中へ移す) は採らない。反証で崩れた: lease の中から呼んだ `close()` は `.returnedWithoutJoining` で戻り、harness の `beginClose` (受け付けを止める) は Task の中の `closeFacade` でしか走らないので、戻った直後の子の操作を断るのは `prepareCloseIntentIfMatching` が立てる子の `isClosed` だけ。4 を Task へ移すと `withTree` の body の `await client.close(); try await tree.stat(…)` が新しい lease を取って要求を送れる (これを固定するテストは無い)
+  - 採る形: `isClosed = true` と同じ同期の区間で `prepareTask = Task { 4 }` と `closeTask = Task { await prepareTask.value; 残り }` を公開する。合流しないで戻る経路 (lease の中の 1 本目と、`if let closeTask` の lease の枝) は、戻る前に `prepareTask.value` を待つ。今の順序を保ったまま窓が無くなる。4 の await (`registerFacade`・`ensureTreeIdentity`・`beginBarrier`) は lease を待たないので、待ち合わせの循環は増えない。`closingChildren` の写しは Task の外で取る
 - [ ] 実装・smoke・CI

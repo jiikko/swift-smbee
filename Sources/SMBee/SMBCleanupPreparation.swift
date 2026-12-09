@@ -275,6 +275,20 @@ enum SMBFacadeOwnerAllocator {
 struct SMBOperationLeaseID: Hashable, Sendable {
     let owner: SMBFacadeOwner
     let sequence: UInt64
+
+    /// The sequence is numbered across the process, not per wire session: `SMBOperationTaskContext` keeps one set of
+    /// active IDs for the process, and a reconnect gives the same facade owner a new session while a lease from the old
+    /// one can still be active (issue 207).
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var nextSequence: UInt64 = 0
+
+    static func make(owner: SMBFacadeOwner) -> SMBOperationLeaseID {
+        lock.withLock {
+            let sequence = nextSequence
+            nextSequence &+= 1
+            return SMBOperationLeaseID(owner: owner, sequence: sequence)
+        }
+    }
 }
 
 struct SMBOperationLease: Hashable, Sendable {
@@ -457,7 +471,6 @@ actor SMBOperationLeaseHarness {
     private var closeWorkers: [SMBFacadeOwner: Task<SMBOperationCloseOutcome, Never>] = [:]
     private var expiredCloses: Set<SMBFacadeOwner> = []
     private var barrierWaiters: [(SMBFacadeOwner, CheckedContinuation<Void, Never>)] = []
-    private var nextLeaseSequence: UInt64 = 0
     private var nextBarrierSequence: UInt64 = 0
     private let onWorkerEntryForTesting: @Sendable (SMBFacadeOwner) async -> Void
     private var onBarrierEvaluationForTesting: @Sendable (SMBFacadeOwner, Bool) async -> Void
@@ -646,8 +659,7 @@ actor SMBOperationLeaseHarness {
             return .noChange
         case .acquire(let owner, let session, let tree):
             guard knownFacades.contains(owner), !isAdmissionStopped(owner) else { return .lease(nil) }
-            let id = SMBOperationLeaseID(owner: owner, sequence: nextLeaseSequence)
-            nextLeaseSequence &+= 1
+            let id = SMBOperationLeaseID.make(owner: owner)
             let lease = SMBOperationLease(id: id, session: session, tree: tree)
             leases[id] = SMBOperationLeaseRecord(lease: lease)
             var candidate: SMBFacadeOwner? = owner

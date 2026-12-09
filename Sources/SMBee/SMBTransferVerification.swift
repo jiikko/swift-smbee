@@ -16,15 +16,31 @@ public enum SMBTransferVerification {
         path: String,
         timeout: Duration? = nil
     ) async throws -> String {
+        try await sha256Hex { onChunk in
+            try await SMBee.withReadStream(
+                host: host,
+                port: port,
+                credential: credential,
+                share: share,
+                path: path,
+                timeout: timeout,
+                onChunk: onChunk
+            )
+        }
+    }
+
+    /// SHA-256 of a remote file read on an open session, so that many files share one connection. Hex-encoded.
+    public static func remoteSHA256Hex(session: SMBClientSession, path: String) async throws -> String {
+        try await sha256Hex { onChunk in
+            try await session.withReadStream(path: path, onChunk: onChunk)
+        }
+    }
+
+    private static func sha256Hex(
+        reading: (@escaping @Sendable ([UInt8]) async throws -> Void) async throws -> Void
+    ) async throws -> String {
         let accumulator = SHA256Accumulator()
-        try await SMBee.withReadStream(
-            host: host,
-            port: port,
-            credential: credential,
-            share: share,
-            path: path,
-            timeout: timeout
-        ) { chunk in
+        try await reading { chunk in
             await accumulator.update(chunk)
         }
         return await accumulator.finalizeHex()
@@ -51,7 +67,7 @@ private actor SHA256Accumulator {
     private var hasher = SHA256()
 
     func update(_ chunk: [UInt8]) {
-        hasher.update(data: Data(chunk))
+        hasher.update(data: chunk)
     }
 
     func finalizeHex() -> String {

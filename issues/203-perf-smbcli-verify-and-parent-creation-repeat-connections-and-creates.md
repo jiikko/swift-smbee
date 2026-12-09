@@ -54,6 +54,11 @@ performance 監査 (forge Minimum+。2026-12-05) の発見。調査の 3 体が�
 
 ## 進捗
 
-- [ ] --verify を 1 本の session に載せる
-- [ ] 親の作成の集合 (140・195 の記録 7 と一緒に)
-- [ ] 接続の数を固定するテストの差し込み口
+- [x] --verify を 1 本の session に載せる (2026-12-09): `get -r` / `put -r` / `cp -r` の検証は `withRemoteVerifySession` が張る 1 本の session で、全部のファイルを stat・read stream で読む (`RemoteVerifyReader`)。`cp -r` は `sameShareEndpoints` で同じ share に限られるので、コピー元とコピー先を同じ session で読む。単体の get / put / cp は今までどおり one-shot (`RemoteVerifyReader.oneShot`。1 回だけなので接続を分けても差が無い)。`SMBTransferVerification.remoteSHA256Hex(session:path:)` を足し、`SHA256Accumulator` の `Data(chunk)` の写しを外した (`SHA256.update(data:)` は `[UInt8]` を受ける)
+- [x] 親の作成の集合 (2026-12-09): `RemoteParentDirectoryMaker` (BatchCommands.swift) に `mput` と `put --create-dirs` の 2 か所を寄せた。1 回の実行の中で作った・ディレクトリと確かめた祖先を覚え、同じ祖先へ CREATE を打ち直さない。`nameCollision` のときは 1 回 stat し、ファイルなら `notADirectory` で止める (195 の記録 7 の CLI の 2 か所)。`put --create-dirs` は祖先 1 段ごとの one-shot の接続をやめ、1 本の session で作る。library の `createDirectoryIfNeeded`・`copyDirectory` の 2 か所 (宛先そのもの) は 125 で寄せるときのまま残る。集合の鍵は path の文字列そのもので、大文字小文字だけが違う祖先は別に数える (往復が 1 つ増えるだけで誤りにはならない)
+- [x] 接続の数を固定するテスト (2026-12-09): 既存の CLI のテストと同じ `SMBTransportTestOverride` の差し込み口 (SMBCLIAtomicReplaceTests の `run` が「接続は 1 回」を assert する) で足した。`verifyRecursiveUploads`・`verifyRecursiveCopies` を internal にして直接呼ぶ
+  - テスト: `testRecursiveVerifyReadsEveryFileOnOneConnection` (upload 2 件・copy 2 件の size の検証が 1 接続)、`testRecursiveMPutMakesEachParentOnceAndConfirmsAnExistingOneIsADirectory` (`sub` は衝突して stat 1 回、`sub\deep` は作る、後のファイルは祖先に CREATE を打たない)、`testMPutStopsWhenAParentNameIsAFile`。3 回続けて緑
+  - 変異: 集合を外す → 祖先のテストが赤。空の catch に戻す → 2 本が赤。再帰の upload の検証を one-shot に戻す → 接続のテストが赤
+  - CLI の smoke (container Samba、smb302-encrypted-required・smb311-signing-required): `put -r --verify hash`・`put -r --replace --verify size`・`mput -r` を 2 回 (2 回目は祖先が既にある)・`put --create-dirs --verify hash`・祖先の名前がファイルのとき `STATUS_NOT_A_DIRECTORY` で止まる・`cp -r --verify hash`・`cp -r --replace --verify size`・`get -r --verify hash` の読み戻しが元と一致。両プロファイルとも Samba の起動待ちが 1 回時間切れになり、回し直しで通った
+  - 全体 1201 本 (skip 31) 失敗 0 (Linux container)、make lint rc=0、macOS の swift build rc=0
+  - 往復の数の前後の実測は無い (手元の container は RTT が小さい)。見積もりは本文の「詳細」のまま

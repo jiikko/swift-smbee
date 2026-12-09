@@ -56,6 +56,7 @@ watch の再接続に待ちが無い (189) / 上書きの upload が途中の失
 7. **親 directory の作成が `nameCollision` を「既にある」と読み、同じ名前の普通のファイルがあっても先へ進む** (親の作成は `MPut.makeRemoteParentDirectories` と `SMBCLI.swift` の同名の関数の 2 か所。`SMBClientAPI.swift` の `createDirectoryIfNeeded` と `copyDirectory` の catch は、
    親ではなく宛先の directory そのものの作成で同じ読み方をする)。後の子の操作が、別の path の error で失敗する。データは壊れない。評価が割れた (今直す価値があるか)。
    条件: 125 でこの 4 か所を 1 つに寄せるときに、`nameCollision` の後に directory かを確かめる (往復が 1 つ増える)
+   - 203 で一部解消 (2026-12-09): smbcli の 2 か所 (`mput`・`put --create-dirs`) は `RemoteParentDirectoryMaker` に寄せ、`nameCollision` の後に stat で種別を確かめ、ファイルなら止める。library の `createDirectoryIfNeeded`・`copyDirectory` の 2 か所は 125 のまま
 8. **起きないはずの分岐を何も出さずに通す箇所**: `pipeTransceive` の `try? DCERPC.callId(input)` (取れないと call id の照合を飛ばす)、smbcli の JSON の encode の fallback
    (`recursiveActionLine` の fallback は path を落とす)。条件: 138 の作業で `callId` を `try` にする。JSON の方は、fallback が path を落とす点だけを 167 と同じ変更で直す
 9. **[未確認] `decodeUTF16LE` が対の無い surrogate を U+FFFD に置き換える。`decodeLxSymlink` は不正な UTF-8 を空文字にする** (`SMB2ReadCodecs.swift`)。

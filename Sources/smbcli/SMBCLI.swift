@@ -1131,7 +1131,13 @@ struct Get: AsyncParsableCommand {
             )
         }
         progressWriter?.finish()
-        try await verifyTransfer(mode: verify, download: true, endpoint: endpoint, credential: credential, localFile: URL(fileURLWithPath: destination), transport: transport)
+        try await verifyTransfer(
+            mode: verify,
+            download: true,
+            path: endpoint.path,
+            reader: .oneShot(endpoint: endpoint, credential: credential, transport: transport),
+            localFile: URL(fileURLWithPath: destination)
+        )
         if json {
             print(try successJSONString(command: "get", path: endpoint.path))
         }
@@ -1313,7 +1319,7 @@ struct Put: AsyncParsableCommand {
             defer { progressWriter.finish() }
             try await transport.withOperationDeadline {
                 if createDirs {
-                    try await makeRemoteParentDirectories(endpoint: endpoint, credential: credential, remotePath: endpoint.path, timeout: transport.duration)
+                    try await makeRemoteParentDirectories(endpoint: endpoint, credential: credential, remotePath: endpoint.path, transport: transport)
                 }
                 try await SMBee.upload(
                     host: endpoint.host,
@@ -1330,7 +1336,13 @@ struct Put: AsyncParsableCommand {
                 )
             }
             progressWriter.finish()
-            try await verifyTransfer(mode: verify, download: false, endpoint: endpoint, credential: credential, localFile: URL(fileURLWithPath: source), transport: transport)
+            try await verifyTransfer(
+                mode: verify,
+                download: false,
+                path: endpoint.path,
+                reader: .oneShot(endpoint: endpoint, credential: credential, transport: transport),
+                localFile: URL(fileURLWithPath: source)
+            )
             if json {
                 print(try successJSONString(command: "put", path: endpoint.path))
             }
@@ -1338,7 +1350,7 @@ struct Put: AsyncParsableCommand {
         }
         try await transport.withOperationDeadline {
             if createDirs {
-                try await makeRemoteParentDirectories(endpoint: endpoint, credential: credential, remotePath: endpoint.path, timeout: transport.duration)
+                try await makeRemoteParentDirectories(endpoint: endpoint, credential: credential, remotePath: endpoint.path, transport: transport)
             }
             try await SMBee.upload(
                 host: endpoint.host,
@@ -1353,7 +1365,13 @@ struct Put: AsyncParsableCommand {
                 timeout: transport.duration
             )
         }
-        try await verifyTransfer(mode: verify, download: false, endpoint: endpoint, credential: credential, localFile: URL(fileURLWithPath: source), transport: transport)
+        try await verifyTransfer(
+                mode: verify,
+                download: false,
+                path: endpoint.path,
+                reader: .oneShot(endpoint: endpoint, credential: credential, transport: transport),
+                localFile: URL(fileURLWithPath: source)
+            )
         if json {
             print(try successJSONString(command: "put", path: endpoint.path))
         }
@@ -1521,7 +1539,12 @@ struct Copy: AsyncParsableCommand {
                 timeout: transport.duration
             )
         }
-        try await verifyRemoteCopyPair(mode: verify, source: from, destination: to, credential: credential, transport: transport)
+        try await verifyRemoteCopyPair(
+            mode: verify,
+            sourcePath: from.path,
+            destinationPath: to.path,
+            reader: .oneShot(endpoint: from, credential: credential, transport: transport)
+        )
         if json {
             print(try successJSONString(command: "cp", path: to.path))
         }
@@ -1672,52 +1695,92 @@ func verifyEach<Item>(
     }
 }
 
-private func verifyDownloadedSize(
-    endpoint: SMBURLParser.ReadURL,
-    credential: SMBCredential,
-    localFile: URL,
-    transport: TransportOptions
-) async throws {
-    let stat = try await statForVerify(endpoint: endpoint, credential: credential, transport: transport)
-    let localSize = try localFileSize(localFile)
-    guard stat.size == localSize else {
-        throw SMBCLIVerificationFailure(path: endpoint.path, reason: "size verification failed: remote=\(stat.size) local=\(localSize)")
+/// Reads the remote side of `--verify`, each call under the operation deadline. A recursive transfer verifies every file
+/// on one session (`withRemoteVerifySession`, issue 203); a single file uses one-shot connections.
+struct RemoteVerifyReader: Sendable {
+    let stat: @Sendable (String) async throws -> SMBFileStat
+    let sha256Hex: @Sendable (String) async throws -> String
+
+    static func oneShot(endpoint: SMBURLParser.ReadURL, credential: SMBCredential, transport: TransportOptions) -> RemoteVerifyReader {
+        RemoteVerifyReader(
+            stat: { path in
+                try await transport.withOperationDeadline {
+                    try await SMBee.stat(
+                        host: endpoint.host,
+                        port: endpoint.port,
+                        credential: credential,
+                        share: endpoint.share,
+                        path: path,
+                        timeout: transport.duration
+                    )
+                }
+            },
+            sha256Hex: { path in
+                try await transport.withOperationDeadline {
+                    try await SMBTransferVerification.remoteSHA256Hex(
+                        host: endpoint.host,
+                        port: endpoint.port,
+                        credential: credential,
+                        share: endpoint.share,
+                        path: path,
+                        timeout: transport.duration
+                    )
+                }
+            }
+        )
     }
 }
 
-private func verifyUploadedSize(
+func withRemoteVerifySession<T: Sendable>(
     endpoint: SMBURLParser.ReadURL,
     credential: SMBCredential,
-    localFile: URL,
-    transport: TransportOptions
-) async throws {
+    transport: TransportOptions,
+    _ body: (RemoteVerifyReader) async throws -> T
+) async throws -> T {
+    let session = try await transport.withOperationDeadline {
+        try await SMBClient.connect(
+            host: endpoint.host,
+            port: endpoint.port,
+            share: endpoint.share,
+            credential: credential,
+            timeout: transport.duration
+        )
+    }
+    let reader = RemoteVerifyReader(
+        stat: { path in
+            try await transport.withOperationDeadline { try await session.stat(path: path) }
+        },
+        sha256Hex: { path in
+            try await transport.withOperationDeadline {
+                try await SMBTransferVerification.remoteSHA256Hex(session: session, path: path)
+            }
+        }
+    )
+    return try await withBatchSession(session) { try await body(reader) }
+}
+
+private func verifyDownloadedSize(path: String, reader: RemoteVerifyReader, localFile: URL) async throws {
+    let stat = try await reader.stat(path)
     let localSize = try localFileSize(localFile)
-    let stat = try await statForVerify(endpoint: endpoint, credential: credential, transport: transport)
     guard stat.size == localSize else {
-        throw SMBCLIVerificationFailure(path: endpoint.path, reason: "size verification failed: local=\(localSize) remote=\(stat.size)")
+        throw SMBCLIVerificationFailure(path: path, reason: "size verification failed: remote=\(stat.size) local=\(localSize)")
+    }
+}
+
+private func verifyUploadedSize(path: String, reader: RemoteVerifyReader, localFile: URL) async throws {
+    let localSize = try localFileSize(localFile)
+    let stat = try await reader.stat(path)
+    guard stat.size == localSize else {
+        throw SMBCLIVerificationFailure(path: path, reason: "size verification failed: local=\(localSize) remote=\(stat.size)")
     }
 }
 
 /// Compare SHA-256 of the local file with a full read-back of the remote file.
-private func verifyLocalRemoteHash(
-    endpoint: SMBURLParser.ReadURL,
-    credential: SMBCredential,
-    localFile: URL,
-    transport: TransportOptions
-) async throws {
+private func verifyLocalRemoteHash(path: String, reader: RemoteVerifyReader, localFile: URL) async throws {
     let localHash = try SMBTransferVerification.localSHA256Hex(fileURL: localFile)
-    let remoteHash = try await transport.withOperationDeadline {
-        try await SMBTransferVerification.remoteSHA256Hex(
-            host: endpoint.host,
-            port: endpoint.port,
-            credential: credential,
-            share: endpoint.share,
-            path: endpoint.path,
-            timeout: transport.duration
-        )
-    }
+    let remoteHash = try await reader.sha256Hex(path)
     guard localHash == remoteHash else {
-        throw SMBCLIVerificationFailure(path: endpoint.path, reason: "hash verification failed: local=\(localHash) remote=\(remoteHash)")
+        throw SMBCLIVerificationFailure(path: path, reason: "hash verification failed: local=\(localHash) remote=\(remoteHash)")
     }
 }
 
@@ -1725,22 +1788,21 @@ private func verifyLocalRemoteHash(
 private func verifyTransfer(
     mode: TransferVerifyMode,
     download: Bool,
-    endpoint: SMBURLParser.ReadURL,
-    credential: SMBCredential,
-    localFile: URL,
-    transport: TransportOptions
+    path: String,
+    reader: RemoteVerifyReader,
+    localFile: URL
 ) async throws {
     switch mode {
     case .none:
         return
     case .size:
         if download {
-            try await verifyDownloadedSize(endpoint: endpoint, credential: credential, localFile: localFile, transport: transport)
+            try await verifyDownloadedSize(path: path, reader: reader, localFile: localFile)
         } else {
-            try await verifyUploadedSize(endpoint: endpoint, credential: credential, localFile: localFile, transport: transport)
+            try await verifyUploadedSize(path: path, reader: reader, localFile: localFile)
         }
     case .hash:
-        try await verifyLocalRemoteHash(endpoint: endpoint, credential: credential, localFile: localFile, transport: transport)
+        try await verifyLocalRemoteHash(path: path, reader: reader, localFile: localFile)
     }
 }
 
@@ -1786,22 +1848,19 @@ private func verifyRecursiveDownloads(
     localDirectory: URL,
     transport: TransportOptions
 ) async throws {
-    try await verifyEach(actions.filter { $0.kind == .download }, continueOnError: continueOnError) { action in
-        let localFile = URL(fileURLWithPath: action.path).standardizedFileURL
-        let relativePath = try localRelativePath(file: localFile, directory: localDirectory)
-        let remotePath = try SMBPath.join(endpoint.path, relativePath)
-        try await verifyTransfer(
-            mode: mode,
-            download: true,
-            endpoint: endpoint.withPath(remotePath),
-            credential: credential,
-            localFile: localFile,
-            transport: transport
-        )
+    let downloads = actions.filter { $0.kind == .download }
+    guard !downloads.isEmpty else { return }
+    try await withRemoteVerifySession(endpoint: endpoint, credential: credential, transport: transport) { reader in
+        try await verifyEach(downloads, continueOnError: continueOnError) { action in
+            let localFile = URL(fileURLWithPath: action.path).standardizedFileURL
+            let relativePath = try localRelativePath(file: localFile, directory: localDirectory)
+            let remotePath = try SMBPath.join(endpoint.path, relativePath)
+            try await verifyTransfer(mode: mode, download: true, path: remotePath, reader: reader, localFile: localFile)
+        }
     }
 }
 
-private func verifyRecursiveUploads(
+func verifyRecursiveUploads(
     mode: TransferVerifyMode,
     continueOnError: Bool,
     actions: [SMBRecursiveAction],
@@ -1810,54 +1869,51 @@ private func verifyRecursiveUploads(
     localDirectory: URL,
     transport: TransportOptions
 ) async throws {
-    try await verifyEach(actions.filter { $0.kind == .upload }, continueOnError: continueOnError) { action in
-        let relativePath = try remoteRelativePath(path: action.path, root: endpoint.path)
-        let localFile = localDirectory.appendingPathComponent(
-            SMBPath.replacingSMBPathSeparators(relativePath, with: "/")
-        )
-        try await verifyTransfer(
-            mode: mode,
-            download: false,
-            endpoint: endpoint.withPath(action.path),
-            credential: credential,
-            localFile: localFile,
-            transport: transport
-        )
+    let uploads = actions.filter { $0.kind == .upload }
+    guard !uploads.isEmpty else { return }
+    try await withRemoteVerifySession(endpoint: endpoint, credential: credential, transport: transport) { reader in
+        try await verifyEach(uploads, continueOnError: continueOnError) { action in
+            let relativePath = try remoteRelativePath(path: action.path, root: endpoint.path)
+            let localFile = localDirectory.appendingPathComponent(
+                SMBPath.replacingSMBPathSeparators(relativePath, with: "/")
+            )
+            try await verifyTransfer(mode: mode, download: false, path: action.path, reader: reader, localFile: localFile)
+        }
     }
 }
 
+/// The source and the destination are on the same share (`sameShareEndpoints`), so one reader reads both.
 private func verifyRemoteCopyPair(
     mode: TransferVerifyMode,
-    source: SMBURLParser.ReadURL,
-    destination: SMBURLParser.ReadURL,
-    credential: SMBCredential,
-    transport: TransportOptions
+    sourcePath: String,
+    destinationPath: String,
+    reader: RemoteVerifyReader
 ) async throws {
     switch mode {
     case .none:
         return
     case .size:
-        let sourceStat = try await statForVerify(endpoint: source, credential: credential, transport: transport)
-        let destinationStat = try await statForVerify(endpoint: destination, credential: credential, transport: transport)
+        let sourceStat = try await reader.stat(sourcePath)
+        let destinationStat = try await reader.stat(destinationPath)
         guard sourceStat.size == destinationStat.size else {
             throw SMBCLIVerificationFailure(
-                path: destination.path,
+                path: destinationPath,
                 reason: "size verification failed: source=\(sourceStat.size) destination=\(destinationStat.size)"
             )
         }
     case .hash:
-        let sourceHash = try await remoteHashForVerify(endpoint: source, credential: credential, transport: transport)
-        let destinationHash = try await remoteHashForVerify(endpoint: destination, credential: credential, transport: transport)
+        let sourceHash = try await reader.sha256Hex(sourcePath)
+        let destinationHash = try await reader.sha256Hex(destinationPath)
         guard sourceHash == destinationHash else {
             throw SMBCLIVerificationFailure(
-                path: destination.path,
+                path: destinationPath,
                 reason: "hash verification failed: source=\(sourceHash) destination=\(destinationHash)"
             )
         }
     }
 }
 
-private func verifyRecursiveCopies(
+func verifyRecursiveCopies(
     mode: TransferVerifyMode,
     continueOnError: Bool,
     actions: [SMBRecursiveAction],
@@ -1866,50 +1922,14 @@ private func verifyRecursiveCopies(
     credential: SMBCredential,
     transport: TransportOptions
 ) async throws {
-    try await verifyEach(actions.filter { $0.kind == .copy }, continueOnError: continueOnError) { action in
-        let relativePath = try remoteRelativePath(path: action.path, root: destination.path)
-        let sourcePath = try SMBPath.join(source.path, relativePath)
-        try await verifyRemoteCopyPair(
-            mode: mode,
-            source: source.withPath(sourcePath),
-            destination: destination.withPath(action.path),
-            credential: credential,
-            transport: transport
-        )
-    }
-}
-
-private func remoteHashForVerify(
-    endpoint: SMBURLParser.ReadURL,
-    credential: SMBCredential,
-    transport: TransportOptions
-) async throws -> String {
-    try await transport.withOperationDeadline {
-        try await SMBTransferVerification.remoteSHA256Hex(
-            host: endpoint.host,
-            port: endpoint.port,
-            credential: credential,
-            share: endpoint.share,
-            path: endpoint.path,
-            timeout: transport.duration
-        )
-    }
-}
-
-private func statForVerify(
-    endpoint: SMBURLParser.ReadURL,
-    credential: SMBCredential,
-    transport: TransportOptions
-) async throws -> SMBFileStat {
-    try await transport.withOperationDeadline {
-        try await SMBee.stat(
-            host: endpoint.host,
-            port: endpoint.port,
-            credential: credential,
-            share: endpoint.share,
-            path: endpoint.path,
-            timeout: transport.duration
-        )
+    let copies = actions.filter { $0.kind == .copy }
+    guard !copies.isEmpty else { return }
+    try await withRemoteVerifySession(endpoint: source, credential: credential, transport: transport) { reader in
+        try await verifyEach(copies, continueOnError: continueOnError) { action in
+            let relativePath = try remoteRelativePath(path: action.path, root: destination.path)
+            let sourcePath = try SMBPath.join(source.path, relativePath)
+            try await verifyRemoteCopyPair(mode: mode, sourcePath: sourcePath, destinationPath: action.path, reader: reader)
+        }
     }
 }
 
@@ -1937,35 +1957,6 @@ func remoteRelativePath(path: String, root: String) throws -> String {
         throw ValidationError("recursive action path is outside destination root: \(path)")
     }
     return pathComponents.dropFirst(rootComponents.count).joined(separator: "\\")
-}
-
-private extension SMBURLParser.ReadURL {
-    func withPath(_ path: String) -> SMBURLParser.ReadURL {
-        var copy = self
-        copy.path = path
-        return copy
-    }
-}
-
-private func makeRemoteParentDirectories(
-    endpoint: SMBURLParser.ReadURL,
-    credential: SMBCredential,
-    remotePath: String,
-    timeout: Duration?
-) async throws {
-    for path in try remoteParentDirectoryPaths(for: remotePath) {
-        do {
-            try await SMBee.makeDirectory(
-                host: endpoint.host,
-                port: endpoint.port,
-                credential: credential,
-                share: endpoint.share,
-                path: path,
-                timeout: timeout
-            )
-        } catch SMBError.nameCollision {
-        }
-    }
 }
 
 func successJSONString(command: String, path: String? = nil) throws -> String {
@@ -2019,6 +2010,25 @@ struct SMBCLIFileFailure: Error {
 }
 
 /// Runs one file's work of a batch command, naming the file when it fails.
+/// `put --create-dirs` makes the parents on one session instead of one connection per ancestor (issue 203).
+private func makeRemoteParentDirectories(
+    endpoint: SMBURLParser.ReadURL,
+    credential: SMBCredential,
+    remotePath: String,
+    transport: TransportOptions
+) async throws {
+    let session = try await SMBClient.connect(
+        host: endpoint.host,
+        port: endpoint.port,
+        share: endpoint.share,
+        credential: credential,
+        timeout: transport.duration
+    )
+    try await withBatchSession(session) {
+        try await RemoteParentDirectoryMaker(session: session, namesFailedDirectory: false).makeParents(of: remotePath)
+    }
+}
+
 func withBatchFileContext<T>(path: String, _ body: () async throws -> T) async throws -> T {
     do {
         return try await body()

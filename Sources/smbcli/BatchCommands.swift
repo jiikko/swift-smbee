@@ -9,7 +9,7 @@ import Darwin
 
 func withBatchSession<T: Sendable>(
     _ session: SMBClientSession,
-    operation: @Sendable () async throws -> T
+    operation: () async throws -> T
 ) async throws -> T {
     do {
         let result = try await operation()
@@ -224,6 +224,7 @@ struct MPut: AsyncParsableCommand {
     ) async throws {
         var transferred = 0
         var skipped = 0
+        let parents = RemoteParentDirectoryMaker(session: session, namesFailedDirectory: true)
         for file in files {
             let remotePath = try SMBPath.join(endpoint.path, file.name)
             // Without --dry-run or --atomic-replace the upload's own CREATE decides, so no file costs a stat; an existing
@@ -251,7 +252,7 @@ struct MPut: AsyncParsableCommand {
                 )
                 continue
             }
-            try await makeRemoteParentDirectories(session: session, remotePath: remotePath)
+            try await parents.makeParents(of: remotePath)
             let progressWriter = progress ? TransferProgressWriter() : nil
             defer { progressWriter?.finish() }
             var onProgress: (@Sendable (SMBTransferProgress) -> Void)?
@@ -281,17 +282,6 @@ struct MPut: AsyncParsableCommand {
         writeBatchSummary(command: "mput", action: dryRun ? "planned" : "uploaded", count: count, skipped: skipped, dryRun: dryRun, json: json)
     }
 
-    private func makeRemoteParentDirectories(session: SMBClientSession, remotePath: String) async throws {
-        for path in try remoteParentDirectoryPaths(for: remotePath) {
-            // Named by the directory that failed, not the file it was made for (issue 222).
-            try await withBatchFileContext(path: path) {
-                do {
-                    try await session.makeDirectory(path: path)
-                } catch SMBError.nameCollision {
-                }
-            }
-        }
-    }
 }
 
 /// `mput --no-overwrite` asks the server whether the name is taken instead of matching a listing: the server decides
@@ -322,6 +312,44 @@ func uploadUnlessNameIsTaken(noOverwrite: Bool, _ upload: () async throws -> Voi
         return false
     } catch SMBError.fileIsADirectory where noOverwrite {
         return false
+    }
+}
+
+/// Makes the parent directories of remote paths on one session, and asks the server about each ancestor only once per run
+/// (issue 203). A name collision is not read as "the directory exists": a plain file with that name collides too, so the
+/// ancestor is stat'ed once and a file stops the run (issue 195, record 7).
+final class RemoteParentDirectoryMaker {
+    private let session: SMBClientSession
+    private let namesFailedDirectory: Bool
+    private var confirmed: Set<String> = []
+
+    /// `namesFailedDirectory` wraps a failure in `SMBCLIFileFailure` named by the directory, for batches that report which
+    /// path failed (issue 222).
+    init(session: SMBClientSession, namesFailedDirectory: Bool) {
+        self.session = session
+        self.namesFailedDirectory = namesFailedDirectory
+    }
+
+    func makeParents(of remotePath: String) async throws {
+        for path in try remoteParentDirectoryPaths(for: remotePath) where !confirmed.contains(path) {
+            if namesFailedDirectory {
+                try await withBatchFileContext(path: path) { try await makeOrConfirmDirectory(path) }
+            } else {
+                try await makeOrConfirmDirectory(path)
+            }
+            confirmed.insert(path)
+        }
+    }
+
+    private func makeOrConfirmDirectory(_ path: String) async throws {
+        do {
+            try await session.makeDirectory(path: path)
+        } catch SMBError.nameCollision {
+            guard try await session.stat(path: path).isDirectory else {
+                // STATUS_NOT_A_DIRECTORY: the status the server gives when a path goes through a file.
+                throw SMBError.notADirectory(status: 0xc000_0103, operation: "MKDIR")
+            }
+        }
     }
 }
 

@@ -100,6 +100,9 @@ func cliErrorText(_ error: Error) -> String {
 /// A `validate()` failure reaches `main` wrapped by ArgumentParser, whose description is the
 /// `CommandError(commandStack: …, parserError: …)` dump rather than the message (issue 156).
 func cliErrorMessage(_ error: Error) -> String {
+    if let failure = error as? SMBCLIFileFailure {
+        return "\(failure.path): \(cliErrorMessage(failure.underlying))"
+    }
     if case let SMBError.recursiveOperationIncomplete(failures) = error {
         // One line per path, in the text and in the JSON `error` (the library's description gives only the count).
         // `message` is `String(describing:)` of the error, which stays the case dump (issue 222).
@@ -1988,6 +1991,9 @@ struct SMBCLIErrorOutcome: Equatable {
 /// The exit code and the `--json` category of a failure. `exit(with:)` and `errorJSONString` both read it, so the
 /// process status and the JSON `exitCode` cannot disagree (issue 139).
 func cliErrorOutcome(_ error: Error) -> SMBCLIErrorOutcome {
+    if let failure = error as? SMBCLIFileFailure {
+        return cliErrorOutcome(failure.underlying)
+    }
     if SMBCLI.exitCode(for: error) == .validationFailure {
         return SMBCLIErrorOutcome(code: SMBCLIExitCode.usage, category: "usage")
     }
@@ -2001,6 +2007,25 @@ func cliErrorOutcome(_ error: Error) -> SMBCLIErrorOutcome {
         return SMBCLIErrorOutcome(code: SMBCLIExitCode.code(for: kind), category: "smb")
     case .cancellation, .unclassified:
         return SMBCLIErrorOutcome(code: SMBCLIExitCode.other, category: "other")
+    }
+}
+
+/// The file of an `mget` / `mput` that failed. Those commands expand a pattern, so the user did not type the path, and
+/// the error alone (`… (CREATE: 0xC0000034 …)`) does not say which file it was (issue 222). `cliErrorOutcome` and
+/// `cliErrorMessage` read through it, so the exit code and the category are the underlying error's.
+struct SMBCLIFileFailure: Error {
+    let path: String
+    let underlying: Error
+}
+
+/// Runs one file's work of a batch command, naming the file when it fails.
+func withBatchFileContext<T>(path: String, _ body: () async throws -> T) async throws -> T {
+    do {
+        return try await body()
+    } catch let error as SMBCLIFileFailure {
+        throw error
+    } catch {
+        throw SMBCLIFileFailure(path: path, underlying: error)
     }
 }
 

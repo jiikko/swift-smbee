@@ -359,6 +359,44 @@ final class SMBCLIHelperTests: SMBeeTestCase {
         XCTAssertNotNil(object["error"] as? String)
     }
 
+    func testABatchFileFailureNamesTheFileAndKeepsTheUnderlyingExitCode() throws {
+        let samples: [Error] = [
+            SMBError.notFound(status: 0xc000_0034, operation: "CREATE"),
+            SMBError.accessDenied(status: 0xc000_0022, operation: "WRITE"),
+            SMBError.connectionLost(operation: "READ"),
+            SMBTransportError.timedOut,
+            CancellationError(),
+            CocoaError(.fileWriteNoPermission)
+        ]
+        for underlying in samples {
+            let wrapped = SMBCLIFileFailure(path: "dir\\a.txt", underlying: underlying)
+            XCTAssertEqual(cliErrorOutcome(wrapped), cliErrorOutcome(underlying), "\(underlying)")
+            XCTAssertEqual(cliErrorMessage(wrapped), "dir\\a.txt: " + cliErrorMessage(underlying))
+        }
+        let json = try errorJSONString(SMBCLIFileFailure(
+            path: "dir\\a.txt",
+            underlying: SMBError.notFound(status: 0xc000_0034, operation: "CREATE")
+        ))
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        XCTAssertEqual(object["error"] as? String, "dir\\a.txt: " + cliErrorMessage(SMBError.notFound(status: 0xc000_0034, operation: "CREATE")))
+        XCTAssertEqual(object["exitCode"] as? Int, Int(SMBCLIExitCode.notFound))
+        XCTAssertEqual(object["category"] as? String, "smb")
+    }
+
+    func testBatchFileContextWrapsOnceAndPassesResultsThrough() async throws {
+        let value = try await withBatchFileContext(path: "a") { 7 }
+        XCTAssertEqual(value, 7)
+        do {
+            try await withBatchFileContext(path: "outer") {
+                try await withBatchFileContext(path: "inner") { throw SMBError.connectionLost(operation: "READ") }
+            }
+            XCTFail("expected a failure")
+        } catch let failure as SMBCLIFileFailure {
+            XCTAssertEqual(failure.path, "inner")
+            XCTAssertFalse(failure.underlying is SMBCLIFileFailure)
+        }
+    }
+
     func testParseTimeValidationErrorsShowTheMessageNotTheParserWrapper() throws {
         XCTAssertThrowsError(try SMBCLI.parseAsRoot(["get", "smb://u@h/s/f", "/tmp/x", "--dry-run"])) { error in
             XCTAssertEqual(cliErrorText(error), "Error: --dry-run requires --recursive\n")

@@ -131,7 +131,9 @@ struct MGet: AsyncParsableCommand {
             if progressWriter != nil {
                 writeStandardError("\(file.relativePath)\n")
             }
-            try await session.download(path: remotePath, localFile: localFile, overwrite: !noOverwrite, onProgress: onProgress)
+            try await withBatchFileContext(path: remotePath) {
+                try await session.download(path: remotePath, localFile: localFile, overwrite: !noOverwrite, onProgress: onProgress)
+            }
             progressWriter?.finish()
             transferred += 1
             writeBatchAction(kind: .download, source: remotePath, destination: localFile.path, json: json)
@@ -255,7 +257,9 @@ struct MPut: AsyncParsableCommand {
                 )
                 continue
             }
-            try await makeRemoteParentDirectories(session: session, remotePath: remotePath)
+            try await withBatchFileContext(path: remotePath) {
+                try await makeRemoteParentDirectories(session: session, remotePath: remotePath)
+            }
             let progressWriter = progress ? TransferProgressWriter() : nil
             defer { progressWriter?.finish() }
             var onProgress: (@Sendable (SMBTransferProgress) -> Void)?
@@ -265,7 +269,9 @@ struct MPut: AsyncParsableCommand {
             if progressWriter != nil {
                 writeStandardError("\(file.name)\n")
             }
-            try await session.upload(path: remotePath, fileURL: file.url, overwrite: !noOverwrite, atomicReplace: atomic.atomicReplace, onProgress: onProgress)
+            try await withBatchFileContext(path: remotePath) {
+                try await session.upload(path: remotePath, fileURL: file.url, overwrite: !noOverwrite, atomicReplace: atomic.atomicReplace, onProgress: onProgress)
+            }
             progressWriter?.finish()
             transferred += 1
             writeBatchAction(kind: .upload, source: file.url.path, destination: remotePath, json: json)

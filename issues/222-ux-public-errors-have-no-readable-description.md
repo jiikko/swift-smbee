@@ -68,7 +68,12 @@ P1 は無し。P2 2 件を反映した: テストの依存は 5 ファイル (9 
   - 条件 3: Linux の Foundation で `localizedDescription` が `errorDescription` を使うことを `testLocalizedDescriptionUsesTheDescription` が Linux の container で確かめた。macOS は push の後の CI で走る
   - 条件 4: obaket が同じ適合を書いているかは確かめていない (checkout が無い)。重複すると compile が止まることを Breaking changes に書いた
   - 変異: CLI を `String(describing:)` に戻す → `SMBCLIHelperTests` の 2 か所が赤 / `SMBCodecError.invalidValue` の説明に case の並びを足す → redaction のテストと説明のテストが赤 (Linux container)。全体 1172 本 (skip 30) 失敗 0、make lint rc=0、macOS の swift build rc=0
-- [ ] CLI が知る文脈 (パス・接続先) を説明の前に付ける: 各コマンドの `run()` で error を包む作業が要るので、まだ。error は main で 1 か所で出すので、コマンドごとに文脈を渡す形を決めてから入れる
+- [x] CLI が知る文脈 (パス・接続先) を説明の前に付ける (2026-12-09): **全部のコマンドに付ける形は採らず、mget・mput の 1 ファイルの失敗にだけファイルのパスを付けた**。ユーザーの指示「opus に 3 回相談した上で判断を決めてよい」により、観点を分けた opus の read-only 3 体 (案を出す・案を壊す・過去の決定と記録) に相談して決めた
+  - 全部のコマンドに付けない理由: 1 つの対象を扱うコマンドでは、パスも接続先も利用者が引数に書いたもので新しい情報が無い。URL をそのまま付けると `smb://user:pass@host` のパスワードが出る (`SMBCLIURLValidation.swift` が URL を error から外すと決めている)。再帰の失敗は既にパスごとの行を出している
+  - mget・mput に付ける理由 (反証役の P2): glob で広げたファイルは利用者が書いたパスではなく、失敗した 1 ファイルが error から分からなかった (`--progress` のときだけ stderr に名前が出ていた)
+  - 形: `SMBCLIFileFailure(path:underlying:)` で包み、`cliErrorOutcome` と `cliErrorMessage` の 2 か所だけが中を読む (終了コードと category は中の error のもの。包んだ error の型で分岐する箇所が他に無いことを、`withBatchSession`・`SMBOperationDeadline.run` を読んで確かめた)。text と JSON の `error` は同じ文字列 (`dir\a.txt: The file …`)。包むのはリモートの操作 (mget の download、mput の親ディレクトリの作成と upload) だけで、`ValidationError` は包まない
+  - テスト: `testABatchFileFailureNamesTheFileAndKeepsTheUnderlyingExitCode` (6 種の error で終了コードと category が変わらないこと・JSON)・`testBatchFileContextWrapsOnceAndPassesResultsThrough`。変異: `cliErrorOutcome` の中を読む行を外す → 6 つの assert が赤 / パスの前置きを外す → 7 つの assert が赤 (Linux container)。全体 1178 本 (skip 30) 失敗 0
+  - 受容: mget・mput のループの中の配線 (どの呼び出しを包んだか) は、session の fake が無くテストしていない。`cp`・`mv` の CREATE の失敗が元と先のどちらかは出ない (どちらかを error が言わないので、両方を付けると誤解させる)。サーバから来たファイル名の制御文字は、同じ名前を出す action の行と同じく [167](167-security-smbcli-text-output-prints-server-strings-with-control-characters.md) で扱う
 
 - 2026-12-09: 221 は done。終了コードと stderr の文は `cliFailureReport(_:jsonOutput:showsUsage:)` (`Sources/smbcli/SMBCLI.swift`) が決める (継続)。
 

@@ -63,6 +63,41 @@ final class SMBReparsePointE2ETests: SMBeeTestCase {
         }
     }
 
+    /// The CREATE response of a reparse point carries the same stat as its QUERY_INFO, apart from the tag, which only
+    /// QUERY_INFO reads (issue 202).
+    func testCreateResponseOfAReparsePointReportsTheSameStatAsQueryInfo() async throws {
+        let details = try connectionDetails()
+        let targetPath = "reparse-stat-target-\(UUID().uuidString).txt"
+        let root = "reparse-stat-\(UUID().uuidString)"
+        let linkPath = "\(root)/link"
+        let session = try await SMBee.connect(
+            host: details.host,
+            port: details.port,
+            credential: details.credential,
+            share: details.share
+        )
+        try await session.upload(path: targetPath, data: Array("target".utf8))
+        try await session.makeDirectory(path: root)
+        try await session.upload(path: linkPath, data: [])
+        try await session.installSymbolicLinkReparsePointForTesting(path: linkPath, target: "../\(targetPath)")
+
+        let stats = try await session.createAndQueryInfoStatsForTesting(path: linkPath, directory: false)
+        print("E2E-CREATE-STAT \(linkPath) create=\(stats.create) queryInfo=\(stats.queryInfo)")
+        XCTAssertTrue(stats.create.isReparsePoint)
+        XCTAssertEqual(stats.queryInfo.reparseTag, SMBReparseTags.symlink)
+        var create = stats.create
+        var queried = stats.queryInfo
+        create.lastAccessTime = nil
+        queried.lastAccessTime = nil
+        queried.reparseTag = nil
+        XCTAssertEqual(create, queried)
+
+        // A delete of the link itself answers STATUS_STOPPED_ON_SYMLINK; the recursive delete removes the entry.
+        try await session.delete(path: root, directory: true, recursive: true)
+        try await session.delete(path: targetPath)
+        await session.close()
+    }
+
     private func connectionDetails() throws -> ConnectionDetails {
         let environment = ProcessInfo.processInfo.environment
         guard environment["SMBEE_E2E"] == "1" else {

@@ -29,7 +29,10 @@ jobs:
       - name: Verify SwiftLint has no warnings
         # The command plugin uses the repository-pinned SwiftLint binary from
         # SwiftLintPlugins. --strict promotes every warning to an error.
-        run: swift package plugin --allow-writing-to-package-directory swiftlint -- lint --strict --no-cache
+        # The command lives in the Makefile so the local entry (make lint) runs the same check.
+        # make lint also runs bin/ci/test-swiftlint-custom-rules, which checks every custom rule
+        # against the fixtures in test/swiftlint-custom-rules (issue 239).
+        run: make lint
 
   swiftlint-analyze:
     name: SwiftLint analyzer rules (unused_declaration / unused_import)

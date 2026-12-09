@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# .swiftlint.yml の custom_rules を、test/swiftlint-custom-rules/ の fixture に当てて照合する (issue 239)。
+#
+# 脅威モデル: rule の regex・included・excluded を書き換える・SwiftLint を上げる・対象のファイルを移すと、
+# rule が何にも当たらなくなっても strict lint (make lint) は緑のまま通る。それを止める。
+#
+# fixture の書き方:
+#   - 当たるべき行の末尾に `// expect: <rule_id>[, <rule_id>…]`。行末のコメントが regex の途中に挟まる複数行の形は、
+#     前の行に `// expect-next: <rule_id>` だけを書く (SwiftLint は match の始まりの行を報告する)
+#   - 当たってはいけない行の末尾に `// clean: <rule_id>` (その行は、印の無い行と同じく、どの custom rule にも当たってはいけない)
+#   - custom rule は全部、expect の行と clean の行を 1 本以上ずつ持つ。rule を足したら fixture も足す
+# 照合: fixture の中の custom rule の検出 (ファイル・行・rule) の集合が、expect の集合と完全に一致すること。
+#
+# config: test/swiftlint-custom-rules/.swiftlint.yml は parent_config で本体の .swiftlint.yml を読み、included だけを足す
+# (rule を写さない)。本体の included (Sources・Tests) も残るので repo のファイルも lint されるが、結果は fixture の
+# ファイルだけに絞る (repo のファイルは make lint が見る)。
+#
+# 検出しないもの: built-in rule の検出 (fixture の中のものは無視する)・analyzer rules・
+# fixture に書いていない変種の取りこぼし (fixture は書いた形しか試さない)。
+#
+# 起動: macOS (CI の swiftlint job) と手元。Xcode の無い Mac では TOOLCHAIN_DIR=/Library/Developer/CommandLineTools を付ける。
+set -euo pipefail
+unset CDPATH
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd -P)"
+cd "${REPO_ROOT}"
+
+FIXTURE_DIR="test/swiftlint-custom-rules"
+
+work="$(mktemp -d)"
+trap 'rm -rf "${work}"' EXIT
+
+set +e
+swift package plugin --allow-writing-to-package-directory swiftlint -- \
+  lint --quiet --no-cache --reporter json --config "${FIXTURE_DIR}/.swiftlint.yml" "${FIXTURE_DIR}" \
+  > "${work}/out.json" 2> "${work}/err.log"
+rc=$?
+set -e
+
+# SwiftLint は error の検出があると exit 2 で終わり、plugin はそれを rc≠0 にする。fixture は必ず error を持つので、
+# 「exit code 2」以外の失敗 (起動できない・落ちた) だけを検査の失敗にする。
+if [ "${rc}" -ne 0 ] && ! grep -q 'exit code 2 in package' "${work}/err.log"; then
+  echo "SWIFTLINT-CUSTOM-RULES: swiftlint did not run to completion (rc=${rc})" >&2
+  cat "${work}/err.log" >&2
+  exit 1
+fi
+
+python3 - "${REPO_ROOT}" "${FIXTURE_DIR}" "${work}/out.json" <<'PY'
+import json, os, re, sys
+
+root, fixture_dir, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
+failures = []
+
+# custom_rules: の下の 2 段下げのキーを rule 名として数える (PyYAML は runner に無い)。
+rules = []
+in_custom = False
+with open(os.path.join(root, ".swiftlint.yml"), encoding="utf-8") as f:
+    for line in f:
+        if re.match(r"^custom_rules:\s*$", line):
+            in_custom = True
+            continue
+        if in_custom:
+            if re.match(r"^\S", line):
+                break
+            m = re.match(r"^  ([A-Za-z0-9_]+):\s*$", line)
+            if m:
+                rules.append(m.group(1))
+if not rules:
+    sys.exit("SWIFTLINT-CUSTOM-RULES: no custom rule found in .swiftlint.yml")
+rule_set = set(rules)
+
+marker = re.compile(r"//\s*(expect-next|expect|clean):\s*([A-Za-z0-9_,\s]+?)\s*$")
+expected, clean_count, expect_count = set(), {r: 0 for r in rules}, {r: 0 for r in rules}
+files = 0
+abs_fixture = os.path.join(root, fixture_dir)
+for dirpath, _, names in os.walk(abs_fixture):
+    for name in sorted(names):
+        if not name.endswith(".swift"):
+            continue
+        files += 1
+        path = os.path.realpath(os.path.join(dirpath, name))
+        with open(path, encoding="utf-8") as f:
+            for lineno, line in enumerate(f, 1):
+                m = marker.search(line)
+                if not m:
+                    continue
+                for rule in (r.strip() for r in m.group(2).split(",")):
+                    if rule not in rule_set:
+                        failures.append(f"{path}:{lineno}: unknown rule '{rule}' in marker")
+                        continue
+                    if m.group(1) in ("expect", "expect-next"):
+                        expected.add((path, lineno + (m.group(1) == "expect-next"), rule))
+                        expect_count[rule] += 1
+                    else:
+                        clean_count[rule] += 1
+if files == 0:
+    sys.exit(f"SWIFTLINT-CUSTOM-RULES: no fixture under {fixture_dir}")
+
+with open(out_path, encoding="utf-8") as f:
+    violations = json.load(f)
+actual = set()
+for v in violations:
+    path = os.path.realpath(v["file"])
+    if not path.startswith(abs_fixture + os.sep) or v["rule_id"] not in rule_set:
+        continue
+    actual.add((path, v["line"], v["rule_id"]))
+
+for path, line, rule in sorted(expected - actual):
+    failures.append(f"{path}:{line}: expected {rule}, not reported")
+for path, line, rule in sorted(actual - expected):
+    failures.append(f"{path}:{line}: {rule} reported on a line that does not expect it")
+for rule in rules:
+    if expect_count[rule] == 0:
+        failures.append(f"rule {rule} has no `// expect:` line in {fixture_dir}")
+    if clean_count[rule] == 0:
+        failures.append(f"rule {rule} has no `// clean:` line in {fixture_dir}")
+
+for message in failures:
+    print(f"SWIFTLINT-CUSTOM-RULES: {message}", file=sys.stderr)
+if failures:
+    sys.exit(1)
+print(f"SWIFTLINT-CUSTOM-RULES: ok rules={len(rules)} fixtures={files} expected_hits={len(expected)} reported={len(actual)}")
+PY

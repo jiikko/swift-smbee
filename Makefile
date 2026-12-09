@@ -3,7 +3,7 @@
 # 外すときは SERIAL_RUN_MAKE_DISABLE=1。組み込み方は ~/dotfiles/docs/tools/serial-run.md
 -include $(HOME)/dotfiles/make/serial-run.mk
 
-.PHONY: setup-hooks smoke smoke-verbose verify-push lint-analyze build test test-all test-self test-self-all
+.PHONY: setup-hooks smoke smoke-verbose verify-push lint lint-analyze build test test-all test-self test-self-all
 
 build:
 	swift build
@@ -27,6 +27,14 @@ test-self-all: build
 
 setup-hooks:
 	git config core.hooksPath bin/hooks
+
+# CI の job swiftlint (.github/workflows/test.yml) が呼ぶ strict lint。warning も落とす。
+# swift build の build tool plugin は --strict を渡さないので、warning では止まらない。
+# 続けて custom rule を fixture に当てる (bin/ci/test-swiftlint-custom-rules。issue 239)。
+# Xcode の無い Mac では sourcekitd を読めずに落ちるので TOOLCHAIN_DIR=/Library/Developer/CommandLineTools を付ける。
+lint:
+	swift package plugin --allow-writing-to-package-directory swiftlint -- lint --strict --no-cache
+	bin/ci/test-swiftlint-custom-rules
 
 # unused_declaration / unused_import (analyzer rules)。build tool plugin の lint では走らない。
 lint-analyze:

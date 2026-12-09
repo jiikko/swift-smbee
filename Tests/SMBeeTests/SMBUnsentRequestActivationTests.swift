@@ -1035,7 +1035,9 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         }
         defer {
             session.sessionExecutor.setExecutionObserverForTesting(nil)
-            Task { await session.closeTransportAndWait(cause: "request_timeout_terminalizer_test_cleanup") }
+        }
+        addTeardownBlock {
+            await session.closeTransportAndWait(cause: "request_timeout_terminalizer_test_cleanup")
         }
 
         let caller = Task { try await session.echoThroughSenderLoopForTesting() }
@@ -1081,7 +1083,9 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         }
         defer {
             session.sessionExecutor.setExecutionObserverForTesting(nil)
-            Task { await session.closeTransportAndWait(cause: "send_failure_terminalizer_test_cleanup") }
+        }
+        addTeardownBlock {
+            await session.closeTransportAndWait(cause: "send_failure_terminalizer_test_cleanup")
         }
 
         let caller = Task { try await session.echoThroughSenderLoopForTesting() }
@@ -1206,7 +1210,9 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             wireDrainGrace: .seconds(60)
         )
         await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 600)
-        defer { Task { await session.closeTransportAndWait(cause: "cancellation_tombstone_limit_test_cleanup") } }
+        addTeardownBlock {
+            await session.closeTransportAndWait(cause: "cancellation_tombstone_limit_test_cleanup")
+        }
 
         for index in 0..<65 {
             let caller = Task { try await session.echoThroughSenderLoopForTesting() }
@@ -1294,10 +1300,10 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             reapedRecordContinuation.finish()
             session.sessionExecutor.setExecutionObserverForTesting(nil)
             releaseGrant.signal()
-            Task {
-                await session.setActivePostAuthRequestRecordReapedHookForTesting(nil)
-                await session.closeTransportAndWait(cause: "credit_grant_ack_test_cleanup")
-            }
+        }
+        addTeardownBlock {
+            await session.setActivePostAuthRequestRecordReapedHookForTesting(nil)
+            await session.closeTransportAndWait(cause: "credit_grant_ack_test_cleanup")
         }
 
         let cancelled = Task { try await session.echoThroughSenderLoopForTesting() }
@@ -1407,11 +1413,11 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         defer {
             reapedRecordContinuation.finish()
             releaseGrant.signal()
-            Task {
-                await session.setActivePostAuthRequestRecordReapedHookForTesting(nil)
-                await session.setCreditGrantActorHookForTesting(nil)
-                await session.closeTransportAndWait(cause: "compound_credit_ack_test_cleanup")
-            }
+        }
+        addTeardownBlock {
+            await session.setActivePostAuthRequestRecordReapedHookForTesting(nil)
+            await session.setCreditGrantActorHookForTesting(nil)
+            await session.closeTransportAndWait(cause: "compound_credit_ack_test_cleanup")
         }
 
         let first = Task { try await session.echoThroughSenderLoopForTesting(treeId: 0xA) }
@@ -1670,7 +1676,9 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let transport = SMBActivationEventTransport()
         let session = makeSession(transport: transport, initialCredits: 2)
         await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 800)
-        defer { Task { await session.closeTransportAndWait(cause: "partial_cancel_send_test_cleanup") } }
+        addTeardownBlock {
+            await session.closeTransportAndWait(cause: "partial_cancel_send_test_cleanup")
+        }
 
         let cancelled = Task { try await session.echoThroughSenderLoopForTesting() }
         try await withHangGuard("original ECHO reaches transport") { try await transport.waitForSendCount(1) }
@@ -2352,7 +2360,9 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         defer {
             observationContinuation.finish()
             session.sessionExecutor.setExecutionObserverForTesting(nil)
-            Task { await session.closeTransportAndWait(cause: "credit_fast_path_test_cleanup") }
+        }
+        addTeardownBlock {
+            await session.closeTransportAndWait(cause: "credit_fast_path_test_cleanup")
         }
 
         let request = Task { try await session.echoThroughSenderLoopForTesting() }

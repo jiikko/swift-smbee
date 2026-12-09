@@ -123,3 +123,5 @@ lint-from-done の監査 (2026-12-05。forge Minimum+。swift-language-expert・
 
 - [x] 記録を残す
 - 149 で継続 (2026-12-07): 記録 1 の Tests の `outside-(UUID…)` は 162 の commit (「fix(smbcli): mput は -r が無くても…」) で既に補間に直っていた。149 は残りの Tests 2 か所 (assert の文) を直し、文字列の中の `(識別子)` を拾う lint は見送った (理由と再提起の条件は done/149)。記録 1 の根の案 (一時 dir を作って片付ける helper) と、記録 9 の `no_direct_replace_item_at` は手つかずのまま残る
+- 記録 9 (2026-12-09): custom rule `no_direct_replace_item_at` を足した (`\breplaceItemAt\(`、Sources だけ、`SMBLocalTransferHelpers.swift` を除く、コメントと文字列は除く、error)。今の木の当たりは 0 件。[239](239-test-swiftlint-custom-rules-have-no-fixture-tests.md) の fixture に当たる行・当たらない行 (除外のファイル・Tests・コメント) を足し、regex を壊す変異と excluded を外す変異の両方で検査が赤になった。
+- 238・239・240 の対応は各 issue に書いた。この issue に残るのは、記録 1 の根の案 (一時 dir の helper)、記録 11 (done の本文の状態行。ユーザー判断)、記録 12 (NTLM の大文字化。実測待ち)

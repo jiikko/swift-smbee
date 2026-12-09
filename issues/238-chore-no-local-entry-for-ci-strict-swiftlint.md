@@ -56,7 +56,9 @@ Swift のファイルを変えて、strict lint だけが拾う warning を入�
 
 ## 進捗
 
-- [ ] `make lint` を足し、CI から呼ぶ
-- [ ] CLAUDE.md に足す
-- [ ] warning を入れた木で赤を確かめる
-- [ ] pre-push に入れるかを決める (ユーザー判断)
+- [x] `make lint` を足し、CI から呼ぶ (2026-12-09): `Makefile` の `lint` に CI と同じコマンドを置き、`test.yml` の job `swiftlint` は `make lint` を呼ぶ。続けて 239 の `bin/ci/test-swiftlint-custom-rules` も回す。
+- [x] CLAUDE.md に足す: 「Swift のファイルを変えたら push の前に `make lint`」と、`make lint-analyze` とは別の検査であること。AGENTS.md は CLAUDE.md を読ませる形なので足していない。
+- [x] warning を入れた木で赤を確かめる: `Sources/SMBee/SMBError.swift` の末尾に trailing whitespace の行を足すと `make lint` は rc=2 (`trailing_whitespace` の 1 件)、戻すと rc=0 (157 files、0 violations)。
+- 手元の条件: Xcode の無い Mac では plugin が `sourcekitdInProc` を読めずに落ちる (rc=1、`Fatal error: Loading sourcekitdInProc.framework`)。`TOOLCHAIN_DIR=/Library/Developer/CommandLineTools` を付けると通る。CLAUDE.md に書いた。
+- 再発の記録の追加: 起票の後も done/124 と done/243 で、同じく CI の strict lint だけが落ちている。
+- [ ] pre-push に入れるか・`make test` に含めるか (ユーザー判断。未決のまま)。手元の strict lint は 2.5 秒 (実測)、fixture の検査の所要は未測定。この Mac は pre-push の hook を入れていない (`core.hooksPath` 未設定) ので、入れても手元では効かない

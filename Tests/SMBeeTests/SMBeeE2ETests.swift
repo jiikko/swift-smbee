@@ -1286,11 +1286,8 @@ final class SMBeeE2ETests: SMBeeTestCase {
             path: path,
             data: Array(repeating: 0xAB, count: 256)
         )
-        defer {
-            let cleanupCredential = credential
-            Task {
-                try? await SMBee.delete(host: host, port: port, credential: cleanupCredential, share: share, path: path)
-            }
+        addTeardownBlock {
+            try? await SMBee.delete(host: host, port: port, credential: credential, share: share, path: path)
         }
 
         let holder = try await SMBee.connect(host: host, port: port, credential: credential, share: share)
@@ -1506,11 +1503,9 @@ final class SMBeeE2ETests: SMBeeTestCase {
         let suffix = UUID().uuidString
         let largePath = "smbee-e2e-cancel-upload-\(suffix).bin"
         let smallPath = "smbee-e2e-cancel-upload-\(suffix)-small.txt"
-        defer {
-            Task {
-                try? await SMBee.delete(host: host, port: port, credential: credential, share: share, path: largePath)
-                try? await SMBee.delete(host: host, port: port, credential: credential, share: share, path: smallPath)
-            }
+        addTeardownBlock {
+            try? await SMBee.delete(host: host, port: port, credential: credential, share: share, path: largePath)
+            try? await SMBee.delete(host: host, port: port, credential: credential, share: share, path: smallPath)
         }
 
         let upload = Task {

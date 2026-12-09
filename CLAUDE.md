@@ -60,6 +60,11 @@ bin/e2e/container-samba.sh          # 2. production を触ったら container Sa
 `make test` は dotfiles の serial-run (重いコマンドの待ち列。既定はこの repo の中で 1 本ずつ、`SERIAL_RUN_SCOPE=machine` ならマシン全体) に並んでから走る。dotfiles が無い機械では並ばずにそのまま走る。
 外すときは `SERIAL_RUN_MAKE_DISABLE=1 make test`。
 
+Swift のファイルを変えたら push の前に `make lint` も回す（CI の job `SwiftLint (strict)` と同じコマンドで、warning も落とす。
+`make test` の build tool plugin の lint は `--strict` を渡さないので warning では止まらない。続けて custom rule を
+`test/swiftlint-custom-rules/` の fixture に当てる。custom rule を足す・regex を変えるときは fixture も直す。Xcode の無い Mac では
+`TOOLCHAIN_DIR=/Library/Developer/CommandLineTools make lint`）。`make lint-analyze` は別の検査で、片方では代えられない。
+
 関数・型・import を置き換えたり消したりしたら（参照だけを消して宣言が未使用になったときも）`make lint-analyze` も回す（unused_declaration /
 unused_import。`swift build` の lint plugin では走らない analyzer rules で、CI の `swiftlint-analyze`
 job と同じもの。手元で build 30s + analyze 2 分強）。

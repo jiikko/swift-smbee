@@ -57,6 +57,13 @@ custom rule の `regex`・`included`・`excluded` を書き換えたとき、Swi
 
 ## 進捗
 
-- [ ] fixture の置き場と config の形を実測で決める
-- [ ] 検査を足して CI に配線する
-- [ ] rule を 1 本ずつ壊して赤を確かめる
+- [x] fixture の置き場と config の形を実測で決める (2026-12-09、SwiftLint 0.65 の command plugin、macOS)
+  - 本体の `.swiftlint.yml` だけで path を渡すと、top-level の `included` (Sources・Tests) が優先され、渡した path は lint されない (157 files を lint し、fixture は 0 件)。
+  - `test/swiftlint-custom-rules/.swiftlint.yml` を `parent_config: ../../.swiftlint.yml` + `included: [Sources, Tests]` にすると、fixture も lint される (159 files)。rule は本体から読むので写しは無い。本体の included も残るので repo のファイルも lint されるが、検査は fixture の中の結果だけを見る。
+  - rule の `included` / `excluded` は絶対パスに当たる正規表現なので、`test/swiftlint-custom-rules/Sources/SMBee/…` は `(^|/)Sources/` に合う。除外のファイル名 (`SMBPathSeparator.swift` など) と同じ名前の fixture で、除外も検査できる。
+  - 他の検査に拾われない: `test/` はどの target にも入らず build されない。`scripts/check-test-discovery.sh` は `Tests/SMBeeTests`、debug-only の scanner は Sources / Tests だけを見る。
+- [x] 検査を足して CI に配線する: `bin/ci/test-swiftlint-custom-rules`。fixture の行末の `// expect: <rule>` / `// clean: <rule>` (複数行の形は前の行の `// expect-next:`) を読み、fixture の中の custom rule の検出 (ファイル・行・rule) の集合が expect の集合と完全に一致することと、全部の rule が expect と clean を 1 本以上ずつ持つことを要求する。swiftlint が最後まで走らなかったとき (plugin の rc≠0 で `exit code 2` 以外) は落ちる。`make lint` が strict lint の後に呼び、CI の job `swiftlint` は `make lint` を呼ぶ (238)。
+  - 母集合は起票時の 7 本ではなく 11 本だった (`no_debug_only_tests`・`unused_try_optional`・`empty_catch_all`・`smbcli_stderr_through_shared_writer` が後から入っていた)。241 の記録 9 で 1 本足して 12 本。
+- [x] rule を 1 本ずつ壊して赤を確かめる: 11 本それぞれの regex を当たらない文字列に替えると全部 rc=1 で、その rule の名前で expect の行数だけ「not reported」が出た。`excluded` を外す変異 (`no_character_based_smb_path_separator`・`smbcli_stderr_through_shared_writer`・`no_direct_replace_item_at`) も rc=1。`TOOLCHAIN_DIR` を付けずに sourcekitd が読めない環境で回すと rc=1 (`swiftlint did not run to completion`)。
+- 2026-12-09 の時点の検査: rules=12、fixtures=7、expected_hits=38。opus の反証レビューは P1 なし、P3 3 件 (240 に書いた 2 件と、`clean:` の前に `//` の無い印が数えられていない 1 件)。3 件とも直した。
+- 検出しないもの (スクリプトの冒頭に書いた): built-in rule・analyzer rules・fixture に書いていない変種。

@@ -52,6 +52,14 @@ lint-from-done の監査 (2026-12-05。forge Minimum+) の発見。3 体が同�
 
 ## 進捗
 
-- [ ] 239 を先に入れる
-- [ ] Tests の 20 件 (と E2E の 2 件) の形を決める
-- [ ] regex を広げ、注記を直し、error に上げる
+- [x] 239 を先に入れる (同じ commit。fixture の検査を入れてから regex を広げた)
+- [x] Tests の 20 件と E2E の 2 件の形を決める (2026-12-09): `defer` の中の同期の後始末は `defer` に残し、`Task { … }` の中身を `addTeardownBlock { … }` へ移した。XCTest はテストの関数が返った後、次のテストの前に teardown block を待つ。待ちは `SMBeeTestCase.invokeTest` の watchdog (120 秒) の内側にある。順序は前と同じ (同期の後始末 → close)。違うのは close の完了を待つようになったこと。
+  - Linux container で `SMBWireDiagnosticsTests|SMBUnsentRequestActivationTests` の 103 件が通った (失敗 0、hang なし)。macOS の XCTest での compile は CI まで確かめられない (この Mac に XCTest が無い)。
+  - 案の「rule の `included` を Sources に絞る」は採らなかった: Tests の 22 件は直せたので、絞る理由が無い。
+- [x] regex を広げ、注記を直し、error に上げる
+  - `no_fire_and_forget_session_close`: defer の中で、`{`・`}` を挟まずに Task を起こす形 (close に限らない)。`Task.detached`・`Task<Void, Never> {`・`Task(priority: .utility) {` も拾う。
+  - `no_cancellable_cleanup_close`: `self.`・`session.`・`session?.`・改行を挟む `.close` と `closeCreatedHandle`。`do { try await close(…) } catch {}` は Sources なら `empty_catch_all` が拾う。
+  - 注記の「現存箇所は 040 / 041 で追跡」と「`self.close` は対象外」を消し、検出する形と検出しない形を書いた。
+  - severity は 2 本とも error。依存する側 (obaket) の build への影響: 今の Sources の当たりは 0 件なので、今は何も変わらない。Sources に違反が入ったときは依存する側の build も止まるが、その違反は CI の strict lint が先に落とす。
+  - opus の反証レビュー (2026-12-09) の P3 で、`Task(priority:)`・`Task<…>`・`session?.close` の取りこぼしと、defer の無い clean の行が rule を試していないことが出た。regex を広げ、clean の行を「同じ行の defer の後に Task / addTeardownBlock を置く形」に替えた。広げる前の regex に戻すと、その 3 行が「not reported」で赤 (rc=1)。
+  - 元の regex に戻す変異で、fixture の defer の 3 形のうち 2 形、close の 4 形のうち 3 形が「not reported」になり赤 (rc=1)。

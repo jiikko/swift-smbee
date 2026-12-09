@@ -26,7 +26,9 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
         )
         defer {
             sinkGate.release()
-            Task { await session.closeTransportAndWait(cause: "debug_sink_gate_test_cleanup") }
+        }
+        addTeardownBlock {
+            await session.closeTransportAndWait(cause: "debug_sink_gate_test_cleanup")
         }
 
         let operation = Task { try await session.echo() }
@@ -532,7 +534,9 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
             cleanupTimeoutSleeper: { try await clock.sleep(for: $0) }
         )
         await session.setSessionIdForTesting(0x1111_2222_3333_4444)
-        defer { Task { await session.closeTransport(cause: "test_cleanup_late_close") } }
+        addTeardownBlock {
+            await session.closeTransport(cause: "test_cleanup_late_close")
+        }
         let read = Task { try await session.readChunk(treeId: 1, fileId: [UInt8](repeating: 1, count: 16), offset: 0, length: 1) }
         try await awaitWithTimeout("READ sent") { try await transport.waitUntilSent(SMB2Commands.read, count: 1) }
         let closeSentCount = await session.requestSentCountForTesting()
@@ -586,7 +590,9 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
             cleanupTimeoutSleeper: { try await clock.sleep(for: $0) }
         )
         await session.setSessionIdForTesting(0x1111_2222_3333_4444)
-        defer { Task { await session.closeTransport(cause: "test_draining_file_id_admission") } }
+        addTeardownBlock {
+            await session.closeTransport(cause: "test_draining_file_id_admission")
+        }
         let fileId = [UInt8](repeating: 0x2a, count: 16)
         let closeTask = Task { await session.bestEffortClose(treeId: 1, fileId: fileId) }
         try await awaitWithTimeout("CLOSE sent") { try await transport.waitUntilSent(SMB2Commands.close, count: 1) }
@@ -633,7 +639,9 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
         let closeTask = Task { await session.bestEffortClose(treeId: 1, fileId: fileId) }
         defer {
             transport.releaseNextResponse(command: SMB2Commands.close)
-            Task { await session.closeTransportAndWait(cause: "test_file_id_precredit_cleanup") }
+        }
+        addTeardownBlock {
+            await session.closeTransportAndWait(cause: "test_file_id_precredit_cleanup")
         }
         try await awaitWithTimeout("last-credit CLOSE sent") {
             try await transport.waitUntilSent(SMB2Commands.close, count: 1)
@@ -698,7 +706,9 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
             cleanupTimeoutSleeper: { try await clock.sleep(for: $0) }
         )
         await session.setSessionIdForTesting(0x1111_2222_3333_4444)
-        defer { Task { await session.closeTransport(cause: "test_close_timeout_preserves_operations") } }
+        addTeardownBlock {
+            await session.closeTransport(cause: "test_close_timeout_preserves_operations")
+        }
         let victimFileId = [UInt8](repeating: 0x31, count: 16)
         let closeFileId = [UInt8](repeating: 0x32, count: 16)
         let firstRead = Task {
@@ -898,7 +908,9 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
             sessionTime: clock.sessionTime,
             cleanupTimeoutSleeper: { try await clock.sleep(for: $0) }
         )
-        defer { Task { await session.closeTransport(cause: "test_sent_transition_barrier") } }
+        addTeardownBlock {
+            await session.closeTransport(cause: "test_sent_transition_barrier")
+        }
         let sentTransition = Task {
             await session.waitForRequestSentCountForTesting(atLeast: 1)
         }
@@ -1138,7 +1150,9 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
             sessionTime: clock.sessionTime,
             cleanupTimeoutSleeper: { try await clock.sleep(for: $0) }
         )
-        defer { Task { await session.closeTransport(cause: "test_cleanup_ledger_bound") } }
+        addTeardownBlock {
+            await session.closeTransport(cause: "test_cleanup_ledger_bound")
+        }
         let attempts = (0..<64).map { index in
             Task {
                 await session.bestEffortClose(
@@ -1184,7 +1198,9 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
             cleanupTimeoutSleeper: { try await cleanupClock.sleep(for: $0) }
         )
         await session.setSessionIdForTesting(0x1111_2222_3333_4444)
-        defer { Task { await session.closeTransport(cause: "test_cleanup_drain_bound") } }
+        addTeardownBlock {
+            await session.closeTransport(cause: "test_cleanup_drain_bound")
+        }
         let closeTask = Task {
             await session.bestEffortClose(treeId: 1, fileId: [UInt8](repeating: 5, count: 16))
         }
@@ -1290,7 +1306,9 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
             initialCredits: 4
         )
         await session.setSessionIdForTesting(0x1111_2222_3333_4444)
-        defer { Task { await session.closeTransport(cause: "test_cleanup_file_id_admission") } }
+        addTeardownBlock {
+            await session.closeTransport(cause: "test_cleanup_file_id_admission")
+        }
         let fileId = [UInt8](repeating: 6, count: 16)
         let closeSentCount = await session.requestSentCountForTesting()
         let closeTask = Task { try await session.closeCreatedHandle(treeId: 1, fileId: fileId) }
@@ -1644,7 +1662,9 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
             cleanupTimeoutSleeper: { try await clock.sleep(for: $0) }
         )
         await session.setSessionIdForTesting(0x1111_2222_3333_4444)
-        defer { Task { await session.closeTransport(cause: "test_bad_cleanup_interim_cleanup") } }
+        addTeardownBlock {
+            await session.closeTransport(cause: "test_bad_cleanup_interim_cleanup")
+        }
         let closeTask = Task {
             await session.bestEffortClose(treeId: 1, fileId: [UInt8](repeating: 0x66, count: 16))
         }
@@ -1694,7 +1714,9 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
             initialCredits: 2
         )
         await session.setSessionIdForTesting(0x1111_2222_3333_4444)
-        defer { Task { await session.closeTransport(cause: "test_post_dispatch_cancel") } }
+        addTeardownBlock {
+            await session.closeTransport(cause: "test_post_dispatch_cancel")
+        }
         let closeTask = Task {
             try await session.closeCreatedHandle(treeId: 1, fileId: [UInt8](repeating: 0x67, count: 16))
         }
@@ -1833,7 +1855,9 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
             cleanupTimeoutSleeper: { try await clock.sleep(for: $0) }
         )
         await session.setSessionIdForTesting(0x1111_2222_3333_4444)
-        defer { Task { await session.closeTransport(cause: "test_cleanup_correlation") } }
+        addTeardownBlock {
+            await session.closeTransport(cause: "test_cleanup_correlation")
+        }
         let closeTask = Task {
             await session.bestEffortClose(treeId: 1, fileId: [UInt8](repeating: 0x68, count: 16))
         }
@@ -2539,7 +2563,9 @@ final class SMBRequestRetirementPrimitiveTests: SMBeeTestCase {
             transport: transport,
             initialCredits: 2
         )
-        defer { Task { await session.closeTransport(cause: "test_identity_removal_paths") } }
+        addTeardownBlock {
+            await session.closeTransport(cause: "test_identity_removal_paths")
+        }
 
         let normalRegistered = SMBRetirementEvent()
         let normalFinal = Task {

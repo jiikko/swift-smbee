@@ -135,21 +135,44 @@ custom_rules:
     severity: error
 
   no_fire_and_forget_session_close:
-    name: "No fire-and-forget session close"
-    # async cleanupを同期deferからTaskへ逃がすと、scope/process終了前の完了を保証できない。
-    # 現存箇所はissues/040で追跡し、解消後にseverityをerrorへ上げる。
-    regex: 'defer\s*\{\s*Task\s*\{\s*await\s+[^}]*\.close\(\)'
-    message: "Await session cleanup in the owning async scope; fire-and-forget close can outlive the command (issues/040)"
-    severity: warning
+    name: "No fire-and-forget cleanup Task from defer"
+    # A Task started from a synchronous defer is not awaited, so the cleanup (CLOSE, delete) can still be running after
+    # the command or the test has ended (issues/040, 240). Await it in the owning async scope; a test registers it with
+    # addTeardownBlock, which XCTest awaits before the next test.
+    # Detects `defer {` followed by `Task {` / `Task.detached {`, with generic arguments (`Task<Void, Never> {`) or an
+    # argument list (`Task(priority: .utility) {`), and no `{` or `}` between `defer {` and the Task, across lines. Does
+    # not detect a Task after a nested block in the same defer (`defer { if x { … } Task {`), a Task started by a
+    # function that defer calls, or an unawaited cleanup Task outside defer. Comments and strings are matched too.
+    regex: 'defer\s*\{[^{}]*?\bTask(?:\.detached)?(?:<[^<>{}]*>)?\s*(?:\([^(){}]*\))?\s*\{'
+    message: "Await cleanup instead of starting a Task from defer (addTeardownBlock in tests); the Task can outlive the scope (issues/040, 240)"
+    severity: error
 
   no_cancellable_cleanup_close:
     name: "No cancellable best-effort SMB close"
-    # cleanupの直接CLOSEはcancel済みtaskでは送信されない。bestEffortCloseを使う。
-    # 現存箇所はissues/041で追跡し、解消後にseverityをerrorへ上げる。
-    # bestEffortClose helper内部の`self.close`はshielded Task内なので対象外。
-    regex: 'try\?\s+await\s+close\(treeId:'
+    # A direct CLOSE in cleanup is not sent when the caller's task is already cancelled; bestEffortClose shields it
+    # (issues/041, 240). Detects `try? await` before `close(treeId:` / `closeCreatedHandle(treeId:`, bare or after
+    # `name.` / `name?.` chains such as `self.` / `session?.` (line breaks allowed around the dot). Does not detect
+    # `do { try await close(…) } catch {}` (empty_catch_all reports the empty catch in Sources), a close inside a
+    # wrapper closure or helper, or a non-empty catch that drops the error.
+    regex: 'try\?\s+await\s+(?:\w+\s*\??\s*\.\s*)*close(?:CreatedHandle)?\(treeId:'
     message: "Use bestEffortClose for cleanup so caller cancellation does not skip SMB CLOSE (issues/041)"
-    severity: warning
+    severity: error
+
+  no_direct_replace_item_at:
+    name: "Replace local items through smbReplaceItem"
+    # FileManager.replaceItemAt is unreliable in swift-corelibs-foundation: on Linux it either throws or returns without
+    # swapping (issues/034). smbReplaceItem (SMBLocalTransferHelpers.swift) moves the old item aside on Linux instead.
+    # macOS unit tests stay green when Linux breaks, so a direct call is stopped here (issue 241). Detects
+    # `replaceItemAt(`. Does not detect a call through a variable holding the method, or `replaceItem(at:withItemAt:…)`.
+    included: '(^|/)Sources/.*\.swift$'
+    excluded: '(^|/)Sources/SMBee/SMBLocalTransferHelpers\.swift$'
+    regex: '\breplaceItemAt\('
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - string
+    message: "Use smbReplaceItem: FileManager.replaceItemAt does not replace reliably on Linux (issues/034)"
+    severity: error
 
   unused_try_optional:
     name: "No discarded try? in production code"

@@ -1,0 +1,6 @@
+# Fixture config for bin/ci/test-swiftlint-custom-rules (issue 239).
+# Rules come from the repository config; this file only adds the fixture directories to included.
+parent_config: ../../.swiftlint.yml
+included:
+  - Sources
+  - Tests

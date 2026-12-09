@@ -54,9 +54,43 @@ Linux で、permission を絞ったファイル (例: 0600) や所有者が自�
 - `Sources/SMBee/SMBLocalTransferHelpers.swift` (`smbReplaceItem`・`makeSMBDownloadTemporaryFile`)
 - [149](done/149-bug-linux-replace-item-backup-name-is-fixed-literal.md)、[done/034](done/034-linux-overwrite-replacement-can-delete-good-destination-first.md)
 
+## 決定 (2026-12-09)
+
+案 a を採った。ユーザー許可 (2026-12-06。推奨案を opus の敵対レビューに通した上で選んでよい) によりレビューの上で推奨を採ったもので、ユーザーが個別に選んだものではない。
+
+- Linux の枝 (`smbReplaceItemByMoving`) は、宛先と新しいものが regular file どうし・directory どうしのとき、宛先の rwx の bits (`st_mode & 0o777`) を新しいものに写す。
+- setuid / setgid / sticky・所有者・xattr・ACL は写さない (ネットワークから取った内容に setuid を付けない。所有者は root でないと写せない)。種類が違う・宛先が symlink のときは、新しいものの mode のまま。
+- lstat・chmod が失敗したら `local_permissions_failed` を warn して、download は成功にする。
+- chmod は move で置いた後に当てる。
+- Darwin の枝は変えない。契約 (DocC `SMBee` "Existing destinations") には Darwin の動作を書かず、「`replaceItemAt` の扱いはこの契約に含まない」とした。
+
+### 反証レビュー (opus、2026-12-09) の結果
+
+方針の段階で 5 件。採用 3 件・記録 2 件。
+
+- 採用 P1: 宛先を退ける前に staging の directory へ mode を写すと、0500 のような書き込めない mode では、失敗の経路で `downloadDirectory` の catch が staged tree を消せない。→ chmod を move の後に移した (テスト `testAFailedDirectoryReplacementLeavesTheStagingDirectoryWritable`)。
+- 採用 P2: Darwin は種類が違っても mode を写し、setuid も残す (下の実測)。そのため「Darwin と揃う」とは書けない。→ 契約に Darwin の動作を書かなかった。
+- 採用 P2: reason を足すときは `docs/api-stability.md` の一覧も直す (`SMBWarningTests` が一致を検査する)。item には生成した名前を持つ source を渡す。
+- 記録 P3: lstat から move までの間に宛先が別の項目に替わると、その項目の mode を写す。同じ dir に書ける相手は、今でも宛先そのものを替えられるので、新しい危険ではない。
+- 記録 P3: move の後のパスでの chmod は symlink を辿る。理由は上と同じで、受け入れた。
+
+実装の差分の敵対レビュー (opus、2026-12-09) では P1 は出なかった。P2 が 1 件、P3 が 4 件で、採用 2 件・記録 3 件。
+
+- 採用 P2: lstat が失敗しても download を続ける経路にテストが無かった。catch を throw に変えても緑のまま通った。→ 差し込み口 `permissionsToKeep` を足し、テスト `testAReplacementThatCannotReadThePermissionsKeepsTheDownloadAndWarns` を書いた。catch を throw に変える変異で red になった。
+- 採用 P3: install 経由のテストは Darwin でも走るので、契約の外にある `replaceItemAt` の結果も固定している。→ テストのコメントに「Darwin は実測で、契約ではない」と書いた。
+- 記録 P3: 宛先の dir が 0500 なら、置き換えた dir も 0500 になる。root でない利用者では、atomic の置き換えのたびに古い dir (backup) の中身を消せず、`local_cleanup_failed` が出る (以前は最初の 1 回だけ)。backup が消せないのは、元の dir が書き込めない時点で今も起きている。宛先の mode を残すという契約どおりの結果なので受け入れた。
+- 記録 P3: 0400 のファイルを置き換えると、以後の `resume` は書き込みを開けず EACCES で落ちる。Darwin と同じ結果で、利用者が絞った mode を残した結果なので受け入れた。
+- 記録: S_IFMT と mode_t の型が Linux で合うかは、container の build とテストが通ったことで確かめた。
+
 ## 進捗
 
-- [ ] Linux と Darwin の結果を実測する (mode・所有者)
-- [ ] 契約を決める (ユーザー判断)
-- [ ] 149 と一緒に直す
+- [x] Linux と Darwin の結果を実測する (mode・所有者)
+  - Darwin (macOS 27・`replaceItemAt`、2026-12-09): 0600 + xattr のファイルを 0644 で置き換えると mode 600・xattr が残る。setuid 4750 は 4750 のまま。dir 0700 を dir 0755 で置き換えると 0700。file 0600 を dir 0755 で置き換えると 0700。所有者は root でないと試せないので未実測。
+  - Linux (container `swift:6.2.4`、今の枝と同じ手順、umask 022): 0600 の宛先が 0644 になる。
+- [x] 契約を決める (上の「決定」)
+- [x] 直す: `smbReplaceItemByMoving` で mode を写す。warning `local_permissions_failed` と、DocC・api-stability の記述を足した
+  - テスト 6 本 (`SMBDownloadTests`)。install 経由で 0600 が残ることは Darwin と Linux の両方で走る。setuid を落とすこと、種類が違えば写さないこと、失敗のとき staging が 0755 のままであること、chmod や lstat の失敗が warn になって download は残ることを見る。
+  - 変異で red を確かめた (Linux container): chmod の呼び出しを外す (3 本落ちる)、chmod を退ける前に当てる (staging のテストが落ちる)、`0o7777` を写す (setuid のテストが落ちる)、種類の判定を外す (種類のテストが落ちる)、lstat の失敗の catch を throw にする (読めないときのテストが落ちる)。
+  - container で `swift test --skip SMBeeE2ETests`: 1152 本、失敗 0 (直した後で回した)。macOS で製品の target を `swift build`: 成功。
+  - E2E smoke は回していない。変えたのは手元のファイルの置き換えで、SMB の wire は変えていない。
 - 149 で継続 (2026-12-07): 149 は backup の名前だけを直し (`smbReplacementBackupURL(for:)`)、置き換えで写す mode・所有者は変えていない。「149 と一緒に直す」は、149 が先に閉じたので、この issue だけで直す

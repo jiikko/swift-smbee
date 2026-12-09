@@ -29,6 +29,7 @@ enum SMBWarningReason: String, CaseIterable, Sendable {
     case treeCleanupFailed = "tree_cleanup_failed"
     case localCleanupFailed = "local_cleanup_failed"
     case localRestoreFailed = "local_restore_failed"
+    case localPermissionsFailed = "local_permissions_failed"
     case socketOptionFailed = "socket_option_failed"
     case socketCloseFailed = "socket_close_failed"
     case transportInvariantBroken = "transport_invariant_broken"

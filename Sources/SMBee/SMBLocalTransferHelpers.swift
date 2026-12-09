@@ -157,17 +157,31 @@ func smbReplaceItem(at destination: URL, with source: URL, fileManager: FileMana
 }
 
 /// `smbReplaceItem` on Linux: moves `destination` aside, moves `source` in, then removes the backup. Built on every
-/// platform so that tests can fail `moveItem`.
+/// platform so that tests can fail `moveItem` and the permission steps.
+///
+/// The installed item takes the replaced item's permission bits (issue 243), so that a destination the user restricted
+/// stays restricted, as `replaceItemAt` keeps it on Darwin. They are applied only after the move in: given to a staging
+/// directory before it, a mode without write permission (0500) would stop the error path from removing the staged tree.
 func smbReplaceItemByMoving(
     at destination: URL,
     with source: URL,
     fileManager: FileManager,
     cleanup: SMBLocalCleanup,
+    permissionsToKeep: (URL, URL) throws -> mode_t? = smbPermissionsToKeep,
+    setPermissions: (URL, mode_t) throws -> Void = smbSetPermissions,
     moveItem: (URL, URL) throws -> Void
 ) throws {
     let backup = smbReplacementBackupURL(for: destination)
     let hadDestination = fileManager.fileExists(atPath: destination.path)
-    if hadDestination { try moveItem(destination, backup) }
+    var keptPermissions: mode_t?
+    if hadDestination {
+        do {
+            keptPermissions = try permissionsToKeep(destination, source)
+        } catch {
+            cleanup.report(.localPermissionsFailed, item: source, error: error)
+        }
+        try moveItem(destination, backup)
+    }
     do {
         try moveItem(source, destination)
     } catch {
@@ -181,7 +195,45 @@ func smbReplaceItemByMoving(
         }
         throw error
     }
+    if let keptPermissions {
+        do {
+            try setPermissions(destination, keptPermissions)
+        } catch {
+            // The download is in place; only its mode differs from the item it replaced.
+            cleanup.report(.localPermissionsFailed, item: source, error: error)
+        }
+    }
     if hadDestination { cleanup.remove(backup) }
+}
+
+/// The permission bits the item replacing `destination` takes, or nil when it keeps its own: when the two are not both
+/// regular files or both directories (a symbolic link included), giving a file's mode to a directory would drop its
+/// search permission. Only read/write/execute: setuid, setgid and sticky are not given to downloaded content, and the
+/// owner, extended attributes and ACLs are not copied (the owner only root could set).
+func smbPermissionsToKeep(_ destination: URL, _ source: URL) throws -> mode_t? {
+    let old = try smbLinkStatus(destination)
+    let new = try smbLinkStatus(source)
+    let kind = old.st_mode & S_IFMT
+    guard kind == new.st_mode & S_IFMT, kind == S_IFREG || kind == S_IFDIR else { return nil }
+    return old.st_mode & 0o777
+}
+
+private func smbLinkStatus(_ url: URL) throws -> stat {
+    try url.withUnsafeFileSystemRepresentation { path in
+        var status = stat()
+        guard let path, lstat(path, &status) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        return status
+    }
+}
+
+func smbSetPermissions(_ url: URL, _ mode: mode_t) throws {
+    try url.withUnsafeFileSystemRepresentation { path in
+        guard let path, chmod(path, mode) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
 }
 
 /// Where `smbReplaceItem` moves `destination` aside on Linux. Unique per call, so replacements running at the same time in

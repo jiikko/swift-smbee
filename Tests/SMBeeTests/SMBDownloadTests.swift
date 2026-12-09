@@ -562,6 +562,145 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
         #endif
     }
 
+    /// On every platform: Linux through the move aside, Darwin through `replaceItemAt` (measured there, not promised by
+    /// SMBee's contract).
+    func testAnOverwritingInstallKeepsTheRestrictedPermissionsOfTheFileItReplaces() throws {
+        let directory = try makeScratchDirectory()
+        let destination = directory.appendingPathComponent("report.txt")
+        let downloaded = directory.appendingPathComponent(".smbee-\(UUID().uuidString).part")
+        try Data("old".utf8).write(to: destination)
+        try Data("new".utf8).write(to: downloaded)
+        try Self.setMode(destination, 0o600)
+        try Self.setMode(downloaded, 0o644)
+
+        try smbInstallDownloadedItem(
+            downloaded, at: destination, overwrite: true, fileManager: .default, cleanup: SMBLocalCleanup { _, _ in }
+        )
+
+        XCTAssertEqual(try Data(contentsOf: destination), Data("new".utf8))
+        XCTAssertEqual(try Self.mode(destination), 0o600)
+    }
+
+    func testAReplacementByMovingGivesTheDownloadOnlyTheReadWriteExecuteBits() throws {
+        let directory = try makeScratchDirectory()
+        let destination = directory.appendingPathComponent("tool")
+        let source = directory.appendingPathComponent(".smbee-\(UUID().uuidString).part")
+        try Data("old".utf8).write(to: destination)
+        try Data("new".utf8).write(to: source)
+        try Self.setMode(destination, 0o4750)
+        try Self.setMode(source, 0o644)
+
+        try smbReplaceItemByMoving(at: destination, with: source, fileManager: .default, cleanup: SMBLocalCleanup { _, _ in }) {
+            try FileManager.default.moveItem(at: $0, to: $1)
+        }
+
+        XCTAssertEqual(try Data(contentsOf: destination), Data("new".utf8))
+        XCTAssertEqual(try Self.mode(destination), 0o750, "no setuid on downloaded content")
+    }
+
+    func testAReplacementByMovingKeepsTheDownloadsOwnModeWhenTheKindsDiffer() throws {
+        let directory = try makeScratchDirectory()
+        let destination = directory.appendingPathComponent("tree")
+        let staging = directory.appendingPathComponent(".tree.smbee-\(UUID().uuidString).tmp")
+        try Data("old".utf8).write(to: destination)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
+        try Self.setMode(destination, 0o600)
+        try Self.setMode(staging, 0o755)
+
+        try smbReplaceItemByMoving(at: destination, with: staging, fileManager: .default, cleanup: SMBLocalCleanup { _, _ in }) {
+            try FileManager.default.moveItem(at: $0, to: $1)
+        }
+
+        XCTAssertEqual(try Self.mode(destination), 0o755, "a file's 0600 would take the directory's search permission")
+    }
+
+    /// The mode is given after the move in: a staging directory given 0500 before it could not have its staged tree removed
+    /// when the move fails.
+    func testAFailedDirectoryReplacementLeavesTheStagingDirectoryWritable() throws {
+        let directory = try makeScratchDirectory()
+        let destination = directory.appendingPathComponent("tree")
+        let staging = directory.appendingPathComponent(".tree.smbee-\(UUID().uuidString).tmp")
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
+        try Data("staged".utf8).write(to: staging.appendingPathComponent("file"))
+        try Self.setMode(destination, 0o500)
+        try Self.setMode(staging, 0o755)
+        addTeardownBlock { try? Self.setMode(destination, 0o700) }
+        var moves = 0
+
+        XCTAssertThrowsError(
+            try smbReplaceItemByMoving(at: destination, with: staging, fileManager: .default, cleanup: SMBLocalCleanup { _, _ in }) {
+                moves += 1
+                guard moves != 2 else { throw CocoaError(.fileWriteOutOfSpace) }
+                try FileManager.default.moveItem(at: $0, to: $1)
+            }
+        )
+
+        XCTAssertEqual(try Self.mode(staging), 0o755)
+        XCTAssertEqual(try Self.mode(destination), 0o500, "restored")
+        try FileManager.default.removeItem(at: staging)
+    }
+
+    func testAReplacementThatCannotSetThePermissionsKeepsTheDownloadAndWarns() throws {
+        let directory = try makeScratchDirectory()
+        let destination = directory.appendingPathComponent("report.txt")
+        let source = directory.appendingPathComponent(".smbee-\(UUID().uuidString).part")
+        try Data("old".utf8).write(to: destination)
+        try Data("new".utf8).write(to: source)
+        try Self.setMode(destination, 0o600)
+        let recorder = WarningRecorder()
+        let cleanup = SMBLocalCleanup { recorder.record(SMBWarning(reason: $0.rawValue, message: $1)) }
+
+        try smbReplaceItemByMoving(
+            at: destination,
+            with: source,
+            fileManager: .default,
+            cleanup: cleanup,
+            setPermissions: { _, _ in throw POSIXError(.EPERM) }
+        ) { try FileManager.default.moveItem(at: $0, to: $1) }
+
+        XCTAssertEqual(try Data(contentsOf: destination), Data("new".utf8))
+        let generated = try XCTUnwrap(Self.generatedName(source.lastPathComponent))
+        XCTAssertEqual(recorder.warnings, [
+            SMBWarning(reason: "local_permissions_failed", message: "item=\(generated) error=NSPOSIXErrorDomain:1")
+        ])
+    }
+
+    func testAReplacementThatCannotReadThePermissionsKeepsTheDownloadAndWarns() throws {
+        let directory = try makeScratchDirectory()
+        let destination = directory.appendingPathComponent("report.txt")
+        let source = directory.appendingPathComponent(".smbee-\(UUID().uuidString).part")
+        try Data("old".utf8).write(to: destination)
+        try Data("new".utf8).write(to: source)
+        let recorder = WarningRecorder()
+        let cleanup = SMBLocalCleanup { recorder.record(SMBWarning(reason: $0.rawValue, message: $1)) }
+
+        try smbReplaceItemByMoving(
+            at: destination,
+            with: source,
+            fileManager: .default,
+            cleanup: cleanup,
+            permissionsToKeep: { _, _ in throw POSIXError(.EACCES) },
+            setPermissions: { _, _ in XCTFail("no mode was read") }
+        ) { try FileManager.default.moveItem(at: $0, to: $1) }
+
+        XCTAssertEqual(try Data(contentsOf: destination), Data("new".utf8))
+        let generated = try XCTUnwrap(Self.generatedName(source.lastPathComponent))
+        XCTAssertEqual(recorder.warnings, [
+            SMBWarning(reason: "local_permissions_failed", message: "item=\(generated) error=NSPOSIXErrorDomain:13")
+        ])
+    }
+
+    private static func setMode(_ url: URL, _ mode: Int) throws {
+        try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path)
+    }
+
+    private static func mode(_ url: URL) throws -> Int {
+        var status = stat()
+        guard lstat(url.path, &status) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        return Int(status.st_mode & 0o7777)
+    }
+
     /// A removal that fails where no item can be looked up warns: SMBee cannot tell that nothing was left.
     func testARemovalWhoseItemCannotBeLookedUpWarnsAndOneUnderAFileDoesNot() throws {
         let directory = try makeScratchDirectory()

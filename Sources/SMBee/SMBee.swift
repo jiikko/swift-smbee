@@ -38,6 +38,13 @@ import Foundation
 /// file can remain, and only the debug and perf logs report it (`[upload] cleanup_incomplete`). A cancellation while the opening CREATE waits
 /// for its response can also leave an empty new file or temporary file, with no log line. When the rename's response is
 /// lost, the call can fail after the destination already holds the complete new contents.
+///
+/// A download that writes over an existing local file, or an `atomic` directory download that replaces an existing local
+/// directory, keeps that item's read, write, and execute permissions on Linux when both are files or both are
+/// directories (issue 243). Setuid, setgid, and sticky, the owner, extended attributes, and ACLs are not kept, and an
+/// item of another kind keeps the downloaded item's own mode. A permission that cannot be read or set is reported as
+/// `local_permissions_failed` and the download still succeeds. On Darwin the replacement goes through
+/// `FileManager.replaceItemAt`, whose handling of the previous item's metadata is not part of this contract.
 public enum SMBee {
     /// ライブラリのバージョン (暫定)。
     public static let version = "0.0.1"

@@ -10,7 +10,7 @@
 
 concurrency 監査 (2026-12-05。forge Minimum+) の発見 (型は K1: check-then-act)。3 体が独立に見つけ、互いにコードで確かめた。**実行での再現はしていない**。
 
-これは既に決めた仕様の退行にあたる。[done/102](done/102-task-architecture-review-2026-10-01.md) の表の 17 は「最初の close が共有の close task を持ち、後の close はその完了を待つ。… は最初の await より前」を対応済みにしている。反証レビュー (2026-12-05) が履歴を追ったところ、当時の `close(onEvent:)` は `isClosed = true` の後に await を挟まずに `closeTask` を入れていて、窓は issue 106 Commit 4 の commit (`feat(session): issue 106 Commit 4 — issue 069 M2 の統合 …`) が `registerFacade` と `prepareCloseIntentIfMatching` の await を Task の外に足したときに入った (`git log -S` での確認は反証レビューの報告。自分では打ち直していない)。
+これは既に決めた仕様の退行にあたる。[done/102](102-task-architecture-review-2026-10-01.md) の表の 17 は「最初の close が共有の close task を持ち、後の close はその完了を待つ。… は最初の await より前」を対応済みにしている。反証レビュー (2026-12-05) が履歴を追ったところ、当時の `close(onEvent:)` は `isClosed = true` の後に await を挟まずに `closeTask` を入れていて、窓は issue 106 Commit 4 の commit (`feat(session): issue 106 Commit 4 — issue 069 M2 の統合 …`) が `registerFacade` と `prepareCloseIntentIfMatching` の await を Task の外に足したときに入った (`git log -S` での確認は反証レビューの報告。自分では打ち直していない)。
 
 ## 詳細
 
@@ -63,8 +63,8 @@ concurrency 監査 (2026-12-05。forge Minimum+) の発見 (型は K1: check-the
 ## 関連
 
 - [210-bug-second-tree-close-fails-during-cleanup-intent-preparation.md](210-bug-second-tree-close-fails-during-cleanup-intent-preparation.md): tree 側の同じ形
-- [121-refactor-smbsession-state-collaborators.md](121-refactor-smbsession-state-collaborators.md): `SMBSession` の状態の分割。案 C を tree 側まで広げるなら範囲が重なる
-- [211-chore-concurrency-audit-low-findings-and-rejections.md](211-chore-concurrency-audit-low-findings-and-rejections.md): `close()` が keepalive の Task を待つ件 (未確認の懸念)
+- [121-refactor-smbsession-state-collaborators.md](../121-refactor-smbsession-state-collaborators.md): `SMBSession` の状態の分割。案 C を tree 側まで広げるなら範囲が重なる
+- [211-chore-concurrency-audit-low-findings-and-rejections.md](../211-chore-concurrency-audit-low-findings-and-rejections.md): `close()` が keepalive の Task を待つ件 (未確認の懸念)
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 

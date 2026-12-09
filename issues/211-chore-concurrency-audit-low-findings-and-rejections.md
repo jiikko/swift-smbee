@@ -10,10 +10,10 @@ concurrency 監査 (2026-12-05。forge Minimum+。swift-language-expert・archit
 
 | 統合の出力 | 行き先 |
 |---|---|
-| high-1 (lease ID の衝突) | [207](207-bug-operation-lease-id-collides-across-reconnect-and-traps.md) |
-| medium-1 (session の close の窓)・medium-3 (閉じる過程の 2 状態) | [208](208-bug-concurrent-session-close-returns-before-cleanup-finishes.md) |
-| medium-2 (withFileLock) | [209](209-bug-with-file-lock-returns-success-after-session-closed-during-body.md) |
-| medium-4 (tree の close の窓) | [210](210-bug-second-tree-close-fails-during-cleanup-intent-preparation.md) |
+| high-1 (lease ID の衝突) | [207](done/207-bug-operation-lease-id-collides-across-reconnect-and-traps.md) |
+| medium-1 (session の close の窓)・medium-3 (閉じる過程の 2 状態) | [208](done/208-bug-concurrent-session-close-returns-before-cleanup-finishes.md) |
+| medium-2 (withFileLock) | [209](done/209-bug-with-file-lock-returns-success-after-session-closed-during-body.md) |
+| medium-4 (tree の close の窓) | [210](done/210-bug-second-tree-close-fails-during-cleanup-intent-preparation.md) |
 | medium-5 (precondition の trap) | 207 の対応方針 3 |
 | low-1・low-3・low-4 | この issue の記録 1〜3 |
 | low-2 (回帰テストの同期点) | 207・208 の対応方針 1 |
@@ -65,3 +65,4 @@ concurrency 監査 (2026-12-05。forge Minimum+。swift-language-expert・archit
 
 - [x] 記録 (2026-12-05)
 - 139 で継続 (2026-12-06): low-5 (`networkNameDeleted` を再接続の理由に数える) は 139 では変えず、189 で backoff と組で決める
+- 207・208・209・210 で解消 (2026-12-09): high-1 (lease ID の衝突)・medium-1 / medium-3 (session の close の窓)・medium-2 (withFileLock)・medium-4 (tree の close の窓)。どれも done へ移した

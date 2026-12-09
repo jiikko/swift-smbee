@@ -1,7 +1,8 @@
 import Foundation
 
 // Readable descriptions (issue 222). Only `errorDescription` is added: `String(describing:)` keeps the case dump, which
-// logs and tests match on. Each description keeps every associated value, so a search for a value still finds it.
+// logs and tests match on. Each description keeps every associated value, so a search for a value still finds it, except
+// `recursiveOperationIncomplete`, which gives the count: each failure has its own path and error to describe.
 
 extension SMBError: LocalizedError {
     public var errorDescription: String? {
@@ -29,7 +30,7 @@ extension SMBError: LocalizedError {
         case let .objectNameInvalid(status, operation):
             Self.serverRefusal("The server does not accept the name", status: status, operation: operation)
         case let .endOfFile(status, operation):
-            Self.serverRefusal("The read started at or past the end of the file", status: status, operation: operation)
+            Self.serverRefusal("The server reported the end of the file", status: status, operation: operation)
         case let .lockConflict(status, operation):
             Self.serverRefusal("A byte-range lock conflicts", status: status, operation: operation)
         case let .cancelled(status, operation):

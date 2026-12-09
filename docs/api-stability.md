@@ -116,7 +116,7 @@ handle and end with `@unknown default:`. A new case then compiles with a warning
 parse human-readable associated strings.
 
 `SMBError`, `SMBTransportError`, and `SMBCodecError` conform to `LocalizedError` (issue 222): `errorDescription` (and
-so `localizedDescription`) is a sentence for people, and keeps the associated values, with the NT status as
+so `localizedDescription`) is a sentence for people, and keeps the associated values (`recursiveOperationIncomplete` gives the count), with the NT status as
 `0xC0000034 STATUS_OBJECT_NAME_NOT_FOUND`. Its wording may change; do not parse it. `String(describing:)` stays the
 case dump.
 

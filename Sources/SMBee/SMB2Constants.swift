@@ -46,8 +46,10 @@ enum SMB2Status {
     static let notADirectory: UInt32 = 0xc000_0103
 
     /// `0xC0000034 STATUS_OBJECT_NAME_NOT_FOUND`, or the hex alone for a status not named here (issue 222).
+    /// Only warning and error statuses are named: an error also carries a Win32 code in this field (NetrShareEnum's
+    /// WERROR in `DCERPC.swift`), and those small values would collide with the success and informational statuses.
     static func text(_ status: UInt32) -> String {
-        guard let name = names[status] else { return hex(status) }
+        guard status >= 0x8000_0000, let name = names[status] else { return hex(status) }
         return "\(hex(status)) \(name)"
     }
 
@@ -59,9 +61,6 @@ enum SMB2Status {
 
     /// Keyed by the constants above, so a name cannot drift from its value. The names are MS-ERREF 2.3.1.
     private static let names: [UInt32: String] = [
-        success: "STATUS_SUCCESS",
-        pending: "STATUS_PENDING",
-        notifyEnumDir: "STATUS_NOTIFY_ENUM_DIR",
         bufferOverflow: "STATUS_BUFFER_OVERFLOW",
         noMoreFiles: "STATUS_NO_MORE_FILES",
         noSuchFile: "STATUS_NO_SUCH_FILE",

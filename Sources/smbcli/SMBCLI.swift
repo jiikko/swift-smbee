@@ -94,17 +94,18 @@ func cliFailureReport(_ error: Error, jsonOutput: Bool, showsUsage: Bool) -> (st
 
 /// The text `smbcli` writes to stderr for a failure when `--json` is not given and no usage is shown.
 func cliErrorText(_ error: Error) -> String {
-    if case let SMBError.recursiveOperationIncomplete(failures) = error {
-        // `message` is `String(describing:)` of the error, which stays the case dump (issue 222).
-        let lines = failures.map { failure in "\(failure.path): \(failure.error.map { cliErrorMessage($0) } ?? failure.message)\n" }
-        return "Error: recursive operation incomplete\n" + lines.joined()
-    }
-    return "Error: \(cliErrorMessage(error))\n"
+    "Error: \(cliErrorMessage(error))\n"
 }
 
 /// A `validate()` failure reaches `main` wrapped by ArgumentParser, whose description is the
 /// `CommandError(commandStack: …, parserError: …)` dump rather than the message (issue 156).
 func cliErrorMessage(_ error: Error) -> String {
+    if case let SMBError.recursiveOperationIncomplete(failures) = error {
+        // One line per path, in the text and in the JSON `error` (the library's description gives only the count).
+        // `message` is `String(describing:)` of the error, which stays the case dump (issue 222).
+        let lines = failures.map { failure in "\(failure.path): \(failure.error.map { cliErrorMessage($0) } ?? failure.message)" }
+        return (["recursive operation incomplete"] + lines).joined(separator: "\n")
+    }
     guard SMBCLI.exitCode(for: error) == .validationFailure else {
         return (error as? LocalizedError)?.errorDescription ?? String(describing: error)
     }

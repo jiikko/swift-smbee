@@ -382,6 +382,14 @@ final class SMBCLIHelperTests: SMBeeTestCase {
             cliErrorText(incomplete),
             "Error: recursive operation incomplete\na: m\nb: Access was denied (WRITE: 0xC0000022 STATUS_ACCESS_DENIED)\n"
         )
+        // The JSON error keeps the failed paths too.
+        let json = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(try errorJSONString(incomplete).utf8)) as? [String: Any]
+        )
+        XCTAssertEqual(
+            json["error"] as? String,
+            "recursive operation incomplete\na: m\nb: Access was denied (WRITE: 0xC0000022 STATUS_ACCESS_DENIED)"
+        )
     }
 
     // MARK: - Failure output (issue 221)

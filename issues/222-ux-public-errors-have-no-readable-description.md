@@ -82,3 +82,15 @@ P1 は無し。P2 2 件を反映した: テストの依存は 5 ファイル (9 
   2. `SMBWireTraceRedactionTests` の秘密の検査は `String(describing:)` しか見ていない。`errorDescription` にも同じ検査を足し、秘密を説明の文に入れる変異で赤になることを確かめる
   3. Linux の Foundation で `localizedDescription` が `errorDescription` を使うかは測っていない。利用者への利点として書く前に、Linux の container で測る (CLI は `errorDescription` を直接読むので、CLI の挙動は Linux でも同じ)
   4. 利用する側 (obaket) が既に `extension SMBError: LocalizedError` を書いていると、ライブラリが適合を足した時点で重複の適合で compile が止まる。obaket はこのマシンに checkout が無く、確かめていない。足す前に確かめ、`docs/api-stability.md` に書く
+
+## 実装の反証レビュー (2026-12-09、opus の read-only サブエージェント 1 体)
+
+崩せなかった主張: 説明の文に入る値は全部 `String(describing:)` に既にあった値 (新しく秘密が出る経路は無い)・status の名前と値の組・`localizedDescription` を読む Sources は `cliErrorMessage` だけ・SMB の型でない error (`CocoaError` など) の出力は macOS で変わらない (`LocalizedError` でないか、`errorDescription` が nil)・古い文を見る script・テストは無い。
+
+- P2 (直した): `--json` の error が、再帰の失敗のパスを落としていた (説明の文は件数だけ)。`cliErrorMessage` が再帰の失敗をパスごとの行で返し、text と JSON の両方がそれを使う。JSON の形のテストを足した。`docs/api-stability.md` と冒頭のコメントの「関連値を全部含む」に、件数だけの例外を書いた
+- P3 (直した): NetrShareEnum の WERROR が同じ欄に入るので、小さい値 (ERROR_NO_MORE_ITEMS = 0x103) が STATUS_PENDING と名付けられていた。名前は失敗の status (`0x80000000` 以上) だけに付ける
+- P3 (直した): `.endOfFile` の文が READ に限った言い方だった
+- P3 (直した): テストが文の入れ替え・名前の誤字を通していた。全部の server の断りの文と全部の名前を、表から読まずに書いたテストにした。変異: `STATUS_LOGON_FAILURE` を 1 字落とす → 2 本が赤 / `cliErrorMessage` の再帰の枝を外す → text と JSON の検査が赤 (Linux container)
+- P3 (受容): 再帰の失敗のうち `SMBError` でないもの (transport・codec・手元の `CocoaError`) は、`SMBRecursiveFailure` が `error` を持たない (`init(path:error:)` が `SMBError` だけを残す) ので case の並びのまま。`SMBRecursiveFailure.error` の型を広げるのは公開の API の変更なので、要る例が出たら別に起こす
+- P3 (受容): `cleanupFailed` の resource と `connectFailed` の内訳は、値の並び (`file(treeId: 1, fileId: [...])`) のまま文に入る。値は正しく、診断に要る
+

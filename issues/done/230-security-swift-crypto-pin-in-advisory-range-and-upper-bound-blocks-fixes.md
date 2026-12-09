@@ -46,14 +46,14 @@ release (同じ日に `gh api repos/apple/swift-crypto/releases`): 4.x の最後
 2. **宣言の上限を 6.0.0 未満に広げる** (`"4.0.0"..<"6.0.0"`)。広げる前に確かめること:
    - 5.2.0 の `Package.swift` に `platforms:` の宣言は無く、swift-tools-version は 6.2 (4.5.0 は 6.1)。SMBee は既に 6.2 なので、利用する側の条件は増えない (反証レビューが GitHub で読んだ)
    - 5.2.0 の `AES.CMAC`・`AES.permute` (`CryptoExtras`) の公開の形は 4.5.0 と同じ (同じく読み合わせ)。build と test が通るかは未実測。macOS は CommonCrypto を使うので、macOS の build では分からない。Linux の container で 5.2.0 に解決して build と test を回す
-   - 下限 (4.0.0) を残すか。残すなら、4.x と 5.x の両方で build が通ることを CI のどこかで見る ([233](233-chore-dependency-audit-low-findings-and-rejections.md) の記録 2)
+   - 下限 (4.0.0) を残すか。残すなら、4.x と 5.x の両方で build が通ることを CI のどこかで見る ([233](../233-chore-dependency-audit-low-findings-and-rejections.md) の記録 2)
 3. **検証**: swift-crypto は署名 (CMAC)・暗号 (GCM・CCM) の計算に使うので、上げたら `make test`・`make lint-analyze` に加えて `bin/e2e/smoke-all` を回す。swift-crypto の経路が動くのは主に Linux なので、Linux の container の unit と E2E を必ず回す (push の後の `bin/ci/verify-agent-push` が CI の Linux の unit と E2E を待つ)。`SMBCryptoPrimitiveTests` の既知の値の検査が、上げた後も通ることを見る
 4. 1 と 2 は commit を分ける (1 は固定だけ、2 は宣言の変更)
 
 ## 関連
 
-- [231-chore-swift-dependencies-have-no-update-path.md](231-chore-swift-dependencies-have-no-update-path.md): 古い固定に気づく経路が無い件
-- [done/116-bug-smb311-crypto-negotiation-rejects-cmac-and-ccm.md](done/116-bug-smb311-crypto-negotiation-rejects-cmac-and-ccm.md): CMAC・CCM の経路
+- [231-chore-swift-dependencies-have-no-update-path.md](../231-chore-swift-dependencies-have-no-update-path.md): 古い固定に気づく経路が無い件
+- [done/116-bug-smb311-crypto-negotiation-rejects-cmac-and-ccm.md](116-bug-smb311-crypto-negotiation-rejects-cmac-and-ccm.md): CMAC・CCM の経路
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 
@@ -68,7 +68,7 @@ P1・P2 は無し。P3 を反映した: 一致した体の数、GHSA-9m44 の重
   - E2E: この Mac では Linux の Swift から Samba の container へ繋ぐ手順が文書に無く、手元では回していない。push の後の `bin/ci/verify-agent-push` が待つ CI の Linux の E2E で確かめる
 - [x] 5.x で build と test を回し、上限を広げる (2026-12-09): `Package.swift` の宣言を `"4.0.0"..<"6.0.0"` にし、`swift package update swift-crypto` で 5.2.0 に解決した
   - Linux の container の unit 全体: 1167 本 (skip 30)・失敗 0 (4.5.2 と同じ本数)。macOS の `swift build` rc=0
-  - 4.5.2 でも同じ日に unit 全体と macOS の build が通った (上の項)。下限の 4.0.0 は残した: CI は固定した 5.2.0 しか build しないので、4.x で build が通るかを見続ける経路は無い ([233](233-chore-dependency-audit-low-findings-and-rejections.md) の記録 2 で継続)
+  - 4.5.2 でも同じ日に unit 全体と macOS の build が通った (上の項)。下限の 4.0.0 は残した: CI は固定した 5.2.0 しか build しないので、4.x で build が通るかを見続ける経路は無い ([233](../233-chore-dependency-audit-low-findings-and-rejections.md) の記録 2 で継続)
   - E2E は push の後の CI で確かめる
 - [x] CI (2026-12-09): `bin/ci/verify-agent-push 29e5745` rc=0。5.2.0 に固定した木で Test・E2E・Performance・Issues がすべて success、性能の regression gate は PASS (Test run 48251920940、E2E run 48251920989)。手元で回せなかった E2E はこの run で確かめた
 

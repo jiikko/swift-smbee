@@ -32,7 +32,7 @@ general の監査 (2026-12-05。forge Minimum+。swift-language-expert・archite
 
 - 該当: `bin/hooks/pre-push`、`bin/e2e/smoke-all` (印は `Sources/SMBee` の subtree の hash に結び付く)。依存 (swift-crypto) を上げても、手元の smoke の印は古いまま有効。
 - 意見が割れた。2 体は印の鍵に `Package.resolved` の hash を入れる案、1 体は「手元の smoke は macOS で走り、Linux の暗号の実装 (BoringSSL) の退行は捕まえない。それは CI の Linux の E2E が見る」として外した。
-- 起票しない。残る価値: macOS の側の暗号の経路は手元の smoke でしか実サーバと照合されないので、CLAUDE.md の「smoke が要る変更」に「依存の更新」を足す。[230](../230-security-swift-crypto-pin-in-advisory-range-and-upper-bound-blocks-fixes.md)・[231](../231-chore-swift-dependencies-have-no-update-path.md) で依存を上げるときに、この 1 行を一緒に入れる。
+- 起票しない。残る価値: macOS の側の暗号の経路は手元の smoke でしか実サーバと照合されないので、CLAUDE.md の「smoke が要る変更」に「依存の更新」を足す。[230](230-security-swift-crypto-pin-in-advisory-range-and-upper-bound-blocks-fixes.md)・[231](../231-chore-swift-dependencies-have-no-update-path.md) で依存を上げるときに、この 1 行を一緒に入れる。
 
 ### 3. glob の照合が、大小・正規化・OS の差を決めていない
 

@@ -10,7 +10,7 @@ dependency 監査 (2026-12-05。forge Minimum+。swift-language-expert・archite
 
 | 統合の出力 | 行き先 |
 |---|---|
-| medium-1 (固定が 4.5.0)・medium-3 (上限)・low-7 (Linux での検証)・割れた点 3 | [230](230-security-swift-crypto-pin-in-advisory-range-and-upper-bound-blocks-fixes.md) |
+| medium-1 (固定が 4.5.0)・medium-3 (上限)・low-7 (Linux での検証)・割れた点 3 | [230](done/230-security-swift-crypto-pin-in-advisory-range-and-upper-bound-blocks-fixes.md) |
 | medium-2 (更新の経路)・low-4 (`--force-resolved-versions`) | [231](231-chore-swift-dependencies-have-no-update-path.md) |
 | medium-4 (toolchain の出どころ)・low-1 (tag だけの image)・割れた点 1 | [232](232-ci-swift-toolchain-version-declared-in-three-places.md) |
 | low-2・3・5・6・割れた点 2 | この issue の記録 1〜4 |
@@ -72,3 +72,5 @@ dependency 監査 (2026-12-05。forge Minimum+。swift-language-expert・archite
 - [x] 記録 3 (2026-12-09): `Package.swift` の `SMBeeTests` に `.product(name: "Crypto", …)`・`.product(name: "ArgumentParser", …)` を足した。数え直すと import しているのは 8 ファイル (Crypto 4・ArgumentParser 4。起票時の 6 から増えていた)。Linux container (`bin/ci/swift-image`) で `swift build --build-tests` が通った。
   - 宣言の漏れを機械で止める手段は無いまま: `--explicit-target-dependency-import-check error` は、宣言を足す前の `Package.swift` (HEAD の `git archive`) でも何も報告せず rc=0 だった (Linux・Swift 6.2 の image、2026-12-09)。この flag は今の toolchain ではこの形の漏れを見ない。
 - 記録 1・2・4 は手つかず (記録 1 はユーザー判断、2 は 230 の 2 と同じ作業、4 は shared-workflows の側)。記録の issue として残すものが無くなるまで done にしない
+
+- 2026-12-09: [230](done/230-security-swift-crypto-pin-in-advisory-range-and-upper-bound-blocks-fixes.md) は done (swift-crypto を 5.2.0 に固定し、宣言を "4.0.0"..<"6.0.0" に広げた)。この issue は継続

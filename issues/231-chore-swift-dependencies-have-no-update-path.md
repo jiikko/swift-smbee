@@ -5,7 +5,7 @@
 ## 概要
 
 `.github/dependabot.yml` が見るのは `github-actions` だけで、Swift の package (swift-crypto・swift-argument-parser・SwiftLintPlugins) は対象外。repo の Dependabot alerts も無効 (2026-12-05。`gh api repos/jiikko/swift-smbee/dependabot/alerts` が 403「Dependabot alerts are disabled for this repository」)。
-`Package.resolved` の更新は、人が `swift package update` を打つときだけ起きる。[230](230-security-swift-crypto-pin-in-advisory-range-and-upper-bound-blocks-fixes.md) の swift-crypto 4.5.0 は 2026-07-12 に固定したもので、その 4 日後の 4.5.1 (2026-07-16。critical の修正) に 4 か月以上気づいていなかった。
+`Package.resolved` の更新は、人が `swift package update` を打つときだけ起きる。[230](done/230-security-swift-crypto-pin-in-advisory-range-and-upper-bound-blocks-fixes.md) の swift-crypto 4.5.0 は 2026-07-12 に固定したもので、その 4 日後の 4.5.1 (2026-07-16。critical の修正) に 4 か月以上気づいていなかった。
 
 dependency 監査 (2026-12-05。forge Minimum+) の発見。3 体が一致した。
 
@@ -37,7 +37,7 @@ CI の yaml だけの変更で、smoke は不要。push の後に `bin/ci/verify
 
 ## 関連
 
-- [230-security-swift-crypto-pin-in-advisory-range-and-upper-bound-blocks-fixes.md](230-security-swift-crypto-pin-in-advisory-range-and-upper-bound-blocks-fixes.md)
+- [230-security-swift-crypto-pin-in-advisory-range-and-upper-bound-blocks-fixes.md](done/230-security-swift-crypto-pin-in-advisory-range-and-upper-bound-blocks-fixes.md)
 - [233-chore-dependency-audit-low-findings-and-rejections.md](233-chore-dependency-audit-low-findings-and-rejections.md): reusable workflow を `@main` で参照している件
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
@@ -50,3 +50,5 @@ P1 は無し。P2 1 件を反映した: 自動の merge は「CI の緑を待つ
 - [ ] dependabot の swift と、自動の merge の範囲の決定 (ユーザー判断)
 - [ ] `--force-resolved-versions`
 - 247 から継続 (2026-12-07): 依存を上げる手順を書くとき (230 を含む) に、CLAUDE.md の「smoke が要る変更」に依存の更新を足す。macOS の側の暗号の経路は、手元の smoke でしか実サーバと照合されない。pre-push の smoke の印は `Sources/SMBee` の subtree の hash に結び付くので、`Package.resolved` だけを変えても古い印が有効なまま。印の鍵に `Package.resolved` を入れる案は、247 の監査で意見が割れて採っていない。
+
+- 2026-12-09: [230](done/230-security-swift-crypto-pin-in-advisory-range-and-upper-bound-blocks-fixes.md) は done (swift-crypto を 5.2.0 に固定し、宣言を "4.0.0"..<"6.0.0" に広げた)。この issue は継続

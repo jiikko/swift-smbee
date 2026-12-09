@@ -656,8 +656,9 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
             with: source,
             fileManager: .default,
             cleanup: cleanup,
-            setPermissions: { _, _ in throw POSIXError(.EPERM) }
-        ) { try FileManager.default.moveItem(at: $0, to: $1) }
+            setPermissions: { _, _ in throw POSIXError(.EPERM) },
+            moveItem: { try FileManager.default.moveItem(at: $0, to: $1) }
+        )
 
         XCTAssertEqual(try Data(contentsOf: destination), Data("new".utf8))
         let generated = try XCTUnwrap(Self.generatedName(source.lastPathComponent))
@@ -681,8 +682,9 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
             fileManager: .default,
             cleanup: cleanup,
             permissionsToKeep: { _, _ in throw POSIXError(.EACCES) },
-            setPermissions: { _, _ in XCTFail("no mode was read") }
-        ) { try FileManager.default.moveItem(at: $0, to: $1) }
+            setPermissions: { _, _ in XCTFail("no mode was read") },
+            moveItem: { try FileManager.default.moveItem(at: $0, to: $1) }
+        )
 
         XCTAssertEqual(try Data(contentsOf: destination), Data("new".utf8))
         let generated = try XCTUnwrap(Self.generatedName(source.lastPathComponent))

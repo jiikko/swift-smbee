@@ -1,7 +1,7 @@
 # 162 bug: smbcli mput の再帰でない走査だけが symlink を辿って中身を送る
 
 起票日: 2026-12-05
-関連: [141](../141-design-local-recursive-walk-differs-between-put-and-mput.md), [done/028](028-security-recursive-upload-may-follow-local-symlinks.md), [163](../163-chore-entry-parity-audit-low-findings-and-rejections.md)
+関連: [141](141-design-local-recursive-walk-differs-between-put-and-mput.md), [done/028](028-security-recursive-upload-may-follow-local-symlinks.md), [163](../163-chore-entry-parity-audit-low-findings-and-rejections.md)
 
 ## 概要
 

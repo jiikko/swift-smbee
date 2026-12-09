@@ -1,7 +1,7 @@
 # 194 bug: smbcli mput -r のローカルの走査が、読めない directory を何も出さずに飛ばして成功にする
 
 起票日: 2026-12-05
-関連: [141](141-design-local-recursive-walk-differs-between-put-and-mput.md), [195](195-chore-error-handling-audit-low-findings-and-rejections.md)
+関連: [141](141-design-local-recursive-walk-differs-between-put-and-mput.md), [195](../195-chore-error-handling-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -31,4 +31,8 @@ enumerator が作れなかったとき (`nil`) も `[]` を返す。
 
 ## 進捗
 
-- [ ] 141 と順を決める
+- [x] 141 と順を決める: 141 (2026-12-09) が走査を `smbLocalDirectoryChildren` にまとめたときに、この issue の全項目を一緒に直した
+  - 読めないディレクトリは、何も送る前に `SMBCLIFileFailure` (そのディレクトリのパスつき) で batch を止める。put -r も `--continue-on-error` が無ければ同じ所で止まる。mput に `--continue-on-error` は足していない。外すには `--exclude` (141 でディレクトリも刈るようにした) を使う
+  - 走査の根が読めないときも同じ error で止まる (前は 0 件の「Warning: no files matched」で rc 0)
+  - symlink の判定は `try url.resourceValues` で、読めなければ投げる (`try?` で「link ではない」と読む形は無くなった)
+  - テスト: `SMBCLIBatchTests.testRecursiveUploadsStopAtAnUnreadableDirectoryFromBothEntries`。差し込み口は置かず、root では skip にした (root は mode 000 を読める)。root でない macOS の CI と、uid 1000 の Linux container で走ることを確かめた。読めないディレクトリを `try?` で飛ばす変異で赤 (uid 1000)

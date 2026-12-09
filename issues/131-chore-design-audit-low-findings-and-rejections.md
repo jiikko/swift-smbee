@@ -90,4 +90,5 @@ main が確かめた範囲を各行に書く。
 ## 進捗
 
 - [ ] L1〜L7
+- 2026-12-09: 141 で put -r と mput -r のローカルの走査が 1 つ (`smbLocalDirectoryChildren`) になった。L1 (ローカルの名前の `\` を検査しない) は両方の入口に残るので、直すならこの 1 か所で名前を検査する
 - 2026-12-05 124 は done。本番の `SMBSession` の生成は `SMBSessionFactory` (`makeSession` / `makeOneShotSession`) に寄せた。L9 を見直す前提が揃った (未着手)

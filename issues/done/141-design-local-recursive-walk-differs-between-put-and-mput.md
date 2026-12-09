@@ -1,7 +1,7 @@
 # 141 design: ローカルの再帰の走査が put -r (ライブラリ) と mput -r (CLI) で別の実装で、隠しファイル・深さ・名前の検査が食い違う
 
 起票日: 2026-12-05
-関連: [129](129-bug-smbcli-mget-recursive-bypasses-library-guards.md), [131](131-chore-design-audit-low-findings-and-rejections.md) (L1), [146](146-chore-duplication-audit-low-findings-and-rejections.md)
+関連: [129](../129-bug-smbcli-mget-recursive-bypasses-library-guards.md), [131](../131-chore-design-audit-low-findings-and-rejections.md) (L1), [146](../146-chore-duplication-audit-low-findings-and-rejections.md)
 
 ## 概要
 

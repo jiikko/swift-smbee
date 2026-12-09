@@ -5,7 +5,8 @@
 # コンパイラログを渡す `swiftlint analyze` でしか走らない (issues/083)。
 # .swiftlint.yml の analyzer_rules がここ以外から評価される経路は無い。
 #
-# 入口: `make lint-analyze` / CI の `swiftlint-analyze` job (test.yml)。
+# 入口: `make lint-analyze` (両方の規則) / CI の `swiftlint-analyze` job (test.yml。規則ごとの matrix で
+# `--only-rule <規則>` を渡す。引数はそのまま analyze へ渡る。issue 235)。
 #
 # 使い捨ての scratch path でクリーン build するのは、増分 build の verbose ログには
 # 再コンパイルされた module の swiftc 引数しか出ないため。引数の無いファイルは analyze が

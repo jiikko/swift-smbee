@@ -37,10 +37,19 @@ jobs:
         run: make test-lint-rules
 
   swiftlint-analyze:
-    name: SwiftLint analyzer rules (unused_declaration / unused_import)
+    name: SwiftLint analyzer rule ${{ matrix.rule }}
     runs-on: macos-26
     timeout-minutes: 30
+    # 規則ごとに job を分けて並べる。1 つの job で両方を回すと 23〜29 分かかり、上限の 30 分に近かった (issue 235。
+    # 手元の測定で所要の約 4 分の 3 は unused_import)。target やファイルで分けない: unused_declaration は全部の
+    # ファイルからの参照を見るので、分けると偽の違反と偽の緑が出る。どちらの job も全部の target を build して見る。
+    strategy:
+      fail-fast: false
+      matrix:
+        rule: [unused_import, unused_declaration]
     steps:
+      - name: Note the start time
+        run: echo "ANALYZE_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
       - name: Resolve packages (retry transient download failures)
         run: bin/ci/swiftpm-resolve-then
@@ -48,7 +57,16 @@ jobs:
         # analyzer rules は上の `lint` (build tool plugin と同じ経路) では評価されない。
         # bin/ci/lint-analyze がクリーン build のコンパイラログを作って analyze --strict を回す
         # (issues/083)。
-        run: bin/ci/lint-analyze
+        run: bin/ci/lint-analyze --only-rule "${{ matrix.rule }}"
+      - name: Write the job duration to the summary
+        # 所要の伸びを毎 run で見えるようにする (issue 235)。閾値の warning は、分布を見てから決める。
+        # 測るのは最初の step から (runner の割り当てと checkout の前は入らない)。
+        if: always()
+        env:
+          RULE: ${{ matrix.rule }}
+        run: |
+          seconds=$(( $(date +%s) - ANALYZE_STARTED ))
+          echo "swiftlint-analyze ${RULE}: $((seconds / 60))m $((seconds % 60))s (from the first step)" >> "$GITHUB_STEP_SUMMARY"
 
   build-test:
     # public repo なので macOS runner は無料 (.claude/rules gha-runner)。

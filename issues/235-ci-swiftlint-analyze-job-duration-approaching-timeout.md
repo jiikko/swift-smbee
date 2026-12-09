@@ -90,5 +90,11 @@ ci の監査 (2026-12-05。forge Minimum+。3 体 + クロスレビュー) の�
   - 規則を分けた所要 (壁時計。build を除く): 両方 201 秒・`--only-rule unused_import` 144 秒・`--only-rule unused_declaration` 39 秒。**所要の約 4 分の 3 は unused_import**。unused_declaration は違反 190 件 (テストの target が無いので出る。前回と同じ数) を出しても速い
   - ファイルごとの所要は**手元では取れなかった**: plugin を通した出力は 4 回のまとまり (344・221・159・62 行) で届き、`Analyzing` の行の時刻の差はファイルの所要を表さない (遅く見えたのは、まとまりの直前の行のファイル。規則で変わる)。CI のログの時刻の差 (SMBClient.swift 93 秒など) も同じ理由でファイルの所要と読めるかは未確認。ファイルの大きさとの比例は判定できない
   - 次に測るなら: unused_import だけを外した CI の run で job の所要を取る (規則の分け方が CI でも同じ比なら、unused_import を別の job にする・頻度を下げる案が候補になる)。unused_import を外すと、191 のような余計な import が push の後に分からなくなる (issue 191 の `SMBConnectFailure.swift` の実例) ので、外すなら代わりの検査を決めてから
-- [ ] 所要の対策は未定 (ユーザー判断)。次に測るなら、遅いファイル (SMBClient.swift・SMBUnsentRequestActivationTests・SMBWireDiagnosticsTests) の 1 ファイルあたりの時間が何で決まるか (SourceKit の要求の数か、ファイルの大きさか) を、手元の製品の target の analyze で分けて測る。案 c (timeout を延ばす) は 29.0 分の run が続く今、赤の手前にいる事実は変わらない
-- [ ] 所要の見張り (job summary に所要を書く) は、対策と一緒に決める
+- [x] 対策の決定 (2026-12-09): **job を規則ごとの matrix (unused_import・unused_declaration) に分けて並べ、job summary に所要を書く。timeout は 30 分のまま**。ユーザーの指示「opus に 3 回相談した上で判断を決めてよい」により、観点を分けた opus の read-only 3 体 (案を出す・案を壊す・過去の決定と CI の実データ) に相談した。2 体が分割を推し、1 体は「macOS の job が 1 つ増えて同時実行の上限 (未確認だが 5) で待ちが出うるので、先に CI で規則の比を測ってから」とした
+  - 採った理由: 規則で分けるなら、どちらの job も全部の target とファイルを見るので、案 b (target で分ける) の偽の違反は起きない。分けた最初の run が CI での規則ごとの比の実測を兼ねる。他の macOS の job は 8 分以内に終わるので、待ちが出ても短い。見込みは unused_import の job が 20〜22 分、unused_declaration が 10 分前後 (手元の比からの見積もりで、未実測)
+  - 採らなかった案: unused_import を CI から外す・頻度を下げる (191 の余計な import を捕まえたのはこの job だけで、この Mac では analyze が回らない) / timeout だけ延ばす (伸びに気づくのが遅れる。分けても 30 分に近づいたら次の手として残す) / 依存の build の cache (縮むのは build の一部だけで、所要の大半は analyze)
+  - CI のデータ (相談の 1 体が取った master の Test の 20 run): 12/06〜12/09 は 23〜29 分が大半で、15 分台が 2 run。上限で取り消された run は 0 件。`bin/ci/verify-agent-push` は workflow の結論を待ち job 名を見ないので、分けても壊れない。master に branch protection は無い (404)
+  - 記録: run 47667212304 の analyze は時間切れでなく `swift-plugin-server produced malformed response` で落ちていた (どの issue にも記録が無かった)。また出たら flaky として起票する
+  - 変更: `.github/workflows/test.yml` の job `swiftlint-analyze` に matrix と所要の step、`bin/ci/lint-analyze` の冒頭の入口の説明
+- [ ] 分けた後の CI の run で、2 つの job の所要と `Done analyzing! … in <全ファイル> files`・違反 0 件を確かめる (3 run 以上。同じ設定で 15〜26 分揺れる)。unused_import の job が 22 分を超え続けるなら、unused_import をファイルの一覧で分ける (unused_import がファイルごとに判定するかは未確認)
+- [x] 所要の見張り (2026-12-09): job summary に `swiftlint-analyze <規則>: Xm Ys (from the first step)` を毎 run 書く (`if: always()`)。閾値の warning は分布を見てから決める

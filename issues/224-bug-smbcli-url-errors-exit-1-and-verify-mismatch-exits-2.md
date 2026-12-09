@@ -58,9 +58,22 @@ P1 は無し。P2 2 件を反映した: URL の解析の throw は 12 か所 (10
 
 ## 進捗
 
-- [ ] 分類の関数と表のテスト
-- [ ] A: URL の誤り
-- [ ] B: 照合の不一致 (終了コードはユーザー判断)
+- [x] 分類の関数と表のテスト: `cliErrorOutcome(_:)` (139) と `cliFailureReport(_:jsonOutput:showsUsage:)` (221) が 1 か所で決める。A・B はどちらもこの関数に枝を足さずに済んだ (A は解析の段の `ValidationError`、B は `SMBFailureKind` の unclassified)
+- [x] A: URL の誤り (2026-12-09): `SMBCLIURLCommand` (`Sources/smbcli/SMBCLIURLValidation.swift`) の `validate()` が、コマンドの URL を解析の段で `SMBURLParser` に通し、`SMBCodecError` を `ValidationError("invalid SMB URL: <理由>")` に写す。exit 2・category usage で、221 のとおりそのコマンドの Usage が付く。文に URL を出さない (password が入りうる)。自分の `validate()` を持つ get・put・cp は `validateSMBURLs(_:)` を呼ぶ。ライブラリは変えていない (`SMBeePublicAPITests.testURLValidationExposesPublicCodecError` が `SMBCodecError` を固定している)
+  - テスト `SMBCLIURLValidationTests`: 全サブコマンド (22) の全 URL の位置に、port の誤った URL (password つき) を入れ、exit 2・`Error: invalid SMB URL: `・`Usage: smbcli <名前>`・password が text にも JSON にも出ないことを見る。表のコマンドの集合が `SMBCLI.configuration.subcommands` と一致することも見る (コマンドを足すと赤)
+  - 変異: get の `validate()` から呼び出しを外す → get の 2 行が赤 / `extension Cat: SMBCLIURLCommand` を外す → cat の 1 行が赤 (Linux container)
+- [x] B: 照合の不一致 (2026-12-09): `SMBCLIVerificationFailure` (CLI の型。path と理由) を投げ、exit 1・category other。文はパスを名指す。`localFileSize` の「local file size unavailable」も同じ型にした (exit 2 でなくなる)。再帰の照合は `verifyEach`: `--continue-on-error` が無ければ最初の不一致で止め、あれば全部を照合して `recursiveOperationIncomplete` (パスごとに 1 行・exit 1) で終える。照合の不一致でない error (接続) はそこで止める。`--verify` の help と `docs/smbcli-exit-codes.md` を直した
+  - テスト `SMBCLIVerificationFailureTests` (4 本)。変異: `verifyEach` の `where continueOnError` を外す → 止まるはずのテストが赤
+  - 確かめていない: 実サーバでの不一致 (起こす手段が無い)。`verifyRecursive*` が `verifyEach` を通ることは型とコードの読み合わせだけ
+- [x] 5 の lint (2026-12-09 に検討): 採らない。`run()` の中と `validate()` の中の `ValidationError(` を regex で分けられず (どちらも同じ型の中の関数)、`run()` から呼ぶ helper (`makeCredential` の資格情報の組み合わせ・`setacl requires …`) は引数の誤りなので exit 2 が正しい。再提起に要るのは、引数の誤りでない `ValidationError` が `run()` から新しく出た例
 - 139 で継続 (2026-12-06): 分類の関数は `cliErrorOutcome(_:)` が (終了コード, category) を返す形で入った (`exit(with:)` と JSON が読む)。text と usage を出すかはまだ含まない
 
 - 2026-12-09: 221 は done。終了コードと stderr の文は `cliFailureReport(_:jsonOutput:showsUsage:)` (`Sources/smbcli/SMBCLI.swift`) が決める (継続)。
+
+## 判断 (2026-12-09)
+
+ユーザー許可 (2026-12-06) によりレビューの上で推奨を採った。opus の read-only サブエージェント 1 体に、推奨が誤りだという前提で反証させた。
+
+- B の終了コード: 新しい番号を足さず 1 (other)。新しい番号はライブラリの公開の `SMBCLIExitCode` に定数を足すことになる (130 が既に問題にしている)。JSON の category も `other` のまま: 推奨の段では `verification` を足す案だったが、レビューが `docs/smbcli-json.md` の category の一覧 (`smb`・`usage`・`interrupted`・`other`) は閉じた一覧で、足すと契約の変更になると指摘したので採らなかった
+- B の再帰: レビューの指摘で「最初の不一致で止める」を `--continue-on-error` のときだけ全部を照合する形に改めた (flag を渡した利用者に、途中で止まる挙動を help で約束しない)
+- A: 推奨の段では `run()` の中で呼ぶ wrapper だったが、レビューが「`run()` から投げると 221 の形では Usage が付かず、他の引数の誤りと揃わない」と指摘したので、解析の段 (`validate()`) で検査する形にした。`ExpressibleByArgument` は ArgumentParser の文が引数の値 (password を含む URL) を出すので採らない。`parseProbeURL` は使われていないので wrapper を作らない

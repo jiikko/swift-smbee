@@ -1016,7 +1016,7 @@ struct Get: AsyncParsableCommand {
     @Flag(help: "Create local parent directories before downloading")
     var createDirs = false
 
-    @Option(help: "Verify completed transfer: none, size, or hash (hash reads content back)")
+    @Option(help: "Verify completed transfer: none, size, or hash (hash reads content back). A mismatch exits 1; with --recursive the first mismatch stops the check unless --continue-on-error is given")
     var verify: TransferVerifyMode = .none
 
     @Flag(help: "Output a JSON success object")
@@ -1036,6 +1036,7 @@ struct Get: AsyncParsableCommand {
     }
 
     func validate() throws {
+        try validateSMBURLs(smbURLArguments)
         try validateTransferDryRun(dryRun: dryRun, recursive: recursive, verify: verify)
         try validateResumeKeepsReplacement(resume: resume, replacesExisting: try replacesExisting)
     }
@@ -1079,6 +1080,7 @@ struct Get: AsyncParsableCommand {
             if verify != .none {
                 try await verifyRecursiveDownloads(
                     mode: verify,
+                    continueOnError: continueOnError,
                     actions: verifier.actions,
                     endpoint: endpoint,
                     credential: credential,
@@ -1214,7 +1216,7 @@ struct Put: AsyncParsableCommand {
     @Flag(help: "Create remote parent directories before uploading")
     var createDirs = false
 
-    @Option(help: "Verify completed transfer: none, size, or hash (hash reads content back)")
+    @Option(help: "Verify completed transfer: none, size, or hash (hash reads content back). A mismatch exits 1; with --recursive the first mismatch stops the check unless --continue-on-error is given")
     var verify: TransferVerifyMode = .none
 
     @Flag(help: "Output a JSON success object")
@@ -1234,6 +1236,7 @@ struct Put: AsyncParsableCommand {
     }
 
     func validate() throws {
+        try validateSMBURLs(smbURLArguments)
         try validateTransferDryRun(dryRun: dryRun, recursive: recursive, verify: verify)
         try validateResumeKeepsReplacement(resume: resume, replacesExisting: try replacesExisting)
         try atomic.validateCombination(recursive: recursive, resume: resume)
@@ -1278,6 +1281,7 @@ struct Put: AsyncParsableCommand {
             if verify != .none {
                 try await verifyRecursiveUploads(
                     mode: verify,
+                    continueOnError: continueOnError,
                     actions: verifier.actions,
                     endpoint: endpoint,
                     credential: credential,
@@ -1430,7 +1434,7 @@ struct Copy: AsyncParsableCommand {
     @Flag(help: "Output a JSON success object")
     var json = false
 
-    @Option(help: "Verify completed copy: none, size, or hash (hash reads content back)")
+    @Option(help: "Verify completed copy: none, size, or hash (hash reads content back). A mismatch exits 1; with --recursive the first mismatch stops the check unless --continue-on-error is given")
     var verify: TransferVerifyMode = .none
 
     @OptionGroup
@@ -1447,6 +1451,7 @@ struct Copy: AsyncParsableCommand {
     }
 
     func validate() throws {
+        try validateSMBURLs(smbURLArguments)
         try validateTransferDryRun(dryRun: dryRun, recursive: recursive, verify: verify)
         try atomic.validateCombination(recursive: recursive)
     }
@@ -1481,7 +1486,7 @@ struct Copy: AsyncParsableCommand {
                 }
             }
             if verify != .none {
-                try await verifyRecursiveCopies(mode: verify, actions: verifier.actions, source: from, destination: to, credential: credential, transport: transport)
+                try await verifyRecursiveCopies(mode: verify, continueOnError: continueOnError, actions: verifier.actions, source: from, destination: to, credential: credential, transport: transport)
             }
             if json && !dryRun {
                 print(try successJSONString(command: "cp", path: to.path))
@@ -1612,6 +1617,38 @@ enum TransferVerifyMode: String, ExpressibleByArgument {
     case hash
 }
 
+/// `--verify` found the two copies different, or could not read the local one (issue 224). A failed transfer, not an argument
+/// mistake: `cliErrorOutcome` gives it exit 1 (other), and the JSON category stays `other` (docs/smbcli-json.md lists them).
+struct SMBCLIVerificationFailure: Error, CustomStringConvertible {
+    let path: String
+    let reason: String
+
+    var description: String {
+        "\(path): \(reason)"
+    }
+}
+
+/// Checks each file of a recursive transfer. Without `--continue-on-error` the first failure ends the command; with it every
+/// file is checked and the failures end as `recursiveOperationIncomplete` (one line per path, exit 1), like a failed transfer
+/// under that flag. An error that is not a verification failure (the connection) still ends the command at once.
+func verifyEach<Item>(
+    _ items: [Item],
+    continueOnError: Bool,
+    _ check: (Item) async throws -> Void
+) async throws {
+    var failures: [SMBRecursiveFailure] = []
+    for item in items {
+        do {
+            try await check(item)
+        } catch let failure as SMBCLIVerificationFailure where continueOnError {
+            failures.append(SMBRecursiveFailure(path: failure.path, message: failure.reason))
+        }
+    }
+    if !failures.isEmpty {
+        throw SMBError.recursiveOperationIncomplete(failures: failures)
+    }
+}
+
 private func verifyDownloadedSize(
     endpoint: SMBURLParser.ReadURL,
     credential: SMBCredential,
@@ -1621,7 +1658,7 @@ private func verifyDownloadedSize(
     let stat = try await statForVerify(endpoint: endpoint, credential: credential, transport: transport)
     let localSize = try localFileSize(localFile)
     guard stat.size == localSize else {
-        throw ValidationError("size verification failed: remote=\(stat.size) local=\(localSize)")
+        throw SMBCLIVerificationFailure(path: endpoint.path, reason: "size verification failed: remote=\(stat.size) local=\(localSize)")
     }
 }
 
@@ -1634,7 +1671,7 @@ private func verifyUploadedSize(
     let localSize = try localFileSize(localFile)
     let stat = try await statForVerify(endpoint: endpoint, credential: credential, transport: transport)
     guard stat.size == localSize else {
-        throw ValidationError("size verification failed: local=\(localSize) remote=\(stat.size)")
+        throw SMBCLIVerificationFailure(path: endpoint.path, reason: "size verification failed: local=\(localSize) remote=\(stat.size)")
     }
 }
 
@@ -1657,7 +1694,7 @@ private func verifyLocalRemoteHash(
         )
     }
     guard localHash == remoteHash else {
-        throw ValidationError("hash verification failed: local=\(localHash) remote=\(remoteHash)")
+        throw SMBCLIVerificationFailure(path: endpoint.path, reason: "hash verification failed: local=\(localHash) remote=\(remoteHash)")
     }
 }
 
@@ -1687,12 +1724,12 @@ private func verifyTransfer(
 private func localFileSize(_ url: URL) throws -> UInt64 {
     let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
     guard let raw = attributes[.size] else {
-        throw ValidationError("local file size unavailable")
+        throw SMBCLIVerificationFailure(path: url.path, reason: "local file size unavailable")
     }
     if let number = raw as? NSNumber { return number.uint64Value }
     if let value = raw as? UInt64 { return value }
     if let value = raw as? Int, value >= 0 { return UInt64(value) }
-    throw ValidationError("local file size unavailable")
+    throw SMBCLIVerificationFailure(path: url.path, reason: "local file size unavailable")
 }
 
 private final class RecursiveTransferVerifier: @unchecked Sendable {
@@ -1719,13 +1756,14 @@ private final class RecursiveTransferVerifier: @unchecked Sendable {
 
 private func verifyRecursiveDownloads(
     mode: TransferVerifyMode,
+    continueOnError: Bool,
     actions: [SMBRecursiveAction],
     endpoint: SMBURLParser.ReadURL,
     credential: SMBCredential,
     localDirectory: URL,
     transport: TransportOptions
 ) async throws {
-    for action in actions where action.kind == .download {
+    try await verifyEach(actions.filter { $0.kind == .download }, continueOnError: continueOnError) { action in
         let localFile = URL(fileURLWithPath: action.path).standardizedFileURL
         let relativePath = try localRelativePath(file: localFile, directory: localDirectory)
         let remotePath = try SMBPath.join(endpoint.path, relativePath)
@@ -1742,13 +1780,14 @@ private func verifyRecursiveDownloads(
 
 private func verifyRecursiveUploads(
     mode: TransferVerifyMode,
+    continueOnError: Bool,
     actions: [SMBRecursiveAction],
     endpoint: SMBURLParser.ReadURL,
     credential: SMBCredential,
     localDirectory: URL,
     transport: TransportOptions
 ) async throws {
-    for action in actions where action.kind == .upload {
+    try await verifyEach(actions.filter { $0.kind == .upload }, continueOnError: continueOnError) { action in
         let relativePath = try remoteRelativePath(path: action.path, root: endpoint.path)
         let localFile = localDirectory.appendingPathComponent(
             SMBPath.replacingSMBPathSeparators(relativePath, with: "/")
@@ -1778,26 +1817,33 @@ private func verifyRemoteCopyPair(
         let sourceStat = try await statForVerify(endpoint: source, credential: credential, transport: transport)
         let destinationStat = try await statForVerify(endpoint: destination, credential: credential, transport: transport)
         guard sourceStat.size == destinationStat.size else {
-            throw ValidationError("size verification failed: source=\(sourceStat.size) destination=\(destinationStat.size)")
+            throw SMBCLIVerificationFailure(
+                path: destination.path,
+                reason: "size verification failed: source=\(sourceStat.size) destination=\(destinationStat.size)"
+            )
         }
     case .hash:
         let sourceHash = try await remoteHashForVerify(endpoint: source, credential: credential, transport: transport)
         let destinationHash = try await remoteHashForVerify(endpoint: destination, credential: credential, transport: transport)
         guard sourceHash == destinationHash else {
-            throw ValidationError("hash verification failed: source=\(sourceHash) destination=\(destinationHash)")
+            throw SMBCLIVerificationFailure(
+                path: destination.path,
+                reason: "hash verification failed: source=\(sourceHash) destination=\(destinationHash)"
+            )
         }
     }
 }
 
 private func verifyRecursiveCopies(
     mode: TransferVerifyMode,
+    continueOnError: Bool,
     actions: [SMBRecursiveAction],
     source: SMBURLParser.ReadURL,
     destination: SMBURLParser.ReadURL,
     credential: SMBCredential,
     transport: TransportOptions
 ) async throws {
-    for action in actions where action.kind == .copy {
+    try await verifyEach(actions.filter { $0.kind == .copy }, continueOnError: continueOnError) { action in
         let relativePath = try remoteRelativePath(path: action.path, root: destination.path)
         let sourcePath = try SMBPath.join(source.path, relativePath)
         try await verifyRemoteCopyPair(

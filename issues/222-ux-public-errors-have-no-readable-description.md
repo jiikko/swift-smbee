@@ -61,8 +61,19 @@ P1 は無し。P2 2 件を反映した: テストの依存は 5 ファイル (9 
 
 ## 進捗
 
-- [ ] 案の決定 (ユーザー判断)
+- [x] 案の決定 (2026-12-09): b。下の「判断」
 - [ ] status の名前の表
 - [ ] 説明の文とテスト
 
 - 2026-12-09: 221 は done。終了コードと stderr の文は `cliFailureReport(_:jsonOutput:showsUsage:)` (`Sources/smbcli/SMBCLI.swift`) が決める (継続)。
+
+## 判断 (2026-12-09)
+
+ユーザー許可 (2026-12-06) によりレビューの上で推奨を採った。opus の read-only サブエージェント 1 体に反証させた。
+
+- b を採る: ライブラリの error は `LocalizedError.errorDescription` だけを足し (`String(describing:)` は今のまま)、CLI は `errorDescription` から文を組んで、CLI が知る文脈 (パス・接続先) を前に付ける。説明の文はライブラリの 1 か所に置く
+- レビューが付けた条件 (実装のときに入れる):
+  1. 再帰の失敗は `SMBRecursiveFailure.init(path:error:)` が `message = String(describing: error)` で持ち、`cliErrorText` はその `message` を出す。b だけでは `get -r` などの行は dump のまま。CLI は `failure.error` があればそこから文を組み直す (公開の `message` の値は変えない)
+  2. `SMBWireTraceRedactionTests` の秘密の検査は `String(describing:)` しか見ていない。`errorDescription` にも同じ検査を足し、秘密を説明の文に入れる変異で赤になることを確かめる
+  3. Linux の Foundation で `localizedDescription` が `errorDescription` を使うかは測っていない。利用者への利点として書く前に、Linux の container で測る (CLI は `errorDescription` を直接読むので、CLI の挙動は Linux でも同じ)
+  4. 利用する側 (obaket) が既に `extension SMBError: LocalizedError` を書いていると、ライブラリが適合を足した時点で重複の適合で compile が止まる。obaket はこのマシンに checkout が無く、確かめていない。足す前に確かめ、`docs/api-stability.md` に書く

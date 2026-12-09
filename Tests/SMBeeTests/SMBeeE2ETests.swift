@@ -344,6 +344,38 @@ final class SMBeeE2ETests: SMBeeTestCase {
         XCTAssertEqual(String(bytes: rangeData, encoding: .utf8), "from")
     }
 
+    /// Samba answers a share name it does not have with STATUS_BAD_NETWORK_NAME at TREE_CONNECT; smbcli reads that as
+    /// "not found" (issue 223).
+    func testMissingShareIsUnsupportedBadNetworkNameAndExitsNotFound() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["SMBEE_E2E"] == "1" else {
+            throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")
+        }
+        guard environment["SMBEE_E2E_PROFILE"] != "guest" else {
+            throw XCTSkip("Measured with an authenticated user (issue 223)")
+        }
+        let portString = environment["SMBEE_E2E_PORT"] ?? "445"
+        let port = try XCTUnwrap(UInt16(portString), "SMBEE_E2E_PORT must be a valid UInt16, got \(portString)")
+        do {
+            _ = try await SMBee.list(
+                host: environment["SMBEE_E2E_HOST"] ?? "127.0.0.1",
+                port: port,
+                credential: SMBCredential(
+                    username: environment["SMBEE_E2E_USERNAME"] ?? "smbee",
+                    password: environment["SMBEE_E2E_PASSWORD"] ?? "smbee"
+                ),
+                share: "smbee-no-such-share"
+            )
+            XCTFail("listing a share that does not exist succeeded")
+        } catch let error as SMBError {
+            guard case let .unsupported(status, _) = error else {
+                return XCTFail("expected unsupported(STATUS_BAD_NETWORK_NAME), got \(error)")
+            }
+            XCTAssertEqual(status, 0xc000_00cc)
+            XCTAssertEqual(SMBCLIExitCode.code(for: error), SMBCLIExitCode.notFound)
+        }
+    }
+
     func testShareDiscoveryListsPublicShare() async throws {
         guard ProcessInfo.processInfo.environment["SMBEE_E2E"] == "1" else {
             throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")

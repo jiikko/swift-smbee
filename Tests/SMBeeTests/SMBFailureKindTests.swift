@@ -22,6 +22,35 @@ final class SMBFailureKindTests: SMBeeTestCase {
         }
     }
 
+    /// Written out from issue 223's measurements, not read from SMBFailureKind's set.
+    func testUnsupportedStatusesAUserReadsAsNotFoundOrCannotLogOn() {
+        func smb(_ kind: SMBFailureKind, code: Int32) -> Expected {
+            Expected(
+                kind: kind, retriesOneShot: false, reconnectsWatch: false, quietInCleanup: false,
+                outcome: SMBCLIErrorOutcome(code: code, category: "smb")
+            )
+        }
+        assertPolicies(
+            SMBError.unsupported(status: 0xc000_00cc, operation: "TREE_CONNECT"),
+            smb(.notFound, code: SMBCLIExitCode.notFound),
+            "BAD_NETWORK_NAME"
+        )
+        for status: UInt32 in [0xc000_006e, 0xc000_0071, 0xc000_0072, 0xc000_0193, 0xc000_0224, 0xc000_0234] {
+            assertPolicies(
+                SMBError.unsupported(status: status, operation: "SESSION_SETUP"),
+                smb(.authentication, code: SMBCLIExitCode.authentication),
+                "account status \(String(status, radix: 16))"
+            )
+        }
+        for status: UInt32 in [0xc000_00bb, 0x103] {
+            assertPolicies(
+                SMBError.unsupported(status: status, operation: "IOCTL"),
+                smb(.operationFailed, code: SMBCLIExitCode.other),
+                "other status \(String(status, radix: 16))"
+            )
+        }
+    }
+
     func testEveryTransportErrorCase() {
         let closed = Expected(kind: .transportClosed, retriesOneShot: true, reconnectsWatch: true, quietInCleanup: true, outcome: Self.connection)
         assertPolicies(SMBTransportError.connectionClosed, closed, "connectionClosed")

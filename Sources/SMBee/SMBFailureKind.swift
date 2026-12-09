@@ -56,6 +56,11 @@ package enum SMBFailureKind: Equatable, Sendable {
         }
     }
 
+    private static let accountStatuses: Set<UInt32> = [
+        SMB2Status.accountRestriction, SMB2Status.passwordExpired, SMB2Status.accountDisabled, SMB2Status.accountExpired,
+        SMB2Status.passwordMustChange, SMB2Status.accountLockedOut
+    ]
+
     init(_ error: SMBError) {
         switch error {
         case .connectionLost, .transport:
@@ -72,6 +77,15 @@ package enum SMBFailureKind: Equatable, Sendable {
             self = .authentication
         case .notFound:
             self = .notFound
+        // Statuses SMBee has no case of their own for, which a user still reads as "not found" and "cannot log on"
+        // (issue 223, measured against Samba). They are decided here and not by smbcli alone, so the public
+        // `SMBCLIExitCode.code(for:)` and smbcli's exit agree (issue 139); the other policies give these the same answer
+        // as `.operationFailed`. The library keeps `.unsupported`: a broader `.notFound` would change the DFS fallback,
+        // which reads `.unsupported` as "not DFS" (issue 150), before the status a non-DFS referral returns is known.
+        case .unsupported(status: SMB2Status.badNetworkName, operation: _):
+            self = .notFound
+        case let .unsupported(status, _) where Self.accountStatuses.contains(status):
+            self = .authentication
         case .sharingViolation, .nameCollision, .directoryNotEmpty, .fileIsADirectory, .notADirectory, .diskFull,
              .objectNameInvalid, .endOfFile, .lockConflict, .unsupported, .protocolError, .invalidRecursion,
              .recursiveOperationIncomplete, .securityPolicyNotMet:

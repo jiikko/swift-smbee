@@ -75,6 +75,12 @@ P1 は無し。P2 2 件を反映した: 案 c の懸念は `docs/api-stability.m
 - [x] 実測 (2026-12-09): 上の「実測」
 - [x] 方針 3 (2026-12-09): `.unsupported` の DocC に、表に無い failure の status が全部入ること・share の名前の誤りとアカウントの状態も入ること・NetrShareEnum の WERROR も入ることを書いた
 - [x] 名前 (2026-12-09、222 の表に足した): BAD_NETWORK_NAME・ACCOUNT_RESTRICTION・PASSWORD_EXPIRED・ACCOUNT_DISABLED・ACCOUNT_EXPIRED・PASSWORD_MUST_CHANGE・ACCOUNT_LOCKED_OUT の定数と名前。写しは変えていないが、`smbcli` の文は `… (TREE_CONNECT: 0xC00000CC STATUS_BAD_NETWORK_NAME)` になり、何が起きたかは読める。終了コードは 1 のまま
-- [ ] 写し方の決定 (方針 2 の a・b・c。ユーザー判断)
-- [ ] 決めた写しの実装と E2E (存在しない share に接続して、決めた error になること)
+- [x] 写し方の決定 (2026-12-09): 案 b。ユーザーが「反証レビューをしたのち、おすすめで」と指示し、opus の read-only の反証レビュー 1 体を通した
+  - レビューの P1 (採った): smbcli の分類 (`cliErrorOutcome`) だけで分けると、公開の `SMBCLIExitCode.code(for:)` と smbcli の終了コードが食い違う (issue 139 の「終了コードの出所は 1 つ」を `SMBFailureKindTests.assertPolicies` が固定している)。分ける場所を `SMBFailureKind.init(_ error: SMBError)` にした。BAD_NETWORK_NAME は `.notFound` (exit 4)、アカウントの 6 つの status は `.authentication` (exit 3)。ライブラリの `SMBError` の値は `.unsupported` のまま。ほかの方針 (再接続・1 回の再試行・後片付けで黙るか) は `.operationFailed` と同じ答え
+  - P2 (採った): 公開の `code(for:)` の答えが変わるので、`docs/api-stability.md` の Breaking changes に行を足した。repo の外の利用者は grep で 0 件 (obaket が `/Users/koji/src` の下にあるかは未確認)
+  - P2 (案 a を採らない理由): DFS の fallback (`resolveDFSPath`) は `.unsupported` を「DFS でない」と読む ([150](150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md))。非 DFS の referral が返す status が未実測のうちに BAD_NETWORK_NAME を `.notFound` にすると、DFS をたどる呼び出しが非 DFS の path で全部落ちうる。案 c (`.unmapped`) は公開の enum を変えるので 150 と同時に決める
+  - P3 (記録): `watch --reconnect` で share が消されると、再接続が尽きた後の error が BAD_NETWORK_NAME になり exit 4 (`--reconnect` 無しは最初の喪失で 5)。`docs/smbcli-exit-codes.md` に書いた。`get -r --continue-on-error` の各ファイルの BAD_NETWORK_NAME は `recursiveOperationIncomplete` に集まり exit 1 (既存の注記どおり)。`smbcli shares` で IPC$ が無いと exit 4 (まれ)
+  - 崩せなかった主張: smbcli のほかの分類の経路 (全部 `cliErrorOutcome` を通る)・WERROR との衝突 (値が小さく、アカウントの status と重ならない)・既存の決定 (issues/・todo2.md・docs に無い)
+- [x] 実装 (2026-12-09): `SMBFailureKind`・`SMBFailureKindTests.testUnsupportedStatusesAUserReadsAsNotFoundOrCannotLogOn` (status を表から読まずに書いた)。変異: アカウントの枝を外す → 12 の assert が赤 (Linux container)。全体 1177 本 (skip 30) 失敗 0
+- [ ] E2E: `testMissingShareIsUnsupportedBadNetworkNameAndExitsNotFound` を足した。この Mac では E2E を回せないので、push の後の CI の E2E で確かめる
 

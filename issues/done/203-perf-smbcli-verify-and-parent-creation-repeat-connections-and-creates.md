@@ -70,4 +70,4 @@ performance 監査 (forge Minimum+。2026-12-05) の発見。調査の 3 体が�
   - 記録 (P3): hash の検証・`verifyRecursiveDownloads`・`put --create-dirs` の 1 本の session は unit のテストが固定していない (one-shot に戻しても緑のまま。CLI の smoke でだけ通る)
   - 記録 (P3): `--operation-timeout` は 1 ファイルの照合ごとに掛かり、最後の session の close は deadline の外で走る。照合が時間切れになった後、close の待ちの分だけ上限を超えうる。以前は one-shot の close が deadline の中だった。close の待ちは transport の上限で止まるので、ここでは直していない
   - 反証できなかったもの: 1 ファイルごとの deadline、`--continue-on-error` の扱い、`cp -r` が同じ share に限られること、集合の鍵、dry run、symlink の stat、消した helper の呼び出し元が 0 件であること
-- 2026-12-09: [202](../202-perf-create-response-attributes-discarded-then-requeried.md) で stat が CREATE と CLOSE だけになった (ディレクトリは CREATE が 2 回)。上の記録の「CREATE・QUERY_INFO・CLOSE」は 202 の前の数
+- 2026-12-09: [202](202-perf-create-response-attributes-discarded-then-requeried.md) で stat が CREATE と CLOSE だけになった (ディレクトリは CREATE が 2 回)。上の記録の「CREATE・QUERY_INFO・CLOSE」は 202 の前の数

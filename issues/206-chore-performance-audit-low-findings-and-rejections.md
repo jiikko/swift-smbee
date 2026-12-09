@@ -11,7 +11,7 @@ performance 監査 (forge Minimum+。2026-12-05。調査 3 体 + 相互の反証
 
 | 統合の項 | 行き先 |
 |---|---|
-| medium: CREATE の応答を捨てて QUERY_INFO を打ち直す / fake の builder の重複、low: 一致を固定する E2E が無い・CLOSE の POSTQUERY_ATTRIB | [202](202-perf-create-response-attributes-discarded-then-requeried.md) |
+| medium: CREATE の応答を捨てて QUERY_INFO を打ち直す / fake の builder の重複、low: 一致を固定する E2E が無い・CLOSE の POSTQUERY_ATTRIB | [202](done/202-perf-create-response-attributes-discarded-then-requeried.md) |
 | medium: --verify と --create-dirs の再接続 / mput の親の作成 / one-shot の差し込み口が static だけ、low: 空の catch | [203](done/203-perf-smbcli-verify-and-parent-creation-repeat-connections-and-creates.md) |
 | medium: upload の再開の直列の READ / client 側の copy / callback を executor の上で走らせる扱い | [204](done/204-perf-resume-validation-and-client-side-copy-read-serially.md) |
 | medium: SMBByteReader の配列の確保 (反証で重さを下げた)、low: decode の写し・受信の予約・readAll の予約 | [205](205-perf-decode-path-allocates-and-copies-per-field.md) |

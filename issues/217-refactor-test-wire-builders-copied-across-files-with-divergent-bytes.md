@@ -60,7 +60,7 @@ test-helpers 監査 (2026-12-05。forge Minimum+) の発見。3 体が同じ写�
 ## 関連
 
 - [216-test-perf-fixture-directory-entry-unreadable-by-production-decoder.md](216-test-perf-fixture-directory-entry-unreadable-by-production-decoder.md)
-- [202-perf-create-response-attributes-discarded-then-requeried.md](202-perf-create-response-attributes-discarded-then-requeried.md): CREATE の応答の fake が 8 か所にある件 (こちらに数えない)
+- [202-perf-create-response-attributes-discarded-then-requeried.md](done/202-perf-create-response-attributes-discarded-then-requeried.md): CREATE の応答の fake が 8 か所にある件 (こちらに数えない)。→ 202 で一部解消 (2026-12-09): `makeSMB2CreateResponse` に寄せた。`SMBClientCloseReconnectTestSupport.swift` の 3 か所は header の credits・FileId の作り方が違うので寄せていない
 - [done/119-refactor-split-smbclient-and-test-monoliths.md](done/119-refactor-split-smbclient-and-test-monoliths.md): テストの support の分割と置き方の決定
 - [220-chore-test-helpers-audit-low-findings-and-rejections.md](220-chore-test-helpers-audit-low-findings-and-rejections.md): 寄せないと決めた範囲
 

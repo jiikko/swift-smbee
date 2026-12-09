@@ -36,7 +36,7 @@ CREATE の応答の値を既に使っている経路は無い。
 2. **テストの fake を先に寄せる**: CREATE の応答を 0 埋めで組む所が 6 ファイルに 8 か所ある (`grep -rn 'count: 88)' Tests`): `SMBeeTestSupport.swift` の `smb2CreateResponse`・`SMBeePerformanceRegressionTests.swift` の `smb2CreateResponse` (private)・
    `SMBOperationDeadlineTests.swift`・`SMBChangeNotifyReceiveTimeoutTests.swift`・`SMBClientCloseReconnectTestSupport.swift` (3 か所)・`SMBRequestCodecTests.swift`。
    関門に関わる最初の 2 つは必ず先に寄せる。残りをどこまで寄せるかは着手のときに決める。寄せる先は、大きさ・属性・時刻を引数に取り、省いたときは今と同じ 0 埋めの wire を返す関数。片方だけ直すと、関門の側の fake が 0 埋めのまま残り、QUERY_INFO を打たなくなった変更が「大きさ 0 の読み」で通ってしまう
-3. **codec**: 応答を 1 つの構造体に decode する関数を足し、`decodeFileId` はそれを呼ぶ薄い関数として残す ([146](146-chore-duplication-audit-low-findings-and-rejections.md) の codec の扱いと同じ向き)。
+3. **codec**: 応答を 1 つの構造体に decode する関数を足し、`decodeFileId` はそれを呼ぶ薄い関数として残す ([146](../146-chore-duplication-audit-low-findings-and-rejections.md) の codec の扱いと同じ向き)。
    決めるのは `SMBSession.create` の戻り値の型を変えるかどうか (FileId だけを要る呼び出し元が多い)。
    reparse tag は CREATE の応答に無い。FileAttributes に reparse の bit があるので、tag の QUERY_INFO はその bit が立つときだけ打てばよい
 4. **呼び出し側**: 大きさ・時刻の出所を create の結果 1 か所にする。経路ごとに出所が食い違わないようにする。
@@ -60,7 +60,7 @@ create が FileId と `SMBFileStat` の両方を返す形にするか、3 の形
 
 - `Sources/SMBee/SMB2ReadCodecs.swift`・`Sources/SMBee/SMBClient.swift`・`Sources/SMBee/SMBClientSession.swift`・`Sources/SMBee/SMBSession+Operations.swift`
 - `Tests/SMBeeTests/SMBeePerformanceRegressionTests.swift`・`Tests/SMBeeTests/SMBeeTestSupport.swift`
-- [067](067-perf-partial-read-api-for-thumbnails.md) (CREATE + READ + CLOSE の compound の案は 067 の側。この issue は compound にせず往復を 1 つ減らす)
+- [067](../067-perf-partial-read-api-for-thumbnails.md) (CREATE + READ + CLOSE の compound の案は 067 の側。この issue は compound にせず往復を 1 つ減らす)
 
 ## 進捗
 
@@ -85,4 +85,13 @@ create が FileId と `SMBFileStat` の両方を返す形にするか、3 の形
   - P3 (記録): `testTreeDisconnectSoftExpiryKeepsOtherTreeOperationsAliveThroughDrain` が別の tree の drain の間に持つ要求は、開いた handle の QUERY_INFO から CREATE に変わった。開いた FileId に結びつく要求が drain を越えることを他のテストが見ているかは未確認
   - P3 (記録): 比べたのは Samba だけで、`readMetadata` の CREATE (FILE_OPEN_REPARSE_POINT) だけ。read・copy・再開の `.read` / `.uploadResume` の CREATE の値を QUERY_INFO と比べる E2E は無い。macOS SMBX・Windows・NAS で EndOfFile が古い・0 なら read は error でなく短い結果で終わる。前の QUERY_INFO も同じ handle の 1 往復後の値で、新しさは変わらない。サーバの癖の危険として Tier 3 の確認に残す
 - [x] E2E (2026-12-09、d298b52): smb302-encrypted-required 27 本 (skip 3)・smb311-signing-required 27 本 (skip 11)・smb422-reparse の `SMBReparsePointE2ETests` 2 本が緑。skip の数は変更の前の run と同じ
-- [ ] 前後の実測: 往復の数は unit が固定した (ファイルの stat 3 → 2・read 4 → 3)。時間の効果は未実測。push の後の Performance の job (同じ runner で今の commit と前の master を 20 ペア交互に測る) の結果をここに書く
+- [x] 前後の実測 (2026-12-10): 往復の数は unit が固定した (ファイルの stat 3 → 2・read 4 → 3)。時間は
+  Performance の run https://github.com/jiikko/swift-smbee/actions/runs/48333328551 (56df199 と前の master f251df2。202 の d298b52 はこの間に入る)。
+  同じ runner で 20 ペアを交互に測った結果、gate は PASS:
+  - read_stream の throughput: +1.81% (95% CI -0.21% 〜 +3.97%、Holm p=0.67)。user CPU -1.54% (-3.70% 〜 +0.62%、p=0.97)
+  - write_stream の throughput: -0.21% (-1.74% 〜 +1.39%、p=1.00)
+  - 最大 RSS: どちらも +0.68% (+0.07% 〜 +1.87%、p=0.0018)。中央値は 131898 KiB と 131734 KiB で、差は 164 KiB
+  - 改善とも悪化とも言えない。この計測は大きいファイル 1 本の stream (`InMemoryTransport`) で、開く 1 回あたり往復が 1 つ減る効果は全体の時間に比べて小さく、ネットワークの遅延も含まない。
+    開く回数の多い操作 (小さいファイルの多い copy・stat の連続) で実ネットワークの時間を比べる計測は無く、未実測。
+    trigger: 小さいファイルを多く扱う計測を Performance に足すとき
+  - 同じ run の Samba の計測 (1 MiB、100 回、ペアでない参考値): read の p50 10.728 ms・93.5 MiB/s、write の p50 11.639 ms・85.6 MiB/s

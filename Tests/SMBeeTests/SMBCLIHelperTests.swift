@@ -325,6 +325,42 @@ final class SMBCLIHelperTests: SMBeeTestCase {
         XCTAssertEqual(cliErrorText(incomplete), "Error: recursive operation incomplete\na: m\n")
     }
 
+    // MARK: - --resume with a kept destination (issue 225)
+
+    func testGetAndPutRefuseResumeWithADestinationTheUserAskedToKeep() {
+        let commands: [(name: String, arguments: [String])] = [
+            ("get", ["get", "smb://u@h/s/f", "/tmp/x"]),
+            ("put", ["put", "/tmp/x", "smb://u@h/s/f"])
+        ]
+        let refused: [[String]] = [
+            ["--resume", "--no-overwrite"],
+            ["--resume", "--no-replace"],
+            ["--resume", "--no-overwrite", "--recursive"],
+            ["--resume", "--no-replace", "--recursive", "--skip-existing"]
+        ]
+        let accepted: [[String]] = [
+            ["--resume"],
+            ["--resume", "--replace"],
+            ["--resume", "--recursive", "--skip-existing"],
+            ["--no-overwrite"],
+            ["--no-replace", "--recursive", "--skip-existing"]
+        ]
+        for command in commands {
+            for flags in refused {
+                XCTAssertThrowsError(try SMBCLI.parseAsRoot(command.arguments + flags), "\(command.name) \(flags)") { error in
+                    XCTAssertTrue(
+                        cliErrorText(error).contains("--resume writes into an existing destination"),
+                        "\(command.name) \(flags): \(cliErrorText(error))"
+                    )
+                    XCTAssertEqual(SMBCLI.exitCode(for: error), .validationFailure, "\(command.name) \(flags)")
+                }
+            }
+            for flags in accepted {
+                XCTAssertNoThrow(try SMBCLI.parseAsRoot(command.arguments + flags), "\(command.name) \(flags)")
+            }
+        }
+    }
+
     // MARK: - --replace / --no-replace (issue 226)
 
     private func replacesExisting(_ arguments: [String]) throws -> Bool {

@@ -980,7 +980,13 @@ struct Get: AsyncParsableCommand {
     @Flag(help: "Skip recursive items whose destination already exists")
     var skipExisting = false
 
-    @Flag(help: "Resume partial downloads when possible")
+    @Flag(
+        help: """
+        Resume a partial download: a single file continues from the local file's size. With --recursive, files whose \
+        local copy has the same size are skipped and the others are downloaded again over it (no byte-level resume). \
+        Cannot be used with --no-overwrite or --no-replace
+        """
+    )
     var resume = false
 
     @Flag(help: "Show planned recursive actions without modifying destinations (requires --recursive)")
@@ -1019,7 +1025,7 @@ struct Get: AsyncParsableCommand {
 
     func validate() throws {
         try validateTransferDryRun(dryRun: dryRun, recursive: recursive, verify: verify)
-        _ = try replacesExisting
+        try validateResumeKeepsReplacement(resume: resume, replacesExisting: try replacesExisting)
     }
 
     func run() async throws {
@@ -1172,7 +1178,7 @@ struct Put: AsyncParsableCommand {
         help: """
         Resume a partial upload: a single file continues from the destination's size. With --recursive, files whose \
         destination has the same size are skipped and the others go through a temporary file renamed over the \
-        destination, as with --atomic-replace, replacing it whatever --no-replace says. Without --resume, an \
+        destination, as with --atomic-replace. Cannot be used with --no-overwrite or --no-replace. Without --resume, an \
         interrupted upload normally deletes a destination it created
         """
     )
@@ -1217,7 +1223,7 @@ struct Put: AsyncParsableCommand {
 
     func validate() throws {
         try validateTransferDryRun(dryRun: dryRun, recursive: recursive, verify: verify)
-        _ = try replacesExisting
+        try validateResumeKeepsReplacement(resume: resume, replacesExisting: try replacesExisting)
         try atomic.validateCombination(recursive: recursive, resume: resume)
     }
 
@@ -2037,7 +2043,7 @@ struct ReplaceOptions: ParsableArguments {
     @Flag(
         inversion: .prefixedNo,
         exclusivity: .exclusive,
-        help: "Replace an existing destination, or fail if it exists (--no-replace). Without either, get and put replace it; cp and mv fail. --skip-existing and --resume come first"
+        help: "Replace an existing destination, or fail if it exists (--no-replace). Without either, get and put replace it; cp and mv fail. --skip-existing comes first, and get and put refuse --resume with --no-replace"
     )
     var replace: Bool?
 
@@ -2081,6 +2087,16 @@ struct AtomicReplaceOptions: ParsableArguments {
 /// `get` / `put` / `cp` plan only recursive transfers: their single-file branch never reads `--dry-run`,
 /// so accepting it there would transfer (and overwrite) while the user asked for a plan (issue 156).
 /// `rm` is not a caller: its single-path delete honours `--dry-run`.
+/// `--resume` writes into an existing destination (a single file is continued, `-r` replaces files of another size), so
+/// a destination the user asked to keep would be changed (issue 225). The library's `resume` parameter keeps writing
+/// whatever `overwrite` says, as its DocC states.
+func validateResumeKeepsReplacement(resume: Bool, replacesExisting: Bool) throws {
+    guard resume, !replacesExisting else { return }
+    throw ValidationError(
+        "--resume writes into an existing destination, so it cannot be used with --no-overwrite or --no-replace. Use --skip-existing with --recursive to keep existing destinations"
+    )
+}
+
 func validateTransferDryRun(dryRun: Bool, recursive: Bool, verify: TransferVerifyMode) throws {
     guard dryRun else { return }
     guard recursive else {

@@ -45,7 +45,7 @@ P1 は無し。P2 2 件を反映した: `Copy.run` に進捗は無い。action �
 
 ## 進捗
 
-- [ ] 失敗の経路で行を確定させる
-- [ ] 端末でない stderr の扱いの決定
+- [x] 失敗の経路で行を確定させる: [253](done/253-bug-local-cleanup-failures-leave-files-without-warning.md) の commit「fix(cli): 進捗の行が開いている間に出す Warning / Error の行を、新しい行から始める (issue 253)」で済んだ (2026-12-09 に確かめた)。`SMBCLIStandardError` が stderr の唯一の書き手で、進捗の行が開いていれば改行を付けて 1 回で書く。各コマンドは `defer { progressWriter?.finish() }` を持ち、1 ファイルの get・put は照合と成功の JSON の前に `finish()` する。方針 4 のテストは `SMBCLIStandardErrorTests` (開いた行の後の書き込みが改行から始まる・finish の後の進捗を捨てる・複数 thread)
+- [x] 端末でない stderr の扱いの決定: 253 の決定で「`isatty` で分けない」(テストできない枝が残る)。`\r` はファイルにも出るが、error の行は改行から始まる
 - [ ] 再帰の進捗の見た目 (見本で決める)
 - 2026-12-06: 173 は done (smbcli の Ctrl-C で転送を取り消し、一時ファイルを片付けて SIGINT で終わる)。この issue の残りは継続

@@ -49,7 +49,8 @@ P1 は無し。P2 2 件を反映した: download の側の DocC にも同じ文�
 
 ## 進捗
 
-- [ ] CLI の検査と help
+- [x] CLI の検査と help (2026-12-09): `get`・`put` の `validate()` が、`--resume` と、置き換えを断る指定 (`--no-overwrite`・`--no-replace`) の組を断る (`validateResumeKeepsReplacement`。`-r` の有無を問わない。exit 2)。`--resume --skip-existing` は断らない (DocC と 226 の help のとおり `--resume` が先に効く。サイズの違うファイルを置き換えることは `--resume` の help に書いた)。`get` の `--resume` の help を、1 ファイルは続きから・`-r` はサイズで飛ばして違えば取り直す、に書き直した。`put` の help の「--no-replace の指定に関わらず置き換える」と `--replace` の help の「--resume が先に効く」を、断る形に合わせて直した
+  - テスト: `SMBCLIHelperTests.testGetAndPutRefuseResumeWithADestinationTheUserAskedToKeep` (get・put × 断る 4 組・通す 5 組)。get の `validate()` から呼び出しを外す変異で get の 4 行が赤、戻すと緑 (Linux container)
 - [ ] ライブラリで断るかの決定 (ユーザー判断)
 - [ ] 組み合わせの表のテスト
 - 2026-12-06: 226 は done (CLI の `get`・`put`・`cp`・`mv` に `--replace` / `--no-replace`、ライブラリの rename は `overwrite:`)。`--resume` が `--no-replace` より先に効く組み合わせの扱いはこの issue で継続

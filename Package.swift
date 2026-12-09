@@ -41,7 +41,12 @@ let package = Package(
         ),
         .testTarget(
             name: "SMBeeTests",
-            dependencies: ["SMBee", "smbcli"],
+            dependencies: [
+                "SMBee",
+                "smbcli",
+                .product(name: "Crypto", package: "swift-crypto"),
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
+            ],
             plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
         ),
     ]

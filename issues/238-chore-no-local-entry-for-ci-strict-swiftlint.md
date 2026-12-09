@@ -61,6 +61,6 @@ Swift のファイルを変えて、strict lint だけが拾う warning を入�
 - [x] warning を入れた木で赤を確かめる: `Sources/SMBee/SMBError.swift` の末尾に trailing whitespace の行を足すと `make lint` は rc=2 (`trailing_whitespace` の 1 件)、戻すと rc=0 (157 files、0 violations)。
 - 手元の条件: Xcode の無い Mac では plugin が `sourcekitdInProc` を読めずに落ちる (rc=1、`Fatal error: Loading sourcekitdInProc.framework`)。`TOOLCHAIN_DIR=/Library/Developer/CommandLineTools` を付けると通る。CLAUDE.md に書いた。
 - 再発の記録の追加: 起票の後も done/124 と done/243 で、同じく CI の strict lint だけが落ちている。
-- [ ] pre-push に入れるか・`make test` に含めるか (ユーザー判断。未決のまま)。手元の strict lint は 2.5 秒 (実測)、fixture の検査の所要は未測定。この Mac は pre-push の hook を入れていない (`core.hooksPath` 未設定) ので、入れても手元では効かない
+- [x] pre-push・`make test` には入れない (ユーザー決定 2026-12-09)。CLAUDE.md の手順 (Swift を変えたら push の前に `make lint`) と CI の job `SwiftLint (strict)` に任せる。再提起するなら、手順を守っても push の後に strict lint で赤になった例を添える
 - 2026-12-09: 239 で解消 (done。fixture の検査は `make lint` の中で回る)。この issue は pre-push の判断だけが残る。
 - 2026-12-09: fixture の検査を `make lint` から外し、`make test-lint-rules` に分けた。lint の設定の自己テストは push の前の検査に入れない (global rule `self-tests-not-in-push-gate`、ユーザー指示 2026-12-06)。CI の job `swiftlint` は `make lint` と `make test-lint-rules` を別の step で毎回回す。

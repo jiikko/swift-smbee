@@ -93,4 +93,4 @@ P1 は無し。P2 2 件を反映した: テストの依存は 5 ファイル (9 
 - P3 (直した): テストが文の入れ替え・名前の誤字を通していた。全部の server の断りの文と全部の名前を、表から読まずに書いたテストにした。変異: `STATUS_LOGON_FAILURE` を 1 字落とす → 2 本が赤 / `cliErrorMessage` の再帰の枝を外す → text と JSON の検査が赤 (Linux container)
 - P3 (受容): 再帰の失敗のうち `SMBError` でないもの (transport・codec・手元の `CocoaError`) は、`SMBRecursiveFailure` が `error` を持たない (`init(path:error:)` が `SMBError` だけを残す) ので case の並びのまま。`SMBRecursiveFailure.error` の型を広げるのは公開の API の変更なので、要る例が出たら別に起こす
 - P3 (受容): `cleanupFailed` の resource と `connectFailed` の内訳は、値の並び (`file(treeId: 1, fileId: [...])`) のまま文に入る。値は正しく、診断に要る
-
+- CI (2026-12-09): `bin/ci/verify-agent-push c9a6dc1` rc=0 (106c5b9・0f565fa を含む tip。Test・E2E・Performance・Issues が success、gate は PASS。Test run 48256515100)。macOS の `localizedDescription` のテストもこの run の macOS の job で通った

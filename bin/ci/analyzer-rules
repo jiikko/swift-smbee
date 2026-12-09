@@ -6,6 +6,11 @@
 # 一覧が空なら rc=1 (matrix が空になると analyze が 1 本も走らないまま緑になる)。
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+case "${1:-}" in
+  -h|--help) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  ""|--json) ;;
+  *) echo "analyzer-rules: unknown argument: $1 (see --help)" >&2; exit 2 ;;
+esac
 rules=$(awk '
   /^analyzer_rules:/ { inside = 1; next }
   inside && /^  - / { sub(/^  - /, ""); sub(/[[:space:]]*(#.*)?$/, ""); print; next }

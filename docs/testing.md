@@ -132,6 +132,9 @@ E2E ハーネスの流れ（XCTest から driver 経由 ⓥ）:
   cancel 後の同一 session 再利用を回帰検証する。lock CLI は CLI smoke で検証する。
 - `.github/workflows/samba-compat.yml` は重い互換性 matrix。`workflow_dispatch` と週次 schedule で、
   distro-provided Samba、Swift 6.2、`test/e2e/smb/*.conf` profile の代表組み合わせを回す。
+- schedule で起動する `samba-compat.yml` と `wire-stress-e2e.yml` は、自分の workflow の file を変えた master への push でも走る
+  (issue 236)。`bin/ci/verify-agent-push` はこの run を待たないので、この 2 つの file を変えたら
+  `gh run list --workflow <file> --event push` で結果を見る。
 - CI の docker image は最初の `docker run` の前に `bin/ci/docker-pull-retry` で取得する（registry の一時的な
   通信失敗を再試行する。既に在る image は取得しない）。新しく image を使う job / script を足したら同じ形で取得する。
 - SwiftPM の依存（GitHub の release から取る SwiftLintBinary など）は、各 job / container の最初の swift コマンドの前に

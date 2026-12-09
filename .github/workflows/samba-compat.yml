@@ -4,6 +4,11 @@ on:
   workflow_dispatch:
   schedule:
     - cron: "17 18 * * 1"
+  # schedule だけだと、この file を変えた commit が次の schedule まで一度も走らない (issue 236)。
+  # 呼ぶスクリプト (test/e2e/*) は e2e.yml が push のたびに走らせるので、ここでは自分の file だけを見る。
+  push:
+    branches: [master]
+    paths: [".github/workflows/samba-compat.yml"]
 
 permissions:
   contents: read

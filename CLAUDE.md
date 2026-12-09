@@ -34,6 +34,8 @@ AB/BA順序、regression gate、raw artifact、統計再計算も検証する。
 あるなら、積み終わってからverifyする。`issues/`だけのpushはTest / E2E / Performanceを起動しない
 （取り消しも起きない）。そのcommitのverifyは、直近のコードを含む祖先のrunと`Issues` workflowで判定される。
 
+- `samba-compat.yml`・`wire-stress-e2e.yml` を変えたら、push で起動したその run も見る（verifyは待たない。
+  docs/testing.md）。
 - 必須のjobが落ちたら、落ちたstepとjobのlogを読み、作業の範囲内なら直してpushし、置き換えのrunを確かめる。
 - 大きな変更と、SMBのtransport・framing・codec・署名・暗号・read/writeの経路・性能のテスト・性能のCIを
   触る変更では、push後にPerformanceのjobのsummaryとlogを読む。

@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: '30 3 * * 0'
   workflow_dispatch:
+  # schedule だけだと、この file を変えた commit が次の schedule まで一度も走らない (issue 236)。
+  # 呼ぶスクリプト (test/e2e/*) は e2e.yml が push のたびに走らせるので、ここでは自分の file だけを見る。
+  push:
+    branches: [master]
+    paths: ['.github/workflows/wire-stress-e2e.yml']
 
 permissions:
   contents: read

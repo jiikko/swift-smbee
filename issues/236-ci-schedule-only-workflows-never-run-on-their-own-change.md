@@ -51,7 +51,18 @@ c6cd7c9 の変更そのものは、次の schedule の run (wire-stress 2026-12-
 - `bin/ci/verify-agent-push`
 - [196](196-bug-performance-network-step-swallows-swift-test-exit-status.md) (c6cd7c9 の出どころ)
 
+## 決定 (2026-12-09)
+
+案 a を採った。ユーザー許可 (2026-12-06。推奨案を opus の反証レビューに通したうえで選んでよい) によりレビューの上で推奨を採ったもので、ユーザーが個別に選んだものではない。
+
+- `samba-compat.yml`・`wire-stress-e2e.yml` に `push: branches: [master], paths: [<自分の file>]` を足した。
+- 呼ぶスクリプトを paths に入れない理由: 2 本が呼ぶ `test/e2e/run-swift-in-container.sh`・`test/e2e/start-samba-ci.sh`・`bin/ci/require-xctest-passed`・`test/e2e/smb/*.conf` は、どれも `e2e.yml` が push のたびに使う。スクリプトの誤りは e2e.yml の run で見つかる。
+- 所要: samba-compat は 7 job が並列で 1 job 2.3〜4.0 分 (run 47999305015)、wire-stress は約 3.7 分。自分の file を変えた push でだけ起動する。
+- `verify-agent-push` は待たないまま。CLAUDE.md の「push後のCI確認」と docs/testing.md に、この 2 つの file を変えたら push で起動した run を見る、と書いた。
+- auto-merge-dependabot・network-performance-study は含めない: 前者は dependabot の PR を merge する workflow で、push で起動すると変更の確認ではなく merge の動作が走る。後者は手で回す調査用で、退行を見つける役目が無い。
+
 ## 進捗
 
-- [ ] c6cd7c9 の後の run が緑かを確かめる
-- [ ] 案を決める (ユーザー判断)
+- [x] c6cd7c9 の後の run が緑かを確かめる (2026-12-09): samba-compat 47999305015 (2026-12-08、schedule、headSha 2c70ee9) success、wire-stress 47648991069 (2026-12-06、schedule、headSha 8733fd6) success。どちらも c6cd7c9 を含む。
+- [x] 案を決める (上の決定)
+- [ ] push の後、この変更の push で 2 本が起動して緑になることを確かめる

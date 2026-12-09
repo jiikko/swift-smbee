@@ -82,5 +82,5 @@ P1 は無し。P2 2 件を反映した: 案 c の懸念は `docs/api-stability.m
   - P3 (記録): `watch --reconnect` で share が消されると、再接続が尽きた後の error が BAD_NETWORK_NAME になり exit 4 (`--reconnect` 無しは最初の喪失で 5)。`docs/smbcli-exit-codes.md` に書いた。`get -r --continue-on-error` の各ファイルの BAD_NETWORK_NAME は `recursiveOperationIncomplete` に集まり exit 1 (既存の注記どおり)。`smbcli shares` で IPC$ が無いと exit 4 (まれ)
   - 崩せなかった主張: smbcli のほかの分類の経路 (全部 `cliErrorOutcome` を通る)・WERROR との衝突 (値が小さく、アカウントの status と重ならない)・既存の決定 (issues/・todo2.md・docs に無い)
 - [x] 実装 (2026-12-09): `SMBFailureKind`・`SMBFailureKindTests.testUnsupportedStatusesAUserReadsAsNotFoundOrCannotLogOn` (status を表から読まずに書いた)。変異: アカウントの枝を外す → 12 の assert が赤 (Linux container)。全体 1177 本 (skip 30) 失敗 0
-- [ ] E2E: `testMissingShareIsUnsupportedBadNetworkNameAndExitsNotFound` を足した。この Mac では E2E を回せないので、push の後の CI の E2E で確かめる
+- [x] E2E: `testMissingShareIsUnsupportedBadNetworkNameAndExitsNotFound` が CI の E2E (run 48264440026、job `API E2E / smb302-encrypted-required / full / Swift 6.2`) で passed。`bin/ci/verify-agent-push 935715d` rc=0 (Test・E2E・Performance・Issues が success、gate は PASS)。ほかの profile の job はこのテストを走らせていない
 

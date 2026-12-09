@@ -56,3 +56,4 @@ P1 は無し。P2 2 件を反映した: `Copy.run` に進捗は無い。action �
 - 2026-12-06: 173 は done (smbcli の Ctrl-C で転送を取り消し、一時ファイルを片付けて SIGINT で終わる)。この issue の残りは継続
 
 - 2026-12-09: 221 は done。終了コードと stderr の文は `cliFailureReport(_:jsonOutput:showsUsage:)` (`Sources/smbcli/SMBCLI.swift`) が決める (継続)。
+- [x] CI (2026-12-09): `bin/ci/verify-agent-push 935715d` rc=0 (777e509 を含む tip。Test・E2E・Performance・Issues が success、gate は PASS。Test run 48264439913)

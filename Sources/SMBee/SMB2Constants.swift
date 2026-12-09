@@ -44,6 +44,14 @@ enum SMB2Status {
     static let networkNameDeleted: UInt32 = 0xc000_00c9
     static let directoryNotEmpty: UInt32 = 0xc000_0101
     static let notADirectory: UInt32 = 0xc000_0103
+    // Not mapped to an `SMBError` case of their own; named so an `.unsupported` error says which (issue 223).
+    static let badNetworkName: UInt32 = 0xc000_00cc
+    static let accountRestriction: UInt32 = 0xc000_006e
+    static let passwordExpired: UInt32 = 0xc000_0071
+    static let accountDisabled: UInt32 = 0xc000_0072
+    static let accountExpired: UInt32 = 0xc000_0193
+    static let passwordMustChange: UInt32 = 0xc000_0224
+    static let accountLockedOut: UInt32 = 0xc000_0234
 
     /// `0xC0000034 STATUS_OBJECT_NAME_NOT_FOUND`, or the hex alone for a status not named here (issue 222).
     /// Only warning and error statuses are named: an error also carries a Win32 code in this field (NetrShareEnum's
@@ -85,7 +93,14 @@ enum SMB2Status {
         notSupported: "STATUS_NOT_SUPPORTED",
         networkNameDeleted: "STATUS_NETWORK_NAME_DELETED",
         directoryNotEmpty: "STATUS_DIRECTORY_NOT_EMPTY",
-        notADirectory: "STATUS_NOT_A_DIRECTORY"
+        notADirectory: "STATUS_NOT_A_DIRECTORY",
+        badNetworkName: "STATUS_BAD_NETWORK_NAME",
+        accountRestriction: "STATUS_ACCOUNT_RESTRICTION",
+        passwordExpired: "STATUS_PASSWORD_EXPIRED",
+        accountDisabled: "STATUS_ACCOUNT_DISABLED",
+        accountExpired: "STATUS_ACCOUNT_EXPIRED",
+        passwordMustChange: "STATUS_PASSWORD_MUST_CHANGE",
+        accountLockedOut: "STATUS_ACCOUNT_LOCKED_OUT"
     ]
 }
 

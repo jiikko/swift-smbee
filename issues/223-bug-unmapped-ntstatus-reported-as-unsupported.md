@@ -72,3 +72,9 @@ P1 は無し。P2 2 件を反映した: 案 c の懸念は `docs/api-stability.m
 - [ ] 写し方の決定 (ユーザー判断)
 - [ ] 実装と E2E
 - 139 で継続 (2026-12-06): error の分類は `SMBFailureKind` 1 か所になり、smbcli の終了コードはそれで決まる。写していない NTSTATUS の扱いはこの issue に残る
+- [x] 実測 (2026-12-09): 上の「実測」
+- [x] 方針 3 (2026-12-09): `.unsupported` の DocC に、表に無い failure の status が全部入ること・share の名前の誤りとアカウントの状態も入ること・NetrShareEnum の WERROR も入ることを書いた
+- [x] 名前 (2026-12-09、222 の表に足した): BAD_NETWORK_NAME・ACCOUNT_RESTRICTION・PASSWORD_EXPIRED・ACCOUNT_DISABLED・ACCOUNT_EXPIRED・PASSWORD_MUST_CHANGE・ACCOUNT_LOCKED_OUT の定数と名前。写しは変えていないが、`smbcli` の文は `… (TREE_CONNECT: 0xC00000CC STATUS_BAD_NETWORK_NAME)` になり、何が起きたかは読める。終了コードは 1 のまま
+- [ ] 写し方の決定 (方針 2 の a・b・c。ユーザー判断)
+- [ ] 決めた写しの実装と E2E (存在しない share に接続して、決めた error になること)
+

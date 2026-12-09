@@ -19,7 +19,11 @@ final class SMBErrorDescriptionTests: SMBeeTestCase {
             (0xc000_006d, "STATUS_LOGON_FAILURE"), (0xc000_007f, "STATUS_DISK_FULL"),
             (0xc000_00ba, "STATUS_FILE_IS_A_DIRECTORY"), (0xc000_00bb, "STATUS_NOT_SUPPORTED"),
             (0xc000_00c9, "STATUS_NETWORK_NAME_DELETED"), (0xc000_0101, "STATUS_DIRECTORY_NOT_EMPTY"),
-            (0xc000_0103, "STATUS_NOT_A_DIRECTORY")
+            (0xc000_0103, "STATUS_NOT_A_DIRECTORY"),
+            (0xc000_00cc, "STATUS_BAD_NETWORK_NAME"), (0xc000_006e, "STATUS_ACCOUNT_RESTRICTION"),
+            (0xc000_0071, "STATUS_PASSWORD_EXPIRED"), (0xc000_0072, "STATUS_ACCOUNT_DISABLED"),
+            (0xc000_0193, "STATUS_ACCOUNT_EXPIRED"), (0xc000_0224, "STATUS_PASSWORD_MUST_CHANGE"),
+            (0xc000_0234, "STATUS_ACCOUNT_LOCKED_OUT")
         ]
         for (status, name) in expected {
             let digits = String(status, radix: 16, uppercase: true)

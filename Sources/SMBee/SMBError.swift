@@ -22,6 +22,9 @@ public enum SMBError: Error, Equatable, Sendable {
     /// SMBee does not produce this case: a server `STATUS_CANCELLED`, in an SMB2 reply or in the result of an RPC call,
     /// becomes `CancellationError`. The case stays so that code matching on it keeps compiling.
     case cancelled(status: UInt32, operation: String)
+    /// Any failure status that no other case maps, not only a feature the server lacks: a share name that does not exist
+    /// (`STATUS_BAD_NETWORK_NAME`) and a disabled or locked account land here too. Read `status` to tell them apart.
+    /// NetrShareEnum also puts its Win32 result (WERROR) in `status`.
     case unsupported(status: UInt32, operation: String)
     case connectionLost(operation: String)
     case transport(String)

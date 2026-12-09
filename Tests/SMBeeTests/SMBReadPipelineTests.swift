@@ -1085,7 +1085,9 @@ final class SMBReadPipelineTests: SMBeeTestCase {
             try await operation.value
         }
         XCTAssertEqual(data, (1...5).flatMap { Array(repeating: UInt8($0), count: testChunkSize) })
-        XCTAssertLessThan(data.capacity, totalSize + 4096, "the whole read lands in one buffer sized up front, not regrown by doubling")
+        // Darwin rounds a large allocation up by about 16 KiB and can end a doubled buffer at the same size, so only
+        // Linux tells the reserved buffer from a regrown one here; the margin keeps Darwin green.
+        XCTAssertLessThan(data.capacity, totalSize + 64 * 1024, "the whole read lands in one buffer sized up front, not regrown by doubling")
         let snapshots = progress.snapshots
         XCTAssertFalse(snapshots.isEmpty)
         XCTAssertEqual(snapshots.last?.bytesTransferred, UInt64(totalSize))
@@ -1258,8 +1260,9 @@ final class SMBReadPipelineTests: SMBeeTestCase {
 
     func testReadAccumulatorReservesTheExpectedLengthUpToTheLimit() {
         let limit = SMBReadAccumulator.reservationLimit
-        XCTAssertLessThanOrEqual(SMBReadAccumulator(expectedLength: UInt64.max).capacity, limit + 4096)
-        XCTAssertLessThanOrEqual(SMBReadAccumulator(expectedLength: UInt64(limit) * 4).capacity, limit + 4096)
+        XCTAssertEqual(limit, 256 * 1024 * 1024, "raise only after checking iOS without extended virtual addressing reserves it")
+        XCTAssertLessThanOrEqual(SMBReadAccumulator(expectedLength: UInt64.max).capacity, limit + 64 * 1024)
+        XCTAssertLessThanOrEqual(SMBReadAccumulator(expectedLength: UInt64(limit) * 4).capacity, limit + 64 * 1024)
 
         let expected = 3 * 1024 * 1024 + 17
         let accumulator = SMBReadAccumulator(expectedLength: UInt64(expected))

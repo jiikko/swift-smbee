@@ -28,17 +28,17 @@ final class SMBCLIInterruption: @unchecked Sendable {
     private let signalQueue = DispatchQueue(label: "smbcli.interrupt")
 
     init(
-        jsonOutput: Bool = smbcliJSONOutputRequested(),
-        forceExit: @escaping @Sendable (ForcedExit) -> Void = { reason in
-            SMBCLIInterruption.reportForcedExit(reason, jsonOutput: smbcliJSONOutputRequested())
-            smbcliTerminateByInterrupt()
-        },
+        jsonOutput: Bool,
+        forceExit: (@Sendable (ForcedExit) -> Void)? = nil,
         scheduleExit: @escaping @Sendable (DispatchTimeInterval, @escaping @Sendable () -> Void) -> Void = { delay, exit in
             DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: exit)
         }
     ) {
         self.jsonOutput = jsonOutput
-        self.forceExit = forceExit
+        self.forceExit = forceExit ?? { reason in
+            SMBCLIInterruption.reportForcedExit(reason, jsonOutput: jsonOutput)
+            smbcliTerminateByInterrupt()
+        }
         self.scheduleExit = scheduleExit
     }
 
@@ -109,10 +109,39 @@ final class SMBCLIInterruption: @unchecked Sendable {
     }
 }
 
-/// Whether the command line asked for JSON output, which also decides the form of the error on stderr.
-func smbcliJSONOutputRequested() -> Bool {
-    CommandLine.arguments.contains("--json")
+/// Whether the command line asked for JSON output, for an error raised before the command was parsed (issue 221).
+/// docs/smbcli-json.md promises a JSON error whenever `--json` is given, a parse error included. A `--json` after `--`
+/// is a positional value; ArgumentParser does not take `--json` as the value of an option, so no other case is skipped.
+func smbcliJSONOutputRequested(in arguments: [String] = CommandLine.arguments) -> Bool {
+    arguments.prefix { $0 != "--" }.contains("--json")
 }
+
+/// A command with a `--json` flag. Once parsing succeeded, the error form follows the parsed value
+/// (`SMBCLIParsedCommand.jsonOutput`), not the command line.
+protocol SMBCLIJSONOutputCommand {
+    var json: Bool { get }
+}
+
+extension Probe: SMBCLIJSONOutputCommand {}
+extension List: SMBCLIJSONOutputCommand {}
+extension Shares: SMBCLIJSONOutputCommand {}
+extension Dfs: SMBCLIJSONOutputCommand {}
+extension Stat: SMBCLIJSONOutputCommand {}
+extension Readlink: SMBCLIJSONOutputCommand {}
+extension DiskFree: SMBCLIJSONOutputCommand {}
+extension Sparse: SMBCLIJSONOutputCommand {}
+extension ByteRangeLock: SMBCLIJSONOutputCommand {}
+extension ACL: SMBCLIJSONOutputCommand {}
+extension SetACL: SMBCLIJSONOutputCommand {}
+extension Get: SMBCLIJSONOutputCommand {}
+extension MGet: SMBCLIJSONOutputCommand {}
+extension MakeDirectory: SMBCLIJSONOutputCommand {}
+extension Put: SMBCLIJSONOutputCommand {}
+extension MPut: SMBCLIJSONOutputCommand {}
+extension Move: SMBCLIJSONOutputCommand {}
+extension Copy: SMBCLIJSONOutputCommand {}
+extension Remove: SMBCLIJSONOutputCommand {}
+extension Watch: SMBCLIJSONOutputCommand {}
 
 func smbcliSameSignalHandler<Handler>(_ lhs: Handler, _ rhs: Handler) -> Bool {
     withUnsafeBytes(of: lhs) { left in
@@ -152,6 +181,10 @@ final class SMBCLIParsedCommand: @unchecked Sendable {
 
     var stopsOnInterrupt: Bool {
         command is SMBCLIStopsOnInterrupt
+    }
+
+    var jsonOutput: Bool {
+        (command as? SMBCLIJSONOutputCommand)?.json ?? false
     }
 
     func run() async throws {

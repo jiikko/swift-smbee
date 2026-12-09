@@ -325,6 +325,60 @@ final class SMBCLIHelperTests: SMBeeTestCase {
         XCTAssertEqual(cliErrorText(incomplete), "Error: recursive operation incomplete\na: m\n")
     }
 
+    // MARK: - Failure output (issue 221)
+
+    func testAParseErrorShowsTheMessageAndTheUsageOfTheCommand() throws {
+        let cases: [[String]] = [
+            ["get"],
+            ["get", "smb://u@h/s/f", "/tmp/x", "--no-such-flag"],
+            ["ls", "smb://u@h/s", "--operation-timeout", "0"]
+        ]
+        for arguments in cases {
+            XCTAssertThrowsError(try SMBCLI.parseAsRoot(arguments), "\(arguments)") { error in
+                let report = cliFailureReport(error, jsonOutput: false, showsUsage: true)
+                XCTAssertFalse(report.standardError.contains("CommandError("), "\(arguments): \(report.standardError)")
+                XCTAssertTrue(report.standardError.contains("Usage: smbcli \(arguments[0])"), "\(arguments): \(report.standardError)")
+                XCTAssertTrue(report.standardError.hasSuffix("\n"), "\(arguments)")
+                XCTAssertEqual(report.code, SMBCLIExitCode.usage, "\(arguments)")
+
+                let json = cliFailureReport(error, jsonOutput: true, showsUsage: true)
+                XCTAssertFalse(json.standardError.contains("Usage:"), "\(arguments): \(json.standardError)")
+                let object = try? JSONSerialization.jsonObject(with: Data(json.standardError.utf8)) as? [String: Any]
+                XCTAssertEqual(object?["error"] as? String, SMBCLI.message(for: error), "\(arguments)")
+                XCTAssertEqual(object?["category"] as? String, "usage", "\(arguments)")
+            }
+        }
+    }
+
+    func testAnErrorFromRunGetsNoUsage() {
+        let report = cliFailureReport(ValidationError("size verification failed"), jsonOutput: false, showsUsage: false)
+        XCTAssertEqual(report.standardError, "Error: size verification failed\n")
+        XCTAssertEqual(report.code, SMBCLIExitCode.usage)
+    }
+
+    func testTheJSONFormOfAParseErrorComesFromTheArgumentsBeforeTheSeparator() {
+        XCTAssertTrue(smbcliJSONOutputRequested(in: ["smbcli", "get", "--json"]))
+        XCTAssertFalse(smbcliJSONOutputRequested(in: ["smbcli", "mget", "smb://u@h/s", "--", "--json"]))
+        XCTAssertFalse(smbcliJSONOutputRequested(in: ["smbcli", "get"]))
+    }
+
+    func testTheJSONFormAfterParsingComesFromTheParsedFlag() throws {
+        XCTAssertTrue(SMBCLIParsedCommand(try SMBCLI.parseAsRoot(["get", "smb://u@h/s/f", "/tmp/x", "--json"])).jsonOutput)
+        XCTAssertFalse(SMBCLIParsedCommand(try SMBCLI.parseAsRoot(["get", "smb://u@h/s/f", "/tmp/x"])).jsonOutput)
+        XCTAssertFalse(SMBCLIParsedCommand(try SMBCLI.parseAsRoot(["mget", "smb://u@h/s", "/tmp/x", "--", "--json"])).jsonOutput)
+    }
+
+    func testEveryCommandWithAJSONFlagReportsItsParsedValue() {
+        for command in SMBCLI.configuration.subcommands {
+            let name = command.configuration.commandName ?? "\(command)"
+            XCTAssertEqual(
+                command.helpMessage().contains("--json"),
+                command is SMBCLIJSONOutputCommand.Type,
+                "\(name): a command with --json must conform to SMBCLIJSONOutputCommand, and only such a command"
+            )
+        }
+    }
+
     // MARK: - --resume with a kept destination (issue 225)
 
     func testGetAndPutRefuseResumeWithADestinationTheUserAskedToKeep() {

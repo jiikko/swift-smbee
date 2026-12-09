@@ -61,8 +61,11 @@ JSON の契約は変えていない (`--json` の判定は argv のまま)。std
 
 ## 進捗
 
-- [ ] 出力の形を実物で採って決める
-- [ ] `exit(with:)` を分けてテストを置く
+- [x] 出力の形を実物で採って決める (2026-12-09。Linux container で `cliFailureReport` を通した実物): `smbcli get` は `Error: Missing expected argument '<source>'` / `Help:  <source>  …` / `Usage: smbcli get [<options>] <source> <destination>` / `  See 'smbcli get --help' for more information.`。未知の flag は Error・Usage・See の 3 行。`validate()` の誤り (`--operation-timeout 0`) は Error の文とそのコマンドの Usage。どれも root の `[SMBCLI]` は出ない
+- [x] `exit(with:)` を分けてテストを置く (2026-12-09): stderr の文と終了コードを決める `cliFailureReport(_:jsonOutput:showsUsage:)` に分け、`exit(with:)` は書いて終えるだけにした。`main` は解析の失敗だけ `showsUsage: true` で、`run()` から投げた error には Usage を付けない
+- [x] 2 の `--json` の判定 (判断 2026-12-06 のとおり): 解析に失敗したときだけ argv を読み (`smbcliJSONOutputRequested(in:)`。`--` の後ろは数えない)、解析できたら `--json` を持つコマンドの値 (`SMBCLIJSONOutputCommand`・`SMBCLIParsedCommand.jsonOutput`) を使う。Ctrl-C の知らせ (`SMBCLIInterruption`) も同じ値を受け取る
+  - テスト (`SMBCLIHelperTests`): `testAParseErrorShowsTheMessageAndTheUsageOfTheCommand`・`testAnErrorFromRunGetsNoUsage`・`testTheJSONFormOfAParseErrorComesFromTheArgumentsBeforeTheSeparator`・`testTheJSONFormAfterParsingComesFromTheParsedFlag`・`testEveryCommandWithAJSONFlagReportsItsParsedValue` (help に `--json` が出るコマンドと protocol に適合するコマンドが一致する)
+  - 変異 (Linux container): Usage の枝を外す → Usage のテストが 3 件赤 / `extension Get: SMBCLIJSONOutputCommand` を外す → 適合と解析した値のテストが赤 / argv の判定から `--` の扱いを外す → 区切りのテストが赤。戻して緑
 
 ## 判断 (2026-12-06)
 

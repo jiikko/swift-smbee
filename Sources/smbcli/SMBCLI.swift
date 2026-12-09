@@ -23,9 +23,9 @@ enum SMBCLIMain {
         do {
             command = SMBCLIParsedCommand(try await SMBCLI.asyncParseAsRoot())
         } catch {
-            exit(with: error)
+            exit(with: error, jsonOutput: smbcliJSONOutputRequested(), showsUsage: true)
         }
-        let interruption = SMBCLIInterruption()
+        let interruption = SMBCLIInterruption(jsonOutput: command.jsonOutput)
         let failure: Error?
         do {
             // The command runs in a Task (SMBCLIInterruption.run), which inherits this handler with the other
@@ -43,25 +43,27 @@ enum SMBCLIMain {
             if command.stopsOnInterrupt {
                 Foundation.exit(SMBCLIExitCode.success)
             }
-            exit(with: SMBCLIInterrupted())
+            exit(with: SMBCLIInterrupted(), jsonOutput: command.jsonOutput, showsUsage: false)
         }
         if let failure {
-            exit(with: failure)
+            exit(with: failure, jsonOutput: command.jsonOutput, showsUsage: false)
         }
     }
 
-    private static func exit(with error: Error) -> Never {
+    private static func exit(with error: Error, jsonOutput: Bool, showsUsage: Bool) -> Never {
         // `--help` and `--version` end through here as ArgumentParser's clean exit.
         if SMBCLI.exitCode(for: error).isSuccess {
             SMBCLI.exit(withError: error)
         }
-        printError(error)
+        let report = cliFailureReport(error, jsonOutput: jsonOutput, showsUsage: showsUsage)
+        // One write: a warning from another thread must not land between the text and its newline.
+        writeStandardError(report.standardError)
         if error is SMBCLIInterrupted {
             // `smbcliTerminateByInterrupt` does not flush; `nil` avoids the global `stdout`, which is not Sendable on Linux.
             fflush(nil)
             smbcliTerminateByInterrupt()
         }
-        Foundation.exit(cliErrorOutcome(error).code)
+        Foundation.exit(report.code)
     }
 
     /// A plain line, like the other warnings on stderr, also under `--json` (docs/smbcli-json.md keeps diagnostics on
@@ -70,17 +72,27 @@ enum SMBCLIMain {
         writeStandardError("Warning: \(warning.message)\n")
     }
 
-    private static func printError(_ error: Error) {
-        if smbcliJSONOutputRequested() {
-            // One write: a warning from another thread must not land between the object and its newline.
-            writeStandardError(((try? errorJSONString(error)) ?? "{\"ok\":false,\"error\":\"failed to encode error\"}") + "\n")
-            return
-        }
-        writeStandardError(cliErrorText(error))
-    }
 }
 
-/// The text `smbcli` writes to stderr for a failure when `--json` is not given.
+/// What `smbcli` writes to stderr for a failure, and the exit status. `main` writes it and exits; this does not, so the
+/// tests can call it (issue 221).
+///
+/// `showsUsage` is for an error from parsing the command line: the text is ArgumentParser's message with the usage of
+/// the command. An error thrown from `run()` gets no usage, a `ValidationError` included (a `--verify` mismatch is not
+/// an argument mistake), and `fullMessage(for:)` would print the root command's usage for it.
+func cliFailureReport(_ error: Error, jsonOutput: Bool, showsUsage: Bool) -> (standardError: String, code: Int32) {
+    let code = cliErrorOutcome(error).code
+    if jsonOutput {
+        return (((try? errorJSONString(error)) ?? "{\"ok\":false,\"error\":\"failed to encode error\"}") + "\n", code)
+    }
+    if showsUsage, SMBCLI.exitCode(for: error) == .validationFailure {
+        let message = SMBCLI.fullMessage(for: error)
+        return (message.hasSuffix("\n") ? message : message + "\n", code)
+    }
+    return (cliErrorText(error), code)
+}
+
+/// The text `smbcli` writes to stderr for a failure when `--json` is not given and no usage is shown.
 func cliErrorText(_ error: Error) -> String {
     if case let SMBError.recursiveOperationIncomplete(failures) = error {
         return "Error: recursive operation incomplete\n" + failures.map { "\($0.path): \($0.message)\n" }.joined()

@@ -15,8 +15,8 @@ lint-from-done の監査 (2026-12-05。forge Minimum+) の発見。3 体が同�
 
 - `no_fire_and_forget_session_close`: 注記「現存箇所はissues/040で追跡し、解消後にseverityをerrorへ上げる」、`severity: warning`。
 - `no_cancellable_cleanup_close`: 注記「現存箇所はissues/041で追跡し、解消後にseverityをerrorへ上げる」、`severity: warning`。
-- CI の strict lint は warning も落とすので、今も違反は CI で止まる。warning と error で変わるのは build tool plugin の側。手元の `swift build` で止まるかどうか ([238](238-chore-no-local-entry-for-ci-strict-swiftlint.md)) と、依存する側の build。2 本の rule には `included` が無く、SMBee の target の plugin は依存する側 (obaket) の build でも走るので、error にすると、Sources に違反が入ったときに obaket の build も落ちる ([233](233-chore-dependency-audit-low-findings-and-rejections.md) の記録 1)。今の Sources の違反は、どちらの形も 0 件。
-- done/040 と done/041 に決着の節は無く、severity を上げるかどうかは issue に記録されていない。[done/042](done/042-ci-swiftlint-does-not-lint-test-target.md) の受け入れ条件に「warning運用中custom ruleをerrorへ段階的に昇格する」がある。
+- CI の strict lint は warning も落とすので、今も違反は CI で止まる。warning と error で変わるのは build tool plugin の側。手元の `swift build` で止まるかどうか ([238](../238-chore-no-local-entry-for-ci-strict-swiftlint.md)) と、依存する側の build。2 本の rule には `included` が無く、SMBee の target の plugin は依存する側 (obaket) の build でも走るので、error にすると、Sources に違反が入ったときに obaket の build も落ちる ([233](../233-chore-dependency-audit-low-findings-and-rejections.md) の記録 1)。今の Sources の違反は、どちらの形も 0 件。
+- done/040 と done/041 に決着の節は無く、severity を上げるかどうかは issue に記録されていない。[done/042](042-ci-swiftlint-does-not-lint-test-target.md) の受け入れ条件に「warning運用中custom ruleをerrorへ段階的に昇格する」がある。
 
 ### 2. 正規表現の取りこぼし
 
@@ -29,13 +29,13 @@ lint-from-done の監査 (2026-12-05。forge Minimum+) の発見。3 体が同�
 ### 発火条件
 
 - Tests の 20 件: テストが終わった後に後片付けの Task が残り、次のテストやプロセスの終了と重なる。flaky が起きた記録は見つかっていない (未確認リスク)。
-- 取りこぼし: 後片付けの CLOSE を `try? await self.close(treeId:…)` や `try? await closeCreatedHandle(…)` で書いたとき。呼び出し元が cancel 済みだと CLOSE が送られず、サーバに handle が残る ([done/041](done/041-leak-direct-cancellable-close-remains-after-cleanup-helper-migration.md) と同じ不具合)。lint は当たらない。
+- 取りこぼし: 後片付けの CLOSE を `try? await self.close(treeId:…)` や `try? await closeCreatedHandle(…)` で書いたとき。呼び出し元が cancel 済みだと CLOSE が送られず、サーバに handle が残る ([done/041](041-leak-direct-cancellable-close-remains-after-cleanup-helper-migration.md) と同じ不具合)。lint は当たらない。
 
 ## 対応方針
 
 順序を守る ([239](239-test-swiftlint-custom-rules-have-no-fixture-tests.md) の fixture の検査が先)。
 
-1. Tests の 20 件 (と E2E の 2 件) の後片付けの形を決める。同じ 2 つのファイルを [218](218-test-hang-guard-implemented-five-ways-with-one-self-check.md) も触るが、218 は hang guard の話で、この後片付けは扱っていない。案は、async の `tearDown` で待つ形に直すか、rule の `included` を Sources に絞るか。`override func tearDown() async throws` が Linux (swift-corelibs-xctest) で動くかは CI で確かめる。
+1. Tests の 20 件 (と E2E の 2 件) の後片付けの形を決める。同じ 2 つのファイルを [218](../218-test-hang-guard-implemented-five-ways-with-one-self-check.md) も触るが、218 は hang guard の話で、この後片付けは扱っていない。案は、async の `tearDown` で待つ形に直すか、rule の `included` を Sources に絞るか。`override func tearDown() async throws` が Linux (swift-corelibs-xctest) で動くかは CI で確かめる。
 2. regex を広げる。監査の案は `defer\s*\{\s*Task(?:\.detached)?\s*\{[^}]*\.close\w*\(` と `try\?\s+await\s+(?:[\w.]+\.)?close\w*\(treeId:`。どちらもまだ取りこぼす。1 本目は `defer {` の直後に `Task` が来る形だけで、上の 7 件に当たらない。2 本目は、`session` と `.close` の間の改行、`do { try await close(…) } catch {}` で失敗を捨てる形、wrapper の closure の中の呼び出しに当たらない。字句の rule で閉じられる範囲を fixture で決め、残る形は「検出しない形」として rule の注記に書く。広げた後に今の木で当たる行を全部読む (`bestEffortClose` は大文字の C で、中も `try?` でないので当たらない)。
 3. 注記を今の状態に直す (040・041 の追跡の行と、`self.close` を対象外とする行)。severity を error に上げるかは、依存する側の build への影響 (上の 1) を踏まえて決める。rule に `included` を足して Sources / Tests に絞るかも同時に決める。
 
@@ -48,7 +48,7 @@ lint-from-done の監査 (2026-12-05。forge Minimum+) の発見。3 体が同�
 - `.swiftlint.yml` (`no_fire_and_forget_session_close`・`no_cancellable_cleanup_close`)
 - `Sources/SMBee/SMBClient.swift` (`SMBSession.close(treeId:fileId:)`・`closeCreatedHandle`・`bestEffortClose`)
 - `Tests/SMBeeTests/SMBWireDiagnosticsTests.swift`、`Tests/SMBeeTests/SMBUnsentRequestActivationTests.swift`
-- [done/040](done/040-leak-batch-cli-session-close-is-fire-and-forget.md)、[done/041](done/041-leak-direct-cancellable-close-remains-after-cleanup-helper-migration.md)
+- [done/040](040-leak-batch-cli-session-close-is-fire-and-forget.md)、[done/041](041-leak-direct-cancellable-close-remains-after-cleanup-helper-migration.md)
 
 ## 進捗
 

@@ -13,8 +13,8 @@ lint-from-done の監査 (2026-12-05。forge Minimum+。swift-language-expert・
 | 統合の出力 | 行き先 |
 |---|---|
 | medium-1 strict lint の入口 | [238](238-chore-no-local-entry-for-ci-strict-swiftlint.md) |
-| medium-2 custom rule の fixture | [239](239-test-swiftlint-custom-rules-have-no-fixture-tests.md) |
-| low-1 と medium-5、意見が割れた点 1 | [240](240-chore-cleanup-close-lint-rules-stuck-at-warning-with-stale-notes.md) |
+| medium-2 custom rule の fixture | [239](done/239-test-swiftlint-custom-rules-have-no-fixture-tests.md) |
+| low-1 と medium-5、意見が割れた点 1 | [240](done/240-chore-cleanup-close-lint-rules-stuck-at-warning-with-stale-notes.md) |
 | medium-3、low-12 | 記録 1 |
 | medium-4 | 記録 2 |
 | low-2 | 記録 3 |
@@ -38,7 +38,7 @@ lint-from-done の監査 (2026-12-05。forge Minimum+。swift-language-expert・
 - 数え方: `grep -rn '(UUID()' Sources Tests` から `\(UUID()` を除くと 7 行。文字列の中にあるのはこの 2 行 (残りは引数として渡している正しい呼び出し)。
 - 発火条件: 同じ一時 dir の親で 2 つの test の process が同時に走ると、同じ名前の fixture を互いに書き換える・消す。
 - 149 を直す commit で一緒に直す。149 の方針 3 が、同じ形の grep と lint の検討を既に挙げている。
-- lint の案: 文字列の中の `(名前()` を拾う custom rule (`match_kinds: [string]`)。149 の方針 3 には、反証レビューが試した regex が 16 件中 15 件の誤検出だった (文字列の境界をまたぐ) という記録がある。`match_kinds: [string]` でその誤検出が消えるか、SwiftLint 0.65 で補間の中をどう扱うかは未実測。[239](239-test-swiftlint-custom-rules-have-no-fixture-tests.md) の検査を入れてから試す。
+- lint の案: 文字列の中の `(名前()` を拾う custom rule (`match_kinds: [string]`)。149 の方針 3 には、反証レビューが試した regex が 16 件中 15 件の誤検出だった (文字列の境界をまたぐ) という記録がある。`match_kinds: [string]` でその誤検出が消えるか、SwiftLint 0.65 で補間の中をどう扱うかは未実測。[239](done/239-test-swiftlint-custom-rules-have-no-fixture-tests.md) の検査を入れてから試す。
 - 根の案 (監査の追加の指摘): Tests は一時 dir を `temporaryDirectory` + `UUID()` で手で組んでいる。作って片付ける helper を `SMBeeTestCase` に 1 つ置けば、書き損じと片付け漏れが起きにくくなる。件数は数えていない。
 
 ### 2. build tool plugin が製品の target に付いているので、error の rule を足すと依存する側の build も止まる
@@ -82,7 +82,7 @@ lint-from-done の監査 (2026-12-05。forge Minimum+。swift-language-expert・
 ### 9. `replaceItemAt` の直接の呼び出しを禁じる rule ([done/034](done/034-linux-overwrite-replacement-can-delete-good-destination-first.md))
 
 - 案: custom rule `no_direct_replace_item_at` (regex `\breplaceItemAt\(`、Sources だけ、`SMBLocalTransferHelpers.swift` を除く)。今の当たりは helper の中の 1 か所だけ (監査の報告)。Linux でだけ壊れる形で、macOS の unit は緑のままなので、費用に見合う。
-- 149 を直すとき、[239](239-test-swiftlint-custom-rules-have-no-fixture-tests.md) の検査の後に入れる。
+- 149 を直すとき、[239](done/239-test-swiftlint-custom-rules-have-no-fixture-tests.md) の検査の後に入れる。
 
 ### 10. ファイルごとのカバレッジの下限が名前で固定され、分割した先のファイルに下限が無い
 
@@ -123,5 +123,6 @@ lint-from-done の監査 (2026-12-05。forge Minimum+。swift-language-expert・
 
 - [x] 記録を残す
 - 149 で継続 (2026-12-07): 記録 1 の Tests の `outside-(UUID…)` は 162 の commit (「fix(smbcli): mput は -r が無くても…」) で既に補間に直っていた。149 は残りの Tests 2 か所 (assert の文) を直し、文字列の中の `(識別子)` を拾う lint は見送った (理由と再提起の条件は done/149)。記録 1 の根の案 (一時 dir を作って片付ける helper) と、記録 9 の `no_direct_replace_item_at` は手つかずのまま残る
-- 記録 9 (2026-12-09): custom rule `no_direct_replace_item_at` を足した (`\breplaceItemAt\(`、Sources だけ、`SMBLocalTransferHelpers.swift` を除く、コメントと文字列は除く、error)。今の木の当たりは 0 件。[239](239-test-swiftlint-custom-rules-have-no-fixture-tests.md) の fixture に当たる行・当たらない行 (除外のファイル・Tests・コメント) を足し、regex を壊す変異と excluded を外す変異の両方で検査が赤になった。
+- 記録 9 (2026-12-09): custom rule `no_direct_replace_item_at` を足した (`\breplaceItemAt\(`、Sources だけ、`SMBLocalTransferHelpers.swift` を除く、コメントと文字列は除く、error)。今の木の当たりは 0 件。[239](done/239-test-swiftlint-custom-rules-have-no-fixture-tests.md) の fixture に当たる行・当たらない行 (除外のファイル・Tests・コメント) を足し、regex を壊す変異と excluded を外す変異の両方で検査が赤になった。
 - 238・239・240 の対応は各 issue に書いた。この issue に残るのは、記録 1 の根の案 (一時 dir の helper)、記録 11 (done の本文の状態行。ユーザー判断)、記録 12 (NTLM の大文字化。実測待ち)
+- 2026-12-09: 239・240 で解消 (done)。記録 1 の根の案・記録 11・記録 12 で継続。

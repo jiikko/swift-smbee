@@ -7,7 +7,7 @@
 `.swiftlint.yml` の `custom_rules` は 7 本あり、どれも過去の不具合の再発を正規表現で止めるためのもの。この正規表現が「止めたい形に当たり、正しい形に当たらない」ことを確かめるテストが 1 本も無い。
 正規表現や `included` を書き換えて rule が何にも当たらなくなっても、strict lint は緑のまま通る。
 
-[done/042](done/042-ci-swiftlint-does-not-lint-test-target.md) の対応方針 4 (custom rule 用の positive / negative の fixture のテストを script にする) と、「リグレッションテスト / CI受け入れ条件」の節の「`no_fire_and_forget_session_close` と `no_cancellable_cleanup_close` の positive / negative の fixture が期待どおり判定される」に当たるものが、今の木に無い (042 に進捗・決着の節は無く、見送ったという記述も無い)。
+[done/042](042-ci-swiftlint-does-not-lint-test-target.md) の対応方針 4 (custom rule 用の positive / negative の fixture のテストを script にする) と、「リグレッションテスト / CI受け入れ条件」の節の「`no_fire_and_forget_session_close` と `no_cancellable_cleanup_close` の positive / negative の fixture が期待どおり判定される」に当たるものが、今の木に無い (042 に進捗・決着の節は無く、見送ったという記述も無い)。
 
 lint-from-done の監査 (2026-12-05。forge Minimum+) の発見。2 体が同じ指摘を出した。
 
@@ -47,13 +47,13 @@ custom rule の `regex`・`included`・`excluded` を書き換えたとき、Swi
 2. fixture 用に `.swiftlint.yml` を分けるなら、`custom_rules` を 2 か所に書かない形 (`parent_config` など) にできるか。2 か所に書くと、検査するのは写しの方になる。
 3. fixture の Swift のファイルが、build・strict lint・analyzer・`scripts/check-test-discovery.sh` などの他の検査に拾われないか。
 
-順序: rule を足す・正規表現を広げる・warning を error に上げる変更 ([240](240-chore-cleanup-close-lint-rules-stuck-at-warning-with-stale-notes.md) と [241](241-chore-lint-from-done-audit-low-findings-and-rejections.md) の候補) は、この検査を入れてから行う。
+順序: rule を足す・正規表現を広げる・warning を error に上げる変更 ([240](240-chore-cleanup-close-lint-rules-stuck-at-warning-with-stale-notes.md) と [241](../241-chore-lint-from-done-audit-low-findings-and-rejections.md) の候補) は、この検査を入れてから行う。
 
 ## 関連ファイル
 
 - `.swiftlint.yml` (`custom_rules`)
 - `bin/ci/`、`.github/workflows/test.yml`
-- [done/042](done/042-ci-swiftlint-does-not-lint-test-target.md)
+- [done/042](042-ci-swiftlint-does-not-lint-test-target.md)
 
 ## 進捗
 

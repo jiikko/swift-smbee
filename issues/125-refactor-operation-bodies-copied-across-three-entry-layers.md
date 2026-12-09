@@ -54,3 +54,4 @@
 - 123 は 2026-12-05 に解消した。one-shot の LIST の本体は `SMBClient.enumerateDirectory` の 1 か所になった (本体を集約するときの起点)
 - [ ] 入口の一致のテスト
 - [ ] 集約 (挙動を変えない commit)
+- [ ] 204 から移した (2026-12-09): one-shot の download と `smbcli cat` は `onChunk` の中でローカルへ同期に書く。入口を寄せるときに `SMBLocalFileIO.run` (upload の source・download の sink・再開の照合が使う) へ載せる

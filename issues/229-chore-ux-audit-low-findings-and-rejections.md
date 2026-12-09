@@ -65,7 +65,7 @@ ux 監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture-re
 ### 8. --operation-timeout が、--verify の各段でそれぞれ満額の上限を取る
 
 - 該当: `TransportOptions.withOperationDeadline` を、転送・`statForVerify`・`remoteHashForVerify` が別々に呼ぶ (監査の 1 体の報告)。help の「Overall」と合わない
-- [203](203-perf-smbcli-verify-and-parent-creation-repeat-connections-and-creates.md) (照合を同じ session で行う) の作業のときに、期限を 1 つにするか help を直すかを決める
+- [203](done/203-perf-smbcli-verify-and-parent-creation-repeat-connections-and-creates.md) (照合を同じ session で行う) の作業のときに、期限を 1 つにするか help を直すかを決める
 
 ### 9. help の小さな食い違い
 
@@ -87,6 +87,7 @@ ux 監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture-re
 ## 進捗
 
 - 2026-12-05: [161](done/161-bug-smbcli-shares-drops-url-password.md) で解消 (smbcli shares は URL の password を使うようになった)。この issue は継続
+- 2026-12-09: [203](done/203-perf-smbcli-verify-and-parent-creation-repeat-connections-and-creates.md) は done。照合を 1 本の session に載せたが、`--operation-timeout` は 1 ファイルの照合ごとに掛かるままで、8 の「期限を 1 つにするか help を直すか」は決めていない。この issue は継続
 
 - [x] 記録 (2026-12-05)
 - 重なる候補のうち、1 ファイルの `--dry-run` は 156、share の root の再帰の削除は 157 で解消 (2026-12-05)

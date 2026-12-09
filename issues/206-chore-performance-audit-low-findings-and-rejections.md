@@ -12,8 +12,8 @@ performance 監査 (forge Minimum+。2026-12-05。調査 3 体 + 相互の反証
 | 統合の項 | 行き先 |
 |---|---|
 | medium: CREATE の応答を捨てて QUERY_INFO を打ち直す / fake の builder の重複、low: 一致を固定する E2E が無い・CLOSE の POSTQUERY_ATTRIB | [202](202-perf-create-response-attributes-discarded-then-requeried.md) |
-| medium: --verify と --create-dirs の再接続 / mput の親の作成 / one-shot の差し込み口が static だけ、low: 空の catch | [203](203-perf-smbcli-verify-and-parent-creation-repeat-connections-and-creates.md) |
-| medium: upload の再開の直列の READ / client 側の copy / callback を executor の上で走らせる扱い | [204](204-perf-resume-validation-and-client-side-copy-read-serially.md) |
+| medium: --verify と --create-dirs の再接続 / mput の親の作成 / one-shot の差し込み口が static だけ、low: 空の catch | [203](done/203-perf-smbcli-verify-and-parent-creation-repeat-connections-and-creates.md) |
+| medium: upload の再開の直列の READ / client 側の copy / callback を executor の上で走らせる扱い | [204](done/204-perf-resume-validation-and-client-side-copy-read-serially.md) |
 | medium: SMBByteReader の配列の確保 (反証で重さを下げた)、low: decode の写し・受信の予約・readAll の予約 | [205](205-perf-decode-path-allocates-and-copies-per-field.md) |
 | low: network の step の終了コード | 既にある [196](196-bug-performance-network-step-swallows-swift-test-exit-status.md) (205 の方針 1 が前提として指す) |
 | medium: directoryEntry の全件の保持と doc の食い違い | 下の記録 1 |
@@ -84,7 +84,7 @@ performance 監査 (forge Minimum+。2026-12-05。調査 3 体 + 相互の反証
    [done/097](done/097-perf-samba-real-transfer-measurement.md) が 10% 以上と判定した単独の候補は、frame の header の分割の送信 (TCP_NODELAY の A/B で見つけた) と CCM だけ。再提起には所要の 10% 以上の実測が要る。
    061 が名指ししているのは packet の正規化の写しと write の packet の組み立てで、署名の検証の写しは名指ししていない (同じ決定の範囲と読んで外した)。
    `sign` を inout にする案も、呼び出し元が参照を持ったままなら写しは消えない
-2. **SHA256Accumulator を単独の候補にする・actor を lock つきの class に替える** — SHA-256 の計算に比べて小さい。`Data(chunk)` の写しを外すだけを [203](203-perf-smbcli-verify-and-parent-creation-repeat-connections-and-creates.md) に付けた。
+2. **SHA256Accumulator を単独の候補にする・actor を lock つきの class に替える** — SHA-256 の計算に比べて小さい。`Data(chunk)` の写しを外すだけを [203](done/203-perf-smbcli-verify-and-parent-creation-repeat-connections-and-creates.md) に付けた。
    actor の置き換えは、Linux の toolchain での `Mutex` の対応が未確認
 3. **既に決めた・扱っている項**: `createForMetadata`・`deleteNonRecursive` のディレクトリでの 2 往復 / `directoryEntry` の全件の列挙そのもの (doc の実測) / prefix の read の直列のループ / QUERY_DIRECTORY の 64 KiB のバッファ (done/017・179) /
    credit の待ちの先頭詰まり / 再帰の転送の再接続 (126) / `mput -r` のファイルごとの stat (140) / CREATE + READ + CLOSE の compound ([067](067-perf-partial-read-api-for-thumbnails.md)) /

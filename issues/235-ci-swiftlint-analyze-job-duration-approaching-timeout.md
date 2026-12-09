@@ -86,5 +86,9 @@ ci の監査 (2026-12-05。forge Minimum+。3 体 + クロスレビュー) の�
 - [x] push の後の run で確かめた (2026-12-09、run 48241925029、3b2bcec): 違反は 0 件のまま、`Apple Swift version` は 208,152 行 → 0 行 (job のログは約 1,300 行)。**所要は縮まなかった**: job は 29.0 分 (06:16:08〜06:45:09)。build 4 分 12 秒、`Collecting` は 4 分 37 秒 → 1 分 39 秒に縮んだが、`Analyzing` が 19 分 26 秒 → 22 分 07 秒に伸び、analyze の全体は約 24 分で前と同じ。1 run なので揺れ (同じ設定の run で 15〜26 分) と区別できないが、所要の原因が -v だという仮説は支えられなかった。
   - 手元の A/B の差 (15 分たっても 16 ファイル対 184 秒) は CI で再現しなかった。手元の -v ありの run で何が遅かったかは調べていない (同じ時刻に SourceKitService が 1 つ常駐していた以外、条件の違いを控えていない)。
   - 変更は戻さずに残した: ログを読める大きさにする効果があり、検出は変わらない。コメントから所要の主張を外した。
+- [x] 遅いファイルの所要が何で決まるかを手元で測る (2026-12-09、ユーザーが「遅いファイルを先に測る」を選んだ。この Mac・14 コア・CommandLineTools の Swift・製品の target だけ (58 ファイル) の `swift build -v` のログから `-v` を外して渡した。手順は `bin/ci/lint-analyze` と同じ plugin の `analyze`):
+  - 規則を分けた所要 (壁時計。build を除く): 両方 201 秒・`--only-rule unused_import` 144 秒・`--only-rule unused_declaration` 39 秒。**所要の約 4 分の 3 は unused_import**。unused_declaration は違反 190 件 (テストの target が無いので出る。前回と同じ数) を出しても速い
+  - ファイルごとの所要は**手元では取れなかった**: plugin を通した出力は 4 回のまとまり (344・221・159・62 行) で届き、`Analyzing` の行の時刻の差はファイルの所要を表さない (遅く見えたのは、まとまりの直前の行のファイル。規則で変わる)。CI のログの時刻の差 (SMBClient.swift 93 秒など) も同じ理由でファイルの所要と読めるかは未確認。ファイルの大きさとの比例は判定できない
+  - 次に測るなら: unused_import だけを外した CI の run で job の所要を取る (規則の分け方が CI でも同じ比なら、unused_import を別の job にする・頻度を下げる案が候補になる)。unused_import を外すと、191 のような余計な import が push の後に分からなくなる (issue 191 の `SMBConnectFailure.swift` の実例) ので、外すなら代わりの検査を決めてから
 - [ ] 所要の対策は未定 (ユーザー判断)。次に測るなら、遅いファイル (SMBClient.swift・SMBUnsentRequestActivationTests・SMBWireDiagnosticsTests) の 1 ファイルあたりの時間が何で決まるか (SourceKit の要求の数か、ファイルの大きさか) を、手元の製品の target の analyze で分けて測る。案 c (timeout を延ばす) は 29.0 分の run が続く今、赤の手前にいる事実は変わらない
 - [ ] 所要の見張り (job summary に所要を書く) は、対策と一緒に決める

@@ -12,13 +12,22 @@
 - 直近 30 本の Test の run (`gh run list --workflow Test --limit 30`、2026-12-09) の失敗は 4 本。どの test で落ちたかは 3a89d23 の 1 本しか読んでいない
 - 同じ run の他の job (macOS の build-test・Linux) では、このテストは通った
 
+- このテストはすぐ `task.cancel()` を呼ぶので、たいていは task が始まる前に取り消され、`connect` の先頭の `Task.checkCancellation()` で投げて接続を作らない。下の窓に入るのは task が先頭の検査を越えた後に取り消しが届いたときだけで、緑の run は取り消しの経路をほとんど通っていない
+- テストは 8.9 秒かかった (待ちは 5 秒)。差の約 3.9 秒は説明できていない
+
 ## 仮説 (未確認)
 
-`NWConnectionTransport.connect` (`Sources/SMBee/NWConnectionTransport.swift`) は、先頭の `Task.checkCancellation()` の後、`withTaskCancellationHandler` の `onCancel` で `connection.cancel()` を呼ぶ。取り消しが `stateUpdateHandler` を付けて `connection.start(queue:)` を呼ぶより前に届くと、start の前に cancel された接続が `.cancelled` の状態の知らせを出さないなら、continuation が resume されず待ちが残る。TSan で遅くなると、`task.cancel()` がこの窓に入りやすい。NWConnection が start の前の cancel で何を知らせるかは測っていない。
+`NWConnectionTransport.connect` (`Sources/SMBee/NWConnectionTransport.swift`) の先頭の `Task.checkCancellation()` から `withTaskCancellationHandler` に入るまでに取り消しが届くと、`onCancel` が本体より先に同期で走り、`connection.cancel()` が `stateUpdateHandler` を付けて `connection.start(queue:)` を呼ぶより前になる (本体の途中に届けば、`onCancel` は別の thread で本体と並んで走る)。start の前に cancel された接続が `.cancelled` を知らせなければ、continuation が resume されず待ちが残る。
+
+[013](013-linux-ci-intermittent-hang.md) が同じ競合を調べ、production の候補を `NWConnectionTransport.connect` だけと書いている。013 は macOS 27.0.1 で cancel → handler を付ける → start の順を 1 回測り、`.cancelled` が届いた。job `macos-tsan` の runner は `macos-26` (`.github/workflows/test.yml`) で、そこでは測っていない。残る問いは 2 つで、どちらかは分かっていない: macOS 26 で `.cancelled` が届かない (待ちが残る) か、TSan の下で `.cancelled` が遅れて届いた (5 秒を超えた後に届いた) か。
 
 ## 対応方針
 
 1. 先に観測する: 失敗した 4 本の run の log を読み、同じテストかを数える (`gh run view <id> --log-failed`)
-2. 窓を作るテストを書いて確かめる: `connectionFactory` を差し替えて、`install` の後・`start` の前に取り消しを入れ、待ちが残るかを見る (macOS だけ。Network.framework)
-3. 残るなら、`onCancel` が start の前に来た場合も continuation を resume する形にする (取り消しの印を `NWContinuationResumer` 側に持たせ、handler を付けた直後に見る)
+2. 窓を作るテストを書いて確かめる: `connectionFactory` を差し替え、factory の中で task を取り消す (factory は `connectionSlot.install` の前に呼ばれる。そこで取り消すと、上の窓に入る)。macOS 26 で待ちが残るかを見る (Network.framework なので macOS だけ)
+3. 残るなら、取り消しの印を `withTaskCancellationHandler` より前に作り (`NWContinuationResumer` は continuation の本体の中で作るので、今の位置では `onCancel` から届かない)、handler を付けた後・start の前に印を見て、取り消し済みなら start を呼ばずに resume する。取り消しを OS が無視した接続に start を呼ぶと、サーバへの接続の試みが残る
 4. wire は変わらないが transport の変更なので、直したら `make test` と container の E2E を回す
+
+## 反証レビュー (2026-12-09、opus の read-only サブエージェント 1 体)
+
+反映した: 013 の実測を引いていなかった (P1)、窓の始まりと方針 2・3 の書き方 (P2)、テストが取り消しの経路をほとんど通らないこと・8.9 秒の説明 (P3)。崩せなかった主張: このテストを扱う issue は他に無い (148 は `stateUpdateHandler` の `.waiting` の扱いで別の問題)。

@@ -357,6 +357,7 @@ c02a08e の CI で止まった `testWithTreeHasFiniteHardDeadlineWhenRequestTime
   ほかのテストの部品は全部、lock の中の確認か、取り消しを覚えておく旗で閉じていた。
   production で候補になったのは `NWConnectionTransport.connect` だけで、`start()` の前に `cancel()` が来たとき、後から付けた `stateUpdateHandler` に
   `.cancelled` が届くかは Network.framework 次第になる。macOS 27.0.1 で `cancel()` → ハンドラを付ける → `start()` を 1 回測り、`.cancelled` が届いた（ほかの OS バージョンは未実測）
+  - 2026-12-09: macos-tsan (`macos-26`) でこの connect の取り消しのテストが 5 秒の待ちを超えた。[256](256-test-nwconnection-connect-cancellation-times-out-under-tsan.md) で継続
 
 ### 同じ run で出た別の赤: following の記録を ack の前に数えていた
 

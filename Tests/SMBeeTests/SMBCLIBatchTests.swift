@@ -338,7 +338,7 @@ final class SMBCLIBatchTests: SMBeeTestCase {
             "--recursive",
             "--no-overwrite",
             "--progress",
-            "--resume",
+            "--skip-existing",
             "--verify",
             "size",
             "--create-dirs",
@@ -354,7 +354,7 @@ final class SMBCLIBatchTests: SMBeeTestCase {
         XCTAssertTrue(get.noOverwrite)
         XCTAssertFalse(try get.replacesExisting)
         XCTAssertTrue(get.progress)
-        XCTAssertTrue(get.resume)
+        XCTAssertTrue(get.skipExisting)
         XCTAssertEqual(get.verify, .size)
         XCTAssertTrue(get.createDirs)
         XCTAssertTrue(get.json)
@@ -367,7 +367,7 @@ final class SMBCLIBatchTests: SMBeeTestCase {
             "--recursive",
             "--no-overwrite",
             "--progress",
-            "--resume",
+            "--skip-existing",
             "--verify",
             "size",
             "--create-dirs",
@@ -383,7 +383,7 @@ final class SMBCLIBatchTests: SMBeeTestCase {
         XCTAssertTrue(put.noOverwrite)
         XCTAssertFalse(try put.replacesExisting)
         XCTAssertTrue(put.progress)
-        XCTAssertTrue(put.resume)
+        XCTAssertTrue(put.skipExisting)
         XCTAssertEqual(put.verify, .size)
         XCTAssertTrue(put.createDirs)
         XCTAssertTrue(put.json)

@@ -33,7 +33,7 @@ Linux で、permission を絞ったファイル (例: 0600) や所有者が自�
 
 - Linux の枝の結果 (mode がどう変わるか) を実行で確かめていない。
 - Darwin の `replaceItemAt` が permission・所有者・xattr のどれを残すかを実測していない (文書による理解)。
-- Linux で Foundation の `replaceItemAt` を使っていない理由は `smbReplaceItem` の doc コメントにある (swift-corelibs-foundation の実装が、throw するか・置き換えずに戻るかで安定しない)。[done/034](done/034-linux-overwrite-replacement-can-delete-good-destination-first.md) は退避してから置く順序を決めた issue。
+- Linux で Foundation の `replaceItemAt` を使っていない理由は `smbReplaceItem` の doc コメントにある (swift-corelibs-foundation の実装が、throw するか・置き換えずに戻るかで安定しない)。[done/034](034-linux-overwrite-replacement-can-delete-good-destination-first.md) は退避してから置く順序を決めた issue。
 
 ## 対応方針
 
@@ -47,12 +47,12 @@ Linux で、permission を絞ったファイル (例: 0600) や所有者が自�
 
 クロスレビューは a を推した (b は macOS の動作を安全でない向きに変える)。
 
-テスト: `smbReplaceItem` の `#else` の枝は macOS では compile されず、差し替えの口も無い。置き換えの方針 (何を写すか) を OS に依らない関数に切り出して両方の OS で unit にするか、Linux の CI の unit で実際に通ることを確かめる。[149](done/149-bug-linux-replace-item-backup-name-is-fixed-literal.md) が同じ関数の同じ枝を直すので、同じ変更で扱う。
+テスト: `smbReplaceItem` の `#else` の枝は macOS では compile されず、差し替えの口も無い。置き換えの方針 (何を写すか) を OS に依らない関数に切り出して両方の OS で unit にするか、Linux の CI の unit で実際に通ることを確かめる。[149](149-bug-linux-replace-item-backup-name-is-fixed-literal.md) が同じ関数の同じ枝を直すので、同じ変更で扱う。
 
 ## 関連ファイル
 
 - `Sources/SMBee/SMBLocalTransferHelpers.swift` (`smbReplaceItem`・`makeSMBDownloadTemporaryFile`)
-- [149](done/149-bug-linux-replace-item-backup-name-is-fixed-literal.md)、[done/034](done/034-linux-overwrite-replacement-can-delete-good-destination-first.md)
+- [149](149-bug-linux-replace-item-backup-name-is-fixed-literal.md)、[done/034](034-linux-overwrite-replacement-can-delete-good-destination-first.md)
 
 ## 決定 (2026-12-09)
 
@@ -94,4 +94,5 @@ Linux で、permission を絞ったファイル (例: 0600) や所有者が自�
   - container で `swift test --skip SMBeeE2ETests`: 1152 本、失敗 0 (直した後で回した)。macOS で製品の target を `swift build`: 成功。
   - E2E smoke は回していない。変えたのは手元のファイルの置き換えで、SMB の wire は変えていない。
   - push の後の CI (9ac7f59、run 48213106407) で、SwiftLint (strict) が足したテスト 2 本の `multiple_closures_with_trailing_closure` で落ちた (E2E・Performance・Issues は success)。手元の container の lint は build plugin で strict でなかった。`moveItem:` をラベルつきで渡して直し、CI と同じ `swiftlint lint --strict` を container で回して 0 件を確かめた。
+  - `bin/ci/verify-agent-push 3cac783…` rc=0 (2026-12-09): Test・E2E・Performance・Issues がすべて success。Performance の run は https://github.com/jiikko/swift-smbee/actions/runs/48216900455
 - 149 で継続 (2026-12-07): 149 は backup の名前だけを直し (`smbReplacementBackupURL(for:)`)、置き換えで写す mode・所有者は変えていない。「149 と一緒に直す」は、149 が先に閉じたので、この issue だけで直す

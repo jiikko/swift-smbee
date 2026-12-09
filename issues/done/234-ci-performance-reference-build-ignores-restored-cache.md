@@ -50,16 +50,16 @@ A で SHA の一致を見るには復元した key が要る。今の `actions/c
 2. `reference_skip_build=true` にしてよいのは SHA が完全に一致するときだけ (`docs/performance-resource-baseline.md` の規則)。それ以外は build を走らせ、cache は差分 build の入力として使う。
 3. `.build` の中に前の run の `resource-performance.log`・jsonl が残って計測に混ざらないこと。今の実装では pair 1 が `RESOURCE_APPEND_LOG=false` で log を空にし、jsonl は上書きされる (反証レビューが実装で確かめた)。current も今すでに前の run の `.build` を復元しているので、新しく生まれる経路ではない。変更の後も同じかだけ見る。
 4. `PERF_BUILD_CACHE exact_hit` の意味が変わるなら、docs と `bin/ci/test-performance-scripts` の検査を同じ変更で直す。
-5. pair 1 の process の値 (`/usr/bin/time -v` の elapsed・max_rss) は、今も current (差分 build) と reference (ゼロから) で build の量が違うまま記録されている。gate はこの値を使わない (`compare-resource-performance` は `type == "summary"` の行だけを読む。表示だけ) が、reference だけ build を省くと差の向きが逆になる。build を測定の前の別の step に出す形を同時に検討する ([237](237-chore-ci-audit-low-findings-and-rejections.md) の記録 6)。
+5. pair 1 の process の値 (`/usr/bin/time -v` の elapsed・max_rss) は、今も current (差分 build) と reference (ゼロから) で build の量が違うまま記録されている。gate はこの値を使わない (`compare-resource-performance` は `type == "summary"` の行だけを読む。表示だけ) が、reference だけ build を省くと差の向きが逆になる。build を測定の前の別の step に出す形を同時に検討する ([237](../237-chore-ci-audit-low-findings-and-rejections.md) の記録 6)。
 
-cache の entry の数 (push ごとに約 300 MB) はこの修正では減らない。[237](237-chore-ci-audit-low-findings-and-rejections.md) の記録 3 で別に扱う。
+cache の entry の数 (push ごとに約 300 MB) はこの修正では減らない。[237](../237-chore-ci-audit-low-findings-and-rejections.md) の記録 3 で別に扱う。
 
 ## 関連ファイル
 
 - `.github/workflows/performance.yml` (job `resource-performance` の step `Restore SwiftPM performance build`・`Prepare previous successful master`・`Alternating paired Release resource metrics`)
 - `bin/ci/run-resource-performance`、`bin/ci/test-performance-scripts`
 - `docs/performance-resource-baseline.md`
-- [done/085](done/085-retro-perf-ci-swiftpm-cache-2026-08-28.md) (この cache を入れたときの振り返り)
+- [done/085](085-retro-perf-ci-swiftpm-cache-2026-08-28.md) (この cache を入れたときの振り返り)
 
 ## 進捗
 

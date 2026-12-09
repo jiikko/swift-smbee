@@ -10,7 +10,7 @@ ci の監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture
 
 | 統合の出力 | 行き先 |
 |---|---|
-| medium-1 Performance の reference の build | [234](234-ci-performance-reference-build-ignores-restored-cache.md) |
+| medium-1 Performance の reference の build | [234](done/234-ci-performance-reference-build-ignores-restored-cache.md) |
 | medium-2 swiftlint-analyze の所要 | [235](235-ci-swiftlint-analyze-job-duration-approaching-timeout.md) |
 | low-4 schedule だけの workflow | [236](done/236-ci-schedule-only-workflows-never-run-on-their-own-change.md) |
 | low-1 | 記録 1 |
@@ -45,7 +45,7 @@ ci の監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture
 
 - 該当: `performance.yml` の step `Restore SwiftPM performance build` の `key`
 - 実測 (2026-12-05、`gh cache list`): entry は 23 件・7.19 GB で、全部が `performance-spm-` の key。上限は 10 GB で、超えた分は最後に使われた時刻の古い順に消える (7 日使われない entry も消える)。
-- 各 entry が読まれるのは、ふつうは次の push の前半一致の復元の 1 回 (PR・master の上の dispatch・同じ SHA の re-run からも読まれうる)。[234](234-ci-performance-reference-build-ignores-restored-cache.md) を直しても保存量と件数は変わらない (監査の 1 体は「234 で解消する」と書いたが、クロスレビューが訂正した)。
+- 各 entry が読まれるのは、ふつうは次の push の前半一致の復元の 1 回 (PR・master の上の dispatch・同じ SHA の re-run からも読まれうる)。[234](done/234-ci-performance-reference-build-ignores-restored-cache.md) を直しても保存量と件数は変わらない (監査の 1 体は「234 で解消する」と書いたが、クロスレビューが訂正した)。
 - 起票しない理由: 今は上限の中で、古い entry が消える動作で回っている。ほかに cache を使う workflow が無いので、押し出されて困る entry も無い。
 - 再提起の条件: E2E などに別の cache を足すとき (記録 1 の案)。そのときは key から SHA を外して `actions/cache/save` で保存する形か、`gh cache delete` の step (job に `actions: write` が要る) を一緒に検討する。
 
@@ -53,7 +53,7 @@ ci の監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture
 
 - 頻度 (監査の集計。1 体だけの発見でクロスレビューは無い): 2026-10-01〜12-05 の issues/ 以外に触れた push の範囲 93 のうち 23 が `Tests/` だけ。
 - 実測 (2026-12-05 の 2 push。run の作成〜終了): Performance は 27.9 分と 29.7 分、Test は 22.3 分と 21.0 分。push の後の待ちの最長は Performance で、Tests だけの push で外せば待ちが 6〜9 分縮む (監査の「待ちは analyzer が決めている」は実測と逆だった)。
-- 単独で起票しない理由: 性能のテストは共有のテストの部品 (`SMBeeTestCase` など) を使うので、ファイル名で絞ると部品を変えた push を取りこぼす。外すには記録 2 と同じ 3 か所 (`verify-agent-push`・`test-agent-verifiers`・docs) を揃える必要がある。待ちを縮める手は [234](234-ci-performance-reference-build-ignores-restored-cache.md) が先にある。
+- 単独で起票しない理由: 性能のテストは共有のテストの部品 (`SMBeeTestCase` など) を使うので、ファイル名で絞ると部品を変えた push を取りこぼす。外すには記録 2 と同じ 3 か所 (`verify-agent-push`・`test-agent-verifiers`・docs) を揃える必要がある。待ちを縮める手は [234](done/234-ci-performance-reference-build-ignores-restored-cache.md) が先にある。
 - 再提起の条件: 234 の後も Performance が待ちの最長で、Tests だけの push の待ちが作業を止めるとき。絞り方 (性能のテストが使うファイルの一覧を機械で出せるか) を先に決める。
 
 ### 5. 計測の container の起動ごとに `apt-get update` / `apt-get install time` が走る
@@ -67,7 +67,7 @@ ci の監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture
 
 - current は cache を復元した後の差分 build、reference はゼロからの build で、どちらも `/usr/bin/time -v swift test` の中で走る (run 47505375827 では 251.54 秒と 326.83 秒)。
 - gate はこの値を使わない (`compare-resource-performance` は `type == "summary"` の行だけを読み、process の行は読まない。反証レビューが実装で確かめた)。表示の誤解の余地だけが残る。
-- 単独では起票しない。[234](234-ci-performance-reference-build-ignores-restored-cache.md) の修正と一緒に、build を測定の前の別の step に出すかを決める。
+- 単独では起票しない。[234](done/234-ci-performance-reference-build-ignores-restored-cache.md) の修正と一緒に、build を測定の前の別の step に出すかを決める。
 
 ## 攻めたが見つからなかった範囲 (監査の報告)
 

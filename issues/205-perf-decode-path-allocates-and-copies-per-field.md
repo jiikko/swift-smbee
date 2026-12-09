@@ -74,6 +74,18 @@ performance 監査 (forge Minimum+。2026-12-05) の発見。**効果は全部�
   read_stream の throughput の中央値 630.9 → 640.9 MiB/s (+1.6%)、user CPU の中央値 491 → 485 ms (-1%)。別々に build した 2 つの間の揺れを見る対照の組は置いていないので、+1.6% が試作の効果かも分からない。どちらにしても 10% に遠い
 - [x] D の実測 (2026-12-09): `SMBReadAccumulator` に予約の口を足し、`readAll` で読む長さを予約する試作を、環境変数で切り替えて同じ binary で測った。192 MiB の全体の `read` (64 KiB の READ) で、read の間に増えた最大 RSS が
   予約なし 約 196 MiB (4 回とも 200256〜200280 KB) → 予約あり 約 128 MiB (4 回とも 130560〜130640 KB)。所要は測っていない
-  - **判断が要る (未着手)**: 予約の量は CREATE の応答の大きさ (サーバが返す値) で決まる。偽の大きな値で、データを送らずに巨大な確保 (確保の失敗は trap) をさせられる。今の伸ばし方は届いたデータの分しか確保しない。上限を置くなら、上限より大きい読みでは効果が消える。上限の値を決めてから入れる
+  - [x] 入れた (2026-12-10。commit「perf(read): 全体の read は読む長さを 256 MiB まで先に予約し、倍々の伸びの写しを省く」と「test(read): 予約の capacity の余裕を macOS の丸めに合わせ、上限の値をテストで固定する」)。
+    `SMBClient.readAll` が `SMBReadAccumulator(expectedLength:)` に読む長さを渡し、`min(長さ, SMBReadAccumulator.reservationLimit = 256 MiB)` を予約する。
+    上限の決め方は opus の反証レビューを通した (ユーザーの委任による判断):
+    - 64 MiB は採らない。Swift の `append(contentsOf:)` は `max(必要量, 2 × 今の capacity)` に伸びるので、64 MiB を超えると 128 → 256 MiB の伸びと写しが残り、測った 192 MiB の場合で効果が消える
+    - 1 GiB は採らない。iOS (extended virtual addressing の無いとき) で確保が通るかを確かめられない。上げるならそれを確かめてから (テストが 256 MiB をリテラルで固定している)
+    - 物理メモリの割合で決める案は、環境で値が変わりテストに注入口が要るのに、得られるものが固定の値と同じなので採らない。届いたデータで裏付けた分だけ予約する案は、最後の伸びの写しが残り山が下がらないので採らない
+    - 効果の数字は上の試作の測定 (192 MiB で 196 → 128 MiB)。入れた予約の量は試作と同じ (192 MiB < 上限) で、入れた後に測り直してはいない。所要は測っていない
+  - 敵対的レビュー (opus、2026-12-10) の結果: P1 1 件・P2 1 件・P3 1 件を採った。
+    - P1 (macOS の丸めで capacity の assert が赤になる) は script で実測して直した。Darwin では倍々に伸ばした配列も予約と同じ capacity になるので、read の capacity の assert が予約の有無を見分けるのは Linux だけ
+    - P3 (上限の値をテストが固定していない) は直した
+  - **未確認のリスク (P2)**: 偽の大きさを返すサーバに read を N 本並行させると、データを送らずに N × 256 MiB を予約させられる (触らない頁は多くが RSS にならず、仮想のアドレスを使う)。
+    仮想のアドレスか commit の数が尽きる環境 (Linux の `vm.overcommit_memory=2`、iOS) では確保の失敗が trap になりうる。再現していない。
+    再提起するなら、その環境で並行の read が trap する再現を添える。直す案は、予約を process 全体で合計の上限に収めるか、最初の chunk が届くまで予約しないこと (後者は並行の数を減らさない)
 - [ ] C: 実回線でしか出ないので、network の計測の job で比べる。[196](196-bug-performance-network-step-swallows-swift-test-exit-status.md) が先
 - [ ] reader の読みと開始位置の init (B を外したので、[146](146-chore-duplication-audit-low-findings-and-rejections.md) の codec の寄せと一緒にやるかを決める。性能の理由では直さない)

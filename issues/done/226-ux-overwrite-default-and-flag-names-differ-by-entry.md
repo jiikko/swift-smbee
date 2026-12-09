@@ -35,13 +35,13 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。3 体が一致した。利�
 | A. 省略時の向きは変えず、help と DocC に「省略すると上書きする」を書く。名前の向きを揃える flag を足す (`cp`・`mv` に `--no-replace`、`get`・`put` に `--replace` など) | 今の script はそのまま動く | flag が増える。向きの違いは残る (例: `get` は何も付けないと上書きし、`cp` は失敗する、のまま) |
 | B. 次の minor で `get`・`put`・download・upload の省略時を「上書きしない」にする | 4 つの操作の向きが揃う | 上書きを前提にした script と利用者のコードが、既にあるファイルで失敗するようになる (例: 毎晩同じ場所へ `get` する cron が、2 回目から失敗する) |
 
-どちらでも、ライブラリの `replaceIfExists` を `overwrite` に寄せるか (古い名前は deprecated で残す。`docs/api-stability.md`) を一緒に決める。163 の `--no-overwrite` の意味の差 ([140](../140-bug-smbcli-mput-no-overwrite-existence-check-diverges-from-library.md) の作業のときに伺う、としたもの) と同じ場で決めると、flag の名前を 1 回で揃えられる。
+どちらでも、ライブラリの `replaceIfExists` を `overwrite` に寄せるか (古い名前は deprecated で残す。`docs/api-stability.md`) を一緒に決める。163 の `--no-overwrite` の意味の差 ([140](140-bug-smbcli-mput-no-overwrite-existence-check-diverges-from-library.md) の作業のときに伺う、としたもの) と同じ場で決めると、flag の名前を 1 回で揃えられる。
 
 ## 関連
 
 - [225-bug-recursive-resume-overwrites-despite-no-overwrite.md](../225-bug-recursive-resume-overwrites-despite-no-overwrite.md)
 - [163-chore-entry-parity-audit-low-findings-and-rejections.md](../163-chore-entry-parity-audit-low-findings-and-rejections.md)
-- [140-bug-smbcli-mput-no-overwrite-existence-check-diverges-from-library.md](../140-bug-smbcli-mput-no-overwrite-existence-check-diverges-from-library.md)
+- [140-bug-smbcli-mput-no-overwrite-existence-check-diverges-from-library.md](140-bug-smbcli-mput-no-overwrite-existence-check-diverges-from-library.md)
 - [160-bug-download-overwrite-false-differs-between-one-shot-and-session.md](160-bug-download-overwrite-false-differs-between-one-shot-and-session.md)
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)

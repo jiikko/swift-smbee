@@ -15,6 +15,8 @@ final class SMBCLIBatchTests: SMBeeTestCase {
         XCTAssertTrue(found)
         let missing = try await remoteNameIsTaken { throw SMBError.notFound(status: 0xc000_003a, operation: "CREATE") }
         XCTAssertFalse(missing)
+        let openElsewhere = try await remoteNameIsTaken { throw SMBError.sharingViolation(status: 0xc000_0043, operation: "CREATE") }
+        XCTAssertTrue(openElsewhere)
         let stops: [Error] = [
             SMBError.accessDenied(status: 0xc000_0022, operation: "CREATE"),
             SMBError.connectionLost(operation: "CREATE"),
@@ -37,6 +39,8 @@ final class SMBCLIBatchTests: SMBeeTestCase {
         XCTAssertTrue(uploaded)
         let skipped = try await uploadUnlessNameIsTaken(noOverwrite: true) { throw collision }
         XCTAssertFalse(skipped)
+        let directory = try await uploadUnlessNameIsTaken(noOverwrite: true) { throw SMBError.fileIsADirectory(status: 0xc000_00ba, operation: "CREATE") }
+        XCTAssertFalse(directory, "Samba answers a FILE_CREATE over a directory with STATUS_FILE_IS_A_DIRECTORY")
         do {
             _ = try await uploadUnlessNameIsTaken(noOverwrite: false) { throw collision }
             XCTFail("a collision without --no-overwrite is a failure")

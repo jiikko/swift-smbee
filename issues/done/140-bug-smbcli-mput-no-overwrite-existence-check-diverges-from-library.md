@@ -1,7 +1,7 @@
 # 140 bug: smbcli の mput --no-overwrite の「リモートに同名があるか」の判定がライブラリと食い違い、stat の失敗を「無い」と読む
 
 起票日: 2026-12-05
-関連: [129](129-bug-smbcli-mget-recursive-bypasses-library-guards.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md)
+関連: [129](../129-bug-smbcli-mget-recursive-bypasses-library-guards.md), [146](../146-chore-duplication-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -43,3 +43,11 @@ main が確かめたこと: `Sources/smbcli/BatchCommands.swift` の `sessionPat
   - テスト: unit 2 本 (`testNoOverwriteReadsOnlyNotFoundAsAFreeName`・`testNoOverwriteCountsANameCollisionAtUploadAsASkip`)。scripted transport で mput を通す `testMPutNoOverwriteSkipsANameTheServerHasAndCountsACollisionAtUploadAsASkip` (stat が見つける → upload しない / stat は無い・upload の CREATE が衝突 → 成功で終わる / stat が access denied → 止まる)。smoke (`bin/e2e/smbcli-smoke.sh`) に、リモートの `one.txt` に対するローカルの `ONE.txt` と、リモートのディレクトリ `dir.txt` に対するローカルのファイル `dir.txt` を、再帰でない経路と `-r` で `--no-overwrite` で送り、2 件とも skip になる段を足した
   - 変異 (Linux container): 衝突の catch を外す → 2 本が赤 / stat のどの失敗も「無い」と読む (前の挙動) → 2 本・5 assert が赤 / 事前の照合を外す → 2 本が赤。smoke は、commit 済みの `BatchCommands.swift` で build した smbcli だと `ONE.txt: The name already exists (… STATUS_OBJECT_NAME_COLLISION)` で落ち、直した後は通る (Apple container の Samba、smb302-encrypted-required。container-samba.sh の `swift test` はこの Mac で動かないので、Samba の container だけを同じ設定で起こし、macOS で build した smbcli で smoke を回した)
   - 全体 1181 本 (skip 30) 失敗 0、make lint rc=0、macOS の swift build rc=0
+- 実装の反証レビュー (2026-12-09、opus の read-only 1 体。4126aba に対して) と、それを受けた直し:
+  - P2 (直した): 再帰でない経路で、読めない既存のファイル (mode 000・他人の所有) と他の client が共有なしで開いているファイルは、前の列挙では skip だったのに、stat が ACCESS_DENIED・SHARING_VIOLATION で batch を止めるようになった (stat は FILE_READ_DATA で開く)
+  - P2 (直した): skip するファイルごとに stat の往復 (CREATE・QUERY_INFO・CLOSE) が増え、量を測っていなかった
+  - 直した形: 本番の upload は stat を打たず、upload の FILE_CREATE が名前の使用を判定する (対応方針 2 に戻した)。stat を打つのは、CREATE を送らない `--dry-run` と、rename まで衝突に気づかない `--atomic-replace` だけ。stat の SHARING_VIOLATION は「在る」と読む
+  - smoke で分かったこと: Samba 4.19 は、ディレクトリがある名前への FILE_CREATE に衝突ではなく `STATUS_FILE_IS_A_DIRECTORY` を返す。`--no-overwrite` のときは、これも skip として数える (stat の経路でもディレクトリは「在る」になる)。ライブラリの `uploadDirectory(skipExisting:)` は衝突だけを skip にするので、同名のディレクトリでは失敗する (ライブラリはこの issue では変えていない)
+  - テスト: scripted transport で mput を通すテストを、stat なしの本番の upload (CREATE の衝突 → skip、CREATE 1 本だけ)・`--dry-run` の stat が見つける・`--atomic-replace` の rename の衝突 (temp を CLOSE して delete-on-close の CREATE と CLOSE で消し、skip で終わる)・`--dry-run` の stat が access denied で止まる、の 4 つにした。unit に sharing violation と FILE_IS_A_DIRECTORY を足した。smoke の大小・ディレクトリの段は、本番の upload・`-r`・`--dry-run` の 3 つで回す
+  - 変異 (Linux container): stat をいつも打つ → 赤 / `--dry-run` で stat を打たない → 赤 / sharing violation を「在る」と読まない → 赤 / 衝突の catch を外す → 赤。smoke は、FILE_IS_A_DIRECTORY を skip にしない形で `dir.txt: The path is a directory (… STATUS_FILE_IS_A_DIRECTORY)` で落ちた (Apple container の Samba、smb302-encrypted-required)。全体 1183 本 (skip 30) 失敗 0、make lint rc=0
+  - 受容 (P3): DELETE_PENDING のファイルへの stat・CREATE は `unsupported` で batch を止める (前の列挙で skip になっていたかは未確認)。`--progress` では、衝突で skip になるファイルも名前と進捗の行を先に出す。ローカルの名前の `:` は stream の書式としてサーバへ届く (前からある)。`--dry-run --no-overwrite` は、ファイルごとに stat の往復を打つ (所要は未実測)

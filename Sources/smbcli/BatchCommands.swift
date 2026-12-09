@@ -223,7 +223,10 @@ struct MPut: AsyncParsableCommand {
         var skipped = 0
         for file in files {
             let remotePath = try SMBPath.join(endpoint.path, file.name)
-            if noOverwrite, try await withBatchFileContext(path: remotePath, {
+            // Without --dry-run or --atomic-replace the upload's own CREATE decides, so no file costs a stat; an existing
+            // name fails that CREATE before anything is sent. A dry run sends no CREATE, and an atomic upload would learn of
+            // the name only at the rename, after sending the whole file (issue 140).
+            if noOverwrite, dryRun || atomic.atomicReplace, try await withBatchFileContext(path: remotePath, {
                 try await remoteNameIsTaken { _ = try await session.stat(path: remotePath) }
             }) {
                 skipped += 1
@@ -290,25 +293,31 @@ struct MPut: AsyncParsableCommand {
 
 /// `mput --no-overwrite` asks the server whether the name is taken instead of matching a listing: the server decides
 /// whether names that differ only in case are the same file, and a directory with the name blocks the upload too
-/// (issue 140). Only "not found" means free; any other failure (Ctrl-C, a lost connection, access denied) stops the batch
-/// instead of being read as free (issue 173).
+/// (issue 140). "Not found" means free, and a sharing violation means another client has the name open. Any other failure
+/// (Ctrl-C, a lost connection, access denied, which can also come from the parent) stops the batch instead of being read
+/// as free (issue 173).
 func remoteNameIsTaken(_ stat: () async throws -> Void) async throws -> Bool {
     do {
         try await stat()
         return true
     } catch SMBError.notFound {
         return false
+    } catch SMBError.sharingViolation {
+        return true
     }
 }
 
-/// Another client can create the file after `remoteNameIsTaken` said it was free; the upload's FILE_CREATE then fails with
-/// a name collision, which `--no-overwrite` counts as a skip, as `SMBClient.uploadDirectory(skipExisting:)` does.
-/// Returns false for that skip.
+/// With `--no-overwrite` the upload creates the file with FILE_CREATE, which fails when the name is taken (also by another
+/// client after `remoteNameIsTaken` said it was free): a name collision for a file, and on Samba 4.19
+/// STATUS_FILE_IS_A_DIRECTORY for a directory (measured 2026-12-09, smb302-encrypted-required). Both count as a skip, as
+/// a name collision does in `SMBClient.uploadDirectory(skipExisting:)`. Returns false for that skip.
 func uploadUnlessNameIsTaken(noOverwrite: Bool, _ upload: () async throws -> Void) async throws -> Bool {
     do {
         try await upload()
         return true
     } catch SMBError.nameCollision where noOverwrite {
+        return false
+    } catch SMBError.fileIsADirectory where noOverwrite {
         return false
     }
 }

@@ -109,24 +109,41 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
         let local = try makeLocalDirectory()
         defer { try? FileManager.default.removeItem(at: local) }
         try Data("hello".utf8).write(to: local.appendingPathComponent("a.txt"))
-        let mput = { (transport: SMBValidateNegotiateScriptTransport) in
-            try await self.run({ _ in try await MPut.parse([local.path, "*.txt", self.share, "--no-overwrite"]).run() }, [], on: transport)
+        let mput = { (transport: SMBValidateNegotiateScriptTransport, options: [String]) in
+            try await self.run({ _ in try await MPut.parse([local.path, "*.txt", self.share, "--no-overwrite"] + options).run() }, [], on: transport)
         }
 
-        // The stat finds the name (a file, a directory, or a name differing in case: the server decides).
+        // A plain upload sends no stat: its FILE_CREATE fails on a taken name (a file, a directory, or a name differing in
+        // case: the server decides), and that is a skip, not a failure.
+        let plain = try scriptedTransport([Self.createCollision])
+        try await mput(plain, [])
+        XCTAssertEqual(try commands(plain), [SMB2Commands.create], "one CREATE, skipped")
+
+        // A dry run sends no CREATE, so it asks with a stat; the stat finds the name.
         let taken = try scriptedTransport([SMB2Commands.create, SMB2Commands.queryInfo, SMB2Commands.close])
-        try await mput(taken)
+        try await mput(taken, ["--dry-run"])
         XCTAssertEqual(try commands(taken), [SMB2Commands.create, SMB2Commands.queryInfo, SMB2Commands.close], "skipped without an upload")
 
-        // Another client creates the name between the stat and the upload.
-        let raced = try scriptedTransport([Self.createNotFound, Self.createCollision])
-        try await mput(raced)
-        XCTAssertEqual(try commands(raced), [SMB2Commands.create, SMB2Commands.create], "the collision was a skip, not a failure")
+        // An atomic upload asks first; another client creates the name before the rename, which then collides. The
+        // temporary file is deleted (CLOSE, then a delete-on-close CREATE and CLOSE) and the file counts as a skip.
+        let raced = try scriptedTransport([
+            Self.createNotFound, SMB2Commands.create, SMB2Commands.write, SMB2Commands.flush, Self.renameCollision,
+            SMB2Commands.close, SMB2Commands.create, SMB2Commands.close
+        ])
+        try await mput(raced, ["--atomic-replace"])
+        XCTAssertEqual(
+            try commands(raced),
+            [
+                SMB2Commands.create, SMB2Commands.create, SMB2Commands.write, SMB2Commands.flush, SMB2Commands.setInfo,
+                SMB2Commands.close, SMB2Commands.create, SMB2Commands.close
+            ],
+            "the collision was a skip, and the temporary file was closed and deleted"
+        )
 
         // A stat that fails for another reason stops the batch instead of reading as a free name.
         let denied = try scriptedTransport([Self.createAccessDenied])
         do {
-            try await mput(denied)
+            try await mput(denied, ["--dry-run"])
             XCTFail("access denied was read as a free name")
         } catch let failure as SMBCLIFileFailure {
             guard case SMBError.accessDenied = failure.underlying else { return XCTFail("\(failure.underlying)") }
@@ -141,6 +158,8 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
     private static let createNotFound: UInt16 = 0xFFF0
     private static let createCollision: UInt16 = 0xFFF1
     private static let createAccessDenied: UInt16 = 0xFFF2
+    /// A rename (SET_INFO) the server refuses because the name is taken.
+    private static let renameCollision: UInt16 = 0xFFF3
 
     /// The commands the client sent after the tree connect, without the validate-negotiate IOCTL and the teardown.
     private func commands(_ transport: SMBValidateNegotiateScriptTransport) throws -> [UInt16] {
@@ -204,6 +223,10 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
                     Self.createAccessDenied: SMB2Status.accessDenied
                 ][command] ?? SMB2Status.success
                 responses.append(try smb2StatusResponse(status: status, command: SMB2Commands.create, messageId: messageId, treeId: treeId))
+            case Self.renameCollision:
+                responses.append(
+                    try smb2StatusResponse(status: SMB2Status.objectNameCollision, command: SMB2Commands.setInfo, messageId: messageId, treeId: treeId)
+                )
             case SMB2Commands.create:
                 responses.append(try smb2CreateResponse(fileId: Array(repeating: UInt8(index), count: 16), messageId: messageId, treeId: treeId, createAction: 2))
             case SMB2Commands.write:

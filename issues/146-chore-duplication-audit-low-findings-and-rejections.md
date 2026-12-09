@@ -1,7 +1,7 @@
 # 146 chore: duplication 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [137](done/137-bug-smbcli-mget-recursive-writes-smb-relative-path-as-one-local-filename.md), [138](done/138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [140](140-bug-smbcli-mput-no-overwrite-existence-check-diverges-from-library.md), [141](141-design-local-recursive-walk-differs-between-put-and-mput.md), [142](142-bug-timeout-range-validated-only-in-cli.md), [143](143-test-credit-payload-capacity-rule-copied-test-only-helper.md), [144](144-refactor-smb-name-component-validation-rules-diverge.md), [145](145-bug-range-and-filetime-boundary-values-trap.md), [131](131-chore-design-audit-low-findings-and-rejections.md), [136](136-chore-responsibility-audit-low-findings-and-rejections.md)
+関連: [137](done/137-bug-smbcli-mget-recursive-writes-smb-relative-path-as-one-local-filename.md), [138](done/138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [140](done/140-bug-smbcli-mput-no-overwrite-existence-check-diverges-from-library.md), [141](141-design-local-recursive-walk-differs-between-put-and-mput.md), [142](142-bug-timeout-range-validated-only-in-cli.md), [143](143-test-credit-payload-capacity-rule-copied-test-only-helper.md), [144](144-refactor-smb-name-component-validation-rules-diverge.md), [145](145-bug-range-and-filetime-boundary-values-trap.md), [131](131-chore-design-audit-low-findings-and-rejections.md), [136](136-chore-responsibility-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -70,3 +70,4 @@
 - [ ] 着手する条件が来た項目から、それぞれの issue で扱う (この issue は記録)
 - 139 で解消 (2026-12-06): medium の接続断の分類と終了コードは `SMBFailureKind` 1 つに寄せた (案 A)。表のテストは `SMBFailureKindTests`
 - 138 から継続 (2026-12-09): prefix と 1 byte の書き換えを通す表のテスト (`assertDecoderSurvivesPrefixesAndOneByteChanges`) に、まだ入れていない decoder がある: SMB3 の transform header・LSARPC の LookupSids・security descriptor・reparse point・copychunk・allocated ranges・validate negotiate・session setup の flags。足すときは同じ関数を呼ぶ。`DCERPC.decodeBindAck` は本体を frag_length でなく `bytes.count` まで読む。`SMBByteReader.readBytes` の `offset + count` は count が Int.max 近くだと加算で trap しうる (表のテストでは届かなかった)
+- 140 から継続 (2026-12-09): ライブラリの `uploadDirectory(skipExisting:)` は upload の衝突 (`nameCollision`) だけを skip にする。Samba 4.19 はディレクトリがある名前への FILE_CREATE に `STATUS_FILE_IS_A_DIRECTORY` を返すので、同名のディレクトリでは skip にならず失敗する (mput は 140 で skip にした)。揃えるかは、ライブラリの挙動の変更として決める

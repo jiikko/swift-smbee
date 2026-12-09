@@ -49,10 +49,11 @@ SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mkdir "${SMB_URL}/${SMBEE_E2E_S
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mput --dry-run --json "${local_dir}/batch-source" "*.txt" "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/batch" | grep -F '"command":"mput"' | grep -F '"dryRun":true'
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mput --json "${local_dir}/batch-source" "*.txt" "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/batch" | grep -F '"command":"mput"' | grep -F '"action":"uploaded"'
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mput --no-overwrite --json "${local_dir}/batch-source" "*.txt" "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/batch" | grep -F '"command":"mput"' | grep -F '"skipped":2'
-# --no-overwrite asks the server whether the name is taken (issue 140): a name that differs only in case, and a remote
-# directory with the name, are skipped on both the plain and the -r paths instead of stopping the batch.
+# --no-overwrite lets the server decide whether the name is taken (issue 140): a name that differs only in case, and a
+# remote directory with the name, are skipped instead of stopping the batch, both through the upload's CREATE (plain, -r)
+# and through the stat a dry run sends.
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mkdir "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/batch/dir.txt"
-for flag in "" "--recursive"; do
+for flag in "" "--recursive" "--dry-run"; do
   # shellcheck disable=SC2086 # the empty flag must vanish
   SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mput --no-overwrite --json ${flag} "${local_dir}/batch-taken" "*.txt" "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/batch" | grep -F '"command":"mput"' | grep -F '"skipped":2'
 done

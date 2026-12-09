@@ -40,7 +40,7 @@ ux 監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture-re
 ### 3. TransportOptions.validate の文が、どの option が範囲外かを言わない
 
 - 実測 (221 の表の 3 行目): 「timeout values must be finite, greater than zero, and at most 7 days」。`ByteRangeLock.validateOptions` は option の名前を出すので、入口で揃っていない
-- [142](142-bug-timeout-range-validated-only-in-cli.md) で範囲の検査をライブラリへ移すときに、文を揃える
+- [142](done/142-bug-timeout-range-validated-only-in-cli.md) で範囲の検査をライブラリへ移すときに、文を揃える
 
 ### 4. lock --wait・--hold-seconds、watch、--password-stdin が、待っている間に何も出さない
 

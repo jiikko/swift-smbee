@@ -1,7 +1,7 @@
 # 142 bug: 1µs 未満の timeout が、ライブラリでも CLI でも recv / send の上限なしになる (値域の検査がライブラリに無い)
 
 起票日: 2026-12-05
-関連: [124](done/124-bug-one-shot-api-has-no-request-timeout.md), [done/033](done/033-api-timeout-and-keepalive-values-are-not-range-validated.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md)
+関連: [124](124-bug-one-shot-api-has-no-request-timeout.md), [done/033](033-api-timeout-and-keepalive-values-are-not-range-validated.md), [146](../146-chore-duplication-audit-low-findings-and-rejections.md)
 
 ## 概要
 

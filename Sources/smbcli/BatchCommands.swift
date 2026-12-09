@@ -116,7 +116,8 @@ struct MGet: AsyncParsableCommand {
                     kind: .download,
                     source: remotePath,
                     destination: localFile.path,
-                    json: json
+                    json: json,
+                    dryRun: true
                 )
                 continue
             }
@@ -249,7 +250,8 @@ struct MPut: AsyncParsableCommand {
                     kind: .upload,
                     source: file.url.path,
                     destination: remotePath,
-                    json: json
+                    json: json,
+                    dryRun: true
                 )
                 continue
             }
@@ -527,9 +529,11 @@ private struct BatchSummaryOutput: Encodable {
     let ok = true
 }
 
-func batchActionLine(kind: BatchActionKind, source: String, destination: String, json: Bool) -> String {
+/// `dryRun` marks a planned transfer in the text line (`would download …`); the JSON record already has `dryRun` in
+/// the summary object and keeps its shape (issue 227).
+func batchActionLine(kind: BatchActionKind, source: String, destination: String, json: Bool, dryRun: Bool = false) -> String {
     guard json else {
-        return "\(kind.rawValue) \(source) -> \(destination)"
+        return "\(dryRun ? "would " : "")\(kind.rawValue) \(source) -> \(destination)"
     }
     guard let data = try? JSONEncoder().encode(BatchActionOutput(action: kind, source: source, destination: destination)),
           let result = String(bytes: data, encoding: .utf8) else {
@@ -552,8 +556,8 @@ func batchSummaryLine(command: String, action: String, count: Int, skipped: Int,
     return result
 }
 
-private func writeBatchAction(kind: BatchActionKind, source: String, destination: String, json: Bool) {
-    print(batchActionLine(kind: kind, source: source, destination: destination, json: json))
+private func writeBatchAction(kind: BatchActionKind, source: String, destination: String, json: Bool, dryRun: Bool = false) {
+    print(batchActionLine(kind: kind, source: source, destination: destination, json: json, dryRun: dryRun))
 }
 
 private func writeBatchSummary(command: String, action: String, count: Int, skipped: Int, dryRun: Bool, json: Bool) {

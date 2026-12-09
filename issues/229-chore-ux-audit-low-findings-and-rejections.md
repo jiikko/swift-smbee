@@ -56,6 +56,7 @@ ux 監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture-re
 
 - 該当: `Sources/smbcli/SMBCLI.swift` の `recursiveActionLine`
 - 見た目の決定なので、227 の 3 と一緒に見本で決める。JSON の形は変えない (done/093)
+- → 227 で解消 (2026-12-09): 要約の行と、`--dry-run` の `would …` の行を足した
 
 ### 7. mget の validateRemoteEntryName の error の文に、名前もディレクトリも理由も無い
 

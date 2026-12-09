@@ -47,7 +47,12 @@ P1 は無し。P2 2 件を反映した: `Copy.run` に進捗は無い。action �
 
 - [x] 失敗の経路で行を確定させる: [253](done/253-bug-local-cleanup-failures-leave-files-without-warning.md) の commit「fix(cli): 進捗の行が開いている間に出す Warning / Error の行を、新しい行から始める (issue 253)」で済んだ (2026-12-09 に確かめた)。`SMBCLIStandardError` が stderr の唯一の書き手で、進捗の行が開いていれば改行を付けて 1 回で書く。各コマンドは `defer { progressWriter?.finish() }` を持ち、1 ファイルの get・put は照合と成功の JSON の前に `finish()` する。方針 4 のテストは `SMBCLIStandardErrorTests` (開いた行の後の書き込みが改行から始まる・finish の後の進捗を捨てる・複数 thread)
 - [x] 端末でない stderr の扱いの決定: 253 の決定で「`isatty` で分けない」(テストできない枝が残る)。`\r` はファイルにも出るが、error の行は改行から始まる
-- [ ] 再帰の進捗の見た目 (見本で決める)
+- [x] 再帰の進捗の見た目 (2026-12-09、ユーザーが見本の案 C (最後に要約) を「おすすめで」と選んだ): `get -r`・`put -r`・`cp -r`・`rm -r` の text の出力は、最後に mget・mput と同じ形の要約 (`downloaded: 3, skipped: 1`・`--dry-run` では `planned: 3`) を stdout に 1 行出す。`--json` では出さない (記録は action の行と成功の object)。`--dry-run` の text の行は `would download …` (skip はそのまま。JSON の形は変えない)。mget・mput の `--dry-run` の行も同じにした。見本の要約の形 (`downloaded 3 files (4.0 MiB) in 0.7 s`) は採らず、既にある mget の形に揃えた (byte 数と時間は、再帰の API が全体の量を返さないので出せない)
+  - 案 C の「進捗の行を要約で置き換える」は採らなかった: 反証レビュー (opus の read-only 1 体) の P2。stdout と stderr を 1 つのログ (`>run.log 2>&1`・`2>&1 | tee`) に取ると、`fstat` で同じ file と見えて空白で消す枝に入り、要約が進捗の文字と同じ物理行に繋がる (`grep '^downloaded:'` が外れる)。端末とファイルを分けるには `isatty` が要り、253 はそれを採らないと決めている。進捗の行を改行で閉じ (action の行と同じ扱い)、その下に要約を出す
+  - レビューの P3 (直した): 要約が `--verify` の照合の前に出て、照合が失敗した run でも成功のように読めた → 照合の後に出す
+  - P3 (受容): 再帰の失敗 (`--continue-on-error` で 1 件でも失敗) と中断では要約を出さない (error だけ。throw する経路は全部そう)。`put -r`・`cp -r` の `--skip-existing` は既にあるディレクトリを 1 件の skip として出すので、`skipped` が mget (ファイルの数) と違う単位を含む。ライブラリの action の粒度の話で、要るなら別に起こす
+  - P3 (受容): `RecursiveActionTally.writeSummary` の呼び出し (`rm` は `-r` のときだけ・`--json` で出さない) は、端末の stdout を差し替えるテストが無く、配線は読み合わせだけ。崩せなかった主張: lock の順・action と要約の順・数え方 (mkdir は数えない・resume は download)・JSON の形・古い text を読む script (bin/e2e は JSON か捨てる)
+  - テスト: `testDryRunTextLinesSayWouldAndTheJSONKeepsItsShape`・`testRecursiveCommandsCloseWithTheSameSummaryLineAsMgetAndMput`。変異: `would ` を外す → 1 本が赤 (Linux container)
 - 2026-12-06: 173 は done (smbcli の Ctrl-C で転送を取り消し、一時ファイルを片付けて SIGINT で終わる)。この issue の残りは継続
 
 - 2026-12-09: 221 は done。終了コードと stderr の文は `cliFailureReport(_:jsonOutput:showsUsage:)` (`Sources/smbcli/SMBCLI.swift`) が決める (継続)。

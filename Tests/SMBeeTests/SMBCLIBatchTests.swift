@@ -263,6 +263,36 @@ final class SMBCLIBatchTests: SMBeeTestCase {
         )
     }
 
+    func testDryRunTextLinesSayWouldAndTheJSONKeepsItsShape() throws {
+        let download = SMBRecursiveAction(kind: .download, path: "a.txt")
+        XCTAssertEqual(recursiveActionLine(download, json: false, dryRun: true), "would download a.txt")
+        XCTAssertEqual(recursiveActionLine(SMBRecursiveAction(kind: .skip, path: "b.txt"), json: false, dryRun: true), "skip b.txt")
+        XCTAssertEqual(recursiveActionLine(download, json: true, dryRun: true), recursiveActionLine(download, json: true))
+        XCTAssertEqual(batchActionLine(kind: .upload, source: "/l/a", destination: "a", json: false, dryRun: true), "would upload /l/a -> a")
+        // Compared parsed: Linux's JSONEncoder does not keep the key order from one call to the next.
+        let json = batchActionLine(kind: .upload, source: "/l/a", destination: "a", json: true, dryRun: true)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: String])
+        XCTAssertEqual(object, ["action": "upload", "source": "/l/a", "destination": "a"])
+    }
+
+    func testRecursiveCommandsCloseWithTheSameSummaryLineAsMgetAndMput() {
+        let tally = RecursiveActionTally(counting: .download)
+        for action in [
+            SMBRecursiveAction(kind: .mkdir, path: "d"),
+            SMBRecursiveAction(kind: .download, path: "d/a"),
+            SMBRecursiveAction(kind: .skip, path: "d/b"),
+            SMBRecursiveAction(kind: .download, path: "d/c")
+        ] {
+            tally.record(action)
+        }
+        XCTAssertEqual(tally.summaryLine(command: "get", verb: "downloaded", dryRun: false, json: false), "downloaded: 2, skipped: 1")
+        XCTAssertEqual(tally.summaryLine(command: "get", verb: "downloaded", dryRun: true, json: false), "planned: 2, skipped: 1")
+        XCTAssertNil(tally.summaryLine(command: "get", verb: "downloaded", dryRun: false, json: true))
+        let deletes = RecursiveActionTally(counting: .delete)
+        deletes.record(SMBRecursiveAction(kind: .delete, path: "x"))
+        XCTAssertEqual(deletes.summaryLine(command: "rm", verb: "deleted", dryRun: false, json: false), "deleted: 1")
+    }
+
     func testBatchJSONLinesAreMachineReadableAndIncludeDryRunSummary() throws {
         let action = batchActionLine(
             kind: .download,

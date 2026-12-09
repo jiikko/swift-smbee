@@ -1055,6 +1055,7 @@ struct Get: AsyncParsableCommand {
             let localDirectory = URL(fileURLWithPath: destination).standardizedFileURL
             let progressWriter = progress ? TransferProgressWriter() : nil
             defer { progressWriter?.finish() }
+            let tally = RecursiveActionTally(counting: .download)
             try await transport.withOperationDeadline {
                 try await SMBee.downloadDirectory(
                     host: endpoint.host,
@@ -1073,8 +1074,9 @@ struct Get: AsyncParsableCommand {
                     exclude: exclude,
                     perFileTimeout: transport.perFileDuration,
                     onAction: { action in
-                        writeRecursiveAction(action, json: json)
+                        writeRecursiveAction(action, json: json, dryRun: dryRun)
                         verifier.record(action)
+                        tally.record(action)
                     },
                     onProgress: { progress in
                         progressWriter?.emit(progress)
@@ -1093,6 +1095,7 @@ struct Get: AsyncParsableCommand {
                     transport: transport
                 )
             }
+            tally.writeSummary(command: "get", verb: "downloaded", dryRun: dryRun, json: json)
             if json && !dryRun {
                 print(try successJSONString(command: "get", path: endpoint.path))
             }
@@ -1256,6 +1259,7 @@ struct Put: AsyncParsableCommand {
             let localDirectory = URL(fileURLWithPath: source).standardizedFileURL
             let progressWriter = progress ? TransferProgressWriter() : nil
             defer { progressWriter?.finish() }
+            let tally = RecursiveActionTally(counting: .upload)
             try await transport.withOperationDeadline {
                 try await SMBee.uploadDirectory(
                     host: endpoint.host,
@@ -1274,8 +1278,9 @@ struct Put: AsyncParsableCommand {
                     exclude: exclude,
                     perFileTimeout: transport.perFileDuration,
                     onAction: { action in
-                        writeRecursiveAction(action, json: json)
+                        writeRecursiveAction(action, json: json, dryRun: dryRun)
                         verifier.record(action)
+                        tally.record(action)
                     },
                     onProgress: { progress in
                         progressWriter?.emit(progress)
@@ -1294,6 +1299,7 @@ struct Put: AsyncParsableCommand {
                     transport: transport
                 )
             }
+            tally.writeSummary(command: "put", verb: "uploaded", dryRun: dryRun, json: json)
             if json && !dryRun {
                 print(try successJSONString(command: "put", path: endpoint.path))
             }
@@ -1467,6 +1473,7 @@ struct Copy: AsyncParsableCommand {
         let credential = try makeCredential(username: from.username, password: from.password, auth: auth)
         if recursive {
             let verifier = RecursiveTransferVerifier()
+            let tally = RecursiveActionTally(counting: .copy)
             try await transport.withOperationDeadline {
                 try await SMBee.copyDirectory(
                     host: from.host,
@@ -1484,13 +1491,15 @@ struct Copy: AsyncParsableCommand {
                     exclude: exclude,
                     perFileTimeout: transport.perFileDuration
                 ) { action in
-                    writeRecursiveAction(action, json: json)
+                    writeRecursiveAction(action, json: json, dryRun: dryRun)
                     verifier.record(action)
+                    tally.record(action)
                 }
             }
             if verify != .none {
                 try await verifyRecursiveCopies(mode: verify, continueOnError: continueOnError, actions: verifier.actions, source: from, destination: to, credential: credential, transport: transport)
             }
+            tally.writeSummary(command: "cp", verb: "copied", dryRun: dryRun, json: json)
             if json && !dryRun {
                 print(try successJSONString(command: "cp", path: to.path))
             }
@@ -1549,6 +1558,7 @@ struct Remove: AsyncParsableCommand {
     func run() async throws {
         debug.apply()
         let (endpoint, credential) = try makeEndpointAndCredential(url: url, auth: auth)
+        let tally = RecursiveActionTally(counting: .delete)
         try await transport.withOperationDeadline {
             try await SMBee.delete(
                 host: endpoint.host,
@@ -1561,7 +1571,13 @@ struct Remove: AsyncParsableCommand {
                 continueOnError: continueOnError,
                 dryRun: dryRun,
                 timeout: transport.duration
-            ) { action in writeRecursiveAction(action, json: json) }
+            ) { action in
+                writeRecursiveAction(action, json: json, dryRun: dryRun)
+                tally.record(action)
+            }
+        }
+        if recursive {
+            tally.writeSummary(command: "rm", verb: "deleted", dryRun: dryRun, json: json)
         }
         if json && !dryRun {
             print(try successJSONString(command: "rm", path: endpoint.path))
@@ -2036,8 +2052,7 @@ final class TransferProgressWriter: @unchecked Sendable {
             finished = true
             output.endProgressLine()
         }
-    }
-}
+    }}
 
 struct AuthOptions: ParsableArguments {
     @Option(help: "NTLM domain/workgroup")
@@ -2313,9 +2328,12 @@ private func formatByteCount(_ bytes: UInt64) -> String {
     return String(format: "%.1f %@", value, units[unitIndex])
 }
 
-func recursiveActionLine(_ action: SMBRecursiveAction, json: Bool) -> String {
+/// Under `--dry-run` the text line says what would happen (`would download …`); a skip happens either way. The JSON
+/// record keeps its shape (issue 227).
+func recursiveActionLine(_ action: SMBRecursiveAction, json: Bool, dryRun: Bool = false) -> String {
     guard json else {
-        return "\(action.kind.rawValue) \(action.path)"
+        let would = dryRun && action.kind != .skip ? "would " : ""
+        return "\(would)\(action.kind.rawValue) \(action.path)"
     }
     // Newline-delimited JSON, matching `watch --json`: keeps stdout machine-parseable
     // when recursive commands run with --json (issues/010).
@@ -2327,8 +2345,52 @@ func recursiveActionLine(_ action: SMBRecursiveAction, json: Bool) -> String {
     return line
 }
 
-func writeRecursiveAction(_ action: SMBRecursiveAction, json: Bool = false) {
-    SMBCLIStandardError.shared.writeStandardOutput(recursiveActionLine(action, json: json) + "\n")
+func writeRecursiveAction(_ action: SMBRecursiveAction, json: Bool = false, dryRun: Bool = false) {
+    SMBCLIStandardError.shared.writeStandardOutput(recursiveActionLine(action, json: json, dryRun: dryRun) + "\n")
+}
+
+/// Counts a recursive command's actions for the closing text line, in the form `mget`/`mput` print (`downloaded: 3,
+/// skipped: 1`, or `planned: 3` with `--dry-run`), so the same transfer ends the same way from either command (issue 227).
+final class RecursiveActionTally: @unchecked Sendable {
+    private let lock = NSLock()
+    private let counted: SMBRecursiveAction.Kind
+    private var count = 0
+    private var skipped = 0
+
+    init(counting kind: SMBRecursiveAction.Kind) {
+        counted = kind
+    }
+
+    func record(_ action: SMBRecursiveAction) {
+        lock.withLock {
+            if action.kind == counted {
+                count += 1
+            } else if action.kind == .skip {
+                skipped += 1
+            }
+        }
+    }
+
+    /// The closing line, after `--verify` so that it is not printed on a run that fails. It goes on a line of its own:
+    /// blanking the progress line instead would glue the two in a log that takes both streams (issue 227).
+    func writeSummary(command: String, verb: String, dryRun: Bool, json: Bool) {
+        guard let line = summaryLine(command: command, verb: verb, dryRun: dryRun, json: json) else { return }
+        SMBCLIStandardError.shared.writeStandardOutput(line + "\n")
+    }
+
+    func summaryLine(command: String, verb: String, dryRun: Bool, json: Bool) -> String? {
+        guard !json else { return nil }
+        return lock.withLock {
+            batchSummaryLine(
+                command: command,
+                action: dryRun ? "planned" : verb,
+                count: count,
+                skipped: skipped,
+                dryRun: dryRun,
+                json: false
+            )
+        }
+    }
 }
 
 func parseRange(_ value: String) throws -> SMBReadRange {

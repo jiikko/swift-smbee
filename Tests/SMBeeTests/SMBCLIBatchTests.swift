@@ -115,6 +115,111 @@ final class SMBCLIBatchTests: SMBeeTestCase {
         XCTAssertEqual(Set(files.map(\.name)), Set(["a.log", "nested\\b.log", "\u{0301}file.log"]))
     }
 
+    /// `put -r` (`SMBClient.uploadDirectory`) and `mput -r` walk a local directory with the same code, so they send the same
+    /// files: hidden ones too (user decision 2026-12-06), never through a symbolic link (issue 141).
+    func testRecursiveUploadsSendTheSameFilesFromBothEntries() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-walk-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let nested = root.appendingPathComponent("nested")
+        let hiddenDirectory = root.appendingPathComponent(".hidden-dir")
+        try FileManager.default.createDirectory(at: nested.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: nested.appendingPathComponent("sub/c.txt"))
+        try FileManager.default.createDirectory(at: hiddenDirectory, withIntermediateDirectories: true)
+        for file in [root.appendingPathComponent("a.txt"), root.appendingPathComponent(".env"),
+                     nested.appendingPathComponent("b.txt"), nested.appendingPathComponent(".DS_Store"),
+                     hiddenDirectory.appendingPathComponent("x.txt")] {
+            try Data("x".utf8).write(to: file)
+        }
+        try FileManager.default.createSymbolicLink(
+            at: root.appendingPathComponent("link.txt"), withDestinationURL: root.appendingPathComponent("a.txt")
+        )
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("linkdir"), withDestinationURL: nested)
+        let expected = [".env", ".hidden-dir\\x.txt", "a.txt", "nested\\.DS_Store", "nested\\b.txt", "nested\\sub\\c.txt"]
+
+        XCTAssertEqual(try localRecursiveBatchGlobEntries(directory: root.path, include: "*", exclude: []).map(\.name), expected)
+        let libraryUploads = try await libraryDryRunUploads(of: root)
+        XCTAssertEqual(libraryUploads, expected)
+        // --exclude prunes the same directory from both entries, by name and by relative path with either separator.
+        let pruned: [(exclude: String, gone: String)] = [
+            (".hidden-dir", ".hidden-dir\\x.txt"), (".hidden*", ".hidden-dir\\x.txt"),
+            ("nested/sub", "nested\\sub\\c.txt"), ("nested\\sub", "nested\\sub\\c.txt"), ("sub", "nested\\sub\\c.txt")
+        ]
+        for testCase in pruned {
+            let remaining = expected.filter { $0 != testCase.gone }
+            XCTAssertEqual(
+                try localRecursiveBatchGlobEntries(directory: root.path, include: "*", exclude: [testCase.exclude]).map(\.name),
+                remaining,
+                testCase.exclude
+            )
+            let libraryPruned = try await libraryDryRunUploads(of: root, exclude: [testCase.exclude])
+            XCTAssertEqual(libraryPruned, remaining, testCase.exclude)
+        }
+    }
+
+    /// Both entries refuse a directory deeper than `SMBPath.maxRecursionDepth` (64 below the root) instead of walking it
+    /// (issue 141).
+    func testRecursiveUploadsRefuseTheSameDepthFromBothEntries() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-depth-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        var deepest = root
+        for level in 1...64 { deepest.appendPathComponent("d\(level)") }
+        try FileManager.default.createDirectory(at: deepest, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: deepest.appendingPathComponent("f.txt"))
+
+        XCTAssertEqual(try localRecursiveBatchGlobEntries(directory: root.path, include: "*", exclude: []).count, 1, "64 levels")
+        let libraryUploads = try await libraryDryRunUploads(of: root)
+        XCTAssertEqual(libraryUploads.count, 1, "64 levels")
+
+        try FileManager.default.createDirectory(at: deepest.appendingPathComponent("d65"), withIntermediateDirectories: true)
+        XCTAssertThrowsError(try localRecursiveBatchGlobEntries(directory: root.path, include: "*", exclude: [])) { error in
+            guard case SMBError.invalidRecursion = error else { return XCTFail("mput -r: expected invalidRecursion, got \(error)") }
+        }
+        do {
+            _ = try await libraryDryRunUploads(of: root)
+            XCTFail("put -r walked 65 levels")
+        } catch SMBError.invalidRecursion {
+        }
+    }
+
+    /// A directory that cannot be read stops both entries instead of being skipped without a word (issue 141). root reads
+    /// a mode 000 directory, so this runs only as another user.
+    func testRecursiveUploadsStopAtAnUnreadableDirectoryFromBothEntries() async throws {
+        guard geteuid() != 0 else { throw XCTSkip("root can read a mode 000 directory") }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unreadable-\(UUID().uuidString)")
+        let locked = root.appendingPathComponent("locked")
+        try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: root.appendingPathComponent("a.txt"))
+        try Data("x".utf8).write(to: locked.appendingPathComponent("b.txt"))
+        XCTAssertEqual(chmod(locked.path, 0), 0)
+        defer {
+            _ = chmod(locked.path, 0o700)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        XCTAssertThrowsError(try localRecursiveBatchGlobEntries(directory: root.path, include: "*", exclude: [])) { error in
+            XCTAssertEqual((error as? SMBCLIFileFailure)?.path, locked.standardizedFileURL.path, "the message names the directory")
+        }
+        do {
+            _ = try await libraryDryRunUploads(of: root)
+            XCTFail("put -r skipped the unreadable directory")
+        } catch {
+        }
+        XCTAssertEqual(
+            try localRecursiveBatchGlobEntries(directory: root.path, include: "*", exclude: ["locked"]).map(\.name),
+            ["a.txt"],
+            "--exclude prunes the directory"
+        )
+    }
+
+    private func libraryDryRunUploads(of directory: URL, exclude: [String] = []) async throws -> [String] {
+        let recorder = RecursiveActionRecorder()
+        try await SMBClient.uploadDirectory(
+            host: "server", share: "share", path: "", localDirectory: directory, dryRun: true, exclude: exclude,
+            credential: SMBCredential(username: "user", password: "pass"), onAction: { recorder.append($0) }
+        )
+        return recorder.actions.filter { $0.kind == .upload }.map(\.path).sorted()
+    }
+
     func testValidateRemoteEntryNameRejectsSeparatorFollowedByCombiningMark() {
         for name in ["entry/\u{0301}name", "entry\\\u{0301}name"] {
             XCTAssertThrowsError(try validateRemoteEntryName(name)) { error in

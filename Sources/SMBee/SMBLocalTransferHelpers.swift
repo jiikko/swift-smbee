@@ -411,6 +411,31 @@ final class SMBDownloadTemporaryFileRemoval: @unchecked Sendable {
     }
 }
 
+/// A child of a local directory, as both recursive uploads walk it.
+package struct SMBLocalDirectoryChild: Sendable, Equatable {
+    package let url: URL
+    package let name: String
+    package let isDirectory: Bool
+}
+
+/// One level of a local directory for the recursive uploads (`SMBee.uploadDirectory` / `smbcli put -r`, and
+/// `smbcli mput -r`), so both send the same files (issue 141): hidden entries are included (user decision 2026-12-06),
+/// symbolic links are skipped instead of followed, and the children come sorted by name. Each caller checks the depth
+/// with `SMBPath.validateRecursionDepth` before it lists a directory.
+package func smbLocalDirectoryChildren(of directory: URL) throws -> [SMBLocalDirectoryChild] {
+    try FileManager.default.contentsOfDirectory(
+        at: directory,
+        includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+        options: []
+    )
+    .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    .compactMap { url in
+        let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard values.isSymbolicLink != true else { return nil }
+        return SMBLocalDirectoryChild(url: url, name: url.lastPathComponent, isDirectory: values.isDirectory == true)
+    }
+}
+
 func smbGlobMatches(_ pattern: String, _ value: String) -> Bool {
     fnmatch(pattern, value, 0) == 0
 }
@@ -420,7 +445,7 @@ func recursiveEntryIsIncluded(name: String, relativePath: String, include: [Stri
     return include.contains { recursiveGlobMatches($0, name: name, relativePath: relativePath) }
 }
 
-func recursiveEntryIsExcluded(name: String, relativePath: String, exclude: [String]) -> Bool {
+package func recursiveEntryIsExcluded(name: String, relativePath: String, exclude: [String]) -> Bool {
     exclude.contains { recursiveGlobMatches($0, name: name, relativePath: relativePath) }
 }
 

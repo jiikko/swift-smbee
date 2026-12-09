@@ -141,7 +141,7 @@ public struct SMBPath: Equatable, Sendable {
         }
     }
 
-    static func validateRecursionDepth(_ depth: Int) throws {
+    package static func validateRecursionDepth(_ depth: Int) throws {
         guard depth <= maxRecursionDepth else {
             throw SMBError.invalidRecursion("recursion depth exceeded \(maxRecursionDepth)")
         }

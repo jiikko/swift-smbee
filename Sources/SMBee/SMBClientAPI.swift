@@ -2054,21 +2054,15 @@ public enum SMBClient {
             }
         }
         let fileManager = FileManager.default
-        let contents = try fileManager.contentsOfDirectory(
-            at: localDirectory,
-            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
-            options: []
-        ).sorted { $0.lastPathComponent < $1.lastPathComponent }
-        for localChild in contents {
+        for child in try smbLocalDirectoryChildren(of: localDirectory) {
             try Task.checkCancellation()
-            let resourceValues = try localChild.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-            if resourceValues.isSymbolicLink == true { continue }
-            let remoteChild = joinSMBPath(path, localChild.lastPathComponent)
-            let relativeChild = joinSMBPath(relativePath, localChild.lastPathComponent)
-            if recursiveEntryIsExcluded(name: localChild.lastPathComponent, relativePath: relativeChild, exclude: exclude) {
+            let localChild = child.url
+            let remoteChild = joinSMBPath(path, child.name)
+            let relativeChild = joinSMBPath(relativePath, child.name)
+            if recursiveEntryIsExcluded(name: child.name, relativePath: relativeChild, exclude: exclude) {
                 continue
             }
-            if resourceValues.isDirectory == true {
+            if child.isDirectory {
                 do {
                     try await uploadDirectoryRecursive(
                         host: host,
@@ -2099,7 +2093,7 @@ public enum SMBClient {
                     failures.record(path: remoteChild, error: error)
                 }
             } else {
-                guard recursiveEntryIsIncluded(name: localChild.lastPathComponent, relativePath: relativeChild, include: include) else {
+                guard recursiveEntryIsIncluded(name: child.name, relativePath: relativeChild, include: include) else {
                     continue
                 }
                 do {

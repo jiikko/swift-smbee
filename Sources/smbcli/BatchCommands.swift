@@ -159,7 +159,10 @@ struct MPut: AsyncParsableCommand {
     @Argument(help: "smb://user@host[:445]/share/directory")
     var remoteDirectory: String
 
-    @Option(name: .long, help: "Exclude files matching this glob. Repeatable.")
+    @Option(
+        name: .long,
+        help: "Exclude files matching this glob. With --recursive it is matched against the name and the relative path (/ or \\ as the separator) and also skips matching directories, as put -r does. Repeatable."
+    )
     var exclude: [String] = []
 
     @Flag(help: "Print planned transfers without uploading")
@@ -387,38 +390,52 @@ func isLocalBatchUploadCandidate(_ url: URL) throws -> Bool {
     try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
 }
 
+/// Walks with the library's `smbLocalDirectoryChildren` and depth limit, so `mput -r` sends the files `put -r` sends
+/// (issue 141). `--exclude` is matched as `put -r --exclude` matches it (`recursiveEntryIsExcluded`: the name or the
+/// relative path, with `/` or `\` as the separator) and also prunes a directory. The pattern argument matches files only.
+///
+/// A directory that cannot be read (mode 000, or one macOS privacy protection guards, such as `~/.Trash` now that hidden
+/// entries are walked) stops the batch before anything is sent, as it stops `put -r` without `--continue-on-error`. The
+/// enumerator used before skipped it without a word, so the batch looked complete. `--exclude` leaves it out.
 func localRecursiveBatchGlobEntries(directory: String, include pattern: String, exclude: [String]) throws -> [LocalBatchFile] {
-    let rootURL = URL(fileURLWithPath: directory).standardizedFileURL
-    let fileManager = FileManager.default
-    guard let enumerator = fileManager.enumerator(
-        at: rootURL,
-        includingPropertiesForKeys: [.isRegularFileKey],
-        options: [.skipsHiddenFiles]
-    ) else {
-        return []
-    }
-
-    let rootComponents = SMBPath.splitPOSIXPathComponents(rootURL.path)
     var files: [LocalBatchFile] = []
-    for case let url as URL in enumerator {
-        let standardizedURL = url.standardizedFileURL
-        guard try isLocalBatchUploadCandidate(standardizedURL) else { continue }
-        let fileComponents = SMBPath.splitPOSIXPathComponents(standardizedURL.path)
-        guard fileComponents.count > rootComponents.count,
-              Array(fileComponents.prefix(rootComponents.count)) == rootComponents else {
-            continue
-        }
-        let relativePath = fileComponents.dropFirst(rootComponents.count).joined(separator: "/")
-        let normalizedRelativePath = SMBPath.replacingPOSIXPathSeparators(relativePath, with: "\\")
-        guard globMatches(pattern, url.lastPathComponent),
-              !isExcludedByGlob(url.lastPathComponent, exclude: exclude),
-              !isExcludedByGlob(normalizedRelativePath, exclude: exclude)
-        else {
-            continue
-        }
-        files.append(LocalBatchFile(name: normalizedRelativePath, url: standardizedURL))
-    }
+    try appendLocalRecursiveBatchGlobEntries(
+        directory: URL(fileURLWithPath: directory).standardizedFileURL, relativePath: "", depth: 0,
+        include: pattern, exclude: exclude, files: &files
+    )
     return files.sorted { $0.name < $1.name }
+}
+
+private func appendLocalRecursiveBatchGlobEntries(
+    directory: URL,
+    relativePath: String,
+    depth: Int,
+    include pattern: String,
+    exclude: [String],
+    files: inout [LocalBatchFile]
+) throws {
+    try SMBPath.validateRecursionDepth(depth)
+    let children: [SMBLocalDirectoryChild]
+    do {
+        children = try smbLocalDirectoryChildren(of: directory)
+    } catch {
+        throw SMBCLIFileFailure(path: directory.path, underlying: error)
+    }
+    for child in children {
+        let childPath = relativePath.isEmpty ? child.name : relativePath + "\\" + child.name
+        if recursiveEntryIsExcluded(name: child.name, relativePath: childPath, exclude: exclude) { continue }
+        if child.isDirectory {
+            try appendLocalRecursiveBatchGlobEntries(
+                directory: child.url, relativePath: childPath, depth: depth + 1,
+                include: pattern, exclude: exclude, files: &files
+            )
+            continue
+        }
+        guard try isLocalBatchUploadCandidate(child.url), globMatches(pattern, child.name) else {
+            continue
+        }
+        files.append(LocalBatchFile(name: childPath, url: child.url.standardizedFileURL))
+    }
 }
 
 private func remoteRecursiveBatchGlobEntries(

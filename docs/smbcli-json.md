@@ -74,7 +74,7 @@ Success output shape:
 Error output shape:
 
 ```json
-{"category":"smb","error":"notFound(status: 3221225524, operation: \"CREATE\")","exitCode":4,"ok":false}
+{"category":"smb","error":"The file or directory does not exist (CREATE: 0xC0000034 STATUS_OBJECT_NAME_NOT_FOUND)","exitCode":4,"ok":false}
 ```
 
 `category` is `smb`, `usage`, `interrupted`, or `other`. `smb` covers every `SMBError` and

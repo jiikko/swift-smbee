@@ -115,6 +115,11 @@ handle and end with `@unknown default:`. A new case then compiles with a warning
 `default:` takes the new case without a warning, and a switch with no fallback stops compiling. Do not
 parse human-readable associated strings.
 
+`SMBError`, `SMBTransportError`, and `SMBCodecError` conform to `LocalizedError` (issue 222): `errorDescription` (and
+so `localizedDescription`) is a sentence for people, and keeps the associated values, with the NT status as
+`0xC0000034 STATUS_OBJECT_NAME_NOT_FOUND`. Its wording may change; do not parse it. `String(describing:)` stays the
+case dump.
+
 - `SMBTransportError.connectFailed(_:)` (issue 191) means the connection was never established, as opposed to an
   established connection lost (`connectionClosed`, `socketFailure`) and an operation deadline (`timedOut`). The
   one-shot calls throw it as it is: they neither retry it nor wrap it in `SMBError.connectionLost`. Its
@@ -184,6 +189,7 @@ keeps a deprecated overload is listed under "Deprecated names" instead, and new 
 
 | Date | Issue | Change | What to do |
 | --- | --- | --- | --- |
+| 2026-12-09 | 222 | `SMBError`, `SMBTransportError`, and `SMBCodecError` conform to `LocalizedError`, so `localizedDescription` gives SMBee's sentence instead of Foundation's generic one. `smbcli` prints the same sentence in the text and in the `error` key of `--json` | A consumer that declared its own `LocalizedError` conformance for these types gets a redundant-conformance compile error: remove it |
 | 2026-12-07 | 247 | `STATUS_CANCELLED` in the result of the LSA SID lookup (`lookupSIDs`) throws `CancellationError`, as a server `STATUS_CANCELLED` in an SMB2 reply does. It threw `SMBError.cancelled(status:operation:)`, which SMBee no longer produces | Handle `CancellationError` where you handled `SMBError.cancelled` |
 | 2026-12-07 | 249 | `delete` reports a directory it could not delete because it is not empty. Without `recursive` it throws `SMBError.directoryNotEmpty(status:operation:)` and the directory stays; against Samba it used to return without an error, and the directory stayed. With `recursive`, a directory that is still not empty when its turn comes (another client added a child, or a child stays delete-pending) now fails like any other item: `directoryNotEmpty` is thrown, or with `continueOnError` it is listed in `recursiveOperationIncomplete` and `onAction` gets no `.delete` for it | Catch `directoryNotEmpty`, or pass `recursive` to delete the contents too |
 

@@ -263,6 +263,7 @@ final class SMBWireTraceRedactionTests: SMBeeTestCase, SMBeeTestHelpers {
         )
 
         var returnedErrorDescription: String?
+        var returnedReadableDescription: String?
         do {
             _ = try await awaitWithTimeout("invalid encrypted response fails read") {
                 try await session.readChunk(
@@ -279,6 +280,7 @@ final class SMBWireTraceRedactionTests: SMBeeTestCase, SMBeeTestHelpers {
             }
             XCTAssertEqual(message, "invalid SMB2 protocol id: length=80")
             returnedErrorDescription = String(describing: error)
+            returnedReadableDescription = error.errorDescription
         }
         await session.waitForReceivedPacketDispatchCountForTesting(atLeast: 1)
 
@@ -291,6 +293,8 @@ final class SMBWireTraceRedactionTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertFalse(debugOutput.contains(sentinelHex))
         XCTAssertFalse(perfOutput.contains(sentinelHex))
         XCTAssertFalse(returnedErrorDescription?.contains(sentinelHex) ?? true)
+        // The readable description (issue 222) must keep the redaction too.
+        XCTAssertEqual(returnedReadableDescription, "invalid SMB2 protocol id: length=80")
         await session.closeTransport(cause: "invalid_encrypted_response_redaction_test")
     }
 

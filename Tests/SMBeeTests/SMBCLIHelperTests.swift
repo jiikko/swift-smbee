@@ -370,9 +370,18 @@ final class SMBCLIHelperTests: SMBeeTestCase {
             XCTAssertEqual(object["category"] as? String, "usage")
         }
         let smbError = SMBError.notFound(status: 0xc000_0034, operation: "CREATE")
-        XCTAssertEqual(cliErrorText(smbError), "Error: \(smbError)\n")
-        let incomplete = SMBError.recursiveOperationIncomplete(failures: [SMBRecursiveFailure(path: "a", message: "m")])
-        XCTAssertEqual(cliErrorText(incomplete), "Error: recursive operation incomplete\na: m\n")
+        XCTAssertEqual(
+            cliErrorText(smbError),
+            "Error: The file or directory does not exist (CREATE: 0xC0000034 STATUS_OBJECT_NAME_NOT_FOUND)\n"
+        )
+        let incomplete = SMBError.recursiveOperationIncomplete(failures: [
+            SMBRecursiveFailure(path: "a", message: "m"),
+            SMBRecursiveFailure(path: "b", error: SMBError.accessDenied(status: 0xc000_0022, operation: "WRITE"))
+        ])
+        XCTAssertEqual(
+            cliErrorText(incomplete),
+            "Error: recursive operation incomplete\na: m\nb: Access was denied (WRITE: 0xC0000022 STATUS_ACCESS_DENIED)\n"
+        )
     }
 
     // MARK: - Failure output (issue 221)

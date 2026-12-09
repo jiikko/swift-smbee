@@ -62,8 +62,13 @@ P1 は無し。P2 2 件を反映した: テストの依存は 5 ファイル (9 
 ## 進捗
 
 - [x] 案の決定 (2026-12-09): b。下の「判断」
-- [ ] status の名前の表
-- [ ] 説明の文とテスト
+- [x] status の名前の表 (2026-12-09): `SMB2Status.text(_:)` (`Sources/SMBee/SMB2Constants.swift`)。名前の表は `SMB2Status` の定数を鍵にした 1 つで、`SMBErrorMapper` も同じ定数を引く。表に無い status は hex だけ
+- [x] 説明の文とテスト (2026-12-09): `SMBError`・`SMBTransportError`・`SMBCodecError` に `LocalizedError.errorDescription` (`Sources/SMBee/SMBErrorDescription.swift`)。関連値を全部含める。`String(describing:)` は case の並びのまま。CLI は `cliErrorMessage` で `errorDescription` を使い、再帰の失敗の行は `SMBRecursiveFailure.error` があればそこから組み直す (公開の `message` は変えていない)。`docs/api-stability.md` の Error contract と Breaking changes、`docs/smbcli-json.md` の例を直した
+  - テスト `SMBErrorDescriptionTests` (全 case の説明が関連値を含む。switch に `default` が無いので case を足すと compile が止まる)・`SMBCLIHelperTests` の text・`SMBWireTraceRedactionTests` に `errorDescription` の検査
+  - 条件 3: Linux の Foundation で `localizedDescription` が `errorDescription` を使うことを `testLocalizedDescriptionUsesTheDescription` が Linux の container で確かめた。macOS は push の後の CI で走る
+  - 条件 4: obaket が同じ適合を書いているかは確かめていない (checkout が無い)。重複すると compile が止まることを Breaking changes に書いた
+  - 変異: CLI を `String(describing:)` に戻す → `SMBCLIHelperTests` の 2 か所が赤 / `SMBCodecError.invalidValue` の説明に case の並びを足す → redaction のテストと説明のテストが赤 (Linux container)。全体 1172 本 (skip 30) 失敗 0、make lint rc=0、macOS の swift build rc=0
+- [ ] CLI が知る文脈 (パス・接続先) を説明の前に付ける: 各コマンドの `run()` で error を包む作業が要るので、まだ。error は main で 1 か所で出すので、コマンドごとに文脈を渡す形を決めてから入れる
 
 - 2026-12-09: 221 は done。終了コードと stderr の文は `cliFailureReport(_:jsonOutput:showsUsage:)` (`Sources/smbcli/SMBCLI.swift`) が決める (継続)。
 

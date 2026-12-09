@@ -44,6 +44,50 @@ enum SMB2Status {
     static let networkNameDeleted: UInt32 = 0xc000_00c9
     static let directoryNotEmpty: UInt32 = 0xc000_0101
     static let notADirectory: UInt32 = 0xc000_0103
+
+    /// `0xC0000034 STATUS_OBJECT_NAME_NOT_FOUND`, or the hex alone for a status not named here (issue 222).
+    static func text(_ status: UInt32) -> String {
+        guard let name = names[status] else { return hex(status) }
+        return "\(hex(status)) \(name)"
+    }
+
+    /// Eight upper-case hex digits after `0x`, as NT status values are usually written.
+    private static func hex(_ value: UInt32) -> String {
+        let digits = String(value, radix: 16, uppercase: true)
+        return "0x" + String(repeating: "0", count: 8 - digits.count) + digits
+    }
+
+    /// Keyed by the constants above, so a name cannot drift from its value. The names are MS-ERREF 2.3.1.
+    private static let names: [UInt32: String] = [
+        success: "STATUS_SUCCESS",
+        pending: "STATUS_PENDING",
+        notifyEnumDir: "STATUS_NOTIFY_ENUM_DIR",
+        bufferOverflow: "STATUS_BUFFER_OVERFLOW",
+        noMoreFiles: "STATUS_NO_MORE_FILES",
+        noSuchFile: "STATUS_NO_SUCH_FILE",
+        invalidParameter: "STATUS_INVALID_PARAMETER",
+        bufferTooSmall: "STATUS_BUFFER_TOO_SMALL",
+        invalidDeviceRequest: "STATUS_INVALID_DEVICE_REQUEST",
+        endOfFile: "STATUS_END_OF_FILE",
+        cancelled: "STATUS_CANCELLED",
+        moreProcessingRequired: "STATUS_MORE_PROCESSING_REQUIRED",
+        accessDenied: "STATUS_ACCESS_DENIED",
+        objectNameInvalid: "STATUS_OBJECT_NAME_INVALID",
+        objectNameNotFound: "STATUS_OBJECT_NAME_NOT_FOUND",
+        objectNameCollision: "STATUS_OBJECT_NAME_COLLISION",
+        objectPathNotFound: "STATUS_OBJECT_PATH_NOT_FOUND",
+        sharingViolation: "STATUS_SHARING_VIOLATION",
+        fileLockConflict: "STATUS_FILE_LOCK_CONFLICT",
+        lockNotGranted: "STATUS_LOCK_NOT_GRANTED",
+        rangeNotLocked: "STATUS_RANGE_NOT_LOCKED",
+        logonFailure: "STATUS_LOGON_FAILURE",
+        diskFull: "STATUS_DISK_FULL",
+        fileIsADirectory: "STATUS_FILE_IS_A_DIRECTORY",
+        notSupported: "STATUS_NOT_SUPPORTED",
+        networkNameDeleted: "STATUS_NETWORK_NAME_DELETED",
+        directoryNotEmpty: "STATUS_DIRECTORY_NOT_EMPTY",
+        notADirectory: "STATUS_NOT_A_DIRECTORY"
+    ]
 }
 
 enum SMB2Flags {

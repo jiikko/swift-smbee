@@ -70,3 +70,5 @@ P1・P2 は無し。P3 を反映した: 一致した体の数、GHSA-9m44 の重
   - Linux の container の unit 全体: 1167 本 (skip 30)・失敗 0 (4.5.2 と同じ本数)。macOS の `swift build` rc=0
   - 4.5.2 でも同じ日に unit 全体と macOS の build が通った (上の項)。下限の 4.0.0 は残した: CI は固定した 5.2.0 しか build しないので、4.x で build が通るかを見続ける経路は無い ([233](233-chore-dependency-audit-low-findings-and-rejections.md) の記録 2 で継続)
   - E2E は push の後の CI で確かめる
+- [x] CI (2026-12-09): `bin/ci/verify-agent-push 29e5745` rc=0。5.2.0 に固定した木で Test・E2E・Performance・Issues がすべて success、性能の regression gate は PASS (Test run 48251920940、E2E run 48251920989)。手元で回せなかった E2E はこの run で確かめた
+

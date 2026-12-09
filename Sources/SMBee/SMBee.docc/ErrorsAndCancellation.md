@@ -126,6 +126,11 @@ reported as `tree_cleanup_failed`, under the same rules as the other cleanup req
 is gone by the time `withTree` throws. ``SMBClientTreeSession/close()`` reports nothing itself: `withTree` reports the
 same cleanup.
 
+``SMBClientSession/withFileLock(path:offset:length:shared:failImmediately:_:)`` throws
+``SMBError/cleanupFailed(resource:underlying:)`` for the file when its body returned and the UNLOCK failed: the server
+drops the lock with its open when the session closes or the connection is lost, and the body is not told, so it may have
+run without the lock. When the body throws, its error is kept and a failed UNLOCK is reported as `unlock_failed`.
+
 A download that could not remove what it created beside the destination (its temporary file, the staging directory of
 an atomic `downloadDirectory`, the backup of a replaced destination on Linux) reports `local_cleanup_failed` unless the
 item is gone (also when SMBee cannot look it up). A removal at the moment of a cancellation that fails is tried again on

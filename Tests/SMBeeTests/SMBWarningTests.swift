@@ -67,9 +67,82 @@ final class SMBWarningTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(recorder.warnings.map(\.reason), ["cleanup_close_failed"])
     }
 
-    func testFailedUnlockAfterTheLockBodyIsReported() async throws {
+    /// The UNLOCK fails when the open and its lock did not survive the body, so the body may have run without the lock:
+    /// `withFileLock` reports it as the result instead of returning the body's value (issue 209).
+    func testFailedUnlockAfterASuccessfulLockBodyThrowsCleanupFailed() async throws {
         let recorder = WarningRecorder()
+        let transport = try unlockFailingLockTransport()
+        let session = try await SMBClient.connect(
+            host: "server", share: "share", credential: .anonymous, makeTransport: { transport }, warningHandler: recorder.record
+        )
+        do {
+            _ = try await session.withFileLock(path: "a", offset: 0, length: 1) { 42 }
+            XCTFail("a failed UNLOCK must not return the body's result")
+        } catch SMBError.cleanupFailed(resource: .file(treeId: Self.treeId, fileId: Self.fileId), underlying: let underlying) {
+            XCTAssertTrue(underlying.contains("UNLOCK"), underlying)
+        }
+        await session.close()
+
+        XCTAssertEqual(recorder.warnings.map(\.reason), [], "the failure is the result, not a warning")
+    }
+
+    func testFailedUnlockAfterAThrowingLockBodyKeepsTheBodyErrorAndIsReported() async throws {
+        struct BodyFailure: Error {}
+        let recorder = WarningRecorder()
+        let transport = try unlockFailingLockTransport()
+        let session = try await SMBClient.connect(
+            host: "server", share: "share", credential: .anonymous, makeTransport: { transport }, warningHandler: recorder.record
+        )
+        do {
+            _ = try await session.withFileLock(path: "a", offset: 0, length: 1) { () async throws -> Int in throw BodyFailure() }
+            XCTFail("the body's error must be thrown")
+        } catch is BodyFailure {
+        }
+        await session.close()
+
+        XCTAssertEqual(recorder.warnings.map(\.reason), ["unlock_failed"])
+    }
+
+    /// The session closes while the body runs: the server drops the open and its lock with the TREE_DISCONNECT, and the
+    /// body is not told. `withFileLock` must not report it as having run under the lock (issue 209).
+    func testSessionClosedDuringTheLockBodyThrowsCleanupFailed() async throws {
         let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses(credential: .anonymous) + [
+            smb2CreateResponse(fileId: Self.fileId, messageId: 4, treeId: Self.treeId),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.lock, messageId: 5, treeId: Self.treeId) + [4, 0, 0, 0],
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 6, treeId: Self.treeId),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 7, treeId: 0)
+        ]), credential: .anonymous)
+        let session = try await SMBClient.connect(host: "server", share: "share", credential: .anonymous, makeTransport: { transport })
+        do {
+            _ = try await session.withFileLock(path: "a", offset: 0, length: 1) {
+                await session.close()
+                return 42
+            }
+            XCTFail("a lock lost with the session must not return the body's result")
+        } catch SMBError.cleanupFailed(resource: .file(treeId: Self.treeId, fileId: Self.fileId), underlying: _) {
+        }
+    }
+
+    /// A cancellation that stops the UNLOCK leaves the lock's fate unknown, so the body's result is not returned either.
+    func testCancellationAfterTheLockBodyDoesNotReturnTheResult() async throws {
+        let transport = try unlockFailingLockTransport()
+        let session = try await SMBClient.connect(host: "server", share: "share", credential: .anonymous, makeTransport: { transport })
+        let locked = Task {
+            try await session.withFileLock(path: "a", offset: 0, length: 1) { () async throws -> Int in
+                withUnsafeCurrentTask { $0?.cancel() }
+                return 42
+            }
+        }
+        do {
+            _ = try await locked.value
+            XCTFail("a cancelled UNLOCK must not return the body's result")
+        } catch is CancellationError {
+        }
+        await session.close()
+    }
+
+    private func unlockFailingLockTransport() throws -> SMBValidateNegotiateScriptTransport {
+        SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses(credential: .anonymous) + [
             smb2CreateResponse(fileId: Self.fileId, messageId: 4, treeId: Self.treeId),
             smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.lock, messageId: 5, treeId: Self.treeId) + [4, 0, 0, 0],
             smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.lock, messageId: 6, treeId: Self.treeId),
@@ -77,14 +150,6 @@ final class SMBWarningTests: SMBeeTestCase, SMBeeTestHelpers {
             smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: Self.treeId),
             smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
         ]), credential: .anonymous)
-        let session = try await SMBClient.connect(
-            host: "server", share: "share", credential: .anonymous, makeTransport: { transport }, warningHandler: recorder.record
-        )
-        let result = try await session.withFileLock(path: "a", offset: 0, length: 1) { 42 }
-        await session.close()
-
-        XCTAssertEqual(result, 42, "the failed UNLOCK does not replace the body's result")
-        XCTAssertEqual(recorder.warnings.map(\.reason), ["unlock_failed"])
     }
 
     func testFailedTreeDisconnectAtCloseIsReported() async throws {

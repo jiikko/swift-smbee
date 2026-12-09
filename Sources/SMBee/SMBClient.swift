@@ -1453,10 +1453,27 @@ actor SMBSession {
     /// releases the range anyway; it is a warning because the range stays locked until that CLOSE gets through.
     func bestEffortUnlock(treeId: UInt32, fileId: [UInt8], offset: UInt64, length: UInt64) async {
         let wireWasLive = isWireLive
+        if let error = await unlockFailure(treeId: treeId, fileId: fileId, offset: offset, length: length) {
+            warnRequestFailure(.unlockFailed, "file=\(Self.fileIdPrefix(fileId))", error: error, wireWasLive: wireWasLive)
+        }
+    }
+
+    /// The UNLOCK after a lock's body returned. Its failure is the result: the UNLOCK goes to the open the lock was taken
+    /// on, so it fails when the server dropped that open and its locks during the body (a TREE_DISCONNECT or LOGOFF from
+    /// a `close()`, or a lost connection), and the caller must not read the body as having run under the lock (issue
+    /// 209). A cancelled UNLOCK does not tell whether the lock held either, so the cancellation is the result.
+    func unlockAfterLockedBody(treeId: UInt32, fileId: [UInt8], offset: UInt64, length: UInt64) async -> Error? {
+        guard let error = await unlockFailure(treeId: treeId, fileId: fileId, offset: offset, length: length) else { return nil }
+        if error is CancellationError { return error }
+        return SMBError.cleanupFailed(resource: .file(treeId: treeId, fileId: fileId), underlying: "UNLOCK: \(error)")
+    }
+
+    private func unlockFailure(treeId: UInt32, fileId: [UInt8], offset: UInt64, length: UInt64) async -> Error? {
         do {
             try await lock(treeId: treeId, fileId: fileId, elements: [.unlock(offset: offset, length: length)])
+            return nil
         } catch {
-            warnRequestFailure(.unlockFailed, "file=\(Self.fileIdPrefix(fileId))", error: error, wireWasLive: wireWasLive)
+            return error
         }
     }
 

@@ -64,7 +64,12 @@ API の契約の変更なので **ユーザー判断**。132 の対応方針 2 (
   - 既知の誤り: UNLOCK 自体の timeout・取り消しは、lock が body の間保たれていても `lockLost` と報告する。132 が (session, treeId) を最初に控えるまで、再接続の後の新しい接続へ送った UNLOCK が別の handle の FileId と重なると成功と読む (重なりは起きにくい)
   - `SMBError` に case を足すのは 0.x では許される (`docs/api-stability.md` の「New cases may be added during 0.x」、利用者は `@unknown default`)。成功が error に変わるので、同じ文書の変更の表に行を足す
   - 132 は 209 を決めていない (132 の方針 2 は `withFileLock` が接続の替わりを知らせるかを開けたまま)。案 1 は 132 の (session, treeId) を最初に控える直しと噛み合う
-- [ ] 回帰テスト
-- [ ] 実装・DocC・smoke・CI
+- 実装で決定から変えた 2 点 (2026-12-09):
+  - error は新しい case `lockLost` を足さず、既にある `SMBError.cleanupFailed(resource: .file(treeId:fileId:), underlying: "UNLOCK: …")` にした。`withTree` が body の成功の後に後片付けの失敗を `cleanupFailed` で投げるのと同じ形で、case を足さないので利用者の switch も変わらない。成功が error に変わるので、`docs/api-stability.md` の変更の表には行を足した
+  - UNLOCK が取り消されたときは `CancellationError` を投げる (結果を返さない)。lock が保たれたかは分からないので、決定の「成功を返さない」に合わせた。UNLOCK の timeout も同じく `cleanupFailed` になる (決定に書いた既知の誤り)
+- [x] 回帰テスト (2026-12-09、SMBWarningTests): body が成功して UNLOCK が失敗 → `cleanupFailed(.file)` で warn なし (`testFailedUnlockAfterASuccessfulLockBodyThrowsCleanupFailed`。前の `testFailedUnlockAfterTheLockBodyIsReported` を置き換えた)、body の中で session を `close()` → `cleanupFailed` (`testSessionClosedDuringTheLockBodyThrowsCleanupFailed`)、body が throw → body の error と `unlock_failed` の warn (`testFailedUnlockAfterAThrowingLockBodyKeepsTheBodyErrorAndIsReported`)、body の中で取り消し → `CancellationError` (`testCancellationAfterTheLockBodyDoesNotReturnTheResult`)。3 回続けて緑
+  - 変異: UNLOCK の失敗を捨てる (前の形) → 前の 2 本が赤。取り消しで結果を返す → 取り消しのテストが赤
+- [x] 実装・DocC・smoke (2026-12-09): `SMBSession.unlockAfterLockedBody` が失敗を返し、`bestEffortUnlock` と UNLOCK の送信を `unlockFailure` で共有する。`withFileLock` の doc・DocC の ErrorsAndCancellation・`docs/api-stability.md` の表を書いた。全体 1196 本 (skip 31) 失敗 0 (Linux container)、E2E smb302-encrypted-required・smb311-signing-required 失敗 0 (取り消しの扱いを直す前)、make lint rc=0、macOS の swift build rc=0
+- [ ] CI
 - [ ] サーバが接続断で lock を外す時点を Samba で測る
 - 187 で継続 (2026-12-06): `withFileLock` の UNLOCK の失敗は `unlock_failed` の警告に出るようになった (wire が先に切れていれば出さない)

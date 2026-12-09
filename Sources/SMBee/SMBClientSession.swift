@@ -426,7 +426,12 @@ public actor SMBClientSession {
     /// Hold an SMB2 byte-range lock on `path` while `body` runs.
     ///
     /// The lock is taken on a dedicated open handle and released (UNLOCK + CLOSE) when `body`
-    /// returns or throws. SMB byte-range locks are per-open-handle: an exclusive lock taken here
+    /// returns or throws. The lock lasts only as long as the connection: a `close()` of this session,
+    /// a lost connection or a timed-out request drops it while `body` runs, and `body` is not told.
+    /// When `body` returns and the UNLOCK then fails, `withFileLock` throws
+    /// ``SMBError/cleanupFailed(resource:underlying:)`` for the file instead of the result, because the
+    /// body may have run without the lock; a cancellation that stops the UNLOCK throws `CancellationError`.
+    /// When `body` throws, its error is kept. SMB byte-range locks are per-open-handle: an exclusive lock taken here
     /// also blocks this session's own read/write operations on the locked range, because those
     /// operations open their own handles. Use `shared: true` to coordinate readers.
     ///
@@ -456,16 +461,18 @@ public actor SMBClientSession {
             await session.bestEffortClose(treeId: treeId, fileId: fileId)
             throw error
         }
+        let result: T
         do {
-            let result = try await body()
-            await session.bestEffortUnlock(treeId: treeId, fileId: fileId, offset: offset, length: length)
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            return result
+            result = try await body()
         } catch {
             await session.bestEffortUnlock(treeId: treeId, fileId: fileId, offset: offset, length: length)
             await session.bestEffortClose(treeId: treeId, fileId: fileId)
             throw error
         }
+        let unlockFailure = await session.unlockAfterLockedBody(treeId: treeId, fileId: fileId, offset: offset, length: length)
+        await session.bestEffortClose(treeId: treeId, fileId: fileId)
+        if let unlockFailure { throw unlockFailure }
+        return result
     }
 
     /// Start sending periodic authenticated SMB2 ECHO requests for this persistent session.

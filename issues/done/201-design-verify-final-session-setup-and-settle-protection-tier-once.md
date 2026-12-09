@@ -1,7 +1,7 @@
 # 201 (design): 最後の SESSION_SETUP 応答を検証し、保護の段階を接続の時点で 1 回決める (164・165 の残り)
 
 起票日: 2026-12-05
-関連: [164](done/164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [165](done/165-security-signed-session-accepts-unsigned-response-without-signing-required.md), [121](121-refactor-smbsession-state-collaborators.md), [done/117](done/117-feat-aes256-cipher-negotiation.md), [169](169-chore-security-audit-low-findings-and-rejections.md)
+関連: [164](164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [165](165-security-signed-session-accepts-unsigned-response-without-signing-required.md), [121](../121-refactor-smbsession-state-collaborators.md), [done/117](117-feat-aes256-cipher-negotiation.md), [169](../169-chore-security-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -41,7 +41,7 @@
   費用: テストの `SMBSession(` は 271 か所・32 ファイルで、`installSenderLoopStateForTesting` は 105 か所。断りを入れると落ちるテストは未計数 (粗い見積もりで最大 150 前後)。
   `installSenderLoopStateForTesting` を兼ねる共通の factory に寄せる。この節の作業と一緒に決める
   (rule-harvest 2026-12-05: この罠を docs/testing.md に書く案は、121・201 で枝が変わると古くなり、テストを書く人が読む場所でもないので却下した。opus 3 体・sonnet 2 体の反証レビューの結論)
-- [121](121-refactor-smbsession-state-collaborators.md) (SMBSession の状態の分割) と範囲が重なるので、順番を決めてから始める。着手前に「段階 × 読み手」の表を作る
+- [121](../121-refactor-smbsession-state-collaborators.md) (SMBSession の状態の分割) と範囲が重なるので、順番を決めてから始める。着手前に「段階 × 読み手」の表を作る
 
 ## 3. `SMBCredential.isAnonymous` が public な `var`
 
@@ -90,7 +90,12 @@
     転送は `transitionTransferRequest(.beginPreparing)` が `security.responseProtectionPolicy` を入れ、鍵が変わるのは connect の中だけ)
 - §3: `public private(set)` にしない。0.1 の source 互換 (docs/api-stability.md) に掛かり、`.anonymous` に username を足す逆向きは塞げない。
   connect の入口で、匿名の印と username・password・NT hash が同時にある資格情報を断る (API は変えない)。資格情報の表し方の作り直しは
-  [063](063-api-credential-password-deprecation.md) に任せる
+  [063](../063-api-credential-password-deprecation.md) に任せる
+
+## 完了 (2026-12-10)
+
+§1 (3.1.1 の最後の SESSION_SETUP の応答に SIGNED を求め、SigningRequired なら署名を確かめる)・§2 の安い 3 つ・§3 (匿名の印と名前・秘密・domain を併せ持つ資格情報を断る) を入れた。
+残りの §2 (record の policy を表の操作へ寄せる・接続前の枝の制限) は 121 の候補 3 へ移した。
 
 ## 関連ファイル
 

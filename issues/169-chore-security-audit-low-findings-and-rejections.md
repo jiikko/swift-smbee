@@ -95,4 +95,5 @@ MS-SMB2 の条文はどの体も照合していない。
 
 - 2026-12-05: 164・165 は done (`fix(security): 資格情報つきの guest / null を全 dialect で断り、署名した要求の応答に署名を求める (issue 164・165)`)。
   上の表で 164・165 に送った medium 2 件 (3.1.1 の最後の SESSION_SETUP 応答の署名・保護の要求の判断が散らばっている) は
-  [201](201-design-verify-final-session-setup-and-settle-protection-tier-once.md) へ移した。low の profile の件は smb311-signing-optional を足して解消
+  [201](done/201-design-verify-final-session-setup-and-settle-protection-tier-once.md) へ移した。low の profile の件は smb311-signing-optional を足して解消
+  → 201 は 2026-12-10 に done (残りの構造は 121 へ)

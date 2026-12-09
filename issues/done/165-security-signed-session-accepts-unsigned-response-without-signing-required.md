@@ -106,8 +106,9 @@ done/021 の対応方針 2 は「signing key 確立後の平文応答は、**少
   (Tier 3。実行はユーザーに委ねる)。MS-SMB2 §3.3.4.1.1 の条文は未照合 (docs/smb-protocol.md にもそう書いた。commit
   「perf(test): resource benchmark の応答に署名を付け、read を 8 MiB × 40 iteration にする (issue 165 の準備)」の message は未照合と書かずに引いている)。`close()` は TREE_DISCONNECT / LOGOFF の失敗を握るので、
   その 2 つの応答の署名は E2E でも見えていない
-- 残り → [201](../201-design-verify-final-session-setup-and-settle-protection-tier-once.md): 保護の段階を 1 回決める整理 (上の「構造」節)。
+- 残り → [201](201-design-verify-final-session-setup-and-settle-protection-tier-once.md): 保護の段階を 1 回決める整理 (上の「構造」節)。
   転送の admit / commit が渡す policy が使われない形もそこに書いた
+  → 201 で一部解消 (2026-12-10): connect の判定を `SMBSessionSetupOutcome` に、要求の行き先を `SMBPostAuthEnqueueTarget` にし、省略時の policy を外した。record の policy の寄せと接続前の枝の制限は 121 の候補 3 へ
 - 164・165 の進捗と 201 の本文の反証レビュー (opus 1 体・read-only): 指摘 8 件 (P2 2・P3 6) を全部コードで確かめて直した
   (VALIDATE_NEGOTIATE の IOCTL が ENCRYPT_DATA で平文になる例外・使われない policy の正確な経路・`isAnonymous` を立てると匿名ログオンになる・
   包み直した数・§3.3.4.1.1 の未照合)。却下 0

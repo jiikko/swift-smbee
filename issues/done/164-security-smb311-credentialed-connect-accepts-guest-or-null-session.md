@@ -92,6 +92,7 @@ security 監査 (2026-12-05。audit skill → forge Minimum+) の発見。3 体�
 - 検証: Linux container (swift:6.2) の unit 82 suite・969 件・失敗 0 (skip 45)。E2E (Apple container の Samba 4.19): smb311-signing-optional・guest・
   smb302-encrypted-required・smb311-signing-required の各 filter で失敗 0。この Mac には Xcode が無いので `make test` と `make smoke` は
   回していない (CI の Test と E2E で確かめる)
-- 残り → [201](../201-design-verify-final-session-setup-and-settle-protection-tier-once.md): 最後の SESSION_SETUP 応答の署名の検証 (判断が要る)、
+- 残り → [201](201-design-verify-final-session-setup-and-settle-protection-tier-once.md): 最後の SESSION_SETUP 応答の署名の検証 (判断が要る)、
   connect の guest / null / 匿名の判定を 1 つにまとめる整理、`SMBCredential.isAnonymous` が public な `var` であること
+  → 201 で解消 (2026-12-10): 3.1.1 は最後の SESSION_SETUP の応答に SIGNED を求め、SigningRequired なら署名を確かめる。判定は `SMBSessionSetupOutcome` 1 つにまとめた。匿名の印と名前・秘密・domain を併せ持つ資格情報も connect が断る
 - 未確認: obaket が 3.1.1 の guest への落ち込みに頼っているか (この Mac に obaket の checkout が無い)

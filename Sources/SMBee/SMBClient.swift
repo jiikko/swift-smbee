@@ -616,8 +616,9 @@ actor SMBSession {
         // Issue 201 §3: `isAnonymous` is a public var, so a credential can carry a name or a secret and still log on
         // anonymously (NTLM sends neither), which also skips issue 164's guest refusal. Refuse it before any traffic.
         // A credential representation that cannot hold both is issue 063's work.
-        if credential.isAnonymous, !credential.username.isEmpty || !credential.password.isEmpty || credential.ntHash != nil {
-            throw SMBCodecError.invalidValue("an anonymous credential cannot carry a username, password, or NT hash")
+        if credential.isAnonymous,
+           !credential.username.isEmpty || !credential.password.isEmpty || credential.ntHash != nil || !credential.domain.isEmpty {
+            throw SMBCodecError.invalidValue("an anonymous credential cannot carry a username, password, NT hash, or domain")
         }
         connectAttempted = true
         connectInFlight = true
@@ -735,6 +736,10 @@ actor SMBSession {
         sessionId = authHeader.sessionId
         sessionFlags = try SMB2SessionSetup.decodeSessionFlags(authResponse)
         let outcome = SMBSessionSetupOutcome(credentialIsAnonymous: credential.isAnonymous, sessionFlags: sessionFlags)
+        // Swift cannot guarantee zeroization of copied String/Array backing storage. Releasing the
+        // session's owning reference as soon as authentication is over still bounds the plaintext credential
+        // lifetime, on every outcome, instead of retaining it for the session's life.
+        authenticationCredential = nil
         if case .keyed = outcome {
             security.installSessionKeys(
                 dialect: result.dialect,
@@ -765,10 +770,6 @@ actor SMBSession {
             try security.prepareSigningContext()
             try verifyFinalSessionSetupResponse(authResponse, header: authHeader, dialect: result.dialect)
         }
-        // Swift cannot guarantee zeroization of copied String/Array backing storage. Releasing the
-        // session's owning reference here still bounds the plaintext credential lifetime instead of
-        // retaining it for every subsequent operation.
-        authenticationCredential = nil
         postAuthActive = true
     }
 
@@ -6023,7 +6024,7 @@ actor SMBSession {
     /// not send plaintext. Without an encryption key (anonymous session, or a server that did not advertise
     /// encryption support) fail closed instead of letting sendSigned fall back to signed/unsigned plaintext.
     /// Runs after the guest / null refusal (issue 164), so a credentialed connect mapped to guest keeps that
-    /// error. Anonymous sessions return before this: they have no key to sign with.
+    /// error. Anonymous sessions do not reach it: they have no key to sign with.
     private func verifyFinalSessionSetupResponse(_ response: [UInt8], header: SMB2Header, dialect: UInt16) throws {
         // 3.0.x is not checked: the server signs this response only under signing, and what an attacker gains by
         // changing its SessionFlags after issue 164 is a failed connect (IS_GUEST / IS_NULL), or, by clearing

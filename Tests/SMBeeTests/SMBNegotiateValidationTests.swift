@@ -650,7 +650,11 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
         flagged.isAnonymous = true
         var hashed = try SMBCredential(username: "", ntHash: Array(repeating: 1, count: 16))
         hashed.isAnonymous = true
-        for (label, credential) in [("username", named), ("password", secret), ("flag", flagged), ("hash", hashed)] {
+        var domained = SMBCredential.anonymous
+        domained.domain = "CORP"
+        for (label, credential) in [
+            ("username", named), ("password", secret), ("flag", flagged), ("hash", hashed), ("domain", domained)
+        ] {
             let transport = InMemoryTransport(inbound: [])
             let session = SMBSession(host: "server", port: 445, credential: credential, transport: transport)
             do {

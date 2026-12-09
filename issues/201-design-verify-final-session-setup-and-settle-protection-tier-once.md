@@ -73,6 +73,10 @@
   匿名で暗号の方針に断られたとき、資格情報を手放すのが deinit まで遅れる (匿名なので秘密は無い)
 - [x] §3 (2026-12-10): connect の入口で、`isAnonymous` が true で username・password・NT hash のどれかを持つ資格情報を、何も送る前に断る
   (`SMBCodecError.invalidValue`)。`.anonymous` に名前を足す向き・資格情報に印を立てる向きの 4 通りをテストし、断りを外す変異で赤。docs/api-stability.md の Breaking changes に行を足した
+- [x] §2・§3 の反証レビュー (opus、2026-12-10): P1・P2 なし。断りの順と error の型・鍵を入れる結果・transfer と request の振り分け・各呼び出し元の policy・正当な経路 (CLI・API・再接続・provider) が新しい断りに当たる場面は壊せなかった
+  - P3 (直した): 匿名で暗号の方針に断られたとき資格情報を手放すのが遅れていた → 認証の結果を決めた直後に、どの結果でも手放す
+  - P3 (直した): 入口の断りが domain を見ず、`.anonymous` に domain を足すと NEGOTIATE (Type1) に平文で載った → domain も断る (外す変異で赤)
+  - E2E (Samba): smb311-signing-required・smb302-encrypted-required・guest が緑 (9fe50b0)
 - [x] rule-harvest の代わりに機械で止めた: release でだけ走る計測のテストの script が client の要求の並びに追従しないこと (202 の反証の P1) を、
   `SMBeeResourcePerformanceTests.testResourceScriptsMatchTheClientRequestSequence` が debug でも 1 回流して止める (read の CREATE から大きさを外す変異で赤)
 

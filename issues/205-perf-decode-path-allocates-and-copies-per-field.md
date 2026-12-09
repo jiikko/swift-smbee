@@ -69,6 +69,11 @@ performance 監査 (forge Minimum+。2026-12-05) の発見。**効果は全部�
 
 ## 進捗
 
-- [ ] B〜D の前後の実測 (10% に届かない項は結果を書いて外す。A は B と一緒に直す)
-- [ ] reader の読みと開始位置の init
-- [ ] 受信と readAll の予約
+- [x] B の実測 (2026-12-09): **10% に届かないので外す (A も一緒に外す)**。試作は `SMB2Read.decodeResponse` が header の後ろを写さずに `readUInt16LE(_:at:)`・`readUInt32LE(_:at:)` で欄を読む形 (stream の読みの経路 `SMBClient.swift` の 2 か所がこれを呼ぶ)。
+  測り方: Linux の container (`bin/ci/swift-image`、8 CPU) の release で `SMBeeResourcePerformanceTests/testSyntheticReadStreamResourceUsage` (320 MiB・64 KiB の READ) を、f2f3dd0 と試作を交互に 6 組。
+  read_stream の throughput の中央値 630.9 → 640.9 MiB/s (+1.6%)、user CPU の中央値 491 → 485 ms (-1%)。別々に build した 2 つの間の揺れを見る対照の組は置いていないので、+1.6% が試作の効果かも分からない。どちらにしても 10% に遠い
+- [x] D の実測 (2026-12-09): `SMBReadAccumulator` に予約の口を足し、`readAll` で読む長さを予約する試作を、環境変数で切り替えて同じ binary で測った。192 MiB の全体の `read` (64 KiB の READ) で、read の間に増えた最大 RSS が
+  予約なし 約 196 MiB (4 回とも 200256〜200280 KB) → 予約あり 約 128 MiB (4 回とも 130560〜130640 KB)。所要は測っていない
+  - **判断が要る (未着手)**: 予約の量は CREATE の応答の大きさ (サーバが返す値) で決まる。偽の大きな値で、データを送らずに巨大な確保 (確保の失敗は trap) をさせられる。今の伸ばし方は届いたデータの分しか確保しない。上限を置くなら、上限より大きい読みでは効果が消える。上限の値を決めてから入れる
+- [ ] C: 実回線でしか出ないので、network の計測の job で比べる。[196](196-bug-performance-network-step-swallows-swift-test-exit-status.md) が先
+- [ ] reader の読みと開始位置の init (B を外したので、[146](146-chore-duplication-audit-low-findings-and-rejections.md) の codec の寄せと一緒にやるかを決める。性能の理由では直さない)

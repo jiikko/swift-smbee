@@ -2045,7 +2045,7 @@ struct AuthOptions: ParsableArguments {
     @Flag(help: "Read password from standard input")
     var passwordStdin = false
 
-    @Flag(help: "Authenticate anonymously")
+    @Flag(help: "Authenticate anonymously. A URL without a user also connects anonymously, with a warning on stderr")
     var anonymous = false
 
     @Flag(help: "Alias for --anonymous")
@@ -2176,49 +2176,58 @@ func makeServerEndpointAndCredential(url: String, auth: AuthOptions) throws -> (
     return (endpoint, try makeCredential(username: endpoint.username, password: endpoint.password, auth: auth))
 }
 
-func makeCredential(username: String?, password urlPassword: String?, auth: AuthOptions) throws -> SMBCredential {
-    if auth.usesAnonymousAuthentication || username?.isEmpty != false {
-        guard !auth.usesAnonymousAuthentication || username?.isEmpty != false,
-              urlPassword == nil,
-              auth.ntHash == nil,
-              !auth.passwordStdin,
-              ProcessInfo.processInfo.environment["SMB_PASSWORD"] == nil,
-              ProcessInfo.processInfo.environment["SMB_NT_HASH"] == nil
-        else {
-            throw ValidationError("Anonymous authentication cannot be combined with a username, password, or NT hash")
+/// `environment` and `warn` are parameters so the tests can give the environment and read the warning.
+func makeCredential(
+    username: String?,
+    password urlPassword: String?,
+    auth: AuthOptions,
+    environment: [String: String] = ProcessInfo.processInfo.environment,
+    warn: (String) -> Void = { writeStandardError("Warning: \($0)\n") }
+) throws -> SMBCredential {
+    let givesSecret = urlPassword != nil || auth.ntHash != nil || auth.passwordStdin
+        || environment["SMB_PASSWORD"] != nil || environment["SMB_NT_HASH"] != nil
+    if auth.usesAnonymousAuthentication {
+        guard username?.isEmpty != false, !givesSecret else {
+            throw ValidationError("--anonymous cannot be combined with a username, password, or NT hash")
         }
         return .anonymous
     }
-    guard let username else {
-        throw ValidationError("SMB URL must include a username")
+    guard let username, !username.isEmpty else {
+        // A URL without a user connects anonymously (done/044 keeps that for scripts), and says so: a forgotten user
+        // otherwise shows only as the server's refusal, or as an anonymous session the user did not mean (issue 228).
+        guard !givesSecret else {
+            throw ValidationError("A password or NT hash was given, but the SMB URL has no username (smb://user@host/share)")
+        }
+        warn("the SMB URL has no username, so smbcli connects anonymously (pass --anonymous to say so)")
+        return .anonymous
     }
-    if let ntHash = try readNTHash(options: auth) {
-        guard urlPassword == nil, !auth.passwordStdin, ProcessInfo.processInfo.environment["SMB_PASSWORD"] == nil else {
+    if let ntHash = try readNTHash(options: auth, environment: environment) {
+        guard urlPassword == nil, !auth.passwordStdin, environment["SMB_PASSWORD"] == nil else {
             throw ValidationError("Use either an NT hash or a password, not both")
         }
         return try SMBCredential(username: username, ntHash: ntHash, domain: auth.domain)
     }
-    guard let password = try urlPassword ?? readPassword(options: auth) else {
+    guard let password = try urlPassword ?? readPassword(options: auth, environment: environment) else {
         throw ValidationError("Set SMB_PASSWORD, SMB_NT_HASH, pass --password-stdin/--nt-hash, or include a password in the SMB URL")
     }
     return SMBCredential(username: username, password: password, domain: auth.domain)
 }
 
-private func readNTHash(options: AuthOptions) throws -> [UInt8]? {
-    guard let value = options.ntHash ?? ProcessInfo.processInfo.environment["SMB_NT_HASH"] else {
+private func readNTHash(options: AuthOptions, environment: [String: String]) throws -> [UInt8]? {
+    guard let value = options.ntHash ?? environment["SMB_NT_HASH"] else {
         return nil
     }
     return try parseNTHash(value)
 }
 
-private func readPassword(options: AuthOptions) throws -> String? {
+private func readPassword(options: AuthOptions, environment: [String: String]) throws -> String? {
     if options.passwordStdin {
         guard let password = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) else {
             throw ValidationError("Password from stdin must be valid UTF-8")
         }
         return password.trimmingCharacters(in: CharacterSet(charactersIn: "\r\n"))
     }
-    if let envPassword = ProcessInfo.processInfo.environment["SMB_PASSWORD"] {
+    if let envPassword = environment["SMB_PASSWORD"] {
         return envPassword
     }
     // 最終フォールバック: 対話端末でのみ echo を切ってパスワード入力を促す。

@@ -189,6 +189,56 @@ final class SMBCLIHelperTests: SMBeeTestCase {
         )
     }
 
+    /// (user in the URL × --anonymous × where a secret comes from), with the environment given (issue 228).
+    func testMakeCredentialOverUserAnonymousAndSecretSources() throws {
+        enum Expected: Equatable {
+            case anonymous(warned: Bool)
+            case user
+            case refused(String)
+        }
+        let hash = "00112233445566778899aabbccddeeff"
+        let anonymousRefusal = Expected.refused("--anonymous cannot be combined with a username, password, or NT hash")
+        let noUserRefusal = Expected.refused("A password or NT hash was given, but the SMB URL has no username (smb://user@host/share)")
+        let cases: [(user: String?, flags: [String], urlPassword: String?, environment: [String: String], expected: Expected)] = [
+            (nil, ["--anonymous"], nil, [:], .anonymous(warned: false)),
+            ("", ["--guest"], nil, [:], .anonymous(warned: false)),
+            ("u", ["--anonymous"], nil, [:], anonymousRefusal),
+            (nil, ["--anonymous"], "p", [:], anonymousRefusal),
+            (nil, ["--anonymous"], nil, ["SMB_PASSWORD": "p"], anonymousRefusal),
+            (nil, ["--anonymous", "--nt-hash", hash], nil, [:], anonymousRefusal),
+            (nil, [], nil, [:], .anonymous(warned: true)),
+            ("", [], nil, [:], .anonymous(warned: true)),
+            (nil, [], "p", [:], noUserRefusal),
+            (nil, [], nil, ["SMB_PASSWORD": "p"], noUserRefusal),
+            (nil, [], nil, ["SMB_NT_HASH": hash], noUserRefusal),
+            (nil, ["--nt-hash", hash], nil, [:], noUserRefusal),
+            ("u", [], "p", [:], .user),
+            ("u", [], nil, ["SMB_PASSWORD": "p"], .user),
+            ("u", [], nil, ["SMB_NT_HASH": hash], .user),
+            ("u", [], "p", ["SMB_NT_HASH": hash], .refused("Use either an NT hash or a password, not both"))
+        ]
+        for item in cases {
+            let label = "user=\(item.user ?? "nil") flags=\(item.flags) urlPassword=\(item.urlPassword ?? "nil") env=\(item.environment.keys.sorted())"
+            let auth = try AuthOptions.parse(item.flags)
+            var warnings: [String] = []
+            let actual: Expected
+            do {
+                let credential = try makeCredential(
+                    username: item.user,
+                    password: item.urlPassword,
+                    auth: auth,
+                    environment: item.environment,
+                    warn: { warnings.append($0) }
+                )
+                actual = credential.isAnonymous ? .anonymous(warned: !warnings.isEmpty) : .user
+            } catch {
+                actual = .refused(cliErrorMessage(error))
+            }
+            XCTAssertEqual(actual, item.expected, label)
+            XCTAssertLessThanOrEqual(warnings.count, 1, label)
+        }
+    }
+
     func testMakeCredentialPasswordProducesCredential() throws {
         let auth = try AuthOptions.parse([])
         let credential = try makeCredential(username: "user", password: "pass", auth: auth)

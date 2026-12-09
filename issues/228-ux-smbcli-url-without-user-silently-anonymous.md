@@ -62,5 +62,12 @@ P1 1 件を反映した: user の無い URL を anonymous で扱うのは done/0
 
 - 2026-12-05: [161](done/161-bug-smbcli-shares-drops-url-password.md) で解消 (smbcli shares は URL の password を使うようになった)。この issue は継続
 
-- [ ] 扱いの決定 (ユーザー判断)
-- [ ] `guard` の分割とテスト
+- [x] 扱いの決定 (2026-12-09): b。下の「判断」
+- [x] `guard` の分割とテスト (2026-12-09): `makeCredential` は `--anonymous` の断り (「--anonymous cannot be combined with …」) と、user の無い URL に秘密を添えた断り (「A password or NT hash was given, but the SMB URL has no username …」) を分けた。user の無い URL を `--anonymous` なしで打つと、anonymous で接続し、stderr に `Warning: the SMB URL has no username, so smbcli connects anonymously (pass --anonymous to say so)` を 1 行出す (`--json` でも同じ行。docs/smbcli-json.md の診断の扱い)。`--anonymous`・`--guest` を付けたときは出さない。届かなかった `guard let username` は、user の無い URL の枝に置き換えた。環境は引数 (`environment:`)、警告の出し先も引数 (`warn:`) にした
+  - テスト: `SMBCLIHelperTests.testMakeCredentialOverUserAnonymousAndSecretSources` (user × `--anonymous` × 秘密の出どころ の 16 行)。変異: 警告の呼び出しを外す → user の無い 2 行が赤 (Linux container)
+  - `--anonymous` の help に、user の無い URL も警告つきで anonymous になることを書いた
+  - e2e.yml の guest の step (`smbcli ls smb://…/public`、`--guest` なし) は終了コードだけを見るので、増える 1 行で落ちない (反証レビューが読んだ。push の後の E2E で確かめる)
+
+## 判断 (2026-12-09)
+
+ユーザー許可 (2026-12-06) によりレビューの上で推奨を採った。opus の read-only サブエージェント 1 体に反証させ、崩せなかった: b を採る (done/044 の決定と、user の無い URL を打つ script を保つ)。レビューが付けた条件 2 つを入れた: 警告は `--anonymous` を付けていないときだけ出す、方針 2・3 (断りの分割・届かない guard) を b と一緒に入れる。

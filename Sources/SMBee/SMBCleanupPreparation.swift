@@ -50,9 +50,12 @@ struct SMBCleanupDeadlines: Sendable, Equatable {
         hardGrace: Duration = .seconds(60),
         requestTimeout: Duration? = nil
     ) {
-        precondition(softBudget >= .zero)
         precondition(hardGrace > .zero)
-        if let requestTimeout { precondition(requestTimeout >= .zero) }
+        // softBudget and requestTimeout come from the caller (`cleanupTimeout:` and `requestTimeout:` of the public
+        // initializer, which does not throw). A negative one is a deadline already past, so it counts as zero instead of
+        // trapping (issue 142).
+        let softBudget = max(softBudget, .zero)
+        let requestTimeout = requestTimeout.map { max($0, .zero) }
         self.intentAt = intentAt
         softAt = intentAt.advanced(by: softBudget)
         hardAt = softAt.advanced(by: min(requestTimeout ?? hardGrace, hardGrace))

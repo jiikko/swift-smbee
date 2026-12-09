@@ -2,7 +2,7 @@
 
 - 種別: API contract / crash safety / resource usage
 - 重要度: medium
-- 状態: open
+- 状態: done (2026-12-09 に 142 が引き継いで閉じた。方針 2 のライブラリでの検証は採らず、socket に渡す手前で 1µs 未満を 1µs に切り上げる形にした。理由は 142)
 - 関連: `Sources/smbcli/SMBCLI.swift` (`TransportOptions`), `Sources/SMBee/POSIXSocketTransport.swift`, `Sources/SMBee/SMBClient.swift` (`startKeepAlive`)
 
 ## 問題

@@ -112,6 +112,17 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         XCTAssertEqual(noRequestTimeout.hardAt, deadlines.hardAt)
     }
 
+    /// `cleanupTimeout:` and `requestTimeout:` of `SMBClient.init` reach these deadlines as given, and that initializer does
+    /// not throw: a negative value is a deadline already past, the same as zero, and must not trap (issue 142).
+    func testNegativeCleanupBudgetAndRequestTimeoutCountAsZero() {
+        let now = ContinuousClock().now
+        let negative = SMBCleanupDeadlines(intentAt: now, softBudget: .seconds(-5), requestTimeout: .nanoseconds(-1))
+        let zero = SMBCleanupDeadlines(intentAt: now, softBudget: .zero, requestTimeout: .zero)
+        XCTAssertEqual(negative, zero)
+        XCTAssertEqual(negative.softAt, now)
+        XCTAssertEqual(negative.hardAt, now)
+    }
+
     func testCleanupDispositionUsesStrictSoftDeadlineForFullSendFinalAndOwner() {
         let intentAt = ContinuousClock().now
         let softAt = intentAt.advanced(by: .seconds(5))

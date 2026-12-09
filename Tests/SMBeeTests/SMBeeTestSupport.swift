@@ -688,6 +688,13 @@ struct POSIXConnectFakeSocketOption: Equatable {
     let option: Int32
     let value: Int32?
     let length: socklen_t
+    /// SO_RCVTIMEO / SO_SNDTIMEO carry a timeval, which `value` cannot show.
+    var timeval: POSIXConnectFakeTimeval?
+}
+
+struct POSIXConnectFakeTimeval: Equatable {
+    let seconds: Int
+    let microseconds: Int
 }
 
 enum POSIXConnectFakeEvent: Equatable {
@@ -908,11 +915,16 @@ final class POSIXConnectSyscallFake: @unchecked Sendable {
                 guard validateDescriptor(actualDescriptor, operation: "setsockopt") else {
                     return POSIXSocketCallResult<Int32>(-1, errno: EIO)
                 }
+                let isTimeval = Int(length) == MemoryLayout<timeval>.size
+                let timevalValue = isTimeval ? value?.load(as: timeval.self) : nil
                 let call = POSIXConnectFakeSocketOption(
                     level: level,
                     option: option,
                     value: value?.load(as: Int32.self),
-                    length: length
+                    length: length,
+                    timeval: timevalValue.map {
+                        POSIXConnectFakeTimeval(seconds: Int($0.tv_sec), microseconds: Int($0.tv_usec))
+                    }
                 )
                 lock.withLock { socketOptionCallsStorage.append(call) }
                 syscallEvents.append(.setSocketOption(call))

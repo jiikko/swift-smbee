@@ -409,6 +409,39 @@ final class POSIXSocketTransportConnectAndSendTests: SMBeeTestCase, SMBeeTestHel
         transport.close()
     }
 
+    /// SO_RCVTIMEO and SO_SNDTIMEO of (0, 0) mean "no limit", so a timeout below 1µs (zero and negative too) has to become
+    /// the smallest limit the socket can hold instead of none (issue 142). A connect that completes at once reaches the
+    /// socket options with any of these.
+    func testPOSIXSocketTimeoutBelowOneMicrosecondBecomesTheSmallestLimitInsteadOfNone() async throws {
+        let cases: [(timeout: Duration, expected: POSIXConnectFakeTimeval)] = [
+            (.zero, POSIXConnectFakeTimeval(seconds: 0, microseconds: 1)),
+            (.nanoseconds(1), POSIXConnectFakeTimeval(seconds: 0, microseconds: 1)),
+            (.nanoseconds(999), POSIXConnectFakeTimeval(seconds: 0, microseconds: 1)),
+            (.nanoseconds(-500), POSIXConnectFakeTimeval(seconds: 0, microseconds: 1)),
+            (.seconds(-1), POSIXConnectFakeTimeval(seconds: 0, microseconds: 1)),
+            (.microseconds(1), POSIXConnectFakeTimeval(seconds: 0, microseconds: 1)),
+            (.nanoseconds(1_500), POSIXConnectFakeTimeval(seconds: 0, microseconds: 2)),
+            (.milliseconds(1_500), POSIXConnectFakeTimeval(seconds: 1, microseconds: 500_000)),
+            (.seconds(2) - .nanoseconds(1), POSIXConnectFakeTimeval(seconds: 2, microseconds: 0)),
+            (.seconds(7 * 24 * 60 * 60 + 1), POSIXConnectFakeTimeval(seconds: 7 * 24 * 60 * 60 + 1, microseconds: 0))
+        ]
+        for testCase in cases {
+            let fake = POSIXConnectSyscallFake(connectResults: [POSIXSocketCallResult(0)])
+            let transport = POSIXSocketTransport(
+                timeout: testCase.timeout,
+                syscalls: fake.syscalls,
+                shutdown: fake.shutdown,
+                close: fake.close
+            )
+            try await transport.connect(host: "127.0.0.1", port: 445)
+            let timeouts = fake.socketOptionCalls.filter {
+                $0.level == Int32(SOL_SOCKET) && ($0.option == Int32(SO_RCVTIMEO) || $0.option == Int32(SO_SNDTIMEO))
+            }
+            XCTAssertEqual(timeouts.map(\.timeval), [testCase.expected, testCase.expected], "\(testCase.timeout)")
+            transport.close()
+        }
+    }
+
     func testPOSIXConnectSocketErrorTable() async throws {
         let cases: [(name: String, socketError: Int32, reason: SMBConnectFailure.Reason?)] = [
             ("success", 0, nil),

@@ -1181,11 +1181,24 @@ private final class POSIXSendOperation: @unchecked Sendable {
 }
 
 private extension Duration {
+    /// Rounded up to whole microseconds, and at least 1µs: SO_RCVTIMEO / SO_SNDTIMEO of (0, 0) mean no limit, so a timeout
+    /// below 1µs (zero and negative too) would otherwise turn into a recv that never times out (issue 142). Zero and
+    /// negative are not refused: `POSIXSocketTransport.init(timeout:)` does not throw, and the connect that comes first
+    /// already fails them with `timedOut` unless it completes at once.
     var timevalValue: timeval {
+        guard self > .microseconds(1) else { return timeval(tv_sec: 0, tv_usec: 1) }
         let components = self.components
         let attosecondsPerMicrosecond: Int64 = 1_000_000_000_000
-        let seconds = max(0, components.seconds)
-        let microseconds = max(0, components.attoseconds / attosecondsPerMicrosecond)
+        var seconds = components.seconds
+        var microseconds = (components.attoseconds + attosecondsPerMicrosecond - 1) / attosecondsPerMicrosecond
+        if microseconds == 1_000_000 {
+            if seconds == .max {
+                microseconds = 999_999
+            } else {
+                seconds += 1
+                microseconds = 0
+            }
+        }
         return timeval(tv_sec: DarwinOrGlibc.time(seconds), tv_usec: DarwinOrGlibc.suseconds(microseconds))
     }
 

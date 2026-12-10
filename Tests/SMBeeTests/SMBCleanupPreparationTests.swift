@@ -827,7 +827,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        let sourceURL = root.appendingPathComponent("Sources/SMBee/SMBCleanupPreparation.swift")
+        let sourceURL = root.appendingPathComponent("Sources/SMBee/SMBOperationLease.swift")
         let source = try String(contentsOf: sourceURL, encoding: .utf8)
         let nsSource = source as NSString
         let mutation = try NSRegularExpression(

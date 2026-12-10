@@ -111,6 +111,48 @@ final class SMBEntryLayerParityTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(treeRequests.map(\.treeId), Array(repeating: childTreeId, count: treeRequests.count), "on the tree from withTree")
     }
 
+    /// A range that starts past the end of the file is refused the same way by the one-shot and the session `read` and
+    /// `withReadStream`: no READ is sent and the opened handle is closed. The CREATE response says the file is empty.
+    func testEveryReadEntryRefusesARangePastTheEndOfTheFile() async throws {
+        let range = SMBReadRange(offset: 1, length: 1)
+        let entries: [(name: String, run: @Sendable (@escaping @Sendable () -> SMBTransport) async throws -> Void)] = [
+            ("one-shot read", { transport in
+                _ = try await SMBClient.read(
+                    host: "server", share: "share", path: "file", range: range, credential: Self.credential, makeTransport: transport
+                )
+            }),
+            ("one-shot withReadStream", { transport in
+                try await SMBClient.withReadStream(
+                    host: "server", share: "share", path: "file", range: range, credential: Self.credential, makeTransport: transport
+                ) { _ in }
+            }),
+            ("session read", { transport in
+                let session = try await SMBClient.connect(host: "server", share: "share", credential: Self.credential, makeTransport: transport)
+                do { _ = try await session.read(path: "file", range: range) } catch { await session.close(); throw error }
+                await session.close()
+            }),
+            ("session withReadStream", { transport in
+                let session = try await SMBClient.connect(host: "server", share: "share", credential: Self.credential, makeTransport: transport)
+                do { try await session.withReadStream(path: "file", range: range) { _ in } } catch { await session.close(); throw error }
+                await session.close()
+            })
+        ]
+        for entry in entries {
+            let transport = try makeTransport(refusing: SMB2Commands.close)
+            do {
+                try await entry.run { transport }
+                XCTFail("\(entry.name) read past the end of the file")
+            } catch SMBCodecError.invalidValue(let reason) {
+                XCTAssertEqual(reason, "read range starts past end of file", entry.name)
+            } catch {
+                XCTFail("\(entry.name): \(error)")
+            }
+            let requests = try operationRequests(transport)
+            XCTAssertEqual(requests.map(\.command), [SMB2Commands.create, SMB2Commands.close], entry.name)
+            XCTAssertEqual(requests.last?.fileId, Self.fileId, "\(entry.name): CLOSE closes the opened handle")
+        }
+    }
+
     func testBothEntriesRefuseAnEmptyDACLWithoutForceBeforeOpeningTheFile() async throws {
         let oneShotTransport = try makeTransport(refusing: SMB2Commands.setInfo)
         do {

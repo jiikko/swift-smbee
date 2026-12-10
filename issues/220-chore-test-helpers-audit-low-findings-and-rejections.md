@@ -10,7 +10,7 @@ test-helpers 監査 (2026-12-05。forge Minimum+。swift-language-expert・archi
 
 | 統合の出力 | 行き先 |
 |---|---|
-| medium-1 (性能のテストの写しと directory entry)・low-8 (gate の手順) | [216](216-test-perf-fixture-directory-entry-unreadable-by-production-decoder.md) |
+| medium-1 (性能のテストの写しと directory entry)・low-8 (gate の手順) | [216](done/216-test-perf-fixture-directory-entry-unreadable-by-production-decoder.md) |
 | medium-2 (handshake の写し)・medium-3 (置き場)・medium-5 (frame の分割)・low-7 (再発防止の lint)・割れた点 1・2 | [217](217-refactor-test-wire-builders-copied-across-files-with-divergent-bytes.md) |
 | medium-4 (hang guard の寄せの残り)・low-3 (`waitForOutboundFrameCount`) | [218](218-test-hang-guard-implemented-five-ways-with-one-self-check.md) |
 | medium-6 (E2E の環境変数) | [219](219-test-e2e-target-env-parsing-copied-and-bad-port-skips-green.md) |

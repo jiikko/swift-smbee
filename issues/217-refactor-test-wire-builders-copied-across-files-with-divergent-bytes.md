@@ -53,13 +53,13 @@ test-helpers 監査 (2026-12-05。forge Minimum+) の発見。3 体が同じ写�
 | b. 純粋な関数を名前空間の enum (例 `SMBTestWire`) か接頭辞つきの top-level の関数に移し、extension は転送だけにする (`SMBTestWireBytes.swift` と同じ置き方) | どの文脈からも呼べる | done/119 の置き方を改める。同名の private の free function が残っているファイルではそちらが先に選ばれるので、移す commit で同名の写しを全部消す必要がある (done/119 が避けた衝突そのもの)。同じ名前を extension と free function の両方に置くと、準拠した型の中では member が先に選ばれる |
 
    推奨は b (監査の 2 体)。
-3. **正本を 1 つにする** (挙動を変えない commit): 足りない引数 (sessionId・securityMode・contexts・maxWrite) を正本に足し、写しを置き換える。共有の組み立ての出力を本番の decoder に通して欄を assert するテストを 1 本置く (1 の 2 つの誤りは、この検査があれば赤になっていた)。性能のテストの directory entry は [216](216-test-perf-fixture-directory-entry-unreadable-by-production-decoder.md) で先に直す
+3. **正本を 1 つにする** (挙動を変えない commit): 足りない引数 (sessionId・securityMode・contexts・maxWrite) を正本に足し、写しを置き換える。共有の組み立ての出力を本番の decoder に通して欄を assert するテストを 1 本置く (1 の 2 つの誤りは、この検査があれば赤になっていた)。性能のテストの directory entry は [216](done/216-test-perf-fixture-directory-entry-unreadable-by-production-decoder.md) で先に直す
 4. **frame の分割を throw する 1 関数に寄せる**: 先に、throw できない文脈 (fake の `send` の中・init) から呼ぶ箇所を数えて、throws にする影響を決める。`SMBPathSeparatorE2ETests` の打ち切りと `directTCPFrames` の `[]` が、途中の frame を許す意図かを確かめてから揃える。長さの 4 byte を含めて返す 2 つは、呼び出し側がその形を前提にしているかを読む。寄せ先は本番の `DirectTCPFraming` を使わず、4 byte の big-endian の長さを自分で読む実装にするかを先に決める (本番の framing を使うと、自分で作ったものを自分で読む検査になる)。壊れた入力で throw することの自己検査を 1 本足す
 5. **寄せた後の再発防止** (寄せが済んでから): helper のファイルの外での `framed`・`unframed`・`makeNTLMChallengeMessage` の定義を落とす SwiftLint の custom rule。名前を変えれば通る字句の検査なので、何を検出しないかを rule に書く。2 の b (どこからでも呼べる置き場) の方が再発防止としては強い
 
 ## 関連
 
-- [216-test-perf-fixture-directory-entry-unreadable-by-production-decoder.md](216-test-perf-fixture-directory-entry-unreadable-by-production-decoder.md)
+- [216-test-perf-fixture-directory-entry-unreadable-by-production-decoder.md](done/216-test-perf-fixture-directory-entry-unreadable-by-production-decoder.md)
 - [202-perf-create-response-attributes-discarded-then-requeried.md](done/202-perf-create-response-attributes-discarded-then-requeried.md): CREATE の応答の fake が 8 か所にある件 (こちらに数えない)。→ 202 で一部解消 (2026-12-09): `makeSMB2CreateResponse` に寄せた。`SMBClientCloseReconnectTestSupport.swift` の 3 か所は header の credits・FileId の作り方が違うので寄せていない
 - [done/119-refactor-split-smbclient-and-test-monoliths.md](done/119-refactor-split-smbclient-and-test-monoliths.md): テストの support の分割と置き方の決定
 - [220-chore-test-helpers-audit-low-findings-and-rejections.md](220-chore-test-helpers-audit-low-findings-and-rejections.md): 寄せないと決めた範囲
@@ -72,8 +72,20 @@ test-helpers 監査 (2026-12-05。forge Minimum+) の発見。3 体が同じ写�
 
 ## 進捗
 
-- [ ] 1: 16 byte の写し 2 つと SecurityBufferOffset の位置を直す
-- [ ] 2: 置き場の決定 (ユーザー判断)
-- [ ] 3: handshake の正本を 1 つにする
+- [x] 1: 16 byte の写し 2 つと SecurityBufferOffset の位置を直す (test(wire): NTLM の CHALLENGE の写し 2 つの ServerChallenge を 8 byte に、共有の negotiate 応答の SecurityBuffer を 120 の位置に直す)。
+  どちらの fixture の TargetInfo も AvId 7 (MsvAvTimestamp) を持つので、直した後は MIC つきの経路に入る。Linux container の unit 全体は 1213 本・failures 0 で、赤になったテストは無かった (2026-12-10)
+- [x] 2: 置き場は案 b。ユーザー許可 (2026-12-06) により、opus の反証レビューの上で推奨を採った (ユーザー自身の決定ではない)。
+  レビューで崩れたのは「extension は転送だけ」の部分: Swift の転送は default の値を引き継がないので、default を写すと値が 2 か所に分かれる。
+  そこで、default を持たない組み立て (`hexBytes`・`makeNTLMChallengeMessage`・`smb2QueryDirectoryResponse`・`framed`・`unframed`) は extension に転送を残し、
+  default を持つもの (`negotiateResponse`・`appendContext`・`sessionSetupSuccessResponse`・`smb2TreeConnectResponse`・`makeDirectoryEntry`。同じ組の `sessionSetupChallengeResponse` も) は転送を置かずに `SMBTestWire.x(...)` と修飾して呼ぶ。
+  案 a は perf の 2 クラスに準拠を足すと、修飾なしの 56 か所の呼び出しが bytes の違う共有の member に知らせずに移るので採らない (member が top-level より先に選ばれる)
+- [x] 3 (一部): handshake の正本を 1 つにした (refactor(test): 状態を持たない wire の組み立てを SMBTestWire に移し、bytes が同じ写しを消す)。
+  bytes が共有と同じ写しを perf・`SMBSessionSetupStatusTests`・`SMBIssue102WireFixtures`・`SMBNegotiateValidationTests` から消した。
+  残した写し (bytes か引数が違う): perf の negotiate 応答 (`performanceNegotiateResponse` に改名。MaxWriteSize 65_536)・`smb302NegotiateResponse`、
+  `SMBSessionSetupStatusTests` と `SMBIssue102WireFixtures` の `negotiateResponse()` (120 の位置に SecurityBufferOffset を書かない)、
+  `SMBNegotiateValidationTests` の negotiate 応答と SESSION_SETUP の成功応答 (securityMode・serverGuid・contexts・署名の flag を取る)。
+  unit 全体は 1213 本・failures 0 (refactor の前と同じ)。等価の根拠はテストの本数と結果だけで、bytes を比べる検査は無い。
+  残り: 共有の組み立ての出力を本番の decoder に通して欄を assert するテスト (下の 3b)
+- [ ] 3b: 共有の組み立ての出力を本番の decoder に通すテスト
 - [ ] 4: frame の分割を寄せる
 - [ ] 5: 再発防止

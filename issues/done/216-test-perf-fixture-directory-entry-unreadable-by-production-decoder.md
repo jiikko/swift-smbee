@@ -36,15 +36,15 @@ test-helpers 監査 (2026-12-05。forge Minimum+) の発見。**実行では確�
 
 1. fixture を 104 byte の形に直す (共有の `makeDirectoryEntry` を使う)。`list` の戻りが 1 件で名前が "a.txt" であることを assert する
 2. command の数の期待値を、直した後の列に合わせて見直す (QUERY_DIRECTORY の回数が変わるはず)。変わる数を先に予測してから直し、予測と合うことを見る
-3. private の写しを共有の組み立てへ置き換える変更 (挙動は変えない) は [217](217-refactor-test-wire-builders-copied-across-files-with-divergent-bytes.md) で行い、1・2 と commit を分ける
+3. private の写しを共有の組み立てへ置き換える変更 (挙動は変えない) は [217](../217-refactor-test-wire-builders-copied-across-files-with-divergent-bytes.md) で行い、1・2 と commit を分ける
 4. `SMBeeNetworkPerformanceE2ETests` は、古い commit へ写して使う harness なので対象外
 
 `Sources/SMBee` は変えないので smoke は不要。`make test` を回す。
 
 ## 関連
 
-- [217-refactor-test-wire-builders-copied-across-files-with-divergent-bytes.md](217-refactor-test-wire-builders-copied-across-files-with-divergent-bytes.md): 写しの全体
-- [196-bug-performance-network-step-swallows-swift-test-exit-status.md](196-bug-performance-network-step-swallows-swift-test-exit-status.md): 性能の workflow の偽の緑 (別の件)
+- [217-refactor-test-wire-builders-copied-across-files-with-divergent-bytes.md](../217-refactor-test-wire-builders-copied-across-files-with-divergent-bytes.md): 写しの全体
+- [196-bug-performance-network-step-swallows-swift-test-exit-status.md](../196-bug-performance-network-step-swallows-swift-test-exit-status.md): 性能の workflow の偽の緑 (別の件)
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 
@@ -52,6 +52,11 @@ P1 1 件を反映した: gate が赤になりうるという主張は成り立�
 
 ## 進捗
 
-- [ ] fixture の修正と件数の assert
-- [ ] command の数の期待値の見直し
-- [ ] 写しの置き換え (217)
+- [x] fixture の修正と件数の assert (test(perf): persistent session の list の fixture を本番の decoder が読める directory entry にし、件数と QUERY_DIRECTORY の回数を見る)。
+  `SMBTestWire.makeDirectoryEntry` (104 byte の形) に替え、`list` が "a.txt" の 1 件を返すことを assert した
+- [x] command の数の期待値の見直し: QUERY_DIRECTORY の回数を assert に足した。直す前は 1 回、直した後は 2 回と予測し、
+  元の 64 byte の写しを戻す変異で `[]` と `1` (assert 2 つが赤)、戻すと緑 (7 本・failures 0) を Linux container で見た (2026-12-10)。
+  fixture の応答の列 (messageId 11 の noMoreFiles と 12 の CLOSE) は、もとから直した後の列に合っていたので変えていない
+- [x] 写しの置き換え: 217 の refactor(test): 状態を持たない wire の組み立てを SMBTestWire に移し、bytes が同じ写しを消す で、
+  perf のファイルの写しのうち bytes が共有と同じもの (hexBytes・NTLM・SESSION_SETUP 2 つ・TREE_CONNECT・QUERY_DIRECTORY・framed・unframed) を消した。
+  negotiate の応答は MaxWriteSize が 65_536 の別の fixture なので `performanceNegotiateResponse` に改名して残した

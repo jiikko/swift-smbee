@@ -74,6 +74,16 @@ main はコードの形を確かめた。**実行での再現はしていない*
 - [x] `withFileLock` と、要求の無い await を挟む操作から直す (2026-12-11)
   - `SMBClientSession` の操作で、控えずに `session` を 2 回以上読むのは upload の 3 つの overload だけだった (awk で関数ごとに数え、delete は枝ごとに 1 回なので外した)。
     3 つとも最初に `(session, treeId)` を 1 回控え、`openForUploadResume` も控えた組を引数で受ける形にした。赤を見られなかった (上) ので、変異での確認は無い
+  - 数え方の訂正 (反証レビュー P3): awk は `session.` だけを数え、`session: session` の引数を数えていなかった。`read`・`withReadStreamCore`・`readPrefix`・`withPrefixReadStream`・
+    `directoryEntry(inParent:)`・`withDirectoryStream`・`setSparse`・`zeroRange`・`allocatedRanges` も `withOpenedHandle(on: session…)` と body の中で 2 回読む。
+    レビューは、CREATE の応答と body の最初の使用の間に要求の無い await が無く、利用者の callback (`onChunk`・`onEntry`) は値で受けた session の上で走るので、
+    どれも壊せなかったと書いた。控え忘れを型で止める (方針 3) ときは、この一覧から始める
+- [x] 反証レビュー (opus 1 体、2026-12-11) の P2 を直した: atomicReplace の upload で、nextChunk が待つ間に再接続すると、控えた古い接続で abandon するので、
+  パスで消す一時ファイル (`.smbee-<UUID>.tmp`。DELETE_ON_CLOSE は付けていない) が消えずに残る。
+  `SMBClientSession.abandonUpload` が、handle の CLOSE は古い接続へ、一時ファイルの削除 (名前が upload ごとに一意) は今の接続へ送る形にした
+  (`SMBSession.abandonUploadTarget(deletingTemporary:)`・`deleteAbandonedUploadTemporary`)。
+  テスト `SMBClientSessionUploadReconnectTests`: 新しい接続に CREATE と CLOSE (一時ファイルの削除) だけが出る。古い接続だけで abandon する変異 (099123a の形) で red、
+  今の接続で abandon する変異 (変更前の形) でも red。変更前の形では、古い FileId の CLOSE が新しい接続で進まず、一時ファイルの削除も出なかった (Linux で観測。レビューの「変更前は消えていた」は、この fake では成り立たなかった)
 - 125 の 1 手目 (2026-12-11) で、`SMBClientSession` の readlink・securityInfo・setSecurityInfo・volumeInfo・updateMetadata は本体を `SMBSession` のメソッドへ移し、
   actor の `session` と `treeId` を呼び出しのときに 1 回だけ読む形になった (makeDirectory は前から 1 回)。この 6 操作はこの issue の窓から外れた
 - [ ] 控え忘れを型で止める (125 の後)

@@ -81,34 +81,53 @@ extension SMBSession {
         await bestEffortClose(treeId: treeId, fileId: target.fileId)
     }
 
-    func abandonUploadTarget(treeId: UInt32, _ target: SMBUploadTarget) async {
+    /// - Parameter deletingTemporary: false when the temporary file is deleted on another connection
+    ///   (``deleteAbandonedUploadTemporary(treeId:_:)``), so this one only closes the handle.
+    func abandonUploadTarget(treeId: UInt32, _ target: SMBUploadTarget, deletingTemporary: Bool = true) async {
         let deadlineError = await runDetachedCleanup { session in
-            await session.cleanUpAbandonedUploadTarget(treeId: treeId, target)
+            await session.cleanUpAbandonedUploadTarget(treeId: treeId, target, deletingTemporary: deletingTemporary)
         }
         if let deadlineError {
             // Only a created destination or a temporary file can be left behind; for the others only the CLOSE is late.
-            let leftBehind = target.createdDestination || target.temporaryPath != nil
+            let leftBehind = target.createdDestination || (deletingTemporary && target.temporaryPath != nil)
             noteUploadCleanup(step: "deadline", target, error: deadlineError, leftBehind: leftBehind)
         }
     }
 
-    private func cleanUpAbandonedUploadTarget(treeId: UInt32, _ target: SMBUploadTarget) async {
+    /// Deletes the temporary file of an upload whose handle was opened on an earlier connection of the same client session.
+    /// The name is unique to that upload (`.smbee-<UUID>.tmp`), so deleting it by path cannot reach another open.
+    func deleteAbandonedUploadTemporary(treeId: UInt32, _ target: SMBUploadTarget) async {
+        guard target.temporaryPath != nil else { return }
+        let deadlineError = await runDetachedCleanup { session in
+            await session.deleteAbandonedTemporary(treeId: treeId, target)
+        }
+        if let deadlineError {
+            noteUploadCleanup(step: "deadline", target, error: deadlineError, leftBehind: true)
+        }
+    }
+
+    private func cleanUpAbandonedUploadTarget(treeId: UInt32, _ target: SMBUploadTarget, deletingTemporary: Bool) async {
         if target.createdDestination {
             await deleteCreatedDestinationIfUnchanged(treeId: treeId, target)
             return
         }
         await bestEffortClose(treeId: treeId, fileId: target.fileId)
-        if let temporaryPath = target.temporaryPath {
-            // By path rather than a delete disposition on the handle: if the rename went through but its response was lost,
-            // the handle now names the destination, while the temporary name is gone and the delete finds nothing.
-            do {
-                try await deleteNonRecursive(treeId: treeId, path: temporaryPath, directory: false)
-            } catch SMBError.notFound {
-                // Nothing is left behind: the destination holds the complete new contents, though the caller gets the error.
-                noteUploadCleanup(step: "temporary_missing", target, error: nil, leftBehind: false)
-            } catch {
-                noteUploadCleanup(step: "delete_temporary", target, error: error)
-            }
+        if deletingTemporary {
+            await deleteAbandonedTemporary(treeId: treeId, target)
+        }
+    }
+
+    private func deleteAbandonedTemporary(treeId: UInt32, _ target: SMBUploadTarget) async {
+        guard let temporaryPath = target.temporaryPath else { return }
+        // By path rather than a delete disposition on the handle: if the rename went through but its response was lost,
+        // the handle now names the destination, while the temporary name is gone and the delete finds nothing.
+        do {
+            try await deleteNonRecursive(treeId: treeId, path: temporaryPath, directory: false)
+        } catch SMBError.notFound {
+            // Nothing is left behind: the destination holds the complete new contents, though the caller gets the error.
+            noteUploadCleanup(step: "temporary_missing", target, error: nil, leftBehind: false)
+        } catch {
+            noteUploadCleanup(step: "delete_temporary", target, error: error)
         }
     }
 

@@ -83,6 +83,34 @@ final class SMBEntryLayerParityTests: SMBeeTestCase, SMBeeTestHelpers {
         }
     }
 
+    /// `SMBClientTreeSession.readlink` (a tree from `withTree`) is the third entry of readlink. It sends what the one-shot
+    /// call sends on its own tree and closes the handle when the IOCTL is refused.
+    func testTreeSessionReadlinkSendsTheOneShotRequests() async throws {
+        let oneShotTransport = try makeTransport(refusing: SMB2Commands.ioctl)
+        await assertRefused("readlink") {
+            _ = try await SMBClient.readlink(
+                host: "server", share: "share", path: "link", credential: Self.credential, makeTransport: { oneShotTransport }
+            )
+        }
+        let childTreeId: UInt32 = 0x5566
+        let treeTransport = try makeTransport(refusing: SMB2Commands.ioctl, childTreeId: childTreeId)
+        let session = try await SMBClient.connect(
+            host: "server", share: "share", credential: Self.credential, makeTransport: { treeTransport }
+        )
+        await assertRefused("readlink") {
+            try await session.withTree(share: "other") { tree in _ = try await tree.readlink(path: "link") }
+        }
+        await session.close()
+
+        let oneShotRequests = try operationRequests(oneShotTransport)
+        let treeRequests = try operationRequests(treeTransport)
+        XCTAssertEqual(treeRequests.map(\.command), [SMB2Commands.create, SMB2Commands.ioctl, SMB2Commands.close])
+        XCTAssertEqual(oneShotRequests.map(\.command), treeRequests.map(\.command))
+        XCTAssertEqual(oneShotRequests.map(\.body), treeRequests.map(\.body), "request bodies")
+        XCTAssertEqual(treeRequests.last?.fileId, Self.fileId, "CLOSE closes the opened handle")
+        XCTAssertEqual(treeRequests.map(\.treeId), Array(repeating: childTreeId, count: treeRequests.count), "on the tree from withTree")
+    }
+
     func testBothEntriesRefuseAnEmptyDACLWithoutForceBeforeOpeningTheFile() async throws {
         let oneShotTransport = try makeTransport(refusing: SMB2Commands.setInfo)
         do {
@@ -118,15 +146,23 @@ final class SMBEntryLayerParityTests: SMBeeTestCase, SMBeeTestHelpers {
     }
 
     /// CREATE answers with the handle, the refused command answers STATUS_ACCESS_DENIED, everything else succeeds.
-    private func makeTransport(refusing refused: UInt16) throws -> SMBValidateNegotiateScriptTransport {
-        let treeId = Self.treeId
-        var responses = try authenticatedTreeResponses(treeId: treeId)
+    /// With `childTreeId`, a second TREE_CONNECT (`withTree`) comes first and the operation runs on that tree.
+    private func makeTransport(refusing refused: UInt16, childTreeId: UInt32? = nil) throws -> SMBValidateNegotiateScriptTransport {
+        var responses = try authenticatedTreeResponses(treeId: Self.treeId)
+        var messageId: UInt64 = 4
+        if let childTreeId {
+            responses.append(try SMBTestWire.smb2TreeConnectResponse(
+                treeId: childTreeId, shareType: 1, shareFlags: 0, capabilities: 0, maximalAccess: 0x001f_01ff, messageId: messageId
+            ))
+            messageId += 1
+        }
+        let treeId = childTreeId ?? Self.treeId
         responses.append(
             refused == SMB2Commands.create
-                ? try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.create, messageId: 4, treeId: treeId)
-                : try smb2CreateResponse(fileId: Self.fileId, messageId: 4, treeId: treeId)
+                ? try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.create, messageId: messageId, treeId: treeId)
+                : try smb2CreateResponse(fileId: Self.fileId, messageId: messageId, treeId: treeId)
         )
-        var messageId: UInt64 = 5
+        messageId += 1
         if refused != SMB2Commands.close {
             responses.append(try smb2StatusResponse(status: SMB2Status.accessDenied, command: refused, messageId: messageId, treeId: treeId))
             messageId += 1
@@ -135,17 +171,21 @@ final class SMBEntryLayerParityTests: SMBeeTestCase, SMBeeTestHelpers {
             status: refused == SMB2Commands.close ? SMB2Status.accessDenied : SMB2Status.success,
             command: SMB2Commands.close, messageId: messageId, treeId: treeId
         ))
-        responses.append(try smb2StatusResponse(
-            status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: messageId + 1, treeId: treeId
-        ))
-        responses.append(try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: messageId + 2, treeId: 0))
+        // The child tree's TREE_DISCONNECT (when `withTree` ends) comes before the session's own.
+        for disconnected in [childTreeId, Self.treeId].compactMap({ $0 }) {
+            messageId += 1
+            responses.append(try smb2StatusResponse(
+                status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: messageId, treeId: disconnected
+            ))
+        }
+        responses.append(try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: messageId + 1, treeId: 0))
         return SMBValidateNegotiateScriptTransport(inbound: try framed(responses))
     }
 
     /// The requests from the first CREATE up to TREE_DISCONNECT (the operation, without connect and teardown).
     private func operationRequests(
         _ transport: SMBValidateNegotiateScriptTransport
-    ) throws -> [(command: UInt16, fileId: [UInt8]?, body: [UInt8])] {
+    ) throws -> [(command: UInt16, fileId: [UInt8]?, treeId: UInt32, body: [UInt8])] {
         let frames = try unframed(transport.outbound)
         let headers = try frames.map { try SMB2Header.decode($0) }
         guard let start = headers.firstIndex(where: { $0.command == SMB2Commands.create }) else { return [] }
@@ -155,7 +195,7 @@ final class SMBEntryLayerParityTests: SMBeeTestCase, SMBeeTestHelpers {
             let command = headers[index].command
             // CLOSE (MS-SMB2 2.2.15): StructureSize 2, Flags 2, Reserved 4, then the 16-byte FileId.
             let fileId = command == SMB2Commands.close ? Array(frames[index][(64 + 8)..<(64 + 24)]) : nil
-            return (command, fileId, Array(frames[index][64...]))
+            return (command, fileId, headers[index].treeId, Array(frames[index][64...]))
         }
     }
 }

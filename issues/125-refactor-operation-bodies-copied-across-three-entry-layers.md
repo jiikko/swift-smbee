@@ -68,7 +68,9 @@
     session の入口だけが updateMetadata に `directory: true` を渡す → 1 本 (本体の bytes の比較が捕まえる)。Linux の全体は 1237 本・0 failures
   - 反証レビュー (opus 1 体): 振る舞いの差は 1 つで、`SMBClientSession` の 5 操作は `session` と `treeId` を 1 回だけ読むようになった (前は CREATE の後にもう一度読んでいた。132 の窓が閉じる向き)。
     overload の解決・再帰・DACL の検査の順・`closing:`・error の型は同じ。採らなかった指摘: 成功の経路の戻り値の比較 (decode は 1 か所の関数なので入口ごとに分かれない)
-  - 残り: `SMBClientTreeSession.readlink` を通すテストが無い (tree の入口の一致は未確認)。read・withReadStream・download・ディレクトリの列挙は未着手
+  - 2026-12-11: tree の入口の一致を `testTreeSessionReadlinkSendsTheOneShotRequests` で確かめた (`withTree` で開いた tree の readlink が、one-shot と同じ要求の列・本体を送り、子の tree の上で handle を閉じる)。
+    tree の入口だけがパスの末尾を変える変異で red。先頭に `\` を足す変異は正規化が取り除くので等価 (green)
+  - 残り:read・withReadStream・download・ディレクトリの列挙は未着手
   - 一致のテストの置き場: `Tests/SMBeeTests/SMBEntryLayerParityTests.swift`。次の操作を寄せるときは、ここに行を足してから寄せる
 - [ ] 204 から移した (2026-12-09): one-shot の download と `smbcli cat` は `onChunk` の中でローカルへ同期に書く。入口を寄せるときに `SMBLocalFileIO.run` (upload の source・download の sink・再開の照合が使う) へ載せる
 - [ ] 206 の記録 3 から移した (2026-12-10): one-shot の `download(resume: true)` は、先頭の比較 (one-shot の `read`) と本体 (`withReadStreamCore`) で接続を 2 本使う (`SMBClientAPI.swift` の `downloadCore`。`SMBOperationDeadlineTests` が transport 2 本の並びで固定している)。

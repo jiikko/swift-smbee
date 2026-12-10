@@ -298,7 +298,7 @@ final class SMBWarningTests: SMBeeTestCase, SMBeeTestHelpers {
         let referralTreeId: UInt32 = 0x5566
         let hop = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses(credential: .anonymous) + [
             SMBTestWire.smb2TreeConnectResponse(treeId: referralTreeId, shareType: 1, shareFlags: 0, capabilities: 0, maximalAccess: 0x001f_01ff, messageId: 4),
-            smb2StatusResponse(status: SMB2Status.notSupported, command: SMB2Commands.ioctl, messageId: 5, treeId: referralTreeId),
+            smb2StatusResponse(status: SMB2Status.notFound, command: SMB2Commands.ioctl, messageId: 5, treeId: referralTreeId),
             smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 6, treeId: referralTreeId),
             smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: Self.treeId)
         ]), credential: .anonymous)

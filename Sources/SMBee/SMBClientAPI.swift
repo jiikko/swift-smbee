@@ -56,65 +56,24 @@ public enum SMBClient {
         maxHops: Int,
         warningHandler: SMBWarningHandler?
     ) async throws -> SMBDfsResolvedPath {
-        guard maxHops > 0 else {
-            throw SMBCodecError.invalidValue("DFS maxHops must be greater than zero")
-        }
-        var currentPath = path
-        var visited = Set<String>()
-
-        for hop in 0..<maxHops {
-            let endpoint = try dfsTarget(from: currentPath)
-            let visitKey = "\(endpoint.host.lowercased())/\(endpoint.share.lowercased())/\(currentPath.lowercased())"
-            guard visited.insert(visitKey).inserted else {
-                throw SMBCodecError.invalidValue("DFS referral loop detected")
-            }
-
-            do {
-                let referral = try await cachedDFSReferral(
-                    host: endpoint.host, port: port, credential: credential, path: currentPath,
+        let resolver = SMBDfsResolver(
+            cache: dfsReferralCache,
+            cacheKey: { hop in
+                SMBDfsReferralCache.Key(
+                    host: hop.server, port: port, path: hop.path, credential: credential, securityPolicy: securityPolicy
+                )
+            },
+            fetchReferral: { hop in
+                try await dfsReferral(
+                    host: hop.server, port: port, credential: credential, path: hop.path,
                     timeout: timeout, requestTimeout: requestTimeout,
                     securityPolicy: securityPolicy, makeTransport: makeTransport,
                     warningHandler: warningHandler
                 )
-                guard let target = referral.targets.first,
-                      let networkAddress = referral.referrals.first(where: { $0.target == target })?.networkAddress else {
-                    throw SMBCodecError.invalidValue("DFS referral did not include a share target")
-                }
-                currentPath = networkAddress + (try dfsPathSuffix(currentPath, consumedUTF16Bytes: referral.pathConsumed))
-            } catch let error as SMBError {
-                if case .unsupported = error {
-                    return SMBDfsResolvedPath(
-                        host: endpoint.host, share: endpoint.share,
-                        path: try dfsRelativePath(from: currentPath), hops: hop
-                    )
-                }
-                throw error
-            }
-        }
-        throw SMBCodecError.invalidValue("DFS referral exceeded maxHops (\(maxHops))")
-    }
-
-    private static func cachedDFSReferral(
-        host: String, port: UInt16, credential: SMBCredential, path: String,
-        timeout: Duration?, requestTimeout: Duration?,
-        securityPolicy: SMBSecurityPolicy,
-        makeTransport: (@Sendable () -> SMBTransport)?,
-        warningHandler: SMBWarningHandler?
-    ) async throws -> SMBDfsReferralResult {
-        let key = SMBDfsReferralCache.Key(
-            host: host, port: port, path: path, credential: credential, securityPolicy: securityPolicy
-        )
-        if let cached = await dfsReferralCache.get(key) { return cached }
-        let referral = try await dfsReferral(
-            host: host, port: port, credential: credential, path: path,
-            timeout: timeout, requestTimeout: requestTimeout,
-            securityPolicy: securityPolicy, makeTransport: makeTransport,
+            },
             warningHandler: warningHandler
         )
-        if let ttl = referral.referrals.map(\.timeToLive).min(), ttl > 0 {
-            await dfsReferralCache.put(referral, for: key, ttl: ttl)
-        }
-        return referral
+        return try await resolver.resolve(host: host, path: path, maxHops: maxHops)
     }
 
     static func resolvedTransportFactory(
@@ -458,6 +417,8 @@ public enum SMBClient {
     /// Resolve `path` through DFS referrals and connect using the same credential.
     /// The returned relative path must be used with the returned session for the
     /// original DFS suffix (for example, `link\\file`).
+    /// The first referral is asked of `host`, and so is the connection when `path` is not in a DFS namespace; later
+    /// referrals and the final connection go to the server each referral names.
     /// - Parameters:
     ///   - timeout: Socket-level timeout for connect and each recv/send I/O.
     ///   - requestTimeout: Per-request response timeout propagated to every referral-hop

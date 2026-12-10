@@ -33,6 +33,7 @@ enum SMBWarningReason: String, CaseIterable, Sendable {
     case socketOptionFailed = "socket_option_failed"
     case socketCloseFailed = "socket_close_failed"
     case transportInvariantBroken = "transport_invariant_broken"
+    case dfsFallbackUnexpectedStatus = "dfs_fallback_unexpected_status"
 }
 
 /// Receives ``SMBWarning`` values. SMBee calls it synchronously from whatever thread the failure is noticed on, possibly

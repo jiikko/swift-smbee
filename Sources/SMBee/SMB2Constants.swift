@@ -52,6 +52,8 @@ enum SMB2Status {
     static let accountExpired: UInt32 = 0xc000_0193
     static let passwordMustChange: UInt32 = 0xc000_0224
     static let accountLockedOut: UInt32 = 0xc000_0234
+    static let fsDriverRequired: UInt32 = 0xc000_019c
+    static let notFound: UInt32 = 0xc000_0225
 
     /// `0xC0000034 STATUS_OBJECT_NAME_NOT_FOUND`, or the hex alone for a status not named here (issue 222).
     /// Only warning and error statuses are named: an error also carries a Win32 code in this field (NetrShareEnum's
@@ -100,7 +102,9 @@ enum SMB2Status {
         accountDisabled: "STATUS_ACCOUNT_DISABLED",
         accountExpired: "STATUS_ACCOUNT_EXPIRED",
         passwordMustChange: "STATUS_PASSWORD_MUST_CHANGE",
-        accountLockedOut: "STATUS_ACCOUNT_LOCKED_OUT"
+        accountLockedOut: "STATUS_ACCOUNT_LOCKED_OUT",
+        fsDriverRequired: "STATUS_FS_DRIVER_REQUIRED",
+        notFound: "STATUS_NOT_FOUND"
     ]
 }
 

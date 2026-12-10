@@ -162,7 +162,8 @@ FileId prefix and trees by TreeId (`tree=0x…`), local items by the part SMBee 
 (`cleanup_close_failed`, `unlock_failed`, `disconnect_failed`, `keepalive_failed`, `cleanup_ledger_limit`,
 `close_barrier_timeout`, `lsar_close_failed`, `upload_cleanup_incomplete`, `upload_cleanup_unexpected`,
 `session_closed_on_fault`, `one_shot_connection_lost`, `tree_cleanup_failed`, `local_cleanup_failed`,
-`local_restore_failed`, `local_permissions_failed`, `socket_option_failed`, `socket_close_failed`, `transport_invariant_broken`); new reasons
+`local_restore_failed`, `local_permissions_failed`, `socket_option_failed`, `socket_close_failed`, `transport_invariant_broken`,
+`dfs_fallback_unexpected_status`); new reasons
 may be added in 0.x, and the wording of `message` may change. Under `SMBEE_DEBUG=1` each warning of a session is also
 a `[warn]` line in the session diagnostics; those sessionless local warnings are `[warn]` lines under `SMBEE_PERF=1`
 only.
@@ -189,6 +190,7 @@ keeps a deprecated overload is listed under "Deprecated names" instead, and new 
 
 | Date | Issue | Change | What to do |
 | --- | --- | --- | --- |
+| 2026-12-10 | 180 | `connectFollowingDFS`, `resolveDFS`, `listFollowingDFS` and `readFollowingDFS` (on `SMBClient` and `SMBee`) ask the first DFS referral of the `host` argument, and connect to it when the path is not in a DFS namespace. They used to connect to the server named in the UNC path and ignore `host`. A referral that fails with a status other than `STATUS_NOT_FOUND` or `STATUS_FS_DRIVER_REQUIRED` is still treated as not DFS, and reports an `SMBWarning` with reason `dfs_fallback_unexpected_status`. | Pass the server to connect to as `host`. Code that passed the UNC server name there is unchanged. |
 | 2026-12-10 | 148 | `NWConnectionTransport` throws `SMBTransportError` instead of `NWError`: a connect that fails throws `connectFailed` (or `invalidAddress` for an unknown name), a send or receive on a lost connection throws `socketFailure`, and `close()` during a call throws `connectionClosed`. A connect to a refused port or an unknown name fails instead of waiting until cancelled; one waiting for a network or a Local Network permission still waits, without a bound. | Catch `SMBTransportError` where code caught `NWError`. A connect that still waits (an address that does not answer, no network, a permission prompt) waits until cancelled: cancel it or give it a deadline. |
 | 2026-12-10 | 201 | Connecting with an `SMBCredential` whose `isAnonymous` is true but which also has a username, password, NT hash, or domain throws `SMBCodecError.invalidValue` before anything is sent. It used to log on anonymously and ignore them. | Use `SMBCredential.anonymous` unchanged for anonymous access, or a credential with `isAnonymous` false to log on as the user. |
 | 2026-12-10 | 201 | An SMB 3.1.1 connect with credentials fails with `SMBError.protocolError` when the final SESSION_SETUP response lacks SMB2_FLAGS_SIGNED, and with `SMBCodecError.invalidValue` when the server requires signing and that response's signature does not verify (not checked under an AES-256 cipher). Samba signs it in every profile tested. | Nothing for a server that follows MS-SMB2 §3.3.5.5.3. A connect that now fails is a server not signing that response, or a modified response. |

@@ -142,6 +142,8 @@ final class SMBValidateNegotiateScriptTransport: SMBTransport, @unchecked Sendab
     private var pendingBytes: [UInt8] = []
     private var pendingReceive: PendingReceive?
     private var isClosed = false
+    private var connectedHostsStorage: [String] = []
+    var connectedHosts: [String] { lock.withLock { connectedHostsStorage } }
     private var closeCountStorage = 0
 
     var outbound: [UInt8] {
@@ -188,8 +190,8 @@ final class SMBValidateNegotiateScriptTransport: SMBTransport, @unchecked Sendab
 
     func connect(host: String, port: UInt16) async throws {
         try Task.checkCancellation()
-        _ = host
         _ = port
+        lock.withLock { connectedHostsStorage.append(host) }
         guard !lock.withLock({ isClosed }) else { throw SMBTransportError.connectionClosed }
     }
 

@@ -187,6 +187,8 @@ public enum SMBee {
 
     /// Resolve a DFS path through referrals and connect with the same credential.
     /// Use the returned relative path with the returned session to retain a DFS suffix.
+    /// The first referral is asked of `host`, and so is the connection when `path` is not in a DFS namespace; later
+    /// referrals and the final connection go to the server each referral names.
     /// - Parameters:
     ///   - timeout: Socket-level timeout for connect and each recv/send I/O.
     ///   - requestTimeout: Per-request response timeout propagated to every referral-hop

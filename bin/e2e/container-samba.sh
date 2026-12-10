@@ -114,6 +114,9 @@ else
   if [ "${SMBEE_E2E_PROFILE}" = "smb302-encrypted-required" ]; then
     printf '\n== Shared-session ranged-read cancellation E2E tests ==\n'
     SMBEE_DEBUG=1 swift test --filter SMBeeSharedSessionRangedReadE2ETests
+
+    printf '\n== Operation deadline E2E tests ==\n'
+    SMBEE_DEBUG=1 swift test --filter SMBeeOperationDeadlineE2ETests
   fi
 fi
 

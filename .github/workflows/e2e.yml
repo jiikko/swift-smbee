@@ -46,6 +46,15 @@ jobs:
               SMBeeE2ETests.testDeleteWithoutRecursionRefusesADirectoryThatIsNotEmpty
               SMBeeE2ETests.testOverwritingCopyOntoTheSourceIsRefusedAndKeepsTheSource
               SMBeeE2ETests.testCopyIntoAnAncestorIsRefusedWhenTheSourceContainsItsOwnNameAndKeepsTheSource
+              SMBOperationalCoverageE2ETests.testDirectoryEntryMatchingRecoversCanonicalCaseOnRealServer
+              SMBOperationalCoverageE2ETests.testStatReportsAllocationSizeOnRealServer
+              SMBUnicodePathE2ETests.testUnicodeComposedAndDecomposedPathRoundTripsOnSamba
+              SMBeeSharedSessionRangedReadE2ETests.testSharedSessionConcurrentRangedReadsRemainReusableAfterRepetition
+              SMBeeSharedSessionRangedReadE2ETests.testSharedSessionConcurrentRangedReadsReturnExactBytes
+              SMBeeSharedSessionRangedReadE2ETests.testSharedSessionConcurrentRangedReadsSurviveOneCancellation
+              SMBeeSharedSessionRangedReadE2ETests.testSharedSessionRangedReadCancelStorm
+              SMBeeSharedSessionRangedReadE2ETests.testSharedSessionRepeatedRangedStreamingRead
+              SMBeeOperationDeadlineE2ETests.testRecursiveFacadeOperationsWithOperationTimeout
           # Keep full 3.1.1 coverage in samba-compat.yml, but gate PR/push on an
           # authenticated read/write smoke for both 3.1.1 signing-only and
           # encrypted profiles. This catches GMAC/GCM regressions without making
@@ -158,6 +167,7 @@ jobs:
             swift test --filter SMBUnicodePathE2ETests
             if [ "${SMBEE_E2E_PROFILE}" = smb302-encrypted-required ]; then
               swift test --filter SMBeeSharedSessionRangedReadE2ETests
+              swift test --filter SMBeeOperationDeadlineE2ETests
             fi
             if [ "${SMBEE_E2E_PROFILE}" = guest ]; then
               swift run smbcli ls "smb://${SMBEE_E2E_HOST}:${SMBEE_E2E_PORT}/public"
@@ -175,7 +185,8 @@ jobs:
             echo "matrix.required_test must be set for every profile (${SMBEE_E2E_PROFILE})" >&2
             exit 1
           fi
-          for required in ${REQUIRED_TEST}; do
+          # The supplemental filters run on every profile; this case of theirs runs on all of them (issue 183).
+          for required in ${REQUIRED_TEST} SMBOperationalCoverageE2ETests.testReadOperationTimeoutReturnsTimedOutOnRealServer; do
             bin/ci/require-xctest-passed e2e-api.log "${required}"
           done
 

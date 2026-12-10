@@ -256,6 +256,12 @@ jobs:
       - name: Test the registration check
         timeout-minutes: 5
         run: bin/ci/test-check-test-discovery
+      - name: Test the E2E class runner check
+        timeout-minutes: 5
+        run: bin/ci/test-check-e2e-class-runners
+      - name: Check every E2E class is named by a runner's test filter
+        timeout-minutes: 5
+        run: bin/ci/check-e2e-class-runners
       - name: Read Swift version
         id: swift-version
         run: echo "image=swift:$(tr -d '[:space:]' < .swift-version)" >> "$GITHUB_OUTPUT"

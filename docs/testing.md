@@ -128,8 +128,14 @@ E2E ハーネスの流れ（XCTest から driver 経由 ⓥ）:
   skip されていないことを `bin/ci/require-xctest-passed` で確かめる。
 - API E2E と compatibility matrix は `SMBOperationalCoverageE2ETests` も実行し、実サーバの
   allocation size と単一 read deadline を検証する。PR / push の primary profile はさらに
-  `SMBUnicodePathE2ETests` と `SMBeeSharedSessionRangedReadE2ETests` を実行し、Unicode path と
-  cancel 後の同一 session 再利用を回帰検証する。lock CLI は CLI smoke で検証する。
+  `SMBUnicodePathE2ETests`・`SMBeeSharedSessionRangedReadE2ETests`・`SMBeeOperationDeadlineE2ETests` を実行し、Unicode path・
+  cancel 後の同一 session 再利用・期限つきの再帰の入口を回帰検証する。lock CLI は CLI smoke で検証する。
+  これら追加の filter のテストも `required_test`（primary profile）と step の `require-xctest-passed`（どの profile でも通る
+  `testReadOperationTimeoutReturnsTimedOutOnRealServer`）で、1 回 passed したことを確かめる（issue 183）。
+- E2E のクラス（`SMBEE_E2E` を読むか `requireE2E…` を呼ぶファイルのクラス）を足したら、CI の workflow・`bin/e2e`・`Makefile` の
+  どれかの test filter に名前を書く。`swift test --filter` は部分一致なので、どの filter にも当たらないクラスはどこでも走らず、
+  unit の経路の XCTSkip で緑のまま残る。`bin/ci/check-e2e-class-runners` が `test.yml` の `test-registration-coverage` job で落とす
+  （issue 183。fixture のテストは `bin/ci/test-check-e2e-class-runners`）。
 - `.github/workflows/samba-compat.yml` は重い互換性 matrix。`workflow_dispatch` と週次 schedule で、
   distro-provided Samba、Swift 6.2、`test/e2e/smb/*.conf` profile の代表組み合わせを回す。
 - schedule で起動する `samba-compat.yml` と `wire-stress-e2e.yml` は、自分の workflow の file を変えた master への push でも走る

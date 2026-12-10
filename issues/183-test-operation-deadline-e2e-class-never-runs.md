@@ -44,9 +44,25 @@ CI と、何も指定しないときの runner (`bin/e2e/container-samba.sh`・`
 
 ## 進捗
 
-- [ ] 手元の container で 1 回実行して、今通るかを見る
-- [ ] runner に足す + require-xctest-passed
-- [ ] クラスと filter の突き合わせの検査
+- [x] 手元の container で 1 回実行して、今通るかを見る (2026-12-11): Linux の container の Swift 6.2 から Apple container の Samba へ、
+  smb302-encrypted-required と smb311-signing-required の両方で `testRecursiveFacadeOperationsWithOperationTimeout` が passed (skip ではない)
+- [x] runner に足す + require-xctest-passed (commit「test(e2e): 期限つきの再帰の E2E を runner に足し、どの runner にも当たらない E2E のクラスを落とす (issue 183)」)
+  - e2e.yml: smb302-encrypted-required の分岐で `SMBeeOperationDeadlineE2ETests` を回す。`bin/e2e/container-samba.sh` も同じ profile の分岐に足した
+  - 追記の件: smb302 の `required_test` に、追加の filter のうち smb302 で passed するテスト (OperationalCoverage 2・Unicode 1・SharedSessionRangedRead 5・
+    Deadline 1) を足した。`testSharedSessionRangedReadsHaveMultipleWireResponsesInFlight` は smb302 でも skip するので入れない (run 48585689958 のログで数えた)
+  - どの profile でも走る `SMBOperationalCoverageE2ETests` は、run 48585689958 の 12 job すべてで passed した `testReadOperationTimeoutReturnsTimedOutOnRealServer` を、
+    e2e.yml の step と samba-compat.yml の step で要求する (guest では他の 2 本が skip するので、全 profile で要求できるのはこの 1 本)
+- [x] クラスと filter の突き合わせの検査: `bin/ci/check-e2e-class-runners` (test.yml の `test-registration-coverage` job)。fixture のテスト
+  `bin/ci/test-check-e2e-class-runners` (13 シナリオ)
+  - 対応方針 3 の案から変えた点: `swift test --list-tests` ではなく、テストのファイルと runner の文面を読む静的な検査にした。E2E のクラスかどうかは
+    一覧からは分からず (`SMBEE_E2E` を読むかはソースにしか無い)、runner の filter も文面にしか無いため。197 の `LIST_INPUT` は共有しない
+  - E2E のクラスは「`SMBEE_E2E"]` を読むか `requireE2E…(` を呼ぶファイルのクラス」。本文の数え方 (`SMBEE_E2E"]` だけ) は
+    `requireE2EProfile` を通る `SMB311NegotiatedAlgorithmsE2ETests` と `SMBSessionProtectionE2ETests` を落としていた。今の数は 12 クラス・13 ファイル
+    (1 つは helper だけの `SMBE2ETarget.swift`)
+  - 直す前の木では `SMBeeOperationDeadlineE2ETests` だけを名指しして rc 1
+  - 検査をわざと壊して確かめた 6 か所: コメント行を除かない・filter の無い行も数える・語の境界を見ない・`requireE2E…` の呼び出しを数えない・
+    読めないクラスの宣言を見逃す・クラス 0 件を通す。どれも狙ったシナリオで落ちる
+  - 検出しないもの: 走らない分岐の中の filter・当たるが全部 skip する filter (それは `require-xctest-passed` の担当)・`#if` の中のクラス
 - 197 で解消 (2026-12-05) したのは check-test-discovery.sh のクラスの検査だけ。197 で一覧を外から渡す `LIST_INPUT` と回帰テスト `bin/ci/test-check-test-discovery` を足したので、
   対応方針 3 の突き合わせはそれを共有できる (継続)
 

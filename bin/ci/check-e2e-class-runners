@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# usage: check-e2e-class-runners
+# Fails when a Samba-backed E2E test class (a class in a test file that reads SMBEE_E2E itself or through the
+# shared requireE2E… helpers of Tests/SMBeeTests/SMBE2ETarget.swift) is not named by the
+# test filter of any runner: a CI workflow, bin/e2e, or the Makefile. `swift test --filter` matches by
+# substring, so a class whose name no filter contains never runs anywhere and stays green as an XCTSkip on
+# the unit lane (issue 183: SMBeeOperationDeadlineE2ETests ran nowhere for five months).
+#
+# A runner names a class when a line that is not a comment holds both the class name and a filter
+# (`--filter`, `test_filter:`, `TEST_FILTER`). What this does not catch: a filter inside a branch that never
+# runs, a filter that matches but whose cases all XCTSkip on that profile (bin/ci/require-xctest-passed is
+# the gate for that), and a test class inside `#if` that some other runner happens to name. A file with test methods
+# whose class is not declared on one line fails instead of dropping out.
+#
+# TEST_ROOT and RUNNER_PATHS replace the scanned trees for bin/ci/test-check-e2e-class-runners.
+# rc: 0 every class is named, 1 a class is named by no runner or nothing was scanned, 2 usage.
+set -euo pipefail
+unset CDPATH
+
+if [[ $# -gt 0 ]]; then
+  sed -n '2,16s/^# \{0,1\}//p' "$0"
+  [[ "$1" == "-h" || "$1" == "--help" ]] && exit 0
+  exit 2
+fi
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+TEST_ROOT="${TEST_ROOT:-${ROOT}/Tests}"
+read -r -a runner_paths <<< "${RUNNER_PATHS:-${ROOT}/.github/workflows ${ROOT}/bin/e2e ${ROOT}/Makefile}"
+
+if [[ ! -d "${TEST_ROOT}" ]]; then
+  echo "check-e2e-class-runners: test root not found: ${TEST_ROOT}" >&2
+  exit 1
+fi
+runner_files=()
+for path in "${runner_paths[@]}"; do
+  if [[ -d "${path}" ]]; then
+    while IFS= read -r file; do runner_files+=("${file}"); done < <(find "${path}" -type f | sort)
+  elif [[ -f "${path}" ]]; then
+    runner_files+=("${path}")
+  else
+    echo "check-e2e-class-runners: runner path not found: ${path}" >&2
+    exit 1
+  fi
+done
+if (( ${#runner_files[@]} == 0 )); then
+  echo "check-e2e-class-runners: no runner files under ${runner_paths[*]}" >&2
+  exit 1
+fi
+
+e2e_files=()
+while IFS= read -r file; do e2e_files+=("${file}"); done < <(grep -rlE 'SMBEE_E2E"\]|requireE2E[A-Za-z]*\(' "${TEST_ROOT}" --include='*.swift' | sort)
+classes=()
+unread_files=()
+for file in "${e2e_files[@]}"; do
+  found=0
+  while IFS= read -r name; do classes+=("${name}"); found=1; done < <(
+    sed -nE 's/^[[:space:]]*((final|public|internal|open)[[:space:]]+)*class[[:space:]]+([A-Za-z0-9_]+)[[:space:]]*:.*/\3/p' "${file}"
+  )
+  # A file with test methods whose class this cannot read would drop out of the check without a word.
+  if (( found == 0 )) && grep -qE '^[[:space:]]*(@[A-Za-z]+[[:space:]]+)*func[[:space:]]+test' "${file}"; then
+    unread_files+=("${file}")
+  fi
+done
+if (( ${#unread_files[@]} > 0 )); then
+  for file in "${unread_files[@]}"; do
+    echo "check-e2e-class-runners: ${file} has test methods but no one-line class declaration this can read" >&2
+  done
+  exit 1
+fi
+if (( ${#classes[@]} == 0 )); then
+  echo "check-e2e-class-runners: no E2E test class found under ${TEST_ROOT}" >&2
+  exit 1
+fi
+
+filter_lines="$(grep -hE -- '--filter|test_filter:|TEST_FILTER' "${runner_files[@]}" | grep -vE '^[[:space:]]*#' || true)"
+missing=()
+for class_name in "${classes[@]}"; do
+  if ! grep -Eq "(^|[^A-Za-z0-9_])${class_name}([^A-Za-z0-9_]|$)" <<< "${filter_lines}"; then
+    missing+=("${class_name}")
+  fi
+done
+if (( ${#missing[@]} > 0 )); then
+  for class_name in "${missing[@]}"; do
+    echo "check-e2e-class-runners: ${class_name} is named by no runner's test filter (.github/workflows, bin/e2e, Makefile)" >&2
+  done
+  exit 1
+fi
+echo "check-e2e-class-runners: ${#classes[@]} E2E classes in ${#e2e_files[@]} files, each named by a filter in ${#runner_files[@]} runner files"

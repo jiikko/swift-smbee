@@ -106,6 +106,8 @@ jobs:
             exit 1
           fi
           bin/ci/require-xctest-passed samba-compat.log "${REQUIRED_TEST}"
+          # The supplemental filter must not pass on an empty match or a skip either (issue 183).
+          bin/ci/require-xctest-passed samba-compat.log SMBOperationalCoverageE2ETests.testReadOperationTimeoutReturnsTimedOutOnRealServer
 
       - name: Samba logs and teardown
         if: always()

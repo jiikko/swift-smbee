@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# Regression tests for bin/ci/check-e2e-class-runners (issue 183). Each scenario writes a test tree and runner
+# files, runs the check on them through TEST_ROOT and RUNNER_PATHS, and checks the rc and the reported line.
+set -euo pipefail
+unset CDPATH
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CHECK="${SCRIPT_DIR}/check-e2e-class-runners"
+
+temporary="$(mktemp -d)"
+trap 'rm -rf "${temporary}"' EXIT
+scenarios=0
+
+# test_file <scenario> <file name> : writes stdin as a Swift test file of the scenario.
+test_file() {
+  mkdir -p "${temporary}/$1/Tests"
+  cat > "${temporary}/$1/Tests/$2"
+}
+
+# runner <scenario> <file name> : writes stdin as a runner file of the scenario.
+runner() {
+  mkdir -p "${temporary}/$1/runners"
+  cat > "${temporary}/$1/runners/$2"
+}
+
+# e2e_class <scenario> <class> : a test file whose class reads SMBEE_E2E by hand.
+e2e_class() {
+  test_file "$1" "$2.swift" <<EOF
+final class $2: SMBeeTestCase {
+    func testRoundTrip() throws {
+        guard ProcessInfo.processInfo.environment["SMBEE_E2E"] == "1" else { throw XCTSkip("e2e") }
+    }
+}
+EOF
+}
+
+# expect <name> <rc> <fragment> : the fragment is looked for in stderr when rc is 1 and in stdout when rc is 0.
+expect() {
+  local name="$1" want_rc="$2" fragment="$3" rc=0 stream
+  scenarios=$((scenarios + 1))
+  TEST_ROOT="${temporary}/${name}/Tests" RUNNER_PATHS="${RUNNER_PATHS_OVERRIDE:-${temporary}/${name}/runners}" \
+    bash "${CHECK}" >"${temporary}/${name}.out" 2>"${temporary}/${name}.err" || rc=$?
+  if [[ "${rc}" != "${want_rc}" ]]; then
+    echo "FAILED ${name}: rc=${rc}, want ${want_rc}" >&2
+    cat "${temporary}/${name}.out" "${temporary}/${name}.err" >&2
+    exit 1
+  fi
+  stream="${temporary}/${name}.err"
+  [[ "${want_rc}" == 0 ]] && stream="${temporary}/${name}.out"
+  if ! grep -Fq -- "${fragment}" "${stream}"; then
+    echo "FAILED ${name}: output lacks ${fragment}" >&2
+    cat "${temporary}/${name}.out" "${temporary}/${name}.err" >&2
+    exit 1
+  fi
+  echo "scenario: ${name}"
+}
+
+e2e_class named FooE2ETests
+runner named run.sh <<'EOF'
+swift test --filter FooE2ETests
+EOF
+expect named 0 "1 E2E classes in 1 files"
+
+e2e_class matrix FooE2ETests
+runner matrix e2e.yml <<'EOF'
+          - profile: smb302
+            test_filter: BarE2ETests|FooE2ETests.testRoundTrip
+EOF
+expect matrix 0 "each named by a filter"
+
+e2e_class launcher-env FooE2ETests
+runner launcher-env smoke-all <<'EOF'
+SMBEE_E2E_TEST_FILTER=FooE2ETests \
+  bin/e2e/container-samba.sh
+EOF
+expect launcher-env 0 "1 E2E classes"
+
+e2e_class unnamed FooE2ETests
+runner unnamed run.sh <<'EOF'
+swift test --filter BarE2ETests
+EOF
+expect unnamed 1 "FooE2ETests is named by no runner"
+
+e2e_class comment-only FooE2ETests
+runner comment-only run.sh <<'EOF'
+# swift test --filter FooE2ETests
+swift test --filter BarE2ETests
+EOF
+expect comment-only 1 "FooE2ETests is named by no runner"
+
+e2e_class name-not-filter FooE2ETests
+runner name-not-filter run.sh <<'EOF'
+echo FooE2ETests
+swift test --filter BarE2ETests
+EOF
+expect name-not-filter 1 "FooE2ETests is named by no runner"
+
+e2e_class longer-name FooE2ETests
+runner longer-name run.sh <<'EOF'
+swift test --filter XFooE2ETests
+EOF
+expect longer-name 1 "FooE2ETests is named by no runner"
+
+test_file helper-caller ProfileE2ETests.swift <<'EOF'
+final class ProfileE2ETests: SMBeeTestCase {
+    func testOnProfile() throws {
+        let target = try requireE2EProfile("smb311-cmac-signing")
+        _ = target
+    }
+}
+EOF
+runner helper-caller run.sh <<'EOF'
+swift test --filter OtherE2ETests
+EOF
+expect helper-caller 1 "ProfileE2ETests is named by no runner"
+
+test_file multi-line-class SplitE2ETests.swift <<'EOF'
+final class SplitE2ETests
+    : SMBeeTestCase {
+    func testRoundTrip() throws {
+        guard ProcessInfo.processInfo.environment["SMBEE_E2E"] == "1" else { throw XCTSkip("e2e") }
+    }
+}
+EOF
+runner multi-line-class run.sh <<'EOF'
+swift test --filter SplitE2ETests
+EOF
+expect multi-line-class 1 "has test methods but no one-line class declaration"
+
+test_file helper-only Helpers.swift <<'EOF'
+func requireE2EProfile(_ profiles: String...) throws {
+    guard ProcessInfo.processInfo.environment["SMBEE_E2E"] == "1" else { return }
+}
+EOF
+e2e_class helper-only FooE2ETests
+runner helper-only run.sh <<'EOF'
+swift test --filter FooE2ETests
+EOF
+expect helper-only 0 "1 E2E classes in 2 files"
+
+test_file no-e2e UnitTests.swift <<'EOF'
+final class UnitTests: SMBeeTestCase {
+    func testPlain() {}
+}
+EOF
+runner no-e2e run.sh <<'EOF'
+swift test --filter UnitTests
+EOF
+expect no-e2e 1 "no E2E test class found"
+
+e2e_class no-runner FooE2ETests
+RUNNER_PATHS_OVERRIDE="${temporary}/no-runner/absent" expect no-runner 1 "runner path not found"
+
+e2e_class empty-runners FooE2ETests
+mkdir -p "${temporary}/empty-runners/runners"
+expect empty-runners 1 "no runner files under"
+
+echo "check-e2e-class-runners: ${scenarios} scenarios passed"

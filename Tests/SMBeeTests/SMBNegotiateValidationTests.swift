@@ -543,13 +543,10 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
         await client.close()
     }
 
-    /// NEGOTIATE request: DialectCount at body offset 2, Dialects at body offset 36.
     func testEachConnectSendsAFreshNonZeroPreauthSalt() async throws {
         var salts: [[UInt8]] = []
         for _ in 0..<2 {
-            let transport = InMemoryTransport(inbound: try frame([
-                negotiateResponse(dialect: SMBNegotiateConstants.dialect300, securityMode: SMBNegotiateConstants.signingEnabled)
-            ]))
+            let transport = try negotiateOnlyTransport()
             let session = SMBSession(
                 host: "server",
                 port: 445,
@@ -559,13 +556,37 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
             // The script ends after NEGOTIATE, so SESSION_SETUP fails on the transport.
             _ = try? await session.connect()
             await session.closeTransport(cause: "unit_test")
-            let negotiate = try XCTUnwrap(try SMBTestWire.unframed(transport.outbound).first)
-            salts.append(try preauthSalt(in: negotiate))
+            salts.append(try preauthSalt(sentOn: transport))
         }
 
-        XCTAssertEqual(salts.map(\.count), [32, 32])
-        XCTAssertFalse(salts.contains(Array(repeating: 0, count: 32)))
-        XCTAssertNotEqual(salts[0], salts[1])
+        assertFreshNonZeroSalts(salts)
+    }
+
+    func testEachProbeSendsAFreshNonZeroPreauthSalt() async throws {
+        var salts: [[UInt8]] = []
+        for _ in 0..<2 {
+            let transport = try negotiateOnlyTransport()
+            _ = try await SMBProbe.probe(host: "server", makeTransport: { transport })
+            salts.append(try preauthSalt(sentOn: transport))
+        }
+
+        assertFreshNonZeroSalts(salts)
+    }
+
+    private func negotiateOnlyTransport() throws -> InMemoryTransport {
+        InMemoryTransport(inbound: try frame([
+            negotiateResponse(dialect: SMBNegotiateConstants.dialect300, securityMode: SMBNegotiateConstants.signingEnabled)
+        ]))
+    }
+
+    private func assertFreshNonZeroSalts(_ salts: [[UInt8]], file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(salts.map(\.count), [32, 32], file: file, line: line)
+        XCTAssertFalse(salts.contains(Array(repeating: 0, count: 32)), file: file, line: line)
+        XCTAssertNotEqual(salts[0], salts[1], file: file, line: line)
+    }
+
+    private func preauthSalt(sentOn transport: InMemoryTransport) throws -> [UInt8] {
+        try preauthSalt(in: try XCTUnwrap(try SMBTestWire.unframed(transport.outbound).first))
     }
 
     private func preauthSalt(in negotiate: [UInt8]) throws -> [UInt8] {
@@ -590,6 +611,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
         throw SMBCodecError.invalidValue("NEGOTIATE request has no preauth integrity context")
     }
 
+    /// NEGOTIATE request: DialectCount at body offset 2, Dialects at body offset 36.
     private func offeredDialects(in negotiate: [UInt8]) -> [UInt16] {
         let count = Int(negotiate[66]) | Int(negotiate[67]) << 8
         return (0..<count).map { UInt16(negotiate[100 + 2 * $0]) | UInt16(negotiate[101 + 2 * $0]) << 8 }

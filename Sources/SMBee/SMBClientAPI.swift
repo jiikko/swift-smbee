@@ -568,13 +568,8 @@ public enum SMBClient {
         path: String,
         onEntry: @escaping @Sendable (SMBDirectoryEntry) async throws -> Void
     ) async throws {
-        let fileId = try await session.create(treeId: treeId, path: path, directory: true)
-        do {
-            try await session.queryDirectory(treeId: treeId, fileId: fileId, onEntry: onEntry)
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-        } catch {
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            throw error
+        try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: true)) { opened in
+            try await session.queryDirectory(treeId: treeId, fileId: opened.fileId, onEntry: onEntry)
         }
     }
 
@@ -660,13 +655,8 @@ public enum SMBClient {
         onChange: @escaping @Sendable (SMBChangeNotifyEvent) async throws -> Void
     ) async throws {
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "CHANGE_NOTIFY") { session, treeId in
-            let fileId = try await session.create(treeId: treeId, request: .changeNotify(path: path))
-            do {
-                try await session.changeNotify(treeId: treeId, fileId: fileId, filter: filter, watchTree: watchTree, onChange: onChange)
-                await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            } catch {
-                await session.bestEffortClose(treeId: treeId, fileId: fileId)
-                throw error
+            try await withOpenedHandle(on: session, treeId: treeId, request: .changeNotify(path: path)) { opened in
+                try await session.changeNotify(treeId: treeId, fileId: opened.fileId, filter: filter, watchTree: watchTree, onChange: onChange)
             }
         }
     }
@@ -725,14 +715,9 @@ public enum SMBClient {
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws -> SMBReparsePoint {
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .onConnectionLoss, operationName: "READLINK") { session, treeId in
-            let fileId = try await session.create(treeId: treeId, request: .reparsePoint(path: path))
-            do {
-                let reparsePoint = try await session.reparsePoint(treeId: treeId, fileId: fileId)
-                await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            return try await withOpenedHandle(on: session, treeId: treeId, request: .reparsePoint(path: path)) { opened in
+                let reparsePoint = try await session.reparsePoint(treeId: treeId, fileId: opened.fileId)
                 return reparsePoint
-            } catch {
-                await session.bestEffortClose(treeId: treeId, fileId: fileId)
-                throw error
             }
         }
     }
@@ -748,14 +733,9 @@ public enum SMBClient {
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws -> SMBSecurityInfo {
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .onConnectionLoss, operationName: "QUERY_SECURITY") { session, treeId in
-            let fileId = try await session.create(treeId: treeId, request: .querySecurity(path: path))
-            do {
-                let info = try await session.querySecurityInfo(treeId: treeId, fileId: fileId)
-                await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            return try await withOpenedHandle(on: session, treeId: treeId, request: .querySecurity(path: path)) { opened in
+                let info = try await session.querySecurityInfo(treeId: treeId, fileId: opened.fileId)
                 return info
-            } catch {
-                await session.bestEffortClose(treeId: treeId, fileId: fileId)
-                throw error
             }
         }
     }
@@ -806,20 +786,15 @@ public enum SMBClient {
                 try SMB2SetInfo.validateWritableDACL(dacl, force: force)
             }
             let includeOwner = ownerSID != nil || groupSID != nil
-            let writeFileId = try await session.create(treeId: treeId, request: .setSecurity(path: path, includeOwner: includeOwner))
-            do {
+            try await withOpenedHandle(on: session, treeId: treeId, request: .setSecurity(path: path, includeOwner: includeOwner)) { opened in
                 try await session.setSecurityInfo(
                     treeId: treeId,
-                    fileId: writeFileId,
+                    fileId: opened.fileId,
                     ownerSID: ownerSID,
                     groupSID: groupSID,
                     dacl: dacl,
                     force: force
                 )
-                await session.bestEffortClose(treeId: treeId, fileId: writeFileId)
-            } catch {
-                await session.bestEffortClose(treeId: treeId, fileId: writeFileId)
-                throw error
             }
         }
     }
@@ -834,14 +809,9 @@ public enum SMBClient {
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws -> SMBVolumeInfo {
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .onConnectionLoss, operationName: "QUERY_INFO") { session, treeId in
-            let fileId = try await session.create(treeId: treeId, path: "", directory: true)
-            do {
-                let info = try await session.volumeInfo(treeId: treeId, fileId: fileId)
-                await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            return try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: "", directory: true)) { opened in
+                let info = try await session.volumeInfo(treeId: treeId, fileId: opened.fileId)
                 return info
-            } catch {
-                await session.bestEffortClose(treeId: treeId, fileId: fileId)
-                throw error
             }
         }
     }
@@ -972,36 +942,37 @@ public enum SMBClient {
                     // One progress per attempt: a reconnect retry must not carry the previous
                     // attempt's received bytes or its pending notifications into this one.
                     let progress = SMBReadStreamProgress()
-                    let opened = try await session.openHandle(treeId: treeId, request: .read(path: path, directory: false))
-                    let fileId = opened.fileId
+                    let data: [UInt8]
                     do {
-                        let stat = opened.stat
-                        let start = range?.offset ?? 0
-                        guard start <= stat.size else {
-                            throw SMBCodecError.invalidValue("read range starts past end of file")
+                        data = try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: false)) { opened in
+                            let fileId = opened.fileId
+                            let stat = opened.stat
+                            let start = range?.offset ?? 0
+                            guard start <= stat.size else {
+                                throw SMBCodecError.invalidValue("read range starts past end of file")
+                            }
+                            let available = stat.size - start
+                            let requested = range.map { min($0.length, available) } ?? available
+                            let data = try await readAll(
+                                session: session,
+                                treeId: treeId,
+                                fileId: fileId,
+                                offset: start,
+                                length: requested,
+                                progress: progress,
+                                onProgress: onProgress
+                            )
+                            guard UInt64(data.count) == requested else {
+                                throw SMBCodecError.invalidValue("short SMB read: expected \(requested) bytes, got \(data.count)")
+                            }
+                            return data
                         }
-                        let available = stat.size - start
-                        let requested = range.map { min($0.length, available) } ?? available
-                        let data = try await readAll(
-                            session: session,
-                            treeId: treeId,
-                            fileId: fileId,
-                            offset: start,
-                            length: requested,
-                            progress: progress,
-                            onProgress: onProgress
-                        )
-                        guard UInt64(data.count) == requested else {
-                            throw SMBCodecError.invalidValue("short SMB read: expected \(requested) bytes, got \(data.count)")
-                        }
-                        await session.bestEffortClose(treeId: treeId, fileId: fileId)
-                        await progress.finishProgressNotifications()
-                        return data
                     } catch {
-                        await session.bestEffortClose(treeId: treeId, fileId: fileId)
                         await progress.finishProgressNotifications()
                         throw error
                     }
+                    await progress.finishProgressNotifications()
+                    return data
                 }
         }
     }
@@ -1082,9 +1053,8 @@ public enum SMBClient {
     ) async throws {
         try Task.checkCancellation()
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .onConnectionLossBeforeDelivery(hasDelivered: { progress.startedYielding }), operationName: "READ") { session, treeId in
-            let opened = try await session.openHandle(treeId: treeId, request: .read(path: path, directory: false))
-            let fileId = opened.fileId
-            do {
+            try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: false)) { opened in
+                let fileId = opened.fileId
                 let stat = opened.stat
                 let start = range?.offset ?? 0
                 guard start <= stat.size else {
@@ -1102,10 +1072,6 @@ public enum SMBClient {
                     onProgress: onProgress,
                     onChunk: onChunk
                 )
-                await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            } catch {
-                await session.bestEffortClose(treeId: treeId, fileId: fileId)
-                throw error
             }
         }
     }
@@ -1805,8 +1771,7 @@ public enum SMBClient {
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws {
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "MKDIR") { session, treeId in
-            let fileId = try await session.create(treeId: treeId, request: .makeDirectory(path: path))
-            try await session.closeCreatedHandle(treeId: treeId, fileId: fileId)
+            try await withOpenedHandle(on: session, treeId: treeId, request: .makeDirectory(path: path), closing: .reportingFailure) { _ in }
         }
     }
 
@@ -2395,13 +2360,8 @@ public enum SMBClient {
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws {
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "SET_METADATA") { session, treeId in
-            let fileId = try await session.create(treeId: treeId, request: .metadata(path: path, directory: directory))
-            do {
-                try await session.setBasicInfo(treeId: treeId, fileId: fileId, update: update)
-                await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            } catch {
-                await session.bestEffortClose(treeId: treeId, fileId: fileId)
-                throw error
+            try await withOpenedHandle(on: session, treeId: treeId, request: .metadata(path: path, directory: directory)) { opened in
+                try await session.setBasicInfo(treeId: treeId, fileId: opened.fileId, update: update)
             }
         }
     }

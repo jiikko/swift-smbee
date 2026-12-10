@@ -138,6 +138,11 @@ struct SMBOpenedHandle: Sendable {
     let stat: SMBFileStat
 }
 
+enum SMBOpenedHandleClosing: Sendable {
+    case bestEffort
+    case reportingFailure
+}
+
 struct SMBFileIdLedgerKey: Hashable, Sendable {
     // FileIds are fixed at 16 bytes. Keeping their two words inline avoids allocating a
     // short Array every time a request is admitted or rechecked before MID commit.
@@ -927,10 +932,14 @@ actor SMBSession {
     }
 
     func create(treeId: UInt32, path: String, directory: Bool) async throws -> [UInt8] {
+        // A CREATE wrapper: returns the handle.
+        // swiftlint:disable:next no_unscoped_smb_create
         try await create(treeId: treeId, request: .read(path: path, directory: directory))
     }
 
     func create(treeId: UInt32, request: SMB2CreateRequest) async throws -> [UInt8] {
+        // A CREATE wrapper: returns the handle.
+        // swiftlint:disable:next no_unscoped_smb_create
         try await createOpenedFile(treeId: treeId, request: request).fileId
     }
 

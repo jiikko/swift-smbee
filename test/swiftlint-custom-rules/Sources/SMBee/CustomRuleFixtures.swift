@@ -69,3 +69,22 @@ func replaceItemFixtures(_ fileManager: FileManager, destination: URL, source: U
     try smbReplaceItem(at: destination, with: source, fileManager: fileManager, cleanup: cleanup) // clean: no_direct_replace_item_at
     // fileManager.replaceItemAt(destination, withItemAt: source) is only named in this comment.
 }
+
+func unscopedCreateFixtures(_ session: SMBSession, treeId: UInt32) async throws {
+    let fileId = try await session.create(treeId: treeId, request: .sparse(path: "a")) // expect: no_unscoped_smb_create
+    _ = try await create(treeId: treeId, path: "a", directory: true) // expect: no_unscoped_smb_create
+    _ = try await session.createOpenedFile(treeId: treeId, request: .sparse(path: "a")) // expect: no_unscoped_smb_create
+    _ = try await self.openHandle(treeId: treeId, request: .sparse(path: "a")) // expect: no_unscoped_smb_create
+    // expect-next: no_unscoped_smb_create
+    _ = try await session.create(
+        treeId: treeId,
+        request: .sparse(path: "a")
+    )
+    try await withOpenedHandle(on: session, treeId: treeId, request: .sparse(path: "a")) { _ in } // clean: no_unscoped_smb_create
+    _ = try await session.createDirectory(treeId: treeId) // clean: no_unscoped_smb_create
+    _ = "create(treeId: 1)" // clean: no_unscoped_smb_create
+    // session.create(treeId: treeId, request: request) is only named in this comment.
+    _ = fileId
+}
+
+func create(treeId: UInt32, path: String, directory: Bool) async throws -> [UInt8] { [] } // clean: no_unscoped_smb_create

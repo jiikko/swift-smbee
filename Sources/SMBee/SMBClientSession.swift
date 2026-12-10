@@ -109,17 +109,12 @@ public actor SMBClientSession {
 
     func installSymbolicLinkReparsePointForTesting(path: String, target: String) async throws {
         try ensureOpen()
-        let fileId = try await session.create(treeId: treeId, request: .setReparsePoint(path: path))
-        do {
+        try await withOpenedHandle(on: session, treeId: treeId, request: .setReparsePoint(path: path)) { opened in
             try await session.setSymbolicLinkReparsePoint(
                 treeId: treeId,
-                fileId: fileId,
+                fileId: opened.fileId,
                 target: target
             )
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-        } catch {
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            throw error
         }
     }
 
@@ -181,14 +176,8 @@ public actor SMBClientSession {
     /// the server reports the same values in both (issue 202).
     func createAndQueryInfoStatsForTesting(path: String, directory: Bool) async throws -> (create: SMBFileStat, queryInfo: SMBFileStat) {
         try ensureOpen()
-        let opened = try await session.createOpenedFile(treeId: treeId, request: .readMetadata(path: path, directory: directory))
-        do {
-            let queried = try await session.queryInfo(treeId: treeId, fileId: opened.fileId)
-            await session.bestEffortClose(treeId: treeId, fileId: opened.fileId)
-            return (opened.stat, queried)
-        } catch {
-            await session.bestEffortClose(treeId: treeId, fileId: opened.fileId)
-            throw error
+        return try await withOpenedHandle(on: session, treeId: treeId, request: .readMetadata(path: path, directory: directory)) { opened in
+            (opened.stat, try await session.queryInfo(treeId: treeId, fileId: opened.fileId))
         }
     }
 
@@ -472,29 +461,25 @@ public actor SMBClientSession {
         try ensureOpen()
         let session = session
         let treeId = treeId
-        let fileId = try await session.create(treeId: treeId, request: .byteRangeLock(path: path))
-        do {
+        return try await withOpenedHandle(on: session, treeId: treeId, request: .byteRangeLock(path: path)) { opened in
+            let fileId = opened.fileId
             try await session.lock(
                 treeId: treeId,
                 fileId: fileId,
                 elements: [.lock(offset: offset, length: length, shared: shared, failImmediately: failImmediately)]
             )
-        } catch {
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            throw error
+            let result: T
+            do {
+                result = try await body()
+            } catch {
+                await session.bestEffortUnlock(treeId: treeId, fileId: fileId, offset: offset, length: length)
+                throw error
+            }
+            if let unlockFailure = await session.unlockAfterLockedBody(treeId: treeId, fileId: fileId, offset: offset, length: length) {
+                throw unlockFailure
+            }
+            return result
         }
-        let result: T
-        do {
-            result = try await body()
-        } catch {
-            await session.bestEffortUnlock(treeId: treeId, fileId: fileId, offset: offset, length: length)
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            throw error
-        }
-        let unlockFailure = await session.unlockAfterLockedBody(treeId: treeId, fileId: fileId, offset: offset, length: length)
-        await session.bestEffortClose(treeId: treeId, fileId: fileId)
-        if let unlockFailure { throw unlockFailure }
-        return result
     }
 
     /// Start sending periodic authenticated SMB2 ECHO requests for this persistent session.
@@ -711,17 +696,12 @@ public actor SMBClientSession {
     }
 
     private func directoryEntry(inParent parent: String, leaf: String) async throws -> SMBDirectoryEntry? {
-        let fileId = try await session.create(treeId: treeId, path: parent, directory: true)
-        do {
+        return try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: parent, directory: true)) { opened in
             let collector = SMBDirectoryEntryCollector()
-            try await session.queryDirectory(treeId: treeId, fileId: fileId) { entry in
+            try await session.queryDirectory(treeId: treeId, fileId: opened.fileId) { entry in
                 collector.append(entry)
             }
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
             return SMBDirectoryEntrySelection.entry(matching: leaf, from: collector.entries)
-        } catch {
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            throw error
         }
     }
 
@@ -731,13 +711,8 @@ public actor SMBClientSession {
         onEntry: @escaping @Sendable (SMBDirectoryEntry) async throws -> Void
     ) async throws {
         try ensureOpen()
-        let fileId = try await session.create(treeId: treeId, path: path, directory: true)
-        do {
-            try await session.queryDirectory(treeId: treeId, fileId: fileId, onEntry: onEntry)
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-        } catch {
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            throw error
+        try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: true)) { opened in
+            try await session.queryDirectory(treeId: treeId, fileId: opened.fileId, onEntry: onEntry)
         }
     }
 
@@ -778,29 +753,18 @@ public actor SMBClientSession {
             let watchedTreeId = treeId
             let watchedGeneration = sessionGeneration
             do {
-                let fileId = try await watchedSession.create(
-                    treeId: watchedTreeId,
-                    request: .changeNotify(path: path)
-                )
-                guard !isClosed else {
-                    await watchedSession.bestEffortClose(treeId: watchedTreeId, fileId: fileId)
-                    return
-                }
-                do {
+                try await withOpenedHandle(on: watchedSession, treeId: watchedTreeId, request: .changeNotify(path: path)) { opened in
+                    guard !isClosed else { return }
                     try await watchedSession.changeNotify(
                         treeId: watchedTreeId,
-                        fileId: fileId,
+                        fileId: opened.fileId,
                         filter: filter,
                         watchTree: watchTree,
                         shouldContinue: { await self.isWatchingOpen() },
                         onChange: onChange
                     )
-                    await watchedSession.bestEffortClose(treeId: watchedTreeId, fileId: fileId)
-                    return
-                } catch {
-                    await watchedSession.bestEffortClose(treeId: watchedTreeId, fileId: fileId)
-                    throw error
                 }
+                return
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -856,27 +820,17 @@ public actor SMBClientSession {
 
     public func readlink(path: String) async throws -> SMBReparsePoint {
         try ensureOpen()
-        let fileId = try await session.create(treeId: treeId, request: .reparsePoint(path: path))
-        do {
-            let reparsePoint = try await session.reparsePoint(treeId: treeId, fileId: fileId)
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+        return try await withOpenedHandle(on: session, treeId: treeId, request: .reparsePoint(path: path)) { opened in
+            let reparsePoint = try await session.reparsePoint(treeId: treeId, fileId: opened.fileId)
             return reparsePoint
-        } catch {
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            throw error
         }
     }
 
     public func securityInfo(path: String) async throws -> SMBSecurityInfo {
         try ensureOpen()
-        let fileId = try await session.create(treeId: treeId, request: .querySecurity(path: path))
-        do {
-            let info = try await session.querySecurityInfo(treeId: treeId, fileId: fileId)
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+        return try await withOpenedHandle(on: session, treeId: treeId, request: .querySecurity(path: path)) { opened in
+            let info = try await session.querySecurityInfo(treeId: treeId, fileId: opened.fileId)
             return info
-        } catch {
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            throw error
         }
     }
 
@@ -903,20 +857,15 @@ public actor SMBClientSession {
             try SMB2SetInfo.validateWritableDACL(dacl, force: force)
         }
         let includeOwner = ownerSID != nil || groupSID != nil
-        let fileId = try await session.create(treeId: treeId, request: .setSecurity(path: path, includeOwner: includeOwner))
-        do {
+        try await withOpenedHandle(on: session, treeId: treeId, request: .setSecurity(path: path, includeOwner: includeOwner)) { opened in
             try await session.setSecurityInfo(
                 treeId: treeId,
-                fileId: fileId,
+                fileId: opened.fileId,
                 ownerSID: ownerSID,
                 groupSID: groupSID,
                 dacl: dacl,
                 force: force
             )
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-        } catch {
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            throw error
         }
     }
 
@@ -924,13 +873,8 @@ public actor SMBClientSession {
     /// already treat the file as sparse.
     public func setSparse(path: String, sparse: Bool = true) async throws {
         try ensureOpen()
-        let fileId = try await session.create(treeId: treeId, request: .sparse(path: path))
-        do {
-            try await session.setSparse(treeId: treeId, fileId: fileId, sparse: sparse)
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-        } catch {
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            throw error
+        try await withOpenedHandle(on: session, treeId: treeId, request: .sparse(path: path)) { opened in
+            try await session.setSparse(treeId: treeId, fileId: opened.fileId, sparse: sparse)
         }
     }
 
@@ -939,13 +883,8 @@ public actor SMBClientSession {
     /// first to reclaim space.
     public func zeroRange(path: String, offset: UInt64, length: UInt64) async throws {
         try ensureOpen()
-        let fileId = try await session.create(treeId: treeId, request: .sparse(path: path))
-        do {
-            try await session.setZeroData(treeId: treeId, fileId: fileId, offset: offset, length: length)
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-        } catch {
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            throw error
+        try await withOpenedHandle(on: session, treeId: treeId, request: .sparse(path: path)) { opened in
+            try await session.setZeroData(treeId: treeId, fileId: opened.fileId, offset: offset, length: length)
         }
     }
 
@@ -957,27 +896,17 @@ public actor SMBClientSession {
         try ensureOpen()
         // A read-only open: the write access of `.sparse` fails on a read-only share or a read-only user (issue 177).
         // The FSCTL itself asks for no more: bits 14-15 (RequiredAccess) of its control code 0x940CF are FILE_READ_ACCESS.
-        let fileId = try await session.create(treeId: treeId, request: .read(path: path, directory: false))
-        do {
-            let ranges = try await session.queryAllocatedRanges(treeId: treeId, fileId: fileId, offset: offset, length: length)
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+        return try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: false)) { opened in
+            let ranges = try await session.queryAllocatedRanges(treeId: treeId, fileId: opened.fileId, offset: offset, length: length)
             return ranges
-        } catch {
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            throw error
         }
     }
 
     public func volumeInfo() async throws -> SMBVolumeInfo {
         try ensureOpen()
-        let fileId = try await session.create(treeId: treeId, path: "", directory: true)
-        do {
-            let info = try await session.volumeInfo(treeId: treeId, fileId: fileId)
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+        return try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: "", directory: true)) { opened in
+            let info = try await session.volumeInfo(treeId: treeId, fileId: opened.fileId)
             return info
-        } catch {
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            throw error
         }
     }
 
@@ -991,32 +920,33 @@ public actor SMBClientSession {
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws -> [UInt8] {
         try ensureOpen()
-        let opened = try await session.openHandle(treeId: treeId, request: .read(path: path, directory: false))
-        let fileId = opened.fileId
         let progress = SMBReadStreamProgress()
+        let data: [UInt8]
         do {
-            let size = resolvedSize(knownSize: knownSize, opened: opened)
-            let (start, requested) = try readBounds(size: size, range: range, sizeIsCallerProvided: knownSize != nil)
-            let data = try await SMBClient.readAll(
-                session: session,
-                treeId: treeId,
-                fileId: fileId,
-                offset: start,
-                length: requested,
-                progress: progress,
-                onProgress: onProgress
-            )
-            guard UInt64(data.count) == requested else {
-                throw SMBCodecError.invalidValue("short SMB read: expected \(requested) bytes, got \(data.count)")
+            data = try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: false)) { opened in
+                let fileId = opened.fileId
+                let size = resolvedSize(knownSize: knownSize, opened: opened)
+                let (start, requested) = try readBounds(size: size, range: range, sizeIsCallerProvided: knownSize != nil)
+                let data = try await SMBClient.readAll(
+                    session: session,
+                    treeId: treeId,
+                    fileId: fileId,
+                    offset: start,
+                    length: requested,
+                    progress: progress,
+                    onProgress: onProgress
+                )
+                guard UInt64(data.count) == requested else {
+                    throw SMBCodecError.invalidValue("short SMB read: expected \(requested) bytes, got \(data.count)")
+                }
+                return data
             }
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            await progress.finishProgressNotifications()
-            return data
         } catch {
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
             await progress.finishProgressNotifications()
             throw error
         }
+        await progress.finishProgressNotifications()
+        return data
     }
 
     /// - Parameter knownSize: 呼び出し側が既に知っているファイルサイズ。渡すと EOF
@@ -1064,25 +994,24 @@ public actor SMBClientSession {
     ) async throws {
         try ensureOpen()
         try Task.checkCancellation()
-        let opened = try await session.openHandle(treeId: treeId, request: .read(path: path, directory: false))
-        let fileId = opened.fileId
         do {
-            let size = resolvedSize(knownSize: knownSize, opened: opened)
-            let (start, requested) = try readBounds(size: size, range: range, sizeIsCallerProvided: knownSize != nil)
-            try await SMBClient.streamRead(
-                session: session,
-                treeId: treeId,
-                fileId: fileId,
-                offset: start,
-                length: requested,
-                progress: progress,
-                onProgress: onProgress,
-                onChunkIsUserCallback: onChunkIsUserCallback,
-                onChunk: onChunk
-            )
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: false)) { opened in
+                let fileId = opened.fileId
+                let size = resolvedSize(knownSize: knownSize, opened: opened)
+                let (start, requested) = try readBounds(size: size, range: range, sizeIsCallerProvided: knownSize != nil)
+                try await SMBClient.streamRead(
+                    session: session,
+                    treeId: treeId,
+                    fileId: fileId,
+                    offset: start,
+                    length: requested,
+                    progress: progress,
+                    onProgress: onProgress,
+                    onChunkIsUserCallback: onChunkIsUserCallback,
+                    onChunk: onChunk
+                )
+            }
         } catch {
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
             if progress.startedYielding, error.isSMBConnectionLoss {
                 throw SMBError.connectionLost(operation: "READ")
             }
@@ -1110,20 +1039,15 @@ public actor SMBClientSession {
         }
         guard maxLength > 0 else { return [] }
 
-        let fileId = try await session.create(treeId: treeId, path: path, directory: false)
-        do {
+        return try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: false)) { opened in
             let data = try await SMBClient.prefixRead(
                 session: session,
                 treeId: treeId,
-                fileId: fileId,
+                fileId: opened.fileId,
                 maxLength: maxLength,
                 sink: .accumulate
             )
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
             return data
-        } catch {
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            throw error
         }
     }
 
@@ -1159,18 +1083,18 @@ public actor SMBClientSession {
         guard maxLength > 0 else { return }
 
         let progress = SMBReadStreamProgress()
-        let fileId = try await session.create(treeId: treeId, path: path, directory: false)
         do {
-            _ = try await SMBClient.prefixRead(
-                session: session,
-                treeId: treeId,
-                fileId: fileId,
-                maxLength: maxLength,
-                sink: .stream(progress: progress, onChunk: onChunk)
-            )
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: false)) { opened in
+                let fileId = opened.fileId
+                _ = try await SMBClient.prefixRead(
+                    session: session,
+                    treeId: treeId,
+                    fileId: fileId,
+                    maxLength: maxLength,
+                    sink: .stream(progress: progress, onChunk: onChunk)
+                )
+            }
         } catch {
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
             if progress.startedYielding, error.isSMBConnectionLoss {
                 throw SMBError.connectionLost(operation: "READ")
             }
@@ -1180,8 +1104,7 @@ public actor SMBClientSession {
 
     public func makeDirectory(path: String) async throws {
         try ensureOpen()
-        let fileId = try await session.create(treeId: treeId, request: .makeDirectory(path: path))
-        try await session.closeCreatedHandle(treeId: treeId, fileId: fileId)
+        try await withOpenedHandle(on: session, treeId: treeId, request: .makeDirectory(path: path), closing: .reportingFailure) { _ in }
     }
 
     /// - Parameter atomicReplace: Write to a temporary file beside `path` and rename it over `path` once complete, so a
@@ -1448,9 +1371,13 @@ public actor SMBClientSession {
     /// fails with a name collision instead of truncating that file.
     private func openForUploadResume(path: String) async throws -> (fileId: [UInt8], remoteSize: UInt64) {
         do {
+            // The resume target leaves open for the upload that follows.
+            // swiftlint:disable:next no_unscoped_smb_create
             let opened = try await session.openHandle(treeId: treeId, request: .uploadResume(path: path))
             return (opened.fileId, opened.stat.size)
         } catch SMBError.notFound {
+            // The resume target leaves open for the upload that follows.
+            // swiftlint:disable:next no_unscoped_smb_create
             return (try await session.create(treeId: treeId, request: .upload(path: path, overwrite: false)), 0)
         }
     }
@@ -1551,13 +1478,8 @@ public actor SMBClientSession {
 
     public func updateMetadata(path: String, update: SMBFileMetadataUpdate, directory: Bool = false) async throws {
         try ensureOpen()
-        let fileId = try await session.create(treeId: treeId, request: .metadata(path: path, directory: directory))
-        do {
-            try await session.setBasicInfo(treeId: treeId, fileId: fileId, update: update)
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-        } catch {
-            await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            throw error
+        try await withOpenedHandle(on: session, treeId: treeId, request: .metadata(path: path, directory: directory)) { opened in
+            try await session.setBasicInfo(treeId: treeId, fileId: opened.fileId, update: update)
         }
     }
 

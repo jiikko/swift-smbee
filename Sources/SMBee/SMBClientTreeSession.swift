@@ -126,13 +126,8 @@ public actor SMBClientTreeSession {
         onEntry: @escaping @Sendable (SMBDirectoryEntry) async throws -> Void
     ) async throws {
         try await withOperationLease(operation: "QUERY_DIRECTORY") {
-            let fileId = try await session.create(treeId: treeId, path: path, directory: true)
-            do {
-                try await session.queryDirectory(treeId: treeId, fileId: fileId, onEntry: onEntry)
-                await session.bestEffortClose(treeId: treeId, fileId: fileId)
-            } catch {
-                await session.bestEffortClose(treeId: treeId, fileId: fileId)
-                throw error
+            try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: true)) { opened in
+                try await session.queryDirectory(treeId: treeId, fileId: opened.fileId, onEntry: onEntry)
             }
         }
     }
@@ -145,14 +140,9 @@ public actor SMBClientTreeSession {
 
     public func readlink(path: String) async throws -> SMBReparsePoint {
         try await withOperationLease(operation: "READLINK") {
-            let fileId = try await session.create(treeId: treeId, request: .reparsePoint(path: path))
-            do {
-                let reparsePoint = try await session.reparsePoint(treeId: treeId, fileId: fileId)
-                await session.bestEffortClose(treeId: treeId, fileId: fileId)
+            return try await withOpenedHandle(on: session, treeId: treeId, request: .reparsePoint(path: path)) { opened in
+                let reparsePoint = try await session.reparsePoint(treeId: treeId, fileId: opened.fileId)
                 return reparsePoint
-            } catch {
-                await session.bestEffortClose(treeId: treeId, fileId: fileId)
-                throw error
             }
         }
     }

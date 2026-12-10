@@ -48,6 +48,8 @@ extension SMBSession {
     func openUploadTarget(treeId: UInt32, path: String, overwrite: Bool, atomicReplace: Bool) async throws -> SMBUploadTarget {
         if atomicReplace {
             let temporaryPath = try Self.uploadTemporaryPath(beside: path)
+            // The upload target leaves open: the caller commits or abandons it.
+            // swiftlint:disable:next no_unscoped_smb_create
             let fileId = try await create(treeId: treeId, request: .uploadTemporary(path: temporaryPath))
             return SMBUploadTarget(
                 fileId: fileId,
@@ -57,6 +59,8 @@ extension SMBSession {
                 createdDestination: false
             )
         }
+        // The upload target leaves open: the caller commits or abandons it.
+        // swiftlint:disable:next no_unscoped_smb_create
         let opened = try await createOpenedFile(treeId: treeId, request: .upload(path: path, overwrite: overwrite))
         return SMBUploadTarget(
             fileId: opened.fileId,
@@ -133,6 +137,8 @@ extension SMBSession {
         }
         let reopened: [UInt8]
         do {
+            // Closed below after target.fileId: the delete happens when the last handle closes.
+            // swiftlint:disable:next no_unscoped_smb_create
             reopened = try await create(treeId: treeId, request: .deleteAfterCheck(path: target.path))
         } catch {
             noteUploadCleanup(step: "reopen_created", target, error: error)

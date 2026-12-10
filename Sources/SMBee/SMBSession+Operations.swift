@@ -10,8 +10,12 @@ extension SMBSession {
     /// 開かないのは、そうすると file の open が壊れるサーバがあり得るため。
     func openForMetadata(treeId: UInt32, path: String) async throws -> SMBOpenedHandle {
         do {
+            // Returns the open handle to the caller.
+            // swiftlint:disable:next no_unscoped_smb_create
             return try await openHandle(treeId: treeId, request: .readMetadata(path: path, directory: false))
         } catch SMBError.fileIsADirectory {
+            // Returns the open handle to the caller.
+            // swiftlint:disable:next no_unscoped_smb_create
             return try await openHandle(treeId: treeId, request: .readMetadata(path: path, directory: true))
         }
     }
@@ -34,6 +38,8 @@ extension SMBSession {
     }
 
     func openHandle(treeId: UInt32, request: SMB2CreateRequest) async throws -> SMBOpenedHandle {
+        // openHandle itself.
+        // swiftlint:disable:next no_unscoped_smb_create
         let opened = try await createOpenedFile(treeId: treeId, request: request)
         return SMBOpenedHandle(fileId: opened.fileId, stat: opened.stat)
     }
@@ -51,34 +57,23 @@ extension SMBSession {
     /// (issue 249, measured on Ubuntu 24.04's Samba with SMB 3.0.2 and 3.1.1). A file needs no disposition, so its delete
     /// stays at CREATE and CLOSE.
     func deleteOnClose(treeId: UInt32, path: String, directory: Bool) async throws {
-        let fileId = try await create(treeId: treeId, request: .delete(path: path, directory: directory))
-        if directory {
-            do {
-                try await setDeletePending(treeId: treeId, fileId: fileId)
-            } catch {
-                await bestEffortClose(treeId: treeId, fileId: fileId)
-                throw error
+        try await withOpenedHandle(on: self, treeId: treeId, request: .delete(path: path, directory: directory), closing: .reportingFailure) { opened in
+            if directory {
+                try await setDeletePending(treeId: treeId, fileId: opened.fileId)
             }
         }
-        try await closeCreatedHandle(treeId: treeId, fileId: fileId)
     }
 
     func renamePath(treeId: UInt32, fromPath: String, toPath: String, overwrite: Bool) async throws {
-        let fileId = try await create(treeId: treeId, request: .rename(path: fromPath))
-        do {
-            try await rename(treeId: treeId, fileId: fileId, newPath: toPath, replaceIfExists: overwrite)
-            await bestEffortClose(treeId: treeId, fileId: fileId)
-        } catch {
-            await bestEffortClose(treeId: treeId, fileId: fileId)
-            throw error
+        try await withOpenedHandle(on: self, treeId: treeId, request: .rename(path: fromPath)) { opened in
+            try await rename(treeId: treeId, fileId: opened.fileId, newPath: toPath, replaceIfExists: overwrite)
         }
     }
 
     func copyFile(treeId: UInt32, fromPath: String, toPath: String, overwrite: Bool, atomicReplace: Bool) async throws {
         try SMBPath.validateFileCopyTarget(fromPath: fromPath, toPath: toPath, overwrite: overwrite)
-        let source = try await openHandle(treeId: treeId, request: .read(path: fromPath, directory: false))
-        let sourceFileId = source.fileId
-        do {
+        try await withOpenedHandle(on: self, treeId: treeId, request: .read(path: fromPath, directory: false)) { source in
+            let sourceFileId = source.fileId
             let stat = source.stat
             let destination = try await openUploadTarget(treeId: treeId, path: toPath, overwrite: overwrite, atomicReplace: atomicReplace)
             let destinationFileId = destination.fileId
@@ -92,14 +87,10 @@ extension SMBSession {
                 }
                 try await flush(treeId: treeId, fileId: destinationFileId)
                 try await commitUploadTarget(treeId: treeId, destination)
-                await bestEffortClose(treeId: treeId, fileId: sourceFileId)
             } catch {
                 await abandonUploadTarget(treeId: treeId, destination)
                 throw error
             }
-        } catch {
-            await bestEffortClose(treeId: treeId, fileId: sourceFileId)
-            throw error
         }
     }
 
@@ -345,13 +336,14 @@ extension SMBSession {
         if depth == 0, overwrite {
             try await refuseCopyThatOverwritesTheSource(treeId: treeId, fromPath: fromPath, toPath: toPath)
         }
+        // Closed after the children are copied, past the mkdir step and its name-collision branches.
+        // swiftlint:disable:next no_unscoped_smb_create
         let sourceFileId = try await create(treeId: treeId, path: fromPath, directory: true)
         do {
             if dryRun {
                 await invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .mkdir, path: toPath))
             } else {
-                let destinationFileId = try await create(treeId: treeId, request: .makeDirectory(path: toPath))
-                try await closeCreatedHandle(treeId: treeId, fileId: destinationFileId)
+                try await withOpenedHandle(on: self, treeId: treeId, request: .makeDirectory(path: toPath), closing: .reportingFailure) { _ in }
                 await invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .mkdir, path: toPath))
             }
         } catch SMBError.nameCollision where overwrite {
@@ -477,11 +469,12 @@ extension SMBSession {
                             if dryRun {
                                 await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .delete, path: childPath))
                             } else {
-                                let childFileId = try await self.create(
+                                try await withOpenedHandle(
+                                    on: self,
                                     treeId: treeId,
-                                    request: .deleteReparsePoint(path: childPath, directory: entry.isDirectory)
-                                )
-                                try await self.closeCreatedHandle(treeId: treeId, fileId: childFileId)
+                                    request: .deleteReparsePoint(path: childPath, directory: entry.isDirectory),
+                                    closing: .reportingFailure
+                                ) { _ in }
                                 await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .delete, path: childPath))
                             }
                         } catch {
@@ -526,6 +519,8 @@ extension SMBSession {
             // The listing open only reads, so a dry run can use it to learn the kind.
             let listing: [UInt8]?
             do {
+                // deleteChildren closes the listing before the directory itself is deleted.
+                // swiftlint:disable:next no_unscoped_smb_create
                 listing = try await create(treeId: treeId, path: path, directory: true)
             } catch SMBError.notADirectory {
                 listing = nil
@@ -536,11 +531,15 @@ extension SMBSession {
                 try await deleteTargetRecordingFailure(asDirectory: false)
             }
         } else if directory {
+            // deleteChildren closes the listing before the directory itself is deleted.
+            // swiftlint:disable:next no_unscoped_smb_create
             try await deleteDirectory(listing: try await create(treeId: treeId, path: path, directory: true))
         } else if depth == 0 {
             do {
                 try await deleteTarget(asDirectory: false)
             } catch SMBError.fileIsADirectory {
+                // deleteChildren closes the listing before the directory itself is deleted.
+                // swiftlint:disable:next no_unscoped_smb_create
                 try await deleteDirectory(listing: try await create(treeId: treeId, path: path, directory: true))
             } catch {
                 guard continueOnError else { throw error }
@@ -555,11 +554,10 @@ extension SMBSession {
     }
 
     func listShares(treeId: UInt32) async throws -> [SMBShareInfo] {
-        let fileId = try await create(treeId: treeId, request: .namedPipe(path: "srvsvc"))
-        do {
+        return try await withOpenedHandle(on: self, treeId: treeId, request: .namedPipe(path: "srvsvc")) { opened in
             let bind = try DCERPC.encodeBind(callId: 1, abstractSyntax: SRVSVC.interfaceUUID, abstractVersion: SRVSVC.interfaceVersion)
-            try await write(treeId: treeId, fileId: fileId, data: bind)
-            let bindAck = try await readNamedPipeChunk(treeId: treeId, fileId: fileId, length: 4_280)
+            try await write(treeId: treeId, fileId: opened.fileId, data: bind)
+            let bindAck = try await readNamedPipeChunk(treeId: treeId, fileId: opened.fileId, length: 4_280)
             try DCERPC.decodeBindAck(bindAck)
 
             let request = try DCERPC.encodeRequest(
@@ -567,13 +565,9 @@ extension SMBSession {
                 opnum: SRVSVC.netrShareEnumOpnum,
                 stub: SRVSVC.encodeNetrShareEnumRequest()
             )
-            let response = try await pipeTransceive(treeId: treeId, fileId: fileId, input: request)
+            let response = try await pipeTransceive(treeId: treeId, fileId: opened.fileId, input: request)
             let shares = try SRVSVC.decodeNetrShareEnumResponse(try DCERPC.decodeResponseStub(response))
-            await bestEffortClose(treeId: treeId, fileId: fileId)
             return shares
-        } catch {
-            await bestEffortClose(treeId: treeId, fileId: fileId)
-            throw error
         }
     }
 
@@ -581,11 +575,10 @@ extension SMBSession {
     /// Returned array matches `sids` positionally; unmapped SIDs are nil.
     func lookupSIDs(treeId: UInt32, sids: [String]) async throws -> [SMBResolvedSIDName?] {
         guard !sids.isEmpty else { return [] }
-        let fileId = try await create(treeId: treeId, request: .namedPipe(path: "lsarpc"))
-        do {
+        let names = try await withOpenedHandle(on: self, treeId: treeId, request: .namedPipe(path: "lsarpc")) { opened in
             let bind = try DCERPC.encodeBind(callId: 1, abstractSyntax: LSARPC.interfaceUUID, abstractVersion: LSARPC.interfaceVersion)
-            try await write(treeId: treeId, fileId: fileId, data: bind)
-            let bindAck = try await readNamedPipeChunk(treeId: treeId, fileId: fileId, length: 4_280)
+            try await write(treeId: treeId, fileId: opened.fileId, data: bind)
+            let bindAck = try await readNamedPipeChunk(treeId: treeId, fileId: opened.fileId, length: 4_280)
             try DCERPC.decodeBindAck(bindAck)
 
             let openRequest = try DCERPC.encodeRequest(
@@ -593,7 +586,7 @@ extension SMBSession {
                 opnum: LSARPC.opnumOpenPolicy2,
                 stub: LSARPC.encodeOpenPolicy2Request()
             )
-            let openResponse = try await pipeTransceive(treeId: treeId, fileId: fileId, input: openRequest)
+            let openResponse = try await pipeTransceive(treeId: treeId, fileId: opened.fileId, input: openRequest)
             let handle = try LSARPC.decodePolicyHandleResponse(
                 try DCERPC.decodeResponseStub(openResponse),
                 operation: "LsarOpenPolicy2"
@@ -604,7 +597,7 @@ extension SMBSession {
                 opnum: LSARPC.opnumLookupSids,
                 stub: try LSARPC.encodeLookupSidsRequest(handle: handle, sids: sids)
             )
-            let lookupResponse = try await pipeTransceive(treeId: treeId, fileId: fileId, input: lookupRequest)
+            let lookupResponse = try await pipeTransceive(treeId: treeId, fileId: opened.fileId, input: lookupRequest)
             let names = try LSARPC.decodeLookupSidsResponse(try DCERPC.decodeResponseStub(lookupResponse))
 
             let closeRequest = try DCERPC.encodeRequest(
@@ -614,22 +607,19 @@ extension SMBSession {
             )
             let wireWasLive = isWireLive
             do {
-                _ = try await pipeTransceive(treeId: treeId, fileId: fileId, input: closeRequest)
+                _ = try await pipeTransceive(treeId: treeId, fileId: opened.fileId, input: closeRequest)
             } catch {
                 // The names are already decoded. The server runs the policy handle down when the
                 // pipe (the RPC association) closes below, so the lookup still returns them.
                 warnRequestFailure(.lsarCloseFailed, error: error, wireWasLive: wireWasLive)
             }
-            await bestEffortClose(treeId: treeId, fileId: fileId)
-            // Positional guarantee: pad if the server returned fewer entries than requested.
-            if names.count < sids.count {
-                return names + Array(repeating: nil, count: sids.count - names.count)
-            }
-            return Array(names.prefix(sids.count))
-        } catch {
-            await bestEffortClose(treeId: treeId, fileId: fileId)
-            throw error
+            return names
         }
+        // Positional guarantee: pad if the server returned fewer entries than requested.
+        if names.count < sids.count {
+            return names + Array(repeating: nil, count: sids.count - names.count)
+        }
+        return Array(names.prefix(sids.count))
     }
 
     func dfsReferral(treeId: UInt32, path: String) async throws -> SMBDfsReferralResult {
@@ -697,4 +687,34 @@ private struct SMB2CopyChunkLimits {
             maxTotalSize: response.totalBytesWritten
         )
     }
+}
+
+/// Opens `request`, runs `body` with the open handle in the caller's isolation, and closes the handle whether `body`
+/// returns or throws (issue 170). With `.reportingFailure`, a CLOSE that fails after `body` returned is thrown: use
+/// it where the CLOSE finishes the operation (a delete-on-close, a directory that must exist).
+func withOpenedHandle<T>(
+    on session: SMBSession,
+    treeId: UInt32,
+    request: SMB2CreateRequest,
+    closing: SMBOpenedHandleClosing = .bestEffort,
+    isolation: isolated (any Actor)? = #isolation,
+    _ body: (SMBOpenedHandle) async throws -> T
+) async throws -> T {
+    // withOpenedHandle itself.
+    // swiftlint:disable:next no_unscoped_smb_create
+    let opened = try await session.openHandle(treeId: treeId, request: request)
+    let result: T
+    do {
+        result = try await body(opened)
+    } catch {
+        await session.bestEffortClose(treeId: treeId, fileId: opened.fileId)
+        throw error
+    }
+    switch closing {
+    case .bestEffort:
+        await session.bestEffortClose(treeId: treeId, fileId: opened.fileId)
+    case .reportingFailure:
+        try await session.closeCreatedHandle(treeId: treeId, fileId: opened.fileId)
+    }
+    return result
 }

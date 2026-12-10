@@ -192,6 +192,23 @@ custom_rules:
     message: "Use bestEffortClose for cleanup so caller cancellation does not skip SMB CLOSE (issues/041)"
     severity: error
 
+  no_unscoped_smb_create:
+    name: "Open SMB handles through withOpenedHandle"
+    # A CREATE whose CLOSE is written by hand leaks the handle on the paths the author forgot (issue 170: each site
+    # repeated the close on success and in the catch). withOpenedHandle (SMBSession+Operations.swift) closes on both.
+    # A site that hands the open handle outward (an upload target, a listing closed by a later step) disables this on
+    # its line with the reason. Detects `create(`, `createOpenedFile(` and `openHandle(` followed by `treeId:` (line
+    # breaks allowed before it), bare or after `name.`, except a `func` declaration. Does not detect a CREATE reached
+    # through another helper or a closure value, or an argument other than `treeId:` written first.
+    included: '(^|/)Sources/SMBee/.*\.swift$'
+    regex: '(?<!func )\b(?:create|createOpenedFile|openHandle)\(\s*treeId:'
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - string
+    message: "Open the handle with withOpenedHandle so it is closed when the body returns or throws (issue 170)"
+    severity: error
+
   no_direct_replace_item_at:
     name: "Replace local items through smbReplaceItem"
     # FileManager.replaceItemAt is unreliable in swift-corelibs-foundation: on Linux it either throws or returns without

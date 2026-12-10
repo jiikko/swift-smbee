@@ -81,6 +81,13 @@
   - 崩せなかったもの: `SMBRecursiveItemTimedOut` が利用者へ出る経路 (呼び出し 3 か所とも直後の catch が `recordItemFailure` を通す)、request の時間切れの誤認、
     外側の期限が早い場合、入れ子での分類のし直し、項目の途中の取り消し、投げ直した種類の exit code
   - 変異 (Linux で red): session で share の断を記録する / per-item で接続の断を止める / 時計の枝を外す / timer の印を外す
+- [x] 直した差分の 2 周目の反証レビュー (2026-12-11、opus): P1・P2 なし。P3 2 件を記録 (どちらも 6e2df20 より前と同じ挙動):
+  - one-shot の最後のファイルの READ / WRITE の途中で取り消し、それが transport の close として上がると、`withSession` が `connectionLost` に包み、`.perItem` が記録して
+    `recursiveOperationIncomplete` で終わりうる (下の未着手のテストの形。transport が取り消しをどう返すかは確かめていない。smbcli は Ctrl-C で 130)
+  - `operationTimeout` の期限で READ / WRITE が外の timer より先に `.timedOut` を投げると、`.perItem` はそれを 1 ファイルの記録にする。外の timer が鳴って止まるので
+    `operationTimeout` を越えて走ることは無く、残りが先に終わる狭い窓で `.timedOut` の代わりに `recursiveOperationIncomplete` になるだけ
+  - 崩せなかったもの: 10 か所の catch の接続の種類 (one-shot の子の一覧・mkdir・ファイルはどれも自分の接続、`SMBClient.copyDirectory` と再帰の delete は 1 つの `withSession` なので
+    `.sharedSession`)、`SMBRecursiveItemTimedOut` の変換、docs と exit code、session の copy のテストの CREATE の数の区別、時計のテストが `runRecursiveItem` の `now` を動かすこと
 - [ ] 取り消し (`CancellationError`) を one-shot の再帰の最後の項目の途中で起こす wire の通しのテストは無い (分類の表と、catch が同じ関数を通ることで守る)
 - [ ] `perFileTimeout` の時間切れが記録されて次の項目へ進むことの wire の通しのテストは無い (前から無い。`runRecursiveItem` の単体で守る)
 - [ ] `SMBRecursiveFailure.error` (対応方針の 3 つ目) は未決のまま。記録に入る `SMBTransportError` (`perFileTimeout` の `.timedOut`) の `error` は nil のまま

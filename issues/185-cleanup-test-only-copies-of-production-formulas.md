@@ -1,7 +1,7 @@
 # 185 cleanup: 本番が呼ばない式の写し (nextWriteRange・ntProofStr・balanceAfterSending) をテストが検査している
 
 起票日: 2026-12-05
-関連: [143](143-test-credit-payload-capacity-rule-copied-test-only-helper.md), [135](135-cleanup-unsent-request-record-actor-used-only-by-tests.md), [186](186-chore-dead-code-audit-low-findings-and-rejections.md)
+関連: [143](143-test-credit-payload-capacity-rule-copied-test-only-helper.md), [135](done/135-cleanup-unsent-request-record-actor-used-only-by-tests.md), [186](186-chore-dead-code-audit-low-findings-and-rejections.md)
 
 ## 概要
 

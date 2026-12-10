@@ -44,6 +44,11 @@
 3. テスト専用の差し込み口 (`SMBCleanupCreditRefundInterleavingPoint` など) は、退行で動く処理と同じ関数に並べたまま移す
 4. docs/coverage.md のファイル名の列
 
+## 135 から足したもの (2026-12-11)
+
+- `Sources/SMBee/SMBUnsentRequestRecord.swift` は 135 で actor `SMBUnsentRequestRecord` を消した後、その名前の型を持たない (残るのは `SMBRequestIdentity`・`SMBSessionMonotonicTime`・request の状態の enum・`SMBRetirementReceipt`・`SMBTransferRequestHandle` など)。
+  上の移設と同じ時に、ファイルの名前を中身に合わせる
+
 ## 進捗
 
 - [x] 131 に注記を足す (逆向きの依存の数え方。2026-12-04)

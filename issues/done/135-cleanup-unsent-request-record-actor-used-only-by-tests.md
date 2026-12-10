@@ -1,7 +1,7 @@
 # 135 cleanup: SMBUnsentRequestRecord の actor を本番が使わず、テストだけが使う
 
 起票日: 2026-12-04
-関連: [121-refactor-smbsession-state-collaborators.md](121-refactor-smbsession-state-collaborators.md), [done/106-feat-unsent-request-retirement-primitive.md](done/106-feat-unsent-request-retirement-primitive.md), [done/119-refactor-split-smbclient-and-test-monoliths.md](done/119-refactor-split-smbclient-and-test-monoliths.md)
+関連: [121-refactor-smbsession-state-collaborators.md](../121-refactor-smbsession-state-collaborators.md), [done/106-feat-unsent-request-retirement-primitive.md](106-feat-unsent-request-retirement-primitive.md), [done/119-refactor-split-smbclient-and-test-monoliths.md](119-refactor-split-smbclient-and-test-monoliths.md)
 
 ## 概要
 
@@ -36,6 +36,20 @@ grep は型を解決しないので、消す前に `make lint-analyze` (unused_d
 
 ## 進捗
 
-- [ ] done/106 の計画の確認
-- [ ] 17 か所の向け直し・削除
-- [ ] actor の削除と lint-analyze
+- [x] done/106 の計画の確認: 106 は actor を「record が credit window を直接呼ぶ」準備として入れ、actor の doc も「将来の呼び出し元のため。この milestone の post-auth の呼び出しは MessageId 先の経路のまま」と書いていた。
+  その後の 106 の段 (D2 の未送信の要求・Tree の barrier) は、本番の record (`SMBSessionActiveRequestRecord` と `SMBSession` の遷移) の側に作られ、actor へつなぐ計画は残っていなかった
+- [x] テストの扱い: actor を使うテストは `SMBWireDiagnosticsTests.swift` の中の別のクラス `SMBRequestRetirementPrimitiveTests` の 13 本 (本文の 17 か所は `SMBUnsentRequestRecord(` の行数) と、`SMBOneShotCreditRefundToken` の 1 本。
+  14 本とも actor と token の遷移だけを検査していて、本番の record に同じ主張を向け直す先は無いので消した。actor のテストだけが本物の credit window を通していた経路 (待っている reserve の取り消し) は下の変異で確かめた
+- [x] actor と、actor だけが使う 5 つの型を消した。テストの側で使われなくなった helper (`SMBRetirementCallbackCounter`・`SMBRequestRecordLifetimeProbe`・`SMBWeakRequestRecordBox`・`SMBRetirementCreditProbe`) も消した
+- [ ] lint-analyze: この Mac ではテストを含む analyze が回らないので、push の後の CI の `swiftlint-analyze` で見る
+
+## 結果 (2026-12-11)
+
+- 変異: `SMB2CreditWindow` の reserve の待ちの `onCancel` を空にした (取り消された待ちが列に残る)。消す前の木で全体を回し、actor のテスト以外の 6 本が落ちた:
+  `SMBCreditWindowTests.testSMB2CreditWindowReserveIsCancellable`・`SMBRequestTimeoutTests.testCreditParkedRequestDoesNotStartRequestTimeout`・
+  `SMBUnsentRequestActivationTests` の 3 本・`SMBWireDiagnosticsTests.testCleanupCloseDeadlineBeforeSendRetiresOnlyThatFileId`。
+  消した 14 本だけが捕まえる本番の壊し方は見つからなかった (actor は本番から呼ばれないので、actor の遷移の退行は本番に影響しない)
+- `setReservationAcquiredHookForTesting` と `waitForPendingWaiterCount` は `SMBCleanupPreparationTests` などがまだ使うので残した
+- テスト: Linux の全体 (`--skip SMBeeE2ETests`、hang しうる `testCleanupSoftTimeoutKeepsRecordUntilClaimedGrantRefundCompletes` を skip) で 1231 本・0 failures (消す前は 1245 本。差の 14 本が消したテスト)。macOS の build と `make lint` も通った
+- 対応方針 4 の coverage の比較はしていない (代わりに上の変異で取り消しの経路を確かめた)。全体の line coverage の床は、消した行の分だけ数字が動く。CI の coverage の job で見る
+- `Sources/SMBee/SMBUnsentRequestRecord.swift` には、もう `SMBUnsentRequestRecord` が無い (`SMBRequestIdentity`・receipt・`SMBTransferRequestHandle` などが残る)。名前の直しは [133](../133-refactor-credit-window-and-lease-types-live-in-misnamed-files.md) に足した

@@ -44,7 +44,7 @@ struct SMBDfsResolver: Sendable {
             do {
                 referral = try await cachedReferral(for: hop)
             } catch let SMBError.unsupported(status, _) {
-                reportFallback(status: status, hops: hopCount)
+                reportFallback(status: status, hop: hop, hops: hopCount)
                 return SMBDfsResolvedPath(
                     host: hop.server, share: endpoint.share,
                     path: try SMBClient.dfsRelativePath(from: hop.path), hops: hopCount
@@ -70,11 +70,11 @@ struct SMBDfsResolver: Sendable {
         return referral
     }
 
-    private func reportFallback(status: UInt32, hops: Int) {
+    private func reportFallback(status: UInt32, hop: SMBDfsHop, hops: Int) {
         guard !Self.nonDFSStatuses.contains(status) else { return }
         warningHandler?(SMBWarning(
             reason: SMBWarningReason.dfsFallbackUnexpectedStatus.rawValue,
-            message: "[dfs] referral failed with \(SMB2Status.text(status)) after hops=\(hops); treated as not DFS"
+            message: "[dfs] referral for \(hop.path) on \(hop.server) failed with \(SMB2Status.text(status)) after hops=\(hops); treated as not DFS"
         ))
     }
 }

@@ -142,15 +142,17 @@ final class SMBDfsResolverTests: SMBeeTestCase, SMBeeTestHelpers {
         let warnings = WarningLog()
         let resolver = makeResolver(log: log, warnings: warnings) { _ in throw Self.notDFS(status: 0x8000_0005) }
 
-        _ = try await resolver.resolve(host: "server", path: "\\\\server\\share\\file", maxHops: 8)
+        _ = try await resolver.resolve(host: "192.0.2.10", path: "\\\\server\\share\\file", maxHops: 8)
 
         XCTAssertEqual(warnings.warnings.map(\.reason), ["dfs_fallback_unexpected_status"])
+        XCTAssertTrue(warnings.warnings.first?.message.contains("on 192.0.2.10") == true)
         XCTAssertTrue(warnings.warnings.first?.message.contains("0x80000005 STATUS_BUFFER_OVERFLOW") == true)
     }
 
     func testAFallbackOnAKnownNonDFSStatusIsNotReported() async throws {
         let warnings = WarningLog()
-        for status in SMBDfsResolver.nonDFSStatuses {
+        // Written out, not read from the set under test: dropping a status from the set must turn this red.
+        for status: UInt32 in [0xC000_0225, 0xC000_019C] {
             let resolver = makeResolver(log: FetchLog(), warnings: warnings) { _ in throw Self.notDFS(status: status) }
             _ = try await resolver.resolve(host: "server", path: "\\\\server\\share\\file", maxHops: 8)
         }

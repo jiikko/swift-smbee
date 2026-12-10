@@ -152,4 +152,8 @@ or `ENOTSOCK` from `shutdown`; the errors a peer that went away causes are not r
 transport that wraps it, a transport of another type, and one that no session took (as ``SMBProbe`` builds) report
 nothing.
 
+Following a DFS path reports `dfs_fallback_unexpected_status` when a referral request fails with an unsupported status
+other than `STATUS_NOT_FOUND` or `STATUS_FS_DRIVER_REQUIRED`: the path is still treated as not in a DFS namespace, and the
+warning names the status so that the set of statuses that mean "not DFS" can be checked against more servers.
+
 `smbcli` prints each warning to stderr as a `Warning:` line.

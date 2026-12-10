@@ -419,6 +419,8 @@ public enum SMBClient {
     /// original DFS suffix (for example, `link\\file`).
     /// The first referral is asked of `host`, and so is the connection when `path` is not in a DFS namespace; later
     /// referrals and the final connection go to the server each referral names.
+    /// Samba answers `STATUS_NOT_FOUND`, which reads as not DFS, when the server named in `path` is not one it takes
+    /// for itself: with `host` an address, name the server in `path` as the server knows itself.
     /// - Parameters:
     ///   - timeout: Socket-level timeout for connect and each recv/send I/O.
     ///   - requestTimeout: Per-request response timeout propagated to every referral-hop
@@ -454,6 +456,8 @@ public enum SMBClient {
         return SMBDfsConnection(session: session, path: target.path, hops: target.hops)
     }
 
+    /// Resolves `path` as ``connectFollowingDFS(host:port:credential:path:timeout:requestTimeout:securityPolicy:makeTransport:warningHandler:)``
+    /// does and returns the server, share and path, without connecting to them.
     public static func resolveDFS(
         host: String, port: UInt16 = 445, credential: SMBCredential, path: String,
         timeout: Duration? = nil, maxHops: Int = 8,

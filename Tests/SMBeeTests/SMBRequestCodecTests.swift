@@ -366,7 +366,7 @@ final class SMBRequestCodecTests: SMBeeTestCase, SMBeeTestHelpers {
             messageId: 10,
             sessionId: 0x1122,
             treeId: 0x3344,
-            request: .setSecurity(path: "out.txt")
+            request: .setSecurity(path: "out.txt", additionalInformation: SMB2SetInfo.securityDACL)
         )
 
         XCTAssertEqual(readUInt32LE(request, at: 88), 0x0004_0000)

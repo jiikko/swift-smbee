@@ -355,6 +355,69 @@ final class SMBeeE2ETests: SMBeeTestCase {
         }
     }
 
+    /// More SIDs than one 4280-byte DCE/RPC fragment holds, which the bind offers as the most it sends (issue 181).
+    func testLookupSIDsResolvesMoreSIDsThanOneFragmentHolds() async throws {
+        let target = try requireE2E()
+        guard ProcessInfo.processInfo.environment["SMBEE_E2E_PROFILE"] != "guest" else {
+            throw XCTSkip("LSARPC needs an authenticated user")
+        }
+        let unknown = (0..<300).map { "S-1-5-21-1000-2000-3000-\(5000 + $0)" }
+        let resolved = try await SMBee.lookupSIDs(
+            host: target.host,
+            port: target.port,
+            credential: SMBCredential(username: target.username, password: target.password),
+            sids: unknown + ["S-1-1-0"]
+        )
+        XCTAssertEqual(resolved.count, 301)
+        XCTAssertEqual(resolved.prefix(300).compactMap { $0 }.count, 0)
+        XCTAssertEqual(resolved.last??.name, "Everyone")
+    }
+
+    /// While no CHANGE_NOTIFY is outstanding, Samba keeps the changes for the next one; when they do not fit its output
+    /// buffer, it answers with STATUS_NOTIFY_ENUM_DIR, which becomes `.overflow` (issue 181, 記録 1).
+    func testChangeNotifyOverflowingTheBufferReportsOverflow() async throws {
+        let target = try requireE2E()
+        let session = try await SMBee.connect(host: target.host, port: target.port, credential: target.credential, share: target.share)
+        let directory = "smbee-notify-overflow-\(UUID().uuidString.prefix(8))"
+        try await session.makeDirectory(path: directory)
+        let recorder = NotifyOverflowRecorder()
+        let watcher = Task {
+            try await session.withChangeNotifications(path: directory) { event in
+                await recorder.record(event)
+                await recorder.waitUntilReleased()
+            }
+        }
+        try await Task.sleep(nanoseconds: 1_500_000_000) // sleep-ok: no signal that CHANGE_NOTIFY was registered
+        try await session.upload(path: "\(directory)\\first.txt", data: [])
+        for _ in 0..<40 {
+            if await recorder.count > 0 { break }
+            try await Task.sleep(nanoseconds: 250_000_000) // sleep-ok: poll interval
+        }
+        let firstCount = await recorder.count
+        XCTAssertEqual(firstCount, 1, "the first change was not reported")
+        // The callback holds the watch, so no CHANGE_NOTIFY is outstanding while these are created. 400 names of 100
+        // characters take about 85 KiB of FILE_NOTIFY_INFORMATION, more than the 64 KiB the request asks for.
+        for index in 0..<400 {
+            try await session.upload(path: "\(directory)\\" + String(format: "%03d-", index) + String(repeating: "n", count: 96), data: [])
+        }
+        await recorder.release()
+        for _ in 0..<40 {
+            if await recorder.count >= 2 { break }
+            try await Task.sleep(nanoseconds: 250_000_000) // sleep-ok: poll interval
+        }
+        watcher.cancel()
+        if case .failure(let error) = await watcher.result, !(error is CancellationError) {
+            XCTFail("the change watcher failed: \(error)")
+        }
+        let events = await recorder.events
+        XCTAssertGreaterThanOrEqual(events.count, 2)
+        if events.count >= 2 {
+            XCTAssertEqual(events[1], .overflow, "second event: \(events[1])")
+        }
+        try await session.delete(path: directory, directory: true, recursive: true)
+        await session.close()
+    }
+
     func testShareDiscoveryListsPublicShare() async throws {
         let target = try requireE2E()
 
@@ -1691,6 +1754,30 @@ private actor LargeReadAccumulator {
         byteCount += UInt64(chunk.count)
         chunks += 1
         collectedBytes.append(contentsOf: chunk)
+    }
+}
+
+private actor NotifyOverflowRecorder {
+    private(set) var events: [SMBChangeNotifyEvent] = []
+    private var released = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    var count: Int { events.count }
+
+    func record(_ event: SMBChangeNotifyEvent) {
+        events.append(event)
+    }
+
+    /// Only the first callback waits: later ones return at once, so the watch goes on after `release()`.
+    func waitUntilReleased() async {
+        guard !released, events.count == 1 else { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func release() {
+        released = true
+        waiters.forEach { $0.resume() }
+        waiters = []
     }
 }
 

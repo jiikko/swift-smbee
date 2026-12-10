@@ -22,8 +22,8 @@ final class SMBFailureKindTests: SMBeeTestCase {
         }
     }
 
-    /// Written out from issue 223's measurements, not read from SMBFailureKind's set.
-    func testUnsupportedStatusesAUserReadsAsNotFoundOrCannotLogOn() {
+    /// Written out from issue 223's measurements and the session statuses of MS-ERREF, not read from SMBFailureKind's set.
+    func testUnsupportedStatusesAUserReadsAsNotFoundCannotLogOnOrSessionLost() {
         func smb(_ kind: SMBFailureKind, code: Int32) -> Expected {
             Expected(
                 kind: kind, retriesOneShot: false, reconnectsWatch: false, quietInCleanup: false,
@@ -40,6 +40,16 @@ final class SMBFailureKindTests: SMBeeTestCase {
                 SMBError.unsupported(status: status, operation: "SESSION_SETUP"),
                 smb(.authentication, code: SMBCLIExitCode.authentication),
                 "account status \(String(status, radix: 16))"
+            )
+        }
+        for status: UInt32 in [0xc000_0203, 0xc000_035c] {
+            assertPolicies(
+                SMBError.unsupported(status: status, operation: "READ"),
+                Expected(
+                    kind: .connectionLost, retriesOneShot: false, reconnectsWatch: true, quietInCleanup: false,
+                    outcome: SMBCLIErrorOutcome(code: SMBCLIExitCode.connection, category: "smb")
+                ),
+                "session status \(String(status, radix: 16))"
             )
         }
         for status: UInt32 in [0xc000_00bb, 0x103] {

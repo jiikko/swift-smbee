@@ -86,6 +86,11 @@ package enum SMBFailureKind: Equatable, Sendable {
             self = .notFound
         case let .unsupported(status, _) where Self.accountStatuses.contains(status):
             self = .authentication
+        // The server no longer knows the session: only a new session goes on, so a watch reconnects and smbcli exits
+        // as for a lost connection (issue 181).
+        case .unsupported(status: SMB2Status.userSessionDeleted, operation: _),
+             .unsupported(status: SMB2Status.networkSessionExpired, operation: _):
+            self = .connectionLost
         case .sharingViolation, .nameCollision, .directoryNotEmpty, .fileIsADirectory, .notADirectory, .diskFull,
              .objectNameInvalid, .endOfFile, .lockConflict, .unsupported, .protocolError, .invalidRecursion,
              .recursiveOperationIncomplete, .securityPolicyNotMet:

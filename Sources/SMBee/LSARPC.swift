@@ -27,6 +27,9 @@ enum LSARPC {
     static let interfaceVersion: UInt32 = 0
     static let opnumClose: UInt16 = 0
     static let opnumLookupSids: UInt16 = 15
+    /// A request goes as one DCE/RPC fragment, and the bind offers 4280 bytes as the most it sends. Samba refused a
+    /// request of 301 SIDs (issue 181).
+    static let lookupSidsPerRequest = 50
     static let opnumOpenPolicy2: UInt16 = 44
     static let policyLookupNames: UInt32 = 0x0000_0800
     static let statusSomeNotMapped: UInt32 = 0x0000_0107

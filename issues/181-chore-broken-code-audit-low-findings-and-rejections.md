@@ -82,3 +82,20 @@
 
 - [x] `setacl` の ACE の並びは 175 で解消 (2026-12-05)。記録 3 (owner / group だけを変えるときも WRITE_DAC を求める) は 175 では触っていない (継続)
 - 139 で継続 (2026-12-06): 139 は `SMBErrorMapper` の status の表と WERROR の対応を変えていない。11・12 は未着手のまま (分類を足すなら `SMBFailureKind` の写しに入る)
+
+## 結果 (2026-12-11)
+
+| 記録 | 結果 |
+|---|---|
+| 1 | Samba で測った: 受け取り側の callback を止めている間に 100 字の名前のファイルを 400 個作ると (64 KiB に収まらない)、次の CHANGE_NOTIFY は STATUS_NOTIFY_ENUM_DIR で答え、`.overflow` になる (smb302・smb311 の両 profile)。空の SUCCESS は来なかった。E2E `testChangeNotifyOverflowingTheBufferReportsOverflow` で固定 (overflow を `.changes([])` と読む変異で赤)。Samba 以外のサーバが空の SUCCESS を返す報告があれば再提起 |
+| 2 | 直した: `UUID.smbWireBytes` / `init(smbWireBytes:)` を MS-DTYP 2.3.4.2 の並びに (表示と codec の両方。codec 1 か所で直るので分けなかった)。`DCERPC.encodeSyntax` が同じ並びを手で組んでいたので寄せた (bind は Samba で通っていた = 新しい並びの裏付け)。期待値は Python の `uuid.UUID(bytes_le=)` で作った固定値。VALIDATE_NEGOTIATE の照合は同じ関数の両辺なので変わらない。docs/api-stability.md に行 |
+| 3 | 直した: CREATE の desiredAccess を書く対象から導く (`SMB2SetInfo.securityAdditionalInformation` に寄せた)。owner / group だけなら WRITE_OWNER だけ。unit で固定 (WRITE_DAC を常に付ける変異で赤)。**未確認**: Samba で WRITE_OWNER だけの open が通るかは E2E で見ていない (既存の E2E は owner の書き込みの `accessDenied` を握っている)。求める権限が減るだけなので、前より断られることは無い |
+| 4〜9 | 記録のまま (サーバの実例が無い。各項の条件で再提起) |
+| 10 | Samba で測った: 301 件の SID を 1 つの request で送ると `invalid DCE/RPC response fragment correlation` で失敗した (直す前の E2E)。50 件ずつ分けて呼ぶ (`LSARPC.lookupSidsPerRequest`。sub-authority 15 個の SID 50 件で 4280 以下を unit で固定、100 件の変異で 7672 byte で赤)。分けた後は E2E で 301 件が返り、`S-1-1-0` は Everyone。なお、fault の PDU も「correlation」の誤りとして投げるので (`DCERPC.validateResponseFragments` が type を先に見る)、Samba が返した PDU の種類はこの message から読めない |
+| 11 | 直した: `SMBFailureKind` で `.unsupported` の 0xC0000203 / 0xC000035C を `.connectionLost` に (issue 223 と同じ形。`SMBError` は変えない)。watch の再接続・再接続の再試行・smbcli の終了コード 5・shared session の再帰の操作が変わる。one-shot の再試行と後片付けの warn は変わらない。署名した session では、署名の無いこの status は先に codec の誤りで接続を閉じるので、`.unsupported` で届くのは署名しない session だけ (反証レビューの指摘) |
+| 12 | 直さない: issue 223 (fc60c5d) が「NetrShareEnum は WERROR を `status` に入れる」と `SMBError.unsupported` の DocC に書いた。WERROR を返すサーバの実例が出たら、WERROR の対応を 1 か所に作る |
+
+検証: Linux 全体 1274 本 0 failures、E2E smb302・smb311 (28 本) 失敗 0、`make lint` 0 件、macOS の `swift build` rc=0。
+
+反証レビュー (opus): P1 無し。P2 GUID の変更が api-stability に無い → 行を足した。P3 再接続の再試行の記述・301 と 300 の食い違い → 直した。P3 owner だけの E2E が無い → 上の 3 に記録。
+

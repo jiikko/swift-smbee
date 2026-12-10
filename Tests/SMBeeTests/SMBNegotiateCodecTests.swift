@@ -26,7 +26,7 @@ final class SMBNegotiateCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         let expectedHex =
             "fe534d4240000000000000000000010000000000000000000000000000000000" +
             "0000000000000000000000000000000000000000000000000000000000000000" +
-            "24000500010000004000000000112233445566778899aabbccddeeff70000000" +
+            "24000500010000004000000033221100554477668899aabbccddeeff70000000" +
             "030000000202100200030203110300000100260000000000010020000100aaaaaaaaaaaaaaaaaaaa" +
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa00000200" + "0a0000000000" + "04000200010004000300" + "000000000000" +
             "080006000000000002000200" + "0100"
@@ -131,6 +131,19 @@ final class SMBNegotiateCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(offset, request.count)
     }
 
+    /// The bytes of 00112233-4455-6677-8899-AABBCCDDEEFF on the wire, from Python's `uuid.UUID(...).bytes_le`.
+    private static let serverGuidWireBytes: [UInt8] = [
+        0x33, 0x22, 0x11, 0x00, 0x55, 0x44, 0x77, 0x66, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff
+    ]
+
+    /// MS-DTYP 2.3.4.2, against Python's `uuid.UUID(bytes_le: bytes(range(16)))` (issue 181).
+    func testGUIDWireBytesPutTheFirstThreeFieldsLittleEndian() throws {
+        let wire = Array(UInt8(0)..<16)
+        let guid = try UUID(smbWireBytes: wire)
+        XCTAssertEqual(guid.uuidString, "03020100-0504-0706-0809-0A0B0C0D0E0F")
+        XCTAssertEqual(guid.smbWireBytes, wire)
+    }
+
     func testNegotiateResponseRoundTrip() throws {
         let response = try makeNegotiateResponse()
         let parsed = try SMBNegotiateCodec.decodeResponse(response)
@@ -221,7 +234,7 @@ final class SMBNegotiateCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         body.writeUInt16LE(SMBNegotiateConstants.signingRequired)
         body.writeUInt16LE(dialect)
         body.writeUInt16LE(contextCount)
-        body.writeBytes(UUID(uuidString: "00112233-4455-6677-8899-aabbccddeeff")!.smbWireBytes)
+        body.writeBytes(Self.serverGuidWireBytes)
         body.writeUInt32LE(SMBNegotiateConstants.globalCapEncryption)
         body.writeUInt32LE(1_048_576)
         body.writeUInt32LE(1_048_576)

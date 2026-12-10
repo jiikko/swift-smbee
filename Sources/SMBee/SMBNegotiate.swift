@@ -386,12 +386,14 @@ public enum SMBNegotiateCodec {
     }
 }
 
+/// MS-DTYP 2.3.4.2: Data1, Data2 and Data3 go little-endian, so a GUID reads in its string order only from byte 8.
 extension UUID {
     var smbWireBytes: [UInt8] {
         let tuple = uuid
         return [
-            tuple.0, tuple.1, tuple.2, tuple.3,
-            tuple.4, tuple.5, tuple.6, tuple.7,
+            tuple.3, tuple.2, tuple.1, tuple.0,
+            tuple.5, tuple.4,
+            tuple.7, tuple.6,
             tuple.8, tuple.9, tuple.10, tuple.11,
             tuple.12, tuple.13, tuple.14, tuple.15
         ]
@@ -400,8 +402,9 @@ extension UUID {
     init(smbWireBytes bytes: [UInt8]) throws {
         guard bytes.count == 16 else { throw SMBCodecError.invalidValue("UUID must be 16 bytes") }
         self.init(uuid: (
-            bytes[0], bytes[1], bytes[2], bytes[3],
-            bytes[4], bytes[5], bytes[6], bytes[7],
+            bytes[3], bytes[2], bytes[1], bytes[0],
+            bytes[5], bytes[4],
+            bytes[7], bytes[6],
             bytes[8], bytes[9], bytes[10], bytes[11],
             bytes[12], bytes[13], bytes[14], bytes[15]
         ))

@@ -149,12 +149,8 @@ enum DCERPC {
     }
 
     private static func encodeSyntax(uuid: UUID, version: UInt32) -> [UInt8] {
-        let bytes = uuid.uuid
         var writer = SMBByteWriter()
-        writer.writeUInt32LE((UInt32(bytes.0) << 24) | (UInt32(bytes.1) << 16) | (UInt32(bytes.2) << 8) | UInt32(bytes.3))
-        writer.writeUInt16LE((UInt16(bytes.4) << 8) | UInt16(bytes.5))
-        writer.writeUInt16LE((UInt16(bytes.6) << 8) | UInt16(bytes.7))
-        writer.writeBytes([bytes.8, bytes.9, bytes.10, bytes.11, bytes.12, bytes.13, bytes.14, bytes.15])
+        writer.writeBytes(uuid.smbWireBytes)
         writer.writeUInt32LE(version)
         return writer.bytes
     }

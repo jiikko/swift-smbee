@@ -64,11 +64,19 @@ final class SMBFileInfoCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(SMBAccessControlEntry.canonicallyOrdered([]), [])
     }
 
-    func testSetSecurityCreateRequestAddsWriteOwnerAccess() throws {
-        let daclOnly = SMB2CreateRequest.setSecurity(path: "f")
-        XCTAssertEqual(daclOnly.desiredAccess, 0x0004_0000)
-        let withOwner = SMB2CreateRequest.setSecurity(path: "f", includeOwner: true)
-        XCTAssertEqual(withOwner.desiredAccess, 0x0004_0000 | 0x0008_0000)
+    /// `setacl --owner` must work with WRITE_OWNER alone, as its help says (issue 181).
+    func testSetSecurityCreateRequestAsksOnlyForTheAccessOfWhatIsWritten() throws {
+        func access(owner: String? = nil, group: String? = nil, dacl: [SMBAccessControlEntry]? = nil) throws -> UInt32 {
+            let information = try SMB2SetInfo.securityAdditionalInformation(ownerSID: owner, groupSID: group, dacl: dacl)
+            return SMB2CreateRequest.setSecurity(path: "f", additionalInformation: information).desiredAccess
+        }
+        let writeDAC: UInt32 = 0x0004_0000
+        let writeOwner: UInt32 = 0x0008_0000
+        XCTAssertEqual(try access(dacl: []), writeDAC)
+        XCTAssertEqual(try access(owner: "S-1-5-32-544"), writeOwner)
+        XCTAssertEqual(try access(group: "S-1-5-32-545"), writeOwner)
+        XCTAssertEqual(try access(owner: "S-1-5-32-544", dacl: []), writeDAC | writeOwner)
+        XCTAssertThrowsError(try access())
     }
 
     func testQueryDirectoryRequestUsesWildcardSearchPattern() throws {

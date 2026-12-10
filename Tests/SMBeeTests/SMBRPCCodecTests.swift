@@ -2,6 +2,20 @@ import XCTest
 @testable import SMBee
 
 final class SMBRPCCodecTests: SMBeeTestCase, SMBeeTestHelpers {
+    /// A lookup request goes as one fragment, which must fit the 4280 bytes the bind offers (issue 181).
+    func testLookupSidsBatchOfLongestSIDsFitsOneOfferedFragment() throws {
+        let longest = "S-1-5" + String(repeating: "-4294967295", count: 15)
+        let request = try DCERPC.encodeRequest(
+            callId: 3,
+            opnum: LSARPC.opnumLookupSids,
+            stub: LSARPC.encodeLookupSidsRequest(
+                handle: Array(repeating: 1, count: 20),
+                sids: Array(repeating: longest, count: LSARPC.lookupSidsPerRequest)
+            )
+        )
+        XCTAssertLessThanOrEqual(request.count, 4_280)
+    }
+
     func testLSARPCLookupSidsRequestShape() throws {
         let handle = Array(repeating: UInt8(0x11), count: 20)
         let stub = try LSARPC.encodeLookupSidsRequest(handle: handle, sids: ["S-1-1-0"])

@@ -497,11 +497,14 @@ struct SMB2CreateRequest {
         )
     }
 
-    static func setSecurity(path: String, includeOwner: Bool = false) -> SMB2CreateRequest {
-        // WRITE_DAC for DACL writes; WRITE_OWNER additionally required to set owner/group.
-        SMB2CreateRequest(
+    /// `additionalInformation` is ``SMB2SetInfo/securityAdditionalInformation(ownerSID:groupSID:dacl:)``: the open asks
+    /// for WRITE_DAC only to write the DACL and WRITE_OWNER only to write the owner or group.
+    static func setSecurity(path: String, additionalInformation: UInt32) -> SMB2CreateRequest {
+        let writesDACL = additionalInformation & SMB2SetInfo.securityDACL != 0
+        let writesOwnerOrGroup = additionalInformation & (SMB2SetInfo.securityOwner | SMB2SetInfo.securityGroup) != 0
+        return SMB2CreateRequest(
             path: path,
-            desiredAccess: 0x0004_0000 | (includeOwner ? 0x0008_0000 : 0),
+            desiredAccess: (writesDACL ? 0x0004_0000 : 0) | (writesOwnerOrGroup ? 0x0008_0000 : 0),
             createDisposition: 0x0000_0001,
             createOptions: 0
         )
@@ -1414,6 +1417,21 @@ enum SMB2SetInfo {
         )
     }
 
+    static func securityAdditionalInformation(
+        ownerSID: String?,
+        groupSID: String?,
+        dacl: [SMBAccessControlEntry]?
+    ) throws -> UInt32 {
+        var additionalInformation: UInt32 = 0
+        if ownerSID != nil { additionalInformation |= securityOwner }
+        if groupSID != nil { additionalInformation |= securityGroup }
+        if dacl != nil { additionalInformation |= securityDACL }
+        guard additionalInformation != 0 else {
+            throw SMBCodecError.invalidValue("SET_SECURITY requires owner, group, or DACL")
+        }
+        return additionalInformation
+    }
+
     /// Non-nil components are the ones written: AdditionalInformation carries
     /// OWNER/GROUP/DACL bits for exactly the provided pieces (MS-SMB2 SET_INFO security).
     static func encodeSecurityDescriptorRequest(
@@ -1426,13 +1444,7 @@ enum SMB2SetInfo {
         dacl: [SMBAccessControlEntry]?,
         force: Bool = false
     ) throws -> [UInt8] {
-        var additionalInformation: UInt32 = 0
-        if ownerSID != nil { additionalInformation |= securityOwner }
-        if groupSID != nil { additionalInformation |= securityGroup }
-        if dacl != nil { additionalInformation |= securityDACL }
-        guard additionalInformation != 0 else {
-            throw SMBCodecError.invalidValue("SET_SECURITY requires owner, group, or DACL")
-        }
+        let additionalInformation = try securityAdditionalInformation(ownerSID: ownerSID, groupSID: groupSID, dacl: dacl)
         let descriptor = try encodeSecurityDescriptor(ownerSID: ownerSID, groupSID: groupSID, dacl: dacl, force: force)
         return try encodeRequest(
             messageId: messageId,

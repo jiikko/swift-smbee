@@ -53,8 +53,16 @@ extension SMBSession {
         if let dacl {
             try SMB2SetInfo.validateWritableDACL(dacl, force: force)
         }
-        let includeOwner = ownerSID != nil || groupSID != nil
-        try await withOpenedHandle(on: self, treeId: treeId, request: .setSecurity(path: path, includeOwner: includeOwner)) { opened in
+        let additionalInformation = try SMB2SetInfo.securityAdditionalInformation(
+            ownerSID: ownerSID,
+            groupSID: groupSID,
+            dacl: dacl
+        )
+        try await withOpenedHandle(
+            on: self,
+            treeId: treeId,
+            request: .setSecurity(path: path, additionalInformation: additionalInformation)
+        ) { opened in
             try await setSecurityInfo(
                 treeId: treeId,
                 fileId: opened.fileId,
@@ -614,7 +622,7 @@ extension SMBSession {
     /// Returned array matches `sids` positionally; unmapped SIDs are nil.
     func lookupSIDs(treeId: UInt32, sids: [String]) async throws -> [SMBResolvedSIDName?] {
         guard !sids.isEmpty else { return [] }
-        let names = try await withOpenedHandle(on: self, treeId: treeId, request: .namedPipe(path: "lsarpc")) { opened in
+        return try await withOpenedHandle(on: self, treeId: treeId, request: .namedPipe(path: "lsarpc")) { opened in
             let bind = try DCERPC.encodeBind(callId: 1, abstractSyntax: LSARPC.interfaceUUID, abstractVersion: LSARPC.interfaceVersion)
             try await write(treeId: treeId, fileId: opened.fileId, data: bind)
             let bindAck = try await readNamedPipeChunk(treeId: treeId, fileId: opened.fileId, length: 4_280)
@@ -631,16 +639,25 @@ extension SMBSession {
                 operation: "LsarOpenPolicy2"
             )
 
-            let lookupRequest = try DCERPC.encodeRequest(
-                callId: 3,
-                opnum: LSARPC.opnumLookupSids,
-                stub: try LSARPC.encodeLookupSidsRequest(handle: handle, sids: sids)
-            )
-            let lookupResponse = try await pipeTransceive(treeId: treeId, fileId: opened.fileId, input: lookupRequest)
-            let names = try LSARPC.decodeLookupSidsResponse(try DCERPC.decodeResponseStub(lookupResponse))
+            var names: [SMBResolvedSIDName?] = []
+            var callId: UInt32 = 3
+            for start in stride(from: 0, to: sids.count, by: LSARPC.lookupSidsPerRequest) {
+                let batch = Array(sids[start..<min(start + LSARPC.lookupSidsPerRequest, sids.count)])
+                let lookupRequest = try DCERPC.encodeRequest(
+                    callId: callId,
+                    opnum: LSARPC.opnumLookupSids,
+                    stub: try LSARPC.encodeLookupSidsRequest(handle: handle, sids: batch)
+                )
+                callId += 1
+                let lookupResponse = try await pipeTransceive(treeId: treeId, fileId: opened.fileId, input: lookupRequest)
+                let batchNames = try LSARPC.decodeLookupSidsResponse(try DCERPC.decodeResponseStub(lookupResponse))
+                // Positional guarantee: pad if the server returned fewer entries than requested.
+                names += batchNames.prefix(batch.count)
+                names += Array(repeating: nil, count: max(0, batch.count - batchNames.count))
+            }
 
             let closeRequest = try DCERPC.encodeRequest(
-                callId: 4,
+                callId: callId,
                 opnum: LSARPC.opnumClose,
                 stub: try LSARPC.encodeCloseRequest(handle: handle)
             )
@@ -654,11 +671,6 @@ extension SMBSession {
             }
             return names
         }
-        // Positional guarantee: pad if the server returned fewer entries than requested.
-        if names.count < sids.count {
-            return names + Array(repeating: nil, count: sids.count - names.count)
-        }
-        return Array(names.prefix(sids.count))
     }
 
     func dfsReferral(treeId: UInt32, path: String) async throws -> SMBDfsReferralResult {

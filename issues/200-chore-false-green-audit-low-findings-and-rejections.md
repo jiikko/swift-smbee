@@ -16,7 +16,7 @@ false-green 監査 (forge Minimum+。2026-12-05。調査 3 体 + 相互の反証
 | low: network の計測の digest の確認が一部の回だけ | 196 の「直しても残ること」(未確認) |
 | high: check-test-discovery のクラスの検査 | [197](done/197-bug-test-discovery-check-sees-one-class-after-smbeetestcase.md) |
 | medium: メソッドの数の下限の余り / テストクラスの定義が 2 か所 / macOS の一覧との差を取る案、low: `#else` の枝 | 197 |
-| medium: e2e.yml の追加の filter に「通った」の確認が無い | [183](183-test-operation-deadline-e2e-class-never-runs.md) に追記 |
+| medium: e2e.yml の追加の filter に「通った」の確認が無い | [183](done/183-test-operation-deadline-e2e-class-never-runs.md) に追記 |
 | medium: ローカルの smoke の marker | [198](198-test-local-smoke-marker-written-without-proof-tests-ran.md) (ユーザー判断) |
 | medium: sparse の E2E の assert、low: smoke-real-server の sparse の段 | [199](done/199-test-sparse-e2e-assertion-holds-without-a-hole.md) |
 | medium: compare-resource-performance の skip | 下の記録 1 |
@@ -70,7 +70,7 @@ false-green 監査 (forge Minimum+。2026-12-05。調査 3 体 + 相互の反証
    再提起するなら「CI に戻すか」の判断としてで、検査の欠陥としてではない (4.3 GB を動かす時間の実測を添える)
 2. **`SMBeeNetworkPerformanceE2ETests` だけが `XCTestCase` を直接継承する** — `.swiftlint.yml` の `no_direct_xctestcase_subclass` の `excluded` の直前のコメントに理由がある
    (`bin/ci/network-performance-study-arm` がこのファイルを `SMBeeTestCase` の無い古い commit へ写すので、job の時間切れに任せている)。意図した例外
-3. **`SMBPathSeparatorE2ETests` が CI のどの workflow でも走らない** — ローカルの `smoke-all` の `smb311-signing-required` が回す。CI に足すかは [183](183-test-operation-deadline-e2e-class-never-runs.md) の範囲。
+3. **`SMBPathSeparatorE2ETests` が CI のどの workflow でも走らない** — ローカルの `smoke-all` の `smb311-signing-required` が回す。CI に足すかは [183](done/183-test-operation-deadline-e2e-class-never-runs.md) の範囲。
    ローカルで実行された証拠が無い点は [198](198-test-local-smoke-marker-written-without-proof-tests-ran.md)
 4. **`SMBeeOperationDeadlineE2ETests` がどの runner にも当たらない** — 183 で起票済み
 5. **`SMBeeSharedSessionRangedReadE2ETests` の multiflight が CI で skip される** — テストに理由のコメントがある意図した skip ([done/075](done/075-perf-linux-aes-ccm-pure-swift-throughput.md)・[done/080](done/080-bug-ci-multiflight-connection-closed.md))
@@ -106,3 +106,5 @@ false-green 監査 (forge Minimum+。2026-12-05。調査 3 体 + 相互の反証
 - [x] high の check-test-discovery のクラスの検査は 197 で解消 (2026-12-05)。medium の残り (メソッドの数の下限の余り・テストクラスの定義が 2 か所・macOS の一覧との差を取る案) と
   low の `#else` の枝は、197 が案 1 (小さく直す) を採ったので残る。197 の「結果」の節に、検査の外に残るものを書いた
 - 2026-12-06: 199 は done (sparse の E2E が穴の位置まで確かめる)。この issue の残りは継続
+
+- 2026-12-11: 183 は done。`bin/ci/check-e2e-class-runners` は、どの E2E のクラスにも runner の filter が当たることを検査する (そのクラスが passed になったかは見ない)

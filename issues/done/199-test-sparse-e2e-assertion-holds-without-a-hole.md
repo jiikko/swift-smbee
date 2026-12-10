@@ -41,7 +41,7 @@ false-green 監査 (forge Minimum+。2026-12-05) の発見。分類は F1 (判�
    - 返さない (Samba の backend が穴を報告しない) なら、その profile ではこのテストが確かめられるのは「FSCTL が成功する」までだとコメントに書き、assert をそれに合わせる。
      「穴が報告されなければ XCTSkip」にはしない (codec の退行と、サーバが報告しないことを同じ skip にしてしまう)
    - skip にするのを、backend が対応していないことを表す status (`STATUS_INVALID_DEVICE_REQUEST`・`STATUS_NOT_SUPPORTED`) に絞る。それ以外の `.unsupported` は失敗にする。
-     CI の profile では通ると分かっているので、`e2e.yml` の「通ることを要求するテスト」に入れる案もある ([183](../183-test-operation-deadline-e2e-class-never-runs.md) の追記)
+     CI の profile では通ると分かっているので、`e2e.yml` の「通ることを要求するテスト」に入れる案もある ([183](183-test-operation-deadline-e2e-class-never-runs.md) の追記)
 2. smoke: `docs/smbcli-exit-codes.md` には「対応していない」だけを表す終了コードが無い (`unsupported` は 1 で、`protocolError` などと同じ。分かれているのは認証 3・未検出 4・接続 5)。
    終了コードが 3・4・5 のときは失敗にし、1 のときだけ unsupported と記録する (1 の中の区別は付かないままになる)。区別まで要るなら、smbcli の出力の status で判定するか、専用の終了コードを足す
 3. 直した後に、`zeroRange` を何もしない形に壊して E2E が red になることを確かめる (ユーザーか、E2E を回せる環境で)

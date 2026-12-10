@@ -44,7 +44,7 @@ false-green 監査 (forge Minimum+。2026-12-05) の発見。分類は F2 (対�
 - [done/076](done/076-refactor-e2e-sentinel-constants-single-source.md) は「filter / skip の指定で fixture の検証なしに launcher が成功する」を、E2E のハーネスの既にある性質として記録し、その変更では扱わなかった
 - [done/087](done/087-refactor-e2e-launcher-runtime-difference.md) は、Apple container の側 (`container-samba.sh`) の成功を「CI の関門ではなく別の証跡」と決め、`require-xctest-passed` を CI にだけ入れた。
   `require-xctest-passed` は Linux の XCTest の行の形だけを読む (macOS は `-[Module.Class method]` の形)
-- [183](183-test-operation-deadline-e2e-class-never-runs.md) の対応方針 2 も「`container-samba.sh` には付けられない」と書いている
+- [183](done/183-test-operation-deadline-e2e-class-never-runs.md) の対応方針 2 も「`container-samba.sh` には付けられない」と書いている
 
 入った順 (`git log --diff-filter=A`): `bin/hooks/pre-push` と `smoke-all` の marker の関門は 2026-07-11 (issue 048)、[done/079](done/079-chore-smoke-marker-audit-trail.md) は 2026-08-01、087 の完了と `require-xctest-passed` は 2026-09-25。
 marker の関門は 087 より前からあった。087 の本文は marker にも pre-push にも触れていない。
@@ -92,3 +92,5 @@ production は変えない。
 - `container-samba.sh` は `SMBEE_DEBUG=1 swift test` の出力を run ごとのファイルに残していないので、行を数える前に取り込みを足す
 - 名指しの 1 件が通っても、filter の他のテストが全部 skip したことは検出しない (この方針の射程の外。必要なら別に書く)
 - `require-xctest-passed` は Linux の行の形だけを読む (冒頭のコメント)。macOS の形を読ませるときは `bin/ci/test-e2e-launchers` に fixture を足す
+
+- 2026-12-11: 183 は done (Deadline の E2E を CI の runner に足し、`bin/ci/check-e2e-class-runners` を置いた)。`container-samba.sh` については 183 の記述のまま

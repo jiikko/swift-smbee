@@ -1,7 +1,7 @@
 # 183 test: E2E の SMBeeOperationDeadlineE2ETests がどの runner の filter にも当たらず、一度も実行されていない
 
 起票日: 2026-12-05
-関連: [128](128-api-operation-timeout-missing-on-smbclient-upload-copy-delete.md), [186](186-chore-dead-code-audit-low-findings-and-rejections.md)
+関連: [128](../128-api-operation-timeout-missing-on-smbclient-upload-copy-delete.md), [186](../186-chore-dead-code-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -29,7 +29,7 @@ CI と、何も指定しないときの runner (`bin/e2e/container-samba.sh`・`
 
 1. `.github/workflows/e2e.yml` の追加の `swift test --filter` の並び (`SMBOperationalCoverageE2ETests`・`SMBUnicodePathE2ETests` の隣) と `bin/e2e/container-samba.sh` に足す
    (どの profile で回すかは、テストが前提にする share と権限を読んで決める)
-2. 足しただけでは、filter の書き損じや `SMBEE_E2E` の欠けで skip になっても緑になる。追加の filter にも `bin/ci/require-xctest-passed` ([done/087](done/087-refactor-e2e-launcher-runtime-difference.md)) を通す
+2. 足しただけでは、filter の書き損じや `SMBEE_E2E` の欠けで skip になっても緑になる。追加の filter にも `bin/ci/require-xctest-passed` ([done/087](087-refactor-e2e-launcher-runtime-difference.md)) を通す
    (今の `required_test` は matrix の `test_filter` の 1 本にだけ掛かる)。`require-xctest-passed` は Linux の行の形だけを読むので、使えるのは e2e.yml だけで、
    `container-samba.sh` (Apple container) には付けられない
 3. 再発防止: `swift test --list-tests` に出る E2E のクラスと、runner の filter の集合を突き合わせる検査を `test.yml` の test-registration の job に足す
@@ -88,8 +88,8 @@ CI と、何も指定しないときの runner (`bin/e2e/container-samba.sh`・`
 この 3 本は、クラスの改名で 0 件になっても、前提のずれで全部 skip になっても step は成功する (`samba-compat.yml` も同じ形で、追加の filter は `SMBOperationalCoverageE2ETests` の 1 本)。
 run 47453876994 で `SMBUnicodePathE2ETests` が通っていたのは 10 job のうち smb302 の full の 1 job だけで、残る 9 job は skip だった (反証レビューが全 job のログで数えた)。
 この skip はテストの guard による意図したもの (profile が `smb302-encrypted-required` のときだけ走る) なので、「通ることを要求するテスト」は smb302 にだけ置く。
-直すときは、profile ごとに「通ることを要求するテスト」を matrix の宣言として持たせ、名前の出典を CI とローカルの smoke で別々に持たない ([198](198-test-local-smoke-marker-written-without-proof-tests-ran.md))。
-対応方針 3 の検査は [197](done/197-bug-test-discovery-check-sees-one-class-after-smbeetestcase.md) と同じ job・同じ一覧を読む。
+直すときは、profile ごとに「通ることを要求するテスト」を matrix の宣言として持たせ、名前の出典を CI とローカルの smoke で別々に持たない ([198](../198-test-local-smoke-marker-written-without-proof-tests-ran.md))。
+対応方針 3 の検査は [197](197-bug-test-discovery-check-sees-one-class-after-smbeetestcase.md) と同じ job・同じ一覧を読む。
 
 - 2026-12-11: 219 で helper の unit test (`environment:` を渡す呼び出し) を E2E のファイルに数えない形にした。選び方は「`SMBEE_E2E"]` を読むか、`environment:` の無い行で `requireE2E…(` を呼ぶ」。
   反証レビューで 183 の修正 (`--skip` の引数・行末のコメント・`description:` の行) は崩せなかった (詳細は 219 の「反証レビュー」)

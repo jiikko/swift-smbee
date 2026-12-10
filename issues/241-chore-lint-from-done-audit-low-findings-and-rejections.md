@@ -49,7 +49,7 @@ lint-from-done の監査 (2026-12-05。forge Minimum+。swift-language-expert・
 ### 3. 環境変数で gate したテストを、runner が設定する変数と突き合わせる検査が無い
 
 - 該当 (監査の報告): `SMBEE_E2E_LARGE`・`SMBEE_E2E_WIRE_MULTIFLIGHT`・`SMBEE_BENCH_CCM`・`SMBEE_CREDIT_FIFO_*` で `XCTSkip` するテスト。
-- [183](183-test-operation-deadline-e2e-class-never-runs.md) (一度も走らない E2E のクラス) と同じ種類の穴。183 を直すときに、gate の名前の集合と runner が設定する名前の集合を突き合わせる検査を検討する。手で回す gate は理由つきの一覧に載せる。
+- [183](done/183-test-operation-deadline-e2e-class-never-runs.md) (一度も走らない E2E のクラス) と同じ種類の穴。183 を直すときに、gate の名前の集合と runner が設定する名前の集合を突き合わせる検査を検討する。手で回す gate は理由つきの一覧に載せる。
 - 今の退行は見つかっていない ([done/045](done/045-ci-large-file-offset-e2e-is-permanently-skipped.md) は別のテストを足して閉じた)。
 
 ### 4. mput の名前の照合が、正規化の違う名前 (NFC / NFD) を同じ名前として扱う
@@ -129,3 +129,5 @@ lint-from-done の監査 (2026-12-05。forge Minimum+。swift-language-expert・
 - 2026-12-09: 239・240 で解消 (done)。記録 1 の根の案・記録 11・記録 12 で継続。
 
 - 2026-12-09: [238](done/238-chore-no-local-entry-for-ci-strict-swiftlint.md) は done (pre-push・make test には入れない)
+
+- 2026-12-11: 183 で解消: `bin/ci/check-e2e-class-runners` が、E2E のクラスの名前と runner の filter が名指しするクラスを突き合わせる

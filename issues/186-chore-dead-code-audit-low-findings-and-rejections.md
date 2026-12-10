@@ -1,7 +1,7 @@
 # 186 chore: dead-code 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [182](182-test-receive-dispatch-tests-bypass-production-frame-path.md), [183](183-test-operation-deadline-e2e-class-never-runs.md), [184](184-test-executor-probe-points-recorded-but-never-asserted.md), [185](185-cleanup-test-only-copies-of-production-formulas.md), [121](121-refactor-smbsession-state-collaborators.md), [130](130-design-cli-only-types-in-library-public-api.md), [135](done/135-cleanup-unsent-request-record-actor-used-only-by-tests.md), [143](done/143-test-credit-payload-capacity-rule-copied-test-only-helper.md), [150](150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md), [172](done/172-bug-keepalive-task-outlives-dropped-client-session.md)
+関連: [182](182-test-receive-dispatch-tests-bypass-production-frame-path.md), [183](done/183-test-operation-deadline-e2e-class-never-runs.md), [184](184-test-executor-probe-points-recorded-but-never-asserted.md), [185](185-cleanup-test-only-copies-of-production-formulas.md), [121](121-refactor-smbsession-state-collaborators.md), [130](130-design-cli-only-types-in-library-public-api.md), [135](done/135-cleanup-unsent-request-record-actor-used-only-by-tests.md), [143](done/143-test-credit-payload-capacity-rule-copied-test-only-helper.md), [150](150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md), [172](done/172-bug-keepalive-task-outlives-dropped-client-session.md)
 
 ## 概要
 
@@ -90,3 +90,5 @@
 
 - 未使用の import と、private / internal の宣言の単純な未使用 (CI の `swiftlint-analyze` が止めている範囲) は発見が無かった
 - `SMBEE_E2E` を見る E2E のクラス 11 個のうち、runner の filter に当たらないのは 183 の 1 つだけだった (数え方は 183)
+
+- 2026-12-11: 183 は done (E2E のクラスがどの runner にも当たらないことを `bin/ci/check-e2e-class-runners` が落とす)

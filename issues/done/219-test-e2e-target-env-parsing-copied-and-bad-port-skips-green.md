@@ -34,8 +34,8 @@ test-helpers 監査 (2026-12-05。forge Minimum+) の発見。重さは low: ski
 
 ## 関連
 
-- [198-test-local-smoke-marker-written-without-proof-tests-ran.md](198-test-local-smoke-marker-written-without-proof-tests-ran.md): ローカルで「走った証拠」を見る論点
-- [199-test-sparse-e2e-assertion-holds-without-a-hole.md](done/199-test-sparse-e2e-assertion-holds-without-a-hole.md): E2E の skip の別の例
+- [198-test-local-smoke-marker-written-without-proof-tests-ran.md](../198-test-local-smoke-marker-written-without-proof-tests-ran.md): ローカルで「走った証拠」を見る論点
+- [199-test-sparse-e2e-assertion-holds-without-a-hole.md](199-test-sparse-e2e-assertion-holds-without-a-hole.md): E2E の skip の別の例
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 
@@ -78,5 +78,5 @@ P1・P2 は無し。P3 3 件:
 
 崩せなかったもの: 10 ファイルの省略時の値と環境変数の名前・runner が名指すクラス名・`SMBE2ETargetTests` が unit の lane で走ること (`--skip SMBeeE2ETests` に当たらない)・今ある E2E のファイルが検査から漏れること・183 の修正 (`--skip` の引数・行末のコメント・`description:` の行)
 
-- [ ] smoke-all と CI の E2E で確かめる: この Mac では make smoke が動かないので、手元は Linux の container から 3 profile で確かめた (上)。CI の E2E は push の後に見る
+- [x] smoke-all と CI の E2E で確かめる: この Mac では make smoke が動かないので、手元は Linux の container から 3 profile で確かめた (上)。CI の E2E は f0bb53f の push の run (https://github.com/jiikko/swift-smbee/actions/runs/48594683200) が success (2026-12-11)。同じ run で 183 の `SMBeeOperationDeadlineE2ETests.testRecursiveFacadeOperationsWithOperationTimeout` も passed
 - 2026-12-06: 199 は done (sparse の E2E が穴の位置まで確かめる)。この issue の残りは継続

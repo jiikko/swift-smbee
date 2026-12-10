@@ -79,7 +79,7 @@ production は変えないので smoke は要らない。
 - `.swiftlint.yml` (`no_direct_xctestcase_subclass`)
 - `Tests/SMBeeTests/SMBeeTestCase.swift`
 - `.github/workflows/test.yml`
-- [183](../183-test-operation-deadline-e2e-class-never-runs.md) (対応方針 3 が同じ job に「E2E のクラスと runner の filter の突き合わせ」を足す。一覧を読む部分を共有できる)
+- [183](183-test-operation-deadline-e2e-class-never-runs.md) (対応方針 3 が同じ job に「E2E のクラスと runner の filter の突き合わせ」を足す。一覧を読む部分を共有できる)
 
 ## 進捗
 

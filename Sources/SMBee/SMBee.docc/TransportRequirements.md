@@ -5,6 +5,10 @@ session-owned custom executor. Conformers must not rely on a particular executor
 thread, or thread affinity. The same contract applies to the protocol's default
 segmented-send implementation.
 
+SMBee calls `makeTransport` for the first connection and again for every reconnect, and uses each transport for one
+connection only: `connect` once, then `close`. Return a new instance from every call: SMBee does not reopen a transport
+it has closed, and the built-in transports refuse `connect` after `close`.
+
 ## Keep blocking I/O off the caller's executor
 
 Async network waits must suspend the calling task. Do not run name resolution,
@@ -61,6 +65,10 @@ the caller) from the error's type. Throw errors of other types and none of that 
   cancelled throws ``SMBTransportError/connectionClosed``, not `CancellationError`: the caller did not cancel.
 - A transport may end its connection when a call that is waiting is cancelled, as `NWConnectionTransport` does.
   SMBee cancels its reader only when no response is outstanding.
+
+The methods use untyped `throws` on purpose: a cancelled call has to throw `CancellationError`, which
+`throws(SMBTransportError)` could not carry, and the session reads the type of the error to tell a cancellation from a
+lost connection.
 
 A connect timeout, if the transport has one, bounds the whole `connect` after the name has resolved, not each address
 the name resolves to. An address that does not answer in its part of that time is a failed address: try the next one

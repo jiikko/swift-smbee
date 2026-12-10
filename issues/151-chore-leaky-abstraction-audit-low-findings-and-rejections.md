@@ -64,3 +64,6 @@ L4 (capability の嘘)・L7 (投機的な抽象) の発見は 0 件。L1 (依存
 - 149 で解消 (2026-12-07): 全数勘定の medium (`smbReplaceItem` の Linux の枝の backup の名前) は `smbReplacementBackupURL(for:)` で呼ぶたびに一意になった (commit「fix(local): Linux の smbReplaceItem の backup の名前を呼び出しごとに一意にする (issue 149)」)
 
 - 148 で解消 (2026-12-10): 148 の 1・2・3・4 は直した。5 (InMemory の cancel の mode) と対応方針 3 (conformer を横断する 1 つの表のテスト) は採らなかった。理由は 148 の「結果」
+- 2026-12-11: 記録の 2 項を片付けた。`TransportRequirements.md` に、`makeTransport` は接続と再接続のたびに呼ばれ毎回新しい instance を返すこと (127 を待たずに入れた。文書だけ) と、
+  `SMBTransport` の `throws` に型を付けない理由 (取り消された呼び出しは `CancellationError` を投げる必要があり、`throws(SMBTransportError)` では運べない) を書いた。
+  139 は案 B を採らずに done になったので、L5 の typed throws の項の条件 (採らないと決めたら理由を書く) が満たされた。残りの 3 項 (`InMemoryTransport` 136・`pipeTransceive` 146・header の offset) は条件待ち

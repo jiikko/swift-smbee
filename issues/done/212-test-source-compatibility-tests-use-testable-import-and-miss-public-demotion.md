@@ -36,14 +36,14 @@ test-cleanup 監査 (2026-12-05。forge Minimum+) の発見。3 体が一致し�
 | a. 1 のファイルだけ直す | 変更は 1 行 | 公開の契約を見るテストを次に書く人が `@testable` で書いても、何も止めない |
 | b. ファイル名が `*PublicAPI*`・`*SourceCompatibility*`・`*DocumentationExamples*` のテストで `@testable` を禁じる lint (SwiftLint の custom rule) を足す | 3 ファイルは守られる | 名前の規約に乗らないファイルは対象外 |
 | c. 公開の契約のテストを、`@testable` を使わない別の test target に分ける | target の単位で守られる | Package.swift のほかに、`scripts/check-test-discovery.sh` (`TEST_ROOT=Tests/SMBeeTests` と、`SMBeeTests` の接頭辞だけを数える grep) と `.swiftlint.yml` の `no_direct_xctestcase_subclass` の除外のパスを直す。SPM は target をまたいで source を共有できないので、`SMBeeTestCase` を置く helper の target も要る (反証レビューの指摘。`--skip SMBeeE2ETests` は直さなくてよい) |
-| d. CI に `swift package diagnose-api-breaking-changes` を足す | 公開 API の破壊を全体で見る | 基準にする tag の運用が要る。意図した破壊のたびに基準を更新する |
+| d. CI に `swift package diagnose-api-breaking-changes` を足す | 公開 API の破壊を全体で見る (名前の規約に頼らない) | 基準は任意の treeish を取れるので、tag は要らない (push ごとに前の master と比べられる。最初の本文の「tag の運用が要る」は誤りだった)。コストは build 2 回分の CI の時間と、意図して壊すたびに allowlist (`--breakage-allowlist-path`) を直す手間 |
 
    推奨は a + b (変更が小さく、今ある 3 ファイルを守る)。c・d は公開 API を安定させる段階で検討する
 
 ## 関連
 
 - `docs/api-stability.md`: 公開 API の互換の方針
-- [214-chore-test-cleanup-audit-kept-tests-and-rejections.md](214-chore-test-cleanup-audit-kept-tests-and-rejections.md): `SMBeeDocumentationExamplesTests` の例が docs と照合されていない件の記録
+- [214-chore-test-cleanup-audit-kept-tests-and-rejections.md](../214-chore-test-cleanup-audit-kept-tests-and-rejections.md): `SMBeeDocumentationExamplesTests` の例が docs と照合されていない件の記録
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 
@@ -51,5 +51,19 @@ test-cleanup 監査 (2026-12-05。forge Minimum+) の発見。3 体が一致し�
 
 ## 進捗
 
-- [ ] `import SMBee` に替え、public を外す変異で赤を見る
-- [ ] 構造の案の決定 (ユーザー判断)
+- [x] `import SMBee` に替え、public を外す変異で赤を見る (test(api): 古い overload の互換テストを @testable なしの import で読み込む)。
+  変異は `SMBee.delete(host:port:credentialProvider:…)` の `public` を外す形。Linux container (swift の公式 image) で、`import SMBee` では
+  `forwardLegacyDelete` で build が落ちた (`passing non-escaping parameter 'provider' to function expecting an '@escaping' closure` と
+  `missing argument for parameter 'operationTimeout'`)。同じ変異で `@testable import` に戻すと build も test も緑のまま (1 本・0 failures) で、
+  本文の見立てどおりだった。`@testable` を外して落ちる参照は無かった (2026-12-10)
+- [x] 構造の案の決定: a + b。ユーザー許可 (2026-12-06) により、opus の反証レビューの上で推奨を採った (ユーザー自身の決定ではない)。
+  b は SwiftLint の custom rule `no_testable_import_in_public_contract_tests` (test(lint): 公開の契約を見るテストの @testable を止める)。
+  attribute を `@testable import` の並びに結び付けないので、`@testable` を別の行に書く形と `@testable import struct` も拾う
+  (comment と string は除く。`@_private` も拾う)。fixture は `test/swiftlint-custom-rules/Tests/SMBeeTests/PublicAPIFixtureTests.swift`
+  (名前が当たる) と、既存の `CustomRuleFixtureTests.swift` の clean の 1 行 (名前が当たらないファイルは対象外であることを見る)。
+  `make test-lint-rules` は緑 (rules=13 expected_hits=40)。included から `PublicAPI` を外す変異で fixture の 2 行が
+  「expected, not reported」で赤になることを見た。`make lint` (strict) は違反 0
+- 反証レビュー (opus の read-only 1 体、2026-12-10) の結果: 推奨は崩れなかった。直したのは表の d の記述 (上)。
+  b が検出しないもの (rule のコメントにも書いた): 名前が 3 語に当たらないファイルの契約のテスト、`@testable` のファイルに書いた契約のテスト、
+  守るファイルが同じ test target の別のファイルの helper を経由して internal を呼ぶ形。この 3 つを閉じられるのは d だけ (c は 3 つ目だけ)。
+  c・d は採らない。再開の trigger: 公開 API を安定させる段階 (tag を打つ) か、b の検出しない形で public の降格が実際に漏れたとき

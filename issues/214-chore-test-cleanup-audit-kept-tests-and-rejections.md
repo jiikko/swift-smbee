@@ -11,7 +11,7 @@ test-cleanup 監査 (2026-12-05。forge Minimum+。swift-language-expert・archi
 
 | 統合の出力 | 行き先 |
 |---|---|
-| medium-1 (`@testable` の互換テスト)・割れた点 2 (構造で閉じるか) | [212](212-test-source-compatibility-tests-use-testable-import-and-miss-public-demotion.md) |
+| medium-1 (`@testable` の互換テスト)・割れた点 2 (構造で閉じるか) | [212](done/212-test-source-compatibility-tests-use-testable-import-and-miss-public-demotion.md) |
 | low-1〜6 (消す・書き換える・強める候補)・割れた点 1 (fake のテストの扱い)・外した候補 1 (反証レビューで理由が崩れ、213 の 7 に移した) | [213](213-test-cleanup-candidates-fake-only-duplicate-and-weak-oracle-tests.md) |
 | low-7・low-8 | この issue の記録 1・2 |
 | low-9 (既存の issue と重なる) | この issue の記録 3 |
@@ -74,3 +74,4 @@ P1 1 件を反映した: 残すとした ReadPrefix のテストの理由が崩�
 ## 進捗
 
 - [x] 記録 (2026-12-05)
+- 2026-12-10: 212 で解消 (`SMBeeSourceCompatibilityTests` を `import SMBee` にし、契約のテストの `@testable` を lint で止めた)

@@ -47,14 +47,14 @@ general の監査 (2026-12-05。forge Minimum+) の発見。3 体が同じ事実
 
 どちらの案でも:
 
-- enum の案内を、error の型と値の enum に分けて書き直す。勧める書き方 (`@unknown default:` など) は、小さな利用者の側のコードを compile して、警告・error の出方を確かめてから書く。public import のテストに同じ書き方の `switch` を 1 つ置いて固定する ([212](../212-test-source-compatibility-tests-use-testable-import-and-miss-public-demotion.md) と調整)。
+- enum の案内を、error の型と値の enum に分けて書き直す。勧める書き方 (`@unknown default:` など) は、小さな利用者の側のコードを compile して、警告・error の出方を確かめてから書く。public import のテストに同じ書き方の `switch` を 1 つ置いて固定する ([212](212-test-source-compatibility-tests-use-testable-import-and-miss-public-demotion.md) と調整)。
 - 「0.x の間の case の追加は、ソースを壊す変更として知らせる」と決めるなら、その知らせ先が上の A / B で決めた置き場になる。
 - `todo2.md` の P0-2 (「配布方針は対象外」「残: なし」) を、決めた方式に合わせる。B なら「対象外」のまま、知らせ先だけを足す。
 
 ## 関連ファイル
 
 - `docs/api-stability.md`、`docs/smbcli-json.md`、`Sources/SMBee/SMBee.swift` (`SMBee.version`)、`Sources/SMBee/SMBee.docc/ErrorsAndCancellation.md`、`todo2.md`
-- [212](../212-test-source-compatibility-tests-use-testable-import-and-miss-public-demotion.md)、[063](../063-api-credential-password-deprecation.md)、[168](../168-security-negotiate-preauth-salt-is-all-zero.md)
+- [212](212-test-source-compatibility-tests-use-testable-import-and-miss-public-demotion.md)、[063](../063-api-credential-password-deprecation.md)、[168](../168-security-negotiate-preauth-salt-is-all-zero.md)
 
 ## 進捗
 

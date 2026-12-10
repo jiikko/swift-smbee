@@ -187,12 +187,16 @@ public enum SMBNegotiateCodec {
         messageId: UInt64 = 0,
         salt: [UInt8]
     ) throws -> [UInt8] {
-        let contexts = try encodeNegotiateContexts(salt: salt)
+        // MS-SMB2 2.2.3: without 0x0311 in Dialects, these 8 bytes are ClientStartTime, which the client MUST set to 0,
+        // and no negotiate context follows.
+        let offers311 = snapshot.dialects.contains(SMBNegotiateConstants.dialect311)
+        let contexts = offers311 ? try encodeNegotiateContexts(salt: salt) : []
         let header = try SMB2Header(command: SMBNegotiateConstants.commandNegotiate, messageId: messageId).encode()
         let dialectBytes = MemoryLayout<UInt16>.size * snapshot.dialects.count
         let fixedBodySize = 36
-        let contextOffset = alignedTo8(header.count + fixedBodySize + dialectBytes)
-        let paddingLength = contextOffset - (header.count + fixedBodySize + dialectBytes)
+        let dialectsEnd = header.count + fixedBodySize + dialectBytes
+        let contextOffset = offers311 ? alignedTo8(dialectsEnd) : 0
+        let paddingLength = offers311 ? contextOffset - dialectsEnd : 0
 
         var writer = SMBByteWriter()
         writer.writeBytes(header)
@@ -205,7 +209,7 @@ public enum SMBNegotiateCodec {
         // MS-SMB2 2.2.3 requires NegotiateContextOffset to be relative to the
         // SMB2 header start and 8-byte aligned when dialect 0x0311 is offered.
         writer.writeUInt32LE(UInt32(contextOffset))
-        writer.writeUInt16LE(negotiateContextCount)
+        writer.writeUInt16LE(offers311 ? negotiateContextCount : 0)
         writer.writeUInt16LE(0)
         for dialect in snapshot.dialects {
             writer.writeUInt16LE(dialect)

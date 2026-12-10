@@ -64,6 +64,18 @@ final class SMBNegotiateCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(readUInt32LE(request, at: 92), 112)
     }
 
+    func testNegotiateRequestWithout311SendsZeroClientStartTimeAndNoContexts() throws {
+        let request = try SMBNegotiateCodec.encodeRequest(
+            clientGuid: UUID(uuidString: "00112233-4455-6677-8899-aabbccddeeff")!,
+            salt: Array(repeating: 0xaa, count: 32),
+            offeredDialects: [SMBNegotiateConstants.dialect300, SMBNegotiateConstants.dialect302]
+        )
+
+        XCTAssertEqual(readUInt16LE(request, at: 66), 2)
+        XCTAssertEqual(Array(request[92..<100]), Array(repeating: 0, count: 8))
+        XCTAssertEqual(request.count, 104)
+    }
+
     func testNegotiateRequestContextAlignmentAndCount() throws {
         let request = try SMBNegotiateCodec.encodeRequest(
             clientGuid: UUID(uuidString: "00112233-4455-6677-8899-aabbccddeeff")!,

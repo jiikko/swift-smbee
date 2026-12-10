@@ -30,6 +30,16 @@ extension SMBSession {
     // The bodies below are shared by the one-shot `SMBClient` call and the `SMBClientSession` (and tree) method of the same
     // operation; each entry keeps only its own wrapper (connect and retry, `ensureOpen`, the tree lease). Issue 125.
 
+    func enumerateDirectory(
+        treeId: UInt32,
+        path: String,
+        onEntry: @escaping @Sendable (SMBDirectoryEntry) async throws -> Void
+    ) async throws {
+        try await withOpenedHandle(on: self, treeId: treeId, request: .read(path: path, directory: true)) { opened in
+            try await queryDirectory(treeId: treeId, fileId: opened.fileId, onEntry: onEntry)
+        }
+    }
+
     func readlink(treeId: UInt32, path: String) async throws -> SMBReparsePoint {
         try await withOpenedHandle(on: self, treeId: treeId, request: .reparsePoint(path: path)) { opened in
             try await reparsePoint(treeId: treeId, fileId: opened.fileId)

@@ -702,13 +702,11 @@ public actor SMBClientSession {
     }
 
     private func directoryEntry(inParent parent: String, leaf: String) async throws -> SMBDirectoryEntry? {
-        return try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: parent, directory: true)) { opened in
-            let collector = SMBDirectoryEntryCollector()
-            try await session.queryDirectory(treeId: treeId, fileId: opened.fileId) { entry in
-                collector.append(entry)
-            }
-            return SMBDirectoryEntrySelection.entry(matching: leaf, from: collector.entries)
+        let collector = SMBDirectoryEntryCollector()
+        try await session.enumerateDirectory(treeId: treeId, path: parent) { entry in
+            collector.append(entry)
         }
+        return SMBDirectoryEntrySelection.entry(matching: leaf, from: collector.entries)
     }
 
     /// - Parameter onEntry: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
@@ -717,9 +715,7 @@ public actor SMBClientSession {
         onEntry: @escaping @Sendable (SMBDirectoryEntry) async throws -> Void
     ) async throws {
         try ensureOpen()
-        try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: true)) { opened in
-            try await session.queryDirectory(treeId: treeId, fileId: opened.fileId, onEntry: onEntry)
-        }
+        try await session.enumerateDirectory(treeId: treeId, path: path, onEntry: onEntry)
     }
 
     /// Watch `path` for changes, delivering each event to `onChange` until the task is

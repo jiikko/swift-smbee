@@ -527,21 +527,10 @@ public enum SMBClient {
         // empty collector and cannot hand an entry over twice (unlike `withDirectoryStream`).
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .onConnectionLoss, operationName: "LIST") { session, treeId in
             let collector = SMBDirectoryEntryCollector()
-            try await enumerateDirectory(session: session, treeId: treeId, path: path) { entry in
+            try await session.enumerateDirectory(treeId: treeId, path: path) { entry in
                 collector.append(entry)
             }
             return collector.entries
-        }
-    }
-
-    private static func enumerateDirectory(
-        session: SMBSession,
-        treeId: UInt32,
-        path: String,
-        onEntry: @escaping @Sendable (SMBDirectoryEntry) async throws -> Void
-    ) async throws {
-        try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: true)) { opened in
-            try await session.queryDirectory(treeId: treeId, fileId: opened.fileId, onEntry: onEntry)
         }
     }
 
@@ -580,7 +569,7 @@ public enum SMBClient {
     ) async throws {
         let delivery = SMBOneShotDelivery()
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .onConnectionLossBeforeDelivery(hasDelivered: { delivery.hasStarted }), operationName: "LIST") { session, treeId in
-            try await enumerateDirectory(session: session, treeId: treeId, path: path) { entry in
+            try await session.enumerateDirectory(treeId: treeId, path: path) { entry in
                 delivery.markStarted()
                 try await onEntry(entry)
             }

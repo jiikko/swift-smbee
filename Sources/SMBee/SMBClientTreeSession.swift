@@ -132,9 +132,7 @@ public actor SMBClientTreeSession {
         onEntry: @escaping @Sendable (SMBDirectoryEntry) async throws -> Void
     ) async throws {
         try await withOperationLease(operation: "QUERY_DIRECTORY") {
-            try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: true)) { opened in
-                try await session.queryDirectory(treeId: treeId, fileId: opened.fileId, onEntry: onEntry)
-            }
+            try await session.enumerateDirectory(treeId: treeId, path: path, onEntry: onEntry)
         }
     }
 

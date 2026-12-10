@@ -1055,16 +1055,23 @@ actor ChangeNotifyEventAccumulator {
 final class TransportFactorySequence: @unchecked Sendable {
     private let lock = NSLock()
     private var transports: [SMBTransport]
+    private let whenExhausted: (@Sendable () -> SMBTransport)?
     private(set) var makeCount = 0
 
-    init(_ transports: [SMBTransport]) {
+    /// Without `whenExhausted`, a connection beyond the scripted ones traps. A test that asserts the connection
+    /// count passes one so an extra connection fails the assertion instead of crashing the test process.
+    init(_ transports: [SMBTransport], whenExhausted: (@Sendable () -> SMBTransport)? = nil) {
         self.transports = transports
+        self.whenExhausted = whenExhausted
     }
 
     func make() -> SMBTransport {
         lock.lock()
         defer { lock.unlock() }
         makeCount += 1
+        if transports.isEmpty, let whenExhausted {
+            return whenExhausted()
+        }
         return transports.removeFirst()
     }
 }

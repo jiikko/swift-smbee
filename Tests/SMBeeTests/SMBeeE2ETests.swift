@@ -381,10 +381,12 @@ final class SMBeeE2ETests: SMBeeTestCase {
         let directory = "smbee-notify-overflow-\(UUID().uuidString.prefix(8))"
         try await session.makeDirectory(path: directory)
         let recorder = NotifyOverflowRecorder()
+        let gate = SMBAsyncCallbackSuspensionGate()
         let watcher = Task {
             try await session.withChangeNotifications(path: directory) { event in
-                await recorder.record(event)
-                await recorder.waitUntilReleased()
+                if await recorder.record(event) == 1 {
+                    await gate.suspend()
+                }
             }
         }
         try await Task.sleep(nanoseconds: 1_500_000_000) // sleep-ok: no signal that CHANGE_NOTIFY was registered
@@ -400,7 +402,7 @@ final class SMBeeE2ETests: SMBeeTestCase {
         for index in 0..<400 {
             try await session.upload(path: "\(directory)\\" + String(format: "%03d-", index) + String(repeating: "n", count: 96), data: [])
         }
-        await recorder.release()
+        gate.release()
         for _ in 0..<40 {
             if await recorder.count >= 2 { break }
             try await Task.sleep(nanoseconds: 250_000_000) // sleep-ok: poll interval
@@ -1759,25 +1761,13 @@ private actor LargeReadAccumulator {
 
 private actor NotifyOverflowRecorder {
     private(set) var events: [SMBChangeNotifyEvent] = []
-    private var released = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
 
     var count: Int { events.count }
 
-    func record(_ event: SMBChangeNotifyEvent) {
+    /// Returns how many events there are with this one.
+    func record(_ event: SMBChangeNotifyEvent) -> Int {
         events.append(event)
-    }
-
-    /// Only the first callback waits: later ones return at once, so the watch goes on after `release()`.
-    func waitUntilReleased() async {
-        guard !released, events.count == 1 else { return }
-        await withCheckedContinuation { waiters.append($0) }
-    }
-
-    func release() {
-        released = true
-        waiters.forEach { $0.resume() }
-        waiters = []
+        return events.count
     }
 }
 

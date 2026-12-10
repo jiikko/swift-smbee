@@ -14,7 +14,7 @@ ux 監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture-re
 | high-2 (error の説明)・割れた点 1・2・6 | [222](done/222-ux-public-errors-have-no-readable-description.md) |
 | medium-1 (表に無い status)・割れた点 4 | [223](done/223-bug-unmapped-ntstatus-reported-as-unsupported.md) |
 | medium-2 (URL の誤り)・medium-3 (`--verify`)・medium-10 (分類が散っている)・low-10 (表示のテストが無い)・割れた点 5 | [224](done/224-bug-smbcli-url-errors-exit-1-and-verify-mismatch-exits-2.md) |
-| medium-4・medium-8 (`--resume`)・割れた点 3 | [225](225-bug-recursive-resume-overwrites-despite-no-overwrite.md) |
+| medium-4・medium-8 (`--resume`)・割れた点 3 | [225](done/225-bug-recursive-resume-overwrites-despite-no-overwrite.md) |
 | medium-5 (上書きの向きと名前) | [226](done/226-ux-overwrite-default-and-flag-names-differ-by-entry.md) |
 | medium-6 (進捗の行) | [227](done/227-ux-smbcli-progress-line-mixes-with-error-and-json-output.md) |
 | medium-9 (user の無い URL)・medium-11 の環境の部分 | [228](done/228-ux-smbcli-url-without-user-silently-anonymous.md) |
@@ -96,3 +96,5 @@ ux 監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture-re
 - 191 で解消 (2026-12-06): errno を捨てる件。接続の失敗は `SMBConnectFailure` (reason と errno の `attempts`) を持つ。smbcli の文は `connect failed (refused): connect: 61` の形になる
 
 - 2026-12-09: 221 は done。終了コードと stderr の文は `cliFailureReport(_:jsonOutput:showsUsage:)` (`Sources/smbcli/SMBCLI.swift`) が決める (継続)。
+
+- 2026-12-11: 225 は done (ライブラリの再帰の download / upload の resume が overwrite: false を守る。CLI の断りは今どおり)

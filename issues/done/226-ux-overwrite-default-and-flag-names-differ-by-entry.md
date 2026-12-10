@@ -39,7 +39,7 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。3 体が一致した。利�
 
 ## 関連
 
-- [225-bug-recursive-resume-overwrites-despite-no-overwrite.md](../225-bug-recursive-resume-overwrites-despite-no-overwrite.md)
+- [225-bug-recursive-resume-overwrites-despite-no-overwrite.md](225-bug-recursive-resume-overwrites-despite-no-overwrite.md)
 - [163-chore-entry-parity-audit-low-findings-and-rejections.md](163-chore-entry-parity-audit-low-findings-and-rejections.md)
 - [140-bug-smbcli-mput-no-overwrite-existence-check-diverges-from-library.md](140-bug-smbcli-mput-no-overwrite-existence-check-diverges-from-library.md)
 - [160-bug-download-overwrite-false-differs-between-one-shot-and-session.md](160-bug-download-overwrite-false-differs-between-one-shot-and-session.md)

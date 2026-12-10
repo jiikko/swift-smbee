@@ -17,7 +17,7 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。ライブラリの DocC に�
 - 同じファイルの `downloadDirectory`・`uploadDirectory` の DocC: 「サイズが一致するファイルを飛ばす。`resume` と `skipExisting` の両方が true なら `resume` が先。サイズで飛ばすだけで、byte 単位の続きではない」。download・upload のどちらも「無いファイルとサイズの違うファイルは、overwrite を有効にして転送する」とも書く (`SMBClientAPI.swift` と `SMBee.swift` の facade の両方)
 - `Sources/smbcli/SMBCLI.swift` の `Get`・`Put`: `--no-overwrite`・`--skip-existing`・`--resume` を別々の flag として持ち、`overwrite: !noOverwrite`・`resume: resume` をそのまま渡す。組み合わせの検査は無い
 - `--resume` の help は、1 ファイルの転送 (byte 単位で続きから) と再帰の転送 (サイズで飛ばす) で同じ文
-- [done/093](done/093-cli-json-recursive-output.md) は、`--resume` と `--skip-existing`・`--no-overwrite` の組み合わせの検査を「対象外のまま (必要なら別 issue)」と書いている。open の issue には引き継がれていなかった
+- [done/093](093-cli-json-recursive-output.md) は、`--resume` と `--skip-existing`・`--no-overwrite` の組み合わせの検査を「対象外のまま (必要なら別 issue)」と書いている。open の issue には引き継がれていなかった
 
 ### 発火条件
 
@@ -38,9 +38,9 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。ライブラリの DocC に�
 
 ## 関連
 
-- [226-ux-overwrite-default-and-flag-names-differ-by-entry.md](done/226-ux-overwrite-default-and-flag-names-differ-by-entry.md): 上書きの省略時の向きと名前
-- [163-chore-entry-parity-audit-low-findings-and-rejections.md](done/163-chore-entry-parity-audit-low-findings-and-rejections.md): `--no-overwrite` の意味が `get`・`put` と `mget`・`mput` で違う件 (163 は 2026-12-10 に done。この件は 129 へ移した)
-- [done/093-cli-json-recursive-output.md](done/093-cli-json-recursive-output.md)
+- [226-ux-overwrite-default-and-flag-names-differ-by-entry.md](226-ux-overwrite-default-and-flag-names-differ-by-entry.md): 上書きの省略時の向きと名前
+- [163-chore-entry-parity-audit-low-findings-and-rejections.md](163-chore-entry-parity-audit-low-findings-and-rejections.md): `--no-overwrite` の意味が `get`・`put` と `mget`・`mput` で違う件 (163 は 2026-12-10 に done。この件は 129 へ移した)
+- [done/093-cli-json-recursive-output.md](093-cli-json-recursive-output.md)
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 
@@ -51,7 +51,7 @@ P1 は無し。P2 2 件を反映した: download の側の DocC にも同じ文�
 
 - [x] CLI の検査と help (2026-12-09): `get`・`put` の `validate()` が、`--resume` と、置き換えを断る指定 (`--no-overwrite`・`--no-replace`) の組を断る (`validateResumeKeepsReplacement`。`-r` の有無を問わない。exit 2)。`--resume --skip-existing` は断らない (DocC と 226 の help のとおり `--resume` が先に効く。サイズの違うファイルを置き換えることは `--resume` の help に書いた)。`get` の `--resume` の help を、1 ファイルは続きから・`-r` はサイズで飛ばして違えば取り直す、に書き直した。`put` の help の「--no-replace の指定に関わらず置き換える」と `--replace` の help の「--resume が先に効く」を、断る形に合わせて直した
   - テスト: `SMBCLIHelperTests.testGetAndPutRefuseResumeWithADestinationTheUserAskedToKeep` (get・put × 断る 4 組・通す 5 組)。get の `validate()` から呼び出しを外す変異で get の 4 行が赤、戻すと緑 (Linux container)
-- [ ] ライブラリで断るかの決定 (ユーザー判断。2026-12-11 の推奨は反証で崩れたので、ユーザーに伺う。下の「ライブラリの判断の反証」)
+- [x] ライブラリで断るかの決定 (2026-12-11): 案 2 を採った。ユーザーの指示は「fable に相談した上でおすすめで」で、fable (read-only) が案 2 を推した (下の「決定と実装」)
 
 ### ライブラリの判断の反証 (2026-12-11、opus の read-only サブエージェント 1 体)
 
@@ -74,5 +74,36 @@ P1 は無し。P2 2 件を反映した: download の側の DocC にも同じ文�
 1. 再帰の 2 つだけで断る (atomic の正規化の後)。1 ファイルの入口は今のまま
 2. 再帰の 2 つで `overwrite` を守る (`resume ? true :` を外す)。サイズの違うファイルは `overwrite: false` なら失敗、`skipExisting` なら飛ばす。新しい error は足さない
 3. 断らない。今の挙動を組み合わせの表のテストで固定し、DocC はそのまま
-- [ ] 組み合わせの表のテスト
+- [x] 組み合わせのテスト (2026-12-11): 1 本の表ではなく、組ごとのテストにした (下の「決定と実装」)
 - 2026-12-06: 226 は done (CLI の `get`・`put`・`cp`・`mv` に `--replace` / `--no-replace`、ライブラリの rename は `overwrite:`)。`--resume` が `--no-replace` より先に効く組み合わせの扱いはこの issue で継続
+
+### 決定と実装 (2026-12-11)
+
+fable に 3 案を読ませた答え: 案 2。理由は、`resume: true, overwrite: false` に「同じサイズは飛ばし、無いものは送り、違うものは守る」という他に無い意味が付くこと、
+1 ファイルの upload の扱い (この組は安全で意味がある) と揃うこと、新しい error も atomic の正規化との順序も要らず dryRun が計画を出し続けること、
+壊れる向きが安全側 (上書きの代わりに失敗) であること。案 3 は罠を残す。fable が挙げた落とし穴 (upload が全部書いてから rename で失敗する・
+`skipExisting` が `!resume` で門をかけられていて、式を外すだけでは飛ばさない・既存のテストが古い挙動を確かめている) は全部実装で潰した。
+
+実装 (`SMBClientAPI.swift`):
+- `downloadDirectoryRecursive`: `overwrite: resume ? true : overwrite` を `overwrite` に。`skipExisting` の判定を `skipExisting && (!resume || (!overwrite && !entry.isDirectory)) && 在る` に (resume では既にある directory には入る)
+- `uploadDirectoryRecursive`: 同じ式を `overwrite` に。サイズの照合を 3 値 (`RemoteResumeTarget`: 無い・同じ・違う) にし、違って `overwrite: false` なら転送の前に `SMBError.nameCollision` (operation `resume upload size check`) を投げる。
+  `skipExisting` なら catch が飛ばす。dryRun で `skipExisting` が無いときは、resume の無いときと同じく upload を計画する。catch の条件は `skipExisting && !(resume && overwrite)`
+- `overwrite: true` (省略時) の挙動は変えていない。DocC (再帰の 6 つと facade の 4 つ)・facade の「Existing destinations」の段落・CLI の `validateResumeKeepsReplacement` のコメント・`docs/api-stability.md` の Breaking changes を直した
+
+テスト (`SMBDirectoryTransferTests`。古い挙動を確かめていた upload の resume のテストは `overwrite: true` に書き換えた):
+- download: `overwrite: false` でサイズの違うファイルを残し失敗に数え、無いファイルは落とす / `skipExisting` で飛ばす / `overwrite: true` と `skipExisting` では置き換える / 既にある directory に入る
+- upload: `overwrite: false` でサイズの違うファイルを照合だけで断り、無いファイルは `ReplaceIfExists` 0 の rename で上げる / `skipExisting` で飛ばす / dryRun は upload を計画する
+- E2E `SMBeeE2ETests.testAuthenticatedWriteOperations`: 実サーバで、サイズの違う remote のファイルが残り、error が nameCollision で、一時ファイルが残らないこと
+- 変異 (どれも Linux container で狙ったテストが赤、戻して緑): download の `resume ? true :` を戻す / upload の式を戻して照合の断りを外す / 照合の断りだけ外す / download の `skipExisting` の判定を `!resume && skipExisting` に戻す /
+  upload の catch を `skipExisting && !resume` に戻す / 判定から `!overwrite` を外す / `!entry.isDirectory` を外す / dryRun の条件を外す。upload の式と断りを戻す変異は E2E (smb302) でも赤
+- 検証: Linux の全体 1272 本 0 failures、E2E smb302-encrypted-required と smb311-signing-required が通る、`make lint` 0 件、macOS の `swift build` rc=0
+
+反証レビュー (opus の read-only サブエージェント、2 周):
+- 1 周目 (P1 無し): P2 facade の段落が `resume + skipExisting + overwrite: true` で偽、優先の文が消えた → 直した / P2 `overwrite: true` の不変と directory に入ることを固めるテストが無い → 足した /
+  P3 dryRun の向きの不一致 → upload を download に揃えた / P3 合成した error がサーバの CREATE の応答に見える → operation を変えた / P3 何も検査しない WRITE の assert・弱い E2E・無いファイルの upload が無い → 直した
+- 2 周目 (P1・P2 無し): P3 の残りの飾りの assert・facade の「`skipExisting` は既にあるものを飛ばす」が resume の directory に当たらない・upload の「データを送る前」が照合の後に現れたファイルには当たらない・長い行 → 直した
+- 記録だけにしたもの (2 周目の P3):
+  - remote が directory で local がファイルのとき、`overwrite: false` の失敗の operation が「resume upload size check」と出て、型の食い違いとは書かない。挙動は正しく (`skipExisting` なら download と同じく飛ばす)、診断の文だけの問題
+  - download で `resume + skipExisting + overwrite: false` のとき、include で外れるファイルが既にあると `.skip` を報告する。resume の無い `skipExisting` と同じ順序 (判定が include の前) で、新しい食い違いではない
+  - download の dryRun は、`overwrite: false` で既にあるファイルを (resume の有無に関わらず) `.download` と計画し、本番では失敗する。前からの挙動で、この issue では変えない
+

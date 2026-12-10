@@ -19,7 +19,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
         ]
         XCTAssertEqual(try SMB2ValidateNegotiateInfo.encodeInput(snapshot: snapshot), expectedInput)
 
-        let negotiate = try SMBNegotiateCodec.encodeRequest(snapshot: snapshot, messageId: 9)
+        let negotiate = try SMBNegotiateCodec.encodeRequest(snapshot: snapshot, messageId: 9, salt: Array(repeating: 0xaa, count: 32))
         XCTAssertEqual(Array(negotiate[72..<76]), [0x40, 0x00, 0x00, 0x00])
         XCTAssertEqual(Array(negotiate[76..<92]), Array(repeating: 0, count: 16))
         XCTAssertEqual(Array(negotiate[68..<70]), [0x01, 0x00])
@@ -544,6 +544,52 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
     }
 
     /// NEGOTIATE request: DialectCount at body offset 2, Dialects at body offset 36.
+    func testEachConnectSendsAFreshNonZeroPreauthSalt() async throws {
+        var salts: [[UInt8]] = []
+        for _ in 0..<2 {
+            let transport = InMemoryTransport(inbound: try frame([
+                negotiateResponse(dialect: SMBNegotiateConstants.dialect300, securityMode: SMBNegotiateConstants.signingEnabled)
+            ]))
+            let session = SMBSession(
+                host: "server",
+                port: 445,
+                credential: SMBCredential(username: "user", password: "pass"),
+                transport: transport
+            )
+            // The script ends after NEGOTIATE, so SESSION_SETUP fails on the transport.
+            _ = try? await session.connect()
+            await session.closeTransport(cause: "unit_test")
+            let negotiate = try XCTUnwrap(try SMBTestWire.unframed(transport.outbound).first)
+            salts.append(try preauthSalt(in: negotiate))
+        }
+
+        XCTAssertEqual(salts.map(\.count), [32, 32])
+        XCTAssertFalse(salts.contains(Array(repeating: 0, count: 32)))
+        XCTAssertNotEqual(salts[0], salts[1])
+    }
+
+    private func preauthSalt(in negotiate: [UInt8]) throws -> [UInt8] {
+        guard negotiate.count >= 98 else { throw SMBCodecError.truncated }
+        var offset = Int(readUInt32LE(negotiate, at: 92))
+        for _ in 0..<Int(readUInt16LE(negotiate, at: 96)) {
+            guard offset + 8 <= negotiate.count else { throw SMBCodecError.truncated }
+            let type = readUInt16LE(negotiate, at: offset)
+            let dataLength = Int(readUInt16LE(negotiate, at: offset + 2))
+            let data = offset + 8
+            guard data + dataLength <= negotiate.count else { throw SMBCodecError.truncated }
+            if type == SMBNegotiateConstants.preauthContext {
+                guard dataLength >= 4 else { throw SMBCodecError.truncated }
+                let hashCount = Int(readUInt16LE(negotiate, at: data))
+                let saltLength = Int(readUInt16LE(negotiate, at: data + 2))
+                let saltStart = data + 4 + 2 * hashCount
+                guard saltStart + saltLength <= data + dataLength else { throw SMBCodecError.truncated }
+                return Array(negotiate[saltStart..<saltStart + saltLength])
+            }
+            offset = (data + dataLength + 7) & ~7
+        }
+        throw SMBCodecError.invalidValue("NEGOTIATE request has no preauth integrity context")
+    }
+
     private func offeredDialects(in negotiate: [UInt8]) -> [UInt16] {
         let count = Int(negotiate[66]) | Int(negotiate[67]) << 8
         return (0..<count).map { UInt16(negotiate[100 + 2 * $0]) | UInt16(negotiate[101 + 2 * $0]) << 8 }

@@ -115,8 +115,8 @@ enum NTLM {
         negotiateMessage: [UInt8]? = nil,
         challengeMessage: [UInt8]? = nil,
         timestamp: UInt64 = currentNTTime(),
-        clientChallenge: [UInt8] = randomBytes(count: 8),
-        exportedSessionKey: [UInt8] = randomBytes(count: 16)
+        clientChallenge: [UInt8] = SMBRandom.bytes(count: 8),
+        exportedSessionKey: [UInt8] = SMBRandom.bytes(count: 16)
     ) throws -> (message: [UInt8], sessionBaseKey: [UInt8], exportedSessionKey: [UInt8]) {
         if credential.isAnonymous {
             return try makeAnonymousType3(challenge: challenge)
@@ -439,9 +439,6 @@ enum NTLM {
         UInt64((Date().timeIntervalSince1970 + 11_644_473_600) * 10_000_000)
     }
 
-    private static func randomBytes(count: Int) -> [UInt8] {
-        (0..<count).map { _ in UInt8.random(in: UInt8.min...UInt8.max) }
-    }
 }
 
 enum RC4 {

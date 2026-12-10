@@ -663,7 +663,7 @@ actor SMBSession {
         let negotiate = try SMBNegotiateCodec.encodeRequest(
             snapshot: requestSnapshot,
             messageId: nextMessageId(),
-            salt: Array(repeating: 0, count: 32)
+            salt: SMBNegotiateCodec.makePreauthSalt()
         )
         var preauthMessages: [[UInt8]] = []
         debugDump("NEGOTIATE request", negotiate)

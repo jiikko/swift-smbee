@@ -37,7 +37,7 @@ public enum SMBProbe {
             throw SMBTransportError.normalizingConnectError(error)
         }
 
-        let request = try SMBNegotiateCodec.encodeRequest(clientGuid: UUID())
+        let request = try SMBNegotiateCodec.encodeRequest(clientGuid: UUID(), salt: SMBNegotiateCodec.makePreauthSalt())
         if ProcessInfo.processInfo.environment["SMBEE_DEBUG"] == "1" {
             let traceWire = ProcessInfo.processInfo.environment["SMBEE_TRACE_WIRE"] == "1"
             FileHandle.standardError.write(

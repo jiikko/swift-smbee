@@ -161,10 +161,16 @@ public enum SMBNegotiateCodec {
         authenticatedDialects.contains(dialect)
     }
 
+    /// MS-SMB2 3.2.4.2.2.2: the salt SHOULD be generated "for this request" by a CSPRNG, so draw a new one
+    /// for every NEGOTIATE, reconnects included. 32 bytes matches Windows (footnote <134>).
+    static func makePreauthSalt() -> [UInt8] {
+        SMBRandom.bytes(count: 32)
+    }
+
     public static func encodeRequest(
         clientGuid: UUID,
         messageId: UInt64 = 0,
-        salt: [UInt8] = Array(repeating: 0, count: 32),
+        salt: [UInt8],
         offeredDialects: [UInt16] = probeDialects
     ) throws -> [UInt8] {
         let snapshot = try SMBNegotiateRequestSnapshot(
@@ -179,7 +185,7 @@ public enum SMBNegotiateCodec {
     static func encodeRequest(
         snapshot: SMBNegotiateRequestSnapshot,
         messageId: UInt64 = 0,
-        salt: [UInt8] = Array(repeating: 0, count: 32)
+        salt: [UInt8]
     ) throws -> [UInt8] {
         let contexts = try encodeNegotiateContexts(salt: salt)
         let header = try SMB2Header(command: SMBNegotiateConstants.commandNegotiate, messageId: messageId).encode()

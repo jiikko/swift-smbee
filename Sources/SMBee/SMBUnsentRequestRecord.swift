@@ -88,31 +88,11 @@ struct SMBRequestRecordSnapshot: Sendable {
 final class SMBRetirementReceiptCompletion: @unchecked Sendable {
     private let lock = NSLock()
     private var completed = false
-    private var waiters: [CheckedContinuation<Void, Never>] = []
 
     var isComplete: Bool { lock.withLock { completed } }
 
-    func wait() async {
-        await withCheckedContinuation { continuation in
-            let alreadyCompleted = lock.withLock { () -> Bool in
-                if completed { return true }
-                waiters.append(continuation)
-                return false
-            }
-            if alreadyCompleted {
-                continuation.resume()
-            }
-        }
-    }
-
     func complete() {
-        let parked = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
-            guard !completed else { return [] }
-            completed = true
-            defer { waiters.removeAll() }
-            return waiters
-        }
-        parked.forEach { $0.resume() }
+        lock.withLock { completed = true }
     }
 }
 

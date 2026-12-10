@@ -63,6 +63,17 @@ main が overload を数え直して本文の全体を書き直した。数え�
 ## 進捗
 
 - [x] 表を埋める (2026-12-04)
-- [ ] 公開 API の足し方を決める (対応方針 2・3)
-- [ ] 実装とテスト
-- [ ] docs/api-stability.md
+- [x] 公開 API の足し方を決める (対応方針 2・3)。2026-12-11: docs/api-stability.md の既存の足し方に合わせた。credential の overload は `operationTimeout: Duration? = nil` を `timeout` の後ろに、
+  provider は `operationTimeout` を必須にした overload を別に足す (引数の並びは既存の download・withReadStream と同じく `makeTransport` の前)。facade の `copy` にも足した (credential・provider の両方)
+- [x] 実装とテスト (2026-12-11、commit「api: SMBClient の upload・delete・copy・ディレクトリの 3 操作にも operationTimeout を足す (issue 128)」と、その反証レビューの指摘を直した次の commit)
+  - `SMBClient`: credential の overload 8 本 (upload の data・fileURL・localFile、delete、copy、downloadDirectory、uploadDirectory、copyDirectory) が本体を `SMBOperationDeadline.run` で包む。provider の期限つきの overload を 9 本 (read を含む) 足した
+  - `SMBee`: credential の overload は期限を `SMBClient` へ渡すだけ。provider の overload は資格情報の解決を含めるため、今のまま自分で包む (copy の provider だけは `SMBClient` の新しい overload に渡す)
+  - テスト `SMBClientOperationTimeoutTests`: 9 操作 × 4 つの入口 (`SMBClient` の credential・provider、`SMBee` の credential・provider) に、台本の後は応答しない transport を当てて timedOut を確かめる。
+    期限の sleeper は transport が止まるのを待つので壁時計に依らない。provider の入口は、資格情報の解決が終わらないときも timedOut になることを別に確かめる。期限を無視する入口は hang guard (10 秒) で落ちる
+  - 変異 (Linux で red): `SMBClient.delete` の credential が期限を当てない / provider の `SMBClient.copy` が期限を当てない / `SMBee.delete` が期限を渡さない /
+    `SMBee.upload(localFile:)` が期限を渡さない / `SMBee.copy` の provider が期限を渡さない / provider の `SMBClient.delete` が資格情報の解決だけを期限で包む。Linux の全体は 1239 本・0 failures
+  - 対応方針 4 (`perFileTimeout` と `operationTimeout` の関係): facade の期限を `SMBClient` に移しただけで、包む範囲は前と同じ (反証レビューが確かめた)。両方を渡したときの先後を写すテストは足していない
+  - 反証レビュー (opus 1 体): P1 なし。採った指摘: facade の素通しの入口 (upload の fileURL・localFile、copy) を落としても気づくテストが無い (P2) → 4 つの入口の表に広げた /
+    provider のテストが資格情報の解決しか見ていない (P3) → 応答しないサーバの表に provider の入口も入れた / 引数の並びが download と違う (P3) → 揃えた。
+    受け入れた指摘: credential の overload の引数を足したので、引数のラベルを全部書いた関数の参照 (`SMBClient.copy(host:port:...:makeTransport:)`) はコンパイルできなくなる (repo の中には 0 件)。docs/api-stability.md の credential の overload の足し方 (省略できる引数を足す) と同じ扱い
+- [x] docs/api-stability.md (期限を持つ操作の一覧と、`SMBClient` の overload が `makeTransport` も取ること)。README の同じ段落も直した

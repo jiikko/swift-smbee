@@ -957,8 +957,8 @@ public enum SMBClient {
         path: String,
         range: SMBReadRange? = nil,
         credentialProvider: @escaping SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
-        operationTimeout: Duration?
+        operationTimeout: Duration?,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() }
     ) async throws -> [UInt8] {
         try await SMBOperationDeadline.run(timeout: operationTimeout) {
             try await read(
@@ -1688,8 +1688,8 @@ public enum SMBClient {
         exclude: [String] = [],
         perFileTimeout: Duration? = nil,
         credentialProvider: @escaping SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
         operationTimeout: Duration?,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
         onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
@@ -1928,8 +1928,8 @@ public enum SMBClient {
         resume: Bool = false,
         atomicReplace: Bool = false,
         credentialProvider: @escaping SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
         operationTimeout: Duration?,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
         try await SMBOperationDeadline.run(timeout: operationTimeout) {
@@ -1983,8 +1983,8 @@ public enum SMBClient {
         overwrite: Bool = true,
         atomicReplace: Bool = false,
         credentialProvider: @escaping SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
-        operationTimeout: Duration?
+        operationTimeout: Duration?,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() }
     ) async throws {
         try await SMBOperationDeadline.run(timeout: operationTimeout) {
             try await upload(
@@ -2293,8 +2293,8 @@ public enum SMBClient {
         exclude: [String] = [],
         perFileTimeout: Duration? = nil,
         credentialProvider: @escaping SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
         operationTimeout: Duration?,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
         onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
@@ -2398,8 +2398,8 @@ public enum SMBClient {
         resume: Bool = false,
         atomicReplace: Bool = false,
         credentialProvider: @escaping SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
         operationTimeout: Duration?,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
         try await SMBOperationDeadline.run(timeout: operationTimeout) {
@@ -2481,8 +2481,8 @@ public enum SMBClient {
         overwrite: Bool = false,
         atomicReplace: Bool = false,
         credentialProvider: @escaping SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
-        operationTimeout: Duration?
+        operationTimeout: Duration?,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() }
     ) async throws {
         try await SMBOperationDeadline.run(timeout: operationTimeout) {
             try await copy(
@@ -2603,8 +2603,8 @@ public enum SMBClient {
         exclude: [String] = [],
         perFileTimeout: Duration? = nil,
         credentialProvider: @escaping SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
         operationTimeout: Duration?,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
         onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil
     ) async throws {
         try await SMBOperationDeadline.run(timeout: operationTimeout) {
@@ -2874,8 +2874,8 @@ public enum SMBClient {
         continueOnError: Bool = false,
         dryRun: Bool = false,
         credentialProvider: @escaping SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
         operationTimeout: Duration?,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
         onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil
     ) async throws {
         try await SMBOperationDeadline.run(timeout: operationTimeout) {

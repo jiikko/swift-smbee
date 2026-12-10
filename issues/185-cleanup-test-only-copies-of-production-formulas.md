@@ -1,7 +1,7 @@
 # 185 cleanup: 本番が呼ばない式の写し (nextWriteRange・ntProofStr・balanceAfterSending) をテストが検査している
 
 起票日: 2026-12-05
-関連: [143](143-test-credit-payload-capacity-rule-copied-test-only-helper.md), [135](done/135-cleanup-unsent-request-record-actor-used-only-by-tests.md), [186](186-chore-dead-code-audit-low-findings-and-rejections.md)
+関連: [143](done/143-test-credit-payload-capacity-rule-copied-test-only-helper.md), [135](done/135-cleanup-unsent-request-record-actor-used-only-by-tests.md), [186](186-chore-dead-code-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -29,6 +29,8 @@
 - `ntProofStr`: **`makeType3` の式を `NTLM.ntProofStr` の呼び出しに置き換える** (写しを 1 つにする)。3 つの中で一番小さい
 - `nextWriteRange`: 143 と同じ作業で、本番の loop (`writeChunk` と transfer window の driver のどちらか。先に決める) に呼ばせて 1 本にするか、関数とテストを消して本番の経路のテスト (`InMemoryTransport` で WRITE の offset と長さの列を見る) に替える。
   本番は reservation の上限でも切るので、そのまま呼ばせられるかは 143 の方針と合わせて決める
+  → 143 (2026-12-11) は credit から payload の上限を求める式を `SMB2Credit.payloadCapacity(credits:)` に寄せ、0 credit の扱いは呼び出し側に残した。`nextWriteRange` には触れていない。
+  本番の write の上限を 2 倍にする変異は `SMBWritePipelineTests`・`SMBSessionReadWriteDemuxTests` が捕まえた (143 の結果の表)。消す案を取るときの「残るテストが赤くなるか」の材料になる
 - `balanceAfterSending`: 関数と 2 行の assert を消す (対の `balanceAfterReceiving` は本番が使うので残す)
 
 消す・置き換える前に、本番の式を壊す変異を当て、残るテストが赤くなるかを確かめる (赤くならないなら、本番の経路のテストを先に足す)。

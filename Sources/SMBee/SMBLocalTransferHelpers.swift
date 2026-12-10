@@ -486,22 +486,6 @@ enum SMBTransferLimits {
         let usableNegotiatedLimit = max(0, Int(clamping: negotiatedLimit) - transformOverhead)
         return max(1, min(localLimit, usableNegotiatedLimit))
     }
-
-    static func creditWindowChunkSize(
-        localLimit: Int,
-        negotiatedLimit: UInt32,
-        transformOverhead: Int = 0,
-        availableCredits: UInt32
-    ) -> Int {
-        let negotiated = negotiatedChunkSize(
-            localLimit: localLimit,
-            negotiatedLimit: negotiatedLimit,
-            transformOverhead: transformOverhead
-        )
-        let usableCredits = max(1, availableCredits)
-        let creditLimit = UInt64(usableCredits) * UInt64(SMB2Credit.unitSize)
-        return max(1, min(negotiated, Int(min(creditLimit, UInt64(Int.max)))))
-    }
 }
 
 enum SMBChunkedTransfer {

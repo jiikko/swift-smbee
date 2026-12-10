@@ -188,31 +188,6 @@ final class SMBCreditWindowTests: SMBeeTestCase, SMBeeTestHelpers {
             ),
             1
         )
-        XCTAssertEqual(
-            SMBTransferLimits.creditWindowChunkSize(
-                localLimit: 512 * 1024,
-                negotiatedLimit: 1_048_576,
-                availableCredits: 2
-            ),
-            128 * 1024
-        )
-        XCTAssertEqual(
-            SMBTransferLimits.creditWindowChunkSize(
-                localLimit: 512 * 1024,
-                negotiatedLimit: 1_048_576,
-                transformOverhead: SMB3TransformHeader.encodedSize,
-                availableCredits: 1
-            ),
-            64 * 1024
-        )
-        XCTAssertEqual(
-            SMBTransferLimits.creditWindowChunkSize(
-                localLimit: 512 * 1024,
-                negotiatedLimit: 1_048_576,
-                availableCredits: 0
-            ),
-            64 * 1024
-        )
     }
 
     func testCreditRequestGrowsWindowTowardTarget() {
@@ -222,22 +197,10 @@ final class SMBCreditWindowTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(SMB2Credit.creditRequest(balance: 1, charge: 16, target: 256), 255)
     }
 
-    func testCreditWindowChunkSizeExpandsWithGrantedCredits() {
-        XCTAssertEqual(
-            SMBTransferLimits.creditWindowChunkSize(
-                localLimit: 1_048_576,
-                negotiatedLimit: 1_048_576,
-                availableCredits: 1
-            ),
-            64 * 1024
-        )
-        XCTAssertEqual(
-            SMBTransferLimits.creditWindowChunkSize(
-                localLimit: 1_048_576,
-                negotiatedLimit: 1_048_576,
-                availableCredits: 16
-            ),
-            1_048_576
-        )
+    func testPayloadCapacityIsOneCreditUnitPerCreditWithoutOverflow() {
+        XCTAssertEqual(SMB2Credit.payloadCapacity(credits: 0), 0)
+        XCTAssertEqual(SMB2Credit.payloadCapacity(credits: 1), 64 * 1024)
+        XCTAssertEqual(SMB2Credit.payloadCapacity(credits: 16), 1_048_576)
+        XCTAssertEqual(SMB2Credit.payloadCapacity(credits: UInt32.max), UInt64(UInt32.max) * 65_536)
     }
 }

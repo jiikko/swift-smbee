@@ -37,7 +37,7 @@ test-cleanup 監査 (2026-12-05。forge Minimum+。swift-language-expert・archi
 3 体とも新しい発見に数えず、同じ番号に行き着いた。該当のテストは、各 issue を直すときに、本番の式を壊す変異を当てて残るテストが赤になることを見てから消す。
 
 - [135](135-cleanup-unsent-request-record-actor-used-only-by-tests.md) (`SMBUnsentRequestRecord`)
-- [143](../143-test-credit-payload-capacity-rule-copied-test-only-helper.md) (`creditWindowChunkSize`)
+- [143](143-test-credit-payload-capacity-rule-copied-test-only-helper.md) (`creditWindowChunkSize`)
 - [152](../152-refactor-facade-lease-procedure-assembled-by-callers.md) (`bestEffortTreeDisconnect`)
 - [182](../182-test-receive-dispatch-tests-bypass-production-frame-path.md) (`dispatchReceivedPacket`)
 - [185](../185-cleanup-test-only-copies-of-production-formulas.md) (`nextWriteRange`・`ntProofStr`・`balanceAfterSending`)

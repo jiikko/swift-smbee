@@ -1,7 +1,7 @@
 # 182 test: 受信の確定を見るテストが、本番の processRawFrame と手順の違う dispatchReceivedPacket を通っている
 
 起票日: 2026-12-05
-関連: [121](121-refactor-smbsession-state-collaborators.md), [135](done/135-cleanup-unsent-request-record-actor-used-only-by-tests.md), [143](143-test-credit-payload-capacity-rule-copied-test-only-helper.md), [186](186-chore-dead-code-audit-low-findings-and-rejections.md)
+関連: [121](121-refactor-smbsession-state-collaborators.md), [135](done/135-cleanup-unsent-request-record-actor-used-only-by-tests.md), [143](done/143-test-credit-payload-capacity-rule-copied-test-only-helper.md), [186](186-chore-dead-code-audit-low-findings-and-rejections.md)
 
 ## 概要
 

@@ -176,6 +176,11 @@ public struct SMB2Header: Equatable, Sendable {
 
 enum SMB2Credit {
     static let unitSize = 65_536
+
+    /// The largest payload that `credits` credits pay for. Callers decide what zero credits mean.
+    static func payloadCapacity(credits: UInt32) -> UInt64 {
+        UInt64(credits) * UInt64(unitSize)
+    }
     // 256 credits permits approximately 16 MiB of outstanding read capacity while
     // remaining comfortably below typical per-connection server limits.
     static let targetWindowCredits: UInt32 = 256

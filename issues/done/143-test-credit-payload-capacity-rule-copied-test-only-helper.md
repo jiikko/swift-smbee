@@ -1,7 +1,7 @@
 # 143 test: credit 数を payload の上限に変える規則が本番に複数あり、テストだけが呼ぶ写し (creditWindowChunkSize) を SMBCreditWindowTests が検査している
 
 起票日: 2026-12-05
-関連: [121](121-refactor-smbsession-state-collaborators.md), [135](done/135-cleanup-unsent-request-record-actor-used-only-by-tests.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md)
+関連: [121](../121-refactor-smbsession-state-collaborators.md), [135](135-cleanup-unsent-request-record-actor-used-only-by-tests.md), [146](../146-chore-duplication-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -29,5 +29,21 @@
 
 ## 進捗
 
-- [ ] 本番の 4 か所を 1 つずつ壊して、`SMBTransferM4Tests` が落ちるかを見る
-- [ ] 寄せる・テストを向け直す
+- [x] 本番の 4 か所を 1 つずつ壊して、落ちるテストを見た (下の結果。`SMBTransferM4Tests` ではなく別の suite が捕まえた)
+- [x] 寄せる: `SMB2Credit.payloadCapacity(credits:)` を置き、4 か所がこれを呼ぶ。credit が 0 のときの扱い (`max(1, …)`・write の分岐) は呼び出し側に残した
+- [x] テストを向け直す: `creditWindowChunkSize` と、それを検査していた 5 つの assert を消し、`payloadCapacity` を直接見るテスト (`testPayloadCapacityIsOneCreditUnitPerCreditWithoutOverflow`) を置いた
+
+## 結果 (2026-12-11)
+
+変異 (4 か所を 1 つずつ、credit の数を 2 倍にする形で壊し、Linux の全体を回した。壊す前は 1231 本・0 failures):
+
+| 箇所 | 落ちたテスト |
+|---|---|
+| `SMBPreReservedCredit.payloadLimit` | 24 本 (`SMBClientSessionTests.testClientSessionPrefixStreamAcceptsExactlyThePrefixLimit` ほか) |
+| `creditCappedLength` (QUERY_DIRECTORY の出力の上限) | `SMBClientSessionTests.testClientSessionReusesConnectedTreeForMultipleOperations` が hang し、watchdog (120 秒) で止まった |
+| write の準備の `balance` の上限 | 3 本 (`SMBClientSessionTests.testClientSessionAsyncSupplierUploadUsesCreditAwareSizesAndWritesSupplierBytes`・`SMBWritePipelineTests.testCreditGrantBetweenBalanceReadAndRevisionSnapshotDoesNotLoseWakeup` ほか) |
+| write の準備の `reserved.charge` の上限 | 5 本 (`SMBSessionReadWriteDemuxTests.testSessionWriteWithOneCreditSplitsMultiCreditPayload`・`SMBWritePipelineTests.testSingleCreditWritesKeepSerialLengthsAndMessageIds` ほか) |
+
+- 足したテストは、`payloadCapacity` を `max(1, credits)` にする変異で落ちた (0 credit が 65536 になる)
+- 消した 5 つの assert (`creditWindowChunkSize` の 2・1・0 credit と、1・16 credit) が守っていたのは本番が呼ばない写しで、本番の 4 か所は上のとおり別のテストが捕まえる。失ったカバレッジは無い
+- macOS の build・`make lint`・Linux の全体 (1231 本・0 failures) が通った。式は同じ値を返すので smoke は回していない。write の hot path なので、Performance の gate は push の後の CI で見る

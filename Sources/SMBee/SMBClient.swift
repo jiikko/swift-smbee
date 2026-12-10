@@ -36,7 +36,7 @@ private final class SMBPreReservedCredit: @unchecked Sendable {
     }
 
     var payloadLimit: UInt64 {
-        UInt64(charge) * UInt64(SMB2Credit.unitSize)
+        SMB2Credit.payloadCapacity(credits: UInt32(charge))
     }
 
     /// Claims the reservation and returns unused credits, if the payload is shorter than
@@ -8266,7 +8266,7 @@ actor SMBSession {
 
     private func creditCappedLength(_ requested: UInt32) async -> UInt32 {
         let balance = await creditWindow.balance
-        let cap = min(UInt64(max(1, balance)) * UInt64(SMB2Credit.unitSize), UInt64(UInt32.max))
+        let cap = min(SMB2Credit.payloadCapacity(credits: max(1, balance)), UInt64(UInt32.max))
         return min(requested, UInt32(cap))
     }
 
@@ -9463,7 +9463,7 @@ extension SMBSession {
                         }
                     } else {
                         let creditLimit = min(
-                            UInt64(balance) * UInt64(SMB2Credit.unitSize),
+                            SMB2Credit.payloadCapacity(credits: balance),
                             UInt64(UInt32.max)
                         )
                         let length = Int(min(UInt64(candidateLength), creditLimit))
@@ -9645,7 +9645,7 @@ extension SMBSession {
 
         let requestLength = min(
             maximumLength,
-            Int(clamping: UInt64(reserved.charge) * UInt64(SMB2Credit.unitSize))
+            Int(clamping: SMB2Credit.payloadCapacity(credits: UInt32(reserved.charge)))
         )
         let requestData = Array(sourceBuffer[sourceIndex..<(sourceIndex + requestLength)])
         let creditReservation = SMBPreReservedCredit(

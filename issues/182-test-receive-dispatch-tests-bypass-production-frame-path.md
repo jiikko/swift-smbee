@@ -53,5 +53,26 @@
 ## 進捗
 
 - [x] 意図の確認 (c4d354e で写しになった。意図した記録は無い)
-- [ ] 変異で今の検知の範囲を控える
-- [ ] 方針を決めて寄せる
+- [x] 変異で今の検知の範囲を控える (2026-12-11。下の「結果」)
+- [x] 方針を決めて寄せる (2026-12-11): 方針 1
+
+## 結果 (2026-12-11)
+
+寄せる前の検知の範囲 (Linux の全体、`processRawFrame` に変異):
+- `recordCreditGrants` を外す: credit が戻らず全体のテストが途中で止まる (stack を出して rc=1)。credit の段は検知されている
+- `deferReadPayloadDecode` を `false` にする: 全体が緑。READ の payload を actor の上でその場で decode するか後で driver の側で decode するか (`completeReadTransferRequest` の `.pendingReadDecode`) が変わるだけで、
+  呼び出し元が受け取る bytes は同じなので、結果を見るテストでは区別できない。違いは速さで、性能の CI の範囲。受け入れ条件の「この変異で赤」は満たせないと判断し、テストは足していない
+
+変えたもの (方針 1): 確定 (validate → commit (`deferReadPayloadDecode: true`) → `recordCreditGrants` → barriers) を `SMBSession.commitReceivedFrame` に寄せ、`processRawFrame` と
+`dispatchReceivedPacketForTesting` (2 つ)・`dispatchReceivedPacketThenCancelForTesting` から呼ぶ。テストだけが使っていた `dispatchReceivedPacket` は消した。テスト用の入口の名前は変えていない (呼び出し 8 か所はそのまま)。
+
+確定の直後に取り消す窓: `closeCreatedHandle` の後に `Task.checkCancellation()` を足す変異で、`testCleanupCallerCancellationAfterResponseDispatchKeepsSuccessfulResult` は寄せる前も後も 3/3 赤 (同じ assert)。
+検証: Linux の全体 1272 本 0 failures、E2E smb302・smb311 は 27 本で失敗 0、`make lint` 0 件、macOS の `swift build` rc=0。
+
+反証レビュー (opus、P1・P2 無し):
+- `processRawFrame` の本番の手順・await の位置・generation・throw は旧実装と同じ
+- P3 doc comment が不正確 (packet は平文) → 直した
+- P3 記録だけ: テスト用の入口が `recordCreditGrants` を通るようになり、上の取り消しのテストでは、credit の ack (`acknowledgeFinalCreditGrant`) が記録を回収した後に cancel が届く。
+  寄せる前は ack の残った記録がある間に cancel が届いていた。本番では caller の解放から ack までの間に credit window の待ちが入りうるので、「ack の残った記録がある間の取り消し」は本番で起きうるが、それを見るテストは今は無い
+  (本番の手順に揃えた結果なので受け入れた。その窓を足すなら、`recordCreditGrants` の前で止める差し込み口が要る)
+

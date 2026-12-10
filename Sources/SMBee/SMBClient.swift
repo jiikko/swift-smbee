@@ -3134,7 +3134,8 @@ actor SMBSession {
     }
 
     func dispatchReceivedPacketForTesting(_ packet: [UInt8], generation: UInt64) async throws {
-        try await dispatchReceivedPacket(SMBReceivedFrame(
+        guard isGenerationActive(generation) else { return }
+        try await commitReceivedFrame(SMBReceivedFrame(
             bytes: packet,
             transformSessionId: 0,
             generation: generation
@@ -3149,11 +3150,7 @@ actor SMBSession {
         _ packet: [UInt8],
         cancel: @Sendable () -> Void
     ) async throws {
-        try await dispatchReceivedPacket(SMBReceivedFrame(
-            bytes: packet,
-            transformSessionId: 0,
-            generation: Self.initialWireGeneration
-        ))
+        try await dispatchReceivedPacketForTesting(packet)
         cancel()
     }
 
@@ -6363,18 +6360,11 @@ actor SMBSession {
             packet = body
             transformSessionId = 0
         }
-        let frame = SMBReceivedFrame(
+        try await commitReceivedFrame(SMBReceivedFrame(
             bytes: packet,
             transformSessionId: transformSessionId,
             generation: generation
-        )
-        let effects = try validateResponseFrame(frame)
-        try commitResponseEffects(effects, generation: generation, deferReadPayloadDecode: true)
-        // Correlation state, final acceptance time, and caller release are committed before
-        // this one credit-window hop. A delayed credit acknowledgement cannot move the final
-        // acceptance time or release an unvalidated slice.
-        await recordCreditGrants(effects, generation: generation)
-        await completeReadyOperationBarriers()
+        ))
         guard isGenerationActive(generation) else { return false }
         guard hasReaderEligibleResponseOutstanding else {
             // Commit the stop and lifecycle transition in this actor turn, with no await
@@ -7281,10 +7271,15 @@ actor SMBSession {
         }
     }
 
-    private func dispatchReceivedPacket(_ frame: SMBReceivedFrame) async throws {
-        guard isGenerationActive(frame.generation) else { return }
+    /// The testing entry points that feed a plaintext packet call this as well: a commit of their own would keep testing
+    /// the old steps after `processRawFrame` changes.
+    private func commitReceivedFrame(_ frame: SMBReceivedFrame) async throws {
         let effects = try validateResponseFrame(frame)
-        try commitResponseEffects(effects, generation: frame.generation)
+        try commitResponseEffects(effects, generation: frame.generation, deferReadPayloadDecode: true)
+        // Correlation state, final acceptance time, and caller release are committed before
+        // this one credit-window hop. A delayed credit acknowledgement cannot move the final
+        // acceptance time or release an unvalidated slice.
+        await recordCreditGrants(effects, generation: frame.generation)
         await completeReadyOperationBarriers()
     }
 

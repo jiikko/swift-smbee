@@ -38,4 +38,33 @@
 
 ## 進捗
 
-- [ ] 152 と同じ作業で入れる
+- [ ] 152 と同じ作業で入れる → 152 だけを入れ、153 は試して戻した (2026-12-10。下の「試したこと」)。152 の facade の登録の修正で、152 と重なったときの経路は閉じた
+
+## 試したこと (2026-12-10。入れずに戻した)
+
+152 と同じ作業で対応方針 1 を試し、Linux の全体のテストで影響を測った。152 だけを commit し、153 の変更は戻した。
+
+試した変更 (`Sources/SMBee/SMBClient.swift`):
+
+- 本番の 6 か所を `treeIdentityByTreeId[treeId] ?? ensureTreeIdentity(…)` から `treeIdentityByTreeId[treeId]` (無ければ nil) に替えた
+- `validateTreeAdmission` で、ledger に無い TreeId (`currentIdentity == nil`) を `treeUnavailable` で断った (今は素通りする)
+- 受付の検査から外す command の一覧が `treeIdentityForRequest` と `validateTreeAdmission` で 2 つあり、どちらも NEGOTIATE を持っていなかった。
+  1 つの関数 (`commandAddressesATree`: NEGOTIATE・SESSION_SETUP・TREE_CONNECT・ECHO・LOGOFF・CANCEL のとき false) に寄せた
+- TREE_CONNECT の中の VALIDATE_NEGOTIATE_INFO が新しい TreeId で送られ、登録の前だったので断られた。`registerTreeIdentity` を VALIDATE_NEGOTIATE_INFO の前へ動かした
+
+結果 (Linux。`swift test --skip SMBeeE2ETests`、ハングした 1 本を skip):
+
+- 31 本が落ち、`SMBClientSessionTests.testClientSessionCloseSendsTreeDisconnectAndLogoff` で `Index out of range` の crash (signal 5) が起きて run が止まった
+  (crash より後の suite は走っていないので、落ちる数はもっと多い)
+- 落ちたのは、TREE_CONNECT を経ずに生の TreeId で要求を出すテスト (`SMBAsyncResponseTests` 6・`SMBChangeNotifyTests` 2・`SMBClientCloseReconnectRaceTests` 18・
+  `SMBClientSessionTests` 5)。理由は `treeUnavailable(treeId: 13124, …)` か、それで要求が出ずに待ちが時間切れになったもの
+- `SMBClientCloseReconnectRaceTests.testCleanupSoftTimeoutKeepsRecordUntilClaimedGrantRefundCompletes` は hang の watchdog (120 秒) で止まる
+
+分かったこと: 本番の受付を締めると、テストが ledger に TreeId を入れる手段が要る。テストの多くは `ensureTreeIdentity` を明示して呼ばず、
+lookup の副作用で登録されることに頼っている (26 行の明示の呼び出しの外にもある)。
+
+次に入れるときの順:
+
+1. テスト用の登録の入口 (`registerTreeIdentityForTesting` か、fake の TREE_CONNECT を通す helper) を作り、落ちた suite をそれへ移す。本番は変えずに緑のまま入れる
+2. その後で本番の 6 か所と `validateTreeAdmission` を締める (上の変更。NEGOTIATE を含む一覧の寄せと、VALIDATE_NEGOTIATE_INFO の前の登録も一緒に)
+3. 退役した TreeId の要求が `treeUnavailable` で断られる回帰テストを置き、`?? ensureTreeIdentity` に戻す変異で赤を見る

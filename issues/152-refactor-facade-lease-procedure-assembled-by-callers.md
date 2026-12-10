@@ -83,6 +83,31 @@ main が確かめたのは `withOperationLease`、harness の `.registerFacade`�
 
 ## 進捗
 
-- [ ] harness のイベント列のテスト
-- [ ] 直し方を選んで直す
-- [ ] 記録の漏れと呼び出し側ごとの差の確認
+- [ ] harness のイベント列のテスト (未着手。harness は今も retire した owner の登録し直しを受け付ける)
+- [x] 直し方: 案 A を入れた (2026-12-10、commit「refactor: tree の facade の登録を SMBClientTreeSession.make の 1 回にし、close の後の登録し直しを lint で止める (issue 152)」)。
+  `SMBClientTreeSession.make(session:treeId:treeIdentity:parent:)` (async の factory。init は private) が 1 回だけ登録し、`prepareCloseIntentIfMatching`・
+  `closeReporting`・`withOperationLease` の 3 か所の登録し直しを消した。`withTree` の子も `make(parent:)` で作る
+- [ ] 案 B (harness が retire した owner の登録を断る) と案 C (範囲の API) は入れていない。親の facade (`SMBClientSession`) は reconnect の後の新しい
+  `SMBSession` に登録し直す必要があり、今も `registerFacade` を呼ぶ (親は retire されないので、今は穴に届かない。反証レビューの読み)
+- [ ] 記録の漏れと呼び出し側ごとの差の確認 (未着手)
+- [ ] 153 の「登録しない問い合わせ」: 試して戻した ([153](153-refactor-tree-identity-lazily-registered-on-lookup.md) の「試したこと」)
+
+### 検証 (2026-12-10)
+
+- テスト `SMBTreeFacadeRegistrationTests`: cleanup intent を用意できない close の後、facade の記録が 0。`prepareCloseIntentIfMatching` に登録し直しを戻す変異
+  (lint の regex を避けて local を通した形) で red。**3 か所のうちこのテストが捕まえるのはこの 1 か所だけ**: `withOperationLease` の登録は `isClosed` の検査の後なので close の後に届かず、
+  `closeReporting` の登録はその場で retire し直すので件数が 0 のまま。残りの 2 か所は lint だけが止める。テストの `stat` が `treeUnavailable` になる assert は
+  `isClosed` で断られるので、この変更の証拠にならない (commit message の「操作が断られる」は言い過ぎ)
+- lint: `no_tree_facade_reregistration` (SMBClientTreeSession.swift の `registerFacade(owner: facadeOwner)`) と、反証レビューの P2 を受けた
+  `no_child_facade_registration_outside_make` (ほかのファイルの `parent:` 付きの登録と `<値>.facadeOwner` の登録)。直接の形の変異は build の lint plugin で止まる。
+  withTree に前の 2 行を戻す変異で make lint が 2 件で落ちる。local に写してから渡す形と、別の helper を通す形は検出しない
+- Linux の全体のテスト (`--skip SMBeeE2ETests`): 1238 本・0 failures。make lint・make test-lint-rules・macOS の swift build は通る
+
+### 反証レビュー (opus 1 体、5 観点。2026-12-10)
+
+- P1 なし。生きている tree の受付が外れる経路は見つからなかった (`SMBClientTreeSession(` を作るのは `make` だけ、retire するのは `closeReporting` と
+  withTree の `closeChild` だけで、どちらも `isClosed = true` の後。reconnect は harness が `SMBSession` ごとで、子は `setupSession` を持ち続ける)
+- P2 (採った): lint の範囲 → 上の 2 本目の rule
+- P3 (採った): `beginClose` のコメントの「registerFacade とこの close の間」が古い → 直した
+- P3 (記録): テストが 3 か所のうち 1 か所しか見ない (上)。2 回目の `closeReporting` が retire の後に `closeFacade` へ届くと close の worker をもう 1 つ起こす
+  (`treeIdentity == nil` のときだけ。本番は identity を渡すので届かない。この変更の前から同じ)

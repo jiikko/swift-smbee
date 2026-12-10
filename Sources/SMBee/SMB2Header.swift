@@ -566,23 +566,6 @@ actor SMB2CreditWindow {
         return reservation.remainingBalance
     }
 
-    /// Atomically reserves up to `maximumCharge`, but wakes as soon as one credit is
-    /// available. Variable length READ/WRITE callers then size the packet to the exact
-    /// reservation. This avoids parking behind a stale multi-credit size estimate when a
-    /// server grants fewer credits than the prior request consumed.
-    func reserveUpTo(
-        maximumCharge: UInt16,
-        messageId: UInt64? = nil,
-        command: UInt16? = nil
-    ) async throws -> UInt16 {
-        try await reserveUpTo(
-            maximumCharge: maximumCharge,
-            waitIfUnavailable: true,
-            messageId: messageId,
-            command: command
-        )
-    }
-
     /// Reserves credits for one Tree-scoped request. The caller creates the token before
     /// entering this actor; Tree quarantine can therefore cancel before waiter registration.
     /// Production requests use this overload after Tree identity and request owner capture.

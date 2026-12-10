@@ -131,10 +131,6 @@ struct SMBRetirementReceipt: Sendable, Equatable {
     var id: UUID { receiptUUID }
     var isComplete: Bool { completion.isComplete }
 
-    func wait() async {
-        await completion.wait()
-    }
-
     func markComplete() {
         completion.complete()
     }

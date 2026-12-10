@@ -134,7 +134,7 @@ final class SMBLocalUploadSource: @unchecked Sendable {
             guard remaining > 0 else {
                 return []
             }
-            let length = min(maximumLength, SMBClientSession.localWriteChunkLimit, Int(clamping: remaining))
+            let length = min(maximumLength, SMBSession.localWriteChunkLimit, Int(clamping: remaining))
             let data = try handle.read(upToCount: length) ?? Data()
             guard !data.isEmpty else {
                 throw SMBCodecError.invalidValue("local source file ended before its initial size")

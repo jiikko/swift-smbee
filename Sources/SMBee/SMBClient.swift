@@ -8243,19 +8243,20 @@ actor SMBSession {
     // から判断する (読みだけが preview 律速のため先行)。
     // internal: SMBeePerformanceRegressionTests が期待チャンク数の導出に参照する。
     static let localReadChunkLimit = 1024 * 1024
+    // Keep writes comparable to reads; credit/negotiated limits still clamp this.
+    static let localWriteChunkLimit = 1024 * 1024
+
+    /// An encrypted request carries the transform header inside the negotiated maximum.
+    private var transformOverhead: Int {
+        security.hasEncryptionKey ? SMB3TransformHeader.encodedSize : 0
+    }
 
     private func negotiatedReadChunkSize() -> Int {
-        let transformOverhead = !security.hasEncryptionKey ? 0 : SMB3TransformHeader.encodedSize
-        return SMBTransferLimits.negotiatedChunkSize(localLimit: Self.localReadChunkLimit, negotiatedLimit: maxReadSize, transformOverhead: transformOverhead)
+        SMBTransferLimits.negotiatedChunkSize(localLimit: Self.localReadChunkLimit, negotiatedLimit: maxReadSize, transformOverhead: transformOverhead)
     }
 
     private func negotiatedWriteChunkSize() -> Int {
-        let transformOverhead = !security.hasEncryptionKey ? 0 : SMB3TransformHeader.encodedSize
-        return SMBTransferLimits.negotiatedChunkSize(
-            localLimit: SMBClientSession.localWriteChunkLimit,
-            negotiatedLimit: maxWriteSize,
-            transformOverhead: transformOverhead
-        )
+        SMBTransferLimits.negotiatedChunkSize(localLimit: Self.localWriteChunkLimit, negotiatedLimit: maxWriteSize, transformOverhead: transformOverhead)
     }
 
     /// The output buffer of QUERY_DIRECTORY, QUERY_INFO and CHANGE_NOTIFY must not exceed the negotiated MaxTransactSize

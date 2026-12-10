@@ -40,7 +40,8 @@ main が確かめた範囲を各行に書く。
 - [x] **L4 値型 9 個の `@unchecked Sendable`** (`SMBTransferSessionState.swift` の 8 個と `SMBTransferWindow.swift` の 1 個。main が `grep -c` で数えた)。安全である理由のコメントが無い。`@unchecked` を外して build し、通る型は普通の `Sendable` にする (build は未実施)。Sources 全体の `@unchecked Sendable` は 37 か所 (main が `grep -c` で数えた)
   → 2026-12-11 に 9 個とも `@unchecked` を外した。macOS と Linux の build が通り (Swift 6 の言語モード。Sendable の違反は error になる)、Linux の全体は 1237 本・0 failures。
   外した後は compiler が payload を検査する: `SMBReadTransferDrainResult` に `NSMutableArray` の case を足すと build が落ちることを確かめた。Sources のほかの `@unchecked Sendable` (参照型など) は扱っていない
-- [ ] **L5 `SMBSession` が上の層の定数 `SMBClientSession.localWriteChunkLimit` を読む**。read 側の定数は `SMBSession.localReadChunkLimit` にあり、置き場が非対称。transform の overhead の計算も 2 か所。121 の `SMBSessionSecurityContext` の案と重なるので、121 の作業の中で扱う
+- [x] **L5 `SMBSession` が上の層の定数 `SMBClientSession.localWriteChunkLimit` を読む**。read 側の定数は `SMBSession.localReadChunkLimit` にあり、置き場が非対称。transform の overhead の計算も 2 か所。121 の `SMBSessionSecurityContext` の案と重なるので、121 の作業の中で扱う
+  → 2026-12-11 に `localWriteChunkLimit` を `SMBSession` の `localReadChunkLimit` の隣へ移し、transform の overhead を `SMBSession` の private な computed property 1 つにした (read・write の chunk の大きさの計算が両方これを読む)。121 の候補 3・4 を待たずに入れた (定数と計算の置き場だけで、`SMBSessionSecurityContext` の境界は変えていない)。値と挙動は変えていない。Linux の全体は 1239 本・0 failures
 - [x] **L6 docs/architecture.md のレイヤーの表が、存在しないディレクトリ (`Protocol/`・`Session/` など) を挙げる**。`Sources/SMBee` は平置き。表の「Session/: 再接続」も実態と違う (再接続は `SMBClientSession` が新しい session を作る)。表を、論理的なレイヤーとファイル名の接頭辞の対応に書き直す
   → 2026-12-11 に表を「層・役割・ファイル」の 3 列に書き直した。`Sources/SMBee` が平置きであること、再接続は `SMBClientSession` が新しい `SMBSession` を作ること、`SMB2Header.swift` の後半は session の層であることを書いた
 - [x] **L7 `SMBOperationLeaseHarness` の名前と doc comment が、本番で使われている実態と合わない** (`SMBSession` が `operationLeaseHarness` として保持する)。本番の名前へ改名し、コメントを直す。型名を文字列で読むテストも同じ commit で直す

@@ -8,8 +8,6 @@ enum SMBClientCloseEvent: Sendable, Equatable {
 /// When the destination already exists, download and upload write over it unless `overwrite: false` is passed, while copy
 /// and rename fail unless asked to replace it: see ``SMBee`` ("Existing destinations").
 public actor SMBClientSession {
-    // Keep writes comparable to reads; credit/negotiated limits still clamp this.
-    static let localWriteChunkLimit = 1024 * 1024
     private static let closeSetupTimeout: Duration = .seconds(5)
 
     // Both prefix APIs share this bound. readPrefix needs it because it retains the complete

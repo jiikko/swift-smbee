@@ -159,7 +159,7 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
     }
 
     func testWriteStreamingUsesExpectedWriteCommandAndByteCounts() async throws {
-        XCTAssertEqual(SMBClientSession.localWriteChunkLimit, 1024 * 1024)
+        XCTAssertEqual(SMBSession.localWriteChunkLimit, 1024 * 1024)
         let fileSize = 64 * 1024 * 2 + 321
         let effectiveWriteChunkSize = SMBTransferLimits.negotiatedChunkSize(
             localLimit: 64 * 1024,

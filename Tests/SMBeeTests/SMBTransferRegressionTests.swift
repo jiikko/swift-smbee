@@ -11,7 +11,7 @@ final class SMBTransferRegressionTests: SMBeeTestCase {
             transformOverhead: overhead
         )
         let writeChunk = SMBTransferLimits.negotiatedChunkSize(
-            localLimit: SMBClientSession.localWriteChunkLimit,
+            localLimit: SMBSession.localWriteChunkLimit,
             negotiatedLimit: negotiatedLimit,
             transformOverhead: overhead
         )

@@ -1482,12 +1482,12 @@ public enum SMBClient {
         let reportedDirectory = actionDirectory ?? localDirectory
         if dryRun {
             if let actionReporter {
-                await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .mkdir, path: reportedDirectory.path))
+                await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .mkdir, path: reportedDirectory.path, relativePath: relativePath))
             }
         } else {
             try fileManager.createDirectory(at: localDirectory, withIntermediateDirectories: true)
             if let actionReporter {
-                await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .mkdir, path: reportedDirectory.path))
+                await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .mkdir, path: reportedDirectory.path, relativePath: relativePath))
             }
         }
         let entries = try await list(
@@ -1508,7 +1508,7 @@ public enum SMBClient {
             let actionChild = reportedDirectory.appendingPathComponent(entry.name)
             if entry.isReparsePoint {
                 if let actionReporter {
-                    await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: actionChild.path))
+                    await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: actionChild.path, relativePath: relativeChild))
                 }
                 continue
             }
@@ -1517,13 +1517,13 @@ public enum SMBClient {
             }
             if resume && !entry.isDirectory && existingLocalFileSize(at: localChild, fileManager: fileManager) == entry.fileSize {
                 if let actionReporter {
-                    await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: actionChild.path))
+                    await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: actionChild.path, relativePath: relativeChild))
                 }
                 continue
             }
             if !resume && skipExisting && fileManager.fileExists(atPath: localChild.path) {
                 if let actionReporter {
-                    await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: actionChild.path))
+                    await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: actionChild.path, relativePath: relativeChild))
                 }
                 continue
             }
@@ -1565,7 +1565,7 @@ public enum SMBClient {
                 do {
                     if dryRun {
                         if let actionReporter {
-                            await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .download, path: actionChild.path))
+                            await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .download, path: actionChild.path, relativePath: relativeChild))
                         }
                     } else {
                         try await SMBOperationDeadline.run(timeout: perFileTimeout) {
@@ -1583,7 +1583,7 @@ public enum SMBClient {
                             )
                         }
                         if let actionReporter {
-                            await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .download, path: actionChild.path))
+                            await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .download, path: actionChild.path, relativePath: relativeChild))
                         }
                     }
                 } catch {
@@ -1952,7 +1952,7 @@ public enum SMBClient {
         if !SMBPathSeparator.trimmingBoundarySeparators(path, kind: .smb).isEmpty {
             if dryRun {
                 if let actionReporter {
-                    await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .mkdir, path: path))
+                    await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .mkdir, path: path, relativePath: relativePath))
                 }
             } else {
                 do {
@@ -1967,12 +1967,12 @@ public enum SMBClient {
                     )
                     if skipExisting && !resume && !created {
                         if let actionReporter {
-                            await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: path))
+                            await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: path, relativePath: relativePath))
                         }
                         return
                     }
                     if let actionReporter {
-                        await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .mkdir, path: path))
+                        await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .mkdir, path: path, relativePath: relativePath))
                     }
                 }
             }
@@ -2034,14 +2034,14 @@ public enum SMBClient {
                             makeTransport: makeTransport
                         ) {
                             if let actionReporter {
-                                await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: remoteChild))
+                                await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: remoteChild, relativePath: relativeChild))
                             }
                             continue
                         }
                     }
                     if dryRun {
                         if let actionReporter {
-                            await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .upload, path: remoteChild))
+                            await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .upload, path: remoteChild, relativePath: relativeChild))
                         }
                     } else {
                         try await SMBOperationDeadline.run(timeout: perFileTimeout) {
@@ -2060,12 +2060,12 @@ public enum SMBClient {
                             )
                         }
                         if let actionReporter {
-                            await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .upload, path: remoteChild))
+                            await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .upload, path: remoteChild, relativePath: relativeChild))
                         }
                     }
                 } catch SMBError.nameCollision where skipExisting && !resume {
                     if let actionReporter {
-                        await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: remoteChild))
+                        await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: remoteChild, relativePath: relativeChild))
                     }
                 } catch {
                     guard continueOnError else { throw error }
@@ -2492,7 +2492,7 @@ public enum SMBClient {
             if dryRun {
                 if let onAction {
                     await session.invokeSyncUserCallback(label: "recursive.onAction") {
-                        onAction(SMBRecursiveAction(kind: .delete, path: path))
+                        onAction(SMBRecursiveAction(kind: .delete, path: path, relativePath: ""))
                     }
                 }
                 return

@@ -43,10 +43,14 @@ the standard success object after the lock is acquired and released.
 
 Recursive runs (`get -r` / `put -r` / `cp -r` / `rm -r`) with `--json` print
 each action as newline-delimited JSON on stdout, followed by the success
-object (suppressed for `--dry-run`, where the NDJSON lines are the plan):
+object (suppressed for `--dry-run`, where the NDJSON lines are the plan).
+`path` is where the action happened: the local file for `get -r` (an absolute
+path), the remote path from the share root for `put -r`, `cp -r` and `rm -r`.
+`relativePath` names the same entry relative to the operation's root, with `\`
+separators (`""` for the root itself). For `get -r smb://server/share/remote /tmp/out`:
 
 ```json
-{"action":"download","path":"dir\\file.txt"}
+{"action":"download","path":"/tmp/out/dir/file.txt","relativePath":"dir\\file.txt"}
 ```
 
 Batch runs (`mget` / `mput`) with `--json` also print newline-delimited JSON:

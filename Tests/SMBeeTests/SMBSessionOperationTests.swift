@@ -467,8 +467,8 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
         }
 
         XCTAssertEqual(recorder.actions, [
-            SMBRecursiveAction(kind: .delete, path: "root\\linked-directory"),
-            SMBRecursiveAction(kind: .delete, path: "root")
+            SMBRecursiveAction(kind: .delete, path: "root\\linked-directory", relativePath: "linked-directory"),
+            SMBRecursiveAction(kind: .delete, path: "root", relativePath: "")
         ])
         let requests = try unframed(transport.outbound)
         XCTAssertEqual(try SMB2Header.decode(requests[2]).command, SMB2Commands.create)
@@ -594,8 +594,8 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
         try await session.deleteRecursively(treeId: tree, path: "root", directory: false) { recorder.append($0) }
 
         XCTAssertEqual(recorder.actions, [
-            SMBRecursiveAction(kind: .delete, path: "root\\child.txt"),
-            SMBRecursiveAction(kind: .delete, path: "root")
+            SMBRecursiveAction(kind: .delete, path: "root\\child.txt", relativePath: "child.txt"),
+            SMBRecursiveAction(kind: .delete, path: "root", relativePath: "")
         ])
         XCTAssertEqual(try createKinds(transport.outbound), ["file", "directory", "file", "directory"])
     }
@@ -611,7 +611,7 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
 
         try await session.deleteRecursively(treeId: tree, path: "file.txt", directory: true) { recorder.append($0) }
 
-        XCTAssertEqual(recorder.actions, [SMBRecursiveAction(kind: .delete, path: "file.txt")])
+        XCTAssertEqual(recorder.actions, [SMBRecursiveAction(kind: .delete, path: "file.txt", relativePath: "")])
         XCTAssertEqual(try createKinds(transport.outbound), ["directory", "file"])
     }
 
@@ -644,8 +644,8 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
         try await session.deleteRecursively(treeId: tree, path: "root", directory: false, dryRun: true) { recorder.append($0) }
 
         XCTAssertEqual(recorder.actions, [
-            SMBRecursiveAction(kind: .delete, path: "root\\child.txt"),
-            SMBRecursiveAction(kind: .delete, path: "root")
+            SMBRecursiveAction(kind: .delete, path: "root\\child.txt", relativePath: "child.txt"),
+            SMBRecursiveAction(kind: .delete, path: "root", relativePath: "")
         ])
         // Only the listing open: a dry run sends no CREATE that asks for DELETE access.
         XCTAssertEqual(try createKinds(transport.outbound), ["directory"])
@@ -661,7 +661,7 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
 
         try await session.deleteRecursively(treeId: tree, path: "file.txt", directory: true, dryRun: true) { recorder.append($0) }
 
-        XCTAssertEqual(recorder.actions, [SMBRecursiveAction(kind: .delete, path: "file.txt")])
+        XCTAssertEqual(recorder.actions, [SMBRecursiveAction(kind: .delete, path: "file.txt", relativePath: "")])
         XCTAssertEqual(try createKinds(transport.outbound), ["directory"])
     }
 

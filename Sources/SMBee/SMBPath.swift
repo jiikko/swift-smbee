@@ -26,20 +26,8 @@ public struct SMBPath: Equatable, Sendable {
         SMBPathSeparator.split(value, kind: .smb)
     }
 
-    package static func splitPOSIXPathComponents(_ value: String) -> [String] {
-        SMBPathSeparator.split(value, kind: .slash)
-    }
-
     package static func replacingSMBPathSeparators(_ value: String, with replacement: String) -> String {
         SMBPathSeparator.replacingSeparators(value, kind: .smb, with: replacement)
-    }
-
-    package static func replacingPOSIXPathSeparators(_ value: String, with replacement: String) -> String {
-        SMBPathSeparator.replacingSeparators(value, kind: .slash, with: replacement)
-    }
-
-    package static func trimmingSMBPathSeparators(_ value: String) -> String {
-        SMBPathSeparator.trimmingBoundarySeparators(value, kind: .smb)
     }
 
     public init(_ value: String) throws {

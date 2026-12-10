@@ -30,11 +30,23 @@ public struct SMBRecursiveAction: Equatable, Sendable {
     }
 
     public let kind: Kind
+    /// Where the action happened. A download names the local file or directory (an absolute POSIX path); an upload,
+    /// a copy or a delete names the remote one (an SMB path from the share root). `mkdir` and `skip` follow the operation.
     public let path: String
+    /// The same entry as an SMB path relative to the operation's root (`dir\file.txt`; `""` for the root itself), for
+    /// every kind and operation.
+    public let relativePath: String
 
-    public init(kind: Kind, path: String) {
+    public init(kind: Kind, path: String, relativePath: String) {
         self.kind = kind
         self.path = path
+        self.relativePath = relativePath
+    }
+
+    /// Kept for source compatibility (issue 154). An action built here has an empty `relativePath`; the library's own
+    /// actions always set it.
+    public init(kind: Kind, path: String) {
+        self.init(kind: kind, path: path, relativePath: "")
     }
 }
 

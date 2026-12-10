@@ -92,18 +92,16 @@ final class SMBCLIHelperTests: SMBeeTestCase {
         )
     }
 
-    func testRemoteRelativePathPreservesCombiningMarkAtRootBoundary() throws {
-        XCTAssertEqual(try remoteRelativePath(path: "a\\\u{0301}b", root: "a"), "\u{0301}b")
-        XCTAssertThrowsError(try remoteRelativePath(path: "ab\\file", root: "a"))
-    }
-
-    func testLocalRelativePathPreservesCombiningMarkAtRootBoundary() throws {
-        let root = URL(fileURLWithPath: "/tmp/root", isDirectory: true)
-        let file = URL(fileURLWithPath: "/tmp/root/\u{0301}file")
-        XCTAssertEqual(try localRelativePath(file: file, directory: root), "\u{0301}file")
-
-        let outsideFile = URL(fileURLWithPath: "/tmp/root-sibling/file")
-        XCTAssertThrowsError(try localRelativePath(file: outsideFile, directory: root))
+    func testVerifiedRelativePathKeepsCombiningMarkAndRefusesPathsOutsideTheRoot() throws {
+        func action(_ relativePath: String) -> SMBRecursiveAction {
+            SMBRecursiveAction(kind: .upload, path: "share\\" + relativePath, relativePath: relativePath)
+        }
+        XCTAssertEqual(try verifiedRelativePath(of: action("\u{0301}b\\file")), "\u{0301}b\\file")
+        XCTAssertEqual(try verifiedRelativePath(of: action("a/b")), "a\\b")
+        for outside in ["", "..\\file", "a\\..\\..\\file", ".", "a\\.\\file"] {
+            XCTAssertThrowsError(try verifiedRelativePath(of: action(outside)), outside)
+        }
+        XCTAssertThrowsError(try verifiedRelativePath(of: SMBRecursiveAction(kind: .upload, path: "share\\file")))
     }
 
     func testValidateSameShareAllowsIdenticalUserHostPortShare() throws {

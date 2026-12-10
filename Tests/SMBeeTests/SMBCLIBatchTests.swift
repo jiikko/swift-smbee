@@ -402,11 +402,13 @@ final class SMBCLIBatchTests: SMBeeTestCase {
     }
 
     func testRecursiveActionLineFormats() throws {
-        let action = SMBRecursiveAction(kind: .download, path: "dir\\file.txt")
-        XCTAssertEqual(recursiveActionLine(action, json: false), "download dir\\file.txt")
+        let action = SMBRecursiveAction(kind: .download, path: "/tmp/out/dir/file.txt", relativePath: "dir\\file.txt")
+        XCTAssertEqual(recursiveActionLine(action, json: false), "download /tmp/out/dir/file.txt")
+        let line = recursiveActionLine(action, json: true)
+        XCTAssertFalse(line.contains("\n"))
         XCTAssertEqual(
-            recursiveActionLine(action, json: true),
-            "{\"action\":\"download\",\"path\":\"dir\\\\file.txt\"}"
+            try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: String],
+            ["action": "download", "path": "/tmp/out/dir/file.txt", "relativePath": "dir\\file.txt"]
         )
     }
 

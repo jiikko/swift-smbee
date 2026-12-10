@@ -329,15 +329,15 @@ extension SMBSession {
         let sourceFileId = try await create(treeId: treeId, path: fromPath, directory: true)
         do {
             if dryRun {
-                await invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .mkdir, path: toPath))
+                await invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .mkdir, path: toPath, relativePath: relativePath))
             } else {
                 try await withOpenedHandle(on: self, treeId: treeId, request: .makeDirectory(path: toPath), closing: .reportingFailure) { _ in }
-                await invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .mkdir, path: toPath))
+                await invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .mkdir, path: toPath, relativePath: relativePath))
             }
         } catch SMBError.nameCollision where overwrite {
             // Existing destination directories are reused only when overwrite is explicit.
         } catch SMBError.nameCollision where skipExisting {
-            await invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .skip, path: toPath))
+            await invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .skip, path: toPath, relativePath: relativePath))
             await bestEffortClose(treeId: treeId, fileId: sourceFileId)
             if failures == nil {
                 try collector.throwIfNeeded()
@@ -359,7 +359,7 @@ extension SMBSession {
                     return
                 }
                 if entry.isReparsePoint {
-                    await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .skip, path: destinationChild))
+                    await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .skip, path: destinationChild, relativePath: relativeChild))
                     return
                 }
                 if entry.isDirectory {
@@ -390,15 +390,15 @@ extension SMBSession {
                     }
                     do {
                         if dryRun {
-                            await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .copy, path: destinationChild))
+                            await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .copy, path: destinationChild, relativePath: relativeChild))
                         } else {
                             try await SMBOperationDeadline.run(timeout: perFileTimeout) {
                                 try await self.copyFile(treeId: treeId, fromPath: sourceChild, toPath: destinationChild, overwrite: overwrite, atomicReplace: false)
                             }
-                            await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .copy, path: destinationChild))
+                            await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .copy, path: destinationChild, relativePath: relativeChild))
                         }
                     } catch SMBError.nameCollision where skipExisting {
-                        await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .skip, path: destinationChild))
+                        await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .skip, path: destinationChild, relativePath: relativeChild))
                     } catch {
                         guard continueOnError else { throw error }
                         collector.record(path: sourceChild, error: error)
@@ -423,6 +423,7 @@ extension SMBSession {
         dryRun: Bool = false,
         onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil,
         depth: Int = 0,
+        relativePath: String = "",
         failures: SMBRecursiveFailureCollector? = nil
     ) async throws {
         let collector = failures ?? SMBRecursiveFailureCollector()
@@ -432,10 +433,10 @@ extension SMBSession {
 
         func deleteTarget(asDirectory: Bool) async throws {
             if dryRun {
-                await invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .delete, path: path))
+                await invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .delete, path: path, relativePath: relativePath))
             } else {
                 try await deleteOnClose(treeId: treeId, path: path, directory: asDirectory)
-                await invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .delete, path: path))
+                await invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .delete, path: path, relativePath: relativePath))
             }
         }
         func deleteTargetRecordingFailure(asDirectory: Bool) async throws {
@@ -455,7 +456,7 @@ extension SMBSession {
                     if entry.isReparsePoint {
                         do {
                             if dryRun {
-                                await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .delete, path: childPath))
+                                await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .delete, path: childPath, relativePath: self.joinSMBPath(relativePath, entry.name)))
                             } else {
                                 try await withOpenedHandle(
                                     on: self,
@@ -463,7 +464,7 @@ extension SMBSession {
                                     request: .deleteReparsePoint(path: childPath, directory: entry.isDirectory),
                                     closing: .reportingFailure
                                 ) { _ in }
-                                await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .delete, path: childPath))
+                                await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .delete, path: childPath, relativePath: self.joinSMBPath(relativePath, entry.name)))
                             }
                         } catch {
                             guard continueOnError else { throw error }
@@ -480,6 +481,7 @@ extension SMBSession {
                             dryRun: dryRun,
                             onAction: onAction,
                             depth: depth + 1,
+                            relativePath: self.joinSMBPath(relativePath, entry.name),
                             failures: collector
                         )
                     } catch {

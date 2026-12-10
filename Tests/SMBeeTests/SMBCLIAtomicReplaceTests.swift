@@ -217,7 +217,7 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
             try await verifyRecursiveUploads(
                 mode: .size,
                 continueOnError: false,
-                actions: [SMBRecursiveAction(kind: .upload, path: "dir\\a.txt"), SMBRecursiveAction(kind: .upload, path: "dir\\b.txt")],
+                actions: [SMBRecursiveAction(kind: .upload, path: "dir\\a.txt", relativePath: "a.txt"), SMBRecursiveAction(kind: .upload, path: "dir\\b.txt", relativePath: "b.txt")],
                 endpoint: endpoint,
                 credential: credential,
                 localDirectory: local,
@@ -231,7 +231,7 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
             try await verifyRecursiveCopies(
                 mode: .size,
                 continueOnError: false,
-                actions: [SMBRecursiveAction(kind: .copy, path: "copy\\a.txt"), SMBRecursiveAction(kind: .copy, path: "copy\\b.txt")],
+                actions: [SMBRecursiveAction(kind: .copy, path: "copy\\a.txt", relativePath: "a.txt"), SMBRecursiveAction(kind: .copy, path: "copy\\b.txt", relativePath: "b.txt")],
                 source: endpoint,
                 destination: destination,
                 credential: credential,
@@ -265,7 +265,7 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
         try await verifyRecursiveUploads(
             mode: .size,
             continueOnError: false,
-            actions: [SMBRecursiveAction(kind: .upload, path: "dir\\a.txt"), SMBRecursiveAction(kind: .upload, path: "dir\\b.txt")],
+            actions: [SMBRecursiveAction(kind: .upload, path: "dir\\a.txt", relativePath: "a.txt"), SMBRecursiveAction(kind: .upload, path: "dir\\b.txt", relativePath: "b.txt")],
             endpoint: endpoint,
             credential: credential,
             localDirectory: local,

@@ -1467,7 +1467,7 @@ public actor SMBClientSession {
         if dryRun {
             if let onAction {
                 await session.invokeSyncUserCallback(label: "recursive.onAction") {
-                    onAction(SMBRecursiveAction(kind: .delete, path: path))
+                    onAction(SMBRecursiveAction(kind: .delete, path: path, relativePath: ""))
                 }
             }
             return

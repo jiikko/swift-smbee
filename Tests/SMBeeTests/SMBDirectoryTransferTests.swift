@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import SMBee
+@testable import smbcli
 
 final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
     func testDownloadDirectoryAtomicSuccessReplacesFromStagingAndCleansUp() async throws {
@@ -130,8 +131,8 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
         )
 
         XCTAssertEqual(recorder.actions, [
-            SMBRecursiveAction(kind: .mkdir, path: destination.path),
-            SMBRecursiveAction(kind: .skip, path: destination.appendingPathComponent("linked-directory").path)
+            SMBRecursiveAction(kind: .mkdir, path: destination.path, relativePath: ""),
+            SMBRecursiveAction(kind: .skip, path: destination.appendingPathComponent("linked-directory").path, relativePath: "linked-directory")
         ])
         XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
     }
@@ -172,7 +173,7 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
 
         XCTAssertEqual(factory.makeCount, 1)
         XCTAssertFalse(try outboundFrames(transport, containCommand: SMB2Commands.read))
-        XCTAssertEqual(recorder.actions.filter { $0.path == localFile.path }, [SMBRecursiveAction(kind: .skip, path: localFile.path)])
+        XCTAssertEqual(recorder.actions.filter { $0.path == localFile.path }, [SMBRecursiveAction(kind: .skip, path: localFile.path, relativePath: "exists.txt")])
         XCTAssertEqual(try Data(contentsOf: localFile), Data("local".utf8))
     }
 
@@ -306,8 +307,8 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
         XCTAssertEqual(try atomicStagingDirectories(in: root, destinationName: "downloaded"), [])
         XCTAssertEqual(recorder.actions, [
-            SMBRecursiveAction(kind: .mkdir, path: destination.path),
-            SMBRecursiveAction(kind: .download, path: destination.appendingPathComponent("planned.txt").path)
+            SMBRecursiveAction(kind: .mkdir, path: destination.path, relativePath: ""),
+            SMBRecursiveAction(kind: .download, path: destination.appendingPathComponent("planned.txt").path, relativePath: "planned.txt")
         ])
     }
 
@@ -357,10 +358,17 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
         ) { recorder.append($0) }
 
         XCTAssertEqual(recorder.actions, [
-            SMBRecursiveAction(kind: .mkdir, path: destination.path),
-            SMBRecursiveAction(kind: .download, path: destination.appendingPathComponent("keep.log").path),
-            SMBRecursiveAction(kind: .mkdir, path: destination.appendingPathComponent("nested").path),
-            SMBRecursiveAction(kind: .download, path: destination.appendingPathComponent("nested/child.log").path)
+            SMBRecursiveAction(kind: .mkdir, path: destination.path, relativePath: ""),
+            SMBRecursiveAction(kind: .download, path: destination.appendingPathComponent("keep.log").path, relativePath: "keep.log"),
+            SMBRecursiveAction(kind: .mkdir, path: destination.appendingPathComponent("nested").path, relativePath: "nested"),
+            SMBRecursiveAction(kind: .download, path: destination.appendingPathComponent("nested/child.log").path, relativePath: "nested\\child.log")
+        ])
+        // The `--json` line smbcli prints for the action the library reported (the shape docs/smbcli-json.md shows).
+        let line = recursiveActionLine(try XCTUnwrap(recorder.actions.last), json: true)
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: String], [
+            "action": "download",
+            "path": destination.appendingPathComponent("nested/child.log").path,
+            "relativePath": "nested\\child.log"
         ])
     }
 
@@ -414,9 +422,9 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(progress.snapshots.map(\.bytesTransferred), [7])
         XCTAssertEqual(progress.snapshots.map(\.totalBytes), [7])
         XCTAssertEqual(recorder.actions, [
-            SMBRecursiveAction(kind: .mkdir, path: destination.path),
-            SMBRecursiveAction(kind: .skip, path: destination.appendingPathComponent("done.txt").path),
-            SMBRecursiveAction(kind: .download, path: destination.appendingPathComponent("partial.txt").path)
+            SMBRecursiveAction(kind: .mkdir, path: destination.path, relativePath: ""),
+            SMBRecursiveAction(kind: .skip, path: destination.appendingPathComponent("done.txt").path, relativePath: "done.txt"),
+            SMBRecursiveAction(kind: .download, path: destination.appendingPathComponent("partial.txt").path, relativePath: "partial.txt")
         ])
         XCTAssertFalse(try outboundFrames(listTransport, containCommand: SMB2Commands.read))
     }
@@ -457,9 +465,9 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
 
         XCTAssertEqual(try String(contentsOf: destination.appendingPathComponent("partial.txt"), encoding: .utf8), "old")
         XCTAssertEqual(recorder.actions, [
-            SMBRecursiveAction(kind: .mkdir, path: destination.path),
-            SMBRecursiveAction(kind: .skip, path: destination.appendingPathComponent("done.txt").path),
-            SMBRecursiveAction(kind: .download, path: destination.appendingPathComponent("partial.txt").path)
+            SMBRecursiveAction(kind: .mkdir, path: destination.path, relativePath: ""),
+            SMBRecursiveAction(kind: .skip, path: destination.appendingPathComponent("done.txt").path, relativePath: "done.txt"),
+            SMBRecursiveAction(kind: .download, path: destination.appendingPathComponent("partial.txt").path, relativePath: "partial.txt")
         ])
         XCTAssertFalse(try outboundFrames(transport, containCommand: SMB2Commands.read))
     }
@@ -492,7 +500,7 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
 
         XCTAssertEqual(factory.makeCount, 1)
         XCTAssertFalse(try outboundFrames(uploadTransport, containCommand: SMB2Commands.write))
-        XCTAssertEqual(recorder.actions, [SMBRecursiveAction(kind: .skip, path: "exists.txt")])
+        XCTAssertEqual(recorder.actions, [SMBRecursiveAction(kind: .skip, path: "exists.txt", relativePath: "exists.txt")])
     }
 
     func testUploadDirectoryResumeSkipsMatchingSizeAndUploadsMismatchedOrMissingFiles() async throws {
@@ -574,9 +582,9 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(progress.snapshots.map(\.bytesTransferred), [6, 3])
         XCTAssertEqual(progress.snapshots.map(\.totalBytes), [6, 3])
         XCTAssertEqual(recorder.actions, [
-            SMBRecursiveAction(kind: .skip, path: "done.txt"),
-            SMBRecursiveAction(kind: .upload, path: "mismatch.txt"),
-            SMBRecursiveAction(kind: .upload, path: "missing.txt")
+            SMBRecursiveAction(kind: .skip, path: "done.txt", relativePath: "done.txt"),
+            SMBRecursiveAction(kind: .upload, path: "mismatch.txt", relativePath: "mismatch.txt"),
+            SMBRecursiveAction(kind: .upload, path: "missing.txt", relativePath: "missing.txt")
         ])
     }
 
@@ -619,8 +627,8 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertFalse(try outboundFrames(doneStatTransport, containCommand: SMB2Commands.write))
         XCTAssertFalse(try outboundFrames(mismatchStatTransport, containCommand: SMB2Commands.write))
         XCTAssertEqual(recorder.actions, [
-            SMBRecursiveAction(kind: .skip, path: "done.txt"),
-            SMBRecursiveAction(kind: .upload, path: "mismatch.txt")
+            SMBRecursiveAction(kind: .skip, path: "done.txt", relativePath: "done.txt"),
+            SMBRecursiveAction(kind: .upload, path: "mismatch.txt", relativePath: "mismatch.txt")
         ])
     }
 
@@ -648,10 +656,10 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
         )
 
         XCTAssertEqual(recorder.actions, [
-            SMBRecursiveAction(kind: .mkdir, path: "remote"),
-            SMBRecursiveAction(kind: .upload, path: "remote\\keep.log"),
-            SMBRecursiveAction(kind: .mkdir, path: "remote\\nested"),
-            SMBRecursiveAction(kind: .upload, path: "remote\\nested\\child.log")
+            SMBRecursiveAction(kind: .mkdir, path: "remote", relativePath: ""),
+            SMBRecursiveAction(kind: .upload, path: "remote\\keep.log", relativePath: "keep.log"),
+            SMBRecursiveAction(kind: .mkdir, path: "remote\\nested", relativePath: "nested"),
+            SMBRecursiveAction(kind: .upload, path: "remote\\nested\\child.log", relativePath: "nested\\child.log")
         ])
     }
 

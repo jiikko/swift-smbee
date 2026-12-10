@@ -680,8 +680,8 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         }
 
         XCTAssertEqual(recorder.actions, [
-            SMBRecursiveAction(kind: .mkdir, path: "dst"),
-            SMBRecursiveAction(kind: .skip, path: "dst\\exists.txt")
+            SMBRecursiveAction(kind: .mkdir, path: "dst", relativePath: ""),
+            SMBRecursiveAction(kind: .skip, path: "dst\\exists.txt", relativePath: "exists.txt")
         ])
         XCTAssertEqual(try unframed(transport.outbound).map { try? SMB2Header.decode($0).command }, [
             SMB2Commands.create,
@@ -723,7 +723,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             recorder.append(action)
         }
 
-        XCTAssertEqual(recorder.actions, [SMBRecursiveAction(kind: .skip, path: "dst")])
+        XCTAssertEqual(recorder.actions, [SMBRecursiveAction(kind: .skip, path: "dst", relativePath: "")])
         XCTAssertEqual(try unframed(transport.outbound).map { try? SMB2Header.decode($0).command }, [
             SMB2Commands.create,
             SMB2Commands.create,
@@ -764,8 +764,8 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         }
 
         XCTAssertEqual(recorder.actions, [
-            SMBRecursiveAction(kind: .mkdir, path: "dst"),
-            SMBRecursiveAction(kind: .copy, path: "dst\\a.txt")
+            SMBRecursiveAction(kind: .mkdir, path: "dst", relativePath: ""),
+            SMBRecursiveAction(kind: .copy, path: "dst\\a.txt", relativePath: "a.txt")
         ])
         let requests = try unframed(transport.outbound)
         XCTAssertEqual(requests.map { try? SMB2Header.decode($0).command }, [
@@ -826,8 +826,8 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         }
 
         XCTAssertEqual(recorder.actions, [
-            SMBRecursiveAction(kind: .mkdir, path: "dst"),
-            SMBRecursiveAction(kind: .skip, path: "dst\\linked-directory")
+            SMBRecursiveAction(kind: .mkdir, path: "dst", relativePath: ""),
+            SMBRecursiveAction(kind: .skip, path: "dst\\linked-directory", relativePath: "linked-directory")
         ])
         XCTAssertEqual(try unframed(transport.outbound).map { try SMB2Header.decode($0).command }, [
             SMB2Commands.create,
@@ -924,10 +924,10 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         }
 
         XCTAssertEqual(recorder.actions, [
-            SMBRecursiveAction(kind: .mkdir, path: "dst"),
-            SMBRecursiveAction(kind: .copy, path: "dst\\keep.log"),
-            SMBRecursiveAction(kind: .mkdir, path: "dst\\nested"),
-            SMBRecursiveAction(kind: .copy, path: "dst\\nested\\child.log")
+            SMBRecursiveAction(kind: .mkdir, path: "dst", relativePath: ""),
+            SMBRecursiveAction(kind: .copy, path: "dst\\keep.log", relativePath: "keep.log"),
+            SMBRecursiveAction(kind: .mkdir, path: "dst\\nested", relativePath: "nested"),
+            SMBRecursiveAction(kind: .copy, path: "dst\\nested\\child.log", relativePath: "nested\\child.log")
         ])
     }
 

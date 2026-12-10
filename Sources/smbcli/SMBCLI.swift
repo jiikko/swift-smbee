@@ -1899,7 +1899,7 @@ private func verifyRecursiveDownloads(
     try await withRemoteVerifySession(endpoint: endpoint, credential: credential, transport: transport) { reader in
         try await verifyEach(downloads, continueOnError: continueOnError) { action in
             let localFile = URL(fileURLWithPath: action.path).standardizedFileURL
-            let relativePath = try localRelativePath(file: localFile, directory: localDirectory)
+            let relativePath = try verifiedRelativePath(of: action)
             let remotePath = try SMBPath.join(endpoint.path, relativePath)
             try await verifyTransfer(mode: mode, download: true, path: remotePath, reader: reader, localFile: localFile)
         }
@@ -1919,7 +1919,7 @@ func verifyRecursiveUploads(
     guard !uploads.isEmpty else { return }
     try await withRemoteVerifySession(endpoint: endpoint, credential: credential, transport: transport) { reader in
         try await verifyEach(uploads, continueOnError: continueOnError) { action in
-            let relativePath = try remoteRelativePath(path: action.path, root: endpoint.path)
+            let relativePath = try verifiedRelativePath(of: action)
             let localFile = localDirectory.appendingPathComponent(
                 SMBPath.replacingSMBPathSeparators(relativePath, with: "/")
             )
@@ -1972,37 +1972,22 @@ func verifyRecursiveCopies(
     guard !copies.isEmpty else { return }
     try await withRemoteVerifySession(endpoint: source, credential: credential, transport: transport) { reader in
         try await verifyEach(copies, continueOnError: continueOnError) { action in
-            let relativePath = try remoteRelativePath(path: action.path, root: destination.path)
+            let relativePath = try verifiedRelativePath(of: action)
             let sourcePath = try SMBPath.join(source.path, relativePath)
             try await verifyRemoteCopyPair(mode: mode, sourcePath: sourcePath, destinationPath: action.path, reader: reader)
         }
     }
 }
 
-func localRelativePath(file: URL, directory: URL) throws -> String {
-    let filePath = file.standardizedFileURL.path
-    let directoryPath = directory.standardizedFileURL.path
-    let fileComponents = SMBPath.splitPOSIXPathComponents(filePath)
-    let directoryComponents = SMBPath.splitPOSIXPathComponents(directoryPath)
-    guard fileComponents.count > directoryComponents.count,
-          Array(fileComponents.prefix(directoryComponents.count)) == directoryComponents else {
-        throw ValidationError("downloaded file is outside destination directory: \(filePath)")
+/// The verifier joins `relativePath` onto the other side's root, so a file's path must stay under that root: at least
+/// one component, none of them empty, `.` or `..`.
+func verifiedRelativePath(of action: SMBRecursiveAction) throws -> String {
+    let components = SMBPath.splitSMBPathComponents(action.relativePath)
+    guard !components.isEmpty,
+          components.allSatisfy({ (try? SMBPath.validateDirectoryEntryName($0)) != nil }) else {
+        throw ValidationError("recursive action path is outside the operation root: \(action.path)")
     }
-    let relativePath = fileComponents.dropFirst(directoryComponents.count).joined(separator: "/")
-    return SMBPath.replacingPOSIXPathSeparators(relativePath, with: "\\")
-}
-
-func remoteRelativePath(path: String, root: String) throws -> String {
-    let normalizedPath = SMBPath.trimmingSMBPathSeparators(path)
-    let normalizedRoot = SMBPath.trimmingSMBPathSeparators(root)
-    guard !normalizedRoot.isEmpty else { return normalizedPath }
-    let pathComponents = SMBPath.splitSMBPathComponents(normalizedPath)
-    let rootComponents = SMBPath.splitSMBPathComponents(normalizedRoot)
-    guard pathComponents.count >= rootComponents.count,
-          Array(pathComponents.prefix(rootComponents.count)) == rootComponents else {
-        throw ValidationError("recursive action path is outside destination root: \(path)")
-    }
-    return pathComponents.dropFirst(rootComponents.count).joined(separator: "\\")
+    return components.joined(separator: "\\")
 }
 
 func successJSONString(command: String, path: String? = nil) throws -> String {
@@ -2418,7 +2403,7 @@ func recursiveActionLine(_ action: SMBRecursiveAction, json: Bool, dryRun: Bool 
     }
     // Newline-delimited JSON, matching `watch --json`: keeps stdout machine-parseable
     // when recursive commands run with --json (issues/010).
-    let object: [String: String] = ["action": action.kind.rawValue, "path": action.path]
+    let object: [String: String] = ["action": action.kind.rawValue, "path": action.path, "relativePath": action.relativePath]
     guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
           let line = String(data: data, encoding: .utf8) else {
         return "{\"action\":\"\(action.kind.rawValue)\"}"

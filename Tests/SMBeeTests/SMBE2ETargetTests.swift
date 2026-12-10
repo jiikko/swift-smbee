@@ -1,5 +1,4 @@
 import XCTest
-@testable import SMBee
 
 /// Issue 219: a port that is not a number fails the tests of the profile that runs, in every class. A test for another
 /// profile skips when its class asks `requireE2EProfile`, and fails when it checks the profile after `requireE2E`.

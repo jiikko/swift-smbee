@@ -1,7 +1,7 @@
 # 179 bug: QUERY_DIRECTORY の OutputBufferLength を交渉した MaxTransactSize で絞っていない
 
 起票日: 2026-12-05
-関連: [131](../131-chore-design-audit-low-findings-and-rejections.md), [121](../121-refactor-smbsession-state-collaborators.md), [181](../181-chore-broken-code-audit-low-findings-and-rejections.md)
+関連: [131](../131-chore-design-audit-low-findings-and-rejections.md), [121](../121-refactor-smbsession-state-collaborators.md), [181](181-chore-broken-code-audit-low-findings-and-rejections.md)
 
 ## 概要
 

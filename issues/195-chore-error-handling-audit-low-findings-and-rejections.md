@@ -1,7 +1,7 @@
 # 195 chore: error-handling 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [187](done/187-design-library-has-no-always-on-warn-sink-for-swallowed-failures.md), [188](done/188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [189](189-bug-watch-auto-reconnect-has-no-backoff-and-retries-non-connection-errors.md), [190](190-bug-continue-on-error-records-cancellation-and-connection-loss-as-item-failures.md), [191](done/191-bug-connect-failures-retried-as-connection-loss-and-cause-discarded.md), [192](done/192-design-overwrite-upload-truncates-destination-before-transfer-succeeds.md), [193](193-docs-cleanup-failed-file-resource-documented-but-never-thrown.md), [194](done/194-bug-mput-recursive-local-walk-skips-unreadable-directories-silently.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [173](done/173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md), [174](174-chore-resource-leaks-audit-low-findings-and-rejections.md), [181](181-chore-broken-code-audit-low-findings-and-rejections.md)
+関連: [187](done/187-design-library-has-no-always-on-warn-sink-for-swallowed-failures.md), [188](done/188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [189](189-bug-watch-auto-reconnect-has-no-backoff-and-retries-non-connection-errors.md), [190](190-bug-continue-on-error-records-cancellation-and-connection-loss-as-item-failures.md), [191](done/191-bug-connect-failures-retried-as-connection-loss-and-cause-discarded.md), [192](done/192-design-overwrite-upload-truncates-destination-before-transfer-succeeds.md), [193](193-docs-cleanup-failed-file-resource-documented-but-never-thrown.md), [194](done/194-bug-mput-recursive-local-walk-skips-unreadable-directories-silently.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [173](done/173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md), [174](174-chore-resource-leaks-audit-low-findings-and-rejections.md), [181](done/181-chore-broken-code-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -80,3 +80,5 @@ watch の再接続に待ちが無い (189) / 上書きの upload が途中の失
 - 139 で継続 (2026-12-06): 接続の断の分類は `SMBFailureKind` (`Sources/SMBee/SMBFailureKind.swift`) に決まった。`isExpectedDuringCleanup` もこれで判定する
 - 188 で解消 (2026-12-06、medium-2): session が自分で wire を閉じた原因を `session_closed_on_fault` の警告に出す。待ちには今までどおり `connectionClosed` を渡す
 - 191 で解消 (2026-12-06、medium-7・medium-8): 接続を確立できなかった失敗は `SMBTransportError.connectFailed(SMBConnectFailure)` で返し、one-shot は再試行も `connectionLost` への包みもしない。`connectBlocking` は宛先ごとの失敗 (errno) を `attempts` に残す
+
+- 2026-12-11: 181 は done (記録 1・2・3・10・11 を直した。4〜9・12 は条件つきの記録のまま)

@@ -1,7 +1,7 @@
 # 181 chore: broken-code 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [175](done/175-bug-smbcli-setacl-places-allow-aces-before-deny.md), [176](done/176-bug-allocated-ranges-silently-truncated-on-buffer-overflow.md), [177](done/177-bug-allocated-ranges-query-opens-file-with-write-access.md), [178](done/178-bug-server-side-copy-retries-chunk-limits-without-progress-check.md), [179](done/179-bug-query-directory-buffer-ignores-negotiated-max-transact-size.md), [180](done/180-bug-dfs-following-api-ignores-host-argument.md), [134](done/134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [138](done/138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md), [168](done/168-security-negotiate-preauth-salt-is-all-zero.md)
+関連: [175](175-bug-smbcli-setacl-places-allow-aces-before-deny.md), [176](176-bug-allocated-ranges-silently-truncated-on-buffer-overflow.md), [177](177-bug-allocated-ranges-query-opens-file-with-write-access.md), [178](178-bug-server-side-copy-retries-chunk-limits-without-progress-check.md), [179](179-bug-query-directory-buffer-ignores-negotiated-max-transact-size.md), [180](180-bug-dfs-following-api-ignores-host-argument.md), [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [138](138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md), [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](../146-chore-duplication-audit-low-findings-and-rejections.md), [147](../147-chore-polymorphism-audit-findings-and-rejections.md), [168](168-security-negotiate-preauth-salt-is-all-zero.md)
 
 ## 概要
 
@@ -50,17 +50,17 @@
 8. **[未確認] `queryDirectory` が、"." と ".." を除いた後のページが空だと列挙を終える**。1 ページ目に "." と ".." だけを返すサーバがあると、中身が空に見える。
    直すなら終わりの合図を `STATUS_NO_MORE_FILES` だけにする。そう応答する実サーバは未確認
 9. **[未確認] `dfsPathSuffix` が、Samba で測った PathConsumed の扱いを Windows にも当てている** (`SMBClientAPI.swift`)。Windows の DFS namespace で未実測。
-   条件: [134](done/134-refactor-dfs-resolution-embedded-in-one-shot-client.md) で DFS の解決を切り出すとき、または Windows での確認ができるとき
+   条件: [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md) で DFS の解決を切り出すとき、または Windows での確認ができるとき
    → 134 (2026-12-10) は `dfsPathSuffix` を変えずに `SMBDfsResolver` から呼ぶ形にした。Windows で未実測のまま (継続)
 10. **`lookupSIDs` が SID を 1 つの PDU に全部詰める**。未解決の SID がおよそ 115 個 (28 byte の domain SID で 4280 byte の PDU に入る数。見積もり) を超える ACL で、bind で申し出た fragment の上限 4280 を超える
     (`decodeBindAck` は max_xmit / max_recv を読み飛ばすので、サーバが返した上限は控えていない。サーバの応答は未実測)。
     直すなら 100 件ずつに分けて呼ぶ。`smbcli` の `lookupUnknownSIDs` の `try?` は失敗の理由を捨てている (error-handling の監査で扱う)
 11. **`STATUS_USER_SESSION_DELETED` / `STATUS_NETWORK_SESSION_EXPIRED` が `SMBErrorMapper` の表に無く `.unsupported` になる**。再接続の対象にならず、
-    `smbcli` の終了コードも接続の失敗にならない。条件: [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md) (接続の断の分類を 1 つにする) と同じ作業で
+    `smbcli` の終了コードも接続の失敗にならない。条件: [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md) (接続の断の分類を 1 つにする) と同じ作業で
 12. **SRVSVC の NetrShareEnum の WERROR を、NTSTATUS 用の `SMBError.unsupported` に入れている** (`SRVSVC.decodeNetrShareEnumResponse`)。
     WERROR 5 (access denied) が「未対応」に見える。条件: 139 と同じ作業で、WERROR からの対応を 1 か所に作る
 13. **公開の `SMBNegotiateCodec.encodeRequest` が、0x0311 を含まない `offeredDialects` でも 3.1.1 の negotiate context を付ける**。ライブラリの中の呼び出しは必ず
-    0x0311 を含めるので、届くのは codec を直接使う利用者だけ。1 体は correctness ではなく公開の面が広いことの問題とした。条件: [168](done/168-security-negotiate-preauth-salt-is-all-zero.md) で
+    0x0311 を含めるので、届くのは codec を直接使う利用者だけ。1 体は correctness ではなく公開の面が広いことの問題とした。条件: [168](168-security-negotiate-preauth-salt-is-all-zero.md) で
     同じ関数の引数を変えるとき (入力を断るか、可視性を狭める)
     → 2026-12-10 に 168 と同じ batch で直した (`fix: 0x0311 を含まない NEGOTIATE に negotiate context を付けない (issue 181 の 13)`)。
     MS-SMB2 2.2.3 に従い、0x0311 が無いときは context を付けず、ClientStartTime の 8 byte を 0 にする。
@@ -75,10 +75,10 @@
 
 ## 進捗
 
-- 2026-12-05: [177](done/177-bug-allocated-ranges-query-opens-file-with-write-access.md) で解消 (allocatedRanges は読み取りだけの CREATE で開くようになった (読み取り専用の share の E2E つき))。この issue は継続
-- 2026-12-05: [178](done/178-bug-server-side-copy-retries-chunk-limits-without-progress-check.md) で解消 (COPYCHUNK の上限の応答は、最後に進んだ後の回数だけを数え、進まなければ止まる)。この issue は継続
-- 2026-12-06: [179](done/179-bug-query-directory-buffer-ignores-negotiated-max-transact-size.md) で解消 (QUERY_DIRECTORY・QUERY_INFO・CHANGE_NOTIFY の出力の長さを交渉した MaxTransactSize で絞る。32 KiB の profile の E2E つき)。この issue は継続
-- 2026-12-06: [176](done/176-bug-allocated-ranges-silently-truncated-on-buffer-overflow.md) で解消 (allocatedRanges は BUFFER_OVERFLOW の続きを問い直して一覧を全部取り切る。4096 を超える範囲の E2E つき)。この issue は継続
+- 2026-12-05: [177](177-bug-allocated-ranges-query-opens-file-with-write-access.md) で解消 (allocatedRanges は読み取りだけの CREATE で開くようになった (読み取り専用の share の E2E つき))。この issue は継続
+- 2026-12-05: [178](178-bug-server-side-copy-retries-chunk-limits-without-progress-check.md) で解消 (COPYCHUNK の上限の応答は、最後に進んだ後の回数だけを数え、進まなければ止まる)。この issue は継続
+- 2026-12-06: [179](179-bug-query-directory-buffer-ignores-negotiated-max-transact-size.md) で解消 (QUERY_DIRECTORY・QUERY_INFO・CHANGE_NOTIFY の出力の長さを交渉した MaxTransactSize で絞る。32 KiB の profile の E2E つき)。この issue は継続
+- 2026-12-06: [176](176-bug-allocated-ranges-silently-truncated-on-buffer-overflow.md) で解消 (allocatedRanges は BUFFER_OVERFLOW の続きを問い直して一覧を全部取り切る。4096 を超える範囲の E2E つき)。この issue は継続
 
 - [x] `setacl` の ACE の並びは 175 で解消 (2026-12-05)。記録 3 (owner / group だけを変えるときも WRITE_DAC を求める) は 175 では触っていない (継続)
 - 139 で継続 (2026-12-06): 139 は `SMBErrorMapper` の status の表と WERROR の対応を変えていない。11・12 は未着手のまま (分類を足すなら `SMBFailureKind` の写しに入る)

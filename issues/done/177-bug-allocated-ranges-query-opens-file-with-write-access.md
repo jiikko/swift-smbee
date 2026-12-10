@@ -1,7 +1,7 @@
 # 177 bug: 読み取りだけの allocatedRanges が書き込み権限つきの CREATE で開く
 
 起票日: 2026-12-05
-関連: [176](176-bug-allocated-ranges-silently-truncated-on-buffer-overflow.md), [181](../181-chore-broken-code-audit-low-findings-and-rejections.md)
+関連: [176](176-bug-allocated-ranges-silently-truncated-on-buffer-overflow.md), [181](181-chore-broken-code-audit-low-findings-and-rejections.md)
 
 ## 概要
 

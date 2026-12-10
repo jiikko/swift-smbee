@@ -1,7 +1,7 @@
 # 175 bug: smbcli setacl が allow の ACE を deny より前に並べる
 
 起票日: 2026-12-05
-関連: [181](../181-chore-broken-code-audit-low-findings-and-rejections.md)
+関連: [181](181-chore-broken-code-audit-low-findings-and-rejections.md)
 
 ## 概要
 

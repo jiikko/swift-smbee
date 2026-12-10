@@ -82,3 +82,5 @@ watch の再接続に待ちが無い (189) / 上書きの upload が途中の失
 - 191 で解消 (2026-12-06、medium-7・medium-8): 接続を確立できなかった失敗は `SMBTransportError.connectFailed(SMBConnectFailure)` で返し、one-shot は再試行も `connectionLost` への包みもしない。`connectBlocking` は宛先ごとの失敗 (errno) を `attempts` に残す
 
 - 2026-12-11: 181 は done (記録 1・2・3・10・11 を直した。4〜9・12 は条件つきの記録のまま)
+
+- 174 で解消 (2026-12-11): 記録 1 の 3 か所 (`SMBSession.write(data:)`・`SMBClientSession` の 2 つの upload) は失敗の経路で `finish()` を待ち、DocC の `Callbacks` に書いた。この issue は継続

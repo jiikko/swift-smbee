@@ -113,6 +113,41 @@ final class POSIXSocketTransportReceiveTests: SMBeeTestCase {
         XCTAssertEqual(reader.maxLengths, [8])
     }
 
+    /// A receive waiting on a silent peer must not hold a thread that other work needs: with more such receives than Swift's
+    /// cooperative pool (one per CPU) or GCD's threads for non-overcommit queues (70 on a 14-core Mac) have, no other task would
+    /// run (issue 174).
+    func testBlockedReceivesLeaveTheCooperativePoolFree() async throws {
+        let count = max(ProcessInfo.processInfo.activeProcessorCount + 2, 96)
+        let gate = POSIXBlockedReaderGate()
+        let transports = (0..<count).map { index in
+            POSIXSocketTransport(
+                socketFileDescriptor: Int32(100 + index),
+                writer: { _, bytes, offset in bytes.count - offset },
+                reader: gate.read
+            )
+        }
+        let receives = transports.map { transport in
+            Task { try await transport.receive(maxLength: 1) }
+        }
+        let outcome = await withCheckedContinuation { (continuation: CheckedContinuation<(entered: Int, probeRan: Bool), Never>) in
+            // Waits on a GCD thread: if the pool is held, a check on the pool could not run either.
+            DispatchQueue.global().async {
+                gate.waitForEntered(count, timeout: .now() + 10)
+                let probe = DispatchSemaphore(value: 0)
+                Task.detached { probe.signal() }
+                let probeRan = probe.wait(timeout: .now() + 10) == .success
+                let entered = gate.entered
+                gate.releaseAll(count)
+                continuation.resume(returning: (entered, probeRan))
+            }
+        }
+        for receive in receives {
+            _ = try await receive.value
+        }
+        XCTAssertEqual(outcome.entered, count)
+        XCTAssertTrue(outcome.probeRan, "a task did not run while \(count) receives were blocked")
+    }
+
     private func makeTransport(
         reader: POSIXReceiveReaderScript,
         lifecycle: POSIXReceiveLifecycleRecorder
@@ -243,4 +278,35 @@ private func setPOSIXReceiveErrno(_ value: Int32) {
     #else
     Darwin.errno = value
     #endif
+}
+
+/// A reader that blocks like `recv` on a silent peer until `releaseAll`, then returns one byte.
+private final class POSIXBlockedReaderGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private let enteredSignal = DispatchSemaphore(value: 0)
+    private let releaseSignal = DispatchSemaphore(value: 0)
+    private var enteredStorage = 0
+
+    var entered: Int { lock.withLock { enteredStorage } }
+
+    func read(_ descriptor: Int32, _ buffer: UnsafeMutableRawPointer?, _ maxLength: Int) -> Int {
+        _ = descriptor
+        lock.withLock { enteredStorage += 1 }
+        enteredSignal.signal()
+        releaseSignal.wait()
+        buffer?.storeBytes(of: 0x5a, as: UInt8.self)
+        return min(1, maxLength)
+    }
+
+    func waitForEntered(_ count: Int, timeout: DispatchTime) {
+        for _ in 0..<count where enteredSignal.wait(timeout: timeout) == .timedOut {
+            return
+        }
+    }
+
+    func releaseAll(_ count: Int) {
+        for _ in 0..<count {
+            releaseSignal.signal()
+        }
+    }
 }

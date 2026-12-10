@@ -1226,6 +1226,8 @@ public actor SMBClientSession {
             try await session.flush(treeId: treeId, fileId: fileId)
             try await session.commitUploadTarget(treeId: treeId, target)
         } catch {
+            // A callback still queued would reach the caller after the error (issue 174); the download waits the same way.
+            await progress.finish()
             await abandonUpload(target, openedOn: session, treeId: treeId)
             throw error
         }
@@ -1408,6 +1410,8 @@ public actor SMBClientSession {
             }
             try await session.commitUploadTarget(treeId: treeId, target)
         } catch {
+            // A callback still queued would reach the caller after the error (issue 174); the download waits the same way.
+            await progress.finish()
             await abandonUpload(target, openedOn: session, treeId: treeId)
             throw error
         }

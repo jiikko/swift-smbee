@@ -73,3 +73,26 @@
 - 2026-12-10: [170](done/170-bug-upload-resume-leaks-file-id-when-query-info-fails.md) は done。全数勘定の medium「CREATE から CLOSE までを 1 つの関数に寄せる」は `withOpenedHandle` と SwiftLint `no_unscoped_smb_create` で解消。low「FileId を素の `[UInt8]` で持つ」は記録のまま。この issue は継続
 
 - 148 で解消 (2026-12-10): 記録 2 の `.waiting` は実測した。ECONNREFUSED と名前が無いときは失敗を返し、ほかの理由の `.waiting` と応答しないアドレスの `.preparing` は cancel か deadline まで待つ (上限なし。`TransportRequirements.md` に書いた)
+
+## 結果 (2026-12-11)
+
+| 記録 | 結果 |
+|---|---|
+| 1 POSIX の blocking の受信とプール | 再現して直した。`POSIXSocketTransport` の `connect`・`receive` の blocking の呼び出しを `Task.detached` から、transport ごとの serial の `DispatchQueue` (`runBlocking`) へ移した |
+| 2 `.waiting` | 148 で解消済み (上の進捗) |
+| 3 upload の失敗の経路の `progress.finish()` | 直した。`SMBClientSession` の 2 つの upload と `SMBSession.write(data:)` (195 の記録 1 が挙げた 3 つ目) の失敗の経路で、throw の前に `finish()` を待つ。DocC の `Callbacks` に「失敗した転送も、積んだ進捗を届けてから throw する」を書いた |
+| 4 `bestEffortClose` の失敗の記録 | 187 で解消済み。`SMBWarning` の reason `cleanup_close_failed` / `unlock_failed` / `lsar_close_failed` で、`SMBPerfLog` と関係なく warning を出す (`SMBClient.bestEffortClose`・`withFileLock`・`lookupSIDs`) |
+
+- 記録 1 の再現: `POSIXSocketTransportReceiveTests.testBlockedReceivesLeaveTheCooperativePoolFree`。CPU 数 + 2 本の receive を応答しない reader で止め、
+  別の Task が走るかを GCD のスレッドから見る。直す前 (Linux container、7 CPU) は、9 本のうち 7 本しか reader に入らず、別の Task も 10 秒走らなかった。
+  反証レビュー (opus) の P2: 最初は共有の並行の queue に移したが、並行の queue が使えるのは GCD の overcommit でないスレッドで (この Mac の `kern.wq_max_constrained_threads` は 70、
+  アプリの `DispatchQueue.global()` の仕事とも共有)、本数を 96 にしたテストで Linux は 96 本のうち 25 本しか入らず赤になった。transport ごとの serial の queue
+  (overcommit。Darwin の `kern.wq_max_threads` は 512) に替え、96 本で 3 回続けて緑。macOS の実行は CI の job で見る (この Mac の CommandLineTools には XCTest が無い)
+- 残る上限 (2 周目の反証レビュー): overcommit のスレッドにもプロセス全体の上限があり (Darwin 512・Linux の libdispatch 255。Linux の値はレビュアーの記憶で未実測)、
+  `sendQueue` と session の executor も同じ所から取る。CHANGE_NOTIFY で待つ session が数百並ぶと尽きる。前の上限 (CPU 数) よりは遠い。
+  条件: 数百の watch を同時に張る利用が出たとき、受信を readiness の通知 (epoll / kqueue) に替える。`runBlocking` の直上のコメントにも書いた
+- 記録 3 のテスト: `SMBClientSessionTests.testClientSession{,File,Data}UploadFailureWaitsForThePendingProgressCallbackBeforeThrowing`。進捗の callback を止めたまま
+  upload を失敗させ、callback を放すより先に失敗が返らないことを見る (失敗の後の callback は、返ってから最大 1 秒待って確かめる否定の待ち)。
+  3 か所の `finish()` を 1 つずつ外す変異で、それぞれのテストだけが赤になった。反証レビューの P3 (callback が止まると、失敗・取り消しも止まる) は、成功の経路と download が
+  既に同じ振る舞いなので受け入れ、DocC の `Callbacks` に書いた。テストが callback に入る前に放す形の偽の赤 (P3) は、callback に入ったのを待ってから否定の待ちに入る形で直した
+- 検証: Linux の全体と E2E 2 profile (smb302-encrypted-required・smb311-signing-required)。数は commit message

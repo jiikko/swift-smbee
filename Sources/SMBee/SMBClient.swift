@@ -1297,19 +1297,25 @@ actor SMBSession {
         } else {
             acknowledgementProgress = .transferEmitter(progress)
         }
-        try await smbWriteTransfer(
-            session: self,
-            treeId: treeId,
-            fileId: fileId,
-            offset: 0,
-            source: SMBWriteTransferSourceBox(
-                usesCreditAwareHint: false,
-                isUserSupplier: false,
-                initialData: data,
-                nextChunk: { _ in [] }
-            ),
-            onAcknowledged: acknowledgementProgress
-        )
+        do {
+            try await smbWriteTransfer(
+                session: self,
+                treeId: treeId,
+                fileId: fileId,
+                offset: 0,
+                source: SMBWriteTransferSourceBox(
+                    usesCreditAwareHint: false,
+                    isUserSupplier: false,
+                    initialData: data,
+                    nextChunk: { _ in [] }
+                ),
+                onAcknowledged: acknowledgementProgress
+            )
+        } catch {
+            // A callback still queued would reach the caller after the error (issue 174).
+            await progress.finish()
+            throw error
+        }
         await progress.finish()
     }
 

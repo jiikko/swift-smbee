@@ -196,6 +196,22 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
     private let sendEnqueueHook: POSIXSocketSendEnqueueHook
     private let syscalls: POSIXSocketSyscalls
     private let sendQueue = DispatchQueue(label: "dev.smbee.posix.send")
+    /// A receive waits as long as the peer is silent (a CHANGE_NOTIFY for hours), so it must not hold a thread that other work
+    /// needs (issue 174). Swift's cooperative pool has one thread per CPU, and a shared concurrent queue gets GCD's threads for
+    /// non-overcommit work (70 on a 14-core Mac, 25 measured on Linux), which the app's own `DispatchQueue.global()` work also
+    /// uses. A serial queue of each transport gets an overcommit thread instead: connect and receive never run at once on one
+    /// transport, so serial costs nothing. Overcommit threads have a cap for the whole process too (512 on Darwin, 255 in
+    /// swift-corelibs-libdispatch), shared with `sendQueue` and the session executors, so a few hundred sessions each waiting
+    /// on a CHANGE_NOTIFY are the ceiling now; readiness notification (epoll / kqueue) would lift it.
+    private let blockingQueue = DispatchQueue(label: "dev.smbee.posix.blocking")
+
+    private func runBlocking<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            blockingQueue.async {
+                continuation.resume(with: Result { try body() })
+            }
+        }
+    }
 
     /// The real syscalls behind the default writer / reader / lifecycle hooks. Internal so
     /// tests can wrap the live behaviour (e.g. observe a send blocked in the kernel) instead
@@ -279,9 +295,9 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
         try beginConnect()
         try await withTaskCancellationHandler {
             do {
-                try await Task.detached {
+                try await runBlocking {
                     try self.connectBlocking(host: host, port: port)
-                }.value
+                }
             } catch {
                 self.resetFailedConnectionAttempt()
                 if Task.isCancelled { throw CancellationError() }
@@ -305,9 +321,9 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
         try Task.checkCancellation()
         let bytes = try await withTaskCancellationHandler {
             do {
-                return try await Task.detached {
+                return try await runBlocking {
                     try self.receiveBlocking(maxLength: maxLength)
-                }.value
+                }
             } catch {
                 if Task.isCancelled { throw CancellationError() }
                 throw error

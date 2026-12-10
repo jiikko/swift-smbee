@@ -20,4 +20,6 @@ wire sessions for individual files.
 
 `SMBTransferProgressEmitter` callbacks remain on their dedicated coalescing queue. They are
 delivered independently from S, and transfer completion continues to await the final progress
-delivery. SMBee also keeps local file reads and writes on independent I/O queues.
+delivery. A transfer that fails also waits for the progress already queued before it throws, so
+no progress callback runs after the error. A progress callback that blocks therefore holds back the
+error and cancellation of its transfer as well. SMBee also keeps local file reads and writes on independent I/O queues.

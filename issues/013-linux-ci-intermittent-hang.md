@@ -390,3 +390,6 @@ macOS の 1 件（54b0251）は、010 の修正より前の commit で起きた�
 - CI の macos-tsan (05f56bb、issue 187): `testNextSendCanRestartReaderBeforeThePreviousTaskReturns` が 1 回落ち、同じ commit の再実行で通った
 - Linux container の全体のテスト (90ffe67、issue 139): `testSessionReaderStartsAfterEachFullSendAndStopsWhenNoResponseIsOutstanding` が 1 回落ち、再実行で通った
 - どちらの変更も reader の起動・停止の経路を触っていない。止まり (hang) ではなく assert の失敗。3 回目が出たら、落ちた assert とその時点の reader の状態を見てから別の issue に切り出す
+
+- 2026-12-11 (174): `POSIXSocketTransport` の受信は協調プールのスレッドを blocking の `recv` で占めていた (CPU 数の本数で他の Task が止まることを再現)。
+  受信と接続を `DispatchQueue` へ移した。この hang との関係は未確認 (hang した run のテストが POSIX の transport を使っていたかは見ていない)

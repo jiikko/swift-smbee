@@ -588,7 +588,7 @@ enum SMB2QueryInfo {
         return SMBFileStat(
             size: endOfFile,
             modifiedTime: filetimeToDate(lastWriteTime),
-            isDirectory: (attributes & 0x10) != 0,
+            isDirectory: (attributes & SMBFileAttributes.directory) != 0,
             attributes: attributes,
             allocationSize: allocationSize,
             creationTime: filetimeToDate(creationTime),
@@ -1696,7 +1696,7 @@ enum SMB2QueryDirectory {
                 entries.append(SMBDirectoryEntry(
                     name: name,
                     fileSize: endOfFile,
-                    isDirectory: (attributes & 0x10) != 0,
+                    isDirectory: (attributes & SMBFileAttributes.directory) != 0,
                     attributes: attributes,
                     fileId: fileId,
                     modifiedTime: filetimeToDate(lastWriteTime),

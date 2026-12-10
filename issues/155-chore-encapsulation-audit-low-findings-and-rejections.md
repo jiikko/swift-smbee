@@ -62,3 +62,13 @@ facade のテストの設計の補足: 「close の後に facade と lease が 0
 ## 進捗
 
 - [ ] 着手する条件が来た項目から、それぞれの issue で扱う (この issue は記録)
+- 2026-12-11: 着手の条件が来ていない項目を除いて、今できるものを片付けた
+  - codec の `0x10` (2 か所。`SMB2ReadCodecs.swift` の QUERY_INFO と QUERY_DIRECTORY の decode) を `SMBFileAttributes.directory` に替えた (公開の形は変えない)
+  - `SMBCleanupDeadlines` の項は読んで見送った。soft の期限切れの読み手は `SMBSession` の 4 つで、時計を見るのは `performTreeCleanup` だけ。
+    そこは時計で切れていると、送る前に `cleanupIntentSoftDeadlineDidFire` を自分で呼んで `softExpiredCleanupOwners` に入れる (timer の発火を先取りする)。
+    ほかの 3 つ (`performTreeCleanup` の catch・送った後の catch の `timedOut` の判定・`retireCleanupFileIdForDeadlineIfNeeded`) は集合だけを見る。
+    正は集合で、時計は timer が発火する前の窓を集合へ寄せる入口なので、経路で `timedOut` の分類が変わる形は見つからなかった (読んだだけで、実行では確かめていない)。
+    `isSoftExpired(at:)` に寄せると、時計で切れたときに処理を発火させる副作用が隠れるので採らない。再提起するなら、集合に入らずに時計だけで `timedOut` に分類される経路を示す
+  - 残り: `SMBOperationContext` (124・128)、`SMBLocalUploadSource` (呼び出しを足すとき。今は resume の比較が同じ handle を先に読むので、init で seek する案は使えない。
+    最初の `nextChunk` で seek する形が候補)、prefix read の上限 (125。`prefixRead` へ移すと CREATE の後の検査になり、`withPrefixReadStream` の「要求を送る前に断る」が変わる)、
+    `ScopedTree` (132)、`rawValue` (144)

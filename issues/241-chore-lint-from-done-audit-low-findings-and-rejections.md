@@ -71,7 +71,7 @@ lint-from-done の監査 (2026-12-05。forge Minimum+。swift-language-expert・
 
 ### 7. `Double(UInt64.max)` との比較で範囲を守ったつもりになる形
 
-- 該当: `Sources/SMBee/SMB2ReadCodecs.swift` の `dateToFiletime`。[145](145-bug-range-and-filetime-boundary-values-trap.md) が扱う。
+- 該当: `Sources/SMBee/SMB2ReadCodecs.swift` の `dateToFiletime`。[145](done/145-bug-range-and-filetime-boundary-values-trap.md) が扱う。
 - lint にしない理由: 当たりが 1 件。同じ形が 2 か所目に現れたら検討する。
 
 ### 8. 署名・MAC・tag の `==` での比較を止めるものが、ソースの形を見るテスト 1 本だけ (done/102 の 13)

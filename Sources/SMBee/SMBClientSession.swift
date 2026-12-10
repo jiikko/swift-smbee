@@ -446,7 +446,8 @@ public actor SMBClientSession {
     ///
     /// - Parameters:
     ///   - offset: Byte offset of the locked range.
-    ///   - length: Byte length of the locked range.
+    ///   - length: Byte length of the locked range. `0` is sent as is: MS-FSA treats a zero-length range as a valid
+    ///     lock. How Samba and Windows servers answer it has not been measured.
     ///   - shared: `true` for a shared (read) lock, `false` for an exclusive lock.
     ///   - failImmediately: `true` to fail with `SMBError.lockConflict` instead of blocking
     ///     when the range is already locked by another open.

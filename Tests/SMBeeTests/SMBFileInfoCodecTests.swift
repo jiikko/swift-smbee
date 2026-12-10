@@ -749,6 +749,22 @@ final class SMBFileInfoCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         ))
     }
 
+    func testSetInfoRejectsADateExactlyAtTwoToTheSixtyFourTicks() throws {
+        let offsetFrom1601: TimeInterval = 11_644_473_600
+        let atLimit = 18_446_744_073_709_551_616.0 / 10_000_000 - offsetFrom1601
+        XCTAssertEqual((atLimit + offsetFrom1601) * 10_000_000, 18_446_744_073_709_551_616.0)
+        XCTAssertThrowsError(try SMB2SetInfo.encodeBasicInfoRequest(
+            messageId: 1, sessionId: 2, treeId: 3, fileId: Array(repeating: 0, count: 16),
+            update: SMBFileMetadataUpdate(creationTime: Date(timeIntervalSince1970: atLimit))
+        ))
+        let belowLimit = atLimit.nextDown
+        let request = try SMB2SetInfo.encodeBasicInfoRequest(
+            messageId: 1, sessionId: 2, treeId: 3, fileId: Array(repeating: 0, count: 16),
+            update: SMBFileMetadataUpdate(creationTime: Date(timeIntervalSince1970: belowLimit))
+        )
+        XCTAssertEqual(readUInt64LE(request, at: 96), UInt64((belowLimit + offsetFrom1601) * 10_000_000))
+    }
+
     func testQueryDirectoryRequestChargesCreditsForOutputBuffer() throws {
         let request = try SMB2QueryDirectory.encodeRequest(
             messageId: 21,

@@ -162,6 +162,13 @@ final class SMBCLIHelperTests: SMBeeTestCase {
         XCTAssertThrowsError(try parseRange("a-b"))
     }
 
+    func testParseRangeAcceptsTheLongestRangeAndRejectsOneByteMore() throws {
+        let longest = try parseRange("1-18446744073709551615")
+        XCTAssertEqual(longest.offset, 1)
+        XCTAssertEqual(longest.length, UInt64.max)
+        XCTAssertThrowsError(try parseRange("0-18446744073709551615"))
+    }
+
     // MARK: - formatTransferProgress
 
     func testFormatTransferProgressWithTotalShowsPercent() {

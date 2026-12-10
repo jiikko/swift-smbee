@@ -1899,7 +1899,8 @@ private func dateToFiletime(_ date: Date?) throws -> UInt64 {
     guard let date else { return 0 }
     let secondsBetween1601And1970: TimeInterval = 11_644_473_600
     let ticks = (date.timeIntervalSince1970 + secondsBetween1601And1970) * 10_000_000
-    guard ticks.isFinite, ticks >= 0, ticks <= Double(UInt64.max) else {
+    // `Double(UInt64.max)` rounds up to 2^64, so `<=` would let 2^64 through to a trapping `UInt64(ticks)`.
+    guard ticks.isFinite, ticks >= 0, ticks < 18_446_744_073_709_551_616.0 else {
         throw SMBCodecError.invalidValue("date is outside SMB FILETIME range")
     }
     return UInt64(ticks)

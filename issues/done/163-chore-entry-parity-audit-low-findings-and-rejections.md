@@ -1,7 +1,7 @@
 # 163 chore: entry-parity 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [156](156-bug-smbcli-single-file-get-put-cp-ignore-dry-run.md), [157](157-bug-recursive-delete-of-share-root-removes-contents.md), [158](158-bug-recursive-delete-directory-detection-lives-in-cli.md), [159](159-bug-file-copy-does-not-reject-same-source-and-destination.md), [160](160-bug-download-overwrite-false-differs-between-one-shot-and-session.md), [161](161-bug-smbcli-shares-drops-url-password.md), [162](162-bug-smbcli-mput-non-recursive-follows-symlinks.md), [125](../125-refactor-operation-bodies-copied-across-three-entry-layers.md), [129](../129-bug-smbcli-mget-recursive-bypasses-library-guards.md), [140](140-bug-smbcli-mput-no-overwrite-existence-check-diverges-from-library.md), [141](141-design-local-recursive-walk-differs-between-put-and-mput.md), [144](../144-refactor-smb-name-component-validation-rules-diverge.md), [145](../145-bug-range-and-filetime-boundary-values-trap.md), [147](../147-chore-polymorphism-audit-findings-and-rejections.md)
+関連: [156](156-bug-smbcli-single-file-get-put-cp-ignore-dry-run.md), [157](157-bug-recursive-delete-of-share-root-removes-contents.md), [158](158-bug-recursive-delete-directory-detection-lives-in-cli.md), [159](159-bug-file-copy-does-not-reject-same-source-and-destination.md), [160](160-bug-download-overwrite-false-differs-between-one-shot-and-session.md), [161](161-bug-smbcli-shares-drops-url-password.md), [162](162-bug-smbcli-mput-non-recursive-follows-symlinks.md), [125](../125-refactor-operation-bodies-copied-across-three-entry-layers.md), [129](../129-bug-smbcli-mget-recursive-bypasses-library-guards.md), [140](140-bug-smbcli-mput-no-overwrite-existence-check-diverges-from-library.md), [141](141-design-local-recursive-walk-differs-between-put-and-mput.md), [144](../144-refactor-smb-name-component-validation-rules-diverge.md), [145](145-bug-range-and-filetime-boundary-values-trap.md), [147](../147-chore-polymorphism-audit-findings-and-rejections.md)
 
 ## 概要
 
@@ -40,6 +40,7 @@ N3 (debug API の点検) は対象外 (この repo に debug API は無い)。
   選択肢: `mget`・`mput` に `--skip-existing` を足して `--no-overwrite` を「失敗」に揃える (失うもの: 飛ばして exit 0 を前提にした script が失敗するようになる) / 今のまま差を help と docs に書く
 - **長さ 0 の byte-range lock を断る判断が CLI にしか無い** (N1): `ByteRangeLock.validateOptions` の `guard length > 0`。ライブラリの `withFileLock` は受け付ける。
   ライブラリで断る案は退けた (下の「外した候補」)。条件: 145 で offset + length のあふれを直すとき、`withFileLock` の doc に長さ 0 の意味を書き、CLI の検査の理由をコメントに書く。Samba・Windows が長さ 0 をどう扱うかは未実測
+  → 145 で doc とコメントを書いた (lock の経路に offset + length のあふれは無かった)
 - **password の読み方が入口で違う** (N2): stdin は前後の CR / LF を落とし、env は落とさない。TTY の `getpass` は長い入力を切り詰めうる (macOS で未実測)。条件: 147 の資格情報の種別を触るとき。正規化を 1 つの関数にする。`getpass` を自前の termios に替える案は、シグナルで抜けたときに echo を戻す後始末が要るので、`readpassphrase(3)` と比べてから
 - **空の username を anonymous に読み替える判断が CLI の `makeCredential` にしか無い** (N1)。条件: 147 と同じとき。実サーバが空の username をどう扱うかは未確認
 - **`smbcli setacl` は `--force` を付けても空の DACL を書けない** (N1): ACE が 0 個だと `dacl: nil` を渡す。ライブラリは空の DACL を書ける。条件: setacl を次に触るとき。`--force` の help から empty の語を外すか、`dacl: []` を渡してライブラリの `validateWritableDACL` に任せる

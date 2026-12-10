@@ -69,7 +69,7 @@ ux 監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture-re
 
 ### 9. help の小さな食い違い
 
-- `get`・`put` の位置引数の help が「file」のまま (`-r` ではディレクトリを取る)。`cat --range` が終端を含むことを言わない。[145](145-bug-range-and-filetime-boundary-values-trap.md) の作業のときに直す
+- `get`・`put` の位置引数の help が「file」のまま (`-r` ではディレクトリを取る)。`cat --range` が終端を含むことを言わない。[145](done/145-bug-range-and-filetime-boundary-values-trap.md) の作業のときに直す → 145 で直した
 
 ## 外した候補
 

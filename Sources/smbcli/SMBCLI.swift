@@ -741,6 +741,9 @@ struct ByteRangeLock: AsyncParsableCommand {
     var debug: DebugOptions
 
     static func validateOptions(length: UInt64, holdSeconds: Double?) throws {
+        // A zero length is most likely a mistake at the command line, so the CLI refuses it. `withFileLock` accepts it,
+        // because MS-FSA treats a zero-length lock as valid. Refuse it in the library only with a Samba or Windows
+        // measurement, or a cited clause, that rejects a zero-length LOCK (issue 163).
         guard length > 0 else { throw ValidationError("--length must be greater than zero") }
         if let holdSeconds, !holdSeconds.isFinite || holdSeconds < 0 || holdSeconds > 7 * 24 * 60 * 60 {
             throw ValidationError("--hold-seconds must be finite, non-negative, and at most 7 days")
@@ -960,7 +963,7 @@ struct Cat: AsyncParsableCommand {
     @Argument(help: "smb://user@host[:445]/share/path")
     var url: String
 
-    @Option(help: "Byte range a-b")
+    @Option(help: "Byte range a-b, counting from 0 and including b (0-9 reads 10 bytes)")
     var range: String?
 
     @OptionGroup
@@ -998,7 +1001,7 @@ struct Get: AsyncParsableCommand {
     @Argument(help: "smb://user@host[:445]/share/path")
     var source: String
 
-    @Argument(help: "Local destination file")
+    @Argument(help: "Local destination file (a directory with --recursive)")
     var destination: String
 
     @Flag(help: "Fail if the destination exists (the same as --no-replace)")
@@ -1200,7 +1203,7 @@ struct MakeDirectory: AsyncParsableCommand {
 struct Put: AsyncParsableCommand {
     static let configuration = CommandConfiguration(commandName: "put", abstract: "Upload a local file to SMB")
 
-    @Argument(help: "Local source file")
+    @Argument(help: "Local source file (a directory with --recursive)")
     var source: String
 
     @Argument(help: "smb://user@host[:445]/share/path")
@@ -2494,7 +2497,11 @@ func parseRange(_ value: String) throws -> SMBReadRange {
           end >= start else {
         throw ValidationError("Range must be in a-b form with b >= a")
     }
-    return SMBReadRange(offset: start, length: end - start + 1)
+    let (length, overflow) = (end - start).addingReportingOverflow(1)
+    guard !overflow else {
+        throw ValidationError("Range \(value) is longer than \(UInt64.max) bytes")
+    }
+    return SMBReadRange(offset: start, length: length)
 }
 
 private func formatDate(_ date: Date) -> String {

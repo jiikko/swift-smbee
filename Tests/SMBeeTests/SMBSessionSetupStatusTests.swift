@@ -20,7 +20,7 @@ final class SMBSessionSetupStatusTests: SMBeeTestCase {
 
         try await session.connect()
 
-        XCTAssertEqual(try outboundCommands(transport.outbound).filter { $0 == SMB2Commands.sessionSetup }.count, 2)
+        XCTAssertEqual(try SMBTestWire.commands(transport.outbound).filter { $0 == SMB2Commands.sessionSetup }.count, 2)
     }
 
     func testSessionSetupOneUnexpectedSuccessRetainsLegacyMappedError() async throws {
@@ -74,16 +74,4 @@ final class SMBSessionSetupStatusTests: SMBeeTestCase {
         return response
     }
 
-    private func outboundCommands(_ bytes: [UInt8]) throws -> [UInt16] {
-        var commands: [UInt16] = []
-        var cursor = 0
-        while cursor < bytes.count {
-            let length = try DirectTCPFraming.length(from: Array(bytes[cursor..<(cursor + 4)]))
-            let start = cursor + 4
-            let end = start + length
-            commands.append(try SMB2Header.decode(Array(bytes[start..<end])).command)
-            cursor = end
-        }
-        return commands
-    }
 }

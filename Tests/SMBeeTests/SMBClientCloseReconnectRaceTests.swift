@@ -2939,7 +2939,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         }
 
         XCTAssertEqual(transports.makeCount, 1)
-        XCTAssertFalse(try outboundCommands(candidate.outbound).contains(SMB2Commands.create))
+        XCTAssertFalse(try SMBTestWire.commands(candidate.outbound).contains(SMB2Commands.create))
     }
 
     func testRepeatedReconnectableReceiveFailuresReportOverflowEachTime() async throws {
@@ -3378,18 +3378,6 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         }
     }
 
-    private func outboundCommands(_ bytes: [UInt8]) throws -> [UInt16] {
-        var commands: [UInt16] = []
-        var cursor = 0
-        while cursor < bytes.count {
-            let frameLength = try DirectTCPFraming.length(from: Array(bytes[cursor..<(cursor + 4)]))
-            let start = cursor + 4
-            let end = start + frameLength
-            commands.append(try SMB2Header.decode(Array(bytes[start..<end])).command)
-            cursor = end
-        }
-        return commands
-    }
 }
 
 private final class SMBIssue108OverflowCount: @unchecked Sendable {

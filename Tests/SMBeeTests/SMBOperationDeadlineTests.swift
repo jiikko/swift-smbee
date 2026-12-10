@@ -68,7 +68,7 @@ final class SMBOperationDeadlineTests: SMBeeTestCase {
             label: "session stream"
         )
 
-        let commands = try deadlineCommands(transport.outbound)
+        let commands = try SMBTestWire.commands(transport.outbound)
         XCTAssertEqual(commands.filter { $0 == SMB2Commands.close }.count, 1)
         let pendingCount = await session.pendingCountForTesting()
         let tombstoneCount = await session.cleanupTombstoneCountForTesting()
@@ -113,7 +113,7 @@ final class SMBOperationDeadlineTests: SMBeeTestCase {
             gates: [oneShotGate],
             label: "one-shot stream"
         )
-        let oneShotCommands = try deadlineCommands(oneShotTransport.outbound)
+        let oneShotCommands = try SMBTestWire.commands(oneShotTransport.outbound)
         XCTAssertEqual(oneShotCommands.filter { $0 == SMB2Commands.close }.count, 1)
         XCTAssertEqual(oneShotTransport.closeCount, 1, "the one-shot transport closes only after handle cleanup")
         XCTAssertFalse(oneShotCommands.contains(SMB2Commands.treeDisconnect))
@@ -168,7 +168,7 @@ final class SMBOperationDeadlineTests: SMBeeTestCase {
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [])
-        XCTAssertEqual(try deadlineCommands(transport.outbound).filter { $0 == SMB2Commands.close }.count, 1)
+        XCTAssertEqual(try SMBTestWire.commands(transport.outbound).filter { $0 == SMB2Commands.close }.count, 1)
         let pendingCount = await session.pendingCountForTesting()
         let tombstoneCount = await session.cleanupTombstoneCountForTesting()
         let ledgerCount = await session.cleanupLedgerCountForTesting()
@@ -266,7 +266,7 @@ final class SMBOperationDeadlineTests: SMBeeTestCase {
         streamBlocker.release()
         try await awaitWithDeadlineHangGuard("stream actor blocker release") { await streamActorTask.value }
         await assertDeadlineExpired(streamOperation, clock: streamClock, gates: [], label: "stream queued behind actor")
-        XCTAssertEqual(try deadlineCommands(streamTransport.outbound), [], "queued stream must not send CREATE after its deadline")
+        XCTAssertEqual(try SMBTestWire.commands(streamTransport.outbound), [], "queued stream must not send CREATE after its deadline")
         streamClock.reset()
 
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-actor-download-\(UUID().uuidString)")
@@ -328,7 +328,7 @@ final class SMBOperationDeadlineTests: SMBeeTestCase {
         await assertDeadlineExpired(downloadOperation, clock: downloadClock, gates: [], label: "download queued behind actor")
         XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path), "queued download must not install after its deadline")
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [], "queued download must not create a temporary file")
-        XCTAssertEqual(try deadlineCommands(downloadTransport.outbound), [], "queued download must not send CREATE after its deadline")
+        XCTAssertEqual(try SMBTestWire.commands(downloadTransport.outbound), [], "queued download must not send CREATE after its deadline")
         downloadClock.reset()
     }
 
@@ -350,7 +350,7 @@ final class SMBOperationDeadlineTests: SMBeeTestCase {
             // Expected injected failure.
         }
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: sessionDirectory.path), [])
-        XCTAssertEqual(try deadlineCommands(sessionTransport.outbound), [], "temporary creation failure must happen before CREATE")
+        XCTAssertEqual(try SMBTestWire.commands(sessionTransport.outbound), [], "temporary creation failure must happen before CREATE")
 
         let oneShotDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-one-shot-temp-failure-\(UUID().uuidString)")
         let oneShotDestination = oneShotDirectory.appendingPathComponent("download.bin")
@@ -744,23 +744,6 @@ private func deadlineStatusResponse(command: UInt16, messageId: UInt64, sessionI
         treeId: command == SMB2Commands.logoff ? 0 : deadlineTreeId,
         sessionId: sessionId
     ).encode()
-}
-
-private func deadlineCommands(_ bytes: [UInt8]) throws -> [UInt16] {
-    try deadlineUnframe(bytes).map { try SMB2Header.decode($0).command }
-}
-
-private func deadlineUnframe(_ bytes: [UInt8]) throws -> [[UInt8]] {
-    var packets: [[UInt8]] = []
-    var cursor = 0
-    while cursor < bytes.count {
-        let length = try DirectTCPFraming.length(from: Array(bytes[cursor..<cursor + 4]))
-        let start = cursor + 4
-        let end = start + length
-        packets.append(Array(bytes[start..<end]))
-        cursor = end
-    }
-    return packets
 }
 
 private final class SMBDeadlineTransport: SMBTransport, @unchecked Sendable {

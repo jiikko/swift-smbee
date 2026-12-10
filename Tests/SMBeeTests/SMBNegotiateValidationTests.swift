@@ -117,7 +117,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
             XCTAssertTrue(String(describing: error).contains("does not match NEGOTIATE"), String(describing: error))
         }
 
-        let requests = try unframe(transport.outbound)
+        let requests = try SMBTestWire.unframed(transport.outbound)
         let requestCommands = requests.compactMap { try? SMB2Header.decode($0).command }
         XCTAssertTrue(requests.contains { packet in
             (try? SMB2Header.decode(packet).command) == SMB2Commands.ioctl &&
@@ -173,7 +173,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
         )
         XCTAssertEqual(run.treeId, treeId, run.error ?? "")
         XCTAssertEqual(run.counts.succeeded, 1)
-        let sent = try unframe(run.outbound)
+        let sent = try SMBTestWire.unframed(run.outbound)
         XCTAssertEqual(sent.count, 2)
         XCTAssertTrue(sent.allSatisfy { $0.starts(with: SMB3TransformHeader.protocolId) }, "TREE_CONNECT and IOCTL must both be sealed")
     }
@@ -245,7 +245,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
                     XCTAssertTrue(message.contains("guest or null"), "\(label): \(message)")
                 }
 
-                let outbound = try unframe(transport.outbound)
+                let outbound = try SMBTestWire.unframed(transport.outbound)
                 XCTAssertFalse(
                     outbound.contains { (try? SMB2Header.decode($0).command) == SMB2Commands.treeConnect },
                     label
@@ -408,7 +408,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
             } catch SMBError.securityPolicyNotMet(let message) {
                 XCTAssertTrue(message.contains("encryption is required"), "\(testCase.label): \(message)")
             }
-            let outbound = try unframe(transport.outbound)
+            let outbound = try SMBTestWire.unframed(transport.outbound)
             XCTAssertFalse(
                 outbound.contains { (try? SMB2Header.decode($0).command) == SMB2Commands.treeConnect },
                 testCase.label
@@ -458,7 +458,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
                 XCTAssertEqual(minimum, .smb300, "\(error)")
             }
             await session.closeTransport(cause: "unit_test")
-            let negotiate = try XCTUnwrap(try unframe(transport.outbound).first)
+            let negotiate = try XCTUnwrap(try SMBTestWire.unframed(transport.outbound).first)
             XCTAssertEqual(offeredDialects(in: negotiate), offered, "\(minimum)")
         }
     }
@@ -510,7 +510,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
             try await client.reconnectForTesting(onRequest: {})
             XCTFail("expected the reconnect to a plaintext server to fail")
         } catch SMBError.securityPolicyNotMet {}
-        let outbound = try unframe(plaintextServer.outbound)
+        let outbound = try SMBTestWire.unframed(plaintextServer.outbound)
         XCTAssertFalse(outbound.contains { (try? SMB2Header.decode($0).command) == SMB2Commands.treeConnect })
         await client.close()
     }
@@ -711,7 +711,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
     func testValidateNegotiateRequestIsSignedBeforeSessionEncryption() async throws {
         let run = await runTreeConnect(response: .encrypted(outputLength: 24), encryptedSession: true)
         XCTAssertEqual(run.treeId, treeId)
-        let packets = try unframe(run.outbound)
+        let packets = try SMBTestWire.unframed(run.outbound)
         XCTAssertEqual(packets.count, 2)
         XCTAssertTrue(packets[1].starts(with: SMB3TransformHeader.protocolId))
         let transform = try SMB3TransformHeader.decode(packets[1])
@@ -786,7 +786,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
 
         let connectedTreeId = try await session.treeConnect(share: "share")
         XCTAssertEqual(connectedTreeId, treeId)
-        let packets = try unframe(transport.outbound)
+        let packets = try SMBTestWire.unframed(transport.outbound)
         XCTAssertEqual(packets.count, 2)
         XCTAssertTrue(packets[0].starts(with: SMB3TransformHeader.protocolId))
         XCTAssertFalse(packets[1].starts(with: SMB3TransformHeader.protocolId))
@@ -1169,19 +1169,6 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
         try packets.reduce(into: []) { result, packet in
             result.append(contentsOf: try DirectTCPFraming.frame(packet))
         }
-    }
-
-    private func unframe(_ bytes: [UInt8]) throws -> [[UInt8]] {
-        var packets: [[UInt8]] = []
-        var cursor = 0
-        while cursor < bytes.count {
-            let length = try DirectTCPFraming.length(from: Array(bytes[cursor..<cursor + 4]))
-            let start = cursor + 4
-            let end = start + length
-            packets.append(Array(bytes[start..<end]))
-            cursor = end
-        }
-        return packets
     }
 
 }

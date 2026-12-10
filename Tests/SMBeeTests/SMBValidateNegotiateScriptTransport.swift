@@ -423,7 +423,7 @@ final class SMBValidateNegotiateScriptTransport: SMBTransport, @unchecked Sendab
         from bytes: [UInt8],
         credentialIsAnonymous: Bool
     ) throws -> [SMBWireRequestIdentity: [ResponseStep]] {
-        let packets = try frames(from: bytes)
+        let packets = try SMBTestWire.unframed(bytes)
         var result: [SMBWireRequestIdentity: [ResponseStep]] = [:]
         var template: [UInt8]?
         var messageIdShift: UInt64 = 0
@@ -468,23 +468,8 @@ final class SMBValidateNegotiateScriptTransport: SMBTransport, @unchecked Sendab
         return readUInt32LE(packet, at: SMB2Header.encodedSize + 4) == SMB2ValidateNegotiateInfo.ctlCode
     }
 
-    private static func frames(from bytes: [UInt8]) throws -> [[UInt8]] {
-        var packets: [[UInt8]] = []
-        var cursor = 0
-        while cursor < bytes.count {
-            guard cursor + 4 <= bytes.count else { throw SMBCodecError.truncated }
-            let length = try DirectTCPFraming.length(from: Array(bytes[cursor..<(cursor + 4)]))
-            let start = cursor + 4
-            let end = start + length
-            guard end <= bytes.count else { throw SMBCodecError.truncated }
-            packets.append(Array(bytes[start..<end]))
-            cursor = end
-        }
-        return packets
-    }
-
     private static func singlePacket(from bytes: [UInt8]) throws -> [UInt8] {
-        let packets = try frames(from: bytes)
+        let packets = try SMBTestWire.unframed(bytes)
         guard packets.count == 1 else { throw SMBCodecError.invalidValue("test transport expects one framed SMB request") }
         return packets[0]
     }

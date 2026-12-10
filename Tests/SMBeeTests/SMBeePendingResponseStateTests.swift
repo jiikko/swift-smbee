@@ -71,21 +71,6 @@ private func m2WaitForResult<Value: Sendable>(
     throw M2WaitError(label: label)
 }
 
-private func m2Unframed(_ bytes: [UInt8]) throws -> [[UInt8]] {
-    var frames: [[UInt8]] = []
-    var cursor = 0
-    while cursor < bytes.count {
-        guard cursor + 4 <= bytes.count else { throw SMBCodecError.truncated }
-        let length = try DirectTCPFraming.length(from: Array(bytes[cursor..<(cursor + 4)]))
-        let start = cursor + 4
-        let end = start + length
-        guard end <= bytes.count else { throw SMBCodecError.truncated }
-        frames.append(Array(bytes[start..<end]))
-        cursor = end
-    }
-    return frames
-}
-
 private final class M2ReceiveTransport: SMBTransport, @unchecked Sendable {
     private struct PendingReceive {
         let continuation: CheckedContinuation<[UInt8], Error>
@@ -274,14 +259,14 @@ final class SMBeePendingResponseStateTests: SMBeeTestCase {
         }
 
         try await m2WaitUntil("sent READ frame") {
-            ((try? m2Unframed(transport.outbound).count) ?? 0) >= 1
+            ((try? SMBTestWire.unframed(transport.outbound).count) ?? 0) >= 1
         }
         try await m2WaitUntil("receive loop after sent READ") {
             transport.didStartReceive
         }
         task.cancel()
         try await m2WaitUntil("sent READ and CANCEL frames") {
-            ((try? m2Unframed(transport.outbound).count) ?? 0) >= 2
+            ((try? SMBTestWire.unframed(transport.outbound).count) ?? 0) >= 2
         }
         m2AssertCancellation(try await m2WaitForResult("cancelled READ", result))
 

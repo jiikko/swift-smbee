@@ -273,7 +273,7 @@ private func m1WaitForOutboundFrameCount(
     transport: M1WireTransport
 ) async throws {
     try await m1WaitUntil("outbound frame count \(expectedCount)") {
-        guard let frames = try? m1Unframed(transport.outbound) else { return false }
+        guard let frames = try? SMBTestWire.unframed(transport.outbound) else { return false }
         return frames.count >= expectedCount
     }
 }
@@ -301,23 +301,8 @@ private func m1Framed(_ messages: [[UInt8]]) throws -> [UInt8] {
     }
 }
 
-private func m1Unframed(_ bytes: [UInt8]) throws -> [[UInt8]] {
-    var frames: [[UInt8]] = []
-    var cursor = 0
-    while cursor < bytes.count {
-        guard cursor + 4 <= bytes.count else { throw SMBCodecError.truncated }
-        let length = try DirectTCPFraming.length(from: Array(bytes[cursor..<(cursor + 4)]))
-        let start = cursor + 4
-        let end = start + length
-        guard end <= bytes.count else { throw SMBCodecError.truncated }
-        frames.append(Array(bytes[start..<end]))
-        cursor = end
-    }
-    return frames
-}
-
 private func m1OutboundHeaders(_ transport: M1WireTransport) throws -> [SMB2Header] {
-    try m1Unframed(transport.outbound).map(SMB2Header.decode)
+    try SMBTestWire.unframed(transport.outbound).map(SMB2Header.decode)
 }
 
 private func m1Session(

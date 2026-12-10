@@ -176,12 +176,18 @@ enum SMBTestWire {
         var frames: [[UInt8]] = []
         var cursor = 0
         while cursor < bytes.count {
-            let length = try DirectTCPFraming.length(from: Array(bytes[cursor..<cursor + 4]))
+            guard cursor + 4 <= bytes.count else { throw SMBCodecError.truncated }
+            let length = try DirectTCPFraming.length(from: Array(bytes[cursor..<(cursor + 4)]))
             let start = cursor + 4
             let end = start + length
+            guard end <= bytes.count else { throw SMBCodecError.truncated }
             frames.append(Array(bytes[start..<end]))
             cursor = end
         }
         return frames
+    }
+
+    static func commands(_ bytes: [UInt8]) throws -> [UInt16] {
+        try unframed(bytes).map { try SMB2Header.decode($0).command }
     }
 }

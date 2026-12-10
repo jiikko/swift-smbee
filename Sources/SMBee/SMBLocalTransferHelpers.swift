@@ -434,6 +434,15 @@ final class SMBDownloadTemporaryFileRemoval: @unchecked Sendable {
     }
 }
 
+/// Throws when the last component of a local `url` cannot be one SMB path component. A `\` is a legal character in a
+/// macOS or Linux file name, and joined as it is `a\b.txt` would land in another remote directory (issue 131 L1). Every
+/// upload that joins a local name onto a remote path calls this: the recursive walk below and `smbcli mput`.
+package func smbValidateLocalNameForUpload(_ url: URL) throws {
+    guard SMBPath.componentProblem(url.lastPathComponent) == nil else {
+        throw SMBCodecError.invalidValue("local name cannot be sent as one SMB path component: \(url.path)")
+    }
+}
+
 /// A child of a local directory, as both recursive uploads walk it.
 package struct SMBLocalDirectoryChild: Sendable, Equatable {
     package let url: URL
@@ -445,6 +454,9 @@ package struct SMBLocalDirectoryChild: Sendable, Equatable {
 /// `smbcli mput -r`), so both send the same files (issue 141): hidden entries are included (user decision 2026-12-06),
 /// symbolic links are skipped instead of followed, and the children come sorted by name. Each caller checks the depth
 /// with `SMBPath.validateRecursionDepth` before it lists a directory.
+///
+/// A name `smbValidateLocalNameForUpload` refuses stops the whole directory, before the caller's `--exclude` is applied,
+/// as a refused remote entry name stops the recursive download. Only excluding the directory gets past it.
 package func smbLocalDirectoryChildren(of directory: URL) throws -> [SMBLocalDirectoryChild] {
     try FileManager.default.contentsOfDirectory(
         at: directory,
@@ -455,6 +467,7 @@ package func smbLocalDirectoryChildren(of directory: URL) throws -> [SMBLocalDir
     .compactMap { url in
         let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         guard values.isSymbolicLink != true else { return nil }
+        try smbValidateLocalNameForUpload(url)
         return SMBLocalDirectoryChild(url: url, name: url.lastPathComponent, isDirectory: values.isDirectory == true)
     }
 }

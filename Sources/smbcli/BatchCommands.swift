@@ -410,7 +410,9 @@ func localBatchGlobEntries(directory: String, include pattern: String, exclude: 
         .filter { !isExcludedByGlob($0, exclude: exclude) }
         .compactMap { name in
             let url = directoryURL.appendingPathComponent(name)
-            return try isLocalBatchUploadCandidate(url) ? LocalBatchFile(name: name, url: url) : nil
+            guard try isLocalBatchUploadCandidate(url) else { return nil }
+            try smbValidateLocalNameForUpload(url)
+            return LocalBatchFile(name: name, url: url)
         }
         .sorted { $0.name < $1.name }
 }

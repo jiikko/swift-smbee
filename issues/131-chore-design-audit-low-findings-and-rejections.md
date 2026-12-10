@@ -30,11 +30,24 @@
 
 main が確かめた範囲を各行に書く。
 
-- [ ] **L1 `uploadDirectoryRecursive` がローカルのファイル名を検査せずに連結する**。macOS / Linux では `\` を含むファイル名を作れる。`a\b.txt` はリモートで `dir\a\b.txt` になり、別のディレクトリに置かれる (overwrite なら既存のファイルを上書きする)。
+- [x] **L1 `uploadDirectoryRecursive` がローカルのファイル名を検査せずに連結する**。macOS / Linux では `\` を含むファイル名を作れる。`a\b.txt` はリモートで `dir\a\b.txt` になり、別のディレクトリに置かれる (overwrite なら既存のファイルを上書きする)。
   `..` は CREATE の codec が拒むので、share の中の別の場所までしか行かない。パスを連結する関数が 3 つある (`SMBClientAPI.swift` の `joinSMBPath`・`SMBClient.swift` の `SMBSession.joinSMBPath`・`SMBPath.join`。main が grep で確かめた)。
   どれも entry 名の中の `\` を弾かない (`SMBPath.join` は child を `normalize` に通して `\` と `/` で分け、空の要素と `.` / `..` だけを弾く)。entry 名の `\` を弾くのは `SMBPath.validateDirectoryEntryName` で、使うのは download・copy・delete の再帰と `smbcli` だけ。upload の経路は使わない。
   直し方: `uploadDirectoryRecursive` でローカルのファイル名を `validateDirectoryEntryName` に通す。不正な名前は失敗として記録するか error にするかを決める。字面が同じ 2 つの `joinSMBPath` を 1 つにするのは 125 の中で扱う。実行での再現はしていない。
   macOS のファイル名に使える `:` (SMB では代替データストリームの区切り) もどこでも弾いていない (反証レビューの指摘。影響は未確認)
+  → 2026-12-11 に、put -r と mput -r が共有するローカルの走査 `smbLocalDirectoryChildren` で、名前を `SMBPath.componentProblem` に通すようにした。
+  通らない名前 (実際に起きるのは `\` だけ) があると、その directory を送る前に `SMBCodecError.invalidValue` を投げる (メッセージにローカルのパスを入れた)。
+  download の再帰が不正な entry 名で止まるのと同じ扱いで、名前を記録して飛ばす形は採らなかった。`--exclude` でその directory を外せば送れる。
+  `SMBCLIBatchTests.testRecursiveUploadsRefuseALocalNameWithABackslashFromBothEntries` で固定した。検査を外す変異で両方の入口が red (put -r は `nested\b\c.txt` を送った)。
+  反証レビュー (opus) の結果: P1 再帰しない `mput` (`localBatchGlobEntries`) も名前を検査せずに連結していた (確かめた)。検査を `smbValidateLocalNameForUpload` に切り出し、
+  走査と再帰しない `mput` の両方から呼ぶようにした。再帰しない `mput` は pattern と `--exclude` を通った名前だけを検査するので、そのファイルを外せば送れる
+  (`testMputRefusesAPickedLocalNameWithABackslash`。検査を外す変異と、ヘルパーを空にする変異で red)。1 ファイルの `put` と `SMBClient.upload` / `SMBClientSession.upload` は
+  呼び出し側がリモートのパスを渡すので、ローカルの名前を連結しない (レビューが grep で確かめた)。
+  P2 再帰の入口では、検査は一覧を取る段で走るので、そのファイルを `--exclude` で外しても止まり、directory ごと外すしかない。download の再帰も exclude より先に名前を検査するので揃っていて、
+  退行ではない。仕様として `smbLocalDirectoryChildren` の doc に書いた。再帰の入口でも 1 ファイルの exclude で避けたいという要望が出たら、検査を exclude の後ろへ移す (download 側も同時に)。
+  P3 dryRun でなければ、`uploadDirectoryRecursive` は子を一覧する前にリモートの directory を作るので、止まった directory が空のまま server に残る。名前順で先に処理したファイルは送信済み。
+  download と同じ扱いで、直していない。
+  `:` は扱っていない (残り。macOS では `a:b.txt` が作れて `componentProblem` も通るので、リモートでは代替データストリームの区切りとして解釈されうる。影響は未確認)
 - [x] **L2 `SMBClientTreeSession.closeReporting(onEvent:joinEvenInsideLease:)` の三項演算子が、両方の枝で `.returnedWithoutJoining`**。`wasClosed` の分岐が働いていない (監査のエージェント 2 体が確かめた。main は未確認)。意図を確かめ、同じ値でよいなら三項演算子を消す。→ 2026-12-04 に消した (`refactor: 両方の枝が同じ値の三項演算子と、古い前提のコメントを直す (issue 131 L2・L3)`。値は変えていない。`wasClosed` で値を分ける意図があったかは確かめていない)
 - [x] **L3 `SMBPerfLog.swift` の lock のコメントの前提が古い**。コメントは macOS 13 を対象にしているので `Synchronization.Atomic` を使えないと書くが、`Package.swift` は `.macOS(.v15)` (main が確かめた)。コメントを直す。NSLock を `Mutex` / `Atomic` に置き換えるかは、触るときに性能の gate で測って決める。→ 2026-12-04 にコメントの古い前提を消した (lock は変えていない)
 - [x] **L4 値型 9 個の `@unchecked Sendable`** (`SMBTransferSessionState.swift` の 8 個と `SMBTransferWindow.swift` の 1 個。main が `grep -c` で数えた)。安全である理由のコメントが無い。`@unchecked` を外して build し、通る型は普通の `Sendable` にする (build は未実施)。Sources 全体の `@unchecked Sendable` は 37 か所 (main が `grep -c` で数えた)

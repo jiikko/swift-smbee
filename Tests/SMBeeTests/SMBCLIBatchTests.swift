@@ -181,6 +181,52 @@ final class SMBCLIBatchTests: SMBeeTestCase {
         }
     }
 
+    /// A local file whose name holds `\` would be joined into another remote directory, so both entries stop at it before
+    /// sending anything (issue 131 L1).
+    func testRecursiveUploadsRefuseALocalNameWithABackslashFromBothEntries() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-backslash-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let nested = root.appendingPathComponent("nested")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: root.appendingPathComponent("a.txt"))
+        let bad = nested.appendingPathComponent("b\\c.txt")
+        try Data("x".utf8).write(to: bad)
+
+        XCTAssertThrowsError(try localRecursiveBatchGlobEntries(directory: root.path, include: "*", exclude: [])) { error in
+            guard let failure = error as? SMBCLIFileFailure, case SMBCodecError.invalidValue(let message) = failure.underlying else {
+                return XCTFail("mput -r: expected invalidValue, got \(error)")
+            }
+            XCTAssertTrue(message.contains("b\\c.txt"), "the message names the file: \(message)")
+        }
+        do {
+            let uploads = try await libraryDryRunUploads(of: root)
+            XCTFail("put -r sent \(uploads)")
+        } catch SMBCodecError.invalidValue {
+        }
+        XCTAssertEqual(
+            try localRecursiveBatchGlobEntries(directory: root.path, include: "*", exclude: ["nested"]).map(\.name),
+            ["a.txt"],
+            "--exclude prunes the directory"
+        )
+    }
+
+    /// `mput` without `-r` joins the names it picks the same way, so it refuses a picked name with `\`; a name the pattern or
+    /// `--exclude` leaves out is not joined and does not stop it (issue 131 L1).
+    func testMputRefusesAPickedLocalNameWithABackslash() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-mput-backslash-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: root.appendingPathComponent("a.txt"))
+        try Data("x".utf8).write(to: root.appendingPathComponent("b\\c.txt"))
+
+        XCTAssertThrowsError(try localBatchGlobEntries(directory: root.path, include: "*", exclude: [])) { error in
+            guard case SMBCodecError.invalidValue(let message) = error else { return XCTFail("expected invalidValue, got \(error)") }
+            XCTAssertTrue(message.contains("b\\c.txt"), "the message names the file: \(message)")
+        }
+        XCTAssertEqual(try localBatchGlobEntries(directory: root.path, include: "a*", exclude: []).map(\.name), ["a.txt"])
+        XCTAssertEqual(try localBatchGlobEntries(directory: root.path, include: "*", exclude: ["b*"]).map(\.name), ["a.txt"])
+    }
+
     /// A directory that cannot be read stops both entries instead of being skipped without a word (issue 141). root reads
     /// a mode 000 directory, so this runs only as another user.
     func testRecursiveUploadsStopAtAnUnreadableDirectoryFromBothEntries() async throws {

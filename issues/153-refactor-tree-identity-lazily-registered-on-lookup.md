@@ -71,6 +71,15 @@ lookup の副作用で登録されることに頼っている (26 行の明示�
 - 落ち方は前回と同じ (`treeUnavailable(treeId: 13124, operation: "CREATE")` と、それで要求が出ずに待ちが時間切れになったもの)
 - テストの移し替えが本番の変更より大きいので、ほかの issue を先に進めることにした (ユーザー指示「やりやすい順」)
 
+2026-12-11 (2 回目) に、同じ変更 (NEGOTIATE は command 0 として一覧に足した) を 128 の後の木に当てて測り直した (3 本を skip: 上の 2 本と、前回 hang した `testSessionDownloadClosesAndCleansLocalTempBeforePendingProgressFinishesAfterReadError`):
+
+- 17 suite の 174 本が落ちた: `SMBReadPipelineTests` 36・`SMBClientSessionTests` 28・`SMBSessionCopyTests` 22・`SMBSessionOperationTests` 20・`SMBClientCloseReconnectRaceTests` 18・
+  `SMBRequestTimeoutTests` 8・`SMBDownloadTests` 8・`SMBOpenedHandleScopeTests` 7・`SMBSessionReadWriteDemuxTests` 6・`SMBAsyncResponseTests` 6・`SMBSessionSetupSecurityTests` 3・
+  `SMBOperationDeadlineTests` 3・`SMBSessionReaderLifecycleTests` 2・`SMBRequestRetirementPrimitiveTests` 2・`SMBDirectoryListingTests` 2・`SMBChangeNotifyTests` 2・`SMBRPCCodecTests` 1
+- run は `SMBSessionSetupSecurityTests.testSessionRejectsUnsignedResponseToSignedRequestWithoutSigningRequired` の `Index out of range` の crash (signal 5) で止まった。後ろの suite は走っていないので 174 本も下限
+- テストは `SMBSession(...)` を直に作り (Tests の中に 306 か所)、TREE_CONNECT を経ずに `treeId: 0x3344` などで操作を呼ぶ。`SMBSession.init` は本番と共有 (`SMBSessionFactory` が呼ぶ) なので、init で登録する形は本番を変える。
+  1 の入口は、テストの側の helper (登録した session を返す) にして、落ちた suite の作り方をそれへ寄せるのが筋。規模が大きいので、この日は入れていない
+
 次に入れるときの順:
 
 1. テスト用の登録の入口 (`registerTreeIdentityForTesting` か、fake の TREE_CONNECT を通す helper) を作り、落ちた suite をそれへ移す。本番は変えずに緑のまま入れる

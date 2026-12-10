@@ -1,7 +1,7 @@
 # 189 bug: watch の autoReconnect に待ちが無く、reconnect 自身の認証失敗なども回数の上限まで再試行する
 
 起票日: 2026-12-05
-関連: [132](132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [172](172-bug-keepalive-task-outlives-dropped-client-session.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [187](done/187-design-library-has-no-always-on-warn-sink-for-swallowed-failures.md), [195](195-chore-error-handling-audit-low-findings-and-rejections.md)
+関連: [132](132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [172](done/172-bug-keepalive-task-outlives-dropped-client-session.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [187](done/187-design-library-has-no-always-on-warn-sink-for-swallowed-failures.md), [195](195-chore-error-handling-audit-low-findings-and-rejections.md)
 
 ## 概要
 

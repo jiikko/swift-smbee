@@ -1,7 +1,7 @@
 # 174 chore: resource-leaks 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [170](170-bug-upload-resume-leaks-file-id-when-query-info-fails.md), [171](done/171-bug-dfs-referral-does-not-close-session-on-failure.md), [172](172-bug-keepalive-task-outlives-dropped-client-session.md), [173](done/173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md), [131](131-chore-design-audit-low-findings-and-rejections.md), [132](132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [148](148-bug-nwconnection-transport-errors-bypass-connection-loss-classification.md), [done/105](done/105-risk-m3-resident-reader-idle-pool-and-rcvtimeo.md)
+関連: [170](170-bug-upload-resume-leaks-file-id-when-query-info-fails.md), [171](done/171-bug-dfs-referral-does-not-close-session-on-failure.md), [172](done/172-bug-keepalive-task-outlives-dropped-client-session.md), [173](done/173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md), [131](131-chore-design-audit-low-findings-and-rejections.md), [132](132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [148](148-bug-nwconnection-transport-errors-bypass-connection-loss-classification.md), [done/105](done/105-risk-m3-resident-reader-idle-pool-and-rcvtimeo.md)
 
 ## 概要
 
@@ -21,14 +21,14 @@
 |---|---|
 | medium: `upload(resume:)` の FileId | 170 |
 | medium: `SMBClient.dfsReferral` の close 漏れ | 171 |
-| medium: 手放した `SMBClientSession` の keepalive | 172 |
+| medium: 手放した `SMBClientSession` の keepalive | 172 (2026-12-10 に解消) |
 | medium: smbcli の Ctrl-C と一時ファイル | 173 |
 | medium: CREATE から CLOSE までを 1 つの関数に寄せる | 170 (対応方針) |
 | medium: [未確認] POSIX transport の blocking recv とスレッドプール | 下の記録 1 |
 | low: [未確認] `NWConnectionTransport.connect` の `.waiting` | 148 と重なる (下の記録 2) |
 | low: upload の失敗の経路で `progress.finish()` を呼ばない | 下の記録 3 |
 | low: 取り消し中の `close()` の挙動 | 171 (あわせて確かめること) |
-| low: `close()` の契約を DocC に書く | 172 |
+| low: `close()` の契約を DocC に書く | 172 (2026-12-10 に解消。`SessionsAndTrees.md`) |
 | low: `bestEffortClose` の失敗の記録 | 下の記録 4 |
 | low: FileId を素の `[UInt8]` で持つ | 170 (記録だけ) |
 | low: resume の `notFound` の競合のテスト | 170 (テスト) |

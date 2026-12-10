@@ -37,7 +37,7 @@ concurrency 監査 (2026-12-05。forge Minimum+。swift-language-expert・archit
 - 該当: `Sources/SMBee/SMBClientSession.swift` の `performClose` (`await keepAliveTask?.value`)
 - 1 体が懸念として挙げ、別の 1 体は「取り消された要求は呼び出し側へすぐ CancellationError を返し、wire の drain には期限があるので起きない」と結論した。決着していない
 - 再提起に要る証拠: 応答しない fake の transport で `startKeepAlive` → `close()` を呼び、`close()` が上限つきで戻らないことを示すテスト
-- 関連: [172](../172-bug-keepalive-task-outlives-dropped-client-session.md) (keepalive の Task の寿命)
+- 関連: [172](172-bug-keepalive-task-outlives-dropped-client-session.md) (keepalive の Task の寿命)
 
 ### 3. SMBOperationLeaseHarness.waitForBarrier の blocked の判定が await をまたぐ (未確認)
 

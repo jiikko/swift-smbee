@@ -1,7 +1,7 @@
 # 172 bug: close() を呼ばずに SMBClientSession を手放すと keepalive の Task が ECHO を送り続ける
 
 起票日: 2026-12-05
-関連: [132](132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [174](174-chore-resource-leaks-audit-low-findings-and-rejections.md)
+関連: [132](../132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [174](../174-chore-resource-leaks-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -29,7 +29,7 @@ keepalive を使わなければ、手放した時点で `SMBSession.deinit` が 
 - **reconnect の後の keepalive** (反証レビューが読んだ。どの issue にも無かった): 今は最初に控えた `SMBSession` を使い続けるので、reconnect で古い session が閉じると
   ECHO が失敗して loop が抜け、keepalive は知らせずに止まる。案 B は reconnect の後も新しい session で続く。案 A では止まるまま。
   どちらを仕様にするかを決める (止まるなら DocC に書き、warn を出す)
-- [132](132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md) との関係: 132 は `startKeepAlive` を「session を最初に控えて最後まで使う」経路の例として
+- [132](../132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md) との関係: 132 は `startKeepAlive` を「session を最初に控えて最後まで使う」経路の例として
   挙げ、他の操作をその形に揃える方向を書いている。案 B (tick ごとに引き直す) はその方向と逆なので、132 の方針を決めるときに keepalive を例外にするかを合わせて決める
 
 あわせて DocC に、`close()` を呼ぶこと・呼ばずに手放したときに起きること (transport を閉じるだけで LOGOFF は送らない)・reconnect の後の keepalive の扱いを書く。
@@ -47,7 +47,7 @@ keepalive を使わなければ、手放した時点で `SMBSession.deinit` が 
 
 - [未確認] `stopKeepAlive` は取り消した keepalive の Task の終わりを待たず、loop の `catch` は `CancellationError` 以外を全部 `closeTransportAndWait` に流す。
   取り消しが `echo()` の途中で別の error として出ると、止めただけの session の transport が閉じうる (取り消しの伝わり方は未確認)。この issue の作業で確かめる。
-  詳細は [186](186-chore-dead-code-audit-low-findings-and-rejections.md) の記録 2
+  詳細は [186](../186-chore-dead-code-audit-low-findings-and-rejections.md) の記録 2
 
 ## ユーザー決定 (2026-12-06)
 

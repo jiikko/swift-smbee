@@ -73,32 +73,51 @@ final class SMBRecursiveFailureCollector: @unchecked Sendable {
         }
     }
 
+    /// How the items of a recursive operation reach the server.
+    enum ItemConnection {
+        /// Every item runs on the operation's session (`copyDirectory`, `deleteRecursively`).
+        case sharedSession
+        /// Every file opens its own connection (the one-shot `downloadDirectory` / `uploadDirectory`, issue 126).
+        case perItem
+    }
+
     /// The one catch for an item of a recursive operation (issue 190). Under `continueOnError` it records what failed only
-    /// that item and goes on; a cancellation, or a failure after which the connection or the share cannot serve the next
-    /// item, ends the whole operation instead of being recorded once per remaining item.
-    func recordItemFailure(_ error: Error, path: String, continueOnError: Bool) throws {
+    /// that item and goes on; a cancellation, or on a shared session a failure after which the session or the share cannot
+    /// serve the next item, ends the whole operation instead of being recorded once per remaining item.
+    func recordItemFailure(_ error: Error, path: String, continueOnError: Bool, connection: ItemConnection) throws {
         if error is SMBRecursiveItemTimedOut {
             guard continueOnError else { throw SMBTransportError.timedOut }
             record(path: path, error: SMBTransportError.timedOut)
             return
         }
-        guard continueOnError, !Self.endsTheOperation(error) else { throw error }
+        guard continueOnError, !Self.endsTheOperation(error, connection: connection) else { throw error }
         record(path: path, error: error)
     }
 
-    static func endsTheOperation(_ error: Error) -> Bool {
-        switch SMBFailureKind(error) {
-        // A request that timed out closes the session, and `operationTimeout` covers the whole operation. Only the
-        // per-item deadline is recorded, and it arrives as `SMBRecursiveItemTimedOut`.
-        case .cancellation, .transportClosed, .transportTimedOut, .invalidAddress, .connectFailed, .connectionLost,
-             .shareUnavailable, .treeUnavailable:
+    static func endsTheOperation(_ error: Error, connection: ItemConnection) -> Bool {
+        let kind = SMBFailureKind(error)
+        if kind == .cancellation {
             return true
-        case .cleanupFailed, .cancelledStatus, .authentication, .notFound, .operationFailed, .unclassified:
+        }
+        switch connection {
+        // The next file connects again, so a lost or refused connection is recorded against one file until issue 126
+        // decides whether a per-file run stops or reconnects after a loss.
+        case .perItem:
             return false
+        case .sharedSession:
+            switch kind {
+            // A request that timed out closes the session, and `operationTimeout` covers the whole operation. Only the
+            // per-item deadline is recorded, and it arrives as `SMBRecursiveItemTimedOut`.
+            case .transportClosed, .transportTimedOut, .invalidAddress, .connectFailed, .connectionLost, .shareUnavailable,
+                 .treeUnavailable, .cancellation:
+                return true
+            case .cleanupFailed, .cancelledStatus, .authentication, .notFound, .operationFailed, .unclassified:
+                return false
+            }
         }
     }
 }
 
-/// `perFileTimeout` ran out for one item. It does not leave SMBee: ``SMBRecursiveFailureCollector/recordItemFailure(_:path:continueOnError:)``
+/// `perFileTimeout` ran out for one item. It does not leave SMBee: ``SMBRecursiveFailureCollector/recordItemFailure(_:path:continueOnError:connection:)``
 /// records or throws it as `SMBTransportError.timedOut`, the error `docs/api-stability.md` promises for a timeout.
 struct SMBRecursiveItemTimedOut: Error {}

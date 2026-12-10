@@ -13,9 +13,10 @@ SMBee exposes three error families:
 - ``SMBCodecError`` for invalid input, malformed wire messages, and consistency checks.
 
 Recursive operations with `continueOnError: true` report `SMBError.recursiveOperationIncomplete`.
-They collect what failed one item: a status from the server, or `perFileTimeout` running out (recorded as
-``SMBTransportError/timedOut``). A cancellation, a lost connection, a connection that could not be made, a request
-timeout or a share the server dropped is thrown at once instead, since every remaining item would fail the same way.
+A cancellation is thrown at once instead of being recorded. `perFileTimeout` running out is recorded as
+``SMBTransportError/timedOut``. `copyDirectory` and `deleteRecursively` run every item on one session, so a lost
+connection, a request timeout or a share the server dropped is thrown at once as well; `downloadDirectory` and
+`uploadDirectory` connect again for each file and record such a failure against that file.
 Each ``SMBRecursiveFailure`` retains its path and diagnostic message; its `error` is the
 originating `SMBError`, or `nil` for non-SMB errors and values constructed with the
 message-only initializer. Equality includes the typed error, so a typed failure and a

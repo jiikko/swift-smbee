@@ -1570,7 +1570,7 @@ public enum SMBClient {
                         depth: depth + 1
                     )
                 } catch {
-                    try failures.recordItemFailure(error, path: remoteChild, continueOnError: continueOnError)
+                    try failures.recordItemFailure(error, path: remoteChild, continueOnError: continueOnError, connection: .perItem)
                 }
             } else {
                 guard recursiveEntryIsIncluded(name: entry.name, relativePath: relativeChild, include: include) else {
@@ -1601,7 +1601,7 @@ public enum SMBClient {
                         }
                     }
                 } catch {
-                    try failures.recordItemFailure(error, path: remoteChild, continueOnError: continueOnError)
+                    try failures.recordItemFailure(error, path: remoteChild, continueOnError: continueOnError, connection: .perItem)
                 }
             }
         }
@@ -2155,7 +2155,7 @@ public enum SMBClient {
                         depth: depth + 1
                     )
                 } catch {
-                    try failures.recordItemFailure(error, path: remoteChild, continueOnError: continueOnError)
+                    try failures.recordItemFailure(error, path: remoteChild, continueOnError: continueOnError, connection: .perItem)
                 }
             } else {
                 guard recursiveEntryIsIncluded(name: child.name, relativePath: relativeChild, include: include) else {
@@ -2209,7 +2209,7 @@ public enum SMBClient {
                         await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: remoteChild, relativePath: relativeChild))
                     }
                 } catch {
-                    try failures.recordItemFailure(error, path: remoteChild, continueOnError: continueOnError)
+                    try failures.recordItemFailure(error, path: remoteChild, continueOnError: continueOnError, connection: .perItem)
                 }
             }
         }

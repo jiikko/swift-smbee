@@ -436,7 +436,7 @@ extension SMBSession {
                             failures: collector
                         )
                     } catch {
-                        try collector.recordItemFailure(error, path: sourceChild, continueOnError: continueOnError)
+                        try collector.recordItemFailure(error, path: sourceChild, continueOnError: continueOnError, connection: .sharedSession)
                     }
                 } else {
                     guard recursiveEntryIsIncluded(name: entry.name, relativePath: relativeChild, include: include) else {
@@ -454,7 +454,7 @@ extension SMBSession {
                     } catch SMBError.nameCollision where skipExisting {
                         await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .skip, path: destinationChild, relativePath: relativeChild))
                     } catch {
-                        try collector.recordItemFailure(error, path: sourceChild, continueOnError: continueOnError)
+                        try collector.recordItemFailure(error, path: sourceChild, continueOnError: continueOnError, connection: .sharedSession)
                     }
                 }
             }
@@ -496,7 +496,7 @@ extension SMBSession {
             do {
                 try await deleteTarget(asDirectory: asDirectory)
             } catch {
-                try collector.recordItemFailure(error, path: path, continueOnError: continueOnError)
+                try collector.recordItemFailure(error, path: path, continueOnError: continueOnError, connection: .sharedSession)
             }
         }
         func deleteChildren(listing fileId: [UInt8]) async throws {
@@ -519,7 +519,7 @@ extension SMBSession {
                                 await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .delete, path: childPath, relativePath: self.joinSMBPath(relativePath, entry.name)))
                             }
                         } catch {
-                            try collector.recordItemFailure(error, path: childPath, continueOnError: continueOnError)
+                            try collector.recordItemFailure(error, path: childPath, continueOnError: continueOnError, connection: .sharedSession)
                         }
                         return
                     }
@@ -536,7 +536,7 @@ extension SMBSession {
                             failures: collector
                         )
                     } catch {
-                        try collector.recordItemFailure(error, path: childPath, continueOnError: continueOnError)
+                        try collector.recordItemFailure(error, path: childPath, continueOnError: continueOnError, connection: .sharedSession)
                     }
                 }
                 await bestEffortClose(treeId: treeId, fileId: fileId)
@@ -582,7 +582,7 @@ extension SMBSession {
                 // swiftlint:disable:next no_unscoped_smb_create
                 try await deleteDirectory(listing: try await create(treeId: treeId, path: path, directory: true))
             } catch {
-                try collector.recordItemFailure(error, path: path, continueOnError: continueOnError)
+                try collector.recordItemFailure(error, path: path, continueOnError: continueOnError, connection: .sharedSession)
             }
         } else {
             try await deleteTargetRecordingFailure(asDirectory: false)

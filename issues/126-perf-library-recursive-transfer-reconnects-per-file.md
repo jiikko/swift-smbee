@@ -44,5 +44,7 @@
 ## 進捗
 
 - [ ] 接続が切れた後の方針を決める (ユーザーの判断)
+  - 190 で継続 (2026-12-11): `continueOnError` の one-shot の download / upload は、1 つのファイルの接続の断・接続の失敗・share の断を今どおりそのファイルの記録にする
+    (`SMBRecursiveFailureCollector.endsTheOperation` の `.perItem`。投げ直すのは取り消しだけ)。この判断で「止める」にするなら、`.perItem` の分岐を変える
 - [ ] 変更の前の実測
 - [ ] 実装と変更の後の実測

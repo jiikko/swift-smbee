@@ -172,7 +172,7 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
 
         XCTAssertEqual(factory.makeCount, 1)
         XCTAssertFalse(try outboundFrames(transport, containCommand: SMB2Commands.read))
-        XCTAssertEqual(recorder.actions.last, SMBRecursiveAction(kind: .skip, path: localFile.path))
+        XCTAssertEqual(recorder.actions.filter { $0.path == localFile.path }, [SMBRecursiveAction(kind: .skip, path: localFile.path)])
         XCTAssertEqual(try Data(contentsOf: localFile), Data("local".utf8))
     }
 

@@ -140,8 +140,10 @@ custom_rules:
     name: "Frame and NTLM CHALLENGE builders for tests live in SMBTestWire"
     # Test files kept private copies of these builders, and the copies drifted: a 16-byte ServerChallenge and a
     # SecurityBufferOffset at the wrong position (issue 217). SMBTestWireTests decodes the shared ones with the production
-    # decoders. Does not detect a copy under another name (unframe, directTCPFrames and m1Unframed were such copies).
-    regex: '\bfunc\s+(?:framed|unframed|makeNTLMChallengeMessage)\s*\('
+    # decoders. Does not detect a copy under another name (unframe, directTCPFrames and m1Unframed were such copies; the
+    # negotiate response copies such as performanceNegotiateResponse are not covered at all), a copy held in a closure
+    # variable, or a copy written into SMBeeTestSupport.swift, which is excluded whole for its forwarding members.
+    regex: '\bfunc\s+`?(?:framed|unframed|makeNTLMChallengeMessage)`?\s*[<(]'
     included: '(^|/)Tests/.*\.swift$'
     excluded: '(^|/)Tests/SMBeeTests/(SMBTestWire|SMBeeTestSupport)\.swift$'
     excluded_match_kinds:

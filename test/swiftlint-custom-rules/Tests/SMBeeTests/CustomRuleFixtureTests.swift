@@ -51,3 +51,7 @@ private func unframed(_ bytes: [UInt8]) throws -> [[UInt8]] { [] } // expect: no
 private static func makeNTLMChallengeMessage (targetInfo: [UInt8]) -> [UInt8] { [] } // expect: no_copied_test_wire_frame_builders
 private func unframe(_ bytes: [UInt8]) throws -> [[UInt8]] { [] } // clean: no_copied_test_wire_frame_builders
 let wireFrames = try SMBTestWire.framed([]) // clean: no_copied_test_wire_frame_builders
+func framed<S: Sequence>(_ messages: S) -> [UInt8] { [] } // expect: no_copied_test_wire_frame_builders
+func `unframed`(_ bytes: [UInt8]) -> [[UInt8]] { [] } // expect: no_copied_test_wire_frame_builders
+// func framed(_ messages: [[UInt8]]) in a comment is not flagged. // clean: no_copied_test_wire_frame_builders
+let wireNote = "func unframed(" // clean: no_copied_test_wire_frame_builders

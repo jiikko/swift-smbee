@@ -1,8 +1,8 @@
 import XCTest
 @testable import SMBee
 
-/// Issue 219: one launcher mistake gives one result. A port that is not a number fails every E2E class; only an
-/// absent launcher (`SMBEE_E2E` unset) or another profile skips.
+/// Issue 219: a port that is not a number fails the tests of the profile that runs, in every class. A test for another
+/// profile skips when its class asks `requireE2EProfile`, and fails when it checks the profile after `requireE2E`.
 final class SMBE2ETargetTests: SMBeeTestCase {
     func testWithoutTheLauncherBothEntriesSkip() {
         XCTAssertThrowsError(try requireE2E(environment: [:])) { XCTAssertTrue($0 is XCTSkip, "\($0)") }

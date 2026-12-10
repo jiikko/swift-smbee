@@ -183,6 +183,22 @@ swift test --filter OtherE2ETests
 EOF
 expect no-arguments 1 "BareE2ETests is named by no runner"
 
+test_file split-call SplitE2ETests.swift <<'EOF'
+final class SplitE2ETests: SMBeeTestCase {
+    func testRoundTrip() throws {
+        let target = try requireE2EProfile(
+            "guest"
+        )
+        _ = try requireE2E(environment: ProcessInfo.processInfo.environment)
+        _ = target
+    }
+}
+EOF
+runner split-call run.sh <<'EOF'
+swift test --filter OtherE2ETests
+EOF
+expect split-call 1 "SplitE2ETests is named by no runner"
+
 test_file no-e2e UnitTests.swift <<'EOF'
 final class UnitTests: SMBeeTestCase {
     func testPlain() {}

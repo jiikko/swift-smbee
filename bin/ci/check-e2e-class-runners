@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # usage: check-e2e-class-runners
 # Fails when a Samba-backed E2E test class (a class in a test file that reads SMBEE_E2E itself or through the
-# shared requireE2E… helpers of Tests/SMBeeTests/SMBE2ETarget.swift with no argument or a profile name; the unit tests
+# shared requireE2E… helpers of Tests/SMBeeTests/SMBE2ETarget.swift on a line without `environment:`; the unit tests
 # of those helpers pass `environment:` and run on the unit lane) is not named by the
 # test filter of any runner: a CI workflow, bin/e2e, or the Makefile. `swift test --filter` matches by
 # substring, so a class whose name no filter contains never runs anywhere and stays green as an XCTSkip on
@@ -56,7 +56,15 @@ if (( ${#runner_files[@]} == 0 )); then
 fi
 
 e2e_files=()
-while IFS= read -r file; do e2e_files+=("${file}"); done < <(grep -rlE 'SMBEE_E2E"\]|requireE2E[A-Za-z]*\((\)|")' "${TEST_ROOT}" --include='*.swift' | sort)
+# A call that passes `environment:` on the same line is a unit test of the helper. A call split across lines, or with
+# any other argument, still selects the file, so an unclear form fails here instead of dropping out of the check.
+is_e2e_file() {
+  grep -qE 'SMBEE_E2E"\]' "$1" && return 0
+  grep -E 'requireE2E[A-Za-z]*\(' "$1" | grep -vqE 'requireE2E[A-Za-z]*\([^)]*environment:'
+}
+while IFS= read -r file; do
+  if is_e2e_file "${file}"; then e2e_files+=("${file}"); fi
+done < <(grep -rlE 'SMBEE_E2E"\]|requireE2E[A-Za-z]*\(' "${TEST_ROOT}" --include='*.swift' | sort)
 # Checked before the arrays are expanded: bash before 4.4 treats an empty array as unset under `set -u`.
 if (( ${#e2e_files[@]} == 0 )); then
   echo "check-e2e-class-runners: no E2E test class found under ${TEST_ROOT}" >&2

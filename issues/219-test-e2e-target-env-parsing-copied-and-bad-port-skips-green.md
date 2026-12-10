@@ -63,5 +63,20 @@ P1 1 件を反映した: launcher と CI の経路では、port の誤りは ski
   - 挙動の差: `requireE2E` は profile の guard より先に呼ぶので、別の profile 向けのテストも port の誤りで失敗する (前は profile の guard で skip になるものがあった)。同じ設定の誤りは
     どのクラスでも失敗になる、がこの issue の求める形
   - 183 の検査 `bin/ci/check-e2e-class-runners` は、helper の unit test (`environment:` を渡す呼び出し) を E2E のクラスに数えないようにした (引数なしか profile の文字列で呼ぶものだけを数える。fixture 18 シナリオ)
+### 反証レビュー (2026-12-11、opus の read-only サブエージェント 1 体。183 の修正の差分と合わせて)
+
+P1・P2 は無し。P3 3 件:
+
+- 1 の commit を「挙動を変えない」と書いたのは、port が正しいときに限る。手書きの guard は profile・`SMBEE_E2E_STRESS` を見てから port を読んでいたが、今は `requireE2E()` を先に呼ぶので、
+  port の誤りのとき別の profile 向けのテスト (`SMB311EncryptedLargeIOE2ETests`・`SMBDfsReferralE2ETests`・`SMBUnicodePathE2ETests`・guest の smoke・`SMBeeWireStressE2ETests`) も失敗する。
+  緑に倒れる向きではないので受け入れた
+- `requireE2EProfile` は profile を先に見るので、port の誤りのとき別の profile 向けのテストは skip、手書きの profile の guard を持つクラスは失敗する。結果がクラスで割れる。
+  受け入れ、`SMBE2ETargetTests` の冒頭の文を「走る profile のテストはどのクラスでも失敗する」に直した (「どのクラスも失敗」は言い過ぎだった)
+- 2 の commit で検査が E2E のファイルを選ぶ呼び出しの形を「引数なしか文字列」に狭め、`requireE2E(environment: ProcessInfo…)`・行をまたぐ呼び出し・識別子を渡す呼び出しが選ばれなくなっていた
+  (今それに当たるファイルは無い)。「その行に `environment:` が無い `requireE2E…(` を呼ぶファイル」を選ぶ形に直し、分からない形は E2E として数える向きにした。fixture `split-call` を足し 19 シナリオ。
+  狭い形に戻す変異で `split-call`、除外を外す変異で `helper-unit-test` が赤
+
+崩せなかったもの: 10 ファイルの省略時の値と環境変数の名前・runner が名指すクラス名・`SMBE2ETargetTests` が unit の lane で走ること (`--skip SMBeeE2ETests` に当たらない)・今ある E2E のファイルが検査から漏れること・183 の修正 (`--skip` の引数・行末のコメント・`description:` の行)
+
 - [ ] smoke-all と CI の E2E で確かめる: この Mac では make smoke が動かないので、手元は Linux の container から 3 profile で確かめた (上)。CI の E2E は push の後に見る
 - 2026-12-06: 199 は done (sparse の E2E が穴の位置まで確かめる)。この issue の残りは継続

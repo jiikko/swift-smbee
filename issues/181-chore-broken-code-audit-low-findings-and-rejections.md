@@ -1,7 +1,7 @@
 # 181 chore: broken-code 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [175](done/175-bug-smbcli-setacl-places-allow-aces-before-deny.md), [176](done/176-bug-allocated-ranges-silently-truncated-on-buffer-overflow.md), [177](done/177-bug-allocated-ranges-query-opens-file-with-write-access.md), [178](done/178-bug-server-side-copy-retries-chunk-limits-without-progress-check.md), [179](done/179-bug-query-directory-buffer-ignores-negotiated-max-transact-size.md), [180](180-bug-dfs-following-api-ignores-host-argument.md), [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [138](done/138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md), [168](168-security-negotiate-preauth-salt-is-all-zero.md)
+関連: [175](done/175-bug-smbcli-setacl-places-allow-aces-before-deny.md), [176](done/176-bug-allocated-ranges-silently-truncated-on-buffer-overflow.md), [177](done/177-bug-allocated-ranges-query-opens-file-with-write-access.md), [178](done/178-bug-server-side-copy-retries-chunk-limits-without-progress-check.md), [179](done/179-bug-query-directory-buffer-ignores-negotiated-max-transact-size.md), [180](done/180-bug-dfs-following-api-ignores-host-argument.md), [134](done/134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [138](done/138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md), [168](168-security-negotiate-preauth-salt-is-all-zero.md)
 
 ## 概要
 
@@ -50,7 +50,8 @@
 8. **[未確認] `queryDirectory` が、"." と ".." を除いた後のページが空だと列挙を終える**。1 ページ目に "." と ".." だけを返すサーバがあると、中身が空に見える。
    直すなら終わりの合図を `STATUS_NO_MORE_FILES` だけにする。そう応答する実サーバは未確認
 9. **[未確認] `dfsPathSuffix` が、Samba で測った PathConsumed の扱いを Windows にも当てている** (`SMBClientAPI.swift`)。Windows の DFS namespace で未実測。
-   条件: [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md) で DFS の解決を切り出すとき、または Windows での確認ができるとき
+   条件: [134](done/134-refactor-dfs-resolution-embedded-in-one-shot-client.md) で DFS の解決を切り出すとき、または Windows での確認ができるとき
+   → 134 (2026-12-10) は `dfsPathSuffix` を変えずに `SMBDfsResolver` から呼ぶ形にした。Windows で未実測のまま (継続)
 10. **`lookupSIDs` が SID を 1 つの PDU に全部詰める**。未解決の SID がおよそ 115 個 (28 byte の domain SID で 4280 byte の PDU に入る数。見積もり) を超える ACL で、bind で申し出た fragment の上限 4280 を超える
     (`decodeBindAck` は max_xmit / max_recv を読み飛ばすので、サーバが返した上限は控えていない。サーバの応答は未実測)。
     直すなら 100 件ずつに分けて呼ぶ。`smbcli` の `lookupUnknownSIDs` の `try?` は失敗の理由を捨てている (error-handling の監査で扱う)

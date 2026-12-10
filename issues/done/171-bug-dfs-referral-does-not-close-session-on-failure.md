@@ -1,7 +1,7 @@
 # 171 bug: SMBClient.dfsReferral が失敗時に session を close しない
 
 起票日: 2026-12-05
-関連: [150](../150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md), [134](../134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [174](../174-chore-resource-leaks-audit-low-findings-and-rejections.md)
+関連: [150](../150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md), [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [174](../174-chore-resource-leaks-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -34,7 +34,7 @@ return result
 2. 他のワンショットと同じ `withSession` に寄せる (architecture-reviewer と swift-language-expert が推す)。失敗の経路が他と揃い、TREE_CONNECT は 2 回から 1 回になる。
    share は `connect` の前に `dfsShare(from:)` で決まるので形は合う。妨げは別にある (反証レビューの指摘): `withSession` は `SMBSession` に `securityPolicy` と
    `requestTimeout` を渡さない ([124](124-bug-one-shot-api-has-no-request-timeout.md))。今の `dfsReferral` は `connect` 経由で両方を渡しており、寄せるとそれを失う。124 の後にする。
-   [134](../134-refactor-dfs-resolution-embedded-in-one-shot-client.md) (DFS の解決の切り出し) と同じ作業にするなら 2、先に漏れだけ塞ぐなら 1
+   [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md) (DFS の解決の切り出し) と同じ作業にするなら 2、先に漏れだけ塞ぐなら 1
 
 取り消された Task の中で `close()` を呼んだとき (反証レビューがコードで読んだ範囲): `close` は後始末を unstructured な `Task` で、`SMBSession.disconnect` は
 `Task.detached` で走らせるので、呼び出し側の取り消しは届かない。ただし `performClose` は `guard cancelledRequestsDrained else { return }` を持ち、取り消した IOCTL の

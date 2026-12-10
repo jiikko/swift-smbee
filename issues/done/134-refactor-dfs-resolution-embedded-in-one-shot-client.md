@@ -1,7 +1,7 @@
 # 134 refactor: DFS の解決の配線 (loop・maxHops・fallback・cache を使うか) が SMBClient の private static に埋まり、unit で試せない
 
 起票日: 2026-12-04
-関連: [131-chore-design-audit-low-findings-and-rejections.md](131-chore-design-audit-low-findings-and-rejections.md) (L8)
+関連: [131-chore-design-audit-low-findings-and-rejections.md](../131-chore-design-audit-low-findings-and-rejections.md) (L8)
 
 ## 概要
 
@@ -43,4 +43,9 @@ DFS の規則を変えるとき、または 131 の L8 を直すとき。それ�
 
 ## 進捗
 
-- [ ] 着手する条件が来たら、テストを先に置いて移す
+- [x] 180・150 で DFS の規則を変えるので着手した (2026-12-10)。`SMBDfsResolver` (`Sources/SMBee/SMBDfsResolver.swift`) に loop・maxHops・
+  非 DFS の fallback・cache を移し、referral の取得・cache の鍵・警告の handler を注入にした。本番は `SMBClient.dfsReferralCache` (process で 1 つ) を渡す。
+  clock は注入していない (TTL は既にある `SMBDfsReferralCache` の unit が見る)。公開の API の signature は変えていない
+- [x] テスト: `SMBDfsResolverTests` (loop・maxHops の超過・fallback・2 回目の解決で取得が呼ばれない・status の扱い・配線)。変異 6 本がすべて red
+- [x] cache の鍵 (131 の L8): 問い合わせ先の server と path の組 (`SMBDfsHop`) に port・credential・securityPolicy を足したもの。詳細と反証レビューは
+  [180](180-bug-dfs-following-api-ignores-host-argument.md) の「結果」

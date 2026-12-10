@@ -1,7 +1,7 @@
 # 180 bug: DFS を辿る公開 API の host 引数が読まれない
 
 起票日: 2026-12-05
-関連: [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [131](131-chore-design-audit-low-findings-and-rejections.md), [169](169-chore-security-audit-low-findings-and-rejections.md), [181](181-chore-broken-code-audit-low-findings-and-rejections.md)
+関連: [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [131](../131-chore-design-audit-low-findings-and-rejections.md), [169](../169-chore-security-audit-low-findings-and-rejections.md), [181](../181-chore-broken-code-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -50,3 +50,37 @@ server 名へ接続する。これを通る公開の入口 (`connectFollowingDFS
 
 - 案 1 を採る: 1 hop 目と referral が無いときの接続は `host` 引数へ、2 hop 目からは referral の向き先へ接続する (`dfsReferral(host:)` と同じ意味)。
   134 (DFS の解決の切り出し) と同じ作業にし、接続先と namespace の名前を 1 つの起点の型から引く
+
+## 結果 (2026-12-10)
+
+134・150 と同じ作業で直した (commit「refactor: DFS の解決を SMBDfsResolver に切り出し、最初の referral を host 引数へ送る (issue 134, 180, 150)」と
+「fix: DFS の fallback の警告に問い合わせ先を入れ、Samba が自分と見なさない UNC の名前の制約を文書に書く (issue 180, 150 の反証レビュー)」)。
+
+- `SMBDfsResolver.resolve(host:path:maxHops:)` (`Sources/SMBee/SMBDfsResolver.swift`): 1 hop 目は `host` に問い合わせ、referral が無いときは問い合わせた
+  server (`hop.server`) を返す。2 hop 目からは referral の向き先 (`target.host`) へ
+- 同一性の鍵: 問い合わせ先と path の組 `SMBDfsHop` を 1 つの起点にし、loop の `visitKey` と `SMBDfsReferralCache.Key` (本番は `SMBClient.resolveDFSPath` の
+  `cacheKey`) の両方をそこから引く
+- unit: `SMBDfsResolverTests` 9 本。`SMBValidateNegotiateScriptTransport.connectedHosts` で `connect(host:)` を記録し、`connectFollowingDFS` の配線を 1 本で確かめる
+- 変異 (Linux): resolver の 1 hop 目を UNC の server に戻す → 3 本 red / `SMBClient` 側で UNC の server を渡す → 配線のテストが red
+- 公開の挙動の変化は `docs/api-stability.md` の 2026-12-10 / 180 の行に書いた
+
+### 実測 (2026-12-10。msdfs profile の Samba 4.22、Linux の container。テストは別の container から)
+
+- `\\<IP>\dfsroot\public-link` は referral が返る (consumed=70、向き先 `\\127.0.0.1\public`)
+- UNC の server 名が Samba の知らない名前 (`\\other.invalid\dfsroot\public-link`) だと、DFS の link でも `STATUS_NOT_FOUND` (0xC0000225) が返る
+- このため、`host` に address を渡し UNC に Samba の知らない名前を書くと、DFS の path が DFS でないと読まれ、DFS の root の share で操作する
+  (警告も出ない。NOT_FOUND は非 DFS の既知の status)。前は UNC の名前を引いて接続したので、名前が引ける環境では解決できていた。
+  ユーザー決定の案 1 のとおりに `host` を使い、制約を `connectFollowingDFS` の DocC と api-stability の行に書いた
+
+### 反証レビュー (opus 1 体、5 観点。2026-12-10)
+
+- P1 なし。上の NOT_FOUND の件が P2 (文書に書いて受容)。採った P3: 警告に問い合わせ先と path を入れる / 既知の status のテストが集合を読んでいた /
+  api-stability の行の不正確さ (`resolveDFS` は接続しない・handler の無い入口) / ErrorsAndCancellation に理由の説明が無い
+- 記録だけ (直していない) の P3:
+  - 本番の `cacheKey` の closure (`SMBClient.resolveDFSPath`) を通るテストが無い。鍵を UNC の server に戻しても緑
+  - `connectFollowingDFS` が `warningHandler` を resolver に渡すことを確かめるテストが無い
+  - `visitKey` から server を外しても緑 (loop のテストが 1 つの server だけを使う)
+  - 1 hop 目は `host` (address) で、後の hop は referral の名前で鍵を作るので、namespace に戻る loop の検出が 1 回分遅れる (maxHops で止まる)
+  - `listFollowingDFS` / `readFollowingDFS` と `SMBee` の facade を `SMBTransportTestOverride` で通すテストは置いていない (上の「テスト」の案)
+  - `dfsReferral` の中の接続の段 (SESSION_SETUP の account の status・TREE_CONNECT の BAD_NETWORK_NAME) の `.unsupported` も fallback に入り、警告が出る (前から fallback に入っていた。警告は新しい)
+- E2E: msdfs の向き先が 127.0.0.1 なので、手元で DFS の E2E を通しで回せない。CI の `e2e.yml` の msdfs が回す

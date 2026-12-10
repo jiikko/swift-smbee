@@ -1,7 +1,7 @@
 # 150 bug: DFS の解決が、表に無い status を全部「DFS ではない」として扱う
 
 起票日: 2026-12-05
-関連: [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [131](131-chore-design-audit-low-findings-and-rejections.md), [151](151-chore-leaky-abstraction-audit-low-findings-and-rejections.md)
+関連: [134](done/134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [131](131-chore-design-audit-low-findings-and-rejections.md), [151](151-chore-leaky-abstraction-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -54,10 +54,15 @@ referral の一覧が 64 KiB を超える namespace は、知らせずに「DFS 
 
 ## 進捗
 
-- [ ] Samba の非 DFS の status の記録
-- [ ] warn とそのテスト
-- [ ] status の表のテスト (134 と一緒に)
-- [ ] 集合を名指しにする
+- [x] Samba の非 DFS の status の記録 (2026-12-10、Samba 4.22 の msdfs profile): DFS でない share (`\\<IP>\public`・`\\<IP>\public\known.txt`) と、
+  UNC の server 名が Samba の知らない名前のときは `STATUS_NOT_FOUND` (0xC0000225)。DFS の link が無い path は `STATUS_OBJECT_PATH_NOT_FOUND` 系 (0xC000003A) で、
+  `.unsupported` でなく `notFound` として投げる (fallback に入らない)
+- [x] warn とそのテスト: `SMBDfsResolver.nonDFSStatuses` = {NOT_FOUND (実測), FS_DRIVER_REQUIRED (MS-SMB2 3.3.5.15.2。未実測)} の外の `.unsupported` で
+  `SMBWarning` (`dfs_fallback_unexpected_status`。message に status・問い合わせ先・path)。`SMBDfsResolverTests` の 2 本、変異で red
+- [x] status の表のテスト (134 と一緒に): 既知の 2 つは警告しない・外の status は警告する・`.unsupported` 以外は投げる
+- [ ] 集合を名指しにする (対応方針 3)。他のサーバ (Windows・macOS SMBX・NAS) でどの status が出るかを警告で観測してから。
+  `STATUS_NOT_SUPPORTED`・`STATUS_INVALID_DEVICE_REQUEST` は今は集合に無いので、それを返すサーバでは解決のたびに警告が出る (失敗は cache しない)。
+  `bufferOverflow` の扱いも未着手
 
 ## 追記 (2026-12-05。dead-code 監査)
 

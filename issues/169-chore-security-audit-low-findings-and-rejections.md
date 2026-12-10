@@ -1,7 +1,7 @@
 # 169 chore: security 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [164](done/164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [165](done/165-security-signed-session-accepts-unsigned-response-without-signing-required.md), [166](done/166-bug-fs-full-size-information-decode-traps-on-multiplication-overflow.md), [167](167-security-smbcli-text-output-prints-server-strings-with-control-characters.md), [168](168-security-negotiate-preauth-salt-is-all-zero.md), [063](063-api-credential-password-deprecation.md), [done/117](done/117-feat-aes256-cipher-negotiation.md), [121](121-refactor-smbsession-state-collaborators.md), [131](131-chore-design-audit-low-findings-and-rejections.md), [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md), [163](163-chore-entry-parity-audit-low-findings-and-rejections.md)
+関連: [164](done/164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [165](done/165-security-signed-session-accepts-unsigned-response-without-signing-required.md), [166](done/166-bug-fs-full-size-information-decode-traps-on-multiplication-overflow.md), [167](167-security-smbcli-text-output-prints-server-strings-with-control-characters.md), [168](168-security-negotiate-preauth-salt-is-all-zero.md), [063](063-api-credential-password-deprecation.md), [done/117](done/117-feat-aes256-cipher-negotiation.md), [121](121-refactor-smbsession-state-collaborators.md), [131](131-chore-design-audit-low-findings-and-rejections.md), [134](done/134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md), [163](163-chore-entry-parity-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -43,7 +43,9 @@ MS-SMB2 の条文はどの体も照合していない。
    referral 先へ認証するのは DFS の client の普通の挙動 (Windows も同じかは未確認)。medium とした理由: 悪意のあるサーバが攻撃者のホストを
    向き先に返すと、そこへ NTLMv2 の応答が送られる (オフラインの解析・中継)。164 と 165 が直れば偽のサーバとして振る舞える範囲は狭まる。
    今すぐ採れるのは DocC に「referral 先へ同じ資格情報で接続する」と書くことと、TTL に上限を付けること。向き先の allowlist・承認の callback は
-   利用者が選ぶ API に留める。条件: 131 の L8 (cache の鍵・リセットの口) か [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md) に着手するとき
+   利用者が選ぶ API に留める。条件: 131 の L8 (cache の鍵・リセットの口) か [134](done/134-refactor-dfs-resolution-embedded-in-one-shot-client.md) に着手するとき
+   → 134 (2026-12-10) は解決を `SMBDfsResolver` に切り出しただけで、referral 先へ同じ資格情報で接続することも TTL の上限も変えていない (継続)。
+     1 hop 目は `host` 引数へ問い合わせるようになった (180) ので、資格情報が UNC の server 名へ送られることは無くなった
 2. **`--nt-hash` の値と URL の中の password が argv に載る** (`AuthOptions` / `makeCredential`、`SMBURLParser`)。`ps` や shell の履歴から読める。
    `--nt-hash` の help と README に書き、`SMB_NT_HASH` か stdin を勧める。`--nt-hash-stdin` を足すか・URL の password を受けたときに stderr へ
    警告を出すかは判断が要る。URL の password を断る変更は [161](done/161-bug-smbcli-shares-drops-url-password.md) の方向とぶつかるので採らない。

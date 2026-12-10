@@ -54,7 +54,7 @@ performance 監査 (forge Minimum+。2026-12-05。調査 3 体 + 相互の反証
 
 該当: `Sources/SMBee/SMBClientAPI.swift` の `cachedDFSReferral`、`SMBDfsReferralCache`
 
-- DFS でない share でも毎回 referral を問い合わせる、という 1 体の指摘。キャッシュの鍵の設計は [131](../131-chore-design-audit-low-findings-and-rejections.md) の L8・[180](../180-bug-dfs-following-api-ignores-host-argument.md)・[134](../134-refactor-dfs-resolution-embedded-in-one-shot-client.md) と一緒に決める。単独では扱わない
+- DFS でない share でも毎回 referral を問い合わせる、という 1 体の指摘。キャッシュの鍵の設計は [131](../131-chore-design-audit-low-findings-and-rejections.md) の L8・[180](180-bug-dfs-following-api-ignores-host-argument.md)・[134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md) と一緒に決める。単独では扱わない
 
 ### 記録 5: DCERPC の fragment の検査が、chunk ごとに全体をやり直す (low)
 

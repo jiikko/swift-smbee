@@ -207,6 +207,22 @@ custom_rules:
     message: "A tree's facade is registered once, by SMBClientTreeSession.make (issue 152)"
     severity: error
 
+  no_child_facade_registration_outside_make:
+    name: "Register a child tree's facade only in SMBClientTreeSession.make"
+    # The other files' half of no_tree_facade_reregistration (issue 152): a child facade is registered with its parent,
+    # or through the tree's own `facadeOwner`. Detects a labelled `.registerFacade(owner:` call that passes `parent:` or
+    # an owner read as `<value>.facadeOwner` (not `self.facadeOwner`, a session's own facade); does not detect an owner
+    # first copied into a local.
+    included: '(^|/)Sources/SMBee/.*\.swift$'
+    excluded: '(^|/)Sources/SMBee/SMBClientTreeSession\.swift$'
+    regex: '\.registerFacade\(\s*owner:(?:[^)]*\bparent:|\s*(?!self\.)\w+\.facadeOwner\b)'
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - string
+    message: "A child tree's facade is registered once, by SMBClientTreeSession.make (issue 152)"
+    severity: error
+
   no_unscoped_smb_create:
     name: "Open SMB handles through withOpenedHandle"
     # A CREATE whose CLOSE is written by hand leaks the handle on the paths the author forgot (issue 170: each site

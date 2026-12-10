@@ -741,7 +741,7 @@ actor SMBOperationLeaseHarness {
                 // Never pass a nil executorPreference: code built with Swift 6.2.4 crashes on the macOS 15 Concurrency
                 // runtime in swift_task_create_commonImpl (swift_getObjectType on nil) when it is nil (issue 245, macos-15 probe).
                 // The owner has no executor when it was registered without one, was never registered, or was retired
-                // while another close of the same facade was between registerFacade and this close.
+                // by another close of the same facade before this one.
                 if let executor = facadeExecutors[owner] {
                     worker = Task.detached(executorPreference: executor, operation: work)
                 } else {

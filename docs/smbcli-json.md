@@ -14,6 +14,8 @@ escaped, so the text `\u001b` and an ESC print alike. Read the names from
 `--json` when a program needs them: JSON strings escape the same characters in
 a form any JSON parser turns back into the original name. `cat` writes the
 file's bytes as they are.
+The library's own diagnostics (`--debug`, `--trace-wire`, `SMBEE_DEBUG`,
+`SMBEE_PERF`) are written as they are.
 
 Commands with stable JSON output:
 

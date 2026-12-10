@@ -66,6 +66,24 @@ final class SMBCLIStandardErrorTests: SMBeeTestCase {
         XCTAssertEqual(decoded, ["k": "\u{9B}\u{2029}"])
     }
 
+    /// JSONSerialization leaves C1 and the bidi controls raw; the JSON error reaches stderr with them escaped.
+    func testTheJSONErrorReachesStandardErrorWithControlsEscaped() throws {
+        let streams = RecordedStreams()
+        let output = streams.writer(standardOutputSharesStandardError: false)
+        let path = "a\u{9B}2J\u{202E}b"
+        let error = SMBError.recursiveOperationIncomplete(failures: [SMBRecursiveFailure(path: path, message: "m")])
+        let report = cliFailureReport(error, jsonOutput: true, showsUsage: false)
+        XCTAssertTrue(report.standardError.contains("\u{9B}"))
+
+        output.write(report.standardError)
+
+        let written = streams.standardError
+        XCTAssertFalse(written.unicodeScalars.contains { $0.value == 0x9B || $0.value == 0x202E })
+        XCTAssertTrue(written.contains(#"a\u009b2J\u202eb"#))
+        let object = try JSONSerialization.jsonObject(with: Data(written.utf8)) as? [String: Any]
+        XCTAssertEqual(object?["error"] as? String, "recursive operation incomplete\n\(path): m")
+    }
+
     func testAStandardOutputLineClosesTheProgressLineOnlyWhenBothStreamsAreOneFile() {
         let shared = RecordedStreams()
         let sharedOutput = shared.writer(standardOutputSharesStandardError: true)

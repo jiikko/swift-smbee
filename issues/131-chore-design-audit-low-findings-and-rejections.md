@@ -37,7 +37,9 @@ main が確かめた範囲を各行に書く。
   macOS のファイル名に使える `:` (SMB では代替データストリームの区切り) もどこでも弾いていない (反証レビューの指摘。影響は未確認)
 - [x] **L2 `SMBClientTreeSession.closeReporting(onEvent:joinEvenInsideLease:)` の三項演算子が、両方の枝で `.returnedWithoutJoining`**。`wasClosed` の分岐が働いていない (監査のエージェント 2 体が確かめた。main は未確認)。意図を確かめ、同じ値でよいなら三項演算子を消す。→ 2026-12-04 に消した (`refactor: 両方の枝が同じ値の三項演算子と、古い前提のコメントを直す (issue 131 L2・L3)`。値は変えていない。`wasClosed` で値を分ける意図があったかは確かめていない)
 - [x] **L3 `SMBPerfLog.swift` の lock のコメントの前提が古い**。コメントは macOS 13 を対象にしているので `Synchronization.Atomic` を使えないと書くが、`Package.swift` は `.macOS(.v15)` (main が確かめた)。コメントを直す。NSLock を `Mutex` / `Atomic` に置き換えるかは、触るときに性能の gate で測って決める。→ 2026-12-04 にコメントの古い前提を消した (lock は変えていない)
-- [ ] **L4 値型 9 個の `@unchecked Sendable`** (`SMBTransferSessionState.swift` の 8 個と `SMBTransferWindow.swift` の 1 個。main が `grep -c` で数えた)。安全である理由のコメントが無い。`@unchecked` を外して build し、通る型は普通の `Sendable` にする (build は未実施)。Sources 全体の `@unchecked Sendable` は 37 か所 (main が `grep -c` で数えた)
+- [x] **L4 値型 9 個の `@unchecked Sendable`** (`SMBTransferSessionState.swift` の 8 個と `SMBTransferWindow.swift` の 1 個。main が `grep -c` で数えた)。安全である理由のコメントが無い。`@unchecked` を外して build し、通る型は普通の `Sendable` にする (build は未実施)。Sources 全体の `@unchecked Sendable` は 37 か所 (main が `grep -c` で数えた)
+  → 2026-12-11 に 9 個とも `@unchecked` を外した。macOS と Linux の build が通り (Swift 6 の言語モード。Sendable の違反は error になる)、Linux の全体は 1237 本・0 failures。
+  外した後は compiler が payload を検査する: `SMBReadTransferDrainResult` に `NSMutableArray` の case を足すと build が落ちることを確かめた。Sources のほかの `@unchecked Sendable` (参照型など) は扱っていない
 - [ ] **L5 `SMBSession` が上の層の定数 `SMBClientSession.localWriteChunkLimit` を読む**。read 側の定数は `SMBSession.localReadChunkLimit` にあり、置き場が非対称。transform の overhead の計算も 2 か所。121 の `SMBSessionSecurityContext` の案と重なるので、121 の作業の中で扱う
 - [ ] **L6 docs/architecture.md のレイヤーの表が、存在しないディレクトリ (`Protocol/`・`Session/` など) を挙げる**。`Sources/SMBee` は平置き。表の「Session/: 再接続」も実態と違う (再接続は `SMBClientSession` が新しい session を作る)。表を、論理的なレイヤーとファイル名の接頭辞の対応に書き直す
 - [x] **L7 `SMBOperationLeaseHarness` の名前と doc comment が、本番で使われている実態と合わない** (`SMBSession` が `operationLeaseHarness` として保持する)。本番の名前へ改名し、コメントを直す。型名を文字列で読むテストも同じ commit で直す

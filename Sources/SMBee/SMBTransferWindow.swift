@@ -62,7 +62,7 @@ struct SMBTransferRequestKey: Hashable, Sendable {
     let slotSequence: UInt64
 }
 
-enum SMBTransferFinalResult: @unchecked Sendable {
+enum SMBTransferFinalResult: Sendable {
     case pendingReadDecode
     case success(payload: [UInt8])
     case failure(error: Error, isSessionFatal: Bool)

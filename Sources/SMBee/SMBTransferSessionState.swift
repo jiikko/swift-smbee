@@ -374,7 +374,7 @@ enum SMBWriteTransferCommitResult: Sendable {
     case complete
 }
 
-enum SMBWriteTransferDriverFinish: @unchecked Sendable {
+enum SMBWriteTransferDriverFinish: Sendable {
     case retired(ticket: SMBTransferTicket, advanceFrontier: Bool)
     case protocolFailure(ticket: SMBTransferTicket, error: Error)
     case sourceEOF(slotIndex: Int)
@@ -382,7 +382,7 @@ enum SMBWriteTransferDriverFinish: @unchecked Sendable {
     case suppliedChunk(slotIndex: Int, offset: UInt64, maximumLength: Int)
 }
 
-enum SMBWriteTransferDriverAction: @unchecked Sendable {
+enum SMBWriteTransferDriverAction: Sendable {
     case preparation(SMBWriteTransferPreparation)
     case committed(length: Int)
     case retirement(SMBTransferRetirement)
@@ -434,37 +434,37 @@ final class SMBSessionWriteTransfer {
     }
 }
 
-struct SMBReadTransferRetirementFinish: @unchecked Sendable {
+struct SMBReadTransferRetirementFinish: Sendable {
     let ticket: SMBTransferTicket
     let advanceFrontier: Bool
     let callbackError: Error?
     let callerCancelled: Bool
 }
 
-struct SMBReadTransferDecodeWork: @unchecked Sendable {
+struct SMBReadTransferDecodeWork: Sendable {
     let ticket: SMBTransferTicket
     let frame: SMBReceivedFrame
 }
 
-enum SMBReadTransferDriverFinish: @unchecked Sendable {
+enum SMBReadTransferDriverFinish: Sendable {
     case retirement(SMBReadTransferRetirementFinish)
     case decodedRead(ticket: SMBTransferTicket, result: SMBTransferFinalResult)
 }
 
-enum SMBReadTransferDriverAction: @unchecked Sendable {
+enum SMBReadTransferDriverAction: Sendable {
     case decode(SMBReadTransferDecodeWork)
     case retirement(SMBTransferRetirement)
     case complete
     case failed(Error)
 }
 
-enum SMBReadTransferDrainResult: @unchecked Sendable {
+enum SMBReadTransferDrainResult: Sendable {
     case wait(revision: UInt64)
     case rebase
     case finished(Error?)
 }
 
-enum SMBWriteTransferDrainResult: @unchecked Sendable {
+enum SMBWriteTransferDrainResult: Sendable {
     case wait(revision: UInt64)
     case finished(Error?)
 }

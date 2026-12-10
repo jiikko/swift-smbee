@@ -1,7 +1,7 @@
 # 184 test: executor の観測点 6 つ (記録 14 か所) をどのテストも読んでいない
 
 起票日: 2026-12-05
-関連: [121](121-refactor-smbsession-state-collaborators.md), [186](186-chore-dead-code-audit-low-findings-and-rejections.md)
+関連: [121](../121-refactor-smbsession-state-collaborators.md), [186](../186-chore-dead-code-audit-low-findings-and-rejections.md)
 
 ## 概要
 

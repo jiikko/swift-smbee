@@ -59,7 +59,7 @@ test-helpers 監査 (2026-12-05。forge Minimum+。swift-language-expert・archi
 3. **共有の negotiate の応答の SecurityBufferOffset を独立の issue にすること**: 反証レビューで、値の違いではなく書く位置の違い (共有は 116 の位置、本番が読むのは 120) で、共有が誤りだと分かった。独立の issue にはせず、217 の対応方針 1 で直す
 4. **fake の受信の状態機械が「本番に無い経路を通しうる」という重さの断定**: 記録 1 のとおり、影響するテストの数が出るまで上げない
 5. **`ManualSMBSleeper` が取り消し済みの task からの sleep も数えるという主張**: 記録 2 のとおり崩れた
-6. **既存の issue と重なる項目**: CREATE の応答の fake 8 か所 ([202](done/202-perf-create-response-attributes-discarded-then-requeried.md))、`BlockingReceiveTransport` ([213](done/213-test-cleanup-candidates-fake-only-duplicate-and-weak-oracle-tests.md))、`creditWindowChunkSize` ほか ([143](done/143-test-credit-payload-capacity-rule-copied-test-only-helper.md)・[185](185-cleanup-test-only-copies-of-production-formulas.md))、brace の深さの loop ([214](done/214-chore-test-cleanup-audit-kept-tests-and-rejections.md))、`InMemoryTransport` の置き場 ([136](136-chore-responsibility-audit-low-findings-and-rejections.md)・[151](151-chore-leaky-abstraction-audit-low-findings-and-rejections.md))、`dispatchReceivedPacket` ([182](182-test-receive-dispatch-tests-bypass-production-frame-path.md))
+6. **既存の issue と重なる項目**: CREATE の応答の fake 8 か所 ([202](done/202-perf-create-response-attributes-discarded-then-requeried.md))、`BlockingReceiveTransport` ([213](done/213-test-cleanup-candidates-fake-only-duplicate-and-weak-oracle-tests.md))、`creditWindowChunkSize` ほか ([143](done/143-test-credit-payload-capacity-rule-copied-test-only-helper.md)・[185](185-cleanup-test-only-copies-of-production-formulas.md))、brace の深さの loop ([214](done/214-chore-test-cleanup-audit-kept-tests-and-rejections.md))、`InMemoryTransport` の置き場 ([136](136-chore-responsibility-audit-low-findings-and-rejections.md)・[151](151-chore-leaky-abstraction-audit-low-findings-and-rejections.md))、`dispatchReceivedPacket` ([182](done/182-test-receive-dispatch-tests-bypass-production-frame-path.md))
 
 ## 寄せないと決めた範囲
 
@@ -93,3 +93,5 @@ test-helpers 監査 (2026-12-05。forge Minimum+。swift-language-expert・archi
 - 2026-12-10: 217 で解消 (wire の組み立てと frame の分割を SMBTestWire に寄せ、写しの定義を lint で止めた)
 
 - 2026-12-11: 219 は done (E2E の環境変数の読み取りを `requireE2E` に寄せ、port が読めないときは失敗にした)
+
+- 2026-12-11: 182 は done (テスト用の受信の入口も本番と同じ commitReceivedFrame を通す)

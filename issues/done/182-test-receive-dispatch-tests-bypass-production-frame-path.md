@@ -1,7 +1,7 @@
 # 182 test: 受信の確定を見るテストが、本番の processRawFrame と手順の違う dispatchReceivedPacket を通っている
 
 起票日: 2026-12-05
-関連: [121](121-refactor-smbsession-state-collaborators.md), [135](done/135-cleanup-unsent-request-record-actor-used-only-by-tests.md), [143](done/143-test-credit-payload-capacity-rule-copied-test-only-helper.md), [186](186-chore-dead-code-audit-low-findings-and-rejections.md)
+関連: [121](../121-refactor-smbsession-state-collaborators.md), [135](135-cleanup-unsent-request-record-actor-used-only-by-tests.md), [143](143-test-credit-payload-capacity-rule-copied-test-only-helper.md), [186](../186-chore-dead-code-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -41,8 +41,8 @@
 どちらでも先に確かめること:
 
 - 経緯 (反証レビューで確認): `dispatchReceivedPacket` は 08dbcd6 (2026-07-03) では本番の dispatch の本体だった。c4d354e (2026-10-04。issue 106 の Commit 2) で `processRawFrame` が
-  validate → commit → `recordCreditGrants` を自分で持つようになり、同じ名前の 4 行の関数がテスト用に残った。[done/106](done/106-feat-unsent-request-retirement-primitive.md) は両方が本番の経路にある前提で書かれていて、
-  「credit を通さない差し込み口」として意図した記録は [done/104](done/104-bug-compound-response-chain-not-split.md)・done/106・コメントのどこにも見つからなかった
+  validate → commit → `recordCreditGrants` を自分で持つようになり、同じ名前の 4 行の関数がテスト用に残った。[done/106](106-feat-unsent-request-retirement-primitive.md) は両方が本番の経路にある前提で書かれていて、
+  「credit を通さない差し込み口」として意図した記録は [done/104](104-bug-compound-response-chain-not-split.md)・done/106・コメントのどこにも見つからなかった
 - 寄せる前に、`recordCreditGrants` の呼び出しを外す変異を当て、今どのテストが赤くなるかを控える (赤くなるテストが無ければ、それがこの issue の実害)
 
 ## テスト

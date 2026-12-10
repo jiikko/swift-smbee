@@ -899,12 +899,7 @@ public enum SMBClient {
                         data = try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: false)) { opened in
                             let fileId = opened.fileId
                             let stat = opened.stat
-                            let start = range?.offset ?? 0
-                            guard start <= stat.size else {
-                                throw SMBCodecError.invalidValue("read range starts past end of file")
-                            }
-                            let available = stat.size - start
-                            let requested = range.map { min($0.length, available) } ?? available
+                            let (start, requested) = try SMBReadRange.bounds(of: range, size: stat.size)
                             let data = try await readAll(
                                 session: session,
                                 treeId: treeId,
@@ -1032,12 +1027,7 @@ public enum SMBClient {
             try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: false)) { opened in
                 let fileId = opened.fileId
                 let stat = opened.stat
-                let start = range?.offset ?? 0
-                guard start <= stat.size else {
-                    throw SMBCodecError.invalidValue("read range starts past end of file")
-                }
-                let available = stat.size - start
-                let requested = range.map { min($0.length, available) } ?? available
+                let (start, requested) = try SMBReadRange.bounds(of: range, size: stat.size)
                 try await streamRead(
                     session: session,
                     treeId: treeId,

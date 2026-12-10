@@ -967,7 +967,7 @@ public actor SMBClientSession {
             data = try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: false)) { opened in
                 let fileId = opened.fileId
                 let size = resolvedSize(knownSize: knownSize, opened: opened)
-                let (start, requested) = try readBounds(size: size, range: range, sizeIsCallerProvided: knownSize != nil)
+                let (start, requested) = try SMBReadRange.bounds(of: range, size: size, sizeIsCallerProvided: knownSize != nil)
                 let data = try await SMBClient.readAll(
                     session: session,
                     treeId: treeId,
@@ -1039,7 +1039,7 @@ public actor SMBClientSession {
             try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: false)) { opened in
                 let fileId = opened.fileId
                 let size = resolvedSize(knownSize: knownSize, opened: opened)
-                let (start, requested) = try readBounds(size: size, range: range, sizeIsCallerProvided: knownSize != nil)
+                let (start, requested) = try SMBReadRange.bounds(of: range, size: size, sizeIsCallerProvided: knownSize != nil)
                 try await SMBClient.streamRead(
                     session: session,
                     treeId: treeId,
@@ -1551,32 +1551,6 @@ public actor SMBClientSession {
         }
     }
 
-    /// - Parameter sizeIsCallerProvided: `size` が `knownSize` 由来か。
-    ///
-    ///   CREATE の応答由来 (= 開いた時点のサーバの値) なら、要求 range が末尾を超えていても
-    ///   **EOF クランプとして黙って短くしてよい** (従来どおりの正当な挙動)。
-    ///   一方 `knownSize` 由来のときに range がその size を超えるのは **caller 内部の
-    ///   矛盾**で、黙って短く返すと silent truncation になる。API doc が「silent
-    ///   truncation にはならない」と宣言している以上、ここで loud に落とす。
-    private func readBounds(
-        size: UInt64,
-        range: SMBReadRange?,
-        sizeIsCallerProvided: Bool
-    ) throws -> (offset: UInt64, length: UInt64) {
-        let start = range?.offset ?? 0
-        guard start <= size else {
-            throw SMBCodecError.invalidValue("read range starts past end of file")
-        }
-        let available = size - start
-        guard let range else { return (start, available) }
-        guard !sizeIsCallerProvided || range.length <= available else {
-            throw SMBCodecError.invalidValue(
-                "read range exceeds caller-provided knownSize (requested \(range.length), available \(available))"
-            )
-        }
-        return (start, min(range.length, available))
-    }
-
     /// EOF クランプに使うファイルサイズを決める。`knownSize` が無ければ CREATE の応答の大きさを使う (issue 202)。
     ///
     /// `knownSize` が **実サイズより大きい** と、要求長がファイル末尾を超えるため READ が
@@ -1584,7 +1558,7 @@ public actor SMBClientSession {
     /// は `streamRead` の short read 判定) で **loud に失敗**する。
     /// `knownSize` が **実サイズより小さい** 場合は、その size までしか読まない
     /// (= caller が宣言した範囲を読む)。range を明示しつつ `knownSize` を超える長さを
-    /// 要求した場合は `readBounds` が loud に落とす。いずれも silent truncation にはしない。
+    /// 要求した場合は `SMBReadRange.bounds(of:size:sizeIsCallerProvided:)` が loud に落とす。いずれも silent truncation にはしない。
     /// 正しい size を渡す責任は呼び出し側にある。
     private func resolvedSize(knownSize: UInt64?, opened: SMBOpenedHandle) -> UInt64 {
         knownSize ?? opened.stat.size

@@ -315,4 +315,29 @@ public struct SMBReadRange: Equatable, Sendable {
         self.offset = offset
         self.length = length
     }
+
+    /// The offset and length every read entry (one-shot `read` / `withReadStream`, `SMBClientSession`) sends for `range`
+    /// in a file of `size` bytes (issue 125).
+    ///
+    /// - Parameter sizeIsCallerProvided: `size` comes from the caller's `knownSize`, not from the CREATE response.
+    ///   A range past the server's end of file is clamped to it, which is the server's answer. A range past a size the
+    ///   caller declared is a contradiction in the caller, and clamping it would be a silent truncation, so it throws.
+    static func bounds(
+        of range: SMBReadRange?,
+        size: UInt64,
+        sizeIsCallerProvided: Bool = false
+    ) throws -> (offset: UInt64, length: UInt64) {
+        let start = range?.offset ?? 0
+        guard start <= size else {
+            throw SMBCodecError.invalidValue("read range starts past end of file")
+        }
+        let available = size - start
+        guard let range else { return (start, available) }
+        guard !sizeIsCallerProvided || range.length <= available else {
+            throw SMBCodecError.invalidValue(
+                "read range exceeds caller-provided knownSize (requested \(range.length), available \(available))"
+            )
+        }
+        return (start, min(range.length, available))
+    }
 }

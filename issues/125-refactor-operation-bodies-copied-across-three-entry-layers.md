@@ -70,6 +70,8 @@
     overload の解決・再帰・DACL の検査の順・`closing:`・error の型は同じ。採らなかった指摘: 成功の経路の戻り値の比較 (decode は 1 か所の関数なので入口ごとに分かれない)
   - 2026-12-11: tree の入口の一致を `testTreeSessionReadlinkSendsTheOneShotRequests` で確かめた (`withTree` で開いた tree の readlink が、one-shot と同じ要求の列・本体を送り、子の tree の上で handle を閉じる)。
     tree の入口だけがパスの末尾を変える変異で red。先頭に `\` を足す変異は正規化が取り除くので等価 (green)
+  - 2026-12-11: read の範囲の検査 (one-shot の read・withReadStream と session の `readBounds` の 3 か所) を `SMBReadRange.bounds(of:size:sizeIsCallerProvided:)` 1 つにした。
+    先に `testEveryReadEntryRefusesARangePastTheEndOfTheFile` を置いた (寄せる前の木で緑。それまでは EOF の検査を外しても全体が緑だった)。検査を外して長さ 0 で読む変異で 4 つの入口とも red
   - 残り:read・withReadStream・download・ディレクトリの列挙は未着手
   - 一致のテストの置き場: `Tests/SMBeeTests/SMBEntryLayerParityTests.swift`。次の操作を寄せるときは、ここに行を足してから寄せる
 - [ ] 204 から移した (2026-12-09): one-shot の download と `smbcli cat` は `onChunk` の中でローカルへ同期に書く。入口を寄せるときに `SMBLocalFileIO.run` (upload の source・download の sink・再開の照合が使う) へ載せる

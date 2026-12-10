@@ -550,6 +550,39 @@ final class SMBeeE2ETests: SMBeeTestCase {
         )
         XCTAssertEqual(uploadedPayload, payload)
 
+        // A resumed directory upload keeps a remote file of another size when `overwrite` is false (issue 225).
+        try Data(payload + payload).write(to: localUploadChildDirectory.appendingPathComponent("file.txt"))
+        do {
+            try await SMBee.uploadDirectory(
+                host: host,
+                port: port,
+                credential: credential,
+                share: share,
+                path: uploadedDirectory,
+                localDirectory: localUploadDirectory,
+                overwrite: false,
+                continueOnError: true,
+                resume: true
+            )
+            XCTFail("expected recursiveOperationIncomplete")
+        } catch let SMBError.recursiveOperationIncomplete(failures) {
+            XCTAssertEqual(failures.map(\.path), ["\(uploadedDirectory)\\child\\file.txt"])
+            if case .nameCollision? = failures.first?.error {} else {
+                XCTFail("expected nameCollision, got \(failures)")
+            }
+        }
+        let childEntries = try await SMBee.list(host: host, port: port, credential: credential, share: share, path: "\(uploadedDirectory)\\child")
+        XCTAssertEqual(childEntries.map(\.name).filter { $0 != "." && $0 != ".." }, ["file.txt"])
+        let keptPayload = try await SMBee.read(
+            host: host,
+            port: port,
+            credential: credential,
+            share: share,
+            path: "\(uploadedDirectory)\\child\\file.txt"
+        )
+        XCTAssertEqual(keptPayload, payload)
+        try Data(payload).write(to: localUploadChildDirectory.appendingPathComponent("file.txt"))
+
         let localDownloadDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-e2e-download-dir-\(suffix)")
         defer { try? FileManager.default.removeItem(at: localDownloadDirectory) }
         try await SMBee.downloadDirectory(

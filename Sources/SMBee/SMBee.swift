@@ -14,8 +14,11 @@ import Foundation
 /// argument to choose. Copy with `overwrite: true` refuses a `toPath` that is the same path as `fromPath`, ignoring
 /// letter case; rename does not, whatever `overwrite` says, and the server decides. A directory is written over file by file and keeps the
 /// files that only the destination has, except an `atomic` directory download, which replaces the whole local directory.
-/// Outside `atomic`, `resume` and `skipExisting` come first: they continue or skip an existing item whatever `overwrite`
-/// says. `smbcli` names the same choice `--replace` / `--no-replace` in `get`, `put`, `cp`, and `mv`.
+/// Outside `atomic`, a single-file `resume` continues an existing file whatever `overwrite` says, and `skipExisting`
+/// skips an existing item. A directory `resume` enters existing directories and skips the files of the same size; a
+/// file of another size is replaced when `overwrite` is true, even with `skipExisting`, and otherwise skipped with
+/// `skipExisting` or failed (issue 225). `smbcli` names the same choice `--replace` / `--no-replace` in `get`, `put`,
+/// `cp`, and `mv`.
 ///
 /// An upload or a copy writes into its destination as it goes, so a failure leaves an existing destination partly
 /// written (issue 192). A destination that the failed transfer created is deleted again when the server numbers its files
@@ -794,9 +797,11 @@ public enum SMBee {
     ///   final destination after the full tree succeeds. This is best-effort local atomicity only: the final
     ///   move/replace is not transactional across filesystems or crashes. `dryRun` creates no staging directory,
     ///   and `skipExisting` and `resume` are ignored because atomic downloads always build a fresh staged tree.
-    /// - Parameter resume: When true and `atomic` is false, skips files whose destination size already matches
-    ///   the source size. Missing or size-mismatched files are transferred with overwrite enabled. If both
-    ///   `resume` and `skipExisting` are true, `resume` takes precedence. This is size-based skip only, not
+    /// - Parameter resume: When true and `atomic` is false, skips files whose local destination size already
+    ///   matches the source size and downloads the missing ones. A file of another size is replaced when
+    ///   `overwrite` is true, even with `skipExisting` (`resume` takes precedence). With `overwrite: false` it is
+    ///   skipped with `skipExisting` or fails with ``SMBCodecError/invalidValue(_:)``; pass `continueOnError` to
+    ///   collect those failures. Existing directories are entered either way. This is size-based skip only, not
     ///   byte-level partial-file resume.
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
@@ -848,9 +853,11 @@ public enum SMBee {
     ///   final destination after the full tree succeeds. This is best-effort local atomicity only: the final
     ///   move/replace is not transactional across filesystems or crashes. `dryRun` creates no staging directory,
     ///   and `skipExisting` and `resume` are ignored because atomic downloads always build a fresh staged tree.
-    /// - Parameter resume: When true and `atomic` is false, skips files whose destination size already matches
-    ///   the source size. Missing or size-mismatched files are transferred with overwrite enabled. If both
-    ///   `resume` and `skipExisting` are true, `resume` takes precedence. This is size-based skip only, not
+    /// - Parameter resume: When true and `atomic` is false, skips files whose local destination size already
+    ///   matches the source size and downloads the missing ones. A file of another size is replaced when
+    ///   `overwrite` is true, even with `skipExisting` (`resume` takes precedence). With `overwrite: false` it is
+    ///   skipped with `skipExisting` or fails with ``SMBCodecError/invalidValue(_:)``; pass `continueOnError` to
+    ///   collect those failures. Existing directories are entered either way. This is size-based skip only, not
     ///   byte-level partial-file resume.
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
@@ -1113,10 +1120,13 @@ public enum SMBee {
     }
 
     /// - Parameter resume: When true, skips files whose remote destination size already matches the local source
-    ///   size. Missing or size-mismatched files are uploaded with overwrite enabled, each written to a temporary file
-    ///   and renamed over its destination (`atomicReplace`), so a failed upload does not leave a destination whose size
-    ///   matches. If both `resume` and `skipExisting` are true, `resume` takes precedence. This is size-based skip only, not byte-level
-    ///   partial-file resume.
+    ///   size and uploads the missing ones. A file of another size is replaced when `overwrite` is true, even with
+    ///   `skipExisting` (`resume` takes precedence). With `overwrite: false` it is skipped with `skipExisting` or
+    ///   fails with ``SMBError/nameCollision(status:operation:)``: before any data is sent when the size check finds
+    ///   it, or at the final rename when it appears during the upload. Pass `continueOnError` to collect those
+    ///   failures. Each file is written to a temporary file and renamed over its destination (`atomicReplace`), so
+    ///   a failed upload does not leave a destination whose size matches. This is size-based skip only, not
+    ///   byte-level partial-file resume.
     ///   An interrupted run can leave `.smbee-<UUID>.tmp` files behind. See ``SMBee`` ("Existing destinations") for the
     ///   permissions this needs.
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
@@ -1165,10 +1175,13 @@ public enum SMBee {
     }
 
     /// - Parameter resume: When true, skips files whose remote destination size already matches the local source
-    ///   size. Missing or size-mismatched files are uploaded with overwrite enabled, each written to a temporary file
-    ///   and renamed over its destination (`atomicReplace`), so a failed upload does not leave a destination whose size
-    ///   matches. If both `resume` and `skipExisting` are true, `resume` takes precedence. This is size-based skip only, not byte-level
-    ///   partial-file resume.
+    ///   size and uploads the missing ones. A file of another size is replaced when `overwrite` is true, even with
+    ///   `skipExisting` (`resume` takes precedence). With `overwrite: false` it is skipped with `skipExisting` or
+    ///   fails with ``SMBError/nameCollision(status:operation:)``: before any data is sent when the size check finds
+    ///   it, or at the final rename when it appears during the upload. Pass `continueOnError` to collect those
+    ///   failures. Each file is written to a temporary file and renamed over its destination (`atomicReplace`), so
+    ///   a failed upload does not leave a destination whose size matches. This is size-based skip only, not
+    ///   byte-level partial-file resume.
     ///   An interrupted run can leave `.smbee-<UUID>.tmp` files behind. See ``SMBee`` ("Existing destinations") for the
     ///   permissions this needs.
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.

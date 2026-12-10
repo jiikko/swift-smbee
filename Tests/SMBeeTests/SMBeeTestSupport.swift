@@ -2471,10 +2471,12 @@ extension SMBeeTestHelpers {
         try outboundFrames(transport.outbound, containCommand: command)
     }
 
-    /// The upload went to `.smbee-<UUID>.tmp` with FILE_CREATE and was renamed over `name` with ReplaceIfExists (issue 192).
+    /// The upload went to `.smbee-<UUID>.tmp` with FILE_CREATE and was renamed over `name`, with ReplaceIfExists set
+    /// when `replacesExisting` (issue 192).
     func assertAtomicUpload(
         _ transport: SMBValidateNegotiateScriptTransport,
         renamesOver name: String,
+        replacesExisting: Bool = true,
         file: StaticString = #filePath,
         line: UInt = #line
     ) throws {
@@ -2485,7 +2487,7 @@ extension SMBeeTestHelpers {
         XCTAssertEqual(readUInt32LE(create, at: 100), 2, "FILE_CREATE", file: file, line: line)
         let rename = try XCTUnwrap(requests.first { (try? SMB2Header.decode($0).command) == SMB2Commands.setInfo }, file: file, line: line)
         XCTAssertEqual(rename[67], 10, "FileRenameInformation", file: file, line: line)
-        XCTAssertEqual(rename[96], 1, "ReplaceIfExists", file: file, line: line)
+        XCTAssertEqual(rename[96], replacesExisting ? 1 : 0, "ReplaceIfExists", file: file, line: line)
         XCTAssertEqual(renameTarget(rename), name, file: file, line: line)
     }
 

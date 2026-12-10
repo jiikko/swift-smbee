@@ -1327,9 +1327,11 @@ public enum SMBClient {
     ///   move/replace is not transactional across filesystems or crashes. `dryRun` creates no staging directory,
     ///   and `skipExisting` and `resume` are ignored because atomic downloads always build a fresh staged tree.
     /// - Parameter resume: When true and `atomic` is false, skips files whose local destination size already
-    ///   matches the source size. Files that are missing or size-mismatched are downloaded with overwrite enabled.
-    ///   If both `resume` and `skipExisting` are true, `resume` takes precedence. This is size-based skip only,
-    ///   not byte-level partial-file resume.
+    ///   matches the source size and downloads the missing ones. A file of another size is replaced when
+    ///   `overwrite` is true, even with `skipExisting` (`resume` takes precedence). With `overwrite: false` it is
+    ///   skipped with `skipExisting` or fails with ``SMBCodecError/invalidValue(_:)``; pass `continueOnError` to
+    ///   collect those failures. Existing directories are entered either way. This is size-based skip only, not
+    ///   byte-level partial-file resume.
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
@@ -1441,7 +1443,13 @@ public enum SMBClient {
         return try? localFileSize(at: url, fileManager: fileManager)
     }
 
-    private static func remoteFileMatchesSize(
+    private enum RemoteResumeTarget {
+        case missing
+        case sameSize
+        case differs
+    }
+
+    private static func remoteResumeTarget(
         host: String,
         port: UInt16,
         share: String,
@@ -1450,7 +1458,7 @@ public enum SMBClient {
         credential: SMBCredential,
         timeout: Duration?,
         makeTransport: (@Sendable () -> SMBTransport)?
-    ) async throws -> Bool {
+    ) async throws -> RemoteResumeTarget {
         do {
             let stat = try await stat(
                 host: host,
@@ -1461,9 +1469,9 @@ public enum SMBClient {
                 timeout: timeout,
                 makeTransport: makeTransport
             )
-            return !stat.isDirectory && stat.size == size
+            return !stat.isDirectory && stat.size == size ? .sameSize : .differs
         } catch SMBError.notFound {
-            return false
+            return .missing
         }
     }
 
@@ -1536,7 +1544,9 @@ public enum SMBClient {
                 }
                 continue
             }
-            if !resume && skipExisting && fileManager.fileExists(atPath: localChild.path) {
+            // With `resume`, a directory is entered to resume its files, and a file reaching here differs in size:
+            // `skipExisting` keeps it unless `overwrite` asks to replace it (issue 225).
+            if skipExisting && (!resume || (!overwrite && !entry.isDirectory)) && fileManager.fileExists(atPath: localChild.path) {
                 if let actionReporter {
                     await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: actionChild.path, relativePath: relativeChild))
                 }
@@ -1589,7 +1599,7 @@ public enum SMBClient {
                                 share: share,
                                 path: remoteChild,
                                 localFile: localChild,
-                                overwrite: resume ? true : overwrite,
+                                overwrite: overwrite,
                                 credential: credential,
                                 timeout: timeout,
                                 makeTransport: makeTransport,
@@ -1612,9 +1622,11 @@ public enum SMBClient {
     ///   move/replace is not transactional across filesystems or crashes. `dryRun` creates no staging directory,
     ///   and `skipExisting` and `resume` are ignored because atomic downloads always build a fresh staged tree.
     /// - Parameter resume: When true and `atomic` is false, skips files whose local destination size already
-    ///   matches the source size. Files that are missing or size-mismatched are downloaded with overwrite enabled.
-    ///   If both `resume` and `skipExisting` are true, `resume` takes precedence. This is size-based skip only,
-    ///   not byte-level partial-file resume.
+    ///   matches the source size and downloads the missing ones. A file of another size is replaced when
+    ///   `overwrite` is true, even with `skipExisting` (`resume` takes precedence). With `overwrite: false` it is
+    ///   skipped with `skipExisting` or fails with ``SMBCodecError/invalidValue(_:)``; pass `continueOnError` to
+    ///   collect those failures. Existing directories are entered either way. This is size-based skip only, not
+    ///   byte-level partial-file resume.
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
     public static func downloadDirectory(
@@ -1664,9 +1676,11 @@ public enum SMBClient {
     ///   move/replace is not transactional across filesystems or crashes. `dryRun` creates no staging directory,
     ///   and `skipExisting` and `resume` are ignored because atomic downloads always build a fresh staged tree.
     /// - Parameter resume: When true and `atomic` is false, skips files whose local destination size already
-    ///   matches the source size. Files that are missing or size-mismatched are downloaded with overwrite enabled.
-    ///   If both `resume` and `skipExisting` are true, `resume` takes precedence. This is size-based skip only,
-    ///   not byte-level partial-file resume.
+    ///   matches the source size and downloads the missing ones. A file of another size is replaced when
+    ///   `overwrite` is true, even with `skipExisting` (`resume` takes precedence). With `overwrite: false` it is
+    ///   skipped with `skipExisting` or fails with ``SMBCodecError/invalidValue(_:)``; pass `continueOnError` to
+    ///   collect those failures. Existing directories are entered either way. This is size-based skip only, not
+    ///   byte-level partial-file resume.
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
     /// - Parameter operationTimeout: Deadline for credential resolution, connection, and the complete operation. See ``SMBOperationDeadline``.
@@ -2000,10 +2014,13 @@ public enum SMBClient {
     }
 
     /// - Parameter resume: When true, skips files whose remote destination size already matches the local source
-    ///   size. Files that are missing or size-mismatched are uploaded with overwrite enabled, each written to a temporary
-    ///   file and renamed over its destination (`atomicReplace`), so a failed upload does not leave a destination whose
-    ///   size matches. If both `resume` and `skipExisting` are true, `resume` takes precedence. This is size-based skip only, not byte-level
-    ///   partial-file resume.
+    ///   size and uploads the missing ones. A file of another size is replaced when `overwrite` is true, even with
+    ///   `skipExisting` (`resume` takes precedence). With `overwrite: false` it is skipped with `skipExisting` or
+    ///   fails with ``SMBError/nameCollision(status:operation:)``: before any data is sent when the size check finds
+    ///   it, or at the final rename when it appears during the upload. Pass `continueOnError` to collect those
+    ///   failures. Each file is written to a temporary file and renamed over its destination (`atomicReplace`), so
+    ///   a failed upload does not leave a destination whose size matches. This is size-based skip only, not
+    ///   byte-level partial-file resume.
     ///   An interrupted run can leave `.smbee-<UUID>.tmp` files behind. See ``SMBee`` ("Existing destinations") for the
     ///   permissions this needs.
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
@@ -2164,7 +2181,7 @@ public enum SMBClient {
                 do {
                     if resume {
                         let localSize = try localFileSize(at: localChild, fileManager: fileManager)
-                        if try await remoteFileMatchesSize(
+                        switch try await remoteResumeTarget(
                             host: host,
                             port: port,
                             share: share,
@@ -2174,10 +2191,18 @@ public enum SMBClient {
                             timeout: timeout,
                             makeTransport: makeTransport
                         ) {
+                        case .sameSize:
                             if let actionReporter {
                                 await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: remoteChild, relativePath: relativeChild))
                             }
                             continue
+                        case .differs where !overwrite && (skipExisting || !dryRun):
+                            // Refused before the transfer: the atomic upload would write the whole file to a temporary
+                            // file and only then fail its rename (issue 225). A dry run without `skipExisting` plans the
+                            // upload, as it does for an existing destination without `resume`.
+                            throw SMBError.nameCollision(status: SMB2Status.objectNameCollision, operation: "resume upload size check")
+                        case .missing, .differs:
+                            break
                         }
                     }
                     if dryRun {
@@ -2192,7 +2217,7 @@ public enum SMBClient {
                                 share: share,
                                 path: remoteChild,
                                 localFile: localChild,
-                                overwrite: resume ? true : overwrite,
+                                overwrite: overwrite,
                                 atomicReplace: resume,
                                 credential: credential,
                                 timeout: timeout,
@@ -2204,7 +2229,7 @@ public enum SMBClient {
                             await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .upload, path: remoteChild, relativePath: relativeChild))
                         }
                     }
-                } catch SMBError.nameCollision where skipExisting && !resume {
+                } catch SMBError.nameCollision where skipExisting && !(resume && overwrite) {
                     if let actionReporter {
                         await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: remoteChild, relativePath: relativeChild))
                     }
@@ -2216,10 +2241,13 @@ public enum SMBClient {
     }
 
     /// - Parameter resume: When true, skips files whose remote destination size already matches the local source
-    ///   size. Files that are missing or size-mismatched are uploaded with overwrite enabled, each written to a temporary
-    ///   file and renamed over its destination (`atomicReplace`), so a failed upload does not leave a destination whose
-    ///   size matches. If both `resume` and `skipExisting` are true, `resume` takes precedence. This is size-based skip only, not byte-level
-    ///   partial-file resume.
+    ///   size and uploads the missing ones. A file of another size is replaced when `overwrite` is true, even with
+    ///   `skipExisting` (`resume` takes precedence). With `overwrite: false` it is skipped with `skipExisting` or
+    ///   fails with ``SMBError/nameCollision(status:operation:)``: before any data is sent when the size check finds
+    ///   it, or at the final rename when it appears during the upload. Pass `continueOnError` to collect those
+    ///   failures. Each file is written to a temporary file and renamed over its destination (`atomicReplace`), so
+    ///   a failed upload does not leave a destination whose size matches. This is size-based skip only, not
+    ///   byte-level partial-file resume.
     ///   An interrupted run can leave `.smbee-<UUID>.tmp` files behind. See ``SMBee`` ("Existing destinations") for the
     ///   permissions this needs.
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
@@ -2265,10 +2293,13 @@ public enum SMBClient {
     }
 
     /// - Parameter resume: When true, skips files whose remote destination size already matches the local source
-    ///   size. Files that are missing or size-mismatched are uploaded with overwrite enabled, each written to a temporary
-    ///   file and renamed over its destination (`atomicReplace`), so a failed upload does not leave a destination whose
-    ///   size matches. If both `resume` and `skipExisting` are true, `resume` takes precedence. This is size-based skip only, not byte-level
-    ///   partial-file resume.
+    ///   size and uploads the missing ones. A file of another size is replaced when `overwrite` is true, even with
+    ///   `skipExisting` (`resume` takes precedence). With `overwrite: false` it is skipped with `skipExisting` or
+    ///   fails with ``SMBError/nameCollision(status:operation:)``: before any data is sent when the size check finds
+    ///   it, or at the final rename when it appears during the upload. Pass `continueOnError` to collect those
+    ///   failures. Each file is written to a temporary file and renamed over its destination (`atomicReplace`), so
+    ///   a failed upload does not leave a destination whose size matches. This is size-based skip only, not
+    ///   byte-level partial-file resume.
     ///   An interrupted run can leave `.smbee-<UUID>.tmp` files behind. See ``SMBee`` ("Existing destinations") for the
     ///   permissions this needs.
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.

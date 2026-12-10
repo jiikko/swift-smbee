@@ -2273,9 +2273,9 @@ struct AtomicReplaceOptions: ParsableArguments {
 /// `get` / `put` / `cp` plan only recursive transfers: their single-file branch never reads `--dry-run`,
 /// so accepting it there would transfer (and overwrite) while the user asked for a plan (issue 156).
 /// `rm` is not a caller: its single-path delete honours `--dry-run`.
-/// `--resume` writes into an existing destination (a single file is continued, `-r` replaces files of another size), so
-/// a destination the user asked to keep would be changed (issue 225). The library's `resume` parameter keeps writing
-/// whatever `overwrite` says, as its DocC states.
+/// `--resume` writes into an existing destination: a single file is continued whatever `overwrite` says, so a
+/// destination the user asked to keep would be changed (issue 225). With `-r` the library keeps files of another size
+/// when `overwrite` is false, but the refusal stays the same for both so that `--resume` means one thing.
 func validateResumeKeepsReplacement(resume: Bool, replacesExisting: Bool) throws {
     guard resume, !replacesExisting else { return }
     throw ValidationError(

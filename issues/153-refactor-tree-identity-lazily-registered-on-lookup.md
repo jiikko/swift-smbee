@@ -63,6 +63,14 @@
 分かったこと: 本番の受付を締めると、テストが ledger に TreeId を入れる手段が要る。テストの多くは `ensureTreeIdentity` を明示して呼ばず、
 lookup の副作用で登録されることに頼っている (26 行の明示の呼び出しの外にもある)。
 
+2026-12-11 に同じ変更を当て直し、Linux の全体のテストを測り直した (2 本を skip: 上の hang する 1 本と、前回 crash した `testClientSessionCloseSendsTreeDisconnectAndLogoff`):
+
+- 10 suite の 102 本が落ちた: `SMBClientSessionTests` 28・`SMBReadPipelineTests` 27・`SMBClientCloseReconnectRaceTests` 18・`SMBDownloadTests` 8・
+  `SMBOpenedHandleScopeTests` 7・`SMBAsyncResponseTests` 6・`SMBOperationDeadlineTests` 3・`SMBDirectoryListingTests` 2・`SMBChangeNotifyTests` 2・`SMBRPCCodecTests` 1
+- run は `SMBReadPipelineTests.testSessionDownloadClosesAndCleansLocalTempBeforePendingProgressFinishesAfterReadError` の hang の watchdog (120 秒) で止まった。後ろの suite は走っていないので、102 本も下限
+- 落ち方は前回と同じ (`treeUnavailable(treeId: 13124, operation: "CREATE")` と、それで要求が出ずに待ちが時間切れになったもの)
+- テストの移し替えが本番の変更より大きいので、ほかの issue を先に進めることにした (ユーザー指示「やりやすい順」)
+
 次に入れるときの順:
 
 1. テスト用の登録の入口 (`registerTreeIdentityForTesting` か、fake の TREE_CONNECT を通す helper) を作り、落ちた suite をそれへ移す。本番は変えずに緑のまま入れる

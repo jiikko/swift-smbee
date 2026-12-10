@@ -216,7 +216,7 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 8, treeId: treeId),
             try makeSMB2CreateResponse(fileId: directoryFileId, messageId: 9, treeId: treeId),
             try SMBTestWire.smb2QueryDirectoryResponse(
-                entries: [makeDirectoryEntry(name: "a.txt", isDirectory: false, fileSize: 3, nextOffset: 0)],
+                entries: [SMBTestWire.makeDirectoryEntry(name: "a.txt", isDirectory: false, fileSize: 3, nextOffset: 0)],
                 messageId: 10,
                 treeId: treeId
             ),
@@ -234,12 +234,14 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
 
         _ = try await session.stat(path: "a.txt")
         try await session.withReadStream(path: "a.txt") { _ in }
-        _ = try await session.list(path: "")
+        let entries = try await session.list(path: "")
 
         let counter = try SMBCommandCounter(outbound: transport.outbound)
         counter.assertMetric("persistent_session.commands.NEGOTIATE", command: SMBNegotiateConstants.commandNegotiate, expected: 1)
         counter.assertMetric("persistent_session.commands.SESSION_SETUP", actual: counter.count(SMB2Commands.sessionSetup), expected: 2)
         counter.assertMetric("persistent_session.commands.TREE_CONNECT", command: SMB2Commands.treeConnect, expected: 1)
+        XCTAssertEqual(entries.map(\.name), ["a.txt"])
+        XCTAssertEqual(counter.count(SMB2Commands.queryDirectory), 2)
     }
 
     func testPreauthMessagesAreSentWithUnpatchedCreditRequest() async throws {
@@ -1119,19 +1121,3 @@ private func negotiateContext(type: UInt16, data: [UInt8], padTo8: Bool) -> [UIn
     return writer.bytes
 }
 
-private func makeDirectoryEntry(name: String, isDirectory: Bool, fileSize: UInt64 = 0, nextOffset: UInt32) -> [UInt8] {
-    let nameBytes = NTLM.utf16le(name)
-    var writer = SMBByteWriter()
-    writer.writeUInt32LE(nextOffset)
-    writer.writeUInt32LE(0)
-    writer.writeUInt64LE(0)
-    writer.writeUInt64LE(0)
-    writer.writeUInt64LE(0)
-    writer.writeUInt64LE(0)
-    writer.writeUInt64LE(fileSize)
-    writer.writeUInt64LE(fileSize)
-    writer.writeUInt32LE(isDirectory ? 0x10 : 0x80)
-    writer.writeUInt32LE(UInt32(nameBytes.count))
-    writer.writeBytes(nameBytes)
-    return writer.bytes
-}

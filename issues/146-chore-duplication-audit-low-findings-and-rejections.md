@@ -72,3 +72,6 @@
 - 138 から継続 (2026-12-09): prefix と 1 byte の書き換えを通す表のテスト (`assertDecoderSurvivesPrefixesAndOneByteChanges`) に、まだ入れていない decoder がある: SMB3 の transform header・LSARPC の LookupSids・security descriptor・reparse point・copychunk・allocated ranges・validate negotiate・session setup の flags。足すときは同じ関数を呼ぶ。`DCERPC.decodeBindAck` は本体を frag_length でなく `bytes.count` まで読む。`SMBByteReader.readBytes` の `offset + count` は count が Int.max 近くだと加算で trap しうる (表のテストでは届かなかった)
 - 140 から継続 (2026-12-09): ライブラリの `uploadDirectory(skipExisting:)` は upload の衝突 (`nameCollision`) だけを skip にする。Samba 4.19 はディレクトリがある名前への FILE_CREATE に `STATUS_FILE_IS_A_DIRECTORY` を返すので、同名のディレクトリでは skip にならず失敗する (mput は 140 で skip にした)。揃えるかは、ライブラリの挙動の変更として決める
 - 141 から継続 (2026-12-09): `mput -r --exclude` と `put -r --exclude` は一致したディレクトリを刈る (同じ `recursiveEntryIsExcluded`) が、`mget -r --exclude` (`appendRemoteRecursiveBatchGlobEntries`) はファイルにだけ当たり、ディレクトリを刈らない。`--exclude '*.log'` は `x.log` という名前のディレクトリの下を、送る向きでは外し、受け取る向きでは外さない。揃えるかは mget の挙動の変更として決める
+- 205 から移した (2026-12-10): `SMBByteReader` に開始位置を受ける init を足し、decode の頭の `Array(bytes.dropFirst(SMB2Header.encodedSize))` (`SMB2Read`・`SMB2QueryDirectory`・change notify など) を写さずに読む形へ置き換える案。
+  205 の B の実測 (read_stream で 10% に届かない) で性能の理由は外したので、評価が割れた点 6 (LE 読みの寄せ先) と一緒に、decode の読み方を 1 通りにする目的で決める
+

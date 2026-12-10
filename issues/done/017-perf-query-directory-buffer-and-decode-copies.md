@@ -2,7 +2,7 @@
 
 - 種別: perf
 - 起票: 2026-07-11
-- 状態: open
+- 状態: done (方針 1 は対応済み。2 は一部、3・4 は対応していない。下の「done にしたときの内訳」)
 
 ## 症状 / リスク
 
@@ -36,3 +36,14 @@
 - [ ] Samba / Windows 相当 / macOS SMB server の compatibility smoke が通る
 - [ ] `withDirectoryStream` の逐次性が維持される
 - [ ] CLI の通常出力・JSON 出力の順序が意図せず変わらない
+
+## done にしたときの内訳 (2026-12-10 に書き足した。206 の記録 7)
+
+本文の「状態」が open のまま done にあったので、方針ごとの今の実装を読み直して書く。
+
+- 方針 1: 対応済み。バッファは `SMB2QueryDirectory.outputBufferSize` (256 KiB) で、`SMBClient.queryDirectory` が credit と交渉した MaxTransactSize で絞る ([179](179-bug-query-directory-buffer-ignores-negotiated-max-transact-size.md))
+- 方針 2: 一部。entry の領域は `ArraySlice` で読む。`SMB2QueryDirectory.decodeResponse` の頭の、header の後ろの全体の写し (`Array(bytes.dropFirst(SMB2Header.encodedSize))`) は残る
+- 方針 3: 対応していない。名前は `Array(data[...])` に写してから `decodeUTF16LE` に渡す
+- 方針 4: 対応していない (206 の反証レビューの読み。今回は読み直していない)
+- 受け入れ条件の計測 (10k+ entries の before / after) は取っていない
+- decode の写しの続きは [205](205-perf-decode-path-allocates-and-copies-per-field.md) (B の実測で 10% に届かず外した)。新しく起こすなら、件数の多いディレクトリの列挙の所要の実測を添える

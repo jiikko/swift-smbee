@@ -55,3 +55,5 @@
 - [ ] 入口の一致のテスト
 - [ ] 集約 (挙動を変えない commit)
 - [ ] 204 から移した (2026-12-09): one-shot の download と `smbcli cat` は `onChunk` の中でローカルへ同期に書く。入口を寄せるときに `SMBLocalFileIO.run` (upload の source・download の sink・再開の照合が使う) へ載せる
+- [ ] 206 の記録 3 から移した (2026-12-10): one-shot の `download(resume: true)` は、先頭の比較 (one-shot の `read`) と本体 (`withReadStreamCore`) で接続を 2 本使う (`SMBClientAPI.swift` の `downloadCore`。`SMBOperationDeadlineTests` が transport 2 本の並びで固定している)。
+  意図を書いたコメントは無く、performance 監査の 1 体は直す候補、別の 1 体はテストの口 (`SMBDownloadTestSeams.beforeResumeAppendConnection`) から意図した形と読んだ。入口を寄せるときに、1 本にするか、2 本のままにして理由をコードに書くかを決める

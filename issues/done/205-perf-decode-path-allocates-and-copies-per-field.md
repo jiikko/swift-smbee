@@ -6,7 +6,7 @@
 
 応答を読む経路に、要らない確保と写しが 4 つの形である。どれも応答 1 つごと (C・D は frame・read 1 回ごと) に起きる。
 
-performance 監査 (forge Minimum+。2026-12-05) の発見。**効果は全部見積もりで、実測は無い**。[done/061](done/061-perf-create-measurement-driven-follow-up-issues.md)・[done/097](done/097-perf-samba-real-transfer-measurement.md) が「所要の 10% 以上の実測が無い候補は起票しない」と決めているので、
+performance 監査 (forge Minimum+。2026-12-05) の発見。**効果は全部見積もりで、実測は無い**。[done/061](061-perf-create-measurement-driven-follow-up-issues.md)・[done/097](097-perf-samba-real-transfer-measurement.md) が「所要の 10% 以上の実測が無い候補は起票しない」と決めているので、
 この issue は「測る候補の一覧」として置き、**直す前に測る**。測って 10% に届かない項は、この issue に結果を書いて外す。
 
 ## 詳細
@@ -46,9 +46,9 @@ performance 監査 (forge Minimum+。2026-12-05) の発見。**効果は全部�
 
 1. 先に測る。AB/BA の比較は Performance の workflow (`bin/ci/run-resource-performance` → `bin/ci/compare-resource-performance`) で、測る操作は read_stream と write_stream だけ。
    B は read_stream に出る。A がかかる stat・列挙はこの比較に含まれない (測るなら操作を足す)。`bin/ci/run-performance-regression` は debug の契約を手で回す道具で、所要の計測には使わない (冒頭のコメント)。
-   C・D は実回線でしか出ないので、network の計測の job で比べる。その job は今、テストの失敗を拾えない ([196](196-bug-performance-network-step-swallows-swift-test-exit-status.md))。196 を先に直す
+   C・D は実回線でしか出ないので、network の計測の job で比べる。その job は今、テストの失敗を拾えない ([196](../196-bug-performance-network-step-swallows-swift-test-exit-status.md))。196 を先に直す
 2. A: 範囲を確かめてから `bytes[offset]` を直接読んで組み立てる。`skip` は offset を進めるだけにする。返す値と、足りないときに throw する条件は変えない
-3. B: reader に開始位置を受ける init を足し、`Array(dropFirst)` の形を A と同じ変更でまとめて置き換える。[146](146-chore-duplication-audit-low-findings-and-rejections.md) の codec の寄せと同じ変更にできる
+3. B: reader に開始位置を受ける init を足し、`Array(dropFirst)` の形を A と同じ変更でまとめて置き換える。[146](../146-chore-duplication-audit-low-findings-and-rejections.md) の codec の寄せと同じ変更にできる
 4. C: `receiveExactly` の頭で `reserveCapacity(count)` (最初の chunk が全量なら、そのまま返す)。recv の長さに上限を付ける案は syscall の数が増える向きなので、測ってから別に決める。
    呼び出し側のバッファへ受ける口は公開の protocol の拡張になるので、ここでは扱わない
 5. D: `SMBReadAccumulator` に予約の口を足す。range の read では長さが `UInt64.max` になりうるので、上限は解決した大きさで決める
@@ -65,7 +65,7 @@ performance 監査 (forge Minimum+。2026-12-05) の発見。**効果は全部�
 
 - `Sources/SMBee/BinaryCodec.swift`・`Sources/SMBee/SMB2ReadCodecs.swift`・`Sources/SMBee/SMBNegotiate.swift`
 - `Sources/SMBee/SMBClient.swift`・`Sources/SMBee/POSIXSocketTransport.swift`・`Sources/SMBee/SMBClientAPI.swift`・`Sources/SMBee/SMBLocalTransferHelpers.swift`
-- [138](done/138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md) (同じ reader の、範囲を確かめない読みの件)
+- [138](138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md) (同じ reader の、範囲を確かめない読みの件)
 
 ## 進捗
 
@@ -89,5 +89,12 @@ performance 監査 (forge Minimum+。2026-12-05) の発見。**効果は全部�
   - **未確認のリスク (P2)**: 偽の大きさを返すサーバに read を N 本並行させると、データを送らずに N × 256 MiB を予約させられる (触らない頁は多くが RSS にならず、仮想のアドレスを使う)。
     仮想のアドレスか commit の数が尽きる環境 (Linux の `vm.overcommit_memory=2`、iOS) では確保の失敗が trap になりうる。再現していない。
     再提起するなら、その環境で並行の read が trap する再現を添える。直す案は、予約を process 全体で合計の上限に収めるか、最初の chunk が届くまで予約しないこと (後者は並行の数を減らさない)
-- [ ] C: 実回線でしか出ないので、network の計測の job で比べる。[196](196-bug-performance-network-step-swallows-swift-test-exit-status.md) が先
-- [ ] reader の読みと開始位置の init (B を外したので、[146](146-chore-duplication-audit-low-findings-and-rejections.md) の codec の寄せと一緒にやるかを決める。性能の理由では直さない)
+- [x] C の実測 (2026-12-10): **差が揺れに埋もれるので採らない**。試作は `SMBClient.receiveExactly` で、最初の chunk をそのまま受けてから `reserveCapacity(count)` し、残りを足す形 (POSIX の transport の chunk は `maxLength` の容量を持つので、全量が 1 回で届けば写さない)。
+  起動時に 1 回読む環境変数で旧い形と切り替え、同じ release の binary で測った。Linux の container から Samba の container (smb302-encrypted-required、CI の network の job と同じ profile) へ、
+  `SMBeeNetworkPerformanceE2ETests` の 1 MiB の read / write を 100 回 × 6 round、round ごとに AB / BA を入れ替えた。read の p50 の比 (新 / 旧) は中央値 1.023 (0.976〜1.064)。
+  変更が通らない write の比も中央値 1.036 (0.904〜1.117) で、round の間の揺れ (read の p50 で 9.0〜11.4 ms) より小さい差は読めない。
+  見積もり: 1 MiB の frame で省ける写しは 100 µs 前後で、暗号化した read 1 回 (約 10 ms) の 1% 前後。試作は戻した
+  - 196 は、network の計測の job がテストの失敗を拾う直しが入った (残りは「壊した commit で確かめる」だけ)。ただしその job は今の commit を測るだけで前の master と交互に比べないので、C の比較には使わなかった (別の時間帯の run どうしは比べない)
+  - 再提起の条件: 暗号化も署名もしない経路で frame が大きい (MiB 単位の READ) 利用で、受信の写しが所要の 5% 以上を占めるという CPU の profile か、同じ binary で交互に測った差
+  - 試作は `SMBProbe.receiveExactly` (既に予約つき) と同じ処理の写しを寄せる機会でもあったが、`SMBClient` 側を変えないので寄せていない
+- [x] reader の読みと開始位置の init: [146](../146-chore-duplication-audit-low-findings-and-rejections.md) に移した (2026-12-10。性能の理由では直さないので、146 の評価が割れた点 6 と一緒に決める)

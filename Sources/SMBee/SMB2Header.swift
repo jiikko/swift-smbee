@@ -908,6 +908,12 @@ actor SMB2CreditWindow {
         // smaller charge would fit the current balance. First-fit would let a stream of
         // small requests starve a large multi-credit READ/WRITE indefinitely; the cost is
         // head-of-line blocking while the window refills (issues/012 §3).
+        // The fast path (`SMB2CreditWindowFastState.tryReserve`) still lets a new reservation take credit while
+        // waiters are queued, but only what a drain left after the head: every grant reaches this drain first.
+        // Making new reservations queue behind the head instead would turn a fixed-charge head that the balance
+        // cannot cover (QUERY_DIRECTORY sized from an earlier balance) into a whole-session stall when the server
+        // throttles grants and only a parked request (CHANGE_NOTIFY) is in flight. Revisit with a trace of a
+        // fixed-charge request starving under a credit-capped server (issue 211, record 1).
         fastState.beginWaiterDrain()
         while let waiter = waiters.first, balance >= UInt32(waiter.minimumCharge) {
             waiters.removeFirst()

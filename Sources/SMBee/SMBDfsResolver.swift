@@ -1,5 +1,3 @@
-import Foundation
-
 /// One referral request: the server SMBee connects to and the DFS path it asks about. The loop check and the referral
 /// cache both key on it, so a lookup through an address and one through a name stay apart, as their connections do.
 struct SMBDfsHop: Hashable, Sendable {

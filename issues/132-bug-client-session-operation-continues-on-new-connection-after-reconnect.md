@@ -66,8 +66,14 @@ main はコードの形を確かめた。**実行での再現はしていない*
 
 ## 進捗
 
-- [ ] 回帰テストで赤を確認 (赤にならなければ理由を書いて閉じる)
-- [ ] `withFileLock` と、要求の無い await を挟む操作から直す
+- [x] 回帰テストで赤を確認 → upload では赤にできなかった (2026-12-11。テストは残していない)
+  - `upload(path:totalBytes:nextChunk:)` の `nextChunk` の中で `reconnectForTesting` を呼ぶと、古い接続の write が `SMBTransportError.connectionClosed` で落ち、
+    新しい接続には何も出ない (Linux で観測。古い接続に CREATE まで、新しい接続に NEGOTIATE・SESSION_SETUP まで)。write の途中の再接続は、古い接続を閉じることで既に防がれている
+  - 残る窓は「最後の WRITE の応答の後、FLUSH の前」(`await progress.finish()` などの actor の hop)。`onProgress` は WRITE を送る前の供給の時点で呼ばれるので、そこで再接続を待つと
+    上と同じく write が落ち、この窓には入らない。今の seam ではこの窓に決定的に再接続を入れられない。入れるなら、WRITE の応答を受けた後に止まる seam を transport の fake に足す
+- [x] `withFileLock` と、要求の無い await を挟む操作から直す (2026-12-11)
+  - `SMBClientSession` の操作で、控えずに `session` を 2 回以上読むのは upload の 3 つの overload だけだった (awk で関数ごとに数え、delete は枝ごとに 1 回なので外した)。
+    3 つとも最初に `(session, treeId)` を 1 回控え、`openForUploadResume` も控えた組を引数で受ける形にした。赤を見られなかった (上) ので、変異での確認は無い
 - 125 の 1 手目 (2026-12-11) で、`SMBClientSession` の readlink・securityInfo・setSecurityInfo・volumeInfo・updateMetadata は本体を `SMBSession` のメソッドへ移し、
   actor の `session` と `treeId` を呼び出しのときに 1 回だけ読む形になった (makeDirectory は前から 1 回)。この 6 操作はこの issue の窓から外れた
 - [ ] 控え忘れを型で止める (125 の後)

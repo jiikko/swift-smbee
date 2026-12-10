@@ -1159,6 +1159,8 @@ public actor SMBClientSession {
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
         try ensureOpen()
+        // Kept for the whole upload: a reconnect must not move its later requests to the new connection (issue 132).
+        let (session, treeId) = (self.session, self.treeId)
         let target = try await session.openUploadTarget(treeId: treeId, path: path, overwrite: overwrite, atomicReplace: atomicReplace)
         do {
             try await session.write(treeId: treeId, fileId: target.fileId, data: data, onProgress: onProgress)
@@ -1187,6 +1189,8 @@ public actor SMBClientSession {
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
         try ensureOpen()
+        // Kept for the whole upload: a reconnect must not move its later requests to the new connection (issue 132).
+        let (session, treeId) = (self.session, self.treeId)
         let target = try await session.openUploadTarget(treeId: treeId, path: path, overwrite: overwrite, atomicReplace: atomicReplace)
         let fileId = target.fileId
         let progress = SMBTransferProgressEmitter(totalBytes: totalBytes, onProgress: onProgress)
@@ -1328,6 +1332,8 @@ public actor SMBClientSession {
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
         try ensureOpen()
+        // Kept for the whole upload: a reconnect must not move its later requests to the new connection (issue 132).
+        let (session, treeId) = (self.session, self.treeId)
         guard !(resume && atomicReplace) else {
             throw SMBCodecError.invalidValue("resume and atomicReplace cannot be combined")
         }
@@ -1338,7 +1344,7 @@ public actor SMBClientSession {
         let remoteSize: UInt64
         let target: SMBUploadTarget
         if resume {
-            let opened = try await openForUploadResume(path: path)
+            let opened = try await Self.openForUploadResume(session: session, treeId: treeId, path: path)
             remoteSize = opened.remoteSize
             target = .resuming(fileId: opened.fileId, path: path)
             guard remoteSize <= totalBytes else {
@@ -1410,7 +1416,11 @@ public actor SMBClientSession {
     /// Opens the resume target and reads how much of it is already there, from the CREATE response (issue 202).
     /// A missing file is created with FILE_CREATE: if another client creates it between the two CREATEs, the upload
     /// fails with a name collision instead of truncating that file.
-    private func openForUploadResume(path: String) async throws -> (fileId: [UInt8], remoteSize: UInt64) {
+    private static func openForUploadResume(
+        session: SMBSession,
+        treeId: UInt32,
+        path: String
+    ) async throws -> (fileId: [UInt8], remoteSize: UInt64) {
         do {
             // The resume target leaves open for the upload that follows.
             // swiftlint:disable:next no_unscoped_smb_create

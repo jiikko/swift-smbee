@@ -125,11 +125,14 @@ public enum SMBURLParser {
         guard (1...65535).contains(port) else {
             throw SMBCodecError.invalidValue("invalid port")
         }
-        let parts = try SMBPathSeparator.split(
-            components.percentEncodedPath,
+        // Leading and trailing slashes are dropped (`smb://host/share/dir/`), but an empty component inside the path
+        // (`a//b`) is refused, as `SMBPath.normalize` refuses it for the library's paths.
+        let trimmedPath = SMBPathSeparator.trimmingBoundarySeparators(components.percentEncodedPath, kind: .slash)
+        let parts = try (trimmedPath.isEmpty ? [] : SMBPathSeparator.split(
+            trimmedPath,
             kind: .slash,
-            omittingEmptySubsequences: true
-        ).map { try decodeSMBURLPathComponent($0) }
+            omittingEmptySubsequences: false
+        )).map { try decodeSMBURLPathComponent($0) }
         guard let share = parts.first else {
             throw SMBCodecError.invalidValue("SMB URL must include a share")
         }
@@ -145,13 +148,13 @@ public enum SMBURLParser {
         guard let decoded = value.removingPercentEncoding else {
             throw SMBCodecError.invalidValue("SMB URL path contains invalid percent encoding")
         }
-        guard decoded != ".", decoded != ".." else {
-            throw SMBCodecError.invalidValue("SMB URL path must not contain . or .. components")
+        switch SMBPath.componentProblem(decoded) {
+        case .empty: throw SMBCodecError.invalidValue("SMB URL path must not contain empty components")
+        case .dotOrDotDot: throw SMBCodecError.invalidValue("SMB URL path must not contain . or .. components")
+        case .separator: throw SMBCodecError.invalidValue("SMB URL path component must not contain path separators")
+        case .nul: throw SMBCodecError.invalidValue("SMB URL path must not contain NUL")
+        case nil: return decoded
         }
-        guard !SMBPathSeparator.contains(decoded, kind: .smb) else {
-            throw SMBCodecError.invalidValue("SMB URL path component must not contain path separators")
-        }
-        return decoded
     }
 
     private static func decodeSMBURLUserInfo(_ value: String) throws -> String {

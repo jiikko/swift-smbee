@@ -186,6 +186,27 @@ final class SMBDirectoryListingTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertNil(entry)
     }
 
+    func testDirectoryEntryMatchingRefusesAnEmptyComponentLikeTheOtherPathEntries() async throws {
+        let treeId: UInt32 = 0x3344
+        let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses(treeId: treeId)))
+        let session = try await SMBClient.connect(
+            host: "server",
+            share: "share",
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: { transport }
+        )
+        let sentBeforeLookup = transport.outbound.count
+
+        for path in ["docs//report.txt", "docs/../report.txt", "docs/a\u{0}b"] {
+            do {
+                _ = try await session.directoryEntry(matching: path)
+                XCTFail("\(path) was accepted")
+            } catch SMBCodecError.invalidValue {
+            }
+        }
+        XCTAssertEqual(transport.outbound.count, sentBeforeLookup, "a refused path sends nothing")
+    }
+
     func testListPropagatesQueryDirectoryFailureStatus() async throws {
         // noSuchFile / noMoreFiles を「空の列挙」に写像したことで、他の失敗ステータス
         // まで空リストに倒れていないことを固定する (accessDenied が silent に空になると

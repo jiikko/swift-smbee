@@ -4,17 +4,21 @@ public struct SMBShareName: Equatable, Sendable {
     public var rawValue: String
 
     public init(_ value: String) throws {
-        guard !value.isEmpty else {
-            throw SMBCodecError.invalidValue("SMB share name must not be empty")
+        switch SMBPath.componentProblem(value) {
+        case .empty: throw SMBCodecError.invalidValue("SMB share name must not be empty")
+        case .dotOrDotDot: throw SMBCodecError.invalidValue("SMB share name must not be . or ..")
+        case .separator: throw SMBCodecError.invalidValue("SMB share name must not contain path separators")
+        case .nul: throw SMBCodecError.invalidValue("SMB share name must not contain NUL")
+        case nil: rawValue = value
         }
-        guard value != ".", value != ".." else {
-            throw SMBCodecError.invalidValue("SMB share name must not be . or ..")
-        }
-        guard !SMBPathSeparator.contains(value, kind: .smb) else {
-            throw SMBCodecError.invalidValue("SMB share name must not contain path separators")
-        }
-        rawValue = value
     }
+}
+
+package enum SMBPathComponentProblem: Equatable, Sendable {
+    case empty
+    case dotOrDotDot
+    case separator
+    case nul
 }
 
 public struct SMBPath: Equatable, Sendable {
@@ -41,13 +45,13 @@ public struct SMBPath: Equatable, Sendable {
         var normalized: [String] = []
         normalized.reserveCapacity(parts.count)
         for component in parts {
-            guard !component.isEmpty else {
-                throw SMBCodecError.invalidValue("SMB path must not contain empty components")
+            switch componentProblem(component) {
+            case .empty: throw SMBCodecError.invalidValue("SMB path must not contain empty components")
+            case .dotOrDotDot: throw SMBCodecError.invalidValue("SMB path must not contain . or .. components")
+            case .separator: preconditionFailure("split(kind: .smb) leaves no separator in a component")
+            case .nul: throw SMBCodecError.invalidValue("SMB path must not contain NUL")
+            case nil: normalized.append(component)
             }
-            guard component != ".", component != ".." else {
-                throw SMBCodecError.invalidValue("SMB path must not contain . or .. components")
-            }
-            normalized.append(component)
         }
         return normalized.joined(separator: "\\")
     }
@@ -60,10 +64,18 @@ public struct SMBPath: Equatable, Sendable {
         return "\(normalizedParent)\\\(normalizedChild)"
     }
 
+    /// What makes `name` unusable as one component of an SMB path (a share name, a file name, a directory entry name),
+    /// or nil. NUL is refused because MS-FSCC 2.1.5.2 does not allow it in a file name.
+    package static func componentProblem(_ name: String) -> SMBPathComponentProblem? {
+        if name.isEmpty { return .empty }
+        if name == "." || name == ".." { return .dotOrDotDot }
+        if SMBPathSeparator.contains(name, kind: .smb) { return .separator }
+        if name.unicodeScalars.contains(where: { $0.value == 0 }) { return .nul }
+        return nil
+    }
+
     package static func validateDirectoryEntryName(_ name: String) throws {
-        guard !name.isEmpty, name != ".", name != "..",
-              !SMBPathSeparator.contains(name, kind: .smb),
-              !name.unicodeScalars.contains(where: { $0.value == 0 }) else {
+        guard componentProblem(name) == nil else {
             throw SMBCodecError.invalidValue("invalid directory entry name")
         }
     }

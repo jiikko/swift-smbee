@@ -686,12 +686,9 @@ public actor SMBClientSession {
     /// normalization-insensitively.
     public func directoryEntry(matching path: String) async throws -> SMBDirectoryEntry? {
         try ensureOpen()
-        let components = SMBPathSeparator.split(path, kind: .smb)
+        let components = SMBPath.splitSMBPathComponents(try SMBPath.normalize(path))
         guard let leaf = components.last else { return nil }
-        guard !components.contains("."), !components.contains("..") else {
-            throw SMBCodecError.invalidValue("SMB path must not contain . or .. components")
-        }
-        let parent = components.dropLast().joined(separator: "/")
+        let parent = components.dropLast().joined(separator: "\\")
         return try await directoryEntry(inParent: parent, leaf: leaf)
     }
 

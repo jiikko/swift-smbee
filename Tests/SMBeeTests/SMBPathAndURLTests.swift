@@ -28,6 +28,46 @@ final class SMBPathAndURLTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertThrowsError(try SMBURLParser.parseReadURL("smb://user@server/share/dir%5Cfile.txt"))
     }
 
+    func testEveryNameEntryRefusesTheSameBadComponents() {
+        // (label, raw component, the same component written in a URL)
+        let badComponents: [(String, String, String)] = [
+            ("empty", "", ""),
+            ("dot", ".", "."),
+            ("dot dot", "..", ".."),
+            ("separator", "a\\b", "a%5Cb"),
+            ("NUL", "a\u{0}b", "a%00b")
+        ]
+        // Each entry refuses with its own message, so a row cannot pass on another entry's check.
+        func assertRefused(_ message: String, _ label: String, _ body: () throws -> Void) {
+            XCTAssertThrowsError(try body(), label) { error in
+                guard case SMBCodecError.invalidValue(let reason) = error else {
+                    return XCTFail("\(label): \(error)")
+                }
+                XCTAssertTrue(reason.hasPrefix(message), "\(label): \(reason)")
+            }
+        }
+        for (label, raw, inURL) in badComponents {
+            assertRefused("SMB share name", "share name: \(label)") { _ = try SMBShareName(raw) }
+            assertRefused("invalid directory entry name", "directory entry name: \(label)") {
+                try SMBPath.validateDirectoryEntryName(raw)
+            }
+            assertRefused("SMB URL path", "URL path: \(label)") {
+                _ = try SMBURLParser.parseReadURL("smb://server/share/dir/\(inURL)/file")
+            }
+            if label != "separator" {
+                assertRefused("SMB path", "path: \(label)") { _ = try SMBPath.normalize("dir\\\(raw)\\file") }
+            }
+        }
+        assertRefused("SMB URL path", "URL share: NUL") { _ = try SMBURLParser.parseReadURL("smb://server/a%00b/file") }
+    }
+
+    func testReadURLParserDropsBoundarySlashesButRefusesAnEmptyInnerComponent() throws {
+        XCTAssertEqual(try SMBURLParser.parseReadURL("smb://server/share/dir/").path, "dir")
+        XCTAssertEqual(try SMBURLParser.parseReadURL("smb://server/share/").path, "")
+        XCTAssertThrowsError(try SMBURLParser.parseReadURL("smb://server/share/a//b"))
+        XCTAssertThrowsError(try SMBURLParser.parseReadURL("smb://server/"))
+    }
+
     func testServerURLParserDecodesUserInfoWithoutShare() throws {
         let endpoint = try SMBURLParser.parseServerURL("smb://user%40domain:p%40ss@server:1445")
 

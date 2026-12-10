@@ -37,5 +37,17 @@ SMB のパスの 1 要素 (ファイル名・share 名) が妥当かを決める
 
 ## 進捗
 
-- [ ] 5 つの入口の表のテスト
-- [ ] 検査を 1 つにする
+- [x] 5 つの入口の表のテスト (`SMBPathAndURLTests.testEveryNameEntryRefusesTheSameBadComponents`。各行がその入口の文言で断ったことまで見る)
+- [x] 検査を 1 つにする (2026-12-11、commit「refactor: SMB の名前の 1 要素の検査を SMBPath.componentProblem に寄せる (issue 144)」)
+  - `SMBPath.componentProblem` が空・`.` / `..`・区切り・NUL を判定し、`SMBShareName.init`・`SMBPath.normalize`・`validateDirectoryEntryName`・
+    URL の `decodeSMBURLPathComponent` がこれを呼ぶ。文言は入口ごとに今までのものを保った (テストが見ている)
+  - 挙動が変わったもの (docs/api-stability.md の Breaking changes に 1 行): NUL を全部の入口で断る (MS-FSCC 2.1.5.2)。
+    `parseReadURL` は前後の `/` は今までどおり落とし、中の空の要素 (`a//b`) は断る (163 の記録の食い違いを解消)。
+    `directoryEntry(matching:)` は `SMBPath.normalize` を通し、`stat` と同じく空の要素と NUL を断る
+  - 変異 (Linux で red を確認): URL の分割を `omittingEmptySubsequences: true` に戻す → 2 本 / `componentProblem` の NUL の判定を消す → 5 本 /
+    `directoryEntry(matching:)` を元の split に戻す → 2 本 / URL の NUL の検査だけを外す → 2 本。Linux の全体は 1234 本・0 failures
+  - 反証レビュー (opus 1 体、2026-12-11): P1・P2 なし。`normalize` の `.separator` の `preconditionFailure` は届かない
+    (`split(kind: .smb)` と `contains(kind: .smb)` が同じ scalar で切る)。前と同じ結果になることを確かめた入力: `smb://host/share`・`/share/`・`//share`・
+    `%2F` / `%5C`・query と fragment・`directoryEntry` の `""`・`"/"`・`"docs/"`・先頭の `\`。親を `\` で連ねる変更は wire に出る名前を変えない
+    (CREATE の encode が `normalize` を通す)。P3 の 2 件 (URL の NUL の行が後段の `normalize` でも断られて緑のまま / 理由を見ない assert) はテストを直した
+- [ ] 列挙の API が返す名前の検査 (上の「記録の監査から移したもの」の 169 の記録 4)。この変更では扱っていない

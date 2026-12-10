@@ -42,6 +42,7 @@
    `startKeepAlive` を呼び直す経路 (前の Task が ECHO の途中のまま次の loop が始まる) も同じ形。取り消しが `echo()` を通ってどの error になるかは誰も確かめていない。
    条件: 172 の作業で、取り消しの伝わり方をコードで 1 回確かめる。transport が閉じると分かれば medium の bug として切り出す。
    直すなら stop と start の両方を「取り消した後に終わりを待つか、世代で照合する」形にし、`catch` の頭で `Task.isCancelled` を見る。テストは時刻ではなく ECHO の送信の回数で見る
+   → 172 で確かめた (2026-12-10): 送信済みの ECHO の取り消しは `CancellationError` になり、transport は閉じない (`testStopKeepAliveDuringAnEchoLeavesTheConnectionOpen`)。切り出さない
 3. **`SMBOperationLeaseHarness.isClosing` / `activeLeaseCount` / `activeBarrierCount` (`SMBCleanupPreparation.swift`) は Sources の参照が 0 で、テストだけが読む** (Tests は 2・10・6 件)。
    この repo の `ForTesting` の名前の規約から外れていて、本番の API に見える。同じ型の doc コメント「without changing the public SMBClient close path」が今の実装と合うかは未確認。
    条件: 121 で `SMBCleanupPreparation` を触るときに、名前に `ForTesting` を付ける (挙動を変えない改名) のと doc の見直しを一緒に行う

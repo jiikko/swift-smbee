@@ -50,6 +50,7 @@ main はコードの形を確かめた。**実行での再現はしていない*
 1. 回帰テストを先に書いて赤を見る: fake の transport で、`withFileLock` の `body()` の中で watch の再接続を最後まで進め、`body()` の後の unlock と CLOSE がどの transport に出たか・その FileId を assert する。
    赤にならなければ (別の仕組みが防いでいれば)、その仕組みを本文に書いてこの issue を閉じる
 2. 操作は `(session, treeId)` を最初に 1 回だけ控えて、最後までそれを使う (`withChangeNotifications` と同じ形)。
+   例外: keepalive (`startKeepAlive`) は tick ごとに今の session を引き直し、reconnect の後は新しい接続で ECHO を続ける (172 のユーザー決定 2026-12-06)。この方針で他の操作を揃えるときも keepalive は揃えない
    控えた古い session への要求は接続断の error になる。これを呼び出し側に見せる error として固定する。
    `withFileLock` は、`body()` の間に接続が替わったことを呼び出し側へ返すかも決める (今は unlock の失敗を捨てるので、lock が途中で外れたことが分からない)
 3. 控え忘れを止める: 操作の本体が `session` を直接読めない形にする (例: `withIncarnation { session, treeId in ... }` を通さないと session に届かない)。

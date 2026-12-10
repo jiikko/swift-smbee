@@ -53,3 +53,35 @@ keepalive を使わなければ、手放した時点で `SMBSession.deinit` が 
 
 - 案 B を採る: keepalive の loop は `SMBClientSession` を weak で持ち、tick ごとに今の `SMBSession` を引く。持ち主が消えれば loop が抜け、reconnect の後も新しい session で続く。
   132 の「session を最初に控えて最後まで使う」方向に対し、keepalive は例外とする (132 を決めるときにこの例外を書く)
+
+## 進捗
+
+- [x] 案 B の実装・テスト・文書 (commit `fix: keepalive は手放した SMBClientSession を生かさず、reconnect の後は新しい接続で続ける (issue 172)`)
+- [x] 132 に keepalive の例外を書いた
+- [x] 186 の記録 2 をテストで確かめた (下)
+
+## 結果 (2026-12-10)
+
+- `startKeepAlive` の loop は `Task { [weak self] in }` で、tick ごとに `keepAliveSession()` (close 済みか self が無ければ nil) で今の `SMBSession` を引く。
+  wire が死んでいる tick は ECHO を送らない (`isWireLive`)。ECHO が失敗したら接続を閉じて loop を続ける (前は抜けていた)。keepalive は自分では reconnect せず、次の操作が reconnect した後に ECHO が再開する。
+  2 回の lookup の間に `stopKeepAlive()` が来たら ECHO の前に抜ける (`Task.isCancelled`)。sleep は init の `keepAliveSleeper` で差し替えられる (テスト用。internal)
+- DocC (`SessionsAndTrees.md`) に、`close()` を呼ぶこと・呼ばずに手放すと LOGOFF せず、keepalive は次の tick で終わり、他に握るもの (子の tree・実行中の操作) が無くなれば接続が閉じることと、reconnect の後の keepalive を書いた。README・todo2・docs/coverage.md の keepalive の記述にも reconnect の後の再開を足した
+
+テスト (`SMBClientSessionTests` 3 本を足し、`SMBWarningTests` の keepalive の 4 本を、loop の 2 回目の sleep を待つ形 (`startCountedKeepAlive`) に書き換えた):
+- `testClientSessionReleasedWithoutCloseStopsHoldingItsConnection`: 手放すと sleep 中に `SMBSession` が解放され (deinit の hook)、次の tick で loop が終わる
+- `testClientSessionKeepAliveMovesToTheReconnectedConnection`: `reconnectForTesting` の後の tick の ECHO が新しい transport に出る
+- `testStopKeepAliveDuringAnEchoLeavesTheConnectionOpen`: 送信済みの ECHO の間の `stopKeepAlive()` は loop を終えるが transport を閉じない
+
+変異 (Linux の container で当てた。どれも赤): `[weak self]` を `[self]` にする (release のテスト)・最初に控えた session を使い続ける (reconnect と release のテスト)・ECHO の失敗で loop を抜ける
+(warning の 3 本)・`isWireLive` の skip を外す (`testKeepaliveSkipsAWireThatIsAlreadyGone`)・`CancellationError` の catch を外す (stop のテストと close のテスト)・
+self が無いときに `break` せず `continue` (release のテスト)。
+検査: Linux の unit 1222 本 (32 skip) が緑、keepalive の 10 本を 3 回続けて緑、strict lint 0 件、E2E は Linux の container から Samba に当てて smb302-encrypted-required と
+smb311-signing-required の各 54 本が緑 (この Mac は host でテストを build できないため。`bin/e2e/container-samba.sh` は host の build で止まる)。
+
+反証レビュー (opus 1 周): P1・P2 なし。採った: P3-1 (stop が lookup の間に来ると ECHO を 1 本送りうる) → ECHO の前に `Task.isCancelled` を見る、
+P3-3 (release のテストが loop の終わりを見ていない) → Task の終わりを待つ形にして、`continue` の変異で赤を確かめた、P3-4 (文書の言い過ぎ) → DocC と README ほかを直した、P3-5 (132 に例外が書かれていない) → 書いた。
+記録だけ: P3-2 (wire が死んだまま reconnect が来ないと、loop は interval ごとに actor を通り続ける): 抜けると reconnect の後に再開できないので、ユーザー決定 (reconnect の後も続ける) の結果として受け入れる。
+間隔は利用者が決める値で、短い間隔 (1ms) を使うのはテストだけ。
+
+186 の記録 2 の結論: 送信済みの ECHO の間に `stopKeepAlive()` で取り消すと、`echo()` は `CancellationError` を投げて loop が抜け、transport は閉じない (上のテストで確かめた。`CancellationError` の catch を外す変異で赤)。
+medium の bug としては切り出さない

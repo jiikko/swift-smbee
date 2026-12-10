@@ -156,6 +156,33 @@ swift test --filter FooE2ETests
 EOF
 expect helper-only 0 "1 E2E classes in 2 files"
 
+test_file helper-unit-test HelperTests.swift <<'EOF'
+final class HelperTests: SMBeeTestCase {
+    func testPortFails() {
+        XCTAssertThrowsError(try requireE2E(environment: ["SMBEE_E2E": "1", "SMBEE_E2E_PORT": "x"]))
+        XCTAssertThrowsError(try requireE2EProfile(["guest"], environment: [:]))
+    }
+}
+EOF
+e2e_class helper-unit-test FooE2ETests
+runner helper-unit-test run.sh <<'EOF'
+swift test --filter FooE2ETests
+EOF
+expect helper-unit-test 0 "1 E2E classes in 1 files"
+
+test_file no-arguments BareE2ETests.swift <<'EOF'
+final class BareE2ETests: SMBeeTestCase {
+    func testRoundTrip() throws {
+        let target = try requireE2E()
+        _ = target
+    }
+}
+EOF
+runner no-arguments run.sh <<'EOF'
+swift test --filter OtherE2ETests
+EOF
+expect no-arguments 1 "BareE2ETests is named by no runner"
+
 test_file no-e2e UnitTests.swift <<'EOF'
 final class UnitTests: SMBeeTestCase {
     func testPlain() {}

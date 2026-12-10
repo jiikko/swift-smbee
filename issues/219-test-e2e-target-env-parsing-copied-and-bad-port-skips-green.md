@@ -54,6 +54,14 @@ P1 1 件を反映した: launcher と CI の経路では、port の誤りは ski
   - 確かめ方: Linux の container の Swift 6.2 から Apple container の Samba へ。smb302-encrypted-required で 8 クラスを回し、置き換えたクラスはどれも passed
     (skip は profile・`SMBEE_E2E_LARGE`・`SMBEE_E2E_STRESS` の guard だけ)。smb311-signing-required で `SMBPathSeparatorE2ETests`、smb422-reparse (debian:13-slim) で
     `SMBReparsePointE2ETests` の 2 本が passed。この Mac の CommandLineTools には XCTest が無いので、macOS でのテストの build はしていない (Linux の build と CI に任せる)
-- [ ] port の誤りを失敗にする
-- [ ] smoke-all と CI の E2E で確かめる
+- [x] port の誤りを失敗にする (commit「test(e2e): SMBEE_E2E があるのに port が読めないときは、どの E2E のクラスも失敗にする (issue 219)」)
+  - `requireE2EProfile` の skip を外し、`requireE2E` と同じ `SMBE2EConfigurationError` にした。2 つの関数は環境変数の辞書を引数で受け取れる (渡さなければ process の環境)
+  - テスト: `SMBE2ETargetTests` (4 本。launcher が無いときの skip・port の誤りの失敗・別の profile の skip・設定の値と省略時の値)。`requireE2EProfile` に port の skip を戻す変異で
+    `testAPortThatIsNotANumberFailsInsteadOfSkipping` が赤
+  - 対応方針 4 の確かめ方: `SMBEE_E2E=1 SMBEE_E2E_PORT=4a5 SMBEE_E2E_PROFILE=smb311-cmac-signing` で `swift test --filter` を直接打ち、`SMB311NegotiatedAlgorithmsE2ETests` の
+    CMAC のテスト (共有の helper の経路)・`SMBUnicodePathE2ETests`・`SMBeeE2ETests.testAuthenticatedFastSmoke` が失敗、別の profile のテストだけが skip
+  - 挙動の差: `requireE2E` は profile の guard より先に呼ぶので、別の profile 向けのテストも port の誤りで失敗する (前は profile の guard で skip になるものがあった)。同じ設定の誤りは
+    どのクラスでも失敗になる、がこの issue の求める形
+  - 183 の検査 `bin/ci/check-e2e-class-runners` は、helper の unit test (`environment:` を渡す呼び出し) を E2E のクラスに数えないようにした (引数なしか profile の文字列で呼ぶものだけを数える。fixture 18 シナリオ)
+- [ ] smoke-all と CI の E2E で確かめる: この Mac では make smoke が動かないので、手元は Linux の container から 3 profile で確かめた (上)。CI の E2E は push の後に見る
 - 2026-12-06: 199 は done (sparse の E2E が穴の位置まで確かめる)。この issue の残りは継続

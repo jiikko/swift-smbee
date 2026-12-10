@@ -25,8 +25,7 @@ struct SMBE2EConfigurationError: Error, CustomStringConvertible {
 }
 
 /// Skips unless an E2E launcher runs (`SMBEE_E2E=1`).
-func requireE2E() throws -> SMBE2ETarget {
-    let environment = ProcessInfo.processInfo.environment
+func requireE2E(environment: [String: String] = ProcessInfo.processInfo.environment) throws -> SMBE2ETarget {
     guard environment["SMBEE_E2E"] == "1" else {
         throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")
     }
@@ -44,20 +43,19 @@ func requireE2E() throws -> SMBE2ETarget {
     )
 }
 
-/// Skips unless the E2E launcher runs one of `profiles`.
+/// Skips unless the E2E launcher runs one of `profiles`. A port that is not a number fails, as in `requireE2E`.
 func requireE2EProfile(_ profiles: String...) throws -> SMBE2ETarget {
-    let environment = ProcessInfo.processInfo.environment
+    try requireE2EProfile(profiles, environment: ProcessInfo.processInfo.environment)
+}
+
+func requireE2EProfile(_ profiles: [String], environment: [String: String]) throws -> SMBE2ETarget {
     guard environment["SMBEE_E2E"] == "1" else {
         throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")
     }
     guard let profile = environment["SMBEE_E2E_PROFILE"], profiles.contains(profile) else {
         throw XCTSkip("Requires SMBEE_E2E_PROFILE in \(profiles)")
     }
-    let portString = environment["SMBEE_E2E_PORT"] ?? "445"
-    guard UInt16(portString) != nil else {
-        throw XCTSkip("SMBEE_E2E_PORT must be a valid UInt16, got \(portString)")
-    }
-    return try requireE2E()
+    return try requireE2E(environment: environment)
 }
 
 /// Lists, writes, reads back and deletes a file larger than one credit, then closes the session.

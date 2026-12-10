@@ -832,7 +832,6 @@ public actor SMBClientSession {
         let task = Task { try await sleeper(delay) }
         reconnectBackoffTasks[id] = task
         defer { reconnectBackoffTasks[id] = nil }
-        if isClosed { task.cancel() }
         try await withTaskCancellationHandler {
             try await task.value
         } onCancel: {
@@ -847,6 +846,11 @@ public actor SMBClientSession {
     /// `.invalidAddress` is tried again: whether macOS's getaddrinfo answers `EAI_AGAIN` (`.connectFailed`) or
     /// `EAI_NONAME` (`.invalidAddress`) while offline has not been measured, and a watch should outlive a Wi-Fi switch.
     /// Once that is measured as `EAI_AGAIN`, `.invalidAddress` can propagate at once.
+    ///
+    /// A status from the server propagates at once, `.notFound` (STATUS_BAD_NETWORK_NAME on TREE_CONNECT) and
+    /// `.operationFailed` included, as issue 189 decided: only the connection itself is waited out. A server still
+    /// starting could answer BAD_NETWORK_NAME before its shares are published; that has not been observed. To retry
+    /// these too, first capture such a server answering it during a restart.
     static func isReconnectFailureRetryable(_ error: Error) -> Bool {
         switch SMBFailureKind(error) {
         case .transportClosed, .transportTimedOut, .connectFailed, .connectionLost, .shareUnavailable, .invalidAddress:

@@ -65,6 +65,24 @@ final class SMBWatchReconnectBackoffTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(transports.makeCount, 1)
     }
 
+    func testCancellingTheWatchDuringTheBackoffStopsIt() async throws {
+        let refusal = SMBTransportError.connectFailed(SMBConnectFailure(reason: .refused, attempts: [], detail: nil))
+        let transports = SMBContinuationTransportFactory(transports: (0..<5).map { _ in SMBConnectRefusingTransport(refusal) })
+        let parked = SMBParkedSleep()
+        let watch = try await startWatch(transports: transports, sleeper: parked.sleep, warnings: WarningRecorder())
+
+        try await smbIssue102AwaitWithTimeout("backoff starts") { try await parked.waitUntilEntered() }
+        watch.task.cancel()
+
+        do {
+            try await smbIssue102AwaitWithTimeout("watch stops after cancel") { try await watch.task.value }
+            XCTFail("a cancelled watch should throw CancellationError")
+        } catch is CancellationError {}
+        XCTAssertTrue(parked.wasCancelled)
+        XCTAssertEqual(transports.makeCount, 1)
+        await watch.client.close()
+    }
+
     func testTheBackoffDoublesFromTwoSecondsAndStopsAtThirty() {
         XCTAssertEqual((1...7).map { SMBClientSession.reconnectBackoff(afterFailures: $0) }, [
             .seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30), .seconds(30), .seconds(30)

@@ -62,6 +62,24 @@
   - テスト `SMBWatchReconnectBackoffTests` (5 本): 接続を断る fake で待ちが 2s・4s と入り 3 回で投げる、logon の拒否で 1 回だけ試す (warn も 1 回)、backoff の途中の close で watch が返る、
     間隔の表、分類。変異: backoff を外すと「待ち」と「close」の 2 本が赤、判定を外すと logon の 1 本が赤、close で待ちを取り消さないと close の 1 本が赤 (hang guard の 3 秒で)。
     3 回続けて緑。Linux の全体は 1253 本・0 failures、make lint 0 件、macOS の swift build は通った
+### 反証レビュー (2026-12-11、opus の read-only サブエージェント 1 体)
+
+P1 は無し。P2 2 件・P3 4 件:
+
+- P2 (対応): backoff の途中で watch の task を取り消すテストが無かった。`testCancellingTheWatchDuringTheBackoffStopsIt` を足した。`onCancel` を外す変異 (Ctrl-C で最長 30 秒待つ形) で hang guard の赤、
+  取り消しを `return` にする変異で赤
+- P2 (却下・記録): 起動中のサーバが share を出す前に TREE_CONNECT に BAD_NETWORK_NAME を返すと (`.notFound`)、最初の再接続で諦める。対応付けの無い status (`.operationFailed`) も同じ。
+  判断 (2026-12-06) の「接続の断でない error は 1 回で投げる」に当たるので変えない。前の実装も 5 回をすぐ使い切ったので、退行ではない。そういうサーバは観測していない。
+  再提起の条件: 再起動の途中で BAD_NETWORK_NAME などを返すサーバを捕まえ、その間隔を測る (`isReconnectFailureRetryable` の doc に書いた)
+- P3 (記録): 再接続が成功した直後に毎回切れるサーバ (flapping) では、回数が 0 に戻るので待ちが入らず、上限なく回る。この変更の前からある形
+- P3 (記録): 1 つの session の上で watch を複数走らせると、1 回の再接続の失敗を watch の数だけ `watch_reconnect_failed` で知らせる (再接続の task は共有)
+- P3 (受け入れ): warn は古い session から出すので `session=` は切れた session の ID。handler は `ReconnectInfo` と同じなので届く先は同じ
+- P3 (対応): `waitBeforeReconnect` の `if isClosed { task.cancel() }` は到達しない (直前の guard との間に中断点が無い)。消した
+
+崩せなかったもの: close と backoff の競合 (登録の前後・sleep の後・watch が複数・defer)、分類 (refused・timeout・名前解決は再試行、認証・security policy・protocol error・codec error はすぐ投げる、provider の取り消しは CancellationError)、
+既存の autoReconnect のテストが本物の秒を待たないこと、docs の間隔 (2+4+8+16=30 秒)、新しいテストが狙った経路を通ること (logon の失敗は候補の SESSION_SETUP から、refused は古い session の CREATE の失敗を経て再接続へ戻る)
+
+- [ ] `watch --reconnect` の再接続を使い切った後の exit code のテスト (139 からの引き継ぎ。未着手)
 - [ ] 実サーバの再起動での確かめ: 再起動を起こす E2E は今も無い (done/046 の案のまま)。今回は Linux の E2E (smb302・smb311) で watch の既存の E2E が通ることだけを見た
 
 ## 判断 (2026-12-06)

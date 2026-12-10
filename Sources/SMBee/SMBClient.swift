@@ -2238,7 +2238,7 @@ actor SMBSession {
     private func reportFaultClose(cause: String, error: Error) {
         // Nothing to add for `connectionClosed` / `socketFailure`, which say what the waiters' `connectionClosed` says,
         // or for a cancellation, which its caller already knows (a Ctrl-C would otherwise end in a warning). A reset that
-        // the transport reports as something else, such as a raw `NWError` (issue 148), is reported.
+        // a custom transport reports as something else is reported.
         guard !error.isExpectedDuringCleanup else { return }
         wireEndReported = true
         warn(.sessionClosedOnFault, "cause=\(cause)", error: error)

@@ -98,8 +98,8 @@ final class NWConnectionTransportTests: SMBeeTestCase {
         do {
             try await smbIssue102AwaitWithTimeout("segmented send result") { try await send.value }
             XCTFail("send should report the error from the second contentProcessed callback")
-        } catch let error as NWError {
-            XCTAssertEqual(error, .posix(.ECONNRESET))
+        } catch let error as SMBTransportError {
+            XCTAssertEqual(error, .socketFailure("send failed: errno \(ECONNRESET)"))
         }
         XCTAssertEqual(fake.pendingCompletionCount, 0)
     }
@@ -131,8 +131,8 @@ final class NWConnectionTransportTests: SMBeeTestCase {
         do {
             try await cancellationTransport.send([5])
             XCTFail("send after connection cancellation should fail")
-        } catch let error as NWError {
-            XCTAssertEqual(error, .posix(.ECANCELED))
+        } catch let error as SMBTransportError {
+            XCTAssertEqual(error, .connectionClosed)
         }
 
         let closeSends = NWTransportTestCounter()
@@ -152,8 +152,8 @@ final class NWConnectionTransportTests: SMBeeTestCase {
         do {
             try await smbIssue102AwaitWithTimeout("active segmented send close") { try await closingSend.value }
             XCTFail("send completion error after close should propagate")
-        } catch let error as NWError {
-            XCTAssertEqual(error, .posix(.ECANCELED))
+        } catch let error as SMBTransportError {
+            XCTAssertEqual(error, .connectionClosed)
         }
         XCTAssertEqual(closeFake.pendingCompletionCount, 0)
         XCTAssertEqual(closeFake.cancelCount, 1)
@@ -222,8 +222,35 @@ final class NWConnectionTransportErrorContractTests: SMBeeTestCase {
             XCTAssertTrue(mapped.isSMBConnectionLoss, "\(error) -> \(mapped)")
             XCTAssertEqual(SMBFailureKind(mapped), .transportClosed, "\(error)")
         }
-        XCTAssertEqual(NWConnectionTransport.ioError(.posix(.ECONNRESET), operation: "send") as? SMBTransportError, .socketFailure("send failed: errno \(ECONNRESET)"))
-        XCTAssertEqual(NWConnectionTransport.ioError(.posix(.ECANCELED), operation: "receive") as? SMBTransportError, .connectionClosed)
+        XCTAssertEqual(NWConnectionTransport.ioError(.posix(.ECONNRESET), operation: "send"), .socketFailure("send failed: errno \(ECONNRESET)"))
+        XCTAssertEqual(NWConnectionTransport.ioError(.posix(.ECANCELED), operation: "receive"), .connectionClosed)
+    }
+
+    func testAConnectFailsWhileWaitingOnlyForAWaitThatNeverEnds() {
+        XCTAssertTrue(NWConnectionTransport.failsWhileWaiting(.posix(.ECONNREFUSED)))
+        XCTAssertTrue(NWConnectionTransport.failsWhileWaiting(.dns(DNSServiceErrorType(kDNSServiceErr_NoSuchRecord))))
+        XCTAssertTrue(NWConnectionTransport.failsWhileWaiting(.dns(DNSServiceErrorType(kDNSServiceErr_NoSuchName))))
+        XCTAssertFalse(NWConnectionTransport.failsWhileWaiting(.posix(.ENETDOWN)))
+        XCTAssertFalse(NWConnectionTransport.failsWhileWaiting(.posix(.EHOSTUNREACH)))
+        XCTAssertFalse(NWConnectionTransport.failsWhileWaiting(.dns(DNSServiceErrorType(kDNSServiceErr_PolicyDenied))))
+    }
+
+    func testAConnectWaitingForANetworkKeepsWaitingUntilClosed() async throws {
+        let fake = FakeNWConnection(startState: .waiting(.posix(.ENETDOWN)))
+        let transport = NWConnectionTransport(connectionFactory: { _, _, _ in fake })
+        let connecting = Task { try await transport.connect(host: "127.0.0.1", port: 445) }
+        try await smbIssue102AwaitWithTimeout("the connection reports .waiting") {
+            while !fake.hasReportedStartState { await Task.yield() }
+        }
+        XCTAssertEqual(fake.cancelCount, 0)
+
+        transport.close()
+
+        do {
+            try await smbIssue102AwaitWithTimeout("connect returns after close") { try await connecting.value }
+            XCTFail("connect must fail after close")
+        } catch SMBTransportError.connectionClosed {
+        }
     }
 
     func testAConnectThatWaitsForTheNetworkFailsAndCancelsTheConnection() async throws {
@@ -239,7 +266,9 @@ final class NWConnectionTransportErrorContractTests: SMBeeTestCase {
         } catch let SMBTransportError.connectFailed(failure) {
             XCTAssertEqual(failure.reason, .refused)
         }
-        XCTAssertEqual(fake.cancelCount, 1)
+        try await smbIssue102AwaitWithTimeout("the failed connect cancels its connection") {
+            while fake.cancelCount != 1 { await Task.yield() }
+        }
     }
 
     func testAConnectThatFailsReportsTheConnectFailure() async throws {
@@ -262,7 +291,7 @@ final class NWConnectionTransportErrorContractTests: SMBeeTestCase {
         let transport = NWConnectionTransport(connectionFactory: { _, _, _ in fake })
         let connecting = Task { try await transport.connect(host: "127.0.0.1", port: 445) }
         try await smbIssue102AwaitWithTimeout("connect starts the connection") {
-            while fake.stateUpdateHandler == nil { await Task.yield() }
+            while !fake.hasStarted { await Task.yield() }
         }
 
         transport.close()
@@ -280,7 +309,7 @@ final class NWConnectionTransportErrorContractTests: SMBeeTestCase {
         defer { transport.close() }
         let connecting = Task { try await transport.connect(host: "127.0.0.1", port: 445) }
         try await smbIssue102AwaitWithTimeout("connect starts the connection") {
-            while fake.stateUpdateHandler == nil { await Task.yield() }
+            while !fake.hasStarted { await Task.yield() }
         }
 
         connecting.cancel()
@@ -304,6 +333,25 @@ final class NWConnectionTransportErrorContractTests: SMBeeTestCase {
         } catch {
             XCTAssertEqual(error as? SMBTransportError, .socketFailure("receive failed: errno \(ECONNRESET)"))
             XCTAssertTrue(error.isSMBConnectionLoss)
+        }
+    }
+
+    func testACancelledReceiveThrowsCancellationError() async throws {
+        let fake = FakeNWConnection(receiveResult: .waitUntilCancelled)
+        let transport = NWConnectionTransport(connectionFactory: { _, _, _ in fake })
+        defer { transport.close() }
+        try await transport.connect(host: "127.0.0.1", port: 445)
+        let receiving = Task { try await transport.receive(maxLength: 4) }
+        try await smbIssue102AwaitWithTimeout("receive waits") {
+            while !fake.hasHeldReceive { await Task.yield() }
+        }
+
+        receiving.cancel()
+
+        do {
+            _ = try await smbIssue102AwaitWithTimeout("cancelled receive returns") { try await receiving.value }
+            XCTFail("a cancelled receive must throw")
+        } catch is CancellationError {
         }
     }
 
@@ -373,8 +421,8 @@ final class NWConnectionTransportGateRegressionTests: SMBeeTestCase {
         do {
             try await smbIssue102AwaitWithTimeout("A settles with its send error") { try await holder.value }
             XCTFail("holder A should report its contentProcessed error")
-        } catch let error as NWError {
-            XCTAssertEqual(error, .posix(.ECONNRESET))
+        } catch let error as SMBTransportError {
+            XCTAssertEqual(error, .socketFailure("send failed: errno \(ECONNRESET)"))
         }
 
         try await smbIssue102AwaitWithTimeout("C enqueued after A releases the gate") {
@@ -449,8 +497,8 @@ final class NWConnectionTransportGateRegressionTests: SMBeeTestCase {
                     try await nextWaiter.value
                 }
                 XCTFail("C should receive the cancelled connection error")
-            } catch let error as NWError {
-                XCTAssertEqual(error, .posix(.ECANCELED))
+            } catch let error as SMBTransportError {
+                XCTAssertEqual(error, .connectionClosed)
             }
             XCTAssertEqual(fake.snapshots.map(\.bytes), [[1], [2], [3]])
             XCTAssertEqual(fake.cancelCount, 1)
@@ -511,8 +559,8 @@ final class NWConnectionTransportGateRegressionTests: SMBeeTestCase {
         do {
             try await smbIssue102AwaitWithTimeout("old holder receives cancellation error") { try await holder.value }
             XCTFail("old holder should fail after its connection closes")
-        } catch let error as NWError {
-            XCTAssertEqual(error, .posix(.ECANCELED))
+        } catch let error as SMBTransportError {
+            XCTAssertEqual(error, .connectionClosed)
         }
         do {
             try await smbIssue102AwaitWithTimeout("queued old frame rejects new connection") {
@@ -686,7 +734,7 @@ final class NWConnectionTransportLoopbackTests: SMBeeTestCase, SMBeeTestHelpers 
             }
             XCTFail("expected receive to end after close")
         } catch {
-            XCTAssertTrue(error is CancellationError || error is SMBTransportError || error is NWError)
+            XCTAssertEqual(error as? SMBTransportError, .connectionClosed)
         }
     }
 }
@@ -731,6 +779,7 @@ private final class FakeNWConnection: NWConnectionTransportConnection, @unchecke
     private let startState: NWConnection.State?
     private let receiveResult: FakeNWReceiveResult
     private var heldReceive: (@Sendable (Data?, Bool, NWError?) -> Void)?
+    private var reportedStartState = false
 
     /// `startState` is the state `start` reports (nil: none, as a connect that never finishes).
     init(
@@ -768,10 +817,17 @@ private final class FakeNWConnection: NWConnectionTransportConnection, @unchecke
 
     var hasHeldReceive: Bool { lock.withLock { heldReceive != nil } }
 
+    var hasStarted: Bool { lock.withLock { startQueue != nil } }
+
+    var hasReportedStartState: Bool { lock.withLock { reportedStartState } }
+
     func start(queue: DispatchQueue) {
         lock.withLock { startQueue = queue }
         guard let startState else { return }
-        queue.async { [weak self] in self?.stateUpdateHandler?(startState) }
+        queue.async { [weak self] in
+            self?.stateUpdateHandler?(startState)
+            self?.lock.withLock { self?.reportedStartState = true }
+        }
     }
 
     func batch(_ body: () -> Void) {

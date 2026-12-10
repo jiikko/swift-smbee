@@ -43,8 +43,10 @@ or ``SMBTransportError/invalidAddress`` for an unknown host. A session reads `ti
 interrupted it: a session cannot tell that from a failure, and the one-shot calls retry it as a lost connection.
 
 A connect that cannot succeed must fail rather than wait for the network to change: the built-in transports
-fail on a refused port and on an unknown name. `NWConnectionTransport` fails when Network.framework enters
-`.waiting`, which it does for both and retries until cancelled.
+fail on a refused port and on an unknown name. Network.framework waits in `.waiting` for both and retries until
+cancelled, so `NWConnectionTransport` fails there. It keeps waiting for the other reasons Network.framework waits
+(no network yet, a Local Network permission prompt), and on an address that does not answer it stays in
+`.preparing`: cancel such a connect or give it a deadline.
 
 ## Report failures in the transport's terms
 

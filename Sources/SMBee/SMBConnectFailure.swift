@@ -78,8 +78,8 @@ extension SMBTransportError {
     /// "never connected" reads the same, apart from losing an established connection and from an operation deadline.
     ///
     /// `connectionClosed` stays as it is: a transport throws it when it is closed during the connect, which this cannot
-    /// tell from a failure (a factory may hand out one transport that the caller closes). Errors of other types, such as
-    /// `NWError` (issue 148) or a custom transport's own, stay too.
+    /// tell from a failure (a factory may hand out one transport that the caller closes). Errors of other types, such as a
+    /// custom transport's own, stay too.
     static func normalizingConnectError(_ error: Error) -> Error {
         if Task.isCancelled { return CancellationError() }
         switch error as? SMBTransportError {

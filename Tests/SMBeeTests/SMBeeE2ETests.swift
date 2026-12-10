@@ -1624,8 +1624,6 @@ final class SMBeeE2ETests: SMBeeTestCase {
     }
 }
 
-private struct E2ETestTimeout: Error {}
-
 private func awaitWithTimeout<T: Sendable>(
     timeout: Duration = .seconds(10),
     operation: @escaping @Sendable () async throws -> T

@@ -662,8 +662,6 @@ private actor SharedSessionFirstChunkGate {
     }
 }
 
-private struct SharedSessionE2ETimeout: Error {}
-
 private func sharedSessionAwaitWithTimeout<T: Sendable>(
     seconds: Double = 30,
     _ body: @escaping @Sendable () async throws -> T

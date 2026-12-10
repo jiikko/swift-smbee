@@ -56,7 +56,7 @@
 
 ## 進捗
 
-- 123 は 2026-12-05 に解消した。one-shot の LIST の本体は `SMBClient.enumerateDirectory` の 1 か所になった (本体を集約するときの起点)
+- 123 は 2026-12-05 に解消した。one-shot の LIST の本体は `SMBClient.enumerateDirectory` の 1 か所になった (本体を集約するときの起点。2026-12-11 に `SMBSession.enumerateDirectory` へ移した)
 - [ ] 入口の一致のテスト (一部済み。下)
 - [ ] 集約 (挙動を変えない commit) (一部済み。下)
 - 2026-12-11 の 1 手目 (commit「refactor: readlink など 6 操作の本体を SMBSession+Operations に寄せる (issue 125)」):
@@ -68,7 +68,7 @@
     session の入口だけが updateMetadata に `directory: true` を渡す → 1 本 (本体の bytes の比較が捕まえる)。Linux の全体は 1237 本・0 failures
   - 反証レビュー (opus 1 体): 振る舞いの差は 1 つで、`SMBClientSession` の 5 操作は `session` と `treeId` を 1 回だけ読むようになった (前は CREATE の後にもう一度読んでいた。132 の窓が閉じる向き)。
     overload の解決・再帰・DACL の検査の順・`closing:`・error の型は同じ。採らなかった指摘: 成功の経路の戻り値の比較 (decode は 1 か所の関数なので入口ごとに分かれない)
-  - 2026-12-11: tree の入口の一致を `testTreeSessionReadlinkSendsTheOneShotRequests` で確かめた (`withTree` で開いた tree の readlink が、one-shot と同じ要求の列・本体を送り、子の tree の上で handle を閉じる)。
+  - 2026-12-11: tree の入口の一致を `testTreeSessionReadlinkSendsTheOneShotRequests` (今は表にした `testTreeSessionSendsTheOneShotRequests`) で確かめた (`withTree` で開いた tree の readlink が、one-shot と同じ要求の列・本体を送り、子の tree の上で handle を閉じる)。
     tree の入口だけがパスの末尾を変える変異で red。先頭に `\` を足す変異は正規化が取り除くので等価 (green)
   - 2026-12-11: read の範囲の検査 (one-shot の read・withReadStream と session の `readBounds` の 3 か所) を `SMBReadRange.bounds(of:size:sizeIsCallerProvided:)` 1 つにした。
     先に `testEveryReadEntryRefusesARangePastTheEndOfTheFile` を置いた (寄せる前の木で緑。それまでは EOF の検査を外しても全体が緑だった)。検査を外して長さ 0 で読む変異で 4 つの入口とも red

@@ -79,4 +79,8 @@ D2 (届かない arm) と D3 (種別の表の書き漏れ) の発見は 0 件だ
 ## 進捗
 
 - [ ] 着手する条件が来た項目から扱う (この issue は記録)
-- [ ] 待たずに入れられる 2 つ (anonymous の鍵のテスト・`verifyLocalRemoteHash` の写し) は、全タイプのスキャンの後の修正の列に入れる
+- [x] 待たずに入れられる 2 つ (2026-12-11):
+  - anonymous の鍵のテスト: `SMBIoctlCodecTests.testDfsReferralCacheKeySeparatesCredentialIdentities` に、anonymous と、user と domain が空の password の資格情報で鍵が分かれることを足した。
+    `SMBDfsReferralCache.Key` の anonymous の枝を外す変異で red (Linux)
+  - `verifyLocalRemoteHash` の写し: 解消済みだった。`remoteHashForVerify` は今の Sources と Tests に無く (`grep` で 0 件)、smbcli の `verifyLocalRemoteHash` は
+    リモートのハッシュを `RemoteVerifyReader.sha256Hex` (中身は `SMBTransferVerification.remoteSHA256Hex`) から取る。写しは残っていない

@@ -167,6 +167,13 @@ final class SMBIoctlCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         let passwordKey = SMBDfsReferralCache.Key(host: "server", port: 445, path: path, credential: passwordCredential, securityPolicy: SMBSecurityPolicy())
         XCTAssertNotEqual(passwordKey, SMBDfsReferralCache.Key(host: "server", port: 445, path: path, credential: otherUser, securityPolicy: SMBSecurityPolicy()))
         XCTAssertNotEqual(passwordKey, SMBDfsReferralCache.Key(host: "server", port: 445, path: path, credential: ntHashCredential, securityPolicy: SMBSecurityPolicy()))
+        // An anonymous session must not share referrals with a password credential whose user and domain are empty (issue 147).
+        let emptyPassword = SMBCredential(username: "", password: "")
+        XCTAssertFalse(emptyPassword.isAnonymous)
+        XCTAssertNotEqual(
+            SMBDfsReferralCache.Key(host: "server", port: 445, path: path, credential: .anonymous, securityPolicy: SMBSecurityPolicy()),
+            SMBDfsReferralCache.Key(host: "server", port: 445, path: path, credential: emptyPassword, securityPolicy: SMBSecurityPolicy())
+        )
         // Issue 118: a referral fetched under a weaker policy must not answer a stricter lookup.
         XCTAssertNotEqual(passwordKey, SMBDfsReferralCache.Key(
             host: "server", port: 445, path: path, credential: passwordCredential,

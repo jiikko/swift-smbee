@@ -2352,8 +2352,8 @@ extension SMBeeTestHelpers {
         writeUInt32LE(maxTransactSize, to: &response, at: 92)
         writeUInt32LE(1_048_576, to: &response, at: 96)
         writeUInt32LE(1_048_576, to: &response, at: 100)
-        writeUInt16LE(UInt16(response.count), to: &response, at: 116)
-        writeUInt16LE(0, to: &response, at: 118)
+        writeUInt16LE(UInt16(response.count), to: &response, at: 120)
+        writeUInt16LE(0, to: &response, at: 122)
         if dialect == SMBNegotiateConstants.dialect311 {
             writeUInt32LE(136, to: &response, at: 124)
             response.append(contentsOf: Array(repeating: 0, count: 7))

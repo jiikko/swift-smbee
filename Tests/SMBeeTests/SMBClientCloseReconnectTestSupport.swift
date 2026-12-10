@@ -194,7 +194,7 @@ enum SMBIssue102WireFixtures {
         writer.writeUInt16LE(UInt16(targetName.count))
         writer.writeUInt32LE(targetNameOffset)
         writer.writeUInt32LE(NTLM.negotiateFlags)
-        writer.writeBytes(Array("0123456789abcdef".utf8))
+        writer.writeBytes([0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF])
         writer.writeBytes(Array(repeating: 0, count: 8))
         writer.writeUInt16LE(UInt16(targetInfo.count))
         writer.writeUInt16LE(UInt16(targetInfo.count))

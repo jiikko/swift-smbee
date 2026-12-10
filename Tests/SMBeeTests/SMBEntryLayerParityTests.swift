@@ -56,7 +56,28 @@ final class SMBEntryLayerParityTests: SMBeeTestCase, SMBeeTestHelpers {
             name: "makeDirectory", refused: SMB2Commands.close,
             oneShot: { try await SMBClient.makeDirectory(host: "server", share: "share", path: "dir", credential: credential, makeTransport: $0) },
             session: { try await $0.makeDirectory(path: "dir") }
+        ),
+        Operation(
+            name: "list", refused: SMB2Commands.queryDirectory,
+            oneShot: { _ = try await SMBClient.list(host: "server", share: "share", path: "dir", credential: credential, makeTransport: $0) },
+            session: { _ = try await $0.list(path: "dir") }
+        ),
+        Operation(
+            name: "withDirectoryStream", refused: SMB2Commands.queryDirectory,
+            oneShot: {
+                try await SMBClient.withDirectoryStream(
+                    host: "server", share: "share", path: "dir", credential: credential, makeTransport: $0
+                ) { _ in }
+            },
+            session: { try await $0.withDirectoryStream(path: "dir") { _ in } }
         )
+    ]
+
+    /// The operations `SMBClientTreeSession` (a tree from `withTree`) also offers, with the server refusing the same command.
+    private static let treeOperations: [(name: String, refused: UInt16, tree: @Sendable (SMBClientTreeSession) async throws -> Void)] = [
+        ("readlink", SMB2Commands.ioctl, { _ = try await $0.readlink(path: "link") }),
+        ("list", SMB2Commands.queryDirectory, { _ = try await $0.list(path: "dir") }),
+        ("withDirectoryStream", SMB2Commands.queryDirectory, { try await $0.withDirectoryStream(path: "dir") { _ in } })
     ]
 
     func testOneShotAndSessionSendTheSameRequestsAndCloseTheHandleWhenTheServerRefuses() async throws {
@@ -83,32 +104,34 @@ final class SMBEntryLayerParityTests: SMBeeTestCase, SMBeeTestHelpers {
         }
     }
 
-    /// `SMBClientTreeSession.readlink` (a tree from `withTree`) is the third entry of readlink. It sends what the one-shot
-    /// call sends on its own tree and closes the handle when the IOCTL is refused.
-    func testTreeSessionReadlinkSendsTheOneShotRequests() async throws {
-        let oneShotTransport = try makeTransport(refusing: SMB2Commands.ioctl)
-        await assertRefused("readlink") {
-            _ = try await SMBClient.readlink(
-                host: "server", share: "share", path: "link", credential: Self.credential, makeTransport: { oneShotTransport }
+    /// `SMBClientTreeSession` (a tree from `withTree`) is the third entry of the operations in `treeOperations`. It sends
+    /// what the one-shot call sends on its own tree and closes the handle when the server refuses the operation.
+    func testTreeSessionSendsTheOneShotRequests() async throws {
+        for operation in Self.treeOperations {
+            let oneShot = try XCTUnwrap(Self.operations.first { $0.name == operation.name }, operation.name)
+            let oneShotTransport = try makeTransport(refusing: operation.refused)
+            await assertRefused(operation.name) { try await oneShot.oneShot { oneShotTransport } }
+            let childTreeId: UInt32 = 0x5566
+            let treeTransport = try makeTransport(refusing: operation.refused, childTreeId: childTreeId)
+            let session = try await SMBClient.connect(
+                host: "server", share: "share", credential: Self.credential, makeTransport: { treeTransport }
+            )
+            await assertRefused(operation.name) {
+                try await session.withTree(share: "other") { tree in try await operation.tree(tree) }
+            }
+            await session.close()
+
+            let oneShotRequests = try operationRequests(oneShotTransport)
+            let treeRequests = try operationRequests(treeTransport)
+            XCTAssertEqual(treeRequests.map(\.command), [SMB2Commands.create, operation.refused, SMB2Commands.close], operation.name)
+            XCTAssertEqual(oneShotRequests.map(\.command), treeRequests.map(\.command), operation.name)
+            XCTAssertEqual(oneShotRequests.map(\.body), treeRequests.map(\.body), "\(operation.name): request bodies")
+            XCTAssertEqual(treeRequests.last?.fileId, Self.fileId, "\(operation.name): CLOSE closes the opened handle")
+            XCTAssertEqual(
+                treeRequests.map(\.treeId), Array(repeating: childTreeId, count: treeRequests.count),
+                "\(operation.name): on the tree from withTree"
             )
         }
-        let childTreeId: UInt32 = 0x5566
-        let treeTransport = try makeTransport(refusing: SMB2Commands.ioctl, childTreeId: childTreeId)
-        let session = try await SMBClient.connect(
-            host: "server", share: "share", credential: Self.credential, makeTransport: { treeTransport }
-        )
-        await assertRefused("readlink") {
-            try await session.withTree(share: "other") { tree in _ = try await tree.readlink(path: "link") }
-        }
-        await session.close()
-
-        let oneShotRequests = try operationRequests(oneShotTransport)
-        let treeRequests = try operationRequests(treeTransport)
-        XCTAssertEqual(treeRequests.map(\.command), [SMB2Commands.create, SMB2Commands.ioctl, SMB2Commands.close])
-        XCTAssertEqual(oneShotRequests.map(\.command), treeRequests.map(\.command))
-        XCTAssertEqual(oneShotRequests.map(\.body), treeRequests.map(\.body), "request bodies")
-        XCTAssertEqual(treeRequests.last?.fileId, Self.fileId, "CLOSE closes the opened handle")
-        XCTAssertEqual(treeRequests.map(\.treeId), Array(repeating: childTreeId, count: treeRequests.count), "on the tree from withTree")
     }
 
     /// A range that starts past the end of the file is refused the same way by the one-shot and the session `read` and

@@ -56,4 +56,5 @@
   `SMBFacadeOwner` から `SMBOperationLifecycle` (旧 `SMBOperationLeaseHarness`) まで。ソースの形を読むテストは新しいファイルを読む (`transitionOperationLifecycle` が見つからなければ落ちる)。
   `scripts/check-code-coverage.sh` の床と docs/coverage.md はこのファイルを名指ししていなかった (`grep` で 0 件) ので、床は足していない
 - [ ] credit window を `SMB2CreditWindow.swift` へ移す (credit window の挙動を変えるとき)
-- [ ] `SMBUnsentRequestRecord.swift` の名前を中身に合わせる (上の「135 から足したもの」)
+- [x] `SMBUnsentRequestRecord.swift` の名前を中身に合わせる (上の「135 から足したもの」)。2026-12-11 に `SMBRequestRecord.swift` へ改名した (中身は変えていない。
+  ファイル名を名指しするコード・設定・テストは `git grep` で 0 件。Linux の全体は 1263 本・0 failures)

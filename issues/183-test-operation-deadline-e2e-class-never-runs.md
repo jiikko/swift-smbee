@@ -63,6 +63,20 @@ CI と、何も指定しないときの runner (`bin/e2e/container-samba.sh`・`
   - 検査をわざと壊して確かめた 6 か所: コメント行を除かない・filter の無い行も数える・語の境界を見ない・`requireE2E…` の呼び出しを数えない・
     読めないクラスの宣言を見逃す・クラス 0 件を通す。どれも狙ったシナリオで落ちる
   - 検出しないもの: 走らない分岐の中の filter・当たるが全部 skip する filter (それは `require-xctest-passed` の担当)・`#if` の中のクラス
+- 反証レビュー (2026-12-11、opus の read-only サブエージェント 1 体。検査の新設なので最終ゲート):
+  - 直した (P2): `--skip` の引数・行末の `# …`・YAML の `description:` の行にクラス名があるだけで「名前を書いた」に数えていた
+    (今の repo では `test.yml` の `--skip SMBeeE2ETests`、`macos15-probe.yml` の description。どちらも別の行で正しく名前が書かれているので実害は無かった)。
+    fixture に 3 シナリオを足し、除外を外す変異で 3 つとも落ちることを確かめた (計 16 シナリオ)
+  - 直した (P3): bash 3.2 (macOS の /bin/bash) で、E2E のファイルが 0 件のとき空の配列が `set -u` で unbound になって落ちた。配列を展開する前に件数で止める。
+    `/bin` を PATH の先頭にして 16 シナリオが通ることを確かめた
+  - 受け入れた (P2): 検査はクラス単位なので、メソッドを名指す filter (`Class.testX`) がクラス全体を名指したことになる。今これに当たるのは
+    `SMBeeWireStressE2ETests.testCreditFIFOHeadOfLineBlockingMeasurement` で、068 の計測のために手で回すもの (`SMBEE_E2E_STRESS` も要る) なので意図どおり。
+    メソッド単位にするには、同じクラスにある unit の経路で走る合成のテスト (`testCreditWaitCaptureParsesAndJoinsSyntheticWireTimeline`) と、メソッドごとの
+    gate を読み分ける必要がある。再提起するなら、どの runner にも当たらない E2E のメソッドで、手で回す意図が issue に無いものを示す
+  - 受け入れた (P3): 属性や型引数つきのクラスの宣言 (`@MainActor final class`・`class X<T>:`) を読まない、`requireE2E…` 以外の名前の helper で
+    環境変数を読むファイルを拾わない、複数行に分けた filter を読まない (読まないと落ちる側に倒れる)。どれも今の repo には無い。検査の冒頭に書いた
+  - 崩せなかったもの: GNU grep / sed での実行、新たに要求したテストがその profile で通ること (`testReadOperationTimeoutReturnsTimedOutOnRealServer` は profile の guard を持たない)、
+    passed が 2 回になる filter の重なり、`container-samba.sh` の追加が guard の中にあること
 - 197 で解消 (2026-12-05) したのは check-test-discovery.sh のクラスの検査だけ。197 で一覧を外から渡す `LIST_INPUT` と回帰テスト `bin/ci/test-check-test-discovery` を足したので、
   対応方針 3 の突き合わせはそれを共有できる (継続)
 

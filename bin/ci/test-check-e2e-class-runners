@@ -95,6 +95,24 @@ swift test --filter BarE2ETests
 EOF
 expect name-not-filter 1 "FooE2ETests is named by no runner"
 
+e2e_class skip-only FooE2ETests
+runner skip-only test.yml <<'EOF'
+        run: swift test --skip FooE2ETests --filter 'KeepAlive|Cancel'
+EOF
+expect skip-only 1 "FooE2ETests is named by no runner"
+
+e2e_class trailing-comment FooE2ETests
+runner trailing-comment run.sh <<'EOF'
+swift test --filter BarE2ETests # FooE2ETests runs elsewhere
+EOF
+expect trailing-comment 1 "FooE2ETests is named by no runner"
+
+e2e_class description-line FooE2ETests
+runner description-line probe.yml <<'EOF'
+        description: Passed to swift test --filter (e.g. FooE2ETests)
+EOF
+expect description-line 1 "FooE2ETests is named by no runner"
+
 e2e_class longer-name FooE2ETests
 runner longer-name run.sh <<'EOF'
 swift test --filter XFooE2ETests

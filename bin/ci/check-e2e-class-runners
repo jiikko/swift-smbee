@@ -7,10 +7,17 @@
 # the unit lane (issue 183: SMBeeOperationDeadlineE2ETests ran nowhere for five months).
 #
 # A runner names a class when a line that is not a comment holds both the class name and a filter
-# (`--filter`, `test_filter:`, `TEST_FILTER`). What this does not catch: a filter inside a branch that never
-# runs, a filter that matches but whose cases all XCTSkip on that profile (bin/ci/require-xctest-passed is
-# the gate for that), and a test class inside `#if` that some other runner happens to name. A file with test methods
-# whose class is not declared on one line fails instead of dropping out.
+# (`--filter`, `test_filter:`, `TEST_FILTER`); the argument of `--skip`, a trailing `# …` comment and a YAML
+# `description:` line do not count. The check is per class: a filter naming one method (`Class.testX`) counts for
+# the whole class, so a single method no filter reaches stays unseen (today the hand-run measurement
+# SMBeeWireStressE2ETests.testCreditFIFOHeadOfLineBlockingMeasurement of issue 068). Telling such a method from a
+# synthetic test in the same class that runs on the unit lane needs the method's own gate, which this does not read.
+# What this does not catch either: a filter inside a branch that never
+# runs or in a workflow that only runs by hand, a filter that matches but whose cases all XCTSkip on that profile (bin/ci/require-xctest-passed is
+# the gate for that), a test class inside `#if` that some other runner happens to name, and a class declared with an
+# attribute or generic parameters next to a plain one in the same file. A file with test methods whose class is not
+# declared on one line fails instead of dropping out. A filter split over lines (`test_filter: >-`, `swift test \`)
+# is read as naming nothing, so it fails rather than passes.
 #
 # TEST_ROOT and RUNNER_PATHS replace the scanned trees for bin/ci/test-check-e2e-class-runners.
 # rc: 0 every class is named, 1 a class is named by no runner or nothing was scanned, 2 usage.
@@ -18,7 +25,7 @@ set -euo pipefail
 unset CDPATH
 
 if [[ $# -gt 0 ]]; then
-  sed -n '2,16s/^# \{0,1\}//p' "$0"
+  sed -n '2,24s/^# \{0,1\}//p' "$0"
   [[ "$1" == "-h" || "$1" == "--help" ]] && exit 0
   exit 2
 fi
@@ -49,6 +56,11 @@ fi
 
 e2e_files=()
 while IFS= read -r file; do e2e_files+=("${file}"); done < <(grep -rlE 'SMBEE_E2E"\]|requireE2E[A-Za-z]*\(' "${TEST_ROOT}" --include='*.swift' | sort)
+# Checked before the arrays are expanded: bash before 4.4 treats an empty array as unset under `set -u`.
+if (( ${#e2e_files[@]} == 0 )); then
+  echo "check-e2e-class-runners: no E2E test class found under ${TEST_ROOT}" >&2
+  exit 1
+fi
 classes=()
 unread_files=()
 for file in "${e2e_files[@]}"; do
@@ -72,7 +84,9 @@ if (( ${#classes[@]} == 0 )); then
   exit 1
 fi
 
-filter_lines="$(grep -hE -- '--filter|test_filter:|TEST_FILTER' "${runner_files[@]}" | grep -vE '^[[:space:]]*#' || true)"
+filter_lines="$(grep -hE -- '--filter|test_filter:|TEST_FILTER' "${runner_files[@]}" \
+  | grep -vE '^[[:space:]]*(#|description:)' \
+  | sed -E 's/--skip[= ][^ ]+//g; s/[[:space:]]#.*$//' || true)"
 missing=()
 for class_name in "${classes[@]}"; do
   if ! grep -Eq "(^|[^A-Za-z0-9_])${class_name}([^A-Za-z0-9_]|$)" <<< "${filter_lines}"; then

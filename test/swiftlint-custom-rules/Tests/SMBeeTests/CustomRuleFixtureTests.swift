@@ -2,6 +2,7 @@
 // The Sources-only rules must not report the same forms here.
 
 import XCTest
+@testable import SMBee // clean: no_testable_import_in_public_contract_tests
 
 final class DirectSubclassFixtureTests: XCTestCase {} // expect: no_direct_xctestcase_subclass
 

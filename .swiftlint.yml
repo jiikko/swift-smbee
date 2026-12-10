@@ -119,6 +119,23 @@ custom_rules:
     message: "Do not put test code under #if DEBUG / #if !DEBUG: Performance builds the tests with -c release. Keep the Sources declaration in every build (issue 255)"
     severity: error
 
+  no_testable_import_in_public_contract_tests:
+    name: "Public contract tests import SMBee without @testable"
+    # These tests prove that callers outside the module can still compile a public declaration. @testable also exposes
+    # internal declarations, so dropping `public` from the declaration under test kept them green (issue 212). Matches
+    # the attribute anywhere outside comments and strings, so `@testable` on its own line and `@testable import struct`
+    # count too. Does not detect: a contract test in a file whose name does not carry one of the three words, a
+    # contract test in an @testable file, or a covered file reaching internal API through a helper declared in another
+    # file of the same test target. `swift package diagnose-api-breaking-changes` would cover those (not in CI).
+    included: '(^|/)Tests/.*(PublicAPI|SourceCompatibility|DocumentationExamples)[^/]*\.swift$'
+    regex: '@(?:testable|_private)\b'
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - string
+    message: "Import SMBee without @testable here: this test must see only what callers outside the module see (issue 212)"
+    severity: error
+
   no_direct_smb_session_init:
     name: "Build production sessions through SMBClient.makeSession"
     # SMBSession.init leaves requestTimeout nil (unbounded) when it is omitted, and keeps that default

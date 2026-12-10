@@ -13,7 +13,7 @@
 ## 詳細
 
 - `bestEffortClose(` の呼び出しは 91 か所 (2026-12-04 に `grep -rn 'bestEffortClose(' Sources` から定義の 1 行を除いて数えた。内訳は `SMBClientSession.swift` 47・`SMBClientAPI.swift` 24・`SMBSession+Operations.swift` 14・`SMBClientTreeSession.swift` 6)
-- stat と readlink は 3 か所で字面がほぼ同じ。CREATE と CLOSE を組にする共通の関数は無い (`func withOpen|withFile|withHandle` の grep で 0 件)
+- stat と readlink は 3 か所で字面がほぼ同じ。CREATE と CLOSE を組にする共通の関数は無い (`func withOpen|withFile|withHandle` の grep で 0 件)。→ 170 で `withOpenedHandle(on:treeId:request:closing:_:)` (`SMBSession+Operations.swift`) を足し、CREATE の後の CLOSE はそこに寄せた (2026-12-10)。3 つの入口に写された本体そのものは残る
 - 既にある食い違い:
   - 操作の名前: tree の stat は `"QUERY_INFO"` (`withOperationLease` の `treeUnavailable` に出る)、one-shot は `"STAT"` (`connectionLost` に出る)
   - 包み方: tree は `withOperationLease`、`SMBClientSession` は `ensureOpen` だけ、one-shot は `withSession` の再試行

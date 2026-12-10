@@ -1,7 +1,7 @@
 # 170 bug: upload(resume: true) で QUERY_INFO が失敗すると FileId が閉じられない
 
 起票日: 2026-12-05
-関連: [done/066](done/066-leak-cancellable-create-close-pairs-remain.md), [094](094-ci-resource-lifecycle-regression.md), [174](174-chore-resource-leaks-audit-low-findings-and-rejections.md)
+関連: [done/066](066-leak-cancellable-create-close-pairs-remain.md), [094](../094-ci-resource-lifecycle-regression.md), [174](../174-chore-resource-leaks-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -61,7 +61,7 @@ do {
 
 - [x] QUERY_INFO の失敗で handle を閉じる修正とテスト
 - [x] push と verify-agent-push (4233d83 で rc=0。2026-12-05)
-- [ ] CREATE から CLOSE までを 1 つの関数に寄せ、関数の外の CREATE を lint で止める (対応方針の 2 つ目。未着手)
+- [x] CREATE から CLOSE までを 1 つの関数に寄せ、関数の外の CREATE を lint で止める (対応方針の 2 つ目。2026-12-10。下の「結果 (2026-12-10)」)
 
 ## 結果 (2026-12-05)
 
@@ -85,3 +85,42 @@ commit `fix: upload(resume: true) の QUERY_INFO が失敗したら開いた han
   - ファイルは在るのに FILE_OPEN が OBJECT_NAME_NOT_FOUND を返すサーバ設定 (推測。Samba の `hide unreadable` など) では、修正の前は上書きで通り、今は nameCollision で失敗する。既存のファイルを切り詰めない側の変化なので退行と数えない
   - directory の resume (`SMBClient.uploadDirectoryRecursive`) は、stat が notFound なら `overwrite: true` で upload する check-then-act の形のまま。「無い・大きさの違うファイルは上書きして upload する」と文書にある設計で、
     FILE_CREATE にしても大きさの違う既存のファイルの上書きは残るので揃えていない
+
+## 結果 (2026-12-10)
+
+commit `refactor: CREATE から CLOSE までを withOpenedHandle に寄せ、関数の外の CREATE を lint で止める (issue 170)` と、反証レビューを受けた続きの commit:
+- 寄せ先は `withOpenedHandle(on:treeId:request:closing:_:)` と、`SMBSession.openForMetadata` の開き方 (directory ならもう一度 directory として開く) で開く
+  `withOpenedHandle(on:treeId:metadataOf:closing:_:)` (`SMBSession+Operations.swift`。対応方針の案の名前 `withCreatedHandle` は使っていない)。
+  body が throw したら `bestEffortClose` して rethrow、返ったら `closing` で閉じる (`.bestEffort` / CLOSE の失敗を投げる `.reportingFailure`。delete-on-close と makeDirectory が使う)。
+  actor の `nonisolated` のメソッドには `isolated` の引数を書けないので、呼び出し元の isolation で body を走らせる free function にした
+- 呼び出しは `Sources` に 38 か所 (SMBClientSession・SMBClientTreeSession・SMBClientAPI・SMBSession+Operations。数え方: `grep -rn 'withOpenedHandle(on:' Sources` から定義と中の転送 2 本を除く)。
+  `SMBSession.openForStat` は呼び出し元が `stat` だけだったので消し、`stat` を `metadataOf:` の上で書いた
+- SwiftLint の custom rule `no_unscoped_smb_create` (error): `create(` / `createOpenedFile(` / `openHandle(` / `openForMetadata(` に `treeId:` が続く形を、`func` の宣言を除いて止める。
+  handle を外へ渡す・CLOSE の前に名前の衝突の分岐をまたぐ所は、理由を 1 行書いて `disable:next` (16 か所: `create` の wrapper の本体 2・`openHandle` の本体 1・`withOpenedHandle` の 2・upload の target 3・resume 2・
+  copyDirectory の source 1・delete の listing 3・openForMetadata 2)。検出しない形 (`openUploadTarget` のように別の helper を通る CREATE・closure の値・括弧の前の空白) は rule のコメントに書いた
+- fixture (`test/swiftlint-custom-rules/Sources/SMBee/CustomRuleFixtures.swift`) に検出する形と検出しない形を足した。`make test-lint-rules`: ok rules=15 expected_hits=51
+
+テスト (`SMBOpenedHandleScopeTests` 7 本): body の throw で CLOSE が 1 回・返り値を返して CLOSE・`.reportingFailure` で CLOSE の失敗を投げる・`.bestEffort` で CLOSE が失敗しても値を返す・
+Task が取り消され body が throw しても CLOSE が出る・`.reportingFailure` で body と CLOSE の両方が失敗したら body の error を投げる・CREATE が失敗したら body を呼ばず CLOSE も出ない。
+
+変異 (どれも意図したテストだけが red):
+- throw の経路の CLOSE を外す / 返った後の `.bestEffort` の CLOSE を外す / `.reportingFailure` を bestEffort にする
+- throw の経路で、取り消されていたら CLOSE を飛ばす (`if !Task.isCancelled`) → 取り消しのテスト。`try? await closeCreatedHandle` の形は既存の lint
+  (`no_cancellable_cleanup_close`・`unused_try_optional`) が build で止めた
+- throw の経路でも `.reportingFailure` なら CLOSE の失敗を投げる → body の error を保つテスト
+- lint の regex から `\s*` を外す / `(?<!func )` を外す / `openForMetadata` を外す → fixture の該当行
+- CREATE の失敗のテストは変異を当てていない (CREATE が失敗した後に body に渡せる handle が無く、退行の形を作れない)
+
+検証: Linux の全テスト 1229 本 (失敗 0・skip 32)、keepalive のテスト 10 本 ×3、`make lint` 0 件、macOS の `swift build` (`TOOLCHAIN_DIR` を付けて) 成功。
+E2E (Linux + Apple container の Samba): smb302-encrypted-required 54 本 失敗 0、smb311-signing-required 失敗 0、smb422-reparse は CI と同じ `debian:13-slim` の image で
+`SMBReparsePointE2ETests` 2 本が通過 (ubuntu の image で回したときの IOCTL の `unsupported` と、CI がこのプロファイルで回さない `SMBeeE2ETests` の「Unknown SMBEE_E2E_PROFILE」は、回し方の違いによる失敗)。
+
+反証レビュー (opus 1 体、観点 3 つ: 挙動の退行・lint とテストの素通り・取り残し):
+- 挙動の退行は作れなかった。差として記録: read の CREATE が `do` の中に入り、CREATE の失敗でも `progress.finishProgressNotifications()` が呼ばれる (progress はまだ何も通知していない)。
+  SMBClientSession の CLOSE は、呼び出しの時点に取った session に送るようになった (前は CLOSE の時点で `self.session` を読み直し、reconnect の後なら古い FileId を新しい session に送っていた)
+- 採った: P2 lint が `openForMetadata` / `openForStat` を通る手組み (openForStat・stat・refuseCopyThatOverwritesTheSource) を見ない → `metadataOf:` を足して寄せ、regex に `openForMetadata` を足した。
+  P2 取り消しの経路・`.reportingFailure` で body が throw する経路・CREATE の失敗をテストが見ない → 3 本足した
+- 採らなかった: P3 copyDirectory の source と deleteRecursively の listing の disable は移せる → 移すと deleteRecursively の depth 0 の枝で `notADirectory` の catch が子の削除の error まで拾い、
+  copyDirectory は CLOSE と `collector.throwIfNeeded()` の順が変わる。今の形は閉じる経路が 1 本で、disable の理由に書いてある
+- 採らなかった: P3 字面の回避 (`create (treeId:`・`treeId :`) → 自然には書かれない形で、rule のコメントに「検出しない」と書いた
+

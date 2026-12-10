@@ -1,5 +1,5 @@
 import Foundation
-@testable import SMBee
+import SMBee
 
 final class SMBeeSourceCompatibilityTests: SMBeeTestCase {
     func testLegacyCredentialProviderOverloadsAcceptNonescapingForwarding() {

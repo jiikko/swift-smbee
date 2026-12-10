@@ -20,21 +20,11 @@ extension SMBSession {
         }
     }
 
-    /// The handle and the stat of `path`, from the CREATE response; a reparse point costs one QUERY_INFO for its tag.
-    func openForStat(treeId: UInt32, path: String) async throws -> SMBOpenedHandle {
-        let opened = try await openForMetadata(treeId: treeId, path: path)
-        do {
-            return SMBOpenedHandle(fileId: opened.fileId, stat: try await completedStat(treeId: treeId, fileId: opened.fileId, created: opened.stat))
-        } catch {
-            await bestEffortClose(treeId: treeId, fileId: opened.fileId)
-            throw error
-        }
-    }
-
+    /// The stat of `path`, from the CREATE response; a reparse point costs one QUERY_INFO for its tag.
     func stat(treeId: UInt32, path: String) async throws -> SMBFileStat {
-        let opened = try await openForStat(treeId: treeId, path: path)
-        await bestEffortClose(treeId: treeId, fileId: opened.fileId)
-        return opened.stat
+        try await withOpenedHandle(on: self, treeId: treeId, metadataOf: path) { opened in
+            try await completedStat(treeId: treeId, fileId: opened.fileId, created: opened.stat)
+        }
     }
 
     func openHandle(treeId: UInt32, request: SMB2CreateRequest) async throws -> SMBOpenedHandle {
@@ -303,13 +293,11 @@ extension SMBSession {
     /// that path, so a source without it never overlaps. Another client creating it during the copy is not covered.
     private func refuseCopyThatOverwritesTheSource(treeId: UInt32, fromPath: String, toPath: String) async throws {
         guard let overlap = try SMBPath.ancestorCopyOverlapPath(fromPath: fromPath, toPath: toPath) else { return }
-        let fileId: [UInt8]
         do {
-            fileId = try await openForMetadata(treeId: treeId, path: overlap).fileId
+            try await withOpenedHandle(on: self, treeId: treeId, metadataOf: overlap) { _ in }
         } catch SMBError.notFound {
             return
         }
-        await bestEffortClose(treeId: treeId, fileId: fileId)
         throw SMBError.invalidRecursion("destination is an ancestor of the source and the source contains \(overlap): the copy would overwrite source files before reading them")
     }
 
@@ -700,9 +688,39 @@ func withOpenedHandle<T>(
     isolation: isolated (any Actor)? = #isolation,
     _ body: (SMBOpenedHandle) async throws -> T
 ) async throws -> T {
-    // withOpenedHandle itself.
-    // swiftlint:disable:next no_unscoped_smb_create
-    let opened = try await session.openHandle(treeId: treeId, request: request)
+    try await withOpenedHandle(on: session, treeId: treeId, closing: closing, isolation: isolation, opening: {
+        // withOpenedHandle itself.
+        // swiftlint:disable:next no_unscoped_smb_create
+        try await session.openHandle(treeId: treeId, request: request)
+    }, body)
+}
+
+/// ``withOpenedHandle(on:treeId:request:closing:isolation:_:)`` for a handle opened as `SMBSession.openForMetadata`
+/// opens it: a path that is a directory is opened again as one.
+func withOpenedHandle<T>(
+    on session: SMBSession,
+    treeId: UInt32,
+    metadataOf path: String,
+    closing: SMBOpenedHandleClosing = .bestEffort,
+    isolation: isolated (any Actor)? = #isolation,
+    _ body: (SMBOpenedHandle) async throws -> T
+) async throws -> T {
+    try await withOpenedHandle(on: session, treeId: treeId, closing: closing, isolation: isolation, opening: {
+        // withOpenedHandle itself.
+        // swiftlint:disable:next no_unscoped_smb_create
+        try await session.openForMetadata(treeId: treeId, path: path)
+    }, body)
+}
+
+private func withOpenedHandle<T>(
+    on session: SMBSession,
+    treeId: UInt32,
+    closing: SMBOpenedHandleClosing,
+    isolation: isolated (any Actor)?,
+    opening: () async throws -> SMBOpenedHandle,
+    _ body: (SMBOpenedHandle) async throws -> T
+) async throws -> T {
+    let opened = try await opening()
     let result: T
     do {
         result = try await body(opened)

@@ -197,11 +197,12 @@ custom_rules:
     # A CREATE whose CLOSE is written by hand leaks the handle on the paths the author forgot (issue 170: each site
     # repeated the close on success and in the catch). withOpenedHandle (SMBSession+Operations.swift) closes on both.
     # A site that hands the open handle outward (an upload target, a listing closed by a later step) disables this on
-    # its line with the reason. Detects `create(`, `createOpenedFile(` and `openHandle(` followed by `treeId:` (line
-    # breaks allowed before it), bare or after `name.`, except a `func` declaration. Does not detect a CREATE reached
-    # through another helper or a closure value, or an argument other than `treeId:` written first.
+    # its line with the reason. Detects `create(`, `createOpenedFile(`, `openHandle(` and `openForMetadata(` followed by
+    # `treeId:` (line breaks allowed before it), bare or after `name.`, except a `func` declaration. Does not detect a
+    # CREATE reached through another helper (`openUploadTarget`, whose target the caller commits or abandons), a closure
+    # value, a space before the parenthesis, or an argument other than `treeId:` written first.
     included: '(^|/)Sources/SMBee/.*\.swift$'
-    regex: '(?<!func )\b(?:create|createOpenedFile|openHandle)\(\s*treeId:'
+    regex: '(?<!func )\b(?:create|createOpenedFile|openHandle|openForMetadata)\(\s*treeId:'
     excluded_match_kinds:
       - comment
       - doccomment

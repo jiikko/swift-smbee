@@ -75,6 +75,8 @@ func unscopedCreateFixtures(_ session: SMBSession, treeId: UInt32) async throws 
     _ = try await create(treeId: treeId, path: "a", directory: true) // expect: no_unscoped_smb_create
     _ = try await session.createOpenedFile(treeId: treeId, request: .sparse(path: "a")) // expect: no_unscoped_smb_create
     _ = try await self.openHandle(treeId: treeId, request: .sparse(path: "a")) // expect: no_unscoped_smb_create
+    _ = try await openForMetadata(treeId: treeId, path: "a") // expect: no_unscoped_smb_create
+    _ = try await session.openUploadTarget(treeId: treeId, path: "a", overwrite: true, atomicReplace: false) // clean: no_unscoped_smb_create
     // expect-next: no_unscoped_smb_create
     _ = try await session.create(
         treeId: treeId,

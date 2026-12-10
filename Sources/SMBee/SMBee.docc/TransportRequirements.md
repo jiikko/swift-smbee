@@ -42,6 +42,24 @@ or ``SMBTransportError/invalidAddress`` for an unknown host. A session reads `ti
 `connect` as a connect failure too. Throw ``SMBTransportError/connectionClosed`` from `connect` only when `close()`
 interrupted it: a session cannot tell that from a failure, and the one-shot calls retry it as a lost connection.
 
+A connect that cannot succeed must fail rather than wait for the network to change: the built-in transports
+fail on a refused port and on an unknown name. `NWConnectionTransport` fails when Network.framework enters
+`.waiting`, which it does for both and retries until cancelled.
+
+## Report failures in the transport's terms
+
+SMBee decides whether a connection was lost (the one-shot retry, the reconnect of a watch, the error it hands to
+the caller) from the error's type. Throw errors of other types and none of that happens.
+
+- An established connection that is lost, by a reset, a peer close or a network change, throws
+  ``SMBTransportError/connectionClosed`` or ``SMBTransportError/socketFailure(_:)`` from `send` and `receive`.
+- At peer EOF, `receive` throws ``SMBTransportError/connectionClosed`` or returns an empty array. SMBee reads both as
+  `connectionClosed`.
+- A call whose Task was cancelled throws `CancellationError`. A call that `close()` interrupted while its Task was not
+  cancelled throws ``SMBTransportError/connectionClosed``, not `CancellationError`: the caller did not cancel.
+- A transport may end its connection when a call that is waiting is cancelled, as `NWConnectionTransport` does.
+  SMBee cancels its reader only when no response is outstanding.
+
 A connect timeout, if the transport has one, bounds the whole `connect` after the name has resolved, not each address
 the name resolves to. An address that does not answer in its part of that time is a failed address: try the next one
 (issue 242). The built-in POSIX transport gives each untried address an even share of the time left, and without a

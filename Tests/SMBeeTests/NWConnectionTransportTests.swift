@@ -202,6 +202,135 @@ final class NWConnectionTransportTests: SMBeeTestCase {
     }
 }
 
+/// issue 148: `NWConnectionTransport` reports failures as the ``SMBTransport`` contract says, so the connection-loss
+/// policies read them as they read `POSIXSocketTransport`'s.
+final class NWConnectionTransportErrorContractTests: SMBeeTestCase {
+    func testConnectErrorsAreTheTransportsConnectFailures() {
+        let noSuchRecord = NWError.dns(DNSServiceErrorType(kDNSServiceErr_NoSuchRecord))
+        XCTAssertEqual(NWConnectionTransport.connectError(noSuchRecord), .invalidAddress)
+        XCTAssertEqual(NWConnectionTransport.connectError(.dns(DNSServiceErrorType(kDNSServiceErr_NoSuchName))), .invalidAddress)
+        XCTAssertEqual(reason(of: NWConnectionTransport.connectError(.dns(DNSServiceErrorType(kDNSServiceErr_Timeout)))), .nameResolution)
+        XCTAssertEqual(reason(of: NWConnectionTransport.connectError(.posix(.ECONNREFUSED))), .refused)
+        XCTAssertEqual(reason(of: NWConnectionTransport.connectError(.posix(.ETIMEDOUT))), .timedOut)
+        XCTAssertEqual(reason(of: NWConnectionTransport.connectError(.posix(.EHOSTUNREACH))), .unreachable)
+        XCTAssertEqual(reason(of: NWConnectionTransport.connectError(.tls(-9806))), .other)
+    }
+
+    func testIOErrorsOfAnEstablishedConnectionAreConnectionLoss() {
+        for error in [NWError.posix(.ECONNRESET), .posix(.EPIPE), .posix(.ETIMEDOUT), .posix(.ENETDOWN), .tls(-9806)] {
+            let mapped = NWConnectionTransport.ioError(error, operation: "receive")
+            XCTAssertTrue(mapped.isSMBConnectionLoss, "\(error) -> \(mapped)")
+            XCTAssertEqual(SMBFailureKind(mapped), .transportClosed, "\(error)")
+        }
+        XCTAssertEqual(NWConnectionTransport.ioError(.posix(.ECONNRESET), operation: "send") as? SMBTransportError, .socketFailure("send failed: errno \(ECONNRESET)"))
+        XCTAssertEqual(NWConnectionTransport.ioError(.posix(.ECANCELED), operation: "receive") as? SMBTransportError, .connectionClosed)
+    }
+
+    func testAConnectThatWaitsForTheNetworkFailsAndCancelsTheConnection() async throws {
+        let fake = FakeNWConnection(startState: .waiting(.posix(.ECONNREFUSED)))
+        let transport = NWConnectionTransport(connectionFactory: { _, _, _ in fake })
+        defer { transport.close() }
+
+        do {
+            try await smbIssue102AwaitWithTimeout("connect fails on .waiting") {
+                try await transport.connect(host: "127.0.0.1", port: 1)
+            }
+            XCTFail("a refused connect must fail")
+        } catch let SMBTransportError.connectFailed(failure) {
+            XCTAssertEqual(failure.reason, .refused)
+        }
+        XCTAssertEqual(fake.cancelCount, 1)
+    }
+
+    func testAConnectThatFailsReportsTheConnectFailure() async throws {
+        let fake = FakeNWConnection(startState: .failed(.posix(.EHOSTUNREACH)))
+        let transport = NWConnectionTransport(connectionFactory: { _, _, _ in fake })
+        defer { transport.close() }
+
+        do {
+            try await smbIssue102AwaitWithTimeout("connect fails on .failed") {
+                try await transport.connect(host: "127.0.0.1", port: 445)
+            }
+            XCTFail("a failed connect must throw")
+        } catch let SMBTransportError.connectFailed(failure) {
+            XCTAssertEqual(failure.reason, .unreachable)
+        }
+    }
+
+    func testCloseDuringConnectThrowsConnectionClosedToACallerThatDidNotCancel() async throws {
+        let fake = FakeNWConnection(startState: nil)
+        let transport = NWConnectionTransport(connectionFactory: { _, _, _ in fake })
+        let connecting = Task { try await transport.connect(host: "127.0.0.1", port: 445) }
+        try await smbIssue102AwaitWithTimeout("connect starts the connection") {
+            while fake.stateUpdateHandler == nil { await Task.yield() }
+        }
+
+        transport.close()
+
+        do {
+            try await smbIssue102AwaitWithTimeout("connect returns after close") { try await connecting.value }
+            XCTFail("connect must fail after close")
+        } catch SMBTransportError.connectionClosed {
+        }
+    }
+
+    func testACancelledConnectThrowsCancellationError() async throws {
+        let fake = FakeNWConnection(startState: nil)
+        let transport = NWConnectionTransport(connectionFactory: { _, _, _ in fake })
+        defer { transport.close() }
+        let connecting = Task { try await transport.connect(host: "127.0.0.1", port: 445) }
+        try await smbIssue102AwaitWithTimeout("connect starts the connection") {
+            while fake.stateUpdateHandler == nil { await Task.yield() }
+        }
+
+        connecting.cancel()
+
+        do {
+            try await smbIssue102AwaitWithTimeout("cancelled connect returns") { try await connecting.value }
+            XCTFail("a cancelled connect must throw")
+        } catch is CancellationError {
+        }
+    }
+
+    func testAReceiveThatFailsIsConnectionLoss() async throws {
+        let fake = FakeNWConnection(receiveResult: .failure(.posix(.ECONNRESET)))
+        let transport = NWConnectionTransport(connectionFactory: { _, _, _ in fake })
+        defer { transport.close() }
+        try await transport.connect(host: "127.0.0.1", port: 445)
+
+        do {
+            _ = try await transport.receive(maxLength: 4)
+            XCTFail("a reset receive must throw")
+        } catch {
+            XCTAssertEqual(error as? SMBTransportError, .socketFailure("receive failed: errno \(ECONNRESET)"))
+            XCTAssertTrue(error.isSMBConnectionLoss)
+        }
+    }
+
+    func testCloseReleasesAWaitingReceiveWithConnectionClosed() async throws {
+        let fake = FakeNWConnection(receiveResult: .waitUntilCancelled)
+        let transport = NWConnectionTransport(connectionFactory: { _, _, _ in fake })
+        try await transport.connect(host: "127.0.0.1", port: 445)
+        let receiving = Task { try await transport.receive(maxLength: 4) }
+        try await smbIssue102AwaitWithTimeout("receive waits") {
+            while !fake.hasHeldReceive { await Task.yield() }
+        }
+
+        transport.close()
+
+        do {
+            _ = try await smbIssue102AwaitWithTimeout("receive returns after close") { try await receiving.value }
+            XCTFail("receive must fail after close")
+        } catch SMBTransportError.connectionClosed {
+        }
+    }
+
+    private func reason(of error: SMBTransportError) -> SMBConnectFailure.Reason? {
+        guard case let .connectFailed(failure) = error else { return nil }
+        return failure.reason
+    }
+}
+
 final class NWConnectionTransportGateRegressionTests: SMBeeTestCase {
     func testQueuedCancellationAndHolderFailureReleaseNextWaiter() async throws {
         let sends = NWTransportTestCounter()
@@ -604,15 +733,23 @@ private final class FakeNWConnection: NWConnectionTransportConnection, @unchecke
     private let sendCount: NWTransportTestCounter?
     private let holdCancelCallbacks: Bool
     private let autoCompleteSends: Bool
+    private let startState: NWConnection.State?
+    private let receiveResult: FakeNWReceiveResult
+    private var heldReceive: (@Sendable (Data?, Bool, NWError?) -> Void)?
 
+    /// `startState` is the state `start` reports (nil: none, as a connect that never finishes).
     init(
         sendCount: NWTransportTestCounter? = nil,
         holdCancelCallbacks: Bool = false,
-        autoCompleteSends: Bool = false
+        autoCompleteSends: Bool = false,
+        startState: NWConnection.State? = .ready,
+        receiveResult: FakeNWReceiveResult = .endOfStream
     ) {
         self.sendCount = sendCount
         self.holdCancelCallbacks = holdCancelCallbacks
         self.autoCompleteSends = autoCompleteSends
+        self.startState = startState
+        self.receiveResult = receiveResult
     }
 
     var stateUpdateHandler: (@Sendable (NWConnection.State) -> Void)? {
@@ -634,9 +771,12 @@ private final class FakeNWConnection: NWConnectionTransportConnection, @unchecke
 
     var isCancelled: Bool { lock.withLock { cancelled } }
 
+    var hasHeldReceive: Bool { lock.withLock { heldReceive != nil } }
+
     func start(queue: DispatchQueue) {
         lock.withLock { startQueue = queue }
-        queue.async { [weak self] in self?.stateUpdateHandler?(.ready) }
+        guard let startState else { return }
+        queue.async { [weak self] in self?.stateUpdateHandler?(startState) }
     }
 
     func batch(_ body: () -> Void) {
@@ -679,7 +819,18 @@ private final class FakeNWConnection: NWConnectionTransportConnection, @unchecke
     ) {
         _ = minimumIncompleteLength
         _ = maximumLength
-        completion(nil, true, nil)
+        switch receiveResult {
+        case .endOfStream:
+            completion(nil, true, nil)
+        case .failure(let error):
+            completion(nil, false, error)
+        case .waitUntilCancelled:
+            let alreadyCancelled = lock.withLock { () -> Bool in
+                if !cancelled { heldReceive = completion }
+                return cancelled
+            }
+            if alreadyCancelled { completion(nil, false, .posix(.ECANCELED)) }
+        }
     }
 
     func cancel() {
@@ -702,6 +853,12 @@ private final class FakeNWConnection: NWConnectionTransportConnection, @unchecke
         if !result.0.isEmpty {
             DispatchQueue.global().async { result.0.forEach { $0(.posix(.ECANCELED)) } }
         }
+        if let receive = lock.withLock({ () -> (@Sendable (Data?, Bool, NWError?) -> Void)? in
+            defer { heldReceive = nil }
+            return heldReceive
+        }) {
+            DispatchQueue.global().async { receive(nil, false, .posix(.ECANCELED)) }
+        }
         result.1?.async { [weak self] in self?.stateUpdateHandler?(.cancelled) }
     }
 
@@ -722,6 +879,13 @@ private final class FakeNWConnection: NWConnectionTransportConnection, @unchecke
         }
         completion?(error)
     }
+}
+
+private enum FakeNWReceiveResult: Sendable {
+    case endOfStream
+    case failure(NWError)
+    /// Waits until `cancel()`, which reports ECANCELED as Network.framework does.
+    case waitUntilCancelled
 }
 
 private final class FakeNWConnectionSequence: @unchecked Sendable {

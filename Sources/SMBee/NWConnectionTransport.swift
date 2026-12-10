@@ -77,12 +77,16 @@ public final class NWConnectionTransport: SMBTransport, @unchecked Sendable {
                         if resumer.resume(continuation, with: .success(())) {
                             connection.stateUpdateHandler = nil
                         }
-                    case .failed(let error):
-                        if resumer.resume(continuation, with: .failure(error)) {
+                    // Network.framework waits in `.waiting` for a refused port or an unknown name and retries until
+                    // cancelled, so a connect never returns on its own (measured on macOS 27, issue 148). A POSIX connect
+                    // fails there, so this fails too.
+                    case .failed(let error), .waiting(let error):
+                        if resumer.resume(continuation, with: .failure(Self.connectError(error))) {
                             connection.stateUpdateHandler = nil
+                            connection.cancel()
                         }
                     case .cancelled:
-                        if resumer.resume(continuation, with: .failure(CancellationError())) {
+                        if resumer.resume(continuation, with: .failure(Self.cancelledError())) {
                             connection.stateUpdateHandler = nil
                         }
                     default:
@@ -119,7 +123,11 @@ public final class NWConnectionTransport: SMBTransport, @unchecked Sendable {
             guard let currentConnection = connectionSlot.value, currentConnection === capturedConnection else {
                 throw SMBTransportError.connectionClosed
             }
-            try await sendFrame(buffers, on: currentConnection)
+            do {
+                try await sendFrame(buffers, on: currentConnection)
+            } catch let error as NWError {
+                throw Self.ioError(error, operation: "send")
+            }
             try Task.checkCancellation()
             await sendGate.release()
         } catch {
@@ -168,7 +176,7 @@ public final class NWConnectionTransport: SMBTransport, @unchecked Sendable {
                 let resumer = NWContinuationResumer<[UInt8]>()
                 connection.receive(minimumIncompleteLength: 1, maximumLength: maxLength) { data, isComplete, error in
                     if let error {
-                        resumer.resume(continuation, with: .failure(error))
+                        resumer.resume(continuation, with: .failure(Self.ioError(error, operation: "receive")))
                     } else if let data, !data.isEmpty {
                         resumer.resume(continuation, with: .success(Array(data)))
                     } else if isComplete {
@@ -188,6 +196,51 @@ public final class NWConnectionTransport: SMBTransport, @unchecked Sendable {
 
     public func close() {
         connectionSlot.close()?.cancel()
+    }
+}
+
+/// How `NWError` becomes the errors of the ``SMBTransport`` contract (issue 148), so that the connection-loss policies
+/// (`SMBFailureKind`) read Network.framework's failures as they read `POSIXSocketTransport`'s.
+extension NWConnectionTransport {
+    /// A connection that never became ready: an unknown name is ``SMBTransportError/invalidAddress``, as for POSIX.
+    static func connectError(_ error: NWError) -> SMBTransportError {
+        switch error {
+        case .posix(let code):
+            return .connectFailed(SMBConnectFailure(
+                reason: SMBConnectFailure.Reason(errno: code.rawValue),
+                attempts: [SMBConnectFailure.Attempt(operation: "NWConnection", code: code.rawValue)],
+                detail: "\(error)"
+            ))
+        case .dns(let code) where code == DNSServiceErrorType(kDNSServiceErr_NoSuchRecord)
+            || code == DNSServiceErrorType(kDNSServiceErr_NoSuchName):
+            return .invalidAddress
+        case .dns(let code):
+            return .connectFailed(SMBConnectFailure(
+                reason: .nameResolution,
+                attempts: [SMBConnectFailure.Attempt(operation: "DNSService", code: code)],
+                detail: "\(error)"
+            ))
+        default:
+            return .connectFailed(SMBConnectFailure(reason: .other, detail: "\(error)"))
+        }
+    }
+
+    /// A send or receive that failed on an established connection. Network.framework reports a cancelled connection
+    /// with ECANCELED whether the caller's Task was cancelled or `close()` ran, so the Task decides which it was.
+    static func ioError(_ error: NWError, operation: String) -> Error {
+        switch error {
+        case .posix(.ECANCELED):
+            return cancelledError()
+        case .posix(let code):
+            return SMBTransportError.socketFailure("\(operation) failed: errno \(code.rawValue)")
+        default:
+            return SMBTransportError.socketFailure("\(operation) failed: \(error)")
+        }
+    }
+
+    /// The connection was cancelled: by the caller's Task, or by `close()` from elsewhere.
+    static func cancelledError() -> Error {
+        Task.isCancelled ? CancellationError() : SMBTransportError.connectionClosed
     }
 }
 

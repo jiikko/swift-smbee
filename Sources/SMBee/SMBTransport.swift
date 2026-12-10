@@ -36,7 +36,8 @@ public protocol SMBTransport: Sendable {
     func send(_ segments: [[UInt8]]) async throws
 
     /// Returns up to `maxLength` bytes, waiting until at least one byte is available. An empty
-    /// array means peer EOF. `SMBSession` keeps a receive pending while responses are
+    /// array, like a thrown `SMBTransportError.connectionClosed`, means peer EOF. A lost connection
+    /// throws `SMBTransportError`; see <doc:TransportRequirements>. `SMBSession` keeps a receive pending while responses are
     /// outstanding and relies on `close()` to wake it, so a receive that is waiting when
     /// `close()` is called must return (empty or throwing) without waiting for the peer.
     /// Blocking receive and poll syscalls must run on an independent I/O worker.

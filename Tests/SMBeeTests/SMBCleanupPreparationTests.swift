@@ -392,7 +392,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         let events = SMBPreparationTestEvents()
         let owner = SMBFacadeOwner(rawValue: 60)
         let session = sessionIdentity(generation: 1)
-        let lifecycle = SMBOperationLeaseHarness(
+        let lifecycle = SMBOperationLifecycle(
             onWorkerEntryForTesting: { _ in
                 if SMBOperationTaskContext.ancestry.isEmpty { await events.record("worker-context-empty") }
                 await events.record("worker-entry")
@@ -436,7 +436,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         let nested = SMBFacadeOwner(rawValue: 71)
         let sessionP = sessionIdentity(generation: 2)
         let sessionQ = sessionIdentity(generation: 7)
-        let lifecycle = SMBOperationLeaseHarness(
+        let lifecycle = SMBOperationLifecycle(
             onWorkerEntryForTesting: { _ in await events.record("worker-entry") },
             onBarrierEvaluationForTesting: { _, blocked in
                 await events.record(blocked ? "barrier-blocked" : "barrier-clear")
@@ -490,7 +490,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
     func testActiveLeaseCallbackDoesNotJoinAnotherFacadeClose() async {
         let callbackOwner = SMBFacadeOwner(rawValue: 75)
         let targetOwner = SMBFacadeOwner(rawValue: 76)
-        let lifecycle = SMBOperationLeaseHarness()
+        let lifecycle = SMBOperationLifecycle()
         await lifecycle.registerFacade(callbackOwner)
         await lifecycle.registerFacade(targetOwner)
         let lease = await lifecycle.acquire(owner: callbackOwner, session: sessionIdentity(generation: 3))
@@ -509,7 +509,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         let events = SMBPreparationTestEvents()
         let owner = SMBFacadeOwner(rawValue: 77)
         let executor = SMBSessionExecutor(label: "SMBee.test.prepared-close")
-        let lifecycle = SMBOperationLeaseHarness(
+        let lifecycle = SMBOperationLifecycle(
             onWorkerEntryForTesting: { _ in
                 let observation = executor.executionContextForTesting(.cleanupCloseTask)
                 await events.record(observation.taskExecutorMatches ? "preferred-executor" : "wrong-executor")
@@ -528,7 +528,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         let parent = SMBFacadeOwner(rawValue: 80)
         let child = SMBFacadeOwner(rawValue: 81)
         let session = sessionIdentity(generation: 8)
-        let lifecycle = SMBOperationLeaseHarness(
+        let lifecycle = SMBOperationLifecycle(
             onWorkerEntryForTesting: { _ in
                 if SMBOperationTaskContext.ancestry.isEmpty { await events.record("worker-context-empty") }
                 await events.record("worker-entry")
@@ -600,7 +600,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         let child = SMBFacadeOwner(rawValue: 83)
         let newParent = SMBFacadeOwner(rawValue: 86)
         let session = sessionIdentity(generation: 10)
-        let lifecycle = SMBOperationLeaseHarness(
+        let lifecycle = SMBOperationLifecycle(
             onBarrierEvaluationForTesting: { _, blocked in
                 await events.record(blocked ? "parent-blocked" : "parent-clear")
             }
@@ -651,7 +651,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
     func testReparentingRejectsCycleWithoutChangingLeaseOrBarrierCounts() async {
         let parent = SMBFacadeOwner(rawValue: 90)
         let child = SMBFacadeOwner(rawValue: 91)
-        let lifecycle = SMBOperationLeaseHarness()
+        let lifecycle = SMBOperationLifecycle()
         await lifecycle.registerFacade(parent)
         await lifecycle.registerFacade(child, parent: parent)
         guard let lease = await lifecycle.acquire(owner: child, session: sessionIdentity(generation: 10)) else {
@@ -686,7 +686,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         let newParent = SMBFacadeOwner(rawValue: 89)
         let waiterRegistered = SMBContinuationBooleanLatch()
         let waiterResumed = SMBContinuationCountBarrier()
-        let lifecycle = SMBOperationLeaseHarness(
+        let lifecycle = SMBOperationLifecycle(
             onBarrierWaiterEventForTesting: { owner, event in
                 guard owner == parent else { return }
                 switch event {
@@ -735,7 +735,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
     func testRetiredFacadeKeepsAncestryUntilItsLastLeaseIsReleased() async {
         let parent = SMBFacadeOwner(rawValue: 84)
         let child = SMBFacadeOwner(rawValue: 85)
-        let lifecycle = SMBOperationLeaseHarness()
+        let lifecycle = SMBOperationLifecycle()
         await lifecycle.registerFacade(parent)
         await lifecycle.registerFacade(child, parent: parent)
         let lease = await lifecycle.acquire(owner: child, session: sessionIdentity(generation: 10))
@@ -761,7 +761,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         let events = SMBPreparationTestEvents()
         let gate = SMBPreparationTestGate(events: events, enteredName: "cleanup-entered")
         let owner = SMBFacadeOwner(rawValue: 90)
-        let lifecycle = SMBOperationLeaseHarness(
+        let lifecycle = SMBOperationLifecycle(
             onWorkerEntryForTesting: { _ in await events.record("worker-entry") },
             onBarrierEvaluationForTesting: { _, blocked in
                 await events.record(blocked ? "barrier-blocked" : "barrier-clear")

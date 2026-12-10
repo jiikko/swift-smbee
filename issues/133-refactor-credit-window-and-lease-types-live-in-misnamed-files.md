@@ -52,4 +52,8 @@
 ## 進捗
 
 - [x] 131 に注記を足す (逆向きの依存の数え方。2026-12-04)
-- [ ] 着手する条件のどれかが来たら移す
+- [x] lease の型を移した (2026-12-11、commit「refactor: 操作の lease の型を SMBCleanupPreparation.swift から SMBOperationLease.swift へ移す (issue 133)」)。
+  `SMBFacadeOwner` から `SMBOperationLifecycle` (旧 `SMBOperationLeaseHarness`) まで。ソースの形を読むテストは新しいファイルを読む (`transitionOperationLifecycle` が見つからなければ落ちる)。
+  `scripts/check-code-coverage.sh` の床と docs/coverage.md はこのファイルを名指ししていなかった (`grep` で 0 件) ので、床は足していない
+- [ ] credit window を `SMB2CreditWindow.swift` へ移す (credit window の挙動を変えるとき)
+- [ ] `SMBUnsentRequestRecord.swift` の名前を中身に合わせる (上の「135 から足したもの」)

@@ -209,10 +209,9 @@ private enum SMBOperationLifecycleTransition {
     case noChange
 }
 
-/// Internal harness for P1 close ownership. It models admission, active lease authority,
-/// setup/retirement/wire receipts, and one shared detached close worker without changing
-/// the public SMBClient close path.
-actor SMBOperationLeaseHarness {
+/// Each `SMBSession` owns one: for every facade (the session and its trees) it decides which operations may start
+/// (admission and leases), runs the barriers that wait for those operations, and keeps one shared detached close worker.
+actor SMBOperationLifecycle {
     private var facadeParents: [SMBFacadeOwner: SMBFacadeOwner] = [:]
     private var facadeExecutors: [SMBFacadeOwner: SMBSessionExecutor] = [:]
     private var knownFacades: Set<SMBFacadeOwner> = []

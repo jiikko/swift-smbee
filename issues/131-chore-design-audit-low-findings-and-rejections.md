@@ -40,7 +40,10 @@ main が確かめた範囲を各行に書く。
 - [ ] **L4 値型 9 個の `@unchecked Sendable`** (`SMBTransferSessionState.swift` の 8 個と `SMBTransferWindow.swift` の 1 個。main が `grep -c` で数えた)。安全である理由のコメントが無い。`@unchecked` を外して build し、通る型は普通の `Sendable` にする (build は未実施)。Sources 全体の `@unchecked Sendable` は 37 か所 (main が `grep -c` で数えた)
 - [ ] **L5 `SMBSession` が上の層の定数 `SMBClientSession.localWriteChunkLimit` を読む**。read 側の定数は `SMBSession.localReadChunkLimit` にあり、置き場が非対称。transform の overhead の計算も 2 か所。121 の `SMBSessionSecurityContext` の案と重なるので、121 の作業の中で扱う
 - [ ] **L6 docs/architecture.md のレイヤーの表が、存在しないディレクトリ (`Protocol/`・`Session/` など) を挙げる**。`Sources/SMBee` は平置き。表の「Session/: 再接続」も実態と違う (再接続は `SMBClientSession` が新しい session を作る)。表を、論理的なレイヤーとファイル名の接頭辞の対応に書き直す
-- [ ] **L7 `SMBOperationLeaseHarness` の名前と doc comment が、本番で使われている実態と合わない** (`SMBSession` が `operationLeaseHarness` として保持する)。本番の名前へ改名し、コメントを直す。型名を文字列で読むテストも同じ commit で直す
+- [x] **L7 `SMBOperationLeaseHarness` の名前と doc comment が、本番で使われている実態と合わない** (`SMBSession` が `operationLeaseHarness` として保持する)。本番の名前へ改名し、コメントを直す。型名を文字列で読むテストも同じ commit で直す
+  → 2026-12-11 に `SMBOperationLifecycle` へ改名し、doc comment を本番の役割 (`SMBSession` が 1 つ持ち、facade ごとの受付・lease・barrier・close の worker を持つ) に直した。
+  `SMBSession` の property は `operationLifecycle` (テストの accessor `operationLifecycleRecordCountsForTesting` は前からこの名前)。型名を文字列で読むテストは無かった (`grep` で 0 件)。
+  同じ時に 133 の条件どおり、lease の型を `SMBOperationLease.swift` へ移した (別の commit)
 - 記録だけ **L8 DFS の referral cache が process 全体の static で、リセットと注入の口が無い**。鍵に transport を含まない。鍵が password を持たないので、同じ user 名で誤った password の呼び出しにも cache が当たる (反証レビューの指摘。影響は未確認)。次に触るときに扱う
   - [169](done/169-chore-security-audit-low-findings-and-rejections.md) の記録 1 (security 監査。2026-12-10 に移した。重要度は medium 1 / low 2 に割れた) も同じときに扱う:
     referral の向き先へ同じ資格情報で接続し、向き先を絞る口が無く、cache の TTL に上限が無い。悪意のあるサーバが攻撃者のホストを向き先に返すと、

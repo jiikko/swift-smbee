@@ -5,7 +5,7 @@
 
 ## 概要
 
-facade (tree の利用者) と operation lease の手順 (登録 → lease の取得 → 解放 → close のときの受付の停止 → 退役) を、状態の持ち主 (`SMBOperationLeaseHarness`) ではなく呼び出し側 (`SMBClientTreeSession`・`SMBClientSession`) が組み立てている。
+facade (tree の利用者) と operation lease の手順 (登録 → lease の取得 → 解放 → close のときの受付の停止 → 退役) を、状態の持ち主 (`SMBOperationLifecycle` (2026-12-11 までの名前は `SMBOperationLifecycle`)) ではなく呼び出し側 (`SMBClientTreeSession`・`SMBClientSession`) が組み立てている。
 `SMBClientTreeSession.withOperationLease` は操作のたびに `registerFacade` を呼ぶ。harness の `.registerFacade` は `retiredFacades` を見ずに `knownFacades` へ入れ、`.retireFacade` は `knownFacades` と `closing` の両方から外す。
 harness の契約としては、退役の後に同じ owner で `registerFacade` → `acquire` を呼ぶと lease が出る。
 **本番の `withOperationLease` からこの順序に届く経路は見つかっていない** (下の「届かない理由」)。今は、呼び出し側の順序と実行器の FIFO が守っている不変条件で、型もテストも守っていない。
@@ -18,7 +18,7 @@ main が確かめたのは `withOperationLease`、harness の `.registerFacade`�
 
 ### harness の契約
 
-- `SMBCleanupPreparation.swift` の `SMBOperationLeaseHarness`: `.retireFacade` は `knownFacades.remove(owner)`・`closing.remove(owner)` を行い、参照が残っていれば `retiredFacades` に入れる。`.registerFacade` は無条件に `knownFacades.insert(owner)` を行う。`.acquire` の条件は `knownFacades.contains(owner)` と受付が止まっていないこと
+- `SMBOperationLease.swift` の `SMBOperationLifecycle`: `.retireFacade` は `knownFacades.remove(owner)`・`closing.remove(owner)` を行い、参照が残っていれば `retiredFacades` に入れる。`.registerFacade` は無条件に `knownFacades.insert(owner)` を行う。`.acquire` の条件は `knownFacades.contains(owner)` と受付が止まっていないこと
 - 本番の入口 `SMBSession.acquireOperationLease` は、harness の前に `if let tree, case .some = retirementLedger.treeLifecycle[tree] { return nil }` で断る (退役の途中の tree。forget の後は記録が消えるので通る)
 - harness の外から `registerFacade`・`retireFacade` を呼ぶ行は `Sources` に 18 (`grep -rn 'registerFacade\|retireFacade' Sources | grep -v SMBCleanupPreparation.swift | wc -l`。定義と転送の行を含む)
 
@@ -76,7 +76,7 @@ main が確かめたのは `withOperationLease`、harness の `.registerFacade`�
 ## 関連ファイル
 
 - `Sources/SMBee/SMBClientTreeSession.swift`: `withOperationLease` / `closeReporting` / `prepareCloseIntentIfMatching`
-- `Sources/SMBee/SMBCleanupPreparation.swift`: `SMBOperationLeaseHarness`
+- `Sources/SMBee/SMBOperationLease.swift`: `SMBOperationLifecycle`
 - `Sources/SMBee/SMBClientSession.swift`: `close` / `performClose` / `withTree`
 - `Sources/SMBee/SMBClient.swift`: `SMBSession.acquireOperationLease` / `treeIdentityForRequest` / `registerFacade`
 - `Sources/SMBee/SMBSessionExecutor.swift`

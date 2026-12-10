@@ -453,7 +453,7 @@ actor SMBSession {
     private var treeCleanupIntentPreparationWaiters: [SMBTreeIdentity: [CheckedContinuation<SMBTreeCleanupIntent?, Never>]] = [:]
     private var treeCreditPreparations: [SMBRequestIdentity: SMBTreeCreditPreparation] = [:]
     private var softExpiredCleanupOwners: Set<SMBRequestIdentity> = []
-    private let operationLeaseHarness = SMBOperationLeaseHarness()
+    private let operationLifecycle = SMBOperationLifecycle()
     private var operationBarrierByRequest: [SMBRequestIdentity: SMBOperationBarrierReceipt] = [:]
     private var completedOperationBarriers: [SMBOperationBarrierReceipt] = []
     private var cancelledRequestDrainWaiters: [SMBCancelledRequestDrainWaiter] = []
@@ -4993,11 +4993,11 @@ actor SMBSession {
         owner: SMBFacadeOwner,
         parent: SMBFacadeOwner? = nil
     ) async {
-        await operationLeaseHarness.registerFacade(owner, parent: parent, sessionExecutor: sessionExecutor)
+        await operationLifecycle.registerFacade(owner, parent: parent, sessionExecutor: sessionExecutor)
     }
 
     func retireFacade(owner: SMBFacadeOwner) async {
-        await operationLeaseHarness.retireFacade(owner)
+        await operationLifecycle.retireFacade(owner)
     }
 
     func operationLifecycleRecordCountsForTesting() async -> (
@@ -5010,23 +5010,23 @@ actor SMBSession {
         executorRecords: Int,
         retiredFacades: Int
     ) {
-        let harness = await operationLeaseHarness.recordCountsForTesting()
+        let lifecycle = await operationLifecycle.recordCountsForTesting()
         return (
-            harness.facades,
-            harness.leases,
-            harness.barriers,
-            harness.closeWorkers,
+            lifecycle.facades,
+            lifecycle.leases,
+            lifecycle.barriers,
+            lifecycle.closeWorkers,
             retirementLedger.treeIdentityByTreeId.count,
-            harness.parentRecords,
-            harness.executorRecords,
-            harness.retiredFacades
+            lifecycle.parentRecords,
+            lifecycle.executorRecords,
+            lifecycle.retiredFacades
         )
     }
 
     func setOperationBarrierEvaluationHookForTesting(
         _ hook: @escaping @Sendable (SMBFacadeOwner, Bool) async -> Void
     ) async {
-        await operationLeaseHarness.setBarrierEvaluationHookForTesting(hook)
+        await operationLifecycle.setBarrierEvaluationHookForTesting(hook)
     }
 
     private func beginTreeRequestBarrier(
@@ -5037,7 +5037,7 @@ actor SMBSession {
         requiresPendingResponse: Bool
     ) async {
         guard operationBarrierByRequest[requestIdentity] == nil else { return }
-        let receipt = await operationLeaseHarness.beginBarrier(owner: owner, kind: kind)
+        let receipt = await operationLifecycle.beginBarrier(owner: owner, kind: kind)
         let stillOwned: Bool
         if requiresPendingResponse {
             let messageId = activePostAuthRequestRecords[requestIdentity]?.messageId
@@ -5079,7 +5079,7 @@ actor SMBSession {
             stillOwned = false
         }
         guard stillOwned, operationBarrierByRequest[requestIdentity] == nil else {
-            await operationLeaseHarness.completeBarrier(receipt)
+            await operationLifecycle.completeBarrier(receipt)
             return
         }
         operationBarrierByRequest[requestIdentity] = receipt
@@ -5137,7 +5137,7 @@ actor SMBSession {
         let receipts = completedOperationBarriers
         completedOperationBarriers.removeAll(keepingCapacity: true)
         for receipt in receipts {
-            await operationLeaseHarness.completeBarrier(receipt)
+            await operationLifecycle.completeBarrier(receipt)
         }
     }
 
@@ -5150,11 +5150,11 @@ actor SMBSession {
             sessionInstance: sessionInstanceIdentity,
             generation: Self.initialWireGeneration
         )
-        return await operationLeaseHarness.acquire(owner: owner, session: sessionIdentity, tree: tree)
+        return await operationLifecycle.acquire(owner: owner, session: sessionIdentity, tree: tree)
     }
 
     func releaseOperationLease(_ lease: SMBOperationLease) async {
-        await operationLeaseHarness.release(lease)
+        await operationLifecycle.release(lease)
     }
 
     func closeFacade(
@@ -5166,27 +5166,27 @@ actor SMBSession {
         let timeoutTask: Task<Void, Never>?
         var isWaitingForBarrier = false
         if sessionCloseBarrierDeadline {
-            await operationLeaseHarness.stopAdmission(owner)
-            isWaitingForBarrier = await operationLeaseHarness.hasBlockedWork(owner: owner)
+            await operationLifecycle.stopAdmission(owner)
+            isWaitingForBarrier = await operationLifecycle.hasBlockedWork(owner: owner)
         }
         if isWaitingForBarrier {
             let deadline = sessionTime.now().advanced(by: cleanupTimeout)
             let sleeper = cleanupTimeoutSleeper
             let time = sessionTime
-            let harness = operationLeaseHarness
+            let lifecycle = operationLifecycle
             let executor = sessionExecutor
             timeoutTask = Task.detached(executorPreference: executor) {
                 while !Task.isCancelled {
                     let now = time.now()
                     if now >= deadline {
-                        await harness.expireClose(owner)
+                        await lifecycle.expireClose(owner)
                         return
                     }
                     do {
                         try await sleeper(now.duration(to: deadline))
                     } catch {
                         if !Task.isCancelled {
-                            await harness.expireClose(owner)
+                            await lifecycle.expireClose(owner)
                         }
                         return
                     }
@@ -5195,7 +5195,7 @@ actor SMBSession {
         } else {
             timeoutTask = nil
         }
-        let disposition = await operationLeaseHarness.close(
+        let disposition = await operationLifecycle.close(
             owner: owner,
             joinEvenInsideLease: joinEvenInsideLease,
             cleanup: cleanup
@@ -5781,7 +5781,7 @@ actor SMBSession {
                 }
                 if let treeIntent, let tree = treeEntry?.key {
                     _ = retirementLedger.transitionTreeLifecycle(tree, owner: treeIntent.owner, event: .retireUnknown)
-                    await operationLeaseHarness.expireClose(treeIntent.facadeOwner)
+                    await operationLifecycle.expireClose(treeIntent.facadeOwner)
                 }
                 return
             }
@@ -5793,7 +5793,7 @@ actor SMBSession {
                 updatedIntent.timeoutTask = nil
                 updatedIntent.timeoutIdentity = nil
                 treeCleanupIntents[tree] = updatedIntent
-                await operationLeaseHarness.expireClose(treeIntent.facadeOwner)
+                await operationLifecycle.expireClose(treeIntent.facadeOwner)
             }
             cleanupSoftDeadlineAppliedHookForTesting?()
             return
@@ -5819,7 +5819,7 @@ actor SMBSession {
             _ = retirementLedger.transitionTreeCleanupLedger(tree, owner: identity, event: .retireUnsentForDeadline)
             _ = retirementLedger.transitionTreeLifecycle(tree, owner: identity, event: .retireUnknown)
             if let intent = treeCleanupIntents[tree] {
-                await operationLeaseHarness.expireClose(intent.facadeOwner)
+                await operationLifecycle.expireClose(intent.facadeOwner)
             }
             refusalError = SMBTransportError.timedOut
         } else {

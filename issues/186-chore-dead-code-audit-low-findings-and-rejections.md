@@ -43,7 +43,7 @@
    条件: 172 の作業で、取り消しの伝わり方をコードで 1 回確かめる。transport が閉じると分かれば medium の bug として切り出す。
    直すなら stop と start の両方を「取り消した後に終わりを待つか、世代で照合する」形にし、`catch` の頭で `Task.isCancelled` を見る。テストは時刻ではなく ECHO の送信の回数で見る
    → 172 で確かめた (2026-12-10): 送信済みの ECHO の取り消しは `CancellationError` になり、transport は閉じない (`testStopKeepAliveDuringAnEchoLeavesTheConnectionOpen`)。切り出さない
-3. **`SMBOperationLeaseHarness.isClosing` / `activeLeaseCount` / `activeBarrierCount` (`SMBCleanupPreparation.swift`) は Sources の参照が 0 で、テストだけが読む** (Tests は 2・10・6 件)。
+3. **`SMBOperationLifecycle.isClosing` / `activeLeaseCount` / `activeBarrierCount` (`SMBOperationLease.swift`) は Sources の参照が 0 で、テストだけが読む** (Tests は 2・10・6 件)。
    この repo の `ForTesting` の名前の規約から外れていて、本番の API に見える。同じ型の doc コメント「without changing the public SMBClient close path」が今の実装と合うかは未確認。
    条件: 121 で `SMBCleanupPreparation` を触るときに、名前に `ForTesting` を付ける (挙動を変えない改名) のと doc の見直しを一緒に行う
 4. **TREE_CONNECT の応答の `capabilities` / `shareType` / `maximalAccess` と `SMBTreeConnectConstants.shareCapDFS` を本番が読まない**。
@@ -57,7 +57,7 @@
    テストの 3 つの assert は同じ関数が direction から導いた値を見ている。退役の種類が検査されていると読める。条件: 121 か transfer window を触るときに、`kind` と enum を消し、
    assert を window の phase を見る形に替える
 7. **`SMBOperationBarrierKind.setup` は本番で作られない** (監査の報告。本番が渡すのは `.wire` と `.retirement`、`.setup` を作るのはテストの 1 か所)。
-   条件: 121 で `SMBOperationLeaseHarness` を触るときに case を消し、テストは `.wire` に替える。`kind` ごと消すかは、診断のログに出す予定で決める
+   条件: 121 で `SMBOperationLifecycle` (2026-12-11 までの名前は `SMBOperationLifecycle`) を触るときに case を消し、テストは `.wire` に替える。`kind` ごと消すかは、診断のログに出す予定で決める
 8. **`setSigningKey` / `setEncryptionKeys` (`SMBSessionCrypto.swift`) は、本番の入口 `installSessionKeys` を通らないテスト用の setter** (Sources で呼ぶのは
    `install…ForTesting` の 3 つ。Tests も `setEncryptionKeys` を 2 か所で直接呼ぶので、改名するとそこも変わる)。条件: 121 のときに名前へ `ForTesting` を付ける。**`#if DEBUG` で囲む案は採らない**: `installPerformanceSigningStateForTesting` を使う性能のテストには
    `swift test -c release` で走る経路 (`SMBeePerformanceRegressionTests` を回す `bin/ci/resource-performance-container`。`performance.yml` から呼ばれる) があり、release のテストの build から setter が消えて compile できなくなる

@@ -26,7 +26,7 @@ general の監査 (2026-12-05。forge Minimum+。swift-language-expert・archite
 ### 1. NWConnectionTransport を実サーバで確かめる自動の検査が無い
 
 - 該当: `Sources/SMBee/NWConnectionTransport.swift`、`Tests/SMBeeTests/NWConnectionTransportTests.swift` (loopback が使えないと `XCTSkip`)、`.github/workflows/e2e.yml` (Linux だけ。Linux に Network.framework は無い)。
-- 起票しない。[148](../148-bug-nwconnection-transport-errors-bypass-connection-loss-classification.md) を直すときに、container の Samba に対する E2E (接続 → 一覧 → 読み取り) を 1 本足すかを決める。CI で上の skip が実際に起きているかは未確認。
+- 起票しない。[148](148-bug-nwconnection-transport-errors-bypass-connection-loss-classification.md) を直すときに、container の Samba に対する E2E (接続 → 一覧 → 読み取り) を 1 本足すかを決める。CI で上の skip が実際に起きているかは未確認。
 
 ### 2. pre-push の検査が Package.swift / Package.resolved の変更を見ない
 

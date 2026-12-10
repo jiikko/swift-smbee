@@ -31,3 +31,5 @@
 ## 反証レビュー (2026-12-09、opus の read-only サブエージェント 1 体)
 
 反映した: 013 の実測を引いていなかった (P1)、窓の始まりと方針 2・3 の書き方 (P2)、テストが取り消しの経路をほとんど通らないこと・8.9 秒の説明 (P3)。崩せなかった主張: このテストを扱う issue は他に無い (148 は `stateUpdateHandler` の `.waiting` の扱いで別の問題)。
+
+- 148 (2026-12-10) が `NWConnectionTransport.connect` を変えた: `.cancelled` は continuation へ失敗として渡し、`await` の後で `Task.checkCancellation()` してから変換する。先頭の `checkCancellation` から `withTaskCancellationHandler` までの窓と、start の前の cancel の扱いは変えていない (この issue の仮説はそのまま)

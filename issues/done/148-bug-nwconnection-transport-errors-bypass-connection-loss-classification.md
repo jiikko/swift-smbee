@@ -1,7 +1,7 @@
 # 148 bug: NWConnectionTransport が NWError と CancellationError をそのまま投げ、接続断の分類を通らない
 
 起票日: 2026-12-05
-関連: [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [127](127-refactor-default-transport-factory-copied-28-places.md), [124](done/124-bug-one-shot-api-has-no-request-timeout.md), [done/062](done/062-design-cancel-tears-down-shared-session.md), [151](151-chore-leaky-abstraction-audit-low-findings-and-rejections.md)
+関連: [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [127](../127-refactor-default-transport-factory-copied-28-places.md), [124](124-bug-one-shot-api-has-no-request-timeout.md), [done/062](062-design-cancel-tears-down-shared-session.md), [151](../151-chore-leaky-abstraction-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -49,7 +49,7 @@ main が `NWConnectionTransport.connect`・`receive` と `isSMBConnectionLoss`�
 Network.framework は、経路が無い・相手が拒否したときに `.failed` ではなく `.waiting` に入って待ち続けることがある。その場合 `connect` は戻らない。
 **未実測**。この Mac で `127.0.0.1` の閉じたポートへ `NWConnection` を張り、状態の遷移を記録すれば分かる (修正の段で測る)。
 `.waiting` に入らないなら、この項は取り下げる。
-`makeTransport` を渡すと `timeout:` は接続に使われない (`resolvedTransportFactory` が `makeTransport ?? … { POSIXSocketTransport(timeout: timeout) }` の順で選ぶ)。これは今の挙動で、文書で決めた仕様ではない (docs/api-stability.md と [124](done/124-bug-one-shot-api-has-no-request-timeout.md) に、この扱いの記述は無い)。そのため `.waiting` に入ると、NW の connect を止めるのは利用者の cancel だけになる。
+`makeTransport` を渡すと `timeout:` は接続に使われない (`resolvedTransportFactory` が `makeTransport ?? … { POSIXSocketTransport(timeout: timeout) }` の順で選ぶ)。これは今の挙動で、文書で決めた仕様ではない (docs/api-stability.md と [124](124-bug-one-shot-api-has-no-request-timeout.md) に、この扱いの記述は無い)。そのため `.waiting` に入ると、NW の connect を止めるのは利用者の cancel だけになる。
 
 ### 4. receive の「空配列 = EOF」の doc と実装
 
@@ -90,10 +90,63 @@ wire は変わらないので smoke は要らない。NW のテストは macOS �
 
 ## 進捗
 
-- [ ] 契約を doc に書く
-- [ ] NW の写しと契約テスト
-- [ ] `.waiting` の実測
-- [ ] InMemory の cancel の mode と回帰テスト
+- [x] 契約を doc に書く (`TransportRequirements.md` の「Report failures in the transport's terms」と `SMBTransport.receive` の doc)
+- [x] NW の写しと契約テスト (`NWConnectionTransportErrorContractTests`)
+- [x] `.waiting` の実測
+- [ ] InMemory の cancel の mode と回帰テスト → 採らなかった (下の「結果」)
+
+## 結果 (2026-12-10)
+
+commit: 「fix: NWConnectionTransport の失敗を SMBTransportError で投げ、接続断の分類に乗せる (issue 148)」と、反証レビューを受けた
+「fix: NW の失敗の写しを Task の文脈で行い、待つべき .waiting は待つ」「fix: close の後の NW の失敗は errno によらず connectionClosed にし、…」
+「test: close の後の send の失敗も errno によらず connectionClosed になることを固定する」ほか 2 本 (helper を 1 つにする・DNS の判定を 1 つにする)。
+
+### 実測: NWConnection の connect の状態 (macOS 27、2026-12-10)
+
+`NWConnection` を張って `stateUpdateHandler` の状態を記録した (使い捨ての probe。結論は `NWConnectionTransport.connect` のコメントに移した):
+- 閉じたポート (`127.0.0.1`): `.waiting(.posix(ECONNREFUSED))` に入り、cancel まで戻らない
+- 存在しない名前: `.waiting(.dns(-65554 NoSuchRecord))` に入り、cancel まで戻らない
+- 応答しないアドレス (`10.255.255.1`): `.preparing` のまま、cancel まで戻らない
+
+### 写し (`NWConnectionTransport`)
+
+| 起きたこと | 投げるもの |
+| --- | --- |
+| connect の `.failed`、`.waiting` の ECONNREFUSED | `connectFailed` (理由は errno から) |
+| connect の `.waiting` / `.failed` の NoSuchRecord・NoSuchName | `invalidAddress` |
+| connect の `.waiting` のほかの理由 (ENETDOWN・Local Network の許可など) | 待ち続ける (上限なし。文書に「cancel か deadline を」と書いた) |
+| 呼び出しの Task の cancel | `CancellationError` |
+| `close()` の後に届いた失敗 (errno によらない) | `connectionClosed` |
+| 接続を持ったままの send / receive の失敗 | `socketFailure` (ECANCELED は `connectionClosed`) |
+
+写しは continuation から戻った後 (Task の文脈) で行う。completion は Network.framework の queue で走り、そこで `Task.isCancelled` を読むと常に偽になる
+(1 周目の反証レビューの P1。最初の実装はこれを踏み、Task を cancel した connect と receive が `connectionClosed` を投げていた)。
+公開の挙動の変更なので docs/api-stability.md の Breaking changes に行を足した。
+
+### テスト・検証
+
+- `NWConnectionTransportErrorContractTests` (写しの表・`.waiting` で失敗する connect と待ち続ける connect・connect 中の close と cancel・receive の失敗・
+  Task を cancel した receive・close で待ちの receive)、既存のテストの `catch NWError` 6 か所を `SMBTransportError` に直した。
+  close の後の失敗は fake に ENOTCONN を返させて固定した (ECANCELED だけだと slot の確かめを消しても緑のままだった。3 周目の P3)
+- **NW のテストは手元で 1 度も走っていない**: Linux では compile されず、この Mac には XCTest が無い。macOS の CI (test.yml) が初めて走らせる。
+  そのため変異で赤を見たのも未確認で、各テストがどの変異で赤くなるかは反証レビュー (opus) がコードを読んで確かめた
+  (catch の `checkCancellation` を外す → `testACancelledReceiveThrowsCancellationError`、`failsWhileWaiting` を外す → `testAConnectWaitingForANetworkKeepsWaitingUntilClosed`、receive の slot の確かめを外す → `testCloseReleasesAWaitingReceiveWithConnectionClosed`)
+- `make lint` 0 件、macOS の `swift build` と Linux の `SMBConnectFailureTests` (24 本) は緑
+- 反証レビュー (opus) 3 周: 1 周目 P1 2 (Task の外での cancel の判定・既存テストの `catch NWError`)・P2 5・P3 6、2 周目 P2 1 (「ほかの `.waiting` は終わる」は未確認)・P3 3、3 周目 P3 2。直したものは上の commit
+
+### 採らなかったもの・残すもの
+
+- 対応方針 5 (InMemory に「cancel で閉じる」mode と reader の回帰テスト): 書いて試したが、変異 (`makeReaderDormantIfIdle` の guard を外す・send の完了のたびに reader を止める) で赤にならなかった。
+  呼び出し元 4 か所 (`SMBClient.swift` の `makeReaderDormantIfIdle` を呼ぶ所) が全部 `!hasReaderEligibleResponseOutstanding` を見てから呼び、InMemory は request を送った時点で応答を出すので、
+  receive の最中の reader を止める場面を作れなかった。応答の来ない request を先に出して reader を待たせる形も、credit を足して書いたが緑のまま (probe で、止めたときに receive の待ちが無いことを確かめた)。
+  検出できないテストは置かず、`TransportRequirements.md` に「SMBee は応答待ちが無いときだけ reader を止める」と書いた。2 周目の反証レビューも、receive の最中の reader が止められる経路を組み立てられなかった。
+  再提起するなら、receive で待っている reader を止める経路 (応答待ちがあるのに dormant にする呼び出し) を先に示す
+- 対応方針 3 の conformer を横断する 1 つの表のテストは置いていない。NW は上のテスト、POSIX は `SMBConnectFailureTests` が同じ写しを個別に見る
+- 詳細 4 (data も error も無く完了でもない receive が `[]` を返す): 今のまま。呼び出し元が `[]` を `connectionClosed` と読むので、契約 (「空配列は EOF」) どおりに扱われる
+- `.failed(.dns(PolicyDenied))` は `nameResolution` に分類され、`notPermitted` にならない (届くかは未実測。2 周目の P3)
+- 既に cancel された Task が connect に入ると、`onCancel` が `start` より前に走る。`start` の前に cancel された接続が `.cancelled` を届けるかは未確認 (先頭の `checkCancellation` から `install` までの窓)。この窓は [256](../256-test-nwconnection-connect-cancellation-times-out-under-tsan.md) が扱う (148 は窓を変えていない)
+- rule-harvest: 「別の queue の callback の中で Task の cancel を判定しない」を dotfiles の rule `swift-off-actor-callback-outside-actor` に追記した
+- 247 の「NWConnectionTransport の E2E」: 足さない。e2e.yml の container Samba は Linux の runner だけで動き、Network.framework が無い。macOS の CI で Samba を起こす手段ができたら再検討する
 
 - 191 で継続 (2026-12-06): `POSIXSocketTransport` の connect の失敗は `SMBTransportError.connectFailed` に分類した。session の connect と probe は
   transport を問わず `SMBTransportError.normalizingConnectError` を通すが、写すのは `SMBTransportError.timedOut` / `socketFailure` だけで、`NWError` は写さない。

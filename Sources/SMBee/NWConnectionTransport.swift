@@ -81,8 +81,9 @@ public final class NWConnectionTransport: SMBTransport, @unchecked Sendable {
                         case .failed(let error):
                             Self.failConnect(connection, with: error, continuation: continuation, resumer: resumer)
                         // Network.framework waits in `.waiting` for a refused port or an unknown name and retries until
-                        // cancelled, so the connect never returns (measured on macOS 27, issue 148). Other reasons to
-                        // wait (no route yet, a Local Network permission prompt) end on their own, so those keep waiting.
+                        // cancelled, so the connect never returns (measured on macOS 27, issue 148). For the other reasons
+                        // (no route yet, a Local Network permission prompt) it connects once the reason goes away, so
+                        // those keep waiting; nothing bounds that wait (not measured whether a denied permission ends it).
                         case .waiting(let error) where Self.failsWhileWaiting(error):
                             Self.failConnect(connection, with: error, continuation: continuation, resumer: resumer)
                         case .cancelled:
@@ -144,6 +145,7 @@ public final class NWConnectionTransport: SMBTransport, @unchecked Sendable {
             do {
                 try await sendFrame(buffers, on: currentConnection)
             } catch let error as NWError {
+                if connectionSlot.value !== currentConnection { throw SMBTransportError.connectionClosed }
                 throw Self.ioError(error, operation: "send")
             }
             try Task.checkCancellation()
@@ -212,6 +214,8 @@ public final class NWConnectionTransport: SMBTransport, @unchecked Sendable {
         } catch {
             // As in connect, the completion runs outside the Task.
             try Task.checkCancellation()
+            // After close(), whatever errno the completion carries is the close.
+            if connectionSlot.value !== connection { throw SMBTransportError.connectionClosed }
             if let error = error as? NWError { throw Self.ioError(error, operation: "receive") }
             throw error
         }

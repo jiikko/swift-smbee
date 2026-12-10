@@ -337,7 +337,7 @@ final class NWConnectionTransportErrorContractTests: SMBeeTestCase {
     }
 
     func testACancelledReceiveThrowsCancellationError() async throws {
-        let fake = FakeNWConnection(receiveResult: .waitUntilCancelled)
+        let fake = FakeNWConnection(receiveResult: .waitUntilCancelled())
         let transport = NWConnectionTransport(connectionFactory: { _, _, _ in fake })
         defer { transport.close() }
         try await transport.connect(host: "127.0.0.1", port: 445)
@@ -356,7 +356,8 @@ final class NWConnectionTransportErrorContractTests: SMBeeTestCase {
     }
 
     func testCloseReleasesAWaitingReceiveWithConnectionClosed() async throws {
-        let fake = FakeNWConnection(receiveResult: .waitUntilCancelled)
+        // Whatever errno the cancelled receive reports, the caller closed the transport.
+        let fake = FakeNWConnection(receiveResult: .waitUntilCancelled(reporting: .posix(.ENOTCONN)))
         let transport = NWConnectionTransport(connectionFactory: { _, _, _ in fake })
         try await transport.connect(host: "127.0.0.1", port: 445)
         let receiving = Task { try await transport.receive(maxLength: 4) }
@@ -778,7 +779,7 @@ private final class FakeNWConnection: NWConnectionTransportConnection, @unchecke
     private let autoCompleteSends: Bool
     private let startState: NWConnection.State?
     private let receiveResult: FakeNWReceiveResult
-    private var heldReceive: (@Sendable (Data?, Bool, NWError?) -> Void)?
+    private var heldReceive: (@Sendable () -> Void)?
     private var reportedStartState = false
 
     /// `startState` is the state `start` reports (nil: none, as a connect that never finishes).
@@ -875,12 +876,12 @@ private final class FakeNWConnection: NWConnectionTransportConnection, @unchecke
             completion(nil, true, nil)
         case .failure(let error):
             completion(nil, false, error)
-        case .waitUntilCancelled:
+        case .waitUntilCancelled(let reported):
             let alreadyCancelled = lock.withLock { () -> Bool in
-                if !cancelled { heldReceive = completion }
+                if !cancelled { heldReceive = { completion(nil, false, reported) } }
                 return cancelled
             }
-            if alreadyCancelled { completion(nil, false, .posix(.ECANCELED)) }
+            if alreadyCancelled { completion(nil, false, reported) }
         }
     }
 
@@ -904,11 +905,11 @@ private final class FakeNWConnection: NWConnectionTransportConnection, @unchecke
         if !result.0.isEmpty {
             DispatchQueue.global().async { result.0.forEach { $0(.posix(.ECANCELED)) } }
         }
-        if let receive = lock.withLock({ () -> (@Sendable (Data?, Bool, NWError?) -> Void)? in
+        if let receive = lock.withLock({ () -> (@Sendable () -> Void)? in
             defer { heldReceive = nil }
             return heldReceive
         }) {
-            DispatchQueue.global().async { receive(nil, false, .posix(.ECANCELED)) }
+            DispatchQueue.global().async { receive() }
         }
         result.1?.async { [weak self] in self?.stateUpdateHandler?(.cancelled) }
     }
@@ -935,8 +936,8 @@ private final class FakeNWConnection: NWConnectionTransportConnection, @unchecke
 private enum FakeNWReceiveResult: Sendable {
     case endOfStream
     case failure(NWError)
-    /// Waits until `cancel()`, which reports ECANCELED as Network.framework does.
-    case waitUntilCancelled
+    /// Waits until `cancel()`, then reports the error (ECANCELED, as Network.framework does when cancelled).
+    case waitUntilCancelled(reporting: NWError = .posix(.ECANCELED))
 }
 
 private final class FakeNWConnectionSequence: @unchecked Sendable {

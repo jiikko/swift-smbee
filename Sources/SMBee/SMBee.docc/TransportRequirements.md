@@ -45,8 +45,8 @@ interrupted it: a session cannot tell that from a failure, and the one-shot call
 A connect that cannot succeed must fail rather than wait for the network to change: the built-in transports
 fail on a refused port and on an unknown name. Network.framework waits in `.waiting` for both and retries until
 cancelled, so `NWConnectionTransport` fails there. It keeps waiting for the other reasons Network.framework waits
-(no network yet, a Local Network permission prompt), and on an address that does not answer it stays in
-`.preparing`: cancel such a connect or give it a deadline.
+(no network yet, a Local Network permission prompt), which may not end, and on an address that does not answer it
+stays in `.preparing`: cancel such a connect or give it a deadline.
 
 ## Report failures in the transport's terms
 

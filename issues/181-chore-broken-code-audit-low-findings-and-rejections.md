@@ -1,7 +1,7 @@
 # 181 chore: broken-code 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [175](done/175-bug-smbcli-setacl-places-allow-aces-before-deny.md), [176](done/176-bug-allocated-ranges-silently-truncated-on-buffer-overflow.md), [177](done/177-bug-allocated-ranges-query-opens-file-with-write-access.md), [178](done/178-bug-server-side-copy-retries-chunk-limits-without-progress-check.md), [179](done/179-bug-query-directory-buffer-ignores-negotiated-max-transact-size.md), [180](done/180-bug-dfs-following-api-ignores-host-argument.md), [134](done/134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [138](done/138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md), [168](168-security-negotiate-preauth-salt-is-all-zero.md)
+関連: [175](done/175-bug-smbcli-setacl-places-allow-aces-before-deny.md), [176](done/176-bug-allocated-ranges-silently-truncated-on-buffer-overflow.md), [177](done/177-bug-allocated-ranges-query-opens-file-with-write-access.md), [178](done/178-bug-server-side-copy-retries-chunk-limits-without-progress-check.md), [179](done/179-bug-query-directory-buffer-ignores-negotiated-max-transact-size.md), [180](done/180-bug-dfs-following-api-ignores-host-argument.md), [134](done/134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [138](done/138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md), [168](done/168-security-negotiate-preauth-salt-is-all-zero.md)
 
 ## 概要
 
@@ -60,8 +60,11 @@
 12. **SRVSVC の NetrShareEnum の WERROR を、NTSTATUS 用の `SMBError.unsupported` に入れている** (`SRVSVC.decodeNetrShareEnumResponse`)。
     WERROR 5 (access denied) が「未対応」に見える。条件: 139 と同じ作業で、WERROR からの対応を 1 か所に作る
 13. **公開の `SMBNegotiateCodec.encodeRequest` が、0x0311 を含まない `offeredDialects` でも 3.1.1 の negotiate context を付ける**。ライブラリの中の呼び出しは必ず
-    0x0311 を含めるので、届くのは codec を直接使う利用者だけ。1 体は correctness ではなく公開の面が広いことの問題とした。条件: [168](168-security-negotiate-preauth-salt-is-all-zero.md) で
+    0x0311 を含めるので、届くのは codec を直接使う利用者だけ。1 体は correctness ではなく公開の面が広いことの問題とした。条件: [168](done/168-security-negotiate-preauth-salt-is-all-zero.md) で
     同じ関数の引数を変えるとき (入力を断るか、可視性を狭める)
+    → 2026-12-10 に 168 と同じ batch で直した (`fix: 0x0311 を含まない NEGOTIATE に negotiate context を付けない (issue 181 の 13)`)。
+    MS-SMB2 2.2.3 に従い、0x0311 が無いときは context を付けず、ClientStartTime の 8 byte を 0 にする。
+    connect は 0x0311 を必ず含むので、ライブラリが送る bytes は変わらない
 
 ## 外した候補 (再提起の条件つき)
 

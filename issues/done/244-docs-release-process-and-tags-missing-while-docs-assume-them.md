@@ -20,7 +20,7 @@ general の監査 (2026-12-05。forge Minimum+) の発見。3 体が同じ事実
 - `docs/smbcli-json.md` の「Compatibility and update policy」: 必須のキーや型の変更には「a documented migration and a release note」が要る。
 - 今の利用者 (親の repo) は submodule の revision で参照している。
 - 配布は対象外と決めた記録がある: `todo2.md` の P0-2 は「pre-1.0 / 1.0 の source・binary artifact 配布方針は本 backlog の対象外」「残: なし」、`docs/api-stability.md` は「Artifact distribution is outside the scope…」。下の案 A / B は、この判断を改めるかどうかの判断になる。
-- open の issue も release note を前提にしている: [063](../063-api-credential-password-deprecation.md) (「migration documented in release notes」)、[168](../168-security-negotiate-preauth-salt-is-all-zero.md) (「CHANGELOG に書く」)。
+- open の issue も release note を前提にしている: [063](../063-api-credential-password-deprecation.md) (「migration documented in release notes」)、[168](168-security-negotiate-preauth-salt-is-all-zero.md) (「CHANGELOG に書く」)。
 
 ### 2. enum に case を足すときの案内
 
@@ -31,7 +31,7 @@ general の監査 (2026-12-05。forge Minimum+) の発見。3 体が同じ事実
 
 ### 発火条件
 
-- 互換を壊す変更 (例: [168](../168-security-negotiate-preauth-salt-is-all-zero.md) の修正、smbcli の JSON のキーの変更) を入れたとき。書く先の release note が無い。
+- 互換を壊す変更 (例: [168](168-security-negotiate-preauth-salt-is-all-zero.md) の修正、smbcli の JSON のキーの変更) を入れたとき。書く先の release note が無い。
 - public の enum に case を足したとき。全部の case を `switch` している利用者の build が止まる。知らせる置き場も無い。
 
 ## 対応方針
@@ -54,7 +54,7 @@ general の監査 (2026-12-05。forge Minimum+) の発見。3 体が同じ事実
 ## 関連ファイル
 
 - `docs/api-stability.md`、`docs/smbcli-json.md`、`Sources/SMBee/SMBee.swift` (`SMBee.version`)、`Sources/SMBee/SMBee.docc/ErrorsAndCancellation.md`、`todo2.md`
-- [212](212-test-source-compatibility-tests-use-testable-import-and-miss-public-demotion.md)、[063](../063-api-credential-password-deprecation.md)、[168](../168-security-negotiate-preauth-salt-is-all-zero.md)
+- [212](212-test-source-compatibility-tests-use-testable-import-and-miss-public-demotion.md)、[063](../063-api-credential-password-deprecation.md)、[168](168-security-negotiate-preauth-salt-is-all-zero.md)
 
 ## 進捗
 

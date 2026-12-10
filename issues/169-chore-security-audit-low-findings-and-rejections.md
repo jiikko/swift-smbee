@@ -1,7 +1,7 @@
 # 169 chore: security 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [164](done/164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [165](done/165-security-signed-session-accepts-unsigned-response-without-signing-required.md), [166](done/166-bug-fs-full-size-information-decode-traps-on-multiplication-overflow.md), [167](167-security-smbcli-text-output-prints-server-strings-with-control-characters.md), [168](168-security-negotiate-preauth-salt-is-all-zero.md), [063](063-api-credential-password-deprecation.md), [done/117](done/117-feat-aes256-cipher-negotiation.md), [121](121-refactor-smbsession-state-collaborators.md), [131](131-chore-design-audit-low-findings-and-rejections.md), [134](done/134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md), [163](163-chore-entry-parity-audit-low-findings-and-rejections.md)
+関連: [164](done/164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [165](done/165-security-signed-session-accepts-unsigned-response-without-signing-required.md), [166](done/166-bug-fs-full-size-information-decode-traps-on-multiplication-overflow.md), [167](167-security-smbcli-text-output-prints-server-strings-with-control-characters.md), [168](done/168-security-negotiate-preauth-salt-is-all-zero.md), [063](063-api-credential-password-deprecation.md), [done/117](done/117-feat-aes256-cipher-negotiation.md), [121](121-refactor-smbsession-state-collaborators.md), [131](131-chore-design-audit-low-findings-and-rejections.md), [134](done/134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md), [163](163-chore-entry-parity-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -25,7 +25,7 @@ MS-SMB2 の条文はどの体も照合していない。
 | medium: FullSizeInformation の掛け算の overflow | 166 |
 | medium: 保護の要求の判断が散らばっている | 165 (構造の節) と 164 |
 | medium: DFS の referral 先へ資格情報を送る・TTL の上限なし | 下の記録 1 |
-| low: PREAUTH の Salt が 0 固定 | 168 |
+| low: PREAUTH の Salt が 0 固定 | 168 (2026-12-10 に解消。connect と probe が NEGOTIATE のたびに乱数を送る) |
 | low: smbcli の出力の制御文字 | 167 |
 | low: `--nt-hash` と URL の password が argv に載る | 下の記録 2 |
 | low: `SMBCredential` の description / Mirror が秘密を出す | 下の記録 3 (063) |

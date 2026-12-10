@@ -84,6 +84,8 @@ performance 監査 (forge Minimum+。2026-12-05) の発見。**効果は全部�
   - 敵対的レビュー (opus、2026-12-10) の結果: P1 1 件・P2 1 件・P3 1 件を採った。
     - P1 (macOS の丸めで capacity の assert が赤になる) は script で実測して直した。Darwin では倍々に伸ばした配列も予約と同じ capacity になるので、read の capacity の assert が予約の有無を見分けるのは Linux だけ
     - P3 (上限の値をテストが固定していない) は直した
+  - push の CI で、macos-26 の job だけが read の capacity の assert で落ちた (5 MiB の read で capacity 7,897,056)。Darwin の大きな確保の丸めは OS のリリースで違い、capacity で予約の有無を見分けられないので、その assert は Linux でだけ判定する形にした。
+    **macOS での効果 (最大 RSS) は測っていない**。上の数字は Linux だけ。測るなら macOS の release で、上の試作と同じ形 (同じ binary で予約を切り替え) で 192 MiB の全体の read の最大 RSS を比べる
   - **未確認のリスク (P2)**: 偽の大きさを返すサーバに read を N 本並行させると、データを送らずに N × 256 MiB を予約させられる (触らない頁は多くが RSS にならず、仮想のアドレスを使う)。
     仮想のアドレスか commit の数が尽きる環境 (Linux の `vm.overcommit_memory=2`、iOS) では確保の失敗が trap になりうる。再現していない。
     再提起するなら、その環境で並行の read が trap する再現を添える。直す案は、予約を process 全体で合計の上限に収めるか、最初の chunk が届くまで予約しないこと (後者は並行の数を減らさない)

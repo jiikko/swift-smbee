@@ -270,8 +270,8 @@ extension NWConnectionTransport {
         code == DNSServiceErrorType(kDNSServiceErr_NoSuchRecord) || code == DNSServiceErrorType(kDNSServiceErr_NoSuchName)
     }
 
-    /// A send or receive that failed on an established connection, for a caller whose Task was not cancelled.
-    /// Network.framework reports a cancelled connection with ECANCELED, which is then `close()`.
+    /// A send or receive that failed on a connection the transport still holds, for a caller whose Task was not cancelled.
+    /// ECANCELED there means another call's cancellation ended the connection.
     static func ioError(_ error: NWError, operation: String) -> SMBTransportError {
         switch error {
         case .posix(.ECANCELED):

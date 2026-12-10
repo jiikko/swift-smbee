@@ -136,7 +136,8 @@ final class NWConnectionTransportTests: SMBeeTestCase {
         }
 
         let closeSends = NWTransportTestCounter()
-        let closeFake = FakeNWConnection(sendCount: closeSends)
+        // Whatever errno the cancelled send reports, the caller closed the transport.
+        let closeFake = FakeNWConnection(sendCount: closeSends, cancelledSendError: .posix(.ENOTCONN))
         let closeTransport = NWConnectionTransport(connectionFactory: { _, _, _ in closeFake })
         defer {
             closeTransport.close()
@@ -779,6 +780,7 @@ private final class FakeNWConnection: NWConnectionTransportConnection, @unchecke
     private let autoCompleteSends: Bool
     private let startState: NWConnection.State?
     private let receiveResult: FakeNWReceiveResult
+    private let cancelledSendError: NWError
     private var heldReceive: (@Sendable () -> Void)?
     private var reportedStartState = false
 
@@ -788,8 +790,10 @@ private final class FakeNWConnection: NWConnectionTransportConnection, @unchecke
         holdCancelCallbacks: Bool = false,
         autoCompleteSends: Bool = false,
         startState: NWConnection.State? = .ready,
-        receiveResult: FakeNWReceiveResult = .endOfStream
+        receiveResult: FakeNWReceiveResult = .endOfStream,
+        cancelledSendError: NWError = .posix(.ECANCELED)
     ) {
+        self.cancelledSendError = cancelledSendError
         self.sendCount = sendCount
         self.holdCancelCallbacks = holdCancelCallbacks
         self.autoCompleteSends = autoCompleteSends
@@ -903,7 +907,8 @@ private final class FakeNWConnection: NWConnectionTransportConnection, @unchecke
             return (callbacks, startQueue)
         }
         if !result.0.isEmpty {
-            DispatchQueue.global().async { result.0.forEach { $0(.posix(.ECANCELED)) } }
+            let error = cancelledSendError
+            DispatchQueue.global().async { result.0.forEach { $0(error) } }
         }
         if let receive = lock.withLock({ () -> (@Sendable () -> Void)? in
             defer { heldReceive = nil }

@@ -821,28 +821,27 @@ public enum SMBee {
         onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
-        try await SMBOperationDeadline.run(timeout: operationTimeout) {
-            try await SMBClient.downloadDirectory(
-                host: host,
-                port: port,
-                share: share,
-                path: path,
-                localDirectory: localDirectory,
-                overwrite: overwrite,
-                continueOnError: continueOnError,
-                skipExisting: skipExisting,
-                resume: resume,
-                dryRun: dryRun,
-                atomic: atomic,
-                include: include,
-                exclude: exclude,
-                perFileTimeout: perFileTimeout,
-                credential: credential,
-                timeout: timeout,
-                onAction: onAction,
-                onProgress: onProgress
-            )
-        }
+        try await SMBClient.downloadDirectory(
+            host: host,
+            port: port,
+            share: share,
+            path: path,
+            localDirectory: localDirectory,
+            overwrite: overwrite,
+            continueOnError: continueOnError,
+            skipExisting: skipExisting,
+            resume: resume,
+            dryRun: dryRun,
+            atomic: atomic,
+            include: include,
+            exclude: exclude,
+            perFileTimeout: perFileTimeout,
+            credential: credential,
+            timeout: timeout,
+            operationTimeout: operationTimeout,
+            onAction: onAction,
+            onProgress: onProgress
+        )
     }
 
     /// - Parameter atomic: When true, downloads into a hidden sibling staging directory and moves/replaces the
@@ -977,12 +976,10 @@ public enum SMBee {
         operationTimeout: Duration? = nil,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
-        try await SMBOperationDeadline.run(timeout: operationTimeout) {
-            try await SMBClient.upload(
-                host: host, port: port, share: share, path: path, data: data,
-                overwrite: overwrite, atomicReplace: atomicReplace, credential: credential, timeout: timeout, onProgress: onProgress
-            )
-        }
+        try await SMBClient.upload(
+            host: host, port: port, share: share, path: path, data: data,
+            overwrite: overwrite, atomicReplace: atomicReplace, credential: credential, timeout: timeout, operationTimeout: operationTimeout, onProgress: onProgress
+        )
     }
 
     public static func upload(
@@ -1048,12 +1045,10 @@ public enum SMBee {
         operationTimeout: Duration? = nil,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
-        try await SMBOperationDeadline.run(timeout: operationTimeout) {
-            try await SMBClient.upload(
-                host: host, port: port, share: share, path: path, fileURL: fileURL,
-                overwrite: overwrite, resume: resume, atomicReplace: atomicReplace, credential: credential, timeout: timeout, onProgress: onProgress
-            )
-        }
+        try await SMBClient.upload(
+            host: host, port: port, share: share, path: path, fileURL: fileURL,
+            overwrite: overwrite, resume: resume, atomicReplace: atomicReplace, credential: credential, timeout: timeout, operationTimeout: operationTimeout, onProgress: onProgress
+        )
     }
 
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
@@ -1147,27 +1142,26 @@ public enum SMBee {
         onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
-        try await SMBOperationDeadline.run(timeout: operationTimeout) {
-            try await SMBClient.uploadDirectory(
-                host: host,
-                port: port,
-                share: share,
-                path: path,
-                localDirectory: localDirectory,
-                overwrite: overwrite,
-                continueOnError: continueOnError,
-                skipExisting: skipExisting,
-                resume: resume,
-                dryRun: dryRun,
-                include: include,
-                exclude: exclude,
-                perFileTimeout: perFileTimeout,
-                credential: credential,
-                timeout: timeout,
-                onAction: onAction,
-                onProgress: onProgress
-            )
-        }
+        try await SMBClient.uploadDirectory(
+            host: host,
+            port: port,
+            share: share,
+            path: path,
+            localDirectory: localDirectory,
+            overwrite: overwrite,
+            continueOnError: continueOnError,
+            skipExisting: skipExisting,
+            resume: resume,
+            dryRun: dryRun,
+            include: include,
+            exclude: exclude,
+            perFileTimeout: perFileTimeout,
+            credential: credential,
+            timeout: timeout,
+            operationTimeout: operationTimeout,
+            onAction: onAction,
+            onProgress: onProgress
+        )
     }
 
     /// - Parameter resume: When true, skips files whose remote destination size already matches the local source
@@ -1274,20 +1268,19 @@ public enum SMBee {
         timeout: Duration? = nil,
         operationTimeout: Duration? = nil
     ) async throws {
-        try await SMBOperationDeadline.run(timeout: operationTimeout) {
-            try await SMBClient.upload(
-                host: host,
-                port: port,
-                share: share,
-                path: path,
-                localFile: localFile,
-                overwrite: overwrite,
-                resume: resume,
-                atomicReplace: atomicReplace,
-                credential: credential,
-                timeout: timeout
-            )
-        }
+        try await SMBClient.upload(
+            host: host,
+            port: port,
+            share: share,
+            path: path,
+            localFile: localFile,
+            overwrite: overwrite,
+            resume: resume,
+            atomicReplace: atomicReplace,
+            credential: credential,
+            timeout: timeout,
+            operationTimeout: operationTimeout
+        )
     }
 
     public static func upload(
@@ -1342,6 +1335,7 @@ public enum SMBee {
     }
 
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
+    /// - Parameter operationTimeout: Deadline for connection and the complete copy. See ``SMBOperationDeadline``.
     /// - Throws: ``SMBCodecError/invalidValue(_:)`` when `overwrite` is true and `toPath` names `fromPath` (compared ignoring case and Unicode normalization),
     ///   before the source is opened: the overwriting open would truncate the source before it is read.
     public static func copy(
@@ -1353,7 +1347,8 @@ public enum SMBee {
         toPath: String,
         overwrite: Bool = false,
         atomicReplace: Bool = false,
-        timeout: Duration? = nil
+        timeout: Duration? = nil,
+        operationTimeout: Duration? = nil
     ) async throws {
         try await SMBClient.copy(
             host: host,
@@ -1364,7 +1359,8 @@ public enum SMBee {
             overwrite: overwrite,
             atomicReplace: atomicReplace,
             credential: credential,
-            timeout: timeout
+            timeout: timeout,
+            operationTimeout: operationTimeout
         )
     }
 
@@ -1392,6 +1388,33 @@ public enum SMBee {
         )
     }
 
+    /// - Parameter operationTimeout: Deadline for credential resolution, connection, and the complete copy. See ``SMBOperationDeadline``.
+    /// - Throws: ``SMBCodecError/invalidValue(_:)`` when `overwrite` is true and `toPath` names `fromPath` (compared ignoring case and Unicode normalization),
+    ///   before the source is opened: the overwriting open would truncate the source before it is read.
+    public static func copy(
+        host: String,
+        port: UInt16 = 445,
+        credentialProvider: @escaping SMBCredentialProvider,
+        share: String,
+        fromPath: String,
+        toPath: String,
+        overwrite: Bool = false,
+        atomicReplace: Bool = false,
+        operationTimeout: Duration?
+    ) async throws {
+        try await SMBClient.copy(
+            host: host,
+            port: port,
+            share: share,
+            fromPath: fromPath,
+            toPath: toPath,
+            overwrite: overwrite,
+            atomicReplace: atomicReplace,
+            credentialProvider: credentialProvider,
+            operationTimeout: operationTimeout
+        )
+    }
+
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
     /// - Parameter operationTimeout: Deadline for the complete recursive server-side copy.
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
@@ -1416,25 +1439,24 @@ public enum SMBee {
         perFileTimeout: Duration? = nil,
         onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil
     ) async throws {
-        try await SMBOperationDeadline.run(timeout: operationTimeout) {
-            try await SMBClient.copyDirectory(
-                host: host,
-                port: port,
-                share: share,
-                fromPath: fromPath,
-                toPath: toPath,
-                overwrite: overwrite,
-                continueOnError: continueOnError,
-                skipExisting: skipExisting,
-                dryRun: dryRun,
-                include: include,
-                exclude: exclude,
-                perFileTimeout: perFileTimeout,
-                credential: credential,
-                timeout: timeout,
-                onAction: onAction
-            )
-        }
+        try await SMBClient.copyDirectory(
+            host: host,
+            port: port,
+            share: share,
+            fromPath: fromPath,
+            toPath: toPath,
+            overwrite: overwrite,
+            continueOnError: continueOnError,
+            skipExisting: skipExisting,
+            dryRun: dryRun,
+            include: include,
+            exclude: exclude,
+            perFileTimeout: perFileTimeout,
+            credential: credential,
+            timeout: timeout,
+            operationTimeout: operationTimeout,
+            onAction: onAction
+        )
     }
 
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
@@ -1641,21 +1663,20 @@ public enum SMBee {
         operationTimeout: Duration? = nil,
         onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil
     ) async throws {
-        try await SMBOperationDeadline.run(timeout: operationTimeout) {
-            try await SMBClient.delete(
-                host: host,
-                port: port,
-                share: share,
-                path: path,
-                directory: directory,
-                recursive: recursive,
-                continueOnError: continueOnError,
-                dryRun: dryRun,
-                credential: credential,
-                timeout: timeout,
-                onAction: onAction
-            )
-        }
+        try await SMBClient.delete(
+            host: host,
+            port: port,
+            share: share,
+            path: path,
+            directory: directory,
+            recursive: recursive,
+            continueOnError: continueOnError,
+            dryRun: dryRun,
+            credential: credential,
+            timeout: timeout,
+            operationTimeout: operationTimeout,
+            onAction: onAction
+        )
     }
 
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.

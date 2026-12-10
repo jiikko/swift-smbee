@@ -40,11 +40,14 @@ do not infer that every overload accepts the same arguments.
 | `SMBClient.connect` | Credential and credential-provider overloads | Both overloads accept optional `makeTransport` |
 | `SMBClient` one-shot high-level operations | `list`, `withReadStream`, `download`, `upload`, `stat`, and other declared operations | Available only on overloads whose signature declares `makeTransport`; defaults vary by overload |
 | `SMBClientSession` / `SMBClientTreeSession` | Operations on an established session or tree | Chosen when the session is connected; not replaced per operation |
-The single-file `withReadStream` and `download` APIs on `SMBClient` and `SMBee`: their
+`read`, `withReadStream`, `download`, `upload` (data, `fileURL`, and `localFile`), `delete`,
+`copy`, `downloadDirectory`, `uploadDirectory`, and `copyDirectory` on `SMBClient` and `SMBee`: their
 credential overloads accept an optional
 `operationTimeout` (default `nil`); provider overloads with a deadline use a separate
 overload that requires the `operationTimeout` argument, while the existing provider
-overload remains available. The same optional deadline is available on
+overload remains available. On `SMBClient` these overloads also accept `makeTransport`, so a caller
+that injects its transport can bound the whole operation. The directory operations also take
+`perFileTimeout`, which bounds each file separately from the whole run. The same optional deadline is available on
 `SMBClientSession.withReadStream` and `SMBClientSession.download`.
 
 `operationTimeout` covers one complete cooperative operation. One-shot calls include

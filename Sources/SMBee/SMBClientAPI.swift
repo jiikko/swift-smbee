@@ -949,6 +949,30 @@ public enum SMBClient {
         )
     }
 
+    /// - Parameter operationTimeout: Deadline for credential resolution, connection, and the complete read. See ``SMBOperationDeadline``.
+    public static func read(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        range: SMBReadRange? = nil,
+        credentialProvider: @escaping SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
+        operationTimeout: Duration?
+    ) async throws -> [UInt8] {
+        try await SMBOperationDeadline.run(timeout: operationTimeout) {
+            try await read(
+                host: host,
+                port: port,
+                share: share,
+                path: path,
+                range: range,
+                credential: try await credentialProvider(),
+                makeTransport: makeTransport
+            )
+        }
+    }
+
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
     /// - Parameter operationTimeout: Deadline for connection setup, the complete stream, CLOSE, and session teardown.
     /// - Parameter onChunk: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
@@ -1309,6 +1333,7 @@ public enum SMBClient {
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    /// - Parameter operationTimeout: Deadline for connection, and the complete operation. See ``SMBOperationDeadline``.
     public static func downloadDirectory(
         host: String,
         port: UInt16 = 445,
@@ -1326,78 +1351,81 @@ public enum SMBClient {
         perFileTimeout: Duration? = nil,
         credential: SMBCredential,
         timeout: Duration? = nil,
+        operationTimeout: Duration? = nil,
         makeTransport: (@Sendable () -> SMBTransport)? = nil,
         onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
-        let cleanup = SMBLocalCleanup.withoutSession()
-        let targetDirectory = localDirectory.standardizedFileURL
-        let downloadDirectory: URL
-        let actionDirectory: URL?
-        let stagingDirectory: URL?
-        if atomic && !dryRun {
-            let parent = targetDirectory.deletingLastPathComponent()
-            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-            let staging = parent.appendingPathComponent(
-                ".\(targetDirectory.lastPathComponent).smbee-\(UUID().uuidString).tmp"
-            )
-            downloadDirectory = staging
-            actionDirectory = targetDirectory
-            stagingDirectory = staging
-        } else {
-            downloadDirectory = targetDirectory
-            actionDirectory = nil
-            stagingDirectory = nil
-        }
-        let failures = SMBRecursiveFailureCollector()
-        let actionReporter: SMBRecursiveActionReporter?
-        if onAction != nil {
-            actionReporter = SMBRecursiveActionReporter(label: "SMBee.session.download-directory")
-        } else {
-            actionReporter = nil
-        }
-        do {
-            try await downloadDirectoryRecursive(
-                host: host,
-                port: port,
-                share: share,
-                path: path,
-                localDirectory: downloadDirectory,
-                actionDirectory: actionDirectory,
-                overwrite: overwrite,
-                continueOnError: continueOnError,
-                skipExisting: atomic ? false : skipExisting,
-                resume: atomic ? false : resume,
-                dryRun: dryRun,
-                include: include,
-                exclude: exclude,
-                perFileTimeout: perFileTimeout,
-                credential: credential,
-                timeout: timeout,
-                makeTransport: makeTransport,
-                failures: failures,
-                actionReporter: actionReporter,
-                onAction: onAction,
-                onProgress: onProgress,
-                depth: 0
-            )
-            try failures.throwIfNeeded()
-            if let stagingDirectory {
-                // Best-effort local atomicity: the tree is staged in a sibling directory and moved or swapped in at the end.
-                // The final rename is not transactional across filesystems or a crash during the replacement.
-                try smbInstallDownloadedItem(
-                    stagingDirectory,
-                    at: targetDirectory,
-                    overwrite: overwrite,
-                    fileManager: FileManager.default,
-                    cleanup: cleanup
+        try await SMBOperationDeadline.run(timeout: operationTimeout) {
+            let cleanup = SMBLocalCleanup.withoutSession()
+            let targetDirectory = localDirectory.standardizedFileURL
+            let downloadDirectory: URL
+            let actionDirectory: URL?
+            let stagingDirectory: URL?
+            if atomic && !dryRun {
+                let parent = targetDirectory.deletingLastPathComponent()
+                try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+                let staging = parent.appendingPathComponent(
+                    ".\(targetDirectory.lastPathComponent).smbee-\(UUID().uuidString).tmp"
                 )
+                downloadDirectory = staging
+                actionDirectory = targetDirectory
+                stagingDirectory = staging
+            } else {
+                downloadDirectory = targetDirectory
+                actionDirectory = nil
+                stagingDirectory = nil
             }
-        } catch {
-            if let stagingDirectory {
-                cleanup.remove(stagingDirectory)
+            let failures = SMBRecursiveFailureCollector()
+            let actionReporter: SMBRecursiveActionReporter?
+            if onAction != nil {
+                actionReporter = SMBRecursiveActionReporter(label: "SMBee.session.download-directory")
+            } else {
+                actionReporter = nil
             }
-            throw error
+            do {
+                try await downloadDirectoryRecursive(
+                    host: host,
+                    port: port,
+                    share: share,
+                    path: path,
+                    localDirectory: downloadDirectory,
+                    actionDirectory: actionDirectory,
+                    overwrite: overwrite,
+                    continueOnError: continueOnError,
+                    skipExisting: atomic ? false : skipExisting,
+                    resume: atomic ? false : resume,
+                    dryRun: dryRun,
+                    include: include,
+                    exclude: exclude,
+                    perFileTimeout: perFileTimeout,
+                    credential: credential,
+                    timeout: timeout,
+                    makeTransport: makeTransport,
+                    failures: failures,
+                    actionReporter: actionReporter,
+                    onAction: onAction,
+                    onProgress: onProgress,
+                    depth: 0
+                )
+                try failures.throwIfNeeded()
+                if let stagingDirectory {
+                    // Best-effort local atomicity: the tree is staged in a sibling directory and moved or swapped in at the end.
+                    // The final rename is not transactional across filesystems or a crash during the replacement.
+                    try smbInstallDownloadedItem(
+                        stagingDirectory,
+                        at: targetDirectory,
+                        overwrite: overwrite,
+                        fileManager: FileManager.default,
+                        cleanup: cleanup
+                    )
+                }
+            } catch {
+                if let stagingDirectory {
+                    cleanup.remove(stagingDirectory)
+                }
+                throw error
+            }
         }
     }
 
@@ -1633,6 +1661,62 @@ public enum SMBClient {
         )
     }
 
+    /// - Parameter atomic: When true, downloads into a hidden sibling staging directory and moves/replaces the
+    ///   final destination after the full tree succeeds. This is best-effort local atomicity only: the final
+    ///   move/replace is not transactional across filesystems or crashes. `dryRun` creates no staging directory,
+    ///   and `skipExisting` and `resume` are ignored because atomic downloads always build a fresh staged tree.
+    /// - Parameter resume: When true and `atomic` is false, skips files whose local destination size already
+    ///   matches the source size. Files that are missing or size-mismatched are downloaded with overwrite enabled.
+    ///   If both `resume` and `skipExisting` are true, `resume` takes precedence. This is size-based skip only,
+    ///   not byte-level partial-file resume.
+    /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    /// - Parameter operationTimeout: Deadline for credential resolution, connection, and the complete operation. See ``SMBOperationDeadline``.
+    public static func downloadDirectory(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        localDirectory: URL,
+        overwrite: Bool = true,
+        continueOnError: Bool = false,
+        skipExisting: Bool = false,
+        resume: Bool = false,
+        dryRun: Bool = false,
+        atomic: Bool = false,
+        include: [String] = [],
+        exclude: [String] = [],
+        perFileTimeout: Duration? = nil,
+        credentialProvider: @escaping SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
+        operationTimeout: Duration?,
+        onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
+    ) async throws {
+        try await SMBOperationDeadline.run(timeout: operationTimeout) {
+            try await downloadDirectory(
+                host: host,
+                port: port,
+                share: share,
+                path: path,
+                localDirectory: localDirectory,
+                overwrite: overwrite,
+                continueOnError: continueOnError,
+                skipExisting: skipExisting,
+                resume: resume,
+                dryRun: dryRun,
+                atomic: atomic,
+                include: include,
+                exclude: exclude,
+                perFileTimeout: perFileTimeout,
+                credential: try await credentialProvider(),
+                makeTransport: makeTransport,
+                onAction: onAction,
+                onProgress: onProgress
+            )
+        }
+    }
+
     static func readAll(
         session: SMBSession,
         treeId: UInt32,
@@ -1747,6 +1831,7 @@ public enum SMBClient {
 
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    /// - Parameter operationTimeout: Deadline for connection, and the complete operation. See ``SMBOperationDeadline``.
     public static func upload(
         host: String,
         port: UInt16 = 445,
@@ -1757,17 +1842,21 @@ public enum SMBClient {
         atomicReplace: Bool = false,
         credential: SMBCredential,
         timeout: Duration? = nil,
+        operationTimeout: Duration? = nil,
         makeTransport: (@Sendable () -> SMBTransport)? = nil,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
-        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "UPLOAD") { session, treeId in
-            let clientSession = SMBClientSession(session: session, treeId: treeId)
-            try await clientSession.upload(path: path, data: data, overwrite: overwrite, atomicReplace: atomicReplace, onProgress: onProgress)
+        try await SMBOperationDeadline.run(timeout: operationTimeout) {
+            try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "UPLOAD") { session, treeId in
+                let clientSession = SMBClientSession(session: session, treeId: treeId)
+                try await clientSession.upload(path: path, data: data, overwrite: overwrite, atomicReplace: atomicReplace, onProgress: onProgress)
+            }
         }
     }
 
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    /// - Parameter operationTimeout: Deadline for connection, and the complete operation. See ``SMBOperationDeadline``.
     public static func upload(
         host: String,
         port: UInt16 = 445,
@@ -1779,19 +1868,22 @@ public enum SMBClient {
         atomicReplace: Bool = false,
         credential: SMBCredential,
         timeout: Duration? = nil,
+        operationTimeout: Duration? = nil,
         makeTransport: (@Sendable () -> SMBTransport)? = nil,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
-        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "UPLOAD") { session, treeId in
-            let clientSession = SMBClientSession(session: session, treeId: treeId)
-            try await clientSession.upload(
-                path: path,
-                fileURL: fileURL,
-                overwrite: overwrite,
-                resume: resume,
-                atomicReplace: atomicReplace,
-                onProgress: onProgress
-            )
+        try await SMBOperationDeadline.run(timeout: operationTimeout) {
+            try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "UPLOAD") { session, treeId in
+                let clientSession = SMBClientSession(session: session, treeId: treeId)
+                try await clientSession.upload(
+                    path: path,
+                    fileURL: fileURL,
+                    overwrite: overwrite,
+                    resume: resume,
+                    atomicReplace: atomicReplace,
+                    onProgress: onProgress
+                )
+            }
         }
     }
 
@@ -1824,6 +1916,39 @@ public enum SMBClient {
         )
     }
 
+    /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    /// - Parameter operationTimeout: Deadline for credential resolution, connection, and the complete operation. See ``SMBOperationDeadline``.
+    public static func upload(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        fileURL: URL,
+        overwrite: Bool = true,
+        resume: Bool = false,
+        atomicReplace: Bool = false,
+        credentialProvider: @escaping SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
+        operationTimeout: Duration?,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
+    ) async throws {
+        try await SMBOperationDeadline.run(timeout: operationTimeout) {
+            try await upload(
+                host: host,
+                port: port,
+                share: share,
+                path: path,
+                fileURL: fileURL,
+                overwrite: overwrite,
+                resume: resume,
+                atomicReplace: atomicReplace,
+                credential: try await credentialProvider(),
+                makeTransport: makeTransport,
+                onProgress: onProgress
+            )
+        }
+    }
+
     public static func upload(
         host: String,
         port: UInt16 = 445,
@@ -1848,6 +1973,34 @@ public enum SMBClient {
         )
     }
 
+    /// - Parameter operationTimeout: Deadline for credential resolution, connection, and the complete operation. See ``SMBOperationDeadline``.
+    public static func upload(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        data: [UInt8],
+        overwrite: Bool = true,
+        atomicReplace: Bool = false,
+        credentialProvider: @escaping SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
+        operationTimeout: Duration?
+    ) async throws {
+        try await SMBOperationDeadline.run(timeout: operationTimeout) {
+            try await upload(
+                host: host,
+                port: port,
+                share: share,
+                path: path,
+                data: data,
+                overwrite: overwrite,
+                atomicReplace: atomicReplace,
+                credential: try await credentialProvider(),
+                makeTransport: makeTransport
+            )
+        }
+    }
+
     /// - Parameter resume: When true, skips files whose remote destination size already matches the local source
     ///   size. Files that are missing or size-mismatched are uploaded with overwrite enabled, each written to a temporary
     ///   file and renamed over its destination (`atomicReplace`), so a failed upload does not leave a destination whose
@@ -1858,6 +2011,7 @@ public enum SMBClient {
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    /// - Parameter operationTimeout: Deadline for connection, and the complete operation. See ``SMBOperationDeadline``.
     public static func uploadDirectory(
         host: String,
         port: UInt16 = 445,
@@ -1874,41 +2028,44 @@ public enum SMBClient {
         perFileTimeout: Duration? = nil,
         credential: SMBCredential,
         timeout: Duration? = nil,
+        operationTimeout: Duration? = nil,
         makeTransport: (@Sendable () -> SMBTransport)? = nil,
         onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
-        let failures = SMBRecursiveFailureCollector()
-        let actionReporter: SMBRecursiveActionReporter?
-        if onAction != nil {
-            actionReporter = SMBRecursiveActionReporter(label: "SMBee.session.upload-directory")
-        } else {
-            actionReporter = nil
+        try await SMBOperationDeadline.run(timeout: operationTimeout) {
+            let failures = SMBRecursiveFailureCollector()
+            let actionReporter: SMBRecursiveActionReporter?
+            if onAction != nil {
+                actionReporter = SMBRecursiveActionReporter(label: "SMBee.session.upload-directory")
+            } else {
+                actionReporter = nil
+            }
+            try await uploadDirectoryRecursive(
+                host: host,
+                port: port,
+                share: share,
+                path: path,
+                localDirectory: localDirectory,
+                overwrite: overwrite,
+                continueOnError: continueOnError,
+                skipExisting: skipExisting,
+                resume: resume,
+                dryRun: dryRun,
+                include: include,
+                exclude: exclude,
+                perFileTimeout: perFileTimeout,
+                credential: credential,
+                timeout: timeout,
+                makeTransport: makeTransport,
+                failures: failures,
+                actionReporter: actionReporter,
+                onAction: onAction,
+                onProgress: onProgress,
+                depth: 0
+            )
+            try failures.throwIfNeeded()
         }
-        try await uploadDirectoryRecursive(
-            host: host,
-            port: port,
-            share: share,
-            path: path,
-            localDirectory: localDirectory,
-            overwrite: overwrite,
-            continueOnError: continueOnError,
-            skipExisting: skipExisting,
-            resume: resume,
-            dryRun: dryRun,
-            include: include,
-            exclude: exclude,
-            perFileTimeout: perFileTimeout,
-            credential: credential,
-            timeout: timeout,
-            makeTransport: makeTransport,
-            failures: failures,
-            actionReporter: actionReporter,
-            onAction: onAction,
-            onProgress: onProgress,
-            depth: 0
-        )
-        try failures.throwIfNeeded()
     }
 
     private static func uploadDirectoryRecursive(
@@ -2111,8 +2268,62 @@ public enum SMBClient {
         )
     }
 
+    /// - Parameter resume: When true, skips files whose remote destination size already matches the local source
+    ///   size. Files that are missing or size-mismatched are uploaded with overwrite enabled, each written to a temporary
+    ///   file and renamed over its destination (`atomicReplace`), so a failed upload does not leave a destination whose
+    ///   size matches. If both `resume` and `skipExisting` are true, `resume` takes precedence. This is size-based skip only, not byte-level
+    ///   partial-file resume.
+    ///   An interrupted run can leave `.smbee-<UUID>.tmp` files behind. See ``SMBee`` ("Existing destinations") for the
+    ///   permissions this needs.
+    /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    /// - Parameter operationTimeout: Deadline for credential resolution, connection, and the complete operation. See ``SMBOperationDeadline``.
+    public static func uploadDirectory(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        localDirectory: URL,
+        overwrite: Bool = true,
+        continueOnError: Bool = false,
+        skipExisting: Bool = false,
+        resume: Bool = false,
+        dryRun: Bool = false,
+        include: [String] = [],
+        exclude: [String] = [],
+        perFileTimeout: Duration? = nil,
+        credentialProvider: @escaping SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
+        operationTimeout: Duration?,
+        onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
+    ) async throws {
+        try await SMBOperationDeadline.run(timeout: operationTimeout) {
+            try await uploadDirectory(
+                host: host,
+                port: port,
+                share: share,
+                path: path,
+                localDirectory: localDirectory,
+                overwrite: overwrite,
+                continueOnError: continueOnError,
+                skipExisting: skipExisting,
+                resume: resume,
+                dryRun: dryRun,
+                include: include,
+                exclude: exclude,
+                perFileTimeout: perFileTimeout,
+                credential: try await credentialProvider(),
+                makeTransport: makeTransport,
+                onAction: onAction,
+                onProgress: onProgress
+            )
+        }
+    }
+
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    /// - Parameter operationTimeout: Deadline for connection, and the complete operation. See ``SMBOperationDeadline``.
     public static func upload(
         host: String,
         port: UInt16 = 445,
@@ -2124,23 +2335,26 @@ public enum SMBClient {
         atomicReplace: Bool = false,
         credential: SMBCredential,
         timeout: Duration? = nil,
+        operationTimeout: Duration? = nil,
         makeTransport: (@Sendable () -> SMBTransport)? = nil,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
-        try await upload(
-            host: host,
-            port: port,
-            share: share,
-            path: path,
-            fileURL: localFile,
-            overwrite: overwrite,
-            resume: resume,
-            atomicReplace: atomicReplace,
-            credential: credential,
-            timeout: timeout,
-            makeTransport: makeTransport,
-            onProgress: onProgress
-        )
+        try await SMBOperationDeadline.run(timeout: operationTimeout) {
+            try await upload(
+                host: host,
+                port: port,
+                share: share,
+                path: path,
+                fileURL: localFile,
+                overwrite: overwrite,
+                resume: resume,
+                atomicReplace: atomicReplace,
+                credential: credential,
+                timeout: timeout,
+                makeTransport: makeTransport,
+                onProgress: onProgress
+            )
+        }
     }
 
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
@@ -2172,9 +2386,43 @@ public enum SMBClient {
         )
     }
 
+    /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    /// - Parameter operationTimeout: Deadline for credential resolution, connection, and the complete operation. See ``SMBOperationDeadline``.
+    public static func upload(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        localFile: URL,
+        overwrite: Bool = true,
+        resume: Bool = false,
+        atomicReplace: Bool = false,
+        credentialProvider: @escaping SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
+        operationTimeout: Duration?,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
+    ) async throws {
+        try await SMBOperationDeadline.run(timeout: operationTimeout) {
+            try await upload(
+                host: host,
+                port: port,
+                share: share,
+                path: path,
+                localFile: localFile,
+                overwrite: overwrite,
+                resume: resume,
+                atomicReplace: atomicReplace,
+                credential: try await credentialProvider(),
+                makeTransport: makeTransport,
+                onProgress: onProgress
+            )
+        }
+    }
+
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
     /// - Throws: ``SMBCodecError/invalidValue(_:)`` when `overwrite` is true and `toPath` names `fromPath` (compared ignoring case and Unicode normalization),
     ///   before the source is opened: the overwriting open would truncate the source before it is read.
+    /// - Parameter operationTimeout: Deadline for connection, and the complete operation. See ``SMBOperationDeadline``.
     public static func copy(
         host: String,
         port: UInt16 = 445,
@@ -2185,10 +2433,13 @@ public enum SMBClient {
         atomicReplace: Bool = false,
         credential: SMBCredential,
         timeout: Duration? = nil,
+        operationTimeout: Duration? = nil,
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws {
-        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "COPY") { session, treeId in
-            try await session.copyFile(treeId: treeId, fromPath: fromPath, toPath: toPath, overwrite: overwrite, atomicReplace: atomicReplace)
+        try await SMBOperationDeadline.run(timeout: operationTimeout) {
+            try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "COPY") { session, treeId in
+                try await session.copyFile(treeId: treeId, fromPath: fromPath, toPath: toPath, overwrite: overwrite, atomicReplace: atomicReplace)
+            }
         }
     }
 
@@ -2218,11 +2469,42 @@ public enum SMBClient {
         )
     }
 
+    /// - Throws: ``SMBCodecError/invalidValue(_:)`` when `overwrite` is true and `toPath` names `fromPath` (compared ignoring case and Unicode normalization),
+    ///   before the source is opened: the overwriting open would truncate the source before it is read.
+    /// - Parameter operationTimeout: Deadline for credential resolution, connection, and the complete operation. See ``SMBOperationDeadline``.
+    public static func copy(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        fromPath: String,
+        toPath: String,
+        overwrite: Bool = false,
+        atomicReplace: Bool = false,
+        credentialProvider: @escaping SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
+        operationTimeout: Duration?
+    ) async throws {
+        try await SMBOperationDeadline.run(timeout: operationTimeout) {
+            try await copy(
+                host: host,
+                port: port,
+                share: share,
+                fromPath: fromPath,
+                toPath: toPath,
+                overwrite: overwrite,
+                atomicReplace: atomicReplace,
+                credential: try await credentialProvider(),
+                makeTransport: makeTransport
+            )
+        }
+    }
+
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
     /// - Throws: ``SMBError/invalidRecursion(_:)`` when `toPath` is `fromPath` or inside it, and, with `overwrite`, when `toPath` is an
     ///   ancestor of `fromPath` that `fromPath` contains again (copying `a\b` into `a` while `a\b\b` exists), before anything is
     ///   written: that copy would overwrite source files before reading them (issue 250).
+    /// - Parameter operationTimeout: Deadline for connection, and the complete operation. See ``SMBOperationDeadline``.
     public static func copyDirectory(
         host: String,
         port: UInt16 = 445,
@@ -2238,24 +2520,27 @@ public enum SMBClient {
         perFileTimeout: Duration? = nil,
         credential: SMBCredential,
         timeout: Duration? = nil,
+        operationTimeout: Duration? = nil,
         makeTransport: (@Sendable () -> SMBTransport)? = nil,
         onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil
     ) async throws {
-        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "COPY") { session, treeId in
-            try SMBPath.validateDirectoryCopyTarget(fromPath: fromPath, toPath: toPath)
-            try await session.copyDirectory(
-                treeId: treeId,
-                fromPath: fromPath,
-                toPath: toPath,
-                overwrite: overwrite,
-                continueOnError: continueOnError,
-                skipExisting: skipExisting,
-                dryRun: dryRun,
-                include: include,
-                exclude: exclude,
-                perFileTimeout: perFileTimeout,
-                onAction: onAction
-            )
+        try await SMBOperationDeadline.run(timeout: operationTimeout) {
+            try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "COPY") { session, treeId in
+                try SMBPath.validateDirectoryCopyTarget(fromPath: fromPath, toPath: toPath)
+                try await session.copyDirectory(
+                    treeId: treeId,
+                    fromPath: fromPath,
+                    toPath: toPath,
+                    overwrite: overwrite,
+                    continueOnError: continueOnError,
+                    skipExisting: skipExisting,
+                    dryRun: dryRun,
+                    include: include,
+                    exclude: exclude,
+                    perFileTimeout: perFileTimeout,
+                    onAction: onAction
+                )
+            }
         }
     }
 
@@ -2297,6 +2582,50 @@ public enum SMBClient {
             makeTransport: makeTransport,
             onAction: onAction
         )
+    }
+
+    /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    /// - Throws: ``SMBError/invalidRecursion(_:)`` when `toPath` is `fromPath` or inside it, and, with `overwrite`, when `toPath` is an
+    ///   ancestor of `fromPath` that `fromPath` contains again (copying `a\b` into `a` while `a\b\b` exists), before anything is
+    ///   written: that copy would overwrite source files before reading them (issue 250).
+    /// - Parameter operationTimeout: Deadline for credential resolution, connection, and the complete operation. See ``SMBOperationDeadline``.
+    public static func copyDirectory(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        fromPath: String,
+        toPath: String,
+        overwrite: Bool = false,
+        continueOnError: Bool = false,
+        skipExisting: Bool = false,
+        dryRun: Bool = false,
+        include: [String] = [],
+        exclude: [String] = [],
+        perFileTimeout: Duration? = nil,
+        credentialProvider: @escaping SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
+        operationTimeout: Duration?,
+        onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil
+    ) async throws {
+        try await SMBOperationDeadline.run(timeout: operationTimeout) {
+            try await copyDirectory(
+                host: host,
+                port: port,
+                share: share,
+                fromPath: fromPath,
+                toPath: toPath,
+                overwrite: overwrite,
+                continueOnError: continueOnError,
+                skipExisting: skipExisting,
+                dryRun: dryRun,
+                include: include,
+                exclude: exclude,
+                perFileTimeout: perFileTimeout,
+                credential: try await credentialProvider(),
+                makeTransport: makeTransport,
+                onAction: onAction
+            )
+        }
     }
 
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
@@ -2448,6 +2777,7 @@ public enum SMBClient {
     ///   that the server follows is deleted as what it points to.
     ///   Without `recursive`, a directory that is not empty throws ``SMBError/directoryNotEmpty(status:operation:)`` and stays
     ///   as it was. A dry run without `recursive` sends nothing, so it reports such a directory as deleted.
+    /// - Parameter operationTimeout: Deadline for connection, and the complete operation. See ``SMBOperationDeadline``.
     public static func delete(
         host: String,
         port: UInt16 = 445,
@@ -2459,30 +2789,33 @@ public enum SMBClient {
         dryRun: Bool = false,
         credential: SMBCredential,
         timeout: Duration? = nil,
+        operationTimeout: Duration? = nil,
         makeTransport: (@Sendable () -> SMBTransport)? = nil,
         onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil
     ) async throws {
-        try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "DELETE") { session, treeId in
-            if recursive {
-                try await session.deleteRecursively(
-                    treeId: treeId,
-                    path: path,
-                    directory: directory,
-                    continueOnError: continueOnError,
-                    dryRun: dryRun,
-                    onAction: onAction
-                )
-                return
-            }
-            if dryRun {
-                if let onAction {
-                    await session.invokeSyncUserCallback(label: "recursive.onAction") {
-                        onAction(SMBRecursiveAction(kind: .delete, path: path, relativePath: ""))
-                    }
+        try await SMBOperationDeadline.run(timeout: operationTimeout) {
+            try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "DELETE") { session, treeId in
+                if recursive {
+                    try await session.deleteRecursively(
+                        treeId: treeId,
+                        path: path,
+                        directory: directory,
+                        continueOnError: continueOnError,
+                        dryRun: dryRun,
+                        onAction: onAction
+                    )
+                    return
                 }
-                return
+                if dryRun {
+                    if let onAction {
+                        await session.invokeSyncUserCallback(label: "recursive.onAction") {
+                            onAction(SMBRecursiveAction(kind: .delete, path: path, relativePath: ""))
+                        }
+                    }
+                    return
+                }
+                try await session.deleteNonRecursive(treeId: treeId, path: path, directory: directory)
             }
-            try await session.deleteNonRecursive(treeId: treeId, path: path, directory: directory)
         }
     }
 
@@ -2520,6 +2853,46 @@ public enum SMBClient {
             makeTransport: makeTransport,
             onAction: onAction
         )
+    }
+
+    /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    /// - Throws: ``SMBError/invalidRecursion(_:)`` when `recursive` is true and `path` names the share root (`""`, `/` or `\`), dry runs included.
+    ///   With `recursive` true, the server decides whether `path` is a file or a directory; `directory` only saves a round trip.
+    ///   A dry run opens `path` read-only to plan its contents, so it throws ``SMBError/notFound(status:operation:)`` for a missing
+    ///   path, and it can throw an open error such as ``SMBError/accessDenied(status:operation:)``. A symbolic link at `path`
+    ///   that the server follows is deleted as what it points to.
+    ///   Without `recursive`, a directory that is not empty throws ``SMBError/directoryNotEmpty(status:operation:)`` and stays
+    ///   as it was. A dry run without `recursive` sends nothing, so it reports such a directory as deleted.
+    /// - Parameter operationTimeout: Deadline for credential resolution, connection, and the complete operation. See ``SMBOperationDeadline``.
+    public static func delete(
+        host: String,
+        port: UInt16 = 445,
+        share: String,
+        path: String,
+        directory: Bool = false,
+        recursive: Bool = false,
+        continueOnError: Bool = false,
+        dryRun: Bool = false,
+        credentialProvider: @escaping SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
+        operationTimeout: Duration?,
+        onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil
+    ) async throws {
+        try await SMBOperationDeadline.run(timeout: operationTimeout) {
+            try await delete(
+                host: host,
+                port: port,
+                share: share,
+                path: path,
+                directory: directory,
+                recursive: recursive,
+                continueOnError: continueOnError,
+                dryRun: dryRun,
+                credential: try await credentialProvider(),
+                makeTransport: makeTransport,
+                onAction: onAction
+            )
+        }
     }
 
     @discardableResult

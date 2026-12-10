@@ -1,0 +1,190 @@
+import Foundation
+import XCTest
+@testable import SMBee
+
+/// Issue 189: a watch with `autoReconnect` waits between failed reconnects, stops at once when the reconnect itself is
+/// refused for a reason other than the connection, and stops waiting when the session is closed.
+final class SMBWatchReconnectBackoffTests: SMBeeTestCase, SMBeeTestHelpers {
+    func testRefusedReconnectsWaitLongerEachTimeUntilTheAttemptsRunOut() async throws {
+        let refusal = SMBTransportError.connectFailed(SMBConnectFailure(reason: .refused, attempts: [], detail: nil))
+        let transports = SMBContinuationTransportFactory(transports: (0..<3).map { _ in SMBConnectRefusingTransport(refusal) })
+        let sleeps = SMBRecordedSleeps()
+        let warnings = WarningRecorder()
+        let watch = try await startWatch(
+            transports: transports, sleeper: sleeps.sleep, warnings: warnings, maxReconnectAttempts: 3
+        )
+
+        do {
+            try await smbIssue102AwaitWithTimeout("watch gives up") { try await watch.task.value }
+            XCTFail("the watch should throw the last reconnect failure")
+        } catch SMBTransportError.connectFailed(let failure) {
+            XCTAssertEqual(failure.reason, .refused)
+        }
+        XCTAssertEqual(transports.makeCount, 3)
+        XCTAssertEqual(sleeps.durations, [.seconds(2), .seconds(4)])
+        XCTAssertEqual(warnings.warnings.map(\.reason), Array(repeating: "watch_reconnect_failed", count: 3))
+    }
+
+    func testARejectedLogonOnReconnectIsTriedOnce() async throws {
+        let rejections = try (0..<5).map { _ in
+            SMBValidateNegotiateScriptTransport(
+                inbound: try SMBTestWire.framed(Array(SMBIssue102WireFixtures.anonymousSessionResponses().prefix(2)) + [
+                    try smb2StatusResponse(status: SMB2Status.logonFailure, command: SMB2Commands.sessionSetup, messageId: 2, treeId: 0)
+                ]),
+                credential: .anonymous
+            )
+        }
+        let transports = SMBContinuationTransportFactory(transports: rejections)
+        let sleeps = SMBRecordedSleeps()
+        let warnings = WarningRecorder()
+        let watch = try await startWatch(transports: transports, sleeper: sleeps.sleep, warnings: warnings)
+
+        do {
+            try await smbIssue102AwaitWithTimeout("watch stops on the logon failure") { try await watch.task.value }
+            XCTFail("a rejected logon should propagate")
+        } catch let error as SMBError {
+            guard case .logonFailure = error else { return XCTFail("\(error)") }
+        }
+        XCTAssertEqual(transports.makeCount, 1)
+        XCTAssertEqual(sleeps.durations, [])
+        XCTAssertEqual(warnings.warnings.count, 1)
+        XCTAssertTrue(warnings.warnings.first?.message.contains("retryable=false") == true, "\(warnings.warnings)")
+    }
+
+    func testCloseDuringTheBackoffEndsTheWatch() async throws {
+        let refusal = SMBTransportError.connectFailed(SMBConnectFailure(reason: .refused, attempts: [], detail: nil))
+        let transports = SMBContinuationTransportFactory(transports: (0..<5).map { _ in SMBConnectRefusingTransport(refusal) })
+        let parked = SMBParkedSleep()
+        let watch = try await startWatch(transports: transports, sleeper: parked.sleep, warnings: WarningRecorder())
+
+        try await smbIssue102AwaitWithTimeout("backoff starts") { try await parked.waitUntilEntered() }
+        await watch.client.close()
+
+        try await smbIssue102AwaitWithTimeout("watch returns after close") { try await watch.task.value }
+        XCTAssertTrue(parked.wasCancelled)
+        XCTAssertEqual(transports.makeCount, 1)
+    }
+
+    func testTheBackoffDoublesFromTwoSecondsAndStopsAtThirty() {
+        XCTAssertEqual((1...7).map { SMBClientSession.reconnectBackoff(afterFailures: $0) }, [
+            .seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30), .seconds(30), .seconds(30)
+        ])
+    }
+
+    func testReconnectFailuresThatAreNotAboutTheConnectionAreNotRetried() {
+        XCTAssertFalse(SMBClientSession.isReconnectFailureRetryable(SMBError.logonFailure(status: 0, operation: "SESSION_SETUP")))
+        XCTAssertFalse(SMBClientSession.isReconnectFailureRetryable(SMBError.accessDenied(status: 0, operation: "TREE_CONNECT")))
+        XCTAssertFalse(SMBClientSession.isReconnectFailureRetryable(
+            SMBError.unsupported(status: SMB2Status.badNetworkName, operation: "TREE_CONNECT")
+        ))
+        XCTAssertTrue(SMBClientSession.isReconnectFailureRetryable(SMBTransportError.connectionClosed))
+        XCTAssertTrue(SMBClientSession.isReconnectFailureRetryable(SMBTransportError.invalidAddress))
+    }
+
+    private struct Watch {
+        let client: SMBClientSession
+        let task: Task<Void, Error>
+    }
+
+    /// Starts a watch on a session whose connection drops once the CHANGE_NOTIFY is sent, so the watch reconnects
+    /// through `transports`.
+    private func startWatch(
+        transports: SMBContinuationTransportFactory,
+        sleeper: @escaping @Sendable (Duration) async throws -> Void,
+        warnings: WarningRecorder,
+        maxReconnectAttempts: Int = 5
+    ) async throws -> Watch {
+        let transport = SMBContinuationWatchTransport()
+        let oldSession = SMBSession(
+            host: "server", port: 445, credential: .anonymous, transport: transport, initialCredits: 4,
+            warningHandler: warnings.record
+        )
+        let reconnectInfo = SMBClientSession.ReconnectInfo(
+            host: "server",
+            port: 445,
+            share: "share",
+            credentialProvider: { .anonymous },
+            makeTransport: { transports.makeTransport() },
+            requestTimeout: nil,
+            requestTimeoutSleeper: { try await Task.sleep(for: $0) },
+            securityPolicy: SMBSecurityPolicy(),
+            warningHandler: warnings.record
+        )
+        let client = SMBClientSession(
+            session: oldSession, treeId: 0x3344, reconnectInfo: reconnectInfo, reconnectBackoffSleeper: sleeper
+        )
+        let task = Task {
+            try await client.withChangeNotifications(
+                path: "dir", autoReconnect: true, maxReconnectAttempts: maxReconnectAttempts
+            ) { _ in }
+        }
+        try await smbIssue102AwaitWithTimeout("watch CREATE") { try await transport.waitForCommand(SMB2Commands.create) }
+        try transport.completeCreate()
+        try await smbIssue102AwaitWithTimeout("watch CHANGE_NOTIFY") {
+            try await transport.waitForCommand(SMB2Commands.changeNotify)
+        }
+        transport.failConnection()
+        return Watch(client: client, task: task)
+    }
+}
+
+/// A server that refuses the connection, as one restarting does.
+private final class SMBConnectRefusingTransport: SMBTransport, @unchecked Sendable {
+    private let error: Error
+
+    init(_ error: Error) {
+        self.error = error
+    }
+
+    func connect(host: String, port: UInt16) async throws {
+        throw error
+    }
+
+    func send(_ bytes: [UInt8]) async throws {
+        throw SMBTransportError.connectionClosed
+    }
+
+    func receive(maxLength: Int) async throws -> [UInt8] {
+        throw SMBTransportError.connectionClosed
+    }
+
+    func close() {}
+}
+
+private final class SMBRecordedSleeps: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [Duration] = []
+
+    var durations: [Duration] {
+        lock.withLock { storage }
+    }
+
+    @Sendable func sleep(_ duration: Duration) async throws {
+        lock.withLock { storage.append(duration) }
+    }
+}
+
+/// A backoff that waits until it is cancelled, and reports that it started and how it ended.
+private final class SMBParkedSleep: @unchecked Sendable {
+    private let lock = NSLock()
+    private let entered = SMBContinuationCountBarrier()
+    private var cancelled = false
+
+    var wasCancelled: Bool {
+        lock.withLock { cancelled }
+    }
+
+    func waitUntilEntered() async throws {
+        try await entered.waitForCount(1)
+    }
+
+    @Sendable func sleep(_ duration: Duration) async throws {
+        entered.signal()
+        do {
+            try await Task.sleep(for: .seconds(3600))
+        } catch {
+            lock.withLock { cancelled = true }
+            throw error
+        }
+    }
+}

@@ -296,7 +296,7 @@ struct Watch: AsyncParsableCommand, SMBCLIStopsOnInterrupt {
     @Flag(help: "Print newline-delimited JSON events")
     var json = false
 
-    @Flag(help: "Reconnect and resubscribe if the connection drops (emits an overflow after each reconnect)")
+    @Flag(help: "Reconnect and resubscribe if the connection drops (emits an overflow after each reconnect). A failed reconnect is tried again after 2s, 4s, 8s and 16s; a rejected logon or share ends the watch at once")
     var reconnect = false
 
     func run() async throws {

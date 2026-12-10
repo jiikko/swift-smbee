@@ -156,4 +156,7 @@ Following a DFS path reports `dfs_fallback_unexpected_status` when a referral re
 other than `STATUS_NOT_FOUND` or `STATUS_FS_DRIVER_REQUIRED`: the path is still treated as not in a DFS namespace, and the
 warning names the status so that the set of statuses that mean "not DFS" can be checked against more servers.
 
+A watch with `autoReconnect` reports `watch_reconnect_failed` for each reconnect that fails, with the attempt count and
+whether it is tried again; the last one is followed by the error the watch throws.
+
 `smbcli` prints each warning to stderr as a `Warning:` line.

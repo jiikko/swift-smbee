@@ -44,7 +44,25 @@
 
 ## 進捗
 
-- [ ] reconnect の側に寄せる設計
+- [x] backoff と「接続の断でない失敗は 1 回で投げる」(commit「fix(watch): 再接続の失敗の間に backoff を入れ、接続の断でない失敗は 1 回で投げる (issue 189)」)
+  - 置き場は watch の loop にした (reconnect の側ではない)。`reconnect(expectedGeneration:)` は同時に待つ呼び出しを 1 本の task に束ねるので、中で待つと束ねた全員が待つ。
+    呼ぶのは watch と `reconnectForTesting` だけで、再接続の入口を増やす予定も無い
+  - 間隔: 最初の再接続はすぐ、失敗のたびに 2s・4s・8s・16s・30s (上限)。指定しないときの 5 回で、待ちは合わせて 30 秒 (`SMBClientSession.reconnectBackoff(afterFailures:)`)。
+    サーバの再起動が 30 秒を超えると覆えない。時間の予算の引数は足していない (公開 API の追加。要るならユーザーに伺う)
+  - 再接続の失敗の分類は `isReconnectFailureRetryable` (191 の `isSMBConnectionLoss` とも watch の `isReconnectable` とも別の関数。判断 2)。
+    再試行するのは transportClosed・transportTimedOut・connectFailed・connectionLost・shareUnavailable・invalidAddress。認証・share が無い (`.notFound`)・
+    credential provider の失敗 (`.unclassified`) などは 1 回で投げる
+  - 判断 1 の前提: macOS の offline の getaddrinfo が `EAI_AGAIN` を返すかは今回も測っていない (Wi-Fi を切るとこの Mac の本物の接続を変える)。
+    そのため `.invalidAddress` は再試行する側に置いた (不明なら watch を長く生かす向き)。`EAI_AGAIN` だと測れたら 1 回で投げる側へ移せる (関数の doc に書いた)
+  - `.shareUnavailable` (STATUS_NETWORK_NAME_DELETED) の決定: 再接続の理由に数えたまま。share が消えていれば、再接続の TREE_CONNECT が BAD_NETWORK_NAME (`.notFound`) で失敗し、
+    1 回で投げる。`isReconnectable` のコメントを直した。`docs/smbcli-exit-codes.md` の「再接続を使い切ったら 4」を「最初の再接続で 4」に直した
+  - `close()` は backoff の待ち (`reconnectBackoffTasks`) を取り消す。待っている watch は close の後に返る (判断 3)
+  - 失敗した再接続ごとに `SMBWarning` の reason `watch_reconnect_failed` (試行の回数・再試行するか・error) を出す (187)。docs/api-stability.md と ErrorsAndCancellation.md の一覧に足した
+  - `smbcli watch --reconnect` の help に間隔と、認証・share の拒否ですぐ終わることを書いた
+  - テスト `SMBWatchReconnectBackoffTests` (5 本): 接続を断る fake で待ちが 2s・4s と入り 3 回で投げる、logon の拒否で 1 回だけ試す (warn も 1 回)、backoff の途中の close で watch が返る、
+    間隔の表、分類。変異: backoff を外すと「待ち」と「close」の 2 本が赤、判定を外すと logon の 1 本が赤、close で待ちを取り消さないと close の 1 本が赤 (hang guard の 3 秒で)。
+    3 回続けて緑。Linux の全体は 1253 本・0 failures、make lint 0 件、macOS の swift build は通った
+- [ ] 実サーバの再起動での確かめ: 再起動を起こす E2E は今も無い (done/046 の案のまま)。今回は Linux の E2E (smb302・smb311) で watch の既存の E2E が通ることだけを見た
 
 ## 判断 (2026-12-06)
 

@@ -47,7 +47,7 @@ test-cleanup 監査 (2026-12-05。forge Minimum+) が挙げた、消す・書き
 ## 関連
 
 - [214-chore-test-cleanup-audit-kept-tests-and-rejections.md](214-chore-test-cleanup-audit-kept-tests-and-rejections.md)
-- [199-test-sparse-e2e-assertion-holds-without-a-hole.md](done/199-test-sparse-e2e-assertion-holds-without-a-hole.md): 常に成り立つ assert の別の例 (E2E)
+- [199-test-sparse-e2e-assertion-holds-without-a-hole.md](199-test-sparse-e2e-assertion-holds-without-a-hole.md): 常に成り立つ assert の別の例 (E2E)
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 
@@ -55,11 +55,43 @@ test-cleanup 監査 (2026-12-05。forge Minimum+) が挙げた、消す・書き
 
 ## 進捗
 
-- [ ] 1: 変異 → 扱いの決定
-- [ ] 2: 変異 → 書き換え
-- [ ] 3: 変異 → 削除
-- [ ] 4: 変異 → 削除
-- [ ] 5: 並行に走ることを見るテストを足すかを決める → assert を外す
-- [ ] 6: command の列の assert を足す。ディレクトリ単位の skip と facade の skip のテストを足す
-- [ ] 7: 変異 → 残すか消すかを決める
+- [x] 1: 削除 (test: 重複・fake だけの検査を消し、interim の判定と copyDirectory の skip のテストを主張に合わせる)。テストと `BlockingReceiveTransport` を消した。
+  失うもの: fake の取り消しを fake 自身で見る自己検査。利用側の `SMBeeOperationTimeoutTests` が止まる形で捕まえる (m1)。赤ではなく watchdog の 120 秒の打ち切りになるので、壊れたときの知らせは遅い
+- [x] 2: 書き換え (同じ commit)。`testIsInterimIsTrueForAsyncPendingAndFalseForSyncFinal` に改名し、`isInterim` の 2 つの assert だけにした
+- [x] 3: 削除 (同じ commit)。失うカバレッジは無い (m3a・m3b は characterization のテストが赤)
+- [x] 4: 削除 (同じ commit)。失うカバレッジは無い (m4a〜m4c は characterization のテストが赤)
+- [x] 5: assert を外した (同じ commit)。並行に走ることを見る挙動のテストは足していない。
+  理由: refund の後片付けを並行に走らせる fake は、sender の loop が直列に要求を出すので、並行の度合いを回数で見る形が作れず重い。
+  失うもの: `startTransferRetirementEffectPumpIfNeeded` を固定の数の worker にする退行は、どのテストも捕まえない (残した 3 つの assert は task group の中の worker の数を見ない)。
+  再提起の条件: worker の数を変える変更が来たとき、または refund が直列に詰まる症状 (後片付けの待ちが要求の数に比例して伸びる) が測れたとき
+- [x] 6: 強めた。`testSessionCopyDirectorySkipExistingSkipsCollidingFile` に onAction (`mkdir dst`・`skip dst\exists.txt`) と送った command の列の assert を足し (同じ commit)、
+  ディレクトリ単位の skip の `testSessionCopyDirectorySkipExistingSkipsCollidingDestinationRoot` (同じ commit)、
+  facade の `testUploadDirectorySkipExistingReportsSkipForCollidingFileWithoutWriting` (test(transfer): uploadDirectory の skipExisting が…)、
+  `testDownloadDirectorySkipExistingKeepsExistingLocalFileWithoutReading` (test(transfer): downloadDirectory の skipExisting が…) を足した。
+  download のテストのために `TransportFactorySequence` に `whenExhausted` を足した (台本より多い接続で test の process ごと trap しないように)。
+  facade の uploadDirectory のディレクトリ単位の skip (`if skipExisting && !resume && !created`) はテストを足していない (残り。必要になったら同じ形で足せる)
+- [x] 7: 残す (下の表の m7c)
+### 変異の結果 (2026-12-10)
+
+Linux container (swift の公式 image) で、6 suite (`SMBTestTransportTests`・`SMBeeOperationTimeoutTests`・`SMBAsyncResponseTests`・`SMBeeWireCharacterizationTests`・`SMBCancellationCorrelationTests`・`SMBClientSessionTests`) を変異ごとに回した。baseline は 79 本・failures 0。変異は変異だけを当てる worktree で当て、1 本ごとに戻した。
+
+| 変異 | 赤になったテスト (候補のテスト以外) | 候補の扱い |
+|---|---|---|
+| m1: fake の `ReceiveState.cancel` の resume を外す | `SMBeeOperationTimeoutTests.testDisconnectInvalidatesTransportWhenTreeDisconnectResponseIsMissing` が止まり、hang の watchdog が 120 秒でプロセスを落とした (赤ではなく止まる形。8 本目で run が終わった) | 1: 共有の fake の取り消しは利用側が捕まえるので、自己検査は削除する。`BlockingReceiveTransport` も使うのがこの 1 本だけなので消す |
+| m2: `SMB2AsyncInterim.isInterim` を常に false | `SMBeeWireCharacterizationTests.testLiveRequestInterimThenFinalResumesOnceAtFinal`・`SMBAsyncResponseTests.testAsyncInterimThenMatchingAsyncFinalCompletes` ほか 8 本 | 2: 表のとおり `isInterim` の 2 つの assert に縮めて名前を合わせる |
+| m3a: async の CANCEL を sync の形で組む | `SMBeeWireCharacterizationTests.testCancelAfterInterimSendsAsyncCancel` | 3: 削除 |
+| m3b: async の CANCEL の MessageId を 1 ずらす | 同上 | (3 と同じ) |
+| m4a: sync の CANCEL の TreeId を 1 にする | `SMBeeWireCharacterizationTests.testCancelAfterSendBeforeInterimSendsSyncCancel`・`SMBAsyncResponseTests.testCancelBeforeInterimDrainsTombstoneWithAsyncFinal` | 4: 削除 |
+| m4b: sync の CANCEL に AsyncId を付ける | 同上 | (4 と同じ) |
+| m4c: sync の CANCEL の MessageId を 1 ずらす | `testCancelAfterSendBeforeInterimSendsSyncCancel` ほか 6 本 | (4 と同じ) |
+| m7a: prefixRead の終わりの判定を `remaining` との比較に替える | `SMBClientSessionTests.testClientSessionReadPrefixStopsAfterShortSuccessAndReturnsOnEOF` だけ (候補の 7 は緑) | — |
+| m7b: その break を消す | `…AndReturnsOnEOF`・`testClientSessionPrefixStreamStopsAfterShortSuccess`・`testClientSessionPrefixStreamAcceptsExactlyThePrefixLimit` と候補の 7 | — |
+| m6a: copyDirectory の宛先の root の `catch SMBError.nameCollision where skipExisting` を外す | 足した `testSessionCopyDirectorySkipExistingSkipsCollidingDestinationRoot` だけ | 6 |
+| m6b: copyDirectory のファイル単位の skip で `.skip` を知らせない | `testSessionCopyDirectorySkipExistingSkipsCollidingFile` (足した onAction の assert) だけ | 6 |
+| m6c: facade の uploadDirectory の `catch SMBError.nameCollision where skipExisting && !resume` を外す | 足した `testUploadDirectorySkipExistingReportsSkipForCollidingFileWithoutWriting` だけ | 6 |
+| m6d: facade の downloadDirectory のローカルにあるときの skip の条件を常に偽にする | 足した `testDownloadDirectorySkipExistingKeepsExistingLocalFileWithoutReading` だけ (`connectionLost(READ)`) | 6 |
+| m7c: short read で止まるのを「最後の chunk のときだけ」にする (`&& remaining < requestedLength`) | `testClientSessionPrefixStreamStopsAfterShortSuccess`・`…AcceptsExactlyThePrefixLimit` と候補の 7。`readPrefix` の入口では 7 だけが赤 (`…AndReturnsOnEOF` は緑) | 7: 残す。`prefixRead` の loop は stream の入口と共有だが、全体を貯める入口 `readPrefix` で maxLength が 1 回の READ より大きいまま short read が返る形を見るのは 7 だけ (公開の入口ごとの境界は重複と読まない) |
+
+m6a〜m6d は suite を `SMBSessionCopyTests` か `SMBDirectoryTransferTests` に絞って回した。編集の後、対象の 5 suite (`SMBTestTransportTests`・`SMBAsyncResponseTests`・`SMBCancellationCorrelationTests`・`SMBWritePipelineTests`・`SMBSessionCopyTests`) は 67 本・failures 0、`SMBDirectoryTransferTests` は 14 本・failures 0。
+
 - 2026-12-06: 199 は done (sparse の E2E が穴の位置まで確かめる)。この issue の残りは継続

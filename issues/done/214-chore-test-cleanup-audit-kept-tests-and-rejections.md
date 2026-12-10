@@ -11,7 +11,7 @@ test-cleanup 監査 (2026-12-05。forge Minimum+。swift-language-expert・archi
 
 | 統合の出力 | 行き先 |
 |---|---|
-| medium-1 (`@testable` の互換テスト)・割れた点 2 (構造で閉じるか) | [212](done/212-test-source-compatibility-tests-use-testable-import-and-miss-public-demotion.md) |
+| medium-1 (`@testable` の互換テスト)・割れた点 2 (構造で閉じるか) | [212](212-test-source-compatibility-tests-use-testable-import-and-miss-public-demotion.md) |
 | low-1〜6 (消す・書き換える・強める候補)・割れた点 1 (fake のテストの扱い)・外した候補 1 (反証レビューで理由が崩れ、213 の 7 に移した) | [213](213-test-cleanup-candidates-fake-only-duplicate-and-weak-oracle-tests.md) |
 | low-7・low-8 | この issue の記録 1・2 |
 | low-9 (既存の issue と重なる) | この issue の記録 3 |
@@ -30,18 +30,18 @@ test-cleanup 監査 (2026-12-05。forge Minimum+。swift-language-expert・archi
 
 - 該当: `SMBUnsentRequestActivationTests` の `testSourceShape*` 7 本 (統合の出力は 6 本と書いたが、`func testSourceShape` は 7 件)、`SMBCleanupPreparationTests.testSourceShapeOperationLifecycleWritesStayInsideTransition` ほか
 - 残す理由: 挙動のテストからは見えない書き方 (遷移の関数の外で状態を書かない、など) を固定している。挙動のテストと重なる `contains` もあるが、初期値と同じ値を書く行のように挙動から見えないものがある
-- 未決の論点 (起票しない): (a) 守りたい不変条件を、フィールドを `private(set)` にする・遷移の関数だけが組み立てられる型にする形でコンパイラに守らせる案。[121](121-refactor-smbsession-state-collaborators.md) の作業で改名のたびに文字列を直す手間を前提にするか、可視性で守る案を先にするかは、121 に着手するときに決める (b) brace の深さを数えるループが `SMBUnsentRequestActivationTests` に 2 回書かれている。3 つ目を足すなら共通の helper に寄せる (c) コメントや文字列そのものを assert する形は増やさない (213 の 5)
+- 未決の論点 (起票しない): (a) 守りたい不変条件を、フィールドを `private(set)` にする・遷移の関数だけが組み立てられる型にする形でコンパイラに守らせる案。[121](../121-refactor-smbsession-state-collaborators.md) の作業で改名のたびに文字列を直す手間を前提にするか、可視性で守る案を先にするかは、121 に着手するときに決める (b) brace の深さを数えるループが `SMBUnsentRequestActivationTests` に 2 回書かれている。3 つ目を足すなら共通の helper に寄せる (c) コメントや文字列そのものを assert する形は増やさない (213 の 5)
 
 ### 3. 既存の issue と重なる候補 (本番が呼ばない経路だけを通るテスト)
 
 3 体とも新しい発見に数えず、同じ番号に行き着いた。該当のテストは、各 issue を直すときに、本番の式を壊す変異を当てて残るテストが赤になることを見てから消す。
 
-- [135](135-cleanup-unsent-request-record-actor-used-only-by-tests.md) (`SMBUnsentRequestRecord`)
-- [143](143-test-credit-payload-capacity-rule-copied-test-only-helper.md) (`creditWindowChunkSize`)
-- [152](152-refactor-facade-lease-procedure-assembled-by-callers.md) (`bestEffortTreeDisconnect`)
-- [182](182-test-receive-dispatch-tests-bypass-production-frame-path.md) (`dispatchReceivedPacket`)
-- [185](185-cleanup-test-only-copies-of-production-formulas.md) (`nextWriteRange`・`ntProofStr`・`balanceAfterSending`)
-- [186](186-chore-dead-code-audit-low-findings-and-rejections.md) (記録 3・5・6・7・8・9)・121
+- [135](../135-cleanup-unsent-request-record-actor-used-only-by-tests.md) (`SMBUnsentRequestRecord`)
+- [143](../143-test-credit-payload-capacity-rule-copied-test-only-helper.md) (`creditWindowChunkSize`)
+- [152](../152-refactor-facade-lease-procedure-assembled-by-callers.md) (`bestEffortTreeDisconnect`)
+- [182](../182-test-receive-dispatch-tests-bypass-production-frame-path.md) (`dispatchReceivedPacket`)
+- [185](../185-cleanup-test-only-copies-of-production-formulas.md) (`nextWriteRange`・`ntProofStr`・`balanceAfterSending`)
+- [186](../186-chore-dead-code-audit-low-findings-and-rejections.md) (記録 3・5・6・7・8・9)・121
 
 統合の出力は 181 と 184 も挙げていたが、どちらの本文にも該当のシンボルは出てこないので外した (grep で 0 件)。186 の記録 11 に「本番が使わない写しをテストが検査する形を落とす検査」の案があり、下の「外した提案」と 213 を直すときに一緒に読む。
 
@@ -57,6 +57,8 @@ test-cleanup 監査 (2026-12-05。forge Minimum+。swift-language-expert・archi
 | encode と decode の往復だけの codec のテスト (`SMB2Header`・SecurityDescriptor ほか) | 対称な誤りは、固定のバイト列の fixture のテストと E2E が別に見ている | 固定のバイト列のテストが無い codec を示す |
 
 「残す理由」は 3 体の読み合わせで、変異は当てていない。監査が残すとした `testClientSessionReadPrefixStopsAfterShortSuccessWhenMaxLengthExceedsFile` は、反証レビューで理由が崩れたので 213 の 7 に移した。
+213 で変異を当てた結果 (2026-12-10)、このテストは別の理由で残した: short read で止まるのを最後の chunk のときだけにする変異 (213 の m7c) で、全体を貯める入口 `readPrefix` で赤になるのはこのテストだけだった。
+監査の挙げた壊し方 (終わりの判定を `remaining` との比較に替える) では緑のままなので、再提起するなら m7c を当てて、ほかのテストが赤になることを示す。
 
 ## 外した提案
 
@@ -75,3 +77,4 @@ P1 1 件を反映した: 残すとした ReadPrefix のテストの理由が崩�
 
 - [x] 記録 (2026-12-05)
 - 2026-12-10: 212 で解消 (`SMBeeSourceCompatibilityTests` を `import SMBee` にし、契約のテストの `@testable` を lint で止めた)
+- 2026-12-10: 213 で解消 (候補 1〜7 を変異で確かめて扱いを決めた。上の表の外した提案「検査するテストが 1 本だけの fake を挙げる検査」は、該当が 213 の 1 だけのまま (再提起の条件は変わらない))

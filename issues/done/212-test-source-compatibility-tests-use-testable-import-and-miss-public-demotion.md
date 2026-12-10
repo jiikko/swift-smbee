@@ -43,7 +43,7 @@ test-cleanup 監査 (2026-12-05。forge Minimum+) の発見。3 体が一致し�
 ## 関連
 
 - `docs/api-stability.md`: 公開 API の互換の方針
-- [214-chore-test-cleanup-audit-kept-tests-and-rejections.md](../214-chore-test-cleanup-audit-kept-tests-and-rejections.md): `SMBeeDocumentationExamplesTests` の例が docs と照合されていない件の記録
+- [214-chore-test-cleanup-audit-kept-tests-and-rejections.md](214-chore-test-cleanup-audit-kept-tests-and-rejections.md): `SMBeeDocumentationExamplesTests` の例が docs と照合されていない件の記録
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 

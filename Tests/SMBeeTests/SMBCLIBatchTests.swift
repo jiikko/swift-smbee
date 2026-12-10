@@ -395,10 +395,16 @@ final class SMBCLIBatchTests: SMBeeTestCase {
         XCTAssertTrue(cmd.query)
         XCTAssertTrue(cmd.json)
 
-        // zero-offset without length is a usage error (surfaced in run()); no action at all too.
-        let noAction = try Sparse.parse(["smb://user@host/share/f"])
-        XCTAssertFalse(noAction.setSparse)
-        XCTAssertNil(noAction.zeroOffset)
+        XCTAssertNoThrow(try Sparse.parse(["smb://user@host/share/f", "--query"]))
+        for arguments in [
+            [],
+            ["--zero-offset", "0"],
+            ["--length", "1"],
+            ["--query", "--zero-offset", "0"],
+            ["--query", "--length", "1"]
+        ] {
+            XCTAssertThrowsError(try Sparse.parse(["smb://user@host/share/f"] + arguments), "\(arguments)")
+        }
     }
 
     func testRecursiveActionLineFormats() throws {

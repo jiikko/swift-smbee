@@ -641,14 +641,18 @@ struct Sparse: AsyncParsableCommand {
     @OptionGroup
     var debug: DebugOptions
 
-    func run() async throws {
-        debug.apply()
-        if (zeroOffset == nil) != (length == nil), !query {
+    func validate() throws {
+        try validateSMBURLs(smbURLArguments)
+        if (zeroOffset == nil) != (length == nil) {
             throw ValidationError("--zero-offset and --length must be used together")
         }
         guard setSparse || zeroOffset != nil || query else {
             throw ValidationError("sparse requires --set-sparse, --zero-offset/--length, or --query")
         }
+    }
+
+    func run() async throws {
+        debug.apply()
         let (endpoint, credential) = try makeReadEndpointAndCredential(url: url, auth: auth)
         try await transport.withOperationDeadline {
             let session = try await SMBee.connect(
@@ -875,7 +879,7 @@ struct SetACL: AsyncParsableCommand {
     @Option(name: .long, help: "Set group SID (S-1-...). Requires WRITE_OWNER access.")
     var group: String?
 
-    @Flag(help: "Allow empty or deny-only DACLs")
+    @Flag(help: "Allow a DACL that only denies")
     var force = false
 
     @Flag(help: "Output a JSON success object")

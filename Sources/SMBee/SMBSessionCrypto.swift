@@ -135,7 +135,8 @@ enum SMBVerifiedResponseProtection: Equatable {
 
 /// The signing and encryption state of one SMBSession (issue 121). SMBSession mutates it in place
 /// through its stored property; copying it out and writing it back would let two requests take the
-/// same transform nonce.
+/// same transform nonce. For the same reason, if it becomes a class or an actor, `seal` must read and advance the
+/// nonce with no `await` between them.
 struct SMBSessionSecurityContext {
     private var signingKey: [UInt8]?
 #if canImport(CryptoExtras) && !canImport(CommonCrypto)

@@ -51,6 +51,28 @@ P1 は無し。P2 2 件を反映した: download の側の DocC にも同じ文�
 
 - [x] CLI の検査と help (2026-12-09): `get`・`put` の `validate()` が、`--resume` と、置き換えを断る指定 (`--no-overwrite`・`--no-replace`) の組を断る (`validateResumeKeepsReplacement`。`-r` の有無を問わない。exit 2)。`--resume --skip-existing` は断らない (DocC と 226 の help のとおり `--resume` が先に効く。サイズの違うファイルを置き換えることは `--resume` の help に書いた)。`get` の `--resume` の help を、1 ファイルは続きから・`-r` はサイズで飛ばして違えば取り直す、に書き直した。`put` の help の「--no-replace の指定に関わらず置き換える」と `--replace` の help の「--resume が先に効く」を、断る形に合わせて直した
   - テスト: `SMBCLIHelperTests.testGetAndPutRefuseResumeWithADestinationTheUserAskedToKeep` (get・put × 断る 4 組・通す 5 組)。get の `validate()` から呼び出しを外す変異で get の 4 行が赤、戻すと緑 (Linux container)
-- [ ] ライブラリで断るかの決定 (ユーザー判断)
+- [ ] ライブラリで断るかの決定 (ユーザー判断。2026-12-11 の推奨は反証で崩れたので、ユーザーに伺う。下の「ライブラリの判断の反証」)
+
+### ライブラリの判断の反証 (2026-12-11、opus の read-only サブエージェント 1 体)
+
+出した推奨: `overwrite` と `resume` を取るライブラリの全部の入口 (29 関数。行き着く先は `downloadCore`・`downloadDirectoryRecursive`・`uploadDirectoryRecursive`・`SMBClientSession.upload` の 4 つ) で、
+`resume && !overwrite` を `SMBCodecError.invalidValue` で断る。どの入口も省略時は `overwrite: true`・`resume: false` なので、壊れるのは組を明示した呼び出しだけ (Sources には無く、テストに 8 か所)。
+
+崩れた点:
+- 1 ファイルの upload (`SMBClientSession.upload`) では、この組は安全で意味がある。resume は remote の先頭を全部照合してから続きを書き、無いファイルは FILE_CREATE (上書きしない) で作るので、
+  「自分の書きかけだけを続け、ほかのものは壊さない」の意味になる。E2E とテストはこの組を普通の形として使っている (`SMBeeE2ETests` の resume の upload・`SMBClientSessionTests.testClientSessionStreamingUploadResumeWritesFromRemoteSize`・`SMBReadPipelineTests`)。断ると今より悪い
+- 1 ファイルの download (`downloadCore`) も切り詰めはしない。先頭 64KiB が一致したら続きを足すだけで、残る危険は「先頭 64KiB が同じ無関係のファイルに remote の後ろが付く」(元の byte は消えない)。
+  これは `overwrite: true` でも起きるので、断っても防げない
+- 中身を壊す罠は再帰の 2 つだけ: サイズが違うと切り詰めて上書きする (`downloadDirectoryRecursive` の `overwrite: resume ? true : overwrite`、upload は同じ式と `atomicReplace: resume`)
+- 推奨の書き方の誤り (P1 相当): 断った後に `resume ? true : overwrite` を「`true` にできる」と書いたが、正しくは `overwrite` と等しくなる。`true` にすると `overwrite: false, resume: false` の再帰の転送が上書きする
+- 公開の `downloadDirectory` で断ると、`atomic: true, resume: true, overwrite: false` (今は `resume` を無視して `overwrite: false` で入れる) が新たに失敗する。断るなら atomic の正規化の後
+- dryRun はこの組で今は計画を出す。断ると失敗に変わり、Breaking changes の行が要る
+
+崩せなかったもの: Sources に組を渡す呼び出しは無い (smbcli は `get`・`put` の `validate()` が既に断る。mget・mput・sync・cp は resume を渡さない)、入口の漏れは無い (29 関数とも上の 4 つに行き着く)。
+
+ユーザーに伺う選択肢 (どれも CLI の今の断りは残す):
+1. 再帰の 2 つだけで断る (atomic の正規化の後)。1 ファイルの入口は今のまま
+2. 再帰の 2 つで `overwrite` を守る (`resume ? true :` を外す)。サイズの違うファイルは `overwrite: false` なら失敗、`skipExisting` なら飛ばす。新しい error は足さない
+3. 断らない。今の挙動を組み合わせの表のテストで固定し、DocC はそのまま
 - [ ] 組み合わせの表のテスト
 - 2026-12-06: 226 は done (CLI の `get`・`put`・`cp`・`mv` に `--replace` / `--no-replace`、ライブラリの rename は `overwrite:`)。`--resume` が `--no-replace` より先に効く組み合わせの扱いはこの issue で継続

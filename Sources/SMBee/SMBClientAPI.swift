@@ -80,7 +80,14 @@ public enum SMBClient {
         _ makeTransport: (@Sendable () -> SMBTransport)?,
         timeout: Duration?
     ) -> @Sendable () -> SMBTransport {
-        makeTransport ?? SMBTransportTestOverride.factory ?? { POSIXSocketTransport(timeout: timeout) }
+        makeTransport ?? { makeDefaultTransport(timeout: timeout) }
+    }
+
+    /// The transport used when the caller passes no `makeTransport`. Every default makes its transport here, so a change
+    /// of transport (or of how tests replace it) is made once.
+    @usableFromInline
+    static func makeDefaultTransport(timeout: Duration? = nil) -> SMBTransport {
+        SMBTransportTestOverride.factory?() ?? POSIXSocketTransport(timeout: timeout)
     }
 
     private static func withSession<T>(
@@ -288,7 +295,7 @@ public enum SMBClient {
         host: String,
         port: UInt16 = 445,
         credentialProvider: SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() }
     ) async throws -> [SMBShareInfo] {
         try await listShares(
             host: host,
@@ -353,7 +360,7 @@ public enum SMBClient {
         port: UInt16 = 445,
         share: String,
         credentialProvider: SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() }
     ) async throws {
         try await echo(
             host: host,
@@ -495,7 +502,7 @@ public enum SMBClient {
         port: UInt16 = 445,
         credentialProvider: SMBCredentialProvider,
         path: String,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() }
     ) async throws -> SMBDfsReferralResult {
         try await dfsReferral(
             host: host,
@@ -544,7 +551,7 @@ public enum SMBClient {
         share: String,
         path: String = "",
         credentialProvider: SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() }
     ) async throws -> [SMBDirectoryEntry] {
         try await list(
             host: host,
@@ -587,7 +594,7 @@ public enum SMBClient {
         share: String,
         path: String = "",
         credentialProvider: SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() },
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
         onEntry: @escaping @Sendable (SMBDirectoryEntry) async throws -> Void
     ) async throws {
         try await withDirectoryStream(
@@ -635,7 +642,7 @@ public enum SMBClient {
         filter: SMBChangeNotifyFilter = .default,
         watchTree: Bool = false,
         credentialProvider: SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() },
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
         onChange: @escaping @Sendable (SMBChangeNotifyEvent) async throws -> Void
     ) async throws {
         try await withChangeNotifications(
@@ -786,7 +793,7 @@ public enum SMBClient {
         port: UInt16 = 445,
         share: String,
         credentialProvider: SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() }
     ) async throws -> SMBVolumeInfo {
         try await volumeInfo(
             host: host,
@@ -803,7 +810,7 @@ public enum SMBClient {
         share: String,
         path: String,
         credentialProvider: SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() }
     ) async throws -> SMBFileStat {
         try await stat(
             host: host,
@@ -821,7 +828,7 @@ public enum SMBClient {
         share: String,
         path: String,
         credentialProvider: SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() }
     ) async throws -> SMBReparsePoint {
         try await readlink(
             host: host,
@@ -840,7 +847,7 @@ public enum SMBClient {
         path: String,
         credentialProvider: SMBCredentialProvider,
         timeout: Duration? = nil,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() }
     ) async throws -> SMBSecurityInfo {
         try await securityInfo(
             host: host,
@@ -862,7 +869,7 @@ public enum SMBClient {
         force: Bool = false,
         credentialProvider: SMBCredentialProvider,
         timeout: Duration? = nil,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() }
     ) async throws {
         try await setSecurityInfo(
             host: host,
@@ -949,7 +956,7 @@ public enum SMBClient {
         path: String,
         range: SMBReadRange? = nil,
         credentialProvider: SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() }
     ) async throws -> [UInt8] {
         try await read(
             host: host,
@@ -1049,7 +1056,7 @@ public enum SMBClient {
         path: String,
         range: SMBReadRange? = nil,
         credentialProvider: SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() },
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
         onChunk: @escaping @Sendable ([UInt8]) async throws -> Void
     ) async throws {
         try await withReadStream(
@@ -1074,7 +1081,7 @@ public enum SMBClient {
         range: SMBReadRange? = nil,
         credentialProvider: @escaping SMBCredentialProvider,
         operationTimeout: Duration?,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() },
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
         onChunk: @escaping @Sendable ([UInt8]) async throws -> Void
     ) async throws {
         let progress = SMBReadStreamProgress()
@@ -1265,7 +1272,7 @@ public enum SMBClient {
         overwrite: Bool = true,
         resume: Bool = false,
         credentialProvider: SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() }
     ) async throws {
         try await download(
             host: host,
@@ -1292,7 +1299,7 @@ public enum SMBClient {
         resume: Bool = false,
         credentialProvider: @escaping SMBCredentialProvider,
         operationTimeout: Duration?,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() }
     ) async throws {
         try await SMBOperationDeadline.run(timeout: operationTimeout) {
             try await downloadCore(
@@ -1620,7 +1627,7 @@ public enum SMBClient {
         exclude: [String] = [],
         perFileTimeout: Duration? = nil,
         credentialProvider: SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() },
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
         onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
@@ -1746,7 +1753,7 @@ public enum SMBClient {
         share: String,
         path: String,
         credentialProvider: SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() }
     ) async throws {
         try await makeDirectory(
             host: host,
@@ -1819,7 +1826,7 @@ public enum SMBClient {
         resume: Bool = false,
         atomicReplace: Bool = false,
         credentialProvider: SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() },
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
         try await upload(
@@ -1846,7 +1853,7 @@ public enum SMBClient {
         overwrite: Bool = true,
         atomicReplace: Bool = false,
         credentialProvider: SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() }
     ) async throws {
         try await upload(
             host: host,
@@ -2099,7 +2106,7 @@ public enum SMBClient {
         exclude: [String] = [],
         perFileTimeout: Duration? = nil,
         credentialProvider: SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() },
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
         onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
@@ -2167,7 +2174,7 @@ public enum SMBClient {
         resume: Bool = false,
         atomicReplace: Bool = false,
         credentialProvider: SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() },
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
         try await upload(
@@ -2216,7 +2223,7 @@ public enum SMBClient {
         overwrite: Bool = false,
         atomicReplace: Bool = false,
         credentialProvider: SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() }
     ) async throws {
         try await copy(
             host: host,
@@ -2290,7 +2297,7 @@ public enum SMBClient {
         exclude: [String] = [],
         perFileTimeout: Duration? = nil,
         credentialProvider: SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() },
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
         onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil
     ) async throws {
         try await copyDirectory(
@@ -2339,7 +2346,7 @@ public enum SMBClient {
         update: SMBFileMetadataUpdate,
         directory: Bool = false,
         credentialProvider: SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() }
     ) async throws {
         try await updateMetadata(
             host: host,
@@ -2384,7 +2391,7 @@ public enum SMBClient {
         toPath: String,
         overwrite: Bool = false,
         credentialProvider: SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() }
     ) async throws {
         try await rename(
             host: host,
@@ -2440,7 +2447,7 @@ public enum SMBClient {
         toPath: String,
         replaceIfExists: Bool,
         credentialProvider: SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() }
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() }
     ) async throws {
         try await rename(
             host: host,
@@ -2519,7 +2526,7 @@ public enum SMBClient {
         continueOnError: Bool = false,
         dryRun: Bool = false,
         credentialProvider: SMBCredentialProvider,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBTransportTestOverride.factory?() ?? POSIXSocketTransport() },
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
         onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil
     ) async throws {
         try await delete(

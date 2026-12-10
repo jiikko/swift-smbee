@@ -45,6 +45,14 @@
 
 ## 進捗
 
-- [ ] 1 つの関数へ寄せる
-- [ ] SMBProbe のテスト
+- [x] 1 つの関数へ寄せる (2026-12-11、commit「refactor: makeTransport を渡さないときの transport を SMBClient.makeDefaultTransport の 1 か所で作る (issue 127)」)
+  - `@usableFromInline static func makeDefaultTransport(timeout:)` を `SMBClientAPI.swift` に置き、default 引数の closure 28 か所
+    (起票時の 27 から 1 つ増えていた)・`resolvedTransportFactory`・`SMBProbe.probe` がこれを呼ぶ。差し替え口 (`SMBTransportTestOverride.factory`) を読むのもここだけ。
+    `resolvedTransportFactory` は差し替え口を transport を作る時点で読むようになった (前は factory を決める時点)。テストは差し替え口を呼び出しの前に入れて後で外すので、結果は同じ
+  - 引数の型と default の有無は変えていない (docs/api-stability.md の overload の契約)
+- [x] SMBProbe のテスト (`SMBConnectFailureTests.testProbeWithoutMakeTransportUsesTheSameDefaultTransportAsTheClient`)
+  - 変異 (Linux で red): `makeDefaultTransport` が差し替え口を見ない → 90 本 / `probe` の default を `{ POSIXSocketTransport() }` に戻す → 1 本 /
+    `resolvedTransportFactory` が timeout を渡さない → 2 本 (`testSMBeeListSharesPassesTimeoutToDefaultTransport` ほか)。Linux の全体は 1235 本・0 failures
+- [ ] 方針 5: `timeout:` を持たない `credentialProvider:` の overload (default 引数の closure の 28 か所) に socket の上限を渡すか。
+  決めていない。渡すなら公開の引数を足す変更になる (docs/api-stability.md と照らす)。transport を作る場所は 1 か所になったので、決めた後の変更は `makeDefaultTransport` の呼び出しだけで済む
 - 2026-12-05 124 は done。124 は request の上限だけを扱い、`credentialProvider:` の one-shot に socket の上限をどう渡すか (方針 5) は決めていない。この issue は継続

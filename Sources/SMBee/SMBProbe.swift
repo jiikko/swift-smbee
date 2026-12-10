@@ -4,7 +4,7 @@ public enum SMBProbe {
     public static func probe(
         host: String,
         port: UInt16 = 445,
-        makeTransport: @Sendable () -> SMBTransport = { POSIXSocketTransport() }
+        makeTransport: @Sendable () -> SMBTransport = { SMBClient.makeDefaultTransport() }
     ) async throws -> SMBProbeResult {
         var retryConnectionLoss = true
         while true {

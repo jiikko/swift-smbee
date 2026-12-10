@@ -542,6 +542,22 @@ final class SMBConnectFailureTests: SMBeeTestCase {
         XCTAssertEqual(transports.value, 1)
     }
 
+    func testProbeWithoutMakeTransportUsesTheSameDefaultTransportAsTheClient() async throws {
+        let transports = LockedCounter()
+        SMBTransportTestOverride.factory = {
+            transports.increment()
+            return FailingConnectTransport(failure: SMBTransportError.timedOut)
+        }
+        defer { SMBTransportTestOverride.factory = nil }
+        do {
+            _ = try await SMBProbe.probe(host: "server")
+            XCTFail("probe unexpectedly succeeded")
+        } catch SMBTransportError.connectFailed(let failure) {
+            XCTAssertEqual(failure.reason, .timedOut)
+        }
+        XCTAssertEqual(transports.value, 1)
+    }
+
     func testDescriptionNamesTheReasonAndTheFailedCalls() {
         let failure = SMBConnectFailure(
             reason: .refused,

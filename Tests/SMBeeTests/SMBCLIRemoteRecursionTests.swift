@@ -16,9 +16,16 @@ final class SMBCLIRemoteRecursionTests: SMBeeTestCase, SMBeeTestHelpers {
                     SMBTestWire.makeDirectoryEntry(
                         name: "linked-directory",
                         isDirectory: true,
-                        nextOffset: 0,
+                        nextOffset: 160,
                         attributes: SMBFileAttributes.directory | SMBFileAttributes.reparsePoint
-                    )
+                    ),
+                    SMBTestWire.makeDirectoryEntry(
+                        name: "linked-file.txt",
+                        isDirectory: false,
+                        nextOffset: 160,
+                        attributes: SMBFileAttributes.reparsePoint
+                    ),
+                    SMBTestWire.makeDirectoryEntry(name: "plain.txt", isDirectory: false, nextOffset: 0)
                 ],
                 messageId: 5,
                 treeId: Self.treeId
@@ -31,7 +38,7 @@ final class SMBCLIRemoteRecursionTests: SMBeeTestCase, SMBeeTestHelpers {
         let files = try await awaitWithTimeout(seconds: 10, "mget -r over a reparse point") {
             try await remoteRecursiveBatchGlobEntries(session: session, rootPath: "remote", include: "*", exclude: [])
         }
-        XCTAssertEqual(files.map(\.relativePath), [])
+        XCTAssertEqual(files.map(\.relativePath), ["plain.txt"])
         let creates = try unframed(transport.outbound).filter { try SMB2Header.decode($0).command == SMB2Commands.create }
         XCTAssertEqual(creates.count, 1, "the walk opened the reparse point")
     }

@@ -41,6 +41,13 @@ final class SMBClientSessionUploadReconnectTests: SMBeeTestCase, SMBeeTestHelper
         XCTAssertEqual(transports.makeCount, 2)
         let afterTreeConnect = try unframed(second.outbound).map { try SMB2Header.decode($0) }.filter { $0.messageId >= 4 }
         XCTAssertEqual(afterTreeConnect.map(\.command), [SMB2Commands.create, SMB2Commands.close], "the temporary file was not deleted")
+        let create = try XCTUnwrap(try unframed(second.outbound).first { try SMB2Header.decode($0).command == SMB2Commands.create })
+        XCTAssertTrue(Self.contains(create, Array(".smbee-".utf16.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] })), "the delete did not name the temporary file")
         await session.close()
+    }
+
+    private static func contains(_ packet: [UInt8], _ needle: [UInt8]) -> Bool {
+        guard needle.count <= packet.count else { return false }
+        return (0...(packet.count - needle.count)).contains { Array(packet[$0..<($0 + needle.count)]) == needle }
     }
 }

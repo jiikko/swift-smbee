@@ -1417,13 +1417,13 @@ public actor SMBClientSession {
     /// connection is closed, and the temporary file of an atomic upload (deleted by path, and named uniquely) is deleted on
     /// the current connection instead, as it was before the upload kept its connection (issue 132).
     private func abandonUpload(_ target: SMBUploadTarget, openedOn session: SMBSession, treeId: UInt32) async {
-        let current = self.session
+        let (current, currentTreeId) = (self.session, self.treeId)
         guard current !== session, target.temporaryPath != nil, !isClosed else {
             await session.abandonUploadTarget(treeId: treeId, target)
             return
         }
         await session.abandonUploadTarget(treeId: treeId, target, deletingTemporary: false)
-        await current.deleteAbandonedUploadTemporary(treeId: self.treeId, target)
+        await current.deleteAbandonedUploadTemporary(treeId: currentTreeId, target)
     }
 
     /// Opens the resume target and reads how much of it is already there, from the CREATE response (issue 202).

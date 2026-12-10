@@ -2,7 +2,7 @@ import Foundation
 
 /// The open destination of an upload or a copy, and what ending the transfer does to it (issue 192).
 /// Callers write through `fileId`, then call ``SMBSession/commitUploadTarget(treeId:_:)`` after the flush, or
-/// ``SMBSession/abandonUploadTarget(treeId:_:)`` on any failure, including a failed commit. Each closes the handle once.
+/// ``SMBSession/abandonUploadTarget(treeId:_:deletingTemporary:)`` on any failure, including a failed commit. Each closes the handle once.
 struct SMBUploadTarget: Sendable {
     let fileId: [UInt8]
     let path: String

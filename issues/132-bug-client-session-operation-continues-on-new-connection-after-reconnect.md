@@ -86,5 +86,11 @@ main はコードの形を確かめた。**実行での再現はしていない*
   今の接続で abandon する変異 (変更前の形) でも red。変更前の形では、古い FileId の CLOSE が新しい接続で進まず、一時ファイルの削除も出なかった (Linux で観測。レビューの「変更前は消えていた」は、この fake では成り立たなかった)
 - 125 の 1 手目 (2026-12-11) で、`SMBClientSession` の readlink・securityInfo・setSecurityInfo・volumeInfo・updateMetadata は本体を `SMBSession` のメソッドへ移し、
   actor の `session` と `treeId` を呼び出しのときに 1 回だけ読む形になった (makeDirectory は前から 1 回)。この 6 操作はこの issue の窓から外れた
+- [x] 2 周目の反証レビュー (opus、2026-12-11) を直した
+  - P2: テストが新しい接続の CREATE の名前を見ておらず、一時ファイルでなく宛先 (`target.path`) を消す変異でも緑だった → CREATE の名前に `.smbee-` があることを見る。その変異で red
+  - P3: `abandonUpload` が `self.treeId` を await の後で読んでいた → 今の session と treeId を await の前に組で控える
+  - P3 (記録・直していない): 直したのは「catch に来た時点で再接続が済んでいる」場合だけ。WRITE が切れた接続で落ち、再接続がまだ済んでいない普通の切断では、
+    今までどおり古い接続で一時ファイルの削除が失敗して残る (`delete_temporary` の警告が出る)。atomic でない upload が作った宛先も同じ (`deleteCreatedDestinationIfUnchanged`)。
+    どちらも 099123a の前から同じ。直すなら、再接続の後に削除をやり直す仕組みが要る
 - [ ] 控え忘れを型で止める (125 の後)
 - 209 で継続 (2026-12-09): `withFileLock` は session と treeId を lock を取る前に控え、body の後の UNLOCK と CLOSE をその組へ送る。body の間に再接続すると古い session は閉じているので UNLOCK が失敗し、`SMBError.cleanupFailed(.file)` を投げる (新しい接続へは何も送らない)。`withFileLock` についてはこの issue の窓は閉じた。ほかの操作 (要求の無い await を挟むもの) は残る

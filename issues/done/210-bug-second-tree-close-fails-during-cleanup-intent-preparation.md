@@ -50,7 +50,7 @@ concurrency 監査 (2026-12-05。forge Minimum+) の発見 (型は K1: check-the
 
 ## 対応方針
 
-1. 再現のテストを先に書く: tree に処理中の request を 1 本置き、4 の中で 1 本目を止め (hook を足す)、2 本目の `closeReporting` を呼ぶ。2 本目が `.failed` を返さず 1 本目に合流すること、facade が retire されないことを assert する。再現しなければ、この issue は「未確認の懸念」として [211](../211-chore-concurrency-audit-low-findings-and-rejections.md) へ移す
+1. 再現のテストを先に書く: tree に処理中の request を 1 本置き、4 の中で 1 本目を止め (hook を足す)、2 本目の `closeReporting` を呼ぶ。2 本目が `.failed` を返さず 1 本目に合流すること、facade が retire されないことを assert する。再現しなければ、この issue は「未確認の懸念」として [211](211-chore-concurrency-audit-low-findings-and-rejections.md) へ移す
 2. 直し方: 「1 つの tree identity の intent の準備は 1 本だけ」という不変条件の持ち主は `SMBSession` なので、準備中であること (待てる Task か、準備中の印) を 3 と同じ同期の区間で `treeCleanupIntents` に入れ、2 本目はそれを待つ。`SMBClientTreeSession` に準備中の Task を持たせる案は、別の facade・session の `close()` からの呼び出しが残るので採らない
 3. `closeReporting` の nil の枝で、自分が登録していない facade を `retireFacade` しないようにするかは、2 の後に決める (2 を入れると nil の枝に来るのは identity が古い・ledger の上限のときだけになる。その 2 つで retire が要るかを確かめる)
 4. [208](208-bug-concurrent-session-close-returns-before-cleanup-finishes.md) の案 C (閉じる過程を 1 つの状態にまとめる) を採るなら、tree 側も同じ形に揃える

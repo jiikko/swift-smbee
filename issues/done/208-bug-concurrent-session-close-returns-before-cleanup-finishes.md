@@ -64,7 +64,7 @@ concurrency 監査 (2026-12-05。forge Minimum+) の発見 (型は K1: check-the
 
 - [210-bug-second-tree-close-fails-during-cleanup-intent-preparation.md](210-bug-second-tree-close-fails-during-cleanup-intent-preparation.md): tree 側の同じ形
 - [121-refactor-smbsession-state-collaborators.md](../121-refactor-smbsession-state-collaborators.md): `SMBSession` の状態の分割。案 C を tree 側まで広げるなら範囲が重なる
-- [211-chore-concurrency-audit-low-findings-and-rejections.md](../211-chore-concurrency-audit-low-findings-and-rejections.md): `close()` が keepalive の Task を待つ件 (未確認の懸念)
+- [211-chore-concurrency-audit-low-findings-and-rejections.md](211-chore-concurrency-audit-low-findings-and-rejections.md): `close()` が keepalive の Task を待つ件 (未確認の懸念)
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 

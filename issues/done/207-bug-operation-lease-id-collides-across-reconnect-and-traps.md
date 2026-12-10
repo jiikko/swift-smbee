@@ -63,7 +63,7 @@ A が終わった後に B が同じ ID を取る順序では trap は起きな�
 
 - [132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md](../132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md): 再接続をまたぐ操作のもう 1 つの不具合。発火の前提 (監視の再接続) が同じ
 - [208-bug-concurrent-session-close-returns-before-cleanup-finishes.md](208-bug-concurrent-session-close-returns-before-cleanup-finishes.md): 案 C を採ると影響する
-- [211-chore-concurrency-audit-low-findings-and-rejections.md](../211-chore-concurrency-audit-low-findings-and-rejections.md): 外した付記 (別 session の lease の取り違え) の理由
+- [211-chore-concurrency-audit-low-findings-and-rejections.md](211-chore-concurrency-audit-low-findings-and-rejections.md): 外した付記 (別 session の lease の取り違え) の理由
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 

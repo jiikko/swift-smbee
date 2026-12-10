@@ -35,7 +35,7 @@ test-helpers 監査 (2026-12-05。forge Minimum+) の発見。3 体が同じ写�
 ### C. 写しが生まれる原因 (置き場)
 
 共有の組み立ては protocol `SMBeeTestHelpers` の extension のメソッドとして置かれている。状態を持たない純粋な関数なのに、protocol に準拠した型のインスタンスからしか呼べない。
-[done/119](done/119-refactor-split-smbclient-and-test-monoliths.md) の Phase 3c は、この置き方の理由を「他のテストファイルに同名の private の helper があり、free function にすると衝突するので protocol extension に置いた」と書いている。写しが先にあり、置き場はそれを避けて決まった (置き場が写しを生んだ、という順ではない)。
+[done/119](119-refactor-split-smbclient-and-test-monoliths.md) の Phase 3c は、この置き方の理由を「他のテストファイルに同名の private の helper があり、free function にすると衝突するので protocol extension に置いた」と書いている。写しが先にあり、置き場はそれを避けて決まった (置き場が写しを生んだ、という順ではない)。
 写しを持つクラスは今は準拠していないが、準拠を足せば共有を呼べる。static の文脈・fake の transport の中・free function からは、準拠を足しても呼べない。
 
 ## 対応方針
@@ -53,16 +53,16 @@ test-helpers 監査 (2026-12-05。forge Minimum+) の発見。3 体が同じ写�
 | b. 純粋な関数を名前空間の enum (例 `SMBTestWire`) か接頭辞つきの top-level の関数に移し、extension は転送だけにする (`SMBTestWireBytes.swift` と同じ置き方) | どの文脈からも呼べる | done/119 の置き方を改める。同名の private の free function が残っているファイルではそちらが先に選ばれるので、移す commit で同名の写しを全部消す必要がある (done/119 が避けた衝突そのもの)。同じ名前を extension と free function の両方に置くと、準拠した型の中では member が先に選ばれる |
 
    推奨は b (監査の 2 体)。
-3. **正本を 1 つにする** (挙動を変えない commit): 足りない引数 (sessionId・securityMode・contexts・maxWrite) を正本に足し、写しを置き換える。共有の組み立ての出力を本番の decoder に通して欄を assert するテストを 1 本置く (1 の 2 つの誤りは、この検査があれば赤になっていた)。性能のテストの directory entry は [216](done/216-test-perf-fixture-directory-entry-unreadable-by-production-decoder.md) で先に直す
+3. **正本を 1 つにする** (挙動を変えない commit): 足りない引数 (sessionId・securityMode・contexts・maxWrite) を正本に足し、写しを置き換える。共有の組み立ての出力を本番の decoder に通して欄を assert するテストを 1 本置く (1 の 2 つの誤りは、この検査があれば赤になっていた)。性能のテストの directory entry は [216](216-test-perf-fixture-directory-entry-unreadable-by-production-decoder.md) で先に直す
 4. **frame の分割を throw する 1 関数に寄せる**: 先に、throw できない文脈 (fake の `send` の中・init) から呼ぶ箇所を数えて、throws にする影響を決める。`SMBPathSeparatorE2ETests` の打ち切りと `directTCPFrames` の `[]` が、途中の frame を許す意図かを確かめてから揃える。長さの 4 byte を含めて返す 2 つは、呼び出し側がその形を前提にしているかを読む。寄せ先は本番の `DirectTCPFraming` を使わず、4 byte の big-endian の長さを自分で読む実装にするかを先に決める (本番の framing を使うと、自分で作ったものを自分で読む検査になる)。壊れた入力で throw することの自己検査を 1 本足す
 5. **寄せた後の再発防止** (寄せが済んでから): helper のファイルの外での `framed`・`unframed`・`makeNTLMChallengeMessage` の定義を落とす SwiftLint の custom rule。名前を変えれば通る字句の検査なので、何を検出しないかを rule に書く。2 の b (どこからでも呼べる置き場) の方が再発防止としては強い
 
 ## 関連
 
-- [216-test-perf-fixture-directory-entry-unreadable-by-production-decoder.md](done/216-test-perf-fixture-directory-entry-unreadable-by-production-decoder.md)
-- [202-perf-create-response-attributes-discarded-then-requeried.md](done/202-perf-create-response-attributes-discarded-then-requeried.md): CREATE の応答の fake が 8 か所にある件 (こちらに数えない)。→ 202 で一部解消 (2026-12-09): `makeSMB2CreateResponse` に寄せた。`SMBClientCloseReconnectTestSupport.swift` の 3 か所は header の credits・FileId の作り方が違うので寄せていない
-- [done/119-refactor-split-smbclient-and-test-monoliths.md](done/119-refactor-split-smbclient-and-test-monoliths.md): テストの support の分割と置き方の決定
-- [220-chore-test-helpers-audit-low-findings-and-rejections.md](220-chore-test-helpers-audit-low-findings-and-rejections.md): 寄せないと決めた範囲
+- [216-test-perf-fixture-directory-entry-unreadable-by-production-decoder.md](216-test-perf-fixture-directory-entry-unreadable-by-production-decoder.md)
+- [202-perf-create-response-attributes-discarded-then-requeried.md](202-perf-create-response-attributes-discarded-then-requeried.md): CREATE の応答の fake が 8 か所にある件 (こちらに数えない)。→ 202 で一部解消 (2026-12-09): `makeSMB2CreateResponse` に寄せた。`SMBClientCloseReconnectTestSupport.swift` の 3 か所は header の credits・FileId の作り方が違うので寄せていない
+- [done/119-refactor-split-smbclient-and-test-monoliths.md](119-refactor-split-smbclient-and-test-monoliths.md): テストの support の分割と置き方の決定
+- [220-chore-test-helpers-audit-low-findings-and-rejections.md](../220-chore-test-helpers-audit-low-findings-and-rejections.md): 寄せないと決めた範囲
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 
@@ -86,6 +86,21 @@ test-helpers 監査 (2026-12-05。forge Minimum+) の発見。3 体が同じ写�
   `SMBNegotiateValidationTests` の negotiate 応答と SESSION_SETUP の成功応答 (securityMode・serverGuid・contexts・署名の flag を取る)。
   unit 全体は 1213 本・failures 0 (refactor の前と同じ)。等価の根拠はテストの本数と結果だけで、bytes を比べる検査は無い。
   残り: 共有の組み立ての出力を本番の decoder に通して欄を assert するテスト (下の 3b)
-- [ ] 3b: 共有の組み立ての出力を本番の decoder に通すテスト
-- [ ] 4: frame の分割を寄せる
-- [ ] 5: 再発防止
+- [x] 3b: 共有の組み立ての出力を本番の decoder に通すテスト (refactor(test): direct TCP の frame を分ける写し 7 つを SMBTestWire.unframed に寄せ、共有の組み立てを本番の decoder で読み戻す)。
+  `SMBTestWireTests` に、negotiate (3.0.2 と 3.1.1)・SESSION_SETUP の challenge・TREE_CONNECT・QUERY_DIRECTORY を本番の decoder で読み戻すテストを置いた。
+  1 の 2 つの誤りを戻す変異で赤を見た: SecurityBuffer を 116 / 118 に戻すと unit 全体で negotiate のテスト 1 本だけが赤。
+  ServerChallenge を 16 byte の ASCII に戻すと challenge のテストが赤 (unit 全体では `SMBNTLMTests` が force unwrap で process ごと落ちるので suite を絞って見た)。
+  本番の negotiate の decoder は SecurityBufferOffset を読まないので、その位置は MS-SMB2 §2.2.4 の offset で bytes を読んで見ている
+- [x] 4: frame の分割を寄せた (同じ commit)。`SMBTestWire.unframed` に、途中で切れた入力で `SMBCodecError.truncated` を投げる guard を足し、
+  同じ形 (長さを読んで payload だけを返す・throws) の写し 7 つ (m1Unframed・m2Unframed・`SMBValidateNegotiateScriptTransport.frames(from:)`・
+  `SMBNegotiateValidationTests.unframe`・deadlineUnframe・2 つの outboundCommands) を寄せた。command の列は `SMBTestWire.commands` に置いた。
+  寄せずに残した 4 つ (形が違う): `directTCPFrames` (`SMBContinuationScriptTransport.init` から呼ぶ。throw しない・header ごと返す・壊れたら `[]`)、
+  `SMBOperationDeadlineTests` の `unframe` (header ごと返す)、`SMBPathSeparatorE2ETests.unframe` (lock の中の計算から呼ぶ。throw しない・途中の frame で打ち切る)、
+  `SMBUnsentRequestActivationTests.unframe` (1 frame だけ)。
+  長さは本番の `DirectTCPFraming.length` で読む (自分で読む実装にしない)。理由: 読むのは 3 byte の big-endian と reserved の 0 だけで、自分で書くと本番の式の写しが 1 つ増える (185 と同じ形)。
+  本番の framing と対称な誤りはこの検査では捕まらない。捕まえるのは E2E (実サーバ) の smoke。
+  unit 全体は 1219 本・failures 0
+- [x] 5: 再発防止 (test(lint): テストの frame と NTLM CHALLENGE の組み立ての写しを、SMBTestWire の外で定義させない)。
+  SwiftLint の custom rule `no_copied_test_wire_frame_builders`。別の名前の写しは検出しない (rule のコメントに書いた)。
+  fixture は expect 2・clean 2。regex を狭める変異で `make test-lint-rules` が赤
+- 検証: `make lint` は 165 ファイルで違反 0。`make lint-analyze` はこの Mac で回せないので CI の swiftlint-analyze に任せる (関数を消したので unused_declaration を見る)

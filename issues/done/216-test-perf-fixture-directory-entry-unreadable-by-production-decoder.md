@@ -36,14 +36,14 @@ test-helpers 監査 (2026-12-05。forge Minimum+) の発見。**実行では確�
 
 1. fixture を 104 byte の形に直す (共有の `makeDirectoryEntry` を使う)。`list` の戻りが 1 件で名前が "a.txt" であることを assert する
 2. command の数の期待値を、直した後の列に合わせて見直す (QUERY_DIRECTORY の回数が変わるはず)。変わる数を先に予測してから直し、予測と合うことを見る
-3. private の写しを共有の組み立てへ置き換える変更 (挙動は変えない) は [217](../217-refactor-test-wire-builders-copied-across-files-with-divergent-bytes.md) で行い、1・2 と commit を分ける
+3. private の写しを共有の組み立てへ置き換える変更 (挙動は変えない) は [217](217-refactor-test-wire-builders-copied-across-files-with-divergent-bytes.md) で行い、1・2 と commit を分ける
 4. `SMBeeNetworkPerformanceE2ETests` は、古い commit へ写して使う harness なので対象外
 
 `Sources/SMBee` は変えないので smoke は不要。`make test` を回す。
 
 ## 関連
 
-- [217-refactor-test-wire-builders-copied-across-files-with-divergent-bytes.md](../217-refactor-test-wire-builders-copied-across-files-with-divergent-bytes.md): 写しの全体
+- [217-refactor-test-wire-builders-copied-across-files-with-divergent-bytes.md](217-refactor-test-wire-builders-copied-across-files-with-divergent-bytes.md): 写しの全体
 - [196-bug-performance-network-step-swallows-swift-test-exit-status.md](../196-bug-performance-network-step-swallows-swift-test-exit-status.md): 性能の workflow の偽の緑 (別の件)
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)

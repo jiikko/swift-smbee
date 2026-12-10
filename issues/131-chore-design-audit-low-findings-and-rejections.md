@@ -41,7 +41,8 @@ main が確かめた範囲を各行に書く。
   → 2026-12-11 に 9 個とも `@unchecked` を外した。macOS と Linux の build が通り (Swift 6 の言語モード。Sendable の違反は error になる)、Linux の全体は 1237 本・0 failures。
   外した後は compiler が payload を検査する: `SMBReadTransferDrainResult` に `NSMutableArray` の case を足すと build が落ちることを確かめた。Sources のほかの `@unchecked Sendable` (参照型など) は扱っていない
 - [ ] **L5 `SMBSession` が上の層の定数 `SMBClientSession.localWriteChunkLimit` を読む**。read 側の定数は `SMBSession.localReadChunkLimit` にあり、置き場が非対称。transform の overhead の計算も 2 か所。121 の `SMBSessionSecurityContext` の案と重なるので、121 の作業の中で扱う
-- [ ] **L6 docs/architecture.md のレイヤーの表が、存在しないディレクトリ (`Protocol/`・`Session/` など) を挙げる**。`Sources/SMBee` は平置き。表の「Session/: 再接続」も実態と違う (再接続は `SMBClientSession` が新しい session を作る)。表を、論理的なレイヤーとファイル名の接頭辞の対応に書き直す
+- [x] **L6 docs/architecture.md のレイヤーの表が、存在しないディレクトリ (`Protocol/`・`Session/` など) を挙げる**。`Sources/SMBee` は平置き。表の「Session/: 再接続」も実態と違う (再接続は `SMBClientSession` が新しい session を作る)。表を、論理的なレイヤーとファイル名の接頭辞の対応に書き直す
+  → 2026-12-11 に表を「層・役割・ファイル」の 3 列に書き直した。`Sources/SMBee` が平置きであること、再接続は `SMBClientSession` が新しい `SMBSession` を作ること、`SMB2Header.swift` の後半は session の層であることを書いた
 - [x] **L7 `SMBOperationLeaseHarness` の名前と doc comment が、本番で使われている実態と合わない** (`SMBSession` が `operationLeaseHarness` として保持する)。本番の名前へ改名し、コメントを直す。型名を文字列で読むテストも同じ commit で直す
   → 2026-12-11 に `SMBOperationLifecycle` へ改名し、doc comment を本番の役割 (`SMBSession` が 1 つ持ち、facade ごとの受付・lease・barrier・close の worker を持つ) に直した。
   `SMBSession` の property は `operationLifecycle` (テストの accessor `operationLifecycleRecordCountsForTesting` は前からこの名前)。型名を文字列で読むテストは無かった (`grep` で 0 件)。

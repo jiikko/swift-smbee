@@ -107,15 +107,17 @@ protocol SMBTransport            // TCP 445 上の双方向バイトストリー
 
 ## レイヤリング（repo 内）
 
-| 層 | 役割 |
-|----|----|
-| `SMBTransport`（protocol）+ 実装 | TCP バイトストリーム。platform 差はここだけ |
-| `Protocol/` | SMB2 header / command codec / framing |
-| `Auth/` | NTLMv2 / SPNEGO |
-| `Crypto/` | preauth / KDF / signing / encryption。GMAC/GCM（AES-128 / AES-256）はswift-cryptoで扱う。CMACはCommonCrypto（Apple）/ CryptoExtras（Linux）、CCM（AES-128 / AES-256）はCommonCrypto（Apple）/ CryptoExtras（Linux）で扱い、どちらも無いときは pure Swift の `AESBlockCipher` に落ちる |
-| `Session/` | `SMBSession`（actor）: 接続シーケンス・直列化・再接続・cancellation |
-| `API/` | 公開 API（list/stat/read/write/mkdir/rename/delete）。型は path/offset/length/attrs |
-| `smbcli` | CLI（probe/ls/stat/cat/put/...） |
+`Sources/SMBee` はディレクトリを分けずに平置きで、層はファイル名で分かれる。
+
+| 層 | 役割 | ファイル |
+|----|----|----|
+| transport | TCP バイトストリーム。platform 差はここだけ | `SMBTransport`（protocol）・`POSIXSocketTransport`・`NWConnectionTransport`・`DirectTCPFraming` |
+| codec | SMB2 header / command codec | `SMB2*`（`SMB2Header.swift` の後半の credit window は session の層。issue 133）・`SMB3TransformHeader`・`BinaryCodec`・`SMBNegotiate`・`DCERPC`・`LSARPC` |
+| auth | NTLMv2 / SPNEGO | `NTLM`・`MD4` |
+| crypto | preauth / KDF / signing / encryption。GMAC/GCM（AES-128 / AES-256）はswift-cryptoで扱う。CMACはCommonCrypto（Apple）/ CryptoExtras（Linux）、CCM（AES-128 / AES-256）はCommonCrypto（Apple）/ CryptoExtras（Linux）で扱い、どちらも無いときは pure Swift の `AESBlockCipher` に落ちる | `SMBCrypto`・`SMBSessionCrypto`・`AESCCM*`・`AESCMAC` |
+| session | `SMBSession`（actor）: 接続シーケンス・直列化・credit・後片付け・cancellation | `SMBClient`（`actor SMBSession`）・`SMBSession+Operations`・`SMBSessionExecutor`・`SMBTransfer*`・`SMBOperationLease`・`SMBResourceRetirementLedger` ほか |
+| API | 公開 API（list/stat/read/write/mkdir/rename/delete）。型は path/offset/length/attrs。再接続は `SMBClientSession` が新しい `SMBSession` を作って行う | `SMBClientAPI`（one-shot の `SMBClient`）・`SMBClientSession`・`SMBClientTreeSession`・`SMBFilesystemModels`・`SMBError` |
+| `smbcli` | CLI（probe/ls/stat/cat/put/...） | `Sources/smbcli` |
 
 GUI / `ObjectStorageProtocol` 適合などの consumer 側は **本 repo に置かない**（consumer 側で
 SMBee を薄くラップする）。

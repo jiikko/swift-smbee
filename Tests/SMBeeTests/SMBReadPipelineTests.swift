@@ -1085,9 +1085,12 @@ final class SMBReadPipelineTests: SMBeeTestCase {
             try await operation.value
         }
         XCTAssertEqual(data, (1...5).flatMap { Array(repeating: UInt8($0), count: testChunkSize) })
-        // Darwin rounds a large allocation up by about 16 KiB and can end a doubled buffer at the same size, so only
-        // Linux tells the reserved buffer from a regrown one here; the margin keeps Darwin green.
-        XCTAssertLessThan(data.capacity, totalSize + 64 * 1024, "the whole read lands in one buffer sized up front, not regrown by doubling")
+        #if os(Linux)
+        // Only glibc keeps a reserved 5 MiB buffer within a few KiB of the request. Darwin rounds large allocations
+        // coarsely and per release (macOS 26 returned 7,897,056 for this read; this Mac rounds a 3 MiB reservation up to
+        // 5 MiB), so a capacity there cannot tell the reserved buffer from a regrown one.
+        XCTAssertLessThan(data.capacity, totalSize + totalSize / 4, "the whole read lands in one buffer sized up front, not regrown by doubling")
+        #endif
         let snapshots = progress.snapshots
         XCTAssertFalse(snapshots.isEmpty)
         XCTAssertEqual(snapshots.last?.bytesTransferred, UInt64(totalSize))

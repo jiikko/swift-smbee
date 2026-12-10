@@ -7,6 +7,14 @@ process exits with the same non-zero exit code. A diagnostic line (a warning,
 the JSON error object) always starts on a line of its own, even when it is
 written while a `--progress` line is open.
 
+Names come from the server, so `smbcli` never writes a terminal control raw. In
+the text output and on stderr, C0 (line breaks included), DEL, C1, U+2028 /
+U+2029 and the bidi controls are written as `\uXXXX`; `\` itself is not
+escaped, so the text `\u001b` and an ESC print alike. Read the names from
+`--json` when a program needs them: JSON strings escape the same characters in
+a form any JSON parser turns back into the original name. `cat` writes the
+file's bytes as they are.
+
 Commands with stable JSON output:
 
 - `probe --json`

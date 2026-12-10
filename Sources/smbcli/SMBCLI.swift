@@ -69,7 +69,7 @@ enum SMBCLIMain {
     /// A plain line, like the other warnings on stderr, also under `--json` (docs/smbcli-json.md keeps diagnostics on
     /// stderr; the JSON error object stays on a line of its own).
     static func reportWarning(_ warning: SMBWarning) {
-        writeStandardError("Warning: \(warning.message)\n")
+        writeStandardErrorLine("Warning: \(warning.message)")
     }
 
 }
@@ -93,26 +93,39 @@ func cliFailureReport(_ error: Error, jsonOutput: Bool, showsUsage: Bool) -> (st
 }
 
 /// The text `smbcli` writes to stderr for a failure when `--json` is not given and no usage is shown.
+/// Each line goes through `terminalSafeLine`, so a line break inside a server-chosen path cannot start a line of its own.
 func cliErrorText(_ error: Error) -> String {
-    "Error: \(cliErrorMessage(error))\n"
+    "Error: " + cliErrorLines(error).map(SMBCLIOutput.terminalSafeLine).joined(separator: "\n") + "\n"
 }
 
 /// A `validate()` failure reaches `main` wrapped by ArgumentParser, whose description is the
 /// `CommandError(commandStack: …, parserError: …)` dump rather than the message (issue 156).
 func cliErrorMessage(_ error: Error) -> String {
+    cliErrorLines(error).joined(separator: "\n")
+}
+
+/// The lines of the message as the message structures them; a line can itself hold a line break a server chose.
+private func cliErrorLines(_ error: Error) -> [String] {
     if let failure = error as? SMBCLIFileFailure {
-        return "\(failure.path): \(cliErrorMessage(failure.underlying))"
+        return prefixingFirstLine(cliErrorLines(failure.underlying), with: "\(failure.path): ")
     }
     if case let SMBError.recursiveOperationIncomplete(failures) = error {
         // One line per path, in the text and in the JSON `error` (the library's description gives only the count).
         // `message` is `String(describing:)` of the error, which stays the case dump (issue 222).
-        let lines = failures.map { failure in "\(failure.path): \(failure.error.map { cliErrorMessage($0) } ?? failure.message)" }
-        return (["recursive operation incomplete"] + lines).joined(separator: "\n")
+        let lines = failures.flatMap { failure in
+            prefixingFirstLine(failure.error.map(cliErrorLines) ?? [failure.message], with: "\(failure.path): ")
+        }
+        return ["recursive operation incomplete"] + lines
     }
     guard SMBCLI.exitCode(for: error) == .validationFailure else {
-        return (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+        return [(error as? LocalizedError)?.errorDescription ?? String(describing: error)]
     }
-    return SMBCLI.message(for: error)
+    return [SMBCLI.message(for: error)]
+}
+
+private func prefixingFirstLine(_ lines: [String], with prefix: String) -> [String] {
+    guard let first = lines.first else { return [prefix] }
+    return [prefix + first] + lines.dropFirst()
 }
 
 /// `smbcli probe smb://host[:445]` — NEGOTIATE して交渉結果
@@ -842,7 +855,7 @@ struct ACL: AsyncParsableCommand {
         } catch {
             // A Ctrl-C is not a lookup failure: stop instead of printing the ACL as if the lookup had failed (issue 173).
             if Task.isCancelled { throw error }
-            writeStandardError("Warning: could not resolve SID names, showing SIDs: \(error)\n")
+            writeStandardErrorLine("Warning: could not resolve SID names, showing SIDs: \(error)")
             return [:]
         }
         var map: [String: String] = [:]
@@ -2294,7 +2307,7 @@ func makeCredential(
     password urlPassword: String?,
     auth: AuthOptions,
     environment: [String: String] = ProcessInfo.processInfo.environment,
-    warn: (String) -> Void = { writeStandardError("Warning: \($0)\n") }
+    warn: (String) -> Void = { writeStandardErrorLine("Warning: \($0)") }
 ) throws -> SMBCredential {
     let givesSecret = urlPassword != nil || auth.ntHash != nil || auth.passwordStdin
         || environment["SMB_PASSWORD"] != nil || environment["SMB_NT_HASH"] != nil

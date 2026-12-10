@@ -86,7 +86,7 @@ struct MGet: AsyncParsableCommand {
                     }
                 }
                 if files.isEmpty {
-                    writeStandardError("Warning: no files matched \(pattern)\n")
+                    writeStandardErrorLine("Warning: no files matched \(pattern)")
                     return
                 }
 
@@ -129,7 +129,7 @@ struct MGet: AsyncParsableCommand {
                 onProgress = { progressWriter.emit($0) }
             }
             if progressWriter != nil {
-                writeStandardError("\(file.relativePath)\n")
+                writeStandardErrorLine(file.relativePath)
             }
             try await withBatchFileContext(path: remotePath) {
                 try await session.download(path: remotePath, localFile: localFile, overwrite: !noOverwrite, onProgress: onProgress)
@@ -203,7 +203,7 @@ struct MPut: AsyncParsableCommand {
             ? try localRecursiveBatchGlobEntries(directory: localDirectory, include: pattern, exclude: exclude)
             : try localBatchGlobEntries(directory: localDirectory, include: pattern, exclude: exclude)
         if files.isEmpty {
-            writeStandardError("Warning: no files matched \(pattern)\n")
+            writeStandardErrorLine("Warning: no files matched \(pattern)")
             return
         }
 
@@ -260,7 +260,7 @@ struct MPut: AsyncParsableCommand {
                 onProgress = { progressWriter.emit($0) }
             }
             if progressWriter != nil {
-                writeStandardError("\(file.name)\n")
+                writeStandardErrorLine(file.name)
             }
             let uploaded = try await withBatchFileContext(path: remotePath) {
                 try await uploadUnlessNameIsTaken(noOverwrite: noOverwrite) {

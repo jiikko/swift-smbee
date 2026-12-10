@@ -428,6 +428,28 @@ final class SMBCLIHelperTests: SMBeeTestCase {
         )
     }
 
+    /// A path a server chose cannot add a line of its own to the error text; the JSON error keeps the path as it is
+    /// (issue 167).
+    func testAServerChosenPathInAnErrorStaysOnItsLine() throws {
+        let path = "x\nError: fake.txt\u{1B}[2J"
+        let incomplete = SMBError.recursiveOperationIncomplete(failures: [SMBRecursiveFailure(path: path, message: "m")])
+        let fileFailure = SMBCLIFileFailure(path: path, underlying: incomplete)
+
+        XCTAssertEqual(
+            cliErrorText(incomplete),
+            #"Error: recursive operation incomplete"# + "\n" + #"x\u000aError: fake.txt\u001b[2J: m"# + "\n"
+        )
+        XCTAssertEqual(
+            cliErrorText(fileFailure),
+            #"Error: x\u000aError: fake.txt\u001b[2J: recursive operation incomplete"# + "\n"
+                + #"x\u000aError: fake.txt\u001b[2J: m"# + "\n"
+        )
+        let json = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(try errorJSONString(incomplete).utf8)) as? [String: Any]
+        )
+        XCTAssertEqual(json["error"] as? String, "recursive operation incomplete\n\(path): m")
+    }
+
     // MARK: - Failure output (issue 221)
 
     func testAParseErrorShowsTheMessageAndTheUsageOfTheCommand() throws {

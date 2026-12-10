@@ -316,11 +316,12 @@ custom_rules:
     # A server chooses file, share and volume names. Text that reaches stdout without SMBCLIOutput.terminalSafeLine /
     # terminalSafeText can carry ESC, OSC, CR and line breaks that the terminal acts on (issue 167). Detects `print(`,
     # `FileHandle.standardOutput` and `FileHandle(fileDescriptor: 1` / `FileHandle(fileDescriptor: STDOUT_FILENO` in
-    # Sources/smbcli. Does not detect `write(1, …)`, `fputs(…, stdout)`, `putchar`, a variable that already holds the
-    # handle, or `print` spelled through a function reference.
+    # Sources/smbcli (`Swift.print(` too). Does not detect `write(1, …)`, `fputs(…, stdout)`, `putchar`, `debugPrint` /
+    # `dump`, `let h: FileHandle = .standardOutput`, a variable that already holds the handle, `print` spelled through a
+    # function reference, or text passed to `printJSON` / `writeData`, which keep line breaks / bytes as they are.
     included: '(^|/)Sources/smbcli/.*\.swift$'
     excluded: '(^|/)Sources/smbcli/SMBCLIStandardError\.swift$'
-    regex: '(?<![\w.])print\(|FileHandle\.standardOutput|FileHandle\(fileDescriptor:\s*(1\b|STDOUT_FILENO)'
+    regex: '((?<![\w.])|\bSwift\.)print\(|FileHandle\.standardOutput|FileHandle\(fileDescriptor:\s*(1\b|STDOUT_FILENO)'
     excluded_match_kinds:
       - comment
       - doccomment

@@ -51,7 +51,7 @@ final class SMBCLIStandardErrorTests: SMBeeTestCase {
         output.writeJSON(#"{"name":"a\u001b\u009b\u2028\u202e"}"# + "\n" + #"{"k":"\#u{9B}\#u{2029}"}"#)
         output.writeData(Data([0x1B, 0x0A, 0x9B]))
         output.writeProgress("get \(name)")
-        output.write("Warning: \(name)\nError: x\n")
+        output.writeErrorLine("Warning: \(name)")
 
         let line = #"file a\u001b]0;title\u0007b\u000ac\u000d\u007f\u009b\u2028\u202ed"#
         let json = #"{"name":"a\u001b\u009b\u2028\u202e"}"# + "\n" + #"{"k":"\u009b\u2029"}"#
@@ -59,9 +59,10 @@ final class SMBCLIStandardErrorTests: SMBeeTestCase {
         let escapedName = #"a\u001b]0;title\u0007b\u000ac\u000d\u007f\u009b\u2028\u202ed"#
         XCTAssertEqual(streams.standardErrorCalls, [
             "\rget " + escapedName,
-            "\nWarning: " + escapedName.replacingOccurrences(of: #"\u000a"#, with: "\n") + "\nError: x\n"
+            "\nWarning: " + escapedName + "\n"
         ])
-        let decoded = try JSONSerialization.jsonObject(with: Data(#"{"k":"\u009b\u2029"}"#.utf8)) as? [String: String]
+        let lines = streams.standardOutputData.split(separator: 0x0A)
+        let decoded = try JSONSerialization.jsonObject(with: Data(lines[2])) as? [String: String]
         XCTAssertEqual(decoded, ["k": "\u{9B}\u{2029}"])
     }
 

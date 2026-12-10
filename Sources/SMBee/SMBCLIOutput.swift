@@ -120,7 +120,9 @@ public enum SMBCLIOutput {
     }
 
     /// One line for a terminal: every scalar a terminal could act on, the line break included, becomes `\uXXXX`
-    /// (issue 167). A server-supplied name can then neither move the cursor, retitle the window nor forge a line.
+    /// (issue 167). A server-supplied name can then neither move the cursor, retitle the window nor start a line of its
+    /// own. It does not stop two names from looking alike (zero-width or right-to-left letters), and `\` stays as it
+    /// is: a name that holds the text `\u001b` prints the same as one that holds ESC.
     package static func terminalSafeLine(_ text: String) -> String {
         escapingTerminalControls(in: text, keepingLineFeeds: false)
     }
@@ -146,7 +148,7 @@ public enum SMBCLIOutput {
     }
 
     /// C0, DEL, C1, the line and paragraph separators, and the bidi embedding / override / isolate controls (which
-    /// can make a name display as a different name).
+    /// reorder the rest of the line on the terminal).
     private static func isTerminalControl(_ scalar: Unicode.Scalar) -> Bool {
         switch scalar.value {
         case 0x00...0x1F, 0x7F...0x9F, 0x2028, 0x2029, 0x202A...0x202E, 0x2066...0x2069:

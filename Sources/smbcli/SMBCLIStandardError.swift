@@ -60,6 +60,11 @@ final class SMBCLIStandardError: @unchecked Sendable {
         }
     }
 
+    /// One line of stderr; a line break inside `line` is escaped like any other control.
+    func writeErrorLine(_ line: String) {
+        write(SMBCLIOutput.terminalSafeLine(line) + "\n")
+    }
+
     /// One line of stdout; a line break inside `line` is escaped like any other control.
     func writeLine(_ line: String) {
         writeStandardOutput(Data((SMBCLIOutput.terminalSafeLine(line) + "\n").utf8))
@@ -95,8 +100,14 @@ func smbcliStandardStreamsShareAFile() -> Bool {
     return output.st_dev == error.st_dev && output.st_ino == error.st_ino
 }
 
+/// Text that is already split into lines by its writer (a failure report, a usage message, a JSON document).
 func writeStandardError(_ string: String) {
     SMBCLIStandardError.shared.write(string)
+}
+
+/// One line of stderr; a line break inside `line` is escaped like any other control.
+func writeStandardErrorLine(_ line: String) {
+    SMBCLIStandardError.shared.writeErrorLine(line)
 }
 
 func printLine(_ line: String) {

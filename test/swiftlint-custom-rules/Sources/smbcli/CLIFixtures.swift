@@ -15,6 +15,8 @@ func stderrFixtures(_ data: Data) {
 func stdoutFixtures(_ data: Data, name: String) {
     print(name) // expect: smbcli_stdout_through_shared_writer
     print("x", terminator: "") // expect: smbcli_stdout_through_shared_writer
+    Swift.print(name) // expect: smbcli_stdout_through_shared_writer
+    output.print(name) // clean: smbcli_stdout_through_shared_writer
     FileHandle.standardOutput.write(data) // expect: smbcli_stdout_through_shared_writer
     let handle = FileHandle(fileDescriptor: 1) // expect: smbcli_stdout_through_shared_writer
     let other = FileHandle(fileDescriptor: STDOUT_FILENO) // expect: smbcli_stdout_through_shared_writer

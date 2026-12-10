@@ -2,22 +2,6 @@ import XCTest
 @testable import SMBee
 
 final class SMBTestTransportTests: SMBeeTestCase, SMBeeTestHelpers {
-    func testTransportCancellationPropagatesCancellationError() async {
-        let transport = BlockingReceiveTransport()
-        let task = Task {
-            try await transport.receive(maxLength: 1)
-        }
-        task.cancel()
-
-        do {
-            _ = try await task.value
-            XCTFail("expected CancellationError")
-        } catch is CancellationError {
-        } catch {
-            XCTFail("expected CancellationError, got \(error)")
-        }
-    }
-
     func testInMemoryTransportSupportsConcurrentSendAndReceive() async throws {
         let bytes = Array(UInt8(0)..<UInt8(128))
         let transport = InMemoryTransport(inbound: bytes, mode: .eofWhenDrained)

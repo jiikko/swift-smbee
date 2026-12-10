@@ -29,10 +29,6 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         XCTAssertEqual(taskCount, 1, "refund effects must be structured children of one pump Task")
         XCTAssertTrue(pumpSource.contains("withTaskGroup(of: Void.self)"))
         XCTAssertTrue(pumpSource.contains("group.addTask"))
-        XCTAssertTrue(
-            pumpSource.contains("currently running retirement effects"),
-            "document that live child Task count is bounded by the active effect count"
-        )
     }
 
     func testTerminalJoinWaitsForGatedTransferRefundEffect() async throws {

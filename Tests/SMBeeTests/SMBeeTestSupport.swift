@@ -179,36 +179,6 @@ final class POSIXAsyncCounter: @unchecked Sendable {
     }
 }
 
-final class BlockingReceiveTransport: SMBTransport, @unchecked Sendable {
-    private let receiveState = ReceiveState()
-
-    func connect(host: String, port: UInt16) async throws {
-        try Task.checkCancellation()
-        _ = host
-        _ = port
-    }
-
-    func send(_ bytes: [UInt8]) async throws {
-        try Task.checkCancellation()
-        _ = bytes
-    }
-
-    func receive(maxLength: Int) async throws -> [UInt8] {
-        try Task.checkCancellation()
-        _ = maxLength
-
-        return try await withTaskCancellationHandler {
-            try await receiveState.waitForCancellation()
-        } onCancel: {
-            receiveState.cancel()
-        }
-    }
-
-    func close() {
-        receiveState.cancel()
-    }
-}
-
 final class ScriptedBlockingReceiveTransport: SMBTransport, @unchecked Sendable {
     private let lock = NSLock()
     private let receiveState = ReceiveState()

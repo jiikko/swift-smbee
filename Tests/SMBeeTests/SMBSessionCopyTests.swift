@@ -667,13 +667,68 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             signingKey: testSessionSigningKey
         )
 
+        let recorder = RecursiveActionRecorder()
+
         try await session.copyDirectory(
             treeId: 0x3344,
             fromPath: "src",
             toPath: "dst",
             overwrite: false,
             skipExisting: true
+        ) { action in
+            recorder.append(action)
+        }
+
+        XCTAssertEqual(recorder.actions, [
+            SMBRecursiveAction(kind: .mkdir, path: "dst"),
+            SMBRecursiveAction(kind: .skip, path: "dst\\exists.txt")
+        ])
+        XCTAssertEqual(try unframed(transport.outbound).map { try? SMB2Header.decode($0).command }, [
+            SMB2Commands.create,
+            SMB2Commands.create,
+            SMB2Commands.close,
+            SMB2Commands.queryDirectory,
+            SMB2Commands.create,
+            SMB2Commands.create,
+            SMB2Commands.close,
+            SMB2Commands.queryDirectory,
+            SMB2Commands.close
+        ])
+    }
+
+    func testSessionCopyDirectorySkipExistingSkipsCollidingDestinationRoot() async throws {
+        let sourceRootId = hexBytes("00000000000000000000000000000034")
+        let inbound = try framed([
+            try smb2CreateResponse(fileId: sourceRootId, messageId: 0, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.objectNameCollision, command: SMB2Commands.create, messageId: 1, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 2, treeId: 0x3344)
+        ])
+        let transport = InMemoryTransport(inbound: inbound)
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
         )
+        let recorder = RecursiveActionRecorder()
+
+        try await session.copyDirectory(
+            treeId: 0x3344,
+            fromPath: "src",
+            toPath: "dst",
+            overwrite: false,
+            skipExisting: true
+        ) { action in
+            recorder.append(action)
+        }
+
+        XCTAssertEqual(recorder.actions, [SMBRecursiveAction(kind: .skip, path: "dst")])
+        XCTAssertEqual(try unframed(transport.outbound).map { try? SMB2Header.decode($0).command }, [
+            SMB2Commands.create,
+            SMB2Commands.create,
+            SMB2Commands.close
+        ])
     }
 
     func testSessionCopyDirectoryDryRunDoesNotSendDestinationMutations() async throws {

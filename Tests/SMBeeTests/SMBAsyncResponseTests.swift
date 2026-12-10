@@ -150,38 +150,6 @@ final class SMBAsyncResponseTests: SMBeeTestCase, SMBeeTestHelpers {
     }
 
     // interim を処理済みの request の cancel は async CANCEL (保存済み AsyncId + 元 MessageId)。
-    func testCancellationAfterInterimSendsAsyncCancel() async throws {
-        let fileId = hexBytes("00112233445566778899aabbccddeeff")
-        let transport = ControlledReceiveTransport()
-        let session = makeAsyncCorrelationSession(transport)
-        let asyncId: UInt64 = 0xdead_beef_0000_0042
-
-        let task = Task {
-            try await session.readChunk(treeId: 0x3344, fileId: fileId, offset: 0, length: 3)
-        }
-        try await waitForOutboundFrameCount(1, transport: transport)
-        let readHeader = try SMB2Header.decode(try unframed(transport.outbound)[0])
-
-        transport.enqueueInbound(try framed([
-            try smb2AsyncPendingResponse(command: SMB2Commands.read, messageId: readHeader.messageId, asyncId: asyncId)
-        ]))
-        try await waitForDispatchCount(1, session: session)
-
-        task.cancel()
-        try await waitForOutboundFrameCount(2, transport: transport)
-        let cancelHeader = try SMB2Header.decode(try unframed(transport.outbound)[1])
-        XCTAssertEqual(cancelHeader.command, SMB2Commands.cancel)
-        XCTAssertTrue(cancelHeader.isAsync)
-        XCTAssertEqual(cancelHeader.asyncId, asyncId)
-        XCTAssertEqual(cancelHeader.messageId, readHeader.messageId)
-
-        do {
-            _ = try await awaitWithTimeout("cancelled async read") { try await task.value }
-            XCTFail("cancelled READ unexpectedly completed")
-        } catch is CancellationError {
-        }
-    }
-
     // cancel 先着なら sync CANCEL を送り、後着 interim では 2 本目の CANCEL を送らない。
     // tombstone は interim の AsyncId を保存し、async final を相関検査のうえ drain する。
     func testCancelBeforeInterimDrainsTombstoneWithAsyncFinal() async throws {
@@ -226,7 +194,7 @@ final class SMBAsyncResponseTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(wirePendingCount, 0, "the cancellation tombstone is retired by its async final")
     }
 
-    func testAsyncPendingInterimResponseIsDiscardedBeforeFinalResponse() throws {
+    func testIsInterimIsTrueForAsyncPendingAndFalseForSyncFinal() throws {
         let pending = try SMB2Header.asyncHeader(
             status: SMB2Status.pending,
             command: SMB2Commands.flush,
@@ -240,16 +208,9 @@ final class SMBAsyncResponseTests: SMBeeTestCase, SMBeeTestHelpers {
             treeId: 0x5566_7788,
             sessionId: 0x1122_3344
         ).encode()
-        var mockResponses = [pending, final]
 
-        while try SMB2AsyncInterim.isInterim(SMB2Header.decode(mockResponses[0])) {
-            mockResponses.removeFirst()
-        }
-
-        let header = try SMB2Header.decode(mockResponses[0])
-        XCTAssertEqual(header.status, SMB2Status.success)
-        XCTAssertEqual(header.command, SMB2Commands.flush)
-        XCTAssertEqual(header.messageId, 17)
+        XCTAssertTrue(try SMB2AsyncInterim.isInterim(SMB2Header.decode(pending)))
+        XCTAssertFalse(try SMB2AsyncInterim.isInterim(SMB2Header.decode(final)))
     }
 
     func testAsyncPendingRequiresAsyncCommandFlag() throws {

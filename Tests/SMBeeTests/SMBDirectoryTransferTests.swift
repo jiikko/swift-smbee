@@ -615,7 +615,7 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
         try await SMBClient.uploadDirectory(
             host: "server",
             share: "share",
-            path: "",
+            path: "remote",
             localDirectory: localDirectory,
             resume: true,
             dryRun: true,
@@ -627,8 +627,9 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertFalse(try outboundFrames(doneStatTransport, containCommand: SMB2Commands.write))
         XCTAssertFalse(try outboundFrames(mismatchStatTransport, containCommand: SMB2Commands.write))
         XCTAssertEqual(recorder.actions, [
-            SMBRecursiveAction(kind: .skip, path: "done.txt", relativePath: "done.txt"),
-            SMBRecursiveAction(kind: .upload, path: "mismatch.txt", relativePath: "mismatch.txt")
+            SMBRecursiveAction(kind: .mkdir, path: "remote", relativePath: ""),
+            SMBRecursiveAction(kind: .skip, path: "remote\\done.txt", relativePath: "done.txt"),
+            SMBRecursiveAction(kind: .upload, path: "remote\\mismatch.txt", relativePath: "mismatch.txt")
         ])
     }
 

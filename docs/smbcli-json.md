@@ -53,6 +53,8 @@ separators (`""` for the root itself). For `get -r smb://server/share/remote /tm
 {"action":"download","path":"/tmp/out/dir/file.txt","relativePath":"dir\\file.txt"}
 ```
 
+The line itself writes `/` as `\/` (`"\/tmp\/out\/dir\/file.txt"`); a JSON parser reads both as the same string.
+
 Batch runs (`mget` / `mput`) with `--json` also print newline-delimited JSON:
 one `{action,source,destination}` object for each downloaded, uploaded, planned,
 or skipped item, followed by one summary object. The summary has

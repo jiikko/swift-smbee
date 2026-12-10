@@ -1898,10 +1898,8 @@ private func verifyRecursiveDownloads(
     guard !downloads.isEmpty else { return }
     try await withRemoteVerifySession(endpoint: endpoint, credential: credential, transport: transport) { reader in
         try await verifyEach(downloads, continueOnError: continueOnError) { action in
-            let localFile = URL(fileURLWithPath: action.path).standardizedFileURL
-            let relativePath = try verifiedRelativePath(of: action)
-            let remotePath = try SMBPath.join(endpoint.path, relativePath)
-            try await verifyTransfer(mode: mode, download: true, path: remotePath, reader: reader, localFile: localFile)
+            let pair = try verifiedPair(of: action, remoteRoot: endpoint.path, localDirectory: localDirectory)
+            try await verifyTransfer(mode: mode, download: true, path: pair.remotePath, reader: reader, localFile: pair.localFile)
         }
     }
 }
@@ -1919,11 +1917,8 @@ func verifyRecursiveUploads(
     guard !uploads.isEmpty else { return }
     try await withRemoteVerifySession(endpoint: endpoint, credential: credential, transport: transport) { reader in
         try await verifyEach(uploads, continueOnError: continueOnError) { action in
-            let relativePath = try verifiedRelativePath(of: action)
-            let localFile = localDirectory.appendingPathComponent(
-                SMBPath.replacingSMBPathSeparators(relativePath, with: "/")
-            )
-            try await verifyTransfer(mode: mode, download: false, path: action.path, reader: reader, localFile: localFile)
+            let pair = try verifiedPair(of: action, remoteRoot: endpoint.path, localDirectory: localDirectory)
+            try await verifyTransfer(mode: mode, download: false, path: pair.remotePath, reader: reader, localFile: pair.localFile)
         }
     }
 }
@@ -1973,14 +1968,30 @@ func verifyRecursiveCopies(
     try await withRemoteVerifySession(endpoint: source, credential: credential, transport: transport) { reader in
         try await verifyEach(copies, continueOnError: continueOnError) { action in
             let relativePath = try verifiedRelativePath(of: action)
-            let sourcePath = try SMBPath.join(source.path, relativePath)
-            try await verifyRemoteCopyPair(mode: mode, sourcePath: sourcePath, destinationPath: action.path, reader: reader)
+            try await verifyRemoteCopyPair(
+                mode: mode,
+                sourcePath: try SMBPath.join(source.path, relativePath),
+                destinationPath: try SMBPath.join(destination.path, relativePath),
+                reader: reader
+            )
         }
     }
 }
 
-/// The verifier joins `relativePath` onto the other side's root, so a file's path must stay under that root: at least
-/// one component, none of them empty, `.` or `..`.
+/// Both files a verification compares come from the action's `relativePath` and the two roots, never from
+/// `action.path`: a path built from two different values could name two unrelated files whose contents happen to match.
+private func verifiedPair(
+    of action: SMBRecursiveAction,
+    remoteRoot: String,
+    localDirectory: URL
+) throws -> (remotePath: String, localFile: URL) {
+    let relativePath = try verifiedRelativePath(of: action)
+    let localFile = localDirectory.appendingPathComponent(SMBPath.replacingSMBPathSeparators(relativePath, with: "/"))
+    return (try SMBPath.join(remoteRoot, relativePath), localFile.standardizedFileURL)
+}
+
+/// The paths are joined onto the operation's roots, so they must stay under them: at least one component, none of
+/// them empty, `.` or `..`.
 func verifiedRelativePath(of action: SMBRecursiveAction) throws -> String {
     let components = SMBPath.splitSMBPathComponents(action.relativePath)
     guard !components.isEmpty,

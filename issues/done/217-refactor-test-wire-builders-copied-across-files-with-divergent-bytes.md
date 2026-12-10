@@ -104,3 +104,8 @@ test-helpers 監査 (2026-12-05。forge Minimum+) の発見。3 体が同じ写�
   SwiftLint の custom rule `no_copied_test_wire_frame_builders`。別の名前の写しは検出しない (rule のコメントに書いた)。
   fixture は expect 2・clean 2。regex を狭める変異で `make test-lint-rules` が赤
 - 検証: `make lint` は 165 ファイルで違反 0。`make lint-analyze` はこの Mac で回せないので CI の swiftlint-analyze に任せる (関数を消したので unused_declaration を見る)
+- 2026-12-10 反証レビュー (opus の read-only サブエージェント 1 体。範囲は 212・213・216・217 の commit 全体): P1・P2 なし、P3 5 件。全部直した (test(lint): 反証レビューの P3 を直す)。
+  直したもの: lint の regex が generic つき・backtick の名前を通していた / fixture に framed の expect、コメントと文字列の clean、212 の `@_private` の expect が無かった /
+  download の skip のテストが最後の action しか見ていなかった / rule のコメントに、closure の変数・`SMBeeTestSupport.swift` の中の写し・negotiate の応答の写しを検出しないと書いた。
+  未確認で残したもの: 213 で消した cancel のテスト 2 本は署名つきの transport を通していた。署名つきの session の cancel を別のテストが見ているかは確かめていない (cancel の wire の形は署名の有無で変わらない)。
+  壊せなかったもの: 寄せた 7 か所の挙動 (旧の 4 つは途中で切れた入力で trap していたのが throw になっただけ)、消した写しと共有版の bytes、`whenExhausted` を渡さない既存の呼び出しの挙動

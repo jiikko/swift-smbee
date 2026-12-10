@@ -23,7 +23,7 @@ Status labels:
 | NTLMv2 + SPNEGO | MS-NLMP, MS-SPNG | `NTLM.swift`, `SMBClient.swift` | yes | yes | smoke | no | covered | Kerberos/GSS is unsupported. |
 | Anonymous/guest NTLM | MS-NLMP | `NTLM.swift`, `SMBClient.swift`, `smbcli` | yes | yes | no | no | underverified | Samba guest path covered only. |
 | SESSION_SETUP / TREE_CONNECT | MS-SMB2 3.2.4.3, 3.2.4.4 | `SMBClient.swift`, `SMBClientSession.withTree` | yes | yes | smoke | no | covered | Primary `SMBClientSession` remains one-tree oriented, with scoped additional tree access via `withTree`. Full server/tree session split is future work. |
-| ECHO | MS-SMB2 3.2.4.25 | `SMB2ReadCodecs.swift`, `SMBClient.echo`, `SMBClientSession.startKeepAlive`, `smbcli ping` | yes | yes | no | no | underverified | Manual authenticated ECHO and session-close-during-keepalive have Samba coverage. Persistent-session keepalive is opt-in and invalidates the session by closing the transport on ECHO failure; transparent reconnect and handle replay are explicitly unsupported. |
+| ECHO | MS-SMB2 3.2.4.25 | `SMB2ReadCodecs.swift`, `SMBClient.echo`, `SMBClientSession.startKeepAlive`, `smbcli ping` | yes | yes | no | no | underverified | Manual authenticated ECHO and session-close-during-keepalive have Samba coverage. Persistent-session keepalive is opt-in and invalidates the session by closing the transport on ECHO failure, and its ECHOs resume on the new connection after an operation reconnects; transparent reconnect and handle replay are explicitly unsupported. |
 | TREE_DISCONNECT / LOGOFF | MS-SMB2 3.2.4.23, 3.2.4.24 | `SMBClient.swift` | yes | yes | no | no | covered | Best-effort on clean close. |
 
 ## File Operations

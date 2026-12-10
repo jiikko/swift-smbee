@@ -60,6 +60,7 @@ public actor SMBClientSession {
     private var closeSetupDrainContinuation: CheckedContinuation<Void, Never>?
     private var closeSetupDeadlineExpired = false
     private let closeSetupDeadlineSleeper: @Sendable (Duration) async throws -> Void
+    private let keepAliveSleeper: @Sendable (Duration) async throws -> Void
     private var sessionGeneration: UInt64 = 0
     private var reconnectTask: Task<Void, Never>?
     private var reconnectTaskID: UUID?
@@ -72,12 +73,16 @@ public actor SMBClientSession {
         reconnectInfo: ReconnectInfo? = nil,
         closeSetupDeadlineSleeper: @escaping @Sendable (Duration) async throws -> Void = {
             try await Task.sleep(for: $0)
+        },
+        keepAliveSleeper: @escaping @Sendable (Duration) async throws -> Void = {
+            try await Task.sleep(for: $0)
         }
     ) {
         self.session = session
         self.treeId = treeId
         self.reconnectInfo = reconnectInfo
         self.closeSetupDeadlineSleeper = closeSetupDeadlineSleeper
+        self.keepAliveSleeper = keepAliveSleeper
     }
 
     func retainsAuthenticationCredentialForTesting() async -> Bool {
@@ -493,44 +498,59 @@ public actor SMBClientSession {
     }
 
     /// Start sending periodic authenticated SMB2 ECHO requests for this persistent session.
-    /// If an ECHO fails, the underlying transport is closed and the keepalive loop stops.
+    ///
+    /// Each tick uses the connection the session holds at that moment, so after a reconnect the ECHOs go to the new
+    /// connection. If an ECHO fails, the connection is closed and the loop keeps running without sending ECHOs:
+    /// the keepalive does not reconnect by itself, and the next operation reconnects (when the session was opened with
+    /// reconnect support), after which the ECHOs resume. The loop ends on ``stopKeepAlive()``, on ``close()``, and when
+    /// the last reference to this session is released without calling ``close()``.
     public func startKeepAlive(interval: Duration = .seconds(60)) throws {
         try ensureOpen()
         guard interval > .zero, interval <= .seconds(7 * 24 * 60 * 60) else {
             throw SMBCodecError.invalidValue("keep-alive interval must be greater than zero and at most 7 days")
         }
         keepAliveTask?.cancel()
-        let session = session
-        keepAliveTask = Task {
+        let sleeper = keepAliveSleeper
+        // Holds this facade weakly and looks the connection up per tick, so a session released without `close()` stops
+        // the loop and lets `SMBSession.deinit` close the transport, and a reconnect moves the ECHOs to the new
+        // connection (issue 172, user decision 2026-12-06). This is the exception to issue 132's "keep the session an
+        // operation started with": a keepalive has no operation that started on the old connection.
+        keepAliveTask = Task { [weak self] in
             while !Task.isCancelled {
-                var wireWasLive = false
                 do {
-                    try await Task.sleep(for: interval)
-                    try Task.checkCancellation()
-                    wireWasLive = await session.isWireLive
+                    try await sleeper(interval)
+                } catch {
+                    break
+                }
+                guard let session = await self?.keepAliveSession() else { break }
+                // A closed connection has nothing to keep alive until an operation reconnects.
+                guard await session.isWireLive else { continue }
+                // A stopKeepAlive() that landed during the lookups above must not take a MessageId for one more ECHO.
+                guard !Task.isCancelled else { break }
+                do {
                     try await session.echo()
                 } catch is CancellationError {
                     break
                 } catch {
                     // Not `warnRequestFailure`: no caller's operation sees a failed ECHO, so a lost connection found
-                    // here warns too. Only a wire that was already gone stays quiet, such as the replaced, closed
-                    // session that this loop still holds after a reconnect (issue 172).
-                    // Quiet too when the session already warned that it ended the wire (`session_closed_on_fault`,
-                    // `cleanup_ledger_limit`; issue 188). Known extra warning: the wire can still end between the
-                    // `isWireLive` read and the ECHO's reply on a close nobody warned about, because the session closed
-                    // it on purpose (`reconnect_old_session`) or another operation hit the first fault, which that
-                    // operation's caller already got. At most one such warning per session, as the loop ends.
-                    if wireWasLive {
-                        await session.warnUnlessWireEndReported(.keepaliveFailed, error: error)
-                    }
+                    // here warns too. Quiet when the session already warned that it ended the wire
+                    // (`session_closed_on_fault`, `cleanup_ledger_limit`; issue 188). Known extra warning: the wire can
+                    // still end between the `isWireLive` read and the ECHO's reply on a close nobody warned about,
+                    // because the session closed it on purpose (`reconnect_old_session`) or another operation hit the
+                    // first fault, which that operation's caller already got. At most one per connection, as later
+                    // ticks skip the closed wire.
+                    await session.warnUnlessWireEndReported(.keepaliveFailed, error: error)
                     await session.closeTransportAndWait(cause: "keepalive_echo", diagnosticError: error)
-                    break
                 }
             }
         }
     }
 
-    /// Stop the periodic keepalive task if one is active.
+    private func keepAliveSession() -> SMBSession? {
+        isClosed ? nil : session
+    }
+
+    /// Stop the periodic keepalive task if one is active. An ECHO already sent is cancelled; the connection stays open.
     public func stopKeepAlive() {
         keepAliveTask?.cancel()
         keepAliveTask = nil

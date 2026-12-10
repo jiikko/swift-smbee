@@ -24,6 +24,11 @@ let shares = try await session.listShares() // Uses a scoped IPC$ tree.
 await session.close()
 ```
 
+Call ``SMBClientSession/close()`` when you are done: it logs off and closes the connection. A session released
+without `close()` does not log off: its keepalive ends at its next tick, and the connection closes once nothing else
+(a child tree, an operation in flight) holds it. The keepalive started with ``SMBClientSession/startKeepAlive(interval:)`` follows reconnects: after the next
+operation reconnects, its ECHOs go to the new connection.
+
 ## Require encryption and read what was negotiated
 
 Pass an ``SMBSecurityPolicy`` to `connect` to refuse connections that would send requests in

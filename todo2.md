@@ -390,7 +390,7 @@ Linux/macOS smbclient として必要な理由:
 
 残:
 
-- keepalive は ECHO 失敗時に transport を閉じて session を invalid にする。透過的な reconnect / handle replay は行わない。
+- keepalive は ECHO 失敗時に transport を閉じて session を invalid にする。透過的な reconnect / handle replay は行わない。次の操作が reconnect した後は新しい接続で ECHO を続ける (issue 172)。
 - watch の再接続は `withChangeNotifications(autoReconnect:)` / `smbcli watch --reconnect` に限定する。keepalive は watch の resubscribe を行わない。
 - Windows / NAS での ECHO failure と invalidation の matrix は残る。
 

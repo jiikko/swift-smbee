@@ -205,10 +205,9 @@ final class SMBWarningTests: SMBeeTestCase, SMBeeTestHelpers {
         let session = try await SMBClient.connect(
             host: "server", share: "share", credential: .anonymous, makeTransport: { transport }, warningHandler: recorder.record
         )
-        try await session.startKeepAlive(interval: .milliseconds(1))
-        let startedKeepAlive = await session.keepAliveTaskForTesting()
-        let keepAlive = try XCTUnwrap(startedKeepAlive)
-        try await awaitWithTimeout("the keepalive ends after its failed ECHO") { await keepAlive.value }
+        let keepAlive = try await startCountedKeepAlive(on: await session.wireSessionForTesting())
+        try await keepAlive.waitForTickAfterTheFirst()
+        await keepAlive.client.close()
         await session.close()
 
         XCTAssertEqual(recorder.warnings.map(\.reason), ["keepalive_failed"])
@@ -236,9 +235,9 @@ final class SMBWarningTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(recorder.warnings.map(\.reason), ["keepalive_failed"])
     }
 
-    /// A keepalive on a wire that was already gone (the closed session it still holds after a reconnect, issue 172)
-    /// fails its ECHO without a warning: the loss reached the caller's operation.
-    func testKeepaliveOnAWireThatWasAlreadyGoneStaysQuiet() async throws {
+    /// A keepalive tick on a wire that is already gone sends no ECHO and warns nothing: the loss reached the caller's
+    /// operation, and the next operation reconnects (issue 172).
+    func testKeepaliveSkipsAWireThatIsAlreadyGone() async throws {
         let recorder = WarningRecorder()
         let transport = SMBValidateNegotiateScriptTransport(
             inbound: try framed(authenticatedTreeResponses(credential: .anonymous)),
@@ -251,14 +250,14 @@ final class SMBWarningTests: SMBeeTestCase, SMBeeTestHelpers {
         await wire.failWireForTesting(error: SMBTransportError.timedOut)
         await wire.closeTransport(cause: "test_receive_timeout")
 
-        try await session.startKeepAlive(interval: .milliseconds(1))
-        let startedKeepAlive = await session.keepAliveTaskForTesting()
-        let keepAlive = try XCTUnwrap(startedKeepAlive)
-        // The loop ends on its own only through the failed ECHO; `close()` would cancel it before the ECHO.
-        try await awaitWithTimeout("the keepalive ends after its failed ECHO") { await keepAlive.value }
+        let keepAlive = try await startCountedKeepAlive(on: wire)
+        try await keepAlive.waitForTickAfterTheFirst()
+        await keepAlive.client.close()
         await session.close()
 
         XCTAssertEqual(recorder.warnings.map(\.reason), [])
+        let commands = try SMBTestWire.unframed(transport.outbound).compactMap { try? SMB2Header.decode($0).command }
+        XCTAssertFalse(commands.contains(SMB2Commands.echo), "\(commands)")
     }
 
     /// A reconnect builds a new wire session from `ReconnectInfo`, which carries the handler.
@@ -408,21 +407,18 @@ final class SMBWarningTests: SMBeeTestCase, SMBeeTestHelpers {
         let transport = ControlledReceiveTransport()
         let sleeper = RequestTimeoutSleeperGate()
         let clock = SMBActivationTestClock()
-        let client = SMBClientSession(
-            session: timedSession(transport: transport, sleeper: sleeper, clock: clock, recorder: recorder),
-            treeId: Self.treeId
-        )
         defer { sleeper.reset() }
-        try await client.startKeepAlive(interval: .milliseconds(1))
-        let startedKeepAlive = await client.keepAliveTaskForTesting()
-        let keepAlive = try XCTUnwrap(startedKeepAlive)
+        let keepAlive = try await startCountedKeepAlive(
+            on: timedSession(transport: transport, sleeper: sleeper, clock: clock, recorder: recorder)
+        )
+        let client = keepAlive.client
         try await waitForOutboundFrameCount(1, transport: transport)
         try await awaitWithTimeout("the ECHO timeout installed") { try await sleeper.waitUntilCallCount(atLeast: 1) }
 
         clock.advance(by: .milliseconds(300), resumeDueSleeps: false)
         sleeper.fireNext()
-        // The loop ends on its own only through the failed ECHO; `close()` would cancel it before the ECHO fails.
-        try await awaitWithTimeout("the keepalive ends after its failed ECHO") { await keepAlive.value }
+        // `close()` would cancel the loop before the ECHO fails, so wait for the tick that follows the failure.
+        try await keepAlive.waitForTickAfterTheFirst()
         await client.close()
 
         XCTAssertEqual(recorder.warnings.map(\.reason), ["session_closed_on_fault"])
@@ -490,10 +486,9 @@ final class SMBWarningTests: SMBeeTestCase, SMBeeTestHelpers {
         let session = try await SMBClient.connect(
             host: "server", share: "share", credential: .anonymous, makeTransport: { transport }, warningHandler: recorder.record
         )
-        try await session.startKeepAlive(interval: .milliseconds(1))
-        let startedKeepAlive = await session.keepAliveTaskForTesting()
-        let keepAlive = try XCTUnwrap(startedKeepAlive)
-        try await awaitWithTimeout("the keepalive ends after its failed ECHO") { await keepAlive.value }
+        let keepAlive = try await startCountedKeepAlive(on: await session.wireSessionForTesting())
+        try await keepAlive.waitForTickAfterTheFirst()
+        await keepAlive.client.close()
         await session.close()
 
         XCTAssertEqual(recorder.warnings.map(\.reason), ["session_closed_on_fault"])
@@ -566,6 +561,27 @@ final class SMBWarningTests: SMBeeTestCase, SMBeeTestHelpers {
             requestTimeoutSleeper: { try await sleeper.sleep(for: $0) },
             warningHandler: recorder.record
         )
+    }
+
+    /// A facade on `wire` whose keepalive counts its sleeps. The loop goes on after a failed ECHO (issue 172), so the
+    /// second sleep is the point where the first tick, and whatever it did about a failure, is over.
+    private func startCountedKeepAlive(on wire: SMBSession) async throws -> CountedKeepAlive {
+        let sleeps = SMBContinuationCountBarrier()
+        let client = SMBClientSession(session: wire, treeId: Self.treeId, keepAliveSleeper: { interval in
+            sleeps.signal()
+            try await Task.sleep(for: interval)
+        })
+        try await client.startKeepAlive(interval: .milliseconds(1))
+        return CountedKeepAlive(client: client, sleeps: sleeps)
+    }
+
+    private struct CountedKeepAlive {
+        let client: SMBClientSession
+        let sleeps: SMBContinuationCountBarrier
+
+        func waitForTickAfterTheFirst() async throws {
+            try await sleeps.waitForCount(2, timeout: .seconds(5), sleeper: { try await Task.sleep(for: $0) })
+        }
     }
 
     // MARK: - The tree cleanup of withTree (issue 253)

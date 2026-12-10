@@ -1133,6 +1133,97 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertTrue(commands.dropLast(2).allSatisfy { $0 == SMB2Commands.echo })
     }
 
+    func testClientSessionReleasedWithoutCloseStopsHoldingItsConnection() async throws {
+        let clock = SMBActivationTestClock()
+        let released = SMBContinuationCountBarrier()
+        var clientSession: SMBClientSession? = await makeKeepAliveClientSession(clock: clock, onWireRelease: { released.signal() })
+        try await clientSession?.startKeepAlive(interval: .seconds(60))
+        let startedKeepAlive = await clientSession?.keepAliveTaskForTesting()
+        let keepAlive = try XCTUnwrap(startedKeepAlive)
+        try await awaitWithTimeout("the keepalive sleeps") { await clock.waitForSleepCount(atLeast: 1) }
+
+        clientSession = nil
+        try await awaitWithTimeout("the wire session is released while the keepalive sleeps") {
+            try await released.waitForCount(1)
+        }
+        clock.advance(by: .seconds(60), resumeDueSleeps: true)
+        try await awaitWithTimeout("the keepalive ends at its next tick") { await keepAlive.value }
+    }
+
+    func testClientSessionKeepAliveMovesToTheReconnectedConnection() async throws {
+        let clock = SMBActivationTestClock()
+        let newServer = SMBValidateNegotiateScriptTransport(
+            inbound: try framed(SMBIssue102WireFixtures.anonymousSessionResponses() + [try smb2EchoResponse(messageId: 4)]),
+            credential: .anonymous
+        )
+        let client = SMBClientSession(
+            session: SMBSession(host: "server", port: 445, credential: .anonymous, transport: InMemoryTransport()),
+            treeId: 0x3344,
+            reconnectInfo: SMBClientSession.ReconnectInfo(
+                host: "server",
+                port: 445,
+                share: "share",
+                credentialProvider: { .anonymous },
+                makeTransport: { newServer },
+                requestTimeout: nil,
+                requestTimeoutSleeper: { try await Task.sleep(for: $0) },
+                securityPolicy: SMBSecurityPolicy(),
+                warningHandler: nil
+            ),
+            keepAliveSleeper: { try await clock.source.sleep($0) }
+        )
+        try await client.startKeepAlive(interval: .seconds(60))
+        try await awaitWithTimeout("the keepalive sleeps") { await clock.waitForSleepCount(atLeast: 1) }
+        try await client.reconnectForTesting(onRequest: {})
+
+        clock.advance(by: .seconds(60), resumeDueSleeps: true)
+        try await awaitWithTimeout("the tick after the reconnect is over") { await clock.waitForSleepCount(atLeast: 2) }
+        let commands = try unframed(newServer.outbound).map { try SMB2Header.decode($0).command }
+        XCTAssertEqual(commands.last, SMB2Commands.echo, "\(commands)")
+
+        await client.wireSessionForTesting().closeTransport(cause: "test_cleanup")
+        await client.close()
+    }
+
+    /// `stopKeepAlive()` cancels an ECHO that is on the wire; the cancellation ends the loop without closing the
+    /// connection, which other operations still use (issue 186, record 2).
+    func testStopKeepAliveDuringAnEchoLeavesTheConnectionOpen() async throws {
+        let transport = ControlledReceiveTransport()
+        let clock = SMBActivationTestClock()
+        let session = SMBSession(
+            host: "server", port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey
+        )
+        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
+        let clientSession = SMBClientSession(session: session, treeId: 0x3344, keepAliveSleeper: { try await clock.source.sleep($0) })
+
+        try await clientSession.startKeepAlive(interval: .seconds(60))
+        let startedKeepAlive = await clientSession.keepAliveTaskForTesting()
+        let keepAlive = try XCTUnwrap(startedKeepAlive)
+        try await awaitWithTimeout("the keepalive sleeps") { await clock.waitForSleepCount(atLeast: 1) }
+        clock.advance(by: .seconds(60), resumeDueSleeps: true)
+        try await awaitWithTimeout("keepalive ECHO full-send") {
+            await session.waitForRequestSentCountForTesting(atLeast: 1)
+        }
+
+        await clientSession.stopKeepAlive()
+        try await awaitWithTimeout("the stopped keepalive ends") { await keepAlive.value }
+
+        let transportClosed = await session.isTransportClosedForTesting()
+        XCTAssertFalse(transportClosed)
+        await session.closeTransportAndWait(cause: "test_cleanup")
+    }
+
+    private func makeKeepAliveClientSession(
+        clock: SMBActivationTestClock,
+        onWireRelease: @escaping @Sendable () -> Void
+    ) async -> SMBClientSession {
+        let session = SMBSession(host: "server", port: 445, credential: .anonymous, transport: InMemoryTransport())
+        await session.setSessionDeinitHookForTesting(onWireRelease)
+        return SMBClientSession(session: session, treeId: 0x3344, keepAliveSleeper: { try await clock.source.sleep($0) })
+    }
+
     func testClientSessionCloseWaitsForInFlightKeepAliveEcho() async throws {
         let transport = ControlledReceiveTransport()
         let session = SMBSession(

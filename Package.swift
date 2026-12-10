@@ -29,9 +29,8 @@ let package = Package(
                     condition: .when(platforms: [.linux])
                 ),
             ],
-            // Whether this plugin also runs in a package that depends on SMBee (and asks Xcode's "Trust & Enable") is not
-            // measured. If it does and a dependent app reports the prompt or the build time, move the lint to `make lint`
-            // and CI only, and check the CI lint gate still runs.
+            // A package that depends on SMBee runs this plugin too (issue 064 keeps the lint at zero warnings rather than
+            // removing it). Whether to move the lint to `make lint` and CI only is issue 233.
             plugins: [.plugin(name: "SwiftLintBuildToolPlugin", package: "SwiftLintPlugins")]
         ),
         .executableTarget(

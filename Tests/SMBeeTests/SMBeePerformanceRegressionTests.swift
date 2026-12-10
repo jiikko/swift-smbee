@@ -1120,4 +1120,3 @@ private func negotiateContext(type: UInt16, data: [UInt8], padTo8: Bool) -> [UIn
     }
     return writer.bytes
 }
-

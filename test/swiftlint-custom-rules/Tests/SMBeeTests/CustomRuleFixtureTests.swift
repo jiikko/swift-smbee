@@ -46,3 +46,8 @@ final class InheritedFixtureTests: SMBeeTestCase { // clean: no_direct_xctestcas
 #endif
     }
 }
+
+private func unframed(_ bytes: [UInt8]) throws -> [[UInt8]] { [] } // expect: no_copied_test_wire_frame_builders
+private static func makeNTLMChallengeMessage (targetInfo: [UInt8]) -> [UInt8] { [] } // expect: no_copied_test_wire_frame_builders
+private func unframe(_ bytes: [UInt8]) throws -> [[UInt8]] { [] } // clean: no_copied_test_wire_frame_builders
+let wireFrames = try SMBTestWire.framed([]) // clean: no_copied_test_wire_frame_builders

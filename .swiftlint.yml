@@ -136,6 +136,21 @@ custom_rules:
     message: "Import SMBee without @testable here: this test must see only what callers outside the module see (issue 212)"
     severity: error
 
+  no_copied_test_wire_frame_builders:
+    name: "Frame and NTLM CHALLENGE builders for tests live in SMBTestWire"
+    # Test files kept private copies of these builders, and the copies drifted: a 16-byte ServerChallenge and a
+    # SecurityBufferOffset at the wrong position (issue 217). SMBTestWireTests decodes the shared ones with the production
+    # decoders. Does not detect a copy under another name (unframe, directTCPFrames and m1Unframed were such copies).
+    regex: '\bfunc\s+(?:framed|unframed|makeNTLMChallengeMessage)\s*\('
+    included: '(^|/)Tests/.*\.swift$'
+    excluded: '(^|/)Tests/SMBeeTests/(SMBTestWire|SMBeeTestSupport)\.swift$'
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - string
+    message: "Call SMBTestWire.framed / unframed / makeNTLMChallengeMessage instead of writing another copy (issue 217)"
+    severity: error
+
   no_direct_smb_session_init:
     name: "Build production sessions through SMBClient.makeSession"
     # SMBSession.init leaves requestTimeout nil (unbounded) when it is omitted, and keeps that default

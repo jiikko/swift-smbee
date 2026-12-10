@@ -4,16 +4,16 @@ import XCTest
 
 final class SMBNegotiateCodecTests: SMBeeTestCase, SMBeeTestHelpers {
     func testNegotiateDecodeReportsServerCapabilitiesAndEncryptionSupport() throws {
-        let plain = try SMBNegotiateCodec.decodeResponse(negotiateResponse(messageId: 0, capabilities: 0x0000_0007))
+        let plain = try SMBNegotiateCodec.decodeResponse(SMBTestWire.negotiateResponse(messageId: 0, capabilities: 0x0000_0007))
         XCTAssertEqual(plain.capabilities, 0x0000_0007)
         XCTAssertFalse(plain.supportsEncryption)
 
         let encrypting = try SMBNegotiateCodec.decodeResponse(
-            negotiateResponse(messageId: 0, capabilities: SMBNegotiateConstants.globalCapEncryption))
+            SMBTestWire.negotiateResponse(messageId: 0, capabilities: SMBNegotiateConstants.globalCapEncryption))
         XCTAssertTrue(encrypting.supportsEncryption)
 
         // 2.x has no encryption even if a server sets the (3.x-only) capability bit.
-        let smb21 = try SMBNegotiateCodec.decodeResponse(negotiateResponse(
+        let smb21 = try SMBNegotiateCodec.decodeResponse(SMBTestWire.negotiateResponse(
             messageId: 0, dialect: SMBNegotiateConstants.dialect210, capabilities: SMBNegotiateConstants.globalCapEncryption))
         XCTAssertFalse(smb21.supportsEncryption)
     }
@@ -223,9 +223,9 @@ final class SMBNegotiateCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         if includeContexts {
             packet.append(contentsOf: Array(repeating: 0, count: Int(contextOffset) - packet.count))
 
-            appendContext(type: SMBNegotiateConstants.preauthContext, data: [1, 0, 0, 0, 1, 0], to: &packet)
-            appendContext(type: SMBNegotiateConstants.encryptionContext, data: [1, 0, 2, 0], to: &packet)
-            appendContext(type: SMBNegotiateConstants.signingContext, data: [1, 0, 2, 0], padTo8: padFinalContext, to: &packet)
+            SMBTestWire.appendContext(type: SMBNegotiateConstants.preauthContext, data: [1, 0, 0, 0, 1, 0], to: &packet)
+            SMBTestWire.appendContext(type: SMBNegotiateConstants.encryptionContext, data: [1, 0, 2, 0], to: &packet)
+            SMBTestWire.appendContext(type: SMBNegotiateConstants.signingContext, data: [1, 0, 2, 0], padTo8: padFinalContext, to: &packet)
         }
         return packet
     }

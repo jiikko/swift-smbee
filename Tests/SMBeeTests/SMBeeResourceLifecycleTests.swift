@@ -15,7 +15,7 @@ final class SMBeeResourceLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         echoResponse.append(contentsOf: [4, 0, 0, 0])
 
         let transport = SMBValidateNegotiateScriptTransport(
-            inbound: try SMBIssue102WireFixtures.framed(
+            inbound: try SMBTestWire.framed(
                 SMBIssue102WireFixtures.anonymousSessionResponses() + [
                     echoResponse,
                     try statusResponse(command: SMB2Commands.treeDisconnect, messageId: 5, treeId: treeId),
@@ -41,7 +41,7 @@ final class SMBeeResourceLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
 
     func testOperationAfterSessionCloseFailsExplicitly() async throws {
         let transport = SMBValidateNegotiateScriptTransport(
-            inbound: try SMBIssue102WireFixtures.framed(
+            inbound: try SMBTestWire.framed(
                 SMBIssue102WireFixtures.anonymousReconnectResponsesWithCleanup()
             ),
             credential: .anonymous
@@ -86,7 +86,7 @@ final class SMBeeResourceLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         referralTreeConnect[66] = 1
         writeUInt32LE(0x001f_01ff, to: &referralTreeConnect, at: 76)
         let transport = SMBValidateNegotiateScriptTransport(
-            inbound: try SMBIssue102WireFixtures.framed(
+            inbound: try SMBTestWire.framed(
                 SMBIssue102WireFixtures.anonymousSessionResponses() + [
                     referralTreeConnect,
                     try statusResponse(command: SMB2Commands.ioctl, messageId: 5, treeId: referralTreeId, status: SMB2Status.notSupported),

@@ -82,7 +82,7 @@ final class SMBOneShotListRetryTests: SMBeeTestCase, SMBeeTestHelpers {
     }
 
     private func page(_ name: String) -> [UInt8] {
-        makeDirectoryEntry(name: name, isDirectory: false, fileSize: 1, nextOffset: 0)
+        SMBTestWire.makeDirectoryEntry(name: name, isDirectory: false, fileSize: 1, nextOffset: 0)
     }
 
     private func listError(

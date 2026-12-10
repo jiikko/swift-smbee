@@ -7,10 +7,10 @@ final class SMBeeFacadeTests: SMBeeTestCase, SMBeeTestHelpers {
             username: "provider-user", password: "provider-pass", domain: "provider-domain"
         )
         let inbound = try framed([
-            negotiateResponse(messageId: 0),
-            sessionSetupChallengeResponse(messageId: 1, sessionId: 0x1122_3344_5566_7788),
-            try sessionSetupSuccessResponse(messageId: 2),
-            smb2TreeConnectResponse(treeId: 0x3344, shareType: 1, shareFlags: 0, capabilities: 0, maximalAccess: 0x001f_01ff),
+            SMBTestWire.negotiateResponse(messageId: 0),
+            SMBTestWire.sessionSetupChallengeResponse(messageId: 1, sessionId: 0x1122_3344_5566_7788),
+            try SMBTestWire.sessionSetupSuccessResponse(messageId: 2),
+            SMBTestWire.smb2TreeConnectResponse(treeId: 0x3344, shareType: 1, shareFlags: 0, capabilities: 0, maximalAccess: 0x001f_01ff),
             try SMBValidateNegotiateScript.responseTemplate(),
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 4, treeId: 0x3344),
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 5, treeId: 0)
@@ -44,10 +44,10 @@ final class SMBeeFacadeTests: SMBeeTestCase, SMBeeTestHelpers {
             username: "one-shot-user", password: "one-shot-pass", domain: "one-shot-domain"
         )
         let inbound = try framed([
-            negotiateResponse(messageId: 0),
-            sessionSetupChallengeResponse(messageId: 1, sessionId: 0x1122_3344_5566_7788),
-            try sessionSetupSuccessResponse(messageId: 2),
-            smb2TreeConnectResponse(treeId: 0x3344, shareType: 1, shareFlags: 0, capabilities: 0, maximalAccess: 0x001f_01ff),
+            SMBTestWire.negotiateResponse(messageId: 0),
+            SMBTestWire.sessionSetupChallengeResponse(messageId: 1, sessionId: 0x1122_3344_5566_7788),
+            try SMBTestWire.sessionSetupSuccessResponse(messageId: 2),
+            SMBTestWire.smb2TreeConnectResponse(treeId: 0x3344, shareType: 1, shareFlags: 0, capabilities: 0, maximalAccess: 0x001f_01ff),
             try SMBValidateNegotiateScript.responseTemplate(),
             smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344, size: 7),
             smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 5, treeId: 0x3344),
@@ -137,7 +137,7 @@ final class SMBeeFacadeTests: SMBeeTestCase, SMBeeTestHelpers {
         let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
             smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344),
             smb2QueryDirectoryResponse(entries: [
-                makeDirectoryEntry(name: "a.txt", isDirectory: false, fileSize: 1, nextOffset: 0)
+                SMBTestWire.makeDirectoryEntry(name: "a.txt", isDirectory: false, fileSize: 1, nextOffset: 0)
             ], messageId: 5, treeId: 0x3344),
             smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 6, treeId: 0x3344),
             smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
@@ -461,7 +461,7 @@ final class SMBeeFacadeTests: SMBeeTestCase, SMBeeTestHelpers {
         let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
             smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344),
             smb2QueryDirectoryResponse(entries: [
-                makeDirectoryEntry(name: "a.txt", isDirectory: false, fileSize: 1, nextOffset: 0)
+                SMBTestWire.makeDirectoryEntry(name: "a.txt", isDirectory: false, fileSize: 1, nextOffset: 0)
             ], messageId: 5, treeId: 0x3344),
             smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 6, treeId: 0x3344),
             smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),

@@ -84,7 +84,7 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
 
     func testProbeRetriesConnectionLossOnceAndSucceedsWithNewTransport() async throws {
         let first = FailingReceiveTransport(failure: SMBTransportError.connectionClosed)
-        let second = InMemoryTransport(inbound: try framed([negotiateResponse(messageId: 0)]))
+        let second = InMemoryTransport(inbound: try framed([SMBTestWire.negotiateResponse(messageId: 0)]))
         let factory = TransportFactorySequence([first, second])
 
         let result = try await SMBProbe.probe(host: "server", makeTransport: factory.make)
@@ -430,7 +430,7 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
             try smb2CreateResponse(fileId: rootFileId, messageId: 0, treeId: 0x3344),
             try smb2QueryDirectoryResponse(
                 entries: [
-                    makeDirectoryEntry(
+                    SMBTestWire.makeDirectoryEntry(
                         name: "linked-directory",
                         isDirectory: true,
                         nextOffset: 0,
@@ -521,7 +521,7 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
         let (session, transport) = try recursiveDeleteSession([
             try smb2CreateResponse(fileId: hexBytes("00000000000000000000000000000043"), messageId: 0, treeId: tree),
             try smb2QueryDirectoryResponse(
-                entries: [makeDirectoryEntry(name: "child.txt", isDirectory: false, nextOffset: 0)],
+                entries: [SMBTestWire.makeDirectoryEntry(name: "child.txt", isDirectory: false, nextOffset: 0)],
                 messageId: 1, treeId: tree
             ),
             try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.create, messageId: 2, treeId: tree),
@@ -578,7 +578,7 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
             try smb2StatusResponse(status: SMB2Status.fileIsADirectory, command: SMB2Commands.create, messageId: 0, treeId: tree),
             try smb2CreateResponse(fileId: hexBytes("00000000000000000000000000000043"), messageId: 1, treeId: tree),
             try smb2QueryDirectoryResponse(
-                entries: [makeDirectoryEntry(name: "child.txt", isDirectory: false, nextOffset: 0)],
+                entries: [SMBTestWire.makeDirectoryEntry(name: "child.txt", isDirectory: false, nextOffset: 0)],
                 messageId: 2, treeId: tree
             ),
             try smb2CreateResponse(fileId: hexBytes("00000000000000000000000000000044"), messageId: 3, treeId: tree),
@@ -633,7 +633,7 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
         let (session, transport) = try recursiveDeleteSession([
             try smb2CreateResponse(fileId: hexBytes("00000000000000000000000000000043"), messageId: 0, treeId: tree),
             try smb2QueryDirectoryResponse(
-                entries: [makeDirectoryEntry(name: "child.txt", isDirectory: false, nextOffset: 0)],
+                entries: [SMBTestWire.makeDirectoryEntry(name: "child.txt", isDirectory: false, nextOffset: 0)],
                 messageId: 1, treeId: tree
             ),
             try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 2, treeId: tree),

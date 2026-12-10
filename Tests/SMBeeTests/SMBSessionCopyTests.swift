@@ -471,7 +471,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 2, treeId: 0x3344),
             try smb2QueryDirectoryResponse(
                 entries: [
-                    makeDirectoryEntry(name: "a.txt", isDirectory: false, fileSize: 4, nextOffset: 0)
+                    SMBTestWire.makeDirectoryEntry(name: "a.txt", isDirectory: false, fileSize: 4, nextOffset: 0)
                 ],
                 messageId: 3,
                 treeId: 0x3344
@@ -486,7 +486,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 11, treeId: 0x3344),
             try smb2QueryDirectoryResponse(
                 entries: [
-                    makeDirectoryEntry(name: "child", isDirectory: true, nextOffset: 0)
+                    SMBTestWire.makeDirectoryEntry(name: "child", isDirectory: true, nextOffset: 0)
                 ],
                 messageId: 12,
                 treeId: 0x3344
@@ -551,7 +551,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             try smb2CreateResponse(fileId: destinationRootId, messageId: 1, treeId: 0x3344),
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 2, treeId: 0x3344),
             try smb2QueryDirectoryResponse(
-                entries: [makeDirectoryEntry(name: "bad.txt", isDirectory: false, fileSize: 0, nextOffset: 0)],
+                entries: [SMBTestWire.makeDirectoryEntry(name: "bad.txt", isDirectory: false, fileSize: 0, nextOffset: 0)],
                 messageId: 3,
                 treeId: 0x3344
             ),
@@ -559,7 +559,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.create, messageId: 5, treeId: 0x3344),
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
             try smb2QueryDirectoryResponse(
-                entries: [makeDirectoryEntry(name: "ok.txt", isDirectory: false, fileSize: 0, nextOffset: 0)],
+                entries: [SMBTestWire.makeDirectoryEntry(name: "ok.txt", isDirectory: false, fileSize: 0, nextOffset: 0)],
                 messageId: 7,
                 treeId: 0x3344
             ),
@@ -610,7 +610,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             try smb2CreateResponse(fileId: destinationRootId, messageId: 1, treeId: 0x3344),
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 2, treeId: 0x3344),
             try smb2QueryDirectoryResponse(
-                entries: [makeDirectoryEntry(name: "bad.txt", isDirectory: false, fileSize: 0, nextOffset: 0)],
+                entries: [SMBTestWire.makeDirectoryEntry(name: "bad.txt", isDirectory: false, fileSize: 0, nextOffset: 0)],
                 messageId: 3,
                 treeId: 0x3344
             ),
@@ -648,7 +648,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             try smb2CreateResponse(fileId: destinationRootId, messageId: 1, treeId: 0x3344),
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 2, treeId: 0x3344),
             try smb2QueryDirectoryResponse(
-                entries: [makeDirectoryEntry(name: "exists.txt", isDirectory: false, fileSize: 0, nextOffset: 0)],
+                entries: [SMBTestWire.makeDirectoryEntry(name: "exists.txt", isDirectory: false, fileSize: 0, nextOffset: 0)],
                 messageId: 3,
                 treeId: 0x3344
             ),
@@ -681,7 +681,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         let inbound = try framed([
             try smb2CreateResponse(fileId: sourceRootId, messageId: 0, treeId: 0x3344),
             try smb2QueryDirectoryResponse(
-                entries: [makeDirectoryEntry(name: "a.txt", isDirectory: false, fileSize: 0, nextOffset: 0)],
+                entries: [SMBTestWire.makeDirectoryEntry(name: "a.txt", isDirectory: false, fileSize: 0, nextOffset: 0)],
                 messageId: 1,
                 treeId: 0x3344
             ),
@@ -727,7 +727,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             try smb2CreateResponse(fileId: sourceRootId, messageId: 0, treeId: 0x3344),
             try smb2QueryDirectoryResponse(
                 entries: [
-                    makeDirectoryEntry(
+                    SMBTestWire.makeDirectoryEntry(
                         name: "linked-directory",
                         isDirectory: true,
                         nextOffset: 0,
@@ -787,7 +787,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         let inbound = try framed([
             try smb2CreateResponse(fileId: sourceRootId, messageId: 0, treeId: 0x3344),
             try smb2QueryDirectoryResponse(
-                entries: [makeDirectoryEntry(name: "bad\\name", isDirectory: true, nextOffset: 0)],
+                entries: [SMBTestWire.makeDirectoryEntry(name: "bad\\name", isDirectory: true, nextOffset: 0)],
                 messageId: 1,
                 treeId: 0x3344
             ),
@@ -832,14 +832,14 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         let inbound = try framed([
             try smb2CreateResponse(fileId: sourceRootId, messageId: 0, treeId: 0x3344),
             try smb2QueryDirectoryResponse(entries: [
-                makeDirectoryEntry(name: "keep.log", isDirectory: false, fileSize: 0, nextOffset: 128),
-                makeDirectoryEntry(name: "skip.tmp", isDirectory: false, fileSize: 0, nextOffset: 256),
-                makeDirectoryEntry(name: "nested", isDirectory: true, nextOffset: 0)
+                SMBTestWire.makeDirectoryEntry(name: "keep.log", isDirectory: false, fileSize: 0, nextOffset: 128),
+                SMBTestWire.makeDirectoryEntry(name: "skip.tmp", isDirectory: false, fileSize: 0, nextOffset: 256),
+                SMBTestWire.makeDirectoryEntry(name: "nested", isDirectory: true, nextOffset: 0)
             ], messageId: 1, treeId: 0x3344),
             try smb2CreateResponse(fileId: sourceChildId, messageId: 2, treeId: 0x3344),
             try smb2QueryDirectoryResponse(entries: [
-                makeDirectoryEntry(name: "child.log", isDirectory: false, fileSize: 0, nextOffset: 128),
-                makeDirectoryEntry(name: "skip.log", isDirectory: false, fileSize: 0, nextOffset: 0)
+                SMBTestWire.makeDirectoryEntry(name: "child.log", isDirectory: false, fileSize: 0, nextOffset: 128),
+                SMBTestWire.makeDirectoryEntry(name: "skip.log", isDirectory: false, fileSize: 0, nextOffset: 0)
             ], messageId: 3, treeId: 0x3344),
             try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 4, treeId: 0x3344),
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 5, treeId: 0x3344),

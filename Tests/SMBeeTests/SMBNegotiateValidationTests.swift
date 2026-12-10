@@ -96,7 +96,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
                 securityMode: SMBNegotiateConstants.signingEnabled,
                 capabilities: 0
             ),
-            sessionSetupChallengeResponse(messageId: 1, sessionId: sessionId),
+            SMBTestWire.sessionSetupChallengeResponse(messageId: 1, sessionId: sessionId),
             sessionSetupSuccessResponse(messageId: 2, sessionId: sessionId, flags: 0),
             treeConnectResponse(messageId: 3, sessionId: sessionId),
             try SMBValidateNegotiateScript.responseTemplate(
@@ -228,7 +228,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
                 let label = "dialect 0x\(String(dialect, radix: 16)) flag \(sessionFlag)"
                 let transport = InMemoryTransport(inbound: try frame([
                     negotiateResponse(dialect: dialect, securityMode: SMBNegotiateConstants.signingEnabled),
-                    sessionSetupChallengeResponse(messageId: 1, sessionId: sessionId),
+                    SMBTestWire.sessionSetupChallengeResponse(messageId: 1, sessionId: sessionId),
                     sessionSetupSuccessResponse(messageId: 2, sessionId: sessionId, flags: sessionFlag),
                     treeConnectResponse(messageId: 3, sessionId: sessionId)
                 ]))
@@ -392,7 +392,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
                     capabilities: testCase.capabilities,
                     smb311Contexts: testCase.contexts
                 ),
-                sessionSetupChallengeResponse(messageId: 1, sessionId: sessionId),
+                SMBTestWire.sessionSetupChallengeResponse(messageId: 1, sessionId: sessionId),
                 sessionSetupSuccessResponse(messageId: 2, sessionId: sessionId, flags: testCase.flags),
                 treeConnectResponse(messageId: 3, sessionId: sessionId)
             ]))
@@ -466,7 +466,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
     func testNegotiatedSecurityReportsAGuestSessionAsNeitherSignedNorEncrypted() async throws {
         let transport = InMemoryTransport(inbound: try frame([
             negotiateResponse(dialect: SMBNegotiateConstants.dialect311, securityMode: SMBNegotiateConstants.signingEnabled),
-            sessionSetupChallengeResponse(messageId: 1, sessionId: sessionId),
+            SMBTestWire.sessionSetupChallengeResponse(messageId: 1, sessionId: sessionId),
             sessionSetupSuccessResponse(messageId: 2, sessionId: sessionId, flags: SMB2SessionSetup.sessionFlagIsGuest),
             treeConnectResponse(messageId: 3, sessionId: sessionId)
         ]))
@@ -487,7 +487,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
     func testReconnectIsHeldToTheSecurityPolicy() async throws {
         let plaintextServer = InMemoryTransport(inbound: try frame([
             negotiateResponse(dialect: SMBNegotiateConstants.dialect311, securityMode: SMBNegotiateConstants.signingEnabled),
-            sessionSetupChallengeResponse(messageId: 1, sessionId: sessionId),
+            SMBTestWire.sessionSetupChallengeResponse(messageId: 1, sessionId: sessionId),
             sessionSetupSuccessResponse(messageId: 2, sessionId: sessionId, flags: 0),
             treeConnectResponse(messageId: 3, sessionId: sessionId)
         ]))
@@ -520,7 +520,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
     func testConnectHandsItsSecurityPolicyToTheReconnect() async throws {
         let firstServer = InMemoryTransport(inbound: try frame([
             negotiateResponse(dialect: SMBNegotiateConstants.dialect311, securityMode: SMBNegotiateConstants.signingEnabled),
-            sessionSetupChallengeResponse(messageId: 1, sessionId: sessionId),
+            SMBTestWire.sessionSetupChallengeResponse(messageId: 1, sessionId: sessionId),
             sessionSetupSuccessResponse(messageId: 2, sessionId: sessionId, flags: SMB2SessionSetup.sessionFlagIsGuest),
             treeConnectResponse(messageId: 3, sessionId: sessionId)
         ]))
@@ -682,7 +682,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
                 securityMode: SMBNegotiateConstants.signingEnabled | (signingRequired ? SMBNegotiateConstants.signingRequired : 0),
                 smb311Contexts: contexts
             ),
-            sessionSetupChallengeResponse(messageId: 1, sessionId: sessionId),
+            SMBTestWire.sessionSetupChallengeResponse(messageId: 1, sessionId: sessionId),
             sessionSetupSuccessResponse(
                 messageId: 2, sessionId: sessionId, flags: sessionFlags, signedFlag: finalResponse.setsFlagWithoutSigning
             )
@@ -1053,38 +1053,6 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
         return packet
     }
 
-    private func sessionSetupChallengeResponse(messageId: UInt64, sessionId: UInt64) throws -> [UInt8] {
-        let targetInfo: [UInt8] = [0x07, 0x00, 0x08, 0x00, 0x00, 0x90, 0xd3, 0x36, 0xb7, 0x34, 0xc3, 0x01, 0x00, 0x00, 0x00, 0x00]
-        let targetName = NTLM.utf16le("Server")
-        var type2 = SMBByteWriter()
-        type2.writeBytes(Array("NTLMSSP\0".utf8))
-        type2.writeUInt32LE(2)
-        type2.writeUInt16LE(UInt16(targetName.count))
-        type2.writeUInt16LE(UInt16(targetName.count))
-        type2.writeUInt32LE(48)
-        type2.writeUInt32LE(NTLM.negotiateFlags)
-        type2.writeBytes([0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef])
-        type2.writeBytes(Array(repeating: 0, count: 8))
-        type2.writeUInt16LE(UInt16(targetInfo.count))
-        type2.writeUInt16LE(UInt16(targetInfo.count))
-        type2.writeUInt32LE(UInt32(48 + targetName.count))
-        type2.writeBytes(targetName)
-        type2.writeBytes(targetInfo)
-        let blob = SPNEGO.wrapNegTokenResp(type2.bytes)
-        var packet = try SMB2Header(
-            status: SMB2Status.moreProcessingRequired,
-            command: SMB2Commands.sessionSetup,
-            messageId: messageId,
-            sessionId: sessionId
-        ).encode()
-        packet += Array(repeating: 0, count: 8)
-        writeUInt16LE(9, to: &packet, at: 64)
-        writeUInt16LE(72, to: &packet, at: 68)
-        writeUInt16LE(UInt16(blob.count), to: &packet, at: 70)
-        packet += blob
-        return packet
-    }
-
     private func sessionSetupSuccessResponse(
         messageId: UInt64, sessionId: UInt64, flags: UInt16, signedFlag: Bool = false
     ) throws -> [UInt8] {
@@ -1114,19 +1082,10 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
         shareFlags: UInt32 = 0,
         capabilities: UInt32 = 0
     ) throws -> [UInt8] {
-        var bytes = try SMB2Header(
-            command: SMB2Commands.treeConnect,
-            messageId: messageId,
-            treeId: treeId,
-            sessionId: sessionId
-        ).encode()
-        bytes.append(contentsOf: Array(repeating: 0, count: 16))
-        writeUInt16LE(16, to: &bytes, at: 64)
-        bytes[66] = 1
-        writeUInt32LE(shareFlags, to: &bytes, at: 68)
-        writeUInt32LE(capabilities, to: &bytes, at: 72)
-        writeUInt32LE(0x001f_01ff, to: &bytes, at: 76)
-        return bytes
+        try SMBTestWire.smb2TreeConnectResponse(
+            treeId: treeId, shareType: 1, shareFlags: shareFlags, capabilities: capabilities, maximalAccess: 0x001f_01ff,
+            messageId: messageId, sessionId: sessionId
+        )
     }
 
     private func ioctlSuccess(

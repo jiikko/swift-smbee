@@ -9,10 +9,10 @@ final class SMBDecoderTruncationTests: SMBeeTestCase, SMBeeTestHelpers {
         let shareStub = makeShareEnumStub([(name: "public", type: 0, comment: "c"), (name: "IPC$", type: 3, comment: "")])
         let cases: [(name: String, frame: [UInt8], decode: ([UInt8]) throws -> Void)] = [
             ("SMB2 header", try smb2EchoResponse(messageId: 4), { _ = try SMB2Header.decode($0) }),
-            ("NEGOTIATE", try negotiateResponse(messageId: 0), { _ = try SMBNegotiateCodec.decodeResponse($0) }),
+            ("NEGOTIATE", try SMBTestWire.negotiateResponse(messageId: 0), { _ = try SMBNegotiateCodec.decodeResponse($0) }),
             (
                 "TREE_CONNECT",
-                try smb2TreeConnectResponse(treeId: 9, shareType: 1, shareFlags: 0, capabilities: 0, maximalAccess: 0x1f01ff),
+                try SMBTestWire.smb2TreeConnectResponse(treeId: 9, shareType: 1, shareFlags: 0, capabilities: 0, maximalAccess: 0x1f01ff),
                 { _ = try SMB2TreeConnect.decodeResponse($0) }
             ),
             ("CREATE", try smb2CreateResponse(fileId: fileId, messageId: 5, treeId: 9), { _ = try SMB2Create.decodeOpenedFile($0) }),
@@ -27,8 +27,8 @@ final class SMBDecoderTruncationTests: SMBeeTestCase, SMBeeTestHelpers {
                 "QUERY_DIRECTORY",
                 try smb2QueryDirectoryResponse(
                     entries: [
-                        makeDirectoryEntry(name: "a.txt", isDirectory: false, nextOffset: 120),
-                        makeDirectoryEntry(name: "dir", isDirectory: true, nextOffset: 0)
+                        SMBTestWire.makeDirectoryEntry(name: "a.txt", isDirectory: false, nextOffset: 120),
+                        SMBTestWire.makeDirectoryEntry(name: "dir", isDirectory: true, nextOffset: 0)
                     ],
                     messageId: 10,
                     treeId: 9

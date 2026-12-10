@@ -2726,7 +2726,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         let transports = SMBContinuationTransportFactory(
             transports: try (0..<3).map { _ in
                 SMBValidateNegotiateScriptTransport(
-                    inbound: try SMBIssue102WireFixtures.framed(
+                    inbound: try SMBTestWire.framed(
                         SMBIssue102WireFixtures.anonymousSessionResponses()
                     ),
                     credential: .anonymous
@@ -2770,7 +2770,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         let requestBarrier = SMBContinuationCountBarrier()
         let requestBarrierClock = ManualSMBSleeper()
         let candidate = SMBValidateNegotiateScriptTransport(
-            inbound: try SMBIssue102WireFixtures.framed(SMBIssue102WireFixtures.anonymousSessionResponses()),
+            inbound: try SMBTestWire.framed(SMBIssue102WireFixtures.anonymousSessionResponses()),
             credential: .anonymous
         )
         let transports = SMBContinuationTransportFactory(transports: [candidate])
@@ -2856,7 +2856,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
     func testCloseWhileWatchReconnectProviderIsParkedStopsTheWatch() async throws {
         let providerGate = SMBContinuationCredentialGate(credential: .anonymous)
         let candidate = SMBValidateNegotiateScriptTransport(
-            inbound: try SMBIssue102WireFixtures.framed(SMBIssue102WireFixtures.anonymousSessionResponses()),
+            inbound: try SMBTestWire.framed(SMBIssue102WireFixtures.anonymousSessionResponses()),
             credential: .anonymous
         )
         let transports = SMBContinuationTransportFactory(transports: [candidate])
@@ -2901,7 +2901,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
 
     func testCloseFromReconnectOverflowCallbackStopsBeforeNextWatchIteration() async throws {
         let candidate = SMBValidateNegotiateScriptTransport(
-            inbound: try SMBIssue102WireFixtures.framed(
+            inbound: try SMBTestWire.framed(
                 SMBIssue102WireFixtures.anonymousReconnectResponsesWithCleanup()
             ),
             credential: .anonymous
@@ -2943,7 +2943,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
     }
 
     func testRepeatedReconnectableReceiveFailuresReportOverflowEachTime() async throws {
-        let reconnectFrames = try SMBIssue102WireFixtures.framed(
+        let reconnectFrames = try SMBTestWire.framed(
             SMBIssue102WireFixtures.anonymousSessionResponses()
         )
         let candidateTransports = (0..<2).map { _ in
@@ -2993,7 +2993,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         )
         let candidateResponses = Array(try SMBIssue102WireFixtures.anonymousSessionResponses().prefix(3))
         let candidateTransport = SMBContinuationScriptTransport(
-            inbound: try SMBIssue102WireFixtures.framed(candidateResponses)
+            inbound: try SMBTestWire.framed(candidateResponses)
         )
         let client = makeClientSession(
             session: oldSession,
@@ -3178,7 +3178,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
     func testCancellingOneWatchReconnectWaiterReturnsCancellationError() async throws {
         let providerGate = SMBContinuationCredentialGate(credential: .anonymous)
         let candidate = SMBValidateNegotiateScriptTransport(
-            inbound: try SMBIssue102WireFixtures.framed(SMBIssue102WireFixtures.anonymousSessionResponses()),
+            inbound: try SMBTestWire.framed(SMBIssue102WireFixtures.anonymousSessionResponses()),
             credential: .anonymous
         )
         let transports = SMBContinuationTransportFactory(transports: [candidate])
@@ -3230,7 +3230,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         let providerGate = SMBContinuationCredentialGate(credential: .anonymous)
         let cancelledCandidates = try (0..<6).map { _ in
             SMBContinuationScriptTransport(
-                inbound: try SMBIssue102WireFixtures.framed(
+                inbound: try SMBTestWire.framed(
                     SMBIssue102WireFixtures.anonymousReconnectCancelledAtSessionSetupResponses()
                 )
             )

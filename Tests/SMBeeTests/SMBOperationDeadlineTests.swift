@@ -708,7 +708,7 @@ private let deadlineTreeId: UInt32 = 0x3344
 private let deadlineFileId = Array(UInt8(0x51)...UInt8(0x60))
 
 private func makeDeadlineTransport(_ packets: [[UInt8]]) throws -> SMBDeadlineTransport {
-    SMBDeadlineTransport(inbound: try SMBIssue102WireFixtures.framed(packets))
+    SMBDeadlineTransport(inbound: try SMBTestWire.framed(packets))
 }
 
 private func makeResumeTransport(readBytes: [UInt8], fileSize: UInt64 = 11) throws -> SMBDeadlineTransport {
@@ -720,7 +720,7 @@ private func makeResumeTransport(readBytes: [UInt8], fileSize: UInt64 = 11) thro
         try deadlineStatusResponse(command: SMB2Commands.treeDisconnect, messageId: 7, sessionId: 0x1122_3344_5566_7788),
         try SMB2Header(command: SMB2Commands.logoff, messageId: 8, sessionId: 0x1122_3344_5566_7788).encode()
     ]
-    return SMBDeadlineTransport(inbound: try SMBIssue102WireFixtures.framed(sessionPackets + fileOperations))
+    return SMBDeadlineTransport(inbound: try SMBTestWire.framed(sessionPackets + fileOperations))
 }
 
 private func deadlineCreateResponse(fileId: [UInt8], messageId: UInt64, size: UInt64 = 0) throws -> [UInt8] {

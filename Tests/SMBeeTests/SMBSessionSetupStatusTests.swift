@@ -40,7 +40,7 @@ final class SMBSessionSetupStatusTests: SMBeeTestCase {
     }
 
     private func transportForSessionSetupOne(status: UInt32) throws -> InMemoryTransport {
-        InMemoryTransport(inbound: try framed([
+        InMemoryTransport(inbound: try SMBTestWire.framed([
             negotiateResponse(),
             try SMB2Header(
                 status: status,
@@ -52,13 +52,14 @@ final class SMBSessionSetupStatusTests: SMBeeTestCase {
     }
 
     private func transportForSuccessfulHandshake() throws -> InMemoryTransport {
-        InMemoryTransport(inbound: try framed([
+        InMemoryTransport(inbound: try SMBTestWire.framed([
             negotiateResponse(),
-            sessionSetupChallengeResponse(),
-            sessionSetupSuccessResponse()
+            SMBTestWire.sessionSetupChallengeResponse(messageId: 1, sessionId: 0x1122_3344_5566_7788),
+            SMBTestWire.sessionSetupSuccessResponse(messageId: 2, sessionId: 0x1122_3344_5566_7788)
         ]))
     }
 
+    /// Writes no SecurityBufferOffset (0 at 120), unlike `SMBTestWire.negotiateResponse`.
     private func negotiateResponse() throws -> [UInt8] {
         var response = try SMB2Header(command: SMBNegotiateConstants.commandNegotiate, messageId: 0).encode()
         response.append(contentsOf: Array(repeating: 0, count: 65))
@@ -71,61 +72,6 @@ final class SMBSessionSetupStatusTests: SMBeeTestCase {
         writeUInt32LE(1_048_576, to: &response, at: 96)
         writeUInt32LE(1_048_576, to: &response, at: 100)
         return response
-    }
-
-    private func sessionSetupChallengeResponse() throws -> [UInt8] {
-        let targetInfo: [UInt8] = [7, 0, 8, 0, 0, 0x90, 0xd3, 0x36, 0xb7, 0x34, 0xc3, 1, 0, 0, 0, 0]
-        let challenge = makeNTLMChallengeMessage(targetInfo: targetInfo)
-        let blob = SPNEGO.wrapNegTokenResp(challenge)
-        var response = try SMB2Header(
-            status: SMB2Status.moreProcessingRequired,
-            command: SMB2Commands.sessionSetup,
-            messageId: 1,
-            sessionId: 0x1122_3344_5566_7788
-        ).encode()
-        response.append(contentsOf: Array(repeating: 0, count: 8))
-        writeUInt16LE(9, to: &response, at: 64)
-        writeUInt16LE(72, to: &response, at: 68)
-        writeUInt16LE(UInt16(blob.count), to: &response, at: 70)
-        response.append(contentsOf: blob)
-        return response
-    }
-
-    private func sessionSetupSuccessResponse() throws -> [UInt8] {
-        var response = try SMB2Header(
-            command: SMB2Commands.sessionSetup,
-            messageId: 2,
-            sessionId: 0x1122_3344_5566_7788
-        ).encode()
-        response.append(contentsOf: [9, 0, 0, 0, 72, 0, 0, 0])
-        return response
-    }
-
-    private func makeNTLMChallengeMessage(targetInfo: [UInt8]) -> [UInt8] {
-        let targetName = NTLM.utf16le("Server")
-        let targetNameOffset: UInt32 = 48
-        let targetInfoOffset = targetNameOffset + UInt32(targetName.count)
-        var writer = SMBByteWriter()
-        writer.writeBytes(Array("NTLMSSP\0".utf8))
-        writer.writeUInt32LE(2)
-        writer.writeUInt16LE(UInt16(targetName.count))
-        writer.writeUInt16LE(UInt16(targetName.count))
-        writer.writeUInt32LE(targetNameOffset)
-        writer.writeUInt32LE(NTLM.negotiateFlags)
-        writer.writeBytes([0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF])
-        writer.writeBytes(Array(repeating: 0, count: 8))
-        writer.writeUInt16LE(UInt16(targetInfo.count))
-        writer.writeUInt16LE(UInt16(targetInfo.count))
-        writer.writeUInt32LE(targetInfoOffset)
-        writer.writeBytes(targetName)
-        writer.writeBytes(targetInfo)
-        return writer.bytes
-    }
-
-    private func framed(_ messages: [[UInt8]]) throws -> [UInt8] {
-        try messages.reduce(into: []) { bytes, message in
-            bytes.append(contentsOf: try DirectTCPFraming.frame(message))
-        }
     }
 
     private func outboundCommands(_ bytes: [UInt8]) throws -> [UInt16] {

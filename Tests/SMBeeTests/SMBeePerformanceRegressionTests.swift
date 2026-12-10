@@ -28,7 +28,7 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
         let readCharges = chunkLengths(fileSize: fileSize, chunkSize: effectiveReadChunkSize)
             .map { max(1, ceilDiv($0, 64 * 1024)) }
         let closeMessageId = UInt64(1 + readCharges.reduce(0, +))
-        let inbound = try framed(
+        let inbound = try SMBTestWire.framed(
             [try makeSMB2CreateResponse(fileId: fileId, messageId: 0, treeId: treeId, size: UInt64(fileSize))]
                 + readResponses(fileSize: fileSize, chunkSize: effectiveReadChunkSize, firstMessageId: 1)
                 + [try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: closeMessageId, treeId: treeId)]
@@ -60,7 +60,7 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
 
     /// A read takes the size from its CREATE response, so it needs no QUERY_INFO (issue 202).
     func testPrefixReadAndExistingReadEachUseThreeCommands() async throws {
-        let inbound = try framed([
+        let inbound = try SMBTestWire.framed([
             try makeSMB2CreateResponse(fileId: fileId, messageId: 0, treeId: treeId),
             try smb2ReadResponse(Array("abc".utf8), messageId: 1, treeId: treeId),
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 2, treeId: treeId),
@@ -94,7 +94,7 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
     /// CREATE の応答が運ぶ。issue 202)。**往復回数** (環境非依存の指標) で固定する。
     func testRangedReadStreamUsesThreeCommandsWithOrWithoutKnownSize() async throws {
         let payload = Array("abc".utf8)
-        let inbound = try framed([
+        let inbound = try SMBTestWire.framed([
             // 1 本目: knownSize なし。
             try makeSMB2CreateResponse(fileId: fileId, messageId: 0, treeId: treeId, size: 3),
             try smb2ReadResponse(payload, messageId: 1, treeId: treeId),
@@ -132,7 +132,7 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
     /// 黙って短く返すと silent truncation になり、API doc の宣言と食い違う。
     /// (CREATE の応答の size なら従来どおり EOF クランプで短くしてよい。)
     func testRangedReadStreamRejectsRangeBeyondKnownSize() async throws {
-        let inbound = try framed([
+        let inbound = try SMBTestWire.framed([
             try makeSMB2CreateResponse(fileId: fileId, messageId: 0, treeId: treeId),
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 1, treeId: treeId)
         ])
@@ -167,12 +167,12 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
             transformOverhead: 0
         )
         let expectedChunks = ceilDiv(fileSize, effectiveWriteChunkSize)
-        let inbound = try framed(
+        let inbound = try SMBTestWire.framed(
             [
-                try negotiateResponse(messageId: 0),
-                try sessionSetupChallengeResponse(messageId: 1, sessionId: 0x1122_3344_5566_7788),
-                try sessionSetupSuccessResponse(messageId: 2),
-                try smb2TreeConnectResponse(treeId: treeId),
+                try performanceNegotiateResponse(messageId: 0),
+                try SMBTestWire.sessionSetupChallengeResponse(messageId: 1, sessionId: 0x1122_3344_5566_7788),
+                try SMBTestWire.sessionSetupSuccessResponse(messageId: 2),
+                try SMBTestWire.smb2TreeConnectResponse(treeId: treeId, shareType: 1, shareFlags: 0, capabilities: 0, maximalAccess: 0x001f_01ff),
                 try makeSMB2CreateResponse(fileId: fileId, messageId: 4, treeId: treeId)
             ]
                 + writeResponses(fileSize: fileSize, chunkSize: effectiveWriteChunkSize, firstMessageId: 5)
@@ -204,18 +204,18 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
         let statFileId = Array(UInt8(16)..<UInt8(32))
         let directoryFileId = Array(UInt8(32)..<UInt8(48))
         let readFileId = Array(UInt8(48)..<UInt8(64))
-        let inbound = try framed([
-            try negotiateResponse(messageId: 0),
-            try sessionSetupChallengeResponse(messageId: 1, sessionId: 0x1122_3344_5566_7788),
-            try sessionSetupSuccessResponse(messageId: 2),
-            try smb2TreeConnectResponse(treeId: treeId),
+        let inbound = try SMBTestWire.framed([
+            try performanceNegotiateResponse(messageId: 0),
+            try SMBTestWire.sessionSetupChallengeResponse(messageId: 1, sessionId: 0x1122_3344_5566_7788),
+            try SMBTestWire.sessionSetupSuccessResponse(messageId: 2),
+            try SMBTestWire.smb2TreeConnectResponse(treeId: treeId, shareType: 1, shareFlags: 0, capabilities: 0, maximalAccess: 0x001f_01ff),
             try makeSMB2CreateResponse(fileId: statFileId, messageId: 4, treeId: treeId, size: 3),
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 5, treeId: treeId),
             try makeSMB2CreateResponse(fileId: readFileId, messageId: 6, treeId: treeId, size: 3),
             try smb2ReadResponse(Array("abc".utf8), messageId: 7, treeId: treeId),
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 8, treeId: treeId),
             try makeSMB2CreateResponse(fileId: directoryFileId, messageId: 9, treeId: treeId),
-            try smb2QueryDirectoryResponse(
+            try SMBTestWire.smb2QueryDirectoryResponse(
                 entries: [makeDirectoryEntry(name: "a.txt", isDirectory: false, fileSize: 3, nextOffset: 0)],
                 messageId: 10,
                 treeId: treeId
@@ -243,11 +243,11 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
     }
 
     func testPreauthMessagesAreSentWithUnpatchedCreditRequest() async throws {
-        let inbound = try framed([
-            try negotiateResponse(messageId: 0),
-            try sessionSetupChallengeResponse(messageId: 1, sessionId: 0x1122_3344_5566_7788),
-            try sessionSetupSuccessResponse(messageId: 2),
-            try smb2TreeConnectResponse(treeId: treeId),
+        let inbound = try SMBTestWire.framed([
+            try performanceNegotiateResponse(messageId: 0),
+            try SMBTestWire.sessionSetupChallengeResponse(messageId: 1, sessionId: 0x1122_3344_5566_7788),
+            try SMBTestWire.sessionSetupSuccessResponse(messageId: 2),
+            try SMBTestWire.smb2TreeConnectResponse(treeId: treeId, shareType: 1, shareFlags: 0, capabilities: 0, maximalAccess: 0x001f_01ff),
             try makeSMB2CreateResponse(fileId: fileId, messageId: 4, treeId: treeId, size: 3),
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 5, treeId: treeId)
         ])
@@ -262,7 +262,7 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
 
         _ = try await session.stat(path: "a.txt")
 
-        let headers = try unframed(transport.outbound).map { try SMB2Header.decode($0) }
+        let headers = try SMBTestWire.unframed(transport.outbound).map { try SMB2Header.decode($0) }
         let preauthHeaders = headers.filter {
             $0.command == SMBNegotiateConstants.commandNegotiate || $0.command == SMB2Commands.sessionSetup
         }
@@ -312,7 +312,7 @@ final class SMBeeResourcePerformanceTests: SMBeeTestCase {
     private let initialCredits: UInt32 = 1
 
     func testPerformanceConnectFixtureUsesSMB302FixedCMACBeforeMeasuredIO() async throws {
-        let inbound = try framed(benchmarkConnectionResponses())
+        let inbound = try SMBTestWire.framed(benchmarkConnectionResponses())
         let transport = PerformanceInMemoryTransport(inbound: inbound)
         let client = try await makeAuthenticatedPerformanceSession(transport: transport)
         let wireSession = await client.wireSessionForTesting()
@@ -502,7 +502,7 @@ final class SMBeeResourcePerformanceTests: SMBeeTestCase {
     private func measureRead(size: Int) async throws -> ResourcePerformanceSample {
         let chunkSize = 64 * 1024
         let lengths = chunkLengths(fileSize: size, chunkSize: chunkSize)
-        let inbound = try framed(
+        let inbound = try SMBTestWire.framed(
             benchmarkConnectionResponses() + serverSigned([
                 try makeSMB2CreateResponse(
                     fileId: fileId, messageId: 5, treeId: treeId, sessionId: benchmarkSessionId, size: UInt64(size)
@@ -558,7 +558,7 @@ final class SMBeeResourcePerformanceTests: SMBeeTestCase {
     private func measureWriteSample(size: Int, retainOutbound: Bool) async throws -> ResourcePerformanceSample {
         let chunkSize = 64 * 1024
         let lengths = chunkLengths(fileSize: size, chunkSize: chunkSize)
-        let inbound = try framed(
+        let inbound = try SMBTestWire.framed(
             benchmarkConnectionResponses() + serverSigned([
                 try makeSMB2CreateResponse(fileId: fileId, messageId: 5, treeId: treeId, sessionId: benchmarkSessionId)
             ] + lengths.enumerated().map { index, length in
@@ -617,10 +617,12 @@ final class SMBeeResourcePerformanceTests: SMBeeTestCase {
     private func benchmarkConnectionResponses() throws -> [[UInt8]] {
         try [
             try smb302NegotiateResponse(messageId: 0),
-            try sessionSetupChallengeResponse(messageId: 1, sessionId: benchmarkSessionId),
-            try sessionSetupSuccessResponse(messageId: 2, sessionId: benchmarkSessionId)
+            try SMBTestWire.sessionSetupChallengeResponse(messageId: 1, sessionId: benchmarkSessionId),
+            try SMBTestWire.sessionSetupSuccessResponse(messageId: 2, sessionId: benchmarkSessionId)
         ] + serverSigned([
-            try smb2TreeConnectResponse(treeId: treeId, sessionId: benchmarkSessionId),
+            try SMBTestWire.smb2TreeConnectResponse(
+                treeId: treeId, shareType: 1, shareFlags: 0, capabilities: 0, maximalAccess: 0x001f_01ff, sessionId: benchmarkSessionId
+            ),
             try performanceValidateNegotiateResponse(messageId: 4, treeId: treeId, sessionId: benchmarkSessionId)
         ])
     }
@@ -634,7 +636,7 @@ final class SMBeeResourcePerformanceTests: SMBeeTestCase {
     private func assertBenchmarkConnectionCompletedBeforeMeasuredIO(
         _ transport: PerformanceInMemoryTransport
     ) throws {
-        let commands = try unframed(transport.endSetupRecording()).map { try SMB2Header.decode($0).command }
+        let commands = try SMBTestWire.unframed(transport.endSetupRecording()).map { try SMB2Header.decode($0).command }
         XCTAssertEqual(commands, [
             SMBNegotiateConstants.commandNegotiate,
             SMB2Commands.sessionSetup,
@@ -898,7 +900,7 @@ private struct SMBCommandCounter {
     private let histogram: [UInt16: Int]
 
     init(outbound: [UInt8]) throws {
-        let requests = try unframed(outbound)
+        let requests = try SMBTestWire.unframed(outbound)
         self.requests = requests
         self.histogram = try requests.reduce(into: [:]) { result, request in
             let command = try SMB2Header.decode(request).command
@@ -998,18 +1000,6 @@ private func chunkLengths(fileSize: Int, chunkSize: Int) -> [Int] {
     }
 }
 
-private func hexBytes(_ string: String) -> [UInt8] {
-    precondition(string.count.isMultiple(of: 2))
-    var bytes: [UInt8] = []
-    var index = string.startIndex
-    while index < string.endIndex {
-        let next = string.index(index, offsetBy: 2)
-        bytes.append(UInt8(string[index..<next], radix: 16)!)
-        index = next
-    }
-    return bytes
-}
-
 private func smb2ReadResponse(
     _ payload: [UInt8], messageId: UInt64, treeId: UInt32, sessionId: UInt64 = 0
 ) throws -> [UInt8] {
@@ -1033,18 +1023,6 @@ private func smb2WriteResponse(
     response.append(contentsOf: Array(repeating: UInt8(0), count: 16))
     writeUInt16LE(17, to: &response, at: 64)
     writeUInt32LE(UInt32(count), to: &response, at: 68)
-    return response
-}
-
-// SESSION_SETUP success response body (MS-SMB2 §2.2.6): StructureSize=9, SessionFlags,
-// SecurityBufferOffset, SecurityBufferLength. The client decodes SessionFlags from the final response.
-private func sessionSetupSuccessResponse(
-    messageId: UInt64, sessionFlags: UInt16 = 0, sessionId: UInt64 = 0
-) throws -> [UInt8] {
-    var response = try SMB2Header(
-        command: SMB2Commands.sessionSetup, messageId: messageId, sessionId: sessionId
-    ).encode()
-    response.append(contentsOf: [9, 0, UInt8(sessionFlags & 0xff), UInt8(sessionFlags >> 8), 72, 0, 0, 0])
     return response
 }
 
@@ -1098,7 +1076,8 @@ private func smb2StatusResponse(
     ).encode()
 }
 
-private func negotiateResponse(messageId: UInt64) throws -> [UInt8] {
+/// SMB 3.1.1 + AES-GMAC with MaxWriteSize 65_536: not `SMBTestWire.negotiateResponse`, whose MaxWriteSize is 1 MiB.
+private func performanceNegotiateResponse(messageId: UInt64) throws -> [UInt8] {
     var response = try SMB2Header(command: SMBNegotiateConstants.commandNegotiate, messageId: messageId).encode()
     response.append(contentsOf: Array(repeating: UInt8(0), count: 65))
     writeUInt16LE(65, to: &response, at: 64)
@@ -1140,47 +1119,6 @@ private func negotiateContext(type: UInt16, data: [UInt8], padTo8: Bool) -> [UIn
     return writer.bytes
 }
 
-private func sessionSetupChallengeResponse(messageId: UInt64, sessionId: UInt64) throws -> [UInt8] {
-    let targetInfo = hexBytes("070008000090d336b734c30100000000")
-    let blob = SPNEGO.wrapNegTokenResp(makeNTLMChallengeMessage(targetInfo: targetInfo))
-    var response = try SMB2Header(
-        status: SMB2Status.moreProcessingRequired,
-        command: SMB2Commands.sessionSetup,
-        messageId: messageId,
-        sessionId: sessionId
-    ).encode()
-    response.append(contentsOf: Array(repeating: UInt8(0), count: 8))
-    writeUInt16LE(9, to: &response, at: 64)
-    writeUInt16LE(72, to: &response, at: 68)
-    writeUInt16LE(UInt16(blob.count), to: &response, at: 70)
-    response.append(contentsOf: blob)
-    return response
-}
-
-private func smb2TreeConnectResponse(treeId: UInt32, sessionId: UInt64 = 0) throws -> [UInt8] {
-    var response = try SMB2Header(
-        command: SMB2Commands.treeConnect, messageId: 3, treeId: treeId, sessionId: sessionId
-    ).encode()
-    response.append(contentsOf: Array(repeating: UInt8(0), count: 16))
-    writeUInt16LE(16, to: &response, at: 64)
-    response[66] = 1
-    writeUInt32LE(0, to: &response, at: 68)
-    writeUInt32LE(0, to: &response, at: 72)
-    writeUInt32LE(0x001f_01ff, to: &response, at: 76)
-    return response
-}
-
-private func smb2QueryDirectoryResponse(entries: [[UInt8]], messageId: UInt64, treeId: UInt32) throws -> [UInt8] {
-    let payload = entries.flatMap { $0 }
-    var response = try SMB2Header(command: SMB2Commands.queryDirectory, messageId: messageId, treeId: treeId).encode()
-    response.append(contentsOf: Array(repeating: UInt8(0), count: 8))
-    writeUInt16LE(9, to: &response, at: 64)
-    writeUInt16LE(72, to: &response, at: 66)
-    writeUInt32LE(UInt32(payload.count), to: &response, at: 68)
-    response.append(contentsOf: payload)
-    return response
-}
-
 private func makeDirectoryEntry(name: String, isDirectory: Bool, fileSize: UInt64 = 0, nextOffset: UInt32) -> [UInt8] {
     let nameBytes = NTLM.utf16le(name)
     var writer = SMBByteWriter()
@@ -1196,44 +1134,4 @@ private func makeDirectoryEntry(name: String, isDirectory: Bool, fileSize: UInt6
     writer.writeUInt32LE(UInt32(nameBytes.count))
     writer.writeBytes(nameBytes)
     return writer.bytes
-}
-
-private func makeNTLMChallengeMessage(targetInfo: [UInt8]) -> [UInt8] {
-    let targetName = NTLM.utf16le("Server")
-    let targetNameOffset = UInt32(48)
-    let targetInfoOffset = targetNameOffset + UInt32(targetName.count)
-    var writer = SMBByteWriter()
-    writer.writeBytes(Array("NTLMSSP\0".utf8))
-    writer.writeUInt32LE(2)
-    writer.writeUInt16LE(UInt16(targetName.count))
-    writer.writeUInt16LE(UInt16(targetName.count))
-    writer.writeUInt32LE(targetNameOffset)
-    writer.writeUInt32LE(NTLM.negotiateFlags)
-    writer.writeBytes(hexBytes("0123456789abcdef"))
-    writer.writeBytes(Array(repeating: 0, count: 8))
-    writer.writeUInt16LE(UInt16(targetInfo.count))
-    writer.writeUInt16LE(UInt16(targetInfo.count))
-    writer.writeUInt32LE(targetInfoOffset)
-    writer.writeBytes(targetName)
-    writer.writeBytes(targetInfo)
-    return writer.bytes
-}
-
-private func framed(_ messages: [[UInt8]]) throws -> [UInt8] {
-    try messages.reduce(into: []) { result, message in
-        result.append(contentsOf: try DirectTCPFraming.frame(message))
-    }
-}
-
-private func unframed(_ bytes: [UInt8]) throws -> [[UInt8]] {
-    var frames: [[UInt8]] = []
-    var cursor = 0
-    while cursor < bytes.count {
-        let length = try DirectTCPFraming.length(from: Array(bytes[cursor..<cursor + 4]))
-        let start = cursor + 4
-        let end = start + length
-        frames.append(Array(bytes[start..<end]))
-        cursor = end
-    }
-    return frames
 }

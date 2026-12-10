@@ -2222,8 +2222,13 @@ final class TestContinuationResumer<Success: Sendable>: @unchecked Sendable {
 #endif
 
 /// SMBeeTests と、そこから切り出したテストクラスが共有する helper (issue 119 Phase 3)。
-/// 他のテストファイルに同じ名前の private な関数 (awaitWithTimeout / hex / hexBytes / negotiateResponse 等) があり、
-/// 引数や中身が違うので、トップレベルには置かず、採用したクラスにだけ見える protocol の extension に置く。
+/// 状態を持たない wire の組み立ては `SMBTestWire` (SMBTestWire.swift) に置き、static の文脈・fake の transport・
+/// free function からも同じ bytes を呼べるようにする (issue 217)。ここに残すのは、default の値を持たない
+/// 組み立ての転送 (既存の呼び出しを書き換えないため) と、インスタンスの文脈が要るもの (XCTest の assert・待ち)。
+/// default の値を持つ組み立ては転送を置かず `SMBTestWire.x(...)` と修飾して呼ぶ: 転送に default を写すと
+/// 値が 2 か所に分かれ、食い違っても気づけない。
+/// 他のテストファイルに同じ名前の private な関数 (awaitWithTimeout / hex 等) があり、引数や中身が違うので、
+/// この extension の関数はトップレベルに置かず、採用したクラスにだけ見える protocol の extension に置く。
 protocol SMBeeTestHelpers {}
 
 extension SMBeeTestHelpers {
@@ -2293,24 +2298,7 @@ extension SMBeeTestHelpers {
     }
 
     func makeNTLMChallengeMessage(targetInfo: [UInt8]) -> [UInt8] {
-        let targetName = NTLM.utf16le("Server")
-        let targetNameOffset = UInt32(48)
-        let targetInfoOffset = targetNameOffset + UInt32(targetName.count)
-        var writer = SMBByteWriter()
-        writer.writeBytes(Array("NTLMSSP\0".utf8))
-        writer.writeUInt32LE(2)
-        writer.writeUInt16LE(UInt16(targetName.count))
-        writer.writeUInt16LE(UInt16(targetName.count))
-        writer.writeUInt32LE(targetNameOffset)
-        writer.writeUInt32LE(NTLM.negotiateFlags)
-        writer.writeBytes(hexBytes("0123456789abcdef"))
-        writer.writeBytes(Array(repeating: 0, count: 8))
-        writer.writeUInt16LE(UInt16(targetInfo.count))
-        writer.writeUInt16LE(UInt16(targetInfo.count))
-        writer.writeUInt32LE(targetInfoOffset)
-        writer.writeBytes(targetName)
-        writer.writeBytes(targetInfo)
-        return writer.bytes
+        SMBTestWire.makeNTLMChallengeMessage(targetInfo: targetInfo)
     }
 
     func hex(_ bytes: [UInt8]) -> String {
@@ -2318,11 +2306,7 @@ extension SMBeeTestHelpers {
     }
 
     func hexBytes(_ value: String) -> [UInt8] {
-        stride(from: 0, to: value.count, by: 2).map {
-            let start = value.index(value.startIndex, offsetBy: $0)
-            let end = value.index(start, offsetBy: 2)
-            return UInt8(value[start..<end], radix: 16)!
-        }
+        SMBTestWire.hexBytes(value)
     }
 
     /// A local upload source; the caller removes it.
@@ -2331,74 +2315,6 @@ extension SMBeeTestHelpers {
             .appendingPathComponent("smbee-stream-upload-\(UUID().uuidString)")
         try Data(bytes).write(to: url)
         return url
-    }
-
-    func negotiateResponse(
-        messageId: UInt64,
-        dialect: UInt16 = SMBNegotiateConstants.dialect302,
-        capabilities: UInt32 = 0,
-        maxTransactSize: UInt32 = 1_048_576
-    ) throws -> [UInt8] {
-        var response = try SMB2Header(command: SMBNegotiateConstants.commandNegotiate, messageId: messageId).encode()
-        response.append(contentsOf: Array(repeating: UInt8(0), count: 65))
-        writeUInt16LE(65, to: &response, at: 64)
-        writeUInt16LE(SMBNegotiateConstants.signingEnabled, to: &response, at: 66)
-        writeUInt16LE(dialect, to: &response, at: 68)
-        if dialect == SMBNegotiateConstants.dialect311 {
-            writeUInt16LE(2, to: &response, at: 70)
-        }
-        response.replaceSubrange(72..<88, with: Array(repeating: UInt8(0x42), count: 16))
-        writeUInt32LE(capabilities, to: &response, at: 88)
-        writeUInt32LE(maxTransactSize, to: &response, at: 92)
-        writeUInt32LE(1_048_576, to: &response, at: 96)
-        writeUInt32LE(1_048_576, to: &response, at: 100)
-        writeUInt16LE(UInt16(response.count), to: &response, at: 120)
-        writeUInt16LE(0, to: &response, at: 122)
-        if dialect == SMBNegotiateConstants.dialect311 {
-            writeUInt32LE(136, to: &response, at: 124)
-            response.append(contentsOf: Array(repeating: 0, count: 7))
-            appendContext(type: SMBNegotiateConstants.preauthContext, data: [1, 0, 0, 0, 1, 0], to: &response)
-            appendContext(type: SMBNegotiateConstants.signingContext, data: [1, 0, 2, 0], padTo8: false, to: &response)
-        }
-        return response
-    }
-
-    func appendContext(type: UInt16, data: [UInt8], padTo8: Bool = true, to bytes: inout [UInt8]) {
-        var writer = SMBByteWriter()
-        writer.writeUInt16LE(type)
-        writer.writeUInt16LE(UInt16(data.count))
-        writer.writeUInt32LE(0)
-        writer.writeBytes(data)
-        if padTo8 {
-            writer.padTo8()
-        }
-        bytes.append(contentsOf: writer.bytes)
-    }
-
-    func makeDirectoryEntry(
-        name: String,
-        isDirectory: Bool,
-        fileSize: UInt64 = 0,
-        nextOffset: UInt32,
-        attributes: UInt32? = nil,
-        fileId: UInt64 = 0,
-        creationTime: UInt64 = 0,
-        lastWriteTime: UInt64 = 0
-    ) -> [UInt8] {
-        let nameBytes = NTLM.utf16le(name)
-        var bytes = Array(repeating: UInt8(0), count: 104 + nameBytes.count)
-        writeUInt32LE(nextOffset, to: &bytes, at: 0)
-        writeUInt64LE(creationTime, to: &bytes, at: 8)
-        writeUInt64LE(lastWriteTime, to: &bytes, at: 24)
-        writeUInt64LE(fileSize, to: &bytes, at: 40)
-        writeUInt32LE(attributes ?? (isDirectory ? 0x10 : 0x80), to: &bytes, at: 56)
-        writeUInt32LE(UInt32(nameBytes.count), to: &bytes, at: 60)
-        writeUInt64LE(fileId, to: &bytes, at: 96)
-        bytes.replaceSubrange(104..<104 + nameBytes.count, with: nameBytes)
-        if Int(nextOffset) > bytes.count {
-            bytes.append(contentsOf: Array(repeating: 0, count: Int(nextOffset) - bytes.count))
-        }
-        return bytes
     }
 
     func readUInt64LE(_ bytes: [UInt8], at offset: Int) -> UInt64 {
@@ -2469,24 +2385,6 @@ extension SMBeeTestHelpers {
         bytes.append(UInt8((accessMask >> 24) & 0xff))
         bytes.append(contentsOf: sid)
         return bytes
-    }
-
-    func smb2TreeConnectResponse(
-        treeId: UInt32,
-        shareType: UInt8,
-        shareFlags: UInt32,
-        capabilities: UInt32,
-        maximalAccess: UInt32,
-        messageId: UInt64 = 3
-    ) throws -> [UInt8] {
-        var response = try SMB2Header(command: SMB2Commands.treeConnect, messageId: messageId, treeId: treeId).encode()
-        response.append(contentsOf: Array(repeating: UInt8(0), count: 16))
-        writeUInt16LE(16, to: &response, at: 64)
-        response[66] = shareType
-        writeUInt32LE(shareFlags, to: &response, at: 68)
-        writeUInt32LE(capabilities, to: &response, at: 72)
-        writeUInt32LE(maximalAccess, to: &response, at: 76)
-        return response
     }
 
     // These tests model a server with enough negotiated credits for one large request.
@@ -2580,33 +2478,15 @@ extension SMBeeTestHelpers {
     }
 
     func smb2QueryDirectoryResponse(entries: [[UInt8]], messageId: UInt64, treeId: UInt32) throws -> [UInt8] {
-        let payload = entries.flatMap { $0 }
-        var response = try SMB2Header(command: SMB2Commands.queryDirectory, messageId: messageId, treeId: treeId).encode()
-        response.append(contentsOf: Array(repeating: UInt8(0), count: 8))
-        writeUInt16LE(9, to: &response, at: 64)
-        writeUInt16LE(72, to: &response, at: 66)
-        writeUInt32LE(UInt32(payload.count), to: &response, at: 68)
-        response.append(contentsOf: payload)
-        return response
+        try SMBTestWire.smb2QueryDirectoryResponse(entries: entries, messageId: messageId, treeId: treeId)
     }
 
     func framed(_ messages: [[UInt8]]) throws -> [UInt8] {
-        try messages.reduce(into: []) { result, message in
-            result.append(contentsOf: try DirectTCPFraming.frame(message))
-        }
+        try SMBTestWire.framed(messages)
     }
 
     func unframed(_ bytes: [UInt8]) throws -> [[UInt8]] {
-        var frames: [[UInt8]] = []
-        var cursor = 0
-        while cursor < bytes.count {
-            let length = try DirectTCPFraming.length(from: Array(bytes[cursor..<cursor + 4]))
-            let start = cursor + 4
-            let end = start + length
-            frames.append(Array(bytes[start..<end]))
-            cursor = end
-        }
-        return frames
+        try SMBTestWire.unframed(bytes)
     }
 // swiftlint:disable:next file_length
 
@@ -2671,48 +2551,15 @@ extension SMBeeTestHelpers {
         maxTransactSize: UInt32 = 1_048_576
     ) throws -> [[UInt8]] {
         var responses = [
-            try negotiateResponse(messageId: 0, dialect: SMBNegotiateConstants.dialect302, maxTransactSize: maxTransactSize),
-            try sessionSetupChallengeResponse(messageId: 1, sessionId: 0x1122_3344_5566_7788),
-            try sessionSetupSuccessResponse(messageId: 2),
-            try smb2TreeConnectResponse(treeId: treeId, shareType: 1, shareFlags: 0, capabilities: 0, maximalAccess: 0x001f_01ff)
+            try SMBTestWire.negotiateResponse(messageId: 0, dialect: SMBNegotiateConstants.dialect302, maxTransactSize: maxTransactSize),
+            try SMBTestWire.sessionSetupChallengeResponse(messageId: 1, sessionId: 0x1122_3344_5566_7788),
+            try SMBTestWire.sessionSetupSuccessResponse(messageId: 2),
+            try SMBTestWire.smb2TreeConnectResponse(treeId: treeId, shareType: 1, shareFlags: 0, capabilities: 0, maximalAccess: 0x001f_01ff)
         ]
         if !credential.isAnonymous {
             responses.append(try SMBValidateNegotiateScript.responseTemplate(treeId: treeId))
         }
         return responses
-    }
-
-    // SESSION_SETUP success response body (MS-SMB2 §2.2.6): StructureSize=9, SessionFlags,
-    // SecurityBufferOffset, SecurityBufferLength. The client decodes SessionFlags from the final response.
-    func sessionSetupSuccessResponse(
-        messageId: UInt64,
-        sessionFlags: UInt16 = 0,
-        sessionId: UInt64 = 0
-    ) throws -> [UInt8] {
-        var response = try SMB2Header(
-            command: SMB2Commands.sessionSetup,
-            messageId: messageId,
-            sessionId: sessionId
-        ).encode()
-        response.append(contentsOf: [9, 0, UInt8(sessionFlags & 0xff), UInt8(sessionFlags >> 8), 72, 0, 0, 0])
-        return response
-    }
-
-    func sessionSetupChallengeResponse(messageId: UInt64, sessionId: UInt64) throws -> [UInt8] {
-        let targetInfo = hexBytes("070008000090d336b734c30100000000")
-        let blob = SPNEGO.wrapNegTokenResp(makeNTLMChallengeMessage(targetInfo: targetInfo))
-        var response = try SMB2Header(
-            status: SMB2Status.moreProcessingRequired,
-            command: SMB2Commands.sessionSetup,
-            messageId: messageId,
-            sessionId: sessionId
-        ).encode()
-        response.append(contentsOf: Array(repeating: UInt8(0), count: 8))
-        writeUInt16LE(9, to: &response, at: 64)
-        writeUInt16LE(72, to: &response, at: 68)
-    writeUInt16LE(UInt16(blob.count), to: &response, at: 70)
-        response.append(contentsOf: blob)
-        return response
     }
 
     func appendNDRString(_ value: String, to bytes: inout [UInt8]) {

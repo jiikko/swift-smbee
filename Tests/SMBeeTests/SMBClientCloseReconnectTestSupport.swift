@@ -86,9 +86,12 @@ enum SMBIssue102WireFixtures {
     static func anonymousSessionResponses() throws -> [[UInt8]] {
         [
             try negotiateResponse(),
-            try sessionSetupChallengeResponse(),
-            try sessionSetupSuccessResponse(),
-            try treeConnectResponse()
+            try SMBTestWire.sessionSetupChallengeResponse(messageId: 1, sessionId: 0x1122_3344_5566_7788),
+            try SMBTestWire.sessionSetupSuccessResponse(messageId: 2, sessionId: 0x1122_3344_5566_7788),
+            try SMBTestWire.smb2TreeConnectResponse(
+                treeId: 0x3344, shareType: 1, shareFlags: 0, capabilities: 0, maximalAccess: 0x001f_01ff,
+                sessionId: 0x1122_3344_5566_7788
+            )
         ]
     }
 
@@ -119,12 +122,7 @@ enum SMBIssue102WireFixtures {
         ]
     }
 
-    static func framed(_ packets: [[UInt8]]) throws -> [UInt8] {
-        try packets.reduce(into: []) { result, packet in
-            result.append(contentsOf: try DirectTCPFraming.frame(packet))
-        }
-    }
-
+    /// Writes no SecurityBufferOffset (0 at 120), unlike `SMBTestWire.negotiateResponse`.
     private static func negotiateResponse() throws -> [UInt8] {
         var response = try SMB2Header(command: SMBNegotiateConstants.commandNegotiate, messageId: 0).encode()
         response.append(contentsOf: Array(repeating: 0, count: 65))
@@ -137,71 +135,6 @@ enum SMBIssue102WireFixtures {
         writeUInt32LE(1_048_576, to: &response, at: 96)
         writeUInt32LE(1_048_576, to: &response, at: 100)
         return response
-    }
-
-    private static func sessionSetupChallengeResponse() throws -> [UInt8] {
-        let targetInfo: [UInt8] = [7, 0, 8, 0, 0, 0x90, 0xd3, 0x36, 0xb7, 0x34, 0xc3, 1, 0, 0, 0, 0]
-        let challenge = makeNTLMChallengeMessage(targetInfo: targetInfo)
-        let blob = SPNEGO.wrapNegTokenResp(challenge)
-        var response = try SMB2Header(
-            status: SMB2Status.moreProcessingRequired,
-            command: SMB2Commands.sessionSetup,
-            messageId: 1,
-            sessionId: 0x1122_3344_5566_7788
-        ).encode()
-        response.append(contentsOf: Array(repeating: 0, count: 8))
-        writeUInt16LE(9, to: &response, at: 64)
-        writeUInt16LE(72, to: &response, at: 68)
-        writeUInt16LE(UInt16(blob.count), to: &response, at: 70)
-        response.append(contentsOf: blob)
-        return response
-    }
-
-    private static func sessionSetupSuccessResponse() throws -> [UInt8] {
-        var response = try SMB2Header(
-            command: SMB2Commands.sessionSetup,
-            messageId: 2,
-            sessionId: 0x1122_3344_5566_7788
-        ).encode()
-        response.append(contentsOf: [9, 0, 0, 0, 72, 0, 0, 0])
-        return response
-    }
-
-    private static func treeConnectResponse() throws -> [UInt8] {
-        var response = try SMB2Header(
-            command: SMB2Commands.treeConnect,
-            messageId: 3,
-            treeId: 0x3344,
-            sessionId: 0x1122_3344_5566_7788
-        ).encode()
-        response.append(contentsOf: Array(repeating: 0, count: 16))
-        writeUInt16LE(16, to: &response, at: 64)
-        response[66] = 1
-        writeUInt32LE(0, to: &response, at: 68)
-        writeUInt32LE(0, to: &response, at: 72)
-        writeUInt32LE(0x001f_01ff, to: &response, at: 76)
-        return response
-    }
-
-    private static func makeNTLMChallengeMessage(targetInfo: [UInt8]) -> [UInt8] {
-        let targetName = NTLM.utf16le("Server")
-        let targetNameOffset: UInt32 = 48
-        let targetInfoOffset = targetNameOffset + UInt32(targetName.count)
-        var writer = SMBByteWriter()
-        writer.writeBytes(Array("NTLMSSP\0".utf8))
-        writer.writeUInt32LE(2)
-        writer.writeUInt16LE(UInt16(targetName.count))
-        writer.writeUInt16LE(UInt16(targetName.count))
-        writer.writeUInt32LE(targetNameOffset)
-        writer.writeUInt32LE(NTLM.negotiateFlags)
-        writer.writeBytes([0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF])
-        writer.writeBytes(Array(repeating: 0, count: 8))
-        writer.writeUInt16LE(UInt16(targetInfo.count))
-        writer.writeUInt16LE(UInt16(targetInfo.count))
-        writer.writeUInt32LE(targetInfoOffset)
-        writer.writeBytes(targetName)
-        writer.writeBytes(targetInfo)
-        return writer.bytes
     }
 }
 
@@ -603,7 +536,7 @@ final class SMBStaticReadRetryScriptTransport: SMBContinuationScriptTransport, @
     init(fileSize: UInt64, completesReadsAutomatically: Bool) throws {
         self.fileSize = fileSize
         self.completesReadsAutomatically = completesReadsAutomatically
-        try super.init(inbound: SMBIssue102WireFixtures.framed(SMBIssue102WireFixtures.anonymousSessionResponses()))
+        try super.init(inbound: SMBTestWire.framed(SMBIssue102WireFixtures.anonymousSessionResponses()))
     }
 
     override func send(_ bytes: [UInt8]) async throws {
@@ -738,7 +671,7 @@ final class SMBStaticListRetryScriptTransport: SMBContinuationScriptTransport, @
     /// A QUERY_DIRECTORY request past the end of `steps` drops the connection.
     init(steps: [Step]) throws {
         self.steps = steps
-        try super.init(inbound: SMBIssue102WireFixtures.framed(SMBIssue102WireFixtures.anonymousSessionResponses()))
+        try super.init(inbound: SMBTestWire.framed(SMBIssue102WireFixtures.anonymousSessionResponses()))
     }
 
     override func send(_ bytes: [UInt8]) async throws {

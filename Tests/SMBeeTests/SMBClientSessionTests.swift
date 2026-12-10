@@ -10,7 +10,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
             try smb2CreateResponse(fileId: directoryFileId, messageId: 0, treeId: 0x3344),
             try smb2QueryDirectoryResponse(
                 entries: [
-                    makeDirectoryEntry(name: "a.txt", isDirectory: false, fileSize: 7, nextOffset: 0)
+                    SMBTestWire.makeDirectoryEntry(name: "a.txt", isDirectory: false, fileSize: 7, nextOffset: 0)
                 ],
                 messageId: 1,
                 treeId: 0x3344
@@ -50,7 +50,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
     func testClientSessionWithTreeUsesAdditionalTreeAndDisconnectsIt() async throws {
         let fileId = hexBytes("00112233445566778899aabbccddeeff")
         let inbound = try framed([
-            try smb2TreeConnectResponse(
+            try SMBTestWire.smb2TreeConnectResponse(
                 treeId: 0x7788,
                 shareType: 1,
                 shareFlags: 0,
@@ -61,7 +61,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
             try smb2CreateResponse(fileId: fileId, messageId: 1, treeId: 0x7788),
             try smb2QueryDirectoryResponse(
                 entries: [
-                    makeDirectoryEntry(name: "b.txt", isDirectory: false, fileSize: 9, nextOffset: 0)
+                    SMBTestWire.makeDirectoryEntry(name: "b.txt", isDirectory: false, fileSize: 9, nextOffset: 0)
                 ],
                 messageId: 2,
                 treeId: 0x7788

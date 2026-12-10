@@ -9,7 +9,7 @@ final class SMBDirectoryListingTests: SMBeeTestCase, SMBeeTestHelpers {
             authenticatedTreeResponses(treeId: treeId) + [
                 try smb2CreateResponse(fileId: directoryFileId, messageId: 4, treeId: treeId),
                 try smb2QueryDirectoryResponse(
-                    entries: [makeDirectoryEntry(name: "Report.txt", isDirectory: false, fileSize: 3, nextOffset: 0)],
+                    entries: [SMBTestWire.makeDirectoryEntry(name: "Report.txt", isDirectory: false, fileSize: 3, nextOffset: 0)],
                     messageId: 5,
                     treeId: treeId
                 ),
@@ -72,8 +72,8 @@ final class SMBDirectoryListingTests: SMBeeTestCase, SMBeeTestHelpers {
                 try smb2CreateResponse(fileId: directoryFileId, messageId: 4, treeId: treeId),
                 try smb2QueryDirectoryResponse(
                     entries: [
-                        makeDirectoryEntry(name: "other.bin", isDirectory: false, fileSize: 1, nextOffset: 122),
-                        makeDirectoryEntry(name: "Report.TXT", isDirectory: false, fileSize: 3, nextOffset: 0)
+                        SMBTestWire.makeDirectoryEntry(name: "other.bin", isDirectory: false, fileSize: 1, nextOffset: 122),
+                        SMBTestWire.makeDirectoryEntry(name: "Report.TXT", isDirectory: false, fileSize: 3, nextOffset: 0)
                     ],
                     messageId: 5,
                     treeId: treeId
@@ -105,12 +105,12 @@ final class SMBDirectoryListingTests: SMBeeTestCase, SMBeeTestHelpers {
             authenticatedTreeResponses(treeId: treeId) + [
                 try smb2CreateResponse(fileId: directoryFileId, messageId: 4, treeId: treeId),
                 try smb2QueryDirectoryResponse(
-                    entries: [makeDirectoryEntry(name: nfc, isDirectory: false, fileSize: 1, nextOffset: 0)],
+                    entries: [SMBTestWire.makeDirectoryEntry(name: nfc, isDirectory: false, fileSize: 1, nextOffset: 0)],
                     messageId: 5,
                     treeId: treeId
                 ),
                 try smb2QueryDirectoryResponse(
-                    entries: [makeDirectoryEntry(name: nfd, isDirectory: false, fileSize: 1, nextOffset: 0)],
+                    entries: [SMBTestWire.makeDirectoryEntry(name: nfd, isDirectory: false, fileSize: 1, nextOffset: 0)],
                     messageId: 6,
                     treeId: treeId
                 ),
@@ -138,7 +138,7 @@ final class SMBDirectoryListingTests: SMBeeTestCase, SMBeeTestHelpers {
             authenticatedTreeResponses(treeId: treeId) + [
                 try smb2CreateResponse(fileId: directoryFileId, messageId: 4, treeId: treeId),
                 try smb2QueryDirectoryResponse(
-                    entries: [makeDirectoryEntry(name: markedLeaf, isDirectory: false, fileSize: 3, nextOffset: 0)],
+                    entries: [SMBTestWire.makeDirectoryEntry(name: markedLeaf, isDirectory: false, fileSize: 3, nextOffset: 0)],
                     messageId: 5,
                     treeId: treeId
                 ),
@@ -167,7 +167,7 @@ final class SMBDirectoryListingTests: SMBeeTestCase, SMBeeTestHelpers {
             authenticatedTreeResponses(treeId: treeId) + [
                 try smb2CreateResponse(fileId: directoryFileId, messageId: 4, treeId: treeId),
                 try smb2QueryDirectoryResponse(
-                    entries: [makeDirectoryEntry(name: "unrelated.bin", isDirectory: false, fileSize: 1, nextOffset: 0)],
+                    entries: [SMBTestWire.makeDirectoryEntry(name: "unrelated.bin", isDirectory: false, fileSize: 1, nextOffset: 0)],
                     messageId: 5,
                     treeId: treeId
                 ),
@@ -283,14 +283,14 @@ final class SMBDirectoryListingTests: SMBeeTestCase, SMBeeTestHelpers {
         let inbound = try framed([
             try smb2QueryDirectoryResponse(
                 entries: [
-                    makeDirectoryEntry(name: "a.txt", isDirectory: false, fileSize: 1, nextOffset: 0)
+                    SMBTestWire.makeDirectoryEntry(name: "a.txt", isDirectory: false, fileSize: 1, nextOffset: 0)
                 ],
                 messageId: 0,
                 treeId: 0x3344
             ),
             try smb2QueryDirectoryResponse(
                 entries: [
-                    makeDirectoryEntry(name: "b", isDirectory: true, nextOffset: 0)
+                    SMBTestWire.makeDirectoryEntry(name: "b", isDirectory: true, nextOffset: 0)
                 ],
                 messageId: 1,
                 treeId: 0x3344

@@ -4,7 +4,7 @@ import XCTest
 final class SMBSessionSetupSecurityTests: SMBeeTestCase, SMBeeTestHelpers {
     func testSessionSetupLogonFailureDoesNotRetry() async throws {
         let inbound = try framed([
-            negotiateResponse(messageId: 0),
+            SMBTestWire.negotiateResponse(messageId: 0),
             smb2StatusResponse(status: SMB2Status.logonFailure, command: SMB2Commands.sessionSetup, messageId: 1, treeId: 0)
         ])
         let factory = TransportFactorySequence([InMemoryTransport(inbound: inbound)])
@@ -26,7 +26,7 @@ final class SMBSessionSetupSecurityTests: SMBeeTestCase, SMBeeTestHelpers {
 
     func testAuthenticatedConnectRejectsSMB21OnlyServerWithDiagnostic() async throws {
         let inbound = try framed([
-            negotiateResponse(messageId: 0, dialect: SMBNegotiateConstants.dialect210)
+            SMBTestWire.negotiateResponse(messageId: 0, dialect: SMBNegotiateConstants.dialect210)
         ])
         let transport = InMemoryTransport(inbound: inbound)
 
@@ -389,9 +389,9 @@ final class SMBSessionSetupSecurityTests: SMBeeTestCase, SMBeeTestHelpers {
 
     private func assertSessionSetupEncryptDataFailsClosed(credential: SMBCredential) async throws {
         let inbound = try framed([
-            negotiateResponse(messageId: 0, capabilities: 0),
-            sessionSetupChallengeResponse(messageId: 1, sessionId: 0x1122_3344_5566_7788),
-            try sessionSetupSuccessResponse(messageId: 2, sessionFlags: SMB2SessionSetup.sessionFlagEncryptData)
+            SMBTestWire.negotiateResponse(messageId: 0, capabilities: 0),
+            SMBTestWire.sessionSetupChallengeResponse(messageId: 1, sessionId: 0x1122_3344_5566_7788),
+            try SMBTestWire.sessionSetupSuccessResponse(messageId: 2, sessionFlags: SMB2SessionSetup.sessionFlagEncryptData)
         ])
         let transport = InMemoryTransport(inbound: inbound)
         do {
@@ -415,14 +415,14 @@ final class SMBSessionSetupSecurityTests: SMBeeTestCase, SMBeeTestHelpers {
     /// finish before this wire-shape assertion closes the transport directly.
     private func connectOutboundRequests(capabilities: UInt32, sessionFlags: UInt16) async throws -> [[UInt8]] {
         let inbound = try framed([
-            negotiateResponse(messageId: 0, capabilities: capabilities),
-            sessionSetupChallengeResponse(messageId: 1, sessionId: 0x1122_3344_5566_7788),
-            try sessionSetupSuccessResponse(
+            SMBTestWire.negotiateResponse(messageId: 0, capabilities: capabilities),
+            SMBTestWire.sessionSetupChallengeResponse(messageId: 1, sessionId: 0x1122_3344_5566_7788),
+            try SMBTestWire.sessionSetupSuccessResponse(
                 messageId: 2,
                 sessionFlags: sessionFlags,
                 sessionId: 0x1122_3344_5566_7788
             ),
-            smb2TreeConnectResponse(treeId: 0x3344, shareType: 1, shareFlags: 0, capabilities: 0, maximalAccess: 0x001f_01ff),
+            SMBTestWire.smb2TreeConnectResponse(treeId: 0x3344, shareType: 1, shareFlags: 0, capabilities: 0, maximalAccess: 0x001f_01ff),
             try SMBValidateNegotiateScript.responseTemplate(capabilities: capabilities)
         ])
         let credential = SMBCredential(username: "user", password: "pass")

@@ -265,7 +265,7 @@ final class SMBWarningTests: SMBeeTestCase, SMBeeTestHelpers {
     func testReconnectedSessionKeepsTheHandler() async throws {
         let recorder = WarningRecorder()
         let reconnectTransport = SMBValidateNegotiateScriptTransport(
-            inbound: try SMBIssue102WireFixtures.framed(SMBIssue102WireFixtures.anonymousSessionResponses()),
+            inbound: try SMBTestWire.framed(SMBIssue102WireFixtures.anonymousSessionResponses()),
             credential: .anonymous
         )
         let client = SMBClientSession(
@@ -298,7 +298,7 @@ final class SMBWarningTests: SMBeeTestCase, SMBeeTestHelpers {
         let recorder = WarningRecorder()
         let referralTreeId: UInt32 = 0x5566
         let hop = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses(credential: .anonymous) + [
-            smb2TreeConnectResponse(treeId: referralTreeId, shareType: 1, shareFlags: 0, capabilities: 0, maximalAccess: 0x001f_01ff, messageId: 4),
+            SMBTestWire.smb2TreeConnectResponse(treeId: referralTreeId, shareType: 1, shareFlags: 0, capabilities: 0, maximalAccess: 0x001f_01ff, messageId: 4),
             smb2StatusResponse(status: SMB2Status.notSupported, command: SMB2Commands.ioctl, messageId: 5, treeId: referralTreeId),
             smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 6, treeId: referralTreeId),
             smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: Self.treeId)

@@ -189,9 +189,9 @@ final class SMBFileInfoCodecTests: SMBeeTestCase, SMBeeTestHelpers {
 
     func testQueryDirectoryResponseDropsDotEntriesForRecursiveDeleteWalks() throws {
         var response = try SMB2Header(command: SMB2Commands.queryDirectory, messageId: 11).encode()
-        let payload = makeDirectoryEntry(name: ".", isDirectory: true, nextOffset: 112)
-            + makeDirectoryEntry(name: "..", isDirectory: true, nextOffset: 112)
-            + makeDirectoryEntry(name: "child.txt", isDirectory: false, fileSize: 7, nextOffset: 0)
+        let payload = SMBTestWire.makeDirectoryEntry(name: ".", isDirectory: true, nextOffset: 112)
+            + SMBTestWire.makeDirectoryEntry(name: "..", isDirectory: true, nextOffset: 112)
+            + SMBTestWire.makeDirectoryEntry(name: "child.txt", isDirectory: false, fileSize: 7, nextOffset: 0)
         response.append(contentsOf: Array(repeating: UInt8(0), count: 8))
         writeUInt16LE(9, to: &response, at: 64)
         writeUInt16LE(72, to: &response, at: 66)
@@ -206,7 +206,7 @@ final class SMBFileInfoCodecTests: SMBeeTestCase, SMBeeTestHelpers {
 
     func testQueryDirectoryResponsePreservesFileAttributes() throws {
         var response = try SMB2Header(command: SMB2Commands.queryDirectory, messageId: 11).encode()
-        let payload = makeDirectoryEntry(name: "hidden.txt", isDirectory: false, fileSize: 7, nextOffset: 0, attributes: 0x82)
+        let payload = SMBTestWire.makeDirectoryEntry(name: "hidden.txt", isDirectory: false, fileSize: 7, nextOffset: 0, attributes: 0x82)
         response.append(contentsOf: Array(repeating: UInt8(0), count: 8))
         writeUInt16LE(9, to: &response, at: 64)
         writeUInt16LE(72, to: &response, at: 66)
@@ -220,7 +220,7 @@ final class SMBFileInfoCodecTests: SMBeeTestCase, SMBeeTestHelpers {
 
     func testQueryDirectoryResponsePreservesFileIdAndReparsePoint() throws {
         var response = try SMB2Header(command: SMB2Commands.queryDirectory, messageId: 11).encode()
-        let payload = makeDirectoryEntry(
+        let payload = SMBTestWire.makeDirectoryEntry(
             name: "link",
             isDirectory: true,
             fileSize: 0,
@@ -242,7 +242,7 @@ final class SMBFileInfoCodecTests: SMBeeTestCase, SMBeeTestHelpers {
 
     func testQueryDirectoryResponseDecodesTimestamps() throws {
         var response = try SMB2Header(command: SMB2Commands.queryDirectory, messageId: 11).encode()
-        let payload = makeDirectoryEntry(
+        let payload = SMBTestWire.makeDirectoryEntry(
             name: "dated.txt",
             isDirectory: false,
             fileSize: 7,
@@ -264,7 +264,7 @@ final class SMBFileInfoCodecTests: SMBeeTestCase, SMBeeTestHelpers {
 
     func testQueryDirectoryResponseTreatsZeroTimestampsAsNil() throws {
         var response = try SMB2Header(command: SMB2Commands.queryDirectory, messageId: 11).encode()
-        let payload = makeDirectoryEntry(name: "undated.txt", isDirectory: false, fileSize: 7, nextOffset: 0)
+        let payload = SMBTestWire.makeDirectoryEntry(name: "undated.txt", isDirectory: false, fileSize: 7, nextOffset: 0)
         response.append(contentsOf: Array(repeating: UInt8(0), count: 8))
         writeUInt16LE(9, to: &response, at: 64)
         writeUInt16LE(72, to: &response, at: 66)
@@ -279,7 +279,7 @@ final class SMBFileInfoCodecTests: SMBeeTestCase, SMBeeTestHelpers {
 
     func testQueryDirectoryResponseRejectsInvalidNextEntryOffset() throws {
         var response = try SMB2Header(command: SMB2Commands.queryDirectory, messageId: 11).encode()
-        let payload = makeDirectoryEntry(name: "child", isDirectory: true, nextOffset: 1)
+        let payload = SMBTestWire.makeDirectoryEntry(name: "child", isDirectory: true, nextOffset: 1)
         response.append(contentsOf: Array(repeating: UInt8(0), count: 8))
         writeUInt16LE(9, to: &response, at: 64)
         writeUInt16LE(72, to: &response, at: 66)
@@ -667,7 +667,7 @@ final class SMBFileInfoCodecTests: SMBeeTestCase, SMBeeTestHelpers {
     }
 
     func testTreeConnectResponseDecodesSharePolicy() throws {
-        let response = try smb2TreeConnectResponse(
+        let response = try SMBTestWire.smb2TreeConnectResponse(
             treeId: 0x3344,
             shareType: 1,
             shareFlags: SMBTreeConnectConstants.shareFlagEncryptData,
@@ -686,7 +686,7 @@ final class SMBFileInfoCodecTests: SMBeeTestCase, SMBeeTestHelpers {
     }
 
     func testTreeConnectDFSShareCapabilityDoesNotRequireEncryption() throws {
-        let response = try smb2TreeConnectResponse(
+        let response = try SMBTestWire.smb2TreeConnectResponse(
             treeId: 0x3344,
             shareType: 1,
             shareFlags: 0,

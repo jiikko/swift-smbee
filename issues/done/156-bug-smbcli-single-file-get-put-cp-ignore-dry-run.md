@@ -1,7 +1,7 @@
 # 156 bug: smbcli の単一ファイルの get / put / cp が --dry-run を受け付けて使わず、実際に転送する
 
 起票日: 2026-12-05
-関連: [163](../163-chore-entry-parity-audit-low-findings-and-rejections.md)
+関連: [163](163-chore-entry-parity-audit-low-findings-and-rejections.md)
 
 ## 概要
 

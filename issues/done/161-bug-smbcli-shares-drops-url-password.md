@@ -1,7 +1,7 @@
 # 161 bug: smbcli shares だけが URL の password を捨てる
 
 起票日: 2026-12-05
-関連: [163](../163-chore-entry-parity-audit-low-findings-and-rejections.md)
+関連: [163](163-chore-entry-parity-audit-low-findings-and-rejections.md)
 
 ## 概要
 

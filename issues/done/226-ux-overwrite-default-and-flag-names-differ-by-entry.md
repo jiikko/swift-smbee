@@ -19,7 +19,7 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。3 体が一致した。利�
 ## 詳細
 
 - ライブラリ: `Sources/SMBee/SMBee.swift`・`SMBClientAPI.swift`・`SMBClientSession.swift` の `overwrite: Bool = true` (download・upload の入口) と `overwrite: Bool = false` (copy の入口)、`replaceIfExists: Bool = false` (rename)。`grep -n 'overwrite: Bool = \|replaceIfExists: Bool = ' Sources/SMBee/*.swift` で一覧が出る
-- CLI: `Sources/smbcli/SMBCLI.swift` の `Get`・`Put` の `noOverwrite`、`Copy`・`Move` の `replace`。`BatchCommands.swift` の `MGet`・`MPut` の `noOverwrite` は意味が違う (既にあれば飛ばして続ける。[163](../163-chore-entry-parity-audit-low-findings-and-rejections.md) が記録済み)
+- CLI: `Sources/smbcli/SMBCLI.swift` の `Get`・`Put` の `noOverwrite`、`Copy`・`Move` の `replace`。`BatchCommands.swift` の `MGet`・`MPut` の `noOverwrite` は意味が違う (既にあれば飛ばして続ける。[163](163-chore-entry-parity-audit-low-findings-and-rejections.md) が記録済み)
 - 確認の prompt は足さない: `docs/smbcli-json.md` が、`mget`・`mput` について「script で stdin を使えるように、対話の確認は置かない。`--dry-run` で確かめる」と決めている
 
 ### 発火条件
@@ -40,7 +40,7 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。3 体が一致した。利�
 ## 関連
 
 - [225-bug-recursive-resume-overwrites-despite-no-overwrite.md](../225-bug-recursive-resume-overwrites-despite-no-overwrite.md)
-- [163-chore-entry-parity-audit-low-findings-and-rejections.md](../163-chore-entry-parity-audit-low-findings-and-rejections.md)
+- [163-chore-entry-parity-audit-low-findings-and-rejections.md](163-chore-entry-parity-audit-low-findings-and-rejections.md)
 - [140-bug-smbcli-mput-no-overwrite-existence-check-diverges-from-library.md](140-bug-smbcli-mput-no-overwrite-existence-check-diverges-from-library.md)
 - [160-bug-download-overwrite-false-differs-between-one-shot-and-session.md](160-bug-download-overwrite-false-differs-between-one-shot-and-session.md)
 

@@ -1,7 +1,7 @@
 # 168 security: NEGOTIATE の PREAUTH_INTEGRITY の Salt が 0 固定
 
 起票日: 2026-12-05
-関連: [164](164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [169](../169-chore-security-audit-low-findings-and-rejections.md)
+関連: [164](164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [169](169-chore-security-audit-low-findings-and-rejections.md)
 
 ## 概要
 

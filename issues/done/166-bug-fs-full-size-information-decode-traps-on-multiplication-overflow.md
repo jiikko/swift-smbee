@@ -1,7 +1,7 @@
 # 166 bug: FILE_FS_FULL_SIZE_INFORMATION の decode が掛け算の overflow で trap する
 
 起票日: 2026-12-05
-関連: [138](138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md), [145](../145-bug-range-and-filetime-boundary-values-trap.md), [169](../169-chore-security-audit-low-findings-and-rejections.md)
+関連: [138](138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md), [145](../145-bug-range-and-filetime-boundary-values-trap.md), [169](169-chore-security-audit-low-findings-and-rejections.md)
 
 ## 概要
 

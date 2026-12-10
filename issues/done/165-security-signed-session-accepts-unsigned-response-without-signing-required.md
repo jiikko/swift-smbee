@@ -1,7 +1,7 @@
 # 165 security: 署名の鍵がある session が、サーバが SIGNING_REQUIRED を立てていないと無署名の応答を受け入れる
 
 起票日: 2026-12-05
-関連: [164](164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [done/021](021-security-signed-session-accepts-unsigned-responses.md), [done/118](118-feat-security-policy-and-negotiated-state-api.md), [121](../121-refactor-smbsession-state-collaborators.md), [169](../169-chore-security-audit-low-findings-and-rejections.md)
+関連: [164](164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [done/021](021-security-signed-session-accepts-unsigned-responses.md), [done/118](118-feat-security-policy-and-negotiated-state-api.md), [121](../121-refactor-smbsession-state-collaborators.md), [169](169-chore-security-audit-low-findings-and-rejections.md)
 
 ## 概要
 

@@ -1,7 +1,7 @@
 # 201 (design): 最後の SESSION_SETUP 応答を検証し、保護の段階を接続の時点で 1 回決める (164・165 の残り)
 
 起票日: 2026-12-05
-関連: [164](164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [165](165-security-signed-session-accepts-unsigned-response-without-signing-required.md), [121](../121-refactor-smbsession-state-collaborators.md), [done/117](117-feat-aes256-cipher-negotiation.md), [169](../169-chore-security-audit-low-findings-and-rejections.md)
+関連: [164](164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [165](165-security-signed-session-accepts-unsigned-response-without-signing-required.md), [121](../121-refactor-smbsession-state-collaborators.md), [done/117](117-feat-aes256-cipher-negotiation.md), [169](169-chore-security-audit-low-findings-and-rejections.md)
 
 ## 概要
 

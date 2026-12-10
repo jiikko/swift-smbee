@@ -39,7 +39,7 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。ライブラリの DocC に�
 ## 関連
 
 - [226-ux-overwrite-default-and-flag-names-differ-by-entry.md](done/226-ux-overwrite-default-and-flag-names-differ-by-entry.md): 上書きの省略時の向きと名前
-- [163-chore-entry-parity-audit-low-findings-and-rejections.md](163-chore-entry-parity-audit-low-findings-and-rejections.md): `--no-overwrite` の意味が `get`・`put` と `mget`・`mput` で違う件
+- [163-chore-entry-parity-audit-low-findings-and-rejections.md](done/163-chore-entry-parity-audit-low-findings-and-rejections.md): `--no-overwrite` の意味が `get`・`put` と `mget`・`mput` で違う件 (163 は 2026-12-10 に done。この件は 129 へ移した)
 - [done/093-cli-json-recursive-output.md](done/093-cli-json-recursive-output.md)
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)

@@ -1,7 +1,7 @@
 # 160 bug: download の overwrite: false の仕上げが、one-shot と session で違う
 
 起票日: 2026-12-05
-関連: [125](../125-refactor-operation-bodies-copied-across-three-entry-layers.md), [149](149-bug-linux-replace-item-backup-name-is-fixed-literal.md), [163](../163-chore-entry-parity-audit-low-findings-and-rejections.md)
+関連: [125](../125-refactor-operation-bodies-copied-across-three-entry-layers.md), [149](149-bug-linux-replace-item-backup-name-is-fixed-literal.md), [163](163-chore-entry-parity-audit-low-findings-and-rejections.md)
 
 ## 概要
 

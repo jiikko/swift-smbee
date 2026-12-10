@@ -31,7 +31,7 @@ lint-from-done の監査 (2026-12-05。forge Minimum+。3 体 + クロスレビ�
 
 ### 既にある記録・決定との関係
 
-- [169](../169-chore-security-audit-low-findings-and-rejections.md) の記録 5 が、条件つきの案として「lint を `make lint` と CI に寄せて target から外す」を挙げている。[233](../233-chore-dependency-audit-low-findings-and-rejections.md) の記録 1 は、build tool plugin を target から外すかをユーザー判断として持っている。plugin を外すと、手元で lint が走る入口は `make lint` だけになるので、この issue はその前提になる。
+- [169](169-chore-security-audit-low-findings-and-rejections.md) の記録 5 が、条件つきの案として「lint を `make lint` と CI に寄せて target から外す」を挙げている。[233](../233-chore-dependency-audit-low-findings-and-rejections.md) の記録 1 は、build tool plugin を target から外すかをユーザー判断として持っている。plugin を外すと、手元で lint が走る入口は `make lint` だけになるので、この issue はその前提になる。
 - [done/064](064-ci-swiftlint-strict-no-warnings.md) は受け入れ条件「ローカルの `swift build` と CI で同じ結果になる (lint 結果の乖離が起きない)」を、同じバイナリを使うことで満たしたとして閉じた。同じなのは rule とバイナリで、warning を落とすかどうか (`--strict`) は今も違う。この issue はその残りを扱う。
 
 ### 発火条件

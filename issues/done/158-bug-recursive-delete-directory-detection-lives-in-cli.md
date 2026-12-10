@@ -1,7 +1,7 @@
 # 158 bug: 再帰の delete で対象が directory かを決める判断が CLI にしか無い
 
 起票日: 2026-12-05
-関連: [157](157-bug-recursive-delete-of-share-root-removes-contents.md), [163](../163-chore-entry-parity-audit-low-findings-and-rejections.md)
+関連: [157](157-bug-recursive-delete-of-share-root-removes-contents.md), [163](163-chore-entry-parity-audit-low-findings-and-rejections.md)
 
 ## 概要
 

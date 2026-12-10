@@ -1,7 +1,7 @@
 # 167 security: smbcli のテキスト出力がサーバ由来の文字列を制御文字のまま端末へ出す
 
 起票日: 2026-12-05
-関連: [154](done/154-bug-recursive-action-path-mixes-local-and-remote-paths.md), [144](144-refactor-smb-name-component-validation-rules-diverge.md), [169](169-chore-security-audit-low-findings-and-rejections.md)
+関連: [154](done/154-bug-recursive-action-path-mixes-local-and-remote-paths.md), [144](144-refactor-smb-name-component-validation-rules-diverge.md), [169](done/169-chore-security-audit-low-findings-and-rejections.md)
 
 ## 概要
 

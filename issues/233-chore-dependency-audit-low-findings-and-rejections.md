@@ -20,7 +20,7 @@ dependency 監査 (2026-12-05。forge Minimum+。swift-language-expert・archite
 
 ### 1. SwiftLintBuildToolPlugin が 3 つの target (SMBee・smbcli・SMBeeTests) に付いている
 
-- [169](169-chore-security-audit-low-findings-and-rejections.md) の記録 5 が「条件: dependency の監査」として持っていた項目
+- [169](done/169-chore-security-audit-low-findings-and-rejections.md) の記録 5 が「条件: dependency の監査」として持っていた項目 (169 は 2026-12-10 に done。この項目はここが持つ。`Package.swift` の plugin の行に 064 とこの issue を指すコメントを書いた)
 - **依存する側の build で plugin が走ることは、既に観測されている**: [done/064](done/064-ci-swiftlint-strict-no-warnings.md) の背景が、obaket が SMBee をソースの依存として build すると swift-smbee の plugin も走り、warning が obaket の build のログに大量に流れ込んでいた (2026-07-23 に obaket の CI のログで見つかり、obaket の issue 429 で対処した) と記録している。064 はその対処として、この repo の lint を warning 0 に保つことを選んだ (plugin を外す、ではない)。169 の記録 5 と、今回の監査の「未確認」は、この記録を見落としていた
 - まだ分かっていないのは、依存する側で SwiftLintBinary を取りに行くか・Xcode の「Trust & Enable」の確認が出るか
 - 外すかどうかはユーザー判断。064 の関連が、親の repo (my-products) の `.claude/rules/swiftlint-plugin.md` の方針 (plugin が正本・brew は使わない・shared-workflows は補完) を挙げている。外す案は、064 の選択とこの方針を改めることになる

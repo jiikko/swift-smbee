@@ -108,7 +108,7 @@ lint-from-done の監査 (2026-12-05。forge Minimum+。swift-language-expert・
 
 ### 13. lint にしないと決めた候補 (監査が自分で外したもの)
 
-- `UInt32` / `UInt8` への `.count` のキャストに rule を広げる案: 監査は Sources で 31 件当たると報告した (式が報告に無い。`grep -rnE 'UInt(32|8)\([^)]*\.count\)' Sources` では 19 件)。抜き取りでは先に guard があり、誤検出が大半になる。別の形の lint を外した前例として、[169](169-chore-security-audit-low-findings-and-rejections.md) (decoder の中の算術を拾う lint。誤検出で埋まる) と [138](done/138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md) (LE の読み出しの写しを止める rule。取りこぼす) がある。監査は「同じ理由」と書いたが、対象の形も理由も別。
+- `UInt32` / `UInt8` への `.count` のキャストに rule を広げる案: 監査は Sources で 31 件当たると報告した (式が報告に無い。`grep -rnE 'UInt(32|8)\([^)]*\.count\)' Sources` では 19 件)。抜き取りでは先に guard があり、誤検出が大半になる。別の形の lint を外した前例として、[169](done/169-chore-security-audit-low-findings-and-rejections.md) (decoder の中の算術を拾う lint。誤検出で埋まる) と [138](done/138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md) (LE の読み出しの写しを止める rule。取りこぼす) がある。監査は「同じ理由」と書いたが、対象の形も理由も別。
 - サーバの件数で `reserveCapacity` する形の rule (done/102 の 12): Sources の 17 件の大半は内部の件数で、サーバ由来かを字句で区別できない。
 - `awaitWithTimeout` に `Task.value` を直接渡すのを禁じる rule (done/010): 今の helper は待つ Task を置いていく形に変わり、前提が消えた。hang guard の写しは [218](218-test-hang-guard-implemented-five-ways-with-one-self-check.md) が扱う。
 

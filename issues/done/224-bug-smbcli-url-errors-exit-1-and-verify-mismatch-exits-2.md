@@ -37,7 +37,7 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。
 ## 対応方針
 
 1. **分類の関数を 1 つ置く**: `Error -> (終了コード, category, text, usage を出すか)` を返す、`Foundation.exit` を呼ばない関数にする。error の型ごとの表のテストで固定する。[139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md) が求める (code, category) の関数と、[221](221-bug-smbcli-argument-errors-print-commanderror-dump-without-usage.md) の 3 と同じ関数にする
-2. **A**: `SMBCodecError` を型で一律に usage へ写さない (`SMBCodecError` は wire の decode の失敗でも投げられるので、サーバの応答の不整合が usage になる)。URL の解析が専用の error を投げるようにするか (公開 API の変更。`docs/api-stability.md` と照らす)、CLI で URL を `ExpressibleByArgument` の型にして解析の段で断る。各コマンドの `run()` に catch を足す形は、入口の数だけ漏れるので採らない。文に URL を出すなら userinfo を伏せる (password が入りうる。[169](../169-chore-security-audit-low-findings-and-rejections.md))
+2. **A**: `SMBCodecError` を型で一律に usage へ写さない (`SMBCodecError` は wire の decode の失敗でも投げられるので、サーバの応答の不整合が usage になる)。URL の解析が専用の error を投げるようにするか (公開 API の変更。`docs/api-stability.md` と照らす)、CLI で URL を `ExpressibleByArgument` の型にして解析の段で断る。各コマンドの `run()` に catch を足す形は、入口の数だけ漏れるので採らない。文に URL を出すなら userinfo を伏せる (password が入りうる。[169](169-chore-security-audit-low-findings-and-rejections.md))
 3. **B**: 照合の不一致の error の型を CLI に置き (パス・local の値・remote の値・mode を持つ)、終了コードを usage 以外にする。1 にするか新しい番号を足すかは、利用者に見える変更なのでユーザー判断。再帰の照合を、最初の 1 件で止めるか全件を照合して一覧で出すかも決めて help に書く
 4. A・B とも終了コードが変わるので、`docs/smbcli-exit-codes.md` を同じ commit で直す
 5. 再発防止: `run()` の中から `ValidationError` を投げる形を lint で止められるかを検討する (`validate()` の中は許す)

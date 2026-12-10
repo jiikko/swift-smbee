@@ -1,7 +1,7 @@
 # 164 security: 3.1.1 で資格情報を渡した接続が guest / null の応答を受け入れ、鍵の無い session になる
 
 起票日: 2026-12-05
-関連: [165](165-security-signed-session-accepts-unsigned-response-without-signing-required.md), [done/117](117-feat-aes256-cipher-negotiation.md), [done/118](118-feat-security-policy-and-negotiated-state-api.md), [169](../169-chore-security-audit-low-findings-and-rejections.md)
+関連: [165](165-security-signed-session-accepts-unsigned-response-without-signing-required.md), [done/117](117-feat-aes256-cipher-negotiation.md), [done/118](118-feat-security-policy-and-negotiated-state-api.md), [169](169-chore-security-audit-low-findings-and-rejections.md)
 
 ## 概要
 

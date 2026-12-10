@@ -29,7 +29,7 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。2 体が独立に報告し�
 
 ### 既にある記録との関係
 
-[163](../163-chore-entry-parity-audit-low-findings-and-rejections.md) は「空の username を anonymous に読み替える判断が CLI にしか無い」ことを、条件つきの記録として持っている ([147](../147-chore-polymorphism-audit-findings-and-rejections.md) は資格情報の種別の表し方の記録で、条件の出どころ)。この issue は別の面 (利用者への知らせ方と、届かない `guard`) で、資格情報の作業のときに一緒に決める。
+[163](163-chore-entry-parity-audit-low-findings-and-rejections.md) は「空の username を anonymous に読み替える判断が CLI にしか無い」ことを、条件つきの記録として持っている ([147](../147-chore-polymorphism-audit-findings-and-rejections.md) は資格情報の種別の表し方の記録で、条件の出どころ)。この issue は別の面 (利用者への知らせ方と、届かない `guard`) で、資格情報の作業のときに一緒に決める。
 
 ## 対応方針
 
@@ -48,7 +48,7 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。2 体が独立に報告し�
 
 ## 関連
 
-- [163-chore-entry-parity-audit-low-findings-and-rejections.md](../163-chore-entry-parity-audit-low-findings-and-rejections.md)
+- [163-chore-entry-parity-audit-low-findings-and-rejections.md](163-chore-entry-parity-audit-low-findings-and-rejections.md)
 - [147-chore-polymorphism-audit-findings-and-rejections.md](../147-chore-polymorphism-audit-findings-and-rejections.md)
 - [161-bug-smbcli-shares-drops-url-password.md](161-bug-smbcli-shares-drops-url-password.md)
 - [done/044-ci-guest-anonymous-profile-is-not-covered.md](044-ci-guest-anonymous-profile-is-not-covered.md): user の無い URL を anonymous で扱う決定

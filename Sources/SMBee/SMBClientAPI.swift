@@ -687,10 +687,7 @@ public enum SMBClient {
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws -> SMBReparsePoint {
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .onConnectionLoss, operationName: "READLINK") { session, treeId in
-            return try await withOpenedHandle(on: session, treeId: treeId, request: .reparsePoint(path: path)) { opened in
-                let reparsePoint = try await session.reparsePoint(treeId: treeId, fileId: opened.fileId)
-                return reparsePoint
-            }
+            try await session.readlink(treeId: treeId, path: path)
         }
     }
 
@@ -705,10 +702,7 @@ public enum SMBClient {
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws -> SMBSecurityInfo {
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .onConnectionLoss, operationName: "QUERY_SECURITY") { session, treeId in
-            return try await withOpenedHandle(on: session, treeId: treeId, request: .querySecurity(path: path)) { opened in
-                let info = try await session.querySecurityInfo(treeId: treeId, fileId: opened.fileId)
-                return info
-            }
+            try await session.securityInfo(treeId: treeId, path: path)
         }
     }
 
@@ -754,20 +748,9 @@ public enum SMBClient {
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws {
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "SET_SECURITY") { session, treeId in
-            if let dacl {
-                try SMB2SetInfo.validateWritableDACL(dacl, force: force)
-            }
-            let includeOwner = ownerSID != nil || groupSID != nil
-            try await withOpenedHandle(on: session, treeId: treeId, request: .setSecurity(path: path, includeOwner: includeOwner)) { opened in
-                try await session.setSecurityInfo(
-                    treeId: treeId,
-                    fileId: opened.fileId,
-                    ownerSID: ownerSID,
-                    groupSID: groupSID,
-                    dacl: dacl,
-                    force: force
-                )
-            }
+            try await session.setSecurityInfo(
+                treeId: treeId, path: path, ownerSID: ownerSID, groupSID: groupSID, dacl: dacl, force: force
+            )
         }
     }
 
@@ -781,10 +764,7 @@ public enum SMBClient {
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws -> SMBVolumeInfo {
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .onConnectionLoss, operationName: "QUERY_INFO") { session, treeId in
-            return try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: "", directory: true)) { opened in
-                let info = try await session.volumeInfo(treeId: treeId, fileId: opened.fileId)
-                return info
-            }
+            try await session.volumeInfo(treeId: treeId)
         }
     }
 
@@ -1743,7 +1723,7 @@ public enum SMBClient {
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws {
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "MKDIR") { session, treeId in
-            try await withOpenedHandle(on: session, treeId: treeId, request: .makeDirectory(path: path), closing: .reportingFailure) { _ in }
+            try await session.makeDirectory(treeId: treeId, path: path)
         }
     }
 
@@ -2332,9 +2312,7 @@ public enum SMBClient {
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws {
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "SET_METADATA") { session, treeId in
-            try await withOpenedHandle(on: session, treeId: treeId, request: .metadata(path: path, directory: directory)) { opened in
-                try await session.setBasicInfo(treeId: treeId, fileId: opened.fileId, update: update)
-            }
+            try await session.updateMetadata(treeId: treeId, path: path, directory: directory, update: update)
         }
     }
 

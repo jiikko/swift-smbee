@@ -57,8 +57,19 @@
 ## 進捗
 
 - 123 は 2026-12-05 に解消した。one-shot の LIST の本体は `SMBClient.enumerateDirectory` の 1 か所になった (本体を集約するときの起点)
-- [ ] 入口の一致のテスト
-- [ ] 集約 (挙動を変えない commit)
+- [ ] 入口の一致のテスト (一部済み。下)
+- [ ] 集約 (挙動を変えない commit) (一部済み。下)
+- 2026-12-11 の 1 手目 (commit「refactor: readlink など 6 操作の本体を SMBSession+Operations に寄せる (issue 125)」):
+  - readlink・securityInfo・setSecurityInfo (DACL の検査を含む)・volumeInfo・makeDirectory・updateMetadata の本体を `SMBSession` の
+    `readlink(treeId:path:)` などに置き、one-shot・`SMBClientSession`・`SMBClientTreeSession` (readlink) は包みだけを持つ。`copyDirectory` の mkdir もこれを呼ぶ
+  - テスト `SMBEntryLayerParityTests`: one-shot と session に同じ script (CREATE は通り、操作の要求は STATUS_ACCESS_DENIED) を通し、要求の列・本体の bytes・CLOSE の FileId を比べる。
+    集約の前の木で緑を確かめてから寄せた。DACL を空で渡すと両方の入口が CREATE を送らずに断ることも確かめる
+  - 変異 (Linux で red): 共有の readlink が CLOSE を送らない → 4 本 / makeDirectory が CLOSE の失敗を報告しない → 2 本 / DACL の検査を消す → 2 本 (寄せる前はどのテストも捕まえなかった) /
+    session の入口だけが updateMetadata に `directory: true` を渡す → 1 本 (本体の bytes の比較が捕まえる)。Linux の全体は 1237 本・0 failures
+  - 反証レビュー (opus 1 体): 振る舞いの差は 1 つで、`SMBClientSession` の 5 操作は `session` と `treeId` を 1 回だけ読むようになった (前は CREATE の後にもう一度読んでいた。132 の窓が閉じる向き)。
+    overload の解決・再帰・DACL の検査の順・`closing:`・error の型は同じ。採らなかった指摘: 成功の経路の戻り値の比較 (decode は 1 か所の関数なので入口ごとに分かれない)
+  - 残り: `SMBClientTreeSession.readlink` を通すテストが無い (tree の入口の一致は未確認)。read・withReadStream・download・ディレクトリの列挙は未着手
+  - 一致のテストの置き場: `Tests/SMBeeTests/SMBEntryLayerParityTests.swift`。次の操作を寄せるときは、ここに行を足してから寄せる
 - [ ] 204 から移した (2026-12-09): one-shot の download と `smbcli cat` は `onChunk` の中でローカルへ同期に書く。入口を寄せるときに `SMBLocalFileIO.run` (upload の source・download の sink・再開の照合が使う) へ載せる
 - [ ] 206 の記録 3 から移した (2026-12-10): one-shot の `download(resume: true)` は、先頭の比較 (one-shot の `read`) と本体 (`withReadStreamCore`) で接続を 2 本使う (`SMBClientAPI.swift` の `downloadCore`。`SMBOperationDeadlineTests` が transport 2 本の並びで固定している)。
   意図を書いたコメントは無く、performance 監査の 1 体は直す候補、別の 1 体はテストの口 (`SMBDownloadTestSeams.beforeResumeAppendConnection`) から意図した形と読んだ。入口を寄せるときに、1 本にするか、2 本のままにして理由をコードに書くかを決める

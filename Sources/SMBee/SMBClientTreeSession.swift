@@ -146,10 +146,7 @@ public actor SMBClientTreeSession {
 
     public func readlink(path: String) async throws -> SMBReparsePoint {
         try await withOperationLease(operation: "READLINK") {
-            return try await withOpenedHandle(on: session, treeId: treeId, request: .reparsePoint(path: path)) { opened in
-                let reparsePoint = try await session.reparsePoint(treeId: treeId, fileId: opened.fileId)
-                return reparsePoint
-            }
+            try await session.readlink(treeId: treeId, path: path)
         }
     }
 

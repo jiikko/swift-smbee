@@ -27,6 +27,61 @@ extension SMBSession {
         }
     }
 
+    // The bodies below are shared by the one-shot `SMBClient` call and the `SMBClientSession` (and tree) method of the same
+    // operation; each entry keeps only its own wrapper (connect and retry, `ensureOpen`, the tree lease). Issue 125.
+
+    func readlink(treeId: UInt32, path: String) async throws -> SMBReparsePoint {
+        try await withOpenedHandle(on: self, treeId: treeId, request: .reparsePoint(path: path)) { opened in
+            try await reparsePoint(treeId: treeId, fileId: opened.fileId)
+        }
+    }
+
+    func securityInfo(treeId: UInt32, path: String) async throws -> SMBSecurityInfo {
+        try await withOpenedHandle(on: self, treeId: treeId, request: .querySecurity(path: path)) { opened in
+            try await querySecurityInfo(treeId: treeId, fileId: opened.fileId)
+        }
+    }
+
+    func setSecurityInfo(
+        treeId: UInt32,
+        path: String,
+        ownerSID: String?,
+        groupSID: String?,
+        dacl: [SMBAccessControlEntry]?,
+        force: Bool
+    ) async throws {
+        if let dacl {
+            try SMB2SetInfo.validateWritableDACL(dacl, force: force)
+        }
+        let includeOwner = ownerSID != nil || groupSID != nil
+        try await withOpenedHandle(on: self, treeId: treeId, request: .setSecurity(path: path, includeOwner: includeOwner)) { opened in
+            try await setSecurityInfo(
+                treeId: treeId,
+                fileId: opened.fileId,
+                ownerSID: ownerSID,
+                groupSID: groupSID,
+                dacl: dacl,
+                force: force
+            )
+        }
+    }
+
+    func volumeInfo(treeId: UInt32) async throws -> SMBVolumeInfo {
+        try await withOpenedHandle(on: self, treeId: treeId, request: .read(path: "", directory: true)) { opened in
+            try await volumeInfo(treeId: treeId, fileId: opened.fileId)
+        }
+    }
+
+    func makeDirectory(treeId: UInt32, path: String) async throws {
+        try await withOpenedHandle(on: self, treeId: treeId, request: .makeDirectory(path: path), closing: .reportingFailure) { _ in }
+    }
+
+    func updateMetadata(treeId: UInt32, path: String, directory: Bool, update: SMBFileMetadataUpdate) async throws {
+        try await withOpenedHandle(on: self, treeId: treeId, request: .metadata(path: path, directory: directory)) { opened in
+            try await setBasicInfo(treeId: treeId, fileId: opened.fileId, update: update)
+        }
+    }
+
     func openHandle(treeId: UInt32, request: SMB2CreateRequest) async throws -> SMBOpenedHandle {
         // openHandle itself.
         // swiftlint:disable:next no_unscoped_smb_create
@@ -331,7 +386,7 @@ extension SMBSession {
             if dryRun {
                 await invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .mkdir, path: toPath, relativePath: relativePath))
             } else {
-                try await withOpenedHandle(on: self, treeId: treeId, request: .makeDirectory(path: toPath), closing: .reportingFailure) { _ in }
+                try await makeDirectory(treeId: treeId, path: toPath)
                 await invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .mkdir, path: toPath, relativePath: relativePath))
             }
         } catch SMBError.nameCollision where overwrite {

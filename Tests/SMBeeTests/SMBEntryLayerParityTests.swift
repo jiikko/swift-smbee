@@ -1,0 +1,161 @@
+import XCTest
+@testable import SMBee
+
+/// The one-shot `SMBClient` call and the `SMBClientSession` method of one operation send the same requests after
+/// TREE_CONNECT and close the handle they opened, also when the server refuses the operation (issue 125).
+final class SMBEntryLayerParityTests: SMBeeTestCase, SMBeeTestHelpers {
+    private struct Operation {
+        let name: String
+        /// The command the server refuses. CREATE's handle must still be closed.
+        let refused: UInt16
+        let oneShot: @Sendable (@escaping @Sendable () -> SMBTransport) async throws -> Void
+        let session: @Sendable (SMBClientSession) async throws -> Void
+    }
+
+    private static let credential = SMBCredential(username: "user", password: "pass")
+    private static let fileId = Array(UInt8(0x40)..<UInt8(0x50))
+    private static let treeId: UInt32 = 0x3344
+
+    private static let operations: [Operation] = [
+        Operation(
+            name: "readlink", refused: SMB2Commands.ioctl,
+            oneShot: { _ = try await SMBClient.readlink(host: "server", share: "share", path: "link", credential: credential, makeTransport: $0) },
+            session: { _ = try await $0.readlink(path: "link") }
+        ),
+        Operation(
+            name: "securityInfo", refused: SMB2Commands.queryInfo,
+            oneShot: { _ = try await SMBClient.securityInfo(host: "server", share: "share", path: "file", credential: credential, makeTransport: $0) },
+            session: { _ = try await $0.securityInfo(path: "file") }
+        ),
+        Operation(
+            name: "setSecurityInfo", refused: SMB2Commands.setInfo,
+            oneShot: {
+                try await SMBClient.setSecurityInfo(
+                    host: "server", share: "share", path: "file", ownerSID: "S-1-5-32-544", groupSID: nil, dacl: nil,
+                    credential: credential, makeTransport: $0
+                )
+            },
+            session: { try await $0.setSecurityInfo(path: "file", ownerSID: "S-1-5-32-544", groupSID: nil, dacl: nil) }
+        ),
+        Operation(
+            name: "volumeInfo", refused: SMB2Commands.queryInfo,
+            oneShot: { _ = try await SMBClient.volumeInfo(host: "server", share: "share", credential: credential, makeTransport: $0) },
+            session: { _ = try await $0.volumeInfo() }
+        ),
+        Operation(
+            name: "updateMetadata", refused: SMB2Commands.setInfo,
+            oneShot: {
+                try await SMBClient.updateMetadata(
+                    host: "server", share: "share", path: "file", update: SMBFileMetadataUpdate(attributes: 0x80),
+                    credential: credential, makeTransport: $0
+                )
+            },
+            session: { try await $0.updateMetadata(path: "file", update: SMBFileMetadataUpdate(attributes: 0x80)) }
+        ),
+        Operation(
+            name: "makeDirectory", refused: SMB2Commands.close,
+            oneShot: { try await SMBClient.makeDirectory(host: "server", share: "share", path: "dir", credential: credential, makeTransport: $0) },
+            session: { try await $0.makeDirectory(path: "dir") }
+        )
+    ]
+
+    func testOneShotAndSessionSendTheSameRequestsAndCloseTheHandleWhenTheServerRefuses() async throws {
+        for operation in Self.operations {
+            let oneShotTransport = try makeTransport(refusing: operation.refused)
+            await assertRefused(operation.name) { try await operation.oneShot { oneShotTransport } }
+
+            let sessionTransport = try makeTransport(refusing: operation.refused)
+            let session = try await SMBClient.connect(
+                host: "server", share: "share", credential: Self.credential, makeTransport: { sessionTransport }
+            )
+            await assertRefused(operation.name) { try await operation.session(session) }
+
+            let oneShotRequests = try operationRequests(oneShotTransport)
+            let sessionRequests = try operationRequests(sessionTransport)
+            await session.close()
+            XCTAssertEqual(oneShotRequests.map(\.command), sessionRequests.map(\.command), operation.name)
+            // The bodies after the 64-byte header: the CREATE's path, access and options, and the operation's own fields.
+            XCTAssertEqual(oneShotRequests.map(\.body), sessionRequests.map(\.body), "\(operation.name): request bodies")
+            XCTAssertEqual(sessionRequests.first?.command, SMB2Commands.create, operation.name)
+            XCTAssertEqual(sessionRequests.last?.command, SMB2Commands.close, operation.name)
+            XCTAssertEqual(sessionRequests.last?.fileId, Self.fileId, "\(operation.name): CLOSE closes the opened handle")
+            XCTAssertEqual(oneShotRequests.last?.fileId, Self.fileId, "\(operation.name): CLOSE closes the opened handle")
+        }
+    }
+
+    func testBothEntriesRefuseAnEmptyDACLWithoutForceBeforeOpeningTheFile() async throws {
+        let oneShotTransport = try makeTransport(refusing: SMB2Commands.setInfo)
+        do {
+            try await SMBClient.setSecurityInfo(
+                host: "server", share: "share", path: "file", dacl: [], credential: Self.credential, makeTransport: { oneShotTransport }
+            )
+            XCTFail("one-shot wrote an empty DACL")
+        } catch SMBCodecError.invalidValue(let reason) {
+            XCTAssertEqual(reason, "refusing to write empty DACL without force")
+        }
+        let sessionTransport = try makeTransport(refusing: SMB2Commands.setInfo)
+        let session = try await SMBClient.connect(
+            host: "server", share: "share", credential: Self.credential, makeTransport: { sessionTransport }
+        )
+        do {
+            try await session.setSecurityInfo(path: "file", dacl: [])
+            XCTFail("session wrote an empty DACL")
+        } catch SMBCodecError.invalidValue(let reason) {
+            XCTAssertEqual(reason, "refusing to write empty DACL without force")
+        }
+        XCTAssertEqual(try operationRequests(oneShotTransport).count, 0)
+        XCTAssertEqual(try operationRequests(sessionTransport).count, 0)
+    }
+
+    private func assertRefused(_ name: String, _ body: () async throws -> Void) async {
+        do {
+            try await body()
+            XCTFail("\(name) succeeded although the server refused it")
+        } catch SMBError.accessDenied {
+        } catch {
+            XCTFail("\(name): \(error)")
+        }
+    }
+
+    /// CREATE answers with the handle, the refused command answers STATUS_ACCESS_DENIED, everything else succeeds.
+    private func makeTransport(refusing refused: UInt16) throws -> SMBValidateNegotiateScriptTransport {
+        let treeId = Self.treeId
+        var responses = try authenticatedTreeResponses(treeId: treeId)
+        responses.append(
+            refused == SMB2Commands.create
+                ? try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.create, messageId: 4, treeId: treeId)
+                : try smb2CreateResponse(fileId: Self.fileId, messageId: 4, treeId: treeId)
+        )
+        var messageId: UInt64 = 5
+        if refused != SMB2Commands.close {
+            responses.append(try smb2StatusResponse(status: SMB2Status.accessDenied, command: refused, messageId: messageId, treeId: treeId))
+            messageId += 1
+        }
+        responses.append(try smb2StatusResponse(
+            status: refused == SMB2Commands.close ? SMB2Status.accessDenied : SMB2Status.success,
+            command: SMB2Commands.close, messageId: messageId, treeId: treeId
+        ))
+        responses.append(try smb2StatusResponse(
+            status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: messageId + 1, treeId: treeId
+        ))
+        responses.append(try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: messageId + 2, treeId: 0))
+        return SMBValidateNegotiateScriptTransport(inbound: try framed(responses))
+    }
+
+    /// The requests from the first CREATE up to TREE_DISCONNECT (the operation, without connect and teardown).
+    private func operationRequests(
+        _ transport: SMBValidateNegotiateScriptTransport
+    ) throws -> [(command: UInt16, fileId: [UInt8]?, body: [UInt8])] {
+        let frames = try unframed(transport.outbound)
+        let headers = try frames.map { try SMB2Header.decode($0) }
+        guard let start = headers.firstIndex(where: { $0.command == SMB2Commands.create }) else { return [] }
+        let end = headers[start...].firstIndex(where: { $0.command == SMB2Commands.treeDisconnect || $0.command == SMB2Commands.logoff })
+            ?? headers.endIndex
+        return (start..<end).map { index in
+            let command = headers[index].command
+            // CLOSE (MS-SMB2 2.2.15): StructureSize 2, Flags 2, Reserved 4, then the 16-byte FileId.
+            let fileId = command == SMB2Commands.close ? Array(frames[index][(64 + 8)..<(64 + 24)]) : nil
+            return (command, fileId, Array(frames[index][64...]))
+        }
+    }
+}

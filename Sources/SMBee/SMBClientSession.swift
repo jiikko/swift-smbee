@@ -817,18 +817,12 @@ public actor SMBClientSession {
 
     public func readlink(path: String) async throws -> SMBReparsePoint {
         try ensureOpen()
-        return try await withOpenedHandle(on: session, treeId: treeId, request: .reparsePoint(path: path)) { opened in
-            let reparsePoint = try await session.reparsePoint(treeId: treeId, fileId: opened.fileId)
-            return reparsePoint
-        }
+        return try await session.readlink(treeId: treeId, path: path)
     }
 
     public func securityInfo(path: String) async throws -> SMBSecurityInfo {
         try ensureOpen()
-        return try await withOpenedHandle(on: session, treeId: treeId, request: .querySecurity(path: path)) { opened in
-            let info = try await session.querySecurityInfo(treeId: treeId, fileId: opened.fileId)
-            return info
-        }
+        return try await session.securityInfo(treeId: treeId, path: path)
     }
 
     public func setSecurityInfo(path: String, dacl: [SMBAccessControlEntry], force: Bool = false) async throws {
@@ -850,20 +844,7 @@ public actor SMBClientSession {
         force: Bool = false
     ) async throws {
         try ensureOpen()
-        if let dacl {
-            try SMB2SetInfo.validateWritableDACL(dacl, force: force)
-        }
-        let includeOwner = ownerSID != nil || groupSID != nil
-        try await withOpenedHandle(on: session, treeId: treeId, request: .setSecurity(path: path, includeOwner: includeOwner)) { opened in
-            try await session.setSecurityInfo(
-                treeId: treeId,
-                fileId: opened.fileId,
-                ownerSID: ownerSID,
-                groupSID: groupSID,
-                dacl: dacl,
-                force: force
-            )
-        }
+        try await session.setSecurityInfo(treeId: treeId, path: path, ownerSID: ownerSID, groupSID: groupSID, dacl: dacl, force: force)
     }
 
     /// Mark `path` as a sparse file (FSCTL_SET_SPARSE). Idempotent on servers that
@@ -901,10 +882,7 @@ public actor SMBClientSession {
 
     public func volumeInfo() async throws -> SMBVolumeInfo {
         try ensureOpen()
-        return try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: "", directory: true)) { opened in
-            let info = try await session.volumeInfo(treeId: treeId, fileId: opened.fileId)
-            return info
-        }
+        return try await session.volumeInfo(treeId: treeId)
     }
 
     /// - Parameter knownSize: `withReadStream(path:range:knownSize:...)` と同じ意味
@@ -1101,7 +1079,7 @@ public actor SMBClientSession {
 
     public func makeDirectory(path: String) async throws {
         try ensureOpen()
-        try await withOpenedHandle(on: session, treeId: treeId, request: .makeDirectory(path: path), closing: .reportingFailure) { _ in }
+        try await session.makeDirectory(treeId: treeId, path: path)
     }
 
     /// - Parameter atomicReplace: Write to a temporary file beside `path` and rename it over `path` once complete, so a
@@ -1475,9 +1453,7 @@ public actor SMBClientSession {
 
     public func updateMetadata(path: String, update: SMBFileMetadataUpdate, directory: Bool = false) async throws {
         try ensureOpen()
-        try await withOpenedHandle(on: session, treeId: treeId, request: .metadata(path: path, directory: directory)) { opened in
-            try await session.setBasicInfo(treeId: treeId, fileId: opened.fileId, update: update)
-        }
+        try await session.updateMetadata(treeId: treeId, path: path, directory: directory, update: update)
     }
 
     private func ensureOpen() throws {

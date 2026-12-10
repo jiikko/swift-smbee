@@ -237,8 +237,7 @@ extension NWConnectionTransport {
                 attempts: [SMBConnectFailure.Attempt(operation: "NWConnection", code: code.rawValue)],
                 detail: "\(error)"
             ))
-        case .dns(let code) where code == DNSServiceErrorType(kDNSServiceErr_NoSuchRecord)
-            || code == DNSServiceErrorType(kDNSServiceErr_NoSuchName):
+        case .dns(let code) where isUnknownName(code):
             return .invalidAddress
         case .dns(let code):
             return .connectFailed(SMBConnectFailure(
@@ -257,10 +256,14 @@ extension NWConnectionTransport {
         case .posix(.ECONNREFUSED):
             return true
         case .dns(let code):
-            return code == DNSServiceErrorType(kDNSServiceErr_NoSuchRecord) || code == DNSServiceErrorType(kDNSServiceErr_NoSuchName)
+            return isUnknownName(code)
         default:
             return false
         }
+    }
+
+    private static func isUnknownName(_ code: DNSServiceErrorType) -> Bool {
+        code == DNSServiceErrorType(kDNSServiceErr_NoSuchRecord) || code == DNSServiceErrorType(kDNSServiceErr_NoSuchName)
     }
 
     /// A send or receive that failed on an established connection, for a caller whose Task was not cancelled.

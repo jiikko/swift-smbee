@@ -651,15 +651,14 @@ public actor SMBClientSession {
         return collector.entries
     }
 
-    /// Resolve the server-side directory entry for `path` by querying its parent
-    /// directory with the leaf name as the QUERY_DIRECTORY search pattern.
+    /// Resolve the server-side directory entry for `path` by listing its parent
+    /// directory and matching the leaf name client-side.
     ///
-    /// On case-insensitive (case-preserving) shares — the Windows / macOS / Samba
-    /// default — the server matches the pattern case-insensitively and returns the
-    /// entry under its **canonical (case-preserved) name**. This is the cheap
-    /// (single round-trip, no full listing) way to recover the canonical name after
-    /// a write that was issued with a differently-cased path; `SMBFileStat` and the
-    /// SMB2 CREATE response do not carry it.
+    /// Use it to recover the **canonical (case-preserved) name** after a write that
+    /// was issued with a differently-cased path on a case-insensitive share;
+    /// `SMBFileStat` and the SMB2 CREATE response do not carry it. Each call lists
+    /// the whole parent directory, so its cost grows with the number of entries
+    /// there: avoid calling it per file in a large directory.
     ///
     /// Only `SMBClientSession` provides this: the caller that needs canonical names
     /// (obaket's SMB adapter, issue 505) drives every write through a persistent

@@ -146,10 +146,12 @@ Windows, macOS, and Samba shares are case-insensitive but case-preserving: openi
 that echoes the requested path back to its callers ends up disagreeing with its own
 directory listings.
 
-``SMBClientSession/directoryEntry(matching:)`` recovers the stored spelling with a single
-QUERY_DIRECTORY against the parent directory, using the leaf as the search pattern — no
-full listing required. (The call still opens and closes the parent handle, so it costs
-the same three commands as a plain `stat`.)
+``SMBClientSession/directoryEntry(matching:)`` recovers the stored spelling by listing the
+parent directory and comparing the leaf with each name on the client. A QUERY_DIRECTORY search
+pattern would avoid the full listing, but servers do not agree on what a pattern returns: a
+macOS share answered `report.txt` with the requested spelling instead of the stored one. Each
+call therefore costs a full listing of the parent; avoid calling it per file in a large
+directory.
 
 ```swift
 // The share stores "Report.txt"; the caller only knows "report.txt".
@@ -161,6 +163,6 @@ let missing = try await session.directoryEntry(matching: "docs/absent.txt")
 missing // nil
 ```
 
-Wildcard metacharacters in the leaf (`*`, `?`) are interpreted by the server, so the
-result is filtered down to entries whose name matches the leaf exactly or
-case-insensitively. Paths containing `.` or `..` components are rejected.
+Wildcard metacharacters in the leaf (`*`, `?`) are compared as ordinary characters: only
+an entry whose name matches the leaf exactly, by canonical equivalence, or
+case-insensitively is returned. Paths containing `.` or `..` components are rejected.

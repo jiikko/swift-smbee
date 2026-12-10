@@ -119,6 +119,43 @@ public enum SMBCLIOutput {
         "0x" + String(format: "%0\(width)x", Int(value))
     }
 
+    /// One line for a terminal: every scalar a terminal could act on, the line break included, becomes `\uXXXX`
+    /// (issue 167). A server-supplied name can then neither move the cursor, retitle the window nor forge a line.
+    package static func terminalSafeLine(_ text: String) -> String {
+        escapingTerminalControls(in: text, keepingLineFeeds: false)
+    }
+
+    /// Text that may span lines (JSON, a multi-line error report): the same as `terminalSafeLine` but keeps `\n`.
+    /// JSONEncoder and JSONSerialization escape C0 inside strings but leave DEL, C1, U+2028 / U+2029 and the bidi
+    /// controls raw (measured on macOS and Linux, 2026-12-10); `\uXXXX` is a valid JSON escape for each, so a decoder
+    /// still gets the original string.
+    package static func terminalSafeText(_ text: String) -> String {
+        escapingTerminalControls(in: text, keepingLineFeeds: true)
+    }
+
+    private static func escapingTerminalControls(in text: String, keepingLineFeeds: Bool) -> String {
+        var result = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            if keepingLineFeeds && scalar == "\n" || !isTerminalControl(scalar) {
+                result.append(scalar)
+            } else {
+                result.append(contentsOf: String(format: "\\u%04x", scalar.value).unicodeScalars)
+            }
+        }
+        return String(result)
+    }
+
+    /// C0, DEL, C1, the line and paragraph separators, and the bidi embedding / override / isolate controls (which
+    /// can make a name display as a different name).
+    private static func isTerminalControl(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x00...0x1F, 0x7F...0x9F, 0x2028, 0x2029, 0x202A...0x202E, 0x2066...0x2069:
+            true
+        default:
+            false
+        }
+    }
+
     private static let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]

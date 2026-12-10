@@ -634,9 +634,9 @@ func batchSummaryLine(command: String, action: String, count: Int, skipped: Int,
 }
 
 private func writeBatchAction(kind: BatchActionKind, source: String, destination: String, json: Bool, dryRun: Bool = false) {
-    print(batchActionLine(kind: kind, source: source, destination: destination, json: json, dryRun: dryRun))
+    printLine(batchActionLine(kind: kind, source: source, destination: destination, json: json, dryRun: dryRun))
 }
 
 private func writeBatchSummary(command: String, action: String, count: Int, skipped: Int, dryRun: Bool, json: Bool) {
-    print(batchSummaryLine(command: command, action: action, count: count, skipped: skipped, dryRun: dryRun, json: json))
+    printLine(batchSummaryLine(command: command, action: action, count: count, skipped: skipped, dryRun: dryRun, json: json))
 }

@@ -40,11 +40,36 @@ final class SMBCLIStandardErrorTests: SMBeeTestCase {
         XCTAssertEqual(streams.standardError, "\rP\n\rQ\nWarning: x\n")
     }
 
+    /// A name a server chose reaches stdout and stderr with every terminal control escaped; only a file's bytes pass as
+    /// they are (issue 167).
+    func testServerChosenTextReachesBothStreamsWithControlsEscaped() throws {
+        let streams = RecordedStreams()
+        let output = streams.writer(standardOutputSharesStandardError: false)
+        let name = "a\u{1B}]0;title\u{07}b\nc\r\u{7F}\u{9B}\u{2028}\u{202E}d"
+
+        output.writeLine("file \(name)")
+        output.writeJSON(#"{"name":"a\u001b\u009b\u2028\u202e"}"# + "\n" + #"{"k":"\#u{9B}\#u{2029}"}"#)
+        output.writeData(Data([0x1B, 0x0A, 0x9B]))
+        output.writeProgress("get \(name)")
+        output.write("Warning: \(name)\nError: x\n")
+
+        let line = #"file a\u001b]0;title\u0007b\u000ac\u000d\u007f\u009b\u2028\u202ed"#
+        let json = #"{"name":"a\u001b\u009b\u2028\u202e"}"# + "\n" + #"{"k":"\u009b\u2029"}"#
+        XCTAssertEqual(streams.standardOutputData, Data((line + "\n" + json + "\n").utf8) + Data([0x1B, 0x0A, 0x9B]))
+        let escapedName = #"a\u001b]0;title\u0007b\u000ac\u000d\u007f\u009b\u2028\u202ed"#
+        XCTAssertEqual(streams.standardErrorCalls, [
+            "\rget " + escapedName,
+            "\nWarning: " + escapedName.replacingOccurrences(of: #"\u000a"#, with: "\n") + "\nError: x\n"
+        ])
+        let decoded = try JSONSerialization.jsonObject(with: Data(#"{"k":"\u009b\u2029"}"#.utf8)) as? [String: String]
+        XCTAssertEqual(decoded, ["k": "\u{9B}\u{2029}"])
+    }
+
     func testAStandardOutputLineClosesTheProgressLineOnlyWhenBothStreamsAreOneFile() {
         let shared = RecordedStreams()
         let sharedOutput = shared.writer(standardOutputSharesStandardError: true)
         sharedOutput.writeProgress("P")
-        sharedOutput.writeStandardOutput("downloaded a\n")
+        sharedOutput.writeLine("downloaded a")
         sharedOutput.writeProgress("Q")
         XCTAssertEqual(shared.standardError, "\rP\n\rQ")
         XCTAssertEqual(shared.standardOutput, "downloaded a\n")
@@ -52,7 +77,7 @@ final class SMBCLIStandardErrorTests: SMBeeTestCase {
         let separate = RecordedStreams()
         let separateOutput = separate.writer(standardOutputSharesStandardError: false)
         separateOutput.writeProgress("P")
-        separateOutput.writeStandardOutput("downloaded a\n")
+        separateOutput.writeLine("downloaded a")
         separateOutput.writeProgress("Q")
         XCTAssertEqual(separate.standardError, "\rP\rQ")
         XCTAssertEqual(separate.standardOutput, "downloaded a\n")
@@ -107,11 +132,12 @@ final class SMBCLIStandardErrorTests: SMBeeTestCase {
 private final class RecordedStreams: @unchecked Sendable {
     private let lock = NSLock()
     private var errorCalls: [String] = []
-    private var outputCalls: [String] = []
+    private var outputCalls: [Data] = []
 
     var standardErrorCalls: [String] { lock.withLock { errorCalls } }
     var standardError: String { standardErrorCalls.joined() }
-    var standardOutput: String { lock.withLock { outputCalls.joined() } }
+    var standardOutputData: Data { lock.withLock { outputCalls.reduce(Data(), +) } }
+    var standardOutput: String? { String(bytes: standardOutputData, encoding: .utf8) }
 
     func writer(standardOutputSharesStandardError: Bool) -> SMBCLIStandardError {
         SMBCLIStandardError(

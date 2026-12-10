@@ -145,18 +145,18 @@ struct Probe: AsyncParsableCommand {
             )
         }
         if json {
-            print(try SMBCLIOutput.jsonString(for: result))
+            printJSON(try SMBCLIOutput.jsonString(for: result))
             return
         }
-        print("dialect: \(formatHex(result.dialect, width: 4))")
-        print("signingRequired: \(result.signingRequired)")
-        print("signing: \(formatOptionalHex(result.signingAlgorithm, width: 4))")
-        print("cipher: \(formatOptionalHex(result.cipher, width: 4))")
-        print("preauthHash: \(formatOptionalHex(result.preauthHashAlgorithm, width: 4))")
-        print("serverGuid: \(result.serverGuid.uuidString)")
-        print("maxTransactSize: \(result.maxTransactSize)")
-        print("maxReadSize: \(result.maxReadSize)")
-        print("maxWriteSize: \(result.maxWriteSize)")
+        printLine("dialect: \(formatHex(result.dialect, width: 4))")
+        printLine("signingRequired: \(result.signingRequired)")
+        printLine("signing: \(formatOptionalHex(result.signingAlgorithm, width: 4))")
+        printLine("cipher: \(formatOptionalHex(result.cipher, width: 4))")
+        printLine("preauthHash: \(formatOptionalHex(result.preauthHashAlgorithm, width: 4))")
+        printLine("serverGuid: \(result.serverGuid.uuidString)")
+        printLine("maxTransactSize: \(result.maxTransactSize)")
+        printLine("maxReadSize: \(result.maxReadSize)")
+        printLine("maxWriteSize: \(result.maxWriteSize)")
     }
 
     private func formatOptionalHex(_ value: UInt16?, width: Int) -> String {
@@ -205,11 +205,11 @@ struct List: AsyncParsableCommand {
                     return
                 }
                 let kind = entry.isDirectory ? "d" : "-"
-                print("\(kind) \(entry.fileSize) \(entry.name)")
+                printLine("\(kind) \(entry.fileSize) \(entry.name)")
             }
         }
         if json {
-            print(try SMBCLIOutput.jsonString(for: collector.entries))
+            printJSON(try SMBCLIOutput.jsonString(for: collector.entries))
         }
     }
 }
@@ -241,7 +241,7 @@ struct Ping: AsyncParsableCommand {
                 timeout: transport.duration
             )
         }
-        print("ok")
+        printLine("ok")
     }
 }
 
@@ -293,14 +293,14 @@ struct Watch: AsyncParsableCommand, SMBCLIStopsOnInterrupt {
         let recursive = recursive
         let emit: @Sendable (SMBChangeNotifyEvent) throws -> Void = { event in
             if json {
-                print(try SMBCLIOutput.jsonString(for: event))
+                printJSON(try SMBCLIOutput.jsonString(for: event))
             } else {
                 switch event {
                 case .overflow:
-                    print("overflow: rescan needed")
+                    printLine("overflow: rescan needed")
                 case .changes(let changes):
                     for change in changes {
-                        print("\(formatChangeAction(change.action)) \(change.name)")
+                        printLine("\(formatChangeAction(change.action)) \(change.name)")
                     }
                 }
             }
@@ -398,11 +398,11 @@ struct Shares: AsyncParsableCommand {
             )
         }
         if json {
-            print(try SMBCLIOutput.jsonString(for: shares))
+            printJSON(try SMBCLIOutput.jsonString(for: shares))
             return
         }
         for share in shares {
-            print(share.name)
+            printLine(share.name)
         }
     }
 }
@@ -439,14 +439,14 @@ struct Dfs: AsyncParsableCommand {
             )
         }
         if json {
-            print(try SMBCLIOutput.jsonString(for: result))
+            printJSON(try SMBCLIOutput.jsonString(for: result))
             return
         }
-        print("pathConsumed: \(result.pathConsumed)")
-        print("headerFlags: \(SMBCLIOutput.hex(result.headerFlags, width: 8))")
+        printLine("pathConsumed: \(result.pathConsumed)")
+        printLine("headerFlags: \(SMBCLIOutput.hex(result.headerFlags, width: 8))")
         for referral in result.referrals {
             let target = referral.networkAddress ?? "(no network address)"
-            print("\(target) ttl=\(referral.timeToLive) serverType=\(referral.serverType) flags=\(SMBCLIOutput.hex(referral.flags, width: 4))")
+            printLine("\(target) ttl=\(referral.timeToLive) serverType=\(referral.serverType) flags=\(SMBCLIOutput.hex(referral.flags, width: 4))")
         }
     }
 
@@ -488,31 +488,31 @@ struct Stat: AsyncParsableCommand {
             )
         }
         if json {
-            print(try SMBCLIOutput.jsonString(for: stat))
+            printJSON(try SMBCLIOutput.jsonString(for: stat))
             return
         }
-        print("size: \(stat.size)")
-        print("type: \(stat.isDirectory ? "directory" : "file")")
-        print("attributes: 0x\(String(format: "%08x", stat.attributes))")
+        printLine("size: \(stat.size)")
+        printLine("type: \(stat.isDirectory ? "directory" : "file")")
+        printLine("attributes: 0x\(String(format: "%08x", stat.attributes))")
         if stat.isReparsePoint {
             if let reparseTag = stat.reparseTag {
-                print("reparseTag: 0x\(String(format: "%08x", reparseTag))")
+                printLine("reparseTag: 0x\(String(format: "%08x", reparseTag))")
             }
             if let reparseKind = stat.reparseKind {
-                print("reparseKind: \(reparseKind.description)")
+                printLine("reparseKind: \(reparseKind.description)")
             }
         }
         if let creationTime = stat.creationTime {
-            print("ctime: \(formatDate(creationTime))")
+            printLine("ctime: \(formatDate(creationTime))")
         }
         if let lastAccessTime = stat.lastAccessTime {
-            print("atime: \(formatDate(lastAccessTime))")
+            printLine("atime: \(formatDate(lastAccessTime))")
         }
         if let modifiedTime = stat.modifiedTime {
-            print("mtime: \(formatDate(modifiedTime))")
+            printLine("mtime: \(formatDate(modifiedTime))")
         }
         if let changeTime = stat.changeTime {
-            print("chtime: \(formatDate(changeTime))")
+            printLine("chtime: \(formatDate(changeTime))")
         }
     }
 }
@@ -549,19 +549,19 @@ struct Readlink: AsyncParsableCommand {
             )
         }
         if json {
-            print(try SMBCLIOutput.jsonString(for: reparsePoint))
+            printJSON(try SMBCLIOutput.jsonString(for: reparsePoint))
             return
         }
-        print("tag: \(SMBCLIOutput.hex(reparsePoint.tag, width: 8))")
-        print("kind: \(reparsePoint.kind.description)")
+        printLine("tag: \(SMBCLIOutput.hex(reparsePoint.tag, width: 8))")
+        printLine("kind: \(reparsePoint.kind.description)")
         if let substituteName = reparsePoint.substituteName {
-            print("substituteName: \(substituteName)")
+            printLine("substituteName: \(substituteName)")
         }
         if let printName = reparsePoint.printName {
-            print("printName: \(printName)")
+            printLine("printName: \(printName)")
         }
         if let flags = reparsePoint.flags {
-            print("flags: \(SMBCLIOutput.hex(flags, width: 8))")
+            printLine("flags: \(SMBCLIOutput.hex(flags, width: 8))")
         }
     }
 }
@@ -597,14 +597,14 @@ struct DiskFree: AsyncParsableCommand {
             )
         }
         if json {
-            print(try SMBCLIOutput.jsonString(for: info))
+            printJSON(try SMBCLIOutput.jsonString(for: info))
             return
         }
-        print("total: \(formatByteCount(info.totalBytes)) (\(info.totalBytes))")
-        print("used: \(formatByteCount(info.usedBytes)) (\(info.usedBytes))")
-        print("available: \(formatByteCount(info.availableBytes)) (\(info.availableBytes))")
-        print("label: \(info.volumeLabel)")
-        print("filesystem: \(info.filesystemName)")
+        printLine("total: \(formatByteCount(info.totalBytes)) (\(info.totalBytes))")
+        printLine("used: \(formatByteCount(info.usedBytes)) (\(info.usedBytes))")
+        printLine("available: \(formatByteCount(info.availableBytes)) (\(info.availableBytes))")
+        printLine("label: \(info.volumeLabel)")
+        printLine("filesystem: \(info.filesystemName)")
     }
 }
 
@@ -669,14 +669,14 @@ struct Sparse: AsyncParsableCommand {
                     let stat = try await session.stat(path: endpoint.path)
                     let ranges = try await session.allocatedRanges(path: endpoint.path, length: stat.size)
                     if json {
-                        print(try sparseRangesJSONString(ranges))
+                        printJSON(try sparseRangesJSONString(ranges))
                     } else {
                         for range in ranges {
-                            print("offset=\(range.offset) length=\(range.length)")
+                            printLine("offset=\(range.offset) length=\(range.length)")
                         }
                     }
                 } else if json {
-                    print(try successJSONString(command: "sparse", path: endpoint.path))
+                    printJSON(try successJSONString(command: "sparse", path: endpoint.path))
                 }
                 await session.close()
             } catch {
@@ -754,7 +754,7 @@ struct ByteRangeLock: AsyncParsableCommand {
                 throw error
             }
         }
-        if json { print(try successJSONString(command: "lock", path: endpoint.path)) }
+        if json { printJSON(try successJSONString(command: "lock", path: endpoint.path)) }
     }
 }
 
@@ -796,19 +796,19 @@ struct ACL: AsyncParsableCommand {
             ? try await lookupUnknownSIDs(info: info, endpoint: endpoint, credential: credential)
             : [:]
         if json {
-            print(try SMBCLIOutput.jsonString(for: info, resolveSIDs: resolveSids, resolvedNames: resolvedNames))
+            printJSON(try SMBCLIOutput.jsonString(for: info, resolveSIDs: resolveSids, resolvedNames: resolvedNames))
             return
         }
-        print("owner: \(formatSID(info.ownerSID, resolvedNames: resolvedNames))")
-        print("group: \(formatSID(info.groupSID, resolvedNames: resolvedNames))")
-        print("control: 0x\(String(format: "%04x", info.controlFlags))")
+        printLine("owner: \(formatSID(info.ownerSID, resolvedNames: resolvedNames))")
+        printLine("group: \(formatSID(info.groupSID, resolvedNames: resolvedNames))")
+        printLine("control: 0x\(String(format: "%04x", info.controlFlags))")
         guard let dacl = info.dacl else {
-            print("dacl: null")
+            printLine("dacl: null")
             return
         }
-        print("dacl:")
+        printLine("dacl:")
         for ace in dacl {
-            print("  type=\(ace.type) flags=0x\(String(format: "%02x", ace.flags)) mask=0x\(String(format: "%08x", ace.accessMask)) sid=\(formatSID(ace.trusteeSID, resolvedNames: resolvedNames))")
+            printLine("  type=\(ace.type) flags=0x\(String(format: "%02x", ace.flags)) mask=0x\(String(format: "%08x", ace.accessMask)) sid=\(formatSID(ace.trusteeSID, resolvedNames: resolvedNames))")
         }
     }
 
@@ -909,7 +909,7 @@ struct SetACL: AsyncParsableCommand {
             )
         }
         if json {
-            print(try successJSONString(command: "setacl", path: endpoint.path))
+            printJSON(try successJSONString(command: "setacl", path: endpoint.path))
         }
     }
 
@@ -959,7 +959,6 @@ struct Cat: AsyncParsableCommand {
         debug.apply()
         let (endpoint, credential) = try makeReadEndpointAndCredential(url: url, auth: auth)
         // ファイル全体をメモリに lift せず streaming で stdout へ流す (大ファイル対応)。
-        let stdout = FileHandle.standardOutput
         try await transport.withOperationDeadline {
             try await SMBee.withReadStream(
                 host: endpoint.host,
@@ -970,7 +969,7 @@ struct Cat: AsyncParsableCommand {
                 range: try range.map(parseRange),
                 timeout: transport.duration
             ) { chunk in
-                stdout.write(Data(chunk))
+                SMBCLIStandardError.shared.writeData(Data(chunk))
             }
         }
     }
@@ -1100,7 +1099,7 @@ struct Get: AsyncParsableCommand {
             }
             tally.writeSummary(command: "get", verb: "downloaded", dryRun: dryRun, json: json)
             if json && !dryRun {
-                print(try successJSONString(command: "get", path: endpoint.path))
+                printJSON(try successJSONString(command: "get", path: endpoint.path))
             }
             return
         }
@@ -1139,7 +1138,7 @@ struct Get: AsyncParsableCommand {
             localFile: URL(fileURLWithPath: destination)
         )
         if json {
-            print(try successJSONString(command: "get", path: endpoint.path))
+            printJSON(try successJSONString(command: "get", path: endpoint.path))
         }
     }
 }
@@ -1176,7 +1175,7 @@ struct MakeDirectory: AsyncParsableCommand {
             )
         }
         if json {
-            print(try successJSONString(command: "mkdir", path: endpoint.path))
+            printJSON(try successJSONString(command: "mkdir", path: endpoint.path))
         }
     }
 }
@@ -1310,7 +1309,7 @@ struct Put: AsyncParsableCommand {
             }
             tally.writeSummary(command: "put", verb: "uploaded", dryRun: dryRun, json: json)
             if json && !dryRun {
-                print(try successJSONString(command: "put", path: endpoint.path))
+                printJSON(try successJSONString(command: "put", path: endpoint.path))
             }
             return
         }
@@ -1344,7 +1343,7 @@ struct Put: AsyncParsableCommand {
                 localFile: URL(fileURLWithPath: source)
             )
             if json {
-                print(try successJSONString(command: "put", path: endpoint.path))
+                printJSON(try successJSONString(command: "put", path: endpoint.path))
             }
             return
         }
@@ -1373,7 +1372,7 @@ struct Put: AsyncParsableCommand {
                 localFile: URL(fileURLWithPath: source)
             )
         if json {
-            print(try successJSONString(command: "put", path: endpoint.path))
+            printJSON(try successJSONString(command: "put", path: endpoint.path))
         }
     }
 }
@@ -1424,7 +1423,7 @@ struct Move: AsyncParsableCommand {
             )
         }
         if json {
-            print(try successJSONString(command: "mv", path: to.path))
+            printJSON(try successJSONString(command: "mv", path: to.path))
         }
     }
 }
@@ -1522,7 +1521,7 @@ struct Copy: AsyncParsableCommand {
             }
             tally.writeSummary(command: "cp", verb: "copied", dryRun: dryRun, json: json)
             if json && !dryRun {
-                print(try successJSONString(command: "cp", path: to.path))
+                printJSON(try successJSONString(command: "cp", path: to.path))
             }
             return
         }
@@ -1546,7 +1545,7 @@ struct Copy: AsyncParsableCommand {
             reader: .oneShot(endpoint: from, credential: credential, transport: transport)
         )
         if json {
-            print(try successJSONString(command: "cp", path: to.path))
+            printJSON(try successJSONString(command: "cp", path: to.path))
         }
     }
 }
@@ -1606,7 +1605,7 @@ struct Remove: AsyncParsableCommand {
             tally.writeSummary(command: "rm", verb: "deleted", dryRun: dryRun, json: json)
         }
         if json && !dryRun {
-            print(try successJSONString(command: "rm", path: endpoint.path))
+            printJSON(try successJSONString(command: "rm", path: endpoint.path))
         }
     }
 }
@@ -2423,7 +2422,7 @@ func recursiveActionLine(_ action: SMBRecursiveAction, json: Bool, dryRun: Bool 
 }
 
 func writeRecursiveAction(_ action: SMBRecursiveAction, json: Bool = false, dryRun: Bool = false) {
-    SMBCLIStandardError.shared.writeStandardOutput(recursiveActionLine(action, json: json, dryRun: dryRun) + "\n")
+    SMBCLIStandardError.shared.writeLine(recursiveActionLine(action, json: json, dryRun: dryRun))
 }
 
 /// Counts a recursive command's actions for the summary line, in the form `mget`/`mput` print (`downloaded: 3,
@@ -2452,7 +2451,7 @@ final class RecursiveActionTally: @unchecked Sendable {
     /// blanking the progress line instead would glue the two in a log that takes both streams (issue 227).
     func writeSummary(command: String, verb: String, dryRun: Bool, json: Bool) {
         guard let line = summaryLine(command: command, verb: verb, dryRun: dryRun, json: json) else { return }
-        SMBCLIStandardError.shared.writeStandardOutput(line + "\n")
+        SMBCLIStandardError.shared.writeLine(line)
     }
 
     func summaryLine(command: String, verb: String, dryRun: Bool, json: Bool) -> String? {

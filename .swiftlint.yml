@@ -310,3 +310,20 @@ custom_rules:
       - string
     message: "Write stderr through SMBCLIStandardError (writeStandardError) so a line written during a progress line starts on its own (issue 253)"
     severity: error
+
+  smbcli_stdout_through_shared_writer:
+    name: "smbcli writes stdout through SMBCLIStandardError"
+    # A server chooses file, share and volume names. Text that reaches stdout without SMBCLIOutput.terminalSafeLine /
+    # terminalSafeText can carry ESC, OSC, CR and line breaks that the terminal acts on (issue 167). Detects `print(`,
+    # `FileHandle.standardOutput` and `FileHandle(fileDescriptor: 1` / `FileHandle(fileDescriptor: STDOUT_FILENO` in
+    # Sources/smbcli. Does not detect `write(1, …)`, `fputs(…, stdout)`, `putchar`, a variable that already holds the
+    # handle, or `print` spelled through a function reference.
+    included: '(^|/)Sources/smbcli/.*\.swift$'
+    excluded: '(^|/)Sources/smbcli/SMBCLIStandardError\.swift$'
+    regex: '(?<![\w.])print\(|FileHandle\.standardOutput|FileHandle\(fileDescriptor:\s*(1\b|STDOUT_FILENO)'
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - string
+    message: "Write stdout through printLine / printJSON (SMBCLIStandardError), which escape terminal controls in server-chosen text (issue 167)"
+    severity: error

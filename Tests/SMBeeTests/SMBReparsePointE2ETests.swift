@@ -5,7 +5,7 @@ final class SMBReparsePointE2ETests: SMBeeTestCase {
     override static var hangWatchdogLimit: Duration { serverBackedHangWatchdogLimit }
 
     func testReadlinkAndRecursiveOperationsUseTheReparseEntry() async throws {
-        let details = try connectionDetails()
+        let details = try requireE2EProfile("smb422-reparse")
         let root = "reparse-e2e-\(UUID().uuidString)"
         let targetPath = "reparse-target-\(UUID().uuidString).txt"
         let linkPath = "\(root)/target-link"
@@ -66,7 +66,7 @@ final class SMBReparsePointE2ETests: SMBeeTestCase {
     /// The CREATE response of a reparse point carries the same stat as its QUERY_INFO, apart from the tag, which only
     /// QUERY_INFO reads (issue 202).
     func testCreateResponseOfAReparsePointReportsTheSameStatAsQueryInfo() async throws {
-        let details = try connectionDetails()
+        let details = try requireE2EProfile("smb422-reparse")
         let targetPath = "reparse-stat-target-\(UUID().uuidString).txt"
         let root = "reparse-stat-\(UUID().uuidString)"
         let linkPath = "\(root)/link"
@@ -97,37 +97,4 @@ final class SMBReparsePointE2ETests: SMBeeTestCase {
         try await session.delete(path: targetPath)
         await session.close()
     }
-
-    private func connectionDetails() throws -> ConnectionDetails {
-        let environment = ProcessInfo.processInfo.environment
-        guard environment["SMBEE_E2E"] == "1" else {
-            throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")
-        }
-        guard environment["SMBEE_E2E_PROFILE"] == "smb422-reparse" else {
-            throw XCTSkip("Reparse E2E requires the Samba 4.22 profile")
-        }
-        guard let port = UInt16(environment["SMBEE_E2E_PORT"] ?? "445") else {
-            throw ReparseE2EConfigurationError.invalidPort
-        }
-        return ConnectionDetails(
-            host: environment["SMBEE_E2E_HOST"] ?? "127.0.0.1",
-            port: port,
-            credential: SMBCredential(
-                username: environment["SMBEE_E2E_USERNAME"] ?? "smbee",
-                password: environment["SMBEE_E2E_PASSWORD"] ?? "smbee"
-            ),
-            share: environment["SMBEE_E2E_SHARE"] ?? "public"
-        )
-    }
-}
-
-private struct ConnectionDetails {
-    let host: String
-    let port: UInt16
-    let credential: SMBCredential
-    let share: String
-}
-
-private enum ReparseE2EConfigurationError: Error {
-    case invalidPort
 }

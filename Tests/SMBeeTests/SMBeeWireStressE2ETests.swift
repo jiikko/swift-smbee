@@ -65,18 +65,16 @@ final class SMBeeWireStressE2ETests: SMBeeTestCase {
 
     func testPersistentSessionReadPrefixAndListStress() async throws {
         let environment = ProcessInfo.processInfo.environment
-        guard environment["SMBEE_E2E"] == "1" else {
-            throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")
-        }
+        let target = try requireE2E()
         guard environment["SMBEE_E2E_STRESS"] == "1" else {
             throw XCTSkip("Set SMBEE_E2E_STRESS=1 to run wire stress E2E tests")
         }
-        let host = environment["SMBEE_E2E_HOST"] ?? "127.0.0.1"
-        let port = try XCTUnwrap(UInt16(environment["SMBEE_E2E_PORT"] ?? "445"))
-        let share = environment["SMBEE_E2E_SHARE"] ?? "public"
+        let host = target.host
+        let port = target.port
+        let share = target.share
         let credential = SMBCredential(
-            username: environment["SMBEE_E2E_USERNAME"] ?? "smbee",
-            password: environment["SMBEE_E2E_PASSWORD"] ?? "smbee"
+            username: target.username,
+            password: target.password
         )
         let concurrency = max(1, Int(environment["SMBEE_STRESS_CONCURRENCY"] ?? "4") ?? 4)
         let repetitions = max(1, Int(environment["SMBEE_STRESS_REPETITIONS"] ?? "10") ?? 10)
@@ -134,19 +132,17 @@ final class SMBeeWireStressE2ETests: SMBeeTestCase {
 
     func testCreditFIFOHeadOfLineBlockingMeasurement() async throws {
         let environment = ProcessInfo.processInfo.environment
-        guard environment["SMBEE_E2E"] == "1" else {
-            throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")
-        }
+        let target = try requireE2E()
         guard environment["SMBEE_E2E_STRESS"] == "1" else {
             throw XCTSkip("Set SMBEE_E2E_STRESS=1 to run wire stress E2E tests")
         }
 
-        let host = environment["SMBEE_E2E_HOST"] ?? "127.0.0.1"
-        let port = try XCTUnwrap(UInt16(environment["SMBEE_E2E_PORT"] ?? "445"))
-        let share = environment["SMBEE_E2E_SHARE"] ?? "public"
+        let host = target.host
+        let port = target.port
+        let share = target.share
         let credential = SMBCredential(
-            username: environment["SMBEE_E2E_USERNAME"] ?? "smbee",
-            password: environment["SMBEE_E2E_PASSWORD"] ?? "smbee"
+            username: target.username,
+            password: target.password
         )
         let iterations = max(1, Int(environment["SMBEE_CREDIT_FIFO_ITERATIONS"] ?? "20") ?? 20)
         let writeSizeMiB = max(1, Int(environment["SMBEE_CREDIT_FIFO_WRITE_MIB"] ?? "32") ?? 32)

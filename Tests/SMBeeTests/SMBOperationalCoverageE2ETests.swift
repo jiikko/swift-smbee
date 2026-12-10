@@ -5,7 +5,7 @@ final class SMBOperationalCoverageE2ETests: SMBeeTestCase {
     override static var hangWatchdogLimit: Duration { serverBackedHangWatchdogLimit }
 
     func testStatReportsAllocationSizeOnRealServer() async throws {
-        let details = try connectionDetails()
+        let details = try requireE2E()
         if ProcessInfo.processInfo.environment["SMBEE_E2E_PROFILE"] == "guest" {
             throw XCTSkip("allocation-size stat coverage requires an authenticated Samba profile")
         }
@@ -18,7 +18,7 @@ final class SMBOperationalCoverageE2ETests: SMBeeTestCase {
     }
 
     func testReadOperationTimeoutReturnsTimedOutOnRealServer() async throws {
-        let details = try connectionDetails()
+        let details = try requireE2E()
         do {
             _ = try await SMBee.read(
                 host: details.host, port: details.port, credential: details.credential,
@@ -36,7 +36,7 @@ final class SMBOperationalCoverageE2ETests: SMBeeTestCase {
     /// 実証する。in-memory transport の wire テストは「自分が組んだ応答」しか見ないので、
     /// server が本当に pattern を case-insensitive にマッチさせるかはここでしか分からない。
     func testDirectoryEntryMatchingRecoversCanonicalCaseOnRealServer() async throws {
-        let details = try connectionDetails()
+        let details = try requireE2E()
         if ProcessInfo.processInfo.environment["SMBEE_E2E_PROFILE"] == "guest" {
             throw XCTSkip("canonical-name coverage requires a writable authenticated Samba profile")
         }
@@ -102,35 +102,4 @@ final class SMBOperationalCoverageE2ETests: SMBeeTestCase {
 
         try await removeFixture()
     }
-
-    private struct ConnectionDetails {
-        let host: String
-        let port: UInt16
-        let credential: SMBCredential
-        let share: String
-    }
-
-    private func connectionDetails() throws -> ConnectionDetails {
-        let environment = ProcessInfo.processInfo.environment
-        guard environment["SMBEE_E2E"] == "1" else {
-            throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")
-        }
-        guard let port = UInt16(environment["SMBEE_E2E_PORT"] ?? "445") else {
-            XCTFail("SMBEE_E2E_PORT must be a valid UInt16")
-            throw E2EConfigurationError.invalidPort
-        }
-        return ConnectionDetails(
-            host: environment["SMBEE_E2E_HOST"] ?? "127.0.0.1",
-            port: port,
-            credential: SMBCredential(
-                username: environment["SMBEE_E2E_USERNAME"] ?? "smbee",
-                password: environment["SMBEE_E2E_PASSWORD"] ?? "smbee"
-            ),
-            share: environment["SMBEE_E2E_SHARE"] ?? "public"
-        )
-    }
-}
-
-private enum E2EConfigurationError: Error {
-    case invalidPort
 }

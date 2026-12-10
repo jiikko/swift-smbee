@@ -6,22 +6,17 @@ final class SMB311EncryptedLargeIOE2ETests: SMBeeTestCase {
 
     func testSMB311EncryptedLargeReadWrite() async throws {
         let environment = ProcessInfo.processInfo.environment
-        guard environment["SMBEE_E2E"] == "1" else {
-            throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")
-        }
+        let target = try requireE2E()
         guard environment["SMBEE_E2E_PROFILE"] == "smb311-encrypted-required" else {
             throw XCTSkip("Requires SMBEE_E2E_PROFILE=smb311-encrypted-required")
         }
-        guard let port = UInt16(environment["SMBEE_E2E_PORT"] ?? "445") else {
-            XCTFail("SMBEE_E2E_PORT must be a valid UInt16")
-            return
-        }
+        let port = target.port
 
-        let host = environment["SMBEE_E2E_HOST"] ?? "127.0.0.1"
-        let share = environment["SMBEE_E2E_SHARE"] ?? "public"
+        let host = target.host
+        let share = target.share
         let credential = SMBCredential(
-            username: environment["SMBEE_E2E_USERNAME"] ?? "smbee",
-            password: environment["SMBEE_E2E_PASSWORD"] ?? "smbee"
+            username: target.username,
+            password: target.password
         )
         let path = "smbee-e2e-smb311-large-\(UUID().uuidString).bin"
         // Exceeds the 1 MiB local transfer limit, forcing multiple encrypted

@@ -7,20 +7,14 @@ final class SMBeeOperationDeadlineE2ETests: SMBeeTestCase {
 
     // swiftlint:disable:next function_body_length
     func testRecursiveFacadeOperationsWithOperationTimeout() async throws {
-        guard ProcessInfo.processInfo.environment["SMBEE_E2E"] == "1" else {
-            throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")
-        }
-        let environment = ProcessInfo.processInfo.environment
-        let host = environment["SMBEE_E2E_HOST"] ?? "127.0.0.1"
-        guard let port = UInt16(environment["SMBEE_E2E_PORT"] ?? "445") else {
-            XCTFail("SMBEE_E2E_PORT must be a valid UInt16")
-            return
-        }
+        let target = try requireE2E()
+        let host = target.host
+        let port = target.port
         let credential = SMBCredential(
-            username: environment["SMBEE_E2E_USERNAME"] ?? "smbee",
-            password: environment["SMBEE_E2E_PASSWORD"] ?? "smbee"
+            username: target.username,
+            password: target.password
         )
-        let share = environment["SMBEE_E2E_SHARE"] ?? "public"
+        let share = target.share
         let suffix = UUID().uuidString
         let uploaded = "smbee-deadline-uploaded-\(suffix)"
         let copied = "smbee-deadline-copied-\(suffix)"

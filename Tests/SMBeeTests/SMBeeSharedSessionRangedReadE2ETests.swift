@@ -38,7 +38,7 @@ final class SMBeeSharedSessionRangedReadE2ETests: SMBeeTestCase {
     /// bin/e2e/container-samba.sh
     /// ```
     func testSharedSessionRangedReadsHaveMultipleWireResponsesInFlight() async throws {
-        let details = try sharedSessionConnectionDetails()
+        let details = try requireE2E()
         guard ProcessInfo.processInfo.environment["SMBEE_E2E_WIRE_MULTIFLIGHT"] == "1" else {
             throw XCTSkip(
                 "Set SMBEE_E2E_WIRE_MULTIFLIGHT=1 to run this local-only test; " +
@@ -158,7 +158,7 @@ final class SMBeeSharedSessionRangedReadE2ETests: SMBeeTestCase {
     /// なるまでどの range も完了できない。これは wire 上の multi-flight の証明ではなく、
     /// 3 本が同じ session で進行できることと、gate 解放後の byte correctness を確認する回帰テスト。
     func testSharedSessionConcurrentRangedReadsReturnExactBytes() async throws {
-        let details = try sharedSessionConnectionDetails()
+        let details = try requireE2E()
         let rangeLength: UInt64 = 512 * 1024
         let payload = Self.rangedReadPayload(byteCount: 3 * Int(rangeLength))
         let ranges = (0..<3).map {
@@ -212,7 +212,7 @@ final class SMBeeSharedSessionRangedReadE2ETests: SMBeeTestCase {
     /// cancel 対象の `withReadStream` が CLOSE を含む後始末を終えるまで await し、
     /// 残り 2 本の完走と、同じ session 上の follow-up read の成功を確認する。
     func testSharedSessionConcurrentRangedReadsSurviveOneCancellation() async throws {
-        let details = try sharedSessionConnectionDetails()
+        let details = try requireE2E()
         let rangeLength: UInt64 = 1152 * 1024
         let rangeStride: UInt64 = 64 * 1024
         let payload = Self.rangedReadPayload(
@@ -289,7 +289,7 @@ final class SMBeeSharedSessionRangedReadE2ETests: SMBeeTestCase {
     /// 各 round の byte correctness に加え、最後の probe が成功することで pending
     /// response / credit / remote handle が反復によって枯渇していないことを確認する。
     func testSharedSessionConcurrentRangedReadsRemainReusableAfterRepetition() async throws {
-        let details = try sharedSessionConnectionDetails()
+        let details = try requireE2E()
         let rangeLength: UInt64 = 1152 * 1024
         let rangeStride: UInt64 = 64 * 1024
         let payload = Self.rangedReadPayload(
@@ -369,7 +369,7 @@ final class SMBeeSharedSessionRangedReadE2ETests: SMBeeTestCase {
     /// range streaming read を逐次 10 回行い、全部が期待バイトを受信し
     /// connection-lost しないことを確認する。
     func testSharedSessionRepeatedRangedStreamingRead() async throws {
-        let details = try sharedSessionConnectionDetails()
+        let details = try requireE2E()
         let session = try await SMBee.connect(
             host: details.host, port: details.port,
             credential: details.credential, share: details.share
@@ -417,7 +417,7 @@ final class SMBeeSharedSessionRangedReadE2ETests: SMBeeTestCase {
     /// 「container 上で cancel 経路が socket を壊さないこと」の guard として active に保つ
     /// (Task.detached 系の退行も捕まえる)。実 NAS のバグ再現/修正は issue 062 で継続。
     func testSharedSessionRangedReadCancelStorm() async throws {
-        let details = try sharedSessionConnectionDetails()
+        let details = try requireE2E()
         let session = try await SMBee.connect(
             host: details.host, port: details.port,
             credential: details.credential, share: details.share
@@ -670,30 +670,4 @@ private func sharedSessionAwaitWithTimeout<T: Sendable>(
 ) async throws -> T {
     // Not a task group: a caller awaits `Task.value`, which a group cannot abandon (issue 013).
     try await smbIssue102AwaitWithTimeout("shared-session E2E operation", timeout: .seconds(seconds), operation: body)
-}
-
-private struct SharedSessionConnectionDetails {
-    let host: String
-    let port: UInt16
-    let credential: SMBCredential
-    let share: String
-}
-
-private func sharedSessionConnectionDetails() throws -> SharedSessionConnectionDetails {
-    guard ProcessInfo.processInfo.environment["SMBEE_E2E"] == "1" else {
-        throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")
-    }
-    let env = ProcessInfo.processInfo.environment
-    let host = env["SMBEE_E2E_HOST"] ?? "127.0.0.1"
-    guard let port = UInt16(env["SMBEE_E2E_PORT"] ?? "445") else {
-        throw SharedSessionE2ETimeout()
-    }
-    let username = env["SMBEE_E2E_USERNAME"] ?? "smbee"
-    let password = env["SMBEE_E2E_PASSWORD"] ?? "smbee"
-    let share = env["SMBEE_E2E_SHARE"] ?? "public"
-    return SharedSessionConnectionDetails(
-        host: host, port: port,
-        credential: SMBCredential(username: username, password: password),
-        share: share
-    )
 }

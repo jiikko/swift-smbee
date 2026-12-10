@@ -7,17 +7,11 @@ final class SMBeeE2ETests: SMBeeTestCase {
 
     // swiftlint:disable:next function_body_length
     func testProbeNegotiatesExpectedProfile() async throws {
-        guard ProcessInfo.processInfo.environment["SMBEE_E2E"] == "1" else {
-            throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")
-        }
+        let target = try requireE2E()
 
         let environment = ProcessInfo.processInfo.environment
-        let host = environment["SMBEE_E2E_HOST"] ?? "127.0.0.1"
-        let portString = environment["SMBEE_E2E_PORT"] ?? "445"
-        guard let port = UInt16(portString) else {
-            XCTFail("SMBEE_E2E_PORT must be a valid UInt16, got \(portString)")
-            return
-        }
+        let host = target.host
+        let port = target.port
 
         let result = try await SMBProbe.probe(host: host, port: port)
         switch environment["SMBEE_E2E_PROFILE"] ?? "smb302-encrypted-required" {
@@ -92,20 +86,14 @@ final class SMBeeE2ETests: SMBeeTestCase {
     }
 
     func testGuestAnonymousSmoke() async throws {
-        guard ProcessInfo.processInfo.environment["SMBEE_E2E"] == "1" else {
-            throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")
-        }
+        let target = try requireE2E()
         let environment = ProcessInfo.processInfo.environment
         guard environment["SMBEE_E2E_PROFILE"] == "guest" else {
             throw XCTSkip("Guest smoke requires SMBEE_E2E_PROFILE=guest")
         }
-        let host = environment["SMBEE_E2E_HOST"] ?? "127.0.0.1"
-        let portString = environment["SMBEE_E2E_PORT"] ?? "445"
-        guard let port = UInt16(portString) else {
-            XCTFail("SMBEE_E2E_PORT must be a valid UInt16, got \(portString)")
-            return
-        }
-        let share = environment["SMBEE_E2E_SHARE"] ?? "public"
+        let host = target.host
+        let port = target.port
+        let share = target.share
         let probe = try await SMBProbe.probe(host: host, port: port)
         XCTAssertEqual(probe.dialect, SMBNegotiateConstants.dialect302)
         XCTAssertFalse(probe.signingRequired)
@@ -139,23 +127,17 @@ final class SMBeeE2ETests: SMBeeTestCase {
 
     // swiftlint:disable:next function_body_length
     func testAuthenticatedTreeConnectAndListShowsKnownFile() async throws {
-        guard ProcessInfo.processInfo.environment["SMBEE_E2E"] == "1" else {
-            throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")
-        }
+        let target = try requireE2E()
 
         let environment = ProcessInfo.processInfo.environment
         guard environment["SMBEE_E2E_PROFILE"] != "guest" else {
             throw XCTSkip("The guest profile is covered by the anonymous guest smoke")
         }
-        let host = environment["SMBEE_E2E_HOST"] ?? "127.0.0.1"
-        let portString = environment["SMBEE_E2E_PORT"] ?? "445"
-        guard let port = UInt16(portString) else {
-            XCTFail("SMBEE_E2E_PORT must be a valid UInt16, got \(portString)")
-            return
-        }
-        let username = environment["SMBEE_E2E_USERNAME"] ?? "smbee"
-        let password = environment["SMBEE_E2E_PASSWORD"] ?? "smbee"
-        let share = environment["SMBEE_E2E_SHARE"] ?? "public"
+        let host = target.host
+        let port = target.port
+        let username = target.username
+        let password = target.password
+        let share = target.share
 
         let entries = try await SMBee.list(
             host: host,
@@ -348,21 +330,18 @@ final class SMBeeE2ETests: SMBeeTestCase {
     /// "not found" (issue 223).
     func testMissingShareIsUnsupportedBadNetworkNameAndExitsNotFound() async throws {
         let environment = ProcessInfo.processInfo.environment
-        guard environment["SMBEE_E2E"] == "1" else {
-            throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")
-        }
+        let target = try requireE2E()
         guard environment["SMBEE_E2E_PROFILE"] != "guest" else {
             throw XCTSkip("Measured with an authenticated user (issue 223)")
         }
-        let portString = environment["SMBEE_E2E_PORT"] ?? "445"
-        let port = try XCTUnwrap(UInt16(portString), "SMBEE_E2E_PORT must be a valid UInt16, got \(portString)")
+        let port = target.port
         do {
             _ = try await SMBee.list(
-                host: environment["SMBEE_E2E_HOST"] ?? "127.0.0.1",
+                host: target.host,
                 port: port,
                 credential: SMBCredential(
-                    username: environment["SMBEE_E2E_USERNAME"] ?? "smbee",
-                    password: environment["SMBEE_E2E_PASSWORD"] ?? "smbee"
+                    username: target.username,
+                    password: target.password
                 ),
                 share: "smbee-no-such-share"
             )
@@ -377,19 +356,12 @@ final class SMBeeE2ETests: SMBeeTestCase {
     }
 
     func testShareDiscoveryListsPublicShare() async throws {
-        guard ProcessInfo.processInfo.environment["SMBEE_E2E"] == "1" else {
-            throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")
-        }
+        let target = try requireE2E()
 
-        let environment = ProcessInfo.processInfo.environment
-        let host = environment["SMBEE_E2E_HOST"] ?? "127.0.0.1"
-        let portString = environment["SMBEE_E2E_PORT"] ?? "445"
-        guard let port = UInt16(portString) else {
-            XCTFail("SMBEE_E2E_PORT must be a valid UInt16, got \(portString)")
-            return
-        }
-        let username = environment["SMBEE_E2E_USERNAME"] ?? "smbee"
-        let password = environment["SMBEE_E2E_PASSWORD"] ?? "smbee"
+        let host = target.host
+        let port = target.port
+        let username = target.username
+        let password = target.password
 
         let shares = try await SMBee.listShares(
             host: host,
@@ -401,20 +373,13 @@ final class SMBeeE2ETests: SMBeeTestCase {
     }
 
     func testAuthenticatedFastSmoke() async throws {
-        guard ProcessInfo.processInfo.environment["SMBEE_E2E"] == "1" else {
-            throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")
-        }
+        let target = try requireE2E()
 
-        let environment = ProcessInfo.processInfo.environment
-        let host = environment["SMBEE_E2E_HOST"] ?? "127.0.0.1"
-        let portString = environment["SMBEE_E2E_PORT"] ?? "445"
-        guard let port = UInt16(portString) else {
-            XCTFail("SMBEE_E2E_PORT must be a valid UInt16, got \(portString)")
-            return
-        }
-        let username = environment["SMBEE_E2E_USERNAME"] ?? "smbee"
-        let password = environment["SMBEE_E2E_PASSWORD"] ?? "smbee"
-        let share = environment["SMBEE_E2E_SHARE"] ?? "public"
+        let host = target.host
+        let port = target.port
+        let username = target.username
+        let password = target.password
+        let share = target.share
         let credential = SMBCredential(username: username, password: password)
         let suffix = UUID().uuidString
         let directory = "smbee-fast-\(suffix)"
@@ -458,20 +423,13 @@ final class SMBeeE2ETests: SMBeeTestCase {
 
     // swiftlint:disable:next function_body_length
     func testAuthenticatedWriteOperations() async throws {
-        guard ProcessInfo.processInfo.environment["SMBEE_E2E"] == "1" else {
-            throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")
-        }
+        let target = try requireE2E()
 
-        let environment = ProcessInfo.processInfo.environment
-        let host = environment["SMBEE_E2E_HOST"] ?? "127.0.0.1"
-        let portString = environment["SMBEE_E2E_PORT"] ?? "445"
-        guard let port = UInt16(portString) else {
-            XCTFail("SMBEE_E2E_PORT must be a valid UInt16, got \(portString)")
-            return
-        }
-        let username = environment["SMBEE_E2E_USERNAME"] ?? "smbee"
-        let password = environment["SMBEE_E2E_PASSWORD"] ?? "smbee"
-        let share = environment["SMBEE_E2E_SHARE"] ?? "public"
+        let host = target.host
+        let port = target.port
+        let username = target.username
+        let password = target.password
+        let share = target.share
         let credential = SMBCredential(username: username, password: password)
         let suffix = UUID().uuidString
         let directory = "smbee-e2e-\(suffix)"
@@ -631,7 +589,7 @@ final class SMBeeE2ETests: SMBeeTestCase {
 
     // swiftlint:disable:next function_body_length
     func testAuthenticatedPrefixReadMatchesFullReadAndPreservesSession() async throws {
-        let details = try e2eConnectionDetails()
+        let details = try requireE2E()
         let session = try await SMBee.connect(
             host: details.host,
             port: details.port,
@@ -708,22 +666,16 @@ final class SMBeeE2ETests: SMBeeTestCase {
     /// `SMBEE_E2E_LARGE=1` for an explicit full read.
     func testReadStreamCountsFileLargerThan4GiB() async throws {
         let environment = ProcessInfo.processInfo.environment
-        guard environment["SMBEE_E2E"] == "1" else {
-            throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")
-        }
+        let target = try requireE2E()
         guard environment["SMBEE_E2E_LARGE"] == "1" else {
             throw XCTSkip("Set SMBEE_E2E_LARGE=1 to run the >4GiB read-stream E2E test")
         }
 
-        let host = environment["SMBEE_E2E_HOST"] ?? "127.0.0.1"
-        let portString = environment["SMBEE_E2E_PORT"] ?? "445"
-        guard let port = UInt16(portString) else {
-            XCTFail("SMBEE_E2E_PORT must be a valid UInt16, got \(portString)")
-            return
-        }
-        let username = environment["SMBEE_E2E_USERNAME"] ?? "smbee"
-        let password = environment["SMBEE_E2E_PASSWORD"] ?? "smbee"
-        let share = environment["SMBEE_E2E_SHARE"] ?? "public"
+        let host = target.host
+        let port = target.port
+        let username = target.username
+        let password = target.password
+        let share = target.share
         let path = environment["SMBEE_E2E_LARGE_PATH"] ?? "large-4gib-plus.bin"
         let credential = SMBCredential(username: username, password: password)
 
@@ -763,18 +715,13 @@ final class SMBeeE2ETests: SMBeeTestCase {
     /// into the all-zero sparse region would otherwise return identical bytes).
     func testReadRangesAround4GiBBoundary() async throws {
         let environment = ProcessInfo.processInfo.environment
-        guard environment["SMBEE_E2E"] == "1" else {
-            throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")
-        }
+        let target = try requireE2E()
 
-        let host = environment["SMBEE_E2E_HOST"] ?? "127.0.0.1"
-        guard let port = UInt16(environment["SMBEE_E2E_PORT"] ?? "445") else {
-            XCTFail("SMBEE_E2E_PORT must be a valid UInt16")
-            return
-        }
-        let username = environment["SMBEE_E2E_USERNAME"] ?? "smbee"
-        let password = environment["SMBEE_E2E_PASSWORD"] ?? "smbee"
-        let share = environment["SMBEE_E2E_SHARE"] ?? "public"
+        let host = target.host
+        let port = target.port
+        let username = target.username
+        let password = target.password
+        let share = target.share
         let defaultLargePath = "large-4gib-plus.bin"
         let path = environment["SMBEE_E2E_LARGE_PATH"] ?? defaultLargePath
         let credential = SMBCredential(username: username, password: password)
@@ -893,20 +840,13 @@ final class SMBeeE2ETests: SMBeeTestCase {
     }
 
     func testChangeNotifyReceivesFileCreation() async throws {
-        guard ProcessInfo.processInfo.environment["SMBEE_E2E"] == "1" else {
-            throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")
-        }
+        let target = try requireE2E()
 
-        let environment = ProcessInfo.processInfo.environment
-        let host = environment["SMBEE_E2E_HOST"] ?? "127.0.0.1"
-        let portString = environment["SMBEE_E2E_PORT"] ?? "445"
-        guard let port = UInt16(portString) else {
-            XCTFail("SMBEE_E2E_PORT must be a valid UInt16, got \(portString)")
-            return
-        }
-        let username = environment["SMBEE_E2E_USERNAME"] ?? "smbee"
-        let password = environment["SMBEE_E2E_PASSWORD"] ?? "smbee"
-        let share = environment["SMBEE_E2E_SHARE"] ?? "public"
+        let host = target.host
+        let port = target.port
+        let username = target.username
+        let password = target.password
+        let share = target.share
         let credential = SMBCredential(username: username, password: password)
         let directory = "smbee-e2e-watch-\(UUID().uuidString)"
         let watchedFile = "created.txt"
@@ -1240,20 +1180,13 @@ final class SMBeeE2ETests: SMBeeTestCase {
     }
 
     func testSparseFileZeroRangeAndAllocatedRanges() async throws {
-        guard ProcessInfo.processInfo.environment["SMBEE_E2E"] == "1" else {
-            throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")
-        }
+        let target = try requireE2E()
 
-        let environment = ProcessInfo.processInfo.environment
-        let host = environment["SMBEE_E2E_HOST"] ?? "127.0.0.1"
-        let portString = environment["SMBEE_E2E_PORT"] ?? "445"
-        guard let port = UInt16(portString) else {
-            XCTFail("SMBEE_E2E_PORT must be a valid UInt16, got \(portString)")
-            return
-        }
-        let username = environment["SMBEE_E2E_USERNAME"] ?? "smbee"
-        let password = environment["SMBEE_E2E_PASSWORD"] ?? "smbee"
-        let share = environment["SMBEE_E2E_SHARE"] ?? "public"
+        let host = target.host
+        let port = target.port
+        let username = target.username
+        let password = target.password
+        let share = target.share
         let credential = SMBCredential(username: username, password: password)
         let path = "smbee-e2e-sparse-\(UUID().uuidString).bin"
 
@@ -1318,20 +1251,15 @@ final class SMBeeE2ETests: SMBeeTestCase {
     /// of the smb302-encrypted-required profile serves the same directory as `[public]` with `read only = yes`.
     func testAllocatedRangesWorksOnAReadOnlyShare() async throws {
         let environment = ProcessInfo.processInfo.environment
-        guard environment["SMBEE_E2E"] == "1" else {
-            throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")
-        }
+        let target = try requireE2E()
         guard (environment["SMBEE_E2E_PROFILE"] ?? "smb302-encrypted-required") == "smb302-encrypted-required" else {
             throw XCTSkip("Only the smb302-encrypted-required profile has the [readonly] share")
         }
-        let host = environment["SMBEE_E2E_HOST"] ?? "127.0.0.1"
-        guard let port = UInt16(environment["SMBEE_E2E_PORT"] ?? "445") else {
-            XCTFail("SMBEE_E2E_PORT must be a valid UInt16")
-            return
-        }
+        let host = target.host
+        let port = target.port
         let credential = SMBCredential(
-            username: environment["SMBEE_E2E_USERNAME"] ?? "smbee",
-            password: environment["SMBEE_E2E_PASSWORD"] ?? "smbee"
+            username: target.username,
+            password: target.password
         )
         let path = "smbee-e2e-readonly-ranges-\(UUID().uuidString).bin"
         try await SMBee.upload(
@@ -1408,20 +1336,13 @@ final class SMBeeE2ETests: SMBeeTestCase {
     }
 
     func testByteRangeLockConflictAcrossSessions() async throws {
-        guard ProcessInfo.processInfo.environment["SMBEE_E2E"] == "1" else {
-            throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")
-        }
+        let target = try requireE2E()
 
-        let environment = ProcessInfo.processInfo.environment
-        let host = environment["SMBEE_E2E_HOST"] ?? "127.0.0.1"
-        let portString = environment["SMBEE_E2E_PORT"] ?? "445"
-        guard let port = UInt16(portString) else {
-            XCTFail("SMBEE_E2E_PORT must be a valid UInt16, got \(portString)")
-            return
-        }
-        let username = environment["SMBEE_E2E_USERNAME"] ?? "smbee"
-        let password = environment["SMBEE_E2E_PASSWORD"] ?? "smbee"
-        let share = environment["SMBEE_E2E_SHARE"] ?? "public"
+        let host = target.host
+        let port = target.port
+        let username = target.username
+        let password = target.password
+        let share = target.share
         let credential = SMBCredential(username: username, password: password)
         let path = "smbee-e2e-lock-\(UUID().uuidString).bin"
 
@@ -1469,7 +1390,7 @@ final class SMBeeE2ETests: SMBeeTestCase {
     }
 
     func testCancelledChangeNotifyCompletesWithinDeadline() async throws {
-        let details = try e2eConnectionDetails()
+        let details = try requireE2E()
         let (host, port, credential, share) = (details.host, details.port, details.credential, details.share)
         let session = try await awaitWithTimeout {
             try await SMBee.connect(host: host, port: port, credential: credential, share: share)
@@ -1642,7 +1563,7 @@ final class SMBeeE2ETests: SMBeeTestCase {
     }
 
     func testCancelledUploadAllowsSubsequentOperations() async throws {
-        let details = try e2eConnectionDetails()
+        let details = try requireE2E()
         let (host, port, credential, share) = (details.host, details.port, details.credential, details.share)
         let session = try await awaitWithTimeout {
             try await SMBee.connect(host: host, port: port, credential: credential, share: share)
@@ -1692,7 +1613,7 @@ final class SMBeeE2ETests: SMBeeTestCase {
     }
 
     func testSessionCloseDuringKeepAliveAgainstRealServer() async throws {
-        let details = try e2eConnectionDetails()
+        let details = try requireE2E()
         let (host, port, credential, share) = (details.host, details.port, details.credential, details.share)
         let session = try await awaitWithTimeout {
             try await SMBee.connect(host: host, port: port, credential: credential, share: share)
@@ -1700,31 +1621,6 @@ final class SMBeeE2ETests: SMBeeTestCase {
         try await session.startKeepAlive(interval: .milliseconds(100))
         try await Task.sleep(for: .milliseconds(350))
         try await awaitWithTimeout { await session.close() }
-    }
-
-    private struct E2EConnectionDetails {
-        let host: String
-        let port: UInt16
-        let credential: SMBCredential
-        let share: String
-    }
-
-    private func e2eConnectionDetails() throws -> E2EConnectionDetails {
-        guard ProcessInfo.processInfo.environment["SMBEE_E2E"] == "1" else {
-            throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")
-        }
-        let environment = ProcessInfo.processInfo.environment
-        let portString = environment["SMBEE_E2E_PORT"] ?? "445"
-        guard let port = UInt16(portString) else {
-            XCTFail("SMBEE_E2E_PORT must be a valid UInt16, got \(portString)")
-            throw E2ETestTimeout()
-        }
-        return E2EConnectionDetails(
-            host: environment["SMBEE_E2E_HOST"] ?? "127.0.0.1",
-            port: port,
-            credential: SMBCredential(username: environment["SMBEE_E2E_USERNAME"] ?? "smbee", password: environment["SMBEE_E2E_PASSWORD"] ?? "smbee"),
-            share: environment["SMBEE_E2E_SHARE"] ?? "public"
-        )
     }
 }
 

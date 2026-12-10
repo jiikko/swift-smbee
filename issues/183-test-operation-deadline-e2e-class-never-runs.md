@@ -53,7 +53,7 @@ CI と、何も指定しないときの runner (`bin/e2e/container-samba.sh`・`
   - どの profile でも走る `SMBOperationalCoverageE2ETests` は、run 48585689958 の 12 job すべてで passed した `testReadOperationTimeoutReturnsTimedOutOnRealServer` を、
     e2e.yml の step と samba-compat.yml の step で要求する (guest では他の 2 本が skip するので、全 profile で要求できるのはこの 1 本)
 - [x] クラスと filter の突き合わせの検査: `bin/ci/check-e2e-class-runners` (test.yml の `test-registration-coverage` job)。fixture のテスト
-  `bin/ci/test-check-e2e-class-runners` (13 シナリオ)
+  `bin/ci/test-check-e2e-class-runners` (最初は 13 シナリオ、反証レビューの後に 16)
   - 対応方針 3 の案から変えた点: `swift test --list-tests` ではなく、テストのファイルと runner の文面を読む静的な検査にした。E2E のクラスかどうかは
     一覧からは分からず (`SMBEE_E2E` を読むかはソースにしか無い)、runner の filter も文面にしか無いため。197 の `LIST_INPUT` は共有しない
   - E2E のクラスは「`SMBEE_E2E"]` を読むか `requireE2E…(` を呼ぶファイルのクラス」。本文の数え方 (`SMBEE_E2E"]` だけ) は

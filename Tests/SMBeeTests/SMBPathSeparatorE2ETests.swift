@@ -6,7 +6,7 @@ final class SMBPathSeparatorE2ETests: SMBeeTestCase {
     override static var hangWatchdogLimit: Duration { serverBackedHangWatchdogLimit }
 
     func testRawCreateRecordsSambaHandlingOfSeparatorBeforeCombiningMark() async throws {
-        let details = try connectionDetails()
+        let details = try requireE2E()
         guard ProcessInfo.processInfo.environment["SMBEE_E2E_PROFILE"] == "smb311-signing-required" else {
             throw XCTSkip("raw signed CREATE coverage requires SMBEE_E2E_PROFILE=smb311-signing-required")
         }
@@ -69,39 +69,13 @@ final class SMBPathSeparatorE2ETests: SMBeeTestCase {
         if let outcomeError { throw outcomeError }
     }
 
-    private struct ConnectionDetails {
-        let host: String
-        let port: UInt16
-        let credential: SMBCredential
-        let share: String
-    }
-
     private struct ProbePlacement {
         let rootNames: [String]
         let childNames: [String]
         let shareRootProbeNames: [String]
     }
 
-    private func connectionDetails() throws -> ConnectionDetails {
-        let environment = ProcessInfo.processInfo.environment
-        guard environment["SMBEE_E2E"] == "1" else {
-            throw XCTSkip("Set SMBEE_E2E=1 to run Samba-backed E2E tests")
-        }
-        guard let port = UInt16(environment["SMBEE_E2E_PORT"] ?? "445") else {
-            throw E2EConfigurationError.invalidPort
-        }
-        return ConnectionDetails(
-            host: environment["SMBEE_E2E_HOST"] ?? "127.0.0.1",
-            port: port,
-            credential: SMBCredential(
-                username: environment["SMBEE_E2E_USERNAME"] ?? "smbee",
-                password: environment["SMBEE_E2E_PASSWORD"] ?? "smbee"
-            ),
-            share: environment["SMBEE_E2E_SHARE"] ?? "public"
-        )
-    }
-
-    private func createProbeTree(_ path: String, details: ConnectionDetails) async throws {
+    private func createProbeTree(_ path: String, details: SMBE2ETarget) async throws {
         let session = try await SMBee.connect(
             host: details.host,
             port: details.port,
@@ -118,7 +92,7 @@ final class SMBPathSeparatorE2ETests: SMBeeTestCase {
         }
     }
 
-    private func sendRawCreate(path: String, details: ConnectionDetails) async throws -> UInt32 {
+    private func sendRawCreate(path: String, details: SMBE2ETarget) async throws -> UInt32 {
         let transport = SMBPathSeparatorRecordingTransport()
         let clientSession = try await SMBClient.connect(
             host: details.host,
@@ -163,7 +137,7 @@ final class SMBPathSeparatorE2ETests: SMBeeTestCase {
         }
     }
 
-    private func inspectAndCleanupProbeTree(_ path: String, details: ConnectionDetails) async throws -> ProbePlacement {
+    private func inspectAndCleanupProbeTree(_ path: String, details: SMBE2ETarget) async throws -> ProbePlacement {
         let session = try await SMBee.connect(
             host: details.host,
             port: details.port,
@@ -192,7 +166,7 @@ final class SMBPathSeparatorE2ETests: SMBeeTestCase {
         }
     }
 
-    private func cleanupProbeTree(_ path: String, details: ConnectionDetails) async throws {
+    private func cleanupProbeTree(_ path: String, details: SMBE2ETarget) async throws {
         let session = try await SMBee.connect(
             host: details.host,
             port: details.port,
@@ -291,8 +265,4 @@ private final class SMBPathSeparatorRecordingTransport: SMBTransport, @unchecked
         }
         return packets
     }
-}
-
-private enum E2EConfigurationError: Error {
-    case invalidPort
 }

@@ -43,7 +43,17 @@ P1 1 件を反映した: launcher と CI の経路では、port の誤りは ski
 
 ## 進捗
 
-- [ ] `requireE2E()` を足して置き換える
+- [x] `requireE2E()` を足して置き換える (commit「test(e2e): E2E のテストが接続先を読む処理を requireE2E 1 つに寄せる (issue 219)」)
+  - `SMBE2ETarget` に `username`・`password`・`profile` を足し、`credential` は 2 つから作る。手書きの読み取り 10 ファイル (`SMBeeE2ETests` は 14 のテストと helper 1 つ) と、
+    ファイルごとの写しの型と error (`ConnectionDetails` 3 つ・`E2EConnectionDetails`・`SharedSessionConnectionDetails`・`E2EConfigurationError` 2 つ・`ReparseE2EConfigurationError`) を消した
+  - port が読めないときは `SMBE2EConfigurationError` を投げて失敗にする (手書きの読み取りと同じく失敗。`requireE2EProfile` は 2 の commit まで skip のまま)
+  - `SMBReparsePointE2ETests` の helper は profile の guard (`smb422-reparse`) を持っていたので、`requireE2EProfile("smb422-reparse")` にした。この 2 本だけ、
+    port の誤りが前の失敗から skip に変わる (2 の commit で失敗に戻る)
+  - 対応方針の「除く profile を指定する形」は足さなかった。profile で除く guard はテストごとに文言が違い (guest を除く・readonly の share がある profile だけ等)、
+    テストの中に残した方が読める
+  - 確かめ方: Linux の container の Swift 6.2 から Apple container の Samba へ。smb302-encrypted-required で 8 クラスを回し、置き換えたクラスはどれも passed
+    (skip は profile・`SMBEE_E2E_LARGE`・`SMBEE_E2E_STRESS` の guard だけ)。smb311-signing-required で `SMBPathSeparatorE2ETests`、smb422-reparse (debian:13-slim) で
+    `SMBReparsePointE2ETests` の 2 本が passed。この Mac の CommandLineTools には XCTest が無いので、macOS でのテストの build はしていない (Linux の build と CI に任せる)
 - [ ] port の誤りを失敗にする
 - [ ] smoke-all と CI の E2E で確かめる
 - 2026-12-06: 199 は done (sparse の E2E が穴の位置まで確かめる)。この issue の残りは継続

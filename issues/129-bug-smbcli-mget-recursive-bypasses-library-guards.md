@@ -50,6 +50,12 @@ include / exclude の照合も別の実装で、`smbcli get -r` (`SMBee.download
 
 - [ ] 入口の一致のテストで赤を確認
 - [ ] 照合を 1 つにする
-- [ ] reparse point の検査と深さの上限を共有する
+- [x] reparse point の検査と深さの上限を共有する (2026-12-11)
+  - `mget -r` の列挙 (`appendRemoteRecursiveBatchGlobEntries(session:)`) が、ライブラリと同じ `SMBPath.validateRecursionDepth` (root が 0) で 64 段より深い tree を断り、
+    reparse point (ディレクトリもファイルも) に入らず・選ばない。ライブラリの `get -r` と同じ扱い。`get -r` は飛ばした reparse point を `skip` の action で知らせるが、
+    `mget -r` は知らせない (mget の skip の行・件数に入れるかは、照合を 1 つにするときに決める)
+  - テスト `SMBCLIRemoteRecursionTests` (fake の transport): reparse point のディレクトリを開かない・65 段目で `invalidRecursion`。
+    reparse の検査を外す変異と、深さの検査を外す変異で、それぞれ red (Linux)
+  - 対応方針 4: 呼び出し元の無い endpoint 版の `appendRemoteRecursiveBatchGlobEntries` と `remoteDirectoryEntries(endpoint:)` を消した (compiler が通ることで呼び出し元が無いと確かめた)
 - 247 から継続 (2026-12-07): 2 つの glob の照合 (`globMatches`・`smbGlobMatches`。どちらも `fnmatch(pattern, name, 0)`) を 1 つに寄せるときに、大小と NFC / NFD の扱いを決めて文書に書く。非 ASCII の名前の表のテストを先に書く。`FNM_CASEFOLD` を足すだけでは、OS の差と正規化の差が残る。
 - 137 から継続 (2026-12-09): ローカルへ書く側の衝突は、`mget -r` とライブラリの `get -r` の両方にある。APFS では NFC と NFD・大小だけが違う 2 つのリモート名が同じファイルに写り、`--no-overwrite` を通り抜けうる。macOS の `:` も同じ問題を起こしうる (どれも未確認)。保存先の途中のパスにある symlink も辿る (`out/child -> /elsewhere` なら `/elsewhere/nested.txt` に書く)。2 つの経路を 1 つに寄せるときに、扱いを一緒に決める。`--progress` の行は `\` 区切りの相対パスのまま出る (表示の問題だけ)

@@ -471,7 +471,7 @@ private func appendLocalRecursiveBatchGlobEntries(
     }
 }
 
-private func remoteRecursiveBatchGlobEntries(
+func remoteRecursiveBatchGlobEntries(
     session: SMBClientSession,
     rootPath: String,
     include pattern: String,
@@ -479,7 +479,7 @@ private func remoteRecursiveBatchGlobEntries(
 ) async throws -> [RemoteBatchFile] {
     var files: [RemoteBatchFile] = []
     try await appendRemoteRecursiveBatchGlobEntries(
-        session: session, rootPath: rootPath, relativeDirectory: "",
+        session: session, rootPath: rootPath, relativeDirectory: "", depth: 0,
         include: pattern, exclude: exclude, files: &files
     )
     return files.sorted { $0.relativePath < $1.relativePath }
@@ -489,18 +489,25 @@ private func appendRemoteRecursiveBatchGlobEntries(
     session: SMBClientSession,
     rootPath: String,
     relativeDirectory: String,
+    depth: Int,
     include pattern: String,
     exclude: [String],
     files: inout [RemoteBatchFile]
 ) async throws {
+    // The same walk rules as the library's `get -r` (`SMBClient.downloadDirectoryRecursive`): a depth limit, and reparse
+    // points are not entered, so a server that shows a link to a parent cannot make the walk endless (issue 129).
+    try SMBPath.validateRecursionDepth(depth)
     let directoryPath = relativeDirectory.isEmpty ? rootPath : try SMBPath.join(rootPath, relativeDirectory)
     let entries = try await remoteDirectoryEntries(session: session, path: directoryPath)
     for entry in entries {
         try validateRemoteEntryName(entry.name)
         let relativePath = relativeDirectory.isEmpty ? entry.name : try SMBPath.join(relativeDirectory, entry.name)
+        if entry.isReparsePoint {
+            continue
+        }
         if entry.isDirectory {
             try await appendRemoteRecursiveBatchGlobEntries(
-                session: session, rootPath: rootPath, relativeDirectory: relativePath,
+                session: session, rootPath: rootPath, relativeDirectory: relativePath, depth: depth + 1,
                 include: pattern, exclude: exclude, files: &files
             )
         } else if globMatches(pattern, entry.name),
@@ -517,61 +524,6 @@ func validateRemoteEntryName(_ name: String) throws {
     } catch {
         throw SMBError.protocolError("invalid remote directory entry name")
     }
-}
-
-private func appendRemoteRecursiveBatchGlobEntries(
-    endpoint: SMBURLParser.ReadURL,
-    credential: SMBCredential,
-    relativeDirectory: String,
-    include pattern: String,
-    exclude: [String],
-    timeout: Duration?,
-    files: inout [RemoteBatchFile]
-) async throws {
-    let directoryPath = relativeDirectory.isEmpty ? endpoint.path : try SMBPath.join(endpoint.path, relativeDirectory)
-    let entries = try await remoteDirectoryEntries(endpoint: endpoint, credential: credential, path: directoryPath, timeout: timeout)
-    for entry in entries {
-        let relativePath = relativeDirectory.isEmpty ? entry.name : try SMBPath.join(relativeDirectory, entry.name)
-        if entry.isDirectory {
-            try await appendRemoteRecursiveBatchGlobEntries(
-                endpoint: endpoint,
-                credential: credential,
-                relativeDirectory: relativePath,
-                include: pattern,
-                exclude: exclude,
-                timeout: timeout,
-                files: &files
-            )
-            continue
-        }
-        guard globMatches(pattern, entry.name),
-              !isExcludedByGlob(entry.name, exclude: exclude),
-              !isExcludedByGlob(relativePath, exclude: exclude)
-        else {
-            continue
-        }
-        files.append(RemoteBatchFile(name: entry.name, relativePath: relativePath))
-    }
-}
-
-private func remoteDirectoryEntries(
-    endpoint: SMBURLParser.ReadURL,
-    credential: SMBCredential,
-    path: String? = nil,
-    timeout: Duration?
-) async throws -> [SMBDirectoryEntry] {
-    let collector = DirectoryEntryCollector()
-    try await SMBee.withDirectoryStream(
-        host: endpoint.host,
-        port: endpoint.port,
-        credential: credential,
-        share: endpoint.share,
-        path: path ?? endpoint.path,
-        timeout: timeout
-    ) { entry in
-        collector.append(entry)
-    }
-    return collector.entries
 }
 
 private func remoteDirectoryEntries(session: SMBClientSession, path: String) async throws -> [SMBDirectoryEntry] {

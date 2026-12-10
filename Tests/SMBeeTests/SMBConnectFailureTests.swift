@@ -24,8 +24,8 @@ final class SMBConnectFailureTests: SMBeeTestCase {
                 reason: .nameResolution, attempts: [SMBConnectFailure.Attempt(operation: "getaddrinfo", code: EAI_AGAIN)]
             ))
         )
-        XCTAssertEqual(reason(POSIXSocketTransport.resolutionError(code: EAI_FAIL, errno: 0)), .nameResolution)
-        XCTAssertEqual(reason(POSIXSocketTransport.resolutionError(code: EAI_MEMORY, errno: 0)), .localResources)
+        XCTAssertEqual(POSIXSocketTransport.resolutionError(code: EAI_FAIL, errno: 0).connectFailureReasonForTesting, .nameResolution)
+        XCTAssertEqual(POSIXSocketTransport.resolutionError(code: EAI_MEMORY, errno: 0).connectFailureReasonForTesting, .localResources)
         XCTAssertEqual(
             POSIXSocketTransport.resolutionError(code: EAI_SYSTEM, errno: EMFILE),
             .connectFailed(SMBConnectFailure(
@@ -554,9 +554,12 @@ final class SMBConnectFailureTests: SMBeeTestCase {
         XCTAssertEqual(failure.description, "connect failed (refused): connect: 61, poll (POLLNVAL): from the transport")
         XCTAssertTrue(String(describing: SMBTransportError.connectFailed(failure)).contains("connect failed (refused)"))
     }
+}
 
-    private func reason(_ error: SMBTransportError) -> SMBConnectFailure.Reason? {
-        guard case let .connectFailed(failure) = error else { return nil }
+extension SMBTransportError {
+    /// The reason of a `connectFailed`, nil for the other cases.
+    var connectFailureReasonForTesting: SMBConnectFailure.Reason? {
+        guard case let .connectFailed(failure) = self else { return nil }
         return failure.reason
     }
 }

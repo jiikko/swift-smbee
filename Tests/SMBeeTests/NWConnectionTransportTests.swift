@@ -209,11 +209,11 @@ final class NWConnectionTransportErrorContractTests: SMBeeTestCase {
         let noSuchRecord = NWError.dns(DNSServiceErrorType(kDNSServiceErr_NoSuchRecord))
         XCTAssertEqual(NWConnectionTransport.connectError(noSuchRecord), .invalidAddress)
         XCTAssertEqual(NWConnectionTransport.connectError(.dns(DNSServiceErrorType(kDNSServiceErr_NoSuchName))), .invalidAddress)
-        XCTAssertEqual(reason(of: NWConnectionTransport.connectError(.dns(DNSServiceErrorType(kDNSServiceErr_Timeout)))), .nameResolution)
-        XCTAssertEqual(reason(of: NWConnectionTransport.connectError(.posix(.ECONNREFUSED))), .refused)
-        XCTAssertEqual(reason(of: NWConnectionTransport.connectError(.posix(.ETIMEDOUT))), .timedOut)
-        XCTAssertEqual(reason(of: NWConnectionTransport.connectError(.posix(.EHOSTUNREACH))), .unreachable)
-        XCTAssertEqual(reason(of: NWConnectionTransport.connectError(.tls(-9806))), .other)
+        XCTAssertEqual(NWConnectionTransport.connectError(.dns(DNSServiceErrorType(kDNSServiceErr_Timeout))).connectFailureReasonForTesting, .nameResolution)
+        XCTAssertEqual(NWConnectionTransport.connectError(.posix(.ECONNREFUSED)).connectFailureReasonForTesting, .refused)
+        XCTAssertEqual(NWConnectionTransport.connectError(.posix(.ETIMEDOUT)).connectFailureReasonForTesting, .timedOut)
+        XCTAssertEqual(NWConnectionTransport.connectError(.posix(.EHOSTUNREACH)).connectFailureReasonForTesting, .unreachable)
+        XCTAssertEqual(NWConnectionTransport.connectError(.tls(-9806)).connectFailureReasonForTesting, .other)
     }
 
     func testIOErrorsOfAnEstablishedConnectionAreConnectionLoss() {
@@ -323,11 +323,6 @@ final class NWConnectionTransportErrorContractTests: SMBeeTestCase {
             XCTFail("receive must fail after close")
         } catch SMBTransportError.connectionClosed {
         }
-    }
-
-    private func reason(of error: SMBTransportError) -> SMBConnectFailure.Reason? {
-        guard case let .connectFailed(failure) = error else { return nil }
-        return failure.reason
     }
 }
 

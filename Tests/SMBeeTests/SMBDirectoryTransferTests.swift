@@ -424,6 +424,37 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertFalse(try outboundFrames(transport, containCommand: SMB2Commands.read))
     }
 
+    func testUploadDirectorySkipExistingReportsSkipForCollidingFileWithoutWriting() async throws {
+        let localDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: localDirectory, withIntermediateDirectories: true)
+        try Data("local".utf8).write(to: localDirectory.appendingPathComponent("exists.txt"))
+        defer { try? FileManager.default.removeItem(at: localDirectory) }
+
+        let uploadTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2StatusResponse(status: SMB2Status.objectNameCollision, command: SMB2Commands.create, messageId: 4, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 6, treeId: 0)
+        ]))
+        let factory = TransportFactorySequence([uploadTransport])
+        let recorder = RecursiveActionRecorder()
+
+        try await SMBClient.uploadDirectory(
+            host: "server",
+            share: "share",
+            path: "",
+            localDirectory: localDirectory,
+            overwrite: false,
+            skipExisting: true,
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: factory.make,
+            onAction: { recorder.append($0) }
+        )
+
+        XCTAssertEqual(factory.makeCount, 1)
+        XCTAssertFalse(try outboundFrames(uploadTransport, containCommand: SMB2Commands.write))
+        XCTAssertEqual(recorder.actions, [SMBRecursiveAction(kind: .skip, path: "exists.txt")])
+    }
+
     func testUploadDirectoryResumeSkipsMatchingSizeAndUploadsMismatchedOrMissingFiles() async throws {
         let localDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: localDirectory, withIntermediateDirectories: true)

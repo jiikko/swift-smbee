@@ -31,3 +31,8 @@ surface. A deprecation attribute without a usable replacement is explicitly disa
 
 - 244 で継続 (2026-12-07): the "Breaking changes" table in `docs/api-stability.md` now exists (added in 244). This issue's migration is still open.
 - 201 で継続 (2026-12-10): connect は `isAnonymous` が true で username・password・NT hash を持つ資格情報を断るようになった。匿名と名前・秘密を同時に持てない表し方は、この issue の手順 2 で作る。
+
+## 記録の監査から移したもの (2026-12-10)
+
+- [169](done/169-chore-security-audit-low-findings-and-rejections.md) の記録 3: 今の `SMBCredential` を `String(describing:)`・`dump`・`Mirror` に渡すと `password` と `ntHash` が出る (`NTLM.swift`。`CustomStringConvertible`・`CustomReflectable` の conformance は無い)。
+  置き換えの型で扱う。今の型へ conformance を先に足す案は、利用者が同じ conformance を足していると重複するので採っていない

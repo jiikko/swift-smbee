@@ -37,6 +37,15 @@ include / exclude の照合も別の実装で、`smbcli get -r` (`SMBee.download
 - `Sources/smbcli/BatchCommands.swift`
 - `Sources/SMBee/SMBLocalTransferHelpers.swift`: `recursiveGlobMatches`、`SMBPath.swift`: `maxRecursionDepth`
 
+## 記録の監査から移したもの (2026-12-10)
+
+[163](done/163-chore-entry-parity-audit-low-findings-and-rejections.md) の entry-parity 監査の記録のうち、`mget`・`mput` をライブラリの再帰へ寄せる作業で閉じるもの:
+- `--per-file-timeout` は全部のサブコマンドが受け付ける (`TransportOptions`) が、読むのは `get -r`・`put -r`・`cp -r` だけ。`watch --reconnect` の枝は
+  `withOperationDeadline` を通らず、`--operation-timeout` も `TransportOptions.validate()` も効かない。上限を当てるか、help の文を直す
+- `--no-overwrite` の意味が `get`・`put` (失敗する) と `mget`・`mput` (飛ばして exit 0) で違う。揃える向きは利用者に見える変更なので、着手の前にユーザーに伺う。
+  選択肢: `mget`・`mput` に `--skip-existing` を足して `--no-overwrite` を「失敗」に揃える (失うもの: 飛ばして exit 0 を前提にした script が失敗するようになる) / 今のまま差を help と docs に書く
+- `mget`・`mput` が、走査・上書きの判定・timeout をライブラリと別に持つ。再帰でない走査も深さ 1 として同じ関数を通すと、上の 2 件がまとめて閉じる
+
 ## 進捗
 
 - [ ] 入口の一致のテストで赤を確認

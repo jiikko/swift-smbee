@@ -80,3 +80,23 @@ N3 (debug API の点検) は対象外 (この repo に debug API は無い)。
 - 2026-12-06: 160 で解消 (ディレクトリの download も overwrite: false で既にある宛先を残す)。162 で解消 (mput は -r が無くても通常のファイルだけを送る)
 - 2026-12-06: 158 で解消 (再帰の delete の directory の判断をライブラリへ移し、対象の種類をサーバの答えで決める。台本の status は E2E の実測と突き合わせた)
 - 2026-12-06: 159 で解消 (overwrite の copy で同じファイルへの copy を断る。祖先への directory の copy は 250 へ切り出した)。この issue は継続
+
+## 決着 (2026-12-10)
+
+「記録だけ」の各項を、今直す・行き先の issue へ振り分けた。この issue に残る作業は無いので done へ移す。
+
+| 記録 | 行き先 |
+|---|---|
+| 時間の上限の option を受け付けて使わない入口 | 129 へ移した |
+| `get --create-dirs` が何も変えない | 125 へ移した |
+| `--no-overwrite` の意味の差 (ユーザーの判断が要る) | 129 へ移した (着手の前に伺う、を選択肢ごと書いた) |
+| 長さ 0 の byte-range lock | 145 へ移した (外した候補の再提起の条件も一緒に) |
+| password の読み方・空の username | 147 の D1 へ移した |
+| setacl `--force` で空の DACL を書けない | 今直した: CLI は空の DACL を作れないので、`--force` の help を「deny だけの DACL を許す」にした。空の DACL を書く口を足すのは、要る場面が出てから |
+| URL のパスの空の要素 | 144 へ移した |
+| `sparse --query` で片方だけの指定 | 今直した: 検査を `validate()` へ移し、`--query` の有無にかかわらず断る。変異 (「`--query` のときは飛ばす」を戻す) で `testSparseCommandParsesActionsAndValidates` が赤 |
+| `mget`・`mput` が走査・判定・timeout を別に持つ | 129 へ移した |
+| unit の台本の status と実サーバの照合 | 158 で、台本の status を E2E の実測と突き合わせた。一般の手段 (台本の status を機械で照合する) は作らない。再提起するなら、台本の status が実サーバと食い違って退行を見逃した例を添える |
+| 構造の案 (単一と再帰の option を平らに持つ) | 156 で採らなかった (上の進捗)。同じ形の「受け付けて使わない」option がまた問題になったら再提起 |
+
+- commit: `fix: sparse の片方だけの範囲の指定を --query でも断り、setacl --force の help から empty を外す (issue 163・169 の記録)`

@@ -99,3 +99,21 @@ MS-SMB2 の条文はどの体も照合していない。
   上の表で 164・165 に送った medium 2 件 (3.1.1 の最後の SESSION_SETUP 応答の署名・保護の要求の判断が散らばっている) は
   [201](done/201-design-verify-final-session-setup-and-settle-protection-tier-once.md) へ移した。low の profile の件は smb311-signing-optional を足して解消
   → 201 は 2026-12-10 に done (残りの構造は 121 へ)
+
+## 決着 (2026-12-10)
+
+記録 7 項と外した候補を、今直す・行き先の issue・コードのコメントへ振り分けた。この issue に残る作業は無いので done へ移す。
+
+| 記録 | 行き先 |
+|---|---|
+| 1 DFS の referral 先へ同じ資格情報・TTL の上限なし | 131 の L8 (cache の鍵・リセットの口) へ移した。134 は 2026-12-10 に done で、この点は変えていない。外した候補 (referral の hop の暗号化) も一緒に移した |
+| 2 `--nt-hash` と URL の password が argv に載る | 147 の D1 (資格情報の種別) へ移した。163 の password の読み方と同じ作業 |
+| 3 `SMBCredential` の description / Mirror | 063 へ移した (063 の受け入れ条件が reflection の出力を扱う) |
+| 4 列挙の API が名前を検査せずに返す | 144 へ移した |
+| 5 library の target の SwiftLint の plugin | 条件待ち。`Package.swift` の plugin の行の直前に、未実測であることと、依存する側で問題が出たときの移し方を書いた |
+| 6 `try? prepareSigningContext()` | 決着済み。`SMBSessionSecurityContext.init` の doc と行のコメントに理由 (`connect` が同じ失敗を投げる) があり、`unused_try_optional` の disable も理由を指す |
+| 7 struct を参照型・actor に変えるときの nonce | `SMBSessionSecurityContext` の doc に「`seal` の読み出しと加算の間に `await` を入れない」を書いた |
+| 外した候補: decoder の算術の lint・password の消去 | この issue に条件ごと残す (再提起の条件は上の節) |
+
+- commit: `fix: sparse の片方だけの範囲の指定を --query でも断り、setacl --force の help から empty を外す (issue 163・169 の記録)` (記録 5・7 のコメント)
+- 表の 167 は 2026-12-10 に done (smbcli の stdout と stderr で制御文字を `\uXXXX` に置き換える)

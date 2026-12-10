@@ -28,6 +28,13 @@ SMB のパスの 1 要素 (ファイル名・share 名) が妥当かを決める
 5. error の文言をテストが見ている (監査の指摘)。変えるなら `Tests/` を grep する
 6. 131 の L1 と同じ作業にする
 
+## 記録の監査から移したもの (2026-12-10)
+
+- [169](done/169-chore-security-audit-low-findings-and-rejections.md) の記録 4: 公開の列挙の API (`SMBClientSession.list(path:)`・`SMBee.list`・`SMBClient.list` など) は `SMBDirectoryEntry.name` を検査せずに返す。
+  利用者が名前でローカルのパスを組むと、`..` や区切りを含む名前で外へ出うる。案: 列挙の decode の段で検査して検査済みの名前だけを返す
+  (正規の名前を断らないかの実測が要る) / 検査の関数を public にして DocC に「名前はサーバ由来」と書く。obaket が list の名前でローカルのパスを組んでいるかは未確認
+- [163](done/163-chore-entry-parity-audit-low-findings-and-rejections.md): smbcli の URL のパスは空の要素 (`a//b`) を詰めて受け (`SMBURLParser.parseReadURL` の `omittingEmptySubsequences: true`)、ライブラリの API は断る。名前の規則を 1 つにするときに揃える
+
 ## 進捗
 
 - [ ] 5 つの入口の表のテスト

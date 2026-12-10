@@ -42,6 +42,11 @@ main が確かめた範囲を各行に書く。
 - [ ] **L6 docs/architecture.md のレイヤーの表が、存在しないディレクトリ (`Protocol/`・`Session/` など) を挙げる**。`Sources/SMBee` は平置き。表の「Session/: 再接続」も実態と違う (再接続は `SMBClientSession` が新しい session を作る)。表を、論理的なレイヤーとファイル名の接頭辞の対応に書き直す
 - [ ] **L7 `SMBOperationLeaseHarness` の名前と doc comment が、本番で使われている実態と合わない** (`SMBSession` が `operationLeaseHarness` として保持する)。本番の名前へ改名し、コメントを直す。型名を文字列で読むテストも同じ commit で直す
 - 記録だけ **L8 DFS の referral cache が process 全体の static で、リセットと注入の口が無い**。鍵に transport を含まない。鍵が password を持たないので、同じ user 名で誤った password の呼び出しにも cache が当たる (反証レビューの指摘。影響は未確認)。次に触るときに扱う
+  - [169](done/169-chore-security-audit-low-findings-and-rejections.md) の記録 1 (security 監査。2026-12-10 に移した。重要度は medium 1 / low 2 に割れた) も同じときに扱う:
+    referral の向き先へ同じ資格情報で接続し、向き先を絞る口が無く、cache の TTL に上限が無い。悪意のあるサーバが攻撃者のホストを向き先に返すと、
+    そこへ NTLMv2 の応答が送られる。1 hop 目は 180 で `host` 引数へ問い合わせるようになったので、残るのは 2 hop 目からの向き先。
+    DocC に「referral 先へ同じ資格情報で接続する」と書き、TTL に上限を付ける。向き先の allowlist・承認の callback は利用者が選ぶ API に留める。
+    外した候補: 別のホストへの referral でその hop の暗号化を必須にする (暗号化を使わない正規の DFS の構成を壊す。再提起するなら、暗号化の無い referral 先で実害が出た例を添える)
 - 記録だけ **L9 `Duration?` が「上限なし (明示)」と「指定なし」を同じ値で表す**。124 の修正 (生成を 1 つの関数に寄せる) で足りるかを、124 の後に見る
 
 ## 保留 (発見として残すが、今は直さない)

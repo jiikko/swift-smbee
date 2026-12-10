@@ -27,6 +27,12 @@
 
 崩せなかった主張: 2 つの範囲外の変換。直した記述: 発火するコマンド (`get` ではなく `cat`)。
 
+## 記録の監査から移したもの (2026-12-10)
+
+- [163](done/163-chore-entry-parity-audit-low-findings-and-rejections.md): 長さ 0 の byte-range lock を断る判断が CLI にしか無い (`ByteRangeLock.validateOptions` の `guard length > 0`。ライブラリの `withFileLock` は受け付ける)。
+  offset + length のあふれを直すとき、`withFileLock` の doc に長さ 0 の意味を書き、CLI の検査の理由をコメントに書く。Samba・Windows が長さ 0 をどう扱うかは未実測。
+  ライブラリで断る案は採らない (MS-FSA では長さ 0 の lock は正当な操作とされた。条番号は引かれていない)。再提起するなら、Samba か Windows で長さ 0 の LOCK が拒否される実測か条文を添える
+
 ## 進捗
 
 - [ ] `parseRange`

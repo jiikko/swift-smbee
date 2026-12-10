@@ -66,6 +66,16 @@
 監査のエージェントは、担当したファイルごとに「候補あり / なし / 未読」を返した。統合の出力には未読の一覧が含まれていない (run の記録は tmp にあり、残らない)。
 D2 (届かない arm) と D3 (種別の表の書き漏れ) の発見は 0 件だった。次の polymorphism 監査は、種別ごとの値の表 (Dictionary・配列) を探したかを最初に確かめること。
 
+## 記録の監査から移したもの (2026-12-10)
+
+資格情報の種別 (D1) を触るときに一緒に扱う:
+- [163](done/163-chore-entry-parity-audit-low-findings-and-rejections.md): password の読み方が入口で違う。stdin は前後の CR / LF を落とし、env は落とさない。TTY の `getpass` は長い入力を切り詰めうる (macOS で未実測)。
+  正規化を 1 つの関数にする。`getpass` を自前の termios に替える案は、シグナルで抜けたときに echo を戻す後始末が要るので、`readpassphrase(3)` と比べてから
+- [163](done/163-chore-entry-parity-audit-low-findings-and-rejections.md): 空の username を anonymous に読み替える判断が CLI の `makeCredential` にしか無い。実サーバが空の username をどう扱うかは未確認
+- [169](done/169-chore-security-audit-low-findings-and-rejections.md) の記録 2: `--nt-hash` の値と URL の中の password が argv に載り、`ps` や shell の履歴から読める (`AuthOptions` / `makeCredential`、`SMBURLParser`)。
+  `--nt-hash` の help と README に書き、`SMB_NT_HASH` か stdin を勧める。`--nt-hash-stdin` を足すか・URL の password を受けたときに stderr へ警告を出すかは判断が要る。
+  URL の password を断る変更は done/161 の方向とぶつかるので採らない
+
 ## 進捗
 
 - [ ] 着手する条件が来た項目から扱う (この issue は記録)

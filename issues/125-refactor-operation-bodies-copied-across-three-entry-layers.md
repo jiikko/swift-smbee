@@ -49,6 +49,11 @@
 
 - `Sources/SMBee/SMBClientAPI.swift` / `SMBClientSession.swift` / `SMBClientTreeSession.swift` / `SMBSession+Operations.swift`
 
+## 記録の監査から移したもの (2026-12-10)
+
+- [163](done/163-chore-entry-parity-audit-low-findings-and-rejections.md): `get --create-dirs` が何も変えない。one-shot の download は必ず親の dir を作り、session の download は作らない。
+  download を 1 本にするとき、親を作るかを引数にし、CLI の flag は外すか働くようにする
+
 ## 進捗
 
 - 123 は 2026-12-05 に解消した。one-shot の LIST の本体は `SMBClient.enumerateDirectory` の 1 か所になった (本体を集約するときの起点)

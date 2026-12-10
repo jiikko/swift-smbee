@@ -51,7 +51,7 @@ API の契約の変更なので **ユーザー判断**。132 の対応方針 2 (
 - [132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md](../132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md): 再接続の入口。対応方針 2 と一緒に決める
 - [208-bug-concurrent-session-close-returns-before-cleanup-finishes.md](208-bug-concurrent-session-close-returns-before-cleanup-finishes.md): `close()` の合流の窓
 - [187-design-library-has-no-always-on-warn-sink-for-swallowed-failures.md](187-design-library-has-no-always-on-warn-sink-for-swallowed-failures.md): `withFileLock` の UNLOCK の失敗 2 か所を、捨てる失敗として挙げている。案 1・3 と範囲が重なる
-- [174-chore-resource-leaks-audit-low-findings-and-rejections.md](../174-chore-resource-leaks-audit-low-findings-and-rejections.md): `bestEffortClose` が CLOSE の失敗を残さない件の記録
+- [174-chore-resource-leaks-audit-low-findings-and-rejections.md](174-chore-resource-leaks-audit-low-findings-and-rejections.md): `bestEffortClose` が CLOSE の失敗を残さない件の記録
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 

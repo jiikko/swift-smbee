@@ -1,7 +1,7 @@
 # 172 bug: close() を呼ばずに SMBClientSession を手放すと keepalive の Task が ECHO を送り続ける
 
 起票日: 2026-12-05
-関連: [132](../132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [174](../174-chore-resource-leaks-audit-low-findings-and-rejections.md)
+関連: [132](../132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [174](174-chore-resource-leaks-audit-low-findings-and-rejections.md)
 
 ## 概要
 

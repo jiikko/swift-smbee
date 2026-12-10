@@ -1,7 +1,7 @@
 # 171 bug: SMBClient.dfsReferral が失敗時に session を close しない
 
 起票日: 2026-12-05
-関連: [150](../150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md), [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [174](../174-chore-resource-leaks-audit-low-findings-and-rejections.md)
+関連: [150](../150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md), [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [174](174-chore-resource-leaks-audit-low-findings-and-rejections.md)
 
 ## 概要
 

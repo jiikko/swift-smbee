@@ -1,7 +1,7 @@
 # 170 bug: upload(resume: true) で QUERY_INFO が失敗すると FileId が閉じられない
 
 起票日: 2026-12-05
-関連: [done/066](066-leak-cancellable-create-close-pairs-remain.md), [094](../094-ci-resource-lifecycle-regression.md), [174](../174-chore-resource-leaks-audit-low-findings-and-rejections.md)
+関連: [done/066](066-leak-cancellable-create-close-pairs-remain.md), [094](../094-ci-resource-lifecycle-regression.md), [174](174-chore-resource-leaks-audit-low-findings-and-rejections.md)
 
 ## 概要
 

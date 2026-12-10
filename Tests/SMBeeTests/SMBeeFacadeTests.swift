@@ -35,7 +35,7 @@ final class SMBeeFacadeTests: SMBeeTestCase, SMBeeTestHelpers {
         let requests = try unframed(transport.outbound)
         XCTAssertGreaterThanOrEqual(requests.count, 3)
         let type1 = try SPNEGO.unwrapNTLMToken(Array(requests[1][88..<requests[1].count]))
-        XCTAssertEqual(String(bytes: readSecurityBuffer(type1, at: 16), encoding: .utf8), "PROVIDER-DOMAIN")
+        XCTAssertEqual(String(bytes: try readSecurityBuffer(type1, at: 16), encoding: .utf8), "PROVIDER-DOMAIN")
     }
 
     func testCredentialProviderIsResolvedOnceForOneShotStat() async throws {
@@ -73,7 +73,7 @@ final class SMBeeFacadeTests: SMBeeTestCase, SMBeeTestHelpers {
         let requests = try unframed(transport.outbound)
         XCTAssertGreaterThanOrEqual(requests.count, 3)
         let type1 = try SPNEGO.unwrapNTLMToken(Array(requests[1][88..<requests[1].count]))
-        XCTAssertEqual(String(bytes: readSecurityBuffer(type1, at: 16), encoding: .utf8), "ONE-SHOT-DOMAIN")
+        XCTAssertEqual(String(bytes: try readSecurityBuffer(type1, at: 16), encoding: .utf8), "ONE-SHOT-DOMAIN")
     }
 
     func testSMBeeFacadeStatUsesTransportOverride() async throws {

@@ -41,13 +41,7 @@ func appendUInt32LE(_ value: UInt32, to bytes: inout [UInt8]) {
     bytes.append(UInt8((value >> 24) & 0xff))
 }
 
-func readSecurityBuffer(_ bytes: [UInt8], at offset: Int) -> [UInt8] {
-    let length = Int(readUInt16LE(bytes, at: offset))
-    let bufferOffset = Int(readUInt32LE(bytes, at: offset + 4))
-    return Array(bytes[bufferOffset..<(bufferOffset + length)])
-}
-
-func readValidatedSecurityBuffer(_ bytes: [UInt8], at offset: Int) throws -> [UInt8] {
+func readSecurityBuffer(_ bytes: [UInt8], at offset: Int) throws -> [UInt8] {
     guard offset >= 0, offset <= bytes.count - 8 else {
         throw SMBCodecError.truncated
     }
@@ -56,7 +50,7 @@ func readValidatedSecurityBuffer(_ bytes: [UInt8], at offset: Int) throws -> [UI
     guard bufferOffset >= 0, bufferOffset <= bytes.count, length <= bytes.count - bufferOffset else {
         throw SMBCodecError.truncated
     }
-    return readSecurityBuffer(bytes, at: offset)
+    return Array(bytes[bufferOffset..<(bufferOffset + length)])
 }
 
 /// The NTLM AUTHENTICATE message a SESSION_SETUP request carries, or nil for any other request.
@@ -77,8 +71,8 @@ func testNTLMAuthenticateMessage(sessionSetupRequest packet: [UInt8]) -> [UInt8]
 /// The session key a server recovers from the client's AUTHENTICATE message, the input of every
 /// SMB 3.x signing and encryption key.
 func testNTLMExportedSessionKey(authenticateMessage: [UInt8], credential: SMBCredential) throws -> [UInt8] {
-    let ntResponse = try readValidatedSecurityBuffer(authenticateMessage, at: 20)
-    let encryptedSessionKey = try readValidatedSecurityBuffer(authenticateMessage, at: 52)
+    let ntResponse = try readSecurityBuffer(authenticateMessage, at: 20)
+    let encryptedSessionKey = try readSecurityBuffer(authenticateMessage, at: 52)
     guard ntResponse.count >= 16, encryptedSessionKey.count == 16 else {
         throw SMBCodecError.invalidValue("NTLM AUTHENTICATE request does not carry an SMB session key")
     }

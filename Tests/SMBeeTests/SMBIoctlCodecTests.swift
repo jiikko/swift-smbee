@@ -158,15 +158,15 @@ final class SMBIoctlCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertNil(expired)
     }
 
-    func testDfsReferralCacheKeySeparatesCredentialIdentities() {
+    func testDfsReferralCacheKeySeparatesCredentialIdentities() throws {
         let path = "\\\\server\\dfsroot\\link"
         let passwordCredential = SMBCredential(username: "user", password: "pass", domain: "DOMAIN")
         let otherUser = SMBCredential(username: "other", password: "pass", domain: "DOMAIN")
-        let ntHashCredential = try? SMBCredential(username: "user", ntHash: Array(repeating: 0x11, count: 16), domain: "DOMAIN")
+        let ntHashCredential = try SMBCredential(username: "user", ntHash: Array(repeating: 0x11, count: 16), domain: "DOMAIN")
 
         let passwordKey = SMBDfsReferralCache.Key(host: "server", port: 445, path: path, credential: passwordCredential, securityPolicy: SMBSecurityPolicy())
         XCTAssertNotEqual(passwordKey, SMBDfsReferralCache.Key(host: "server", port: 445, path: path, credential: otherUser, securityPolicy: SMBSecurityPolicy()))
-        XCTAssertNotEqual(passwordKey, SMBDfsReferralCache.Key(host: "server", port: 445, path: path, credential: ntHashCredential!, securityPolicy: SMBSecurityPolicy()))
+        XCTAssertNotEqual(passwordKey, SMBDfsReferralCache.Key(host: "server", port: 445, path: path, credential: ntHashCredential, securityPolicy: SMBSecurityPolicy()))
         // Issue 118: a referral fetched under a weaker policy must not answer a stricter lookup.
         XCTAssertNotEqual(passwordKey, SMBDfsReferralCache.Key(
             host: "server", port: 445, path: path, credential: passwordCredential,

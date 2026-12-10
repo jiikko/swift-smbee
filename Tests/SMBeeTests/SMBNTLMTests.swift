@@ -81,7 +81,7 @@ final class SMBNTLMTests: SMBeeTestCase, SMBeeTestHelpers {
             clientChallenge: hexBytes("ffffff0011223344"),
             exportedSessionKey: hexBytes("00112233445566778899aabbccddeeff")
         )
-        let ntChallengeResponse = readSecurityBuffer(authenticate.message, at: 20)
+        let ntChallengeResponse = try readSecurityBuffer(authenticate.message, at: 20)
         let blob = Array(ntChallengeResponse.dropFirst(16))
         let avPairs = try decodeNTLMv2BlobAVPairs(blob)
 
@@ -112,13 +112,13 @@ final class SMBNTLMTests: SMBeeTestCase, SMBeeTestHelpers {
             clientChallenge: hexBytes("ffffff0011223344"),
             exportedSessionKey: hexBytes("00112233445566778899aabbccddeeff")
         )
-        let ntChallengeResponse = readSecurityBuffer(authenticate.message, at: 20)
+        let ntChallengeResponse = try readSecurityBuffer(authenticate.message, at: 20)
         let blob = Array(ntChallengeResponse.dropFirst(16))
         let avPairs = try decodeNTLMv2BlobAVPairs(blob)
 
         XCTAssertEqual(avPairs.map { $0.id }, [1, 6, 7, 9, 10, 0])
         XCTAssertEqual(avPairs.filter { $0.id == 6 }.count, 1)
-        XCTAssertEqual(readUInt32LE(avPairs.first { $0.id == 6 }!.value, at: 0), 0x00000003)
+        XCTAssertEqual(avPairs.first { $0.id == 6 }?.value, [0x03, 0x00, 0x00, 0x00])
         XCTAssertEqual(avPairs.filter { $0.id == 9 }.count, 1)
         XCTAssertEqual(avPairs.first { $0.id == 9 }?.value, NTLM.utf16le("cifs/169.254.69.111"))
         XCTAssertEqual(avPairs.filter { $0.id == 10 }.count, 1)

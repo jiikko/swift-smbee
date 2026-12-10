@@ -14,7 +14,10 @@ final class SMBTestTransportTests: SMBeeTestCase, SMBeeTestHelpers {
         }
         async let received: [UInt8] = withThrowingTaskGroup(of: UInt8.self, returning: [UInt8].self) { group in
             for _ in bytes {
-                group.addTask { try await transport.receive(maxLength: 1).first! }
+                group.addTask {
+                    let chunk = try await transport.receive(maxLength: 1)
+                    return try XCTUnwrap(chunk.first)
+                }
             }
             var result: [UInt8] = []
             for try await byte in group {

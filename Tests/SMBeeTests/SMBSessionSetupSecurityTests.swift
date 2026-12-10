@@ -156,15 +156,14 @@ final class SMBSessionSetupSecurityTests: SMBeeTestCase, SMBeeTestHelpers {
         )
 
         XCTAssertEqual(hex(NTLM.ntowfv2(password: "Password", username: "User", domain: "Domain")), "0c868a403bfd7a93a3001ef22ef02e3f")
-        let ntChallengeResponseOffset = Int(readUInt32LE(authenticate.message, at: 24))
         XCTAssertEqual(
-            hex(Array(authenticate.message[ntChallengeResponseOffset..<ntChallengeResponseOffset + 16])),
+            hex(Array(try readSecurityBuffer(authenticate.message, at: 20).prefix(16))),
             "11a818b18b5ecd85485ae35d27f6a3df"
         )
         XCTAssertEqual(hex(authenticate.sessionBaseKey), "6e03ecfd4e8b43789dcd872557efa026")
         XCTAssertEqual(readUInt32LE(authenticate.message, at: 60) & NTLM.negotiateKeyExchange, NTLM.negotiateKeyExchange)
         XCTAssertEqual(readUInt16LE(authenticate.message, at: 52), 16)
-        XCTAssertEqual(hex(readSecurityBuffer(authenticate.message, at: 52)), "531734fe4e46f82f46a28fadaaaf0e49")
+        XCTAssertEqual(hex(try readSecurityBuffer(authenticate.message, at: 52)), "531734fe4e46f82f46a28fadaaaf0e49")
         XCTAssertEqual(authenticate.exportedSessionKey, hexBytes("55555555555555555555555555555555"))
     }
 
@@ -181,12 +180,12 @@ final class SMBSessionSetupSecurityTests: SMBeeTestCase, SMBeeTestHelpers {
 
         XCTAssertEqual(Array(message[0..<8]), Array("NTLMSSP\0".utf8))
         XCTAssertEqual(readUInt32LE(message, at: 8), 3)
-        XCTAssertEqual(readSecurityBuffer(message, at: 12), [0x00])
-        XCTAssertEqual(readSecurityBuffer(message, at: 20), [])
-        XCTAssertEqual(readSecurityBuffer(message, at: 28), [])
-        XCTAssertEqual(readSecurityBuffer(message, at: 36), [])
-        XCTAssertEqual(readSecurityBuffer(message, at: 44), [])
-        XCTAssertEqual(readSecurityBuffer(message, at: 52), [])
+        XCTAssertEqual(try readSecurityBuffer(message, at: 12), [0x00])
+        XCTAssertEqual(try readSecurityBuffer(message, at: 20), [])
+        XCTAssertEqual(try readSecurityBuffer(message, at: 28), [])
+        XCTAssertEqual(try readSecurityBuffer(message, at: 36), [])
+        XCTAssertEqual(try readSecurityBuffer(message, at: 44), [])
+        XCTAssertEqual(try readSecurityBuffer(message, at: 52), [])
         XCTAssertEqual(readUInt32LE(message, at: 60) & NTLM.negotiateAnonymous, NTLM.negotiateAnonymous)
         XCTAssertEqual(readUInt32LE(message, at: 60) & NTLM.negotiateKeyExchange, 0)
         XCTAssertEqual(readUInt32LE(message, at: 60) & NTLM.negotiateSign, 0)

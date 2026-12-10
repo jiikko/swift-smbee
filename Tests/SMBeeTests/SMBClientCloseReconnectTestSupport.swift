@@ -22,23 +22,25 @@ final class SMBCallbackExecutionRecorder: @unchecked Sendable {
 final class SMBSessionExecutorObservationRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var observationsStorage: [SMBSessionExecutorProbePoint: SMBSessionExecutorObservation] = [:]
+    private var allObservationsStorage: [SMBSessionExecutorObservation] = []
 
     func append(_ observation: SMBSessionExecutorObservation) {
         lock.lock()
         observationsStorage[observation.point] = observation
+        allObservationsStorage.append(observation)
         lock.unlock()
+    }
+
+    var allObservations: [SMBSessionExecutorObservation] {
+        lock.lock()
+        defer { lock.unlock() }
+        return allObservationsStorage
     }
 
     func contains(_ point: SMBSessionExecutorProbePoint) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         return observationsStorage[point] != nil
-    }
-
-    func observation(for point: SMBSessionExecutorProbePoint) -> SMBSessionExecutorObservation? {
-        lock.lock()
-        defer { lock.unlock() }
-        return observationsStorage[point]
     }
 }
 

@@ -20,7 +20,6 @@ enum SMBSessionExecutorProbePoint: Hashable, Sendable {
     case readTransferDrainTimerWake
     case writeTransferDrainTimerWake
     case cleanupCloseTask
-    case cleanupTreeDisconnectTask
     case cleanupDisconnectTask
     case terminalizerTask
     case creditFailureTask

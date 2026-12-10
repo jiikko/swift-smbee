@@ -75,27 +75,16 @@ final class SMBSessionExecutorTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "session_executor_placement_test")
         continuation.finish()
 
-        var observations: [SMBSessionExecutorProbePoint: SMBSessionExecutorObservation] = [:]
+        var observations: [SMBSessionExecutorObservation] = []
         for await observation in stream {
-            observations[observation.point] = observation
+            observations.append(observation)
         }
-
-        for point in [
-            SMBSessionExecutorProbePoint.senderTask,
-            .senderLoop,
-            .creditReservationFastPath,
-            .readerTask,
-            .readerLoop,
-            .closeJoin
-        ] {
-            let observation = try XCTUnwrap(observations[point], "missing execution probe for \(point)")
-            if point == .closeJoin || point == .creditReservationFastPath {
-                XCTAssertTrue(observation.isOnExecutorQueue)
-            } else {
-                assertUsesExecutor(observation)
-            }
-            XCTAssertEqual(observation.executorIdentity, actorContext.executorIdentity)
-        }
+        assertSessionExecutorPlacements(
+            observations,
+            on: session.sessionExecutor,
+            required: [.senderTask, .senderLoop, .creditReservationFastPath, .readerTask, .readerLoop, .closeJoin]
+        )
+        XCTAssertEqual(session.sessionExecutor.executionContextForTesting(.sessionActor).executorIdentity, actorContext.executorIdentity)
 
         let secondSession = SMBSession(
             host: "server",
@@ -129,10 +118,17 @@ final class SMBSessionExecutorTests: SMBeeTestCase {
         await session.waitForWireDrainTerminalizationCountForTesting(atLeast: 1)
         continuation.finish()
 
+        var allObservations: [SMBSessionExecutorObservation] = []
         var observations: [SMBSessionExecutorProbePoint: SMBSessionExecutorObservation] = [:]
         for await observation in stream {
+            allObservations.append(observation)
             observations[observation.point] = observation
         }
+        assertSessionExecutorPlacements(
+            allObservations,
+            on: session.sessionExecutor,
+            required: [.requestTimeoutWake, .cleanupDisconnectTask, .terminalizerTask, .closeJoin, .creditFailureTask]
+        )
 
         for point in [
             SMBSessionExecutorProbePoint.requestTimeoutWake,
@@ -233,11 +229,12 @@ final class SMBSessionExecutorTests: SMBeeTestCase {
             }
         }
 
-        let cleanupWake = try XCTUnwrap(executorEvents.observation(for: .cleanupTimeoutWake))
-        let drainWake = try XCTUnwrap(executorEvents.observation(for: .cleanupDrainTimeoutWake))
-        assertUsesExecutor(cleanupWake)
-        assertUsesExecutor(drainWake)
         await session.closeTransportAndWait(cause: "cleanup_timer_executor_test_complete")
+        assertSessionExecutorPlacements(
+            executorEvents.allObservations,
+            on: session.sessionExecutor,
+            required: [.cleanupTimeoutWake, .cleanupDrainTimeoutWake, .closeJoin]
+        )
     }
 
     func testRecursiveActionCallbackUsesTheSessionExecutor() async throws {

@@ -1445,6 +1445,8 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         await session.setWriteTransferDrainTimerScheduledHookForTesting {
             ordering.record(.writeDrainTimerScheduled)
         }
+        let executorEvents = SMBSessionExecutorObservationRecorder()
+        session.sessionExecutor.setExecutionObserverForTesting { executorEvents.append($0) }
         let client = SMBClientSession(session: session, treeId: 1)
         let data = patternedBytes(count: chunkSize * 5)
         defer {
@@ -1509,6 +1511,11 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         XCTAssertEqual(stat.size, 1_234)
         XCTAssertEqual(transport.closeCount, 0, "a drained caller cancellation keeps the session open")
         await session.closeTransportAndWait(cause: "write_cancellation_test_complete")
+        assertSessionExecutorPlacements(
+            executorEvents.allObservations,
+            on: session.sessionExecutor,
+            required: [.writeCancellationTask, .sendOwnerTask, .closeJoin]
+        )
     }
 
     func testOperationDeadlineClosesWhenCommittedWritesCannotDrain() async throws {
@@ -1676,9 +1683,11 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         XCTAssertEqual(suspendedSupplierOwner.wire, .sessionTerminal)
         XCTAssertFalse(suspendedSupplierOwner.deliveryOwned)
         XCTAssertFalse(suspendedSupplierOwner.slotReleased)
-        let drainWake = try XCTUnwrap(executorEvents.observation(for: .writeTransferDrainTimerWake))
-        XCTAssertTrue(drainWake.isOnExecutorQueue)
-        XCTAssertTrue(drainWake.taskExecutorMatches)
+        assertSessionExecutorPlacements(
+            executorEvents.allObservations,
+            on: session.sessionExecutor,
+            required: [.writeTransferDrainTimerWake, .writeCancellationTask]
+        )
 
         supplierGate.release()
         do {
@@ -1753,7 +1762,6 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         session.sessionExecutor.setExecutionObserverForTesting { observation in
             executorEventContinuation.yield(observation)
         }
-        let sessionExecutorContext = await session.executionContextForTesting()
         let client = SMBClientSession(session: session, treeId: 1)
         let data = patternedBytes(count: 130_000)
         defer { transport.failConnection() }
@@ -1780,16 +1788,15 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "write_single_credit_test_complete")
         executorEventContinuation.finish()
 
-        var observations: [SMBSessionExecutorProbePoint: SMBSessionExecutorObservation] = [:]
+        var observations: [SMBSessionExecutorObservation] = []
         for await observation in executorEvents {
-            observations[observation.point] = observation
+            observations.append(observation)
         }
-        for point in [SMBSessionExecutorProbePoint.writeDriver, .writeDriverAfterStep] {
-            let observation = try XCTUnwrap(observations[point], "missing execution probe for \(point)")
-            XCTAssertTrue(observation.isOnExecutorQueue)
-            XCTAssertTrue(observation.taskExecutorMatches)
-            XCTAssertEqual(observation.executorIdentity, sessionExecutorContext.executorIdentity)
-        }
+        assertSessionExecutorPlacements(
+            observations,
+            on: session.sessionExecutor,
+            required: [.writeDriver, .writeDriverAfterStep, .sendOwnerTask]
+        )
     }
 
     private func makeSession(

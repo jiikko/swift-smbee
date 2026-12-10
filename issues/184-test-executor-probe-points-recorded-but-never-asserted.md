@@ -46,5 +46,29 @@ observer を使うテスト 15 か所はどれも点を名指しして読むの�
 
 ## 進捗
 
-- [ ] 14 か所を「executor の上が正しい / 外が正しい」に分ける
-- [ ] 方針を決める
+- [x] 14 か所を「executor の上が正しい / 外が正しい」に分ける (2026-12-11): 6 点とも executor の上が正しい (下の「結果」)
+- [x] 方針を決める (2026-12-11): 案 1 (全件の検査) と案 3 (宣言だけの case を消す)
+
+## 結果 (2026-12-11)
+
+分類: 一時的に記録の関数から 6 点を出力させて Linux の全体 (1272 本) を回し、点を通るテストを数えた。6 点は全部の記録で session の executor の queue の上・task executor も一致
+(cancellationTask 54・creditFailureTask 631・sendOwnerTask 469・readCancellationTask 17・writeCancellationTask 8・wireDrainTimerWake 12 回)。どれも「executor の上が正しい」で、外が正しい点は無かった。
+
+変えたもの:
+- `Tests/SMBeeTests/SMBSessionExecutorPlacement.swift`: 全部の点の置き場所 (session の executor の Task / actor の queue / 決めない) を `default` の無い switch で持つ。点を足すと compile が止める。
+  `assertSessionExecutorPlacements` は observer が受け取った全件を表で検査し、テストが名指しした点が 1 回以上あることを要求する
+- `SMBSessionExecutorObservationRecorder` が全件を持つ。呼び出し元の無くなった `observation(for:)` は消した
+- 配置を確かめていたテスト (SMBSessionExecutorTests 3 本・SMBReadPipelineTests 4 本・SMBWritePipelineTests 2 本)、observer を新しく付けた `testCallerCancellationDrainsCommittedWritesWithoutNewCommitOrCancel`、 `SMBUnsentRequestActivationTests.runFinalAndOwnerBoundary` に配線した。
+  `SMBUnsentRequestActivationTests` のほかの observer (同期のための待ち) には配線していない
+- 宣言だけの `cleanupTreeDisconnectTask` を消した (案 3)
+- 反証レビューの P2 を受けて、3 つの wire transaction の `onCancel` に写されていた取り消しの Task の起動を `SMBSession.startCallerCancellation` に寄せた。
+  寄せる前は、negotiate と long-poll の経路を通るテストに observer が無く、その 4 つの Task の `executorPreference` を外しても赤くならなかった
+
+変異 (Linux。どれも狙った点の検査で赤、戻して緑): 6 点それぞれの Task の `executorPreference` を外す (取り消しは寄せた関数の 2 つの Task) / wireDrainTimerWake の記録を消す (名指しした点が無いことで赤)。
+緑を 3 回続けて確認。Linux の全体 1272 本 0 failures、E2E smb302・smb311 は 27 本で失敗 0、`make lint` 0 件、macOS の `swift build` rc=0。
+
+検査が届かない範囲:
+- `creditFailureTask` の `SMBSession.deinit` の Task は、session が解放された後にしか走らず、どのテストの検査の時点にも無い
+- `scheduleCancel(messageId:)` の中の Task は、取り消しの経路から呼ばれる場合だけ検査される
+- `executorIdentity` の比較は記録が必ずその executor を通るので常に成り立つ。効いているのは queue と task executor の 2 つ
+

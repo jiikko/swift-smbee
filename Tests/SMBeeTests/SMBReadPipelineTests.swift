@@ -203,11 +203,12 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         XCTAssertEqual(pendingAfterSuccess, 0)
         await session.closeTransportAndWait(cause: "read_pipeline_test_complete")
         executorEventContinuation.finish()
-        var callbackObservation: SMBSessionExecutorObservation?
-        for await observation in executorEvents where observation.point == .readCallback {
-            callbackObservation = observation
+        var observations: [SMBSessionExecutorObservation] = []
+        for await observation in executorEvents {
+            observations.append(observation)
         }
-        let callbackContext = try XCTUnwrap(callbackObservation)
+        assertSessionExecutorPlacements(observations, on: session.sessionExecutor, required: [.readCallback, .sendOwnerTask])
+        let callbackContext = try XCTUnwrap(observations.last { $0.point == .readCallback })
         XCTAssertTrue(callbackContext.isOnExecutorQueue)
         XCTAssertTrue(callbackContext.taskExecutorMatches)
         let callbackExecutorContext = try XCTUnwrap(callbackExecution.observation)
@@ -572,9 +573,11 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         XCTAssertFalse(joinedCallbackOwner.slotReleased, "terminal join retains the callback's slot lease")
         XCTAssertFalse(joinedCallbackOwner.slotVacant, "the callback's slot cannot be reused before its lease returns")
         XCTAssertEqual(transport.closeCount, 1)
-        let drainWake = try XCTUnwrap(executorEvents.observation(for: .readTransferDrainTimerWake))
-        XCTAssertTrue(drainWake.isOnExecutorQueue)
-        XCTAssertTrue(drainWake.taskExecutorMatches)
+        assertSessionExecutorPlacements(
+            executorEvents.allObservations,
+            on: session.sessionExecutor,
+            required: [.readTransferDrainTimerWake, .readCancellationTask]
+        )
         let callbackSessionContext = try XCTUnwrap(callbackExecution.observation)
         XCTAssertTrue(callbackSessionContext.isOnExecutorQueue)
         XCTAssertTrue(callbackSessionContext.taskExecutorMatches)
@@ -959,6 +962,11 @@ final class SMBReadPipelineTests: SMBeeTestCase {
                 await Task.yield()
             }
         }
+        assertSessionExecutorPlacements(
+            executorEvents.allObservations,
+            on: session.sessionExecutor,
+            required: [.readCancellationRequested, .readCancellationTask, .readCancellationApplied]
+        )
         let callbackSessionContext = try XCTUnwrap(callbackExecution.observation)
         XCTAssertTrue(callbackSessionContext.isOnExecutorQueue)
         XCTAssertTrue(callbackSessionContext.taskExecutorMatches)
@@ -1113,10 +1121,17 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "read_driver_executor_placement_test")
         executorEventContinuation.finish()
 
+        var allObservations: [SMBSessionExecutorObservation] = []
         var observations: [SMBSessionExecutorProbePoint: SMBSessionExecutorObservation] = [:]
         for await observation in executorEvents {
+            allObservations.append(observation)
             observations[observation.point] = observation
         }
+        assertSessionExecutorPlacements(
+            allObservations,
+            on: session.sessionExecutor,
+            required: [.readDriver, .readDriverAfterStep, .sendOwnerTask]
+        )
         for point in [SMBSessionExecutorProbePoint.readDriver, .readDriverAfterStep] {
             let observation = try XCTUnwrap(observations[point], "missing execution probe for \(point)")
             XCTAssertTrue(observation.isOnExecutorQueue)

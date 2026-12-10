@@ -2108,6 +2108,24 @@ actor SMBSession {
         debugLine("CANCEL request failed: \(error)")
     }
 
+    nonisolated private func startCallerCancellation(
+        messageId: UInt64,
+        identity: SMBRequestIdentity,
+        generation: UInt64
+    ) {
+        if messageId == Self.postAuthMessageIdPlaceholder {
+            Task(executorPreference: sessionExecutor) { [weak self] in
+                self?.sessionExecutor.recordExecutionContextForTesting(.cancellationTask)
+                await self?.scheduleCancel(identity: identity, generation: generation)
+            }
+        } else {
+            Task(executorPreference: sessionExecutor) { [weak self] in
+                self?.sessionExecutor.recordExecutionContextForTesting(.cancellationTask)
+                await self?.scheduleCancel(messageId: messageId, generation: generation, wait: false)
+            }
+        }
+    }
+
     private func scheduleCancel(identity: SMBRequestIdentity, generation: UInt64) async {
         sessionExecutor.recordExecutionContextForTesting(.cancellationTask)
         guard isGenerationActive(generation), identity.generation == generation else { return }
@@ -3389,17 +3407,7 @@ actor SMBSession {
                     // Explicit caller cancellation is handled by the credit waiter itself.
                     return
                 }
-                if requestHeader.messageId == Self.postAuthMessageIdPlaceholder {
-                    Task(executorPreference: sessionExecutor) { [weak self] in
-                        self?.sessionExecutor.recordExecutionContextForTesting(.cancellationTask)
-                        await self?.scheduleCancel(identity: requestIdentity, generation: generation)
-                    }
-                } else {
-                    Task(executorPreference: sessionExecutor) { [weak self] in
-                        self?.sessionExecutor.recordExecutionContextForTesting(.cancellationTask)
-                        await self?.scheduleCancel(messageId: requestHeader.messageId, generation: generation, wait: false)
-                    }
-                }
+                startCallerCancellation(messageId: requestHeader.messageId, identity: requestIdentity, generation: generation)
             }
         }
         let response: SMBReceivedFrame
@@ -3445,17 +3453,7 @@ actor SMBSession {
                 }
             )
         } onCancel: {
-            if requestHeader.messageId == Self.postAuthMessageIdPlaceholder {
-                Task(executorPreference: sessionExecutor) { [weak self] in
-                    self?.sessionExecutor.recordExecutionContextForTesting(.cancellationTask)
-                    await self?.scheduleCancel(identity: requestIdentity, generation: generation)
-                }
-            } else {
-                Task(executorPreference: sessionExecutor) { [weak self] in
-                    self?.sessionExecutor.recordExecutionContextForTesting(.cancellationTask)
-                    await self?.scheduleCancel(messageId: requestHeader.messageId, generation: generation, wait: false)
-                }
-            }
+            startCallerCancellation(messageId: requestHeader.messageId, identity: requestIdentity, generation: generation)
         }
         return frame
     }
@@ -3517,17 +3515,7 @@ actor SMBSession {
                 }
             )
         } onCancel: {
-            if requestHeader.messageId == Self.postAuthMessageIdPlaceholder {
-                Task(executorPreference: sessionExecutor) { [weak self] in
-                    self?.sessionExecutor.recordExecutionContextForTesting(.cancellationTask)
-                    await self?.scheduleCancel(identity: requestIdentity, generation: generation)
-                }
-            } else {
-                Task(executorPreference: sessionExecutor) { [weak self] in
-                    self?.sessionExecutor.recordExecutionContextForTesting(.cancellationTask)
-                    await self?.scheduleCancel(messageId: requestHeader.messageId, generation: generation, wait: false)
-                }
-            }
+            startCallerCancellation(messageId: requestHeader.messageId, identity: requestIdentity, generation: generation)
         }
     }
 

@@ -4239,6 +4239,8 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             clock: clock,
             wireDrainGrace: .seconds(10)
         )
+        let executorEvents = SMBSessionExecutorObservationRecorder()
+        session.sessionExecutor.setExecutionObserverForTesting { executorEvents.append($0) }
         await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 700)
         let terminalExpected = finalAt >= .zero || ownerAt >= .zero
         let readerExitEntered = SMBActivationEvent()
@@ -4320,6 +4322,12 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             XCTAssertTrue(closed)
             XCTAssertEqual(pending, 0)
             XCTAssertFalse(timerFence)
+            let deadlineTimerFired = deadlineCallbackFirst && finalAt < .zero
+            assertSessionExecutorPlacements(
+                executorEvents.allObservations,
+                on: session.sessionExecutor,
+                required: deadlineTimerFired ? [.cancellationTask, .wireDrainTimerWake] : [.cancellationTask]
+            )
             return true
         }
 
@@ -4334,6 +4342,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         XCTAssertFalse(closed)
         XCTAssertNil(deadlineCleared)
         await session.closeTransportAndWait(cause: "wire_drain_before_deadline_test")
+        assertSessionExecutorPlacements(executorEvents.allObservations, on: session.sessionExecutor, required: [.cancellationTask])
         return false
     }
 

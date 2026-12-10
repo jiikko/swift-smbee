@@ -1,7 +1,7 @@
 # 155 chore: encapsulation 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [152](152-refactor-facade-lease-procedure-assembled-by-callers.md), [153](153-refactor-tree-identity-lazily-registered-on-lookup.md), [154](154-bug-recursive-action-path-mixes-local-and-remote-paths.md), [121](121-refactor-smbsession-state-collaborators.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [128](128-api-operation-timeout-missing-on-smbclient-upload-copy-delete.md), [132](132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [144](144-refactor-smb-name-component-validation-rules-diverge.md)
+関連: [152](152-refactor-facade-lease-procedure-assembled-by-callers.md), [153](153-refactor-tree-identity-lazily-registered-on-lookup.md), [154](done/154-bug-recursive-action-path-mixes-local-and-remote-paths.md), [121](121-refactor-smbsession-state-collaborators.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [128](128-api-operation-timeout-missing-on-smbclient-upload-copy-delete.md), [132](132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [144](144-refactor-smb-name-component-validation-rules-diverge.md)
 
 ## 概要
 
@@ -17,7 +17,7 @@
 |---|---|---|
 | medium: facade と lease の手順を呼び出し側が組み立てる | E2 | 152 (反証の後、本番で届かないので refactor) |
 | medium: `ensureTreeIdentity` が問い合わせのたびに登録する | E3 | 153 |
-| medium: `SMBRecursiveAction.path` の意味が kind で変わる | E3 | 154 |
+| medium: `SMBRecursiveAction.path` の意味が kind で変わる | E3 | 154 (2026-12-10 に解消。`relativePath` を足した) |
 | low: `isClosed` を見た直後に `await` する形の横展開 | E2 | 152 の対応方針 4 |
 | low: facade のテストの設計 (件数の assert・nil の経路) | E2 | 152 の対応方針 1 と下の記録 |
 | low 6 件 | | 下の「記録だけ」 |

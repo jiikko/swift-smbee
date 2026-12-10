@@ -53,7 +53,22 @@
 
 ## 進捗
 
-- [ ] 139 の分類の関数を待つか、先にこの catch だけ寄せるかを決める
+- [x] 139 の分類 (`SMBFailureKind`) は入っていたので、それを使って catch を寄せた (2026-12-11)。commit「fix(recursive): continueOnError でも、取り消しと接続・share の断は項目の失敗にせず投げる (issue 190)」
+  - 項目ごとの catch は 10 か所 (`SMBSession+Operations.swift` 6・`SMBClientAPI.swift` 4。起票時の 9 から 1 つ増えていた) で、どれも
+    `SMBRecursiveFailureCollector.recordItemFailure(_:path:continueOnError:)` を通す。投げ直すのは `SMBFailureKind` の
+    `.cancellation`・`.transportClosed`・`.transportTimedOut`・`.invalidAddress`・`.connectFailed`・`.connectionLost`・`.shareUnavailable`・`.treeUnavailable`
+    (`endsTheOperation`)。記録するのは status の error・`SMBCodecError`・`.cleanupFailed` など
+  - 項目の期限: `perFileTimeout` を包む `SMBOperationDeadline.run` を `runRecursiveItem` に替えた。自分の timer が鳴ったとき、または項目の期限が
+    いちばん早い期限で、それを過ぎた後の `.timedOut` を内部の `SMBRecursiveItemTimedOut` にし、`recordItemFailure` が `SMBTransportError.timedOut` に戻して
+    記録する (`continueOnError: false` でも `.timedOut` で投げる。利用者には内部の型が出ず、`message` も前と同じ)。request の時間切れと
+    `operationTimeout` は `.timedOut` のまま投げ直す
+  - docs: api-stability の Breaking changes に行を足した。ErrorsAndCancellation.md と smbcli-exit-codes.md の注記を直した (`get -r`・`put -r` の接続の断は 1 ではなく 5 になる)
+  - テスト `SMBRecursiveItemFailureTests` (6 本): 記録する error・投げ直す error の表、項目の期限の時間切れの記録と `.timedOut` への戻し、
+    `runRecursiveItem` の 2 つの時間切れの区別、one-shot の download で最後のファイルの接続が切れると記録せずに投げること。
+    変異: 分類を外す → 表と download のテストが赤 / download のファイルの catch だけ前の形に戻す → download のテストが赤 / timer の印を外す → 期限のテストが赤
+- [ ] 取り消し (`CancellationError`) を one-shot の再帰の最後の項目の途中で起こす wire の通しのテストは無い (分類の表と、catch が同じ関数を通ることで守る)
+- [ ] `perFileTimeout` の時間切れが記録されて次の項目へ進むことの wire の通しのテストは無い (前から無い。`runRecursiveItem` の単体で守る)
+- [ ] `SMBRecursiveFailure.error` (対応方針の 3 つ目) は未決のまま。記録に入る `SMBTransportError` (`perFileTimeout` の `.timedOut`) の `error` は nil のまま
 
 ## 判断 (2026-12-06)
 

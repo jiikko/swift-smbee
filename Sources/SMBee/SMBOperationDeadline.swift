@@ -1,3 +1,22 @@
+import Foundation
+
+private final class SMBRecursiveItemTimerFired: @unchecked Sendable {
+    private let lock = NSLock()
+    private var fired = false
+
+    func set() {
+        lock.lock()
+        fired = true
+        lock.unlock()
+    }
+
+    var value: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return fired
+    }
+}
+
 struct SMBOperationContext: Sendable {
     let now: @Sendable () -> ContinuousClock.Instant
     let deadline: ContinuousClock.Instant
@@ -40,6 +59,36 @@ public enum SMBOperationDeadline {
     ) async throws -> T {
         let time = SMBSessionMonotonicTime.production()
         return try await run(timeout: timeout, time: time, sleeper: sleeper, operation: operation)
+    }
+
+    /// `run` for one item of a recursive operation (`perFileTimeout`). Its own deadline running out throws
+    /// `SMBRecursiveItemTimedOut`, so the item is recorded; a request timeout or an earlier operation deadline stays
+    /// `SMBTransportError.timedOut` and ends the operation (issue 190). A request bounded by the item's deadline can throw
+    /// `.timedOut` just before the item's timer does, so that also counts once the item's deadline has passed.
+    static func runRecursiveItem<T: Sendable>(
+        timeout: Duration?,
+        operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        guard let timeout else {
+            return try await operation()
+        }
+        let time = SMBSessionMonotonicTime.production()
+        let base: @Sendable (Duration) async throws -> Void = sleeperForTesting ?? { duration in
+            try await time.sleep(duration)
+        }
+        let fired = SMBRecursiveItemTimerFired()
+        let sleeper: @Sendable (Duration) async throws -> Void = { duration in
+            try await base(duration)
+            fired.set()
+        }
+        let now = operationContext?.now ?? time.now
+        let itemDeadline = now().advanced(by: timeout)
+        let itemDeadlineBinds = operationContext.map { itemDeadline < $0.deadline } ?? true
+        do {
+            return try await run(timeout: timeout, time: time, sleeper: sleeper, operation: operation)
+        } catch SMBTransportError.timedOut where fired.value || (itemDeadlineBinds && now() >= itemDeadline) {
+            throw SMBRecursiveItemTimedOut()
+        }
     }
 
     private static func boundedContext(

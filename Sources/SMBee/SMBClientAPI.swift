@@ -1570,8 +1570,7 @@ public enum SMBClient {
                         depth: depth + 1
                     )
                 } catch {
-                    guard continueOnError else { throw error }
-                    failures.record(path: remoteChild, error: error)
+                    try failures.recordItemFailure(error, path: remoteChild, continueOnError: continueOnError)
                 }
             } else {
                 guard recursiveEntryIsIncluded(name: entry.name, relativePath: relativeChild, include: include) else {
@@ -1583,7 +1582,7 @@ public enum SMBClient {
                             await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .download, path: actionChild.path, relativePath: relativeChild))
                         }
                     } else {
-                        try await SMBOperationDeadline.run(timeout: perFileTimeout) {
+                        try await SMBOperationDeadline.runRecursiveItem(timeout: perFileTimeout) {
                             try await download(
                                 host: host,
                                 port: port,
@@ -1602,8 +1601,7 @@ public enum SMBClient {
                         }
                     }
                 } catch {
-                    guard continueOnError else { throw error }
-                    failures.record(path: remoteChild, error: error)
+                    try failures.recordItemFailure(error, path: remoteChild, continueOnError: continueOnError)
                 }
             }
         }
@@ -2157,8 +2155,7 @@ public enum SMBClient {
                         depth: depth + 1
                     )
                 } catch {
-                    guard continueOnError else { throw error }
-                    failures.record(path: remoteChild, error: error)
+                    try failures.recordItemFailure(error, path: remoteChild, continueOnError: continueOnError)
                 }
             } else {
                 guard recursiveEntryIsIncluded(name: child.name, relativePath: relativeChild, include: include) else {
@@ -2188,7 +2185,7 @@ public enum SMBClient {
                             await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .upload, path: remoteChild, relativePath: relativeChild))
                         }
                     } else {
-                        try await SMBOperationDeadline.run(timeout: perFileTimeout) {
+                        try await SMBOperationDeadline.runRecursiveItem(timeout: perFileTimeout) {
                             try await upload(
                                 host: host,
                                 port: port,
@@ -2212,8 +2209,7 @@ public enum SMBClient {
                         await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: remoteChild, relativePath: relativeChild))
                     }
                 } catch {
-                    guard continueOnError else { throw error }
-                    failures.record(path: remoteChild, error: error)
+                    try failures.recordItemFailure(error, path: remoteChild, continueOnError: continueOnError)
                 }
             }
         }

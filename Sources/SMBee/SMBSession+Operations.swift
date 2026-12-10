@@ -436,8 +436,7 @@ extension SMBSession {
                             failures: collector
                         )
                     } catch {
-                        guard continueOnError else { throw error }
-                        collector.record(path: sourceChild, error: error)
+                        try collector.recordItemFailure(error, path: sourceChild, continueOnError: continueOnError)
                     }
                 } else {
                     guard recursiveEntryIsIncluded(name: entry.name, relativePath: relativeChild, include: include) else {
@@ -447,7 +446,7 @@ extension SMBSession {
                         if dryRun {
                             await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .copy, path: destinationChild, relativePath: relativeChild))
                         } else {
-                            try await SMBOperationDeadline.run(timeout: perFileTimeout) {
+                            try await SMBOperationDeadline.runRecursiveItem(timeout: perFileTimeout) {
                                 try await self.copyFile(treeId: treeId, fromPath: sourceChild, toPath: destinationChild, overwrite: overwrite, atomicReplace: false)
                             }
                             await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .copy, path: destinationChild, relativePath: relativeChild))
@@ -455,8 +454,7 @@ extension SMBSession {
                     } catch SMBError.nameCollision where skipExisting {
                         await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .skip, path: destinationChild, relativePath: relativeChild))
                     } catch {
-                        guard continueOnError else { throw error }
-                        collector.record(path: sourceChild, error: error)
+                        try collector.recordItemFailure(error, path: sourceChild, continueOnError: continueOnError)
                     }
                 }
             }
@@ -498,8 +496,7 @@ extension SMBSession {
             do {
                 try await deleteTarget(asDirectory: asDirectory)
             } catch {
-                guard continueOnError else { throw error }
-                collector.record(path: path, error: error)
+                try collector.recordItemFailure(error, path: path, continueOnError: continueOnError)
             }
         }
         func deleteChildren(listing fileId: [UInt8]) async throws {
@@ -522,8 +519,7 @@ extension SMBSession {
                                 await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .delete, path: childPath, relativePath: self.joinSMBPath(relativePath, entry.name)))
                             }
                         } catch {
-                            guard continueOnError else { throw error }
-                            collector.record(path: childPath, error: error)
+                            try collector.recordItemFailure(error, path: childPath, continueOnError: continueOnError)
                         }
                         return
                     }
@@ -540,8 +536,7 @@ extension SMBSession {
                             failures: collector
                         )
                     } catch {
-                        guard continueOnError else { throw error }
-                        collector.record(path: childPath, error: error)
+                        try collector.recordItemFailure(error, path: childPath, continueOnError: continueOnError)
                     }
                 }
                 await bestEffortClose(treeId: treeId, fileId: fileId)
@@ -587,8 +582,7 @@ extension SMBSession {
                 // swiftlint:disable:next no_unscoped_smb_create
                 try await deleteDirectory(listing: try await create(treeId: treeId, path: path, directory: true))
             } catch {
-                guard continueOnError else { throw error }
-                collector.record(path: path, error: error)
+                try collector.recordItemFailure(error, path: path, continueOnError: continueOnError)
             }
         } else {
             try await deleteTargetRecordingFailure(asDirectory: false)

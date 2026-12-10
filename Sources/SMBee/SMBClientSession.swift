@@ -564,15 +564,14 @@ public actor SMBClientSession {
             finishTreeSetup(setupID)
             throw SMBError.protocolError("TREE_CONNECT did not publish its Tree identity")
         }
-        let childOwner = SMBFacadeOwnerAllocator.make()
         await setupSession.registerFacade(owner: facadeOwner)
-        await setupSession.registerFacade(owner: childOwner, parent: facadeOwner)
-        let child = SMBClientTreeSession(
+        let child = await SMBClientTreeSession.make(
             session: setupSession,
             treeId: childTreeId,
             treeIdentity: childIdentity,
-            facadeOwner: childOwner
+            parent: facadeOwner
         )
+        let childOwner = child.facadeOwner
         let childID = UUID()
         // The child retains the exact wire session and TreeId that TREE_CONNECT returned, so
         // close cannot accidentally apply a stale TreeId to a replacement reconnect session.

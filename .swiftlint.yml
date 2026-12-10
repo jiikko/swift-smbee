@@ -192,6 +192,21 @@ custom_rules:
     message: "Use bestEffortClose for cleanup so caller cancellation does not skip SMB CLOSE (issues/041)"
     severity: error
 
+  no_tree_facade_reregistration:
+    name: "Register a tree's facade only when the tree is made"
+    # SMBClientTreeSession.make registers the facade once. Registering it again after close retired it brings a retired
+    # facade back to the operation-lease harness, which then admits it again (issue 152). Detects a `registerFacade(`
+    # call in SMBClientTreeSession.swift whose owner is the tree's `facadeOwner`; does not detect one reached through
+    # another helper.
+    included: '(^|/)Sources/SMBee/SMBClientTreeSession\.swift$'
+    regex: '\bregisterFacade\(\s*owner:\s*(?:self\.)?facadeOwner\b'
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - string
+    message: "A tree's facade is registered once, by SMBClientTreeSession.make (issue 152)"
+    severity: error
+
   no_unscoped_smb_create:
     name: "Open SMB handles through withOpenedHandle"
     # A CREATE whose CLOSE is written by hand leaks the handle on the paths the author forgot (issue 170: each site

@@ -298,7 +298,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             initialCredits: 4,
             cleanupTimeoutSleeper: { try await cleanupSleeper.sleep(for: $0) }
         )
-        let child = SMBClientTreeSession(session: session, treeId: 1)
+        let child = await SMBClientTreeSession.make(session: session, treeId: 1)
         let firstClose = Task { await child.close() }
 
         try await smbIssue102AwaitWithTimeout("scoped tree first TREE_DISCONNECT") {
@@ -541,8 +541,8 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         let optionalTreeBIdentity = await session.ensureTreeIdentity(treeId: treeBId)
         let treeAIdentity = try XCTUnwrap(optionalTreeAIdentity)
         let treeBIdentity = try XCTUnwrap(optionalTreeBIdentity)
-        let treeA = SMBClientTreeSession(session: session, treeId: treeAId, treeIdentity: treeAIdentity)
-        let treeB = SMBClientTreeSession(session: session, treeId: treeBId, treeIdentity: treeBIdentity)
+        let treeA = await SMBClientTreeSession.make(session: session, treeId: treeAId, treeIdentity: treeAIdentity)
+        let treeB = await SMBClientTreeSession.make(session: session, treeId: treeBId, treeIdentity: treeBIdentity)
         let softDeadlineApplied = SMBContinuationCountBarrier()
         await session.setCleanupSoftDeadlineAppliedHookForTesting {
             softDeadlineApplied.signal()
@@ -683,8 +683,8 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         let optionalTreeBIdentity = await session.ensureTreeIdentity(treeId: treeBId)
         let treeAIdentity = try XCTUnwrap(optionalTreeAIdentity)
         let treeBIdentity = try XCTUnwrap(optionalTreeBIdentity)
-        let treeA = SMBClientTreeSession(session: session, treeId: treeAId, treeIdentity: treeAIdentity)
-        let treeB = SMBClientTreeSession(session: session, treeId: treeBId, treeIdentity: treeBIdentity)
+        let treeA = await SMBClientTreeSession.make(session: session, treeId: treeAId, treeIdentity: treeAIdentity)
+        let treeB = await SMBClientTreeSession.make(session: session, treeId: treeBId, treeIdentity: treeBIdentity)
         let closeA = Task { await treeA.close() }
 
         try await smbIssue102AwaitWithTimeout("Tree A quarantine reaches TREE_DISCONNECT") {
@@ -732,7 +732,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
         let optionalIdentity = await session.ensureTreeIdentity(treeId: 0x00a)
         let identity = try XCTUnwrap(optionalIdentity)
-        let tree = SMBClientTreeSession(session: session, treeId: 0x00a, treeIdentity: identity)
+        let tree = await SMBClientTreeSession.make(session: session, treeId: 0x00a, treeIdentity: identity)
         let quarantineBegun = SMBTreeQuarantineGate()
         let resumePreparation = SMBTreeQuarantineGate()
         await session.setTreeCleanupQuarantineBegunHookForTesting { _ in
@@ -790,8 +790,8 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         let optionalTreeBIdentity = await session.ensureTreeIdentity(treeId: treeBId)
         let treeAIdentity = try XCTUnwrap(optionalTreeAIdentity)
         let treeBIdentity = try XCTUnwrap(optionalTreeBIdentity)
-        let treeA = SMBClientTreeSession(session: session, treeId: treeAId, treeIdentity: treeAIdentity)
-        let treeB = SMBClientTreeSession(session: session, treeId: treeBId, treeIdentity: treeBIdentity)
+        let treeA = await SMBClientTreeSession.make(session: session, treeId: treeAId, treeIdentity: treeAIdentity)
+        let treeB = await SMBClientTreeSession.make(session: session, treeId: treeBId, treeIdentity: treeBIdentity)
         let quarantinePrepared = SMBTreeQuarantineGate()
         let resumeCleanup = SMBTreeQuarantineGate()
         await session.setTreeCleanupIntentPreparedHookForTesting { identity in
@@ -873,7 +873,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         let treeId: UInt32 = 0x00a
         let optionalTreeIdentity = await session.ensureTreeIdentity(treeId: treeId)
         let treeIdentity = try XCTUnwrap(optionalTreeIdentity)
-        let tree = SMBClientTreeSession(session: session, treeId: treeId, treeIdentity: treeIdentity)
+        let tree = await SMBClientTreeSession.make(session: session, treeId: treeId, treeIdentity: treeIdentity)
         let fileId = [UInt8](repeating: 0xAC, count: 16)
         let quarantinePrepared = SMBContinuationCountBarrier()
         await session.setTreeCleanupIntentPreparedHookForTesting { _ in quarantinePrepared.signal() }
@@ -926,7 +926,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         let treeBId: UInt32 = 0x00b
         let optionalTreeAIdentity = await session.ensureTreeIdentity(treeId: treeAId)
         let treeAIdentity = try XCTUnwrap(optionalTreeAIdentity)
-        let treeA = SMBClientTreeSession(session: session, treeId: treeAId, treeIdentity: treeAIdentity)
+        let treeA = await SMBClientTreeSession.make(session: session, treeId: treeAId, treeIdentity: treeAIdentity)
         let transferClient = SMBClientSession(session: session, treeId: treeAId)
         let snapshotReached = SMBContinuationCountBarrier()
         let releaseSnapshot = SMBAsyncCallbackSuspensionGate()
@@ -1034,7 +1034,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         let treeId: UInt32 = 0x00a
         let optionalTreeIdentity = await session.ensureTreeIdentity(treeId: treeId)
         let treeIdentity = try XCTUnwrap(optionalTreeIdentity)
-        let tree = SMBClientTreeSession(session: session, treeId: treeId, treeIdentity: treeIdentity)
+        let tree = await SMBClientTreeSession.make(session: session, treeId: treeId, treeIdentity: treeIdentity)
         let barrierEvaluation = SMBContinuationBooleanLatch()
         await session.setOperationBarrierEvaluationHookForTesting { _, blocked in
             barrierEvaluation.signal(blocked)
@@ -1100,7 +1100,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         let treeId: UInt32 = 0x00a
         let optionalTreeIdentity = await session.ensureTreeIdentity(treeId: treeId)
         let treeIdentity = try XCTUnwrap(optionalTreeIdentity)
-        let tree = SMBClientTreeSession(session: session, treeId: treeId, treeIdentity: treeIdentity)
+        let tree = await SMBClientTreeSession.make(session: session, treeId: treeId, treeIdentity: treeIdentity)
         let fileId = [UInt8](repeating: 0x55, count: 16)
         let otherTreeId: UInt32 = 0x00b
         let otherFileId = [UInt8](repeating: 0x66, count: 16)
@@ -1167,7 +1167,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         let treeId: UInt32 = 0x00a
         let optionalIdentity = await session.ensureTreeIdentity(treeId: treeId)
         let identity = try XCTUnwrap(optionalIdentity)
-        let tree = SMBClientTreeSession(session: session, treeId: treeId, treeIdentity: identity)
+        let tree = await SMBClientTreeSession.make(session: session, treeId: treeId, treeIdentity: identity)
         let grantEntered = SMBContinuationCountBarrier()
         let releaseGrant = SMBAsyncCallbackSuspensionGate()
         let barrierEvaluation = SMBContinuationBooleanLatch()
@@ -1357,8 +1357,8 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         let optionalTreeBIdentity = await session.ensureTreeIdentity(treeId: treeBId)
         let treeAIdentity = try XCTUnwrap(optionalTreeAIdentity)
         let treeBIdentity = try XCTUnwrap(optionalTreeBIdentity)
-        let treeA = SMBClientTreeSession(session: session, treeId: treeAId, treeIdentity: treeAIdentity)
-        let treeB = SMBClientTreeSession(session: session, treeId: treeBId, treeIdentity: treeBIdentity)
+        let treeA = await SMBClientTreeSession.make(session: session, treeId: treeAId, treeIdentity: treeAIdentity)
+        let treeB = await SMBClientTreeSession.make(session: session, treeId: treeBId, treeIdentity: treeBIdentity)
         let transferClientA = SMBClientSession(session: session, treeId: treeAId)
         let quarantinePrepared = SMBTreeQuarantineGate()
         let resumeCleanup = SMBTreeQuarantineGate()
@@ -1635,7 +1635,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         let treeId: UInt32 = 0x00a
         let maybeTreeIdentity = await session.ensureTreeIdentity(treeId: treeId)
         let treeIdentity = try XCTUnwrap(maybeTreeIdentity)
-        let tree = SMBClientTreeSession(session: session, treeId: treeId, treeIdentity: treeIdentity)
+        let tree = await SMBClientTreeSession.make(session: session, treeId: treeId, treeIdentity: treeIdentity)
         let catchReached = SMBContinuationCountBarrier()
         let intentPrepared = SMBContinuationCountBarrier()
         let releaseCleanup = SMBAsyncCallbackSuspensionGate()
@@ -1717,7 +1717,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         let maybeTreeAIdentity = await session.ensureTreeIdentity(treeId: treeAId)
         let treeAIdentity = try XCTUnwrap(maybeTreeAIdentity)
         _ = await session.ensureTreeIdentity(treeId: treeBId)
-        let treeA = SMBClientTreeSession(session: session, treeId: treeAId, treeIdentity: treeAIdentity)
+        let treeA = await SMBClientTreeSession.make(session: session, treeId: treeAId, treeIdentity: treeAIdentity)
         let senderAtPrecommit = SMBContinuationCountBarrier()
         let releaseSender = SMBAsyncCallbackSuspensionGate()
         let reservationAtCreditActor = SMBContinuationCountBarrier()
@@ -2083,7 +2083,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         let treeId: UInt32 = 0x00a
         let optionalTreeIdentity = await session.ensureTreeIdentity(treeId: treeId)
         let treeIdentity = try XCTUnwrap(optionalTreeIdentity)
-        let tree = SMBClientTreeSession(session: session, treeId: treeId, treeIdentity: treeIdentity)
+        let tree = await SMBClientTreeSession.make(session: session, treeId: treeId, treeIdentity: treeIdentity)
         let sendOwnerEntered = SMBContinuationCountBarrier()
         let releaseSendOwner = SMBAsyncCallbackSuspensionGate()
         let softDeadlineApplied = SMBContinuationCountBarrier()
@@ -2187,7 +2187,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         let treeId: UInt32 = 0x00a
         let optionalTreeIdentity = await session.ensureTreeIdentity(treeId: treeId)
         let treeIdentity = try XCTUnwrap(optionalTreeIdentity)
-        let tree = SMBClientTreeSession(session: session, treeId: treeId, treeIdentity: treeIdentity)
+        let tree = await SMBClientTreeSession.make(session: session, treeId: treeId, treeIdentity: treeIdentity)
         let sendOwnerEntered = SMBContinuationCountBarrier()
         let releaseSendOwner = SMBAsyncCallbackSuspensionGate()
         let grantEntered = SMBContinuationCountBarrier()

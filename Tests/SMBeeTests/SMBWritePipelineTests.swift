@@ -315,7 +315,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         let creditBalanceBeforeTransfers = await session.creditBalanceForTesting()
         let optionalTreeIdentity = await session.ensureTreeIdentity(treeId: 1)
         let treeIdentity = try XCTUnwrap(optionalTreeIdentity)
-        let tree = SMBClientTreeSession(session: session, treeId: 1, treeIdentity: treeIdentity)
+        let tree = await SMBClientTreeSession.make(session: session, treeId: 1, treeIdentity: treeIdentity)
         let ownershipSnapshots = SMBTransferOwnershipRecorder()
         await session.setTransferRequestOwnershipHookForTesting { snapshot in
             ownershipSnapshots.append(snapshot)
@@ -573,7 +573,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
         let optionalTreeIdentity = await session.ensureTreeIdentity(treeId: 1)
         let treeIdentity = try XCTUnwrap(optionalTreeIdentity)
-        let tree = SMBClientTreeSession(session: session, treeId: 1, treeIdentity: treeIdentity)
+        let tree = await SMBClientTreeSession.make(session: session, treeId: 1, treeIdentity: treeIdentity)
         let fileIdSeed = [UInt8](repeating: 0x51, count: 16)
         let fileIdA = [UInt8](repeating: 0x52, count: 16)
         let fileIdB = [UInt8](repeating: 0x53, count: 16)

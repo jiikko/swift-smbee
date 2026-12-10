@@ -2,17 +2,25 @@ public actor SMBClientTreeSession {
     private let session: SMBSession
     private let treeId: UInt32
     private let treeIdentity: SMBTreeIdentity?
-    private let facadeOwner: SMBFacadeOwner
+    let facadeOwner: SMBFacadeOwner
     private var isClosed = false
     private var cleanupIntent: SMBTreeCleanupIntent?
     private var closeOutcome: SMBOperationCloseOutcome?
 
-    init(
+    /// Registers the tree's facade once (issue 152): a retired facade must not come back, so nothing here registers it
+    /// again.
+    static func make(
         session: SMBSession,
         treeId: UInt32,
         treeIdentity: SMBTreeIdentity? = nil,
-        facadeOwner: SMBFacadeOwner = SMBFacadeOwnerAllocator.make()
-    ) {
+        parent: SMBFacadeOwner? = nil
+    ) async -> SMBClientTreeSession {
+        let owner = SMBFacadeOwnerAllocator.make()
+        await session.registerFacade(owner: owner, parent: parent)
+        return SMBClientTreeSession(session: session, treeId: treeId, treeIdentity: treeIdentity, facadeOwner: owner)
+    }
+
+    private init(session: SMBSession, treeId: UInt32, treeIdentity: SMBTreeIdentity?, facadeOwner: SMBFacadeOwner) {
         self.session = session
         self.treeId = treeId
         self.treeIdentity = treeIdentity
@@ -42,7 +50,6 @@ public actor SMBClientTreeSession {
         let resolvedIdentity: SMBTreeIdentity?
         if let treeIdentity { resolvedIdentity = treeIdentity } else { resolvedIdentity = await session.ensureTreeIdentity(treeId: treeId) }
         guard let resolvedIdentity else { return }
-        await session.registerFacade(owner: facadeOwner)
         cleanupIntent = await session.prepareTreeCleanupIntent(
             resolvedIdentity,
             facadeOwner: facadeOwner
@@ -73,7 +80,6 @@ public actor SMBClientTreeSession {
             onEvent?(.returnedWithoutJoining)
             return .notAttempted("TREE_DISCONNECT could not register cleanup intent")
         }
-        await session.registerFacade(owner: facadeOwner)
         let intent: SMBTreeCleanupIntent
         if let cleanupIntent {
             intent = cleanupIntent
@@ -168,7 +174,6 @@ public actor SMBClientTreeSession {
         if isClosed { throw SMBError.treeUnavailable(treeId: treeId, operation: operation) }
         let identity: SMBTreeIdentity?
         if let treeIdentity { identity = treeIdentity } else { identity = await session.ensureTreeIdentity(treeId: treeId) }
-        await session.registerFacade(owner: facadeOwner)
         guard let lease = await session.acquireOperationLease(owner: facadeOwner, tree: identity) else {
             throw SMBError.treeUnavailable(treeId: treeId, operation: operation)
         }

@@ -78,6 +78,9 @@
   - 2026-12-11: read・withReadStream の本体 (CREATE → 範囲 → READ → CLOSE。one-shot と session の 4 か所) を `SMBSession.readFile`・`streamFile` にした。`knownSize` (session だけが渡す) は
     引数にし、`SMBClientSession.resolvedSize` は消して doc を `readFile` へ移した。先に `testEveryReadEntrySendsTheSameRequestsWhenTheServerRefusesTheRead` を置いた (寄せる前の木で緑)。
     変異: session の read だけが範囲の長さを 1 減らす → red / one-shot の withReadStream だけがパスを変える → red
+  - 2026-12-11 決定 (ユーザーの指示「codex に相談して推奨で進めて」): **一時ファイル → 転送 → install の共通の本体を 1 つにし、親の dir を作るかと resume は呼ぶ側が明示して渡す** (どちらの入口の挙動も変えない)。codex (gpt-6-luna) の推奨と同じ。
+    注意 (codex): 同期の `FileHandle.write` と `SMBDownloadSink` の違いを曖昧に寄せると、性能と取り消しの挙動が変わりうる。書き込みの方式も呼ぶ側の明示にするか、揃えるなら別の commit で測る。
+    採らなかった案: session を one-shot に揃える (session の利用者に親の dir の作成と resume を足す挙動の変更) / 2 つのまま残す (差が増える余地が残る)
   - 残り: download は未着手。2026-12-11 に 2 つの実装 (`SMBClient.downloadCore` と `SMBClientSession.downloadCore`) を並べた差 (寄せると挙動が変わるので、どちらに揃えるかを決めてから寄せる):
 
     | 項目 | one-shot | session |

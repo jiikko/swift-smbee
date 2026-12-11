@@ -40,7 +40,12 @@ CLI の JSON の形 (docs/smbcli-json.md) や終了コードを変えると、�
 
 ## 進捗
 
-- [ ] ユーザーの判断 (移す / 残して明記する)
+- [x] ユーザーの判断 (2026-12-11、ユーザーの指示「codex に相談して推奨で進めて」): **残して docs/api-stability.md に保証しないと明記する**。codex (gpt-6-luna) の推奨と根拠:
+  - repo の本番コードで 4 つの型を使うのは `Sources/smbcli` だけだが、`SMBURLParser` は `SMBeePublicAPITests` が公開 API として固定し、`SMBTransferVerification` も複数のテストが使う。4 つをまとめて移すと、CLI の外でも使われうる API まで消す
+  - obaket など repo の外の利用は、この repo からは確かめられない
+  - 失うもの: 公開面に残る限り、新しく使い始める consumer は止められない。`SMBCLIExitCode` が `SMBError` に追随する制約も残る
+  - 採らなかった案: smbcli へ移す (上の理由で、使われうる API まで消す)
+- [ ] docs/api-stability.md に書く
 
 ## 追記 (2026-12-05。dead-code 監査)
 

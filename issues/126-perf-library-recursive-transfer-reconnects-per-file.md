@@ -43,7 +43,11 @@
 
 ## 進捗
 
-- [ ] 接続が切れた後の方針を決める (ユーザーの判断)
+- [x] 接続が切れた後の方針を決める (2026-12-11、ユーザーの指示「codex に相談して推奨で進めて」): **1 つの session にまとめたら、接続・session・share が次のファイルを扱えない失敗で全体を止める** (`SMBRecursiveFailureCollector.endsTheOperation` の `.sharedSession` と同じ規則)。codex (gpt-6-luna) の推奨と根拠:
+  - `.sharedSession` は `copyDirectory` と再帰削除が既に使う規則で、揃う
+  - 再接続して続けるには、session だけでなく share / tree の状態も戻す必要がある。切れたときに失敗中のファイルの操作がサーバでどこまで済んだかも分からない
+  - 失うもの: 今の one-shot はファイルごとに接続し直すので、1 本の接続が切れても次のファイルを試せる。止めると、その続きが失われる
+  - 採らなかった案: 1 回だけ再接続して続ける (私の最初の案。上の 2 点の複雑さと、再接続が失敗するまで止まらない形になる)
   - 190 で継続 (2026-12-11): `continueOnError` の one-shot の download / upload は、1 つのファイルの接続の断・接続の失敗・share の断を今どおりそのファイルの記録にする
     (`SMBRecursiveFailureCollector.endsTheOperation` の `.perItem`。投げ直すのは取り消しだけ)。この判断で「止める」にするなら、`.perItem` の分岐を変える
 - [ ] 変更の前の実測

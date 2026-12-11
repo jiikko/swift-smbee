@@ -1,7 +1,7 @@
 # 189 bug: watch の autoReconnect に待ちが無く、reconnect 自身の認証失敗なども回数の上限まで再試行する
 
 起票日: 2026-12-05
-関連: [132](132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [172](done/172-bug-keepalive-task-outlives-dropped-client-session.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [187](done/187-design-library-has-no-always-on-warn-sink-for-swallowed-failures.md), [195](195-chore-error-handling-audit-low-findings-and-rejections.md)
+関連: [132](../132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [172](172-bug-keepalive-task-outlives-dropped-client-session.md), [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [187](187-design-library-has-no-always-on-warn-sink-for-swallowed-failures.md), [195](../195-chore-error-handling-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -39,7 +39,7 @@
 - N 回接続を断る fake の transport と、待ちを記録する sleeper で、待ちが入ること・回数を assert する (実時間は待たない)。backoff を外す変異で赤
 - `reconnect` が `logonFailure` を返す台本で、認証が 1 回しか試されないこと。判定を外す変異で赤
 - 待ちの途中で `close()` を呼び、loop が抜けること
-- サーバの再起動を起こす E2E は今は無い (Tests・bin・.github に restart は 0 件)。[done/046](done/046-ci-real-transport-cancellation-reconnect-and-cleanup-e2e-gap.md) が受け入れ条件に「再起動の後に autoReconnect が overflow を 1 回知らせる」を挙げ、
+- サーバの再起動を起こす E2E は今は無い (Tests・bin・.github に restart は 0 件)。[done/046](046-ci-real-transport-cancellation-reconnect-and-cleanup-e2e-gap.md) が受け入れ条件に「再起動の後に autoReconnect が overflow を 1 回知らせる」を挙げ、
   container の操作か proxy で起こす案を書いている (未実装) ので、E2E を置くならそこから始める。session の挙動が変わるので `make test` → `bin/e2e/container-samba.sh` → `make smoke`
 
 ## 進捗

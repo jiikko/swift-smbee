@@ -1,7 +1,7 @@
 # 253 (bug): 187 の警告 (SMBWarning) が届かない失敗: ローカルの後片付け・transport の層・tree の後片付け
 
 起票日: 2026-12-06
-関連: [187](187-design-library-has-no-always-on-warn-sink-for-swallowed-failures.md), [149](149-bug-linux-replace-item-backup-name-is-fixed-literal.md), [188](188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [189](../189-bug-watch-auto-reconnect-has-no-backoff-and-retries-non-connection-errors.md)
+関連: [187](187-design-library-has-no-always-on-warn-sink-for-swallowed-failures.md), [149](149-bug-linux-replace-item-backup-name-is-fixed-literal.md), [188](188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [189](189-bug-watch-auto-reconnect-has-no-backoff-and-retries-non-connection-errors.md)
 
 ## 概要
 

@@ -46,7 +46,9 @@
 - **再帰の 1 entry ごとの判定の順 (名前の検査・exclude・reparse の skip・include・skipExisting) が download・upload・copy の 3 つで違う**。判定を返す関数 1 つにする (前は「126 で再帰を session の層へ移すとき」を条件にしていたが、126 は本体を移さずに閉じたので、条件は「この 3 つの判定のどれかを次に変えるとき」に替えた。2026-12-12)。exclude に当たる reparse point を skip として報告するかを先に決める
   - 126 は 2026-12-11 に done。再帰の本体は `SMBClientAPI.swift` に残したまま (session の公開 API から呼ぶ形) で閉じたので、この判定の順はまだ 3 つに分かれている (継続)
 - **`\\server\share[\path]` の分解が 4 か所、UNC の組み立てが 2 か所**。134 で DFS の解決を切り出すときに寄せる
-- **リモートの親ディレクトリを順に作って `nameCollision` を無視する処理が、CLI とライブラリにある**。5 行の loop で、寄せても複雑性は下がらないという評価もあった。125 で session の層に同じ操作を置くなら、CLI の側は消える
+- **リモートの親ディレクトリを順に作って `nameCollision` を無視する処理が、CLI とライブラリにある** (監査の時点の記述)。5 行の loop で、寄せても複雑性は下がらないという評価もあった。125 で session の層に同じ操作を置くなら、CLI の側は消える
+  → 2026-12-12 の今: CLI の 2 か所 (`mput`・`put --create-dirs`) は `RemoteParentDirectoryMaker` を共有し、`nameCollision` の後に stat して directory でなければ止める (203)。
+  ライブラリは扱いが分かれる: `createDirectoryIfNeeded` は衝突を無条件に「既にある」と読み、`copyDirectory` は `overwrite` か `skipExisting` のときだけ読む。125 は未完で、session の層の共通の操作はまだ無い
   - 2026-12-12 の現状: CLI の 2 か所 (`mput` と `put --create-dirs`) は 203 (e39d252・6f9dabd) で `RemoteParentDirectoryMaker` (`BatchCommands.swift`) 1 つを呼ぶ形になった。
     ライブラリの側は `createDirectoryIfNeeded` (`SMBClientAPI.swift`) と `copyDirectory` (`SMBSession+Operations.swift`) の 2 つの経路が残る
 
@@ -54,7 +56,9 @@
 
 - **CLI の text の出力と JSON の出力が、同じ値の書式を別々に持つ** (`formatDate` と `dateString`・`formatHex` と `hex`・変更の種別の語)。
   → 2026-12-12: 再提起の条件を満たす入力があった (codex のレビュー)。変更通知の rename の種別が、text (`SMBCLI.swift`) では `renamed-old` / `renamed-new`、`--json` (`SMBCLIOutput.swift`) では `renamedOldName` / `renamedNewName` と出る。
-  JSON の値は `SMBCLIOutputTests` が固定する契約なので、揃えるなら text の側を変える。揃えるか、出力ごとの表記として残して文書に書くかは判断が要る (未決)。日付と hex は食い違っていない。130 の判断 (CLI の出力の型を smbcli へ移すか) で置き場が決まるので、独立の発見にしない。再提起の条件: text と `--json` で同じ値が違って出る入力を示せたとき
+  JSON の値は `SMBCLIOutputTests` が固定する契約なので、揃えるなら text の側を変える。揃えるか、出力ごとの表記として残して文書に書くかは判断が要る (未決)。日付と hex は食い違っていない (同じ ISO8601 の options と同じ format)。
+  130 は done で、型を `SMBee` に残し、`docs/api-stability.md` に互換を「保証しない」と書いた。置き場は決まったので、表記の差はこの issue で独立に決められる。
+  「JSON の値はテストが固定する」は今の期待値の話で、公開の互換の約束ではない (130 の決定)
 - **FILETIME の変換が 2 か所で、`NTLM.currentNTTime` は範囲の検査を持たない**。NTLM の側は今の時刻を変えるだけで、範囲の外にならない。throws にする副作用に見合わない。再提起の条件: NTLM が今の時刻以外を変換するようになったとき
 - **SID の文字列の規則が encode と decode で違う** (authority が 2^32 以上の SID を読んで書き戻すと失敗する)。実際の Windows・Samba でその authority が出るかは未確認で、公開の値型を作るのは今の頻度に対して大きい。再提起の条件: 2^32 以上の authority を返すサーバの実例
 
@@ -81,8 +85,8 @@
 - 140 から継続 (2026-12-09): ライブラリの `uploadDirectory(skipExisting:)` は upload の衝突 (`nameCollision`) だけを skip にする。Samba 4.19 はディレクトリがある名前への FILE_CREATE に `STATUS_FILE_IS_A_DIRECTORY` を返すので、同名のディレクトリでは skip にならず失敗する (mput は 140 で skip にした)。揃えるかは、ライブラリの挙動の変更として決める
 - 141 から継続 (2026-12-09): `mget -r --exclude` がディレクトリを刈らない差 → 解消済み (2026-12-12 に確かめた)。129 で mget も -r と同じ走査を通すようにし (1c8b807・4c6fea2)、
   `appendRemoteBatchGlobEntries` (`BatchCommands.swift`) は再帰の判定より前に各 entry へ `recursiveEntryIsExcluded` を当てる
-- 205 から移した (2026-12-10): `SMBByteReader` に開始位置を受ける init を足し、decode の頭の `Array(bytes.dropFirst(SMB2Header.encodedSize))` (`SMB2Read`・`SMB2QueryDirectory`・change notify など) を写さずに読む形へ置き換える案。
+- 205 から移した (2026-12-10): `SMBByteReader` に開始位置を渡し (init は足さなくてよい。`offset` は既定の値つきの stored property なので、合成の init に `offset:` を渡せる。2026-12-12 に `private(set)` の形を別のファイルから呼んで確かめた)、decode の頭の `Array(bytes.dropFirst(SMB2Header.encodedSize))` (`SMB2Read`・`SMB2QueryDirectory`・change notify など) を写さずに読む形へ置き換える案。
   205 の B の実測 (read_stream で 10% に届かない) で性能の理由は外したので、評価が割れた点 6 (LE 読みの寄せ先) と一緒に、decode の読み方を 1 通りにする目的で決める
 
-- 2026-12-11: 131 は done (L1〜L9 は決着。L8 の残り (DFS の cache のリセットと注入の口・鍵に transport と password を含まない・向き先の allowlist) は利用者の需要が出たときに新しい issue で扱う)。この issue への影響は無い
+- 2026-12-11: 131 は done (L1〜L9 は決着。L8 の残り (DFS の cache のリセットと注入の口・鍵に transport と password を含まない (NT hash の値も含まない: 同じ domain と username で違う NT hash も同じ鍵になる。影響は未確認)・向き先の allowlist) は利用者の需要が出たときに新しい issue で扱う)。この issue への影響は無い
 - 2026-12-12: codex のレビュー (1 周目) の指摘で、text と JSON の rename の表記の差・mget の exclude の解消・CLI の親ディレクトリの処理・UTF-16LE の decoder ごとの扱い・隠しファイルの決着・126 の条件・古い名前 (`withOpenedFile`・`appendRemoteRecursiveBatchGlobEntries`・DFS の `decodeUTF16LE`) を直した

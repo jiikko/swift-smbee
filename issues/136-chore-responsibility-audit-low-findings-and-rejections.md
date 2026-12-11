@@ -27,9 +27,10 @@
 どれもファイルの中の同居で、得るものは探すコストだけ。3 体のうち反証の担当が「今 issue にするのは早い」と判定したものを含む。所在は同日の反証レビュー (opus) が実物と突き合わせた (`InMemoryTransport` が public・`SMB2ReadCodecs.swift` の public のモデル 5 つ・`SMBLocalTransferHelpers.swift` の 4 群・`localFileSize` の写し)。
 
 - **`SMBLocalTransferHelpers.swift` に変更理由の違う 4 群** (chunk の大きさ・進捗の配送・`SMBRecursiveActionReporter`・glob)。条件: 131 の L5 と 129 (glob を 1 つにする) を行うときに、それぞれの群を行き先へ移す。先に動かすと二度手間になる
+  → 2026-12-12 (codex のレビュー): どちらの条件も来た (131 L5 の 87a5375 は chunk の上限の参照を、129 の 1c8b807 は glob の関数を、このファイルで変えた) が、群は移さなかった。条件を群ごとに改める: それぞれの群 (chunk・進捗の配送・reporter・glob) の責務を次に変えるときに、その群を行き先へ移す
 - **`SMBTransport.swift` に `InMemoryTransport` (テスト用の fake。public) が同居**。条件: `InMemoryTransport` を移すか公開をやめるかを決めるとき (130 は CLI 用の 4 型だけを決めて done になり、この型は対象外だった。2026-12-12 に改めた)。そのときに、別のファイルへ移すか・公開をやめるかを決める。consumer が使っているかは未確認
 - **`SMBDebug.swift` に callback を実行する 2 関数 (`runSMBUserSyncCallbackOnPreferredExecutor`・`runSMBUserAsyncCallbackOnPreferredExecutor`) が同居**。呼び出し元は 2 か所 (どちらも `SMBClient.swift`。main が grep で確かめた) で、動かして得るものが小さい。条件: callback の実行の契約を次に変えるとき
-- **`Sources/smbcli/SMBCLI.swift` に転送の検証・資格情報の取得が同居**。条件: 130 の判断の後。`localFileSize` はライブラリの `smbFileSizeValue` と同じ処理の写しなので、130 で型を動かすときに 1 つにする
+- **`Sources/smbcli/SMBCLI.swift` に転送の検証・資格情報の取得が同居**。条件: 130 の判断の後 → 130 は done (2026-12-11。CLI 用の 4 型は `SMBee` に残し、互換を保証しないと書いた。型は動かしていない)。条件を分けて改める (2026-12-12): CLI の中の責務の整理は `SMBCLI.swift` の転送の検証か資格情報の取得を次に変えるとき。`localFileSize` はライブラリの `smbFileSizeValue` と同じ処理の写しなので、どちらかのサイズの変換を次に触るときに 1 つにする
 - **`SMB2ReadCodecs.swift` に CHANGE_NOTIFY・sparse の public のモデル 5 つが残る**。条件: CHANGE_NOTIFY か sparse の公開 API を次に触るとき。ファイルの改名は coverage の床 (`SMB2ReadCodecs.swift=90`) と docs/coverage.md の書き換えを伴い、得るものが名前だけなので行わない
 
 ## 外した候補 (再提起するなら、ここに書いた条件を満たすこと)
@@ -37,6 +38,7 @@
 - **`SMBTransferWindow.swift`・`POSIXSocketTransport.swift`・`SMBee.swift`・`SMB2ReadCodecs.swift` の本体・`SMBClientSession` の lifecycle 全体の分割**: 3 体とも、行数が大きいだけと判定した。
   1 つの状態機械・同じ `connectionLock`・薄い委譲の facade に閉じていて、分けると排他の境界を割るか、複雑性が移るだけになる。
   再提起の条件: 変更理由の違う 2 つの群を、commit の履歴 (どの行が一緒に変わったか) で示せたとき。`SMBClientSession` の lifecycle は、125 で操作が抜けた後に見直す
+  → 2026-12-12 (codex のレビュー): `SMB2ReadCodecs.swift` は再提起の条件を満たしたと見える。別の理由の commit が別の領域を変えている (90d58b9 allocated range の結合・383d85a FILETIME の境界・2fe9678 QUERY_INFO と CHANGE_NOTIFY の出力の長さ)。分けるかは、領域ごとの境界と分けた効果 (探す範囲・参照の範囲が局所に閉じるか) を見てから決める (未判断)
 - **既に issue がある項目**: `SMBSession` の状態の分割 (121・done/119)、`SMBClient.swift` の分割 (done/102)、125〜131。重なる分は出し直さず、差分だけを 133 (L7)・134 (L8)・上の記録 (130) に取り込んだ
 
 ## 評価が割れた点
@@ -53,4 +55,4 @@
 ## 進捗
 
 - [ ] 着手する条件が来た項目から、それぞれの issue で扱う (この issue は記録)
-- 2026-12-11: 131 は done (L1〜L9 は決着。L8 の残り (DFS の cache のリセットと注入の口・向き先の allowlist) は利用者の需要が出たときに新しい issue で扱う)。この issue への影響は無い
+- 2026-12-11: 131 は done (L1〜L9 は決着。L8 の残り (DFS の cache のリセットと注入の口・向き先の allowlist) は利用者の需要が出たときに新しい issue で扱う)。この issue への影響: `SMBLocalTransferHelpers.swift` の条件の 131 L5 は来たが群は移さなかった (上の記録の項。2026-12-12 に「影響は無い」から直した)

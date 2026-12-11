@@ -70,4 +70,4 @@ L4 (capability の嘘)・L7 (投機的な抽象) の発見は 0 件。L1 (依存
   139 は案 B を採らずに done になったので、L5 の typed throws の項の条件 (採らないと決めたら理由を書く) が満たされた。残りの 3 項 (`InMemoryTransport` 136・`pipeTransceive` 146・header の offset) は条件待ち
 - 2026-12-12 (codex のレビュー。luna-max・read-only・155 と 151 を 1 本): この issue の分は指摘 P2 1 件 (`InMemoryTransport` の条件。上で直した)。ほかは反証できなかった
   - 要確認のまま: `pipeTransceive` の「3 つ目の RPC」は、高位のメソッド (`listShares`・`lookupSIDs` の 2 つ) で数える。呼び出しの数 (4) では数えない。`patchMessageId` は前からある経路で、条件の「header を組み直す経路を足す」はまだ来ていない。
-    `makeTransport` は共有の `TransportRequirements.md` に要件があり、`SMBClient.connect` の引数の doc には無い。127 の作業で引数の doc に足す条件のまま
+    `makeTransport` は共有の `TransportRequirements.md` に要件があり、`SMBClient.connect` の引数の doc には無い。引数の doc に足す条件は、上の記録の項で「公開の入口の doc を次に直すとき」に改めた (127 は done。36facaf は `TransportRequirements.md` を直しただけ)

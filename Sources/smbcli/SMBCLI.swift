@@ -336,7 +336,19 @@ struct Watch: AsyncParsableCommand, SMBCLIStopsOnInterrupt {
             fflush(nil)
         }
         let task = Task {
-            if reconnect {
+            try await transport.withOperationDeadline {
+                guard reconnect else {
+                    try await SMBee.withChangeNotifications(
+                        host: endpoint.host,
+                        port: endpoint.port,
+                        credential: credential,
+                        share: endpoint.share,
+                        path: endpoint.path,
+                        watchTree: recursive,
+                        timeout: transport.duration
+                    ) { event in try emit(event) }
+                    return
+                }
                 // Reconnect/resubscribe requires the persistent session that carries the
                 // connection parameters; the one-shot facade cannot rebuild a dropped link.
                 let session = try await SMBee.connect(
@@ -357,18 +369,6 @@ struct Watch: AsyncParsableCommand, SMBCLIStopsOnInterrupt {
                     await session.close()
                     throw error
                 }
-                return
-            }
-            try await transport.withOperationDeadline {
-                try await SMBee.withChangeNotifications(
-                    host: endpoint.host,
-                    port: endpoint.port,
-                    credential: credential,
-                    share: endpoint.share,
-                    path: endpoint.path,
-                    watchTree: recursive,
-                    timeout: transport.duration
-                ) { event in try emit(event) }
             }
         }
         defer { task.cancel() }

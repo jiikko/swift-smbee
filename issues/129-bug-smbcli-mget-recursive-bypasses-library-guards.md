@@ -40,7 +40,7 @@ include / exclude の照合も別の実装で、`smbcli get -r` (`SMBee.download
 ## 記録の監査から移したもの (2026-12-10)
 
 [163](done/163-chore-entry-parity-audit-low-findings-and-rejections.md) の entry-parity 監査の記録のうち、`mget`・`mput` をライブラリの再帰へ寄せる作業で閉じるもの:
-- (help は 2026-12-11 に直した: 「get -r, put -r and cp -r だけが読み、ほかは無視する」。`watch --reconnect` の上限は残り) `--per-file-timeout` は全部のサブコマンドが受け付ける (`TransportOptions`) が、読むのは `get -r`・`put -r`・`cp -r` だけ。`watch --reconnect` の枝は
+- (2026-12-11 に決着: help を「get -r, put -r and cp -r だけが読み、ほかは無視する」に直し、`watch --reconnect` も `withOperationDeadline` の中で動くようにした。進捗の最後の項) `--per-file-timeout` は全部のサブコマンドが受け付ける (`TransportOptions`) が、読むのは `get -r`・`put -r`・`cp -r` だけ。`watch --reconnect` の枝は
   `withOperationDeadline` を通らず、`--operation-timeout` も `TransportOptions.validate()` も効かない。上限を当てるか、help の文を直す
 - (2026-12-11 に決着: ユーザー決定「別名を足す」。`mget`・`mput` に `get -r`・`put -r` と同じ名前の `--skip-existing` を足し、`--no-overwrite` はその別名として飛ばす動きのまま残した。
   help に「get / put の --no-overwrite と違い、失敗せずに飛ばす」と書いた。`SMBCLIBatchTests.testMGetAndMPutTakeSkipExistingAndTheOlderNoOverwrite`。別名を外す変異で赤)
@@ -89,5 +89,9 @@ include / exclude の照合も別の実装で、`smbcli get -r` (`SMBee.download
     記録 (直していない): 再帰しない `mget` (`BatchCommands.swift` の非再帰の枝) は直下の reparse のファイルを今も落とすので、`mget '*.txt'` と `mget -r '*.txt'` で同じファイルの扱いが違う。
     `mget -r` の skip は何も表示しない。README・docs/coverage.md は「再帰の download は reparse を飛ばす」とだけ書き、mget には触れていない。照合を 1 つにするときに揃える
   - 対応方針 4: 呼び出し元の無い endpoint 版の `appendRemoteRecursiveBatchGlobEntries` と `remoteDirectoryEntries(endpoint:)` を消した (compiler が通ることで呼び出し元が無いと確かめた)
+- [x] `watch --reconnect` も `--operation-timeout` で終わる (2026-12-11): `Watch.run` の 2 つの枝を両方 `transport.withOperationDeadline` の中に入れた
+  (前は `--reconnect` の枝だけが期限を通らず、`TransportOptions.validate()` も効かなかった)。テスト `SMBCLIWatchTests` (loopback のサーバ。CHANGE_NOTIFY に答えず、
+  CANCEL に STATUS_CANCELLED で答える): `--reconnect` の有無の両方で、期限が切れると `SMBTransportError.timedOut` で終わる。
+  変異: 前の `Watch.run` に戻す → `--reconnect` のテストが 30 秒の安全網で赤 (付けない方は緑のまま)
 - 247 から継続 (2026-12-07): 2 つの glob の照合 (`globMatches`・`smbGlobMatches`。どちらも `fnmatch(pattern, name, 0)`) を 1 つに寄せるときに、大小と NFC / NFD の扱いを決めて文書に書く。非 ASCII の名前の表のテストを先に書く。`FNM_CASEFOLD` を足すだけでは、OS の差と正規化の差が残る。
 - 137 から継続 (2026-12-09): ローカルへ書く側の衝突は、`mget -r` とライブラリの `get -r` の両方にある。APFS では NFC と NFD・大小だけが違う 2 つのリモート名が同じファイルに写り、`--no-overwrite` を通り抜けうる。macOS の `:` も同じ問題を起こしうる (どれも未確認)。保存先の途中のパスにある symlink も辿る (`out/child -> /elsewhere` なら `/elsewhere/nested.txt` に書く)。2 つの経路を 1 つに寄せるときに、扱いを一緒に決める。`--progress` の行は `\` 区切りの相対パスのまま出る (表示の問題だけ)

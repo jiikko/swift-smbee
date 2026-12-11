@@ -1,7 +1,7 @@
 # 128 api: 操作の全体の期限 (operationTimeout) を当てる層が操作ごとに違い、SMBClient の 6 操作には無い
 
 起票日: 2026-12-04
-関連: [../docs/api-stability.md](../docs/api-stability.md), [125-refactor-operation-bodies-copied-across-three-entry-layers.md](125-refactor-operation-bodies-copied-across-three-entry-layers.md)
+関連: [../docs/api-stability.md](../../docs/api-stability.md), [125-refactor-operation-bodies-copied-across-three-entry-layers.md](../125-refactor-operation-bodies-copied-across-three-entry-layers.md)
 
 ## 概要
 

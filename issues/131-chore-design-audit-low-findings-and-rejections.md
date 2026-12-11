@@ -1,7 +1,7 @@
 # 131 chore: design 監査 (2026-12-04) の low の発見と、外した候補の記録
 
 起票日: 2026-12-04
-関連: [123](done/123-bug-one-shot-list-retry-duplicates-entries.md), [124](done/124-bug-one-shot-api-has-no-request-timeout.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [126](126-perf-library-recursive-transfer-reconnects-per-file.md), [127](127-refactor-default-transport-factory-copied-28-places.md), [128](128-api-operation-timeout-missing-on-smbclient-upload-copy-delete.md), [129](129-bug-smbcli-mget-recursive-bypasses-library-guards.md), [130](done/130-design-cli-only-types-in-library-public-api.md), [121](121-refactor-smbsession-state-collaborators.md)
+関連: [123](done/123-bug-one-shot-list-retry-duplicates-entries.md), [124](done/124-bug-one-shot-api-has-no-request-timeout.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [126](126-perf-library-recursive-transfer-reconnects-per-file.md), [127](127-refactor-default-transport-factory-copied-28-places.md), [128](done/128-api-operation-timeout-missing-on-smbclient-upload-copy-delete.md), [129](129-bug-smbcli-mget-recursive-bypasses-library-guards.md), [130](done/130-design-cli-only-types-in-library-public-api.md), [121](121-refactor-smbsession-state-collaborators.md)
 
 ## 概要
 
@@ -19,7 +19,7 @@
 | high: 操作の本体が 3 つの入口に写されている | 125 |
 | medium: 再帰の転送がファイルごとに接続し直す | 126 |
 | medium: transport を作る式が 28 か所 | 127 |
-| medium: SMBClient の 3 操作に operationTimeout が無い | 128 (数え直して 6 操作に広げた) |
+| medium: SMBClient の 3 操作に operationTimeout が無い | 128 (数え直して 6 操作に広げた。2026-12-11 に解消して done) |
 | medium: mget -r が別実装 | 129 |
 | medium: withSession の再試行の方針を固定するテストが無い | 123 の対応方針 4 に入れた |
 | medium: 診断の設定の読み手が散り、握り潰した失敗が stderr にしか出ない | 下の「保留」 |

@@ -1,7 +1,7 @@
 # 178 bug: server-side copy が上限つきの INVALID_PARAMETER に進捗の確認なしで再試行を続ける
 
 起票日: 2026-12-05
-関連: [124](124-bug-one-shot-api-has-no-request-timeout.md), [128](../128-api-operation-timeout-missing-on-smbclient-upload-copy-delete.md), [181](181-chore-broken-code-audit-low-findings-and-rejections.md)
+関連: [124](124-bug-one-shot-api-has-no-request-timeout.md), [128](128-api-operation-timeout-missing-on-smbclient-upload-copy-delete.md), [181](181-chore-broken-code-audit-low-findings-and-rejections.md)
 
 ## 概要
 

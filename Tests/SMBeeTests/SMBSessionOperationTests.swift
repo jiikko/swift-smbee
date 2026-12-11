@@ -156,6 +156,89 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertFalse(transport.sentCommands.contains(SMB2Commands.write))
     }
 
+    func testAQueuedReadTransferStopsWhenItsTreeIdNamesALaterTreeBeforeItIsSent() async throws {
+        let transport = SMBContinuationWatchTransport()
+        let session = SMBSession(host: "server", port: 445, credential: .anonymous, transport: transport, initialCredits: 1)
+        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        let treeId: UInt32 = 0x00a
+        _ = await session.ensureTreeIdentity(treeId: treeId)
+        let client = SMBClientSession(session: session, treeId: treeId)
+        let reassignments = LockedCounter()
+        await session.setSenderPrecommitAdmissionHookForTesting { command in
+            guard command == SMB2Commands.read else { return }
+            reassignments.increment()
+            if reassignments.value == 1 { _ = await session.reassignTreeIdForTesting(treeId) }
+        }
+
+        let transfer = Task { try await client.read(path: "a", knownSize: 1) }
+        try await smbIssue102AwaitWithTimeout("CREATE reaches the transport") {
+            try await transport.waitForCommand(SMB2Commands.create)
+        }
+        try transport.completeCreate(credits: 3)
+        do {
+            _ = try await smbIssue102AwaitWithTimeout("the read returns") { try await transfer.value }
+            XCTFail("a queued READ went out after its TreeId named a later tree")
+        } catch SMBError.treeUnavailable(treeId: treeId, operation: "READ") {
+        }
+        XCTAssertEqual(reassignments.value, 1)
+        XCTAssertFalse(transport.sentCommands.contains(SMB2Commands.read))
+    }
+
+    func testAOneShotReadThatWaitedForCreditStopsWhenItsTreeIdNamesALaterTree() async throws {
+        let transport = SMBContinuationWatchTransport()
+        let session = SMBSession(host: "server", port: 445, credential: .anonymous, transport: transport, initialCredits: 0)
+        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        let treeId: UInt32 = 0x00a
+        _ = await session.ensureTreeIdentity(treeId: treeId)
+        let reassignments = LockedCounter()
+        await session.setCreditReservationAcquiredHookForTesting { _ in
+            reassignments.increment()
+            if reassignments.value == 1 { _ = await session.reassignTreeIdForTesting(treeId) }
+        }
+
+        let fileId = hexBytes("00112233445566778899aabbccddeeff")
+        let read = Task {
+            try await session.readChunkReportingRequestedLength(treeId: treeId, fileId: fileId, offset: 0, length: 1)
+        }
+        try await smbIssue102AwaitWithTimeout("the READ waits for credit") {
+            while await session.creditWaiterCountForTesting() == 0 { await Task.yield() }
+        }
+        await session.refundCreditsForTesting(1)
+        do {
+            _ = try await smbIssue102AwaitWithTimeout("the read returns") { try await read.value }
+            XCTFail("a READ accepted for one tree went out after its TreeId named a later tree")
+        } catch SMBError.treeUnavailable(treeId: treeId, operation: "READ") {
+        }
+        XCTAssertEqual(reassignments.value, 1)
+        XCTAssertFalse(transport.sentCommands.contains(SMB2Commands.read))
+    }
+
+    func testACreateThatWaitedForCreditStopsWhenItsTreeIdNamesALaterTree() async throws {
+        let transport = SMBContinuationWatchTransport()
+        let session = SMBSession(host: "server", port: 445, credential: .anonymous, transport: transport, initialCredits: 0)
+        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        let treeId: UInt32 = 0x00a
+        _ = await session.ensureTreeIdentity(treeId: treeId)
+        let reassignments = LockedCounter()
+        await session.setCreditReservationAcquiredHookForTesting { _ in
+            reassignments.increment()
+            if reassignments.value == 1 { _ = await session.reassignTreeIdForTesting(treeId) }
+        }
+
+        let stat = Task { try await session.stat(treeId: treeId, path: "a") }
+        try await smbIssue102AwaitWithTimeout("the CREATE waits for credit") {
+            while await session.creditWaiterCountForTesting() == 0 { await Task.yield() }
+        }
+        await session.refundCreditsForTesting(1)
+        do {
+            _ = try await smbIssue102AwaitWithTimeout("the stat returns") { try await stat.value }
+            XCTFail("a CREATE accepted for one tree went out after its TreeId named a later tree")
+        } catch SMBError.treeUnavailable(treeId: treeId, operation: "CREATE response") {
+        }
+        XCTAssertEqual(reassignments.value, 1)
+        XCTAssertFalse(transport.sentCommands.contains(SMB2Commands.create))
+    }
+
     func testProductionSessionAdmitsRequestsOnTheTreeThatTreeConnectReturned() async throws {
         let fileId = hexBytes("00112233445566778899aabbccddeeff")
         let transport = InMemoryTransport(inbound: try framed([

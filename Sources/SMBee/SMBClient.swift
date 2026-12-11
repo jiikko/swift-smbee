@@ -3627,7 +3627,8 @@ actor SMBSession {
             command: requestHeader.command,
             operation: treeOperation,
             owner: requestIdentity,
-            cleanupTreeIdentity: cleanupTreeIdentity
+            cleanupTreeIdentity: cleanupTreeIdentity,
+            admittedTreeIdentity: creditReservation?.treeIdentity
         )
         try validateFileIdAdmission(
             packet: packet,
@@ -4424,6 +4425,7 @@ actor SMBSession {
                     operation: admissionOperation,
                     owner: item.identity,
                     cleanupTreeIdentity: item.cleanupTreeIdentity,
+                    admittedTreeIdentity: activeRecord.treeIdentity,
                     typedTransferRefusal: isTransferAdmission
                 )
                 try validateFileIdAdmission(
@@ -5554,11 +5556,22 @@ actor SMBSession {
         operation: String,
         owner: SMBRequestIdentity,
         cleanupTreeIdentity: SMBTreeIdentity?,
+        admittedTreeIdentity: SMBTreeIdentity? = nil,
         typedTransferRefusal: Bool = false
     ) throws {
         guard Self.commandAddressesATree(command) else { return }
         guard let currentIdentity = connectedTreeIdentity(treeId: treeId) else {
             throw SMBError.treeUnavailable(treeId: treeId, operation: operation)
+        }
+        // A request accepted for one tree is refused once its TreeId names a later tree (issue 153): the wait for
+        // credit and the send queue both sit between acceptance and this check.
+        func refusal(of tree: SMBTreeIdentity) -> any Error {
+            let callerError = SMBError.treeUnavailable(treeId: treeId, operation: operation)
+            guard typedTransferRefusal else { return callerError }
+            return SMBTransferAdmissionRefusal(scope: .tree(tree), operation: operation, callerError: callerError)
+        }
+        if let admittedTreeIdentity, admittedTreeIdentity != currentIdentity {
+            throw refusal(of: admittedTreeIdentity)
         }
         if let cleanupTreeIdentity {
             guard cleanupTreeIdentity.treeId == treeId,
@@ -5571,15 +5584,7 @@ actor SMBSession {
             return
         }
         if case .some = retirementLedger.treeLifecycle[currentIdentity] {
-            let callerError = SMBError.treeUnavailable(treeId: treeId, operation: operation)
-            if typedTransferRefusal {
-                throw SMBTransferAdmissionRefusal(
-                    scope: .tree(currentIdentity),
-                    operation: operation,
-                    callerError: callerError
-                )
-            }
-            throw callerError
+            throw refusal(of: currentIdentity)
         }
     }
 

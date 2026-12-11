@@ -73,7 +73,7 @@
     - `.beginPreparing` に比較を戻す → 赤 (チャンクの間のテストが待ち続ける)
   - 緑のまま (どのテストも単独では守らない): `reserveTransferCredit` の頭の比較を外す変異。外しても送る直前の比較が止める
   - 検証: Linux 1289 本 失敗 0、E2E smb302 29 本・smb311 29 本 失敗 0、make lint 0 件、macOS の debug と release の build 通過
-- [ ] 反証レビュー (opus、2 周) が出した、この変更の外に前からある穴 (未対応):
+- [x] 反証レビュー (opus、2 周) が出した、この変更の外に前からある穴 (2026-12-11 に 1 つ目と 2 つ目を塞いだ。3 つ目は下の記録):
   - 送信ループ (post-auth の sender loop) の受付は `validateTreeAdmission(treeId:)` で TreeId の今の identity だけを見て、
     要求の記録の `treeIdentity` と比べない。転送が enqueue した後、送られる前に TREE_CONNECT が同じ TreeId を登録し直すと、
     要求は後の tree へ出る
@@ -82,6 +82,20 @@
   - 転送が止まった後の CLOSE (`SMBSession.close(treeId:fileId:)`) は TreeId だけで tree を指す。替わった後は、前の tree の FileId を後の tree へ送る
     (上の 3 本のテストも、この CLOSE を待って応答している)
   - どれも、サーバが同じ session で使用中の TreeId を返すときだけ起きる。reconnect は新しい `SMBSession` を作るので起きない (反証レビューで確かめた)
+  - 塞いだ形 (commit「fix: 受け付けた後に TreeId が後の tree を指した要求を送らない (issue 153)」): `validateTreeAdmission` に `admittedTreeIdentity` を足し、
+    今の identity と違えば `treeUnavailable` (転送は `SMBTransferAdmissionRefusal(scope: .tree(admittedTreeIdentity))`) で断る。渡すのは 2 か所
+    - `demuxedWireTransaction` の入口で `creditReservation?.treeIdentity` (1 回きりの READ・WRITE が credit を待つ前に控えた identity。2 つ目の穴)
+    - 送信ループの MID を割り当てる前の受付で `activeRecord.treeIdentity` (入口で記録した identity。1 つ目の穴。固定の長さの要求が credit を待つ窓もここで止まる)
+    - enqueue の経路 (credit を取った直後) にも渡す形を試したが、送信ループの比較と同じ窓を二重に見るだけで、片方を外してもテストが緑のままだったので外した
+  - テスト (`SMBSessionOperationTests`): `testAQueuedReadTransferStopsWhenItsTreeIdNamesALaterTreeBeforeItIsSent` (送信ループの hook で替える)・
+    `testAOneShotReadThatWaitedForCreditStopsWhenItsTreeIdNamesALaterTree`・`testACreateThatWaitedForCreditStopsWhenItsTreeIdNamesALaterTree`
+  - 変異で赤: 入口の比較を外す → 1 回きりの read が赤 / 送信ループの比較を外す → CREATE と転送の 2 本が赤 / 転送の refusal の scope を `.tree(currentIdentity)` にする → 転送のテストが待ち続けて赤
+  - 検証: Linux の全体のテスト 1301 本 失敗 0、make lint 0 件、macOS の debug と release の build 通過
+  - 反証レビュー (opus、2026-12-11): P1 なし。P2 (転送が送信ループで断られる経路にテストが無く、scope の取り違えが緑のまま通る) → 上の転送のテストを足した。
+    P3 (記録): 規格に沿わないサーバが、前の tree が繋がったまま同じ TreeId を返すと、前の tree に並んでいた要求は今は `treeUnavailable` になる (前は送っていた)。MS-SMB2 は tree connect ごとに新しい TreeId を返す
+  - 3 つ目の穴 (転送が止まった後の CLOSE) は直していない: 直すには、開いたときの identity を CLOSE まで運ぶ必要があり、`SMBOpenedHandle` と CLOSE を出す 19 か所 (`bestEffortClose`・`closeCreatedHandle`) を変える。
+    ただし、CLOSE の要求も送信ループの受付を通るので、TreeId が替わった後に入口へ来た CLOSE は後の tree の identity で記録されて送られるが、入口の前に記録された CLOSE は断られる (`.abandonUnsent`)。
+    再開の trigger: 同じ session で TreeId を使い回すサーバを観測したとき、または `SMBOpenedHandle` に tree の identity を持たせる別の作業が来たとき
 - [x] 152 と同じ作業で入れる → 152 だけを入れ、153 は試して戻した (2026-12-10。下の「試したこと」)。152 の facade の登録の修正で、152 と重なったときの経路は閉じた。2026-12-11 に上の形で入れた。152 は 2026-12-11 に done
 
 ## 試したこと (2026-12-10。入れずに戻した)

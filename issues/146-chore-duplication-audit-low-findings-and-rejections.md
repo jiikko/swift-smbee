@@ -30,17 +30,18 @@
 
 所在は監査のエージェントの報告のまま (main は読んでいない)。反証レビューが実在を確かめたのは、転送の停止の優先度の 2 関数 (本体が完全に同じ)・NTLM の 3 関数・`SMBFileIdLedgerKey.init` の precondition・fault PDU の枝・text と JSON の書式の関数。`SMBProbe.probe` の受信の写し・FileId の guard の 13 か所・(Offset, Length) の検査の 7 か所・UNC の分解の 4 か所は数え直していない。
 
-- **UTF-16LE の decode が 4〜5 通りで、奇数の長さの扱いが違う。encode も 3 か所** (監査の時点: `SMB2ReadCodecs.swift` の `decodeUTF16LE` / `utf16LEString`・`SMB2DfsReferral.swift` の `decodeUTF16LE`・`DCERPC.swift` の `String(decoding:as: UTF16.self)` 2 か所。encode は `NTLM.utf16le` を DFS referral も使う)。
-  → 2026-12-12 の現状 (codex のレビューの読み): DFS は自前の decoder を持たず、共通の `decodeUTF16LE` を呼ぶ (ffbac71 で単位の取り出しを `decodeUTF16LE` と `decodeUTF16LEName` で共有した)。
+- **UTF-16LE の decode が 4〜5 通りで、奇数の長さの扱いが違う。encode も 3 か所** (監査の時点: `SMB2ReadCodecs.swift` の `decodeUTF16LE` / `utf16LEString`・`DCERPC.swift` の `String(decoding:as: UTF16.self)` 2 か所。encode は `NTLM.utf16le` を DFS referral も使う)。
+  → 2026-12-12 (codex のレビュー): DFS は監査の時点 (7097b9b の木) から自前の decoder を持たず、`decodeReferralString` が共通の `decodeUTF16LE` を呼んでいた (前に「監査の時点の DFS の decoder」と書いたのは誤り)。
+  ffbac71 は `SMB2ReadCodecs.swift` の中で、単位の取り出しを `decodeUTF16LE` と `decodeUTF16LEName` で共有した。
   奇数の長さで末尾の 1 byte を知らせずに捨てるのは readlink の `decodePathBuffer` (長さを検査せずに共通の decoder へ渡す)。DFS の `decodeReferralString` は 2 byte ずつ終端を探して切り、DCE/RPC は count × 2 byte で読み RPC_UNICODE_STRING の長さに偶数を求める。
-  寄せるなら、encode をまとめる commit (挙動を変えない) と、奇数の長さの扱いを変える commit を分ける。扱いは決まっていない (下の「評価が割れた点」)。条件: 文字列の codec を次に触るとき。QUERY_DIRECTORY は hot path なので Performance の gate を見る
+  寄せるなら、encode をまとめる commit (挙動を変えない) と、奇数の長さの扱いを変える commit を分ける。扱いは名前だけ決まった (下の「評価が割れた点」2)。条件: 文字列の codec を次に触るとき (2026-12-12: ffbac71・38699a8 で来たが、この項は扱わなかった。今から着手できる)。QUERY_DIRECTORY は hot path なので Performance の gate を見る
 - **`isReadTransferStopTerminalPriority` と `isTransferStopTerminalPriority` の本体が同じ** (`SMBClient.swift`)。片方だけ優先度を変える退行は compiler が止めない。`SMBTransferStopReason` の property 1 つにできる (挙動を変えない単独の commit)。read と write で分ける意図があるかを先に確かめる。条件: 転送の停止の理由を次に触るとき
 - **NTLM の TargetInfo の AV_PAIR を歩く処理が 3 つあり、timestamp (AvId=7) の判定と範囲外の扱いが違う** (`NTLM.swift` の `targetInfoContainsTimestamp`・`serverTimestamp`・`makeMICCompatibleTargetInfo`)。壊れた入力でしか差が出ない見積もり。
   1 回だけ読む型に寄せる前に、壊れた TargetInfo を断るか timestamp なしとして扱うかを決める (決めずに寄せると、実機の macOS か Samba のどちらかで認証が落ちるおそれ)。条件: NTLM を次に触るとき。smoke E2E が要る
-- **`SMBProbe.probe` が、`withSession` の「接続断は 1 回だけやり直す」と frame の受信の写しを持つ** (`SMBProbe.swift`)。127 と同じ commit で扱う。frame の受信を寄せるなら、reader が frame ごとに actor をまたがない不変条件を守る形にする
+- **`SMBProbe.probe` が、`withSession` の「接続断は 1 回だけやり直す」と frame の受信の写しを持つ** (`SMBProbe.swift`)。条件は「127 と同じ commit」だったが、127 (d6e507a) は transport の factory の共有だけで done になり、retry と frame の受信の写しは残った (2026-12-12)。今から着手できる。frame の受信を寄せるなら、reader が frame ごとに actor をまたがない不変条件を守る形にする
 - **READ の応答の受け入れの規則が、codec の 2 関数と `SMBSession` の 4 経路に写されている**。parser を 2 つに分けたのは done/102 の M2 で性能のために決めた。codec の 2 関数の統合は先にやってよい (Performance の gate)。engine の 4 経路は 121 の着手の条件まで待つ
-- **応答の (Offset, Length) が message に収まるかの検査が 7 か所に別々の書き方である** (SESSION_SETUP・QUERY_INFO・READ・IOCTL・QUERY_DIRECTORY・CHANGE_NOTIFY)。寄せて下限を足すのは受ける応答を狭める変更なので、先に smoke の 3 profile で実サーバの offset を確かめる。条件: 応答の codec に 8 つ目を足すとき
-- **DCE/RPC の fragment を歩く関数が 2 つあり、fault PDU の枝に本番から届かない** (`DCERPC.swift` の `validateResponseFragments`・`decodeResponseStub`)。利用者は status の無い error を受ける (`validateResponseFragments` が response 以外を先に断る。反証レビューが確かめた)。138 の作業のときに、fault PDU を `pipeTransceive` に通すテストで確かめる
+- **応答の (Offset, Length) が message に収まるかの検査が 7 か所に別々の書き方である** (SESSION_SETUP・QUERY_INFO・READ・IOCTL・QUERY_DIRECTORY・CHANGE_NOTIFY)。寄せて下限を足すのは受ける応答を狭める変更なので、先に smoke の 3 profile で実サーバの offset を確かめる。条件: 応答の codec に 8 つ目を足すとき → 2026-12-12 (codex のレビュー): 監査の前 (5f9fb32) から `SMB2ValidateNegotiateInfo.decodeResponse` にも同じ検査があり、もう 8 か所だった。条件は来ている (実サーバの offset を先に確かめる段は残る)
+- **DCE/RPC の fragment を歩く関数が 2 つあり、fault PDU の枝に本番から届かない** (`DCERPC.swift` の `validateResponseFragments`・`decodeResponseStub`)。利用者は status の無い error を受ける (`validateResponseFragments` が response 以外を先に断る。反証レビューが確かめた)。fault PDU を `pipeTransceive` に通すテストで確かめる (条件の「138 の作業のとき」は、138 が done になり過ぎた。195 の 8e7c323 も `pipeTransceive` を変えたが扱わなかった。2026-12-12: 今から着手できる)
 - **FileId が 16 byte であることの guard が 13 か所、`SMBFileIdLedgerKey.init` は precondition** 。今は食い違っていない。16 byte の値型は差分が大きいので、121 の候補 3 か 125 のときに一緒に行う
 - **named pipe の RPC を始める手順が `listShares` と `lookupSIDs` に写されている** (`SMBSession+Operations.swift`)。条件: 3 つ目の RPC を足すとき (`SMBSession+Operations.swift` の `withOpenedHandle` の形と揃える)
 - **再帰の 1 entry ごとの判定の順 (名前の検査・exclude・reparse の skip・include・skipExisting) が download・upload・copy の 3 つで違う**。判定を返す関数 1 つにする (前は「126 で再帰を session の層へ移すとき」を条件にしていたが、126 は本体を移さずに閉じたので、条件は「この 3 つの判定のどれかを次に変えるとき」に替えた。2026-12-12)。exclude に当たる reparse point を skip として報告するかを先に決める
@@ -66,7 +67,8 @@
 
 1. **LE 読みの写しの重さ**: high (trap がある) / low (写しは食い違わない。全部の置き換えは大きい)。138 は trap の 1 件を必須、置き換えは prefix の表のテストで落ちた decoder だけにした
 2. **UTF-16LE の奇数の長さ**: throw に揃える (MS-SMB2 の FileNameLength は偶数。名前が欠けたまま再帰の削除などに渡るより安全) / entry を飛ばして warn を出す (古い NAS が奇数を返すかは未確認。throw にすると、今読める列挙が失敗する)。未決
-   → 2026-12-11 (195 記録 9): QUERY_DIRECTORY と CHANGE_NOTIFY の名前 (`decodeUTF16LEName`) は、奇数の長さを「飛ばして warn」にした。readlink の target は今までどおり最後の byte を落とす。DFS と DCE/RPC は 2 byte の単位で読むので落とす byte は無い (上の記録だけの UTF-16LE の項。2026-12-12 に直した。前は 3 つとも落とすと書いていた)
+   → 2026-12-11 (195 記録 9): QUERY_DIRECTORY と CHANGE_NOTIFY の名前 (`decodeUTF16LEName`) は、奇数の長さの entry を codec が外して名前を報告する。呼び出し側の結果は分かれる: QUERY_DIRECTORY は一覧から外して warn を出し (再帰では呼び出し側が directory の失敗として記録する)、
+   CHANGE_NOTIFY は一部の変更だけを返さず、warn を出して `.overflow` を返す (`SMBClient.changeNotify`)。readlink の target は今までどおり最後の byte を落とす。DFS と DCE/RPC は 2 byte の単位で読むので落とす byte は無い (上の記録だけの UTF-16LE の項。2026-12-12 に直した。前は 3 つとも落とすと書いていた)
 3. **接続断の分類**: 分類を 1 つ置く / 境界で `SMBError` に揃える。139 に 2 案として書いた
 4. **隠しファイル**: ライブラリに揃える / CLI に揃える / 差を残して文書に書く。→ 決着: 141 のユーザー決定 (2026-12-06) で `mput -r` も隠しファイルを送る (84eb860)
 5. **text と JSON の書式・FILETIME・SID を数えるか**: 外した (上の節)

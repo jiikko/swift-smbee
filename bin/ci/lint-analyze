@@ -92,6 +92,12 @@ if [ -z "$included" ]; then
   echo "lint-analyze: no included in .swiftlint.yml" >&2
   exit 1
 fi
+# 明示したパスには設定の excluded が効かない (--force-exclude を付けない限り)。この一覧は excluded を読まないので、足されたら止める。
+# excluded を使うなら、ここでパターンを一覧に当ててから外す。
+if grep -q '^excluded:' "${SMBEE_SWIFTLINT_CONFIG:-.swiftlint.yml}"; then
+  echo "lint-analyze: top-level excluded in .swiftlint.yml is not applied to the file list; apply it here first" >&2
+  exit 1
+fi
 files=()
 while IFS= read -r file; do
   files+=("$file")

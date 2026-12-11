@@ -80,5 +80,9 @@ check "a new analyzer rule joins the matrix unsplit" \
   "$(SMBEE_SWIFTLINT_CONFIG="$config" bin/ci/analyzer-rules --matrix | grep -o '"capture_variable","shard":"[^"]*"')" \
   '"capture_variable","shard":"1/1"'
 
+# トップレベルの excluded は一覧に効かないので、足されたら断る。
+printf 'excluded:\n  - Sources/SMBee/SMBClient.swift\n' | cat .swiftlint.yml - > "$config"
+SMBEE_SWIFTLINT_CONFIG="$config" rejects "a config with top-level excluded"
+
 echo "test-lint-analyze-shards: $checks checks, $failures failed"
 [ "$failures" -eq 0 ]

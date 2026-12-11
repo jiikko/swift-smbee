@@ -114,7 +114,9 @@ false-green 監査 (forge Minimum+。2026-12-05。調査 3 体 + 相互の反証
     再提起の条件: 643c50b のほかに、Sources を変えた commit の run が skip して成功したとき (run の ID と job の summary の「Regression gate skipped.」を添える)
 - [x] 記録 2 (2026-12-11): pre-push は git の失敗を「判定できない」として push を止め (`SMBEE_SKIP_E2E_GATE=1` を案内)、`--no-renames` で移すだけの commit も拾い、
   `Sources/SMBee` を変えた ref を全部確かめる。`bin/ci/test-e2e-launchers` に 5 本。変異: 前の pre-push に戻す → 移す・diff できない・2 つ目の ref の 3 本が赤
-- [ ] 記録 3 は未着手
+- [x] 記録 3 (2026-12-11): stress の step は各回の出力を `$RUNNER_TEMP` のログに落としてから表示し、`bin/ci/require-xctest-executed <log> 100` で `Executed N tests` の最大値が 100 以上かを見る
+  (今は 103。run 47589738388)。テストは `bin/ci/test-e2e-launchers` の test_xctest_executed_counts。変異: 下限の比較を外す → 赤。
+  「最大値でなく最後の行を取る」変異は緑のまま (XCTest は 'All tests' の集計を最後に出すので、実際の出力では等価)。workflow の配線そのものは push の後の CI の run で確かめる
 - [x] high の check-test-discovery のクラスの検査は 197 で解消 (2026-12-05)。medium の残り (メソッドの数の下限の余り・テストクラスの定義が 2 か所・macOS の一覧との差を取る案) と
   low の `#else` の枝は、197 が案 1 (小さく直す) を採ったので残る。197 の「結果」の節に、検査の外に残るものを書いた
 - 2026-12-06: 199 は done (sparse の E2E が穴の位置まで確かめる)。この issue の残りは継続

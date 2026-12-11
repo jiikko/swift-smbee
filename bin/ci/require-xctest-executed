@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Usage: require-xctest-executed <swift-test-log> <minimum>
+# Fails unless the XCTest summary in the log reports at least <minimum> executed tests. A filter or skip that stops
+# matching (a rename) makes `swift test` exit 0 with nothing run (issue 200 記録 3).
+
+if [ "$#" -ne 2 ] || [[ ! "$2" =~ ^[0123456789]{1,6}$ ]]; then
+  echo "usage: $0 <swift-test-log> <minimum>" >&2
+  exit 2
+fi
+log="$1"
+minimum="$2"
+if [ ! -f "${log}" ]; then
+  echo "${log}: no such log" >&2
+  exit 2
+fi
+
+# The suite lines each print "Executed N tests"; the largest one is the 'All tests' total.
+executed="$({ grep -oE 'Executed [0123456789]+ tests?' "${log}" || true; } | awk '{ if ($2 + 0 > max) max = $2 + 0 } END { print max + 0 }')"
+if [ "${executed}" -lt "${minimum}" ]; then
+  echo "${log}: executed ${executed} tests, expected at least ${minimum}" >&2
+  exit 1
+fi
+echo "executed ${executed} tests (at least ${minimum})"

@@ -390,6 +390,24 @@ test_local_launcher_stops_when_swift_test_fails() {
   if grep -qF '== Required tests ran ==' "${root}/log/out"; then fail 'continued after the failure'; fi
 }
 
+# require-xctest-executed (issue 200 記録 3): the largest "Executed N tests" must reach the minimum.
+test_xctest_executed_counts() {
+  local dir status
+  dir="$(mktemp -d "${temporary}/executed.XXXXXX")"
+  printf "Test Suite 'A' passed.\\n\\t Executed 3 tests, with 0 failures\\nTest Suite 'All tests' passed.\\n\\t Executed 103 tests, with 2 tests skipped and 0 failures (0 unexpected)\\n" > "${dir}/full"
+  "${SCRIPT_DIR}/require-xctest-executed" "${dir}/full" 100 >/dev/null
+  status=0; "${SCRIPT_DIR}/require-xctest-executed" "${dir}/full" 104 >/dev/null 2>&1 || status=$?
+  expect_eq "${status}" 1 'below the minimum'
+  printf "\\t Executed 0 tests, with 0 failures (0 unexpected)\\n" > "${dir}/none"
+  status=0; "${SCRIPT_DIR}/require-xctest-executed" "${dir}/none" 1 >/dev/null 2>&1 || status=$?
+  expect_eq "${status}" 1 'nothing executed'
+  printf 'no summary\\n' > "${dir}/nosummary"
+  status=0; "${SCRIPT_DIR}/require-xctest-executed" "${dir}/nosummary" 1 >/dev/null 2>&1 || status=$?
+  expect_eq "${status}" 1 'no summary line'
+  status=0; "${SCRIPT_DIR}/require-xctest-executed" "${dir}/full" '１００' >/dev/null 2>&1 || status=$?
+  expect_eq "${status}" 2 'a minimum that is not ASCII digits'
+}
+
 test_xctest_rejects_a_name_that_is_not_an_identifier() {
   local dir status=0
   dir="$(mktemp -d "${temporary}/xctest.XXXXXX")"
@@ -678,6 +696,7 @@ run_scenario test_local_launcher_requires_the_supplemental_case_with_extras
 run_scenario test_local_launcher_skip_required_tests
 run_scenario test_local_launcher_stops_when_swift_test_fails
 run_scenario test_xctest_rejects_a_name_that_is_not_an_identifier
+run_scenario test_xctest_executed_counts
 run_scenario test_local_launcher_profile_without_a_list_warns
 run_scenario test_smoke_all_pins_the_knobs
 run_scenario test_smoke_all_refuses_a_profile_without_a_list
@@ -688,7 +707,7 @@ run_scenario test_pre_push_checks_every_ref
 run_scenario test_pre_push_passes_a_change_outside_the_wire_code
 
 # Pin the count so a scenario deleted from the list above cannot pass silently.
-expected_scenarios=43
+expected_scenarios=44
 if [[ "${scenario_count}" -ne "${expected_scenarios}" ]]; then
   printf 'expected %s scenarios, ran %s\n' "${expected_scenarios}" "${scenario_count}" >&2
   exit 1

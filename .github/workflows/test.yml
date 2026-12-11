@@ -109,9 +109,12 @@ jobs:
         # their names can match the filter, but repeating them adds nothing (issue 252, docs/testing.md).
         env:
           SMBEE_DEBUG: "1"
+        # Each iteration must run at least 100 tests (103 at run 47589738388): a rename that stops the filter matching,
+        # or a skip that matches too much, would otherwise pass 20 times with nothing run (issue 200 記録 3).
         run: |
           for i in $(seq 1 20); do
-            swift test --skip SMBeeE2ETests --skip '\.SMBTest[A-Za-z0-9]*Tests/' --filter 'KeepAlive|Cancel' &
+            log="${RUNNER_TEMP}/stress-${i}.log"
+            swift test --skip SMBeeE2ETests --skip '\.SMBTest[A-Za-z0-9]*Tests/' --filter 'KeepAlive|Cancel' >"$log" 2>&1 &
             test_pid=$!
             for _ in $(seq 1 30); do
               kill -0 "$test_pid" 2>/dev/null || break
@@ -124,9 +127,14 @@ jobs:
                 sample "$pid" 5 2>/dev/null || true
               done
               kill -9 "$test_pid" 2>/dev/null || true
+              cat "$log"
               exit 1
             fi
-            wait "$test_pid"
+            status=0
+            wait "$test_pid" || status=$?
+            cat "$log"
+            [ "$status" -eq 0 ] || exit "$status"
+            bin/ci/require-xctest-executed "$log" 100
           done
 
   macos15-build-test:

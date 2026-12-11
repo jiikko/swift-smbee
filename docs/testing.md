@@ -48,7 +48,7 @@ throw する待ちは `CancellationError` を投げ、throw しない待ちは�
 `SMBEE_TEST_HANG_WATCHDOG=off` で見張りを外す。
 
 テスト基盤（fake transport・hang guard・見張り）そのものを確かめるクラスは `SMBTest…Tests` と名付け、本物の `SMBSession` や client を通るテストは置かない。
-CI の stress の step（test.yml「Cancel and teardown bounded stress」）はこの名前で外す。製品の cancel / teardown の interleaving を繰り返すための step で、基盤の自己テストを 20 回回しても何も増えないため（issue 252）。
+CI の stress の step（test.yml「Cancel and teardown bounded stress」）はこの名前で外す。製品の cancel / teardown の interleaving を繰り返すための step で、基盤の自己テストを 20 回回しても何も増えないため（issue 252）。各回の `Executed N tests` が 100 を下回ると落ちる（`bin/ci/require-xctest-executed`。filter と skip が当たりすぎ・当たらなさすぎで 0 件のまま 20 回通るのを止める。issue 200）。
 製品を通るテストを `SMBTest…Tests` に置くと、stress から気づかれずに外れる。
 
 SMBSession の reader は full-send success の後、`.sent` の応答待ちがある間だけ動き、idle 中は receive しない。

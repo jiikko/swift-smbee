@@ -30,6 +30,7 @@ cd "$(dirname "$0")/../.."
 # 違う検査が走る。一覧にある名前だけを受け付ける (issue 235)。
 previous=""
 shard="1/1"
+shard_given=0
 list_only=0
 only_rules=()
 analyze_args=()
@@ -42,7 +43,7 @@ for argument in "$@"; do
       fi
       only_rules+=("$argument")
       ;;
-    --shard) shard="$argument"; previous=""; continue ;;
+    --shard) shard="$argument"; shard_given=1; previous=""; continue ;;
   esac
   case "$argument" in
     --shard) previous="$argument"; continue ;;
@@ -67,7 +68,8 @@ if [ "${#shard_index}" -gt 3 ] || [ "${#shard_count}" -gt 3 ] \
   echo "lint-analyze: --shard must be K/N with 1 <= K <= N (got $shard)" >&2
   exit 2
 fi
-if [ "$shard_count" -ne 1 ]; then
+# --shard を渡したら 1/1 でも組の数を照合する (分けるはずの規則を 1/1 で回すと、分けた効果が消えたまま緑になる)。
+if [ "$shard_given" -eq 1 ] || [ "$shard_count" -ne 1 ]; then
   if [ "${#only_rules[@]}" -ne 1 ]; then
     echo "lint-analyze: --shard $shard needs exactly one --only-rule" >&2
     exit 2

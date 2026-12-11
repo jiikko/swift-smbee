@@ -43,6 +43,7 @@ import json, sys
 print("".join(e["rule"] + " " + e["shard"] + ";" for e in json.load(sys.stdin)["include"]))')
 check "matrix lists every analyzer rule and shard" "$actual" "$expected"
 check "unused_declaration is not split" "$(bin/ci/analyzer-rules --shards unused_declaration)" "1"
+check "unused_import is split in 2" "$(bin/ci/analyzer-rules --shards unused_import)" "2"
 
 # 組の和: 規則ごとに、全部の組のファイルを合わせると、分けないときの一覧と一致し、重ならない。
 all=$(bin/ci/lint-analyze --list-files | LC_ALL=C sort)
@@ -62,6 +63,7 @@ done < <(bin/ci/analyzer-rules)
 # 断る形。
 rejects "splitting unused_declaration" --only-rule unused_declaration --shard 1/2
 rejects "a shard count other than shards_of" --only-rule unused_import --shard 1/3
+rejects "unused_import in one shard" --only-rule unused_import --shard 1/1
 rejects "a shard without --only-rule" --shard 1/2
 rejects "K above N" --only-rule unused_import --shard 3/2
 rejects "K of zero" --only-rule unused_import --shard 0/2

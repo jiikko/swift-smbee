@@ -1,7 +1,7 @@
 # 152 refactor: facade と lease の手順を呼び出し側が組み立てている (退役した owner の再登録を harness が断らない)
 
 起票日: 2026-12-05
-関連: [121](121-refactor-smbsession-state-collaborators.md), [132](132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [153](153-refactor-tree-identity-lazily-registered-on-lookup.md), [155](155-chore-encapsulation-audit-low-findings-and-rejections.md)
+関連: [121](../121-refactor-smbsession-state-collaborators.md), [132](../132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [153](../153-refactor-tree-identity-lazily-registered-on-lookup.md), [155](../155-chore-encapsulation-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -32,7 +32,7 @@ main が確かめたのは `withOperationLease`、harness の `.registerFacade`�
 
 - TREE_DISCONNECT が成功して forget まで進むと、`treeLifecycle` と `treeIdentityByTreeId[treeId]` の両方が消える。`acquireOperationLease` の guard を通る
 - `lease.tree` は取得の後どこからも読まれない (反証レビューの grep)
-- 操作の本体は `treeIdentityForRequest` に入り、`retirementLedger.treeIdentityByTreeId[treeId] ?? ensureTreeIdentity(treeId:)` が退役した TreeId に新しい identity を登録する ([153](153-refactor-tree-identity-lazily-registered-on-lookup.md))。新しい identity には lifecycle の記録が無いので受付の検査を通り、切断済みの TreeId で wire へ要求が出る
+- 操作の本体は `treeIdentityForRequest` に入り、`retirementLedger.treeIdentityByTreeId[treeId] ?? ensureTreeIdentity(treeId:)` が退役した TreeId に新しい identity を登録する ([153](../153-refactor-tree-identity-lazily-registered-on-lookup.md))。新しい identity には lifecycle の記録が無いので受付の検査を通り、切断済みの TreeId で wire へ要求が出る
 
 ### 発火条件
 
@@ -91,7 +91,7 @@ main が確かめたのは `withOperationLease`、harness の `.registerFacade`�
 - [x] 直し方: 案 A を入れた (2026-12-10、commit「refactor: tree の facade の登録を SMBClientTreeSession.make の 1 回にし、close の後の登録し直しを lint で止める (issue 152)」)。
   `SMBClientTreeSession.make(session:treeId:treeIdentity:parent:)` (async の factory。init は private) が 1 回だけ登録し、`prepareCloseIntentIfMatching`・
   `closeReporting`・`withOperationLease` の 3 か所の登録し直しを消した。`withTree` の子も `make(parent:)` で作る
-- [ ] 案 B (harness が retire した owner の登録を断る) と案 C (範囲の API) は入れていない。親の facade (`SMBClientSession`) は reconnect の後の新しい
+- [x] 案 B (harness が retire した owner の登録を断る) と案 C (範囲の API) は採らない (2026-12-11 に決着。案 B は、owner は 1 つの process で単調に振られるので、退役した owner を集合で持つと長生きの session で際限なく増える)。親の facade (`SMBClientSession`) は reconnect の後の新しい
   `SMBSession` に登録し直す必要があり、今も `registerFacade` を呼ぶ (親は retire されないので、今は穴に届かない。反証レビューの読み)
 - [x] 記録の漏れと呼び出し側ごとの差の確認 (2026-12-11、コードを読んだ。直すものは無い)
   - 記録の漏れ: 案 A で `prepareCloseIntentIfMatching` の登録し直しが消えたので、「今ある記録の漏れ」の経路は閉じた (`testAFacadeRetiredByACloseThatCouldNotPrepareStaysRetired` が守る)

@@ -1,7 +1,7 @@
 # 155 chore: encapsulation 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [152](152-refactor-facade-lease-procedure-assembled-by-callers.md), [153](153-refactor-tree-identity-lazily-registered-on-lookup.md), [154](done/154-bug-recursive-action-path-mixes-local-and-remote-paths.md), [121](121-refactor-smbsession-state-collaborators.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [128](128-api-operation-timeout-missing-on-smbclient-upload-copy-delete.md), [132](132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [144](144-refactor-smb-name-component-validation-rules-diverge.md)
+関連: [152](done/152-refactor-facade-lease-procedure-assembled-by-callers.md), [153](153-refactor-tree-identity-lazily-registered-on-lookup.md), [154](done/154-bug-recursive-action-path-mixes-local-and-remote-paths.md), [121](121-refactor-smbsession-state-collaborators.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [128](128-api-operation-timeout-missing-on-smbclient-upload-copy-delete.md), [132](132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [144](144-refactor-smb-name-component-validation-rules-diverge.md)
 
 ## 概要
 
@@ -52,6 +52,7 @@ facade のテストの設計の補足: 「close の後に facade と lease が 0
 - `rawValue` の setter を絞るか、型の扱いを先に決めるか: 型の扱いを先に決める (上の記録)
 - 152 の直し方 (tombstone / 登録を 1 回に / 範囲の API / `~Copyable`): 152 の対応方針に並べた。テストで赤を見てから選ぶ
   → 2026-12-10: 152 は「登録を 1 回に」(案 A) を入れ、lint 2 本で登録し直しを止めた。153 は試して戻した (テストの移行が先。153 の「試したこと」)
+  → 2026-12-11: 153 は init の引数 (`unconnectedTreeIds`) で本番だけ締めて入れた。152 は harness のイベント列のテストを足して done (案 B・案 C は採らない)
 - `SMBRecursiveAction` に local / remote の enum を足すか: 足さない (154)
 
 ## 攻めて見つからなかった範囲

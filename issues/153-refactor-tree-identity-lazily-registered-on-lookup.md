@@ -1,7 +1,7 @@
 # 153 refactor: TreeId の生の値から identity を引くたびに、無ければ登録する (ensureTreeIdentity)
 
 起票日: 2026-12-05
-関連: [121](121-refactor-smbsession-state-collaborators.md), [152](152-refactor-facade-lease-procedure-assembled-by-callers.md), [155](155-chore-encapsulation-audit-low-findings-and-rejections.md)
+関連: [121](121-refactor-smbsession-state-collaborators.md), [152](done/152-refactor-facade-lease-procedure-assembled-by-callers.md), [155](155-chore-encapsulation-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -22,7 +22,7 @@
 ### 発火条件
 
 今は、本番で退役済みの TreeId を `ensureTreeIdentity` に渡す経路は見つかっていない (潜在)。
-[152](152-refactor-facade-lease-procedure-assembled-by-callers.md) の順序 (本番では届く経路が見つかっていない) が起きると、`treeIdentityForRequest` が退役した TreeId に新しい identity を登録し、受付の検査を通って、切断済みの TreeId で wire へ要求が出る。
+[152](done/152-refactor-facade-lease-procedure-assembled-by-callers.md) の順序 (本番では届く経路が見つかっていない) が起きると、`treeIdentityForRequest` が退役した TreeId に新しい identity を登録し、受付の検査を通って、切断済みの TreeId で wire へ要求が出る。
 監査の中で medium と判定されたのは、152 と重なったときの評価。152 が本番で届かないので、今の重さは low。
 
 ## 対応方針
@@ -54,7 +54,7 @@
   - `reserveTransferCredit` の `treeUnavailable` はテストで守れない: READ・WRITE の呼び出し元は先に `validateFileIdAdmission` を通る。届くのは、begin と予約の間に tree が退役したときだけ
 - [ ] 対応方針 3 (transfer の state に受け付けたときの identity を持たせる): 未着手。この変更で、本番の対応表が替わるのは TREE_CONNECT の登録だけになった
   (lookup の登録が消えた)。サーバが forget の後に同じ TreeId を返した場合に、古い tree の transfer が残りうるかは未確認
-- [x] 152 と同じ作業で入れる → 152 だけを入れ、153 は試して戻した (2026-12-10。下の「試したこと」)。152 の facade の登録の修正で、152 と重なったときの経路は閉じた。2026-12-11 に上の形で入れた
+- [x] 152 と同じ作業で入れる → 152 だけを入れ、153 は試して戻した (2026-12-10。下の「試したこと」)。152 の facade の登録の修正で、152 と重なったときの経路は閉じた。2026-12-11 に上の形で入れた。152 は 2026-12-11 に done
 
 ## 試したこと (2026-12-10。入れずに戻した)
 

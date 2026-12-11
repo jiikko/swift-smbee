@@ -1,7 +1,7 @@
 # 159 bug: ファイルの copy が同じパスを断らず、overwrite のときコピー元を長さ 0 に切り詰める
 
 起票日: 2026-12-05
-関連: [144](../144-refactor-smb-name-component-validation-rules-diverge.md), [163](163-chore-entry-parity-audit-low-findings-and-rejections.md)
+関連: [144](144-refactor-smb-name-component-validation-rules-diverge.md), [163](163-chore-entry-parity-audit-low-findings-and-rejections.md)
 
 ## 概要
 

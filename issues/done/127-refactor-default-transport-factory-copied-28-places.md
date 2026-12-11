@@ -1,7 +1,7 @@
 # 127 refactor: makeTransport を渡さないときの transport を作る式が 28 か所に写され、timeout の渡し方が揃わない
 
 起票日: 2026-12-04
-関連: [124-bug-one-shot-api-has-no-request-timeout.md](done/124-bug-one-shot-api-has-no-request-timeout.md)
+関連: [124-bug-one-shot-api-has-no-request-timeout.md](124-bug-one-shot-api-has-no-request-timeout.md)
 
 ## 概要
 

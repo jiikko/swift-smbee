@@ -1,7 +1,7 @@
 # 148 bug: NWConnectionTransport が NWError と CancellationError をそのまま投げ、接続断の分類を通らない
 
 起票日: 2026-12-05
-関連: [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [127](../127-refactor-default-transport-factory-copied-28-places.md), [124](124-bug-one-shot-api-has-no-request-timeout.md), [done/062](062-design-cancel-tears-down-shared-session.md), [151](../151-chore-leaky-abstraction-audit-low-findings-and-rejections.md)
+関連: [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [127](127-refactor-default-transport-factory-copied-28-places.md), [124](124-bug-one-shot-api-has-no-request-timeout.md), [done/062](062-design-cancel-tears-down-shared-session.md), [151](../151-chore-leaky-abstraction-audit-low-findings-and-rejections.md)
 
 ## 概要
 

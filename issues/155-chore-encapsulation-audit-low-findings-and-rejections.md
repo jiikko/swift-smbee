@@ -1,7 +1,7 @@
 # 155 chore: encapsulation 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [152](done/152-refactor-facade-lease-procedure-assembled-by-callers.md), [153](153-refactor-tree-identity-lazily-registered-on-lookup.md), [154](done/154-bug-recursive-action-path-mixes-local-and-remote-paths.md), [121](121-refactor-smbsession-state-collaborators.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [128](done/128-api-operation-timeout-missing-on-smbclient-upload-copy-delete.md), [132](132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [144](144-refactor-smb-name-component-validation-rules-diverge.md)
+関連: [152](done/152-refactor-facade-lease-procedure-assembled-by-callers.md), [153](153-refactor-tree-identity-lazily-registered-on-lookup.md), [154](done/154-bug-recursive-action-path-mixes-local-and-remote-paths.md), [121](121-refactor-smbsession-state-collaborators.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [128](done/128-api-operation-timeout-missing-on-smbclient-upload-copy-delete.md), [132](132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [144](done/144-refactor-smb-name-component-validation-rules-diverge.md)
 
 ## 概要
 

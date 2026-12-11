@@ -8,90 +8,45 @@ import Glibc
 import Darwin
 #endif
 
-/// Issue 189 against Samba: a watch with `autoReconnect` outlives a server that drops every connection and then turns
-/// away the first reconnect, as one restarting does. A proxy in front of Samba plays the restart.
-/// In `SMBOperationalCoverageE2ETests` because CI and `bin/e2e/container-samba.sh` run that suite on every profile.
-extension SMBOperationalCoverageE2ETests {
-    func testAWatchReconnectsAfterTheServerDropsItAndTurnsAwayTheFirstReconnect() async throws {
-        let target = try requireE2EProfile("smb302-encrypted-required", "smb311-signing-required")
-        let proxy = try SMBE2ERestartingProxy(upstreamHost: target.host, upstreamPort: target.port)
-        proxy.start()
-        defer { proxy.close() }
-        let directory = "smbee-e2e-watch-reconnect-\(UUID().uuidString)"
-        try await SMBee.makeDirectory(
-            host: target.host, port: target.port, credential: target.credential, share: target.share, path: directory
+// Support for `SMBOperationalCoverageE2ETests.testAWatchReconnectsAfterTheServerDropsItAndTurnsAwayTheFirstReconnect`
+// (issue 189): a proxy in front of Samba that plays a restart, and the waits the test uses.
+
+/// The watch has subscribed once a change it did not cause by itself arrives: create files until one is reported.
+func createFilesUntilAChangeArrives(
+    named prefix: String,
+    in directory: String,
+    target: SMBE2ETarget,
+    events: SMBE2EWatchEvents
+) async throws {
+    for index in 0..<40 {
+        let name = "\(prefix)-\(index).txt"
+        try await SMBee.upload(
+            host: target.host, port: target.port, credential: target.credential, share: target.share,
+            path: "\(directory)\\\(name)", data: Array("x".utf8)
         )
-
-        let events = SMBE2EWatchEvents()
-        let session = try await SMBee.connect(
-            host: "127.0.0.1", port: proxy.port, credential: target.credential, share: target.share
-        )
-        let watch = Task {
-            try await session.withChangeNotifications(path: directory, autoReconnect: true) { event in
-                events.record(event)
-            }
+        for _ in 0..<10 {
+            if events.names.contains(where: { $0.hasPrefix("\(prefix)-") }) { return }
+            // sleep-ok: poll: the notification for the file just created arrives asynchronously
+            try await Task.sleep(for: .milliseconds(50))
         }
-
-        do {
-            try await createFilesUntilAChangeArrives(named: "before", in: directory, target: target, events: events)
-            proxy.restart()
-            try await waitUntil("the watch reconnects and reports an overflow", timeout: .seconds(30)) {
-                events.overflowCount >= 1
-            }
-            try await createFilesUntilAChangeArrives(named: "after", in: directory, target: target, events: events)
-        } catch {
-            watch.cancel()
-            await session.close()
-            if case .failure(let watchError) = await watch.result, !(watchError is CancellationError) {
-                XCTFail("the watch failed: \(watchError)")
-            }
-            throw error
-        }
-        watch.cancel()
-        await session.close()
-        _ = await watch.result
-
-        XCTAssertGreaterThanOrEqual(proxy.turnedAwayCount, 1, "the first reconnect was turned away")
-        XCTAssertEqual(events.overflowCount, 1, "one overflow for the one reconnect that succeeded")
     }
+    XCTFail("no change reported for a \(prefix)- file")
+    throw CancellationError()
+}
 
-    /// The watch has subscribed once a change it did not cause by itself arrives: create files until one is reported.
-    private func createFilesUntilAChangeArrives(
-        named prefix: String,
-        in directory: String,
-        target: SMBE2ETarget,
-        events: SMBE2EWatchEvents
-    ) async throws {
-        for index in 0..<40 {
-            let name = "\(prefix)-\(index).txt"
-            try await SMBee.upload(
-                host: target.host, port: target.port, credential: target.credential, share: target.share,
-                path: "\(directory)\\\(name)", data: Array("x".utf8)
-            )
-            for _ in 0..<10 {
-                if events.names.contains(where: { $0.hasPrefix("\(prefix)-") }) { return }
-                // sleep-ok: poll: the notification for the file just created arrives asynchronously
-                try await Task.sleep(for: .milliseconds(50))
-            }
+func waitUntilE2E(_ label: String, timeout: Duration, _ condition: () -> Bool) async throws {
+    let deadline = ContinuousClock.now.advanced(by: timeout)
+    while !condition() {
+        guard ContinuousClock.now < deadline else {
+            XCTFail("timed out waiting until \(label)")
+            throw CancellationError()
         }
-        XCTFail("no change reported for a \(prefix)- file")
-        throw CancellationError()
-    }
-
-    private func waitUntil(_ label: String, timeout: Duration, _ condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now.advanced(by: timeout)
-        while !condition() {
-            guard ContinuousClock.now < deadline else {
-                XCTFail("timed out waiting until \(label)")
-                throw CancellationError()
-            }
-            // sleep-ok: poll: the reconnect waits out its backoff on the real clock
-            try await Task.sleep(for: .milliseconds(100))
-        }
+        // sleep-ok: poll: the reconnect waits out its backoff on the real clock
+        try await Task.sleep(for: .milliseconds(100))
     }
 }
 
-private final class SMBE2EWatchEvents: @unchecked Sendable {
+final class SMBE2EWatchEvents: @unchecked Sendable {
     private let lock = NSLock()
     private var namesStorage: [String] = []
     private var overflows = 0
@@ -113,7 +68,7 @@ private final class SMBE2EWatchEvents: @unchecked Sendable {
 
 /// Forwards connections to Samba. `restart()` drops every forwarded connection and turns the next connection away
 /// (accepts and closes it at once, as a server still starting does), then forwards again.
-private final class SMBE2ERestartingProxy: @unchecked Sendable {
+final class SMBE2ERestartingProxy: @unchecked Sendable {
     let port: UInt16
     private let upstreamHost: String
     private let upstreamPort: UInt16
@@ -284,7 +239,7 @@ private final class SMBE2ERestartingProxy: @unchecked Sendable {
     }
 }
 
-private final class SMBE2EPipePair: @unchecked Sendable {
+final class SMBE2EPipePair: @unchecked Sendable {
     private let lock = NSLock()
     private var ended = 0
 

@@ -127,7 +127,8 @@ E2E ハーネスの流れ（XCTest から driver 経由 ⓥ）:
   （付けないと `SMBeeE2ETests` だけが走る）。matrix の `required_test` は空白で区切って複数を書け、どれも 1 回 passed で
   skip されていないことを `bin/ci/require-xctest-passed` で確かめる。
 - API E2E と compatibility matrix は `SMBOperationalCoverageE2ETests` も実行し、実サーバの
-  allocation size と単一 read deadline を検証する。PR / push の primary profile はさらに
+  allocation size と単一 read deadline を検証する。smb302-encrypted-required と smb311-signing-required では、Samba の手前の proxy で
+  再起動を演じ、watch の再接続も検証する（issue 189。proxy は `SMBE2ERestartingProxy`）。PR / push の primary profile はさらに
   `SMBUnicodePathE2ETests`・`SMBeeSharedSessionRangedReadE2ETests`・`SMBeeOperationDeadlineE2ETests` を実行し、Unicode path・
   cancel 後の同一 session 再利用・期限つきの再帰の入口を回帰検証する。lock CLI は CLI smoke で検証する。
   これら追加の filter のテストも `required_test`（primary profile）と step の `require-xctest-passed`（どの profile でも通る

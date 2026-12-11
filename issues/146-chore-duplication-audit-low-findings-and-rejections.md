@@ -30,7 +30,9 @@
 
 所在は監査のエージェントの報告のまま (main は読んでいない)。反証レビューが実在を確かめたのは、転送の停止の優先度の 2 関数 (本体が完全に同じ)・NTLM の 3 関数・`SMBFileIdLedgerKey.init` の precondition・fault PDU の枝・text と JSON の書式の関数。`SMBProbe.probe` の受信の写し・FileId の guard の 13 か所・(Offset, Length) の検査の 7 か所・UNC の分解の 4 か所は数え直していない。
 
-- **UTF-16LE の decode が 4〜5 通りで、奇数の長さの扱いが違う。encode も 3 か所** (`SMB2ReadCodecs.swift` の `decodeUTF16LE` / `utf16LEString`・`SMB2DfsReferral.swift` の `decodeUTF16LE`・`DCERPC.swift` の `String(decoding:as: UTF16.self)` 2 か所。encode は `NTLM.utf16le` を DFS referral も使う)。今は末尾の 1 byte を知らせずに捨てる経路がある。
+- **UTF-16LE の decode が 4〜5 通りで、奇数の長さの扱いが違う。encode も 3 か所** (監査の時点: `SMB2ReadCodecs.swift` の `decodeUTF16LE` / `utf16LEString`・`SMB2DfsReferral.swift` の `decodeUTF16LE`・`DCERPC.swift` の `String(decoding:as: UTF16.self)` 2 か所。encode は `NTLM.utf16le` を DFS referral も使う)。
+  → 2026-12-12 の現状 (codex のレビューの読み): DFS は自前の decoder を持たず、共通の `decodeUTF16LE` を呼ぶ (ffbac71 で単位の取り出しを `decodeUTF16LE` と `decodeUTF16LEName` で共有した)。
+  奇数の長さで末尾の 1 byte を知らせずに捨てるのは readlink の `decodePathBuffer` (長さを検査せずに共通の decoder へ渡す)。DFS の `decodeReferralString` は 2 byte ずつ終端を探して切り、DCE/RPC は count × 2 byte で読み RPC_UNICODE_STRING の長さに偶数を求める。
   寄せるなら、encode をまとめる commit (挙動を変えない) と、奇数の長さの扱いを変える commit を分ける。扱いは決まっていない (下の「評価が割れた点」)。条件: 文字列の codec を次に触るとき。QUERY_DIRECTORY は hot path なので Performance の gate を見る
 - **`isReadTransferStopTerminalPriority` と `isTransferStopTerminalPriority` の本体が同じ** (`SMBClient.swift`)。片方だけ優先度を変える退行は compiler が止めない。`SMBTransferStopReason` の property 1 つにできる (挙動を変えない単独の commit)。read と write で分ける意図があるかを先に確かめる。条件: 転送の停止の理由を次に触るとき
 - **NTLM の TargetInfo の AV_PAIR を歩く処理が 3 つあり、timestamp (AvId=7) の判定と範囲外の扱いが違う** (`NTLM.swift` の `targetInfoContainsTimestamp`・`serverTimestamp`・`makeMICCompatibleTargetInfo`)。壊れた入力でしか差が出ない見積もり。
@@ -40,15 +42,19 @@
 - **応答の (Offset, Length) が message に収まるかの検査が 7 か所に別々の書き方である** (SESSION_SETUP・QUERY_INFO・READ・IOCTL・QUERY_DIRECTORY・CHANGE_NOTIFY)。寄せて下限を足すのは受ける応答を狭める変更なので、先に smoke の 3 profile で実サーバの offset を確かめる。条件: 応答の codec に 8 つ目を足すとき
 - **DCE/RPC の fragment を歩く関数が 2 つあり、fault PDU の枝に本番から届かない** (`DCERPC.swift` の `validateResponseFragments`・`decodeResponseStub`)。利用者は status の無い error を受ける (`validateResponseFragments` が response 以外を先に断る。反証レビューが確かめた)。138 の作業のときに、fault PDU を `pipeTransceive` に通すテストで確かめる
 - **FileId が 16 byte であることの guard が 13 か所、`SMBFileIdLedgerKey.init` は precondition** 。今は食い違っていない。16 byte の値型は差分が大きいので、121 の候補 3 か 125 のときに一緒に行う
-- **named pipe の RPC を始める手順が `listShares` と `lookupSIDs` に写されている** (`SMBSession+Operations.swift`)。条件: 3 つ目の RPC を足すとき (125 の `withOpenedFile` の形と揃える)
-- **再帰の 1 entry ごとの判定の順 (名前の検査・exclude・reparse の skip・include・skipExisting) が download・upload・copy の 3 つで違う**。126 で再帰を session の層へ移すときに、判定を返す関数 1 つにする。exclude に当たる reparse point を skip として報告するかを先に決める
+- **named pipe の RPC を始める手順が `listShares` と `lookupSIDs` に写されている** (`SMBSession+Operations.swift`)。条件: 3 つ目の RPC を足すとき (`SMBSession+Operations.swift` の `withOpenedHandle` の形と揃える)
+- **再帰の 1 entry ごとの判定の順 (名前の検査・exclude・reparse の skip・include・skipExisting) が download・upload・copy の 3 つで違う**。判定を返す関数 1 つにする (前は「126 で再帰を session の層へ移すとき」を条件にしていたが、126 は本体を移さずに閉じたので、条件は「この 3 つの判定のどれかを次に変えるとき」に替えた。2026-12-12)。exclude に当たる reparse point を skip として報告するかを先に決める
   - 126 は 2026-12-11 に done。再帰の本体は `SMBClientAPI.swift` に残したまま (session の公開 API から呼ぶ形) で閉じたので、この判定の順はまだ 3 つに分かれている (継続)
 - **`\\server\share[\path]` の分解が 4 か所、UNC の組み立てが 2 か所**。134 で DFS の解決を切り出すときに寄せる
-- **リモートの親ディレクトリを順に作って `nameCollision` を無視する処理が、CLI の 2 か所とライブラリにある**。5 行の loop で、寄せても複雑性は下がらないという評価もあった。125 で session の層に同じ操作を置くなら、CLI の 2 つは消える
+- **リモートの親ディレクトリを順に作って `nameCollision` を無視する処理が、CLI とライブラリにある**。5 行の loop で、寄せても複雑性は下がらないという評価もあった。125 で session の層に同じ操作を置くなら、CLI の側は消える
+  - 2026-12-12 の現状: CLI の 2 か所 (`mput` と `put --create-dirs`) は 203 (e39d252・6f9dabd) で `RemoteParentDirectoryMaker` (`BatchCommands.swift`) 1 つを呼ぶ形になった。
+    ライブラリの側は `createDirectoryIfNeeded` (`SMBClientAPI.swift`) と `copyDirectory` (`SMBSession+Operations.swift`) の 2 つの経路が残る
 
 ## 外した候補 (再提起するなら、ここに書いた条件を満たすこと)
 
-- **CLI の text の出力と JSON の出力が、同じ値の書式を別々に持つ** (`formatDate` と `dateString`・`formatHex` と `hex`・変更の種別の語)。今は食い違っていない。130 の判断 (CLI の出力の型を smbcli へ移すか) で置き場が決まるので、独立の発見にしない。再提起の条件: text と `--json` で同じ値が違って出る入力を示せたとき
+- **CLI の text の出力と JSON の出力が、同じ値の書式を別々に持つ** (`formatDate` と `dateString`・`formatHex` と `hex`・変更の種別の語)。
+  → 2026-12-12: 再提起の条件を満たす入力があった (codex のレビュー)。変更通知の rename の種別が、text (`SMBCLI.swift`) では `renamed-old` / `renamed-new`、`--json` (`SMBCLIOutput.swift`) では `renamedOldName` / `renamedNewName` と出る。
+  JSON の値は `SMBCLIOutputTests` が固定する契約なので、揃えるなら text の側を変える。揃えるか、出力ごとの表記として残して文書に書くかは判断が要る (未決)。日付と hex は食い違っていない。130 の判断 (CLI の出力の型を smbcli へ移すか) で置き場が決まるので、独立の発見にしない。再提起の条件: text と `--json` で同じ値が違って出る入力を示せたとき
 - **FILETIME の変換が 2 か所で、`NTLM.currentNTTime` は範囲の検査を持たない**。NTLM の側は今の時刻を変えるだけで、範囲の外にならない。throws にする副作用に見合わない。再提起の条件: NTLM が今の時刻以外を変換するようになったとき
 - **SID の文字列の規則が encode と decode で違う** (authority が 2^32 以上の SID を読んで書き戻すと失敗する)。実際の Windows・Samba でその authority が出るかは未確認で、公開の値型を作るのは今の頻度に対して大きい。再提起の条件: 2^32 以上の authority を返すサーバの実例
 
@@ -56,9 +62,9 @@
 
 1. **LE 読みの写しの重さ**: high (trap がある) / low (写しは食い違わない。全部の置き換えは大きい)。138 は trap の 1 件を必須、置き換えは prefix の表のテストで落ちた decoder だけにした
 2. **UTF-16LE の奇数の長さ**: throw に揃える (MS-SMB2 の FileNameLength は偶数。名前が欠けたまま再帰の削除などに渡るより安全) / entry を飛ばして warn を出す (古い NAS が奇数を返すかは未確認。throw にすると、今読める列挙が失敗する)。未決
-   → 2026-12-11 (195 記録 9): QUERY_DIRECTORY と CHANGE_NOTIFY の名前 (`decodeUTF16LEName`) は、奇数の長さを「飛ばして warn」にした。readlink の target・DFS・DCE/RPC の decode は今までどおり最後の byte を落とす (195 の未確認の項)
+   → 2026-12-11 (195 記録 9): QUERY_DIRECTORY と CHANGE_NOTIFY の名前 (`decodeUTF16LEName`) は、奇数の長さを「飛ばして warn」にした。readlink の target は今までどおり最後の byte を落とす。DFS と DCE/RPC は 2 byte の単位で読むので落とす byte は無い (上の記録だけの UTF-16LE の項。2026-12-12 に直した。前は 3 つとも落とすと書いていた)
 3. **接続断の分類**: 分類を 1 つ置く / 境界で `SMBError` に揃える。139 に 2 案として書いた
-4. **隠しファイル**: ライブラリに揃える / CLI に揃える / 差を残して文書に書く。141 で判断をもらう
+4. **隠しファイル**: ライブラリに揃える / CLI に揃える / 差を残して文書に書く。→ 決着: 141 のユーザー決定 (2026-12-06) で `mput -r` も隠しファイルを送る (84eb860)
 5. **text と JSON の書式・FILETIME・SID を数えるか**: 外した (上の節)
 6. **LE 読みの寄せ先**: `SMBByteReader` に位置指定の読みを足す (機械的に置き換えやすい) / カーソルで書き直す (規則が 1 つの型に閉じる)。138 の対応方針 3 で決める
 
@@ -73,8 +79,10 @@
 - 139 で解消 (2026-12-06): medium の接続断の分類と終了コードは `SMBFailureKind` 1 つに寄せた (案 A)。表のテストは `SMBFailureKindTests`
 - 138 から継続 (2026-12-09): prefix と 1 byte の書き換えを通す表のテスト (`assertDecoderSurvivesPrefixesAndOneByteChanges`) に、まだ入れていない decoder がある: SMB3 の transform header・LSARPC の LookupSids・security descriptor・reparse point・copychunk・allocated ranges・validate negotiate・session setup の flags。足すときは同じ関数を呼ぶ。`DCERPC.decodeBindAck` は本体を frag_length でなく `bytes.count` まで読む。`SMBByteReader.readBytes` の `offset + count` は count が Int.max 近くだと加算で trap しうる (表のテストでは届かなかった)
 - 140 から継続 (2026-12-09): ライブラリの `uploadDirectory(skipExisting:)` は upload の衝突 (`nameCollision`) だけを skip にする。Samba 4.19 はディレクトリがある名前への FILE_CREATE に `STATUS_FILE_IS_A_DIRECTORY` を返すので、同名のディレクトリでは skip にならず失敗する (mput は 140 で skip にした)。揃えるかは、ライブラリの挙動の変更として決める
-- 141 から継続 (2026-12-09): `mput -r --exclude` と `put -r --exclude` は一致したディレクトリを刈る (同じ `recursiveEntryIsExcluded`) が、`mget -r --exclude` (`appendRemoteRecursiveBatchGlobEntries`) はファイルにだけ当たり、ディレクトリを刈らない。`--exclude '*.log'` は `x.log` という名前のディレクトリの下を、送る向きでは外し、受け取る向きでは外さない。揃えるかは mget の挙動の変更として決める
+- 141 から継続 (2026-12-09): `mget -r --exclude` がディレクトリを刈らない差 → 解消済み (2026-12-12 に確かめた)。129 で mget も -r と同じ走査を通すようにし (1c8b807・4c6fea2)、
+  `appendRemoteBatchGlobEntries` (`BatchCommands.swift`) は再帰の判定より前に各 entry へ `recursiveEntryIsExcluded` を当てる
 - 205 から移した (2026-12-10): `SMBByteReader` に開始位置を受ける init を足し、decode の頭の `Array(bytes.dropFirst(SMB2Header.encodedSize))` (`SMB2Read`・`SMB2QueryDirectory`・change notify など) を写さずに読む形へ置き換える案。
   205 の B の実測 (read_stream で 10% に届かない) で性能の理由は外したので、評価が割れた点 6 (LE 読みの寄せ先) と一緒に、decode の読み方を 1 通りにする目的で決める
 
-- 2026-12-11: 131 は done (L1〜L9 は決着。L8 の残り (DFS の cache のリセットと注入の口・向き先の allowlist) は利用者の需要が出たときに新しい issue で扱う)。この issue への影響は無い
+- 2026-12-11: 131 は done (L1〜L9 は決着。L8 の残り (DFS の cache のリセットと注入の口・鍵に transport と password を含まない・向き先の allowlist) は利用者の需要が出たときに新しい issue で扱う)。この issue への影響は無い
+- 2026-12-12: codex のレビュー (1 周目) の指摘で、text と JSON の rename の表記の差・mget の exclude の解消・CLI の親ディレクトリの処理・UTF-16LE の decoder ごとの扱い・隠しファイルの決着・126 の条件・古い名前 (`withOpenedFile`・`appendRemoteRecursiveBatchGlobEntries`・DFS の `decodeUTF16LE`) を直した

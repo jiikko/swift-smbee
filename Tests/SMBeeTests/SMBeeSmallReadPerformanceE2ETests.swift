@@ -18,7 +18,7 @@ import XCTest
 // (default 64); SMBEE_NETWORK_PERF_WARMUP / _SAMPLES / _JSONL / _METADATA_JSON as for the transfer benchmark,
 // with samples counted in batches.
 final class SMBeeSmallReadPerformanceE2ETests: SMBeeTestCase {
-    // A 60-file batch at 20 ms of added RTT takes seconds; warm-ups and samples of three variants run past 120 s.
+    // A 60-file batch at 20 ms of added RTT takes seconds; warm-ups and samples of both variants run past 120 s.
     override static var hangWatchdogLimit: Duration { serverBackedHangWatchdogLimit }
 
     func testBatchOfSmallReadsLatencyAndRoundTrips() async throws {

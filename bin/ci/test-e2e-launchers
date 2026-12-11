@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Regression tests for the Samba launchers and their shared helpers (issue 087):
 #   test/e2e/launcher-common.sh, test/e2e/start-samba-ci.sh, bin/e2e/container-samba.sh,
-#   the E2E "really ran" gate bin/ci/require-xctest-passed and the required-test lists of test/e2e/required-tests/
+#   the "really ran" gates bin/ci/require-xctest-passed and bin/ci/require-xctest-executed (issue 200 記録 3), the required-test lists of test/e2e/required-tests/
 #   (issue 198), bin/e2e/smoke-all's pinning of the knobs it passes to container-samba.sh, and the push gate
 #   bin/hooks/pre-push that reads smoke-all's marker (issue 200 記録 2).
 # Runs without a container runtime: docker / container / nc / sleep / swift are fakes

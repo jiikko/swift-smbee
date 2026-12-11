@@ -232,8 +232,8 @@ jobs:
   e2e-launchers:
     name: E2E launcher scripts
     # Samba launcher 2 本 (bin/e2e/container-samba.sh / test/e2e/start-samba-ci.sh) と共通 helper
-    # (test/e2e/launcher-common.sh)、E2E の「実行された」判定 (bin/ci/require-xctest-passed) を
-    # fake runtime で検査する (issues/087)。container runtime は使わない。
+    # (test/e2e/launcher-common.sh)、E2E の「実行された」判定 (bin/ci/require-xctest-passed・require-xctest-executed)、
+    # bin/e2e/smoke-all と bin/hooks/pre-push を fake runtime で検査する (issues/087・198・200)。container runtime は使わない。
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7

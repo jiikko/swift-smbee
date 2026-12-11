@@ -753,7 +753,6 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
 
     private static let failingRemoval: @Sendable (URL) throws -> Void = { _ in throw CocoaError(.fileWriteNoPermission) }
 
-    /// Refuses to remove a file that a descriptor of this process still has open, as some file systems do.
     /// Refuses the first removal of each file and removes it on the next try. Both entries close the temporary file before
     /// the install, so a refusal there cannot come from an open handle.
     private static func refusingTheFirstRemoval(recordingIn attempts: DirectoryListingRecorder) -> @Sendable (URL) throws -> Void {
@@ -767,6 +766,7 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
         }
     }
 
+    /// Refuses to remove a file that a descriptor of this process still has open, as some file systems do.
     private static func refusingOpenFiles(recordingIn attempts: DirectoryListingRecorder) -> @Sendable (URL) throws -> Void {
         { url in
             attempts.recordGrouped(url.lastPathComponent)

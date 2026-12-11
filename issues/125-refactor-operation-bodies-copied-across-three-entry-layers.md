@@ -86,6 +86,9 @@
     (seam は本番では nil。違いは取り消しの removal の試行の回数だけ)。この違いを固定していた `testADownloadCancelledBeforeTheInstallWhoseRemovalWasRefusedDoesNotInstall` は、開いた handle ではなく
     「最初の removal を断る」seam で `cancelRemovalFailed` → install を断る経路に両方の入口を通す形に直した。
     変異: `beginInstall` が `cancelRemovalFailed` を通す → 5 件 red / one-shot だけが `overwrite: true` を渡す → `testDownloadWithoutOverwriteKeepsADestinationCreatedDuringTheTransfer` が red
+  - 反証レビュー (opus 1 体、2026-12-11): P1・P2 なし。挙動の差は one-shot の close の位置 1 つだけと確かめた (isolation も前と同じ: one-shot は `#isolation` が nil、session は actor)。
+    P3 の 2 件 (テストの doc が別の関数に付いた・`SMBDownloadTemporaryFileRemoval` の doc が「取り消しの removal は handle が開いたまま」と書いたまま) は直した。
+    採らなかった P3: seam の `beforeDestinationInstall` が throw すると one-shot が handle を 2 回 close する (テストでだけ起き、`try?` が握る。session は前から同じ形)
   - 残り (download): 下の 204 (one-shot の同期の書き込みを `SMBLocalFileIO` へ。codex の注意どおり、性能と取り消しを測る別の commit) と 206 (resume の接続 2 本)、記録の 163 (`get --create-dirs`)
   - 下は 2026-12-11 に 2 つの実装 (`SMBClient.downloadCore` と `SMBClientSession.downloadCore`) を並べた差 (寄せると挙動が変わるので、どちらに揃えるかを決めてから寄せる):
 

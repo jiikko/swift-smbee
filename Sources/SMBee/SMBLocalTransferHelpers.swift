@@ -436,8 +436,9 @@ func makeSMBDownloadTemporaryFile(
 /// or not that teardown finished (issue 173). Once the install has begun the file is left to it: removing it mid-install
 /// could lose the destination on Linux, where `smbReplaceItem` moves the destination aside before moving the download in.
 ///
-/// A cancellation's removal runs while the handle is still open, which a file system may refuse; the error path, after
-/// the close, tries once more and only then warns. If the process exits before the error path runs (the teardown it
+/// A cancellation during the stream removes the file while the handle is still open, which a file system may refuse (the
+/// download closes the handle before the install, issue 125). Whenever the cancellation's removal fails, the error path,
+/// after the close, tries once more and only then warns. If the process exits before the error path runs (the teardown it
 /// awaits hangs past `smbcli`'s 5 seconds), that file is left without a warning.
 final class SMBDownloadTemporaryFileRemoval: @unchecked Sendable {
     private enum State {

@@ -81,7 +81,7 @@ final class SMBTreeFacadeRegistrationTests: SMBeeTestCase {
             XCTAssertEqual(counts.leases, 0, "\(order)")
             XCTAssertEqual(counts.parentRecords, 0, "\(order)")
             XCTAssertEqual(counts.retiredFacades, 0, "\(order)")
-            let parentLeases = await lifecycle.activeLeaseCount(for: parent)
+            let parentLeases = await lifecycle.activeLeaseCountForTesting(for: parent)
             XCTAssertEqual(parentLeases, 0, "\(order)")
             let refused = await lifecycle.acquire(owner: child, session: session)
             XCTAssertNil(refused, "\(order)")

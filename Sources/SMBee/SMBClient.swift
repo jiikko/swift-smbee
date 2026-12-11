@@ -842,7 +842,7 @@ actor SMBSession {
         negotiateResponseResult = serverResult
         self.sessionId = sessionId
         self.sessionFlags = sessionFlags
-        security.setEncryptionKeys(encryption: encryptionKey, decryption: decryptionKey)
+        security.setEncryptionKeysForTesting(encryption: encryptionKey, decryption: decryptionKey)
     }
 
     func installEncryptionStateForTesting(
@@ -851,7 +851,7 @@ actor SMBSession {
         sessionId: UInt64? = nil,
         algorithm: SMBSessionEncryptionAlgorithm = .aes128CCM
     ) {
-        security.setEncryptionKeys(encryption: encryptionKey, decryption: decryptionKey)
+        security.setEncryptionKeysForTesting(encryption: encryptionKey, decryption: decryptionKey)
         if let sessionId {
             self.sessionId = sessionId
         }
@@ -2583,7 +2583,7 @@ actor SMBSession {
               key.count == 16 else {
             throw SMBCodecError.invalidValue("performance signing override requires an authenticated SMB 3.0.2 session and a 16-byte key")
         }
-        security.setSigningKey(key)
+        security.setSigningKeyForTesting(key)
         security.signingAlgorithm = .aesCMAC
         try security.prepareSigningContext()
     }

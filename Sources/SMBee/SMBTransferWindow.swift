@@ -71,12 +71,6 @@ enum SMBTransferFinalResult: Sendable {
 struct SMBTransferRetirement: Sendable {
     let ticket: SMBTransferTicket
     let result: SMBTransferFinalResult
-    let kind: SMBTransferRetirementKind
-}
-
-enum SMBTransferRetirementKind: Equatable, Sendable {
-    case deliverRead
-    case retireWrite
 }
 
 enum SMBTransferStopReason {
@@ -596,8 +590,7 @@ final class SMBTransferWindow {
         case .write:
             setPhase(.retiring, for: index)
         }
-        let kind: SMBTransferRetirementKind = direction == .read ? .deliverRead : .retireWrite
-        return SMBTransferRetirement(ticket: ticket, result: result, kind: kind)
+        return SMBTransferRetirement(ticket: ticket, result: result)
     }
 
     /// Finishes delivery/ACK retirement. Failed callbacks do not advance the ordered prefix.

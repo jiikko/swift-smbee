@@ -56,7 +56,7 @@ final class SMBSessionSecurityContextTests: SMBeeTestCase {
             let serverKey = (0..<algorithm.keyLength).map { UInt8(truncatingIfNeeded: 0xa0 + $0) }
             var context = SMBSessionSecurityContext()
             context.encryptionAlgorithm = algorithm
-            context.setEncryptionKeys(encryption: clientKey, decryption: serverKey)
+            context.setEncryptionKeysForTesting(encryption: clientKey, decryption: serverKey)
             let packet = try echoPacket()
 
             let sealed = try context.seal(packet, sessionId: sessionId)
@@ -87,7 +87,7 @@ final class SMBSessionSecurityContextTests: SMBeeTestCase {
         let algorithm = SMBSessionEncryptionAlgorithm.aes128CCM
         var context = SMBSessionSecurityContext()
         context.encryptionAlgorithm = algorithm
-        context.setEncryptionKeys(
+        context.setEncryptionKeysForTesting(
             encryption: Array(repeating: 0x11, count: algorithm.keyLength),
             decryption: Array(repeating: 0x22, count: algorithm.keyLength)
         )
@@ -178,7 +178,7 @@ final class SMBSessionSecurityContextTests: SMBeeTestCase {
                 signingKey: key, signingAlgorithm: .aesCMAC, signingRequired: signingRequired
             )
             XCTAssertEqual(context.responseProtectionPolicy, .signatureOrAEADRequired, "signingRequired \(signingRequired)")
-            context.setEncryptionKeys(encryption: key, decryption: key)
+            context.setEncryptionKeysForTesting(encryption: key, decryption: key)
             XCTAssertEqual(context.responseProtectionPolicy, .encryptedRequest, "signingRequired \(signingRequired)")
         }
     }

@@ -174,7 +174,7 @@ struct SMBSessionSecurityContext {
     }
 
     /// Does not rebuild the CMAC context; call `prepareSigningContext()` once the key is final.
-    mutating func setSigningKey(_ key: [UInt8]) {
+    mutating func setSigningKeyForTesting(_ key: [UInt8]) {
         signingKey = key
     }
 
@@ -186,14 +186,14 @@ struct SMBSessionSecurityContext {
 #endif
     }
 
-    mutating func setEncryptionKeys(encryption: [UInt8]?, decryption: [UInt8]?) {
+    mutating func setEncryptionKeysForTesting(encryption: [UInt8]?, decryption: [UInt8]?) {
         encryptionKey = encryption
         decryptionKey = decryption
     }
 
     /// Derives the signing key, and the encryption keys when the server supports encryption, from an
     /// authenticated SESSION_SETUP. Call after the NEGOTIATE has set `encryptionAlgorithm`; like
-    /// `setSigningKey`, it leaves the CMAC context to `prepareSigningContext()`.
+    /// `setSigningKeyForTesting`, it leaves the CMAC context to `prepareSigningContext()`.
     mutating func installSessionKeys(
         dialect: UInt16,
         sessionKey: [UInt8],

@@ -381,7 +381,7 @@ final class SMBTransferWindowTests: SMBeeTestCase {
         complete(window, ticket: first, result: .success(payload: firstPayload))
         let firstRetirement = try XCTUnwrap(window.beginNextRetirement())
         XCTAssertEqual(firstRetirement.ticket, first)
-        XCTAssertEqual(firstRetirement.kind, .deliverRead)
+        XCTAssertEqual(window.slotSnapshotForTesting(first.slotIndex)?.phase, "delivering")
         if case .success(let payload) = firstRetirement.result {
             XCTAssertEqual(payload, firstPayload)
         } else {
@@ -409,7 +409,7 @@ final class SMBTransferWindowTests: SMBeeTestCase {
 
         let retirement = try XCTUnwrap(window.beginNextRetirement())
         XCTAssertEqual(retirement.ticket, ticket)
-        XCTAssertEqual(retirement.kind, .retireWrite)
+        XCTAssertEqual(window.slotSnapshotForTesting(ticket.slotIndex)?.phase, "retiring")
         XCTAssertTrue(window.finishRetirement(ticket, advanceFrontier: true))
         XCTAssertTrue(window.releaseRetiredSlot(ticket))
         XCTAssertEqual(window.beginPreparing(candidateLength: 4), ticket.slotIndex)
@@ -482,7 +482,7 @@ final class SMBTransferWindowTests: SMBeeTestCase {
             XCTAssertNil(window.beginPreparing(candidateLength: 4), "completed requests still own all four slots")
 
             let retirement = try XCTUnwrap(window.beginNextRetirement())
-            XCTAssertEqual(retirement.kind, direction == .read ? .deliverRead : .retireWrite)
+            XCTAssertEqual(window.slotSnapshotForTesting(retirement.ticket.slotIndex)?.phase, direction == .read ? "delivering" : "retiring")
             XCTAssertEqual(window.committedSlotCount, 4, "delivery and retirement remain charged")
             XCTAssertNil(window.beginPreparing(candidateLength: 4), "delivery and retirement still own their slot")
             XCTAssertTrue(window.finishRetirement(retirement.ticket, advanceFrontier: true))

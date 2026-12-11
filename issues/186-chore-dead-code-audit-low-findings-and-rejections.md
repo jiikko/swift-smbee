@@ -112,3 +112,10 @@
   - 記録 3・6・7・8 の条件「121 で触るとき」は過ぎていた: 121 の候補 1 (d91ca6e・817d5d9) が `SMBSessionCrypto` を、候補 2 (38caf04・df0ec29) と 0cf62e9・2815386 が `SMBOperationLifecycle` を、
     131 (a59c6e7) が `SMBTransferWindow.swift` を触ったが、どれもこの記録を扱わなかった。121 の残り (候補 3・4) はこの型を触らないので、待たずに行う (下)
   - 記録 1 は「外の利用者を先に確かめる」の条件を満たさずに消したことを明記した。記録 3 の古い型の名前と doc の引用を注記した。数は b48b265 の時点の値 (32 行目) で、今の数は記録 3 に足した
+- 2026-12-12 (記録 3・6・7・8 を行った):
+  - 記録 3: `SMBOperationLifecycle` の `isClosing`・`activeLeaseCount(for:)`・`activeBarrierCount(for:)` を `…ForTesting` に改名した (挙動は変えない)。doc の見直しは 2815386 で済んでいた
+  - 記録 6: `SMBTransferRetirement.kind` と `SMBTransferRetirementKind` を消した。テストの 3 つの assert は `slotSnapshotForTesting(_:).phase` (`delivering` / `retiring`) を見る形にした。退役の種類は window の phase が持つ
+  - 記録 7: `SMBOperationBarrierKind.setup` を消し、テストの 1 か所を `.wire` にした。`kind` は残す (診断に出す予定は決めていない)
+  - 記録 8: `SMBSessionSecurityContext.setSigningKey`・`setEncryptionKeys` を `…ForTesting` に改名した。呼ぶのは `install…ForTesting` の 3 つとテストの 3 か所
+  - 確かめたこと: Linux で関係する 6 クラス 90 本 (性能のテストの型を含む) が通った。macOS の `swift build` と `make lint` も通った。`make lint-analyze` はこの Mac では回らないので CI の analyzer の job で見る
+  - 残り: 記録 11 (誤検出の量と CI の時間の実測)

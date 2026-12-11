@@ -414,7 +414,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         guard case .startedOnly = disposition else { return XCTFail("an active callback must not join its close") }
         let barrierEvaluation = await events.waitForAny(["barrier-blocked", "barrier-clear"])
         XCTAssertEqual(barrierEvaluation, "barrier-blocked")
-        let closing = await lifecycle.isClosing(owner)
+        let closing = await lifecycle.isClosingForTesting(owner)
         XCTAssertTrue(closing)
         await assertEventCount(events, "cleanup-ran", 0)
 
@@ -546,7 +546,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
             tree: treeIdentity(id: 2, incarnation: 1)
         )
         guard let parentLease, let childLease else { return XCTFail("operation leases should be admitted") }
-        let setup = await lifecycle.beginBarrier(owner: child, kind: .setup)
+        let setup = await lifecycle.beginBarrier(owner: child, kind: .wire)
         let retirement = await lifecycle.beginBarrier(owner: parent, kind: .retirement)
         let wire = await lifecycle.beginBarrier(owner: child, kind: .wire)
 
@@ -559,9 +559,9 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         await events.waitFor("worker-entry")
         let barrierEvaluation = await events.waitForAny(["barrier-blocked", "barrier-clear"])
         XCTAssertEqual(barrierEvaluation, "barrier-blocked")
-        let closing = await lifecycle.isClosing(parent)
+        let closing = await lifecycle.isClosingForTesting(parent)
         XCTAssertTrue(closing)
-        let activeLeasesBeforeRelease = await lifecycle.activeLeaseCount(for: parent)
+        let activeLeasesBeforeRelease = await lifecycle.activeLeaseCountForTesting(for: parent)
         XCTAssertEqual(activeLeasesBeforeRelease, 2)
         await assertEventCount(events, "cleanup-ran", 0)
         let rejectedLease = await lifecycle.acquire(owner: parent, session: session)
@@ -577,7 +577,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         }
         await lifecycle.release(parentLease)
         await lifecycle.release(childLease)
-        let activeLeasesAfterRelease = await lifecycle.activeLeaseCount(for: parent)
+        let activeLeasesAfterRelease = await lifecycle.activeLeaseCountForTesting(for: parent)
         XCTAssertEqual(activeLeasesAfterRelease, 0)
         await assertEventCount(events, "cleanup-ran", 0)
 
@@ -612,20 +612,20 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         let barrier = await lifecycle.beginBarrier(owner: child, kind: .wire)
         guard let lease else { return XCTFail("child lease should be active before reparenting") }
 
-        let parentLeasesBefore = await lifecycle.activeLeaseCount(for: parent)
-        let parentBarriersBefore = await lifecycle.activeBarrierCount(for: parent)
-        let newParentLeasesBefore = await lifecycle.activeLeaseCount(for: newParent)
-        let newParentBarriersBefore = await lifecycle.activeBarrierCount(for: newParent)
+        let parentLeasesBefore = await lifecycle.activeLeaseCountForTesting(for: parent)
+        let parentBarriersBefore = await lifecycle.activeBarrierCountForTesting(for: parent)
+        let newParentLeasesBefore = await lifecycle.activeLeaseCountForTesting(for: newParent)
+        let newParentBarriersBefore = await lifecycle.activeBarrierCountForTesting(for: newParent)
         XCTAssertEqual(parentLeasesBefore, 1)
         XCTAssertEqual(parentBarriersBefore, 1)
         XCTAssertEqual(newParentLeasesBefore, 0)
         XCTAssertEqual(newParentBarriersBefore, 0)
 
         await lifecycle.registerFacade(child, parent: newParent)
-        let parentLeasesAfter = await lifecycle.activeLeaseCount(for: parent)
-        let parentBarriersAfter = await lifecycle.activeBarrierCount(for: parent)
-        let newParentLeasesAfter = await lifecycle.activeLeaseCount(for: newParent)
-        let newParentBarriersAfter = await lifecycle.activeBarrierCount(for: newParent)
+        let parentLeasesAfter = await lifecycle.activeLeaseCountForTesting(for: parent)
+        let parentBarriersAfter = await lifecycle.activeBarrierCountForTesting(for: parent)
+        let newParentLeasesAfter = await lifecycle.activeLeaseCountForTesting(for: newParent)
+        let newParentBarriersAfter = await lifecycle.activeBarrierCountForTesting(for: newParent)
         XCTAssertEqual(parentLeasesAfter, 0)
         XCTAssertEqual(parentBarriersAfter, 0)
         XCTAssertEqual(newParentLeasesAfter, 1)
@@ -661,10 +661,10 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
 
         await lifecycle.registerFacade(parent, parent: child)
 
-        let parentLeases = await lifecycle.activeLeaseCount(for: parent)
-        let parentBarriers = await lifecycle.activeBarrierCount(for: parent)
-        let childLeases = await lifecycle.activeLeaseCount(for: child)
-        let childBarriers = await lifecycle.activeBarrierCount(for: child)
+        let parentLeases = await lifecycle.activeLeaseCountForTesting(for: parent)
+        let parentBarriers = await lifecycle.activeBarrierCountForTesting(for: parent)
+        let childLeases = await lifecycle.activeLeaseCountForTesting(for: child)
+        let childBarriers = await lifecycle.activeBarrierCountForTesting(for: child)
         XCTAssertEqual(parentLeases, 1, "cycle rejection preserves the old parent lease count")
         XCTAssertEqual(parentBarriers, 1, "cycle rejection preserves the old parent barrier count")
         XCTAssertEqual(childLeases, 1, "cycle rejection does not double-count the child lease")
@@ -743,14 +743,14 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
 
         await lifecycle.retireFacade(child)
         let countsWhileLeaseIsActive = await lifecycle.recordCountsForTesting()
-        let parentLeasesWhileLeaseIsActive = await lifecycle.activeLeaseCount(for: parent)
+        let parentLeasesWhileLeaseIsActive = await lifecycle.activeLeaseCountForTesting(for: parent)
         XCTAssertEqual(countsWhileLeaseIsActive.parentRecords, 1)
         XCTAssertEqual(countsWhileLeaseIsActive.retiredFacades, 1)
         XCTAssertEqual(parentLeasesWhileLeaseIsActive, 1)
 
         await lifecycle.release(lease)
         let countsAfterLastRelease = await lifecycle.recordCountsForTesting()
-        let parentLeasesAfterRelease = await lifecycle.activeLeaseCount(for: parent)
+        let parentLeasesAfterRelease = await lifecycle.activeLeaseCountForTesting(for: parent)
         XCTAssertEqual(countsAfterLastRelease.parentRecords, 0)
         XCTAssertEqual(countsAfterLastRelease.retiredFacades, 0)
         XCTAssertEqual(countsAfterLastRelease.leases, 0)

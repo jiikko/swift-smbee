@@ -117,7 +117,6 @@ enum SMBOperationTaskContext {
 }
 
 enum SMBOperationBarrierKind: Hashable, Sendable {
-    case setup
     case wire
     case retirement
 }
@@ -340,13 +339,13 @@ actor SMBOperationLifecycle {
         _ = transitionOperationLifecycle(.expireClose(owner))
     }
 
-    func isClosing(_ owner: SMBFacadeOwner) -> Bool { closing.contains(owner) }
+    func isClosingForTesting(_ owner: SMBFacadeOwner) -> Bool { closing.contains(owner) }
 
-    func activeLeaseCount(for owner: SMBFacadeOwner) -> Int {
+    func activeLeaseCountForTesting(for owner: SMBFacadeOwner) -> Int {
         subtreeLeaseCounts[owner, default: 0]
     }
 
-    func activeBarrierCount(for owner: SMBFacadeOwner) -> Int {
+    func activeBarrierCountForTesting(for owner: SMBFacadeOwner) -> Int {
         subtreeBarrierCounts[owner, default: 0]
     }
 

@@ -73,6 +73,7 @@ facade のテストの設計の補足: 「close の後に facade と lease が 0
   - 154 の行: `path` は今も操作ごとに意味が違う (`SMBRecursiveOperation.swift` の doc)。「解消」を「緩和」に直した
   - `isClosed` の行: 152 の対応方針 4 は登録されていない TreeId の問い合わせを断る項で、この横展開とは別。`SMBClientTreeSession.swift` に `isClosed` を見た後で actor をまたぐ `await` が残る。
     条件: `SMBClientTreeSession` か `SMBClientSession.withTree` (同じ形: `isClosed` を見た直後に `setupSession.acquireOperationLease` を await する) の close と操作の入口を次に触るとき、`isClosed` の後の `await` を全部挙げ、close と競合したときの結果を確かめる
+    → 2026-12-12 (codex のレビューの 3 周目): この条件は 152 の 199e03d (2026-12-10。この issue の起票の後) で来ていた。`SMBClientTreeSession` の close・lease の経路と `withTree` を変えたが、`isClosed` の後の `await` は棚卸ししなかった。今から着手できる (今の形で競合の不具合が起きるとは確かめていない)
   - cleanup の期限: 時計を見る経路の数を直した (上)。`SMBOperationContext`・`rawValue`: 条件の issue が扱わずに done になったので条件を改めた (上)。`SMBPath` の「1 か所」を直した (上)
   - 反証できなかった項目: 152・153 の medium、facade のテスト、`SMBLocalUploadSource`、prefix read の上限、`ScopedTree`、codec の `0x10`、外した候補 1〜3。全数勘定と監査の範囲は元の出力が repo に無く確かめられない
 - 2026-12-11: 着手の条件が来ていない項目を除いて、今できるものを片付けた

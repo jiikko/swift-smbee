@@ -76,9 +76,9 @@ final class SMBRecursiveItemFailureTests: SMBeeTestCase, SMBeeTestHelpers {
     /// The requests of an item see the operation's deadline, not the item's: a request cancelled past its deadline ends
     /// the connection, which the next items of the run still use (issue 126).
     func testTheItemDeadlineIsNotTheDeadlineOfItsRequests() async throws {
-        let clock = SMBTestAdjustableNow()
-        let operationDeadline = clock.now().advanced(by: .seconds(3600))
-        let context = SMBOperationContext(now: clock.now, deadline: operationDeadline)
+        let start = ContinuousClock.now
+        let operationDeadline = start.advanced(by: .seconds(3600))
+        let context = SMBOperationContext(now: { start }, deadline: operationDeadline)
         let neverFires: @Sendable (Duration) async throws -> Void = { _ in try await Task.sleep(for: .seconds(60)) }
         let seen = try await SMBOperationDeadline.$operationContext.withValue(context) {
             try await SMBOperationDeadline.$sleeperForTesting.withValue(neverFires) {
@@ -297,25 +297,6 @@ final class SMBRecursiveItemFailureTests: SMBeeTestCase, SMBeeTestHelpers {
         }
         let creates = try unframed(transport.outbound).filter { try SMB2Header.decode($0).command == SMB2Commands.create }
         XCTAssertEqual(creates.count, 3, "no CREATE for b.txt")
-    }
-}
-
-private final class SMBTestAdjustableNow: @unchecked Sendable {
-    private let lock = NSLock()
-    private var instant = ContinuousClock.now
-
-    var now: @Sendable () -> ContinuousClock.Instant {
-        { [self] in
-            lock.lock()
-            defer { lock.unlock() }
-            return instant
-        }
-    }
-
-    func advance(by duration: Duration) {
-        lock.lock()
-        instant = instant.advanced(by: duration)
-        lock.unlock()
     }
 }
 

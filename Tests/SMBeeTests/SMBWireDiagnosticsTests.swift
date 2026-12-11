@@ -106,18 +106,6 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
         let observerCountAfterCancel = await window.pendingWaiterCountObserverCountForTesting
         XCTAssertEqual(observerCountAfterCancel, 0)
 
-        let resetObserver = Task { await window.waitForPendingWaiterCount(atLeast: 1) }
-        try await awaitWithTimeout("reset observer registered") {
-            while await window.pendingWaiterCountObserverCountForTesting != 1 {
-                try Task.checkCancellation()
-                await Task.yield()
-            }
-        }
-        await window.reset(initialCredits: 0)
-        try await awaitWithTimeout("credit observer released by reset") { await resetObserver.value }
-        let observerCountAfterReset = await window.pendingWaiterCountObserverCountForTesting
-        XCTAssertEqual(observerCountAfterReset, 0)
-
         let failedObserver = Task { await window.waitForPendingWaiterCount(atLeast: 1) }
         try await awaitWithTimeout("failure observer registered") {
             while await window.pendingWaiterCountObserverCountForTesting != 1 {

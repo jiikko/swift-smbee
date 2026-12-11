@@ -95,4 +95,5 @@ watch の再接続に待ちが無い (189) / 上書きの upload が途中の失
   - 記録 8: `pipeTransceive` は `DCERPC.callId(input)` を `try` で、IOCTL を送る前に取る (DCE/RPC の header が無い入力は呼び出し側の誤り)。テストが渡していた 1 byte の入力は `DCERPC.encodeRequest` にした。
     テスト `SMBRPCCodecTests.testPipeTransceiveRejectsAnInputWithoutADCERPCHeaderBeforeSending` (`truncated` で、何も送らない)。変異: `try?` に戻す → 赤 (`connectionClosed`)。
     smbcli の `recursiveActionLine` の JSON の fallback は path を落とした action の形をやめ、`batchActionLine` と同じ `{"ok":false,"error":…}` にした (到達しない分岐なのでテストは無い)
+  - smoke の代わり (この Mac では make smoke が動かない): Linux の container の Samba で E2E を smb302-encrypted-required (57 本・skip 19・failure 0) と smb311-signing-required (57 本・skip 27・failure 0) で回した。`TOOLCHAIN_DIR=/Library/Developer/CommandLineTools swift build` も通った
   - 残り: 記録 3・4 (実測が要る)、5 (121)、7 (125)、9 (公開の API の判断。ユーザーに伺う) は条件のまま

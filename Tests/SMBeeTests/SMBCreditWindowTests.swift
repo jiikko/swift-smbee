@@ -102,27 +102,6 @@ final class SMBCreditWindowTests: SMBeeTestCase, SMBeeTestHelpers {
         await window.failAllWaiters(SMBTransportError.connectionClosed)
     }
 
-    func testSMB2CreditWindowResetReactivatesWindowAndOldFailureCanWinRace() async throws {
-        let window = SMB2CreditWindow(initialCredits: 0, diagnosticSessionId: "test")
-        let parked = Task { try await window.reserve(charge: 1) }
-        while await window.pendingWaiterCount == 0 { await Task.yield() }
-
-        await window.failAllWaiters(SMBTransportError.connectionClosed)
-        _ = try? await parked.value
-        await window.reset(initialCredits: 2)
-        let reserveAfterReset = try await window.reserve(charge: 1)
-        XCTAssertEqual(reserveAfterReset, 1)
-
-        // The window does not identify connection generations: a delayed old event
-        // transitions the reset window back to failed, as specified.
-        await window.failAllWaiters(SMBTransportError.connectionClosed)
-        do {
-            _ = try await window.reserve(charge: 1)
-            XCTFail("reserve unexpectedly succeeded after delayed failure")
-        } catch is SMBTransportError {
-        }
-    }
-
     func testSMB2CreditWindowDoesNotConsumeZeroChargeRequests() async throws {
         let window = SMB2CreditWindow(initialCredits: 1, diagnosticSessionId: "test")
 

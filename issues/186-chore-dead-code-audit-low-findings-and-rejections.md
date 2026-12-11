@@ -95,3 +95,11 @@
 - 2026-12-11: 183 は done (E2E のクラスがどの runner にも当たらないことを `bin/ci/check-e2e-class-runners` が落とす)
 
 - 2026-12-11: 182 は done (受信の確定を commitReceivedFrame に寄せ、dispatchReceivedPacket を消した)。184 は done (観測点を全件、置き場所の表で検査し、cleanupTreeDisconnectTask を消した)
+
+- 2026-12-11 (記録 9): `SMB2CreditWindow.reset(initialCredits:)` と、それだけが呼んでいた `SMB2CreditWindowFastState.reset(initialCredits:)` を消した。本番で使う予定は無い
+  (done/049 の再接続の不変条件は、今は `connect()` が 1 回しか通らないことで満たされている)。AES-CMAC の `authenticationCode` の `#else` の枝を消し、`pureSwiftAuthenticationCode` の直上に「テストの oracle」と書いた
+  - 消したテスト: `SMBCreditWindowTests.testSMB2CreditWindowResetReactivatesWindowAndOldFailureCanWinRace` (失敗させた window を `reset` で戻すと reserve が通り、後から届いた古い失敗で再び失敗する) と、
+    `SMBWireDiagnosticsTests` の 1 本の中の「`reset` が待ちの数の観測者を外す」部分。失ったカバレッジは本番から呼ばれない `reset` の分だけで、`failAllWaiters` と取り消しで観測者が外れる部分は残した
+  - 確かめたこと: Linux で `SMBCreditWindowTests`・`SMBWireDiagnosticsTests`・`SMBCryptoPrimitiveTests` の 63 本が通った。macOS の `swift build` と `make lint` も通った。
+    製品の target だけの analyze (unused_declaration) では、触ったファイルに新しく未使用になった宣言は出なかった (出たのはテストから参照される宣言と、前からあるものだけ)
+- 残り: 記録 3・6・7・8 は 121 (進行中) で `SMBOperationLifecycle` と `SMBSessionCrypto` を触るときに行う。記録 5 は symlink の作成を公開するかのユーザー判断、記録 11 は誤検出の量と CI の時間の実測が要る

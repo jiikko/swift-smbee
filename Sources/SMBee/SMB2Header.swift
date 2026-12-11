@@ -332,16 +332,6 @@ private final class SMB2CreditWindowFastState: @unchecked Sendable {
         lock.withLock { failed = true }
     }
 
-    func reset(initialCredits: UInt32) {
-        lock.withLock {
-            available = initialCredits
-            failed = false
-            waitersPending = false
-            servicingWaiters = false
-            receivedGrantReceiptCount = 0
-        }
-    }
-
     private func applyGrant(totalCredits: UInt64, receiptCount: Int) -> UInt32 {
         let (sum, overflow) = UInt64(available).addingReportingOverflow(totalCredits)
         available = overflow || sum > UInt64(UInt32.max) ? UInt32.max : UInt32(sum)
@@ -833,18 +823,6 @@ actor SMB2CreditWindow {
         waiters = retained
         resumeReadyWaiters()
         return cancelledCount
-    }
-
-    func reset(initialCredits: UInt32) {
-        let parked = waiters
-        waiters.removeAll()
-        fastState.setWaitersPending(false)
-        resumeAllWaiterCountObservers()
-        for waiter in parked {
-            waiter.continuation.resume(throwing: CancellationError())
-        }
-        fastState.reset(initialCredits: initialCredits)
-        state = .active
     }
 
     private func cancelWaiter(id: UInt64) {

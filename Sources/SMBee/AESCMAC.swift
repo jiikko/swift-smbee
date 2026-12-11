@@ -165,8 +165,6 @@ public enum AESCMAC {
         var authenticator = try AES.CMAC(key: SymmetricKey(data: key))
         message.withUnsafeBytes { authenticator.update(bufferPointer: $0) }
         return Array(authenticator.finalize())
-        #else
-        return try pureSwiftAuthenticationCode(key: key, message: message)
         #endif
     }
 
@@ -216,6 +214,7 @@ public enum AESCMAC {
     }
     #endif
 
+    /// The test oracle for the CommonCrypto / CryptoExtras paths above; production never calls it (issue 186 記録 9).
     static func pureSwiftAuthenticationCode(key: [UInt8], message: [UInt8]) throws -> [UInt8] {
         guard key.count == 16 else { throw SMBCodecError.invalidValue("AES-CMAC requires a 16-byte key") }
         let expandedKey = try AESBlockCipher.expandedKey(key)

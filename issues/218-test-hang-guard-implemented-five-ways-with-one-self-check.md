@@ -62,6 +62,17 @@ P1 3 件を反映した: 「suite が CI の job の上限まで止まる」は�
 
 ## 進捗
 
-- [ ] 4 つを委譲にする
-- [ ] 変異で自己検査の赤を見る
-- [ ] waitForOutboundFrameCount を直す
+- [x] 4 つを委譲にする (2026-12-12): `SMBeeTestHelpers.awaitWithTimeout`・`SMBWireDiagnosticsTests` の private の `awaitWithTimeout`・`awaitWithDeadlineHangGuard`・`SMBValidationHangGuard.run` は、
+  署名を残したまま `smbIssue102AwaitWithTimeout` を呼ぶ 1 行になった。取り消しと timeout の順も正本に揃った (timeout の error で resume してから操作を cancel する)
+  - timeout の error の型は `SMBIssue102WaitTimeout` の 1 つにした。`SMBTestTimeoutError`・`SMBValidationHangGuardTimeout`・`SMBWireDiagnosticsTimeout` と、各自の resume-once の箱 (`ResumeOnceBox` ほか 3 つ) を消した。
+    型を名指しする catch は同じ commit で直した (`SMBAsyncResponseTests` の 4 か所・`POSIXSocketTransportConnectAndSendTests` の 1 か所・`SMBOperationDeadlineTests` の drain の 1 か所)。
+    `POSIXSocketTransportConnectAndSendTests.waitUntilBlockedInLiveSyscall` (hang guard ではない polling) が投げていた `SMBTestTimeoutError` も同じ型にした。`SMBDeadlineHangGuardError` は hang guard の外の 2 か所 (「timer が登録されなかった」など) が使うので残した
+  - 時間の引数は各 helper の署名のまま (`SMBeeTestHelpers.awaitWithTimeout` は Double の秒を `.seconds(_:)` で渡す)
+  - `awaitWithDeadlineHangGuard` が guard の Task の終わりを待っていた理由は、入れた commit (cdc2c48、issue 102 #18) の message にも diff のコメントにも無かった。guard の Task は sleep しか await しないので、待たずに戻しても結果は変わらない
+- [x] 変異で自己検査の赤を見る (2026-12-12): 正本を `withThrowingTaskGroup` の形に戻すと、`SMBTestTimeoutHelperTests.testAwaitWithTimeoutReturnsWhileTheOperationIgnoresCancellation` が
+  10 秒の expectation の時間切れで赤 (Linux の container)。今は 5 つ全部が正本を通るので、この自己検査が全部の hang guard を見る
+- [x] waitForOutboundFrameCount を直す (2026-12-12): 内側の待ちに `{ try await Task.sleep(for: $0) }` を渡す。内側の上限は外側の 5 秒の guard より長い 10 秒にした
+  (1 秒のままだと、発火しなかった前と比べて上限が縮み、負荷の日に内側が先に落ちる)。外側のラベルつきの赤が先に出て、内側は取り消しが届かないときの後片付けだけを担う。
+  ラベルの補間は起票の後に直っていた (今のコードは `\(expectedCount)`)
+- 検証: Linux の container で `swift test --skip SMBeeE2ETests` が 1315 本・skip 34・failure 0。`TOOLCHAIN_DIR=/Library/Developer/CommandLineTools make lint` が 0 件。`Sources` は変えていないので smoke は不要
+- しなかったこと: 対応方針 5 (名前から issue の番号を外す) は任意なので行っていない。`smbIssue102AwaitWithTimeout` の出現は 480 を超え、名前を変えるだけの commit になる

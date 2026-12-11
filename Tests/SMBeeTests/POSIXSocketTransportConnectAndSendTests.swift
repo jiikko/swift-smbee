@@ -45,7 +45,7 @@ final class POSIXSocketTransportConnectAndSendTests: SMBeeTestCase, SMBeeTestHel
                 try await connectTask.value
             }
             earlyCompletion = .success(())
-        } catch is SMBTestTimeoutError {
+        } catch is SMBIssue102WaitTimeout {
             // Expected: the live connect is still parked in the OS after several heartbeats.
         } catch {
             earlyCompletion = .failure(error)
@@ -970,7 +970,7 @@ final class POSIXSocketTransportConnectAndSendTests: SMBeeTestCase, SMBeeTestHel
             lastEntered = snapshot.entered
             try await Task.sleep(nanoseconds: 20_000_000)
         }
-        throw SMBTestTimeoutError(label: label, seconds: 10)
+        throw SMBIssue102WaitTimeout(label: label)
     }
 
     func testPOSIXSocketTransportReceiveTimeout() async throws {

@@ -40,12 +40,6 @@ final class SMBTraceLogCapture: @unchecked Sendable {
     }
 }
 
-struct SMBTestTimeoutError: Error, CustomStringConvertible {
-    let label: String
-    let seconds: Double
-    var description: String { "test await '\(label)' timed out after \(seconds)s (likely wire-transaction ordering deadlock)" }
-}
-
 struct SMBTestEventWaitTimedOut: Error {}
 
 final class TransferProgressCollector: @unchecked Sendable {
@@ -2240,38 +2234,12 @@ extension SMBeeTestHelpers {
         XCTAssertNotNil(name.range(of: pattern, options: .regularExpression), "temporary name \(name)", file: file, line: line)
     }
 
-    // 無制限に await するテスト内 Task (例: session.readChunk の Task.value) を、
-    // 明示タイムアウトで包む安全網。順序前提の破れ等で continuation が resume されない
-    // と CI job 全体が 10 分 hang する (issue 007) ので、テスト側で bound して即 fail させる。
-    // hang は continuation 待ち (協調プールは空き) なので sleep タスクは確実に発火する。
     func awaitWithTimeout<T: Sendable>(
         seconds: Double = 5,
         _ label: String,
         _ operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {
-        // NOT a task group: withThrowingTaskGroup awaits all children before returning, so an
-        // operation stuck on an uncancellable await (e.g. `Task.value` of a task whose
-        // continuation is never resumed) hangs the group even after the watchdog fires — the
-        // exact CI-killing hole from issues/010 (and issues/done/007). Resume-once racing
-        // lets the timeout win; a truly stuck operation task is leaked, which is acceptable
-        // in tests and strictly better than hanging the whole job.
-        let box = ResumeOnceBox<T>()
-        let operationTask = Task { @Sendable in
-            do {
-                box.resume(.success(try await operation()))
-            } catch {
-                box.resume(.failure(error))
-            }
-        }
-        let watchdogTask = Task { @Sendable in
-            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-            operationTask.cancel()
-            box.resume(.failure(SMBTestTimeoutError(label: label, seconds: seconds)))
-        }
-        defer { watchdogTask.cancel() }
-        return try await withCheckedThrowingContinuation { continuation in
-            box.install(continuation)
-        }
+        try await smbIssue102AwaitWithTimeout(label, timeout: .seconds(seconds), operation: operation)
     }
 
     func makeNTLMChallengeMessage(targetInfo: [UInt8]) -> [UInt8] {
@@ -2387,12 +2355,12 @@ extension SMBeeTestHelpers {
     }
 
     func waitForOutboundFrameCount(_ expectedCount: Int, transport: ControlledReceiveTransport) async throws {
-        let eventClock = ManualSMBSleeper()
         try await awaitWithTimeout("outbound frame count \(expectedCount)") {
             try await transport.waitForOutboundFrameCount(
                 atLeast: expectedCount,
-                timeout: .seconds(1),
-                sleeper: { try await eventClock.sleep(for: $0) }
+                // Longer than the labeled outer guard, which reports first; this only ends the waiter if cancellation never reaches it.
+                timeout: .seconds(10),
+                sleeper: { try await Task.sleep(for: $0) }
             )
         }
     }
@@ -2763,37 +2731,6 @@ extension SMBeeTestHelpers {
         )
         header.signature = sealed.tag
         return try header.encode() + sealed.ciphertext
-    }
-}
-
-/// Resumes an installed continuation with the first result; later results are dropped.
-final class ResumeOnceBox<T: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<T, Error>?
-    private var pendingResult: Result<T, Error>?
-
-    func install(_ continuation: CheckedContinuation<T, Error>) {
-        lock.lock()
-        if let result = pendingResult {
-            lock.unlock()
-            continuation.resume(with: result)
-            return
-        }
-        self.continuation = continuation
-        lock.unlock()
-    }
-
-    func resume(_ result: Result<T, Error>) {
-        lock.lock()
-        guard pendingResult == nil else {
-            lock.unlock()
-            return
-        }
-        pendingResult = result
-        let continuation = self.continuation
-        self.continuation = nil
-        lock.unlock()
-        continuation?.resume(with: result)
     }
 }
 

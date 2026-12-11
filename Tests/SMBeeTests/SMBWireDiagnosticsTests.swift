@@ -4030,67 +4030,10 @@ private final class CommandAwareCloseTimeoutTransport: SMBTransport, @unchecked 
     }
 }
 
-private struct SMBWireDiagnosticsTimeout: Error {
-    let label: String
-}
-
-private final class SMBWireDiagnosticsResumeOnceBox<T: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<T, Error>?
-    private var result: Result<T, Error>?
-    private var completed = false
-
-    func install(_ continuation: CheckedContinuation<T, Error>) {
-        let resultToResume: Result<T, Error>?
-        lock.lock()
-        if let result {
-            resultToResume = result
-        } else {
-            self.continuation = continuation
-            resultToResume = nil
-        }
-        lock.unlock()
-        if let resultToResume {
-            continuation.resume(with: resultToResume)
-        }
-    }
-
-    func resume(_ result: Result<T, Error>) {
-        let continuationToResume: CheckedContinuation<T, Error>?
-        lock.lock()
-        guard !completed else {
-            lock.unlock()
-            return
-        }
-        completed = true
-        self.result = result
-        continuationToResume = continuation
-        continuation = nil
-        lock.unlock()
-        continuationToResume?.resume(with: result)
-    }
-}
-
 private func awaitWithTimeout<T: Sendable>(
     _ label: String,
     timeout: Duration = .seconds(2),
     operation: @escaping @Sendable () async throws -> T
 ) async throws -> T {
-    let box = SMBWireDiagnosticsResumeOnceBox<T>()
-    let operationTask = Task {
-        do {
-            box.resume(.success(try await operation()))
-        } catch {
-            box.resume(.failure(error))
-        }
-    }
-    let timeoutTask = Task {
-        try? await Task.sleep(for: timeout)
-        operationTask.cancel()
-        box.resume(.failure(SMBWireDiagnosticsTimeout(label: label)))
-    }
-    defer { timeoutTask.cancel() }
-    return try await withCheckedThrowingContinuation { continuation in
-        box.install(continuation)
-    }
+    try await smbIssue102AwaitWithTimeout(label, timeout: timeout, operation: operation)
 }

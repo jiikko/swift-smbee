@@ -1287,81 +1287,12 @@ private struct SMBDeadlineHangGuardError: Error, CustomStringConvertible {
     var description: String { "Test event did not arrive: \(label)" }
 }
 
-private final class SMBDeadlineResumeOnce<T: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<T, Error>?
-    private var result: Result<T, Error>?
-    private var completed = false
-
-    func install(_ continuation: CheckedContinuation<T, Error>) {
-        let storedResult = lock.withLock { () -> Result<T, Error>? in
-            if completed, let storedResult = self.result {
-                self.result = nil
-                return storedResult
-            }
-            self.continuation = continuation
-            return nil
-        }
-        guard let storedResult else { return }
-        switch storedResult {
-        case .success(let value):
-            continuation.resume(returning: value)
-        case .failure(let error):
-            continuation.resume(throwing: error)
-        }
-    }
-
-    func resume(_ result: Result<T, Error>) {
-        let continuation = lock.withLock { () -> CheckedContinuation<T, Error>? in
-            guard !completed else { return nil }
-            completed = true
-            if let continuation = self.continuation {
-                self.continuation = nil
-                return continuation
-            }
-            self.result = result
-            return nil
-        }
-        guard let continuation else { return }
-        switch result {
-        case .success(let value):
-            continuation.resume(returning: value)
-        case .failure(let error):
-            continuation.resume(throwing: error)
-        }
-    }
-}
-
 func awaitWithDeadlineHangGuard<T: Sendable>(
     _ label: String,
     timeout: Duration = .seconds(3),
     operation: @escaping @Sendable () async throws -> T
 ) async throws -> T {
-    let box = SMBDeadlineResumeOnce<T>()
-    let operationTask = Task {
-        do {
-            box.resume(.success(try await operation()))
-        } catch {
-            box.resume(.failure(error))
-        }
-    }
-    let guardTask = Task {
-        try? await Task.sleep(for: timeout)
-        operationTask.cancel()
-        box.resume(.failure(SMBDeadlineHangGuardError(label: label)))
-    }
-    do {
-        let value = try await withCheckedThrowingContinuation { continuation in
-            box.install(continuation)
-        }
-        guardTask.cancel()
-        await guardTask.value
-        return value
-    } catch {
-        guardTask.cancel()
-        await guardTask.value
-        throw error
-    }
+    try await smbIssue102AwaitWithTimeout(label, timeout: timeout, operation: operation)
 }
 
 private func waitForDeadlineGate(
@@ -1541,7 +1472,7 @@ private func releaseDeadlineOperationAndDrain(
     }
     do {
         try await awaitWithDeadlineHangGuard("\(label) operation drain") { try await operation.value }
-    } catch let error as SMBDeadlineHangGuardError {
+    } catch let error as SMBIssue102WaitTimeout {
         XCTFail("\(label) operation did not drain after actor release: \(error)")
     } catch {
         // The empty transport can fail once the operation enters the actor; this only drains it.

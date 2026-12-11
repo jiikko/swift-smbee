@@ -54,7 +54,7 @@ final class SMBAsyncResponseTests: SMBeeTestCase, SMBeeTestHelpers {
             XCTFail("mismatched AsyncId final unexpectedly completed")
         } catch is CancellationError {
             XCTFail("expected a correlation failure, got cancellation")
-        } catch is SMBTestTimeoutError {
+        } catch is SMBIssue102WaitTimeout {
             XCTFail("expected a correlation failure, got a timeout (possible hang)")
         } catch {
         }
@@ -81,7 +81,7 @@ final class SMBAsyncResponseTests: SMBeeTestCase, SMBeeTestHelpers {
             XCTFail("async final without interim unexpectedly completed")
         } catch is CancellationError {
             XCTFail("expected a correlation failure, got cancellation")
-        } catch is SMBTestTimeoutError {
+        } catch is SMBIssue102WaitTimeout {
             XCTFail("expected a correlation failure, got a timeout (possible hang)")
         } catch {
         }
@@ -112,7 +112,7 @@ final class SMBAsyncResponseTests: SMBeeTestCase, SMBeeTestHelpers {
             XCTFail("AsyncId change across interims unexpectedly completed")
         } catch is CancellationError {
             XCTFail("expected a correlation failure, got cancellation")
-        } catch is SMBTestTimeoutError {
+        } catch is SMBIssue102WaitTimeout {
             XCTFail("expected a correlation failure, got a timeout (possible hang)")
         } catch {
         }
@@ -143,7 +143,7 @@ final class SMBAsyncResponseTests: SMBeeTestCase, SMBeeTestHelpers {
             XCTFail("sync final after async interim unexpectedly completed")
         } catch is CancellationError {
             XCTFail("expected a correlation failure, got cancellation")
-        } catch is SMBTestTimeoutError {
+        } catch is SMBIssue102WaitTimeout {
             XCTFail("expected a correlation failure, got a timeout (possible hang)")
         } catch {
         }

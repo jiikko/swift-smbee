@@ -7,63 +7,7 @@ struct SMBValidationHangGuard {
         timeout: Duration = .seconds(5),
         operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {
-        let box = SMBValidationHangGuardBox<T>()
-        let operationTask = Task {
-            do {
-                box.resume(.success(try await operation()))
-            } catch {
-                box.resume(.failure(error))
-            }
-        }
-        let watchdog = Task {
-            try? await Task.sleep(for: timeout)
-            operationTask.cancel()
-            box.resume(.failure(SMBValidationHangGuardTimeout(label: label)))
-        }
-        defer { watchdog.cancel() }
-        return try await withCheckedThrowingContinuation { continuation in
-            box.install(continuation)
-        }
-    }
-}
-
-private struct SMBValidationHangGuardTimeout: Error, CustomStringConvertible {
-    let label: String
-
-    var description: String { "Timed out waiting for \(label)" }
-}
-
-private final class SMBValidationHangGuardBox<T: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var continuation: CheckedContinuation<T, Error>?
-    private var pendingResult: Result<T, Error>?
-
-    func install(_ continuation: CheckedContinuation<T, Error>) {
-        lock.lock()
-        if let pendingResult {
-            self.pendingResult = nil
-            lock.unlock()
-            continuation.resume(with: pendingResult)
-            return
-        }
-        self.continuation = continuation
-        lock.unlock()
-    }
-
-    func resume(_ result: Result<T, Error>) {
-        lock.lock()
-        guard pendingResult == nil else {
-            lock.unlock()
-            return
-        }
-        guard let continuation else {
-            pendingResult = result
-            lock.unlock()
-            return
-        }
-        self.continuation = nil
-        lock.unlock()
-        continuation.resume(with: result)
+        try await smbIssue102AwaitWithTimeout(label, timeout: timeout, operation: operation)
     }
 }
 

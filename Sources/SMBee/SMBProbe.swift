@@ -90,17 +90,6 @@ public enum SMBURLParser {
         public var port: UInt16
     }
 
-    public static func parseProbeURL(_ value: String) throws -> (host: String, port: UInt16) {
-        guard let components = URLComponents(string: value), components.scheme == "smb", let host = components.host else {
-            throw SMBCodecError.invalidValue("expected smb://host[:port]")
-        }
-        let port = components.port ?? 445
-        guard (1...65535).contains(port) else {
-            throw SMBCodecError.invalidValue("invalid port")
-        }
-        return (host, UInt16(port))
-    }
-
     public static func parseServerURL(_ value: String) throws -> ServerURL {
         guard let components = URLComponents(string: value), components.scheme == "smb", let host = components.host else {
             throw SMBCodecError.invalidValue("expected smb://[user@]host[:port]")

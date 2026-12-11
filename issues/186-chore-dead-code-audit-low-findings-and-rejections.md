@@ -36,6 +36,7 @@
    最後の呼び出し元 (smbcli) は c1b418c で `parseServerURL` に替わった。`parseServerURL` より検証が緩い (path つきの URL を受け付ける・userinfo を返さずに捨てる)。
    URL の検証を直すとき (144・161・163) に直し漏れる。条件: 130 の公開の面の整理と同じ作業で、`docs/api-stability.md` の方針に従って消すか deprecated を付ける。
    外の利用者 (obaket など) が使っているかは未確認なので先に確かめる
+   → 2026-12-11 に 130 で消した (obaket はこのマシンに checkout が無く未確認。docs/api-stability.md の Breaking changes に書いた)
 2. **[未確認] public の `SMBClientSession.stopKeepAlive` は Sources・Tests のどこからも呼ばれず、送信中の ECHO の終わりを待たない**。
    `keepAliveTask?.cancel()` の後すぐ `nil` にするので、その後の `close()` は keepalive の Task を待たずに teardown へ進む。loop の `catch` は `CancellationError` 以外を全部
    `closeTransportAndWait(cause: "keepalive_echo")` に流すので、取り消しが `echo()` の途中で届いて別の error として出ると、止めただけの session の transport が閉じうる。

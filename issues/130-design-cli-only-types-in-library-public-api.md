@@ -45,7 +45,8 @@ CLI の JSON の形 (docs/smbcli-json.md) や終了コードを変えると、�
   - obaket など repo の外の利用は、この repo からは確かめられない
   - 失うもの: 公開面に残る限り、新しく使い始める consumer は止められない。`SMBCLIExitCode` が `SMBError` に追随する制約も残る
   - 採らなかった案: smbcli へ移す (上の理由で、使われうる API まで消す)
-- [ ] docs/api-stability.md に書く
+- [x] docs/api-stability.md の「Not currently guaranteed」に 4 つの型を書いた (2026-12-11)
+- [x] 下の追記の `parseProbeURL` は消した (2026-12-11)。呼び出しは Sources・Tests・docs に 0 件 (`grep -rn parseProbeURL`)。docs/api-stability.md の Breaking changes に書いた。obaket での利用は確かめられない (このマシンに checkout が無い。`find ~ -maxdepth 4 -iname "obaket*"` で 0 件)。使っていれば build が止まり、Breaking changes の行が `parseServerURL` への移し方を書いている
 
 ## 追記 (2026-12-05。dead-code 監査)
 

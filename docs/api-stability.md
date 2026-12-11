@@ -193,6 +193,7 @@ keeps a deprecated overload is listed under "Deprecated names" instead, and new 
 
 | Date | Issue | Change | What to do |
 | --- | --- | --- | --- |
+| 2026-12-11 | 130 | `SMBURLParser.parseProbeURL(_:)` is removed. Nothing in SMBee or `smbcli` called it, and `SMBURLParser` is one of the types that follow `smbcli` (see "Not currently guaranteed") | Use `parseServerURL(_:)` and read its `host` and `port` |
 | 2026-12-11 | 190 | `SMBRecursiveFailure` has a new stored property `underlying` (`(any Error)?`): the error of any type an item failed with, `nil` from `init(path:message:)`. `==` is written out and compares `path`, `message` and `error` as before, not `underlying`. smbcli prints the sentence of an `SMBTransportError` or `SMBCodecError` item (for example "The operation timed out") in the failure lines of `recursiveOperationIncomplete`, text and the `error` key of `--json`, where it printed the case (`timedOut`); other non-SMB items still print `message` | Read `underlying` to classify a failure that is not an `SMBError`. Do not rely on `==` to tell failures with different `underlying` apart |
 | 2026-12-11 | 150 | `connectFollowingDFS`, `resolveDFS`, `listFollowingDFS` and `readFollowingDFS` throw the referral's `SMBError.unsupported` instead of treating the path as not in DFS when the status says the session is gone (STATUS_USER_SESSION_DELETED, STATUS_NETWORK_SESSION_EXPIRED), the account is refused, the share name is unknown (STATUS_BAD_NETWORK_NAME), or the referral list is larger than the 64 KiB asked for (STATUS_BUFFER_OVERFLOW). STATUS_NOT_FOUND and STATUS_FS_DRIVER_REQUIRED still mean not DFS; other statuses still fall back with `dfs_fallback_unexpected_status` | Catch the error where the operation after the fallback used to fail. A namespace with more than 64 KiB of referrals is not followed yet |
 | 2026-12-11 | 181 | GUIDs go on the wire in the MS-DTYP 2.3.4.2 order (Data1, Data2 and Data3 little-endian). `SMBProbeResult.serverGuid` (and `smbcli probe`, text and `--json`) reads the server's GUID as Windows shows it; it used to have the first 8 bytes in another order. `SMBNegotiateCodec.encodeRequest(clientGuid:)` sends the given `UUID` in that order | Compare a `serverGuid` you stored before this change with the new value only after re-reading it |
@@ -232,6 +233,10 @@ called whenever credentials are needed, so it can return a fresh credential for 
 - Compatibility of function-value references when overload signatures change.
 - A stable binary framework or other binary release artifact. Artifact distribution is
   outside the scope of the current release backlog.
+- The types that exist for `smbcli`: `SMBCLIOutput`, `SMBCLIExitCode`, `SMBTransferVerification`, and
+  `SMBURLParser`. They are public because the CLI target uses them, and they follow the CLI: a change to
+  its JSON output (docs/smbcli-json.md), its exit codes, or a new `SMBError` case can change them in any
+  release. Do not build on them; they may move into the `smbcli` target later (issue 130).
 
 Consumers should rebuild after updating the package, read "Breaking changes" for the range they
 update over, and pin an exact revision when they need a frozen pre-1.0 API.

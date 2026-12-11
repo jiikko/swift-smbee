@@ -24,7 +24,16 @@
 
 ## 実測
 
-未実測。理由: 監査は読み取りだけで行った。測るのは着手のとき: container の Samba に対して、小さなファイル 1000 個のディレクトリの `put -r` / `get -r` の所要を、変更の前と後で同じ条件で続けて測る。
+2026-12-11。Apple container の Samba (`smb302-encrypted-required`) に、Linux container (`bin/ci/swift-image`、8 CPU・8 GB) の `smbcli` から、1 KiB のファイル 1000 個 (10 ディレクトリ × 100) を
+`put -r` / `get -r`。前 = ca521a9 の release ビルド、後 = この変更の release ビルド。1 周の中で前と後を続けて測り、3 周 (秒):
+
+| | 前 1 / 2 / 3 | 後 1 / 2 / 3 | 中央値 前 → 後 |
+|---|---|---|---|
+| `put -r` | 19.3 / 22.8 / 20.9 | 8.6 / 9.0 / 9.6 | 20.9 → 9.0 (2.3 倍) |
+| `get -r` | 17.4 / 19.6 / 19.7 | 3.8 / 2.4 / 4.7 | 19.6 → 3.8 (5.2 倍) |
+
+同じバイナリ (前) どうしを同じ手順で 3 周交互に測った揺れは put 24.4〜27.5、get 16.3〜22.8 で、差はそれより桁で大きい。3 周なので信頼区間は出していない。
+手順は使い捨ての tmp/issue126-20261211/bench.sh (Samba を起こし、上の木を作って前後を交互に走らせる)。CI の Performance はこの経路 (再帰) を測らない。
 
 ## 対応方針
 
@@ -50,5 +59,19 @@
   - 採らなかった案: 1 回だけ再接続して続ける (私の最初の案。上の 2 点の複雑さと、再接続が失敗するまで止まらない形になる)
   - 190 で継続 (2026-12-11): `continueOnError` の one-shot の download / upload は、1 つのファイルの接続の断・接続の失敗・share の断を今どおりそのファイルの記録にする
     (`SMBRecursiveFailureCollector.endsTheOperation` の `.perItem`。投げ直すのは取り消しだけ)。この判断で「止める」にするなら、`.perItem` の分岐を変える
-- [ ] 変更の前の実測
-- [ ] 実装と変更の後の実測
+    → この issue で `.perItem` ごと消した (下)
+- [x] 変更の前の実測 / 実装と変更の後の実測 (上の「実測」)
+- [x] one-shot の `downloadDirectory` / `uploadDirectory` を 1 回の `withSession` (`retry: .never`、operation 名 `DOWNLOAD_DIRECTORY` / `UPLOAD_DIRECTORY`) の中で `SMBClientSession` を使って再帰する形にした (対応方針 3)。
+  `SMBRecursiveFailureCollector.ItemConnection` (`.perItem` / `.sharedSession`) を消し、全部の再帰の操作が `.sharedSession` の規則で止める
+  - 変わる挙動 (docs/api-stability.md の Breaking changes に行を足した): 接続が切れたら `continueOnError` でも止まる (`smbcli` は exit 5) / 接続中の切断を再試行しない / upload の `dryRun` (resume なし) も 1 回接続する /
+    download の一時ファイルが session の `.smbee-<UUID>.part` になる / 後始末の warning が session の診断 ID を含む
+  - テスト: ファイルごとの台本だった 18 本を 1 つの session の台本 (`oneSessionScript`) に書き直し、`makeCount == 1` を見る。`testDownloadDirectoryStopsWhenTheSessionLosesItsConnection` を足した
+    (分類を `.cancellation` だけで止める形に戻す変異で赤)
+- [x] `perFileTimeout` の意味を保つ (対応方針 4): 反証レビュー (opus) の P1。item の期限を `operationContext` に入れていたので、期限で取り消した request の drain の期限が過去になり、共有の session がすぐ閉じて run 全体が止まっていた
+  (copyDirectory は前からこの形。テストは偽の sleeper で item の期限を 30 秒先に置いていたので見えなかった)。`SMBOperationDeadline.runRecursiveItem` を、期限を context に入れず item の task を取り消すだけにした。
+  `testCopyDirectoryRecordsAFileThatRanOutOfThePerFileTimeoutAndGoesOn` を perFileTimeout 1 ms にし、`testTheItemDeadlineIsNotTheDeadlineOfItsRequests` を足した (HEAD の `SMBOperationDeadline.swift` に戻す変異で両方赤)
+  - 残る制約 (2 周目の反証レビューの P2。退行ではない): サーバが取り消した request に答えないと、`wireDrainGrace` (60 s) か cleanup timeout (5 s、READ / WRITE) で接続が閉じ、次のファイルで run が止まる。docs/smbcli-exit-codes.md とコードのコメントに書いた。
+    download / upload の READ / WRITE の途中で per-file timeout が切れるテストは無い (新旧とも)
+- 反証レビューで採らなかった指摘: `assertAtomicUpload` が「最初の CREATE」から「rename の直前の CREATE」を見る形に変わり弱まった (1 本の transport に複数のファイルが載るため。resume では rename の前に stat の CREATE が入るので「最初」に戻せない) /
+  operation 名が copyDirectory の `COPY` と揃わない (docs と smbcli に名前へ依存する所は無い)
+- [ ] 対応方針 2: `SMBClientSession` に公開の `uploadDirectory` / `downloadDirectory` を足す (暗号化を必須にしたい consumer が再帰の転送を使えるように)。atomic の staging が one-shot の側にあるので、移すかを決めてから

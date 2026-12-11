@@ -1321,30 +1321,29 @@ public enum SMBClient {
                 actionReporter = nil
             }
             do {
-                try await downloadDirectoryRecursive(
-                    host: host,
-                    port: port,
-                    share: share,
-                    path: path,
-                    localDirectory: downloadDirectory,
-                    actionDirectory: actionDirectory,
-                    overwrite: overwrite,
-                    continueOnError: continueOnError,
-                    skipExisting: atomic ? false : skipExisting,
-                    resume: atomic ? false : resume,
-                    dryRun: dryRun,
-                    include: include,
-                    exclude: exclude,
-                    perFileTimeout: perFileTimeout,
-                    credential: credential,
-                    timeout: timeout,
-                    makeTransport: makeTransport,
-                    failures: failures,
-                    actionReporter: actionReporter,
-                    onAction: onAction,
-                    onProgress: onProgress,
-                    depth: 0
-                )
+                // One connection for the whole tree (issue 126): a lost connection ends the operation instead of being
+                // recorded once per remaining file.
+                try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "DOWNLOAD_DIRECTORY") { session, treeId in
+                    try await downloadDirectoryRecursive(
+                        client: SMBClientSession(session: session, treeId: treeId),
+                        path: path,
+                        localDirectory: downloadDirectory,
+                        actionDirectory: actionDirectory,
+                        overwrite: overwrite,
+                        continueOnError: continueOnError,
+                        skipExisting: atomic ? false : skipExisting,
+                        resume: atomic ? false : resume,
+                        dryRun: dryRun,
+                        include: include,
+                        exclude: exclude,
+                        perFileTimeout: perFileTimeout,
+                        failures: failures,
+                        actionReporter: actionReporter,
+                        onAction: onAction,
+                        onProgress: onProgress,
+                        depth: 0
+                    )
+                }
                 try failures.throwIfNeeded()
                 if let stagingDirectory {
                     // Best-effort local atomicity: the tree is staged in a sibling directory and moved or swapped in at the end.
@@ -1384,26 +1383,9 @@ public enum SMBClient {
         case differs
     }
 
-    private static func remoteResumeTarget(
-        host: String,
-        port: UInt16,
-        share: String,
-        path: String,
-        size: UInt64,
-        credential: SMBCredential,
-        timeout: Duration?,
-        makeTransport: (@Sendable () -> SMBTransport)?
-    ) async throws -> RemoteResumeTarget {
+    private static func remoteResumeTarget(client: SMBClientSession, path: String, size: UInt64) async throws -> RemoteResumeTarget {
         do {
-            let stat = try await stat(
-                host: host,
-                port: port,
-                share: share,
-                path: path,
-                credential: credential,
-                timeout: timeout,
-                makeTransport: makeTransport
-            )
+            let stat = try await client.stat(path: path)
             return !stat.isDirectory && stat.size == size ? .sameSize : .differs
         } catch SMBError.notFound {
             return .missing
@@ -1411,9 +1393,7 @@ public enum SMBClient {
     }
 
     private static func downloadDirectoryRecursive(
-        host: String,
-        port: UInt16,
-        share: String,
+        client: SMBClientSession,
         path: String,
         localDirectory: URL,
         actionDirectory: URL?,
@@ -1425,9 +1405,6 @@ public enum SMBClient {
         include: [String],
         exclude: [String],
         perFileTimeout: Duration?,
-        credential: SMBCredential,
-        timeout: Duration?,
-        makeTransport: (@Sendable () -> SMBTransport)?,
         failures: SMBRecursiveFailureCollector,
         actionReporter: SMBRecursiveActionReporter?,
         onAction: (@Sendable (SMBRecursiveAction) -> Void)?,
@@ -1448,15 +1425,7 @@ public enum SMBClient {
                 await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .mkdir, path: reportedDirectory.path, relativePath: relativePath))
             }
         }
-        let entries = try await list(
-            host: host,
-            port: port,
-            share: share,
-            path: path,
-            credential: credential,
-            timeout: timeout,
-            makeTransport: makeTransport
-        )
+        let entries = try await client.list(path: path)
         for entry in entries {
             try Task.checkCancellation()
             try SMBPath.validateDirectoryEntryName(entry.name)
@@ -1490,9 +1459,7 @@ public enum SMBClient {
             if entry.isDirectory {
                 do {
                     try await downloadDirectoryRecursive(
-                        host: host,
-                        port: port,
-                        share: share,
+                        client: client,
                         path: remoteChild,
                         localDirectory: localChild,
                         actionDirectory: actionChild,
@@ -1504,9 +1471,6 @@ public enum SMBClient {
                         include: include,
                         exclude: exclude,
                         perFileTimeout: perFileTimeout,
-                        credential: credential,
-                        timeout: timeout,
-                        makeTransport: makeTransport,
                         failures: failures,
                         actionReporter: actionReporter,
                         onAction: onAction,
@@ -1515,7 +1479,7 @@ public enum SMBClient {
                         depth: depth + 1
                     )
                 } catch {
-                    try failures.recordItemFailure(error, path: remoteChild, continueOnError: continueOnError, connection: .perItem)
+                    try failures.recordItemFailure(error, path: remoteChild, continueOnError: continueOnError)
                 }
             } else {
                 guard recursiveEntryIsIncluded(name: entry.name, relativePath: relativeChild, include: include) else {
@@ -1528,25 +1492,14 @@ public enum SMBClient {
                         }
                     } else {
                         try await SMBOperationDeadline.runRecursiveItem(timeout: perFileTimeout) {
-                            try await download(
-                                host: host,
-                                port: port,
-                                share: share,
-                                path: remoteChild,
-                                localFile: localChild,
-                                overwrite: overwrite,
-                                credential: credential,
-                                timeout: timeout,
-                                makeTransport: makeTransport,
-                                onProgress: onProgress
-                            )
+                            try await client.download(path: remoteChild, localFile: localChild, overwrite: overwrite, onProgress: onProgress)
                         }
                         if let actionReporter {
                             await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .download, path: actionChild.path, relativePath: relativeChild))
                         }
                     }
                 } catch {
-                    try failures.recordItemFailure(error, path: remoteChild, continueOnError: continueOnError, connection: .perItem)
+                    try failures.recordItemFailure(error, path: remoteChild, continueOnError: continueOnError)
                 }
             }
         }
@@ -1991,37 +1944,34 @@ public enum SMBClient {
             } else {
                 actionReporter = nil
             }
-            try await uploadDirectoryRecursive(
-                host: host,
-                port: port,
-                share: share,
-                path: path,
-                localDirectory: localDirectory,
-                overwrite: overwrite,
-                continueOnError: continueOnError,
-                skipExisting: skipExisting,
-                resume: resume,
-                dryRun: dryRun,
-                include: include,
-                exclude: exclude,
-                perFileTimeout: perFileTimeout,
-                credential: credential,
-                timeout: timeout,
-                makeTransport: makeTransport,
-                failures: failures,
-                actionReporter: actionReporter,
-                onAction: onAction,
-                onProgress: onProgress,
-                depth: 0
-            )
+            // One connection for the whole tree (issue 126): a lost connection ends the operation instead of being recorded
+            // once per remaining file.
+            try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "UPLOAD_DIRECTORY") { session, treeId in
+                try await uploadDirectoryRecursive(
+                    client: SMBClientSession(session: session, treeId: treeId),
+                    path: path,
+                    localDirectory: localDirectory,
+                    overwrite: overwrite,
+                    continueOnError: continueOnError,
+                    skipExisting: skipExisting,
+                    resume: resume,
+                    dryRun: dryRun,
+                    include: include,
+                    exclude: exclude,
+                    perFileTimeout: perFileTimeout,
+                    failures: failures,
+                    actionReporter: actionReporter,
+                    onAction: onAction,
+                    onProgress: onProgress,
+                    depth: 0
+                )
+            }
             try failures.throwIfNeeded()
         }
     }
 
     private static func uploadDirectoryRecursive(
-        host: String,
-        port: UInt16,
-        share: String,
+        client: SMBClientSession,
         path: String,
         localDirectory: URL,
         overwrite: Bool,
@@ -2032,9 +1982,6 @@ public enum SMBClient {
         include: [String],
         exclude: [String],
         perFileTimeout: Duration?,
-        credential: SMBCredential,
-        timeout: Duration?,
-        makeTransport: (@Sendable () -> SMBTransport)?,
         failures: SMBRecursiveFailureCollector,
         actionReporter: SMBRecursiveActionReporter?,
         onAction: (@Sendable (SMBRecursiveAction) -> Void)?,
@@ -2050,15 +1997,7 @@ public enum SMBClient {
                 }
             } else {
                 do {
-                    let created = try await createDirectoryIfNeeded(
-                        host: host,
-                        port: port,
-                        share: share,
-                        path: path,
-                        credential: credential,
-                        timeout: timeout,
-                        makeTransport: makeTransport
-                    )
+                    let created = try await createDirectoryIfNeeded(client: client, path: path)
                     if skipExisting && !resume && !created {
                         if let actionReporter {
                             await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: path, relativePath: relativePath))
@@ -2083,9 +2022,7 @@ public enum SMBClient {
             if child.isDirectory {
                 do {
                     try await uploadDirectoryRecursive(
-                        host: host,
-                        port: port,
-                        share: share,
+                        client: client,
                         path: remoteChild,
                         localDirectory: localChild,
                         overwrite: overwrite,
@@ -2096,9 +2033,6 @@ public enum SMBClient {
                         include: include,
                         exclude: exclude,
                         perFileTimeout: perFileTimeout,
-                        credential: credential,
-                        timeout: timeout,
-                        makeTransport: makeTransport,
                         failures: failures,
                         actionReporter: actionReporter,
                         onAction: onAction,
@@ -2107,7 +2041,7 @@ public enum SMBClient {
                         depth: depth + 1
                     )
                 } catch {
-                    try failures.recordItemFailure(error, path: remoteChild, continueOnError: continueOnError, connection: .perItem)
+                    try failures.recordItemFailure(error, path: remoteChild, continueOnError: continueOnError)
                 }
             } else {
                 guard recursiveEntryIsIncluded(name: child.name, relativePath: relativeChild, include: include) else {
@@ -2116,16 +2050,7 @@ public enum SMBClient {
                 do {
                     if resume {
                         let localSize = try localFileSize(at: localChild, fileManager: fileManager)
-                        switch try await remoteResumeTarget(
-                            host: host,
-                            port: port,
-                            share: share,
-                            path: remoteChild,
-                            size: localSize,
-                            credential: credential,
-                            timeout: timeout,
-                            makeTransport: makeTransport
-                        ) {
+                        switch try await remoteResumeTarget(client: client, path: remoteChild, size: localSize) {
                         case .sameSize:
                             if let actionReporter {
                                 await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: remoteChild, relativePath: relativeChild))
@@ -2146,17 +2071,11 @@ public enum SMBClient {
                         }
                     } else {
                         try await SMBOperationDeadline.runRecursiveItem(timeout: perFileTimeout) {
-                            try await upload(
-                                host: host,
-                                port: port,
-                                share: share,
+                            try await client.upload(
                                 path: remoteChild,
-                                localFile: localChild,
+                                fileURL: localChild,
                                 overwrite: overwrite,
                                 atomicReplace: resume,
-                                credential: credential,
-                                timeout: timeout,
-                                makeTransport: makeTransport,
                                 onProgress: onProgress
                             )
                         }
@@ -2169,7 +2088,7 @@ public enum SMBClient {
                         await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: remoteChild, relativePath: relativeChild))
                     }
                 } catch {
-                    try failures.recordItemFailure(error, path: remoteChild, continueOnError: continueOnError, connection: .perItem)
+                    try failures.recordItemFailure(error, path: remoteChild, continueOnError: continueOnError)
                 }
             }
         }
@@ -2858,25 +2777,9 @@ public enum SMBClient {
     }
 
     @discardableResult
-    private static func createDirectoryIfNeeded(
-        host: String,
-        port: UInt16,
-        share: String,
-        path: String,
-        credential: SMBCredential,
-        timeout: Duration?,
-        makeTransport: (@Sendable () -> SMBTransport)?
-    ) async throws -> Bool {
+    private static func createDirectoryIfNeeded(client: SMBClientSession, path: String) async throws -> Bool {
         do {
-            try await makeDirectory(
-                host: host,
-                port: port,
-                share: share,
-                path: path,
-                credential: credential,
-                timeout: timeout,
-                makeTransport: makeTransport
-            )
+            try await client.makeDirectory(path: path)
             return true
         } catch SMBError.nameCollision {
             return false

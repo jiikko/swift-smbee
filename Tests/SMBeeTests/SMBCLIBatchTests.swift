@@ -9,7 +9,7 @@ import SMBee
 @testable import smbcli
 import XCTest
 
-final class SMBCLIBatchTests: SMBeeTestCase {
+final class SMBCLIBatchTests: SMBeeTestCase, SMBeeTestHelpers {
     func testNoOverwriteReadsOnlyNotFoundAsAFreeName() async throws {
         let found = try await remoteNameIsTaken {}
         XCTAssertTrue(found)
@@ -260,10 +260,14 @@ final class SMBCLIBatchTests: SMBeeTestCase {
 
     private func libraryDryRunUploads(of directory: URL, exclude: [String] = []) async throws -> [String] {
         let recorder = RecursiveActionRecorder()
+        let factory = TransportFactorySequence([SMBValidateNegotiateScriptTransport(inbound: try idleSessionScript())]) {
+            SMBValidateNegotiateScriptTransport(inbound: [])
+        }
         try await SMBClient.uploadDirectory(
             host: "server", share: "share", path: "", localDirectory: directory, dryRun: true, exclude: exclude,
-            credential: SMBCredential(username: "user", password: "pass"), onAction: { recorder.append($0) }
+            credential: SMBCredential(username: "user", password: "pass"), makeTransport: factory.make, onAction: { recorder.append($0) }
         )
+        XCTAssertEqual(factory.makeCount, 1)
         return recorder.actions.filter { $0.kind == .upload }.map(\.path).sorted()
     }
 

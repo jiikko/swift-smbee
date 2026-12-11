@@ -61,10 +61,15 @@ public enum SMBOperationDeadline {
         return try await run(timeout: timeout, time: time, sleeper: sleeper, operation: operation)
     }
 
-    /// `run` for one item of a recursive operation (`perFileTimeout`). Its own deadline running out throws
-    /// `SMBRecursiveItemTimedOut`, so the item is recorded; a request timeout or an earlier operation deadline stays
-    /// `SMBTransportError.timedOut` and ends the operation (issue 190). A request bounded by the item's deadline can throw
-    /// `.timedOut` just before the item's timer does, so that also counts once the item's deadline has passed.
+    /// `run` for one item of a recursive operation (`perFileTimeout`). Its own deadline running out cancels the item and
+    /// throws `SMBRecursiveItemTimedOut`, so the item is recorded; a request timeout or the operation's deadline stays
+    /// `SMBTransportError.timedOut` and ends the operation (issue 190).
+    ///
+    /// The item's deadline is not put into `operationContext`: each request records that deadline, and a request cancelled
+    /// past it ends the connection at once instead of waiting `wireDrainGrace` for its final response. The items share one
+    /// session (issue 126), so that would end the run at the first item that ran out. A server that does not answer the
+    /// cancelled requests still ends the connection (`wireDrainGrace`, or the cleanup timeout for a READ or WRITE), and
+    /// the item returns only once its cancelled requests have ended.
     static func runRecursiveItem<T: Sendable>(
         timeout: Duration?,
         operation: @escaping @Sendable () async throws -> T
@@ -81,12 +86,9 @@ public enum SMBOperationDeadline {
             try await base(duration)
             fired.set()
         }
-        let now = operationContext?.now ?? time.now
-        let itemDeadline = now().advanced(by: timeout)
-        let itemDeadlineBinds = operationContext.map { itemDeadline < $0.deadline } ?? true
         do {
-            return try await run(timeout: timeout, time: time, sleeper: sleeper, operation: operation)
-        } catch SMBTransportError.timedOut where fired.value || (itemDeadlineBinds && now() >= itemDeadline) {
+            return try await cancelling(after: timeout, sleeper: sleeper, operation: operation)
+        } catch SMBTransportError.timedOut where fired.value {
             throw SMBRecursiveItemTimedOut()
         }
     }
@@ -112,31 +114,39 @@ public enum SMBOperationDeadline {
             return try await operation()
         }
         let context = boundedContext(timeout: timeout, time: time)
-        let cancellationObserver = operationCancellationObserverForTesting
-
         return try await $operationContext.withValue(context) {
-            try await withThrowingTaskGroup(of: T.self) { group in
-                group.addTask {
-                    guard let cancellationObserver else {
-                        return try await operation()
-                    }
-                    return try await withTaskCancellationHandler {
-                        try await operation()
-                    } onCancel: {
-                        cancellationObserver()
-                    }
-                }
-                group.addTask {
-                    try await sleeper(timeout)
-                    throw SMBTransportError.timedOut
-                }
+            try await cancelling(after: timeout, sleeper: sleeper, operation: operation)
+        }
+    }
 
-                guard let result = try await group.next() else {
-                    throw CancellationError()
+    /// Cancels `operation` when `sleeper(timeout)` returns and then throws `SMBTransportError.timedOut`.
+    private static func cancelling<T: Sendable>(
+        after timeout: Duration,
+        sleeper: @escaping @Sendable (Duration) async throws -> Void,
+        operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        let cancellationObserver = operationCancellationObserverForTesting
+        return try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask {
+                guard let cancellationObserver else {
+                    return try await operation()
                 }
-                group.cancelAll()
-                return result
+                return try await withTaskCancellationHandler {
+                    try await operation()
+                } onCancel: {
+                    cancellationObserver()
+                }
             }
+            group.addTask {
+                try await sleeper(timeout)
+                throw SMBTransportError.timedOut
+            }
+
+            guard let result = try await group.next() else {
+                throw CancellationError()
+            }
+            group.cancelAll()
+            return result
         }
     }
 }

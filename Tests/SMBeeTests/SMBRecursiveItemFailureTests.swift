@@ -13,12 +13,12 @@ final class SMBRecursiveItemFailureTests: SMBeeTestCase, SMBeeTestHelpers {
         ]
         for error in recorded {
             let collector = SMBRecursiveFailureCollector()
-            XCTAssertNoThrow(try collector.recordItemFailure(error, path: "a", continueOnError: true, connection: .sharedSession), "\(error)")
+            XCTAssertNoThrow(try collector.recordItemFailure(error, path: "a", continueOnError: true), "\(error)")
             XCTAssertEqual(collector.failures.map(\.path), ["a"], "\(error)")
         }
     }
 
-    func testOnASharedSessionCancellationAndAFailureOfTheSessionOrShareEndTheOperation() {
+    func testCancellationAndAFailureOfTheSessionOrShareEndTheOperation() {
         let ending: [Error] = [
             CancellationError(),
             SMBTransportError.connectionClosed,
@@ -29,37 +29,17 @@ final class SMBRecursiveItemFailureTests: SMBeeTestCase, SMBeeTestHelpers {
         ]
         for error in ending {
             let collector = SMBRecursiveFailureCollector()
-            XCTAssertThrowsError(try collector.recordItemFailure(error, path: "a", continueOnError: true, connection: .sharedSession), "\(error)")
+            XCTAssertThrowsError(try collector.recordItemFailure(error, path: "a", continueOnError: true), "\(error)")
             XCTAssertEqual(collector.failures.count, 0, "\(error)")
         }
     }
 
-    /// Each file of a one-shot recursive transfer connects again, so only a cancellation stops the run; whether a lost
-    /// connection should stop it waits for issue 126.
-    func testWithAConnectionPerItemOnlyCancellationEndsTheOperation() {
-        let recorded: [Error] = [
-            SMBTransportError.connectionClosed,
-            SMBError.connectionLost(operation: "READ"),
-            SMBError.networkNameDeleted(status: SMB2Status.networkNameDeleted, operation: "READ")
-        ]
-        for error in recorded {
-            let collector = SMBRecursiveFailureCollector()
-            XCTAssertNoThrow(try collector.recordItemFailure(error, path: "a", continueOnError: true, connection: .perItem), "\(error)")
-            XCTAssertEqual(collector.failures.count, 1, "\(error)")
-        }
-        let collector = SMBRecursiveFailureCollector()
-        XCTAssertThrowsError(try collector.recordItemFailure(CancellationError(), path: "a", continueOnError: true, connection: .perItem)) {
-            XCTAssertTrue($0 is CancellationError)
-        }
-        XCTAssertEqual(collector.failures.count, 0)
-    }
-
     func testThePerItemTimeoutIsRecordedAndOtherwiseThrownAsTimedOut() {
         let collector = SMBRecursiveFailureCollector()
-        XCTAssertNoThrow(try collector.recordItemFailure(SMBRecursiveItemTimedOut(), path: "a", continueOnError: true, connection: .perItem))
+        XCTAssertNoThrow(try collector.recordItemFailure(SMBRecursiveItemTimedOut(), path: "a", continueOnError: true))
         XCTAssertEqual(collector.failures, [SMBRecursiveFailure(path: "a", error: SMBTransportError.timedOut)])
 
-        XCTAssertThrowsError(try collector.recordItemFailure(SMBRecursiveItemTimedOut(), path: "b", continueOnError: false, connection: .perItem)) { error in
+        XCTAssertThrowsError(try collector.recordItemFailure(SMBRecursiveItemTimedOut(), path: "b", continueOnError: false)) { error in
             XCTAssertEqual(error as? SMBTransportError, .timedOut)
         }
     }
@@ -93,33 +73,37 @@ final class SMBRecursiveItemFailureTests: SMBeeTestCase, SMBeeTestHelpers {
         }
     }
 
-    /// A request bounded by the item's deadline can throw `.timedOut` just before the item's own timer fires.
-    func testATimedOutAfterTheItemDeadlinePassedIsAPerItemTimeout() async {
+    /// The requests of an item see the operation's deadline, not the item's: a request cancelled past its deadline ends
+    /// the connection, which the next items of the run still use (issue 126).
+    func testTheItemDeadlineIsNotTheDeadlineOfItsRequests() async throws {
         let clock = SMBTestAdjustableNow()
-        let context = SMBOperationContext(now: clock.now, deadline: clock.now().advanced(by: .seconds(3600)))
+        let operationDeadline = clock.now().advanced(by: .seconds(3600))
+        let context = SMBOperationContext(now: clock.now, deadline: operationDeadline)
         let neverFires: @Sendable (Duration) async throws -> Void = { _ in try await Task.sleep(for: .seconds(60)) }
-        do {
-            _ = try await SMBOperationDeadline.$operationContext.withValue(context) {
-                try await SMBOperationDeadline.$sleeperForTesting.withValue(neverFires) {
-                    try await SMBOperationDeadline.runRecursiveItem(timeout: .seconds(30)) { () async throws -> Int in
-                        clock.advance(by: .seconds(31))
-                        throw SMBTransportError.timedOut
-                    }
+        let seen = try await SMBOperationDeadline.$operationContext.withValue(context) {
+            try await SMBOperationDeadline.$sleeperForTesting.withValue(neverFires) {
+                try await SMBOperationDeadline.runRecursiveItem(timeout: .seconds(30)) {
+                    SMBOperationDeadline.operationContext?.deadline
                 }
             }
-            XCTFail("expected the item's deadline to have run out")
-        } catch {
-            XCTAssertTrue(error is SMBRecursiveItemTimedOut, "\(error)")
         }
+        XCTAssertEqual(seen, operationDeadline)
+        let alone = try await SMBOperationDeadline.$sleeperForTesting.withValue(neverFires) {
+            try await SMBOperationDeadline.runRecursiveItem(timeout: .seconds(30)) {
+                SMBOperationDeadline.operationContext?.deadline
+            }
+        }
+        XCTAssertNil(alone)
     }
 
-    /// The connection for the last file is lost. The next file would connect again, so the loss is recorded (issue 126
-    /// decides whether a per-file run stops instead).
-    func testDownloadDirectoryRecordsAFileThatLostItsConnection() async throws {
+    /// The connection is lost while the last file is opened. The whole tree runs on one connection, so with
+    /// `continueOnError` the loss ends the download instead of being recorded against that file, and the file before it
+    /// stays downloaded.
+    func testDownloadDirectoryStopsWhenTheSessionLosesItsConnection() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let listTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+        let list = try authenticatedTreeResponses() + [
             smb2CreateResponse(fileId: hexBytes("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), messageId: 4, treeId: 0x3344),
             smb2QueryDirectoryResponse(entries: [
                 SMBTestWire.makeDirectoryEntry(name: "ok.txt", isDirectory: false, fileSize: 2, nextOffset: 0)
@@ -128,23 +112,25 @@ final class SMBRecursiveItemFailureTests: SMBeeTestCase, SMBeeTestHelpers {
                 SMBTestWire.makeDirectoryEntry(name: "lost.txt", isDirectory: false, fileSize: 3, nextOffset: 0)
             ], messageId: 6, treeId: 0x3344),
             smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 7, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 8, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 9, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 10, treeId: 0)
-        ]))
-        let okTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 8, treeId: 0x3344)
+        ]
+        let okFile = try authenticatedTreeResponses() + [
             smb2CreateResponse(fileId: hexBytes("00112233445566778899aabbccddeeff"), messageId: 4, treeId: 0x3344, size: 2),
             smb2ReadResponse(Array("ok".utf8), messageId: 5, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 8, treeId: 0)
-        ]))
-        let factory = TransportFactorySequence([listTransport, okTransport]) {
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344)
+        ]
+        let transport = SMBValidateNegotiateScriptTransport(
+            inbound: try oneSessionScript([list, okFile]),
+            // MessageId 13 on the wire: the scripted MessageIds (12 here) leave out VALIDATE_NEGOTIATE.
+            unansweredRequests: [SMBWireRequestIdentity(messageId: 13, command: SMB2Commands.create)]
+        )
+        defer { transport.close() }
+        let factory = TransportFactorySequence([transport]) {
             SMBValidateNegotiateScriptTransport(inbound: [])
         }
 
         let destination = root.appendingPathComponent("downloaded")
-        do {
+        let download = Task {
             try await SMBClient.downloadDirectory(
                 host: "server",
                 share: "share",
@@ -154,12 +140,22 @@ final class SMBRecursiveItemFailureTests: SMBeeTestCase, SMBeeTestHelpers {
                 credential: SMBCredential(username: "user", password: "pass"),
                 makeTransport: factory.make
             )
-            XCTFail("expected recursiveOperationIncomplete")
-        } catch SMBError.recursiveOperationIncomplete(let failures) {
-            XCTAssertEqual(failures.map(\.path), ["remote\\lost.txt"])
-        } catch {
-            XCTFail("expected recursiveOperationIncomplete, got \(error)")
         }
+        try await smbIssue102AwaitWithTimeout("lost.txt's CREATE is on the wire") {
+            while try SMBTestWire.unframed(transport.outbound).filter({ try SMB2Header.decode($0).command == SMB2Commands.create }).count < 3 {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        transport.close()
+        do {
+            try await smbIssue102AwaitWithTimeout("the download ends") { try await download.value }
+            XCTFail("expected connectionLost")
+        } catch SMBError.connectionLost(let operation) {
+            XCTAssertEqual(operation, "DOWNLOAD_DIRECTORY")
+        } catch {
+            XCTFail("expected connectionLost, got \(error)")
+        }
+        XCTAssertEqual(factory.makeCount, 1)
         XCTAssertEqual(try String(contentsOf: destination.appendingPathComponent("ok.txt"), encoding: .utf8), "ok")
     }
 
@@ -170,27 +166,22 @@ final class SMBRecursiveItemFailureTests: SMBeeTestCase, SMBeeTestHelpers {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let listTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+        let list = try authenticatedTreeResponses() + [
             smb2CreateResponse(fileId: hexBytes("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), messageId: 4, treeId: 0x3344),
             smb2QueryDirectoryResponse(entries: [
                 SMBTestWire.makeDirectoryEntry(name: "last.txt", isDirectory: false, fileSize: 3, nextOffset: 0)
             ], messageId: 5, treeId: 0x3344),
             smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 6, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
-        ]))
-        let lastTransport = SMBValidateNegotiateScriptTransport(
-            inbound: try framed(authenticatedTreeResponses() + [
-                smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 5, treeId: 0x3344),
-                smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 6, treeId: 0)
-            ]),
-            // MessageId 5 on the wire: the scripted MessageIds leave out VALIDATE_NEGOTIATE.
-            unansweredRequests: [SMBWireRequestIdentity(messageId: 5, command: SMB2Commands.create)],
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344)
+        ]
+        let transport = SMBValidateNegotiateScriptTransport(
+            inbound: try oneSessionScript([list]),
+            // MessageId 9 on the wire: the scripted MessageIds (8 here) leave out VALIDATE_NEGOTIATE.
+            unansweredRequests: [SMBWireRequestIdentity(messageId: 9, command: SMB2Commands.create)],
             answersCancelOfUnansweredRequests: true
         )
-        defer { lastTransport.close() }
-        let factory = TransportFactorySequence([listTransport, lastTransport]) {
+        defer { transport.close() }
+        let factory = TransportFactorySequence([transport]) {
             SMBValidateNegotiateScriptTransport(inbound: [])
         }
 
@@ -207,7 +198,7 @@ final class SMBRecursiveItemFailureTests: SMBeeTestCase, SMBeeTestHelpers {
             )
         }
         try await smbIssue102AwaitWithTimeout("the last file's CREATE is on the wire") {
-            while try !SMBTestWire.unframed(lastTransport.outbound).contains(where: { try SMB2Header.decode($0).command == SMB2Commands.create }) {
+            while try SMBTestWire.unframed(transport.outbound).filter({ try SMB2Header.decode($0).command == SMB2Commands.create }).count < 2 {
                 try await Task.sleep(for: .milliseconds(5))
             }
         }
@@ -219,7 +210,8 @@ final class SMBRecursiveItemFailureTests: SMBeeTestCase, SMBeeTestHelpers {
         } catch {
             XCTFail("expected CancellationError, got \(error)")
         }
-        XCTAssertTrue(try outboundFrames(lastTransport, containCommand: SMB2Commands.cancel), "the CREATE was cancelled on the wire")
+        XCTAssertTrue(try outboundFrames(transport, containCommand: SMB2Commands.cancel), "the CREATE was cancelled on the wire")
+        XCTAssertEqual(factory.makeCount, 1)
     }
 
     /// A file whose CREATE gets no answer runs out of `perFileTimeout`. On one session that is recorded and the copy goes on
@@ -251,7 +243,9 @@ final class SMBRecursiveItemFailureTests: SMBeeTestCase, SMBeeTestHelpers {
                 try await smbIssue102AwaitWithTimeout("the copy ends") {
                     try await SMBClient.copyDirectory(
                         host: "server", share: "share", fromPath: "src", toPath: "dst",
-                        continueOnError: true, perFileTimeout: .seconds(30),
+                        // Past by the time the timer fires: a request that carried this deadline would end the
+                        // connection when cancelled instead of draining.
+                        continueOnError: true, perFileTimeout: .milliseconds(1),
                         credential: SMBCredential(username: "user", password: "pass"),
                         makeTransport: { transport }
                     )

@@ -2465,14 +2465,69 @@ extension SMBeeTestHelpers {
     func unframed(_ bytes: [UInt8]) throws -> [[UInt8]] {
         try SMBTestWire.unframed(bytes)
     }
+
+    /// The responses of several one-connection scripts (each starting with `authenticatedTreeResponses`), joined into the
+    /// script of one session that runs them in order: the later scripts lose their login and the earlier ones their
+    /// TREE_DISCONNECT and LOGOFF, and each later script's message ids move to follow the earlier ones.
+    func oneSessionScript(_ connections: [[[UInt8]]], credential: SMBCredential = SMBCredential(username: "user", password: "pass")) throws -> [UInt8] {
+        let loginCount = try authenticatedTreeResponses(credential: credential).count
+        let teardown: Set<UInt16> = [SMB2Commands.treeDisconnect, SMB2Commands.logoff]
+        func command(_ message: [UInt8]) -> UInt16 { UInt16(message[12]) | UInt16(message[13]) << 8 }
+        func messageId(_ message: [UInt8]) -> UInt64 { (0..<8).reduce(0) { $0 | UInt64(message[24 + $1]) << (8 * UInt64($1)) } }
+        // The script transport answers VALIDATE_NEGOTIATE from this template whatever its MessageId, so it takes no id.
+        func isValidateNegotiateTemplate(_ message: [UInt8]) -> Bool {
+            command(message) == SMB2Commands.ioctl && message.count >= 72 && readUInt32LE(message, at: 68) == SMB2ValidateNegotiateInfo.ctlCode
+        }
+        func moved(_ message: [UInt8], by shift: Int64) -> [UInt8] {
+            var message = message
+            let id = UInt64(Int64(messageId(message)) + shift)
+            for byte in 0..<8 { message[24 + byte] = UInt8(truncatingIfNeeded: id >> (8 * UInt64(byte))) }
+            return message
+        }
+        var joined: [[UInt8]] = []
+        var trailing: [[UInt8]] = []
+        var nextId: UInt64 = 0
+        for (index, connection) in connections.enumerated() {
+            var body = index == 0 ? connection : Array(connection.dropFirst(loginCount))
+            var tail: [[UInt8]] = []
+            while let last = body.last, teardown.contains(command(last)) {
+                tail.insert(body.removeLast(), at: 0)
+            }
+            let shift = index == 0 ? 0 : Int64(nextId) - Int64(body.first.map(messageId) ?? nextId)
+            for message in body {
+                let message = isValidateNegotiateTemplate(message) ? message : moved(message, by: shift)
+                joined.append(message)
+                if !isValidateNegotiateTemplate(message) { nextId = messageId(message) + 1 }
+            }
+            trailing = tail
+        }
+        let tailShift = Int64(nextId) - Int64(trailing.first.map(messageId) ?? nextId)
+        joined += trailing.map { moved($0, by: tailShift) }
+        return try framed(joined)
+    }
+
+    /// A session that logs in and out and is sent nothing else.
+    func idleSessionScript(credential: SMBCredential = SMBCredential(username: "user", password: "pass")) throws -> [UInt8] {
+        try oneSessionScript([authenticatedTreeResponses(credential: credential) + [
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 4, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 5, treeId: 0)
+        ]], credential: credential)
+    }
+
+    func outboundCommandCount(_ transport: SMBValidateNegotiateScriptTransport, of command: UInt16) throws -> Int {
+        try unframed(transport.outbound).filter { frame in
+            guard frame.count >= 4, Array(frame.prefix(4)) == [0xfe, 0x53, 0x4d, 0x42] else { return false }
+            return try SMB2Header.decode(frame).command == command
+        }.count
+    }
 // swiftlint:disable:next file_length
 
     func outboundFrames(_ transport: SMBValidateNegotiateScriptTransport, containCommand command: UInt16) throws -> Bool {
         try outboundFrames(transport.outbound, containCommand: command)
     }
 
-    /// The upload went to `.smbee-<UUID>.tmp` with FILE_CREATE and was renamed over `name`, with ReplaceIfExists set
-    /// when `replacesExisting` (issue 192).
+    /// An upload went to `.smbee-<UUID>.tmp` with FILE_CREATE and was renamed over `name`, with ReplaceIfExists set
+    /// when `replacesExisting` (issue 192). The transport may carry other requests, such as other files of one session.
     func assertAtomicUpload(
         _ transport: SMBValidateNegotiateScriptTransport,
         renamesOver name: String,
@@ -2481,14 +2536,17 @@ extension SMBeeTestHelpers {
         line: UInt = #line
     ) throws {
         let requests = try unframed(transport.outbound)
-        let create = try XCTUnwrap(requests.first { (try? SMB2Header.decode($0).command) == SMB2Commands.create }, file: file, line: line)
+        let renameIndex = try XCTUnwrap(requests.firstIndex {
+            (try? SMB2Header.decode($0).command) == SMB2Commands.setInfo && $0[67] == 10 && renameTarget($0) == name
+        }, "a rename over \(name)", file: file, line: line)
+        let rename = requests[renameIndex]
+        XCTAssertEqual(rename[96], replacesExisting ? 1 : 0, "ReplaceIfExists", file: file, line: line)
+        let create = try XCTUnwrap(
+            requests[..<renameIndex].last { (try? SMB2Header.decode($0).command) == SMB2Commands.create }, file: file, line: line
+        )
         let parent = SMBPathSeparator.split(name, kind: .backslash).dropLast().joined(separator: "\\")
         assertTemporaryName(try createRequestName(create), beside: parent, file: file, line: line)
         XCTAssertEqual(readUInt32LE(create, at: 100), 2, "FILE_CREATE", file: file, line: line)
-        let rename = try XCTUnwrap(requests.first { (try? SMB2Header.decode($0).command) == SMB2Commands.setInfo }, file: file, line: line)
-        XCTAssertEqual(rename[67], 10, "FileRenameInformation", file: file, line: line)
-        XCTAssertEqual(rename[96], replacesExisting ? 1 : 0, "ReplaceIfExists", file: file, line: line)
-        XCTAssertEqual(renameTarget(rename), name, file: file, line: line)
     }
 
     func outboundFrames(_ bytes: [UInt8], containCommand command: UInt16) throws -> Bool {

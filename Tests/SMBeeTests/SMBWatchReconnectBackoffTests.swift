@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import SMBee
+@testable import smbcli
 
 /// Issue 189: a watch with `autoReconnect` waits between failed reconnects, stops at once when the reconnect itself is
 /// refused for a reason other than the connection, and stops waiting when the session is closed.
@@ -19,6 +20,8 @@ final class SMBWatchReconnectBackoffTests: SMBeeTestCase, SMBeeTestHelpers {
             XCTFail("the watch should throw the last reconnect failure")
         } catch SMBTransportError.connectFailed(let failure) {
             XCTAssertEqual(failure.reason, .refused)
+            // `smbcli watch --reconnect` ends with what the watch throws.
+            XCTAssertEqual(cliErrorOutcome(SMBTransportError.connectFailed(failure)), SMBCLIErrorOutcome(code: 5, category: "smb"))
         }
         XCTAssertEqual(transports.makeCount, 3)
         XCTAssertEqual(sleeps.durations, [.seconds(2), .seconds(4)])
@@ -44,11 +47,36 @@ final class SMBWatchReconnectBackoffTests: SMBeeTestCase, SMBeeTestHelpers {
             XCTFail("a rejected logon should propagate")
         } catch let error as SMBError {
             guard case .logonFailure = error else { return XCTFail("\(error)") }
+            XCTAssertEqual(cliErrorOutcome(error).code, 3)
         }
         XCTAssertEqual(transports.makeCount, 1)
         XCTAssertEqual(sleeps.durations, [])
         XCTAssertEqual(warnings.warnings.count, 1)
         XCTAssertTrue(warnings.warnings.first?.message.contains("retryable=false") == true, "\(warnings.warnings)")
+    }
+
+    func testAShareTheReconnectCannotFindEndsTheWatchAtOnceWithNotFound() async throws {
+        let missingShares = try (0..<5).map { _ in
+            SMBValidateNegotiateScriptTransport(
+                inbound: try SMBTestWire.framed(Array(SMBIssue102WireFixtures.anonymousSessionResponses().prefix(3)) + [
+                    try smb2StatusResponse(status: SMB2Status.badNetworkName, command: SMB2Commands.treeConnect, messageId: 3, treeId: 0)
+                ]),
+                credential: .anonymous
+            )
+        }
+        let transports = SMBContinuationTransportFactory(transports: missingShares)
+        let sleeps = SMBRecordedSleeps()
+        let watch = try await startWatch(transports: transports, sleeper: sleeps.sleep, warnings: WarningRecorder())
+
+        do {
+            try await smbIssue102AwaitWithTimeout("watch stops on the missing share") { try await watch.task.value }
+            XCTFail("a share the reconnect cannot find should propagate")
+        } catch {
+            // `smbcli watch --reconnect` ends with what the watch throws (docs/smbcli-exit-codes.md, exit code 4).
+            XCTAssertEqual(cliErrorOutcome(error).code, 4, "\(error)")
+        }
+        XCTAssertEqual(transports.makeCount, 1)
+        XCTAssertEqual(sleeps.durations, [])
     }
 
     func testCloseDuringTheBackoffEndsTheWatch() async throws {

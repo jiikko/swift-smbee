@@ -79,7 +79,12 @@ P1 は無し。P2 2 件・P3 4 件:
 崩せなかったもの: close と backoff の競合 (登録の前後・sleep の後・watch が複数・defer)、分類 (refused・timeout・名前解決は再試行、認証・security policy・protocol error・codec error はすぐ投げる、provider の取り消しは CancellationError)、
 既存の autoReconnect のテストが本物の秒を待たないこと、docs の間隔 (2+4+8+16=30 秒)、新しいテストが狙った経路を通ること (logon の失敗は候補の SESSION_SETUP から、refused は古い session の CREATE の失敗を経て再接続へ戻る)
 
-- [ ] `watch --reconnect` の再接続を使い切った後の exit code のテスト (139 からの引き継ぎ。未着手)
+- [x] `watch --reconnect` の再接続の後の exit code のテスト (139 からの引き継ぎ。2026-12-11)。commit「test(watch): 再接続を使い切った・拒まれたときの smbcli の exit code を確かめる (issue 189)」
+  - smbcli の `Watch` はライブラリの watch が投げた error をそのまま返し、`cliErrorOutcome` が exit code を決める。`Watch` は backoff の sleeper を
+    差し込めない (`SMBee.connect` で作る) ので、プロセスごと動かすと 2+4+8+16 秒を本当に待つ。そこで `SMBWatchReconnectBackoffTests` の終わり方に
+    `cliErrorOutcome` の assert を足した: 再接続を使い切る → 5、logon の拒否 → 3、share が無い (再接続の TREE_CONNECT が BAD_NETWORK_NAME) → 4
+  - share が無いときのテスト `testAShareTheReconnectCannotFindEndsTheWatchAtOnceWithNotFound` を足した (docs/smbcli-exit-codes.md の「最初の再接続で 4」に
+    テストが無かった)。変異: `.notFound` を再試行する側に入れる → 赤 / `SMBFailureKind` の BAD_NETWORK_NAME → `.notFound` の対応を外す → 赤 (exit code 1)
 - [ ] 実サーバの再起動での確かめ: 再起動を起こす E2E は今も無い (done/046 の案のまま)。今回は Linux の E2E (smb302・smb311) で watch の既存の E2E が通ることだけを見た
 
 ## 判断 (2026-12-06)

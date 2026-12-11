@@ -254,5 +254,20 @@ C / D は B より優先度が下がる。C は full fetch 経路の pipeline �
   - `TransportCounter`（`SMBeeNetworkPerformanceE2ETests.swift`）は CREATE・CLOSE・QUERY_INFO も数える。transfer の JSONL の項目は変えていない
   - 手元（Apple container の Samba・smb311-signing-required・RTT を足さない・debug build・batch 5 / 10 件 × 3 sample）で通した: 2 つとも 1 件あたり CREATE 1・QUERY_INFO 0・READ 1・CLOSE 1、内容は全部一致。
     1 件あたり 3〜5 ms（debug build の値で、判断には使わない）。`bin/ci/summarize-network-performance-study` がこの JSONL をそのまま読めることも確かめた
-  - 残り: CI で `experiment=profiles`・`workload=small-read`・`rtt_levels=0,5,20` を回し、1 件あたりの wall が RTT × 3 に沿うか、B で減る「RTT × 2 × 件数」が 30〜60 件で数百 ms に届くかを判断する
+- 2026-12-12: CI で測った (`Network performance study` run 48822930023、commit 6954033、`experiment=profiles`・`workload=small-read`・
+  `rtt_levels=0,5,20`・batch 30 / 60 件 × 64 KiB・5 invocations × 3 samples・warm-up 1・GitHub の ubuntu runner の container の Samba)。値は 1 件あたりの wall の median (ms、各 15 sample)。
+  内容は全 sample で一致。readPrefix と range、30 件と 60 件の差は noise の内なので 1 列にまとめた
+
+  | 足した RTT | smb311-signing-required | smb302-encrypted-required |
+  |---|---|---|
+  | 0 ms | 0.92 | 2.9 |
+  | 5 ms | 15.95 | 18.4 |
+  | 20 ms | 61.05 | 63.6 |
+
+  - 1 件あたりは「足した RTT × 3 + 定数」(署名 0.9 ms・暗号化 2.6〜3.6 ms) に沿う。往復の数は署名の profile で 1 件あたり CREATE 1・QUERY_INFO 0・READ 1・CLOSE 1 (暗号化の frame は数えられないので null)
+  - batch の所要: 60 件で RTT 5 ms は 0.96 s、20 ms は 3.66 s (署名)。B (CREATE + READ + CLOSE を 1 往復) は 1 件あたり 2 往復を減らすので、見積もりは 60 件で 5 ms −0.6 s (→ 約 0.36 s)、
+    20 ms −2.4 s (→ 約 1.3 s)。B の再開の trigger (2)「30〜60 件で数百 ms 以上」は、RTT が 5 ms 以上の網では数字の上で満たす (RTT 0 の LAN 相当では 60 件で 55 ms で、満たさない)
+  - 実 NAS では測っていない。consumer (obaket) からの遅延の報告も無い (trigger (1) は未発火)
+  - 同じ削減は、複数のファイルの読みを同時に出す (consumer が幅 1 の gate を広げる。D の handle 数の上限と組になる) でも得られる。B は送信の中核と部分失敗の後始末に触る大きい変更、
+    同時に出す形は consumer の変更 + D。どちらで RTT を隠すかは判断が要る (未決)
 

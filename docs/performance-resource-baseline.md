@@ -463,3 +463,17 @@ READ / WRITE のパイプライン化（issue 102 #14 #15 #16）の効果は、�
 RTT 20 ms の 64 MiB read は、1 往復 1 本の上限（約 50 MiB/s）を超えた。1 MiB は 1 本の request なのでパイプライン化の余地が無く、変化は noise の内。
 別の日の run 37807094939（commit 502ffb5、`experiment=profiles`）と 2026-10-02 の baseline を並べると 0 ms の 1 MiB が −29% に見えたが、
 同じ runner の上の比較では差が無く、runner の違いだった。この run の時点では read(path:) がまだ直列だった（commit c492c24 で直した）。
+
+## 2026-12-12: 小さい READ の batch（issue 067）
+
+`Network performance study` run 48822930023（commit 6954033、`workload=small-read`、`experiment=profiles`、`rtt_levels=0,5,20`、batch 30 / 60 件 × 64 KiB、
+5 invocations × 3 samples、warm-up 1）。値は 1 件あたりの wall の median（ms）。`readPrefix` と `read(path:range:)`、30 件と 60 件の差は noise の内。
+
+| 追加 RTT | smb311-signing-required | smb302-encrypted-required |
+|---|---|---|
+| 0 ms | 0.92 | 2.9 |
+| 5 ms | 15.95 | 18.4 |
+| 20 ms | 61.05 | 63.6 |
+
+1 件あたり CREATE・READ・CLOSE の 3 往復（QUERY_INFO は 0。署名の profile の command の数）で、所要は「追加 RTT × 3 + 定数」に沿う。
+

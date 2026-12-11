@@ -17,13 +17,35 @@ fi
 # profiles below actually exercised, so a mid-run commit invalidates the run (issues/079).
 tree="$(git rev-parse HEAD:Sources/SMBee)"
 
+profiles=(smb302-encrypted-required smb311-signing-required smb422-reparse)
+# Each profile's run must prove its named tests ran (bin/e2e/container-samba.sh reads these lists); a missing list
+# would let that run pass on exit status alone, so refuse before starting (issue 198).
+for profile in "${profiles[@]}"; do
+  if [ ! -f "test/e2e/required-tests/${profile}.txt" ]; then
+    printf 'ERROR: test/e2e/required-tests/%s.txt is missing\n' "${profile}" >&2
+    exit 1
+  fi
+done
+
+# Every knob container-samba.sh reads from the environment is set here, so values left in the calling shell (a
+# narrowed filter, a skip) cannot change what the marker certifies (issue 198).
 printf '== E2E smoke: smb302-encrypted-required ==\n'
 SMBEE_E2E_PROFILE=smb302-encrypted-required \
+SAMBA_BASE_IMAGE=ubuntu:24.04 \
+SMBEE_E2E_TEST_FILTER=SMBeeE2ETests \
+SMBEE_E2E_SKIP_EXTRA_API_TESTS=0 \
+SMBEE_E2E_SKIP_CLI_SMOKE=0 \
+SMBEE_E2E_SKIP_REQUIRED_TESTS=0 \
 SAMBA_CONFIG=test/e2e/smb/smb302-encrypted-required.conf \
   bin/e2e/container-samba.sh
 
 printf '\n== E2E smoke: smb311-signing-required ==\n'
 SMBEE_E2E_PROFILE=smb311-signing-required \
+SAMBA_BASE_IMAGE=ubuntu:24.04 \
+SMBEE_E2E_TEST_FILTER=SMBeeE2ETests \
+SMBEE_E2E_SKIP_EXTRA_API_TESTS=0 \
+SMBEE_E2E_SKIP_CLI_SMOKE=0 \
+SMBEE_E2E_SKIP_REQUIRED_TESTS=0 \
 SAMBA_CONFIG=test/e2e/smb/smb311-signing-required.conf \
   bin/e2e/container-samba.sh
 
@@ -33,6 +55,7 @@ SMBEE_E2E_PROFILE=smb422-reparse \
 SMBEE_E2E_TEST_FILTER=SMBReparsePointE2ETests \
 SMBEE_E2E_SKIP_EXTRA_API_TESTS=1 \
 SMBEE_E2E_SKIP_CLI_SMOKE=1 \
+SMBEE_E2E_SKIP_REQUIRED_TESTS=0 \
 SAMBA_CONFIG=test/e2e/smb/smb422-reparse.conf \
   bin/e2e/container-samba.sh
 
@@ -54,6 +77,6 @@ fi
   printf 'verified_at=%s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
   printf 'head_commit=%s\n' "$(git rev-parse HEAD)"
   printf 'sources_tree=%s\n' "${tree}"
-  printf 'profiles=smb302-encrypted-required,smb311-signing-required,smb422-reparse\n'
+  printf 'profiles=%s\n' "$(IFS=,; printf '%s' "${profiles[*]}")"
 } > "./tmp/e2e-verified-tree-${tree}"
 printf '\nE2E smoke verified Sources/SMBee tree: %s\n' "${tree}"

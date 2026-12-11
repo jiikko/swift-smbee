@@ -1,31 +1,79 @@
 #!/usr/bin/env bash
-# usage: require-xctest-passed <log> <Class.testMethod>
-# Fails unless <log> shows the XCTest case passed exactly once and was never skipped.
+# usage: require-xctest-passed <log> <Class.testMethod>...
+#        require-xctest-passed <log> --from <file>...
+# Fails unless <log> shows each named XCTest case passed exactly once and was never skipped.
 # A green `swift test` is not enough: E2E cases XCTSkip without SMBEE_E2E=1 and a
 # --filter that matches nothing also exits 0, so both look like success (issue 087).
-# Matches the Linux swift-corelibs-xctest line format used by the CI E2E jobs
-# ("Test Case 'Class.method' passed (…)"). macOS prints "-[Module.Class method]"
-# instead, so this gate is not meant for local Apple container logs.
+# --from reads the names from a file of test/e2e/required-tests/ (one per line; blank lines and
+# lines starting with # are ignored); a file that names nothing fails.
+# Reads both XCTest line formats: Linux swift-corelibs-xctest ("Test Case 'Class.method' passed (…)",
+# the CI E2E jobs) and macOS ("Test Case '-[Module.Class method]' passed (…)", bin/e2e/container-samba.sh
+# on the Mac, issue 198).
+# rc: 0 every case passed once, 1 a case did not (or a --from file names nothing), 2 usage.
 # Tested by bin/ci/test-e2e-launchers.
 set -euo pipefail
 unset CDPATH
 
-if [[ $# -ne 2 ]]; then
-  echo "usage: $0 <log> <Class.testMethod>" >&2
+usage() {
+  sed -n '2,3s/^# \{0,1\}//p' "$0" >&2
   exit 2
-fi
+}
+
+[[ $# -ge 2 ]] || usage
 log="$1"
-test_case="$2"
+shift
 if [[ ! -f "${log}" ]]; then
   echo "log not found: ${log}" >&2
   exit 2
 fi
 
-prefix="Test Case '${test_case}' "
-passed="$(grep -cF -- "${prefix}passed (" "${log}" || true)"
-skipped="$(grep -cF -- "${prefix}skipped (" "${log}" || true)"
-if [[ "${passed}" != 1 || "${skipped}" != 0 ]]; then
-  echo "${test_case}: expected exactly 1 passed and 0 skipped, got passed=${passed} skipped=${skipped}" >&2
-  exit 1
-fi
-echo "${test_case}: passed once"
+test_cases=()
+while [[ $# -gt 0 ]]; do
+  if [[ "$1" == --from ]]; then
+    [[ $# -ge 2 ]] || usage
+    if [[ ! -f "$2" ]]; then
+      echo "required test list not found: $2" >&2
+      exit 2
+    fi
+    before=${#test_cases[@]}
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+      line="${line%%#*}"
+      line="${line//[[:space:]]/}"
+      [[ -n "${line}" ]] && test_cases+=("${line}")
+    done < "$2"
+    if [[ ${#test_cases[@]} -eq "${before}" ]]; then
+      echo "required test list names no test: $2" >&2
+      exit 1
+    fi
+    shift 2
+  else
+    test_cases+=("$1")
+    shift
+  fi
+done
+
+# count_lines <fixed string> — the number of log lines containing it.
+count_lines() {
+  grep -cF -- "$1" "${log}" || true
+}
+
+status=0
+for test_case in "${test_cases[@]}"; do
+  if [[ "${test_case}" != *.* ]]; then
+    echo "${test_case}: expected Class.testMethod" >&2
+    exit 2
+  fi
+  class="${test_case%.*}"
+  method="${test_case##*.}"
+  # Linux: 'Class.method'. macOS: '-[Module.Class method]' (the module name is whatever the test target is).
+  linux="Test Case '${test_case}' "
+  passed=$(( $(count_lines "${linux}passed (") + $(grep -cE -- "Test Case '-\[[A-Za-z0-9_]+\.${class} ${method}\]' passed \(" "${log}" || true) ))
+  skipped=$(( $(count_lines "${linux}skipped (") + $(grep -cE -- "Test Case '-\[[A-Za-z0-9_]+\.${class} ${method}\]' skipped \(" "${log}" || true) ))
+  if [[ "${passed}" != 1 || "${skipped}" != 0 ]]; then
+    echo "${test_case}: expected exactly 1 passed and 0 skipped, got passed=${passed} skipped=${skipped}" >&2
+    status=1
+  else
+    echo "${test_case}: passed once"
+  fi
+done
+exit "${status}"

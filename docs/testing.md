@@ -124,14 +124,18 @@ E2E ハーネスの流れ（XCTest から driver 経由 ⓥ）:
   CCM の transform）を、`smb311-aes256-encrypted` / `smb311-aes256-ccm-encrypted` は issue 117 の AES-256（GCM / CCM）の transform を、
   `smb311-signing-optional` は issue 164・165 の署名を必須にしないサーバーとの session を通す。手元で回すときは
   `SMBEE_E2E_TEST_FILTER=SMB311NegotiatedAlgorithmsE2ETests`（signing-optional は `SMBSessionProtectionE2ETests`）を付ける
-  （付けないと `SMBeeE2ETests` だけが走る）。matrix の `required_test` は空白で区切って複数を書け、どれも 1 回 passed で
-  skip されていないことを `bin/ci/require-xctest-passed` で確かめる。
+  （付けないと `SMBeeE2ETests` だけが走る）。profile が必ず通すテストは、ローカルの smoke でも回す 3 つの profile
+  （`smb302-encrypted-required`・`smb311-signing-required`・`smb422-reparse`）は `test/e2e/required-tests/<profile>.txt` に、ほかは matrix の
+  `required_test`（空白で区切って複数を書ける）に書き、どれも 1 回 passed で skip されていないことを `bin/ci/require-xctest-passed` で確かめる。
+  同じ一覧を `bin/e2e/container-samba.sh` も読むので、`bin/e2e/smoke-all` の marker は名指しのテストが通ったときだけ書かれる（issue 198）。
+  `SMBEE_E2E_TEST_FILTER` で絞って `container-samba.sh` を単独で回すときは `SMBEE_E2E_SKIP_REQUIRED_TESTS=1` でこの確認を飛ばす
+  （`smoke-all` は 0 を渡すので、シェルに残った値は marker に届かない）。
 - API E2E と compatibility matrix は `SMBOperationalCoverageE2ETests` も実行し、実サーバの
   allocation size と単一 read deadline を検証する。smb302-encrypted-required と smb311-signing-required では、Samba の手前の proxy で
   再起動を演じ、watch の再接続も検証する（issue 189。proxy は `SMBE2ERestartingProxy`）。PR / push の primary profile はさらに
   `SMBUnicodePathE2ETests`・`SMBeeSharedSessionRangedReadE2ETests`・`SMBeeOperationDeadlineE2ETests` を実行し、Unicode path・
   cancel 後の同一 session 再利用・期限つきの再帰の入口を回帰検証する。lock CLI は CLI smoke で検証する。
-  これら追加の filter のテストも `required_test`（primary profile）と step の `require-xctest-passed`（どの profile でも通る
+  これら追加の filter のテストも primary profile の一覧と `test/e2e/required-tests/supplemental.txt`（どの profile でも通る
   `testReadOperationTimeoutReturnsTimedOutOnRealServer`）で、1 回 passed したことを確かめる（issue 183）。
 - E2E のクラス（`SMBEE_E2E` を読むか `requireE2E…` を呼ぶファイルのクラス）を足したら、CI の workflow・`bin/e2e`・`Makefile` の
   どれかの test filter に名前を書く。`swift test --filter` は部分一致なので、どの filter にも当たらないクラスはどこでも走らず、

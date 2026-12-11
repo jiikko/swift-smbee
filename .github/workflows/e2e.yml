@@ -34,28 +34,7 @@ jobs:
             profile: smb302-encrypted-required
             scope: full
             test_filter: SMBeeE2ETests
-            # The 4 GiB fixture is built by test/e2e/container-init.sh via the launcher;
-            # require the case that reads it to have actually run (issues/087).
-            # The read-only share case skips on other profiles, so it is required here (issue 177).
-            required_test: >-
-              SMBeeE2ETests.testReadRangesAround4GiBBoundary
-              SMBeeE2ETests.testAllocatedRangesWorksOnAReadOnlyShare
-              SMBeeE2ETests.testAllocatedRangesReturnsEveryRangeOfAHeavilyFragmentedFile
-              SMBeeE2ETests.testSparseFileZeroRangeAndAllocatedRanges
-              SMBeeE2ETests.testRecursiveDeleteTakesTheTargetKindFromTheServer
-              SMBeeE2ETests.testDeleteWithoutRecursionRefusesADirectoryThatIsNotEmpty
-              SMBeeE2ETests.testOverwritingCopyOntoTheSourceIsRefusedAndKeepsTheSource
-              SMBeeE2ETests.testCopyIntoAnAncestorIsRefusedWhenTheSourceContainsItsOwnNameAndKeepsTheSource
-              SMBOperationalCoverageE2ETests.testDirectoryEntryMatchingRecoversCanonicalCaseOnRealServer
-              SMBOperationalCoverageE2ETests.testStatReportsAllocationSizeOnRealServer
-              SMBUnicodePathE2ETests.testUnicodeComposedAndDecomposedPathRoundTripsOnSamba
-              SMBeeSharedSessionRangedReadE2ETests.testSharedSessionConcurrentRangedReadsRemainReusableAfterRepetition
-              SMBeeSharedSessionRangedReadE2ETests.testSharedSessionConcurrentRangedReadsReturnExactBytes
-              SMBeeSharedSessionRangedReadE2ETests.testSharedSessionConcurrentRangedReadsSurviveOneCancellation
-              SMBeeSharedSessionRangedReadE2ETests.testSharedSessionRangedReadCancelStorm
-              SMBeeSharedSessionRangedReadE2ETests.testSharedSessionRepeatedRangedStreamingRead
-              SMBeeOperationDeadlineE2ETests.testRecursiveFacadeOperationsWithOperationTimeout
-              SMBOperationalCoverageE2ETests.testAWatchReconnectsAfterTheServerDropsItAndTurnsAwayTheFirstReconnect
+            # required_test: test/e2e/required-tests/smb302-encrypted-required.txt (also read by bin/e2e/container-samba.sh).
           # Keep full 3.1.1 coverage in samba-compat.yml, but gate PR/push on an
           # authenticated read/write smoke for both 3.1.1 signing-only and
           # encrypted profiles. This catches GMAC/GCM regressions without making
@@ -72,9 +51,7 @@ jobs:
             profile: smb311-signing-required
             scope: authenticated-smoke
             test_filter: SMBeeE2ETests.testAuthenticatedFastSmoke
-            required_test: >-
-              SMBeeE2ETests.testAuthenticatedFastSmoke
-              SMBOperationalCoverageE2ETests.testAWatchReconnectsAfterTheServerDropsItAndTurnsAwayTheFirstReconnect
+            # required_test: test/e2e/required-tests/smb311-signing-required.txt
           - swift_version: "6.2"
             profile: smb311-encrypted-required
             scope: encrypted-large-io
@@ -131,7 +108,7 @@ jobs:
             profile: smb422-reparse
             scope: reparse-point
             test_filter: SMBReparsePointE2ETests
-            required_test: SMBReparsePointE2ETests.testReadlinkAndRecursiveOperationsUseTheReparseEntry
+            # required_test: test/e2e/required-tests/smb422-reparse.txt
     env:
       SAMBA_CONTAINER: smbee-samba-api-${{ matrix.profile }}-${{ matrix.swift_version }}
       SAMBA_BASE_IMAGE: ${{ matrix.samba_base_image || 'ubuntu:24.04' }}
@@ -182,16 +159,23 @@ jobs:
           if [ "$status" -ne 0 ]; then
             exit "$status"
           fi
-          # Every profile names the cases it exists for (space-separated): an empty filter match or a
-          # profile-gated XCTSkip would otherwise pass on exit status alone (issues/087, issues/102 #10).
-          if [ -z "${REQUIRED_TEST}" ]; then
-            echo "matrix.required_test must be set for every profile (${SMBEE_E2E_PROFILE})" >&2
+          # Every profile names the cases it exists for: an empty filter match or a profile-gated XCTSkip would
+          # otherwise pass on exit status alone (issues/087, issues/102 #10). The profiles the local smoke also runs
+          # keep their list in test/e2e/required-tests/ (one source for both, issue 198); the rest list it in the matrix
+          # (space-separated). The supplemental filters run on every profile (supplemental.txt, issue 183).
+          profile_list="test/e2e/required-tests/${SMBEE_E2E_PROFILE}.txt"
+          if [ -n "${REQUIRED_TEST}" ] && [ -f "${profile_list}" ]; then
+            echo "${SMBEE_E2E_PROFILE}: set matrix.required_test or ${profile_list}, not both" >&2
+            exit 1
+          elif [ -n "${REQUIRED_TEST}" ]; then
+            # shellcheck disable=SC2086 # space-separated list of test names
+            bin/ci/require-xctest-passed e2e-api.log ${REQUIRED_TEST} --from test/e2e/required-tests/supplemental.txt
+          elif [ -f "${profile_list}" ]; then
+            bin/ci/require-xctest-passed e2e-api.log --from "${profile_list}" --from test/e2e/required-tests/supplemental.txt
+          else
+            echo "matrix.required_test or ${profile_list} must name the cases of every profile (${SMBEE_E2E_PROFILE})" >&2
             exit 1
           fi
-          # The supplemental filters run on every profile; this case of theirs runs on all of them (issue 183).
-          for required in ${REQUIRED_TEST} SMBOperationalCoverageE2ETests.testReadOperationTimeoutReturnsTimedOutOnRealServer; do
-            bin/ci/require-xctest-passed e2e-api.log "${required}"
-          done
 
       - name: Samba logs and teardown
         if: always()

@@ -18,6 +18,9 @@ SMBEE_E2E_KEEP_CONTAINER="${SMBEE_E2E_KEEP_CONTAINER:-0}"
 SMBEE_E2E_TEST_FILTER="${SMBEE_E2E_TEST_FILTER:-SMBeeE2ETests}"
 SMBEE_E2E_SKIP_EXTRA_API_TESTS="${SMBEE_E2E_SKIP_EXTRA_API_TESTS:-0}"
 SMBEE_E2E_SKIP_CLI_SMOKE="${SMBEE_E2E_SKIP_CLI_SMOKE:-0}"
+# 1 skips the check that the profile's named tests ran (test/e2e/required-tests/). For a hand-run narrowed with
+# SMBEE_E2E_TEST_FILTER; bin/e2e/smoke-all always passes 0, so a value left in the shell cannot reach the marker (issue 198).
+SMBEE_E2E_SKIP_REQUIRED_TESTS="${SMBEE_E2E_SKIP_REQUIRED_TESTS:-0}"
 
 cd "${REPO_ROOT}"
 
@@ -48,7 +51,12 @@ if ! container system status >/dev/null 2>&1; then
   fi
 fi
 
+# Every `swift test` below appends here, so the required-tests check reads what this run printed (issue 198).
+XCTEST_LOG_DIR="$(mktemp -d)"
+XCTEST_LOG="${XCTEST_LOG_DIR}/swift-test.log"
+
 cleanup() {
+  rm -rf -- "${XCTEST_LOG_DIR}"
   if [ "${SMBEE_E2E_KEEP_CONTAINER}" = "1" ]; then
     printf 'Keeping container %s because SMBEE_E2E_KEEP_CONTAINER=1\n' "${CONTAINER_NAME}"
     return
@@ -94,29 +102,52 @@ printf '\n== Probe negotiated parameters ==\n'
 SMBEE_DEBUG=1 swift run smbcli probe "smb://${SMBEE_E2E_HOST}:${SMBEE_E2E_PORT}"
 
 printf '\n== Samba-backed API E2E tests ==\n'
-SMBEE_DEBUG=1 swift test --filter "${SMBEE_E2E_TEST_FILTER}"
+SMBEE_DEBUG=1 swift test --filter "${SMBEE_E2E_TEST_FILTER}" 2>&1 | tee -a "${XCTEST_LOG}"
 
 if [ "${SMBEE_E2E_SKIP_EXTRA_API_TESTS}" = "1" ]; then
   printf '\n== Supplemental API E2E tests skipped ==\n'
 else
   printf '\n== Operational coverage E2E tests ==\n'
-  SMBEE_DEBUG=1 swift test --filter SMBOperationalCoverageE2ETests
+  SMBEE_DEBUG=1 swift test --filter SMBOperationalCoverageE2ETests 2>&1 | tee -a "${XCTEST_LOG}"
 
   printf '\n== Unicode path E2E tests ==\n'
-  SMBEE_DEBUG=1 swift test --filter SMBUnicodePathE2ETests
+  SMBEE_DEBUG=1 swift test --filter SMBUnicodePathE2ETests 2>&1 | tee -a "${XCTEST_LOG}"
 
   if [ "${SMBEE_E2E_PROFILE}" = "smb311-signing-required" ]; then
     # Raw signed CREATE with a separator before a combining mark (issue 103); needs the unencrypted profile.
     printf '\n== Path separator server-behavior E2E tests ==\n'
-    SMBEE_DEBUG=1 swift test --filter SMBPathSeparatorE2ETests
+    SMBEE_DEBUG=1 swift test --filter SMBPathSeparatorE2ETests 2>&1 | tee -a "${XCTEST_LOG}"
   fi
 
   if [ "${SMBEE_E2E_PROFILE}" = "smb302-encrypted-required" ]; then
     printf '\n== Shared-session ranged-read cancellation E2E tests ==\n'
-    SMBEE_DEBUG=1 swift test --filter SMBeeSharedSessionRangedReadE2ETests
+    SMBEE_DEBUG=1 swift test --filter SMBeeSharedSessionRangedReadE2ETests 2>&1 | tee -a "${XCTEST_LOG}"
 
     printf '\n== Operation deadline E2E tests ==\n'
-    SMBEE_DEBUG=1 swift test --filter SMBeeOperationDeadlineE2ETests
+    SMBEE_DEBUG=1 swift test --filter SMBeeOperationDeadlineE2ETests 2>&1 | tee -a "${XCTEST_LOG}"
+  fi
+fi
+
+# `swift test` exits 0 when the filter matches nothing or every case XCTSkips, so require the profile's named
+# tests to have passed (the same lists the CI E2E jobs read).
+if [ "${SMBEE_E2E_SKIP_REQUIRED_TESTS}" = "1" ]; then
+  printf '\n== Required-tests check skipped (SMBEE_E2E_SKIP_REQUIRED_TESTS=1) ==\n'
+else
+  printf '\n== Required tests ran ==\n'
+  required_lists=()
+  profile_list="test/e2e/required-tests/${SMBEE_E2E_PROFILE}.txt"
+  if [ -f "${profile_list}" ]; then
+    required_lists+=(--from "${profile_list}")
+  else
+    # Only the profiles of bin/e2e/smoke-all need a list (smoke-all refuses to start without one); a hand-run of
+    # another profile still checks the supplemental case below, and says what it did not check.
+    printf 'WARNING: no %s; the named tests of profile %s are not checked\n' "${profile_list}" "${SMBEE_E2E_PROFILE}" >&2
+  fi
+  if [ "${SMBEE_E2E_SKIP_EXTRA_API_TESTS}" != "1" ]; then
+    required_lists+=(--from test/e2e/required-tests/supplemental.txt)
+  fi
+  if [ "${#required_lists[@]}" -gt 0 ]; then
+    bin/ci/require-xctest-passed "${XCTEST_LOG}" "${required_lists[@]}"
   fi
 fi
 

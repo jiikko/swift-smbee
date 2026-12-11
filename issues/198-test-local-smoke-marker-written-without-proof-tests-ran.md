@@ -81,9 +81,20 @@ production は変えない。
   2026-12-05 時点で E2E のテストは 42 本、e2e.yml と samba-compat.yml の `required_test` の和集合は 14 本 (レビュワーの数え。main は数え直していない)。
   CI で走るのに必須でなく、サーバの対応で skip しうるものに `testSparseFileZeroRangeAndAllocatedRanges` などがある。出典を 1 か所にするときに、この形も選択肢に入れる
 
-- [ ] 直すかを決める (ユーザー判断)
-- [ ] profile ごとの「実行された」の判定
-- [ ] smoke-all が filter と SKIP の変数を自分で渡す
+- [x] 直すかを決める (ユーザー判断。下の「ユーザー決定」: 1)
+- [x] profile ごとの「実行された」の判定 (2026-12-11)
+  - 名指しのテストの一覧を `test/e2e/required-tests/<profile>.txt` (smoke-all の 3 つの profile) と `supplemental.txt` (追加の filter を回す run が通すもの。issue 183) に移し、
+    e2e.yml の step と `container-samba.sh` の両方がそこを読む (出典を 1 か所にした)。e2e.yml の他の profile は今までどおり matrix の `required_test`。両方を書いた profile は step が落とす
+  - `require-xctest-passed` は macOS の行 (`-[Module.Class method]`) も読み、複数の名前と `--from <list>` を受ける。名前の無い list は失敗
+  - `container-samba.sh` は各 `swift test` の出力を run ごとのログ (`mktemp -d`。EXIT で消す) に `tee -a` で取り込み、CLI の smoke の前に一覧を確かめる。
+    一覧の無い profile を単独で回したときは WARNING を出して profile の一覧を確かめない (smoke-all は一覧の無い profile では始めない)。単独の実行で飛ばす口は `SMBEE_E2E_SKIP_REQUIRED_TESTS=1`
+- [x] smoke-all が filter と SKIP の変数を自分で渡す (2026-12-11): 3 つの profile とも `SMBEE_E2E_TEST_FILTER`・2 つの SKIP・`SMBEE_E2E_SKIP_REQUIRED_TESTS=0`・`SAMBA_BASE_IMAGE` を渡す。
+  marker の `profiles=` は同じ配列から書く
+- テスト: `bin/ci/test-e2e-launchers` に 12 本 (24 → 36)。偽の `swift` が最初の `swift test` で決めた行を出す。smoke-all は scratch の git repo と、渡された値を記録する偽の `container-samba.sh` で見る。
+  変異 5 本で赤: 一覧の確認を外す / macOS の形を読まない / supplemental を足さない / smoke-all の 2 つ目の profile の filter を渡さない / 一覧の無い profile で始める
+- 未確認: この Mac では container の smoke を回せないので、実際の `container-samba.sh` の run で一覧が全部 passed になるかは見ていない (memory の make-smoke-unavailable)。
+  CI の e2e.yml の 3 つの profile は、一覧の中身を前の matrix と同じにしたので、push の後の E2E の run で確かめる
+  - 一覧は CI の scope (smb311-signing-required は `testAuthenticatedFastSmoke` だけの filter) に合わせてある。ローカルは `SMBeeE2ETests` の全体を回すので、同じ一覧が通る前提
 
 ## ユーザー決定 (2026-12-06): 1 (直す)
 

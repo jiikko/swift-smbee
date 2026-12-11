@@ -1,0 +1,2 @@
+SMBeeE2ETests.testAuthenticatedFastSmoke
+SMBOperationalCoverageE2ETests.testAWatchReconnectsAfterTheServerDropsItAndTurnsAwayTheFirstReconnect

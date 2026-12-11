@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Regression tests for the Samba launchers and their shared helpers (issue 087):
 #   test/e2e/launcher-common.sh, test/e2e/start-samba-ci.sh, bin/e2e/container-samba.sh,
-#   and the E2E "really ran" gate bin/ci/require-xctest-passed.
+#   the E2E "really ran" gate bin/ci/require-xctest-passed and the required-test lists of test/e2e/required-tests/
+#   (issue 198), and bin/e2e/smoke-all's pinning of the knobs it passes to container-samba.sh.
 # Runs without a container runtime: docker / container / nc / sleep / swift are fakes
 # on PATH that only record their argv (none of them execs a real binary, so the PATH
 # shims cannot recurse). The launchers are copied into a scratch repo tree so the
@@ -54,7 +55,10 @@ new_repo() {
   root="$(mktemp -d "${temporary}/repo.XXXXXX")"
   mkdir -p "${root}/bin/e2e" "${root}/bin/ci" "${root}/test/e2e/smb" "${root}/fakebin" "${root}/log"
   cp "${REPO_ROOT}/bin/e2e/container-samba.sh" "${root}/bin/e2e/"
-  cp "${REPO_ROOT}/bin/ci/docker-pull-retry" "${root}/bin/ci/"
+  cp "${REPO_ROOT}/bin/ci/docker-pull-retry" "${REPO_ROOT}/bin/ci/require-xctest-passed" "${root}/bin/ci/"
+  mkdir -p "${root}/test/e2e/required-tests"
+  cp "${REPO_ROOT}/test/e2e/required-tests/supplemental.txt" "${root}/test/e2e/required-tests/"
+  printf 'FixtureTests.testRan\n' > "${root}/test/e2e/required-tests/fixture.txt"
   cp "${REPO_ROOT}/test/e2e/start-samba-ci.sh" "${REPO_ROOT}/test/e2e/launcher-common.sh" "${root}/test/e2e/"
   printf '[global]\n' > "${root}/test/e2e/smb/fixture.conf"
   if [[ "${init_body}" != "-" ]]; then
@@ -77,6 +81,8 @@ printf '\n' >> "${root}/log/calls"
 case "${name} \${1:-}" in
   'nc '*) exit "\${FAKE_NC_STATUS:-1}" ;;
   'container logs') printf '%s\n' "\${FAKE_CONTAINER_LOGS:-}" ;;
+  # Printed by the first \`swift test\` only: the launcher runs several, and a real case runs in just one of them.
+  'swift test') [[ -e "${root}/log/swift-test-printed" ]] || { printf '%b' "\${FAKE_SWIFT_TEST_OUTPUT:-}"; : > "${root}/log/swift-test-printed"; } ;;
 esac
 exit 0
 EOF
@@ -105,12 +111,18 @@ run_ci_launcher() {
     bash "${root}/test/e2e/start-samba-ci.sh" >"${root}/log/out" 2>"${root}/log/err"
 }
 
+# The macOS XCTest line of the fixture profile's required test (test/e2e/required-tests/fixture.txt of new_repo).
+fixture_passed="Test Case '-[SMBeeTests.FixtureTests testRan]' passed (0.010 seconds).\\n"
+
+# Extra VAR=value arguments go before the launcher (env), so a scenario can override any knob.
 run_local_launcher() {
   local root="$1" config="$2"
-  PATH="${root}/fakebin:${PATH}" SAMBA_CONFIG="${config}" SMBEE_E2E_CONTAINER_NAME=fake-samba \
-    SMBEE_E2E_SKIP_EXTRA_API_TESTS=1 SMBEE_E2E_SKIP_CLI_SMOKE=1 \
-    FAKE_NC_STATUS=0 FAKE_CONTAINER_LOGS='smbd: waiting for connections' \
-    bash "${root}/bin/e2e/container-samba.sh" >"${root}/log/out" 2>"${root}/log/err"
+  shift 2
+  env -u SMBEE_E2E_SKIP_REQUIRED_TESTS -u SMBEE_E2E_TEST_FILTER \
+    PATH="${root}/fakebin:${PATH}" SAMBA_CONFIG="${config}" SMBEE_E2E_CONTAINER_NAME=fake-samba \
+    SMBEE_E2E_PROFILE=fixture SMBEE_E2E_SKIP_EXTRA_API_TESTS=1 SMBEE_E2E_SKIP_CLI_SMOKE=1 \
+    FAKE_NC_STATUS=0 FAKE_CONTAINER_LOGS='smbd: waiting for connections' FAKE_SWIFT_TEST_OUTPUT="${fixture_passed}" \
+    "$@" bash "${root}/bin/e2e/container-samba.sh" >"${root}/log/out" 2>"${root}/log/err"
 }
 
 run_line() {
@@ -334,6 +346,119 @@ test_local_launcher_rejects_missing_init() {
   [[ -z "$(run_line container "${root}")" ]] || fail 'container must not start without an init'
 }
 
+# --- required tests of the local launcher (issue 198) --------------------------------
+
+# `swift test` printed no case at all (a filter that matched nothing): the run must fail before the CLI smoke.
+test_local_launcher_fails_when_no_test_ran() {
+  local root status=0
+  root="$(new_repo "${valid_init}")"
+  run_local_launcher "${root}" test/e2e/smb/fixture.conf FAKE_SWIFT_TEST_OUTPUT= || status=$?
+  expect_eq "${status}" 1 'no case ran'
+  grep -qF 'FixtureTests.testRan: expected exactly 1 passed and 0 skipped, got passed=0 skipped=0' "${root}/log/err"
+  if grep -qF 'Local container E2E completed successfully.' "${root}/log/out"; then fail 'reported success'; fi
+}
+
+test_local_launcher_fails_when_the_named_test_skipped() {
+  local root status=0
+  root="$(new_repo "${valid_init}")"
+  run_local_launcher "${root}" test/e2e/smb/fixture.conf \
+    FAKE_SWIFT_TEST_OUTPUT="Test Case '-[SMBeeTests.FixtureTests testRan]' skipped (0.001 seconds).\\n" || status=$?
+  expect_eq "${status}" 1 'the named case skipped'
+  grep -qF 'got passed=0 skipped=1' "${root}/log/err"
+}
+
+# The supplemental filters run when extras are on, so their named case is required too.
+test_local_launcher_requires_the_supplemental_case_with_extras() {
+  local root status=0
+  root="$(new_repo "${valid_init}")"
+  run_local_launcher "${root}" test/e2e/smb/fixture.conf SMBEE_E2E_SKIP_EXTRA_API_TESTS=0 || status=$?
+  expect_eq "${status}" 1 'supplemental case missing'
+  grep -qF 'SMBOperationalCoverageE2ETests.testReadOperationTimeoutReturnsTimedOutOnRealServer: expected exactly 1 passed' "${root}/log/err"
+  root="$(new_repo "${valid_init}")"
+  run_local_launcher "${root}" test/e2e/smb/fixture.conf SMBEE_E2E_SKIP_EXTRA_API_TESTS=0 \
+    FAKE_SWIFT_TEST_OUTPUT="${fixture_passed}Test Case '-[SMBeeTests.SMBOperationalCoverageE2ETests testReadOperationTimeoutReturnsTimedOutOnRealServer]' passed (1.0 seconds).\\n"
+  grep -qF 'Local container E2E completed successfully.' "${root}/log/out"
+}
+
+test_local_launcher_skip_required_tests() {
+  local root
+  root="$(new_repo "${valid_init}")"
+  run_local_launcher "${root}" test/e2e/smb/fixture.conf FAKE_SWIFT_TEST_OUTPUT= SMBEE_E2E_SKIP_REQUIRED_TESTS=1
+  grep -qF '== Required-tests check skipped (SMBEE_E2E_SKIP_REQUIRED_TESTS=1) ==' "${root}/log/out"
+  grep -qF 'Local container E2E completed successfully.' "${root}/log/out"
+}
+
+test_local_launcher_profile_without_a_list_warns() {
+  local root
+  root="$(new_repo "${valid_init}")"
+  run_local_launcher "${root}" test/e2e/smb/fixture.conf FAKE_SWIFT_TEST_OUTPUT= SMBEE_E2E_PROFILE=nolist
+  grep -qF 'WARNING: no test/e2e/required-tests/nolist.txt; the named tests of profile nolist are not checked' "${root}/log/err"
+  grep -qF 'Local container E2E completed successfully.' "${root}/log/out"
+}
+
+# --- smoke-all (issue 198) -----------------------------------------------------------
+
+# A git repo holding smoke-all, a committed Sources/SMBee and a container-samba.sh fake that records the knobs.
+new_smoke_repo() {
+  local root
+  root="$(mktemp -d "${temporary}/smoke.XXXXXX")"
+  mkdir -p "${root}/bin/e2e" "${root}/Sources/SMBee" "${root}/test/e2e/required-tests" "${root}/log"
+  cp "${REPO_ROOT}/bin/e2e/smoke-all" "${root}/bin/e2e/"
+  cat > "${root}/bin/e2e/container-samba.sh" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s filter=%s extra=%s cli=%s required=%s image=%s\n' "${SMBEE_E2E_PROFILE:-}" "${SMBEE_E2E_TEST_FILTER:-unset}" \
+  "${SMBEE_E2E_SKIP_EXTRA_API_TESTS:-unset}" "${SMBEE_E2E_SKIP_CLI_SMOKE:-unset}" "${SMBEE_E2E_SKIP_REQUIRED_TESTS:-unset}" \
+  "${SAMBA_BASE_IMAGE:-unset}" >> log/knobs
+FAKE
+  chmod +x "${root}/bin/e2e/container-samba.sh"
+  for profile in smb302-encrypted-required smb311-signing-required smb422-reparse; do
+    printf 'X.testY\n' > "${root}/test/e2e/required-tests/${profile}.txt"
+  done
+  printf 'x\n' > "${root}/Sources/SMBee/x.swift"
+  printf 'log/\ntmp/\n' > "${root}/.gitignore"
+  smoke_git "${root}" init -q
+  smoke_git "${root}" add -A
+  smoke_git "${root}" -c user.name=t -c user.email=t@example.invalid commit -q -m init
+  printf '%s\n' "${root}"
+}
+
+# git in the scratch repo only, without the caller's git environment or global config.
+smoke_git() {
+  local root="$1"
+  shift
+  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "${root}" "$@"
+}
+
+run_smoke_all() {
+  local root="$1"
+  shift
+  (cd "${root}" && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$@" \
+    bash bin/e2e/smoke-all >"${root}/log/out" 2>"${root}/log/err")
+}
+
+# Values left in the calling shell (a narrowed filter, skips) must not reach the profiles the marker certifies.
+test_smoke_all_pins_the_knobs() {
+  local root
+  root="$(new_smoke_repo)"
+  run_smoke_all "${root}" SMBEE_E2E_TEST_FILTER=Narrowed SMBEE_E2E_SKIP_EXTRA_API_TESTS=1 SMBEE_E2E_SKIP_CLI_SMOKE=1 \
+    SMBEE_E2E_SKIP_REQUIRED_TESTS=1 SAMBA_BASE_IMAGE=other:1
+  expect_eq "$(cat "${root}/log/knobs")" "$(printf '%s\n' \
+    'smb302-encrypted-required filter=SMBeeE2ETests extra=0 cli=0 required=0 image=ubuntu:24.04' \
+    'smb311-signing-required filter=SMBeeE2ETests extra=0 cli=0 required=0 image=ubuntu:24.04' \
+    'smb422-reparse filter=SMBReparsePointE2ETests extra=1 cli=1 required=0 image=debian:13-slim')" 'knobs per profile'
+  grep -qFx 'profiles=smb302-encrypted-required,smb311-signing-required,smb422-reparse' "${root}"/tmp/e2e-verified-tree-*
+}
+
+test_smoke_all_refuses_a_profile_without_a_list() {
+  local root status=0
+  root="$(new_smoke_repo)"
+  rm "${root}/test/e2e/required-tests/smb311-signing-required.txt"
+  run_smoke_all "${root}" || status=$?
+  expect_eq "${status}" 1 'missing list'
+  grep -qF 'ERROR: test/e2e/required-tests/smb311-signing-required.txt is missing' "${root}/log/err"
+  [[ ! -f "${root}/log/knobs" ]] || fail 'a profile ran without its list'
+}
+
 # --- require-xctest-passed scenarios -------------------------------------------------
 
 expect_xctest_gate() {
@@ -360,6 +485,48 @@ test_xctest_passed_and_skipped() {
 test_xctest_not_run() {
   expect_xctest_gate 1 "Test Case 'SMBeeE2ETests.testBoundaryOther' passed (1.000 seconds)\\nExecuted 0 tests\\n"
 }
+# macOS prints "-[Module.Class method]"; the local launcher runs swift test on the Mac (issue 198).
+test_xctest_macos_passed_once() {
+  expect_xctest_gate 0 "Test Case '-[SMBeeTests.SMBeeE2ETests testBoundary]' started.\\nTest Case '-[SMBeeTests.SMBeeE2ETests testBoundary]' passed (7.489 seconds).\\n"
+}
+test_xctest_macos_skipped() {
+  expect_xctest_gate 1 "Test Case '-[SMBeeTests.SMBeeE2ETests testBoundary]' skipped (0.001 seconds).\\n"
+}
+test_xctest_macos_other_method() {
+  expect_xctest_gate 1 "Test Case '-[SMBeeTests.SMBeeE2ETests testBoundaryOther]' passed (1.000 seconds).\\n"
+}
+
+# --from reads the names from a list; every name must pass, and a list naming nothing fails.
+test_xctest_from_list() {
+  local dir status=0
+  dir="$(mktemp -d "${temporary}/xctest.XXXXXX")"
+  printf "Test Case 'A.testOne' passed (1.0 seconds)\\n" > "${dir}/log"
+  printf '# comment\n\nA.testOne\n' > "${dir}/one"
+  "${SCRIPT_DIR}/require-xctest-passed" "${dir}/log" --from "${dir}/one" >/dev/null
+  printf 'A.testOne\nA.testTwo\n' > "${dir}/two"
+  "${SCRIPT_DIR}/require-xctest-passed" "${dir}/log" --from "${dir}/two" >/dev/null 2>"${dir}/err" || status=$?
+  expect_eq "${status}" 1 'one listed case did not run'
+  grep -qF 'A.testTwo: expected exactly 1 passed and 0 skipped, got passed=0 skipped=0' "${dir}/err"
+  printf '# only a comment\n' > "${dir}/empty"
+  status=0
+  "${SCRIPT_DIR}/require-xctest-passed" "${dir}/log" --from "${dir}/empty" >/dev/null 2>"${dir}/err" || status=$?
+  expect_eq "${status}" 1 'a list naming nothing'
+}
+
+# Every list in test/e2e/required-tests/ names at least one Class.testMethod.
+test_required_test_lists_are_well_formed() {
+  local list line count=0
+  for list in "${REPO_ROOT}"/test/e2e/required-tests/*.txt; do
+    count=$((count + 1))
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+      line="${line%%#*}"
+      line="${line//[[:space:]]/}"
+      [[ -z "${line}" || "${line}" =~ ^[A-Za-z0-9_]+\.test[A-Za-z0-9_]+$ ]] || fail "${list}: not Class.testMethod: ${line}"
+    done < "${list}"
+  done
+  [[ "${count}" -ge 4 ]] || fail "expected the required-test lists, found ${count}"
+}
+
 test_xctest_passed_twice() {
   expect_xctest_gate 1 "Test Case 'SMBeeE2ETests.testBoundary' passed (1.000 seconds)\\nTest Case 'SMBeeE2ETests.testBoundary' passed (1.000 seconds)\\n"
 }
@@ -388,9 +555,21 @@ run_scenario test_xctest_skipped
 run_scenario test_xctest_passed_and_skipped
 run_scenario test_xctest_not_run
 run_scenario test_xctest_passed_twice
+run_scenario test_xctest_macos_passed_once
+run_scenario test_xctest_macos_skipped
+run_scenario test_xctest_macos_other_method
+run_scenario test_xctest_from_list
+run_scenario test_required_test_lists_are_well_formed
+run_scenario test_local_launcher_fails_when_no_test_ran
+run_scenario test_local_launcher_fails_when_the_named_test_skipped
+run_scenario test_local_launcher_requires_the_supplemental_case_with_extras
+run_scenario test_local_launcher_skip_required_tests
+run_scenario test_local_launcher_profile_without_a_list_warns
+run_scenario test_smoke_all_pins_the_knobs
+run_scenario test_smoke_all_refuses_a_profile_without_a_list
 
 # Pin the count so a scenario deleted from the list above cannot pass silently.
-expected_scenarios=24
+expected_scenarios=36
 if [[ "${scenario_count}" -ne "${expected_scenarios}" ]]; then
   printf 'expected %s scenarios, ran %s\n' "${expected_scenarios}" "${scenario_count}" >&2
   exit 1

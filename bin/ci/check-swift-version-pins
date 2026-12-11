@@ -15,6 +15,9 @@ literal, including each item of a flow list, and every `swift:<digit>...` image 
 the file. A value that is an expression (`${{ ... }}`) is skipped: it names a literal
 checked elsewhere or reads .swift-version. Comment text after `#` is ignored.
 
+.swift-image-digest (the resource performance image) is not read here: bin/ci/swift-image refuses
+it when the version written in it is not .swift-version.
+
 What it does not detect: a version passed under another key or built from pieces
 (`swift:${MAJOR}.${MINOR}`), block-style lists (`- "6.2"` on their own lines under the
 key), and files outside .github/workflows.

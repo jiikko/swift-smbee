@@ -11,14 +11,20 @@ if [ -z "${version}" ]; then
   exit 1
 fi
 
+# .swift-image-digest is "<version> sha256:<digest>": the version the digest was taken for. The image is pulled by digest,
+# so a digest left over from an older .swift-version would run the older toolchain under the new tag (issue 232).
 digest_file="${REPO_ROOT}/.swift-image-digest"
 if [ -e "${digest_file}" ]; then
-  digest="$(<"${digest_file}")"
-  if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-    echo "Invalid Swift image digest in ${digest_file}: expected sha256:[0-9a-f]{64}" >&2
+  pinned="$(<"${digest_file}")"
+  if [[ ! "${pinned}" =~ ^([^[:space:]]+)\ (sha256:[0-9a-f]{64})$ ]]; then
+    echo "Invalid ${digest_file}: expected '<swift version> sha256:[0-9a-f]{64}'" >&2
     exit 1
   fi
-  printf 'swift:%s@%s\n' "${version}" "${digest}"
+  if [ "${BASH_REMATCH[1]}" != "${version}" ]; then
+    echo "${digest_file} pins Swift ${BASH_REMATCH[1]} but .swift-version is ${version}; run bin/ci/update-swift-image-digest" >&2
+    exit 1
+  fi
+  printf 'swift:%s@%s\n' "${version}" "${BASH_REMATCH[2]}"
 else
   # Keep the tag-only fallback for local checkouts that predate digest pinning.
   printf 'swift:%s\n' "${version}"

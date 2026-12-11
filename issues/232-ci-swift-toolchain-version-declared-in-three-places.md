@@ -61,6 +61,14 @@ P1 は無し。P2 2 件を反映した: digest で固定しているのは resou
   - 今の数: 9 ファイル・23 個 (本文の 22 行に、`e2e.yml` の smbcli の `swift_version: ["6.2"]` の 1 個が加わる)
   - 変異で赤: list の分割を外す / image の照合を外す / コメントを外さない / 0 件を通す → どれも自己テストが落ちる。`samba-compat.yml` の 1 行を 6.3 にする → 実物の検査が rc 1
   - 入口: CLAUDE.md の `make lint` の段落・docs/testing.md・docs/performance-resource-baseline.md
+- [x] 反証レビュー (opus、2026-12-11): P1 なし
+  - P2 (直した): 3 つ目の出どころ `.swift-image-digest` が `.swift-version` と結び付いていない。`.swift-version` を上げて digest を取り直し忘れると、
+    `swift:6.3@sha256:<6.2 の digest>` を digest で引き、6.2 で計測する。`.swift-image-digest` を `<バージョン> sha256:…` の形にし、`bin/ci/swift-image` が
+    書いたバージョンと `.swift-version` が違えば落ちる (`bin/ci/update-swift-image-digest` がバージョンも書く)。`test-performance-scripts` の `test_swift_image` に、
+    違うバージョン・バージョン無しの 2 場面を足した。比較を外す変異で `test_swift_image` が赤
+  - P3 (記録・直していない。今の repo には無い形): YAML の anchor (`&v "6.3"`)・`!!str`・`${{ inputs.v || '6.3' }}` の既定値・`swift-version:` (ハイフン)・
+    flow の mapping (`[{swift_version: "6.3"}]`)・引用符つきのキー・`workflow_dispatch` の input の `default:`・`swiftlang/swift:nightly-6.3` の image は照合しない。
+    どれかを書く変更が来たら、検査の照合を足す。自己テストに、引用符の中の `#` の場面が無い (コメントの外し方の引用符の扱いを消しても緑)。偽の赤になるだけで偽の緑にはならない
 - [x] 直書きを無くす案 (対応方針 1) は採らない: ユーザー決定 (2026-12-11)「6.2 をハードコードでいい」。直書きは残し、ずれを検査で止める
 - [x] digest の固定の範囲: unit・E2E は固定しない (tag の `swift:6.2` のまま。patch の更新は自動で入る)。ユーザー決定 (2026-12-11) のハードコードの指示に従い、digest は resource の性能の計測 (`bin/ci/swift-image`) だけのまま
 - 245 で継続 (2026-12-07): macOS の job (`build-test`・`macos15-build-test`・`macos-tsan`・`macos15-probe.yml`) は `bin/ci/select-xcode-for-swift-version` で `.swift-version` を読み、満たす Xcode を選ぶようになった。macOS の側は `.swift-version` が 1 か所の出どころになった。Linux の直書きの 22 行はこの issue のまま

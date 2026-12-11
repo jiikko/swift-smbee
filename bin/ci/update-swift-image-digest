@@ -42,9 +42,9 @@ fi
 
 temporary_file="$(mktemp "${digest_file}.tmp.XXXXXX")"
 trap 'rm -f "${temporary_file}"' EXIT
-printf '%s\n' "${new_digest}" > "${temporary_file}"
+printf '%s %s\n' "${tag}" "${new_digest}" > "${temporary_file}"
 mv "${temporary_file}" "${digest_file}"
 trap - EXIT
 
 printf 'old: %s\n' "${old_digest}"
-printf 'new: %s\n' "${new_digest}"
+printf 'new: %s %s\n' "${tag}" "${new_digest}"

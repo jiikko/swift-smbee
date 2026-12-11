@@ -1349,7 +1349,7 @@ test_swift_image() {
   local version digest expected_image actual_image
   version="$(tr -d '[:space:]' < "${REPO_ROOT}/.swift-version")"
   digest="$(<"${REPO_ROOT}/.swift-image-digest")"
-  expected_image="swift:${version}@${digest}"
+  expected_image="swift:${version}@${digest#* }"
   actual_image="$("${SCRIPT_DIR}/swift-image")"
   if [ "${actual_image}" != "${expected_image}" ]; then
     echo "swift-image mismatch: expected ${expected_image}, got ${actual_image}" >&2
@@ -1371,12 +1371,35 @@ test_swift_image() {
     return 1
   fi
 
-  printf '%s\n' 'sha256:not-a-valid-digest' > "${temporary_repo}/.swift-image-digest"
+  printf '%s sha256:not-a-valid-digest\n' "${version}" > "${temporary_repo}/.swift-image-digest"
   if "${temporary_repo}/bin/ci/swift-image" >"${scenario_dir}/invalid.out" 2>"${scenario_dir}/invalid.err"; then
     echo 'swift-image unexpectedly accepted an invalid digest' >&2
     return 1
   fi
   test -s "${scenario_dir}/invalid.err"
+
+  # A digest without the version it was taken for is refused, so an old one-line file cannot slip through.
+  printf 'sha256:%064d\n' 0 > "${temporary_repo}/.swift-image-digest"
+  if "${temporary_repo}/bin/ci/swift-image" >"${scenario_dir}/bare.out" 2>"${scenario_dir}/bare.err"; then
+    echo 'swift-image unexpectedly accepted a digest without its Swift version' >&2
+    return 1
+  fi
+
+  # A digest taken for another Swift version is refused (issue 232): the pull would run that version.
+  printf '0.0 sha256:%064d\n' 0 > "${temporary_repo}/.swift-image-digest"
+  if "${temporary_repo}/bin/ci/swift-image" >"${scenario_dir}/stale.out" 2>"${scenario_dir}/stale.err"; then
+    echo 'swift-image unexpectedly accepted a digest taken for another Swift version' >&2
+    return 1
+  fi
+  grep -Fq 'run bin/ci/update-swift-image-digest' "${scenario_dir}/stale.err"
+
+  printf '%s sha256:%064d\n' "${version}" 0 > "${temporary_repo}/.swift-image-digest"
+  local pinned_image
+  pinned_image="$("${temporary_repo}/bin/ci/swift-image")"
+  if [ "${pinned_image}" != "swift:${version}@sha256:$(printf '%064d' 0)" ]; then
+    echo "swift-image pinned image mismatch: got ${pinned_image}" >&2
+    return 1
+  fi
 }
 
 test_run_resource_performance_log_path() {

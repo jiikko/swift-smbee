@@ -10,7 +10,8 @@
 - read workload: 160 MiB/sample (8 MiB × 20 transfer intervals)
 - write workload: 8 MiB/sample
 
-測定用 Swift image は、リポジトリ直下の `.swift-image-digest` に manifest list digest を固定している。
+測定用 Swift image は、リポジトリ直下の `.swift-image-digest` に manifest list digest を固定している（`<Swift のバージョン> sha256:…` の形。
+書いたバージョンが `.swift-version` と違うと `bin/ci/swift-image` が落ちる。issue 232）。
 `.swift-version` を変更した時、または意図的に測定 image を更新したい時は、
 `bin/ci/update-swift-image-digest` を実行し、表示された old/new digest と差分を確認する。
 `.swift-version` を変えたら、workflow に直に書いた Swift のバージョンも同じ commit で変える（`bin/ci/check-swift-version-pins`。docs/testing.md）。

@@ -47,12 +47,18 @@ watch の再接続に待ちが無い (189) / 上書きの upload が途中の失
    (見ている directory の削除・tree の切断・別の接続からの LOGOFF) があると、異常の終了が正常に見える。`STATUS_CANCELLED` を `CancellationError` に写すこと自体は
    `docs/api-stability.md` と done/102 で決めた仕様なので変えない。条件: container の Samba で上の 3 つの場面の status を採る。来るなら、SIGINT が来たかの flag (173 の SIGINT の扱いと同じ場所。
    handler と main の Task で共有するので排他つきの値にする) を見て、立っていなければ error として返す。来なければ「来なかった」と書いて閉じる
+   → 2026-12-12 (codex のレビューで判明): 173 (7999c65「Ctrl-C で転送を取り消して一時ファイルを片付け、SIGINT で終わる」) が、ここに書いた直し方を既に入れていた。
+   `SMBCLIMain.main` は `SMBCLIInterruption.wasInterrupted` (排他つきの SIGINT の記録) が立っているときだけ `stopsOnInterrupt` の command (watch) を 0 で終える。
+   SIGINT が無い `CancellationError` は `SMBFailureKind.cancellation` → 終了コード `other` で失敗として終わる。サーバが `STATUS_CANCELLED` を返すかに関わらず正常に見えることは無いので、status の実測は要らない。解消
 4. **[未確認] `POSIXSocketTransport.receiveBlocking` が `EINTR` を再試行しない** (send の側は再試行する、と監査は報告した)。`socketError` は `EINTR` を `EBADF` と並べて意図して `connectionClosed` に写している
    (close による割り込みの扱い) ので、直す前にその理由を読む。Linux で `SO_RCVTIMEO` つきの socket の `recv` が
    signal で `EINTR` を返すと、session が切れる。再現していない。条件: Linux の container で signal を送って `EINTR` が実際に届くかを測る。届くなら、接続が終わっていないときの `EINTR` は読み直す。
    `shutdown` の後、終わりの印が立つ前に `EINTR` が来る順があるかも同時に確かめる
 5. **`SMBSessionSecurityContext.init` の `try? prepareSigningContext()` は本番では到達しない** (3 体一致。本番は connect の中で `try` つきで呼ぶ)。
    条件: 121 でこの型を触るときに、init では用意せず呼ぶ側に任せるか、引数つきの init を `ForTesting` の名前に寄せる
+   → 2026-12-12 (codex のレビューで訂正): 「到達しない」は言い過ぎ。本番の factory (`SMBSessionFactory`) も `SMBSession` の init からこの init を通り `try?` を実行するが、鍵は nil なので用意するものが無く、握り潰す失敗が無い。
+   鍵つきで init を通るのはテスト (`SMBSession(signingKey:)`) だけで、本番の鍵は認証の後の `connect` が `try prepareSigningContext()` で用意する。
+   121 の候補 1 (d91ca6e・817d5d9) はこの型を触ったが、この項は扱わなかった。条件を「`SMBSession` の鍵つきの init (テストが使う) を次に変えるとき」に改める
 6. **`SMBDfsReferralTarget.init?` の `try? SMBShareName` が、不正な share 名の理由を落とす**。使えない target を捨てるのは正しい。残る target が 0 件のとき、
    error が別の原因 (referral が空) を言う。条件: 134 で DFS の解決を切り出すときに、捨てた理由を「使える target が無い」の error に入れる
 7. **親 directory の作成が `nameCollision` を「既にある」と読み、同じ名前の普通のファイルがあっても先へ進む** (親の作成は `MPut.makeRemoteParentDirectories` と `SMBCLI.swift` の同名の関数の 2 か所。`SMBClientAPI.swift` の `createDirectoryIfNeeded` と `copyDirectory` の catch は、
@@ -66,7 +72,7 @@ watch の再接続に待ちが無い (189) / 上書きの upload が途中の失
    条件: 146 の「奇数の長さの UTF-16」の判断と一緒に、entry を飛ばして warn にするか・生の bytes を持つ型にするかを決める (公開の API の判断。ユーザーに伺う)
    → 2026-12-11: ユーザー指示「おすすめの方を選択して」で、推奨の「entry を飛ばして warn」を採った。生の bytes を持つ型は、path を受け取る全部の API に生の名前を渡す口が要り、公開の API の変更が大きいので採らない。
    QUERY_DIRECTORY は対の無い surrogate を含む名前の entry を一覧から外し、CHANGE_NOTIFY はそういう名前を含む応答を `.overflow` (watcher に読み直させる) にする。どちらも warning `entry_name_undecodable` (件数だけ。名前は remote の path なので出さない) を出す。
-   名前だけが外された page で列挙を終えない (外した名前も page の指紋に入れる)。`decodeUTF16LEName` (`SMB2ReadCodecs.swift`) が判定する。奇数の長さの末尾の byte は今までどおり捨てる (146 の判断のまま)。
+   名前だけが外された page で列挙を終えない (外した名前も page の指紋に入れる)。`decodeUTF16LEName` (`SMB2ReadCodecs.swift`) が判定する。奇数の長さの扱いは、この後の指摘 2 で同じく外す形にした。
    変えていないもの: readlink の target (`decodePathBuffer`)・DFS の referral の path・`decodeLxSymlink` の不正な UTF-8 は今までどおり。
    opus の敵対的レビュー (2026-12-11、read-only 1 本。指摘 5 件・未確認 1 件) の結果:
    - 指摘 1 (直した): 再帰の削除・コピー・ダウンロードが外した entry を知らず、削除の dry run は完了を約束し、本番は directory が空にならずに理由なく失敗した。コピー・ダウンロードは完了として終わった。
@@ -110,6 +116,7 @@ watch の再接続に待ちが無い (189) / 上書きの upload が途中の失
 - 2026-12-11 (記録 2・6・8): 条件にしていた 134・138・167 が先に done になり、直さずに残っていたものを片付けた
   - 記録 2: 今のコードで解消済みと判断。`lookupUnknownSIDs` は取り消しを投げ直し (173)、それ以外の失敗は stderr に `Warning: could not resolve SID names, showing SIDs: <理由>` を出して SID のまま続ける (`--json` の stdout は壊さない)。
     名前の引き当ては best-effort の追加の情報で、その呼び出しだけの期限切れで ACL の表示まで止める理由は無いので、期限切れは warning のまま
+    (記録 2 の条件の「期限切れも投げ直す」から変えた。条件の文は起票のときの案)
   - 記録 6: `SMBDfsReferralTarget.parse(networkAddress:)` が捨てる理由を投げ、`init?` と `SMBClient.dfsTarget(from:)` はそれを通す (2 か所の同じ分解を 1 つにした)。使える target が残らないとき、resolver は
     最初の target を捨てた理由を `DFS referral did not include a usable share target (<address>: <理由>)` で返す。テスト `SMBDfsResolverTests.testAReferralWhoseOnlyTargetHasAnUnusableShareNameSaysWhy`。変異: 前の文に戻す → 赤
   - 記録 8: `pipeTransceive` は `DCERPC.callId(input)` を `try` で、IOCTL を送る前に取る (DCE/RPC の header が無い入力は呼び出し側の誤り)。テストが渡していた 1 byte の入力は `DCERPC.encodeRequest` にした。
@@ -117,3 +124,8 @@ watch の再接続に待ちが無い (189) / 上書きの upload が途中の失
     smbcli の `recursiveActionLine` の JSON の fallback は path を落とした action の形をやめ、`batchActionLine` と同じ `{"ok":false,"error":…}` にした (到達しない分岐なのでテストは無い)
   - smoke の代わり (この Mac では make smoke が動かない): Linux の container の Samba で E2E を smb302-encrypted-required (57 本・skip 19・failure 0) と smb311-signing-required (57 本・skip 27・failure 0) で回した。`TOOLCHAIN_DIR=/Library/Developer/CommandLineTools swift build` も通った
   - 残り: 記録 3・4 (実測が要る)、5 (121)、7 (125)、9 (公開の API の判断。ユーザーに伺う) は条件のまま
+- 2026-12-12 (codex のレビュー。luna-max・read-only・195 と 186 を 1 本): 指摘 P1 2・P2 3 (この issue の分)。全部採った (コードと本文で確かめた)
+  - 記録 3 は 173 で解消済みだった (上に書いた)。記録 5 の「到達しない」を訂正した。記録 2 の条件の文と決めた扱いの食い違いを注記した。記録 9 の「奇数の長さは捨てる」が後の指摘 2 と食い違っていたので直した
+  - 記録 9 は決めて実装した (8bdfc3d・38699a8・588e753)。この記録に残るのは未確認の項 (share 名・DFS の target・readlink の target は今も U+FFFD に置き換える) と記録だけの項 (指摘 2 の dry run・指摘 5 の warning の間引き)
+  - 別件の `watch_reconnect_failed` の message の `path=` は、codex も docs/api-stability.md の契約と食い違うと確かめた。直す (下)
+  - 残り: 記録 4 (Linux で `EINTR` を測る)、5 (条件を改めた)、7 (125)、9 の未確認の項

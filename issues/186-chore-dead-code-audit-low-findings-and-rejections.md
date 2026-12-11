@@ -36,7 +36,8 @@
    最後の呼び出し元 (smbcli) は c1b418c で `parseServerURL` に替わった。`parseServerURL` より検証が緩い (path つきの URL を受け付ける・userinfo を返さずに捨てる)。
    URL の検証を直すとき (144・161・163) に直し漏れる。条件: 130 の公開の面の整理と同じ作業で、`docs/api-stability.md` の方針に従って消すか deprecated を付ける。
    外の利用者 (obaket など) が使っているかは未確認なので先に確かめる
-   → 2026-12-11 に 130 で消した (obaket はこのマシンに checkout が無く未確認。docs/api-stability.md の Breaking changes に書いた)
+   → 2026-12-11 に 130 で消した (obaket はこのマシンに checkout が無く未確認。docs/api-stability.md の Breaking changes に書いた)。
+     「先に確かめる」の条件は満たさずに消した。外の利用者は確かめられないまま、保証しない API として消す判断を採った (利用者が出たら Breaking changes の行から戻せる)
 2. **[未確認] public の `SMBClientSession.stopKeepAlive` は Sources・Tests のどこからも呼ばれず、送信中の ECHO の終わりを待たない**。
    `keepAliveTask?.cancel()` の後すぐ `nil` にするので、その後の `close()` は keepalive の Task を待たずに teardown へ進む。loop の `catch` は `CancellationError` 以外を全部
    `closeTransportAndWait(cause: "keepalive_echo")` に流すので、取り消しが `echo()` の途中で届いて別の error として出ると、止めただけの session の transport が閉じうる。
@@ -47,6 +48,7 @@
 3. **`SMBOperationLifecycle.isClosing` / `activeLeaseCount` / `activeBarrierCount` (`SMBOperationLease.swift`) は Sources の参照が 0 で、テストだけが読む** (Tests は 2・10・6 件)。
    この repo の `ForTesting` の名前の規約から外れていて、本番の API に見える。同じ型の doc コメント「without changing the public SMBClient close path」が今の実装と合うかは未確認。
    条件: 121 で `SMBCleanupPreparation` を触るときに、名前に `ForTesting` を付ける (挙動を変えない改名) のと doc の見直しを一緒に行う
+   (2026-12-12 の codex のレビュー: 型は 0cf62e9 で `SMBOperationLease.swift` へ移り、doc コメントは 2815386 で書き直されて引用の文は今は無い。Tests の数は今 2・11・6)
 4. **TREE_CONNECT の応答の `capabilities` / `shareType` / `maximalAccess` と `SMBTreeConnectConstants.shareCapDFS` を本番が読まない**。
    DFS かどうかは referral を試して決めている (150)。欄を残すのは妥当で、単独の発見にはしない。条件: 150 の直し方を決めるときに、share の `SHARE_CAP_DFS` を見て
    referral を試すかを決める形を候補に入れる (MS-SMB2 の条番号は未照合)
@@ -106,3 +108,7 @@
   - 確かめたこと: Linux で `SMBCreditWindowTests`・`SMBWireDiagnosticsTests`・`SMBCryptoPrimitiveTests` の 63 本が通った。macOS の `swift build` と `make lint` も通った。
     製品の target だけの analyze (unused_declaration) では、触ったファイルに新しく未使用になった宣言は出なかった (出たのはテストから参照される宣言と、前からあるものだけ)
 - 残り: 記録 3・6・7・8 は 121 (進行中) で `SMBOperationLifecycle` と `SMBSessionCrypto` を触るときに行う。記録 11 は誤検出の量と CI の時間の実測が要る
+- 2026-12-12 (codex のレビュー。luna-max・read-only・195 と 186 を 1 本): 指摘 P2 3・P3 2 (この issue の分)。全部採った
+  - 記録 3・6・7・8 の条件「121 で触るとき」は過ぎていた: 121 の候補 1 (d91ca6e・817d5d9) が `SMBSessionCrypto` を、候補 2 (38caf04・df0ec29) と 0cf62e9・2815386 が `SMBOperationLifecycle` を、
+    131 (a59c6e7) が `SMBTransferWindow.swift` を触ったが、どれもこの記録を扱わなかった。121 の残り (候補 3・4) はこの型を触らないので、待たずに行う (下)
+  - 記録 1 は「外の利用者を先に確かめる」の条件を満たさずに消したことを明記した。記録 3 の古い型の名前と doc の引用を注記した。数は b48b265 の時点の値 (32 行目) で、今の数は記録 3 に足した

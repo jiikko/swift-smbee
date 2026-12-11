@@ -18,6 +18,7 @@ include / exclude の照合も別の実装で、`smbcli get -r` (`SMBee.download
   食い違う入力の例 (反証レビューがコードを読んで導いた。未実行): リモートのファイル `sub\a.tmp` に `--exclude 'sub/*.tmp'`。`get -r` は両方を `/` に揃えて一致するので除外する。`mget -r` は `fnmatch("sub/*.tmp", "sub\a.tmp")` が偽、basename の `a.tmp` も偽なので転送する
 - 元から違う設計の部分: `mget` の位置引数の pattern は basename だけに当てる (help は "File glob pattern")。ライブラリの include は相対パスにも当てる。この差は対応方針 5 で扱う
 - endpoint を引数に取る 2 つ目の `appendRemoteRecursiveBatchGlobEntries` と `remoteDirectoryEntries(endpoint:...)` は、自分自身の再帰のほかに呼び出し元が無い (監査のエージェントの grep。未使用なら消す。`make lint-analyze` で確かめる)
+  → 対応方針 4 で消した (下の進捗)。この節は起票のときの状態
 
 ### 発火条件
 
@@ -86,7 +87,7 @@ include / exclude の照合も別の実装で、`smbcli get -r` (`SMBee.download
     reparse の検査を外す変異と、深さの検査を外す変異で、それぞれ red (Linux)
   - 反証レビュー (opus、2026-12-11): 深さの数え方はライブラリと一致 (root が 0、64 まで可)。P3 を直した: テストが reparse のディレクトリ 1 つだけで、
     ディレクトリだけを飛ばす変異・全部を飛ばす変異で緑だった → reparse のファイルと普通のファイルを足し、普通のファイルだけが返ることを見る。両方の変異で red。
-    記録 (直していない): 再帰しない `mget` (`BatchCommands.swift` の非再帰の枝) は直下の reparse のファイルを今も落とすので、`mget '*.txt'` と `mget -r '*.txt'` で同じファイルの扱いが違う。
+    記録 (直していない。→ 後の「再帰しない `mget` も同じ歩き方を通す」で解消): 再帰しない `mget` (`BatchCommands.swift` の非再帰の枝) は直下の reparse のファイルを今も落とすので、`mget '*.txt'` と `mget -r '*.txt'` で同じファイルの扱いが違う。
     `mget -r` の skip は何も表示しない。README・docs/coverage.md は「再帰の download は reparse を飛ばす」とだけ書き、mget には触れていない。照合を 1 つにするときに揃える
   - 対応方針 4: 呼び出し元の無い endpoint 版の `appendRemoteRecursiveBatchGlobEntries` と `remoteDirectoryEntries(endpoint:)` を消した (compiler が通ることで呼び出し元が無いと確かめた)
 - [x] `watch --reconnect` も `--operation-timeout` で終わる (2026-12-11): `Watch.run` の 2 つの枝を両方 `transport.withOperationDeadline` の中に入れた

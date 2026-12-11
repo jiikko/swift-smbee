@@ -158,7 +158,9 @@ nothing.
 
 Following a DFS path reports `dfs_fallback_unexpected_status` when a referral request fails with an unsupported status
 other than `STATUS_NOT_FOUND` or `STATUS_FS_DRIVER_REQUIRED`: the path is still treated as not in a DFS namespace, and the
-warning names the status so that the set of statuses that mean "not DFS" can be checked against more servers.
+warning names the status so that the set of statuses that mean "not DFS" can be checked against more servers. A status
+that says the session is gone, the account is refused or the share name is unknown, and `STATUS_BUFFER_OVERFLOW` (more
+referrals than the 64 KiB asked for), is not read as "not DFS": the operation throws the referral's error.
 
 A watch with `autoReconnect` reports `watch_reconnect_failed` for each reconnect that fails, with the attempt count and
 whether it is tried again; the last one is followed by the error the watch throws.

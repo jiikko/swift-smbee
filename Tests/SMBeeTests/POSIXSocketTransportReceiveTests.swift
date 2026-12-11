@@ -2,12 +2,6 @@ import Foundation
 import XCTest
 @testable import SMBee
 
-#if os(Linux)
-import Glibc
-#else
-import Darwin
-#endif
-
 final class POSIXSocketTransportReceiveTests: SMBeeTestCase {
     func testReceiveReturnsOnlyBytesWrittenBySmallRead() async throws {
         let payload: [UInt8] = [0x12, 0x34]

@@ -18,7 +18,7 @@ performance 監査 (forge Minimum+。2026-12-05) の発見。調査の 3 体が�
 - `statForVerify` は `SMBee.stat(host:port:...)`、`remoteHashForVerify` は `SMBTransferVerification.remoteSHA256Hex(host:port:...)` を呼ぶ (どちらも one-shot。読み直した)。get / put の hash の検証 (`verifyLocalRemoteHash`) は `remoteSHA256Hex` を直接呼ぶ
 - `cp -r --verify` は、size でも hash でも、ファイル 1 件につき 2 接続 (`verifyRemoteCopyPair`。コピー元とコピー先)
 - 発火条件: `get -r` / `put -r` / `cp -r` に `--verify` を付けたとき、ファイルの数だけ
-- [126](../126-perf-library-recursive-transfer-reconnects-per-file.md) は転送の本体がファイルごとに接続する件で、検証の段は扱っていない。126 で再帰を session の層へ移すときに、同じ session で検証すれば一緒に閉じる
+- [126](126-perf-library-recursive-transfer-reconnects-per-file.md) は転送の本体がファイルごとに接続する件で、検証の段は扱っていない。126 で再帰を session の層へ移すときに、同じ session で検証すれば一緒に閉じる
 
 ### B. 親ディレクトリの作成の繰り返し
 

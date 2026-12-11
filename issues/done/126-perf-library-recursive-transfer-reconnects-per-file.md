@@ -1,7 +1,7 @@
 # 126 perf: ライブラリの再帰 upload / download がファイルごとに接続し直す
 
 起票日: 2026-12-04
-関連: [done/016-perf-batch-recursive-cli-reuses-session.md](done/016-perf-batch-recursive-cli-reuses-session.md), [125-refactor-operation-bodies-copied-across-three-entry-layers.md](125-refactor-operation-bodies-copied-across-three-entry-layers.md)
+関連: [done/016-perf-batch-recursive-cli-reuses-session.md](016-perf-batch-recursive-cli-reuses-session.md), [125-refactor-operation-bodies-copied-across-three-entry-layers.md](../125-refactor-operation-bodies-copied-across-three-entry-layers.md)
 
 ## 概要
 

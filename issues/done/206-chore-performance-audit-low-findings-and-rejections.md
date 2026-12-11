@@ -48,7 +48,7 @@ performance 監査 (forge Minimum+。2026-12-05。調査 3 体 + 相互の反証
 
 - `downloadCore` は、先頭 64 KiB の比較 (one-shot の `read`) と本体 (`withReadStreamCore`) で 2 接続を使う。`SMBOperationDeadlineTests` が transport 2 本の並びでこの形を固定している (反証レビューが確かめた)
 - 調査の 1 体は直す候補に挙げ、別の 1 体はテスト用の口 (`beforeResumeAppendConnection`) があるので意図した形と読んで外した。意図を書いたコメントは無い
-- 直すかは決めていない。[125](../125-refactor-operation-bodies-copied-across-three-entry-layers.md)・[126](../126-perf-library-recursive-transfer-reconnects-per-file.md) で入口を寄せるときに、意図を確かめて決める
+- 直すかは決めていない。[125](../125-refactor-operation-bodies-copied-across-three-entry-layers.md)・[126](126-perf-library-recursive-transfer-reconnects-per-file.md) で入口を寄せるときに、意図を確かめて決める
 
 ### 記録 4: DFS の referral のキャッシュが、DFS でない結果と前方一致を扱わない (low)
 

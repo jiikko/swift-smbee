@@ -42,6 +42,7 @@
 - **FileId が 16 byte であることの guard が 13 か所、`SMBFileIdLedgerKey.init` は precondition** 。今は食い違っていない。16 byte の値型は差分が大きいので、121 の候補 3 か 125 のときに一緒に行う
 - **named pipe の RPC を始める手順が `listShares` と `lookupSIDs` に写されている** (`SMBSession+Operations.swift`)。条件: 3 つ目の RPC を足すとき (125 の `withOpenedFile` の形と揃える)
 - **再帰の 1 entry ごとの判定の順 (名前の検査・exclude・reparse の skip・include・skipExisting) が download・upload・copy の 3 つで違う**。126 で再帰を session の層へ移すときに、判定を返す関数 1 つにする。exclude に当たる reparse point を skip として報告するかを先に決める
+  - 126 は 2026-12-11 に done。再帰の本体は `SMBClientAPI.swift` に残したまま (session の公開 API から呼ぶ形) で閉じたので、この判定の順はまだ 3 つに分かれている (継続)
 - **`\\server\share[\path]` の分解が 4 か所、UNC の組み立てが 2 か所**。134 で DFS の解決を切り出すときに寄せる
 - **リモートの親ディレクトリを順に作って `nameCollision` を無視する処理が、CLI の 2 か所とライブラリにある**。5 行の loop で、寄せても複雑性は下がらないという評価もあった。125 で session の層に同じ操作を置くなら、CLI の 2 つは消える
 

@@ -17,8 +17,8 @@
 |---|---|---|
 | medium: facade と lease の手順を呼び出し側が組み立てる | E2 | 152 (反証の後、本番で届かないので refactor) |
 | medium: `ensureTreeIdentity` が問い合わせのたびに登録する | E3 | 153 |
-| medium: `SMBRecursiveAction.path` の意味が kind で変わる | E3 | 154 (2026-12-10 に解消。`relativePath` を足した) |
-| low: `isClosed` を見た直後に `await` する形の横展開 | E2 | 152 の対応方針 4 |
+| medium: `SMBRecursiveAction.path` の意味が kind で変わる | E3 | 154 (2026-12-10 に緩和。全部の操作で同じ意味の `relativePath` を足した。`path` は操作ごとの意味のまま) |
+| low: `isClosed` を見た直後に `await` する形の横展開 | E2 | 152 は close と lease の順序を扱ったが、この横展開は扱っていない (下の進捗の 2026-12-12) |
 | low: facade のテストの設計 (件数の assert・nil の経路) | E2 | 152 の対応方針 1 と下の記録 |
 | low 6 件 | | 下の「記録だけ」 |
 
@@ -28,6 +28,7 @@
   条件: cleanup の期限の扱い (`softExpiredCleanupOwners` か `SMBCleanupDeadlines`) を次に触るとき。121 の候補 2 は完了済みで、この集合を扱っていない。先に「状態 × 読み手」の表を作り、経路で `timedOut` の分類が変わるなら bug として起票し直す。判定を `SMBCleanupDeadlines` のメソッド (`isSoftExpired(at:)` など) に寄せるのは、挙動を変えない単独の commit
 - **`SMBOperationContext` の時計と期限は対なのに、`SMBSession` は期限だけを取り出して自分の時計と比べる** (E1)。本番は両方 `ContinuousClock` で実害が無く、食い違うのはテストで時計を注入したときだけ。
   条件: 124・128 でこの周辺を触るとき。`SMBOperationContext` に `isExpired(at:)`・`remaining(at:)` を置く。時計が同じことを assert する案は退けた (下)
+  → 2026-12-12: 124・128 はこの項を扱わずに done になった。条件を「`SMBSession` の期限の比較 (`SMBClient.swift` の deadline の判定) を次に変えるとき」に改める。本番は両方 `ContinuousClock` で実害が無く、期限の経路を触ると smoke が要るので、この項だけのためには動かさない
 - **`SMBLocalUploadSource` は、FileHandle の位置と `initialOffset` の一致を自分で守らない** (E2)。今の呼び出しは 1 か所 (`SMBClientSession` の upload) で、作った後、最初の `nextChunk` より前に必ず seek するので発火しない。
   条件: 呼び出しを足すとき。init で seek する (init を throws にする) か、handle を private にする
 - **prefix read の上限 (64 MiB) を呼び出し側 2 か所が確かめ、共有の `SMBClient.prefixRead` は確かめない** (E2)。エラーの文が 2 か所で違う。
@@ -36,6 +37,7 @@
   条件: 132 の対応方針 4 と同じ commit。消す前に guard を常に偽にする壊し方を当て、落ちるテストがあるかを見る
 - **`SMBShareName`・`SMBPath` の `rawValue` が `public var` で、検証を通った値を代入で変えられる** (E4)。`SMBPath` の init の呼び出しは `Sources`・`Tests` に 0 件で、公開 API もこの型を受けない (監査のエージェントの数え)。
   条件: 144 を行うとき。setter を絞る前に、型を公開の値として残すか、正規化の関数の置き場に変えるかを決める (反証の担当: 問題は setter ではなく、使われていない公開の型)。
+  → 2026-12-12: 144 は名前の検査を寄せただけで、この判断をせずに done になった。setter を消すのは公開 API の破壊的な変更なので、条件を「公開 API の破壊的な変更をまとめて入れるとき (docs/api-stability.md の Breaking changes)」に改める。`SMBReparsePoint.kind` の setter も同じときに決める
   codec の `0x10` (2 か所) を `SMBFileAttributes.directory` に替える件は、公開の形を変えずに入れられる。`SMBReparsePoint.kind` を tag からの計算にする件は、`kind` が `public var` なので setter が消える (公開の形が変わる。型の扱いと一緒に決める)
 
 facade のテストの設計の補足: 「close の後に facade と lease が 0 件」の assert は総数を見るだけなので、session ごと捨てる経路では壊しても落ちない可能性がある。152 で経路ごとに期待の件数を書き分ける。
@@ -45,7 +47,7 @@ facade のテストの設計の補足: 「close の後に facade と lease が 0
 - **prefix read の長さを値の型 (`SMBPrefixReadLength`) にする**: 呼び出し側が 2 か所では型を足す得が無い。再提起の条件: 上限を確かめる呼び出し側が 3 つ以上になったとき
 - **`SMBSession.init` で、session の時計と期限の時計が同じことを assert する**: 時計は値として比べられず、テストでしか起きない食い違いのために本番に防御を足すことになる
 - **`SMBDirectoryEntry`・`SMBFileStat` が `isDirectory` と `attributes` を両方持つ**: 公開の DTO で、作った後に書き換える箇所が `Sources` に無い。`isDirectory` を計算に変えると `public init` と fixture が変わる
-- **公開 API のパスを `String` から `SMBPath` に変える**: 公開面が大きく変わる。正規化は wire の手前の 1 か所に閉じている
+- **公開 API のパスを `String` から `SMBPath` に変える**: 公開面が大きく変わる。正規化の規則は `SMBPath.normalize` の 1 か所にある (呼び出しは 2026-12-12 に 5 か所: `SMB2ReadCodecs.swift` 2・`SMBClientSession.swift`・`SMBProbe.swift`・`SMBUploadTarget.swift`。監査のときは 3 か所。「1 か所に閉じている」は呼び出しの数としては誤りだった)
 
 ## 評価が割れた点
 
@@ -63,6 +65,12 @@ facade のテストの設計の補足: 「close の後に facade と lease が 0
 ## 進捗
 
 - [ ] 着手する条件が来た項目から、それぞれの issue で扱う (この issue は記録)
+- 2026-12-12 (codex のレビュー。luna-max・read-only・155 と 151 を 1 本): 指摘 P2 6 件 (この issue の分)。全部採った (コードと issue の本文で確かめた)
+  - 154 の行: `path` は今も操作ごとに意味が違う (`SMBRecursiveOperation.swift` の doc)。「解消」を「緩和」に直した
+  - `isClosed` の行: 152 の対応方針 4 は登録されていない TreeId の問い合わせを断る項で、この横展開とは別。`SMBClientTreeSession.swift` に `isClosed` を見た後で actor をまたぐ `await` が残る。
+    条件: `SMBClientTreeSession` の close と操作の入口を次に触るとき、`isClosed` の後の `await` を全部挙げ、close と競合したときの結果を確かめる
+  - cleanup の期限: 時計を見る経路の数を直した (上)。`SMBOperationContext`・`rawValue`: 条件の issue が扱わずに done になったので条件を改めた (上)。`SMBPath` の「1 か所」を直した (上)
+  - 反証できなかった項目: 152・153 の medium、facade のテスト、`SMBLocalUploadSource`、prefix read の上限、`ScopedTree`、codec の `0x10`、外した候補 1〜3。全数勘定と監査の範囲は元の出力が repo に無く確かめられない
 - 2026-12-11: 着手の条件が来ていない項目を除いて、今できるものを片付けた
   - codec の `0x10` (2 か所。`SMB2ReadCodecs.swift` の QUERY_INFO と QUERY_DIRECTORY の decode) を `SMBFileAttributes.directory` に替えた (公開の形は変えない)
   - `SMBCleanupDeadlines` の項は読んで見送った。soft の期限切れの読み手は `SMBSession` の 4 つで、時計を見るのは `performTreeCleanup` だけ。
@@ -70,6 +78,8 @@ facade のテストの設計の補足: 「close の後に facade と lease が 0
     ほかの 3 つ (`performTreeCleanup` の catch・送った後の catch の `timedOut` の判定・`retireCleanupFileIdForDeadlineIfNeeded`) は集合だけを見る。
     正は集合で、時計は timer が発火する前の窓を集合へ寄せる入口なので、経路で `timedOut` の分類が変わる形は見つからなかった (読んだだけで、実行では確かめていない)。
     `isSoftExpired(at:)` に寄せると、時計で切れたときに処理を発火させる副作用が隠れるので採らない。再提起するなら、集合に入らずに時計だけで `timedOut` に分類される経路を示す
+    → 2026-12-12 (codex のレビューで訂正): 時計と比べるのは `performTreeCleanup` だけではなく 3 経路ある。送る前の判定 (`SMBClient.swift` の `cleanupDeadlines` の `softAt` を見て `retireCleanupBeforeCommit` して `timedOut` を投げる所) と、
+    timer の発火 (`now < deadlines.softAt` で張り直す所) も時計を見る。どちらも期限切れの owner を集合に入れる。経路で `timedOut` の分類が変わる形は今回も見つかっていない (読んだだけ)
   - 残り: `SMBOperationContext` (124・128)、`SMBLocalUploadSource` (呼び出しを足すとき。今は resume の比較が同じ handle を先に読むので、init で seek する案は使えない。
     最初の `nextChunk` で seek する形が候補)、prefix read の上限 (125。`prefixRead` へ移すと CREATE の後の検査になり、`withPrefixReadStream` の「要求を送る前に断る」が変わる)、
     `ScopedTree` (132)、`rawValue` (144)

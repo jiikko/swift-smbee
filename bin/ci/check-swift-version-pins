@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Fail when a workflow names a Swift version other than the one in .swift-version.
+
+usage: check-swift-version-pins [file.yml ...]
+  no argument: .github/workflows/*.yml and *.yaml
+
+The Linux unit, ASan and coverage jobs read .swift-version, while the E2E, samba-compat,
+wire-stress and network performance jobs write the version as a literal (`swift_version:
+"6.2"`, `SWIFT_VERSION: '6.2'`, `swift_version: ["6.2"]`) that test/e2e/run-swift-in-container.sh
+turns into the image `swift:<version>`. When .swift-version moves and a literal does not,
+the two groups of jobs test different toolchains and both can pass (issue 232).
+
+Checked: every value of a `swift_version` / `SWIFT_VERSION` key (any case) that is a
+literal, including each item of a flow list, and every `swift:<digit>...` image written in
+the file. A value that is an expression (`${{ ... }}`) is skipped: it names a literal
+checked elsewhere or reads .swift-version. Comment text after `#` is ignored.
+
+What it does not detect: a version passed under another key or built from pieces
+(`swift:${MAJOR}.${MINOR}`), block-style lists (`- "6.2"` on their own lines under the
+key), and files outside .github/workflows.
+
+rc 0: every literal matches .swift-version. rc 1: a literal differs (printed as file:line).
+rc 2: .swift-version or a file could not be read, or no literal was found at all.
+Tested by bin/ci/test-check-swift-version-pins.
+"""
+
+import os
+import pathlib
+import re
+import sys
+
+KEY_VALUE = re.compile(r"^\s*(?:-\s+)?(swift_version|SWIFT_VERSION)\s*:\s*(.*)$", re.IGNORECASE)
+IMAGE = re.compile(r"\bswift:([0-9][0-9A-Za-z.\-]*)")
+QUOTED_OR_BARE = re.compile(r"""\s*(?:"([^"]*)"|'([^']*)'|([^,\]\s]+))\s*""")
+
+
+def strip_comment(text):
+    quote = None
+    for index, char in enumerate(text):
+        if quote:
+            if char == quote:
+                quote = None
+        elif char in "\"'":
+            quote = char
+        elif char == "#" and (index == 0 or text[index - 1].isspace()):
+            return text[:index]
+    return text
+
+
+def literal_values(raw):
+    raw = raw.strip()
+    if not raw or "${{" in raw:
+        return []
+    if raw.startswith("["):
+        items = raw.strip("[]").split(",")
+    else:
+        items = [raw]
+    values = []
+    for item in items:
+        match = QUOTED_OR_BARE.fullmatch(item)
+        if match:
+            values.append(next(group for group in match.groups() if group is not None))
+    return values
+
+
+def main(argv):
+    root = pathlib.Path(os.environ.get("SWIFT_VERSION_PINS_ROOT", "."))
+    try:
+        want = (root / ".swift-version").read_text().strip()
+    except OSError as error:
+        print(f"check-swift-version-pins: cannot read .swift-version: {error}", file=sys.stderr)
+        return 2
+    files = [pathlib.Path(path) for path in argv] or sorted(
+        list((root / ".github/workflows").glob("*.yml")) + list((root / ".github/workflows").glob("*.yaml"))
+    )
+    if not files:
+        print("check-swift-version-pins: no workflow file found", file=sys.stderr)
+        return 2
+    checked = 0
+    mismatches = []
+    for path in files:
+        try:
+            lines = path.read_text().splitlines()
+        except OSError as error:
+            print(f"check-swift-version-pins: cannot read {path}: {error}", file=sys.stderr)
+            return 2
+        for number, line in enumerate(lines, start=1):
+            text = strip_comment(line)
+            found = []
+            key_value = KEY_VALUE.match(text)
+            if key_value:
+                found.extend(literal_values(key_value.group(2)))
+            found.extend(IMAGE.findall(text))
+            for value in found:
+                checked += 1
+                if value != want:
+                    mismatches.append(f"{path}:{number}: Swift {value}, .swift-version says {want}")
+    print(f"checked {len(files)} workflow files, {checked} Swift version literals")
+    if checked == 0:
+        print("check-swift-version-pins: no Swift version literal found; the patterns no longer match", file=sys.stderr)
+        return 2
+    for mismatch in mismatches:
+        print(mismatch, file=sys.stderr)
+    return 1 if mismatches else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -55,6 +55,12 @@ P1 は無し。P2 2 件を反映した: digest で固定しているのは resou
 
 ## 進捗
 
-- [ ] 直書きを無くす (か、一致の検査を足す)
-- [ ] digest の固定の範囲の決定 (ユーザー判断)
+- [x] 一致の検査を足した (2026-12-11、対応方針 2): `bin/ci/check-swift-version-pins` が `.github/workflows/*.yml` の `swift_version` / `SWIFT_VERSION` の直書き
+  (flow の list の各要素も) と `swift:<数字>` の image を `.swift-version` と比べ、違えば file:line を出して rc 1。直書きが 1 つも見つからなければ rc 2 (形が変わって照合が外れたとき)。
+  `make lint` と `test.yml` の job `workflow-swift-version` で回す。自己テストは `bin/ci/test-check-swift-version-pins` (8 場面。CI の同じ job だけで回す)
+  - 今の数: 9 ファイル・23 個 (本文の 22 行に、`e2e.yml` の smbcli の `swift_version: ["6.2"]` の 1 個が加わる)
+  - 変異で赤: list の分割を外す / image の照合を外す / コメントを外さない / 0 件を通す → どれも自己テストが落ちる。`samba-compat.yml` の 1 行を 6.3 にする → 実物の検査が rc 1
+  - 入口: CLAUDE.md の `make lint` の段落・docs/testing.md・docs/performance-resource-baseline.md
+- [x] 直書きを無くす案 (対応方針 1) は採らない: ユーザー決定 (2026-12-11)「6.2 をハードコードでいい」。直書きは残し、ずれを検査で止める
+- [x] digest の固定の範囲: unit・E2E は固定しない (tag の `swift:6.2` のまま。patch の更新は自動で入る)。ユーザー決定 (2026-12-11) のハードコードの指示に従い、digest は resource の性能の計測 (`bin/ci/swift-image`) だけのまま
 - 245 で継続 (2026-12-07): macOS の job (`build-test`・`macos15-build-test`・`macos-tsan`・`macos15-probe.yml`) は `bin/ci/select-xcode-for-swift-version` で `.swift-version` を読み、満たす Xcode を選ぶようになった。macOS の側は `.swift-version` が 1 か所の出どころになった。Linux の直書きの 22 行はこの issue のまま

@@ -34,10 +34,12 @@ setup-hooks:
 # check-e2e-class-runners は build の要らない数秒の検査で、CI では test-registration-coverage の job でも回る。
 # テストを足す・動かす push の前に毎回走るよう、ここにも置く。lint は 238 で CI の strict lint と同じコマンドとして作り、
 # 258 でこの検査まで広げた (CI でしか走らず、落ちる形のテストを push した)。TEST_ROOT / RUNNER_PATHS は fixture のテスト用の
-# 差し替え口なので、親のシェルや make の引数から届かないよう外す。
+# 差し替え口なので、親のシェルや make の引数から届かないよう外す。check-swift-version-pins (issue 232) も同じく数秒で、
+# workflow に直に書いた Swift のバージョンが .swift-version と食い違うと落ちる。SWIFT_VERSION_PINS_ROOT も fixture 用の口。
 lint:
 	swift package plugin --allow-writing-to-package-directory swiftlint -- lint --strict --no-cache
 	env -u TEST_ROOT -u RUNNER_PATHS bin/ci/check-e2e-class-runners
+	env -u SWIFT_VERSION_PINS_ROOT bin/ci/check-swift-version-pins
 
 # .swiftlint.yml の custom rule の自己テスト (fixture に当てる。issue 239)。push の前の make lint には入れず、
 # CI の job swiftlint が毎回回す。custom rule を足す・regex や included / excluded を変えたら回す。

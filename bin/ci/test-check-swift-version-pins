@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Regression tests for bin/ci/check-swift-version-pins (issue 232). Each scenario writes a
+# .swift-version and one workflow fixture and checks the rc, the count and the reported line.
+set -euo pipefail
+unset CDPATH
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CHECK="${SCRIPT_DIR}/check-swift-version-pins"
+
+temporary="$(mktemp -d)"
+trap 'rm -rf "${temporary}"' EXIT
+scenarios=0
+
+# expect <name> <rc> <literals counted or empty> <stderr fragment or empty>; the workflow is read from stdin.
+expect() {
+  local name="$1" want_rc="$2" want_count="$3" fragment="$4" rc=0
+  local root="${temporary}/${name}"
+  scenarios=$((scenarios + 1))
+  mkdir -p "${root}/.github/workflows"
+  printf '6.2\n' >"${root}/.swift-version"
+  cat >"${root}/.github/workflows/ci.yml"
+  SWIFT_VERSION_PINS_ROOT="${root}" "${CHECK}" >"${root}/out" 2>"${root}/err" || rc=$?
+  if [[ "${rc}" != "${want_rc}" ]]; then
+    echo "FAILED ${name}: rc=${rc}, want ${want_rc}" >&2
+    cat "${root}/out" "${root}/err" >&2
+    exit 1
+  fi
+  if [[ -n "${want_count}" ]] && ! grep -Fqx "checked 1 workflow files, ${want_count} Swift version literals" "${root}/out"; then
+    echo "FAILED ${name}: count is not ${want_count}" >&2
+    cat "${root}/out" >&2
+    exit 1
+  fi
+  if [[ -n "${fragment}" ]] && ! grep -Fq -- "${fragment}" "${root}/err"; then
+    echo "FAILED ${name}: stderr lacks ${fragment}" >&2
+    cat "${root}/err" >&2
+    exit 1
+  fi
+}
+
+expect every-form-matches 0 5 "" <<'YAML'
+jobs:
+  e2e:
+    strategy:
+      matrix:
+        include:
+          - swift_version: "6.2"
+            profile: a
+        swift_version: ["6.2"]
+    env:
+      SWIFT_VERSION: '6.2'
+      swift_version: 6.2
+    steps:
+      - run: docker run swift:6.2 swift --version
+      - env:
+          SWIFT_VERSION: ${{ matrix.swift_version }}
+          OTHER: "6.3"
+        run: echo swift:${SWIFT_VERSION}
+YAML
+
+expect matrix-item-differs 1 1 "ci.yml:4: Swift 6.3, .swift-version says 6.2" <<'YAML'
+jobs:
+  e2e:
+    matrix:
+      - swift_version: "6.3"
+YAML
+
+expect env-single-quoted-differs 1 1 "ci.yml:4: Swift 6.1" <<'YAML'
+jobs:
+  perf:
+    env: { }
+    SWIFT_VERSION: '6.1'
+YAML
+
+expect flow-list-item-differs 1 2 "ci.yml:2: Swift 6.3" <<'YAML'
+matrix:
+  swift_version: ["6.2", "6.3"]
+YAML
+
+expect image-differs 1 1 "ci.yml:2: Swift 6.3-noble" <<'YAML'
+steps:
+  - run: docker run --rm swift:6.3-noble swift --version
+YAML
+
+expect comment-is-ignored 2 0 "no Swift version literal found" <<'YAML'
+# swift_version: "6.3" was used before; swift:6.3 too
+steps:
+  - run: echo ok # SWIFT_VERSION: 6.3
+YAML
+
+expect expression-only 2 0 "no Swift version literal found" <<'YAML'
+env:
+  SWIFT_VERSION: ${{ matrix.swift_version }}
+YAML
+
+# A missing .swift-version is a read error, not a pass.
+mkdir -p "${temporary}/no-version/.github/workflows"
+printf 'env:\n  SWIFT_VERSION: "6.2"\n' >"${temporary}/no-version/.github/workflows/ci.yml"
+rc=0
+SWIFT_VERSION_PINS_ROOT="${temporary}/no-version" "${CHECK}" >/dev/null 2>"${temporary}/no-version.err" || rc=$?
+scenarios=$((scenarios + 1))
+if [[ "${rc}" != 2 ]]; then
+  echo "FAILED no-version: rc=${rc}, want 2" >&2
+  exit 1
+fi
+
+echo "test-check-swift-version-pins: ${scenarios} scenarios passed"

@@ -151,6 +151,11 @@ E2E ハーネスの流れ（XCTest から driver 経由 ⓥ）:
   `bash -e` で起こすので、`swift test` の失敗が `tee` の終了コード 0 で消える）。`set +e` と `${PIPESTATUS[0]}` で取り出す step にも書く
   （`${PIPESTATUS[0]}` は直前の pipe しか守らず、後ろの `if ! grep … | tee -a …` は pipefail が無いと常に成功する）。
   `bin/ci/check-workflow-tee-status` が `test.yml` の `workflow-tee-status` job で落とす（issue 196。fixture のテストは `bin/ci/test-workflow-tee-status`）。
+- Linux の Swift のバージョンは 2 通りで決まる。unit・ASan・coverage の job は `.swift-version` を読み、E2E・samba-compat・wire-stress・
+  network の性能の job は workflow に `swift_version: "6.2"` / `SWIFT_VERSION: '6.2'` と直に書く。**`.swift-version` を上げるときは、直書きも
+  同じ commit で上げる**。食い違うと `bin/ci/check-swift-version-pins` が `make lint` と `test.yml` の `workflow-swift-version` job で落とす
+  （issue 232。fixture のテストは `bin/ci/test-check-swift-version-pins`）。image は tag（`swift:6.2`）で引き、digest で固定するのは
+  resource の性能の計測（`bin/ci/swift-image`）だけ。tag の中の patch の更新はそのまま入る。
 - `test.yml` で swift を build・test する macOS の job（`build-test`・`macos15-build-test`・`macos-tsan`）は、checkout の直後に
   `bin/ci/select-xcode-for-swift-version` を通す。runner の Swift が `.swift-version` を満たせば、何も切り替えない。
   満たさなければ、満たす Xcode のうち最も新しいもの（名前に beta・RC・release candidate を含むものを除く）を選ぶ。

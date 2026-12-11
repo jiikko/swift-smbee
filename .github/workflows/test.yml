@@ -246,6 +246,20 @@ jobs:
         timeout-minutes: 5
         run: bin/ci/check-workflow-tee-status
 
+  workflow-swift-version:
+    name: Workflow Swift version
+    # workflow に直に書いた Swift のバージョン (E2E・samba-compat・wire-stress・network の性能) が
+    # .swift-version と同じこと。.swift-version を上げて直書きを取り残すと、unit と E2E が別の toolchain で走る (issues/232)。
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test the Swift version check
+        timeout-minutes: 5
+        run: bin/ci/test-check-swift-version-pins
+      - name: Check workflows
+        timeout-minutes: 5
+        run: bin/ci/check-swift-version-pins
+
   test-registration-coverage:
     name: test-registration-coverage / .swift-version
     # `swift test --list-tests` が新規 XCTest ファイル / class / method を拾えているかを確認する。

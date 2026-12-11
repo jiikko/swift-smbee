@@ -13,6 +13,7 @@
 測定用 Swift image は、リポジトリ直下の `.swift-image-digest` に manifest list digest を固定している。
 `.swift-version` を変更した時、または意図的に測定 image を更新したい時は、
 `bin/ci/update-swift-image-digest` を実行し、表示された old/new digest と差分を確認する。
+`.swift-version` を変えたら、workflow に直に書いた Swift のバージョンも同じ commit で変える（`bin/ci/check-swift-version-pins`。docs/testing.md）。
 
 Network RTT studyはActionsの`Network performance study`を`workflow_dispatch`し、`experiment=profiles`と
 `rtt_levels=0,5,20`を指定すると、各profileの同じrunner上で追加RTT 0 / 5 / 20 msを測定する（対象はこの3値のsubset、既定は`0`）。

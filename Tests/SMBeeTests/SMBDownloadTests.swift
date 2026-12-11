@@ -452,12 +452,12 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(recorder.warnings, [])
     }
 
-    /// The one-shot entry is cancelled before it closes its handle, so the cancellation cannot remove the file; the download
-    /// must still stop and not install.
+    /// A cancellation whose removal the file system refused, right before the install, must still stop the download and
+    /// not install it; the error path then removes the file.
     func testADownloadCancelledBeforeTheInstallWhoseRemovalWasRefusedDoesNotInstall() async throws {
         let recorder = WarningRecorder()
         let attempts = DirectoryListingRecorder()
-        let runs = try await SMBDownloadTestSeams.$removeLocalItem.withValue(Self.refusingOpenFiles(recordingIn: attempts)) {
+        let runs = try await SMBDownloadTestSeams.$removeLocalItem.withValue(Self.refusingTheFirstRemoval(recordingIn: attempts)) {
             try await SMBClient.withWarningHandler(recorder.record) {
                 try await cancelBothDownloads(at: .beforeInstall, sessionWarningHandler: recorder.record)
             }
@@ -466,7 +466,7 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
             XCTAssertThrowsError(try run.result.get(), run.entry) { XCTAssertTrue($0 is CancellationError, "\(run.entry): \($0)") }
             XCTAssertEqual(run.finalListing, [], run.entry)
         }
-        XCTAssertEqual(attempts.listings.map(\.count), [2, 1], "the one-shot entry still had its handle open at the cancellation")
+        XCTAssertEqual(attempts.listings.map(\.count), [2, 2], "each run tried twice: at the cancellation, then on the error path")
         XCTAssertEqual(recorder.warnings, [])
     }
 
@@ -754,6 +754,19 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
     private static let failingRemoval: @Sendable (URL) throws -> Void = { _ in throw CocoaError(.fileWriteNoPermission) }
 
     /// Refuses to remove a file that a descriptor of this process still has open, as some file systems do.
+    /// Refuses the first removal of each file and removes it on the next try. Both entries close the temporary file before
+    /// the install, so a refusal there cannot come from an open handle.
+    private static func refusingTheFirstRemoval(recordingIn attempts: DirectoryListingRecorder) -> @Sendable (URL) throws -> Void {
+        { url in
+            let name = url.lastPathComponent
+            attempts.recordGrouped(name)
+            if attempts.listings.first(where: { $0.first == name })?.count == 1 {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            try FileManager.default.removeItem(at: url)
+        }
+    }
+
     private static func refusingOpenFiles(recordingIn attempts: DirectoryListingRecorder) -> @Sendable (URL) throws -> Void {
         { url in
             attempts.recordGrouped(url.lastPathComponent)

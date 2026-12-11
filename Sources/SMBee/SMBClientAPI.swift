@@ -1176,46 +1176,29 @@ public enum SMBClient {
             prefix: ".\(destination.lastPathComponent).smbee-",
             suffix: ".tmp"
         )
-        let temporary = temporaryFile.url
-        let handle = temporaryFile.handle
         let progress = SMBReadStreamProgress()
-        let removal = SMBDownloadTemporaryFileRemoval(url: temporary, cleanup: cleanup)
-        try await withTaskCancellationHandler {
-            do {
-                try await withReadStreamCore(
-                    host: host,
-                    port: port,
-                    share: share,
-                    path: path,
-                    range: nil,
-                    credential: credential,
-                    timeout: timeout,
-                    makeTransport: makeTransport,
-                    onProgress: onProgress,
-                    progress: progress
-                ) { chunk in
-                    try handle.write(contentsOf: Data(chunk))
-                }
-                try await SMBDownloadTestSeams.beforeDestinationInstall?()
-                try handle.close()
-                try removal.beginInstall()
-                SMBDownloadTestSeams.afterDestinationInstallBegins?()
-                try smbInstallDownloadedItem(
-                    temporary,
-                    at: destination,
-                    overwrite: overwrite,
-                    fileManager: FileManager.default,
-                    cleanup: cleanup
-                )
-                await progress.finishProgressNotifications()
-            } catch {
-                smbCloseIgnoringFailure(handle)
-                removal.removeAfterFailure()
-                await progress.finishProgressNotifications()
-                throw error
+        try await smbDownloadThroughTemporaryFile(
+            to: destination,
+            temporaryFile: temporaryFile,
+            overwrite: overwrite,
+            cleanup: cleanup,
+            progress: progress
+        ) { handle in
+            // Writes on the read's own task; the session download goes through `SMBDownloadSink` (issue 204).
+            try await withReadStreamCore(
+                host: host,
+                port: port,
+                share: share,
+                path: path,
+                range: nil,
+                credential: credential,
+                timeout: timeout,
+                makeTransport: makeTransport,
+                onProgress: onProgress,
+                progress: progress
+            ) { chunk in
+                try handle.write(contentsOf: Data(chunk))
             }
-        } onCancel: {
-            removal.removeOnCancel()
         }
     }
 

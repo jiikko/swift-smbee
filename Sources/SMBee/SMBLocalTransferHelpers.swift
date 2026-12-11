@@ -346,6 +346,56 @@ func smbCloseIgnoringFailure(_ handle: FileHandle) {
     try? handle.close()
 }
 
+/// The body of the one-shot and the session download (issue 125): `stream` writes the remote file into the temporary
+/// file through the handle it gets, and the file is then installed at `destination`. A failure or a cancellation removes
+/// the temporary file. Each entry keeps its own policy outside: whether to create the parent directory, resume, the
+/// temporary file's name, and how a chunk is written.
+func smbDownloadThroughTemporaryFile(
+    to destination: URL,
+    temporaryFile: (url: URL, handle: FileHandle),
+    overwrite: Bool,
+    cleanup: SMBLocalCleanup,
+    progress: SMBReadStreamProgress,
+    isolation: isolated (any Actor)? = #isolation,
+    stream: (FileHandle) async throws -> Void
+) async throws {
+    let handle = temporaryFile.handle
+    let removal = SMBDownloadTemporaryFileRemoval(url: temporaryFile.url, cleanup: cleanup)
+    try await withTaskCancellationHandler {
+        do {
+            try await stream(handle)
+        } catch {
+            smbCloseIgnoringFailure(handle)
+            removal.removeAfterFailure()
+            SMBDownloadTestSeams.beforeStreamReadErrorProgressFinishForTesting?()
+            await progress.finishProgressNotifications()
+            SMBDownloadTestSeams.beforeStreamReadErrorPropagationForTesting?()
+            throw error
+        }
+        do {
+            try handle.close()
+            try await SMBDownloadTestSeams.beforeDestinationInstall?()
+            try removal.beginInstall()
+            SMBDownloadTestSeams.afterDestinationInstallBegins?()
+            try smbInstallDownloadedItem(
+                temporaryFile.url,
+                at: destination,
+                overwrite: overwrite,
+                fileManager: FileManager.default,
+                cleanup: cleanup
+            )
+        } catch {
+            smbCloseIgnoringFailure(handle)
+            removal.removeAfterFailure()
+            await progress.finishProgressNotifications()
+            throw error
+        }
+        await progress.finishProgressNotifications()
+    } onCancel: {
+        removal.removeOnCancel()
+    }
+}
+
 func makeSMBDownloadTemporaryFile(
     in directory: URL,
     prefix: String = ".smbee-",

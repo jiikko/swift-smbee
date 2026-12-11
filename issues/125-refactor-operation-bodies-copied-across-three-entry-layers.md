@@ -81,7 +81,13 @@
   - 2026-12-11 決定 (ユーザーの指示「codex に相談して推奨で進めて」): **一時ファイル → 転送 → install の共通の本体を 1 つにし、親の dir を作るかと resume は呼ぶ側が明示して渡す** (どちらの入口の挙動も変えない)。codex (gpt-6-luna) の推奨と同じ。
     注意 (codex): 同期の `FileHandle.write` と `SMBDownloadSink` の違いを曖昧に寄せると、性能と取り消しの挙動が変わりうる。書き込みの方式も呼ぶ側の明示にするか、揃えるなら別の commit で測る。
     採らなかった案: session を one-shot に揃える (session の利用者に親の dir の作成と resume を足す挙動の変更) / 2 つのまま残す (差が増える余地が残る)
-  - 残り: download は未着手。2026-12-11 に 2 つの実装 (`SMBClient.downloadCore` と `SMBClientSession.downloadCore`) を並べた差 (寄せると挙動が変わるので、どちらに揃えるかを決めてから寄せる):
+  - 2026-12-11: download の一時ファイル → 転送 → install の本体を `smbDownloadThroughTemporaryFile` (`SMBLocalTransferHelpers.swift`) 1 つにした。親の dir・resume・一時ファイルの名前・
+    chunk の書き方 (one-shot は同期の `handle.write`、session は `SMBDownloadSink`) は呼ぶ側に残し、挙動を変えていない。1 つだけ変えた: one-shot も session と同じく、install の seam の前に一時ファイルを閉じる
+    (seam は本番では nil。違いは取り消しの removal の試行の回数だけ)。この違いを固定していた `testADownloadCancelledBeforeTheInstallWhoseRemovalWasRefusedDoesNotInstall` は、開いた handle ではなく
+    「最初の removal を断る」seam で `cancelRemovalFailed` → install を断る経路に両方の入口を通す形に直した。
+    変異: `beginInstall` が `cancelRemovalFailed` を通す → 5 件 red / one-shot だけが `overwrite: true` を渡す → `testDownloadWithoutOverwriteKeepsADestinationCreatedDuringTheTransfer` が red
+  - 残り (download): 下の 204 (one-shot の同期の書き込みを `SMBLocalFileIO` へ。codex の注意どおり、性能と取り消しを測る別の commit) と 206 (resume の接続 2 本)、記録の 163 (`get --create-dirs`)
+  - 下は 2026-12-11 に 2 つの実装 (`SMBClient.downloadCore` と `SMBClientSession.downloadCore`) を並べた差 (寄せると挙動が変わるので、どちらに揃えるかを決めてから寄せる):
 
     | 項目 | one-shot | session |
     |---|---|---|

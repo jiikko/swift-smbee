@@ -1241,54 +1241,26 @@ public actor SMBClientSession {
         }
         let warningSession = session
         let cleanup = SMBLocalCleanup { warningSession.warn($0, $1) }
-        let temporary = localFile.deletingLastPathComponent()
-        let temporaryFile = try makeSMBDownloadTemporaryFile(in: temporary)
-        let temporaryURL = temporaryFile.url
-        let handle = temporaryFile.handle
-        let sink = SMBDownloadSink(handle: handle)
+        let temporaryFile = try makeSMBDownloadTemporaryFile(in: localFile.deletingLastPathComponent())
         let progress = SMBReadStreamProgress()
-        let removal = SMBDownloadTemporaryFileRemoval(url: temporaryURL, cleanup: cleanup)
-        try await withTaskCancellationHandler {
-            do {
-                try await withReadStreamCore(
-                    path: path,
-                    range: nil,
-                    knownSize: nil,
-                    onProgress: onProgress,
-                    progress: progress,
-                    onChunkIsUserCallback: false
-                ) { chunk in
-                    try await sink.write(chunk)
-                }
-            } catch {
-                smbCloseIgnoringFailure(handle)
-                removal.removeAfterFailure()
-                SMBDownloadTestSeams.beforeStreamReadErrorProgressFinishForTesting?()
-                await progress.finishProgressNotifications()
-                SMBDownloadTestSeams.beforeStreamReadErrorPropagationForTesting?()
-                throw error
+        try await smbDownloadThroughTemporaryFile(
+            to: localFile,
+            temporaryFile: temporaryFile,
+            overwrite: overwrite,
+            cleanup: cleanup,
+            progress: progress
+        ) { handle in
+            let sink = SMBDownloadSink(handle: handle)
+            try await withReadStreamCore(
+                path: path,
+                range: nil,
+                knownSize: nil,
+                onProgress: onProgress,
+                progress: progress,
+                onChunkIsUserCallback: false
+            ) { chunk in
+                try await sink.write(chunk)
             }
-            do {
-                try handle.close()
-                try await SMBDownloadTestSeams.beforeDestinationInstall?()
-                try removal.beginInstall()
-                SMBDownloadTestSeams.afterDestinationInstallBegins?()
-                try smbInstallDownloadedItem(
-                    temporaryURL,
-                    at: localFile,
-                    overwrite: overwrite,
-                    fileManager: FileManager.default,
-                    cleanup: cleanup
-                )
-            } catch {
-                smbCloseIgnoringFailure(handle)
-                removal.removeAfterFailure()
-                await progress.finishProgressNotifications()
-                throw error
-            }
-            await progress.finishProgressNotifications()
-        } onCancel: {
-            removal.removeOnCancel()
         }
     }
 

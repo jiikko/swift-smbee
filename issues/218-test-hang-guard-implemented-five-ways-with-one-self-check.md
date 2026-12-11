@@ -76,3 +76,8 @@ P1 3 件を反映した: 「suite が CI の job の上限まで止まる」は�
   ラベルの補間は起票の後に直っていた (今のコードは `\(expectedCount)`)
 - 検証: Linux の container で `swift test --skip SMBeeE2ETests` が 1315 本・skip 34・failure 0。`TOOLCHAIN_DIR=/Library/Developer/CommandLineTools make lint` が 0 件。`Sources` は変えていないので smoke は不要
 - しなかったこと: 対応方針 5 (名前から issue の番号を外す) は任意なので行っていない。`smbIssue102AwaitWithTimeout` の出現は 480 を超え、名前を変えるだけの commit になる
+- 反証レビュー (2026-12-12、opus の read-only サブエージェント 1 体。commit「残りの 4 つの hang guard を smbIssue102AwaitWithTimeout への委譲にし…」を対象): 発火条件のある退行は 0 件
+  - 採った未確認リスク: `SMBNegotiateValidationTests` の `SMBValidationHangGuard.run` を受ける catch が時間切れも「error がある」と数え、`XCTAssertNotNil(run.error)` が hang でも通った (寄せの前からある穴)。
+    時間切れだけを先の catch で `XCTFail` にした
+  - 記録だけ: deadline のテストの時間切れの経路で、呼び出し元が先に戻り待ちの登録が少しの間残る。`SMBDeadlineTestEvent.reset` が残った登録を CancellationError で resume し、後から来る cancel は何もしないので害は無く、通るのは既に XCTFail したテストの後片付けだけ
+  - 攻めて壊せなかったもの: 消した型の catch の移し漏れ (6 か所とも移っている)・cancel と timeout の順で結果が変わるテスト (hang guard は `task.value` を包むだけで、guard の cancel は中の Task に届かない)・手動の時計の呼び出し回数への干渉・時間の単位・`waitForOutboundFrameCount` の待ちの登録の後片付け・Darwin でだけのコンパイル

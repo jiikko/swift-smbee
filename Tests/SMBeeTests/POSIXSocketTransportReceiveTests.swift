@@ -188,9 +188,26 @@ final class POSIXSocketTransportReceiveTests: SMBeeTestCase {
         XCTAssertEqual(reader.callCount, 1)
     }
 
+    func testReceiveWithoutATimeoutReadsAgainHoweverLongTheSignalsGoOn() async throws {
+        let clock = POSIXInterruptionClock()
+        let reader = POSIXInterruptedReader(interruptions: 3, clock: clock, step: .seconds(3600), bytes: [0x7e])
+        let transport = POSIXSocketTransport(
+            syscalls: clock.syscalls,
+            writer: { _, bytes, offset in bytes.count - offset },
+            reader: reader.read
+        )
+
+        let received = try await smbIssue102AwaitWithTimeout("recv without a timeout interrupted 3 times") {
+            try await transport.receive(maxLength: 4)
+        }
+
+        XCTAssertEqual(received, [0x7e])
+        XCTAssertEqual(reader.callCount, 4)
+    }
+
     func testReceiveInterruptedUntilItsTimeoutHasPassedReportsTimedOut() async throws {
         let clock = POSIXInterruptionClock()
-        let reader = POSIXInterruptedReader(interruptions: .max, clock: clock, step: .milliseconds(400), bytes: [])
+        let reader = POSIXInterruptedReader(interruptions: .max, clock: clock, step: .milliseconds(500), bytes: [])
         let transport = POSIXSocketTransport(
             timeout: .seconds(1),
             syscalls: clock.syscalls,
@@ -207,7 +224,8 @@ final class POSIXSocketTransportReceiveTests: SMBeeTestCase {
         } catch {
             XCTFail("a recv interrupted past its timeout failed with \(error)")
         }
-        XCTAssertEqual(reader.callCount, 3, "reads again at 0.4s and 0.8s, stops once 1.2s has passed")
+        XCTAssertEqual(reader.callCount, 2, "reads again at 0.5s, stops at 1s")
+        try await transport.send([1])
     }
 
     private func makeTransport(

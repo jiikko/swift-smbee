@@ -63,6 +63,12 @@ watch の再接続に待ちが無い (189) / 上書きの upload が途中の失
    直し方: `receiveBlocking` は `EINTR` のとき、ループの頭で descriptor がまだ使えるかを見てから読み直す。send の側の読み直しと合わせて、socket の timeout が設定されていれば、
    呼び出しの始まりから timeout が過ぎた後の `EINTR` は `timedOut` にする (`checkInterruptedCallWithinTimeout`。来続ける signal が読み直しのたびに timeout を最初から数え直させ、上限を越えて待たせるのを止める。
    send は前から読み直していたが、この上限が無かった)。`socketError` の `EINTR` → `connectionClosed` の分岐は届かなくなったので消した
+   検証: 変異で赤を確認 (受信の読み直しを外す / ループの頭の descriptor の確認を外す / timeout の判定を外す / 境界の `>=` を `>` にする)。Linux の container で単体 1320 本・failure 0、
+   E2E (Linux の container から Apple container の Samba) が smb302-encrypted-required 58 本 (skip 20)・smb311-signing-required 58 本 (skip 28) で failure 0 (この Mac では `make smoke` が動かないので代わりに回した)。
+   反証レビュー (opus の read-only 1 体): hang・空回り・errno の読み違い・呼び出し元への影響は壊せなかった。採った指摘: signal で割り込まれた呼び出しは、読み直しのたびに socket の timeout が最初から数え直されるので、
+   timeout のおよそ 2 倍まで待ちうる (`init(timeout:)` の doc と `docs/api-stability.md` に書いた。残り時間で待ち直す形 (SO_RCVTIMEO を縮める・poll してから recv) は、2 倍で困る利用者が出てから考える)。
+   timeout が無いときは時計を読まない形にし、境界 (`>=`)・timeout が無いとき・send は timeout で接続を終え recv は終えないこと、をテストに足した。
+   記録だけ: writer が 0 か範囲外の値を返したときの `socketError(operation: "send")` は直前の errno を読む。それが EINTR なら前は `connectionClosed`、今は `socketFailure`。live の send がこの組を返す条件は見つかっていない
 5. **`SMBSessionSecurityContext.init` の `try? prepareSigningContext()` は本番では到達しない** (3 体一致。本番は connect の中で `try` つきで呼ぶ)。
    条件: 121 でこの型を触るときに、init では用意せず呼ぶ側に任せるか、引数つきの init を `ForTesting` の名前に寄せる
    → 2026-12-12 (codex のレビューで訂正): 「到達しない」は言い過ぎ。本番の factory (`SMBSessionFactory`) も `SMBSession` の init からこの init を通り `try?` を実行するが、鍵は nil なので用意するものが無く、握り潰す失敗が無い。

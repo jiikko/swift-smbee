@@ -980,6 +980,9 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
                 tree = try await SMBValidationHangGuard.run(label: "TREE_CONNECT and VNI transaction") {
                     try await session.treeConnect(share: "share")
                 }
+            } catch let timeout as SMBIssue102WaitTimeout {
+                XCTFail("the tree connect hung: \(timeout)")
+                errorDescription = String(describing: timeout)
             } catch {
                 errorDescription = String(describing: error)
             }

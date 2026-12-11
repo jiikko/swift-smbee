@@ -238,7 +238,8 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
     ///   and then each send and receive. When the name resolves to several addresses, each untried address gets an even
     ///   share of the connect time left, and one that does not answer in its share fails over to the next. An address
     ///   that would have answered later than its share is not waited for, even when the addresses after it fail at once.
-    ///   nil waits as long as the system does for each address in turn.
+    ///   nil waits as long as the system does for each address in turn. A send or receive that a caught signal interrupts
+    ///   is called again with the whole timeout, so it can wait up to about twice the timeout before it fails with `timedOut`.
     public init(timeout: Duration? = nil) {
         self.timeout = timeout
         self.writer = Self.liveWriter
@@ -525,7 +526,8 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
     }
 
     /// A failure of the connect syscalls for one candidate address, unless the transport is closing (`connectionClosed`).
-    /// EBADF and EINTR mean a concurrent close.
+    /// EBADF means a concurrent close. connect and poll call again after EINTR before they get here; the setup calls that do
+    /// get here (fcntl, getsockopt, setsockopt) do not block, so an EINTR from them is read as a close too.
     private func candidateFailure(operation: String, errnoValue: Int32) -> Error {
         if isConnectionTerminal() || errnoValue == EBADF || errnoValue == EINTR {
             return SMBTransportError.connectionClosed
@@ -542,7 +544,7 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
 
         for segment in segments where !segment.isEmpty {
             var sent = 0
-            var callStarted = syscalls.now()
+            var callStarted = interruptibleCallStart()
             while sent < segment.count {
                 guard beforeWriterCall(), descriptorAllowsSyscall(descriptor) else {
                     throw SMBTransportError.connectionClosed
@@ -573,7 +575,7 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
                     throw error
                 }
                 sent += count
-                callStarted = syscalls.now()
+                callStarted = interruptibleCallStart()
             }
         }
         return descriptor
@@ -583,7 +585,7 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
         let descriptor = try acquireOpenDescriptorLease()
         defer { releaseDescriptorLease(descriptor) }
 
-        let callStarted = syscalls.now()
+        let callStarted = interruptibleCallStart()
         return try [UInt8](unsafeUninitializedCapacity: maxLength) { buffer, initializedCount in
             initializedCount = 0
             var count: Int
@@ -1102,10 +1104,15 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
     /// and retires the descriptor that the next attempt checks first. Every restarted call waits the whole socket timeout again,
     /// so a signal that keeps arriving would hold the call past its limit: once the timeout has passed since the call began,
     /// this reports `timedOut` instead.
-    private func checkInterruptedCallWithinTimeout(since callStarted: ContinuousClock.Instant) throws {
-        if let timeout, syscalls.now() - callStarted >= timeout {
+    private func checkInterruptedCallWithinTimeout(since callStarted: ContinuousClock.Instant?) throws {
+        if let timeout, let callStarted, syscalls.now() - callStarted >= timeout {
             throw SMBTransportError.timedOut
         }
+    }
+
+    /// Without a timeout an interrupted call has no limit to keep, so the clock is not read on every send and recv.
+    private func interruptibleCallStart() -> ContinuousClock.Instant? {
+        timeout == nil ? nil : syscalls.now()
     }
 }
 

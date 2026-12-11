@@ -4,7 +4,7 @@
 
 ## 概要
 
-`docs/testing.md` は、テストの hang guard (止まった待ちを上限で赤にする helper) を `smbIssue102AwaitWithTimeout` に寄せると決めている。[013](013-linux-ci-intermittent-hang.md) の作業で 4 つの包み (`withHangGuard` 2 つと E2E 用の 2 つ) は 1 行の委譲になったが、自前の実装のまま残っているものが 4 つある。
+`docs/testing.md` は、テストの hang guard (止まった待ちを上限で赤にする helper) を `smbIssue102AwaitWithTimeout` に寄せると決めている。[013](../013-linux-ci-intermittent-hang.md) の作業で 4 つの包み (`withHangGuard` 2 つと E2E 用の 2 つ) は 1 行の委譲になったが、自前の実装のまま残っているものが 4 つある。
 「取り消しに応じない操作でも上限で戻る」ことを自己検査している (`SMBTestTimeoutHelperTests`) のは `smbIssue102AwaitWithTimeout` だけなので、残りの 4 つが戻らない作りに退行しても検査は落ちない。
 
 test-helpers 監査 (2026-12-05。forge Minimum+) の発見。重さは low: 今の 5 つの実装はどれも上限で戻る作りで (反証レビューが 1 つずつ読んだ)、退行しても suite は止まり続けず、テストごとの見張りが 120 秒で終わらせる。失うのは、数秒で出るラベルつきの赤。
@@ -52,9 +52,9 @@ test-helpers 監査 (2026-12-05。forge Minimum+) の発見。重さは low: 今
 
 ## 関連
 
-- [013-linux-ci-intermittent-hang.md](013-linux-ci-intermittent-hang.md): 寄せの決定と、自己検査が 1 つだけを試すことの記録。待ちの上限の方針もそちら
+- [013-linux-ci-intermittent-hang.md](../013-linux-ci-intermittent-hang.md): 寄せの決定と、自己検査が 1 つだけを試すことの記録。待ちの上限の方針もそちら
 - `docs/testing.md` の hang guard の段落
-- [220-chore-test-helpers-audit-low-findings-and-rejections.md](220-chore-test-helpers-audit-low-findings-and-rejections.md)
+- [220-chore-test-helpers-audit-low-findings-and-rejections.md](../220-chore-test-helpers-audit-low-findings-and-rejections.md)
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 

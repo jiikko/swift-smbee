@@ -2,6 +2,12 @@
 
 起票日: 2026-12-05
 
+> **待っているもの** (2026-12-12 に waiting へ移した): container の E2E を macOS で回せる機械 (Xcode のある Mac) での `bin/e2e/smoke-all` の 1 回。
+> この Mac は XCTest が無く、`container-samba.sh` の macOS の `swift test` を回せない。
+> **それが来たとき分かること**: smoke-all の 3 つの profile で `test/e2e/required-tests/<profile>.txt` の名前が全部 passed になるか
+> (ローカルは `SMBeeE2ETests` の全体を回すので、CI の scope に合わせた一覧が通る前提が成り立つか)。通れば done。
+> 落ちたら、落ちた名前が macOS で skip するのか (一覧から外すか、profile の一覧を分けるか) を決める。
+
 ## 概要
 
 `bin/e2e/smoke-all` は、3 つの profile で `bin/e2e/container-samba.sh` が終了コード 0 で終わると、push の前の関門 (`bin/hooks/pre-push`) が読む marker を書く。
@@ -37,16 +43,16 @@ false-green 監査 (forge Minimum+。2026-12-05) の発見。分類は F2 (対�
 ### その退行を当てたら red になるか
 
 未確認。スクリプトを読んだ結果で、filter を外した状態で smoke を回してはいない (この Mac では container の smoke を回せない)。`swift test` が 0 件・全部 skip で 0 を返すことは、
-[done/087](done/087-refactor-e2e-launcher-runtime-difference.md) と `bin/ci/require-xctest-passed` の冒頭のコメントに記録がある。
+[done/087](../done/087-refactor-e2e-launcher-runtime-difference.md) と `bin/ci/require-xctest-passed` の冒頭のコメントに記録がある。
 
 ## 既存の決定との関係
 
-- [done/076](done/076-refactor-e2e-sentinel-constants-single-source.md) は「filter / skip の指定で fixture の検証なしに launcher が成功する」を、E2E のハーネスの既にある性質として記録し、その変更では扱わなかった
-- [done/087](done/087-refactor-e2e-launcher-runtime-difference.md) は、Apple container の側 (`container-samba.sh`) の成功を「CI の関門ではなく別の証跡」と決め、`require-xctest-passed` を CI にだけ入れた。
+- [done/076](../done/076-refactor-e2e-sentinel-constants-single-source.md) は「filter / skip の指定で fixture の検証なしに launcher が成功する」を、E2E のハーネスの既にある性質として記録し、その変更では扱わなかった
+- [done/087](../done/087-refactor-e2e-launcher-runtime-difference.md) は、Apple container の側 (`container-samba.sh`) の成功を「CI の関門ではなく別の証跡」と決め、`require-xctest-passed` を CI にだけ入れた。
   `require-xctest-passed` は Linux の XCTest の行の形だけを読む (macOS は `-[Module.Class method]` の形)
-- [183](done/183-test-operation-deadline-e2e-class-never-runs.md) の対応方針 2 も「`container-samba.sh` には付けられない」と書いている
+- [183](../done/183-test-operation-deadline-e2e-class-never-runs.md) の対応方針 2 も「`container-samba.sh` には付けられない」と書いている
 
-入った順 (`git log --diff-filter=A`): `bin/hooks/pre-push` と `smoke-all` の marker の関門は 2026-07-11 (issue 048)、[done/079](done/079-chore-smoke-marker-audit-trail.md) は 2026-08-01、087 の完了と `require-xctest-passed` は 2026-09-25。
+入った順 (`git log --diff-filter=A`): `bin/hooks/pre-push` と `smoke-all` の marker の関門は 2026-07-11 (issue 048)、[done/079](../done/079-chore-smoke-marker-audit-trail.md) は 2026-08-01、087 の完了と `require-xctest-passed` は 2026-09-25。
 marker の関門は 087 より前からあった。087 の本文は marker にも pre-push にも触れていない。
 
 調査の 1 体は、076・087 の決定に当たるとして発見から外した。2 体は、087 が決めたのは「CI に載せない」ことまでで、marker が push の関門として読まれる点は扱っていない、として発見に数えた。
@@ -114,3 +120,8 @@ production は変えない。
 - 2026-12-11: 183 は done (Deadline の E2E を CI の runner に足し、`bin/ci/check-e2e-class-runners` を置いた)。`container-samba.sh` については 183 の記述のまま
 - 2026-12-12 (issue-sync): 行 96 の「push の後の E2E の run で確かめる」は済んだ。198 の変更 (a873125) を含む 588e753 の E2E の run (actions/runs/48806758636) で、e2e.yml の全 profile の job が success。
   残りは、この Mac で確かめられない 2 点 (ローカルの `container-samba.sh` の run で一覧が全部 passed になるか・macOS の `swift test` の出力の形) だけ。どちらも container の E2E を回せる機械で 1 回回せば確かめられる
+- 2026-12-12: 残りの 2 点のうち「macOS の `swift test` の出力の形」は確かめた。CI の Test の run (actions/runs/48834350766、job `macos-15 / .swift-version`、Apple Swift 6.4) の log は
+  `Test Case '-[SMBeeTests.AESCCMBackendTests testCMACLastBlockCorrectionProducesCBCMAC]' passed (0.001 seconds).` の形で、skip は `' skipped (`。
+  その log から GitHub の前置き (job・step・時刻) を外したものに `bin/ci/require-xctest-passed` を当て、passed の名前は rc 0、skip の名前は rc 1 (`passed=0 skipped=1`)、
+  無い名前は rc 1 (`passed=0 skipped=0`) を確かめた。`bin/ci/test-e2e-launchers` の macOS の fixture と同じ形
+  - 残り 1 点 (ローカルの `container-samba.sh` の run で一覧が全部 passed になるか) は、この Mac では回せないので waiting へ移した (冒頭の「待っているもの」)

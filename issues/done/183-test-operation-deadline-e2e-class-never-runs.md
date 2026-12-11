@@ -88,7 +88,7 @@ CI と、何も指定しないときの runner (`bin/e2e/container-samba.sh`・`
 この 3 本は、クラスの改名で 0 件になっても、前提のずれで全部 skip になっても step は成功する (`samba-compat.yml` も同じ形で、追加の filter は `SMBOperationalCoverageE2ETests` の 1 本)。
 run 47453876994 で `SMBUnicodePathE2ETests` が通っていたのは 10 job のうち smb302 の full の 1 job だけで、残る 9 job は skip だった (反証レビューが全 job のログで数えた)。
 この skip はテストの guard による意図したもの (profile が `smb302-encrypted-required` のときだけ走る) なので、「通ることを要求するテスト」は smb302 にだけ置く。
-直すときは、profile ごとに「通ることを要求するテスト」を matrix の宣言として持たせ、名前の出典を CI とローカルの smoke で別々に持たない ([198](../198-test-local-smoke-marker-written-without-proof-tests-ran.md))。
+直すときは、profile ごとに「通ることを要求するテスト」を matrix の宣言として持たせ、名前の出典を CI とローカルの smoke で別々に持たない ([198](../waiting/198-test-local-smoke-marker-written-without-proof-tests-ran.md))。
 対応方針 3 の検査は [197](197-bug-test-discovery-check-sees-one-class-after-smbeetestcase.md) と同じ job・同じ一覧を読む。
 
 - 2026-12-11: 219 で helper の unit test (`environment:` を渡す呼び出し) を E2E のファイルに数えない形にした。選び方は「`SMBEE_E2E"]` を読むか、`environment:` の無い行で `requireE2E…(` を呼ぶ」。

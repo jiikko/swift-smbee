@@ -34,7 +34,7 @@ test-helpers 監査 (2026-12-05。forge Minimum+) の発見。重さは low: ski
 
 ## 関連
 
-- [198-test-local-smoke-marker-written-without-proof-tests-ran.md](../198-test-local-smoke-marker-written-without-proof-tests-ran.md): ローカルで「走った証拠」を見る論点
+- [198-test-local-smoke-marker-written-without-proof-tests-ran.md](../waiting/198-test-local-smoke-marker-written-without-proof-tests-ran.md): ローカルで「走った証拠」を見る論点
 - [199-test-sparse-e2e-assertion-holds-without-a-hole.md](199-test-sparse-e2e-assertion-holds-without-a-hole.md): E2E の skip の別の例
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)

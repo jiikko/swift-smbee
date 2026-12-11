@@ -14,10 +14,7 @@ public enum SMBClient {
     }
 
     static func dfsTarget(from networkAddress: String) throws -> SMBDfsReferralTarget {
-        guard let target = SMBDfsReferralTarget(networkAddress: networkAddress) else {
-            throw SMBCodecError.invalidValue("DFS referral target must be in \\\\server\\share form")
-        }
-        return target
+        try SMBDfsReferralTarget.parse(networkAddress: networkAddress)
     }
 
     static func dfsRelativePath(from path: String) throws -> String {

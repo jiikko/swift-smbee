@@ -105,6 +105,23 @@ final class SMBDfsResolverTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(log.hops.count, 2)
     }
 
+    func testAReferralWhoseOnlyTargetHasAnUnusableShareNameSaysWhy() async throws {
+        let log = FetchLog()
+        let resolver = makeResolver(log: log) { _ in
+            Self.referral(to: "\\\\target.example\\..", consumed: "\\\\server\\dfs\\link")
+        }
+
+        do {
+            _ = try await resolver.resolve(host: "server", path: "\\\\server\\dfs\\link", maxHops: 8)
+            XCTFail("a referral without a usable target resolved")
+        } catch let error as SMBCodecError {
+            XCTAssertEqual(error, .invalidValue(
+                "DFS referral did not include a usable share target (\\\\target.example\\..: "
+                    + "\(SMBCodecError.invalidValue("SMB share name must not be . or ..")))"
+            ))
+        }
+    }
+
     func testAChainLongerThanMaxHopsIsRefused() async throws {
         let log = FetchLog()
         let resolver = makeResolver(log: log) { hop in

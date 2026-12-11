@@ -86,3 +86,13 @@ watch の再接続に待ちが無い (189) / 上書きの upload が途中の失
 - 2026-12-11: 181 は done (記録 1・2・3・10・11 を直した。4〜9・12 は条件つきの記録のまま)
 
 - 174 で解消 (2026-12-11): 記録 1 の 3 か所 (`SMBSession.write(data:)`・`SMBClientSession` の 2 つの upload) は失敗の経路で `finish()` を待ち、DocC の `Callbacks` に書いた。この issue は継続
+
+- 2026-12-11 (記録 2・6・8): 条件にしていた 134・138・167 が先に done になり、直さずに残っていたものを片付けた
+  - 記録 2: 今のコードで解消済みと判断。`lookupUnknownSIDs` は取り消しを投げ直し (173)、それ以外の失敗は stderr に `Warning: could not resolve SID names, showing SIDs: <理由>` を出して SID のまま続ける (`--json` の stdout は壊さない)。
+    名前の引き当ては best-effort の追加の情報で、その呼び出しだけの期限切れで ACL の表示まで止める理由は無いので、期限切れは warning のまま
+  - 記録 6: `SMBDfsReferralTarget.parse(networkAddress:)` が捨てる理由を投げ、`init?` と `SMBClient.dfsTarget(from:)` はそれを通す (2 か所の同じ分解を 1 つにした)。使える target が残らないとき、resolver は
+    最初の target を捨てた理由を `DFS referral did not include a usable share target (<address>: <理由>)` で返す。テスト `SMBDfsResolverTests.testAReferralWhoseOnlyTargetHasAnUnusableShareNameSaysWhy`。変異: 前の文に戻す → 赤
+  - 記録 8: `pipeTransceive` は `DCERPC.callId(input)` を `try` で、IOCTL を送る前に取る (DCE/RPC の header が無い入力は呼び出し側の誤り)。テストが渡していた 1 byte の入力は `DCERPC.encodeRequest` にした。
+    テスト `SMBRPCCodecTests.testPipeTransceiveRejectsAnInputWithoutADCERPCHeaderBeforeSending` (`truncated` で、何も送らない)。変異: `try?` に戻す → 赤 (`connectionClosed`)。
+    smbcli の `recursiveActionLine` の JSON の fallback は path を落とした action の形をやめ、`batchActionLine` と同じ `{"ok":false,"error":…}` にした (到達しない分岐なのでテストは無い)
+  - 残り: 記録 3・4 (実測が要る)、5 (121)、7 (125)、9 (公開の API の判断。ユーザーに伺う) は条件のまま

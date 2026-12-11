@@ -23,14 +23,17 @@ public struct SMBDfsReferralTarget: Sendable, Equatable {
     }
 
     init?(networkAddress: String?) {
-        guard let networkAddress else { return nil }
+        guard let networkAddress, let target = try? Self.parse(networkAddress: networkAddress) else { return nil }
+        self = target
+    }
+
+    /// The reason a `\\server\share` network address is not a usable target, for the error when no target is left.
+    static func parse(networkAddress: String) throws -> SMBDfsReferralTarget {
         let components = SMBPathSeparator.split(networkAddress, kind: .smb, omittingEmptySubsequences: true)
-        guard components.count >= 2, !components[0].isEmpty,
-              let share = try? SMBShareName(components[1]).rawValue else {
-            return nil
+        guard components.count >= 2, !components[0].isEmpty else {
+            throw SMBCodecError.invalidValue("DFS referral target must be in \\\\server\\share form")
         }
-        self.host = components[0]
-        self.share = share
+        return try SMBDfsReferralTarget(host: components[0], share: components[1])
     }
 }
 

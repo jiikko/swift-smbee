@@ -234,7 +234,7 @@ final class SMBRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
             try await session.pipeTransceive(
                 treeId: 0x3344,
                 fileId: fileId,
-                input: [0xaa],
+                input: try DCERPC.encodeRequest(callId: 2, opnum: 15, stub: []),
                 maxOutputResponse: 16
             )
         }

@@ -61,12 +61,25 @@ struct SMBDfsResolver: Sendable {
             }
             guard let target = referral.targets.first,
                   let networkAddress = referral.referrals.first(where: { $0.target == target })?.networkAddress else {
-                throw SMBCodecError.invalidValue("DFS referral did not include a share target")
+                throw Self.noUsableTargetError(referral)
             }
             let nextPath = networkAddress + (try SMBClient.dfsPathSuffix(hop.path, consumedUTF16Bytes: referral.pathConsumed))
             hop = SMBDfsHop(server: target.host, path: nextPath)
         }
         throw SMBCodecError.invalidValue("DFS referral exceeded maxHops (\(maxHops))")
+    }
+
+    /// Targets with an unusable share name are dropped from `targets`; when none is left, say why the first one was
+    /// dropped instead of reporting an empty referral (issue 195 記録 6).
+    private static func noUsableTargetError(_ referral: SMBDfsReferralResult) -> Error {
+        for address in referral.referrals.compactMap(\.networkAddress) {
+            do {
+                _ = try SMBDfsReferralTarget.parse(networkAddress: address)
+            } catch {
+                return SMBCodecError.invalidValue("DFS referral did not include a usable share target (\(address): \(error))")
+            }
+        }
+        return SMBCodecError.invalidValue("DFS referral did not include a share target")
     }
 
     private func cachedReferral(for hop: SMBDfsHop) async throws -> SMBDfsReferralResult {

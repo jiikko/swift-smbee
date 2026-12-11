@@ -1456,6 +1456,9 @@ actor SMBSession {
     }
 
     func pipeTransceive(treeId: UInt32, fileId: [UInt8], input: [UInt8], maxOutputResponse: UInt32 = 65_536) async throws -> [UInt8] {
+        // The response fragments are matched to this call id; an input without a DCE/RPC header is a caller bug, not
+        // a reason to skip the check (issue 195 記録 8).
+        let expectedCallId = try DCERPC.callId(input)
         let packet = try SMB2Ioctl.encodeRequest(
             messageId: nextMessageId(),
             sessionId: sessionId,
@@ -1478,7 +1481,6 @@ actor SMBSession {
             throw SMBErrorMapper.map(status: decoded.status, operation: "IOCTL")
         }
         var output = decoded.output
-        let expectedCallId = try? DCERPC.callId(input)
         var fragmentCount = 1
         while !(try DCERPC.validateResponseFragments(output, expectedCallId: expectedCallId)) {
             try Task.checkCancellation()

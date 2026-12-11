@@ -2448,7 +2448,8 @@ func recursiveActionLine(_ action: SMBRecursiveAction, json: Bool, dryRun: Bool 
     let object: [String: String] = ["action": action.kind.rawValue, "path": action.path, "relativePath": action.relativePath]
     guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
           let line = String(data: data, encoding: .utf8) else {
-        return "{\"action\":\"\(action.kind.rawValue)\"}"
+        // Same shape as batchActionLine's: a record without the path would read as a real action (issue 195 記録 8).
+        return "{\"ok\":false,\"error\":\"failed to encode recursive action\"}"
     }
     return line
 }

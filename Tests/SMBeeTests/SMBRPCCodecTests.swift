@@ -328,7 +328,7 @@ final class SMBRPCCodecTests: SMBeeTestCase, SMBeeTestHelpers {
             signingKey: testSessionSigningKey
         )
 
-        let response = try await session.pipeTransceive(treeId: 0x3344, fileId: fileId, input: [0xaa], maxOutputResponse: 16)
+        let response = try await session.pipeTransceive(treeId: 0x3344, fileId: fileId, input: try DCERPC.encodeRequest(callId: 2, opnum: 15, stub: []), maxOutputResponse: 16)
         let shares = try SRVSVC.decodeNetrShareEnumResponse(try DCERPC.decodeResponseStub(response))
 
         XCTAssertEqual(shares.map(\.name), ["public", "IPC$", "media"])
@@ -336,6 +336,24 @@ final class SMBRPCCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(requests.count, 2)
         XCTAssertEqual(try SMB2Header.decode(requests[0]).command, SMB2Commands.ioctl)
         XCTAssertEqual(try SMB2Header.decode(requests[1]).command, SMB2Commands.read)
+    }
+
+    func testPipeTransceiveRejectsAnInputWithoutADCERPCHeaderBeforeSending() async throws {
+        let transport = InMemoryTransport(inbound: [])
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
+        )
+
+        do {
+            _ = try await session.pipeTransceive(treeId: 0x3344, fileId: [UInt8](repeating: 0, count: 16), input: [0xaa])
+            XCTFail("expected SMBCodecError.truncated")
+        } catch SMBCodecError.truncated {
+        }
+        XCTAssertTrue(transport.outbound.isEmpty)
     }
 
     func testDCERPCResponseFragmentValidationRejectsWrongCallID() throws {

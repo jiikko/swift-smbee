@@ -35,11 +35,53 @@ final class SMBCLIRemoteRecursionTests: SMBeeTestCase, SMBeeTestHelpers {
         let session = try await SMBClient.connect(host: "server", share: "share", credential: .anonymous, makeTransport: { transport })
         // A walk that enters the link sends a CREATE the script does not answer, so it fails or hangs instead of passing.
         let files = try await awaitWithTimeout(seconds: 10, "mget -r over a reparse point") {
-            try await remoteRecursiveBatchGlobEntries(session: session, rootPath: "remote", include: "*", exclude: [])
+            try await remoteBatchGlobEntries(session: session, rootPath: "remote", include: "*", exclude: [], recursive: true)
         }
-        XCTAssertEqual(files.map(\.relativePath), ["plain.txt"])
+        XCTAssertEqual(files.files.map(\.relativePath), ["plain.txt"])
+        XCTAssertEqual(files.skippedReparsePoints.map(\.relativePath), ["linked-directory", "linked-file.txt"])
         let creates = try unframed(transport.outbound).filter { try SMB2Header.decode($0).command == SMB2Commands.create }
         XCTAssertEqual(creates.count, 1, "the walk opened the reparse point")
+    }
+
+    /// Without -r, mget walks the same way but stays in the root: it does not download a reparse file there
+    /// nor reports a reparse directory, and `--exclude` drops a reparse file before it is reported.
+    func testMgetWithoutRecursionSkipsReparseFilesItWouldHavePicked() async throws {
+        let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses(credential: .anonymous) + [
+            smb2CreateResponse(fileId: Self.directoryId(0), messageId: 4, treeId: Self.treeId),
+            smb2QueryDirectoryResponse(
+                entries: [
+                    SMBTestWire.makeDirectoryEntry(
+                        name: "linked-directory", isDirectory: true, nextOffset: 160,
+                        attributes: SMBFileAttributes.directory | SMBFileAttributes.reparsePoint
+                    ),
+                    SMBTestWire.makeDirectoryEntry(name: "linked.txt", isDirectory: false, nextOffset: 160, attributes: SMBFileAttributes.reparsePoint),
+                    SMBTestWire.makeDirectoryEntry(name: "linked.tmp", isDirectory: false, nextOffset: 160, attributes: SMBFileAttributes.reparsePoint),
+                    SMBTestWire.makeDirectoryEntry(name: "linked.log", isDirectory: false, nextOffset: 160, attributes: SMBFileAttributes.reparsePoint),
+                    SMBTestWire.makeDirectoryEntry(name: "plain-directory", isDirectory: true, nextOffset: 160),
+                    SMBTestWire.makeDirectoryEntry(name: "plain.txt", isDirectory: false, nextOffset: 0)
+                ],
+                messageId: 5,
+                treeId: Self.treeId
+            ),
+            smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 6, treeId: Self.treeId),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: Self.treeId)
+        ]), credential: .anonymous)
+        let session = try await SMBClient.connect(host: "server", share: "share", credential: .anonymous, makeTransport: { transport })
+        let listing = try await awaitWithTimeout(seconds: 10, "mget over a reparse file") {
+            try await remoteBatchGlobEntries(session: session, rootPath: "remote", include: "*.t*", exclude: ["*.tmp"], recursive: false)
+        }
+        XCTAssertEqual(listing.files.map(\.relativePath), ["plain.txt"])
+        XCTAssertEqual(listing.skippedReparsePoints.map(\.relativePath), ["linked.txt"])
+        XCTAssertFalse(listing.isEmpty)
+        XCTAssertEqual(
+            try listing.reparseSkipActions(remoteRoot: "remote", localDirectory: "/tmp/out"),
+            [RemoteBatchListing.SkipAction(source: "remote\\linked.txt", destination: "/tmp/out/linked.txt")]
+        )
+        // A listing holding only a reparse point is not "no files matched": mget reports the skip instead of the warning.
+        XCTAssertFalse(RemoteBatchListing(skippedReparsePoints: listing.skippedReparsePoints).isEmpty)
+        XCTAssertTrue(RemoteBatchListing().isEmpty)
+        let creates = try unframed(transport.outbound).filter { try SMB2Header.decode($0).command == SMB2Commands.create }
+        XCTAssertEqual(creates.count, 1, "mget without -r opened a subdirectory")
     }
 
     func testMgetRefusesATreeDeeperThanTheLibraryLimit() async throws {
@@ -60,9 +102,9 @@ final class SMBCLIRemoteRecursionTests: SMBeeTestCase, SMBeeTestHelpers {
         }
         let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(responses), credential: .anonymous)
         let session = try await SMBClient.connect(host: "server", share: "share", credential: .anonymous, makeTransport: { transport })
-        let outcome: Result<[RemoteBatchFile], Error> = try await awaitWithTimeout(seconds: 30, "mget -r over a deep tree") {
+        let outcome: Result<RemoteBatchListing, Error> = try await awaitWithTimeout(seconds: 30, "mget -r over a deep tree") {
             do {
-                return .success(try await remoteRecursiveBatchGlobEntries(session: session, rootPath: "remote", include: "*", exclude: []))
+                return .success(try await remoteBatchGlobEntries(session: session, rootPath: "remote", include: "*", exclude: [], recursive: true))
             } catch {
                 return .failure(error)
             }
@@ -89,8 +131,8 @@ final class SMBCLIRemoteRecursionTests: SMBeeTestCase, SMBeeTestHelpers {
             )
             let mget = try await awaitWithTimeout(seconds: 10, "mget -r --exclude \(exclude)") {
                 let session = try await SMBClient.connect(host: "server", share: "share", credential: .anonymous, makeTransport: { mgetTransport })
-                return try await remoteRecursiveBatchGlobEntries(session: session, rootPath: "remote", include: "*", exclude: exclude)
-                    .map(\.relativePath)
+                return try await remoteBatchGlobEntries(session: session, rootPath: "remote", include: "*", exclude: exclude, recursive: true)
+                    .files.map(\.relativePath)
             }
             let teardownId: UInt64 = testCase.listsSub ? 12 : 8
             let getTransport = SMBValidateNegotiateScriptTransport(

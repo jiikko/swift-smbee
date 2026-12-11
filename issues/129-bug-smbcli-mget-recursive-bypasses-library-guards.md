@@ -64,6 +64,20 @@ include / exclude の照合も別の実装で、`smbcli get -r` (`SMBee.download
     - 非再帰の `mput` は除外の後で送れない名前を検査するので、`foo\bar` という名前を `--exclude '*/*'` で除外すると、batch を失敗させずに飛ばす (前から `--exclude 'foo?bar'` で同じことができた)
     - Darwin の C locale の `?` は 1 byte に当たるので、`caf?.txt` は `café.txt` に当たらない
     - `mget -r` は飛ばした reparse point を表示しない (`get -r` は skip の action で知らせる)
+- [x] 再帰しない `mget` も同じ歩き方を通す (2026-12-11): `remoteBatchGlobEntries(recursive:)` 1 つにし、`-r` が無ければ root の 1 段で止める
+  (前の `batchGlobEntries` と `remoteRecursiveBatchGlobEntries` を消した)。再帰しない `mget` も直下の reparse のファイルを落とさなくなった (前は落としていた。
+  `get -r`・`mget -r` と同じ扱い)。選ぶはずだった reparse point (pattern に当たるファイル・`-r` のときのディレクトリ。`--exclude` に当たるものは除く) は
+  skip の行に出し、要約の skipped に数える (`get -r` は include に関わらず全部の reparse point を知らせる。mget は選ぶものだけにした)。help・README・docs/coverage.md に書いた
+  - テスト `testMgetWithoutRecursionSkipsReparseFilesItWouldHavePicked` と、`testMgetDoesNotEnterOrDownloadReparsePoints` の skip の一覧。
+    変異: reparse の検査を外す → 2 本が赤 / 選ぶものに限らず全部を skip に入れる → 再帰しないテストが赤
+  - これで、上の P3「再帰しない `mget` は直下の reparse のファイルを落とす」「`mget -r` の skip は何も表示しない」と、下の「走査を別に持つ」の走査の部分は閉じた
+  - 反証レビュー (opus 1 体と、codex の敵対的レビュー 2 周。2026-12-11): P1 なし。listing の作り方は壊せなかった (非再帰の順・exclude・名前の検査・dry-run の件数・
+    reparse だけが拾われたときに警告を出さず summary が `downloaded: 0, skipped: N` で exit 0)。
+    opus の P2 (skip の行と要約の件数にテストが無い) は、行を作る部分を `RemoteBatchListing.reparseSkipActions` と `isEmpty` に切り出し、上のテストで固定した。
+    残した P3 (codex の 2 周目も同じ): `MGet.run`・`download` を通した実際の出力 (skip の行を出す loop と、要約の skipped に足す 1 項) を見るテストは無い。
+    出力はプロセスの stdout へ直に書くので、見るには reparse を返す fake のサーバに smbcli を子プロセスで当てるテストが要り、守るのは 3 行の配線だけなので見送った。
+    そのほかの P3 (記録): reparse の skip と `--skip-existing` の skip が同じ `skip src -> dst` で、JSON にも理由の欄が無い。reparse の skip は file の download より前にまとめて出る
+    (`get -r` は歩いた順)。dry-run でも `would skip` にならない (`--skip-existing` の skip と同じ)
 - [x] reparse point の検査と深さの上限を共有する (2026-12-11)
   - `mget -r` の列挙 (`appendRemoteRecursiveBatchGlobEntries(session:)`) が、ライブラリと同じ `SMBPath.validateRecursionDepth` (root が 0) で 64 段より深い tree を断り、
     reparse point (ディレクトリもファイルも) に入らず・選ばない。ライブラリの `get -r` と同じ扱い。`get -r` は飛ばした reparse point を `skip` の action で知らせるが、

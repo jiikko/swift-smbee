@@ -20,7 +20,7 @@ struct MGet: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "mget",
         abstract: "Download files matching a glob from one SMB directory",
-        discussion: "Quote glob patterns so the shell does not expand them. Patterns match case-sensitively and compare names as written, without Unicode normalization (an NFC pattern does not match an NFD name)."
+        discussion: "Quote glob patterns so the shell does not expand them. Patterns match case-sensitively and compare names as written, without Unicode normalization (an NFC pattern does not match an NFD name). Reparse points (symlinks, junctions) are not downloaded or entered, as with get -r. One mget would have picked (a file that matches the pattern, and with --recursive any directory) and that --exclude does not drop is printed as a skip and counted as skipped."
     )
 
     @Argument(help: "smb://user@host[:445]/share/directory")
@@ -78,29 +78,27 @@ struct MGet: AsyncParsableCommand {
         try await transport.withOperationDeadline {
             let session = try await SMBClient.connect(host: endpoint.host, port: endpoint.port, share: endpoint.share, credential: credential, timeout: transport.duration)
             try await withBatchSession(session) {
-                let files: [RemoteBatchFile]
-                if recursive {
-                    files = try await remoteRecursiveBatchGlobEntries(session: session, rootPath: endpoint.path, include: pattern, exclude: exclude)
-                } else {
-                    let entries = try await remoteDirectoryEntries(session: session, path: endpoint.path)
-                    for entry in entries { try validateRemoteEntryName(entry.name) }
-                    files = batchGlobEntries(entries, include: pattern, exclude: exclude).map {
-                        RemoteBatchFile(name: $0.name, relativePath: $0.name)
-                    }
-                }
-                if files.isEmpty {
+                let listing = try await remoteBatchGlobEntries(
+                    session: session, rootPath: endpoint.path, include: pattern, exclude: exclude, recursive: recursive
+                )
+                if listing.isEmpty {
                     writeStandardErrorLine("Warning: no files matched \(pattern)")
                     return
                 }
 
-                try await download(files: files, endpoint: endpoint, credential: credential, session: session)
+                try await download(listing: listing, endpoint: endpoint, credential: credential, session: session)
             }
         }
     }
 
-    private func download(files: [RemoteBatchFile], endpoint: SMBURLParser.ReadURL, credential: SMBCredential, session: SMBClientSession) async throws {
+    private func download(listing: RemoteBatchListing, endpoint: SMBURLParser.ReadURL, credential: SMBCredential, session: SMBClientSession) async throws {
+        let files = listing.files
         var transferred = 0
         var skipped = 0
+        let reparseSkips = try listing.reparseSkipActions(remoteRoot: endpoint.path, localDirectory: localDirectory)
+        for skip in reparseSkips {
+            writeBatchAction(kind: .skip, source: skip.source, destination: skip.destination, json: json)
+        }
         for file in files {
             let remotePath = try SMBPath.join(endpoint.path, file.relativePath)
             let localFile = file.localFile(under: URL(fileURLWithPath: localDirectory))
@@ -142,7 +140,10 @@ struct MGet: AsyncParsableCommand {
             writeBatchAction(kind: .download, source: remotePath, destination: localFile.path, json: json)
         }
         let count = dryRun ? files.count - skipped : transferred
-        writeBatchSummary(command: "mget", action: dryRun ? "planned" : "downloaded", count: count, skipped: skipped, dryRun: dryRun, json: json)
+        writeBatchSummary(
+            command: "mget", action: dryRun ? "planned" : "downloaded", count: count,
+            skipped: skipped + reparseSkips.count, dryRun: dryRun, json: json
+        )
     }
 }
 
@@ -379,14 +380,6 @@ func remoteParentDirectoryPaths(for remotePath: String) throws -> [String] {
     return parentPaths
 }
 
-func batchGlobEntries(_ entries: [SMBDirectoryEntry], include pattern: String, exclude: [String]) -> [SMBDirectoryEntry] {
-    entries
-        .filter { !$0.isDirectory }
-        .filter { smbGlobMatches(pattern, $0.name) }
-        .filter { !recursiveEntryIsExcluded(name: $0.name, relativePath: $0.name, exclude: exclude) }
-        .sorted { $0.name < $1.name }
-}
-
 struct LocalBatchFile: Equatable {
     var name: String
     var url: URL
@@ -472,47 +465,84 @@ private func appendLocalRecursiveBatchGlobEntries(
     }
 }
 
-func remoteRecursiveBatchGlobEntries(
+/// The files `mget` downloads, and the reparse points it would have picked but skips (reported as skip actions).
+struct RemoteBatchListing: Equatable {
+    struct SkipAction: Equatable {
+        var source: String
+        var destination: String
+    }
+
+    var files: [RemoteBatchFile] = []
+    var skippedReparsePoints: [RemoteBatchFile] = []
+
+    /// Nothing matched: no file to download and no reparse point to report.
+    var isEmpty: Bool { files.isEmpty && skippedReparsePoints.isEmpty }
+
+    /// The skip lines mget prints, before its downloads, for the reparse points it picked.
+    func reparseSkipActions(remoteRoot: String, localDirectory: String) throws -> [SkipAction] {
+        try skippedReparsePoints.map {
+            SkipAction(
+                source: try SMBPath.join(remoteRoot, $0.relativePath),
+                destination: $0.localFile(under: URL(fileURLWithPath: localDirectory)).path
+            )
+        }
+    }
+}
+
+/// `mget` and `mget -r` walk with the same rules; without `recursive` the walk stops at the root directory.
+func remoteBatchGlobEntries(
     session: SMBClientSession,
     rootPath: String,
     include pattern: String,
-    exclude: [String]
-) async throws -> [RemoteBatchFile] {
-    var files: [RemoteBatchFile] = []
-    try await appendRemoteRecursiveBatchGlobEntries(
+    exclude: [String],
+    recursive: Bool
+) async throws -> RemoteBatchListing {
+    var listing = RemoteBatchListing()
+    try await appendRemoteBatchGlobEntries(
         session: session, rootPath: rootPath, relativeDirectory: "", depth: 0,
-        include: pattern, exclude: exclude, files: &files
+        include: pattern, exclude: exclude, recursive: recursive, listing: &listing
     )
-    return files.sorted { $0.relativePath < $1.relativePath }
+    listing.files.sort { $0.relativePath < $1.relativePath }
+    listing.skippedReparsePoints.sort { $0.relativePath < $1.relativePath }
+    return listing
 }
 
-private func appendRemoteRecursiveBatchGlobEntries(
+private func appendRemoteBatchGlobEntries(
     session: SMBClientSession,
     rootPath: String,
     relativeDirectory: String,
     depth: Int,
     include pattern: String,
     exclude: [String],
-    files: inout [RemoteBatchFile]
+    recursive: Bool,
+    listing: inout RemoteBatchListing
 ) async throws {
     // The same walk rules as the library's `get -r` (`SMBClient.downloadDirectoryRecursive`): a depth limit, and reparse
-    // points are not entered, so a server that shows a link to a parent cannot make the walk endless (issue 129).
+    // points are neither entered nor downloaded, so a server that shows a link to a parent cannot make the walk endless
+    // (issue 129). Unlike `get -r`, which reports every reparse point, mget reports only the ones it would have picked.
     try SMBPath.validateRecursionDepth(depth)
     let directoryPath = relativeDirectory.isEmpty ? rootPath : try SMBPath.join(rootPath, relativeDirectory)
     let entries = try await remoteDirectoryEntries(session: session, path: directoryPath)
     for entry in entries {
         try validateRemoteEntryName(entry.name)
         let relativePath = relativeDirectory.isEmpty ? entry.name : try SMBPath.join(relativeDirectory, entry.name)
-        if entry.isReparsePoint || recursiveEntryIsExcluded(name: entry.name, relativePath: relativePath, exclude: exclude) {
+        if recursiveEntryIsExcluded(name: entry.name, relativePath: relativePath, exclude: exclude) {
             continue
         }
-        if entry.isDirectory {
-            try await appendRemoteRecursiveBatchGlobEntries(
-                session: session, rootPath: rootPath, relativeDirectory: relativePath, depth: depth + 1,
-                include: pattern, exclude: exclude, files: &files
-            )
-        } else if smbGlobMatches(pattern, entry.name) {
-            files.append(RemoteBatchFile(name: entry.name, relativePath: relativePath))
+        let picked = entry.isDirectory ? recursive : smbGlobMatches(pattern, entry.name)
+        if entry.isReparsePoint {
+            if picked {
+                listing.skippedReparsePoints.append(RemoteBatchFile(name: entry.name, relativePath: relativePath))
+            }
+        } else if entry.isDirectory {
+            if recursive {
+                try await appendRemoteBatchGlobEntries(
+                    session: session, rootPath: rootPath, relativeDirectory: relativePath, depth: depth + 1,
+                    include: pattern, exclude: exclude, recursive: recursive, listing: &listing
+                )
+            }
+        } else if picked {
+            listing.files.append(RemoteBatchFile(name: entry.name, relativePath: relativePath))
         }
     }
 }

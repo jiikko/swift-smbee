@@ -85,19 +85,6 @@ final class SMBCLIBatchTests: SMBeeTestCase, SMBeeTestHelpers {
         }
     }
 
-    func testBatchGlobEntriesExcludesDirectoriesAndExcludePatterns() {
-        let entries = [
-            SMBDirectoryEntry(name: "a.log", fileSize: 1, isDirectory: false),
-            SMBDirectoryEntry(name: "b.log", fileSize: 1, isDirectory: false),
-            SMBDirectoryEntry(name: "c.txt", fileSize: 1, isDirectory: false),
-            SMBDirectoryEntry(name: "logs.log", fileSize: 0, isDirectory: true)
-        ]
-
-        let files = batchGlobEntries(entries, include: "*.log", exclude: ["b.*"])
-
-        XCTAssertEqual(files.map(\.name), ["a.log"])
-    }
-
     func testLocalBatchGlobEntriesExcludesDirectoriesAndExcludePatterns() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)

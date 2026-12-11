@@ -50,5 +50,8 @@
   upload の本線の transfer window の driver は別の式のままで、寄せていない (reservation と slot の上限を同時に見るので、この関数の形に合わない)。
   `guard maximumLength > 0` (`negotiatedChunkSize` が 1 以上を返すので届かない) は消した。末尾の `min(…, dataCount)` を外す変異で
   `SMBCreditWindowTests.testWriteChunkRangesCoverBoundarySizes` と `SMBSessionCopyTests` の client-side copy の 3 本が red (前は関数のテストしか落ちなかった)
+  - codex の敵対的レビュー (2026-12-11、1 周目) の未確認リスク: 1 回の `writeChunk` が複数の WRITE に分かれる経路を wire で見るテストが無い (copy のテストの READ は書き込みの上限より小さい) →
+    `SMBSessionCopyTests.testClientSideCopySplitsAReadLargerThanTheNegotiatedWriteSize` を足した (NEGOTIATE の MaxWriteSize を 4 にし、9 byte の READ が offset 0・4・8 の 3 つの WRITE になる)。
+    `SMBTestWire.negotiateResponse` と `authenticatedTreeResponses` に MaxRead / MaxWrite の引数を足した。変異: 上限を無視して 1 回で書く → red (short write)、offset を 1 つずらす → red
 - [x] balanceAfterSending (2026-12-11): 関数と `SMBRequestCodecTests.testSMB2CreditChargeAndBalanceHelpers` の 2 行を消した。消した assert は「残高 3 から 2 を引くと 1・1 から 2 を引くと 0 で止める」で、
   本番の `SMB2CreditWindowFastState` は残高を確かめてから引くので、この規則を使っていない。失ったカバレッジは本番に無い規則の分だけ

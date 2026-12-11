@@ -37,7 +37,9 @@ enum SMBTestWire {
         messageId: UInt64,
         dialect: UInt16 = SMBNegotiateConstants.dialect302,
         capabilities: UInt32 = 0,
-        maxTransactSize: UInt32 = 1_048_576
+        maxTransactSize: UInt32 = 1_048_576,
+        maxReadSize: UInt32 = 1_048_576,
+        maxWriteSize: UInt32 = 1_048_576
     ) throws -> [UInt8] {
         var response = try SMB2Header(command: SMBNegotiateConstants.commandNegotiate, messageId: messageId).encode()
         response.append(contentsOf: Array(repeating: UInt8(0), count: 65))
@@ -50,8 +52,8 @@ enum SMBTestWire {
         response.replaceSubrange(72..<88, with: Array(repeating: UInt8(0x42), count: 16))
         writeUInt32LE(capabilities, to: &response, at: 88)
         writeUInt32LE(maxTransactSize, to: &response, at: 92)
-        writeUInt32LE(1_048_576, to: &response, at: 96)
-        writeUInt32LE(1_048_576, to: &response, at: 100)
+        writeUInt32LE(maxReadSize, to: &response, at: 96)
+        writeUInt32LE(maxWriteSize, to: &response, at: 100)
         writeUInt16LE(UInt16(response.count), to: &response, at: 120)
         writeUInt16LE(0, to: &response, at: 122)
         if dialect == SMBNegotiateConstants.dialect311 {

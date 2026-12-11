@@ -2585,10 +2585,13 @@ extension SMBeeTestHelpers {
     func authenticatedTreeResponses(
         treeId: UInt32 = 0x3344,
         credential: SMBCredential = SMBCredential(username: "user", password: "pass"),
-        maxTransactSize: UInt32 = 1_048_576
+        maxTransactSize: UInt32 = 1_048_576,
+        maxWriteSize: UInt32 = 1_048_576
     ) throws -> [[UInt8]] {
         var responses = [
-            try SMBTestWire.negotiateResponse(messageId: 0, dialect: SMBNegotiateConstants.dialect302, maxTransactSize: maxTransactSize),
+            try SMBTestWire.negotiateResponse(
+                messageId: 0, dialect: SMBNegotiateConstants.dialect302, maxTransactSize: maxTransactSize, maxWriteSize: maxWriteSize
+            ),
             try SMBTestWire.sessionSetupChallengeResponse(messageId: 1, sessionId: 0x1122_3344_5566_7788),
             try SMBTestWire.sessionSetupSuccessResponse(messageId: 2),
             try SMBTestWire.smb2TreeConnectResponse(treeId: treeId, shareType: 1, shareFlags: 0, capabilities: 0, maximalAccess: 0x001f_01ff)

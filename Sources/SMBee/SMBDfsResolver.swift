@@ -96,7 +96,7 @@ struct SMBDfsResolver: Sendable {
         guard !Self.nonDFSStatuses.contains(status) else { return }
         warningHandler?(SMBWarning(
             reason: SMBWarningReason.dfsFallbackUnexpectedStatus.rawValue,
-            message: "[dfs] referral for \(hop.path) on \(hop.server) failed with \(SMB2Status.text(status)) after hops=\(hops); treated as not DFS"
+            message: "[dfs] referral on \(hop.server) failed with \(SMB2Status.text(status)) after hops=\(hops); treated as not DFS"
         ))
     }
 }

@@ -130,3 +130,10 @@ watch の再接続に待ちが無い (189) / 上書きの upload が途中の失
   - 別件の `watch_reconnect_failed` の message の `path=` は、codex も docs/api-stability.md の契約と食い違うと確かめた。message から `path=` を外した (`SMBClientSession.withChangeNotifications`)。
     テスト `SMBWatchReconnectBackoffTests.testRefusedReconnectsWaitLongerEachTimeUntilTheAttemptsRunOut` が、見ている path を warning の message が含まないことを見る。変異: `path=` を戻す → 赤 (Linux)
   - 残り: 記録 4 (Linux で `EINTR` を測る)、5 (条件を改めた)、7 (125)、9 の未確認の項
+- 2026-12-12 (codex のコードレビュー。e48ec33・153277e が対象。luna-max・read-only): 差分の中の指摘は 0 件。差分の外の P2 2 件
+  - 直した: DFS の referral が想定外の status で失敗したときの warning (`dfs_fallback_unexpected_status`。`SMBDfsResolver.reportFallback`) が `hop.path` を message に載せていた。
+    docs/api-stability.md の契約に反するので、path を外して server・status・hop の数だけにした。テスト `SMBDfsResolverTests.testAFallbackOnAStatusOutsideTheNonDFSSetIsReported` が、解決した path が message に無いことを見る。変異: `hop.path` を戻す → 赤 (Linux)
+  - 記録 10 (直していない): warning の `error=` は `String(describing: error)` をそのまま載せる (`SMBClient.diagnosticError`)。利用者が渡す `SMBTransport`・credential provider が path や資格情報を含む文の error を投げると、
+    warning と debug のログにその文が出る。SMBee 自身の error の case には path を持つものが無い (`case .*(.*path: String` の grep で 0 件)。
+    直すなら、`error=` を型と status などの決まった値だけにし、自由な文を載せない形にする (どの error の何を残すかの設計が要る)。
+    条件: warning の formatter (`emitWarning`) を次に変えるとき、または利用者の error の文が warning に出て困るという報告が来たとき

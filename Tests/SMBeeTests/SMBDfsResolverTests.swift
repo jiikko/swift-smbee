@@ -159,11 +159,13 @@ final class SMBDfsResolverTests: SMBeeTestCase, SMBeeTestHelpers {
         let warnings = WarningLog()
         let resolver = makeResolver(log: log, warnings: warnings) { _ in throw Self.notDFS(status: 0xC000_009A) }
 
-        _ = try await resolver.resolve(host: "192.0.2.10", path: "\\\\server\\share\\file", maxHops: 8)
+        _ = try await resolver.resolve(host: "192.0.2.10", path: "\\\\server\\share\\file-7c2e", maxHops: 8)
 
         XCTAssertEqual(warnings.warnings.map(\.reason), ["dfs_fallback_unexpected_status"])
         XCTAssertTrue(warnings.warnings.first?.message.contains("on 192.0.2.10") == true)
         XCTAssertTrue(warnings.warnings.first?.message.contains("0xC000009A") == true)
+        // docs/api-stability.md: a warning never names a remote path.
+        XCTAssertEqual(warnings.warnings.filter { $0.message.contains("file-7c2e") }.map(\.message), [])
     }
 
     /// What servers answer for a path outside DFS falls back, whatever `SMBFailureKind` makes of the status (issue 150).

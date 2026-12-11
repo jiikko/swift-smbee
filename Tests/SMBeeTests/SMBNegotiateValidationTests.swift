@@ -841,7 +841,8 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
             credential: SMBCredential(username: "user", password: "pass"),
             transport: transport,
             signingKey: signingKey,
-            debugLogger: logger
+            debugLogger: logger,
+            unconnectedTreeIds: .refuse
         )
         await session.installValidateNegotiateStateForTesting(
             snapshot: negotiateRequest,
@@ -961,7 +962,8 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
                 transport: transport,
                 securityPolicy: securityPolicy,
                 signingKey: signingKey,
-                signingRequired: (negotiateSecurityMode & SMBNegotiateConstants.signingRequired) != 0
+                signingRequired: (negotiateSecurityMode & SMBNegotiateConstants.signingRequired) != 0,
+                unconnectedTreeIds: .refuse
             )
             await session.installValidateNegotiateStateForTesting(
                 snapshot: try requestSnapshot(),

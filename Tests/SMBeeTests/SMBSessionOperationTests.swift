@@ -54,6 +54,81 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
         ])
     }
 
+    /// A TreeId that no TREE_CONNECT of this session registered is refused before anything reaches the wire, and is
+    /// not registered by the attempt (issue 153).
+    func testProductionSessionRefusesARequestOnATreeIdThatTreeConnectDidNotRegister() async throws {
+        let transport = InMemoryTransport(inbound: [])
+        let session = makeProductionSession(transport: transport)
+
+        for _ in 0..<2 {
+            do {
+                _ = try await session.stat(treeId: 0x3344, path: "file.txt")
+                XCTFail("a TreeId that TREE_CONNECT did not register must be refused")
+            } catch SMBError.treeUnavailable(treeId: 0x3344, operation: "CREATE") {
+            }
+        }
+
+        XCTAssertTrue(transport.outbound.isEmpty)
+        let identity = await session.treeIdentity(treeId: 0x3344)
+        XCTAssertNil(identity)
+    }
+
+    /// The refusal is a tree error, not a lost connection: a lost connection would drive a reconnect or a retry.
+    func testProductionSessionRefusesATransferOnAnUnregisteredTreeIdAsTreeUnavailable() async throws {
+        let transport = InMemoryTransport(inbound: [])
+        let session = makeProductionSession(transport: transport)
+
+        do {
+            _ = try await SMBClient.readAll(
+                session: session,
+                treeId: 0x3344,
+                fileId: [UInt8](repeating: 0x11, count: 16),
+                offset: 0,
+                length: 1024,
+                progress: SMBReadStreamProgress()
+            )
+            XCTFail("a READ on a TreeId that TREE_CONNECT did not register must be refused")
+        } catch SMBError.treeUnavailable(treeId: 0x3344, operation: "READ") {
+        }
+
+        XCTAssertTrue(transport.outbound.isEmpty)
+    }
+
+    func testProductionSessionAdmitsRequestsOnTheTreeThatTreeConnectReturned() async throws {
+        let fileId = hexBytes("00112233445566778899aabbccddeeff")
+        let transport = InMemoryTransport(inbound: try framed([
+            try SMBTestWire.smb2TreeConnectResponse(
+                treeId: 0x3344, shareType: 1, shareFlags: 0, capabilities: 0, maximalAccess: 0x001F_01FF, messageId: 0
+            ),
+            try smb2CreateResponse(fileId: fileId, messageId: 1, treeId: 0x3344, size: 7, attributes: 0x20),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 2, treeId: 0x3344)
+        ]))
+        let session = makeProductionSession(transport: transport)
+
+        let treeId = try await session.treeConnect(share: "share")
+        let stat = try await session.stat(treeId: treeId, path: "file.txt")
+
+        XCTAssertEqual(stat.size, 7)
+        XCTAssertEqual(try unframed(transport.outbound).compactMap { try? SMB2Header.decode($0).command }, [
+            SMB2Commands.treeConnect, SMB2Commands.create, SMB2Commands.close
+        ])
+    }
+
+    private func makeProductionSession(transport: SMBTransport) -> SMBSession {
+        SMBClient.makeSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: transport,
+            securityPolicy: SMBSecurityPolicy(),
+            requestTimeout: .seconds(30),
+            sessionTime: .production(),
+            requestTimeoutSleeper: nil,
+            debugLogger: .environment,
+            warningHandler: nil
+        )
+    }
+
     func testRecursiveFailureCollectorPreservesTypedSMBError() throws {
         let error = SMBError.accessDenied(status: SMB2Status.accessDenied, operation: "CREATE")
         let collector = SMBRecursiveFailureCollector()

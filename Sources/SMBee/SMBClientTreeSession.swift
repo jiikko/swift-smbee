@@ -1,7 +1,7 @@
 public actor SMBClientTreeSession {
     private let session: SMBSession
     private let treeId: UInt32
-    private let treeIdentity: SMBTreeIdentity?
+    private let treeIdentity: SMBTreeIdentity
     let facadeOwner: SMBFacadeOwner
     private var isClosed = false
     private var cleanupIntent: SMBTreeCleanupIntent?
@@ -12,7 +12,7 @@ public actor SMBClientTreeSession {
     static func make(
         session: SMBSession,
         treeId: UInt32,
-        treeIdentity: SMBTreeIdentity? = nil,
+        treeIdentity: SMBTreeIdentity,
         parent: SMBFacadeOwner? = nil
     ) async -> SMBClientTreeSession {
         let owner = SMBFacadeOwnerAllocator.make()
@@ -20,7 +20,7 @@ public actor SMBClientTreeSession {
         return SMBClientTreeSession(session: session, treeId: treeId, treeIdentity: treeIdentity, facadeOwner: owner)
     }
 
-    private init(session: SMBSession, treeId: UInt32, treeIdentity: SMBTreeIdentity?, facadeOwner: SMBFacadeOwner) {
+    private init(session: SMBSession, treeId: UInt32, treeIdentity: SMBTreeIdentity, facadeOwner: SMBFacadeOwner) {
         self.session = session
         self.treeId = treeId
         self.treeIdentity = treeIdentity
@@ -47,11 +47,8 @@ public actor SMBClientTreeSession {
         guard session === expectedSession, treeId == expectedTreeId else { return }
         isClosed = true
         if cleanupIntent != nil { return }
-        let resolvedIdentity: SMBTreeIdentity?
-        if let treeIdentity { resolvedIdentity = treeIdentity } else { resolvedIdentity = await session.ensureTreeIdentity(treeId: treeId) }
-        guard let resolvedIdentity else { return }
         cleanupIntent = await session.prepareTreeCleanupIntent(
-            resolvedIdentity,
+            treeIdentity,
             facadeOwner: facadeOwner
         )
     }
@@ -74,17 +71,11 @@ public actor SMBClientTreeSession {
         }
         let wasClosed = isClosed
         isClosed = true
-        let resolvedIdentity: SMBTreeIdentity?
-        if let treeIdentity { resolvedIdentity = treeIdentity } else { resolvedIdentity = await session.ensureTreeIdentity(treeId: treeId) }
-        guard let resolvedIdentity else {
-            onEvent?(.returnedWithoutJoining)
-            return .notAttempted("TREE_DISCONNECT could not register cleanup intent")
-        }
         let intent: SMBTreeCleanupIntent
         if let cleanupIntent {
             intent = cleanupIntent
         } else if let prepared = await session.prepareTreeCleanupIntent(
-            resolvedIdentity,
+            treeIdentity,
             facadeOwner: facadeOwner
         ) {
             intent = prepared
@@ -95,6 +86,7 @@ public actor SMBClientTreeSession {
         }
         cleanupIntent = intent
         let wireSession = session
+        let identity = treeIdentity
         let willJoinExistingCleanup = joinEvenInsideLease || !SMBOperationTaskContext.hasActiveLease()
         if wasClosed && willJoinExistingCleanup {
             onEvent?(.joinedExistingCleanup)
@@ -103,7 +95,7 @@ public actor SMBClientTreeSession {
             owner: facadeOwner,
             joinEvenInsideLease: joinEvenInsideLease
         ) {
-            await wireSession.performTreeCleanup(intent, identity: resolvedIdentity)
+            await wireSession.performTreeCleanup(intent, identity: identity)
         }
         switch disposition {
         case .startedOnly:
@@ -167,9 +159,7 @@ public actor SMBClientTreeSession {
         body: @Sendable () async throws -> T
     ) async throws -> T {
         if isClosed { throw SMBError.treeUnavailable(treeId: treeId, operation: operation) }
-        let identity: SMBTreeIdentity?
-        if let treeIdentity { identity = treeIdentity } else { identity = await session.ensureTreeIdentity(treeId: treeId) }
-        guard let lease = await session.acquireOperationLease(owner: facadeOwner, tree: identity) else {
+        guard let lease = await session.acquireOperationLease(owner: facadeOwner, tree: treeIdentity) else {
             throw SMBError.treeUnavailable(treeId: treeId, operation: operation)
         }
         do {

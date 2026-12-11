@@ -90,7 +90,7 @@ main が確かめたのは `withOperationLease`、harness の `.registerFacade`�
 - [ ] 案 B (harness が retire した owner の登録を断る) と案 C (範囲の API) は入れていない。親の facade (`SMBClientSession`) は reconnect の後の新しい
   `SMBSession` に登録し直す必要があり、今も `registerFacade` を呼ぶ (親は retire されないので、今は穴に届かない。反証レビューの読み)
 - [ ] 記録の漏れと呼び出し側ごとの差の確認 (未着手)
-- [ ] 153 の「登録しない問い合わせ」: 試して戻した ([153](153-refactor-tree-identity-lazily-registered-on-lookup.md) の「試したこと」)
+- [x] 153 の「登録しない問い合わせ」: 2026-12-11 に 153 で入れた。本番の session は登録していない TreeId を `treeUnavailable` で断るので、上の「仮に届いたときの帰結」の最後の段 (新しい identity で受付を通る) は起きない
 
 ### 検証 (2026-12-10)
 

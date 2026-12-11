@@ -298,7 +298,9 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             initialCredits: 4,
             cleanupTimeoutSleeper: { try await cleanupSleeper.sleep(for: $0) }
         )
-        let child = await SMBClientTreeSession.make(session: session, treeId: 1)
+        let registeredIdentity = await session.ensureTreeIdentity(treeId: 1)
+        let childIdentity = try XCTUnwrap(registeredIdentity)
+        let child = await SMBClientTreeSession.make(session: session, treeId: 1, treeIdentity: childIdentity)
         let firstClose = Task { await child.close() }
 
         try await smbIssue102AwaitWithTimeout("scoped tree first TREE_DISCONNECT") {

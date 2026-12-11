@@ -38,7 +38,23 @@
 
 ## 進捗
 
-- [ ] 152 と同じ作業で入れる → 152 だけを入れ、153 は試して戻した (2026-12-10。下の「試したこと」)。152 の facade の登録の修正で、152 と重なったときの経路は閉じた
+- [x] 対応方針 1・2 (2026-12-11、commit「fix: 本番の session は TREE_CONNECT が登録していない TreeId の要求を断る (issue 153)」)。
+  テストの移し替えは採らず、`SMBSession.init` に `unconnectedTreeIds` (`.refuse` / `.registerOnFirstUse`) を足した。省くと `.registerOnFirstUse` (テストが直に作る session。
+  `requestTimeout` を省くと無制限になるのと同じ前例)、本番の `SMBClient.makeSession` は `.refuse` を明示する (`no_direct_smb_session_init` が本番の `SMBSession(` を factory に閉じる)。
+  本番の 6 か所と `validateTreeAdmission` は `connectedTreeIdentity(treeId:)` を通る。受付から外す command の一覧は `commandAddressesATree` 1 つ (NEGOTIATE を含む)。
+  TREE_CONNECT は VALIDATE_NEGOTIATE_INFO の前に登録する
+  - 測った移し替えの規模 (この日、締めた本番にテストを当てた): 30 suite の 318 本が落ちた。`SMBSession(` は Tests に 309 か所
+  - 反証レビュー 1 周目 (opus) の P2: `SMBClientTreeSession.make` の `treeIdentity` を省くと `ensureTreeIdentity` で登録する → 必須にし、nil の枝 3 つを消した。
+    P3: 知らない TreeId の READ・WRITE が `connectionClosed` (再接続の引き金) や codec の error で返る → `treeUnavailable` にした (`reserveTransferCredit`・`validateFileIdAdmission`)
+  - 反証レビュー 2 周目 (opus) の P3: 暗号化の検査を登録より前に出すと、downgrade の検出 (VALIDATE_NEGOTIATE_INFO が transport を閉じる) を飛ばす → 順は前のまま
+    (検証 → 暗号化の検査)。暗号化の検査で落ちると TreeId が登録のまま残る。本番に map を列挙する読み手が無いので受け入れた (コメントに書いた)。
+    再提起するなら、残った登録を読む本番の経路を示すこと
+  - 1 周目の P3 (記録): lint の `no_direct_smb_session_init` は factory のファイル自身を外すので、factory の中で `unconnectedTreeIds` を書き忘れると
+    `.registerOnFirstUse` になる。止めるのは `testProductionSessionRefuses…` (`makeSession` を通す。`makeOneShotSession` も `makeSession` を通る)
+  - `reserveTransferCredit` の `treeUnavailable` はテストで守れない: READ・WRITE の呼び出し元は先に `validateFileIdAdmission` を通る。届くのは、begin と予約の間に tree が退役したときだけ
+- [ ] 対応方針 3 (transfer の state に受け付けたときの identity を持たせる): 未着手。この変更で、本番の対応表が替わるのは TREE_CONNECT の登録だけになった
+  (lookup の登録が消えた)。サーバが forget の後に同じ TreeId を返した場合に、古い tree の transfer が残りうるかは未確認
+- [x] 152 と同じ作業で入れる → 152 だけを入れ、153 は試して戻した (2026-12-10。下の「試したこと」)。152 の facade の登録の修正で、152 と重なったときの経路は閉じた。2026-12-11 に上の形で入れた
 
 ## 試したこと (2026-12-10。入れずに戻した)
 

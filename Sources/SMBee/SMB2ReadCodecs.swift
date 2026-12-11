@@ -1,5 +1,6 @@
 import Foundation
 enum SMB2Commands {
+    static let negotiate: UInt16 = 0
     static let sessionSetup: UInt16 = 1
     static let logoff: UInt16 = 2
     static let treeConnect: UInt16 = 3

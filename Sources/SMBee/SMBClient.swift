@@ -530,10 +530,13 @@ actor SMBSession {
     private let sessionTime: SMBSessionMonotonicTime
     private nonisolated let debugLogger: SMBSessionDebugLogger
     private nonisolated let warningHandler: SMBWarningHandler?
+    private let unconnectedTreeIds: SMBUnconnectedTreeIds
 
     /// - Parameter requestTimeout: Per-request response timeout started only after the
     ///   complete request has been sent. It is independent of transport socket timeouts;
     ///   `nil` preserves the existing unbounded response wait.
+    /// - Parameter unconnectedTreeIds: `.registerOnFirstUse` when omitted, for the tests that build a session and drive
+    ///   requests on a raw TreeId without TREE_CONNECT. `SMBClient.makeSession` passes `.refuse`.
     init(
         host: String,
         port: UInt16,
@@ -551,8 +554,10 @@ actor SMBSession {
         requestTimeoutSleeper: (@Sendable (Duration) async throws -> Void)? = nil,
         cleanupTimeoutSleeper: (@Sendable (Duration) async throws -> Void)? = nil,
         debugLogger: SMBSessionDebugLogger = .environment,
-        warningHandler: SMBWarningHandler? = nil
+        warningHandler: SMBWarningHandler? = nil,
+        unconnectedTreeIds: SMBUnconnectedTreeIds = .registerOnFirstUse
     ) {
+        self.unconnectedTreeIds = unconnectedTreeIds
         // A locked monotonic base-36 ID is short, non-secret, collision-free within a run, and reproducible.
         let diagnosticSessionId = Self.makeDiagnosticSessionId()
         self.sessionExecutor = SMBSessionExecutor(label: "SMBee.session.\(diagnosticSessionId)")
@@ -882,11 +887,14 @@ actor SMBSession {
         debugDump("TREE_CONNECT request", packet)
         let response = try await signedWireTransaction(packet: packet, responseLabel: "TREE_CONNECT response")
         let result = try SMB2TreeConnect.decodeResponse(response)
+        // Registered before VALIDATE_NEGOTIATE_INFO, which is sent on the new tree and is admitted only for a known TreeId
+        // (issue 153). The validation stays ahead of the encryption check: on a downgrade it closes the transport. When
+        // the encryption check throws, the TreeId stays registered; no production code reads the map to enumerate trees.
+        _ = registerTreeIdentity(treeId: result.treeId)
         try await validateNegotiateAfterTreeConnect(treeId: result.treeId, shareEncryptionRequired: result.encryptionRequired)
         if result.encryptionRequired, !security.hasEncryptionKey {
             throw SMBError.protocolError("TREE_CONNECT requires encryption but no SMB encryption key was negotiated")
         }
-        _ = registerTreeIdentity(treeId: result.treeId)
         return result.treeId
     }
 
@@ -1227,7 +1235,7 @@ actor SMBSession {
         guard let requestIdentity = makeRequestIdentity(generation: generation) else {
             throw SMBCodecError.invalidValue("SMB request sequence exhausted")
         }
-        let treeIdentity = retirementLedger.treeIdentityByTreeId[treeId] ?? ensureTreeIdentity(treeId: treeId)
+        let treeIdentity = connectedTreeIdentity(treeId: treeId)
         let maximumLength = UInt32(min(UInt64(negotiatedReadChunkSize()), length))
         let reservation = try await reserveVariableCredit(
             maximumPayloadLength: maximumLength,
@@ -1402,7 +1410,7 @@ actor SMBSession {
             guard let requestIdentity = makeRequestIdentity(generation: generation) else {
                 throw SMBCodecError.invalidValue("SMB request sequence exhausted")
             }
-            let treeIdentity = retirementLedger.treeIdentityByTreeId[treeId] ?? ensureTreeIdentity(treeId: treeId)
+            let treeIdentity = connectedTreeIdentity(treeId: treeId)
             let reservation = try await reserveVariableCredit(
                 maximumPayloadLength: UInt32(maximumLength),
                 command: SMB2Commands.write,
@@ -4980,6 +4988,16 @@ actor SMBSession {
         return registerTreeIdentity(treeId: treeId)
     }
 
+    /// The identity a request on `treeId` runs under, or nil when the TreeId is not a tree of this session.
+    private func connectedTreeIdentity(treeId: UInt32) -> SMBTreeIdentity? {
+        switch unconnectedTreeIds {
+        case .refuse:
+            retirementLedger.treeIdentityByTreeId[treeId]
+        case .registerOnFirstUse:
+            ensureTreeIdentity(treeId: treeId)
+        }
+    }
+
     func registerFacade(
         owner: SMBFacadeOwner,
         parent: SMBFacadeOwner? = nil
@@ -5478,12 +5496,18 @@ actor SMBSession {
     /// CLOSE attempt starts, no new handle operation may use that 16-byte identity until a
     /// successful CLOSE response resolves it. A failed or unknown identity stays retired.
     private func treeIdentityForRequest(treeId: UInt32, command: UInt16) -> SMBTreeIdentity? {
+        guard Self.commandAddressesATree(command) else { return nil }
+        return connectedTreeIdentity(treeId: treeId)
+    }
+
+    /// The commands whose TreeId names a connected tree. The others carry a TreeId of 0 or one the server ignores.
+    private static func commandAddressesATree(_ command: UInt16) -> Bool {
         switch command {
-        case SMB2Commands.sessionSetup, SMB2Commands.treeConnect,
+        case SMB2Commands.negotiate, SMB2Commands.sessionSetup, SMB2Commands.treeConnect,
              SMB2Commands.echo, SMB2Commands.logoff, SMB2Commands.cancel:
-            return nil
+            false
         default:
-            return retirementLedger.treeIdentityByTreeId[treeId] ?? ensureTreeIdentity(treeId: treeId)
+            true
         }
     }
 
@@ -5528,14 +5552,10 @@ actor SMBSession {
         cleanupTreeIdentity: SMBTreeIdentity?,
         typedTransferRefusal: Bool = false
     ) throws {
-        switch command {
-        case SMB2Commands.sessionSetup, SMB2Commands.treeConnect,
-             SMB2Commands.echo, SMB2Commands.logoff, SMB2Commands.cancel:
-            return
-        default:
-            break
+        guard Self.commandAddressesATree(command) else { return }
+        guard let currentIdentity = connectedTreeIdentity(treeId: treeId) else {
+            throw SMBError.treeUnavailable(treeId: treeId, operation: operation)
         }
-        let currentIdentity = retirementLedger.treeIdentityByTreeId[treeId]
         if let cleanupTreeIdentity {
             guard cleanupTreeIdentity.treeId == treeId,
                   currentIdentity == cleanupTreeIdentity,
@@ -5546,7 +5566,7 @@ actor SMBSession {
             }
             return
         }
-        if let currentIdentity, case .some = retirementLedger.treeLifecycle[currentIdentity] {
+        if case .some = retirementLedger.treeLifecycle[currentIdentity] {
             let callerError = SMBError.treeUnavailable(treeId: treeId, operation: operation)
             if typedTransferRefusal {
                 throw SMBTransferAdmissionRefusal(
@@ -5615,9 +5635,8 @@ actor SMBSession {
         guard fileId.count == 16 else {
             throw SMBCodecError.invalidValue("SMB FileId must be 16 bytes")
         }
-        let treeIdentity = retirementLedger.treeIdentityByTreeId[treeId] ?? ensureTreeIdentity(treeId: treeId)
-        guard let treeIdentity else {
-            throw SMBCodecError.invalidValue("SMB FileId has no Tree identity")
+        guard let treeIdentity = connectedTreeIdentity(treeId: treeId) else {
+            throw SMBError.treeUnavailable(treeId: treeId, operation: command == SMB2Commands.read ? "READ" : "WRITE")
         }
         if let cleanupFileId {
             guard command == SMB2Commands.close, fileId == cleanupFileId else {
@@ -7977,11 +7996,13 @@ actor SMBSession {
         generation: UInt64,
         requestIdentity: SMBRequestIdentity
     ) async throws -> SMBTransferCreditPreparation {
-        guard isGenerationActive(generation),
-              let treeIdentity = retirementLedger.treeIdentityByTreeId[treeId] ?? ensureTreeIdentity(treeId: treeId) else {
+        guard isGenerationActive(generation) else {
             throw wireFailure ?? SMBTransportError.connectionClosed
         }
         let operation = command == SMB2Commands.read ? "READ" : "WRITE"
+        guard let treeIdentity = connectedTreeIdentity(treeId: treeId) else {
+            throw SMBError.treeUnavailable(treeId: treeId, operation: operation)
+        }
         try validateTreeAdmission(
             treeId: treeId,
             command: command,
@@ -8417,7 +8438,7 @@ extension SMBSession {
                 return .slot(nil)
             }
             let treeId = readState?.treeId ?? writeState?.treeId ?? 0
-            guard let treeIdentity = retirementLedger.treeIdentityByTreeId[treeId] ?? ensureTreeIdentity(treeId: treeId) else {
+            guard let treeIdentity = connectedTreeIdentity(treeId: treeId) else {
                 _ = window.revokePreparing(slotIndex: slotIndex, at: nil)
                 return .slot(nil)
             }

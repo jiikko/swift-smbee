@@ -25,7 +25,8 @@ extension SMBClient {
             sessionTime: sessionTime,
             requestTimeoutSleeper: requestTimeoutSleeper,
             debugLogger: debugLogger,
-            warningHandler: warningHandler
+            warningHandler: warningHandler,
+            unconnectedTreeIds: .refuse
         )
     }
 
@@ -52,6 +53,14 @@ extension SMBClient {
             warningHandler: resolvedWarningHandler(nil)
         )
     }
+}
+
+/// What a session does with a request on a TreeId that no TREE_CONNECT of it registered.
+enum SMBUnconnectedTreeIds: Sendable {
+    /// Refuse it with `treeUnavailable`: the tree was disconnected and forgotten, or was never connected (issue 153).
+    case refuse
+    /// Register the TreeId on first use, standing in for TREE_CONNECT.
+    case registerOnFirstUse
 }
 
 /// Lets a test advance the clock of a one-shot session past `defaultRequestTimeout` without waiting for it.

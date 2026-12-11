@@ -219,6 +219,21 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertNotEqual(typed, SMBRecursiveFailure(path: "root", message: typed.message))
     }
 
+    /// `underlying` keeps the error of any type; `==` compares path, message and the SMB error only (issue 190).
+    func testRecursiveFailureKeepsTheUnderlyingErrorOutsideEquality() throws {
+        let timedOut = SMBRecursiveFailure(path: "a", error: SMBTransportError.timedOut)
+        XCTAssertNil(timedOut.error)
+        XCTAssertEqual(timedOut.underlying as? SMBTransportError, .timedOut)
+        XCTAssertNil(SMBRecursiveFailure(path: "a", message: "timedOut").underlying)
+        XCTAssertEqual(timedOut, SMBRecursiveFailure(path: "a", message: "timedOut"))
+        XCTAssertNotEqual(timedOut, SMBRecursiveFailure(path: "b", error: SMBTransportError.timedOut))
+        XCTAssertNotEqual(timedOut, SMBRecursiveFailure(path: "a", message: "other"))
+        XCTAssertNotEqual(
+            SMBRecursiveFailure(path: "a", error: SMBError.accessDenied(status: 0, operation: "WRITE")),
+            SMBRecursiveFailure(path: "a", error: SMBError.notFound(status: 0, operation: "WRITE"))
+        )
+    }
+
     func testProbeRetriesConnectionLossOnceAndSucceedsWithNewTransport() async throws {
         let first = FailingReceiveTransport(failure: SMBTransportError.connectionClosed)
         let second = InMemoryTransport(inbound: try framed([SMBTestWire.negotiateResponse(messageId: 0)]))

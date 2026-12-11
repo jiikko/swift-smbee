@@ -5,17 +5,26 @@ public struct SMBRecursiveFailure: Equatable, Sendable {
     public let message: String
     /// The originating SMB failure, when available. Message-only and non-SMB failures retain nil.
     public let error: SMBError?
+    /// The error the item failed with, of any type (`SMBTransportError.timedOut` for an item that ran out of its
+    /// per-item time limit, for example). Nil for a failure made with `init(path:message:)`. `==` does not compare it.
+    public let underlying: (any Error)?
 
     public init(path: String, message: String) {
         self.path = path
         self.message = message
         self.error = nil
+        self.underlying = nil
     }
 
     public init(path: String, error: any Error) {
         self.path = path
         self.message = String(describing: error)
         self.error = error as? SMBError
+        self.underlying = error
+    }
+
+    public static func == (lhs: SMBRecursiveFailure, rhs: SMBRecursiveFailure) -> Bool {
+        lhs.path == rhs.path && lhs.message == rhs.message && lhs.error == rhs.error
     }
 }
 

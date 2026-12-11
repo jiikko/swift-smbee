@@ -19,8 +19,11 @@ connection, a request timeout or a share the server dropped is thrown at once as
 `uploadDirectory` connect again for each file and record such a failure against that file.
 Each ``SMBRecursiveFailure`` retains its path and diagnostic message; its `error` is the
 originating `SMBError`, or `nil` for non-SMB errors and values constructed with the
-message-only initializer. Equality includes the typed error, so a typed failure and a
-message-only failure need not compare equal even when their path and message match.
+message-only initializer. Its `underlying` is the error the item failed with, of any type
+(`SMBTransportError.timedOut` for an item that ran out of `perFileTimeout`, for example), and `nil`
+for the message-only initializer. Equality includes the typed `error` but not `underlying`, so a typed
+failure and a message-only failure need not compare equal even when their path and message match,
+while two failures that differ only in `underlying` do.
 Aggregated failures do not imply that no work completed; callers must also account for
 successful actions before deciding how to present a failure or whether to retry.
 

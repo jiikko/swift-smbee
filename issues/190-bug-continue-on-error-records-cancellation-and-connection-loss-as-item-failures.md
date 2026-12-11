@@ -100,7 +100,20 @@
     `recursiveOperationIncomplete` に 2 件。変異: `runRecursiveItem` の変換を外す → 赤 / session の copy で `runRecursiveItem` を素の `run` に戻す → このテストだけが赤
   - テストの道具: `SMBValidateNegotiateScriptTransport` に `answersCancelOfUnansweredRequests` を足した (応答しない要求に CANCEL が来たら、サーバと同じく
     STATUS_CANCELLED を返す)。無いと、取り消した CREATE の応答を待って止まる
-- [ ] `SMBRecursiveFailure.error` (対応方針の 3 つ目) は未決のまま。記録に入る `SMBTransportError` (`perFileTimeout` の `.timedOut`) の `error` は nil のまま
+- [x] `SMBRecursiveFailure.error` (対応方針の 3 つ目): ユーザー許可 (2026-12-06) によりレビューの上で推奨を採った (2026-12-11)。
+  commit「feat(recursive): SMBRecursiveFailure に元の error を underlying として残す (issue 190)」
+  - `error: SMBError?` と `message` はそのまま。`public let underlying: (any Error)?` を足した (`init(path:error:)` が入れ、`init(path:message:)` は nil)。
+    `==` は手で書き、今までどおり `path`・`message`・`error` だけを比べる (`any Error` は比べられない)
+  - smbcli の `recursiveOperationIncomplete` の行は、`SMBTransportError`・`SMBCodecError` の項目に、その error の説明文を出す (前は `timedOut` のような case の写し)。
+    ローカルのファイルの error などは今どおり `message` を出す (Foundation の error の説明文は Darwin と Linux で変わりうる)。exit code と JSON の category は変わらない
+  - 採らなかった案 (反証レビューで比べた): 種類ごとの欄 (`transportError` など。codec・ローカルの error に種類ごとの欄が要る)、公開の分類の enum (package の
+    `SMBFailureKind` を公開の約束にする。重い)、何もしない (191 の後、one-shot のファイルごとの `connectFailed` が case の写しで出る)
+  - 反証レビュー (opus、1 周): P1 なし。P2 3 件を条件として入れた: `==` が `underlying` を比べないことを doc とテストで固定、`==` の欄を固定するテスト、
+    smbcli の行のテスト (transport・codec・ローカル)。P3: `underlying` の名前は `SMBError.cleanupFailed(underlying: String)` と型が違う (`SMBCLIFileFailure.underlying` とは同じ型)。
+    `message` は 222 の決定どおり変えない
+  - テスト: `testRecursiveFailureKeepsTheUnderlyingErrorOutsideEquality`・`testRecursiveFailureLinesUseTheSentenceOfSMBeeErrors`。変異: `==` から message を外す → 赤 /
+    smbcli を前の行の出し方に戻す → 赤 / `underlying` を入れない → 2 本とも赤
+  - docs: api-stability の Breaking changes、ErrorsAndCancellation.md
 
 ## 判断 (2026-12-06)
 

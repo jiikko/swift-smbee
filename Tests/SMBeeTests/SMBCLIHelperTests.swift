@@ -435,6 +435,27 @@ final class SMBCLIHelperTests: SMBeeTestCase {
         )
     }
 
+    /// A failure that is not an `SMBError` prints the sentence of SMBee's own errors; another error keeps its message,
+    /// whose text does not depend on the platform (issue 190).
+    func testRecursiveFailureLinesUseTheSentenceOfSMBeeErrors() throws {
+        struct LocalFailure: Error {}
+        let refused = SMBTransportError.connectFailed(SMBConnectFailure(reason: .refused, attempts: [], detail: nil))
+        let codec = SMBCodecError.invalidValue("bad name")
+        let incomplete = SMBError.recursiveOperationIncomplete(failures: [
+            SMBRecursiveFailure(path: "a", error: SMBTransportError.timedOut),
+            SMBRecursiveFailure(path: "b", error: refused),
+            SMBRecursiveFailure(path: "c", error: codec),
+            SMBRecursiveFailure(path: "d", error: LocalFailure())
+        ])
+        let sentences = try ([SMBTransportError.timedOut, refused, codec] as [any LocalizedError]).map { try XCTUnwrap($0.errorDescription) }
+        XCTAssertEqual(
+            cliErrorText(incomplete),
+            "Error: recursive operation incomplete\na: \(sentences[0])\nb: \(sentences[1])\nc: \(sentences[2])\n" +
+                "d: \(String(describing: LocalFailure()))\n"
+        )
+        XCTAssertNotEqual(sentences[0], String(describing: SMBTransportError.timedOut))
+    }
+
     /// A path a server chose cannot add a line of its own to the error text; the JSON error keeps the path as it is
     /// (issue 167).
     func testAServerChosenPathInAnErrorStaysOnItsLine() throws {

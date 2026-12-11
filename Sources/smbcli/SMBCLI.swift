@@ -104,6 +104,18 @@ func cliErrorMessage(_ error: Error) -> String {
     cliErrorLines(error).joined(separator: "\n")
 }
 
+/// SMBee's own errors print their sentence. A local file error keeps `message`: its description is not the same on
+/// Darwin and Linux (issue 190).
+private func cliFailureLines(_ failure: SMBRecursiveFailure) -> [String] {
+    if let error = failure.error {
+        return cliErrorLines(error)
+    }
+    if let underlying = failure.underlying, underlying is SMBTransportError || underlying is SMBCodecError {
+        return cliErrorLines(underlying)
+    }
+    return [failure.message]
+}
+
 /// The lines of the message as the message structures them; a line can itself hold a line break a server chose.
 private func cliErrorLines(_ error: Error) -> [String] {
     if let failure = error as? SMBCLIFileFailure {
@@ -113,7 +125,7 @@ private func cliErrorLines(_ error: Error) -> [String] {
         // One line per path, in the text and in the JSON `error` (the library's description gives only the count).
         // `message` is `String(describing:)` of the error, which stays the case dump (issue 222).
         let lines = failures.flatMap { failure in
-            prefixingFirstLine(failure.error.map(cliErrorLines) ?? [failure.message], with: "\(failure.path): ")
+            prefixingFirstLine(cliFailureLines(failure), with: "\(failure.path): ")
         }
         return ["recursive operation incomplete"] + lines
     }

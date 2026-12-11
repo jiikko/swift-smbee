@@ -1,7 +1,7 @@
 # 195 chore: error-handling 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [187](done/187-design-library-has-no-always-on-warn-sink-for-swallowed-failures.md), [188](done/188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [189](done/189-bug-watch-auto-reconnect-has-no-backoff-and-retries-non-connection-errors.md), [190](done/190-bug-continue-on-error-records-cancellation-and-connection-loss-as-item-failures.md), [191](done/191-bug-connect-failures-retried-as-connection-loss-and-cause-discarded.md), [192](done/192-design-overwrite-upload-truncates-destination-before-transfer-succeeds.md), [193](193-docs-cleanup-failed-file-resource-documented-but-never-thrown.md), [194](done/194-bug-mput-recursive-local-walk-skips-unreadable-directories-silently.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [173](done/173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md), [174](done/174-chore-resource-leaks-audit-low-findings-and-rejections.md), [181](done/181-chore-broken-code-audit-low-findings-and-rejections.md)
+関連: [187](done/187-design-library-has-no-always-on-warn-sink-for-swallowed-failures.md), [188](done/188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [189](done/189-bug-watch-auto-reconnect-has-no-backoff-and-retries-non-connection-errors.md), [190](done/190-bug-continue-on-error-records-cancellation-and-connection-loss-as-item-failures.md), [191](done/191-bug-connect-failures-retried-as-connection-loss-and-cause-discarded.md), [192](done/192-design-overwrite-upload-truncates-destination-before-transfer-succeeds.md), [193](done/193-docs-cleanup-failed-file-resource-documented-but-never-thrown.md), [194](done/194-bug-mput-recursive-local-walk-skips-unreadable-directories-silently.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [173](done/173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md), [174](done/174-chore-resource-leaks-audit-low-findings-and-rejections.md), [181](done/181-chore-broken-code-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -24,7 +24,7 @@ watch の再接続に待ちが無い (189) / 上書きの upload が途中の失
 | medium-5: continueOnError が取り消しと接続の断を記録する / medium-6: `SMBRecursiveFailure.error` が型を落とす | 190 |
 | medium-7: 接続前の失敗を再試行して原因を落とす / medium-8: `connectBlocking` が理由を捨てる | 191 |
 | medium-9: 上書きの upload が元の内容を失う | 192 |
-| medium-10: `cleanupFailed(.file)` を作るコードが無い | 193 |
+| medium-10: `cleanupFailed(.file)` を作るコードが無い | 193 (193 で解消: `.file` は 209 から投げる。`.session` を deprecated にし、文書を投げる所に合わせた) |
 | medium-11: `mput -r` の走査が読めない directory を飛ばす | 194 |
 | low-6・10・12 (warn に出すだけのもの) | 187 の一覧 |
 | low-1〜5・7〜9・11 | 下の記録 1〜9 |

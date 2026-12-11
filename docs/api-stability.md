@@ -106,7 +106,8 @@ duration. Work already appended to a resume destination is not rolled back.
 - `SMBError` represents mapped SMB status, recursive-operation, and session-level errors.
 - `SMBError.treeUnavailable(treeId:operation:)` identifies a closing or retired scoped Tree.
   `SMBError.cleanupFailed(resource:underlying:)` identifies a cleanup failure and its
-  resource; neither case is an automatic reconnect/retry signal.
+  resource (`.tree` from `withTree`, `.file` from `withFileLock`'s UNLOCK; a failed CLOSE of a
+  file handle is not reported this way); neither case is an automatic reconnect/retry signal.
 - `SMBTransportError` represents connection failures and operation deadline expiry.
 - `SMBCodecError` represents invalid arguments, malformed/truncated wire data, and local
   consistency checks. It is public so consumers can catch every documented error family.
@@ -177,10 +178,11 @@ The table below lists every deprecated name; the first came with issue 226. A re
 a deprecated overload that forwards to the new one, until 1.0. The old overload has no default for the renamed
 argument, so a call that omits it resolves to the new overload; a reference to the method as a function value can
 become ambiguous (see "Not currently guaranteed"). There are no release tags yet, so "Since" names the issue that made
-the rename.
+the rename. A deprecated name with no replacement stays until 1.0 so that code naming it keeps compiling.
 
 | Deprecated | Replacement | Since |
 | --- | --- | --- |
+| `SMBCleanupFailureResource.session` | None: SMBee never throws it. Drop the `case` from a `switch` | issue 193 |
 | `rename(..., replaceIfExists:)` on `SMBee`, `SMBClient`, and `SMBClientSession` | `rename(..., overwrite:)` (same meaning) | issue 226 |
 
 ## Breaking changes

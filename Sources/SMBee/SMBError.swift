@@ -2,6 +2,8 @@
 public enum SMBCleanupFailureResource: Equatable, Sendable {
     case file(treeId: UInt32, fileId: [UInt8])
     case tree(treeId: UInt32)
+    // Kept for source compatibility until 1.0 (issue 193): a consumer's exhaustive switch may list it.
+    @available(*, deprecated, message: "SMBee never reports a session cleanup failure; only .file and .tree are thrown.")
     case session
 }
 

@@ -37,9 +37,14 @@ operation task to finish and may return later than the configured duration.
 `SMBError.treeUnavailable(treeId:operation:)` means that one scoped Tree is closing or
 retired and refused the request locally. It does not indicate a session failure and is
 not an automatic reconnect or retry signal. `SMBError.cleanupFailed(resource:underlying:)`
-reports a failed File or Tree cleanup with its resource and originating failure. A
-successful `withTree` body throws this cleanup error if disconnecting its temporary Tree
-fails; if both the body and cleanup fail, the body error is preserved. An enclosing
+is thrown only after a body returned, in two places: `withTree` throws it with `.tree` when
+its temporary Tree was not disconnected (the TREE_DISCONNECT failed, was not sent, or was
+still running), and `withFileLock` throws it with `.file` when the UNLOCK failed. If the
+body throws, its error is preserved and the cleanup failure is only a warning. A failed
+CLOSE of a file handle never throws this error: the operations that must know the CLOSE
+went through (`makeDirectory`, `delete`, and the reparse-point deletes of a recursive
+delete) throw the CLOSE's own error, and every other CLOSE is best effort and may report
+the warning `cleanup_close_failed`. An enclosing
 operation deadline or caller cancellation takes precedence over a saved body error.
 
 File and scoped Tree cleanup use a five-second soft deadline and a finite hard deadline

@@ -47,6 +47,7 @@ obaket `issues/462-perf-video-range-window-prefetch.md`（C の consumer 側前�
 - **小さい READ のコストは未実測**: `docs/performance-resource-baseline.md` の「2026-10-09」節は、container の Samba に RTT を足して（0 / 5 / 20 ms）
   1 MiB と 64 MiB の転送を測ったもの。CREATE / CLOSE の往復が支配する小さい prefix read の件数比例のコストは入っていない。
   localhost の実測（2026-08-01 追記、1 件あたり約 1.5 ms）からの見積もりのまま（30〜60 件で 50〜90 ms）。下の「B に見合うかを決める計測」を先にやる
+  → 2026-12-12 に測った (進捗の run 48822930023)。1 件あたり「追加 RTT × 3 + 定数」で、60 件は RTT 5 ms で約 1 s、20 ms で約 3.7 s
 - **規模が大きい**: 送信の中核（複数の MID の確定・chain 全体の credit charge・要求ごとの署名・暗号化時に chain を 1 つの transform で包む・
   related の要求での FileId の引き継ぎ）と、部分失敗（CREATE 成功・READ 失敗で handle が残る）の後始末が要る。後始末は issue 106 の
   canonical な record・退役・FileId の利用の待ち（M3）とつながるので、M3 / M4 と同じ規模のレビューが要る見込み。
@@ -55,7 +56,7 @@ obaket `issues/462-perf-video-range-window-prefetch.md`（C の consumer 側前�
 - **再開の trigger**: (1) obaket からサムネイル / 動画 window の遅延の報告が来る、または (2) 下の計測で、CREATE / CLOSE の往復が
   支配的で B による削減が consumer の体感に届く大きさだと数字で示せたとき
 
-### B に見合うかを決める計測（道具は 2026-12-12 に用意した。CI の run は下の進捗）
+### B に見合うかを決める計測（2026-12-12 に CI で測った。結果は下の進捗）
 
 既存の `network-performance-study`（`.github/workflows/network-performance-study.yml`、`bin/ci/network-performance-study-run`）は
 MiB 単位のファイル全体の転送しか測れない（`sizes_mib`）。小さい READ を測るには実験を足す必要がある:

@@ -770,6 +770,7 @@ extension SMBSession {
         return try SMB2ReparsePoint.decode(response.output)
     }
 
+    /// Only `installSymbolicLinkReparsePointForTesting` reaches this (the E2E fixture; issue 186 記録 5).
     func setSymbolicLinkReparsePoint(treeId: UInt32, fileId: [UInt8], target: String) async throws {
         _ = try await ioctl(
             treeId: treeId,

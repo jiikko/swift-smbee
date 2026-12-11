@@ -54,6 +54,9 @@
    呼ぶのは `SMBReparsePointE2ETests` の fixture 作りと codec のテストだけで、公開の API にも smbcli にも入口が無い。実害は無い。
    「テストの target へ移す」案は、wire の手順の写しをテストの側にもう 1 つ作るので採らない。条件: symlink の作成を公開する予定があるかをユーザーに聞いてから決める。
    公開しないなら、fixture を Samba の側 (container の初期化) で作る形に替えて消すか、宣言の直上に「E2E の fixture 専用」と書いて残す
+   → 2026-12-11: ユーザー決定「symlink の作成は今のところしなくていい」(公開しない)。宣言の直上に「E2E の fixture 専用」と書いて残した
+   (`installSymbolicLinkReparsePointForTesting`・`setSymbolicLinkReparsePoint`)。Samba の側で作る案は採らない: ディスク上の symlink は、Samba 4.22 が POSIX 拡張を使わない
+   SMB2 の client には reparse point として見せず辿る見込みで (未実測)、テストが見る tag・substitute name・flags を確かめられなくなる。xattr を host で直接書く形は Samba の内部の形に依存する
 6. **`SMBTransferRetirement.kind` / `SMBTransferRetirementKind` (`SMBTransferWindow.swift`) を Sources の中で読む箇所が無い**。`beginNextRetirement` が direction から入れるだけで、
    テストの 3 つの assert は同じ関数が direction から導いた値を見ている。退役の種類が検査されていると読める。条件: 121 か transfer window を触るときに、`kind` と enum を消し、
    assert を window の phase を見る形に替える
@@ -102,4 +105,4 @@
     `SMBWireDiagnosticsTests` の 1 本の中の「`reset` が待ちの数の観測者を外す」部分。失ったカバレッジは本番から呼ばれない `reset` の分だけで、`failAllWaiters` と取り消しで観測者が外れる部分は残した
   - 確かめたこと: Linux で `SMBCreditWindowTests`・`SMBWireDiagnosticsTests`・`SMBCryptoPrimitiveTests` の 63 本が通った。macOS の `swift build` と `make lint` も通った。
     製品の target だけの analyze (unused_declaration) では、触ったファイルに新しく未使用になった宣言は出なかった (出たのはテストから参照される宣言と、前からあるものだけ)
-- 残り: 記録 3・6・7・8 は 121 (進行中) で `SMBOperationLifecycle` と `SMBSessionCrypto` を触るときに行う。記録 5 は symlink の作成を公開するかのユーザー判断、記録 11 は誤検出の量と CI の時間の実測が要る
+- 残り: 記録 3・6・7・8 は 121 (進行中) で `SMBOperationLifecycle` と `SMBSessionCrypto` を触るときに行う。記録 11 は誤検出の量と CI の時間の実測が要る

@@ -113,6 +113,9 @@ public actor SMBClientSession {
         facadeOwner
     }
 
+    /// Builds the symlink fixture of `SMBReparsePointE2ETests`. Creating symlinks is not public API (user decision
+    /// 2026-12-11, issue 186 記録 5). A symlink placed on the Samba host's disk is not expected to substitute: Samba 4.22 is
+    /// expected (unmeasured) to follow it for non-POSIX SMB2 clients instead of reporting IO_REPARSE_TAG_SYMLINK. Re-evaluate if symlink creation becomes public.
     func installSymbolicLinkReparsePointForTesting(path: String, target: String) async throws {
         try ensureOpen()
         try await withOpenedHandle(on: session, treeId: treeId, request: .setReparsePoint(path: path)) { opened in

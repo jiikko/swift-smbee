@@ -1396,16 +1396,13 @@ actor SMBSession {
         onProgress: (@Sendable (Int) -> Void)? = nil
     ) async throws {
         var cursor = 0
-        while cursor < data.count {
+        while let range = try SMBChunkedTransfer.nextWriteRange(cursor: cursor, dataCount: data.count, chunkSize: negotiatedWriteChunkSize()) {
             try Task.checkCancellation()
             guard let generation = readerLifecycle.activeGeneration else {
                 throw wireFailure ?? SMBTransportError.connectionClosed
             }
             let treeIdentity = try validateTransferFileAdmission(command: SMB2Commands.write, treeId: treeId, fileId: fileId)
-            let maximumLength = min(data.count - cursor, negotiatedWriteChunkSize())
-            guard maximumLength > 0 else {
-                throw SMBCodecError.invalidValue("SMB negotiated write size is zero")
-            }
+            let maximumLength = range.count
             guard let requestIdentity = makeRequestIdentity(generation: generation) else {
                 throw SMBCodecError.invalidValue("SMB request sequence exhausted")
             }

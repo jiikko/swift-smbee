@@ -1,7 +1,7 @@
 # 151 chore: leaky-abstraction 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [148](done/148-bug-nwconnection-transport-errors-bypass-connection-loss-classification.md), [149](done/149-bug-linux-replace-item-backup-name-is-fixed-literal.md), [150](150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md), [127](done/127-refactor-default-transport-factory-copied-28-places.md), [136](136-chore-responsibility-audit-low-findings-and-rejections.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md)
+関連: [148](done/148-bug-nwconnection-transport-errors-bypass-connection-loss-classification.md), [149](done/149-bug-linux-replace-item-backup-name-is-fixed-literal.md), [150](waiting/150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md), [127](done/127-refactor-default-transport-factory-copied-28-places.md), [136](136-chore-responsibility-audit-low-findings-and-rejections.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md)
 
 ## 概要
 

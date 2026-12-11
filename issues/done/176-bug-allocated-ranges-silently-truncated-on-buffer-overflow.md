@@ -1,7 +1,7 @@
 # 176 bug: allocatedRanges が STATUS_BUFFER_OVERFLOW で一覧を知らせずに切る
 
 起票日: 2026-12-05
-関連: [177](177-bug-allocated-ranges-query-opens-file-with-write-access.md), [150](../150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md), [181](181-chore-broken-code-audit-low-findings-and-rejections.md)
+関連: [177](177-bug-allocated-ranges-query-opens-file-with-write-access.md), [150](../waiting/150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md), [181](181-chore-broken-code-audit-low-findings-and-rejections.md)
 
 ## 概要
 

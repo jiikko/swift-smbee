@@ -83,19 +83,20 @@ fi
 
 # analyze するファイル。.swiftlint.yml の included の dir の .swift を全部挙げ、大きさの降順 (同じ大きさは名前順) に組へ配る。
 # パスは絶対パスで渡す (相対パスは compiler log の引数と照合されず、0 ファイルを見て緑になる。2026-12-12 に手元で確かめた)。
+config="${SMBEE_SWIFTLINT_CONFIG:-.swiftlint.yml}"
 included=$(awk '
   /^included:/ { inside = 1; next }
   inside && /^  - / { sub(/^  - /, ""); sub(/[[:space:]]*(#.*)?$/, ""); print; next }
   inside { exit }
-' "${SMBEE_SWIFTLINT_CONFIG:-.swiftlint.yml}")
+' "$config")
 if [ -z "$included" ]; then
-  echo "lint-analyze: no included in .swiftlint.yml" >&2
+  echo "lint-analyze: no included in $config" >&2
   exit 1
 fi
 # 明示したパスには設定の excluded が効かない (--force-exclude を付けない限り)。この一覧は excluded を読まないので、足されたら止める。
 # excluded を使うなら、ここでパターンを一覧に当ててから外す。
-if grep -q '^excluded:' "${SMBEE_SWIFTLINT_CONFIG:-.swiftlint.yml}"; then
-  echo "lint-analyze: top-level excluded in .swiftlint.yml is not applied to the file list; apply it here first" >&2
+if grep -q '^excluded:' "$config"; then
+  echo "lint-analyze: top-level excluded in $config is not applied to the file list; apply it here first" >&2
   exit 1
 fi
 files=()

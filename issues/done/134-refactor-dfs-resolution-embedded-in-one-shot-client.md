@@ -1,7 +1,7 @@
 # 134 refactor: DFS の解決の配線 (loop・maxHops・fallback・cache を使うか) が SMBClient の private static に埋まり、unit で試せない
 
 起票日: 2026-12-04
-関連: [131-chore-design-audit-low-findings-and-rejections.md](../131-chore-design-audit-low-findings-and-rejections.md) (L8)
+関連: [131-chore-design-audit-low-findings-and-rejections.md](131-chore-design-audit-low-findings-and-rejections.md) (L8)
 
 ## 概要
 

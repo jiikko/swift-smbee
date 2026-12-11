@@ -1,7 +1,7 @@
 # 147 chore: polymorphism 監査 (2026-12-05) の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [121](121-refactor-smbsession-state-collaborators.md), [130](done/130-design-cli-only-types-in-library-public-api.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [136](136-chore-responsibility-audit-low-findings-and-rejections.md), [131](131-chore-design-audit-low-findings-and-rejections.md)
+関連: [121](121-refactor-smbsession-state-collaborators.md), [130](done/130-design-cli-only-types-in-library-public-api.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [136](136-chore-responsibility-audit-low-findings-and-rejections.md), [131](done/131-chore-design-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -84,3 +84,4 @@ D2 (届かない arm) と D3 (種別の表の書き漏れ) の発見は 0 件だ
     `SMBDfsReferralCache.Key` の anonymous の枝を外す変異で red (Linux)
   - `verifyLocalRemoteHash` の写し: 解消済みだった。`remoteHashForVerify` は今の Sources と Tests に無く (`grep` で 0 件)、smbcli の `verifyLocalRemoteHash` は
     リモートのハッシュを `RemoteVerifyReader.sha256Hex` (中身は `SMBTransferVerification.remoteSHA256Hex`) から取る。写しは残っていない
+- 2026-12-11: 131 は done (L1〜L9 は決着。L8 の残り (DFS の cache のリセットと注入の口・向き先の allowlist) は利用者の需要が出たときに新しい issue で扱う)。この issue への影響は無い

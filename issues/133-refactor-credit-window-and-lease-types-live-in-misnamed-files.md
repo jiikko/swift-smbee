@@ -1,7 +1,7 @@
 # 133 refactor: credit window と lease の型が、名前の合わないファイルに同居している
 
 起票日: 2026-12-04
-関連: [131-chore-design-audit-low-findings-and-rejections.md](131-chore-design-audit-low-findings-and-rejections.md) (L7), [121-refactor-smbsession-state-collaborators.md](121-refactor-smbsession-state-collaborators.md)
+関連: [131-chore-design-audit-low-findings-and-rejections.md](done/131-chore-design-audit-low-findings-and-rejections.md) (L7), [121-refactor-smbsession-state-collaborators.md](121-refactor-smbsession-state-collaborators.md)
 
 ## 概要
 
@@ -58,3 +58,4 @@
 - [ ] credit window を `SMB2CreditWindow.swift` へ移す (credit window の挙動を変えるとき)
 - [x] `SMBUnsentRequestRecord.swift` の名前を中身に合わせる (上の「135 から足したもの」)。2026-12-11 に `SMBRequestRecord.swift` へ改名した (中身は変えていない。
   ファイル名を名指しするコード・設定・テストは `git grep` で 0 件。Linux の全体は 1263 本・0 failures)
+- 2026-12-11: 131 は done (L1〜L9 は決着。L8 の残り (DFS の cache のリセットと注入の口・向き先の allowlist) は利用者の需要が出たときに新しい issue で扱う)。この issue への影響は無い

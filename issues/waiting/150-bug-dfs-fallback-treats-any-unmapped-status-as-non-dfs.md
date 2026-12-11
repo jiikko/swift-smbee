@@ -7,7 +7,7 @@
 > **それが来たとき分かること**: そのサーバが「DFS ではない」を何の status で答えるか。分かったら、`SMBDfsResolver.nonDFSStatuses` の集合を
 > 名前を挙げた一覧にし (対応方針 3 の残り)、`STATUS_BUFFER_OVERFLOW` を大きい buffer で取り直すかを決める。64 KiB を超える referral の一覧を、
 > E2E の namespace で作れたときも再開する。
-関連: [134](../done/134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [131](../131-chore-design-audit-low-findings-and-rejections.md), [151](../151-chore-leaky-abstraction-audit-low-findings-and-rejections.md)
+関連: [134](../done/134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [131](../done/131-chore-design-audit-low-findings-and-rejections.md), [151](../151-chore-leaky-abstraction-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -89,3 +89,4 @@ referral の一覧が 64 KiB を超える namespace は、知らせずに「DFS 
 
 - TREE_CONNECT の応答の `capabilities` と `SMBTreeConnectConstants.shareCapDFS` は decode・宣言されているが、本番は読んでいない。直し方を決めるときに、
   share の `SHARE_CAP_DFS` を見て referral を試すかを決める形を候補に入れる。詳細は [186](../186-chore-dead-code-audit-low-findings-and-rejections.md) の記録 4
+- 2026-12-11: 131 は done (L1〜L9 は決着。L8 の残り (DFS の cache のリセットと注入の口・向き先の allowlist) は利用者の需要が出たときに新しい issue で扱う)。この issue への影響は無い

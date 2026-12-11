@@ -1,7 +1,7 @@
 # 144 refactor: SMB の名前 1 要素の妥当性の規則が複数の場所にあり、条件が違う
 
 起票日: 2026-12-05
-関連: [131](../131-chore-design-audit-low-findings-and-rejections.md) (L1), [137](137-bug-smbcli-mget-recursive-writes-smb-relative-path-as-one-local-filename.md), [146](../146-chore-duplication-audit-low-findings-and-rejections.md)
+関連: [131](131-chore-design-audit-low-findings-and-rejections.md) (L1), [137](137-bug-smbcli-mget-recursive-writes-smb-relative-path-as-one-local-filename.md), [146](../146-chore-duplication-audit-low-findings-and-rejections.md)
 
 ## 概要
 

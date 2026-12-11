@@ -1,7 +1,7 @@
 # 131 chore: design 監査 (2026-12-04) の low の発見と、外した候補の記録
 
 起票日: 2026-12-04
-関連: [123](done/123-bug-one-shot-list-retry-duplicates-entries.md), [124](done/124-bug-one-shot-api-has-no-request-timeout.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [126](done/126-perf-library-recursive-transfer-reconnects-per-file.md), [127](done/127-refactor-default-transport-factory-copied-28-places.md), [128](done/128-api-operation-timeout-missing-on-smbclient-upload-copy-delete.md), [129](129-bug-smbcli-mget-recursive-bypasses-library-guards.md), [130](done/130-design-cli-only-types-in-library-public-api.md), [121](121-refactor-smbsession-state-collaborators.md)
+関連: [123](123-bug-one-shot-list-retry-duplicates-entries.md), [124](124-bug-one-shot-api-has-no-request-timeout.md), [125](../125-refactor-operation-bodies-copied-across-three-entry-layers.md), [126](126-perf-library-recursive-transfer-reconnects-per-file.md), [127](127-refactor-default-transport-factory-copied-28-places.md), [128](128-api-operation-timeout-missing-on-smbclient-upload-copy-delete.md), [129](../129-bug-smbcli-mget-recursive-bypasses-library-guards.md), [130](130-design-cli-only-types-in-library-public-api.md), [121](../121-refactor-smbsession-state-collaborators.md)
 
 ## 概要
 
@@ -62,7 +62,7 @@ main が確かめた範囲を各行に書く。
   `SMBSession` の property は `operationLifecycle` (テストの accessor `operationLifecycleRecordCountsForTesting` は前からこの名前)。型名を文字列で読むテストは無かった (`grep` で 0 件)。
   同じ時に 133 の条件どおり、lease の型を `SMBOperationLease.swift` へ移した (別の commit)
 - 記録だけ **L8 DFS の referral cache が process 全体の static で、リセットと注入の口が無い**。鍵に transport を含まない。鍵が password を持たないので、同じ user 名で誤った password の呼び出しにも cache が当たる (反証レビューの指摘。影響は未確認)。次に触るときに扱う
-  - [169](done/169-chore-security-audit-low-findings-and-rejections.md) の記録 1 (security 監査。2026-12-10 に移した。重要度は medium 1 / low 2 に割れた) も同じときに扱う:
+  - [169](169-chore-security-audit-low-findings-and-rejections.md) の記録 1 (security 監査。2026-12-10 に移した。重要度は medium 1 / low 2 に割れた) も同じときに扱う:
     referral の向き先へ同じ資格情報で接続し、向き先を絞る口が無く、cache の TTL に上限が無い。悪意のあるサーバが攻撃者のホストを向き先に返すと、
     そこへ NTLMv2 の応答が送られる。1 hop 目は 180 で `host` 引数へ問い合わせるようになったので、残るのは 2 hop 目からの向き先。
     DocC に「referral 先へ同じ資格情報で接続する」と書き、TTL に上限を付ける。向き先の allowlist・承認の callback は利用者が選ぶ API に留める。
@@ -124,6 +124,9 @@ main が確かめた範囲を各行に書く。
 
 ## 進捗
 
-- [ ] L1〜L7
+- [x] L1〜L7 (各項の → の行)
+- [x] L8 は TTL の上限と doc まで (2026-12-11)。残り (cache のリセットと注入の口・鍵の transport と password・向き先の allowlist と承認の callback) は公開の API を足す変更で、
+  利用者の需要 (cache を消したい・向き先を絞りたい) が出たときに新しい issue で扱う。L9 は 124 の後で足りていると確かめた (2026-12-11)
+- 2026-12-11 に done へ。保留の節 (診断の設定の読み手・公開の log handler) も consumer の需要待ちのまま、ここに記録として残す
 - 2026-12-09: 141 で put -r と mput -r のローカルの走査が 1 つ (`smbLocalDirectoryChildren`) になった。L1 (ローカルの名前の `\` を検査しない) は両方の入口に残るので、直すならこの 1 か所で名前を検査する
 - 2026-12-05 124 は done。本番の `SMBSession` の生成は `SMBSessionFactory` (`makeSession` / `makeOneShotSession`) に寄せた。L9 を見直す前提が揃った (未着手)

@@ -1,7 +1,7 @@
 # 180 bug: DFS を辿る公開 API の host 引数が読まれない
 
 起票日: 2026-12-05
-関連: [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [131](../131-chore-design-audit-low-findings-and-rejections.md), [169](169-chore-security-audit-low-findings-and-rejections.md), [181](181-chore-broken-code-audit-low-findings-and-rejections.md)
+関連: [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [131](131-chore-design-audit-low-findings-and-rejections.md), [169](169-chore-security-audit-low-findings-and-rejections.md), [181](181-chore-broken-code-audit-low-findings-and-rejections.md)
 
 ## 概要
 

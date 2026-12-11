@@ -1,7 +1,7 @@
 # 146 chore: duplication 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [137](done/137-bug-smbcli-mget-recursive-writes-smb-relative-path-as-one-local-filename.md), [138](done/138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [140](done/140-bug-smbcli-mput-no-overwrite-existence-check-diverges-from-library.md), [141](done/141-design-local-recursive-walk-differs-between-put-and-mput.md), [142](done/142-bug-timeout-range-validated-only-in-cli.md), [143](done/143-test-credit-payload-capacity-rule-copied-test-only-helper.md), [144](done/144-refactor-smb-name-component-validation-rules-diverge.md), [145](done/145-bug-range-and-filetime-boundary-values-trap.md), [131](131-chore-design-audit-low-findings-and-rejections.md), [136](136-chore-responsibility-audit-low-findings-and-rejections.md)
+関連: [137](done/137-bug-smbcli-mget-recursive-writes-smb-relative-path-as-one-local-filename.md), [138](done/138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [140](done/140-bug-smbcli-mput-no-overwrite-existence-check-diverges-from-library.md), [141](done/141-design-local-recursive-walk-differs-between-put-and-mput.md), [142](done/142-bug-timeout-range-validated-only-in-cli.md), [143](done/143-test-credit-payload-capacity-rule-copied-test-only-helper.md), [144](done/144-refactor-smb-name-component-validation-rules-diverge.md), [145](done/145-bug-range-and-filetime-boundary-values-trap.md), [131](done/131-chore-design-audit-low-findings-and-rejections.md), [136](136-chore-responsibility-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -76,3 +76,4 @@
 - 205 から移した (2026-12-10): `SMBByteReader` に開始位置を受ける init を足し、decode の頭の `Array(bytes.dropFirst(SMB2Header.encodedSize))` (`SMB2Read`・`SMB2QueryDirectory`・change notify など) を写さずに読む形へ置き換える案。
   205 の B の実測 (read_stream で 10% に届かない) で性能の理由は外したので、評価が割れた点 6 (LE 読みの寄せ先) と一緒に、decode の読み方を 1 通りにする目的で決める
 
+- 2026-12-11: 131 は done (L1〜L9 は決着。L8 の残り (DFS の cache のリセットと注入の口・向き先の allowlist) は利用者の需要が出たときに新しい issue で扱う)。この issue への影響は無い

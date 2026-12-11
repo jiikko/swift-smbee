@@ -232,6 +232,7 @@ c02a08e の CI で止まった `testWithTreeHasFiniteHardDeadlineWhenRequestTime
 - 記録: 60 秒の上限が投げる `SMBContinuationWaitTimedOut` は、わざと時間切れを起こすテストが `catch is` で期待する型と同じ
   （`SMBSessionReaderLifecycleTests`・`SMBClientCloseReconnectRaceTests`）。今は書き換えた待ちがその do の中に無いが、入ると「呼ばれなかった」が期待どおりの時間切れとして緑になる
 - 記録: `SMBTestTimeoutHelperTests` は `smbIssue102AwaitWithTimeout` だけを試す。4 つの包みが task group の作りへ戻っても緑のまま（包みは 1 行の委譲）
+  → 218 (2026-12-12): 自前の実装のまま残っていた 4 つ (`SMBeeTestHelpers.awaitWithTimeout` ほか) も 1 行の委譲にし、timeout の error の型を `SMBIssue102WaitTimeout` の 1 つにした。8 つの包みは全部この自己検査が見る正本を通る
 - 記録: `waitForCleanupFullSendCompletionCountForTesting` は、session が wire で失敗すると記録の無いまま戻る（testing count の待ちの共通の作り）。
   数は session の中で積み上がるので、先に cleanup の要求を出したテストは前の数に 1 を足して待つ（関数の doc に書いた）
 - 却下: 「Linux の XCTest で `fulfillment(of:)` と `XCTestExpectation` の捕まえ方が compile error になりうる」。H4・H5 の run が Linux container でビルドして走らせた

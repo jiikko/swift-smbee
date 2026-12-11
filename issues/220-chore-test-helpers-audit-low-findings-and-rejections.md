@@ -78,6 +78,7 @@ test-helpers 監査 (2026-12-05。forge Minimum+。swift-language-expert・archi
 ## 未確認のまま残した点
 
 - `awaitWithDeadlineHangGuard` が guard の Task を待つ意図 (218)
+  → 218 で決着 (2026-12-12): 入れた commit (cdc2c48) に理由の記録は無く、guard の Task は sleep しか await しないので、正本への委譲にして待ちを外した
 - `SMBPathSeparatorE2ETests` の frame の分割が途中で打ち切る意図と、`directTCPFrames` が `[]` を返す意図 (217)
 - 記録 1 の、影響するテストの数
 

@@ -174,9 +174,11 @@ A listing reports `entry_name_undecodable` when the server returns names that ca
 surrogate (NTFS allows them) or an odd length. Such a name has no `String` that round-trips (an unpaired surrogate would
 read as U+FFFD, an odd length would lose its last byte), so a delete or rename by it could reach another entry. Those
 entries are left out of the listing; a recursive delete, copy or download also records them as a failure of their
-directory (`SMBError.recursiveOperationIncomplete`, or the error itself without `continueOnError`), its dry run
-included; and a change notification that holds one is delivered as an overflow, so a watcher rescans. The warning
-gives the count, not the names.
+directory (`SMBError.recursiveOperationIncomplete` under `continueOnError`; without it, the `SMBCodecError` itself,
+which does not name the directory), its dry run included. A dry run cannot tell that the directory and its parents
+will then fail to delete, as for any other failed child. `smbcli mget` stops before it transfers anything and names the
+directory. A change notification that holds one is delivered as an overflow, so a watcher rescans. The warning gives
+the count, not the names.
 
 A watch with `autoReconnect` reports `watch_reconnect_failed` for each reconnect that fails, with the attempt count and
 whether it is tried again; the last one is followed by the error the watch throws.

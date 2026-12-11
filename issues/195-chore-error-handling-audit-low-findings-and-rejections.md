@@ -78,7 +78,12 @@ watch の再接続に待ちが無い (189) / 上書きの upload が途中の失
    - 指摘 5 (記録だけ): 名前の壊れた file が変わり続けると、CHANGE_NOTIFY の応答ごとに overflow と warning が出て、warning は間引かない。読み直しは読むだけなので loop にはならない。間引くなら warn-log の規範の「繰り返し起きうる経路」として後で行う
    - 未確認: share 名 (`DCERPC.readConformantVaryingString`)・DFS の target (`SMB2DfsReferral.swift`) は今も U+FFFD に置き換える。対の無い surrogate を返す server を示せていない。示せたら同じ判定を当てる
    - 別件 (この変更の外): `watch_reconnect_failed` の message が `path=` を含み、docs/api-stability.md の「warning は remote の path を含めない」と食い違う
-   残る弱点: 再帰の結果の失敗は directory の単位で、どの entry かは名前を出せないので示せない。コピーとダウンロードの `recordFailure` の配線にはテストが無い (削除だけを変異で確かめた)
+   opus の敵対的レビュー 2 周目 (2026-12-11、直した差分に read-only 1 本。指摘 4 件):
+   - 指摘 1 (直した): smbcli `mget -r` は公開の `withDirectoryStream` で歩き、外した entry を知らずに rc 0 で終わっていた。`SMBClientSession.list(path:onUndecodableNames:)` を `package` にし、mget は directory を名指しした失敗 (`SMBCLIFileFailure`) で、何も転送する前に止まる
+   - 指摘 2 (記録だけ): 削除の dry run は、外した entry を持つ directory と祖先の `.delete` を計画に出す。本番はそれらが `directoryNotEmpty` で失敗する。ほかの子の失敗 (権限など) でも同じ形で、前からある dry run の限界。docc に書いた。揃えるなら、子の失敗を祖先へ伝えて削除を計画しない形にする (別 issue の候補)
+   - 指摘 3 (文書を直した): `continueOnError` を付けないと `SMBCodecError` がそのまま出て directory を名指ししない。api-stability と docc はそう書き直した。message は件数を末尾に置く形 (`entries left out because their names cannot be decoded as UTF-16: N`) にして、warning と記録で同じ文を共有する
+   - 指摘 4 (一部直した): コピーの配線にテストを足した (`testSessionCopyDirectoryRecordsAChildWhoseNameCannotBeDecoded`)。ダウンロードの配線と、`continueOnError` なしの throw の経路にはテストが無い
+   残る弱点: 再帰の結果の失敗は directory の単位で、どの entry かは名前を出せないので示せない。ライブラリの利用者が公開の `list` / `withDirectoryStream` で自分で歩くと、知らせは warning だけ (設計どおり。件数を返す公開の口は無い)
 
 ## 外した候補 (再提起の条件つき)
 

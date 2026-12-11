@@ -996,7 +996,7 @@ actor SMBSession {
             guard pageFingerprints.insert(SMBDirectoryPageFingerprint.make(page)).inserted else {
                 throw SMBCodecError.invalidValue("QUERY_DIRECTORY response made no progress")
             }
-            warnUndecodableNames(page.undecodableNames, operation: "QUERY_DIRECTORY", outcome: "left out of the listing")
+            warnUndecodableNames(page.undecodableNames, operation: "QUERY_DIRECTORY", outcome: "not listed")
             if !page.undecodableNames.isEmpty {
                 try await onUndecodableNames(page.undecodableNames.count)
             }
@@ -1104,7 +1104,7 @@ actor SMBSession {
         guard !names.isEmpty else { return }
         warn(
             .entryNameUndecodable,
-            "\(operation): \(names.count) entries whose names cannot be decoded as UTF-16 (an unpaired surrogate or an odd length) were \(outcome)"
+            "\(operation): \(SMBUndecodableNames.leftOutMessage(count: names.count)) (an unpaired surrogate or an odd length); \(outcome)"
         )
     }
 

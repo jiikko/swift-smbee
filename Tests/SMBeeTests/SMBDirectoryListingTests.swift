@@ -394,7 +394,7 @@ final class SMBDirectoryListingTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(streamed.entries.map(\.name), ["\u{1F600}.txt"])
         XCTAssertEqual(refusedCounts.value, 1, "the caller learns how many entries were left out")
         XCTAssertEqual(warnings.warnings.map(\.reason), ["entry_name_undecodable"])
-        XCTAssertTrue(warnings.warnings.first?.message.contains("QUERY_DIRECTORY: 1 entries") == true)
+        XCTAssertTrue(warnings.warnings.first?.message.contains("QUERY_DIRECTORY: entries left out because their names cannot be decoded as UTF-16: 1") == true)
     }
 
     /// Two pages that hold only refused names, with different names, are progress: the page fingerprint includes them.

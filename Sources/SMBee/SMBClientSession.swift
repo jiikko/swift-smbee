@@ -664,7 +664,7 @@ public actor SMBClientSession {
         try await list(path: path, onUndecodableNames: SMBUndecodableNames.leaveOut)
     }
 
-    func list(path: String, onUndecodableNames: @escaping SMBUndecodableNames.Handler) async throws -> [SMBDirectoryEntry] {
+    package func list(path: String, onUndecodableNames: @escaping SMBUndecodableNames.Handler) async throws -> [SMBDirectoryEntry] {
         try ensureOpen()
         let collector = SMBDirectoryEntryCollector()
         try await session.enumerateDirectory(treeId: treeId, path: path, onUndecodableNames: onUndecodableNames) { entry in

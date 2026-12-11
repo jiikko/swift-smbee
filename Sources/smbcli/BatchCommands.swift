@@ -555,12 +555,12 @@ func validateRemoteEntryName(_ name: String) throws {
     }
 }
 
+/// A directory that holds names SMBee cannot decode ends the walk before anything is transferred, as `get -r` records
+/// it: the left-out entries could match the pattern, and finishing as complete would hide them (issue 195 記録 9).
 private func remoteDirectoryEntries(session: SMBClientSession, path: String) async throws -> [SMBDirectoryEntry] {
-    let collector = DirectoryEntryCollector()
-    try await session.withDirectoryStream(path: path) { entry in
-        collector.append(entry)
+    try await session.list(path: path) { count in
+        throw SMBCLIFileFailure(path: path, underlying: SMBCodecError.invalidValue(SMBUndecodableNames.leftOutMessage(count: count)))
     }
-    return collector.entries
 }
 
 enum BatchActionKind: String, Encodable {

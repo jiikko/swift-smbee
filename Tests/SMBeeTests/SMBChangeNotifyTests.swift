@@ -133,7 +133,7 @@ final class SMBChangeNotifyTests: SMBeeTestCase, SMBeeTestHelpers {
 
         XCTAssertEqual(collector.events, [.overflow])
         XCTAssertEqual(warnings.warnings.map(\.reason), ["entry_name_undecodable"])
-        XCTAssertTrue(warnings.warnings.first?.message.contains("CHANGE_NOTIFY: 1 entries") == true)
+        XCTAssertTrue(warnings.warnings.first?.message.contains("CHANGE_NOTIFY: entries left out because their names cannot be decoded as UTF-16: 1") == true)
     }
 
     func testChangeNotifyCancellationSendsSMB2Cancel() async throws {

@@ -911,7 +911,7 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
             XCTFail("expected the left-out child to be reported")
         } catch let SMBError.recursiveOperationIncomplete(failures) {
             XCTAssertEqual(failures.map(\.path), ["root"])
-            XCTAssertEqual(failures.first?.underlying as? SMBCodecError, .invalidValue("1 entries whose names cannot be decoded as UTF-16 were left out"))
+            XCTAssertEqual(failures.first?.underlying as? SMBCodecError, .invalidValue("entries left out because their names cannot be decoded as UTF-16: 1"))
         }
         XCTAssertEqual(recorder.actions.first, SMBRecursiveAction(kind: .delete, path: "root\\ok.txt", relativePath: "ok.txt"))
     }

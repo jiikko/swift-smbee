@@ -811,6 +811,37 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         ])
     }
 
+    /// A source child whose name cannot be decoded is not copied, so the copy must not end as complete; the failure names
+    /// the source directory (issue 195 記録 9).
+    func testSessionCopyDirectoryRecordsAChildWhoseNameCannotBeDecoded() async throws {
+        let inbound = try framed([
+            try smb2CreateResponse(fileId: hexBytes("00000000000000000000000000000041"), messageId: 0, treeId: 0x3344),
+            try smb2QueryDirectoryResponse(
+                entries: [SMBTestWire.makeDirectoryEntry(name: "", isDirectory: false, nextOffset: 0, rawName: [0x00, 0xD8])],
+                messageId: 1,
+                treeId: 0x3344
+            ),
+            try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 2, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 3, treeId: 0x3344)
+        ])
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: SMBResponseSigningTransport(InMemoryTransport(inbound: inbound)),
+            signingKey: testSessionSigningKey
+        )
+
+        do {
+            try await session.copyDirectory(
+                treeId: 0x3344, fromPath: "src", toPath: "dst", overwrite: false, continueOnError: true, dryRun: true
+            ) { _ in }
+            XCTFail("expected the left-out child to be reported")
+        } catch let SMBError.recursiveOperationIncomplete(failures) {
+            XCTAssertEqual(failures.map(\.path), ["src"])
+        }
+    }
+
     func testSessionCopyDirectorySkipsReparsePointWithoutFollowingTarget() async throws {
         let sourceRootId = hexBytes("00000000000000000000000000000042")
         let inbound = try framed([

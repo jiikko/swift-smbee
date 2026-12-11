@@ -85,7 +85,14 @@ P1 は無し。P2 2 件・P3 4 件:
     `cliErrorOutcome` の assert を足した: 再接続を使い切る → 5、logon の拒否 → 3、share が無い (再接続の TREE_CONNECT が BAD_NETWORK_NAME) → 4
   - share が無いときのテスト `testAShareTheReconnectCannotFindEndsTheWatchAtOnceWithNotFound` を足した (docs/smbcli-exit-codes.md の「最初の再接続で 4」に
     テストが無かった)。変異: `.notFound` を再試行する側に入れる → 赤 / `SMBFailureKind` の BAD_NETWORK_NAME → `.notFound` の対応を外す → 赤 (exit code 1)
-- [ ] 実サーバの再起動での確かめ: 再起動を起こす E2E は今も無い (done/046 の案のまま)。今回は Linux の E2E (smb302・smb311) で watch の既存の E2E が通ることだけを見た
+- [x] 実サーバの再起動での確かめ (2026-12-11): Samba の再起動は、Samba の手前に置いた TCP の proxy で演じる。
+  commit「test(e2e): Samba の再起動を proxy で演じ、watch の再接続を確かめる (issue 189)」
+  - proxy (`SMBE2ERestartingProxy`) は、張っている接続を全部切り、次の 1 本の接続を受けてすぐ閉じる (起動中のサーバの形)。その後は Samba へ転送する
+  - `SMBOperationalCoverageE2ETests.testAWatchReconnectsAfterTheServerDropsItAndTurnsAwayTheFirstReconnect`: 切られた watch が、1 回断られた後に
+    再接続し、overflow を 1 回出し、再接続の後に作ったファイルの変更を受け取ることを確かめる。smb302-encrypted-required と smb311-signing-required で回し、
+    CI の e2e.yml の `required_test` に足した (他のプロファイルは試していないので skip する)
+  - 手元: smb302 で 3 回続けて緑、smb311 で緑。変異: `isReconnectFailureRetryable` の結果を常に偽にする → 赤 (watch が connectionClosed で終わる)
+  - Samba のプロセスそのものの再起動 (container の restart) は試していない。proxy は TCP の切断と断りだけを演じ、Samba の側の状態 (古い session・durable handle) は残る
 
 ## 判断 (2026-12-06)
 

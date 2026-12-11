@@ -19,7 +19,7 @@ dependency 監査 (2026-12-05。forge Minimum+) の発見。3 体が一致した
 ## 詳細
 
 - 直書きの行は `grep -nE 'swift_version|SWIFT_VERSION|swift:6' .github/workflows/*.yml | grep '6\.2'` で数えた (22 行)
-- tag だけの image (1・2 行目) は、同じ tag の中身が入れ替わる (6.2.x の patch の更新)。digest で固定しているのは resource の性能の計測だけで、[done/057](done/057-ci-perf-environment-metadata-and-image-pinning.md) が計測の再現のために入れた。同じ `performance.yml` の network の性能の job (`SWIFT_VERSION: "6.2"`) と `network-performance-study.yml` は tag で計測する (study は実行時の digest を記録するだけ)
+- tag だけの image (1・2 行目) は、同じ tag の中身が入れ替わる (6.2.x の patch の更新)。digest で固定しているのは resource の性能の計測だけで、[done/057](057-ci-perf-environment-metadata-and-image-pinning.md) が計測の再現のために入れた。同じ `performance.yml` の network の性能の job (`SWIFT_VERSION: "6.2"`) と `network-performance-study.yml` は tag で計測する (study は実行時の digest を記録するだけ)
 - 057 は unit・E2E を固定しない理由を書いていない (題と受け入れ条件が resource の性能だけを対象にしていて、unit・E2E には触れていない。意図した線引きの記録ではない。反証レビューが読んだ)。関係する記述は、`e2e.yml` の matrix のコメント (`test.yml` と同じく 6.2 だけ) と、`bin/ci/update-swift-image-digest`・`docs/performance-resource-baseline.md` の「`.swift-version` を変えたら digest を取り直す」
 - 監査の 2 体の観測が割れた点: 「`swift:6.2` の tag が今指す digest は `.swift-image-digest` と別物」(1 体。Docker Hub の API) と、「2026-12-05 の run では tag の側も 6.2.4 で、固定した側と同じ」(1 体。run のログ)。digest が違ってもバージョンが同じことはありうる (再 build)。どちらも自分では確かめていない
 
@@ -44,8 +44,8 @@ CI の yaml と script だけの変更で、smoke は不要。push の後に `bi
 
 ## 関連
 
-- [done/057-ci-perf-environment-metadata-and-image-pinning.md](done/057-ci-perf-environment-metadata-and-image-pinning.md): 計測の image の固定
-- [233-chore-dependency-audit-low-findings-and-rejections.md](233-chore-dependency-audit-low-findings-and-rejections.md)
+- [done/057-ci-perf-environment-metadata-and-image-pinning.md](057-ci-perf-environment-metadata-and-image-pinning.md): 計測の image の固定
+- [233-chore-dependency-audit-low-findings-and-rejections.md](../233-chore-dependency-audit-low-findings-and-rejections.md)
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 
@@ -72,3 +72,5 @@ P1 は無し。P2 2 件を反映した: digest で固定しているのは resou
 - [x] 直書きを無くす案 (対応方針 1) は採らない: ユーザー決定 (2026-12-11)「6.2 をハードコードでいい」。直書きは残し、ずれを検査で止める
 - [x] digest の固定の範囲: unit・E2E は固定しない (tag の `swift:6.2` のまま。patch の更新は自動で入る)。ユーザー決定 (2026-12-11) のハードコードの指示に従い、digest は resource の性能の計測 (`bin/ci/swift-image`) だけのまま
 - 245 で継続 (2026-12-07): macOS の job (`build-test`・`macos15-build-test`・`macos-tsan`・`macos15-probe.yml`) は `bin/ci/select-xcode-for-swift-version` で `.swift-version` を読み、満たす Xcode を選ぶようになった。macOS の側は `.swift-version` が 1 か所の出どころになった。Linux の直書きの 22 行はこの issue のまま
+- [x] CI で確かめた (2026-12-11): 756aa4c の push の run で Test・E2E・Performance・Issues が通った (`bin/ci/verify-agent-push` rc=0。Performance の run は
+  https://github.com/jiikko/swift-smbee/actions/runs/48766052633)。job `workflow-swift-version` を含む Test が緑で、`bin/ci/swift-image` が新しい形の `.swift-image-digest` を読んで計測した

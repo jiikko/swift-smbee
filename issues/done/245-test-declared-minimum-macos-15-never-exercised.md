@@ -40,7 +40,7 @@ general の監査 (2026-12-05。forge Minimum+。読んだ木は master の 2a67
 - `Package.swift`、`README.md`、`.github/workflows/test.yml`
 - `Sources/SMBee/SMBSessionExecutor.swift`、`Sources/SMBee/SMBClient.swift`、`Sources/SMBee/SMBLocalTransferHelpers.swift` (`TaskExecutor`)
 - [done/106](106-feat-unsent-request-retirement-primitive.md) (macOS 15 への引き上げの承認)、[done/071](071-bug-32bit-int-conversion-traps.md) (利用者は macOS / iOS の 64bit)
-- [232](../232-ci-swift-toolchain-version-declared-in-three-places.md) (toolchain のバージョンの持ち方)
+- [232](232-ci-swift-toolchain-version-declared-in-three-places.md) (toolchain のバージョンの持ち方)
 
 ## 進捗
 
@@ -113,7 +113,7 @@ general の監査 (2026-12-05。forge Minimum+。読んだ木は master の 2a67
 - 対応方針の「push のたびに回す必要は薄い」を変えた理由: probe が見つけた 2 件 (Swift 6.2.4 の型の検査の時間切れ・nil の `executorPreference` の SIGSEGV) は、どちらも macos-26 と Linux の CI では緑のまま通った。master は直接 push で、branch protection は無く、verify-agent-push が唯一の門。週次の schedule (案 b) では、退行が master に載ってから最長 1 週間見えない
 - 費用: public repo なので macOS の runner は無料。job は約 4 分で、Test の workflow の中の最長の job (約 16 分) より短い。macOS の job が 5 本になり、runner の空き待ちは増えうる (無料の枠の同時数。GitHub の文書では確かめていない)。Performance (約 30 分) が検証の待ちを決めるので、待ちは延びない見込み
 - 形: Xcode の選び方を `bin/ci/select-xcode-for-swift-version` に出した。今の Swift が `.swift-version` を満たせば何も切り替えない (macos-26 の image にある beta の Xcode を選ばないため)。build-test・macos-tsan・probe もこれを使う。unit test の見張り (480 秒・`sample`・テストごとの上限) は `bin/ci/macos-unit-tests` に出し、build-test と macos-15 の job が使う (テストごとの上限は 4 秒。2 周目の反証レビューで 3 秒から上げた)。cancel / teardown の stress は macos-15 では回さない
-- 寿命: `.swift-version` を 6.3 に上げる ([232](../232-ci-swift-toolchain-version-declared-in-three-places.md) の場面) と、macos-15 の image に Swift 6.3 の Xcode が無ければ job が落ちる。image から Swift 6.2 系の Xcode が消えたときも落ちる (`--same-minor`)。落ちたときの文言は、迫られる判断 (最低の macOS を上げるか、job を外すか) を書く。`macos-15` の label の廃止の予告 (brownout) でも赤くなる
+- 寿命: `.swift-version` を 6.3 に上げる ([232](232-ci-swift-toolchain-version-declared-in-three-places.md) の場面) と、macos-15 の image に Swift 6.3 の Xcode が無ければ job が落ちる。image から Swift 6.2 系の Xcode が消えたときも落ちる (`--same-minor`)。落ちたときの文言は、迫られる判断 (最低の macOS を上げるか、job を外すか) を書く。`macos-15` の label の廃止の予告 (brownout) でも赤くなる
 - 範囲: runner の macOS 15.x と、`.swift-version` と同じ major.minor の Xcode のうち最も新しいもの (今は 26.3 / Swift 6.2.4) だけを見る。15.x の全部の release と、利用者の新しい compiler は見ない
 - probe (`macos15-probe.yml`) は、落ちたテストを調べる手動の道具として残した (`test_filter`・`lldb_test`・crash report の回収)
 - `bin/ci/verify-agent-push` の失敗の抜き出しに `signal code` を足した (signal での終了の行を出す)

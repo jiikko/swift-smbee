@@ -12,7 +12,7 @@ dependency 監査 (2026-12-05。forge Minimum+。swift-language-expert・archite
 |---|---|
 | medium-1 (固定が 4.5.0)・medium-3 (上限)・low-7 (Linux での検証)・割れた点 3 | [230](done/230-security-swift-crypto-pin-in-advisory-range-and-upper-bound-blocks-fixes.md) |
 | medium-2 (更新の経路)・low-4 (`--force-resolved-versions`) | [231](231-chore-swift-dependencies-have-no-update-path.md) |
-| medium-4 (toolchain の出どころ)・low-1 (tag だけの image)・割れた点 1 | [232](232-ci-swift-toolchain-version-declared-in-three-places.md) |
+| medium-4 (toolchain の出どころ)・low-1 (tag だけの image)・割れた点 1 | [232](done/232-ci-swift-toolchain-version-declared-in-three-places.md)。232 で解消 (2026-12-11。直書きは残し、`.swift-version` とのずれを検査で止める) |
 | low-2・3・5・6・割れた点 2 | この issue の記録 1〜4 |
 | 外した候補 3 | この issue の「外した候補」 |
 

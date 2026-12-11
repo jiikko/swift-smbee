@@ -2,7 +2,8 @@
 # Regression tests for the Samba launchers and their shared helpers (issue 087):
 #   test/e2e/launcher-common.sh, test/e2e/start-samba-ci.sh, bin/e2e/container-samba.sh,
 #   the E2E "really ran" gate bin/ci/require-xctest-passed and the required-test lists of test/e2e/required-tests/
-#   (issue 198), and bin/e2e/smoke-all's pinning of the knobs it passes to container-samba.sh.
+#   (issue 198), bin/e2e/smoke-all's pinning of the knobs it passes to container-samba.sh, and the push gate
+#   bin/hooks/pre-push that reads smoke-all's marker (issue 200 記録 2).
 # Runs without a container runtime: docker / container / nc / sleep / swift are fakes
 # on PATH that only record their argv (none of them execs a real binary, so the PATH
 # shims cannot recurse). The launchers are copied into a scratch repo tree so the
@@ -82,7 +83,7 @@ case "${name} \${1:-}" in
   'nc '*) exit "\${FAKE_NC_STATUS:-1}" ;;
   'container logs') printf '%s\n' "\${FAKE_CONTAINER_LOGS:-}" ;;
   # Printed by the first \`swift test\` only: the launcher runs several, and a real case runs in just one of them.
-  'swift test') [[ -e "${root}/log/swift-test-printed" ]] || { printf '%b' "\${FAKE_SWIFT_TEST_OUTPUT:-}"; : > "${root}/log/swift-test-printed"; } ;;
+  'swift test') [[ -z "\${FAKE_SWIFT_TEST_STATUS:-}" ]] || exit "\${FAKE_SWIFT_TEST_STATUS}"; [[ -e "${root}/log/swift-test-printed" ]] || { printf '%b' "\${FAKE_SWIFT_TEST_OUTPUT:-}"; : > "${root}/log/swift-test-printed"; } ;;
 esac
 exit 0
 EOF
@@ -380,6 +381,23 @@ test_local_launcher_requires_the_supplemental_case_with_extras() {
   grep -qF 'Local container E2E completed successfully.' "${root}/log/out"
 }
 
+# A failing `swift test` stops the launcher even though its output goes through `| tee -a` (pipefail).
+test_local_launcher_stops_when_swift_test_fails() {
+  local root status=0
+  root="$(new_repo "${valid_init}")"
+  run_local_launcher "${root}" test/e2e/smb/fixture.conf FAKE_SWIFT_TEST_STATUS=1 || status=$?
+  expect_eq "${status}" 1 'swift test failed'
+  if grep -qF '== Required tests ran ==' "${root}/log/out"; then fail 'continued after the failure'; fi
+}
+
+test_xctest_rejects_a_name_that_is_not_an_identifier() {
+  local dir status=0
+  dir="$(mktemp -d "${temporary}/xctest.XXXXXX")"
+  printf "Test Case '-[SMBeeTests.B testY]' passed (1.0 seconds).\\n" > "${dir}/log"
+  "${SCRIPT_DIR}/require-xctest-passed" "${dir}/log" 'A.testX|B.testY' >/dev/null 2>&1 || status=$?
+  expect_eq "${status}" 2 'a regex in the name'
+}
+
 test_local_launcher_skip_required_tests() {
   local root
   root="$(new_repo "${valid_init}")"
@@ -457,6 +475,100 @@ test_smoke_all_refuses_a_profile_without_a_list() {
   expect_eq "${status}" 1 'missing list'
   grep -qF 'ERROR: test/e2e/required-tests/smb311-signing-required.txt is missing' "${root}/log/err"
   [[ ! -f "${root}/log/knobs" ]] || fail 'a profile ran without its list'
+}
+
+# --- pre-push (issue 200 記録 2) ------------------------------------------------------
+
+# A git repo holding the hook and two committed files under Sources/SMBee; prints the root.
+new_push_repo() {
+  local root
+  root="$(mktemp -d "${temporary}/push.XXXXXX")"
+  mkdir -p "${root}/bin/hooks" "${root}/Sources/SMBee" "${root}/tmp"
+  cp "${REPO_ROOT}/bin/hooks/pre-push" "${root}/bin/hooks/"
+  printf 'a\n' > "${root}/Sources/SMBee/a.swift"
+  printf 'b\n' > "${root}/Sources/SMBee/b.swift"
+  printf 'tmp/\n' > "${root}/.gitignore"
+  smoke_git "${root}" init -q
+  push_commit "${root}" init
+  printf '%s\n' "${root}"
+}
+
+push_commit() {
+  smoke_git "$1" add -A
+  smoke_git "$1" -c user.name=t -c user.email=t@example.invalid commit -q -m "$2"
+}
+
+# run_pre_push <root> <stdin lines> [VAR=value...]
+run_pre_push() {
+  local root="$1" lines="$2"
+  shift 2
+  printf '%b' "${lines}" | env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u SMBEE_SKIP_E2E_GATE \
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$@" bash "${root}/bin/hooks/pre-push" origin url \
+    >"${root}/out" 2>"${root}/err"
+}
+
+mark_smoked() {
+  : > "$1/tmp/e2e-verified-tree-$(smoke_git "$1" rev-parse "HEAD:Sources/SMBee")"
+}
+
+test_pre_push_rejects_wire_change_without_marker() {
+  local root base status=0
+  root="$(new_push_repo)"
+  base="$(smoke_git "${root}" rev-parse HEAD)"
+  printf 'changed\n' > "${root}/Sources/SMBee/a.swift"
+  push_commit "${root}" wire
+  run_pre_push "${root}" "refs/heads/master $(smoke_git "${root}" rev-parse HEAD) refs/heads/master ${base}\\n" || status=$?
+  expect_eq "${status}" 1 'wire change without a marker'
+  grep -qF 'has no E2E smoke marker' "${root}/err"
+  mark_smoked "${root}"
+  run_pre_push "${root}" "refs/heads/master $(smoke_git "${root}" rev-parse HEAD) refs/heads/master ${base}\\n"
+}
+
+# Moving one file out of Sources/SMBee changes the wire code even though rename detection lists only the new path.
+test_pre_push_sees_a_file_moved_out() {
+  local root base status=0
+  root="$(new_push_repo)"
+  base="$(smoke_git "${root}" rev-parse HEAD)"
+  mkdir -p "${root}/Other"
+  smoke_git "${root}" mv Sources/SMBee/b.swift Other/b.swift
+  push_commit "${root}" move
+  run_pre_push "${root}" "refs/heads/master $(smoke_git "${root}" rev-parse HEAD) refs/heads/master ${base}\\n" || status=$?
+  expect_eq "${status}" 1 'a move out of Sources/SMBee'
+}
+
+# A remote tip this clone does not have cannot be diffed: stop instead of reading it as "no change".
+test_pre_push_stops_when_git_cannot_diff() {
+  local root status=0
+  root="$(new_push_repo)"
+  run_pre_push "${root}" "refs/heads/master $(smoke_git "${root}" rev-parse HEAD) refs/heads/master 1111111111111111111111111111111111111111\\n" || status=$?
+  expect_eq "${status}" 1 'unknown remote tip'
+  grep -qF 'git could not list the files refs/heads/master changes' "${root}/err"
+  run_pre_push "${root}" "refs/heads/master $(smoke_git "${root}" rev-parse HEAD) refs/heads/master 1111111111111111111111111111111111111111\\n" \
+    SMBEE_SKIP_E2E_GATE=1
+}
+
+# Every pushed ref that changes the wire code needs its own marker, not only the first one.
+test_pre_push_checks_every_ref() {
+  local root base first status=0
+  root="$(new_push_repo)"
+  base="$(smoke_git "${root}" rev-parse HEAD)"
+  printf 'first\n' > "${root}/Sources/SMBee/a.swift"
+  push_commit "${root}" first
+  first="$(smoke_git "${root}" rev-parse HEAD)"
+  mark_smoked "${root}"
+  printf 'second\n' > "${root}/Sources/SMBee/a.swift"
+  push_commit "${root}" second
+  run_pre_push "${root}" "refs/heads/one ${first} refs/heads/one ${base}\\nrefs/heads/two $(smoke_git "${root}" rev-parse HEAD) refs/heads/two ${base}\\n" || status=$?
+  expect_eq "${status}" 1 'the second ref has no marker'
+}
+
+test_pre_push_passes_a_change_outside_the_wire_code() {
+  local root base
+  root="$(new_push_repo)"
+  base="$(smoke_git "${root}" rev-parse HEAD)"
+  printf 'doc\n' > "${root}/README.md"
+  push_commit "${root}" docs
+  run_pre_push "${root}" "refs/heads/master $(smoke_git "${root}" rev-parse HEAD) refs/heads/master ${base}\\n"
 }
 
 # --- require-xctest-passed scenarios -------------------------------------------------
@@ -564,12 +676,19 @@ run_scenario test_local_launcher_fails_when_no_test_ran
 run_scenario test_local_launcher_fails_when_the_named_test_skipped
 run_scenario test_local_launcher_requires_the_supplemental_case_with_extras
 run_scenario test_local_launcher_skip_required_tests
+run_scenario test_local_launcher_stops_when_swift_test_fails
+run_scenario test_xctest_rejects_a_name_that_is_not_an_identifier
 run_scenario test_local_launcher_profile_without_a_list_warns
 run_scenario test_smoke_all_pins_the_knobs
 run_scenario test_smoke_all_refuses_a_profile_without_a_list
+run_scenario test_pre_push_rejects_wire_change_without_marker
+run_scenario test_pre_push_sees_a_file_moved_out
+run_scenario test_pre_push_stops_when_git_cannot_diff
+run_scenario test_pre_push_checks_every_ref
+run_scenario test_pre_push_passes_a_change_outside_the_wire_code
 
 # Pin the count so a scenario deleted from the list above cannot pass silently.
-expected_scenarios=36
+expected_scenarios=43
 if [[ "${scenario_count}" -ne "${expected_scenarios}" ]]; then
   printf 'expected %s scenarios, ran %s\n' "${expected_scenarios}" "${scenario_count}" >&2
   exit 1

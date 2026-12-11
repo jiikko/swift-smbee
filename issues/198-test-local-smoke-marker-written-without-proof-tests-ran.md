@@ -95,6 +95,13 @@ production は変えない。
 - 未確認: この Mac では container の smoke を回せないので、実際の `container-samba.sh` の run で一覧が全部 passed になるかは見ていない (memory の make-smoke-unavailable)。
   CI の e2e.yml の 3 つの profile は、一覧の中身を前の matrix と同じにしたので、push の後の E2E の run で確かめる
   - 一覧は CI の scope (smb311-signing-required は `testAuthenticatedFastSmoke` だけの filter) に合わせてある。ローカルは `SMBeeE2ETests` の全体を回すので、同じ一覧が通る前提
+- 反証レビュー (opus。2026-12-11): 名指しのテストが通らずに marker・CI の緑を得る手順と、正しい run を赤にする手順は見つからなかった
+  (main の filter と追加の filter は重ならず、同じテストが 2 回 passed になる経路は無い・pipefail と tee・trap の順・一覧が空のときの rc を確かめた)。採った指摘:
+  - `require-xctest-passed` が名前を ERE に埋めるのに `*.*` しか見ていなかった (`A.x|B.y` が macOS で B.y の行に当たる)。識別子の文字だけを受けるようにし、テストを足した
+  - smoke-all の「container-samba.sh が読む変数を全部渡す」の注記が強すぎた (host・port・認証・テストが読む変数は渡していない。どれも run を落とす向きにしか働かない)。注記を直した
+  - fake の `swift` が常に 0 で、`swift test` の失敗で止まることを見るテストが無かった。`FAKE_SWIFT_TEST_STATUS` を足し、pipefail を外す変異で赤を確かめた
+  - `SMBEE_E2E_KEEP_CONTAINER=1` でも XCTest のログを消していた。残すようにした
+  - 記録のみ: macOS の `swift test` が実際にこの形 (`-[SMBeeTests.X y]' passed (`) で出すかは未実測 (この Mac で E2E を回せない)。Swift Testing の `@Test` は一覧に書けない (今の一覧は全部 XCTest)
 
 ## ユーザー決定 (2026-12-06): 1 (直す)
 

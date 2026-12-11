@@ -27,8 +27,9 @@ for profile in "${profiles[@]}"; do
   fi
 done
 
-# Every knob container-samba.sh reads from the environment is set here, so values left in the calling shell (a
-# narrowed filter, a skip) cannot change what the marker certifies (issue 198).
+# The knobs that choose what runs (profile, config, image, filter, the three skips) are set here, so values left in the
+# calling shell cannot narrow what the marker certifies (issue 198). The rest (host, port, credentials, container name,
+# the tests' own variables) can only make a run fail, and a skipped named test fails the required-tests check.
 printf '== E2E smoke: smb302-encrypted-required ==\n'
 SMBEE_E2E_PROFILE=smb302-encrypted-required \
 SAMBA_BASE_IMAGE=ubuntu:24.04 \

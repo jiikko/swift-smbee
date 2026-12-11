@@ -59,7 +59,9 @@ count_lines() {
 
 status=0
 for test_case in "${test_cases[@]}"; do
-  if [[ "${test_case}" != *.* ]]; then
+  # The class and method go into a regex below, so only identifier characters are accepted: `A.x|B.y` would
+  # otherwise match B.y's line for A.x on macOS while the Linux fixed-string count says 0.
+  if [[ ! "${test_case}" =~ ^[A-Za-z0-9_]+\.[A-Za-z0-9_]+$ ]]; then
     echo "${test_case}: expected Class.testMethod" >&2
     exit 2
   fi

@@ -56,11 +56,12 @@ XCTEST_LOG_DIR="$(mktemp -d)"
 XCTEST_LOG="${XCTEST_LOG_DIR}/swift-test.log"
 
 cleanup() {
-  rm -rf -- "${XCTEST_LOG_DIR}"
   if [ "${SMBEE_E2E_KEEP_CONTAINER}" = "1" ]; then
+    printf 'Keeping the swift test log %s because SMBEE_E2E_KEEP_CONTAINER=1\n' "${XCTEST_LOG}"
     printf 'Keeping container %s because SMBEE_E2E_KEEP_CONTAINER=1\n' "${CONTAINER_NAME}"
     return
   fi
+  rm -rf -- "${XCTEST_LOG_DIR}"
   container rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT

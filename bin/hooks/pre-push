@@ -6,37 +6,52 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 cd "${REPO_ROOT}"
 
-gate_sha=""
+# Every pushed tip that changes Sources/SMBee needs a marker, not only the first such ref (issue 200 記録 2).
+gate_shas=()
+undetermined=""
 
-while read -r local_ref local_sha remote_ref remote_sha; do
+while read -r local_ref local_sha _remote_ref remote_sha; do
   [ -n "${local_sha:-}" ] || continue
   # Deleting a remote ref has no commits to validate.
   [ "${local_sha}" != "0000000000000000000000000000000000000000" ] || continue
 
+  # --no-renames: a commit that only moves a file out of Sources/SMBee still changes it.
+  # A failed git (the remote tip is not in this clone, e.g. a force push without fetching) cannot say what changed,
+  # so it stops the push instead of reading as "no change" (issue 200 記録 2).
   if [ "${remote_sha:-}" = "0000000000000000000000000000000000000000" ] || [ -z "${remote_sha:-}" ]; then
     # New branches have no remote base; inspect every commit reachable from the tip.
-    files=$(git log --format= --name-only "${local_sha}" 2>/dev/null || true)
+    files=$(git log --format= --name-only --no-renames "${local_sha}") || { undetermined="${local_ref}"; continue; }
   else
-    files=$(git diff --name-only "${remote_sha}" "${local_sha}" 2>/dev/null || true)
+    files=$(git diff --name-only --no-renames "${remote_sha}" "${local_sha}") || { undetermined="${local_ref}"; continue; }
   fi
-  if printf '%s\n' "${files}" | grep -q '^Sources/SMBee/'; then
-    gate_sha="${local_sha}"
-    break
+  # A here-string, not `printf | grep -q`: grep -q exits at the first match and the SIGPIPE of a long list would make
+  # the pipeline fail under pipefail, reading as "no match".
+  if grep -q '^Sources/SMBee/' <<< "${files}"; then
+    gate_shas+=("${local_sha}")
   fi
 done
 
-[ -n "${gate_sha}" ] || exit 0
+[ "${#gate_shas[@]}" -gt 0 ] || [ -n "${undetermined}" ] || exit 0
 
 if [ "${SMBEE_SKIP_E2E_GATE:-0}" = "1" ]; then
   printf 'WARNING: skipping SMBee E2E pre-push gate (SMBEE_SKIP_E2E_GATE=1).\n' >&2
   exit 0
 fi
 
-# The marker is keyed to the Sources/SMBee subtree hash of the pushed tip, so
-# follow-up commits that do not touch wire code keep an existing marker valid.
-tree="$(git rev-parse "${gate_sha}:Sources/SMBee")"
-if [ ! -e "./tmp/e2e-verified-tree-${tree}" ]; then
-  printf 'Push rejected: Sources/SMBee/ changed, but its subtree (%s) has no E2E smoke marker.\n' "${tree}" >&2
-  printf 'Run bin/e2e/smoke-all (or make smoke) on the committed tree, then push again.\n' >&2
+if [ -n "${undetermined}" ]; then
+  printf 'Push rejected: git could not list the files %s changes, so the E2E gate cannot tell whether Sources/SMBee/ changed.\n' "${undetermined}" >&2
+  printf 'Fetch the remote and push again, or push with SMBEE_SKIP_E2E_GATE=1 after checking it yourself.\n' >&2
   exit 1
 fi
+
+# The marker is keyed to the Sources/SMBee subtree hash of the pushed tip, so
+# follow-up commits that do not touch wire code keep an existing marker valid.
+for gate_sha in "${gate_shas[@]}"; do
+  # A tip whose Sources/SMBee was deleted has no subtree; there is no wire code left to smoke.
+  tree="$(git rev-parse --verify --quiet "${gate_sha}:Sources/SMBee")" || continue
+  if [ ! -e "./tmp/e2e-verified-tree-${tree}" ]; then
+    printf 'Push rejected: Sources/SMBee/ changed, but its subtree (%s) has no E2E smoke marker.\n' "${tree}" >&2
+    printf 'Run bin/e2e/smoke-all (or make smoke) on the committed tree, then push again.\n' >&2
+    exit 1
+  fi
+done

@@ -70,7 +70,7 @@
    - 255 で継続 (2026-12-06): 255 は「`Sources` の private でない宣言は `#if DEBUG` の外に置き、本体だけを `#if DEBUG` に入れる」を
      規則にし、`SMBDebugOnlyDeclarationTests` が違反を止める。この項の「`#if DEBUG` で囲む案は採らない」と同じ向きで、囲むと検査が落ちる。
      改名 (`ForTesting` を付ける) はこの項に残る
-9. **`SMBCreditWindow.reset(initialCredits:)` は Sources からの呼び出しが無く、テストの 2 か所だけが呼ぶ。AESCMAC の `authenticationCode` の `#else` の枝は、対応する platform
+9. **`SMB2CreditWindow.reset(initialCredits:)` (と `SMB2CreditWindowFastState.reset`。fdfae6a で消した) は Sources からの呼び出しが無く、テストの 2 か所だけが呼ぶ。AESCMAC の `authenticationCode` の `#else` の枝は、対応する platform
    (macOS の CommonCrypto・Linux の CryptoExtras) のどちらでも compile されない** (支援する platform での話。Android・Windows なら唯一の枝になるが、今はどちらも build できない見込み)。`reset` は中身が本物の reset なので `ForTesting` への改名は合わない。
    `reset` は done/049 (a74f08f) で再接続のために入り、本番の呼び出しは b809c9b で消えた。条件: 本番で使う予定が無ければ消す。消すなら、done/049 の不変条件が「`connect()` は 1 回しか通らない」ことで満たされていると書く。`#else` の枝は消し、`pureSwiftAuthenticationCode` (テストが 2 か所で使う) の直上に「テストの oracle」と書く
 10. **[未確認] 性能のテストの fixture 作りで `FileManager.createFile` の戻り値を捨てている** (`SMBeePerformanceRegressionTests`・`SMBeeNetworkPerformanceE2ETests`)。
@@ -110,7 +110,8 @@
 - 残り: 記録 3・6・7・8 は 121 (進行中) で `SMBOperationLifecycle` と `SMBSessionCrypto` を触るときに行う。記録 11 は誤検出の量と CI の時間の実測が要る
 - 2026-12-12 (codex のレビュー。luna-max・read-only・195 と 186 を 1 本): 指摘 P2 3・P3 2 (この issue の分)。全部採った
   - 記録 3・6・7・8 の条件「121 で触るとき」は過ぎていた: 121 の候補 1 (d91ca6e・817d5d9) が `SMBSessionCrypto` を、0cf62e9 (型を `SMBOperationLease.swift` へ移した)・2815386 (`SMBOperationLeaseHarness` から改名) が `SMBOperationLifecycle` を、
-    131 (a59c6e7) が `SMBTransferWindow.swift` を触ったが、どれもこの記録を扱わなかった。121 の候補 2 (38caf04・df0ec29) が触ったのは cleanup と tree の ledger で、この型ではない。
+    131 (a59c6e7) が `SMBTransferWindow.swift` を触ったが、どれもこの記録を扱わなかった。121 の候補 2 (38caf04・df0ec29) が触ったのは cleanup と tree の ledger で、この型ではない。記録 3 の条件はファイル名 (`SMBCleanupPreparation.swift`) で書いていたので、
+    df0ec29 がそのファイルを変えた時点で条件は来ていた (型は別のファイルへ移っていて、改名は見送られた)。
     121 の残り (候補 3・4) を待たずに行った (下)。候補 3 は `SMBSession(signingKey:)` のテストを変える計画なので、195 の記録 5 はそのときに見直す
     (この 3 行は 2026-12-12 の codex の 2 周目で直した。前は候補 2 がこの型を触ったと書き、候補 3・4 が触らないと断定していた)
   - 記録 1 は「外の利用者を先に確かめる」の条件を満たさずに消したことを明記した。記録 3 の古い型の名前と doc の引用を注記した。数は b48b265 の時点の値 (32 行目) で、今の数は記録 3 に足した

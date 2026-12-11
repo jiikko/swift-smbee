@@ -61,7 +61,7 @@ watch の再接続に待ちが無い (189) / 上書きの upload が途中の失
    121 の候補 1 (d91ca6e・817d5d9) はこの型を触ったが、この項は扱わなかった。条件を「`SMBSession` の鍵つきの init (テストが使う) を次に変えるとき」に改める
 6. **`SMBDfsReferralTarget.init?` の `try? SMBShareName` が、不正な share 名の理由を落とす**。使えない target を捨てるのは正しい。残る target が 0 件のとき、
    error が別の原因 (referral が空) を言う。条件: 134 で DFS の解決を切り出すときに、捨てた理由を「使える target が無い」の error に入れる
-7. **親 directory の作成が `nameCollision` を「既にある」と読み、同じ名前の普通のファイルがあっても先へ進む** (親の作成は `MPut.makeRemoteParentDirectories` と `SMBCLI.swift` の同名の関数の 2 か所。`SMBClientAPI.swift` の `createDirectoryIfNeeded` と `copyDirectory` の catch は、
+7. **親 directory の作成が `nameCollision` を「既にある」と読み、同じ名前の普通のファイルがあっても先へ進む** (親の作成は `MPut.makeRemoteParentDirectories` と `SMBCLI.swift` の同名の関数の 2 か所。`SMBClientAPI.swift` の `createDirectoryIfNeeded` と `copyDirectory` の catch (監査の時点の所在。2026-12-12 は `copyDirectory` の分岐が 2a2508a で `SMBSession+Operations.swift` へ移っている) は、
    親ではなく宛先の directory そのものの作成で同じ読み方をする)。後の子の操作が、別の path の error で失敗する。データは壊れない。評価が割れた (今直す価値があるか)。
    条件: 125 でこの 4 か所を 1 つに寄せるときに、`nameCollision` の後に directory かを確かめる (往復が 1 つ増える)
    - 203 で一部解消 (2026-12-09): smbcli の 2 か所 (`mput`・`put --create-dirs`) は `RemoteParentDirectoryMaker` に寄せ、`nameCollision` の後に stat で種別を確かめ、ファイルなら止める。library の `createDirectoryIfNeeded`・`copyDirectory` の 2 か所は 125 のまま
@@ -117,7 +117,8 @@ watch の再接続に待ちが無い (189) / 上書きの upload が途中の失
   - 記録 2: 今のコードで解消済みと判断。`lookupUnknownSIDs` は取り消しを投げ直し (173)、それ以外の失敗は stderr に `Warning: could not resolve SID names, showing SIDs: <理由>` を出して SID のまま続ける (`--json` の stdout は壊さない)。
     名前の引き当ては best-effort の追加の情報で、その呼び出しだけの期限切れで ACL の表示まで止める理由は無いので、期限切れは warning のまま
     (記録 2 の条件の「期限切れも投げ直す」から変えた。条件の文は起票のときの案)
-  - 記録 6: `SMBDfsReferralTarget.parse(networkAddress:)` が捨てる理由を投げ、`init?` と `SMBClient.dfsTarget(from:)` はそれを通す (2 か所の同じ分解を 1 つにした)。使える target が残らないとき、resolver は
+  - 記録 6: `SMBDfsReferralTarget.parse(networkAddress:)` が捨てる理由を投げる (2 か所の同じ分解を 1 つにした)。`SMBClient.dfsTarget(from:)` はその error を通す。`init?` は `try?` で理由を捨てるので、
+    resolver は使える target が無いときに最初の referral の address を parse し直して理由を作る。使える target が残らないとき、resolver は
     最初の target を捨てた理由を `DFS referral did not include a usable share target (<address>: <理由>)` で返す。テスト `SMBDfsResolverTests.testAReferralWhoseOnlyTargetHasAnUnusableShareNameSaysWhy`。変異: 前の文に戻す → 赤
   - 記録 8: `pipeTransceive` は `DCERPC.callId(input)` を `try` で、IOCTL を送る前に取る (DCE/RPC の header が無い入力は呼び出し側の誤り)。テストが渡していた 1 byte の入力は `DCERPC.encodeRequest` にした。
     テスト `SMBRPCCodecTests.testPipeTransceiveRejectsAnInputWithoutADCERPCHeaderBeforeSending` (`truncated` で、何も送らない)。変異: `try?` に戻す → 赤 (`connectionClosed`)。

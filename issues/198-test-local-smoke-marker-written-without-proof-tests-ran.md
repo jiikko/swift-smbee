@@ -112,3 +112,5 @@ production は変えない。
 - `require-xctest-passed` は Linux の行の形だけを読む (冒頭のコメント)。macOS の形を読ませるときは `bin/ci/test-e2e-launchers` に fixture を足す
 
 - 2026-12-11: 183 は done (Deadline の E2E を CI の runner に足し、`bin/ci/check-e2e-class-runners` を置いた)。`container-samba.sh` については 183 の記述のまま
+- 2026-12-12 (issue-sync): 行 96 の「push の後の E2E の run で確かめる」は済んだ。198 の変更 (a873125) を含む 588e753 の E2E の run (actions/runs/48806758636) で、e2e.yml の全 profile の job が success。
+  残りは、この Mac で確かめられない 2 点 (ローカルの `container-samba.sh` の run で一覧が全部 passed になるか・macOS の `swift test` の出力の形) だけ。どちらも container の E2E を回せる機械で 1 回回せば確かめられる

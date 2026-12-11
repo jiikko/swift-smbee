@@ -40,6 +40,68 @@ extension SMBSession {
         }
     }
 
+    /// The bytes of `range` in the file at `path`, or of the whole file.
+    ///
+    /// - Parameter knownSize: The file size to clamp the range to instead of the CREATE response's (issue 202). A size
+    ///   larger than the file makes the READs come back short, which throws. A smaller size reads only that far, and a
+    ///   range past it throws (`SMBReadRange.bounds(of:size:sizeIsCallerProvided:)`): neither truncates silently.
+    func readFile(
+        treeId: UInt32,
+        path: String,
+        range: SMBReadRange?,
+        knownSize: UInt64? = nil,
+        progress: SMBReadStreamProgress,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)?
+    ) async throws -> [UInt8] {
+        try await withOpenedHandle(on: self, treeId: treeId, request: .read(path: path, directory: false)) { opened in
+            let (start, requested) = try SMBReadRange.bounds(
+                of: range, size: knownSize ?? opened.stat.size, sizeIsCallerProvided: knownSize != nil
+            )
+            let data = try await SMBClient.readAll(
+                session: self,
+                treeId: treeId,
+                fileId: opened.fileId,
+                offset: start,
+                length: requested,
+                progress: progress,
+                onProgress: onProgress
+            )
+            guard UInt64(data.count) == requested else {
+                throw SMBCodecError.invalidValue("short SMB read: expected \(requested) bytes, got \(data.count)")
+            }
+            return data
+        }
+    }
+
+    /// `readFile`'s bytes, handed to `onChunk` as they arrive. `knownSize` is the same as `readFile`'s.
+    func streamFile(
+        treeId: UInt32,
+        path: String,
+        range: SMBReadRange?,
+        knownSize: UInt64? = nil,
+        progress: SMBReadStreamProgress,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)?,
+        onChunkIsUserCallback: Bool = true,
+        onChunk: @escaping @Sendable ([UInt8]) async throws -> Void
+    ) async throws {
+        try await withOpenedHandle(on: self, treeId: treeId, request: .read(path: path, directory: false)) { opened in
+            let (start, requested) = try SMBReadRange.bounds(
+                of: range, size: knownSize ?? opened.stat.size, sizeIsCallerProvided: knownSize != nil
+            )
+            try await SMBClient.streamRead(
+                session: self,
+                treeId: treeId,
+                fileId: opened.fileId,
+                offset: start,
+                length: requested,
+                progress: progress,
+                onProgress: onProgress,
+                onChunkIsUserCallback: onChunkIsUserCallback,
+                onChunk: onChunk
+            )
+        }
+    }
+
     func readlink(treeId: UInt32, path: String) async throws -> SMBReparsePoint {
         try await withOpenedHandle(on: self, treeId: treeId, request: .reparsePoint(path: path)) { opened in
             try await reparsePoint(treeId: treeId, fileId: opened.fileId)

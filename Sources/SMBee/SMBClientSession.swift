@@ -960,24 +960,9 @@ public actor SMBClientSession {
         let progress = SMBReadStreamProgress()
         let data: [UInt8]
         do {
-            data = try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: false)) { opened in
-                let fileId = opened.fileId
-                let size = resolvedSize(knownSize: knownSize, opened: opened)
-                let (start, requested) = try SMBReadRange.bounds(of: range, size: size, sizeIsCallerProvided: knownSize != nil)
-                let data = try await SMBClient.readAll(
-                    session: session,
-                    treeId: treeId,
-                    fileId: fileId,
-                    offset: start,
-                    length: requested,
-                    progress: progress,
-                    onProgress: onProgress
-                )
-                guard UInt64(data.count) == requested else {
-                    throw SMBCodecError.invalidValue("short SMB read: expected \(requested) bytes, got \(data.count)")
-                }
-                return data
-            }
+            data = try await session.readFile(
+                treeId: treeId, path: path, range: range, knownSize: knownSize, progress: progress, onProgress: onProgress
+            )
         } catch {
             await progress.finishProgressNotifications()
             throw error
@@ -989,7 +974,7 @@ public actor SMBClientSession {
     /// - Parameter knownSize: 呼び出し側が既に知っているファイルサイズ。渡すと EOF
     ///   クランプに CREATE の応答の大きさの代わりにそれを使う (往復の数は変わらない。
     ///   issue 202)。値が実サイズより大きい場合は
-    ///   short read として loud に失敗する (`resolvedSize` の doc 参照)。
+    ///   short read として loud に失敗する (`SMBSession.readFile` の doc 参照)。
     /// - Parameter operationTimeout: Deadline from CREATE through all READs and CLOSE.
     /// - Parameter onChunk: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
@@ -1032,22 +1017,16 @@ public actor SMBClientSession {
         try ensureOpen()
         try Task.checkCancellation()
         do {
-            try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: false)) { opened in
-                let fileId = opened.fileId
-                let size = resolvedSize(knownSize: knownSize, opened: opened)
-                let (start, requested) = try SMBReadRange.bounds(of: range, size: size, sizeIsCallerProvided: knownSize != nil)
-                try await SMBClient.streamRead(
-                    session: session,
-                    treeId: treeId,
-                    fileId: fileId,
-                    offset: start,
-                    length: requested,
-                    progress: progress,
-                    onProgress: onProgress,
-                    onChunkIsUserCallback: onChunkIsUserCallback,
-                    onChunk: onChunk
-                )
-            }
+            try await session.streamFile(
+                treeId: treeId,
+                path: path,
+                range: range,
+                knownSize: knownSize,
+                progress: progress,
+                onProgress: onProgress,
+                onChunkIsUserCallback: onChunkIsUserCallback,
+                onChunk: onChunk
+            )
         } catch {
             if progress.startedYielding, error.isSMBConnectionLoss {
                 throw SMBError.connectionLost(operation: "READ")
@@ -1549,19 +1528,6 @@ public actor SMBClientSession {
         if isClosed {
             throw SMBError.connectionLost(operation: "SESSION")
         }
-    }
-
-    /// EOF クランプに使うファイルサイズを決める。`knownSize` が無ければ CREATE の応答の大きさを使う (issue 202)。
-    ///
-    /// `knownSize` が **実サイズより大きい** と、要求長がファイル末尾を超えるため READ が
-    /// 要求より少なく返り、呼び出し元の契約 (`read` は short read = error、`withReadStream`
-    /// は `streamRead` の short read 判定) で **loud に失敗**する。
-    /// `knownSize` が **実サイズより小さい** 場合は、その size までしか読まない
-    /// (= caller が宣言した範囲を読む)。range を明示しつつ `knownSize` を超える長さを
-    /// 要求した場合は `SMBReadRange.bounds(of:size:sizeIsCallerProvided:)` が loud に落とす。いずれも silent truncation にはしない。
-    /// 正しい size を渡す責任は呼び出し側にある。
-    private func resolvedSize(knownSize: UInt64?, opened: SMBOpenedHandle) -> UInt64 {
-        knownSize ?? opened.stat.size
     }
 }
 

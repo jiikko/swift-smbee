@@ -885,24 +885,9 @@ public enum SMBClient {
                     let progress = SMBReadStreamProgress()
                     let data: [UInt8]
                     do {
-                        data = try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: false)) { opened in
-                            let fileId = opened.fileId
-                            let stat = opened.stat
-                            let (start, requested) = try SMBReadRange.bounds(of: range, size: stat.size)
-                            let data = try await readAll(
-                                session: session,
-                                treeId: treeId,
-                                fileId: fileId,
-                                offset: start,
-                                length: requested,
-                                progress: progress,
-                                onProgress: onProgress
-                            )
-                            guard UInt64(data.count) == requested else {
-                                throw SMBCodecError.invalidValue("short SMB read: expected \(requested) bytes, got \(data.count)")
-                            }
-                            return data
-                        }
+                        data = try await session.readFile(
+                            treeId: treeId, path: path, range: range, progress: progress, onProgress: onProgress
+                        )
                     } catch {
                         await progress.finishProgressNotifications()
                         throw error
@@ -1013,21 +998,9 @@ public enum SMBClient {
     ) async throws {
         try Task.checkCancellation()
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .onConnectionLossBeforeDelivery(hasDelivered: { progress.startedYielding }), operationName: "READ") { session, treeId in
-            try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: false)) { opened in
-                let fileId = opened.fileId
-                let stat = opened.stat
-                let (start, requested) = try SMBReadRange.bounds(of: range, size: stat.size)
-                try await streamRead(
-                    session: session,
-                    treeId: treeId,
-                    fileId: fileId,
-                    offset: start,
-                    length: requested,
-                    progress: progress,
-                    onProgress: onProgress,
-                    onChunk: onChunk
-                )
-            }
+            try await session.streamFile(
+                treeId: treeId, path: path, range: range, progress: progress, onProgress: onProgress, onChunk: onChunk
+            )
         }
     }
 

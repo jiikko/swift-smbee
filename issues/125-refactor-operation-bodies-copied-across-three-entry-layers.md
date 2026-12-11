@@ -78,7 +78,16 @@
   - 2026-12-11: read・withReadStream の本体 (CREATE → 範囲 → READ → CLOSE。one-shot と session の 4 か所) を `SMBSession.readFile`・`streamFile` にした。`knownSize` (session だけが渡す) は
     引数にし、`SMBClientSession.resolvedSize` は消して doc を `readFile` へ移した。先に `testEveryReadEntrySendsTheSameRequestsWhenTheServerRefusesTheRead` を置いた (寄せる前の木で緑)。
     変異: session の read だけが範囲の長さを 1 減らす → red / one-shot の withReadStream だけがパスを変える → red
-  - 残り: download は未着手
+  - 残り: download は未着手。2026-12-11 に 2 つの実装 (`SMBClient.downloadCore` と `SMBClientSession.downloadCore`) を並べた差 (寄せると挙動が変わるので、どちらに揃えるかを決めてから寄せる):
+
+    | 項目 | one-shot | session |
+    |---|---|---|
+    | 親の dir | 作る (`createDirectory(withIntermediateDirectories:)`) | 作らない (無ければ一時ファイルの作成で失敗) |
+    | resume | ある (先頭 64 KiB の照合を `read` で 1 本、本体を `withReadStreamCore` でもう 1 本の接続) | 無い |
+    | 一時ファイルの名前 | `.<名前>.smbee-…tmp` | `makeSMBDownloadTemporaryFile(in:)` の決まった名前 |
+    | ローカルへの書き込み | `onChunk` の中で同期に `handle.write` | `SMBDownloadSink` (204 の記録: `SMBLocalFileIO.run` へ載せる候補) |
+    | 後始末の warn | `SMBLocalCleanup.withoutSession()` (出さない) | session の `warn` へ出す |
+    | path | `standardizedFileURL` で正規化 | 渡された URL のまま |
   - 一致のテストの置き場: `Tests/SMBeeTests/SMBEntryLayerParityTests.swift`。次の操作を寄せるときは、ここに行を足してから寄せる
 - [ ] 204 から移した (2026-12-09): one-shot の download と `smbcli cat` は `onChunk` の中でローカルへ同期に書く。入口を寄せるときに `SMBLocalFileIO.run` (upload の source・download の sink・再開の照合が使う) へ載せる
 - [ ] 206 の記録 3 から移した (2026-12-10): one-shot の `download(resume: true)` は、先頭の比較 (one-shot の `read`) と本体 (`withReadStreamCore`) で接続を 2 本使う (`SMBClientAPI.swift` の `downloadCore`。`SMBOperationDeadlineTests` が transport 2 本の並びで固定している)。

@@ -44,7 +44,7 @@ test-helpers 監査 (2026-12-05。forge Minimum+) の発見。**実行では確�
 ## 関連
 
 - [217-refactor-test-wire-builders-copied-across-files-with-divergent-bytes.md](217-refactor-test-wire-builders-copied-across-files-with-divergent-bytes.md): 写しの全体
-- [196-bug-performance-network-step-swallows-swift-test-exit-status.md](../196-bug-performance-network-step-swallows-swift-test-exit-status.md): 性能の workflow の偽の緑 (別の件)
+- [196-bug-performance-network-step-swallows-swift-test-exit-status.md](196-bug-performance-network-step-swallows-swift-test-exit-status.md): 性能の workflow の偽の緑 (別の件)
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 

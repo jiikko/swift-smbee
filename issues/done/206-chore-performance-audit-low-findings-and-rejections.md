@@ -15,7 +15,7 @@ performance 監査 (forge Minimum+。2026-12-05。調査 3 体 + 相互の反証
 | medium: --verify と --create-dirs の再接続 / mput の親の作成 / one-shot の差し込み口が static だけ、low: 空の catch | [203](203-perf-smbcli-verify-and-parent-creation-repeat-connections-and-creates.md) |
 | medium: upload の再開の直列の READ / client 側の copy / callback を executor の上で走らせる扱い | [204](204-perf-resume-validation-and-client-side-copy-read-serially.md) |
 | medium: SMBByteReader の配列の確保 (反証で重さを下げた)、low: decode の写し・受信の予約・readAll の予約 | [205](205-perf-decode-path-allocates-and-copies-per-field.md) |
-| low: network の step の終了コード | 既にある [196](../196-bug-performance-network-step-swallows-swift-test-exit-status.md) (205 の方針 1 が前提として指す) |
+| low: network の step の終了コード | 既にある [196](196-bug-performance-network-step-swallows-swift-test-exit-status.md) (205 の方針 1 が前提として指す) |
 | medium: directoryEntry の全件の保持と doc の食い違い | 下の記録 1 |
 | low の残り | 下の記録 2〜7 |
 

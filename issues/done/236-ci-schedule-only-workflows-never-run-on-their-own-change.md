@@ -21,7 +21,7 @@ ci の監査 (2026-12-05。forge Minimum+) の発見。型は C1 (走るべき�
 
 - `auto-merge-dependabot.yml` も `schedule` と `workflow_dispatch` だけで起動する。`network-performance-study.yml` は `workflow_dispatch` だけ (手で回す調査用)。この 2 本も、変更しても push では走らない。
 - この issue が扱うのは、テストを回して退行を見つける役目の samba-compat と wire-stress。ほかの 2 本を同じ案に含めるかは、案を決めるときに一緒に決める (auto-merge-dependabot は [231](../231-chore-swift-dependencies-have-no-update-path.md) が中身を扱う)。
-- push の時点で見つかる誤りもある。`test.yml` の job `workflow-tee-status` は push のたびに `.github/workflows/*.yml` を全部読み、`| tee` を通す step の pipefail の欠落を落とす ([196](../196-bug-performance-network-step-swallows-swift-test-exit-status.md))。YAML の構文や step の中身は検査しない。
+- push の時点で見つかる誤りもある。`test.yml` の job `workflow-tee-status` は push のたびに `.github/workflows/*.yml` を全部読み、`| tee` を通す step の pipefail の欠落を落とす ([196](196-bug-performance-network-step-swallows-swift-test-exit-status.md))。YAML の構文や step の中身は検査しない。
 
 ### 前例
 
@@ -49,7 +49,7 @@ c6cd7c9 の変更そのものは、次の schedule の run (wire-stress 2026-12-
 
 - `.github/workflows/samba-compat.yml`、`.github/workflows/wire-stress-e2e.yml`
 - `bin/ci/verify-agent-push`
-- [196](../196-bug-performance-network-step-swallows-swift-test-exit-status.md) (c6cd7c9 の出どころ)
+- [196](196-bug-performance-network-step-swallows-swift-test-exit-status.md) (c6cd7c9 の出どころ)
 
 ## 決定 (2026-12-09)
 

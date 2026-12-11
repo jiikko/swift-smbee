@@ -82,7 +82,7 @@ production (`Sources/SMBee`) は変えないので smoke は要らない。workf
 - `test/e2e/run-swift-in-container.sh`
 - `bin/ci/publish-network-performance-summary`・`bin/ci/verify-agent-performance`・`bin/ci/require-xctest-passed`
 - `Tests/SMBeeTests/SMBeeNetworkPerformanceE2ETests.swift`
-- [done/087](done/087-refactor-e2e-launcher-runtime-difference.md) (`require-xctest-passed` を入れた issue)
+- [done/087](087-refactor-e2e-launcher-runtime-difference.md) (`require-xctest-passed` を入れた issue)
 
 ## 進捗
 
@@ -105,7 +105,14 @@ commit「fix(ci): `| tee` を通す step を pipefail で起こし、テスト�
 - [x] push した CI で走ったことを確かめた (2026-12-05、commit c6cd7c9 の run。`bin/ci/verify-agent-push` rc=0):
   - Test の job「Workflow tee exit status」(run 47481811494) は「check-workflow-tee-status: 21 scenarios passed」と「checked 9 workflow files, 4 steps pipe into tee」を出して成功した。
   - Performance の step「Measure real Samba latency and throughput」(run 47481811471) は `shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}` で起動し、`require-xctest-passed` が「SMBeeNetworkPerformanceE2ETests.testPersistentSessionReadWriteLatencyAndThroughput: passed once」を出した。verify-agent-performance も同じ行を出した。
-- [ ] 壊した commit で失敗を確かめる: 未着手。リモートにブランチを作る操作になるので、ユーザーの指示を待つ。
+- [x] 壊した commit で失敗を確かめた (2026-12-11、ユーザーの指示「196 をやって」で):
+  - origin/master (ef5c0c7) から一時ブランチ `tmp/issue196-red` を作り、`SMBeeNetworkPerformanceE2ETests` の read の SHA-256 の assert を `XCTAssertTrue(!readDigestMatches, …)` に反転した commit (b7a35b0) を push した。
+    Performance は master への push か手動起動でしか走らないので、`gh workflow run performance.yml --ref tmp/issue196-red -f baseline_runs=2` で起こした (run 48750728368)
+  - 結果: assert が 1 回目と 100 回目で落ち (`read SHA-256 mismatch` が 2 行)、計測は最後まで走って `PERF_NETWORK` の要約 2 行と sample 200 行を出した (発火条件 2 の形)。
+    `swift test` は「Executed 1 test, with 2 failures」で終わり、step「Measure real Samba latency and throughput」は `shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}` の下で
+    `Process completed with exit code 1` で落ち、job `samba-network-performance` が failure、run が failure になった。直す前の `bash -e {0}` なら tee の 0 で成功していた形
+  - 確かめた後に一時ブランチを消した (`git push origin --delete tmp/issue196-red`)
+  以前の手元の代わり (下の 2 行) はこのままの記録。
   代わりに step の script を手元で GitHub と同じ起こし方で流した。偽の container の script が失敗を返すと、直す前 (`bash -e`) は rc 0、直した後 (`bash -eo pipefail`) は rc 1。
   XCTSkip の行を出して rc 0 を返すと、直す前は rc 0、直した後は rc 1。passed の行なら両方 rc 0。
 

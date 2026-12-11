@@ -46,7 +46,7 @@ performance 監査 (forge Minimum+。2026-12-05) の発見。**効果は全部�
 
 1. 先に測る。AB/BA の比較は Performance の workflow (`bin/ci/run-resource-performance` → `bin/ci/compare-resource-performance`) で、測る操作は read_stream と write_stream だけ。
    B は read_stream に出る。A がかかる stat・列挙はこの比較に含まれない (測るなら操作を足す)。`bin/ci/run-performance-regression` は debug の契約を手で回す道具で、所要の計測には使わない (冒頭のコメント)。
-   C・D は実回線でしか出ないので、network の計測の job で比べる。その job は今、テストの失敗を拾えない ([196](../196-bug-performance-network-step-swallows-swift-test-exit-status.md))。196 を先に直す
+   C・D は実回線でしか出ないので、network の計測の job で比べる。その job は今、テストの失敗を拾えない ([196](196-bug-performance-network-step-swallows-swift-test-exit-status.md))。196 を先に直す
 2. A: 範囲を確かめてから `bytes[offset]` を直接読んで組み立てる。`skip` は offset を進めるだけにする。返す値と、足りないときに throw する条件は変えない
 3. B: reader に開始位置を受ける init を足し、`Array(dropFirst)` の形を A と同じ変更でまとめて置き換える。[146](../146-chore-duplication-audit-low-findings-and-rejections.md) の codec の寄せと同じ変更にできる
 4. C: `receiveExactly` の頭で `reserveCapacity(count)` (最初の chunk が全量なら、そのまま返す)。recv の長さに上限を付ける案は syscall の数が増える向きなので、測ってから別に決める。

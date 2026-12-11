@@ -11,7 +11,7 @@ false-green 監査 (forge Minimum+。2026-12-05。調査 3 体 + 相互の反証
 
 | 統合の項 | 行き先 |
 |---|---|
-| high: performance.yml の network の step の終了コード | [196](196-bug-performance-network-step-swallows-swift-test-exit-status.md) |
+| high: performance.yml の network の step の終了コード | [196](done/196-bug-performance-network-step-swallows-swift-test-exit-status.md) (196 で解消。2026-12-11 に壊した commit の run で step が落ちることを確かめた) |
 | medium: pipefail が step ごとの書き方に任されている | 196 の対応方針 3 |
 | low: network の計測の digest の確認が一部の回だけ | 196 の「直しても残ること」(未確認) |
 | high: check-test-discovery のクラスの検査 | [197](done/197-bug-test-discovery-check-sees-one-class-after-smbeetestcase.md) |

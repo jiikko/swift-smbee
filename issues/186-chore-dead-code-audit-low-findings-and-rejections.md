@@ -63,7 +63,7 @@
    テストの 3 つの assert は同じ関数が direction から導いた値を見ている。退役の種類が検査されていると読める。条件: 121 か transfer window を触るときに、`kind` と enum を消し、
    assert を window の phase を見る形に替える
 7. **`SMBOperationBarrierKind.setup` は本番で作られない** (監査の報告。本番が渡すのは `.wire` と `.retirement`、`.setup` を作るのはテストの 1 か所)。
-   条件: 121 で `SMBOperationLifecycle` (2026-12-11 までの名前は `SMBOperationLifecycle`) を触るときに case を消し、テストは `.wire` に替える。`kind` ごと消すかは、診断のログに出す予定で決める
+   条件: 121 で `SMBOperationLifecycle` (2026-12-11 までの名前は `SMBOperationLeaseHarness`。2815386 で改名) を触るときに case を消し、テストは `.wire` に替える。`kind` ごと消すかは、診断のログに出す予定で決める
 8. **`setSigningKey` / `setEncryptionKeys` (`SMBSessionCrypto.swift`) は、本番の入口 `installSessionKeys` を通らないテスト用の setter** (Sources で呼ぶのは
    `install…ForTesting` の 3 つ。Tests も `setEncryptionKeys` を 2 か所で直接呼ぶので、改名するとそこも変わる)。条件: 121 のときに名前へ `ForTesting` を付ける。**`#if DEBUG` で囲む案は採らない**: `installPerformanceSigningStateForTesting` を使う性能のテストには
    `swift test -c release` で走る経路 (`SMBeePerformanceRegressionTests` を回す `bin/ci/resource-performance-container`。`performance.yml` から呼ばれる) があり、release のテストの build から setter が消えて compile できなくなる
@@ -109,8 +109,10 @@
     製品の target だけの analyze (unused_declaration) では、触ったファイルに新しく未使用になった宣言は出なかった (出たのはテストから参照される宣言と、前からあるものだけ)
 - 残り: 記録 3・6・7・8 は 121 (進行中) で `SMBOperationLifecycle` と `SMBSessionCrypto` を触るときに行う。記録 11 は誤検出の量と CI の時間の実測が要る
 - 2026-12-12 (codex のレビュー。luna-max・read-only・195 と 186 を 1 本): 指摘 P2 3・P3 2 (この issue の分)。全部採った
-  - 記録 3・6・7・8 の条件「121 で触るとき」は過ぎていた: 121 の候補 1 (d91ca6e・817d5d9) が `SMBSessionCrypto` を、候補 2 (38caf04・df0ec29) と 0cf62e9・2815386 が `SMBOperationLifecycle` を、
-    131 (a59c6e7) が `SMBTransferWindow.swift` を触ったが、どれもこの記録を扱わなかった。121 の残り (候補 3・4) はこの型を触らないので、待たずに行う (下)
+  - 記録 3・6・7・8 の条件「121 で触るとき」は過ぎていた: 121 の候補 1 (d91ca6e・817d5d9) が `SMBSessionCrypto` を、0cf62e9 (型を `SMBOperationLease.swift` へ移した)・2815386 (`SMBOperationLeaseHarness` から改名) が `SMBOperationLifecycle` を、
+    131 (a59c6e7) が `SMBTransferWindow.swift` を触ったが、どれもこの記録を扱わなかった。121 の候補 2 (38caf04・df0ec29) が触ったのは cleanup と tree の ledger で、この型ではない。
+    121 の残り (候補 3・4) を待たずに行った (下)。候補 3 は `SMBSession(signingKey:)` のテストを変える計画なので、195 の記録 5 はそのときに見直す
+    (この 3 行は 2026-12-12 の codex の 2 周目で直した。前は候補 2 がこの型を触ったと書き、候補 3・4 が触らないと断定していた)
   - 記録 1 は「外の利用者を先に確かめる」の条件を満たさずに消したことを明記した。記録 3 の古い型の名前と doc の引用を注記した。数は b48b265 の時点の値 (32 行目) で、今の数は記録 3 に足した
 - 2026-12-12 (記録 3・6・7・8 を行った):
   - 記録 3: `SMBOperationLifecycle` の `isClosing`・`activeLeaseCount(for:)`・`activeBarrierCount(for:)` を `…ForTesting` に改名した (挙動は変えない)。doc の見直しは 2815386 で済んでいた

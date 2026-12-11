@@ -1908,12 +1908,9 @@ struct SMB2ChangeNotifyPage: Equatable, Sendable {
 /// entry that really holds U+FFFD, and a delete or rename by that name would reach the wrong file (issue 195 記録 9).
 /// An odd trailing byte is dropped as in `decodeUTF16LE` (issue 146 decides that case).
 func decodeUTF16LEName(_ bytes: [UInt8]) -> String? {
-    var units: [UInt16] = []
-    units.reserveCapacity(bytes.count / 2)
+    let units = utf16LEUnits(bytes)
     var awaitingLowSurrogate = false
-    var index = 0
-    while index + 1 < bytes.count {
-        let unit = UInt16(bytes[index]) | (UInt16(bytes[index + 1]) << 8)
+    for unit in units {
         switch unit {
         case 0xD800...0xDBFF:
             if awaitingLowSurrogate { return nil }
@@ -1924,18 +1921,19 @@ func decodeUTF16LEName(_ bytes: [UInt8]) -> String? {
         default:
             if awaitingLowSurrogate { return nil }
         }
-        units.append(unit)
-        index += 2
     }
     if awaitingLowSurrogate { return nil }
     return String(decoding: units, as: UTF16.self)
 }
 
 func decodeUTF16LE(_ bytes: [UInt8]) -> String {
-    let units = stride(from: 0, to: bytes.count - 1, by: 2).map {
+    String(decoding: utf16LEUnits(bytes), as: UTF16.self)
+}
+
+private func utf16LEUnits(_ bytes: [UInt8]) -> [UInt16] {
+    stride(from: 0, to: bytes.count - 1, by: 2).map {
         UInt16(bytes[$0]) | (UInt16(bytes[$0 + 1]) << 8)
     }
-    return String(decoding: units, as: UTF16.self)
 }
 
 private func readUInt32LE(_ bytes: [UInt8], at offset: Int) -> UInt32 {

@@ -2717,8 +2717,8 @@ extension SMBeeTestHelpers {
         return response
     }
 
-    func makeFileNotifyEntry(action: UInt32, name: String, nextOffset: UInt32) -> [UInt8] {
-        let nameBytes = NTLM.utf16le(name)
+    func makeFileNotifyEntry(action: UInt32, name: String, nextOffset: UInt32, rawName: [UInt8]? = nil) -> [UInt8] {
+        let nameBytes = rawName ?? NTLM.utf16le(name)
         var bytes = Array(repeating: UInt8(0), count: 12 + nameBytes.count)
         writeUInt32LE(nextOffset, to: &bytes, at: 0)
         writeUInt32LE(action, to: &bytes, at: 4)

@@ -207,7 +207,7 @@ final class SMBFileInfoCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         response.append(contentsOf: payload)
 
         XCTAssertEqual(
-            try SMB2QueryDirectory.decodeResponse(response),
+            try SMB2QueryDirectory.decodeResponse(response).entries,
             [SMBDirectoryEntry(name: "child.txt", fileSize: 7, isDirectory: false, attributes: 0x80)]
         )
     }
@@ -221,7 +221,7 @@ final class SMBFileInfoCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         writeUInt32LE(UInt32(payload.count), to: &response, at: 68)
         response.append(contentsOf: payload)
 
-        let entries = try SMB2QueryDirectory.decodeResponse(response)
+        let entries = try SMB2QueryDirectory.decodeResponse(response).entries
         XCTAssertEqual(entries.first?.attributes, 0x82)
         XCTAssertEqual(entries.first?.isDirectory, false)
     }
@@ -242,7 +242,7 @@ final class SMBFileInfoCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         writeUInt32LE(UInt32(payload.count), to: &response, at: 68)
         response.append(contentsOf: payload)
 
-        let entry = try XCTUnwrap(SMB2QueryDirectory.decodeResponse(response).first)
+        let entry = try XCTUnwrap(SMB2QueryDirectory.decodeResponse(response).entries.first)
 
         XCTAssertEqual(entry.fileId, 0x0102_0304_0506_0708)
         XCTAssertTrue(entry.isReparsePoint)
@@ -264,7 +264,7 @@ final class SMBFileInfoCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         writeUInt32LE(UInt32(payload.count), to: &response, at: 68)
         response.append(contentsOf: payload)
 
-        let entry = try XCTUnwrap(SMB2QueryDirectory.decodeResponse(response).first)
+        let entry = try XCTUnwrap(SMB2QueryDirectory.decodeResponse(response).entries.first)
 
         XCTAssertEqual(entry.creationTime, Date(timeIntervalSince1970: 1))
         XCTAssertEqual(entry.modifiedTime, Date(timeIntervalSince1970: 2))
@@ -279,7 +279,7 @@ final class SMBFileInfoCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         writeUInt32LE(UInt32(payload.count), to: &response, at: 68)
         response.append(contentsOf: payload)
 
-        let entry = try XCTUnwrap(SMB2QueryDirectory.decodeResponse(response).first)
+        let entry = try XCTUnwrap(SMB2QueryDirectory.decodeResponse(response).entries.first)
 
         XCTAssertNil(entry.creationTime)
         XCTAssertNil(entry.modifiedTime)

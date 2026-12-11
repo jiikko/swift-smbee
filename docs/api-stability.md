@@ -167,7 +167,7 @@ its session is closed and name no session; `downloadDirectory` runs on one sessi
 `close_barrier_timeout`, `lsar_close_failed`, `upload_cleanup_incomplete`, `upload_cleanup_unexpected`,
 `session_closed_on_fault`, `one_shot_connection_lost`, `tree_cleanup_failed`, `local_cleanup_failed`,
 `local_restore_failed`, `local_permissions_failed`, `socket_option_failed`, `socket_close_failed`, `transport_invariant_broken`,
-`dfs_fallback_unexpected_status`, `watch_reconnect_failed`); new reasons
+`dfs_fallback_unexpected_status`, `watch_reconnect_failed`, `entry_name_undecodable`); new reasons
 may be added in 0.x, and the wording of `message` may change. Under `SMBEE_DEBUG=1` each warning of a session is also
 a `[warn]` line in the session diagnostics; those sessionless local warnings are `[warn]` lines under `SMBEE_PERF=1`
 only.
@@ -195,6 +195,7 @@ keeps a deprecated overload is listed under "Deprecated names" instead, and new 
 
 | Date | Issue | Change | What to do |
 | --- | --- | --- | --- |
+| 2026-12-11 | 195 | A listing leaves out entries whose names hold an unpaired UTF-16 surrogate instead of listing them with U+FFFD in place of it, and a change notification that holds such a name is delivered as `SMBChangeNotifyEvent.overflow` instead of a change with that U+FFFD name; both report the `entry_name_undecodable` warning | Handle `.overflow` by rescanning, as for a server overflow; watch for the warning to learn that a directory holds such names |
 | 2026-12-11 | 126 | The one-shot `SMBClient.downloadDirectory` / `uploadDirectory` (and `get -r` / `put -r`) run the whole tree on one connection instead of one per file. With `continueOnError: true`, a lost connection or a share the server dropped now ends the run with that error (`connectionLost(operation: "DOWNLOAD_DIRECTORY")` / `"UPLOAD_DIRECTORY"`, `smbcli` exit 5) instead of being recorded per file; a connection lost while connecting is not retried; an upload `dryRun` without `resume` connects once; the `local_cleanup_failed` warning for an atomic staging directory it could not remove names the session (`session=<id> item=...`). | Expect the connection error from a run that lost its connection, and rerun with `resume` to continue it. To run several trees on a session you hold, use the new `SMBClientSession.downloadDirectory` / `uploadDirectory`. |
 | 2026-12-11 | 130 | `SMBURLParser.parseProbeURL(_:)` is removed. Nothing in SMBee or `smbcli` called it, and `SMBURLParser` is one of the types that follow `smbcli` (see "Not currently guaranteed") | Use `parseServerURL(_:)` and read its `host` and `port` |
 | 2026-12-11 | 190 | `SMBRecursiveFailure` has a new stored property `underlying` (`(any Error)?`): the error of any type an item failed with, `nil` from `init(path:message:)`. `==` is written out and compares `path`, `message` and `error` as before, not `underlying`. smbcli prints the sentence of an `SMBTransportError` or `SMBCodecError` item (for example "The operation timed out") in the failure lines of `recursiveOperationIncomplete`, text and the `error` key of `--json`, where it printed the case (`timedOut`); other non-SMB items still print `message` | Read `underlying` to classify a failure that is not an `SMBError`. Do not rely on `==` to tell failures with different `underlying` apart |

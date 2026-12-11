@@ -277,12 +277,12 @@ final class SMBDirectoryListingTests: SMBeeTestCase, SMBeeTestHelpers {
         }
         // NFC と NFD の兄弟が別のページに分かれても、2 ページ目を「進まなかった」と読まない
         XCTAssertNotEqual(
-            SMBDirectoryPageFingerprint.make([entry("\u{E9}.txt")]),
-            SMBDirectoryPageFingerprint.make([entry("e\u{301}.txt")])
+            SMBDirectoryPageFingerprint.make(SMB2DirectoryPage(entries: [entry("\u{E9}.txt")], undecodableNames: [])),
+            SMBDirectoryPageFingerprint.make(SMB2DirectoryPage(entries: [entry("e\u{301}.txt")], undecodableNames: []))
         )
         XCTAssertEqual(
-            SMBDirectoryPageFingerprint.make([entry("a.txt")]),
-            SMBDirectoryPageFingerprint.make([entry("a.txt")])
+            SMBDirectoryPageFingerprint.make(SMB2DirectoryPage(entries: [entry("a.txt")], undecodableNames: [])),
+            SMBDirectoryPageFingerprint.make(SMB2DirectoryPage(entries: [entry("a.txt")], undecodableNames: []))
         )
     }
 
@@ -350,6 +350,54 @@ final class SMBDirectoryListingTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(requests[0][67], 0x01)
         XCTAssertEqual(requests[1][67], 0x00)
         XCTAssertEqual(requests[2][67], 0x00)
+    }
+
+    /// NTFS names may hold an unpaired surrogate. Such an entry is left out with a warning instead of being
+    /// listed as U+FFFD, and a page that held only such entries does not end the listing (issue 195 記録 9).
+    func testListingLeavesOutAnEntryWhoseNameHoldsAnUnpairedSurrogateAndWarns() async throws {
+        let fileId = hexBytes("00112233445566778899aabbccddeeff")
+        let loneHighSurrogate: [UInt8] = [0x61, 0x00, 0x00, 0xD8]
+        let inbound = try framed([
+            try smb2QueryDirectoryResponse(
+                entries: [SMBTestWire.makeDirectoryEntry(
+                    name: "", isDirectory: false, fileSize: 1, nextOffset: 0, rawName: loneHighSurrogate
+                )],
+                messageId: 0,
+                treeId: 0x3344
+            ),
+            try smb2QueryDirectoryResponse(
+                entries: [SMBTestWire.makeDirectoryEntry(name: "\u{1F600}.txt", isDirectory: false, fileSize: 2, nextOffset: 0)],
+                messageId: 1,
+                treeId: 0x3344
+            ),
+            try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 2, treeId: 0x3344)
+        ])
+        let warnings = WarningRecorder()
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: SMBResponseSigningTransport(InMemoryTransport(inbound: inbound)),
+            signingKey: testSessionSigningKey,
+            warningHandler: warnings.record
+        )
+
+        let streamed = TestDirectoryEntryCollector()
+        try await session.queryDirectory(treeId: 0x3344, fileId: fileId) { streamed.append($0) }
+
+        XCTAssertEqual(streamed.entries.map(\.name), ["\u{1F600}.txt"])
+        XCTAssertEqual(warnings.warnings.map(\.reason), ["entry_name_undecodable"])
+        XCTAssertTrue(warnings.warnings.first?.message.contains("QUERY_DIRECTORY: 1 entries") == true)
+    }
+
+    func testFileNamesWithAnUnpairedSurrogateAreRefused() {
+        func utf16le(_ units: [UInt16]) -> [UInt8] { units.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] } }
+        XCTAssertNil(decodeUTF16LEName(utf16le([0x61, 0xD800])), "high surrogate at the end")
+        XCTAssertNil(decodeUTF16LEName(utf16le([0xDC00, 0x61])), "low surrogate without a high one")
+        XCTAssertNil(decodeUTF16LEName(utf16le([0xD800, 0x61])), "high surrogate followed by a non-surrogate")
+        XCTAssertNil(decodeUTF16LEName(utf16le([0xD800, 0xD800, 0xDC00])), "two high surrogates")
+        XCTAssertEqual(decodeUTF16LEName(utf16le([0xD83D, 0xDE00])), "\u{1F600}")
+        XCTAssertEqual(decodeUTF16LEName(utf16le([0xFFFD])), "\u{FFFD}", "a real U+FFFD in a name is kept")
     }
 
     func testSessionQueryDirectoryStopsOnEmptySuccessPage() async throws {

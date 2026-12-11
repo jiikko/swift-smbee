@@ -982,19 +982,21 @@ actor SMBSession {
         var restartScan = true
         var pageFingerprints = Set<[UInt8]>()
         while true {
-            let entries = try await queryDirectoryPage(
+            let page = try await queryDirectoryPage(
                 treeId: treeId,
                 fileId: fileId,
                 restartScan: restartScan,
                 searchPattern: searchPattern
             )
             restartScan = false
-            guard let entries else { return }
-            guard !entries.isEmpty else { return }
-            guard pageFingerprints.insert(SMBDirectoryPageFingerprint.make(entries)).inserted else {
+            guard let page else { return }
+            // A page whose every name was refused is not the end of the listing.
+            guard !page.entries.isEmpty || !page.undecodableNames.isEmpty else { return }
+            guard pageFingerprints.insert(SMBDirectoryPageFingerprint.make(page)).inserted else {
                 throw SMBCodecError.invalidValue("QUERY_DIRECTORY response made no progress")
             }
-            for entry in entries {
+            warnUndecodableNames(page.undecodableNames, operation: "QUERY_DIRECTORY", outcome: "left out of the listing")
+            for entry in page.entries {
                 try Task.checkCancellation()
                 try await invokeAsyncUserCallback(label: "directory.onEntry") {
                     try await onEntry(entry)
@@ -1008,7 +1010,7 @@ actor SMBSession {
         fileId: [UInt8],
         restartScan: Bool,
         searchPattern: String = "*"
-    ) async throws -> [SMBDirectoryEntry]? {
+    ) async throws -> SMB2DirectoryPage? {
         try Task.checkCancellation()
         // Cap the output buffer by the granted credit window: requesting 256KiB with only
         // 1 granted credit would either be rejected by the server (CreditCharge too low)
@@ -1083,7 +1085,23 @@ actor SMBSession {
             return .overflow
         }
         try SMBErrorMapper.throwIfFailure(status: header.status, operation: "CHANGE_NOTIFY")
-        return .changes(try SMB2ChangeNotify.decodeResponse(response))
+        let page = try SMB2ChangeNotify.decodeResponse(response)
+        guard page.undecodableNames.isEmpty else {
+            // A change that cannot be named is reported as an overflow, which already tells a watcher to rescan:
+            // dropping it would leave the watcher believing it saw every change.
+            warnUndecodableNames(page.undecodableNames, operation: "CHANGE_NOTIFY", outcome: "reported as an overflow")
+            return .overflow
+        }
+        return .changes(page.changes)
+    }
+
+    /// Gives the count only: warnings never carry a remote path (docs/api-stability.md).
+    private nonisolated func warnUndecodableNames(_ names: [[UInt8]], operation: String, outcome: String) {
+        guard !names.isEmpty else { return }
+        warn(
+            .entryNameUndecodable,
+            "\(operation): \(names.count) entries whose names hold an unpaired UTF-16 surrogate were \(outcome)"
+        )
     }
 
     func queryInfo(treeId: UInt32, fileId: [UInt8]) async throws -> SMBFileStat {

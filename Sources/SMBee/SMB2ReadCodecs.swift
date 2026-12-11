@@ -1662,7 +1662,7 @@ enum SMB2QueryDirectory {
         return writer.bytes
     }
 
-    static func decodeResponse(_ bytes: [UInt8]) throws -> [SMBDirectoryEntry] {
+    static func decodeResponse(_ bytes: [UInt8]) throws -> SMB2DirectoryPage {
         var reader = SMBByteReader(bytes: Array(bytes.dropFirst(SMB2Header.encodedSize)))
         guard try reader.readUInt16LE() == 9 else {
             throw SMBCodecError.invalidValue("invalid QUERY_DIRECTORY response structure size")
@@ -1676,6 +1676,7 @@ enum SMB2QueryDirectory {
         let length = Int(rawLength)
         let data = bytes[dataOffset..<dataOffset + length]
         var entries: [SMBDirectoryEntry] = []
+        var undecodableNames: [[UInt8]] = []
         var entryOffset = 0
         while entryOffset <= data.count, data.count - entryOffset >= 104 {
             let rawNext = UInt64(readUInt32LE(data, at: entryOffset))
@@ -1692,17 +1693,21 @@ enum SMB2QueryDirectory {
             }
             let nameLength = Int(rawNameLength)
             let nameStart = data.startIndex + nameOffset
-            let name = decodeUTF16LE(Array(data[nameStart..<nameStart + nameLength]))
-            if name != "." && name != ".." {
-                entries.append(SMBDirectoryEntry(
-                    name: name,
-                    fileSize: endOfFile,
-                    isDirectory: (attributes & SMBFileAttributes.directory) != 0,
-                    attributes: attributes,
-                    fileId: fileId,
-                    modifiedTime: filetimeToDate(lastWriteTime),
-                    creationTime: filetimeToDate(creationTime)
-                ))
+            let nameBytes = Array(data[nameStart..<nameStart + nameLength])
+            if let name = decodeUTF16LEName(nameBytes) {
+                if name != "." && name != ".." {
+                    entries.append(SMBDirectoryEntry(
+                        name: name,
+                        fileSize: endOfFile,
+                        isDirectory: (attributes & SMBFileAttributes.directory) != 0,
+                        attributes: attributes,
+                        fileId: fileId,
+                        modifiedTime: filetimeToDate(lastWriteTime),
+                        creationTime: filetimeToDate(creationTime)
+                    ))
+                }
+            } else {
+                undecodableNames.append(nameBytes)
             }
             if rawNext == 0 { break }
             guard rawNext >= 104, UInt64(entryOffset) + rawNext <= UInt64(data.count) else {
@@ -1711,7 +1716,7 @@ enum SMB2QueryDirectory {
             let next = Int(rawNext)
             entryOffset += next
         }
-        return entries
+        return SMB2DirectoryPage(entries: entries, undecodableNames: undecodableNames)
     }
 
     private static func readUInt32LE(_ bytes: ArraySlice<UInt8>, at offset: Int) -> UInt32 {
@@ -1757,7 +1762,7 @@ enum SMB2ChangeNotify {
         return writer.bytes
     }
 
-    static func decodeResponse(_ bytes: [UInt8]) throws -> [SMBFileChange] {
+    static func decodeResponse(_ bytes: [UInt8]) throws -> SMB2ChangeNotifyPage {
         var reader = SMBByteReader(bytes: Array(bytes.dropFirst(SMB2Header.encodedSize)))
         guard try reader.readUInt16LE() == 9 else {
             throw SMBCodecError.invalidValue("invalid CHANGE_NOTIFY response structure size")
@@ -1770,8 +1775,9 @@ enum SMB2ChangeNotify {
         return try decodeFileNotifyInformation(Array(bytes[offset..<offset + length]))
     }
 
-    static func decodeFileNotifyInformation(_ data: [UInt8]) throws -> [SMBFileChange] {
+    static func decodeFileNotifyInformation(_ data: [UInt8]) throws -> SMB2ChangeNotifyPage {
         var changes: [SMBFileChange] = []
+        var undecodableNames: [[UInt8]] = []
         var entryOffset = 0
         while entryOffset < data.count {
             guard entryOffset + 12 <= data.count else { throw SMBCodecError.truncated }
@@ -1781,12 +1787,16 @@ enum SMB2ChangeNotify {
             let nameOffset = entryOffset + 12
             guard nameOffset + nameLength <= data.count else { throw SMBCodecError.truncated }
             let nameBytes = Array(data[nameOffset..<nameOffset + nameLength])
-            changes.append(SMBFileChange(action: SMBFileChangeAction(rawValue: action), name: decodeUTF16LE(nameBytes)))
+            if let name = decodeUTF16LEName(nameBytes) {
+                changes.append(SMBFileChange(action: SMBFileChangeAction(rawValue: action), name: name))
+            } else {
+                undecodableNames.append(nameBytes)
+            }
             if next == 0 { break }
             guard next >= 12, entryOffset + next <= data.count else { throw SMBCodecError.truncated }
             entryOffset += next
         }
-        return changes
+        return SMB2ChangeNotifyPage(changes: changes, undecodableNames: undecodableNames)
     }
 }
 
@@ -1878,6 +1888,47 @@ enum SMB2Flush {
         writer.writeBytes(fileId)
         return writer.bytes
     }
+}
+
+/// The entries of one QUERY_DIRECTORY response. `undecodableNames` are the raw UTF-16LE names that
+/// `decodeUTF16LEName` refused; those entries are left out of `entries` (issue 195 記録 9).
+struct SMB2DirectoryPage: Equatable, Sendable {
+    var entries: [SMBDirectoryEntry]
+    var undecodableNames: [[UInt8]]
+}
+
+/// The changes of one CHANGE_NOTIFY response, with the raw names `decodeUTF16LEName` refused left out of `changes`.
+struct SMB2ChangeNotifyPage: Equatable, Sendable {
+    var changes: [SMBFileChange]
+    var undecodableNames: [[UInt8]]
+}
+
+/// Decodes a file name, or returns nil when it holds an unpaired surrogate. NTFS allows such names, and
+/// `decodeUTF16LE` would turn them into U+FFFD: two entries could then read as one name, or as the name of another
+/// entry that really holds U+FFFD, and a delete or rename by that name would reach the wrong file (issue 195 記録 9).
+/// An odd trailing byte is dropped as in `decodeUTF16LE` (issue 146 decides that case).
+func decodeUTF16LEName(_ bytes: [UInt8]) -> String? {
+    var units: [UInt16] = []
+    units.reserveCapacity(bytes.count / 2)
+    var awaitingLowSurrogate = false
+    var index = 0
+    while index + 1 < bytes.count {
+        let unit = UInt16(bytes[index]) | (UInt16(bytes[index + 1]) << 8)
+        switch unit {
+        case 0xD800...0xDBFF:
+            if awaitingLowSurrogate { return nil }
+            awaitingLowSurrogate = true
+        case 0xDC00...0xDFFF:
+            if !awaitingLowSurrogate { return nil }
+            awaitingLowSurrogate = false
+        default:
+            if awaitingLowSurrogate { return nil }
+        }
+        units.append(unit)
+        index += 2
+    }
+    if awaitingLowSurrogate { return nil }
+    return String(decoding: units, as: UTF16.self)
 }
 
 func decodeUTF16LE(_ bytes: [UInt8]) -> String {

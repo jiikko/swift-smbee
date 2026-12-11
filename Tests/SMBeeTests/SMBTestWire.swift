@@ -150,9 +150,10 @@ enum SMBTestWire {
         attributes: UInt32? = nil,
         fileId: UInt64 = 0,
         creationTime: UInt64 = 0,
-        lastWriteTime: UInt64 = 0
+        lastWriteTime: UInt64 = 0,
+        rawName: [UInt8]? = nil
     ) -> [UInt8] {
-        let nameBytes = NTLM.utf16le(name)
+        let nameBytes = rawName ?? NTLM.utf16le(name)
         var bytes = Array(repeating: UInt8(0), count: 104 + nameBytes.count)
         writeUInt32LE(nextOffset, to: &bytes, at: 0)
         writeUInt64LE(creationTime, to: &bytes, at: 8)

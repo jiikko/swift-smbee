@@ -64,6 +64,11 @@ watch の再接続に待ちが無い (189) / 上書きの upload が途中の失
 9. **[未確認] `decodeUTF16LE` が対の無い surrogate を U+FFFD に置き換える。`decodeLxSymlink` は不正な UTF-8 を空文字にする** (`SMB2ReadCodecs.swift`)。
    NTFS は対の無い surrogate を名前に許すので、別の名前の 2 つの entry が同じ名前に見えうる。throw にすると、そういう名前を 1 つ含む directory の一覧の全体が失敗する。
    条件: 146 の「奇数の長さの UTF-16」の判断と一緒に、entry を飛ばして warn にするか・生の bytes を持つ型にするかを決める (公開の API の判断。ユーザーに伺う)
+   → 2026-12-11: ユーザー指示「おすすめの方を選択して」で、推奨の「entry を飛ばして warn」を採った。生の bytes を持つ型は、path を受け取る全部の API に生の名前を渡す口が要り、公開の API の変更が大きいので採らない。
+   QUERY_DIRECTORY は対の無い surrogate を含む名前の entry を一覧から外し、CHANGE_NOTIFY はそういう名前を含む応答を `.overflow` (watcher に読み直させる) にする。どちらも warning `entry_name_undecodable` (件数だけ。名前は remote の path なので出さない) を出す。
+   名前だけが外された page で列挙を終えない (外した名前も page の指紋に入れる)。`decodeUTF16LEName` (`SMB2ReadCodecs.swift`) が判定する。奇数の長さの末尾の byte は今までどおり捨てる (146 の判断のまま)。
+   変えていないもの: readlink の target (`decodePathBuffer`)・DFS の referral の path・`decodeLxSymlink` の不正な UTF-8 は今までどおり。
+   残る弱点: 再帰のコピー・ダウンロードは外した entry を含まずに終わり、知らせは warning だけ (再帰の結果の skip には出ない)。再帰の削除は directory が空にならずに失敗する
 
 ## 外した候補 (再提起の条件つき)
 

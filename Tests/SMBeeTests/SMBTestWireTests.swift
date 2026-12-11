@@ -77,7 +77,7 @@ final class SMBTestWireTests: SMBeeTestCase {
 
         let entries = try SMB2QueryDirectory.decodeResponse(
             SMBTestWire.smb2QueryDirectoryResponse(entries: [directory, file], messageId: 5, treeId: 0x3344)
-        )
+        ).entries
 
         XCTAssertEqual(entries.map(\.name), ["dir", "a.txt"])
         XCTAssertEqual(entries.map(\.isDirectory), [true, false])

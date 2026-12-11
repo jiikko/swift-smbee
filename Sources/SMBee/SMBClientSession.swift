@@ -1667,12 +1667,17 @@ enum SMBDirectoryEntrySelection {
 /// `String` で持たない。`String` の等しさとハッシュは正規等価なので、NFC と NFD の綴りだけが
 /// 違う兄弟が別のページに分かれると、2 ページ目を「進まなかった」と読んで列挙を落とす。
 enum SMBDirectoryPageFingerprint {
-    static func make(_ entries: [SMBDirectoryEntry]) -> [UInt8] {
+    static func make(_ page: SMB2DirectoryPage) -> [UInt8] {
         var bytes: [UInt8] = []
-        for entry in entries {
+        for entry in page.entries {
             bytes.append(contentsOf: entry.name.utf8)
             bytes.append(0x1f)
             bytes.append(contentsOf: "\(entry.fileSize):\(entry.isDirectory)".utf8)
+            bytes.append(0x1e)
+        }
+        for name in page.undecodableNames {
+            bytes.append(0x1d)
+            bytes.append(contentsOf: name)
             bytes.append(0x1e)
         }
         return bytes

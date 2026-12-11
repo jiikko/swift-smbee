@@ -38,7 +38,7 @@ final class SMBChangeNotifyTests: SMBeeTestCase, SMBeeTestHelpers {
             treeId: 0x3344
         )
 
-        let changes = try SMB2ChangeNotify.decodeResponse(response)
+        let changes = try SMB2ChangeNotify.decodeResponse(response).changes
 
         XCTAssertEqual(changes, [
             SMBFileChange(action: .added, name: "new.txt"),
@@ -93,6 +93,47 @@ final class SMBChangeNotifyTests: SMBeeTestCase, SMBeeTestHelpers {
         let changeCallbackContext = try XCTUnwrap(changeCallbackExecution.observation)
         XCTAssertTrue(changeCallbackContext.isOnExecutorQueue)
         XCTAssertTrue(changeCallbackContext.taskExecutorMatches)
+    }
+
+    /// A change whose name holds an unpaired surrogate cannot be named, so the whole page is reported as an overflow
+    /// (a rescan) with a warning, instead of a change list that looks complete (issue 195 記録 9).
+    func testAChangeWithAnUndecodableNameIsReportedAsAnOverflowWithAWarning() async throws {
+        let fileId = hexBytes("00112233445566778899aabbccddeeff")
+        let inbound = try framed([
+            try smb2ChangeNotifyResponse(
+                entries: [
+                    makeFileNotifyEntry(action: 1, name: "new.txt", nextOffset: 28),
+                    makeFileNotifyEntry(action: 1, name: "", nextOffset: 0, rawName: [0x00, 0xDC, 0x61, 0x00])
+                ],
+                messageId: 0,
+                treeId: 0x3344
+            )
+        ])
+        let warnings = WarningRecorder()
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: SMBResponseSigningTransport(InMemoryTransport(inbound: inbound)),
+            signingKey: testSessionSigningKey,
+            warningHandler: warnings.record
+        )
+
+        let collector = ChangeNotifyCollector()
+        let task = Task {
+            try await session.changeNotify(treeId: 0x3344, fileId: fileId, filter: .default, watchTree: false) { event in
+                collector.append(event)
+                throw CancellationError()
+            }
+        }
+        do {
+            try await awaitWithTimeout("CHANGE_NOTIFY with an undecodable name") { try await task.value }
+        } catch is CancellationError {
+        }
+
+        XCTAssertEqual(collector.events, [.overflow])
+        XCTAssertEqual(warnings.warnings.map(\.reason), ["entry_name_undecodable"])
+        XCTAssertTrue(warnings.warnings.first?.message.contains("CHANGE_NOTIFY: 1 entries") == true)
     }
 
     func testChangeNotifyCancellationSendsSMB2Cancel() async throws {

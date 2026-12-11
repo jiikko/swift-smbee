@@ -60,7 +60,22 @@ referral の一覧が 64 KiB を超える namespace は、知らせずに「DFS 
 - [x] warn とそのテスト: `SMBDfsResolver.nonDFSStatuses` = {NOT_FOUND (実測), FS_DRIVER_REQUIRED (MS-SMB2 3.3.5.15.2。未実測)} の外の `.unsupported` で
   `SMBWarning` (`dfs_fallback_unexpected_status`。message に status・問い合わせ先・path)。`SMBDfsResolverTests` の 2 本、変異で red
 - [x] status の表のテスト (134 と一緒に): 既知の 2 つは警告しない・外の status は警告する・`.unsupported` 以外は投げる
-- [ ] 集合を名指しにする (対応方針 3)。他のサーバ (Windows・macOS SMBX・NAS) でどの status が出るかを警告で観測してから。
+- [x] 対応方針 3 のうち、他のサーバの観測を待たずに決められる部分 (2026-12-11、commit「fix: DFS の解決は、session・アカウント・share 名の失敗と STATUS_BUFFER_OVERFLOW を「DFS ではない」に入れない (issue 150)」)。
+  `SMBDfsResolver.isReadAsNotDFS(status:)`: `SMBFailureKind` が `.operationFailed` でない status (session の失効 USER_SESSION_DELETED・NETWORK_SESSION_EXPIRED は `.connectionLost`、
+  アカウントの status は `.authentication`、BAD_NETWORK_NAME は `.notFound`) と `STATUS_BUFFER_OVERFLOW` は、fallback に入れずに呼び出し側へ投げる。
+  どれも「DFS ではない」という答えではなく、fallback に入ると後の操作が別の error で落ちて原因が届かない。
+  `bufferOverflow` は大きい buffer で取り直さず error にした (64 KiB を超える referral の一覧はまだ観測していない。取り直しは観測してから)。
+  テスト `SMBDfsResolverTests.testAFailureThatIsNotAnAnswerAboutDFSIsThrown` (5 つの status)。変異 3 本 (`where` を外す・overflow の条件を外す・kind の条件を外す) で、それぞれ外した status が赤。
+  msdfs の E2E はこの Mac では回せない (link の行き先 `127.0.0.1` が Swift の container の中を指し connect が refused)。CI の E2E の msdfs の job で確かめる
+  - 反証レビュー (opus、2026-12-11) の P2: fallback が `SMBFailureKind` の写し方に頼り、既知の「DFS ではない」status を守るものが無かった →
+    `nonDFSStatuses` は `SMBFailureKind` を見る前に fallback に入れ、`testTheAnswersOfAServerWithoutDFSFallBack` (NOT_FOUND・FS_DRIVER_REQUIRED・NOT_SUPPORTED・INVALID_DEVICE_REQUEST) で守る
+    (`SMBFailureKind` が NOT_SUPPORTED を `.notFound` に写す変異で赤)。`SMBFailureKind` のコメント (issue 223 の節) が逆の前提を書いていた → 直した
+  - P3 (記録、未確認): Samba は 64 KiB を超える referral の一覧に BUFFER_OVERFLOW でなく別の status (INVALID_PARAMETER か BUFFER_TOO_SMALL) を返すかもしれない
+    (レビュアーの記憶。smbd の `smb2_ioctl_dfs.c` は読んでいない)。そうなら `.operationFailed` なので、今も警告つきで「DFS ではない」に入る。大きい namespace を E2E に作れたら確かめる
+  - P3 (記録): BUFFER_OVERFLOW で投げる error は `.unsupported(0x80000005, "IOCTL")` のままで、referral の一覧が 64 KiB を超えたことは書いていない
+  - P3 (記録、前から): referral は IPC$ でなく path の share で取る (`SMBClient.dfsReferral` の `dfsShare(from:)`)。MS-DFSC の client は IPC$ で送る。`msdfs proxy` の share は
+    tree connect が BAD_NETWORK_NAME になるかもしれない (未確認)。この変更の前から失敗する経路で、今は BAD_NETWORK_NAME が referral の取得から届く
+- [ ] 集合を名指しにする (対応方針 3 の残り)。他のサーバ (Windows・macOS SMBX・NAS) でどの status が出るかを警告で観測してから。
   `STATUS_NOT_SUPPORTED`・`STATUS_INVALID_DEVICE_REQUEST` は今は集合に無いので、それを返すサーバでは解決のたびに警告が出る (失敗は cache しない)。
   `bufferOverflow` の扱いも未着手
 

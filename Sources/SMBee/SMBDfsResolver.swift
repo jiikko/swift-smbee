@@ -16,8 +16,19 @@ struct SMBDfsResolver: Sendable {
     /// The statuses a server answers a referral request with when the path is not in a DFS namespace. Samba 4.22
     /// answers `STATUS_NOT_FOUND` for a share that is not a DFS root and for a server name that is not its own (measured
     /// 2026-12-10, issue 150); MS-SMB2 3.3.5.15.2 has a server without DFS answer `STATUS_FS_DRIVER_REQUIRED`. Any
-    /// other `.unsupported` status is still read as not DFS, but reported, so the set can be checked against more servers.
+    /// other `.unsupported` status the request itself failed with is still read as not DFS, but reported, so the set can
+    /// be checked against more servers (`isReadAsNotDFS`).
     static let nonDFSStatuses: Set<UInt32> = [SMB2Status.notFound, SMB2Status.fsDriverRequired]
+
+    /// Whether a referral that failed with `.unsupported(status)` is read as "the path is not in DFS". Not when the
+    /// session is gone, the account is refused or the share name is unknown: the operation that follows would fail the
+    /// same way and hide the cause. Not on `STATUS_BUFFER_OVERFLOW` either: the namespace has more referrals than the
+    /// 64 KiB the request asks for (issue 150).
+    static func isReadAsNotDFS(status: UInt32) -> Bool {
+        if nonDFSStatuses.contains(status) { return true }
+        return status != SMB2Status.bufferOverflow
+            && SMBFailureKind(SMBError.unsupported(status: status, operation: "IOCTL")) == .operationFailed
+    }
 
     let cache: SMBDfsReferralCache
     let cacheKey: CacheKey
@@ -41,7 +52,7 @@ struct SMBDfsResolver: Sendable {
             let referral: SMBDfsReferralResult
             do {
                 referral = try await cachedReferral(for: hop)
-            } catch let SMBError.unsupported(status, _) {
+            } catch let SMBError.unsupported(status, _) where Self.isReadAsNotDFS(status: status) {
                 reportFallback(status: status, hop: hop, hops: hopCount)
                 return SMBDfsResolvedPath(
                     host: hop.server, share: endpoint.share,

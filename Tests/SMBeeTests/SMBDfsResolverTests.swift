@@ -140,13 +140,51 @@ final class SMBDfsResolverTests: SMBeeTestCase, SMBeeTestHelpers {
     func testAFallbackOnAStatusOutsideTheNonDFSSetIsReported() async throws {
         let log = FetchLog()
         let warnings = WarningLog()
-        let resolver = makeResolver(log: log, warnings: warnings) { _ in throw Self.notDFS(status: 0x8000_0005) }
+        let resolver = makeResolver(log: log, warnings: warnings) { _ in throw Self.notDFS(status: 0xC000_009A) }
 
         _ = try await resolver.resolve(host: "192.0.2.10", path: "\\\\server\\share\\file", maxHops: 8)
 
         XCTAssertEqual(warnings.warnings.map(\.reason), ["dfs_fallback_unexpected_status"])
         XCTAssertTrue(warnings.warnings.first?.message.contains("on 192.0.2.10") == true)
-        XCTAssertTrue(warnings.warnings.first?.message.contains("0x80000005 STATUS_BUFFER_OVERFLOW") == true)
+        XCTAssertTrue(warnings.warnings.first?.message.contains("0xC000009A") == true)
+    }
+
+    /// What servers answer for a path outside DFS falls back, whatever `SMBFailureKind` makes of the status (issue 150).
+    func testTheAnswersOfAServerWithoutDFSFallBack() async throws {
+        let statuses: [UInt32] = [
+            0xC000_0225, // STATUS_NOT_FOUND (Samba 4.22, measured)
+            0xC000_019C, // STATUS_FS_DRIVER_REQUIRED (MS-SMB2 3.3.5.15.2)
+            0xC000_00BB, // STATUS_NOT_SUPPORTED
+            0xC000_0010  // STATUS_INVALID_DEVICE_REQUEST
+        ]
+        for status in statuses {
+            let resolver = makeResolver(log: FetchLog()) { _ in throw Self.notDFS(status: status) }
+            let resolved = try await resolver.resolve(host: "server", path: "\\\\server\\share\\file", maxHops: 8)
+            XCTAssertEqual(resolved.hops, 0, "0x\(String(status, radix: 16))")
+        }
+    }
+
+    /// A failure of the session, the account or the share name, and a referral list over the requested 64 KiB, reach the
+    /// caller: read as not DFS, the operation that follows would fail with another error (issue 150).
+    func testAFailureThatIsNotAnAnswerAboutDFSIsThrown() async throws {
+        let statuses: [UInt32] = [
+            0x8000_0005, // STATUS_BUFFER_OVERFLOW
+            0xC000_0203, // STATUS_USER_SESSION_DELETED
+            0xC000_035C, // STATUS_NETWORK_SESSION_EXPIRED
+            0xC000_0071, // STATUS_PASSWORD_EXPIRED
+            0xC000_00CC  // STATUS_BAD_NETWORK_NAME
+        ]
+        for status in statuses {
+            let warnings = WarningLog()
+            let resolver = makeResolver(log: FetchLog(), warnings: warnings) { _ in throw Self.notDFS(status: status) }
+            do {
+                _ = try await resolver.resolve(host: "server", path: "\\\\server\\share\\file", maxHops: 8)
+                XCTFail("0x\(String(status, radix: 16)) was read as not DFS")
+            } catch let error as SMBError {
+                XCTAssertEqual(error, Self.notDFS(status: status))
+            }
+            XCTAssertEqual(warnings.warnings, [])
+        }
     }
 
     func testAFallbackOnAKnownNonDFSStatusIsNotReported() async throws {

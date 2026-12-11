@@ -80,8 +80,8 @@ package enum SMBFailureKind: Equatable, Sendable {
         // Statuses SMBee has no case of their own for, which a user still reads as "not found" and "cannot log on"
         // (issue 223, measured against Samba). They are decided here and not by smbcli alone, so the public
         // `SMBCLIExitCode.code(for:)` and smbcli's exit agree (issue 139); the other policies give these the same answer
-        // as `.operationFailed`. The library keeps `.unsupported`: a broader `.notFound` would change the DFS fallback,
-        // which reads `.unsupported` as "not DFS" (issue 150), before the status a non-DFS referral returns is known.
+        // as `.operationFailed`. `SMBDfsResolver.isReadAsNotDFS` also reads this mapping: a status taken out of
+        // `.operationFailed` here is no longer read as "not DFS" unless it is in `SMBDfsResolver.nonDFSStatuses` (issue 150).
         case .unsupported(status: SMB2Status.badNetworkName, operation: _):
             self = .notFound
         case let .unsupported(status, _) where Self.accountStatuses.contains(status):

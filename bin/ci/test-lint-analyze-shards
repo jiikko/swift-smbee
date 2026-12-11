@@ -83,6 +83,14 @@ check "a new analyzer rule joins the matrix unsplit" \
 # トップレベルの excluded は一覧に効かないので、足されたら断る。
 printf 'excluded:\n  - Sources/SMBee/SMBClient.swift\n' | cat .swiftlint.yml - > "$config"
 SMBEE_SWIFTLINT_CONFIG="$config" rejects "a config with top-level excluded"
+printf '"excluded":\n  - Sources/SMBee/SMBClient.swift\n' | cat .swiftlint.yml - > "$config"
+SMBEE_SWIFTLINT_CONFIG="$config" rejects "a config with a quoted top-level excluded key"
+
+# included に無いパスがあれば断る (残りの dir だけで緑にしない)。最後に足す: 先頭だと find が最初に落ちて一覧が空になり、
+# 空の組の検査が代わりに断ってしまう。
+awk '/^included:/ { inside = 1 } inside && !/^included:/ && !/^  - / { print "  - DoesNotExist"; inside = 0 } { print }' .swiftlint.yml > "$config"
+check "the missing path is the last included entry" "$(awk '/^included:/ { inside = 1; next } inside && /^  - / { last = $0; next } inside { exit } END { print last }' "$config")" "  - DoesNotExist"
+SMBEE_SWIFTLINT_CONFIG="$config" rejects "an included path that does not exist"
 
 echo "test-lint-analyze-shards: $checks checks, $failures failed"
 [ "$failures" -eq 0 ]

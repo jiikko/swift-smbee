@@ -93,9 +93,17 @@ if [ -z "$included" ]; then
   echo "lint-analyze: no included in $config" >&2
   exit 1
 fi
+# 無いパスを先に断る (下の find は process substitution の中にあり、失敗しても残りのファイルだけで先へ進む)。
+while IFS= read -r dir; do
+  if [ ! -e "$PWD/$dir" ]; then
+    echo "lint-analyze: included path $dir in $config does not exist" >&2
+    exit 1
+  fi
+done <<< "$included"
 # 明示したパスには設定の excluded が効かない (--force-exclude を付けない限り)。この一覧は excluded を読まないので、足されたら止める。
 # excluded を使うなら、ここでパターンを一覧に当ててから外す。
-if grep -q '^excluded:' "$config"; then
+# 引用符で囲んだキー ("excluded":) も YAML では同じキーなので、それも止める。
+if grep -Eq "^[\"']?excluded[\"']?[[:space:]]*:" "$config"; then
   echo "lint-analyze: top-level excluded in $config is not applied to the file list; apply it here first" >&2
   exit 1
 fi

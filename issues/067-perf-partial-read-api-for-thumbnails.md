@@ -37,6 +37,9 @@ obaket `issues/462-perf-video-range-window-prefetch.md`（C の consumer 側前�
 
 「現状の事実」の 2（QUERY_INFO を省けない）と 4（`streamRead` が逐次）は**もう成り立たない**。1 は `knownSize:` を渡さない
 呼び出しには今も当てはまり、3（送信側の compound が無い）と 5（handle 数の上限が無い）は今も正しい。
+→ 2026-12-12: 1 も成り立たない。issue 202 で `read` は大きさを CREATE の応答から取るようになり、`knownSize:` を渡さなくても QUERY_INFO を送らない
+（`SMBeePerformanceRegressionTests` が `read.commands.QUERY_INFO` = 0 を固定している。下の計測の実測でも 1 件あたり CREATE 1・READ 1・CLOSE 1）。
+今は `readPrefix`・`read(path:range:)` のどちらも 1 件あたり 3 往復で、B（compound）が減らせるのは CREATE と CLOSE の 2 往復。
 
 ### B を保留している理由（2026-10-17 に見直した）
 
@@ -52,7 +55,7 @@ obaket `issues/462-perf-video-range-window-prefetch.md`（C の consumer 側前�
 - **再開の trigger**: (1) obaket からサムネイル / 動画 window の遅延の報告が来る、または (2) 下の計測で、CREATE / CLOSE の往復が
   支配的で B による削減が consumer の体感に届く大きさだと数字で示せたとき
 
-### B に見合うかを決める計測（未実施）
+### B に見合うかを決める計測（道具は 2026-12-12 に用意した。CI の run は下の進捗）
 
 既存の `network-performance-study`（`.github/workflows/network-performance-study.yml`、`bin/ci/network-performance-study-run`）は
 MiB 単位のファイル全体の転送しか測れない（`sizes_mib`）。小さい READ を測るには実験を足す必要がある:
@@ -240,3 +243,16 @@ CREDIT_FIFO_HOL_READ_TIMING）で B の価値判断に使える実測が取れ�
 C / D は B より優先度が下がる。C は full fetch 経路の pipeline 自体は未実装だが、consumer 側では
 動画 preview の次 window 先読みが実装され、正常系の複数 outstanding が成立する前提までは E2E で
 確認できた。D は A の運用実績待ち。
+
+## 進捗
+
+- 2026-12-12: 「B に見合うかを決める計測」の道具を足した
+  - `Tests/SMBeeTests/SMBeeSmallReadPerformanceE2ETests.swift`: N 件の先頭 64 KiB を 1 件ずつ読む batch を 1 sample とし、`readPrefix` と `read(path:range:)` の 2 つで測る。
+    batch の wall・1 件あたりの wall・1 件あたりの CREATE / QUERY_INFO / READ / CLOSE の数を JSONL に出す（command の数は平文の frame のときだけ。暗号化の profile では null）
+  - `.github/workflows/network-performance-study.yml` に `workload`（`transfer` / `small-read`）・`small_read_files`・`small_read_kib` を足した。RTT の足し方・arm・集計は transfer と同じ道具を使う。
+    `cmac-ab` では回せない（古い commit に `readPrefix` が無い）。`bin/ci/test-performance-scripts` が、知らない workload と cmac の arm を断ることを見る（cmac を断る分岐を消す変異 → 赤）
+  - `TransportCounter`（`SMBeeNetworkPerformanceE2ETests.swift`）は CREATE・CLOSE・QUERY_INFO も数える。transfer の JSONL の項目は変えていない
+  - 手元（Apple container の Samba・smb311-signing-required・RTT を足さない・debug build・batch 5 / 10 件 × 3 sample）で通した: 2 つとも 1 件あたり CREATE 1・QUERY_INFO 0・READ 1・CLOSE 1、内容は全部一致。
+    1 件あたり 3〜5 ms（debug build の値で、判断には使わない）。`bin/ci/summarize-network-performance-study` がこの JSONL をそのまま読めることも確かめた
+  - 残り: CI で `experiment=profiles`・`workload=small-read`・`rtt_levels=0,5,20` を回し、1 件あたりの wall が RTT × 3 に沿うか、B で減る「RTT × 2 × 件数」が 30〜60 件で数百 ms に届くかを判断する
+

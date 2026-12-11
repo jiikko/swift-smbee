@@ -187,6 +187,9 @@ final class TransportCounter: @unchecked Sendable {
         var receiveCalls = 0
         var readCommands = 0
         var writeCommands = 0
+        var createCommands = 0
+        var closeCommands = 0
+        var queryInfoCommands = 0
         var sawEncryptedFrame = false
         var sawUnparsedSend = false
     }
@@ -207,9 +210,12 @@ final class TransportCounter: @unchecked Sendable {
         values.sentBytes += stream.count
         values.sendCalls += 1
         switch parsed {
-        case let .plaintext(reads, writes):
-            values.readCommands += reads
-            values.writeCommands += writes
+        case let .plaintext(commands):
+            values.readCommands += commands.reads
+            values.writeCommands += commands.writes
+            values.createCommands += commands.creates
+            values.closeCommands += commands.closes
+            values.queryInfoCommands += commands.queryInfos
         case .encrypted:
             values.sawEncryptedFrame = true
         case .unparsed:
@@ -224,20 +230,30 @@ final class TransportCounter: @unchecked Sendable {
         values.receiveCalls += 1
     }
 
+    private struct CommandCounts {
+        var reads = 0
+        var writes = 0
+        var creates = 0
+        var closes = 0
+        var queryInfos = 0
+    }
+
     private enum ParsedSend {
-        case plaintext(reads: Int, writes: Int)
+        case plaintext(CommandCounts)
         case encrypted
         case unparsed
     }
 
+    private static let smb2CreateCommand: UInt16 = 0x0005
+    private static let smb2CloseCommand: UInt16 = 0x0006
     private static let smb2ReadCommand: UInt16 = 0x0008
     private static let smb2WriteCommand: UInt16 = 0x0009
+    private static let smb2QueryInfoCommand: UInt16 = 0x0010
 
     /// Walks the direct-TCP frames in one send call (the SMBTransport contract keeps each call's bytes
     /// together) and the SMB2 NextCommand chain inside each frame.
     private static func parseCommands(_ stream: [UInt8]) -> ParsedSend {
-        var reads = 0
-        var writes = 0
+        var counts = CommandCounts()
         var offset = 0
         while offset < stream.count {
             guard offset + 4 <= stream.count else { return .unparsed }
@@ -250,8 +266,14 @@ final class TransportCounter: @unchecked Sendable {
             while true {
                 guard header + 64 <= frameEnd, stream[header] == 0xFE, stream[header + 1] == 0x53 else { return .unparsed }
                 let command = UInt16(stream[header + 12]) | UInt16(stream[header + 13]) << 8
-                if command == smb2ReadCommand { reads += 1 }
-                if command == smb2WriteCommand { writes += 1 }
+                switch command {
+                case smb2ReadCommand: counts.reads += 1
+                case smb2WriteCommand: counts.writes += 1
+                case smb2CreateCommand: counts.creates += 1
+                case smb2CloseCommand: counts.closes += 1
+                case smb2QueryInfoCommand: counts.queryInfos += 1
+                default: break
+                }
                 let next = Int(stream[header + 20]) | Int(stream[header + 21]) << 8 |
                     Int(stream[header + 22]) << 16 | Int(stream[header + 23]) << 24
                 if next == 0 { break }
@@ -259,7 +281,7 @@ final class TransportCounter: @unchecked Sendable {
             }
             offset = frameEnd
         }
-        return .plaintext(reads: reads, writes: writes)
+        return .plaintext(counts)
     }
 }
 
@@ -333,6 +355,9 @@ struct NetworkPerformanceSnapshot {
         delta.receiveCalls = transport.receiveCalls - start.transport.receiveCalls
         delta.readCommands = transport.readCommands - start.transport.readCommands
         delta.writeCommands = transport.writeCommands - start.transport.writeCommands
+        delta.createCommands = transport.createCommands - start.transport.createCommands
+        delta.closeCommands = transport.closeCommands - start.transport.closeCommands
+        delta.queryInfoCommands = transport.queryInfoCommands - start.transport.queryInfoCommands
         // Sticky flags: once an encrypted or unparsed send appears, command counts stay unavailable.
         delta.sawEncryptedFrame = transport.sawEncryptedFrame
         delta.sawUnparsedSend = transport.sawUnparsedSend
@@ -385,6 +410,15 @@ final class NetworkPerformanceRecorder {
         try? handle?.close()
     }
 
+    var writesJSONL: Bool { handle != nil }
+
+    /// Appends one JSONL line; `line` already carries the workflow's metadata.
+    func writeLine(_ line: [String: Any]) throws {
+        guard let handle else { return }
+        let data = try JSONSerialization.data(withJSONObject: line, options: [.sortedKeys])
+        try handle.write(contentsOf: data + Data("\n".utf8))
+    }
+
     func record(
         operation: String, sizeBytes: Int, iteration: Int,
         sample: NetworkPerformanceSample, sizeMatches: Bool, digestMatches: Bool?
@@ -393,7 +427,7 @@ final class NetworkPerformanceRecorder {
             "PERF_NETWORK_SAMPLE operation=\(operation) size_bytes=\(sizeBytes) iteration=\(iteration) " +
                 "latency_ms=\(format(sample.wallMilliseconds))"
         )
-        guard let handle else { return }
+        guard writesJSONL else { return }
         var line = configuration.metadata
         line["operation"] = operation
         line["size_bytes"] = sizeBytes
@@ -414,8 +448,7 @@ final class NetworkPerformanceRecorder {
         line["write_commands"] = commandsAvailable ? sample.transport.writeCommands : NSNull()
         line["size_matches"] = sizeMatches
         line["sha256_matches"] = digestMatches.map { $0 as Any } ?? NSNull()
-        let data = try JSONSerialization.data(withJSONObject: line, options: [.sortedKeys])
-        try handle.write(contentsOf: data + Data("\n".utf8))
+        try writeLine(line)
     }
 
     func summary(operation: String, sizeBytes: Int, milliseconds: [Double]) {

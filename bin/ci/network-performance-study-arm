@@ -28,6 +28,8 @@ unset CDPATH
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 HARNESS=Tests/SMBeeTests/SMBeeNetworkPerformanceE2ETests.swift
+# Issue 067's small-read harness builds on HARNESS; the baseline arm gets both (the cmac arms predate its API).
+SMALL_READ_HARNESS=Tests/SMBeeTests/SMBeeSmallReadPerformanceE2ETests.swift
 CMAC_COMMIT=e91809a
 # The three issue 098 commits; only SMBNegotiate.swift is taken from them as a diff.
 BACKPORT_FROM=56a9b3a^
@@ -117,6 +119,7 @@ case "${arm}" in
     base_commit="$(git -C "${REPO_ROOT}" rev-parse --verify "${STUDY_BASELINE_REF}^{commit}")"
     directory="$(new_worktree "${base_commit}")"
     cp "${REPO_ROOT}/${HARNESS}" "${directory}/${HARNESS}"
+    cp "${REPO_ROOT}/${SMALL_READ_HARNESS}" "${directory}/${SMALL_READ_HARNESS}"
     ;;
   *)
     echo "unknown arm: ${arm}" >&2

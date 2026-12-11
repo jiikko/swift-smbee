@@ -10,6 +10,12 @@ name: Network performance study
 #               smb302-signing-required, the profile whose signing is AES-CMAC
 #   nodelay-ab  HEAD with and without TCP_NODELAY on smb302-encrypted-required and smb302-signing-required
 #   fix-ab      baseline_ref (the commit before a fix) vs HEAD on all four profiles
+#
+# workload:
+#   transfer    whole-file read and write of sizes_mib (SMBeeNetworkPerformanceE2ETests)
+#   small-read  issue 067: batches of small head reads (small_read_files files, small_read_kib each) through
+#               readPrefix and read(range:); samples count batches
+#               (SMBeeSmallReadPerformanceE2ETests). Not with cmac-ab.
 
 on:
   workflow_dispatch:
@@ -20,6 +26,12 @@ on:
         default: profiles
         type: choice
         options: [profiles, cmac-ab, nodelay-ab, fix-ab]
+      workload:
+        description: transfer | small-read
+        required: true
+        default: transfer
+        type: choice
+        options: [transfer, small-read]
       baseline_ref:
         description: fix-ab only — commit to compare HEAD against (the commit before the fix)
         required: false
@@ -53,6 +65,14 @@ on:
         required: false
         default: "0"
         type: string
+      small_read_files:
+        description: small-read only — comma-separated batch sizes (files per batch)
+        required: false
+        default: "30,60"
+      small_read_kib:
+        description: small-read only — KiB read from the head of each file
+        required: false
+        default: "64"
 
 permissions:
   contents: read
@@ -120,6 +140,9 @@ jobs:
       STUDY_SAMPLES: ${{ inputs.samples }}
       STUDY_WARMUP: ${{ inputs.warmup }}
       STUDY_RTT_LEVELS: ${{ inputs.rtt_levels }}
+      STUDY_WORKLOAD: ${{ inputs.workload }}
+      STUDY_SMALL_READ_FILES: ${{ inputs.small_read_files }}
+      STUDY_SMALL_READ_KIB: ${{ inputs.small_read_kib }}
       STUDY_OUTPUT_DIR: ${{ github.workspace }}/.build/network-study
       STUDY_BASELINE_REF: ${{ inputs.baseline_ref }}
     steps:
@@ -154,7 +177,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: network-study-${{ inputs.experiment }}-${{ matrix.profile }}-${{ github.run_id }}
+          name: network-study-${{ inputs.experiment }}-${{ inputs.workload }}-${{ matrix.profile }}-${{ github.run_id }}
           retention-days: 90
           path: |
             .build/network-study/*.jsonl

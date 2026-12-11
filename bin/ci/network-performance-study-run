@@ -10,7 +10,11 @@ unset CDPATH
 #   STUDY_PROFILE        profile name (test/e2e/smb/<profile>.conf, already running in SAMBA_CONTAINER)
 #   STUDY_ARMS           one or two arms for bin/ci/network-performance-study-arm (e.g. "cmac-before cmac-after")
 #   STUDY_INVOCATIONS    invocations per arm; with two arms they run in ABBA order (A B, B A, A B, ...)
-#   STUDY_SIZES_MIB / STUDY_WARMUP / STUDY_SAMPLES   forwarded to the harness
+#   STUDY_WORKLOAD       transfer (default; whole-file read and write, SMBeeNetworkPerformanceE2ETests) or small-read
+#                        (batches of small head reads, SMBeeSmallReadPerformanceE2ETests; issue 067)
+#   STUDY_SIZES_MIB      transfer only
+#   STUDY_SMALL_READ_FILES / STUDY_SMALL_READ_KIB   small-read only: batch sizes (e.g. 30,60) and KiB read per file
+#   STUDY_WARMUP / STUDY_SAMPLES   forwarded to the harness (small-read counts them in batches)
 #   STUDY_RTT_LEVELS     comma-separated subset of 0,5,20 (default: 0)
 #   STUDY_OUTPUT_DIR     receives samples.jsonl, server-cpu.jsonl, metadata.json and logs
 #   SAMBA_CONTAINER / SAMBA_BASE_IMAGE / SWIFT_VERSION
@@ -29,7 +33,21 @@ STUDY_SIZES_MIB="${STUDY_SIZES_MIB:-1}"
 STUDY_WARMUP="${STUDY_WARMUP:-5}"
 STUDY_SAMPLES="${STUDY_SAMPLES:-5}"
 STUDY_RTT_LEVELS="${STUDY_RTT_LEVELS:-0}"
-export STUDY_PROFILE STUDY_WARMUP
+STUDY_WORKLOAD="${STUDY_WORKLOAD:-transfer}"
+STUDY_SMALL_READ_FILES="${STUDY_SMALL_READ_FILES:-30}"
+STUDY_SMALL_READ_KIB="${STUDY_SMALL_READ_KIB:-64}"
+export STUDY_PROFILE STUDY_WARMUP STUDY_WORKLOAD
+case "${STUDY_WORKLOAD}" in
+  transfer)
+    study_test_filter=SMBeeNetworkPerformanceE2ETests
+    study_harness_env="SMBEE_NETWORK_PERFORMANCE SMBEE_NETWORK_PERF_SIZES_MIB"
+    ;;
+  small-read)
+    study_test_filter=SMBeeSmallReadPerformanceE2ETests
+    study_harness_env="SMBEE_NETWORK_PERF_SMALL_READS SMBEE_NETWORK_PERF_SMALL_READ_FILES SMBEE_NETWORK_PERF_SMALL_READ_KIB"
+    ;;
+  *) echo "STUDY_WORKLOAD must be transfer or small-read" >&2; exit 2 ;;
+esac
 case "${STUDY_INVOCATIONS}" in
   ''|*[!0123456789]*) echo "STUDY_INVOCATIONS must be an integer" >&2; exit 2 ;;
 esac
@@ -66,6 +84,14 @@ read -r -a arms <<<"${STUDY_ARMS}"
 if [ "${#arms[@]}" -lt 1 ] || [ "${#arms[@]}" -gt 2 ]; then
   echo "STUDY_ARMS must name one or two arms" >&2
   exit 2
+fi
+if [ "${STUDY_WORKLOAD}" = small-read ]; then
+  for arm in "${arms[@]}"; do
+    case "${arm}" in
+      # The cmac arms predate readPrefix and knownSize, so the small-read harness does not build there.
+      cmac-before|cmac-after) echo "STUDY_WORKLOAD=small-read cannot run the ${arm} arm" >&2; exit 2 ;;
+    esac
+  done
 fi
 
 mkdir -p "${STUDY_OUTPUT_DIR}"
@@ -169,6 +195,7 @@ json.dump({
     "harness_commit": environment["STUDY_META_HARNESS_COMMIT"],
     "kernel": environment["STUDY_META_RUNNER_KERNEL"],
     "rtt_levels_ms": [int(value) for value in environment["STUDY_META_RTT_LEVELS"].split(",")],
+    "workload": environment["STUDY_WORKLOAD"],
     "rtt_shaping": "nonzero-ifb-tc-netem-on-reciprocal-veth; zero-unshaped",
     "page_cache": f"warm (server files rewritten per invocation, then {environment.get('STUDY_WARMUP', '5')} warm-up transfers)",
 }, open(sys.argv[1], "w"), indent=2, sort_keys=True)
@@ -187,9 +214,9 @@ for arm in "${arms[@]}"; do
   arm_flags["${arm}"]="${ARM_SWIFT_FLAGS}"
   echo "Building arm ${arm} (${ARM_BASE_COMMIT}) in ${ARM_DIR}"
   # Build through `swift test`, not `swift build --build-tests`: only swift test enables testability in a
-  # release build, which the harness's @testable import needs. Without SMBEE_NETWORK_PERFORMANCE the
+  # release build, which the harness's @testable import needs. Without the workload's gate variable the
   # benchmark skips, so this run only builds; the invocations below reuse it with --skip-build.
-  ( cd "${ARM_DIR}" && run_in_swift "swift test -c release ${ARM_SWIFT_FLAGS} --filter SMBeeNetworkPerformanceE2ETests" ) \
+  ( cd "${ARM_DIR}" && run_in_swift "swift test -c release ${ARM_SWIFT_FLAGS} --filter ${study_test_filter}" ) \
     >"${output_dir}/build-${arm}.log" 2>&1 || {
       echo "arm ${arm} failed to build; see build-${arm}.log (issue 097 step 5: record as incomparable)" >&2
       tail -40 "${output_dir}/build-${arm}.log" >&2
@@ -233,10 +260,12 @@ PY
   (
     cd "${arm_dir[${arm}]}"
     export SMBEE_NETWORK_PERFORMANCE=1 SMBEE_NETWORK_PERF_SIZES_MIB="${STUDY_SIZES_MIB}" \
+      SMBEE_NETWORK_PERF_SMALL_READS=1 SMBEE_NETWORK_PERF_SMALL_READ_FILES="${STUDY_SMALL_READ_FILES}" \
+      SMBEE_NETWORK_PERF_SMALL_READ_KIB="${STUDY_SMALL_READ_KIB}" \
       SMBEE_NETWORK_PERF_WARMUP="${STUDY_WARMUP}" SMBEE_NETWORK_PERF_SAMPLES="${STUDY_SAMPLES}" \
       SMBEE_NETWORK_PERF_JSONL="/work/${jsonl_name}" SMBEE_NETWORK_PERF_METADATA_JSON="${metadata}"
-    export DOCKER_RUN_ENV="SMBEE_NETWORK_PERFORMANCE SMBEE_NETWORK_PERF_SIZES_MIB SMBEE_NETWORK_PERF_WARMUP SMBEE_NETWORK_PERF_SAMPLES SMBEE_NETWORK_PERF_JSONL SMBEE_NETWORK_PERF_METADATA_JSON"
-    run_in_swift "swift test -c release --skip-build ${arm_flags[${arm}]} --filter SMBeeNetworkPerformanceE2ETests"
+    export DOCKER_RUN_ENV="${study_harness_env} SMBEE_NETWORK_PERF_WARMUP SMBEE_NETWORK_PERF_SAMPLES SMBEE_NETWORK_PERF_JSONL SMBEE_NETWORK_PERF_METADATA_JSON"
+    run_in_swift "swift test -c release --skip-build ${arm_flags[${arm}]} --filter ${study_test_filter}"
   ) >>"${output_dir}/run-${arm}.log" 2>&1
   end_ns="$(date +%s%N)"
   end_cpu="$(server_cpu_usec)"

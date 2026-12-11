@@ -318,6 +318,7 @@ make smoke
 | 道具 | 役割 |
 |---|---|
 | `Tests/SMBeeTests/SMBeeNetworkPerformanceE2ETests.swift` | `SMBEE_NETWORK_PERF_SIZES_MIB` / `_WARMUP` / `_SAMPLES` / `_JSONL` / `_METADATA_JSON` を受け、sample ごとに wall・client CPU・RSS・送受信 byte・READ/WRITE command 数（平文 frame のときだけ。暗号化 frame では `null`）を JSONL に出す。最初と最後の sample は SHA-256 を照合する |
+| `Tests/SMBeeTests/SMBeeSmallReadPerformanceE2ETests.swift` | issue 067。workflow の `workload=small-read` で回す。`small_read_files` 件（例: 30,60）の先頭 `small_read_kib` KiB を 1 件ずつ読む batch を 1 sample とし、`readPrefix` と `read(path:range:)` の 2 つで測る。batch の wall・1 件あたりの wall・1 件あたりの CREATE / QUERY_INFO / READ / CLOSE の数（平文 frame のときだけ）を JSONL に出し、読んだ内容を file の先頭と照合する。`operation` は `prefix-x30` の形 |
 | `bin/ci/network-performance-study-arm` | 比較する側（arm）を用意する。`current` / `nodelay`（connect 直後に `TCP_NODELAY`）/ `cmac-before`・`cmac-after`（`e91809a^` / `e91809a` に issue 098 の最小 backport と HEAD の harness を載せる） |
 | `bin/ci/network-performance-study-run` | 1 profile 分を回す。metadata（Swift image digest・Samba version・runner CPU・交渉結果）を採り、arm を全部 build してから invocation を ABBA 順に実行し、Samba container の cgroup CPU を invocation ごとに採る |
 | `bin/ci/summarize-network-performance-study` | invocation ごとの median → median / p10 / p90 / MAD / min / max。`--compare A:B` は 3×noise と 5% の両方を超えたときだけ差ありとし、固定 metadata が違う組は incomparable にする。size / SHA-256 の不一致があれば失敗する |

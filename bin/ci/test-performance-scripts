@@ -753,6 +753,23 @@ test_network_performance_study_rtt_shaping() (
     return 1
   fi
   expect_contains "$scenario_dir/invalid-run.out" 'STUDY_RTT_LEVELS values must be one of 0,5,20: 05'
+  # Issue 067: an unknown workload, and the small-read workload with an arm that predates its API, stop before
+  # anything is built or measured.
+  if STUDY_PROFILE=P STUDY_ARMS=current STUDY_INVOCATIONS=1 STUDY_OUTPUT_DIR="$scenario_dir/invalid-workload" \
+    SAMBA_CONTAINER=smbee-samba-study SWIFT_VERSION=6.2 STUDY_WORKLOAD=small \
+    "$SCRIPT_DIR/network-performance-study-run" >"$scenario_dir/invalid-workload.out" 2>&1; then
+    echo 'network study unexpectedly accepted an unknown workload' >&2
+    return 1
+  fi
+  expect_contains "$scenario_dir/invalid-workload.out" 'STUDY_WORKLOAD must be transfer or small-read'
+  if STUDY_PROFILE=P STUDY_ARMS='cmac-before cmac-after' STUDY_INVOCATIONS=1 \
+    STUDY_OUTPUT_DIR="$scenario_dir/small-read-cmac" SAMBA_CONTAINER=smbee-samba-study SWIFT_VERSION=6.2 \
+    STUDY_WORKLOAD=small-read "$SCRIPT_DIR/network-performance-study-run" >"$scenario_dir/small-read-cmac.out" 2>&1; then
+    echo 'network study unexpectedly ran the small-read workload on a cmac arm' >&2
+    return 1
+  fi
+  expect_contains "$scenario_dir/small-read-cmac.out" 'STUDY_WORKLOAD=small-read cannot run the cmac-before arm'
+  test ! -e "$scenario_dir/small-read-cmac/samples.jsonl"
   if sed -n '/trap cleanup_rtt_shaping EXIT/,/run_in_swift()/p' "$SCRIPT_DIR/network-performance-study-run" \
     | grep -F 'run_rtt_shaper setup'; then
     echo 'network study initializes the RTT shaper before selecting a nonzero level' >&2

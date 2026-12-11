@@ -100,4 +100,21 @@ ci の監査 (2026-12-05。forge Minimum+。3 体 + クロスレビュー) の�
 - [ ] 分けた後の CI の run で、2 つの job の所要と `Done analyzing! … in <全ファイル> files`・違反 0 件を確かめる (3 run 以上。同じ設定で 15〜26 分揺れる)。unused_import の job が 22 分を超え続けるなら、unused_import をファイルの一覧で分ける (unused_import がファイルごとに判定するかは未確認)
   - run 1 (2026-12-09、5dac1ef、Test run 48276472595): unused_import 22 分 44 秒 / unused_declaration 8 分 04 秒 (job の開始から終わりまで。どちらも `Done analyzing! Found 0 violations, 0 serious in 162 files.`)。分ける前の 1 本の job は 23〜29 分。Test workflow の最長は unused_import の job で、所要は分ける前とあまり変わらない (unused_declaration の分だけ短い)。見込み (20〜22 分) より少し長い
   - run 2 (2026-12-09、070b7f3、Test run 48289979564): unused_import 22 分 26 秒 / unused_declaration 7 分 28 秒 (どちらも `Done analyzing! Found 0 violations, 0 serious in 163 files.`)
+- [x] unused_import をファイルの 2 組に分ける (2026-12-12、ユーザーの依頼「品質を落とさない解決策があるならやって」。commit: 「ci: unused_import の analyze をファイルの 2 組に分けて並べ、analyze したファイルの数を確かめる」ほか 4 本):
+  - 分ける前の所要 (master の Test の直近 8 run): unused_import の job 20.2〜27.6 分、unused_declaration 6.9〜10.2 分。上限は 30 分
+  - unused_import はファイルごとに判定するかを手元で確かめた (この Mac・製品の 61 ファイル): 2 組に分けた違反の和が、全部を 1 回で回した違反と一致した。1 ファイルだけを渡しても、足した `import CoreFoundation` を検出した。所要は 173 秒 → 93 秒と 81 秒。
+    unused_declaration は全部のファイルからの参照を集めて判定するので分けない (分けると、別の組だけが使う宣言を未使用と報告する)
+  - 形: `bin/ci/analyzer-rules --matrix` が {規則, 組} の matrix を出す (組の数は `shards_of` の 1 か所。今は unused_import だけ 2)。`bin/ci/lint-analyze --shard K/N` は `.swiftlint.yml` の included の `.swift` を大きさの降順に N 組へ配った K 組目を絶対パスで渡す。
+    どちらの規則も、全部の組を合わせると全部のファイルを見る (自己テストが組の和と全体の一覧を比べる)
+  - 前から在った穴を塞いだ: analyze が 0 ファイルを見ても緑になりえた (相対パスを渡すと「in 0 files」で緑になるのを手元で見た)。今は `Done analyzing! … in N files` の N が渡した数と違えば落とす
+  - 断る形 (自己テスト `bin/ci/test-lint-analyze-shards`、25 件。CI の job `analyzer-rules` (ubuntu) が matrix を作る前に回す): unused_declaration を分ける・組の数が `shards_of` と違う (1/1 も)・K/N の形の誤り (全角の数字を含む)・知らない規則・設定にトップレベルの `excluded` (引用符で囲んだキーも)・included に無いパス
+  - 確かめた変異 (どれも赤): unused_declaration を 2 組に / 組の数の照合を外す / matrix の組を 1 つ落とす / 1/1 の照合を外す / excluded の検査を外す / 引用符の照合を前に戻す / 存在の検査を外す。
+    数字の判定を `[0-9]` に戻す変異は緑 (後ろの数の比較でも断るので区別できない)。存在の検査のテストは、無いパスを included の最後に足す (先頭だと find が最初に落ちて一覧が空になり、空の組の検査が代わりに断るので、存在の検査を外しても緑だった)
+  - codex のレビュー (luna-max、read-only、3 周): 1 周目 P3 1 (1/1 の照合漏れ)、2 周目 P3 1 (トップレベルの excluded が一覧に効かない)、3 周目 P3 2 (included の無いパスが find の失敗ごと消える・引用符で囲んだ excluded のキー)。全部直した。
+    どれも今の設定では起きない形 (excluded も無いパスも無い)。反証できなかった主張: unused_import の分割で検出が変わらない (SwiftLint 0.65.0 の `UnusedImportRule` は `validate(file:compilerArguments:)` で 1 ファイルを見る)・Done の行の照合が偽の緑を出さない・bash 3.2 の空配列の展開
+  - 採らなかった案: excluded のパターンを一覧に当てる処理を書く (今の設定に excluded が無く、照合を自前で書くと SwiftLint の解釈とずれうる。足されたら止めて、そのときに書く)
+  - 未確認: symlink の `.swift` は一覧に入らない (`find -type f`。今の木には無い)。SwiftLint が自分で列挙していた分け方の前の一覧と、明示した一覧の直接の比較はしていない (どちらも 183 ファイルで、数は合う)
+  - 増える費用: macOS の job が 1 本増え、どの job もクリーン build (約 4 分) を繰り返すので、macOS の runner の時間は 1 run で約 5 分増える見込み (未実測)。
+    2026-12-11 の Test run 48822908060 では、`SwiftLint (strict)` の job に macOS の runner が 15 分付かず、step を 1 つも走らせずに取り消された (同じ形は直近 30 run に他に 2 件)。分けた後に runner の待ちが増えるかも、下の CI の run で見る
+- [ ] 分けた後の CI の run で確かめる (3 run 以上): unused_import の 2 つの job がどちらも 15 分前後以下か、どの組も `Done analyzing! Found 0 violations … in <その組のファイル数> files` か、runner の待ちが増えていないか
 - [x] 所要の見張り (2026-12-09): job summary に `swiftlint-analyze <規則>: Xm Ys (from the first step)` を毎 run 書く (`if: always()`)。閾値の warning は分布を見てから決める

@@ -134,11 +134,28 @@ final class SMBEntryLayerParityTests: SMBeeTestCase, SMBeeTestHelpers {
         }
     }
 
-    /// A range that starts past the end of the file is refused the same way by the one-shot and the session `read` and
-    /// `withReadStream`: no READ is sent and the opened handle is closed. The CREATE response says the file is empty.
-    func testEveryReadEntryRefusesARangePastTheEndOfTheFile() async throws {
-        let range = SMBReadRange(offset: 1, length: 1)
-        let entries: [(name: String, run: @Sendable (@escaping @Sendable () -> SMBTransport) async throws -> Void)] = [
+    /// The one-shot and the session `read` and `withReadStream` send the same CREATE and READ for the same range and close
+    /// the handle when the server refuses the READ.
+    func testEveryReadEntrySendsTheSameRequestsWhenTheServerRefusesTheRead() async throws {
+        let range = SMBReadRange(offset: 0x100, length: 0x200)
+        let entries = readEntries(range: range)
+        var reference: [(command: UInt16, fileId: [UInt8]?, treeId: UInt32, body: [UInt8])]?
+        for entry in entries {
+            let transport = try makeTransport(refusing: SMB2Commands.read, size: 0x1000)
+            await assertRefused(entry.name) { try await entry.run { transport } }
+            let requests = try operationRequests(transport)
+            XCTAssertEqual(requests.map(\.command), [SMB2Commands.create, SMB2Commands.read, SMB2Commands.close], entry.name)
+            XCTAssertEqual(requests.last?.fileId, Self.fileId, "\(entry.name): CLOSE closes the opened handle")
+            if let reference {
+                XCTAssertEqual(requests.map(\.body), reference.map(\.body), "\(entry.name): request bodies")
+            } else {
+                reference = requests
+            }
+        }
+    }
+
+    private func readEntries(range: SMBReadRange) -> [(name: String, run: @Sendable (@escaping @Sendable () -> SMBTransport) async throws -> Void)] {
+        [
             ("one-shot read", { transport in
                 _ = try await SMBClient.read(
                     host: "server", share: "share", path: "file", range: range, credential: Self.credential, makeTransport: transport
@@ -160,6 +177,13 @@ final class SMBEntryLayerParityTests: SMBeeTestCase, SMBeeTestHelpers {
                 await session.close()
             })
         ]
+    }
+
+    /// A range that starts past the end of the file is refused the same way by the one-shot and the session `read` and
+    /// `withReadStream`: no READ is sent and the opened handle is closed. The CREATE response says the file is empty.
+    func testEveryReadEntryRefusesARangePastTheEndOfTheFile() async throws {
+        let range = SMBReadRange(offset: 1, length: 1)
+        let entries = readEntries(range: range)
         for entry in entries {
             let transport = try makeTransport(refusing: SMB2Commands.close)
             do {
@@ -212,7 +236,7 @@ final class SMBEntryLayerParityTests: SMBeeTestCase, SMBeeTestHelpers {
 
     /// CREATE answers with the handle, the refused command answers STATUS_ACCESS_DENIED, everything else succeeds.
     /// With `childTreeId`, a second TREE_CONNECT (`withTree`) comes first and the operation runs on that tree.
-    private func makeTransport(refusing refused: UInt16, childTreeId: UInt32? = nil) throws -> SMBValidateNegotiateScriptTransport {
+    private func makeTransport(refusing refused: UInt16, childTreeId: UInt32? = nil, size: UInt64 = 0) throws -> SMBValidateNegotiateScriptTransport {
         var responses = try authenticatedTreeResponses(treeId: Self.treeId)
         var messageId: UInt64 = 4
         if let childTreeId {
@@ -225,7 +249,7 @@ final class SMBEntryLayerParityTests: SMBeeTestCase, SMBeeTestHelpers {
         responses.append(
             refused == SMB2Commands.create
                 ? try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.create, messageId: messageId, treeId: treeId)
-                : try smb2CreateResponse(fileId: Self.fileId, messageId: messageId, treeId: treeId)
+                : try smb2CreateResponse(fileId: Self.fileId, messageId: messageId, treeId: treeId, size: size)
         )
         messageId += 1
         if refused != SMB2Commands.close {

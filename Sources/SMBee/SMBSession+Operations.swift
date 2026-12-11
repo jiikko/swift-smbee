@@ -33,10 +33,11 @@ extension SMBSession {
     func enumerateDirectory(
         treeId: UInt32,
         path: String,
+        onUndecodableNames: @escaping SMBUndecodableNames.Handler,
         onEntry: @escaping @Sendable (SMBDirectoryEntry) async throws -> Void
     ) async throws {
         try await withOpenedHandle(on: self, treeId: treeId, request: .read(path: path, directory: true)) { opened in
-            try await queryDirectory(treeId: treeId, fileId: opened.fileId, onEntry: onEntry)
+            try await queryDirectory(treeId: treeId, fileId: opened.fileId, onUndecodableNames: onUndecodableNames, onEntry: onEntry)
         }
     }
 
@@ -484,7 +485,11 @@ extension SMBSession {
         }
 
         do {
-            try await queryDirectory(treeId: treeId, fileId: sourceFileId) { entry in
+            try await queryDirectory(
+                treeId: treeId,
+                fileId: sourceFileId,
+                onUndecodableNames: SMBUndecodableNames.recordFailure(in: collector, directory: fromPath, continueOnError: continueOnError)
+            ) { entry in
                 try Task.checkCancellation()
                 try SMBPath.validateDirectoryEntryName(entry.name)
                 let sourceChild = self.joinSMBPath(fromPath, entry.name)
@@ -581,7 +586,11 @@ extension SMBSession {
         }
         func deleteChildren(listing fileId: [UInt8]) async throws {
             do {
-                try await queryDirectory(treeId: treeId, fileId: fileId) { entry in
+                try await queryDirectory(
+                    treeId: treeId,
+                    fileId: fileId,
+                    onUndecodableNames: SMBUndecodableNames.recordFailure(in: collector, directory: path, continueOnError: continueOnError)
+                ) { entry in
                     try Task.checkCancellation()
                     try SMBPath.validateDirectoryEntryName(entry.name)
                     let childPath = self.joinSMBPath(path, entry.name)

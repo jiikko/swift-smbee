@@ -785,7 +785,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         XCTAssertEqual(first.length, 65_536)
 
         let failingRequest = Task {
-            try await session.queryDirectory(treeId: 1, fileId: fileId) { _ in }
+            try await session.queryDirectory(treeId: 1, fileId: fileId, onUndecodableNames: SMBUndecodableNames.leaveOut) { _ in }
         }
         await session.waitForCreditWaiterCountForTesting(atLeast: 1)
         let dispatchCount = await session.receivedPacketDispatchCountForTesting()

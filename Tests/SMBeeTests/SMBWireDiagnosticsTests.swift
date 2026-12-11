@@ -733,7 +733,7 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
             await session.waitForCreditWaiterCountForTesting(atLeast: 1)
         }
         let queryDirectory = Task {
-            try await session.queryDirectory(treeId: 1, fileId: victimFileId) { _ in }
+            try await session.queryDirectory(treeId: 1, fileId: victimFileId, onUndecodableNames: SMBUndecodableNames.leaveOut) { _ in }
         }
         try await awaitWithTimeout("QUERY_DIRECTORY credit waiter parked") {
             await session.waitForCreditWaiterCountForTesting(atLeast: 2)

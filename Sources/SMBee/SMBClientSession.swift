@@ -661,8 +661,13 @@ public actor SMBClientSession {
     }
 
     public func list(path: String = "") async throws -> [SMBDirectoryEntry] {
+        try await list(path: path, onUndecodableNames: SMBUndecodableNames.leaveOut)
+    }
+
+    func list(path: String, onUndecodableNames: @escaping SMBUndecodableNames.Handler) async throws -> [SMBDirectoryEntry] {
+        try ensureOpen()
         let collector = SMBDirectoryEntryCollector()
-        try await withDirectoryStream(path: path) { entry in
+        try await session.enumerateDirectory(treeId: treeId, path: path, onUndecodableNames: onUndecodableNames) { entry in
             collector.append(entry)
         }
         return collector.entries
@@ -706,7 +711,7 @@ public actor SMBClientSession {
 
     private func directoryEntry(inParent parent: String, leaf: String) async throws -> SMBDirectoryEntry? {
         let collector = SMBDirectoryEntryCollector()
-        try await session.enumerateDirectory(treeId: treeId, path: parent) { entry in
+        try await session.enumerateDirectory(treeId: treeId, path: parent, onUndecodableNames: SMBUndecodableNames.leaveOut) { entry in
             collector.append(entry)
         }
         return SMBDirectoryEntrySelection.entry(matching: leaf, from: collector.entries)
@@ -718,7 +723,7 @@ public actor SMBClientSession {
         onEntry: @escaping @Sendable (SMBDirectoryEntry) async throws -> Void
     ) async throws {
         try ensureOpen()
-        try await session.enumerateDirectory(treeId: treeId, path: path, onEntry: onEntry)
+        try await session.enumerateDirectory(treeId: treeId, path: path, onUndecodableNames: SMBUndecodableNames.leaveOut, onEntry: onEntry)
     }
 
     /// Watch `path` for changes, delivering each event to `onChange` until the task is
@@ -1668,17 +1673,19 @@ enum SMBDirectoryEntrySelection {
 /// 違う兄弟が別のページに分かれると、2 ページ目を「進まなかった」と読んで列挙を落とす。
 enum SMBDirectoryPageFingerprint {
     static func make(_ page: SMB2DirectoryPage) -> [UInt8] {
+        // Each field carries its length, so a name holding the bytes of another field cannot make two pages equal.
         var bytes: [UInt8] = []
+        func append(_ field: [UInt8]) {
+            withUnsafeBytes(of: UInt32(field.count).littleEndian) { bytes.append(contentsOf: $0) }
+            bytes.append(contentsOf: field)
+        }
+        withUnsafeBytes(of: UInt32(page.entries.count).littleEndian) { bytes.append(contentsOf: $0) }
         for entry in page.entries {
-            bytes.append(contentsOf: entry.name.utf8)
-            bytes.append(0x1f)
-            bytes.append(contentsOf: "\(entry.fileSize):\(entry.isDirectory)".utf8)
-            bytes.append(0x1e)
+            append(Array(entry.name.utf8))
+            append(Array("\(entry.fileSize):\(entry.isDirectory)".utf8))
         }
         for name in page.undecodableNames {
-            bytes.append(0x1d)
-            bytes.append(contentsOf: name)
-            bytes.append(0x1e)
+            append(name)
         }
         return bytes
     }

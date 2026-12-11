@@ -68,7 +68,17 @@ watch の再接続に待ちが無い (189) / 上書きの upload が途中の失
    QUERY_DIRECTORY は対の無い surrogate を含む名前の entry を一覧から外し、CHANGE_NOTIFY はそういう名前を含む応答を `.overflow` (watcher に読み直させる) にする。どちらも warning `entry_name_undecodable` (件数だけ。名前は remote の path なので出さない) を出す。
    名前だけが外された page で列挙を終えない (外した名前も page の指紋に入れる)。`decodeUTF16LEName` (`SMB2ReadCodecs.swift`) が判定する。奇数の長さの末尾の byte は今までどおり捨てる (146 の判断のまま)。
    変えていないもの: readlink の target (`decodePathBuffer`)・DFS の referral の path・`decodeLxSymlink` の不正な UTF-8 は今までどおり。
-   残る弱点: 再帰のコピー・ダウンロードは外した entry を含まずに終わり、知らせは warning だけ (再帰の結果の skip には出ない)。再帰の削除は directory が空にならずに失敗する
+   opus の敵対的レビュー (2026-12-11、read-only 1 本。指摘 5 件・未確認 1 件) の結果:
+   - 指摘 1 (直した): 再帰の削除・コピー・ダウンロードが外した entry を知らず、削除の dry run は完了を約束し、本番は directory が空にならずに理由なく失敗した。コピー・ダウンロードは完了として終わった。
+     `queryDirectory` に `onUndecodableNames` (省略できない) を足し、一覧は外すだけ (`SMBUndecodableNames.leaveOut`)、再帰の 3 つは directory の失敗として記録する (`recordFailure`。`continueOnError` に従い、dry run も同じ)
+   - 指摘 2 (直した): 奇数の長さの名前は最後の byte を落として別の entry の名前になりうる (同じ「別の entry に当たる」形)。`decodeUTF16LEName` は奇数の長さも拒む。146 の「評価が割れた点 2」の 2 案のうち「飛ばして warn」を採った
+     (ユーザー許可 (2026-12-06) によりレビューの上で推奨を採った)。throw に揃える案は、そういう名前を 1 つ含む directory の一覧の全体が失敗するので採らない
+   - 指摘 3 (直した): page の指紋に外した名前を入れた変更にテストが無かった → 外した名前だけの page が 2 つ続くテストを足した
+   - 指摘 4 (直した): 指紋の区切りの byte が名前の中身と衝突しうる (悪意のある server だけ。前からある曖昧さ) → 欄ごとに長さを前に付けた
+   - 指摘 5 (記録だけ): 名前の壊れた file が変わり続けると、CHANGE_NOTIFY の応答ごとに overflow と warning が出て、warning は間引かない。読み直しは読むだけなので loop にはならない。間引くなら warn-log の規範の「繰り返し起きうる経路」として後で行う
+   - 未確認: share 名 (`DCERPC.readConformantVaryingString`)・DFS の target (`SMB2DfsReferral.swift`) は今も U+FFFD に置き換える。対の無い surrogate を返す server を示せていない。示せたら同じ判定を当てる
+   - 別件 (この変更の外): `watch_reconnect_failed` の message が `path=` を含み、docs/api-stability.md の「warning は remote の path を含めない」と食い違う
+   残る弱点: 再帰の結果の失敗は directory の単位で、どの entry かは名前を出せないので示せない。コピーとダウンロードの `recordFailure` の配線にはテストが無い (削除だけを変異で確かめた)
 
 ## 外した候補 (再提起の条件つき)
 

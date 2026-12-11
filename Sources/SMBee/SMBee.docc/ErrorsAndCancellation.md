@@ -170,10 +170,13 @@ warning names the status so that the set of statuses that mean "not DFS" can be 
 that says the session is gone, the account is refused or the share name is unknown, and `STATUS_BUFFER_OVERFLOW` (more
 referrals than the 64 KiB asked for), is not read as "not DFS": the operation throws the referral's error.
 
-A listing reports `entry_name_undecodable` when the server returns names that hold an unpaired UTF-16 surrogate (NTFS
-allows them): those entries are left out of the listing, and a change notification that holds one is delivered as
-an overflow, so a watcher rescans. The warning gives the count, not the names. Such a name has no `String` that
-round-trips: shown as U+FFFD, a delete or rename by it could reach another entry.
+A listing reports `entry_name_undecodable` when the server returns names that cannot be decoded as UTF-16: an unpaired
+surrogate (NTFS allows them) or an odd length. Such a name has no `String` that round-trips (an unpaired surrogate would
+read as U+FFFD, an odd length would lose its last byte), so a delete or rename by it could reach another entry. Those
+entries are left out of the listing; a recursive delete, copy or download also records them as a failure of their
+directory (`SMBError.recursiveOperationIncomplete`, or the error itself without `continueOnError`), its dry run
+included; and a change notification that holds one is delivered as an overflow, so a watcher rescans. The warning
+gives the count, not the names.
 
 A watch with `autoReconnect` reports `watch_reconnect_failed` for each reconnect that fails, with the attempt count and
 whether it is tried again; the last one is followed by the error the watch throws.

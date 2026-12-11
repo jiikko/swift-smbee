@@ -886,6 +886,36 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(try createKinds(transport.outbound), ["directory"])
     }
 
+    /// A child whose name cannot be decoded is left out of the listing, so the directory cannot be emptied. A dry run must
+    /// say so as the real run would, instead of planning the delete as complete (issue 195 記録 9).
+    func testRecursiveDeleteDryRunReportsAChildWhoseNameCannotBeDecoded() async throws {
+        let tree: UInt32 = 0x3344
+        let (session, _) = try recursiveDeleteSession([
+            try smb2CreateResponse(fileId: hexBytes("00000000000000000000000000000043"), messageId: 0, treeId: tree),
+            try smb2QueryDirectoryResponse(
+                entries: [
+                    SMBTestWire.makeDirectoryEntry(name: "ok.txt", isDirectory: false, nextOffset: 120),
+                    SMBTestWire.makeDirectoryEntry(name: "", isDirectory: false, nextOffset: 0, rawName: [0x00, 0xD8])
+                ],
+                messageId: 1, treeId: tree
+            ),
+            try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 2, treeId: tree),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 3, treeId: tree)
+        ])
+        let recorder = RecursiveActionRecorder()
+
+        do {
+            try await session.deleteRecursively(treeId: tree, path: "root", directory: true, continueOnError: true, dryRun: true) {
+                recorder.append($0)
+            }
+            XCTFail("expected the left-out child to be reported")
+        } catch let SMBError.recursiveOperationIncomplete(failures) {
+            XCTAssertEqual(failures.map(\.path), ["root"])
+            XCTAssertEqual(failures.first?.underlying as? SMBCodecError, .invalidValue("1 entries whose names cannot be decoded as UTF-16 were left out"))
+        }
+        XCTAssertEqual(recorder.actions.first, SMBRecursiveAction(kind: .delete, path: "root\\ok.txt", relativePath: "ok.txt"))
+    }
+
     /// `smbcli rm -r --dry-run file.txt` declares the target a directory.
     func testRecursiveDeleteDryRunPlansAFileDeclaredAsADirectory() async throws {
         let tree: UInt32 = 0x3344

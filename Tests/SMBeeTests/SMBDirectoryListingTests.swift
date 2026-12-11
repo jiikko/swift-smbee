@@ -329,7 +329,7 @@ final class SMBDirectoryListingTests: SMBeeTestCase, SMBeeTestHelpers {
 
         let streamed = TestDirectoryEntryCollector()
         let directoryCallbackExecution = SMBCallbackExecutionRecorder()
-        try await session.queryDirectory(treeId: 0x3344, fileId: fileId) { entry in
+        try await session.queryDirectory(treeId: 0x3344, fileId: fileId, onUndecodableNames: SMBUndecodableNames.leaveOut) { entry in
             directoryCallbackExecution.record(on: session.sessionExecutor)
             streamed.append(entry)
         }
@@ -383,11 +383,53 @@ final class SMBDirectoryListingTests: SMBeeTestCase, SMBeeTestHelpers {
         )
 
         let streamed = TestDirectoryEntryCollector()
-        try await session.queryDirectory(treeId: 0x3344, fileId: fileId) { streamed.append($0) }
+        let refusedCounts = LockedCounter()
+        try await session.queryDirectory(
+            treeId: 0x3344,
+            fileId: fileId,
+            onUndecodableNames: { count in (0..<count).forEach { _ in refusedCounts.increment() } },
+            onEntry: { streamed.append($0) }
+        )
 
         XCTAssertEqual(streamed.entries.map(\.name), ["\u{1F600}.txt"])
+        XCTAssertEqual(refusedCounts.value, 1, "the caller learns how many entries were left out")
         XCTAssertEqual(warnings.warnings.map(\.reason), ["entry_name_undecodable"])
         XCTAssertTrue(warnings.warnings.first?.message.contains("QUERY_DIRECTORY: 1 entries") == true)
+    }
+
+    /// Two pages that hold only refused names, with different names, are progress: the page fingerprint includes them.
+    func testConsecutivePagesOfOnlyRefusedNamesAreNotReadAsNoProgress() async throws {
+        let fileId = hexBytes("00112233445566778899aabbccddeeff")
+        let inbound = try framed([
+            try smb2QueryDirectoryResponse(
+                entries: [SMBTestWire.makeDirectoryEntry(name: "", isDirectory: false, nextOffset: 0, rawName: [0x00, 0xD8])],
+                messageId: 0,
+                treeId: 0x3344
+            ),
+            try smb2QueryDirectoryResponse(
+                entries: [SMBTestWire.makeDirectoryEntry(name: "", isDirectory: false, nextOffset: 0, rawName: [0x00, 0xDC])],
+                messageId: 1,
+                treeId: 0x3344
+            ),
+            try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 2, treeId: 0x3344)
+        ])
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: SMBResponseSigningTransport(InMemoryTransport(inbound: inbound)),
+            signingKey: testSessionSigningKey
+        )
+        let refused = LockedCounter()
+
+        try await session.queryDirectory(
+            treeId: 0x3344,
+            fileId: fileId,
+            onUndecodableNames: { count in (0..<count).forEach { _ in refused.increment() } },
+            onEntry: { _ in XCTFail("no entry can be decoded") }
+        )
+
+        XCTAssertEqual(refused.value, 2)
     }
 
     func testFileNamesWithAnUnpairedSurrogateAreRefused() {
@@ -396,6 +438,7 @@ final class SMBDirectoryListingTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertNil(decodeUTF16LEName(utf16le([0xDC00, 0x61])), "low surrogate without a high one")
         XCTAssertNil(decodeUTF16LEName(utf16le([0xD800, 0x61])), "high surrogate followed by a non-surrogate")
         XCTAssertNil(decodeUTF16LEName(utf16le([0xD800, 0xD800, 0xDC00])), "two high surrogates")
+        XCTAssertNil(decodeUTF16LEName([0x61, 0x00, 0x62]), "an odd length would drop the last byte")
         XCTAssertEqual(decodeUTF16LEName(utf16le([0xD83D, 0xDE00])), "\u{1F600}")
         XCTAssertEqual(decodeUTF16LEName(utf16le([0xFFFD])), "\u{FFFD}", "a real U+FFFD in a name is kept")
     }
@@ -410,7 +453,7 @@ final class SMBDirectoryListingTests: SMBeeTestCase, SMBeeTestHelpers {
                                  credential: SMBCredential(username: "user", password: "pass"),
                                  transport: transport)
         let collector = TestDirectoryEntryCollector()
-        try await session.queryDirectory(treeId: 0x3344, fileId: fileId) { collector.append($0) }
+        try await session.queryDirectory(treeId: 0x3344, fileId: fileId, onUndecodableNames: SMBUndecodableNames.leaveOut) { collector.append($0) }
         XCTAssertEqual(collector.entries.count, 0)
         XCTAssertEqual(try unframed(transport.outbound).count, 1)
     }

@@ -56,6 +56,7 @@
 
 1. **LE 読みの写しの重さ**: high (trap がある) / low (写しは食い違わない。全部の置き換えは大きい)。138 は trap の 1 件を必須、置き換えは prefix の表のテストで落ちた decoder だけにした
 2. **UTF-16LE の奇数の長さ**: throw に揃える (MS-SMB2 の FileNameLength は偶数。名前が欠けたまま再帰の削除などに渡るより安全) / entry を飛ばして warn を出す (古い NAS が奇数を返すかは未確認。throw にすると、今読める列挙が失敗する)。未決
+   → 2026-12-11 (195 記録 9): QUERY_DIRECTORY と CHANGE_NOTIFY の名前 (`decodeUTF16LEName`) は、奇数の長さを「飛ばして warn」にした。readlink の target・DFS・DCE/RPC の decode は今までどおり最後の byte を落とす (195 の未確認の項)
 3. **接続断の分類**: 分類を 1 つ置く / 境界で `SMBError` に揃える。139 に 2 案として書いた
 4. **隠しファイル**: ライブラリに揃える / CLI に揃える / 差を残して文書に書く。141 で判断をもらう
 5. **text と JSON の書式・FILETIME・SID を数えるか**: 外した (上の節)

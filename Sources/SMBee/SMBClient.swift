@@ -977,6 +977,7 @@ actor SMBSession {
         treeId: UInt32,
         fileId: [UInt8],
         searchPattern: String = "*",
+        onUndecodableNames: @escaping SMBUndecodableNames.Handler,
         onEntry: @escaping @Sendable (SMBDirectoryEntry) async throws -> Void
     ) async throws {
         var restartScan = true
@@ -996,6 +997,9 @@ actor SMBSession {
                 throw SMBCodecError.invalidValue("QUERY_DIRECTORY response made no progress")
             }
             warnUndecodableNames(page.undecodableNames, operation: "QUERY_DIRECTORY", outcome: "left out of the listing")
+            if !page.undecodableNames.isEmpty {
+                try await onUndecodableNames(page.undecodableNames.count)
+            }
             for entry in page.entries {
                 try Task.checkCancellation()
                 try await invokeAsyncUserCallback(label: "directory.onEntry") {
@@ -1100,7 +1104,7 @@ actor SMBSession {
         guard !names.isEmpty else { return }
         warn(
             .entryNameUndecodable,
-            "\(operation): \(names.count) entries whose names hold an unpaired UTF-16 surrogate were \(outcome)"
+            "\(operation): \(names.count) entries whose names cannot be decoded as UTF-16 (an unpaired surrogate or an odd length) were \(outcome)"
         )
     }
 

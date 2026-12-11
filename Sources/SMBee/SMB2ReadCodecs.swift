@@ -1903,11 +1903,12 @@ struct SMB2ChangeNotifyPage: Equatable, Sendable {
     var undecodableNames: [[UInt8]]
 }
 
-/// Decodes a file name, or returns nil when it holds an unpaired surrogate. NTFS allows such names, and
-/// `decodeUTF16LE` would turn them into U+FFFD: two entries could then read as one name, or as the name of another
-/// entry that really holds U+FFFD, and a delete or rename by that name would reach the wrong file (issue 195 記録 9).
-/// An odd trailing byte is dropped as in `decodeUTF16LE` (issue 146 decides that case).
+/// Decodes a file name, or returns nil when it has no `String` that round-trips: it holds an unpaired surrogate (NTFS
+/// allows them) or has an odd length. `decodeUTF16LE` would turn the first into U+FFFD and drop the last byte of the
+/// second, so two entries could read as one name, or as the name of another entry, and a delete or rename by that name
+/// would reach the wrong file (issue 195 記録 9, issue 146).
 func decodeUTF16LEName(_ bytes: [UInt8]) -> String? {
+    guard bytes.count.isMultiple(of: 2) else { return nil }
     let units = utf16LEUnits(bytes)
     var awaitingLowSurrogate = false
     for unit in units {

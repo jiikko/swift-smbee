@@ -59,6 +59,31 @@ public struct SMBRecursiveAction: Equatable, Sendable {
     }
 }
 
+/// What a caller of `SMBSession.queryDirectory` does with the entries whose names `decodeUTF16LEName` refused. The session
+/// has already reported the `entry_name_undecodable` warning (issue 195 記録 9).
+enum SMBUndecodableNames {
+    typealias Handler = @Sendable (Int) async throws -> Void
+
+    /// A listing leaves them out, so a caller only sees names it can address.
+    static let leaveOut: Handler = { _ in }
+
+    /// A recursive operation records them as a failure of the directory, so its dry run and real run agree and a copy or
+    /// download that left them out does not end as complete.
+    static func recordFailure(
+        in collector: SMBRecursiveFailureCollector,
+        directory path: String,
+        continueOnError: Bool
+    ) -> Handler {
+        { count in
+            try collector.recordItemFailure(
+                SMBCodecError.invalidValue("\(count) entries whose names cannot be decoded as UTF-16 were left out"),
+                path: path,
+                continueOnError: continueOnError
+            )
+        }
+    }
+}
+
 final class SMBRecursiveFailureCollector: @unchecked Sendable {
     private let lock = NSLock()
     private var storage: [SMBRecursiveFailure] = []

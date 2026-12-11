@@ -101,7 +101,17 @@ false-green 監査 (forge Minimum+。2026-12-05。調査 3 体 + 相互の反証
 
 ## 進捗
 
-- [ ] 記録 1 を直すか・残すかを決める (ユーザー判断)
+- [x] 記録 1 を直すか・残すかを決める (2026-12-11。ユーザー許可 (2026-12-06) によりレビューの上で推奨を採った。opus の反証は「修正して採用」)
+  - 採った: (b)。`--fail-on-regression` のとき、`ComparableError` でない例外 (比較のコードのバグ) は `**Performance regression gate: ERROR**` を出し、stderr にも書いて rc 2 で終わる。
+    比較できない場合 (056 の skip) と advisory のときは今までどおり 0
+  - 反証が見つけた経路: UTF-8 で読めない JSONL (途中で切れた・壊れた artifact) は `UnicodeDecodeError` で `except OSError` を抜け、(b) だけを入れると 056 が skip と決めた場合を赤にする。
+    `load` で `ComparableError` にした。inf の `runs` (OverflowError)・`math.log` / `expm1` の範囲外は異常な値でしか起きないので、バグとして赤にする
+  - rc 2 の扱い: performance.yml の step に `continue-on-error` も `|| true` も無く、rc 1 と同じく step を落とす。`verify-agent-performance` も `set -e` の下の代入で止まる
+  - テスト: `bin/ci/test-performance-scripts` の test_compare_history に、UTF-8 でない JSONL (skip・0) と inf の runs (rc 2・stderr・advisory は 0) を足した。
+    変異: rc 2 を 0 に戻す → 赤、`UnicodeDecodeError` を外す → 赤
+  - 採らなかった: (a) (関門が skip した run を基準の候補から外す)。基準は同じ run の中で前の commit を測り直したもので、エージェントの push は verify が skip を失敗として扱う。
+    workflow_dispatch の `reference_sha` で比べ直せる。skip して成功した master の run は既に 1 件ある (issue 112 の 643c50b。cpu_model が unknown。Sources を変えていない CI の commit なので実害なし)。
+    再提起の条件: 643c50b のほかに、Sources を変えた commit の run が skip して成功したとき (run の ID と job の summary の「Regression gate skipped.」を添える)
 - [x] 記録 2 (2026-12-11): pre-push は git の失敗を「判定できない」として push を止め (`SMBEE_SKIP_E2E_GATE=1` を案内)、`--no-renames` で移すだけの commit も拾い、
   `Sources/SMBee` を変えた ref を全部確かめる。`bin/ci/test-e2e-launchers` に 5 本。変異: 前の pre-push に戻す → 移す・diff できない・2 つ目の ref の 3 本が赤
 - [ ] 記録 3 は未着手

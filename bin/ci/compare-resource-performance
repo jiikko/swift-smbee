@@ -121,7 +121,7 @@ def load(path: Path, label: str) -> tuple[dict[str, object], dict[str, list[dict
         raise ComparableError(f"{label} JSONL is missing")
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         raise ComparableError(f"{label} JSONL could not be read") from None
 
     rows: list[dict[str, object]] = []
@@ -339,9 +339,16 @@ def main() -> int:
         regressed = compare(Path(sys.argv[1]), Path(sys.argv[2]), fail_on_regression)
         return 1 if fail_on_regression and regressed else 0
     except Exception as error:
-        suffix = "Regression gate skipped." if fail_on_regression else "Advisory only; this comparison does not affect guardrails or job status."
-        print(f"## Resource performance history comparison\n\nNo comparable baseline (comparison failed: {error}).\n\n{suffix}")
-        return 0
+        # compare() turns every "no comparable baseline" case (issue 056) into ComparableError and returns, so an
+        # exception here is a bug in the comparison itself. As a skip it would pass the gate and the run would become the
+        # next run's baseline (issue 200 記録 1). Advisory mode never fails the job.
+        if not fail_on_regression:
+            print(f"## Resource performance history comparison\n\nNo comparable baseline (comparison failed: {error!r}).\n\nAdvisory only; this comparison does not affect guardrails or job status.")
+            return 0
+        message = f"comparison failed: {error!r}"
+        print(f"## Resource performance history comparison\n\n**Performance regression gate: ERROR** ({message}).")
+        print(f"compare-resource-performance: {message}", file=sys.stderr)
+        return 2
 
 
 raise SystemExit(main())

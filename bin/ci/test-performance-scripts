@@ -1918,6 +1918,29 @@ PY
   "${SCRIPT_DIR}/compare-resource-performance" "${jsonl_file}" "${compare_parse_failure}" \
     >"${no_baseline_output}"
   expect_contains "${no_baseline_output}" 'No comparable baseline (reference JSONL contains parse_failure).'
+  # A truncated or binary artifact is "no comparable baseline", not a gate error (issue 200 記録 1).
+  printf '\377\376garbage\n' > "${scenario_dir}/not-utf8.jsonl"
+  "${SCRIPT_DIR}/compare-resource-performance" \
+    "${jsonl_file}" "${scenario_dir}/not-utf8.jsonl" --fail-on-regression >"${no_baseline_output}"
+  expect_contains "${no_baseline_output}" 'No comparable baseline (reference JSONL could not be read).' 'Regression gate skipped.'
+  # An exception that is not a "no comparable baseline" case fails the gate instead of skipping it.
+  python3 -c 'import json,sys
+rows=[json.loads(l) for l in open(sys.argv[1])]
+for r in rows:
+    if "runs" in r: r["runs"]=float("inf")
+open(sys.argv[2],"w").write("".join(json.dumps(r)+"\n" for r in rows))' "${compare_reference}" "${scenario_dir}/infinite-runs.jsonl"
+  local gate_error_status=0
+  "${SCRIPT_DIR}/compare-resource-performance" \
+    "${jsonl_file}" "${scenario_dir}/infinite-runs.jsonl" --fail-on-regression \
+    >"${no_baseline_output}" 2>"${scenario_dir}/gate-error.err" || gate_error_status=$?
+  if [ "${gate_error_status}" -ne 2 ]; then
+    echo "performance gate returned ${gate_error_status} for a comparison bug, expected 2" >&2
+    return 1
+  fi
+  expect_contains "${no_baseline_output}" '**Performance regression gate: ERROR**'
+  expect_contains "${scenario_dir}/gate-error.err" 'compare-resource-performance: comparison failed: OverflowError'
+  "${SCRIPT_DIR}/compare-resource-performance" "${jsonl_file}" "${scenario_dir}/infinite-runs.jsonl" >"${no_baseline_output}"
+  expect_contains "${no_baseline_output}" 'Advisory only; this comparison does not affect guardrails or job status.'
 
   local baseline_summary="${scenario_dir}/baseline.md"
   "${SCRIPT_DIR}/summarize-resource-baseline" "${jsonl_file}" >"${baseline_summary}"

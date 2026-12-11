@@ -26,9 +26,10 @@ jobs:
       - uses: actions/checkout@v7
       - name: Resolve packages (retry transient download failures)
         run: bin/ci/swiftpm-resolve-then
-      - name: Verify SwiftLint has no warnings
+      - name: Verify SwiftLint has no warnings and every E2E class has a runner
         # The command plugin uses the repository-pinned SwiftLint binary from
         # SwiftLintPlugins. --strict promotes every warning to an error.
+        # make lint then runs bin/ci/check-e2e-class-runners (issue 258), also run by test-registration-coverage.
         # The command lives in the Makefile so the local entry (make lint) runs the same check.
         run: make lint
       - name: Check every custom rule against its fixtures

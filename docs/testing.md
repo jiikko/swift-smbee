@@ -135,8 +135,8 @@ E2E ハーネスの流れ（XCTest から driver 経由 ⓥ）:
   `testReadOperationTimeoutReturnsTimedOutOnRealServer`）で、1 回 passed したことを確かめる（issue 183）。
 - E2E のクラス（`SMBEE_E2E` を読むか `requireE2E…` を呼ぶファイルのクラス）を足したら、CI の workflow・`bin/e2e`・`Makefile` の
   どれかの test filter に名前を書く。`swift test --filter` は部分一致なので、どの filter にも当たらないクラスはどこでも走らず、
-  unit の経路の XCTSkip で緑のまま残る。`bin/ci/check-e2e-class-runners` が `test.yml` の `test-registration-coverage` job で落とす
-  （issue 183。fixture のテストは `bin/ci/test-check-e2e-class-runners`）。
+  unit の経路の XCTSkip で緑のまま残る。`bin/ci/check-e2e-class-runners` が `test.yml` の `test-registration-coverage` job で落とす。
+  push の前の `make lint` も続けてこれを回す（issue 183・258。fixture のテストは `bin/ci/test-check-e2e-class-runners`）。
 - `.github/workflows/samba-compat.yml` は重い互換性 matrix。`workflow_dispatch` と週次 schedule で、
   distro-provided Samba、Swift 6.2、`test/e2e/smb/*.conf` profile の代表組み合わせを回す。
 - schedule で起動する `samba-compat.yml` と `wire-stress-e2e.yml` は、自分の workflow の file を変えた master への push でも走る

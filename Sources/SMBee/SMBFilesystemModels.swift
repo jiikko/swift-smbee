@@ -1,6 +1,9 @@
 import Foundation
 
 public struct SMBDirectoryEntry: Equatable, Sendable {
+    /// The name as the server sent it in QUERY_DIRECTORY, not checked by the listing APIs: it can be empty or contain
+    /// `/`, `\` or NUL (`.` and `..` are left out), and two entries can have the same name. Check it before you use it as
+    /// a local path component; the library's recursive download does (issue 144).
     public var name: String
     public var fileSize: UInt64
     public var isDirectory: Bool

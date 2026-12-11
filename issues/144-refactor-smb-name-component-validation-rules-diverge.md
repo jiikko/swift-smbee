@@ -50,4 +50,10 @@ SMB のパスの 1 要素 (ファイル名・share 名) が妥当かを決める
     (`split(kind: .smb)` と `contains(kind: .smb)` が同じ scalar で切る)。前と同じ結果になることを確かめた入力: `smb://host/share`・`/share/`・`//share`・
     `%2F` / `%5C`・query と fragment・`directoryEntry` の `""`・`"/"`・`"docs/"`・先頭の `\`。親を `\` で連ねる変更は wire に出る名前を変えない
     (CREATE の encode が `normalize` を通す)。P3 の 2 件 (URL の NUL の行が後段の `normalize` でも断られて緑のまま / 理由を見ない assert) はテストを直した
-- [ ] 列挙の API が返す名前の検査 (上の「記録の監査から移したもの」の 169 の記録 4)。この変更では扱っていない
+- [x] 列挙の API が返す名前の検査 (上の「記録の監査から移したもの」の 169 の記録 4)。2026-12-11 決定 (ユーザー許可 (2026-12-06) により opus の反証レビューの上で推奨を採った):
+  **名前は検査せずに返し、`SMBDirectoryEntry.name` の DocC に「サーバが送った名前のまま。空・`/`・`\`・NUL を含みうる (`.` と `..` は除く)・重なりうる。ローカルのパスに使う前に検査する」と書く**。新しい公開 API は足さない。
+  - 根拠 (レビューが確かめた): ライブラリが列挙の名前でローカルのパスを組むのは再帰の download だけで、直前に `SMBPath.validateDirectoryEntryName` を通す。smbcli も `validateRemoteEntryName`・`verifiedRelativePath` で検査する。
+    `SMBDirectoryEntry` は `public var name` と public の init を持つので、decode の段で検査しても利用者の受け取る名前が検査済みとは保証できない。
+  - 採らなかった案: (a) decode の段で検査して落とす・断る (落とすと再帰の操作が今の「悪い名前で止まる」から「黙って飛ばす」に変わる。正規の名前を断らないかの実測も要る) /
+    (c) 検査の関数を public にする (公開面が増え、利用者が自分で書ける検査)
+  - レビューの P3 (DocC に書いた): 長さ 0 の名前は decode を通る。`decodeUTF16LE` は奇数のバイト数の最後の 1 バイトを捨て、対の無い surrogate を U+FFFD にするので、別の名前が同じ文字列になりうる

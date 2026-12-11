@@ -53,6 +53,11 @@
 - [x] SMBProbe のテスト (`SMBConnectFailureTests.testProbeWithoutMakeTransportUsesTheSameDefaultTransportAsTheClient`)
   - 変異 (Linux で red): `makeDefaultTransport` が差し替え口を見ない → 90 本 / `probe` の default を `{ POSIXSocketTransport() }` に戻す → 1 本 /
     `resolvedTransportFactory` が timeout を渡さない → 2 本 (`testSMBeeListSharesPassesTimeoutToDefaultTransport` ほか)。Linux の全体は 1235 本・0 failures
-- [ ] 方針 5: `timeout:` を持たない `credentialProvider:` の overload (default 引数の closure の 28 か所) に socket の上限を渡すか。
-  決めていない。渡すなら公開の引数を足す変更になる (docs/api-stability.md と照らす)。transport を作る場所は 1 か所になったので、決めた後の変更は `makeDefaultTransport` の呼び出しだけで済む
+- [x] 方針 5: `timeout:` を持たない `credentialProvider:` の overload に socket の上限を渡すか。2026-12-11 決定 (ユーザー許可 (2026-12-06) により opus の反証レビューの上で推奨を採った): **今は足さない**。
+  - 根拠: docs/api-stability.md は credential と provider の overload の引数が揃うことを約束していない (同じ引数を受けると推測しないで、と書いている)。provider に引数を足すには、それを必須にした overload を別に足すことになり、overload がさらに増える
+  - 抑えているもの (レビューで書き直した。最初の推奨の「`operationTimeout` が抑える」は 128 の対象の 9 操作でしか成り立たない): list・stat・readlink・listShares・echo・dfsReferral・volumeInfo・makeDirectory・rename・updateMetadata などの provider の overload は、
+    `operationTimeout` も `timeout` も持たない。抑えるのは 1 request ごとの上限 (`SMBClient.defaultRequestTimeout`、124) と OS の TCP の時間切れで、DNS と TCP の connect・送信の詰まりは OS 任せ
+  - 利用者の回避: `SMBClient` の provider の overload は `makeTransport` を受けるので `{ POSIXSocketTransport(timeout: x) }` を渡せる。`SMBOperationDeadline.run` は public なので、`SMBee` の facade を含むどの呼び出しも包める
+    (取り消しは止まった socket に届く: POSIX は `interruptBlockingIO`、Network.framework は `connection.cancel()`)
+  - 再提起の条件: provider の overload だけを使う利用者から、接続や DNS で止まった報告が来たとき。足すなら 128 と同じく `operationTimeout` を必須にした overload を足す方が、socket の上限より範囲が広い
 - 2026-12-05 124 は done。124 は request の上限だけを扱い、`credentialProvider:` の one-shot に socket の上限をどう渡すか (方針 5) は決めていない。この issue は継続

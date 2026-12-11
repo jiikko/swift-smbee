@@ -1649,7 +1649,7 @@ struct TransportOptions: ParsableArguments {
     @Option(name: .long, help: "Overall operation timeout in seconds")
     var operationTimeout: Double?
 
-    @Option(name: .long, help: "Per-file timeout for recursive transfers in seconds")
+    @Option(name: .long, help: "Per-file timeout in seconds for get -r, put -r and cp -r; other commands ignore it")
     var perFileTimeout: Double?
 
     var duration: Duration? {

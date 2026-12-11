@@ -393,3 +393,9 @@ macOS の 1 件（54b0251）は、010 の修正より前の commit で起きた�
 
 - 2026-12-11 (174): `POSIXSocketTransport` の受信は協調プールのスレッドを blocking の `recv` で占めていた (CPU 数の本数で他の Task が止まることを再現)。
   受信と接続を `DispatchQueue` へ移した。この hang との関係は未確認 (hang した run のテストが POSIX の transport を使っていたかは見ていない)
+
+- 2026-12-11 (3 回目): CI の linux-asan (fdfae6a、issue 186 記録 9。消したのは本番が呼ばない `SMB2CreditWindow.reset` と AES-CMAC の compile されない `#else` で、reader の経路は触っていない) で
+  `testNextSendCanRestartReaderBeforeThePreviousTaskReturns` が落ちた (run 48785510259)。止まりではなく `awaitWithTimeout` の時間切れで、落ちた待ちは
+  「second send completes and wakes a replacement reader」(`transport.releaseBlockedSend()` の後に `waitForRequestSentCountForTesting(atLeast: 2)` が 5 秒で 2 に届かない)。
+  前の 2 回の別の test・別の段とは違い、送信の完了を待つ段。その時点の reader の状態はログに出ていない (ASan の job は stdout の最後がバッファで欠けることがある)。
+  失敗した job だけを再実行した。切り出すには、時間切れのときに reader の状態 (`receiveLoopRunningForTesting`・`readerTaskCountForTesting`・送信の試行の回数) をメッセージに出す観測が先に要る

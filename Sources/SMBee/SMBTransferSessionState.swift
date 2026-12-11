@@ -395,7 +395,9 @@ enum SMBWriteTransferDriverAction: Sendable {
 final class SMBSessionWriteTransfer {
     let handle: SMBWriteTransferHandle
     let generation: UInt64
-    let treeId: UInt32
+    /// The tree the transfer was admitted on. A TreeId alone can name a later tree (issue 153).
+    let treeIdentity: SMBTreeIdentity
+    var treeId: UInt32 { treeIdentity.treeId }
     let fileId: [UInt8]
     let startingOffset: UInt64
     let operationDeadline: ContinuousClock.Instant?
@@ -413,7 +415,7 @@ final class SMBSessionWriteTransfer {
     init(
         handle: SMBWriteTransferHandle,
         generation: UInt64,
-        treeId: UInt32,
+        treeIdentity: SMBTreeIdentity,
         fileId: [UInt8],
         startingOffset: UInt64,
         operationDeadline: ContinuousClock.Instant?,
@@ -421,7 +423,7 @@ final class SMBSessionWriteTransfer {
     ) {
         self.handle = handle
         self.generation = generation
-        self.treeId = treeId
+        self.treeIdentity = treeIdentity
         self.fileId = fileId
         self.startingOffset = startingOffset
         self.operationDeadline = operationDeadline
@@ -474,7 +476,9 @@ enum SMBWriteTransferDrainResult: Sendable {
 final class SMBSessionReadTransfer {
     let handle: SMBReadTransferHandle
     let generation: UInt64
-    let treeId: UInt32
+    /// The tree the transfer was admitted on. A TreeId alone can name a later tree (issue 153).
+    let treeIdentity: SMBTreeIdentity
+    var treeId: UInt32 { treeIdentity.treeId }
     let fileId: [UInt8]
     let startingOffset: UInt64
     let endOffset: UInt64
@@ -491,7 +495,7 @@ final class SMBSessionReadTransfer {
     init(
         handle: SMBReadTransferHandle,
         generation: UInt64,
-        treeId: UInt32,
+        treeIdentity: SMBTreeIdentity,
         fileId: [UInt8],
         startingOffset: UInt64,
         endOffset: UInt64,
@@ -499,7 +503,7 @@ final class SMBSessionReadTransfer {
     ) {
         self.handle = handle
         self.generation = generation
-        self.treeId = treeId
+        self.treeIdentity = treeIdentity
         self.fileId = fileId
         self.startingOffset = startingOffset
         self.endOffset = endOffset

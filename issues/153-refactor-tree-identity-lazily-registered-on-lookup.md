@@ -52,8 +52,36 @@
   - 1 周目の P3 (記録): lint の `no_direct_smb_session_init` は factory のファイル自身を外すので、factory の中で `unconnectedTreeIds` を書き忘れると
     `.registerOnFirstUse` になる。止めるのは `testProductionSessionRefuses…` (`makeSession` を通す。`makeOneShotSession` も `makeSession` を通る)
   - `reserveTransferCredit` の `treeUnavailable` はテストで守れない: READ・WRITE の呼び出し元は先に `validateFileIdAdmission` を通る。届くのは、begin と予約の間に tree が退役したときだけ
-- [ ] 対応方針 3 (transfer の state に受け付けたときの identity を持たせる): 未着手。この変更で、本番の対応表が替わるのは TREE_CONNECT の登録だけになった
-  (lookup の登録が消えた)。サーバが forget の後に同じ TreeId を返した場合に、古い tree の transfer が残りうるかは未確認
+- [x] 対応方針 3 (transfer の state に受け付けたときの identity を持たせる): 2026-12-11 に入れた
+  (fix: 転送は受け付けた tree の identity を持ち、TreeId が後の tree を指したら止まる (issue 153))
+  - `SMBSessionReadTransfer` / `SMBSessionWriteTransfer` は `treeIdentity` を持つ。`treeId` はそこから読む
+  - TreeId が別の identity を指したら、次の 2 か所で `treeUnavailable` を返し、転送を止める:
+    - `reserveTransferCredit` の頭
+    - 送る直前の `validateTransferFileAdmission(admittedTreeIdentity:)`
+  - `transitionTransferRequest(.beginPreparing)` では比べない。ここで `.slot(nil)` を返すと、転送は revision が変わるまで待つ。
+    比べる形を試したところ、チャンクの間で identity が替わった read が止まらず待ち続けた (反証レビューの P2。下のテストで確かめた)
+  - tree の後片付けの走査は `state.treeIdentity == identity` で選ぶ。TreeId の lookup で選ぶと、後の tree の後片付けが前の tree の転送を起こしていた
+  - 使っていなかった `validateFileIdAdmission` の `cleanupFileId` と、FileId を持たない command の枝を消した (呼び出し元 6 つが全部 nil・READ / WRITE だった)
+  - テスト:
+    - `SMBSessionOperationTests.testAReadTransferStopsWhenItsTreeIdNamesALaterTree`
+    - `testAnUploadStopsWhenItsTreeIdNamesALaterTree` (credit の予約を待つ間に替わる)
+    - `SMBReadPipelineTests.testAReadStopsWhenItsTreeIdNamesALaterTreeBetweenChunks` (チャンクの間に替わる)
+  - 変異で赤を確かめたもの:
+    - 送る直前の比較を外す → 赤 (read・upload)
+    - read の `admittedTreeIdentity` を外す → 赤 (read)
+    - write の `admittedTreeIdentity` を外す → 赤 (upload)
+    - `.beginPreparing` に比較を戻す → 赤 (チャンクの間のテストが待ち続ける)
+  - 緑のまま (どのテストも単独では守らない): `reserveTransferCredit` の頭の比較を外す変異。外しても送る直前の比較が止める
+  - 検証: Linux 1289 本 失敗 0、E2E smb302 29 本・smb311 29 本 失敗 0、make lint 0 件、macOS の debug と release の build 通過
+- [ ] 反証レビュー (opus、2 周) が出した、この変更の外に前からある穴 (未対応):
+  - 送信ループ (post-auth の sender loop) の受付は `validateTreeAdmission(treeId:)` で TreeId の今の identity だけを見て、
+    要求の記録の `treeIdentity` と比べない。転送が enqueue した後、送られる前に TREE_CONNECT が同じ TreeId を登録し直すと、
+    要求は後の tree へ出る
+  - 1 回きりの read (`readChunkReportingRequestedLength`) と write は identity を受け取った後に `reserveVariableCredit` を待つ。
+    その間に替わると、送るときの受付 (`demuxedWireTransaction`) が今の identity で通す
+  - 転送が止まった後の CLOSE (`SMBSession.close(treeId:fileId:)`) は TreeId だけで tree を指す。替わった後は、前の tree の FileId を後の tree へ送る
+    (上の 3 本のテストも、この CLOSE を待って応答している)
+  - どれも、サーバが同じ session で使用中の TreeId を返すときだけ起きる。reconnect は新しい `SMBSession` を作るので起きない (反証レビューで確かめた)
 - [x] 152 と同じ作業で入れる → 152 だけを入れ、153 は試して戻した (2026-12-10。下の「試したこと」)。152 の facade の登録の修正で、152 と重なったときの経路は閉じた。2026-12-11 に上の形で入れた。152 は 2026-12-11 に done
 
 ## 試したこと (2026-12-10。入れずに戻した)

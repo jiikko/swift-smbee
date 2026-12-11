@@ -1231,11 +1231,10 @@ actor SMBSession {
         guard let generation = readerLifecycle.activeGeneration else {
             throw wireFailure ?? SMBTransportError.connectionClosed
         }
-        try validateFileIdAdmission(command: SMB2Commands.read, treeId: treeId, fileId: fileId, cleanupFileId: nil)
+        let treeIdentity = try validateTransferFileAdmission(command: SMB2Commands.read, treeId: treeId, fileId: fileId)
         guard let requestIdentity = makeRequestIdentity(generation: generation) else {
             throw SMBCodecError.invalidValue("SMB request sequence exhausted")
         }
-        let treeIdentity = connectedTreeIdentity(treeId: treeId)
         let maximumLength = UInt32(min(UInt64(negotiatedReadChunkSize()), length))
         let reservation = try await reserveVariableCredit(
             maximumPayloadLength: maximumLength,
@@ -1402,7 +1401,7 @@ actor SMBSession {
             guard let generation = readerLifecycle.activeGeneration else {
                 throw wireFailure ?? SMBTransportError.connectionClosed
             }
-            try validateFileIdAdmission(command: SMB2Commands.write, treeId: treeId, fileId: fileId, cleanupFileId: nil)
+            let treeIdentity = try validateTransferFileAdmission(command: SMB2Commands.write, treeId: treeId, fileId: fileId)
             let maximumLength = min(data.count - cursor, negotiatedWriteChunkSize())
             guard maximumLength > 0 else {
                 throw SMBCodecError.invalidValue("SMB negotiated write size is zero")
@@ -1410,7 +1409,6 @@ actor SMBSession {
             guard let requestIdentity = makeRequestIdentity(generation: generation) else {
                 throw SMBCodecError.invalidValue("SMB request sequence exhausted")
             }
-            let treeIdentity = connectedTreeIdentity(treeId: treeId)
             let reservation = try await reserveVariableCredit(
                 maximumPayloadLength: UInt32(maximumLength),
                 command: SMB2Commands.write,
@@ -1822,11 +1820,11 @@ actor SMBSession {
             }
         }
         if shouldStartTransferRetirementPump { startTransferRetirementEffectPumpIfNeeded() }
-        for state in readTransfers.values where retirementLedger.treeIdentityByTreeId[state.treeId] == identity {
+        for state in readTransfers.values where state.treeIdentity == identity {
             scheduleReadTransferDrainTimer(state)
             signalReadTransfer(state)
         }
-        for state in writeTransfers.values where retirementLedger.treeIdentityByTreeId[state.treeId] == identity {
+        for state in writeTransfers.values where state.treeIdentity == identity {
             scheduleWriteTransferDrainTimer(state)
             signalWriteTransfer(state)
         }
@@ -3076,6 +3074,12 @@ actor SMBSession {
             length: length,
             progress: SMBReadStreamProgress()
         )
+    }
+
+    /// Gives `treeId` a new identity, as a TREE_CONNECT that the server answers with a TreeId it used before does.
+    @discardableResult
+    func reassignTreeIdForTesting(_ treeId: UInt32) -> SMBTreeIdentity {
+        registerTreeIdentity(treeId: treeId)
     }
 
     func retireFileIdForTesting(_ fileId: [UInt8], treeId: UInt32 = 0) {
@@ -5620,33 +5624,27 @@ actor SMBSession {
         }
     }
 
-    private func validateFileIdAdmission(
+    /// Admits a READ or WRITE on `fileId` and returns the identity of the tree it is admitted on. A transfer passes the
+    /// identity it was begun on as `admittedTreeIdentity`: a TreeId the server reused for another tree is refused
+    /// (issue 153).
+    @discardableResult
+    private func validateTransferFileAdmission(
         command: UInt16,
         treeId: UInt32,
         fileId: [UInt8],
-        cleanupFileId: [UInt8]?
-    ) throws {
-        guard Self.fileIdOffsetInRequest(command: command) != nil else {
-            if cleanupFileId != nil {
-                throw SMBCodecError.invalidValue("cleanup CLOSE packet does not carry a FileId")
-            }
-            return
-        }
+        admittedTreeIdentity: SMBTreeIdentity? = nil
+    ) throws -> SMBTreeIdentity {
         guard fileId.count == 16 else {
             throw SMBCodecError.invalidValue("SMB FileId must be 16 bytes")
         }
-        guard let treeIdentity = connectedTreeIdentity(treeId: treeId) else {
-            throw SMBError.treeUnavailable(treeId: treeId, operation: command == SMB2Commands.read ? "READ" : "WRITE")
-        }
-        if let cleanupFileId {
-            guard command == SMB2Commands.close, fileId == cleanupFileId else {
-                throw SMBCodecError.invalidValue("cleanup CLOSE FileId does not match its ledger key")
-            }
-            return
+        guard let treeIdentity = connectedTreeIdentity(treeId: treeId),
+              admittedTreeIdentity == nil || admittedTreeIdentity == treeIdentity else {
+            throw SMBError.treeUnavailable(treeId: treeId, operation: transferOperationName(for: command))
         }
         guard retirementLedger.cleanupLedger[SMBFileIdLedgerKey(bytes: fileId, treeIdentity: treeIdentity)] == nil else {
             throw SMBCodecError.invalidValue("SMB FileId is unresolved after CLOSE")
         }
+        return treeIdentity
     }
 
     private static func fileIdOffsetInRequest(command: UInt16) -> Int? {
@@ -7992,15 +7990,16 @@ actor SMBSession {
         maximumCharge: UInt16,
         waitIfUnavailable: Bool,
         command: UInt16,
-        treeId: UInt32,
+        treeIdentity: SMBTreeIdentity,
         generation: UInt64,
         requestIdentity: SMBRequestIdentity
     ) async throws -> SMBTransferCreditPreparation {
         guard isGenerationActive(generation) else {
             throw wireFailure ?? SMBTransportError.connectionClosed
         }
-        let operation = command == SMB2Commands.read ? "READ" : "WRITE"
-        guard let treeIdentity = connectedTreeIdentity(treeId: treeId) else {
+        let treeId = treeIdentity.treeId
+        let operation = transferOperationName(for: command)
+        guard connectedTreeIdentity(treeId: treeId) == treeIdentity else {
             throw SMBError.treeUnavailable(treeId: treeId, operation: operation)
         }
         try validateTreeAdmission(
@@ -8437,11 +8436,13 @@ extension SMBSession {
                   let key = window.preparingRequestKey(slotIndex: slotIndex) else {
                 return .slot(nil)
             }
-            let treeId = readState?.treeId ?? writeState?.treeId ?? 0
-            guard let treeIdentity = connectedTreeIdentity(treeId: treeId) else {
+            // Not compared with the TreeId's current identity here: `.slot(nil)` only makes the transfer wait, and a TreeId
+            // that names a later tree is refused by `reserveTransferCredit`, which stops the transfer (issue 153).
+            guard let treeIdentity = readState?.treeIdentity ?? writeState?.treeIdentity else {
                 _ = window.revokePreparing(slotIndex: slotIndex, at: nil)
                 return .slot(nil)
             }
+            let treeId = treeIdentity.treeId
             let fileId = readState?.fileId ?? writeState?.fileId ?? []
             let command = readState == nil ? SMB2Commands.write : SMB2Commands.read
             let deadline = readState?.operationDeadline ?? writeState?.operationDeadline
@@ -9192,13 +9193,13 @@ extension SMBSession {
         guard let generation = readerLifecycle.activeGeneration else {
             throw wireFailure ?? SMBTransportError.connectionClosed
         }
-        try validateFileIdAdmission(command: SMB2Commands.write, treeId: treeId, fileId: fileId, cleanupFileId: nil)
+        let treeIdentity = try validateTransferFileAdmission(command: SMB2Commands.write, treeId: treeId, fileId: fileId)
         nextTransferIdentifier &+= 1
         let handle = SMBWriteTransferHandle(identifier: nextTransferIdentifier, generation: generation)
         writeTransfers[handle.identifier] = SMBSessionWriteTransfer(
             handle: handle,
             generation: generation,
-            treeId: treeId,
+            treeIdentity: treeIdentity,
             fileId: fileId,
             startingOffset: offset,
             operationDeadline: operationDeadline,
@@ -9572,7 +9573,7 @@ extension SMBSession {
                 maximumCharge: maximumCharge,
                 waitIfUnavailable: waitIfUnavailable,
                 command: SMB2Commands.write,
-                treeId: state.treeId,
+                treeIdentity: state.treeIdentity,
                 generation: generation,
                 requestIdentity: requestIdentity
             )
@@ -9671,7 +9672,12 @@ extension SMBSession {
         let packet: [UInt8]
         let requestHeader: SMB2Header
         do {
-            try validateFileIdAdmission(command: SMB2Commands.write, treeId: state.treeId, fileId: state.fileId, cleanupFileId: nil)
+            try validateTransferFileAdmission(
+                command: SMB2Commands.write,
+                treeId: state.treeId,
+                fileId: state.fileId,
+                admittedTreeIdentity: state.treeIdentity
+            )
             packet = try SMB2Write.encodeRequest(
                 messageId: requestMessageID,
                 sessionId: sessionId,
@@ -9893,13 +9899,13 @@ extension SMBSession {
         guard let generation = readerLifecycle.activeGeneration else {
             throw wireFailure ?? SMBTransportError.connectionClosed
         }
-        try validateFileIdAdmission(command: SMB2Commands.read, treeId: treeId, fileId: fileId, cleanupFileId: nil)
+        let treeIdentity = try validateTransferFileAdmission(command: SMB2Commands.read, treeId: treeId, fileId: fileId)
         nextTransferIdentifier &+= 1
         let handle = SMBReadTransferHandle(identifier: nextTransferIdentifier, generation: generation)
         readTransfers[handle.identifier] = SMBSessionReadTransfer(
             handle: handle,
             generation: generation,
-            treeId: treeId,
+            treeIdentity: treeIdentity,
             fileId: fileId,
             startingOffset: offset,
             endOffset: endOffset,
@@ -9985,7 +9991,7 @@ extension SMBSession {
                 maximumCharge: maximumCharge,
                 waitIfUnavailable: waitIfUnavailable,
                 command: SMB2Commands.read,
-                treeId: state.treeId,
+                treeIdentity: state.treeIdentity,
                 generation: state.generation,
                 requestIdentity: preparationIdentity
             )
@@ -10118,7 +10124,12 @@ extension SMBSession {
         let packet: [UInt8]
         let requestHeader: SMB2Header
         do {
-            try validateFileIdAdmission(command: SMB2Commands.read, treeId: state.treeId, fileId: state.fileId, cleanupFileId: nil)
+            try validateTransferFileAdmission(
+                command: SMB2Commands.read,
+                treeId: state.treeId,
+                fileId: state.fileId,
+                admittedTreeIdentity: state.treeIdentity
+            )
             packet = try SMB2Read.encodeRequest(
                 messageId: requestMessageID,
                 sessionId: sessionId,

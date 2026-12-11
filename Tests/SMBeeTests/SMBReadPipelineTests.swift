@@ -2760,6 +2760,31 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         XCTAssertEqual(pendingAfterDrainTimeout, 0)
     }
 
+    /// A TreeId that names a later tree between two chunks stops the read with `treeUnavailable` instead of leaving it
+    /// waiting or sending the next READ to the later tree (issue 153).
+    func testAReadStopsWhenItsTreeIdNamesALaterTreeBetweenChunks() async throws {
+        let transport = SMBReadPipelineScriptTransport()
+        let session = makeSession(transport: transport, credits: 16)
+        let client = SMBClientSession(session: session, treeId: 1)
+        defer { transport.failConnection() }
+
+        let size = UInt64(chunkSize * 2)
+        let operation = Task { try await client.read(path: "file.bin", knownSize: size) }
+        try await waitForCommand(transport, SMB2Commands.create, label: "READ CREATE")
+        try transport.completeCreate(credits: 1)
+        try await waitForReadCount(transport, 1)
+        await session.reassignTreeIdForTesting(1)
+        try transport.respond(to: transport.readRequests[0], payload: Array(repeating: 1, count: chunkSize), credits: 16)
+        try await waitForCommand(transport, SMB2Commands.close, label: "the read closes the file it opened")
+        try transport.completeClose()
+        do {
+            _ = try await smbIssue102AwaitWithTimeout("the read returns") { try await operation.value }
+            XCTFail("a read continued after its TreeId named a later tree")
+        } catch SMBError.treeUnavailable(treeId: 1, operation: "READ") {
+        }
+        XCTAssertEqual(transport.readRequests.count, 1)
+    }
+
     private func makeSession(
         transport: SMBReadPipelineScriptTransport,
         credits: UInt32,

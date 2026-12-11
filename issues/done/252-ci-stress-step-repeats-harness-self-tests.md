@@ -53,7 +53,7 @@ build-test のログを step の境界（`Run for i in $(seq 1 20)` の行）で
 
 ## 範囲外
 
-- stress の各回が実行の件数を見ない（filter に当たるテストが 0 件でも、skip が当たりすぎても緑になる）点は [200](../200-chore-false-green-audit-low-findings-and-rejections.md) の記録 3
+- stress の各回が実行の件数を見ない（filter に当たるテストが 0 件でも、skip が当たりすぎても緑になる）点は [200](200-chore-false-green-audit-low-findings-and-rejections.md) の記録 3
 
 ## 関連ファイル
 

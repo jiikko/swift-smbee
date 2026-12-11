@@ -61,7 +61,7 @@ ci の監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture
 - 該当: `bin/ci/resource-performance-container`
 - 意見が割れた。1 体は「計測のループの中の外部通信は、記録 1 と同じ失敗の入口になる」とした。別の 1 体は「[done/057](done/057-ci-perf-environment-metadata-and-image-pinning.md) が『計測区間の外』として扱いを決めている」とした (その 1 体は 233 の記録 3 にも載っていると書いたが、233 に apt の記述は無い。誤った引用)。
 - 起票しない理由: 057 は apt が `/usr/bin/time swift test` の計測区間の外だと書き、完了条件 (毎回の apt install を不要にする構成か、その時間を測定結果から分ける構成) を満たしたとして閉じている。所要の見積もり (1 回 5〜7 秒 × 約 40 回 = 約 4 分) は docker の起動と分けて測っておらず、上限の見積もり。apt の失敗による赤は監査の中で 1 件も見つかっていない。
-- 再提起に要るもの: docker の起動と分けて測った apt の所要か、apt の到達の失敗による赤の run。`time` を入れた image を先に作る案を採るなら、image の digest の記録と比較が変わって gate が skip にならないこと ([200](200-chore-false-green-audit-low-findings-and-rejections.md) の記録 1) を確かめる。
+- 再提起に要るもの: docker の起動と分けて測った apt の所要か、apt の到達の失敗による赤の run。`time` を入れた image を先に作る案を採るなら、image の digest の記録と比較が変わって gate が skip にならないこと ([200](done/200-chore-false-green-audit-low-findings-and-rejections.md) の記録 1) を確かめる。
 
 ### 6. pair 1 の process の値が、current と reference で build の量が違うまま記録される
 
@@ -91,3 +91,4 @@ ci の監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture
 - [x] 記録を残す
 - 2026-12-09: 起票した 234・235・236 に着手した (236 は案 a を入れた。234 は reference の worktree へ .build を写す形を入れ、効果は run で測る。235 は analyze が読むログから `-v` を外した)。記録 6 は 234 の後も残る (reference の build の量が減るだけで、build を測定の外へ出してはいない)。記録 1〜5 は再提起の条件を待つ。
 - 2026-12-09: 236 で解消 (done)。234・235 は継続。
+- 2026-12-11: 200 は done (記録 1〜3 を直した。比較のコードの例外は skip でなく rc 2。この issue の記録 6 の「gate が skip にならないこと」の前提は変わらない)

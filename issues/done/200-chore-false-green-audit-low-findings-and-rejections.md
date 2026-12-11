@@ -11,14 +11,14 @@ false-green 監査 (forge Minimum+。2026-12-05。調査 3 体 + 相互の反証
 
 | 統合の項 | 行き先 |
 |---|---|
-| high: performance.yml の network の step の終了コード | [196](done/196-bug-performance-network-step-swallows-swift-test-exit-status.md) (196 で解消。2026-12-11 に壊した commit の run で step が落ちることを確かめた) |
+| high: performance.yml の network の step の終了コード | [196](196-bug-performance-network-step-swallows-swift-test-exit-status.md) (196 で解消。2026-12-11 に壊した commit の run で step が落ちることを確かめた) |
 | medium: pipefail が step ごとの書き方に任されている | 196 の対応方針 3 |
 | low: network の計測の digest の確認が一部の回だけ | 196 の「直しても残ること」(未確認) |
-| high: check-test-discovery のクラスの検査 | [197](done/197-bug-test-discovery-check-sees-one-class-after-smbeetestcase.md) |
+| high: check-test-discovery のクラスの検査 | [197](197-bug-test-discovery-check-sees-one-class-after-smbeetestcase.md) |
 | medium: メソッドの数の下限の余り / テストクラスの定義が 2 か所 / macOS の一覧との差を取る案、low: `#else` の枝 | 197 |
-| medium: e2e.yml の追加の filter に「通った」の確認が無い | [183](done/183-test-operation-deadline-e2e-class-never-runs.md) に追記 |
-| medium: ローカルの smoke の marker | [198](198-test-local-smoke-marker-written-without-proof-tests-ran.md) (ユーザー判断) |
-| medium: sparse の E2E の assert、low: smoke-real-server の sparse の段 | [199](done/199-test-sparse-e2e-assertion-holds-without-a-hole.md) |
+| medium: e2e.yml の追加の filter に「通った」の確認が無い | [183](183-test-operation-deadline-e2e-class-never-runs.md) に追記 |
+| medium: ローカルの smoke の marker | [198](../198-test-local-smoke-marker-written-without-proof-tests-ran.md) (ユーザー判断) |
+| medium: sparse の E2E の assert、low: smoke-real-server の sparse の段 | [199](199-test-sparse-e2e-assertion-holds-without-a-hole.md) |
 | medium: compare-resource-performance の skip | 下の記録 1 |
 | low: pre-push の git diff の失敗 | 下の記録 2 |
 | low: stress の step が実行の件数を見ない | 下の記録 3 |
@@ -32,7 +32,7 @@ false-green 監査 (forge Minimum+。2026-12-05。調査 3 体 + 相互の反証
 該当: `bin/ci/compare-resource-performance` の `compare` (`except ComparableError`) と `main` (`except Exception`)、`.github/workflows/performance.yml` の「Prepare previous successful master」
 
 - `--fail-on-regression` を付けても、比較できない (metadata の不一致・JSONL が読めない など) ときは「Regression gate skipped.」と出して 0 で終わる。
-  これは [done/056](done/056-ci-perf-history-comparison.md) が「比較不能な場合は `No comparable baseline` と明示する」と決め、`bin/ci/test-performance-scripts` が文言を固定している仕様
+  これは [done/056](056-ci-perf-history-comparison.md) が「比較不能な場合は `No comparable baseline` と明示する」と決め、`bin/ci/test-performance-scripts` が文言を固定している仕様
 - `main` の `except Exception` は、比較のコードそのものの例外 (バグ) も同じ「skipped」にして 0 で終わる。こちらは 056 が挙げた「比較不能」の場合 (初回・fork・artifact の期限切れ・取得の失敗・metadata の不一致) に入らない
 - 基準は「前に成功した master の push の run の commit」を API で選ぶ。関門が skip した run も成功なので、次の run の基準に選ばれる。
   性能の退行を含む commit の run が skip で成功すると、その次の commit は退行した commit と比べられ、退行は検出されないまま基準になる
@@ -52,7 +52,7 @@ false-green 監査 (forge Minimum+。2026-12-05。調査 3 体 + 相互の反証
 - 同じ箇所の別の 2 点: `git diff --name-only` は rename を検出すると新しいパスだけを出すので、`Sources/SMBee` の外へ移すだけの commit は関門に当たらない (`--no-renames` で旧パスも出る)。
   複数の ref を 1 回で push すると、`Sources/SMBee` に当たった最初の ref で `break` し、marker を確かめるのはその ref だけになる
 - どれも発火は限られる (force push・移すだけの commit・複数の ref の push)。master へ直接 push する今の運用では起きにくい。その退行を当てたら red になるかは未確認 (スクリプトを読んだ結果)
-- 直すなら: git の終了コードを見て、失敗なら「判定できない」として push を止め、`SMBEE_SKIP_E2E_GATE=1` を案内する。[198](198-test-local-smoke-marker-written-without-proof-tests-ran.md) を直すときに一緒に見る
+- 直すなら: git の終了コードを見て、失敗なら「判定できない」として push を止め、`SMBEE_SKIP_E2E_GATE=1` を案内する。[198](../198-test-local-smoke-marker-written-without-proof-tests-ran.md) を直すときに一緒に見る
 
 ### 記録 3: test.yml の stress の step が実行の件数を見ない (F2。low。今は発火していない)
 
@@ -60,25 +60,25 @@ false-green 監査 (forge Minimum+。2026-12-05。調査 3 体 + 相互の反証
 
 - filter に当たるテストが 0 件でも `swift test` は 0 で終わり、20 回とも成功する。テストの名前を揃えて変える改名で起きる
 - 今は run 47359119182 の job build-test で、各回 `Executed 101 tests, with 2 tests skipped` (反証レビューがログで確かめた)
-- [252](done/252-ci-stress-step-repeats-harness-self-tests.md) で `--skip '\.SMBTest[A-Za-z0-9]*Tests/'` を足し、各回 `Executed 103 tests` になった (run 47589738388)。skip が当たりすぎても緑になる点も、この記録の直し方 (件数の下限) で見る
+- [252](252-ci-stress-step-repeats-harness-self-tests.md) で `--skip '\.SMBTest[A-Za-z0-9]*Tests/'` を足し、各回 `Executed 103 tests` になった (run 47589738388)。skip が当たりすぎても緑になる点も、この記録の直し方 (件数の下限) で見る
 - 直すなら: 各回の出力をファイルに落とし、`Executed N tests` の N が下限以上であることを確かめる。同じ workflow の `bin/ci/check-xctest-durations` は 0 件のとき rc=2 で落ちるので、それを通す形でもよい
 
 ## 外した候補 (発見に数えなかったもの)
 
-1. **`testReadStreamCountsFileLargerThan4GiB` (`SMBEE_E2E_LARGE=1`) がどの runner でも走らない** — [done/045](done/045-ci-large-file-offset-e2e-is-permanently-skipped.md) が扱い、`docs/coverage.md` の READ の行に、4GiB を超える通しの read は自動化していないこと・CI に戻すかは未定であることが書いてある (原文は英語: "not automated"・"restoring it in CI is undecided")。
+1. **`testReadStreamCountsFileLargerThan4GiB` (`SMBEE_E2E_LARGE=1`) がどの runner でも走らない** — [done/045](045-ci-large-file-offset-e2e-is-permanently-skipped.md) が扱い、`docs/coverage.md` の READ の行に、4GiB を超える通しの read は自動化していないこと・CI に戻すかは未定であることが書いてある (原文は英語: "not automated"・"restoring it in CI is undecided")。
    理由つきの skip で、決まっていないことも文書にある。調査の 1 体は 183 と同じ形として low に挙げ、1 体は決定済みとして外した。外した側を採った。
    再提起するなら「CI に戻すか」の判断としてで、検査の欠陥としてではない (4.3 GB を動かす時間の実測を添える)
 2. **`SMBeeNetworkPerformanceE2ETests` だけが `XCTestCase` を直接継承する** — `.swiftlint.yml` の `no_direct_xctestcase_subclass` の `excluded` の直前のコメントに理由がある
    (`bin/ci/network-performance-study-arm` がこのファイルを `SMBeeTestCase` の無い古い commit へ写すので、job の時間切れに任せている)。意図した例外
-3. **`SMBPathSeparatorE2ETests` が CI のどの workflow でも走らない** — ローカルの `smoke-all` の `smb311-signing-required` が回す。CI に足すかは [183](done/183-test-operation-deadline-e2e-class-never-runs.md) の範囲。
-   ローカルで実行された証拠が無い点は [198](198-test-local-smoke-marker-written-without-proof-tests-ran.md)
+3. **`SMBPathSeparatorE2ETests` が CI のどの workflow でも走らない** — ローカルの `smoke-all` の `smb311-signing-required` が回す。CI に足すかは [183](183-test-operation-deadline-e2e-class-never-runs.md) の範囲。
+   ローカルで実行された証拠が無い点は [198](../198-test-local-smoke-marker-written-without-proof-tests-ran.md)
 4. **`SMBeeOperationDeadlineE2ETests` がどの runner にも当たらない** — 183 で起票済み
-5. **`SMBeeSharedSessionRangedReadE2ETests` の multiflight が CI で skip される** — テストに理由のコメントがある意図した skip ([done/075](done/075-perf-linux-aes-ccm-pure-swift-throughput.md)・[done/080](done/080-bug-ci-multiflight-connection-closed.md))
+5. **`SMBeeSharedSessionRangedReadE2ETests` の multiflight が CI で skip される** — テストに理由のコメントがある意図した skip ([done/075](075-perf-linux-aes-ccm-pure-swift-throughput.md)・[done/080](080-bug-ci-multiflight-connection-closed.md))
 6. **`AESCCMBenchmarkTests` と release 専用の `SMBeeResourcePerformanceTests` の skip** — 手で回すベンチと release の build だけのテストで、理由つき。183 でも数えていない
-7. **性能の fixture が `createFile` の戻り値を捨てる** — [186](186-chore-dead-code-audit-low-findings-and-rejections.md) の記録 10 が、この監査で扱うとして回してきた項。
+7. **性能の fixture が `createFile` の戻り値を捨てる** — [186](../186-chore-dead-code-audit-low-findings-and-rejections.md) の記録 10 が、この監査で扱うとして回してきた項。
    どちらのファイルも、`createFile` の直後に `try FileHandle(forWritingTo:)` がある (`SMBeePerformanceRegressionTests.swift` と、`SMBeeNetworkPerformanceE2ETests.swift` の recorder の初期化)。
    作成に失敗すればそこで throw してテストが落ちるので、「空の入力を測って緑」にはならない。発見に数えない (残るのは compiler の警告だけ)。186 の記録 10 にもこの結論を書いた
-8. **Apple container の側を CI の関門にしない** — [done/087](done/087-refactor-e2e-launcher-runtime-difference.md) の決定。marker が push の関門として読まれる点だけを 198 にした
+8. **Apple container の側を CI の関門にしない** — [done/087](087-refactor-e2e-launcher-runtime-difference.md) の決定。marker が push の関門として読まれる点だけを 198 にした
 9. **compare-resource-performance の「比較できないなら skip」そのもの** — done/056 の決定。違反に数えうるのは記録 1 の 2 点 (バグの例外も skip になる・skip した run が基準になる) だけ
 
 ## 攻めたが見つからなかった範囲

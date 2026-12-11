@@ -42,7 +42,9 @@ include / exclude の照合も別の実装で、`smbcli get -r` (`SMBee.download
 [163](done/163-chore-entry-parity-audit-low-findings-and-rejections.md) の entry-parity 監査の記録のうち、`mget`・`mput` をライブラリの再帰へ寄せる作業で閉じるもの:
 - (help は 2026-12-11 に直した: 「get -r, put -r and cp -r だけが読み、ほかは無視する」。`watch --reconnect` の上限は残り) `--per-file-timeout` は全部のサブコマンドが受け付ける (`TransportOptions`) が、読むのは `get -r`・`put -r`・`cp -r` だけ。`watch --reconnect` の枝は
   `withOperationDeadline` を通らず、`--operation-timeout` も `TransportOptions.validate()` も効かない。上限を当てるか、help の文を直す
-- `--no-overwrite` の意味が `get`・`put` (失敗する) と `mget`・`mput` (飛ばして exit 0) で違う。揃える向きは利用者に見える変更なので、着手の前にユーザーに伺う。
+- (2026-12-11 に決着: ユーザー決定「別名を足す」。`mget`・`mput` に `get -r`・`put -r` と同じ名前の `--skip-existing` を足し、`--no-overwrite` はその別名として飛ばす動きのまま残した。
+  help に「get / put の --no-overwrite と違い、失敗せずに飛ばす」と書いた。`SMBCLIBatchTests.testMGetAndMPutTakeSkipExistingAndTheOlderNoOverwrite`。別名を外す変異で赤)
+  `--no-overwrite` の意味が `get`・`put` (失敗する) と `mget`・`mput` (飛ばして exit 0) で違う。揃える向きは利用者に見える変更なので、着手の前にユーザーに伺う。
   選択肢: `mget`・`mput` に `--skip-existing` を足して `--no-overwrite` を「失敗」に揃える (失うもの: 飛ばして exit 0 を前提にした script が失敗するようになる) / 今のまま差を help と docs に書く
 - `mget`・`mput` が、走査・上書きの判定・timeout をライブラリと別に持つ。再帰でない走査も深さ 1 として同じ関数を通すと、上の 2 件がまとめて閉じる
 

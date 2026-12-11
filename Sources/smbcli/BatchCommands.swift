@@ -44,8 +44,13 @@ struct MGet: AsyncParsableCommand {
     @Flag(help: "Output newline-delimited JSON actions and a final summary")
     var json = false
 
-    @Flag(help: "Skip files whose local destination already exists")
-    var noOverwrite = false
+    // --no-overwrite is the older name of this flag (issue 129). get and put fail on an existing destination with
+    // --no-overwrite; mget and mput always skipped, and scripts read that skip as exit 0, so the older name keeps skipping.
+    @Flag(
+        name: [.customLong("skip-existing"), .customLong("no-overwrite")],
+        help: "Skip files whose local destination already exists. --no-overwrite is the older name: unlike get's --no-overwrite, it skips instead of failing"
+    )
+    var skipExisting = false
 
     @Flag(name: .shortAndLong, help: "Recursively match files below the remote directory")
     var recursive = false
@@ -99,7 +104,7 @@ struct MGet: AsyncParsableCommand {
         for file in files {
             let remotePath = try SMBPath.join(endpoint.path, file.relativePath)
             let localFile = file.localFile(under: URL(fileURLWithPath: localDirectory))
-            if noOverwrite, FileManager.default.fileExists(atPath: localFile.path) {
+            if skipExisting, FileManager.default.fileExists(atPath: localFile.path) {
                 skipped += 1
                 writeBatchAction(
                     kind: .skip,
@@ -130,7 +135,7 @@ struct MGet: AsyncParsableCommand {
                 writeStandardErrorLine(file.relativePath)
             }
             try await withBatchFileContext(path: remotePath) {
-                try await session.download(path: remotePath, localFile: localFile, overwrite: !noOverwrite, onProgress: onProgress)
+                try await session.download(path: remotePath, localFile: localFile, overwrite: !skipExisting, onProgress: onProgress)
             }
             progressWriter?.finish()
             transferred += 1
@@ -169,8 +174,12 @@ struct MPut: AsyncParsableCommand {
     @Flag(help: "Output newline-delimited JSON actions and a final summary")
     var json = false
 
-    @Flag(help: "Skip files whose remote destination already exists")
-    var noOverwrite = false
+    // --no-overwrite is the older name of this flag; see MGet.skipExisting (issue 129).
+    @Flag(
+        name: [.customLong("skip-existing"), .customLong("no-overwrite")],
+        help: "Skip files whose remote destination already exists. --no-overwrite is the older name: unlike put's --no-overwrite, it skips instead of failing"
+    )
+    var skipExisting = false
 
     @Flag(name: .shortAndLong, help: "Recursively match files below the local directory")
     var recursive = false
@@ -228,7 +237,7 @@ struct MPut: AsyncParsableCommand {
             // Without --dry-run or --atomic-replace the upload's own CREATE decides, so no file costs a stat; an existing
             // name fails that CREATE before anything is sent. A dry run sends no CREATE, and an atomic upload would learn of
             // the name only at the rename, after sending the whole file (issue 140).
-            if noOverwrite, dryRun || atomic.atomicReplace, try await withBatchFileContext(path: remotePath, {
+            if skipExisting, dryRun || atomic.atomicReplace, try await withBatchFileContext(path: remotePath, {
                 try await remoteNameIsTaken { _ = try await session.stat(path: remotePath) }
             }) {
                 skipped += 1
@@ -261,9 +270,9 @@ struct MPut: AsyncParsableCommand {
                 writeStandardErrorLine(file.name)
             }
             let uploaded = try await withBatchFileContext(path: remotePath) {
-                try await uploadUnlessNameIsTaken(noOverwrite: noOverwrite) {
+                try await uploadUnlessNameIsTaken(skipExisting: skipExisting) {
                     try await session.upload(
-                        path: remotePath, fileURL: file.url, overwrite: !noOverwrite, atomicReplace: atomic.atomicReplace, onProgress: onProgress
+                        path: remotePath, fileURL: file.url, overwrite: !skipExisting, atomicReplace: atomic.atomicReplace, onProgress: onProgress
                     )
                 }
             }
@@ -282,7 +291,7 @@ struct MPut: AsyncParsableCommand {
 
 }
 
-/// `mput --no-overwrite` asks the server whether the name is taken instead of matching a listing: the server decides
+/// `mput --skip-existing` asks the server whether the name is taken instead of matching a listing: the server decides
 /// whether names that differ only in case are the same file, and a directory with the name blocks the upload too
 /// (issue 140). "Not found" means free, and a sharing violation means another client has the name open. Any other failure
 /// (Ctrl-C, a lost connection, access denied, which can also come from the parent) stops the batch instead of being read
@@ -298,17 +307,17 @@ func remoteNameIsTaken(_ stat: () async throws -> Void) async throws -> Bool {
     }
 }
 
-/// With `--no-overwrite` the upload creates the file with FILE_CREATE, which fails when the name is taken (also by another
+/// With `--skip-existing` the upload creates the file with FILE_CREATE, which fails when the name is taken (also by another
 /// client after `remoteNameIsTaken` said it was free): a name collision for a file, and on Samba 4.19
 /// STATUS_FILE_IS_A_DIRECTORY for a directory (measured 2026-12-09, smb302-encrypted-required). Both count as a skip, as
 /// a name collision does in `SMBClient.uploadDirectory(skipExisting:)`. Returns false for that skip.
-func uploadUnlessNameIsTaken(noOverwrite: Bool, _ upload: () async throws -> Void) async throws -> Bool {
+func uploadUnlessNameIsTaken(skipExisting: Bool, _ upload: () async throws -> Void) async throws -> Bool {
     do {
         try await upload()
         return true
-    } catch SMBError.nameCollision where noOverwrite {
+    } catch SMBError.nameCollision where skipExisting {
         return false
-    } catch SMBError.fileIsADirectory where noOverwrite {
+    } catch SMBError.fileIsADirectory where skipExisting {
         return false
     }
 }

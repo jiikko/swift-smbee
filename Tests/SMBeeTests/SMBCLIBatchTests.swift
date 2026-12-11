@@ -35,18 +35,18 @@ final class SMBCLIBatchTests: SMBeeTestCase, SMBeeTestHelpers {
 
     func testNoOverwriteCountsANameCollisionAtUploadAsASkip() async throws {
         let collision = SMBError.nameCollision(status: 0xc000_0035, operation: "CREATE")
-        let uploaded = try await uploadUnlessNameIsTaken(noOverwrite: true) {}
+        let uploaded = try await uploadUnlessNameIsTaken(skipExisting: true) {}
         XCTAssertTrue(uploaded)
-        let skipped = try await uploadUnlessNameIsTaken(noOverwrite: true) { throw collision }
+        let skipped = try await uploadUnlessNameIsTaken(skipExisting: true) { throw collision }
         XCTAssertFalse(skipped)
-        let directory = try await uploadUnlessNameIsTaken(noOverwrite: true) { throw SMBError.fileIsADirectory(status: 0xc000_00ba, operation: "CREATE") }
+        let directory = try await uploadUnlessNameIsTaken(skipExisting: true) { throw SMBError.fileIsADirectory(status: 0xc000_00ba, operation: "CREATE") }
         XCTAssertFalse(directory, "Samba answers a FILE_CREATE over a directory with STATUS_FILE_IS_A_DIRECTORY")
         do {
-            _ = try await uploadUnlessNameIsTaken(noOverwrite: false) { throw collision }
+            _ = try await uploadUnlessNameIsTaken(skipExisting: false) { throw collision }
             XCTFail("a collision without --no-overwrite is a failure")
         } catch SMBError.nameCollision {}
         do {
-            _ = try await uploadUnlessNameIsTaken(noOverwrite: true) { throw SMBError.connectionLost(operation: "WRITE") }
+            _ = try await uploadUnlessNameIsTaken(skipExisting: true) { throw SMBError.connectionLost(operation: "WRITE") }
             XCTFail("only a name collision is a skip")
         } catch SMBError.connectionLost {}
     }
@@ -348,7 +348,7 @@ final class SMBCLIBatchTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(command.exclude, ["debug-*", "*.bak"])
         XCTAssertTrue(command.dryRun)
         XCTAssertTrue(command.json)
-        XCTAssertTrue(command.noOverwrite)
+        XCTAssertTrue(command.skipExisting)
         XCTAssertTrue(command.recursive)
         XCTAssertTrue(command.progress)
     }
@@ -362,6 +362,16 @@ final class SMBCLIBatchTests: SMBeeTestCase, SMBeeTestHelpers {
 
         XCTAssertEqual(local.pathComponents.suffix(4), ["out", "sub", "deeper", "a.txt"])
         XCTAssertEqual(RemoteBatchFile(name: "b.txt", relativePath: "b.txt").localFile(under: URL(fileURLWithPath: "/tmp/out")).lastPathComponent, "b.txt")
+    }
+
+    /// Issue 129: mget and mput take --skip-existing, the name get -r and put -r use, and keep --no-overwrite as its older name.
+    func testMGetAndMPutTakeSkipExistingAndTheOlderNoOverwrite() throws {
+        for flag in ["--skip-existing", "--no-overwrite"] {
+            XCTAssertTrue(try MGet.parse(["smb://host/share/dir", "*", "/tmp/out", flag]).skipExisting, flag)
+            XCTAssertTrue(try MPut.parse(["/tmp/in", "*", "smb://host/share/dir", flag]).skipExisting, flag)
+        }
+        XCTAssertFalse(try MGet.parse(["smb://host/share/dir", "*", "/tmp/out"]).skipExisting)
+        XCTAssertFalse(try MPut.parse(["/tmp/in", "*", "smb://host/share/dir"]).skipExisting)
     }
 
     func testMPutParsesPositionalsAndFlags() throws {
@@ -384,7 +394,7 @@ final class SMBCLIBatchTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(command.exclude, ["file9.*"])
         XCTAssertTrue(command.dryRun)
         XCTAssertTrue(command.json)
-        XCTAssertTrue(command.noOverwrite)
+        XCTAssertTrue(command.skipExisting)
         XCTAssertTrue(command.recursive)
         XCTAssertTrue(command.progress)
     }

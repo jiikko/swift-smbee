@@ -1,11 +1,6 @@
 import ArgumentParser
 import Foundation
 import SMBee
-#if os(Linux)
-import Glibc
-#else
-import Darwin
-#endif
 
 func withBatchSession<T: Sendable>(
     _ session: SMBClientSession,
@@ -25,19 +20,22 @@ struct MGet: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "mget",
         abstract: "Download files matching a glob from one SMB directory",
-        discussion: "Quote glob patterns so the shell does not expand them."
+        discussion: "Quote glob patterns so the shell does not expand them. Patterns match case-sensitively and compare names as written, without Unicode normalization (an NFC pattern does not match an NFD name)."
     )
 
     @Argument(help: "smb://user@host[:445]/share/directory")
     var remoteDirectory: String
 
-    @Argument(help: "File glob pattern, for example '*.log'")
+    @Argument(help: "File glob pattern, for example '*.log'. Matched against the file name only, also with --recursive")
     var pattern: String
 
     @Argument(help: "Existing local destination directory")
     var localDirectory: String
 
-    @Option(name: .long, help: "Exclude files matching this glob. Repeatable.")
+    @Option(
+        name: .long,
+        help: "Exclude files matching this glob. With --recursive it is matched against the name and the relative path (/ or \\ as the separator) and also skips matching directories, as get -r does. Repeatable."
+    )
     var exclude: [String] = []
 
     @Flag(help: "Print planned transfers without downloading")
@@ -147,13 +145,13 @@ struct MPut: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "mput",
         abstract: "Upload files matching a glob from one local directory",
-        discussion: "Quote glob patterns so the shell does not expand them."
+        discussion: "Quote glob patterns so the shell does not expand them. Patterns match case-sensitively and compare names as written, without Unicode normalization (an NFC pattern does not match an NFD name)."
     )
 
     @Argument(help: "Local source directory")
     var localDirectory: String
 
-    @Argument(help: "File glob pattern, for example '*.log'")
+    @Argument(help: "File glob pattern, for example '*.log'. Matched against the file name only, also with --recursive")
     var pattern: String
 
     @Argument(help: "smb://user@host[:445]/share/directory")
@@ -372,19 +370,11 @@ func remoteParentDirectoryPaths(for remotePath: String) throws -> [String] {
     return parentPaths
 }
 
-func globMatches(_ pattern: String, _ name: String) -> Bool {
-    fnmatch(pattern, name, 0) == 0
-}
-
-func isExcludedByGlob(_ name: String, exclude patterns: [String]) -> Bool {
-    patterns.contains { globMatches($0, name) }
-}
-
 func batchGlobEntries(_ entries: [SMBDirectoryEntry], include pattern: String, exclude: [String]) -> [SMBDirectoryEntry] {
     entries
         .filter { !$0.isDirectory }
-        .filter { globMatches(pattern, $0.name) }
-        .filter { !isExcludedByGlob($0.name, exclude: exclude) }
+        .filter { smbGlobMatches(pattern, $0.name) }
+        .filter { !recursiveEntryIsExcluded(name: $0.name, relativePath: $0.name, exclude: exclude) }
         .sorted { $0.name < $1.name }
 }
 
@@ -406,8 +396,8 @@ struct RemoteBatchFile: Equatable {
 func localBatchGlobEntries(directory: String, include pattern: String, exclude: [String]) throws -> [LocalBatchFile] {
     let directoryURL = URL(fileURLWithPath: directory)
     return try FileManager.default.contentsOfDirectory(atPath: directory)
-        .filter { globMatches(pattern, $0) }
-        .filter { !isExcludedByGlob($0, exclude: exclude) }
+        .filter { smbGlobMatches(pattern, $0) }
+        .filter { !recursiveEntryIsExcluded(name: $0, relativePath: $0, exclude: exclude) }
         .compactMap { name in
             let url = directoryURL.appendingPathComponent(name)
             guard try isLocalBatchUploadCandidate(url) else { return nil }
@@ -466,7 +456,7 @@ private func appendLocalRecursiveBatchGlobEntries(
             )
             continue
         }
-        guard try isLocalBatchUploadCandidate(child.url), globMatches(pattern, child.name) else {
+        guard try isLocalBatchUploadCandidate(child.url), smbGlobMatches(pattern, child.name) else {
             continue
         }
         files.append(LocalBatchFile(name: childPath, url: child.url.standardizedFileURL))
@@ -504,7 +494,7 @@ private func appendRemoteRecursiveBatchGlobEntries(
     for entry in entries {
         try validateRemoteEntryName(entry.name)
         let relativePath = relativeDirectory.isEmpty ? entry.name : try SMBPath.join(relativeDirectory, entry.name)
-        if entry.isReparsePoint {
+        if entry.isReparsePoint || recursiveEntryIsExcluded(name: entry.name, relativePath: relativePath, exclude: exclude) {
             continue
         }
         if entry.isDirectory {
@@ -512,9 +502,7 @@ private func appendRemoteRecursiveBatchGlobEntries(
                 session: session, rootPath: rootPath, relativeDirectory: relativePath, depth: depth + 1,
                 include: pattern, exclude: exclude, files: &files
             )
-        } else if globMatches(pattern, entry.name),
-                  !isExcludedByGlob(entry.name, exclude: exclude),
-                  !isExcludedByGlob(relativePath, exclude: exclude) {
+        } else if smbGlobMatches(pattern, entry.name) {
             files.append(RemoteBatchFile(name: entry.name, relativePath: relativePath))
         }
     }

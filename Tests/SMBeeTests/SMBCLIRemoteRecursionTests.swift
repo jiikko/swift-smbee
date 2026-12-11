@@ -74,6 +74,79 @@ final class SMBCLIRemoteRecursionTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(creates.count, SMBPath.maxRecursionDepth + 1, "the walk listed a directory past the limit")
     }
 
+    /// `mget -r --exclude` picks the files `get -r --exclude` picks: a pattern written with `/` matches a remote path
+    /// joined with `\`, and an excluded directory is not entered.
+    func testMgetExcludesWhatGetExcludes() async throws {
+        // The tree: `sub` (holding `a.tmp` and `keep.txt`) and `top.tmp`.
+        let cases: [(exclude: [String], listsSub: Bool, expected: [String])] = [
+            (["sub/*.tmp"], true, ["sub\\keep.txt", "top.tmp"]),
+            (["sub"], false, ["top.tmp"])
+        ]
+        for testCase in cases {
+            let exclude = testCase.exclude
+            let mgetTransport = SMBValidateNegotiateScriptTransport(
+                inbound: try framed(excludeTreeResponses(listsSub: testCase.listsSub)), credential: .anonymous
+            )
+            let mget = try await awaitWithTimeout(seconds: 10, "mget -r --exclude \(exclude)") {
+                let session = try await SMBClient.connect(host: "server", share: "share", credential: .anonymous, makeTransport: { mgetTransport })
+                return try await remoteRecursiveBatchGlobEntries(session: session, rootPath: "remote", include: "*", exclude: exclude)
+                    .map(\.relativePath)
+            }
+            let teardownId: UInt64 = testCase.listsSub ? 12 : 8
+            let getTransport = SMBValidateNegotiateScriptTransport(
+                inbound: try framed(excludeTreeResponses(listsSub: testCase.listsSub) + [
+                    smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: teardownId, treeId: Self.treeId),
+                    smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: teardownId + 1, treeId: 0)
+                ]),
+                credential: .anonymous
+            )
+            let actions = RecursiveActionRecorder()
+            let localDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+            try await awaitWithTimeout(seconds: 10, "get -r --exclude \(exclude)") {
+                try await SMBClient.downloadDirectory(
+                    host: "server", share: "share", path: "remote", localDirectory: localDirectory,
+                    dryRun: true, exclude: exclude, credential: .anonymous,
+                    makeTransport: { getTransport }, onAction: { actions.append($0) }
+                )
+            }
+            let get = actions.actions.filter { $0.kind == .download }.map(\.relativePath).sorted()
+            XCTAssertEqual(get, testCase.expected, "get -r --exclude \(testCase.exclude)")
+            XCTAssertEqual(mget, get, "mget -r --exclude \(testCase.exclude)")
+        }
+    }
+
+    private func excludeTreeResponses(listsSub: Bool) throws -> [[UInt8]] {
+        var responses = try authenticatedTreeResponses(credential: .anonymous) + [
+            smb2CreateResponse(fileId: Self.directoryId(0), messageId: 4, treeId: Self.treeId),
+            smb2QueryDirectoryResponse(
+                entries: [
+                    SMBTestWire.makeDirectoryEntry(name: "sub", isDirectory: true, nextOffset: 160),
+                    SMBTestWire.makeDirectoryEntry(name: "top.tmp", isDirectory: false, nextOffset: 0)
+                ],
+                messageId: 5,
+                treeId: Self.treeId
+            ),
+            smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 6, treeId: Self.treeId),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: Self.treeId)
+        ]
+        if listsSub {
+            responses += [
+                try smb2CreateResponse(fileId: Self.directoryId(1), messageId: 8, treeId: Self.treeId),
+                try smb2QueryDirectoryResponse(
+                    entries: [
+                        SMBTestWire.makeDirectoryEntry(name: "a.tmp", isDirectory: false, nextOffset: 160),
+                        SMBTestWire.makeDirectoryEntry(name: "keep.txt", isDirectory: false, nextOffset: 0)
+                    ],
+                    messageId: 9,
+                    treeId: Self.treeId
+                ),
+                try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 10, treeId: Self.treeId),
+                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 11, treeId: Self.treeId)
+            ]
+        }
+        return responses
+    }
+
     private static func directoryId(_ index: Int) -> [UInt8] {
         Array(repeating: 0, count: 15) + [UInt8(truncatingIfNeeded: index + 1)]
     }

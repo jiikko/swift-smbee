@@ -523,7 +523,7 @@ package func smbLocalDirectoryChildren(of directory: URL) throws -> [SMBLocalDir
     }
 }
 
-func smbGlobMatches(_ pattern: String, _ value: String) -> Bool {
+package func smbGlobMatches(_ pattern: String, _ value: String) -> Bool {
     fnmatch(pattern, value, 0) == 0
 }
 

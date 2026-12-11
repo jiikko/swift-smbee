@@ -48,8 +48,20 @@ include / exclude の照合も別の実装で、`smbcli get -r` (`SMBee.download
 
 ## 進捗
 
-- [ ] 入口の一致のテストで赤を確認
-- [ ] 照合を 1 つにする
+- [x] 入口の一致のテストで赤を確認 (2026-12-11): `SMBCLIRemoteRecursionTests.testMgetExcludesWhatGetExcludes` が、同じ木と同じ `--exclude` を `mget -r` の列挙と
+  `get -r` の dry run に通し、選んだファイルが一致することを見る。変更前のコードで 2 つの入力とも赤: `--exclude 'sub/*.tmp'` で `mget -r` だけが `sub\a.tmp` を選び、
+  `--exclude sub` で `mget -r` だけが除外したディレクトリに入った
+- [x] 照合を 1 つにする (2026-12-11): smbcli の `globMatches`・`isExcludedByGlob` を消し、`mget`・`mput` (再帰も非再帰も) の位置引数の pattern は `smbGlobMatches` (`package` にした)、
+  `--exclude` は `recursiveEntryIsExcluded` を通す。`mget -r` は除外したディレクトリに入らない (`get -r` と同じ)。`BatchCommands.swift` は libc を使わなくなったので Darwin / Glibc の import を外した
+  - 247 から継続の決定: 大小を区別し、Unicode の正規化をしない (今の挙動のまま。NFC の pattern は NFD の名前に当たらない)。`mget`・`mput` の help に書き、
+    `SMBCLIBatchTests.testGlobMatchingDoesNotNormalizeUnicode` (表) で固定した。照合で正規化する変異で赤。この表は前の `globMatches` でも同じ結果なので、変更の回帰テストではなく help の約束を固定するもの
+  - 位置引数の pattern は名前だけと照合する (`get -r --include` は相対パスとも照合する)。元からの差で、`mget`・`mput` の help に書いた (対応方針 5)
+  - 変異: `mget -r` で除外をファイルだけに当てる → `testMgetExcludesWhatGetExcludes` が赤
+  - 反証レビュー (opus) の P3 で、直していないもの:
+    - 非再帰の `--exclude` も `/` に揃えた pattern を名前に当てるので、bracket の中で `\` を escape に使う pattern (`[!\]]`) は前より多く除外する。`get -r --exclude` と同じ挙動
+    - 非再帰の `mput` は除外の後で送れない名前を検査するので、`foo\bar` という名前を `--exclude '*/*'` で除外すると、batch を失敗させずに飛ばす (前から `--exclude 'foo?bar'` で同じことができた)
+    - Darwin の C locale の `?` は 1 byte に当たるので、`caf?.txt` は `café.txt` に当たらない
+    - `mget -r` は飛ばした reparse point を表示しない (`get -r` は skip の action で知らせる)
 - [x] reparse point の検査と深さの上限を共有する (2026-12-11)
   - `mget -r` の列挙 (`appendRemoteRecursiveBatchGlobEntries(session:)`) が、ライブラリと同じ `SMBPath.validateRecursionDepth` (root が 0) で 64 段より深い tree を断り、
     reparse point (ディレクトリもファイルも) に入らず・選ばない。ライブラリの `get -r` と同じ扱い。`get -r` は飛ばした reparse point を `skip` の action で知らせるが、

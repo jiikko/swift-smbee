@@ -52,20 +52,37 @@ final class SMBCLIBatchTests: SMBeeTestCase, SMBeeTestHelpers {
     }
 
     func testGlobMatchesAsterisk() {
-        XCTAssertTrue(globMatches("*.log", "a.log"))
-        XCTAssertFalse(globMatches("*.log", "b.txt"))
+        XCTAssertTrue(smbGlobMatches("*.log", "a.log"))
+        XCTAssertFalse(smbGlobMatches("*.log", "b.txt"))
     }
 
     func testGlobMatchesQuestionAndCharacterClass() {
-        XCTAssertTrue(globMatches("file?.[ch]", "file1.c"))
-        XCTAssertTrue(globMatches("file?.[ch]", "fileA.h"))
-        XCTAssertFalse(globMatches("file?.[ch]", "file10.c"))
-        XCTAssertFalse(globMatches("file?.[ch]", "file1.swift"))
+        XCTAssertTrue(smbGlobMatches("file?.[ch]", "file1.c"))
+        XCTAssertTrue(smbGlobMatches("file?.[ch]", "fileA.h"))
+        XCTAssertFalse(smbGlobMatches("file?.[ch]", "file10.c"))
+        XCTAssertFalse(smbGlobMatches("file?.[ch]", "file1.swift"))
     }
 
     func testGlobMatchingIsCaseSensitiveWithDefaultFnmatchFlags() {
-        XCTAssertTrue(globMatches("*.LOG", "a.LOG"))
-        XCTAssertFalse(globMatches("*.LOG", "a.log"))
+        XCTAssertTrue(smbGlobMatches("*.LOG", "a.LOG"))
+        XCTAssertFalse(smbGlobMatches("*.LOG", "a.log"))
+    }
+
+    /// The help of `mget` and `mput` promises this: names are compared as written, so the two Unicode forms of one name
+    /// do not match each other (issue 129).
+    func testGlobMatchingDoesNotNormalizeUnicode() {
+        let nfc = "caf\u{E9}.txt"
+        let nfd = "cafe\u{301}.txt"
+        let table: [(pattern: String, name: String, matches: Bool)] = [
+            ("caf\u{E9}*", nfc, true),
+            ("cafe\u{301}*", nfd, true),
+            ("caf\u{E9}*", nfd, false),
+            ("cafe\u{301}*", nfc, false),
+            ("CAF\u{C9}*", nfc, false)
+        ]
+        for row in table {
+            XCTAssertEqual(smbGlobMatches(row.pattern, row.name), row.matches, "\(Array(row.pattern.unicodeScalars)) vs \(Array(row.name.unicodeScalars))")
+        }
     }
 
     func testBatchGlobEntriesExcludesDirectoriesAndExcludePatterns() {

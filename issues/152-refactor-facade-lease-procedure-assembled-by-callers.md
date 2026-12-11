@@ -83,13 +83,22 @@ main が確かめたのは `withOperationLease`、harness の `.registerFacade`�
 
 ## 進捗
 
-- [ ] harness のイベント列のテスト (未着手。harness は今も retire した owner の登録し直しを受け付ける)
+- [x] harness のイベント列のテスト (2026-12-11、commit「test: tree の facade の lease と退役のどの順でも、退役の後に lease も記録も残らないことを確かめる (issue 152)」)。
+  `SMBTreeFacadeRegistrationTests.testNoOrderOfLeasesAndRetirementLeavesALeaseOrARecordAfterRetirement`: 子の facade を 1 回登録した後、acquire 2 本・stopAdmission・retire・release 2 本の
+  全順序 (release は対の acquire の後に限る 180 通り) で、受付の終わった後に lease が出ず、終わると子の記録 (facade・lease・親の記録・retired・親の lease 数) が残らない。
+  変異 4 本で赤: acquire の stopAdmission の検査を外す / retire で `knownFacades` から外さない / release の後の prune を外す / retire で親の記録を消さない。
+  retire した owner の登録し直しは範囲の外 (harness は受け付ける。案 B は採らない。tree は案 A で登録し直さない)
 - [x] 直し方: 案 A を入れた (2026-12-10、commit「refactor: tree の facade の登録を SMBClientTreeSession.make の 1 回にし、close の後の登録し直しを lint で止める (issue 152)」)。
   `SMBClientTreeSession.make(session:treeId:treeIdentity:parent:)` (async の factory。init は private) が 1 回だけ登録し、`prepareCloseIntentIfMatching`・
   `closeReporting`・`withOperationLease` の 3 か所の登録し直しを消した。`withTree` の子も `make(parent:)` で作る
 - [ ] 案 B (harness が retire した owner の登録を断る) と案 C (範囲の API) は入れていない。親の facade (`SMBClientSession`) は reconnect の後の新しい
   `SMBSession` に登録し直す必要があり、今も `registerFacade` を呼ぶ (親は retire されないので、今は穴に届かない。反証レビューの読み)
-- [ ] 記録の漏れと呼び出し側ごとの差の確認 (未着手)
+- [x] 記録の漏れと呼び出し側ごとの差の確認 (2026-12-11、コードを読んだ。直すものは無い)
+  - 記録の漏れ: 案 A で `prepareCloseIntentIfMatching` の登録し直しが消えたので、「今ある記録の漏れ」の経路は閉じた (`testAFacadeRetiredByACloseThatCouldNotPrepareStaysRetired` が守る)
+  - 親の owner (`SMBClientSession.facadeOwner`) は `withTree` と `close` が登録し、退役させない: 登録は `knownFacades` への insert なので呼ぶたびに増えない。
+    記録は親が使っている `SMBSession` の lifecycle にあり、reconnect で捨てる session・close した session ごと消える。退役の行を足す必要は無い
+  - barrier の期限切れで `performClose` に届かない子も退役しない: 同じく close した `SMBSession` の lifecycle ごと消える。lease は `isClosed` で出ない
+  - `SMBSession.bestEffortTreeDisconnect` は今も `Sources` からの呼び出しが 0 件 (テスト 2 か所だけ)。手順は他と同じ順なので残す
 - [x] 153 の「登録しない問い合わせ」: 2026-12-11 に 153 で入れた。本番の session は登録していない TreeId を `treeUnavailable` で断るので、上の「仮に届いたときの帰結」の最後の段 (新しい identity で受付を通る) は起きない
 
 ### 検証 (2026-12-10)

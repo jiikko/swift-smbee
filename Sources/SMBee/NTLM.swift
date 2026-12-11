@@ -158,7 +158,7 @@ enum NTLM {
         // (EOL の 0 と混同して条件付きスキップすると末尾 Z(4) が欠落し、実 macOS/Heimdal が
         // canonical 再構成と照合して verify ntlm2 hash failed になる。Samba は露見せず)。
         blob.writeUInt32LE(0)
-        let proof = SMBCrypto.hmacMD5(key: ntowfv2, message: challenge.serverChallenge + blob.bytes)
+        let proof = ntProofStr(ntowfv2: ntowfv2, serverChallenge: challenge.serverChallenge, blob: blob.bytes)
         let ntChallengeResponse = proof + blob.bytes
         // MS-NLMP 3.1.5.1.2: CHALLENGE_MESSAGE の TargetInfo に MsvAvTimestamp がある場合、
         // client は LmChallengeResponse を Z(24) (24 byte の 0) にする (実 macOS SMBX は非0の

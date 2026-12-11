@@ -203,8 +203,6 @@ final class SMBRequestCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(SMB2Credit.charge(forPayloadLength: 65_536), 1)
         XCTAssertEqual(SMB2Credit.charge(forPayloadLength: 65_537), 2)
         XCTAssertEqual(SMB2Credit.charge(forPayloadLength: 131_072), 2)
-        XCTAssertEqual(SMB2Credit.balanceAfterSending(current: 3, charge: 2), 1)
-        XCTAssertEqual(SMB2Credit.balanceAfterSending(current: 1, charge: 2), 0)
         XCTAssertEqual(SMB2Credit.balanceAfterReceiving(current: 1, granted: 4), 5)
     }
 

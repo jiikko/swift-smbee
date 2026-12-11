@@ -221,10 +221,6 @@ enum SMB2Credit {
         charge(forPayloadLength: UInt64(max(0, length)))
     }
 
-    static func balanceAfterSending(current: UInt32, charge: UInt16) -> UInt32 {
-        current > UInt32(charge) ? current - UInt32(charge) : 0
-    }
-
     static func balanceAfterReceiving(current: UInt32, granted: UInt16) -> UInt32 {
         let (sum, overflow) = current.addingReportingOverflow(UInt32(granted))
         return overflow ? UInt32.max : sum

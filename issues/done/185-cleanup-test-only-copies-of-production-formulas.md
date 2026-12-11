@@ -1,7 +1,7 @@
 # 185 cleanup: 本番が呼ばない式の写し (nextWriteRange・ntProofStr・balanceAfterSending) をテストが検査している
 
 起票日: 2026-12-05
-関連: [143](done/143-test-credit-payload-capacity-rule-copied-test-only-helper.md), [135](done/135-cleanup-unsent-request-record-actor-used-only-by-tests.md), [186](186-chore-dead-code-audit-low-findings-and-rejections.md)
+関連: [143](143-test-credit-payload-capacity-rule-copied-test-only-helper.md), [135](135-cleanup-unsent-request-record-actor-used-only-by-tests.md), [186](../186-chore-dead-code-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -52,6 +52,17 @@
   `SMBCreditWindowTests.testWriteChunkRangesCoverBoundarySizes` と `SMBSessionCopyTests` の client-side copy の 3 本が red (前は関数のテストしか落ちなかった)
   - codex の敵対的レビュー (2026-12-11、1 周目) の未確認リスク: 1 回の `writeChunk` が複数の WRITE に分かれる経路を wire で見るテストが無い (copy のテストの READ は書き込みの上限より小さい) →
     `SMBSessionCopyTests.testClientSideCopySplitsAReadLargerThanTheNegotiatedWriteSize` を足した (NEGOTIATE の MaxWriteSize を 4 にし、9 byte の READ が offset 0・4・8 の 3 つの WRITE になる)。
-    `SMBTestWire.negotiateResponse` と `authenticatedTreeResponses` に MaxRead / MaxWrite の引数を足した。変異: 上限を無視して 1 回で書く → red (short write)、offset を 1 つずらす → red
+    `SMBTestWire.negotiateResponse` に MaxRead / MaxWrite の引数を、`authenticatedTreeResponses` に MaxWrite の引数を足した (55ab762 の commit message の「両方に MaxRead / MaxWrite」は誤り)。変異: 上限を無視して 1 回で書く → red (short write)、offset を 1 つずらす → red
+  - codex の 2 周目 (2026-12-11): 前の周の 4 項目はどれも却下 (同じ式・到達しない guard・production の参照なし・複数 WRITE のテストで閉じた)。新しい未確認リスク (記録):
+    copy のテストは MaxWriteSize が 4 なので、WRITE の credit の上限 (`writeChunk` の `min(maximumLength, payloadLimit)`) でさらに切る経路を通らない。この行は 2b881c3 で変えていない (前からの経路)。
+    また MaxWriteSize の 4 は MS-SMB2 §3.2.5.2 の下限 65536 より小さい (decoder は受け入れる)。fixture を下限に寄せるなら、READ の credit charge も合わせて組む必要がある
+  - codex の 3 周目 (2026-12-11。打ち切り): 前の周の項目を再判定し、製品の不具合は無し (NTProofStr・writeChunk・balanceAfterSending・複数 WRITE のテストはどれも却下)。残りは記録:
+    - 確定 (テストの穴。前から): WRITE の credit の上限で range をさらに切る枝を通る wire のテストが無い。作るなら MaxWriteSize 131072・READ 131073 byte・WRITE の予約が 1 credit ずつの応答列で、offset 0・65536・131072 を見る
+    - 要確認: fixture の MaxWriteSize 4 は §3.2.5.2 の「65536 未満なら切断を SHOULD」の外。decoder は受け入れる (MUST でないので、下限の検査を入れるかは別の判断)
+    - 要確認 (文書の食い違い。前から): `SMBSession+Operations.swift` の `copyFileClientSide` の上のコメントは「試したサーバは server-side copy を断らない」、`docs/coverage.md` の server-side copychunk の行は
+      「Samba の test FS は unsupported を返し fallback を通る」と書く。E2E の copy は結果の bytes だけを比べ、経路を見ない。確かめ方: `SMBEE_DEBUG=1` の E2E の run の log で
+      FSCTL_SRV_COPYCHUNK の応答の status と、その後の WRITE を数える。分かった方に、もう片方を直す
+    - 1 つ目と 3 つ目は 185 の範囲 (テストだけの写しを消す) の外で前からあるので、[259](../259-chore-client-side-copy-fallback-path-unverified.md) に移した。2 つ目は判断の記録として残す
+- 2026-12-11: 対応方針の 3 つ (NTProofStr・writeChunk・balanceAfterSending) が済み、codex の 3 周で製品の不具合は出なかった。done
 - [x] balanceAfterSending (2026-12-11): 関数と `SMBRequestCodecTests.testSMB2CreditChargeAndBalanceHelpers` の 2 行を消した。消した assert は「残高 3 から 2 を引くと 1・1 から 2 を引くと 0 で止める」で、
   本番の `SMB2CreditWindowFastState` は残高を確かめてから引くので、この規則を使っていない。失ったカバレッジは本番に無い規則の分だけ

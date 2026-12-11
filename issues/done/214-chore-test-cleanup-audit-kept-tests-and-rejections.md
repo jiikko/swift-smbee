@@ -40,7 +40,7 @@ test-cleanup 監査 (2026-12-05。forge Minimum+。swift-language-expert・archi
 - [143](143-test-credit-payload-capacity-rule-copied-test-only-helper.md) (`creditWindowChunkSize`)
 - [152](152-refactor-facade-lease-procedure-assembled-by-callers.md) (`bestEffortTreeDisconnect`)
 - [182](182-test-receive-dispatch-tests-bypass-production-frame-path.md) (`dispatchReceivedPacket`)
-- [185](../185-cleanup-test-only-copies-of-production-formulas.md) (`nextWriteRange`・`ntProofStr`・`balanceAfterSending`)
+- [185](185-cleanup-test-only-copies-of-production-formulas.md) (`nextWriteRange`・`ntProofStr`・`balanceAfterSending`)
 - [186](../186-chore-dead-code-audit-low-findings-and-rejections.md) (記録 3・5・6・7・8・9)・121
 
 統合の出力は 181 と 184 も挙げていたが、どちらの本文にも該当のシンボルは出てこないので外した (grep で 0 件)。186 の記録 11 に「本番が使わない写しをテストが検査する形を落とす検査」の案があり、下の「外した提案」と 213 を直すときに一緒に読む。

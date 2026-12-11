@@ -1,7 +1,7 @@
 # 152 refactor: facade と lease の手順を呼び出し側が組み立てている (退役した owner の再登録を harness が断らない)
 
 起票日: 2026-12-05
-関連: [121](../121-refactor-smbsession-state-collaborators.md), [132](../132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [153](../153-refactor-tree-identity-lazily-registered-on-lookup.md), [155](../155-chore-encapsulation-audit-low-findings-and-rejections.md)
+関連: [121](../121-refactor-smbsession-state-collaborators.md), [132](../132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [153](../waiting/153-refactor-tree-identity-lazily-registered-on-lookup.md), [155](../155-chore-encapsulation-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -32,7 +32,7 @@ main が確かめたのは `withOperationLease`、harness の `.registerFacade`�
 
 - TREE_DISCONNECT が成功して forget まで進むと、`treeLifecycle` と `treeIdentityByTreeId[treeId]` の両方が消える。`acquireOperationLease` の guard を通る
 - `lease.tree` は取得の後どこからも読まれない (反証レビューの grep)
-- 操作の本体は `treeIdentityForRequest` に入り、`retirementLedger.treeIdentityByTreeId[treeId] ?? ensureTreeIdentity(treeId:)` が退役した TreeId に新しい identity を登録する ([153](../153-refactor-tree-identity-lazily-registered-on-lookup.md))。新しい identity には lifecycle の記録が無いので受付の検査を通り、切断済みの TreeId で wire へ要求が出る
+- 操作の本体は `treeIdentityForRequest` に入り、`retirementLedger.treeIdentityByTreeId[treeId] ?? ensureTreeIdentity(treeId:)` が退役した TreeId に新しい identity を登録する ([153](../waiting/153-refactor-tree-identity-lazily-registered-on-lookup.md))。新しい identity には lifecycle の記録が無いので受付の検査を通り、切断済みの TreeId で wire へ要求が出る
 
 ### 発火条件
 

@@ -1,7 +1,11 @@
 # 153 refactor: TreeId の生の値から identity を引くたびに、無ければ登録する (ensureTreeIdentity)
 
 起票日: 2026-12-05
-関連: [121](121-refactor-smbsession-state-collaborators.md), [152](done/152-refactor-facade-lease-procedure-assembled-by-callers.md), [155](155-chore-encapsulation-audit-low-findings-and-rejections.md)
+
+> **待っているもの** (2026-12-11 に waiting へ移した): 同じ session で、使用中の TreeId を TREE_CONNECT の応答で返すサーバ (MS-SMB2 は tree connect ごとに新しい TreeId を返すので、規格に沿わないサーバ) の観測。
+> 来たら、残りの穴 3 (転送が止まった後の CLOSE が TreeId だけで tree を指し、前の tree の FileId を後の tree へ送る) が実際に起きるかが分かる。
+> もう 1 つの再開の trigger は、`SMBOpenedHandle` に tree の identity を持たせる別の作業が来たとき。対応方針 1・2 と穴 1・2 は入れて、ca9568f の push の CI が通った (2026-12-11)
+関連: [121](../121-refactor-smbsession-state-collaborators.md), [152](../done/152-refactor-facade-lease-procedure-assembled-by-callers.md), [155](../155-chore-encapsulation-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -22,7 +26,7 @@
 ### 発火条件
 
 今は、本番で退役済みの TreeId を `ensureTreeIdentity` に渡す経路は見つかっていない (潜在)。
-[152](done/152-refactor-facade-lease-procedure-assembled-by-callers.md) の順序 (本番では届く経路が見つかっていない) が起きると、`treeIdentityForRequest` が退役した TreeId に新しい identity を登録し、受付の検査を通って、切断済みの TreeId で wire へ要求が出る。
+[152](../done/152-refactor-facade-lease-procedure-assembled-by-callers.md) の順序 (本番では届く経路が見つかっていない) が起きると、`treeIdentityForRequest` が退役した TreeId に新しい identity を登録し、受付の検査を通って、切断済みの TreeId で wire へ要求が出る。
 監査の中で medium と判定されたのは、152 と重なったときの評価。152 が本番で届かないので、今の重さは low。
 
 ## 対応方針

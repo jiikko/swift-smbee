@@ -107,7 +107,7 @@ internal struct POSIXSocketSyscalls: @unchecked Sendable {
         UnsafeRawPointer?,
         socklen_t
     ) -> POSIXSocketCallResult<Int32>
-    let now: @Sendable () -> ContinuousClock.Instant
+    var now: @Sendable () -> ContinuousClock.Instant
 
     static var live: POSIXSocketSyscalls {
         let clock = ContinuousClock()
@@ -268,19 +268,21 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
 
     internal init(
         socketFileDescriptor: Int32 = 1,
+        timeout: Duration? = nil,
+        syscalls: POSIXSocketSyscalls = .live,
         writer: @escaping POSIXSocketWriter,
         reader: @escaping POSIXSocketReader = POSIXSocketTransport.liveReader,
         shutdown: @escaping POSIXSocketLifecycleHook = { _ in 0 },
         close: @escaping POSIXSocketLifecycleHook = { _ in 0 },
         sendEnqueued: @escaping POSIXSocketSendEnqueueHook = {}
     ) {
-        self.timeout = nil
+        self.timeout = timeout
         self.writer = writer
         self.reader = reader
         self.shutdownDescriptor = shutdown
         self.closeDescriptor = close
         self.sendEnqueueHook = sendEnqueued
-        self.syscalls = .live
+        self.syscalls = syscalls
         self.connectionState = .open(socketFileDescriptor)
         self.descriptorLeaseRecords[socketFileDescriptor] = DescriptorLeaseRecord()
     }
@@ -523,7 +525,7 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
     }
 
     /// A failure of the connect syscalls for one candidate address, unless the transport is closing (`connectionClosed`).
-    /// EBADF and EINTR mean a concurrent close, as in ``socketError(operation:descriptor:errnoValue:)``.
+    /// EBADF and EINTR mean a concurrent close.
     private func candidateFailure(operation: String, errnoValue: Int32) -> Error {
         if isConnectionTerminal() || errnoValue == EBADF || errnoValue == EINTR {
             return SMBTransportError.connectionClosed
@@ -540,6 +542,7 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
 
         for segment in segments where !segment.isEmpty {
             var sent = 0
+            var callStarted = syscalls.now()
             while sent < segment.count {
                 guard beforeWriterCall(), descriptorAllowsSyscall(descriptor) else {
                     throw SMBTransportError.connectionClosed
@@ -555,8 +558,13 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
                     throw error
                 }
                 if count < 0, DarwinOrGlibc.errnoValue == EINTR {
-                    // EINTR is retryable; the next attempt rechecks cancellation/poison
-                    // so an interrupted send cannot spin forever.
+                    // The next attempt rechecks cancellation/poison, so an interrupted send cannot spin forever.
+                    do {
+                        try checkInterruptedCallWithinTimeout(since: callStarted)
+                    } catch {
+                        poison()
+                        throw error
+                    }
                     continue
                 }
                 guard count > 0, count <= segment.count - sent else {
@@ -565,6 +573,7 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
                     throw error
                 }
                 sent += count
+                callStarted = syscalls.now()
             }
         }
         return descriptor
@@ -574,17 +583,25 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
         let descriptor = try acquireOpenDescriptorLease()
         defer { releaseDescriptorLease(descriptor) }
 
+        let callStarted = syscalls.now()
         return try [UInt8](unsafeUninitializedCapacity: maxLength) { buffer, initializedCount in
             initializedCount = 0
-            guard descriptorAllowsSyscall(descriptor) else {
-                throw SMBTransportError.connectionClosed
-            }
-            let count = reader(
-                descriptor,
-                buffer.baseAddress.map { UnsafeMutableRawPointer($0) },
-                maxLength
-            )
-            let errnoValue = DarwinOrGlibc.errnoValue
+            var count: Int
+            var errnoValue: Int32
+            repeat {
+                guard descriptorAllowsSyscall(descriptor) else {
+                    throw SMBTransportError.connectionClosed
+                }
+                count = reader(
+                    descriptor,
+                    buffer.baseAddress.map { UnsafeMutableRawPointer($0) },
+                    maxLength
+                )
+                errnoValue = DarwinOrGlibc.errnoValue
+                if count < 0, errnoValue == EINTR {
+                    try checkInterruptedCallWithinTimeout(since: callStarted)
+                }
+            } while count < 0 && errnoValue == EINTR
             guard count > 0 else {
                 if count == 0 { throw SMBTransportError.connectionClosed }
                 throw socketError(operation: "recv", descriptor: descriptor, errnoValue: errnoValue)
@@ -1072,11 +1089,23 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
         if errnoValue == EAGAIN || errnoValue == EWOULDBLOCK || errnoValue == ETIMEDOUT {
             return SMBTransportError.timedOut
         }
-        if errnoValue == EBADF || errnoValue == EINTR {
+        if errnoValue == EBADF {
             return SMBTransportError.connectionClosed
         }
         _ = descriptor
         return SMBTransportError.socketFailure("\(operation) failed: errno \(errnoValue)")
+    }
+
+    /// send and recv call again after EINTR: a signal that the host process catches interrupts a blocked call even with
+    /// SA_RESTART when a socket timeout is set (Linux, signal(7); measured on Linux 6.18, and on macOS 27.0.1 for a handler
+    /// without SA_RESTART, 2026-12-12), and the connection is still open. A close wakes the call with shutdown, not a signal,
+    /// and retires the descriptor that the next attempt checks first. Every restarted call waits the whole socket timeout again,
+    /// so a signal that keeps arriving would hold the call past its limit: once the timeout has passed since the call began,
+    /// this reports `timedOut` instead.
+    private func checkInterruptedCallWithinTimeout(since callStarted: ContinuousClock.Instant) throws {
+        if let timeout, syscalls.now() - callStarted >= timeout {
+            throw SMBTransportError.timedOut
+        }
     }
 }
 

@@ -148,6 +148,68 @@ final class POSIXSocketTransportReceiveTests: SMBeeTestCase {
         XCTAssertTrue(outcome.probeRan, "a task did not run while \(count) receives were blocked")
     }
 
+    func testReceiveReadsAgainWhenASignalInterruptsRecv() async throws {
+        let clock = POSIXInterruptionClock()
+        let reader = POSIXInterruptedReader(interruptions: 1, clock: clock, step: .zero, bytes: [0x7e])
+        let transport = POSIXSocketTransport(
+            timeout: .seconds(1),
+            syscalls: clock.syscalls,
+            writer: { _, bytes, offset in bytes.count - offset },
+            reader: reader.read
+        )
+
+        let received = try await transport.receive(maxLength: 4)
+
+        XCTAssertEqual(received, [0x7e])
+        XCTAssertEqual(reader.callCount, 2)
+    }
+
+    func testReceiveInterruptedOnAClosedTransportReportsConnectionClosed() async throws {
+        let transportReference = POSIXReceiveTransportReference()
+        let reader = POSIXInterruptedReader(
+            interruptions: .max,
+            clock: POSIXInterruptionClock(),
+            step: .zero,
+            bytes: [],
+            beforeRead: { transportReference.closeTransport() }
+        )
+        let transport = POSIXSocketTransport(writer: { _, bytes, offset in bytes.count - offset }, reader: reader.read)
+        transportReference.set(transport)
+
+        do {
+            _ = try await smbIssue102AwaitWithTimeout("recv interrupted on a closed transport") {
+                try await transport.receive(maxLength: 4)
+            }
+            XCTFail("an interrupted recv on a closed transport returned bytes")
+        } catch SMBTransportError.connectionClosed {
+        } catch {
+            XCTFail("an interrupted recv on a closed transport failed with \(error)")
+        }
+        XCTAssertEqual(reader.callCount, 1)
+    }
+
+    func testReceiveInterruptedUntilItsTimeoutHasPassedReportsTimedOut() async throws {
+        let clock = POSIXInterruptionClock()
+        let reader = POSIXInterruptedReader(interruptions: .max, clock: clock, step: .milliseconds(400), bytes: [])
+        let transport = POSIXSocketTransport(
+            timeout: .seconds(1),
+            syscalls: clock.syscalls,
+            writer: { _, bytes, offset in bytes.count - offset },
+            reader: reader.read
+        )
+
+        do {
+            _ = try await smbIssue102AwaitWithTimeout("recv interrupted past its timeout") {
+                try await transport.receive(maxLength: 4)
+            }
+            XCTFail("a recv interrupted past its timeout returned bytes")
+        } catch SMBTransportError.timedOut {
+        } catch {
+            XCTFail("a recv interrupted past its timeout failed with \(error)")
+        }
+        XCTAssertEqual(reader.callCount, 3, "reads again at 0.4s and 0.8s, stops once 1.2s has passed")
+    }
+
     private func makeTransport(
         reader: POSIXReceiveReaderScript,
         lifecycle: POSIXReceiveLifecycleRecorder
@@ -216,7 +278,7 @@ private final class POSIXReceiveReaderScript: @unchecked Sendable {
                 }
             }
         }
-        setPOSIXReceiveErrno(errnoValue)
+        setPOSIXErrno(errnoValue)
         return returnedCount
     }
 }
@@ -272,14 +334,6 @@ private final class POSIXReceiveInteger: @unchecked Sendable {
     }
 }
 
-private func setPOSIXReceiveErrno(_ value: Int32) {
-    #if os(Linux)
-    Glibc.errno = value
-    #else
-    Darwin.errno = value
-    #endif
-}
-
 /// A reader that blocks like `recv` on a silent peer until `releaseAll`, then returns one byte.
 private final class POSIXBlockedReaderGate: @unchecked Sendable {
     private let lock = NSLock()
@@ -308,5 +362,54 @@ private final class POSIXBlockedReaderGate: @unchecked Sendable {
         for _ in 0..<count {
             releaseSignal.signal()
         }
+    }
+}
+
+/// A recv that a caught signal interrupts `interruptions` times (EINTR), moving `clock` on by `step` each call, then returns `bytes`.
+private final class POSIXInterruptedReader: @unchecked Sendable {
+    private let lock = NSLock()
+    private let interruptions: Int
+    private let clock: POSIXInterruptionClock
+    private let step: Duration
+    private let bytes: [UInt8]
+    private let beforeRead: (@Sendable () -> Void)?
+    private var callCountStorage = 0
+
+    init(
+        interruptions: Int,
+        clock: POSIXInterruptionClock,
+        step: Duration,
+        bytes: [UInt8],
+        beforeRead: (@Sendable () -> Void)? = nil
+    ) {
+        self.interruptions = interruptions
+        self.clock = clock
+        self.step = step
+        self.bytes = bytes
+        self.beforeRead = beforeRead
+    }
+
+    var callCount: Int { lock.withLock { callCountStorage } }
+
+    func read(_ descriptor: Int32, _ buffer: UnsafeMutableRawPointer?, _ maxLength: Int) -> Int {
+        _ = descriptor
+        let call = lock.withLock { () -> Int in
+            callCountStorage += 1
+            return callCountStorage
+        }
+        beforeRead?()
+        clock.advance(by: step)
+        if call <= interruptions {
+            setPOSIXErrno(EINTR)
+            return -1
+        }
+        let count = min(bytes.count, maxLength)
+        bytes.withUnsafeBytes { source in
+            if let buffer, let base = source.baseAddress, count > 0 {
+                buffer.copyMemory(from: base, byteCount: count)
+            }
+        }
+        setPOSIXErrno(0)
+        return count
     }
 }

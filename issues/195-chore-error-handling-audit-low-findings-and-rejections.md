@@ -54,6 +54,15 @@ watch の再接続に待ちが無い (189) / 上書きの upload が途中の失
    (close による割り込みの扱い) ので、直す前にその理由を読む。Linux で `SO_RCVTIMEO` つきの socket の `recv` が
    signal で `EINTR` を返すと、session が切れる。再現していない。条件: Linux の container で signal を送って `EINTR` が実際に届くかを測る。届くなら、接続が終わっていないときの `EINTR` は読み直す。
    `shutdown` の後、終わりの印が立つ前に `EINTR` が来る順があるかも同時に確かめる
+   → 2026-12-12: 測って直した。C の probe (socketpair の recv を別の thread で待たせ、`pthread_kill` で SIGUSR1 を送る) の結果:
+   Linux 6.18 (CI と同じ swift の image) は `SO_RCVTIMEO` つきなら handler が `SA_RESTART` でも `EINTR` を返す (signal(7) のとおり)。`SO_RCVTIMEO` 無しの `SA_RESTART` は自動で読み直す。
+   macOS 27.0.1 は `SA_RESTART` なら読み直し、`SA_RESTART` 無しなら Linux と同じく `EINTR`。つまり、ライブラリを使うプログラムが `sigaction` で handler を入れると、受信の thread に当たった signal で session が切れていた。
+   smbcli は SIGINT を `SIG_IGN` + `DispatchSource` で受けるので、smbcli 自身では起きない。
+   close は signal ではなく `shutdown(SHUT_RDWR)` で受信を起こし、終わりへの遷移が同じ lock の中で descriptor を retired にしてから shutdown する (`transitionToTerminal` → `retireAndInterruptDescriptors`)。
+   なので `EINTR` を「close による割り込み」と読む理由は無かった (`socketError` の先頭の `isConnectionTerminal()` が close を先に拾う)。
+   直し方: `receiveBlocking` は `EINTR` のとき、ループの頭で descriptor がまだ使えるかを見てから読み直す。send の側の読み直しと合わせて、socket の timeout が設定されていれば、
+   呼び出しの始まりから timeout が過ぎた後の `EINTR` は `timedOut` にする (`checkInterruptedCallWithinTimeout`。来続ける signal が読み直しのたびに timeout を最初から数え直させ、上限を越えて待たせるのを止める。
+   send は前から読み直していたが、この上限が無かった)。`socketError` の `EINTR` → `connectionClosed` の分岐は届かなくなったので消した
 5. **`SMBSessionSecurityContext.init` の `try? prepareSigningContext()` は本番では到達しない** (3 体一致。本番は connect の中で `try` つきで呼ぶ)。
    条件: 121 でこの型を触るときに、init では用意せず呼ぶ側に任せるか、引数つきの init を `ForTesting` の名前に寄せる
    → 2026-12-12 (codex のレビューで訂正): 「到達しない」は言い過ぎ。本番の factory (`SMBSessionFactory`) も `SMBSession` の init からこの init を通り `try?` を実行するが、鍵は nil なので用意するものが無く、握り潰す失敗が無い。

@@ -582,6 +582,22 @@ final class EINTRPOSIXWriter: @unchecked Sendable {
     }
 }
 
+/// The clock a POSIX transport reads to bound a call that signals keep interrupting; only `advance(by:)` moves it.
+final class POSIXInterruptionClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var instant = ContinuousClock.now
+
+    var syscalls: POSIXSocketSyscalls {
+        var syscalls = POSIXSocketSyscalls.live
+        syscalls.now = { [self] in lock.withLock { instant } }
+        return syscalls
+    }
+
+    func advance(by duration: Duration) {
+        lock.withLock { instant = instant.advanced(by: duration) }
+    }
+}
+
 func setPOSIXErrno(_ value: Int32) {
 #if os(Linux)
     Glibc.errno = value

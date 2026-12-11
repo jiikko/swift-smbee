@@ -591,6 +591,32 @@ final class POSIXSocketTransportConnectAndSendTests: SMBeeTestCase, SMBeeTestHel
         XCTAssertEqual(lifecycle.closeCount, 0)
     }
 
+    func testPOSIXSocketTransportSendInterruptedUntilItsTimeoutHasPassedReportsTimedOut() async throws {
+        let clock = POSIXInterruptionClock()
+        let writes = LockedCounter()
+        let transport = POSIXSocketTransport(
+            timeout: .seconds(1),
+            syscalls: clock.syscalls,
+            writer: { _, _, _ in
+                writes.increment()
+                clock.advance(by: .milliseconds(400))
+                setPOSIXErrno(EINTR)
+                return -1
+            }
+        )
+
+        do {
+            try await awaitWithTimeout("send interrupted past its timeout") {
+                try await transport.send([1, 2, 3])
+            }
+            XCTFail("a send interrupted past its timeout succeeded")
+        } catch SMBTransportError.timedOut {
+        } catch {
+            XCTFail("a send interrupted past its timeout failed with \(error)")
+        }
+        XCTAssertEqual(writes.value, 3, "writes again at 0.4s and 0.8s, stops once 1.2s has passed")
+    }
+
     func testPOSIXSocketTransportConcurrentSendsDoNotInterleave() async throws {
         let writer = InterleavingPOSIXWriter()
         let transport = POSIXSocketTransport(writer: writer.write, sendEnqueued: writer.markEnqueued)

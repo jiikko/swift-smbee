@@ -1,7 +1,7 @@
 # 136 chore: responsibility 監査 (2026-12-04) の low の発見と、外した候補の記録
 
 起票日: 2026-12-04
-関連: [132](132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [133](133-refactor-credit-window-and-lease-types-live-in-misnamed-files.md), [134](done/134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [135](done/135-cleanup-unsent-request-record-actor-used-only-by-tests.md), [131](131-chore-design-audit-low-findings-and-rejections.md), [130](130-design-cli-only-types-in-library-public-api.md), [129](129-bug-smbcli-mget-recursive-bypasses-library-guards.md)
+関連: [132](132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [133](133-refactor-credit-window-and-lease-types-live-in-misnamed-files.md), [134](done/134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [135](done/135-cleanup-unsent-request-record-actor-used-only-by-tests.md), [131](131-chore-design-audit-low-findings-and-rejections.md), [130](done/130-design-cli-only-types-in-library-public-api.md), [129](129-bug-smbcli-mget-recursive-bypasses-library-guards.md)
 
 ## 概要
 

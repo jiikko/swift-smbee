@@ -1,7 +1,7 @@
 # 154 bug: SMBRecursiveAction.path が操作によってローカルのパスにもリモートのパスにもなり、docs の例と食い違う
 
 起票日: 2026-12-05
-関連: [129](../129-bug-smbcli-mget-recursive-bypasses-library-guards.md), [130](../130-design-cli-only-types-in-library-public-api.md), [155](../155-chore-encapsulation-audit-low-findings-and-rejections.md)
+関連: [129](../129-bug-smbcli-mget-recursive-bypasses-library-guards.md), [130](130-design-cli-only-types-in-library-public-api.md), [155](../155-chore-encapsulation-audit-low-findings-and-rejections.md)
 
 ## 概要
 

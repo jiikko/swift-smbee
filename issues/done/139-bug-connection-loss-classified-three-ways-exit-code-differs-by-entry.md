@@ -1,7 +1,7 @@
 # 139 bug: 接続断の分類が 3 通りあり、smbcli の終了コードが入口ごとに 5 と 1 に割れる
 
 起票日: 2026-12-05
-関連: [130](../130-design-cli-only-types-in-library-public-api.md), [146](../146-chore-duplication-audit-low-findings-and-rejections.md), [done/123](123-bug-one-shot-list-retry-duplicates-entries.md)
+関連: [130](130-design-cli-only-types-in-library-public-api.md), [146](../146-chore-duplication-audit-low-findings-and-rejections.md), [done/123](123-bug-one-shot-list-retry-duplicates-entries.md)
 
 ## 概要
 

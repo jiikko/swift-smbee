@@ -49,7 +49,7 @@ ux 監査 (2026-12-05。forge Minimum+) の発見。
 - [139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md)
 - [221-bug-smbcli-argument-errors-print-commanderror-dump-without-usage.md](221-bug-smbcli-argument-errors-print-commanderror-dump-without-usage.md)
 - [203-perf-smbcli-verify-and-parent-creation-repeat-connections-and-creates.md](203-perf-smbcli-verify-and-parent-creation-repeat-connections-and-creates.md): `--verify` の接続の回数
-- [130-design-cli-only-types-in-library-public-api.md](../130-design-cli-only-types-in-library-public-api.md): `SMBCLIExitCode` がライブラリにある件
+- [130-design-cli-only-types-in-library-public-api.md](130-design-cli-only-types-in-library-public-api.md): `SMBCLIExitCode` がライブラリにある件
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 

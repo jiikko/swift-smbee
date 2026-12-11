@@ -88,8 +88,18 @@
     `operationTimeout` を越えて走ることは無く、残りが先に終わる狭い窓で `.timedOut` の代わりに `recursiveOperationIncomplete` になるだけ
   - 崩せなかったもの: 10 か所の catch の接続の種類 (one-shot の子の一覧・mkdir・ファイルはどれも自分の接続、`SMBClient.copyDirectory` と再帰の delete は 1 つの `withSession` なので
     `.sharedSession`)、`SMBRecursiveItemTimedOut` の変換、docs と exit code、session の copy のテストの CREATE の数の区別、時計のテストが `runRecursiveItem` の `now` を動かすこと
-- [ ] 取り消し (`CancellationError`) を one-shot の再帰の最後の項目の途中で起こす wire の通しのテストは無い (分類の表と、catch が同じ関数を通ることで守る)
-- [ ] `perFileTimeout` の時間切れが記録されて次の項目へ進むことの wire の通しのテストは無い (前から無い。`runRecursiveItem` の単体で守る)
+- [x] wire の通しのテスト 2 本を足した (2026-12-11)。commit「test(recursive): 最後のファイルで取り消す・項目の期限が切れる再帰を wire で通す (issue 190)」
+  - `testCancellingTheLastFileOfADownloadDirectoryEndsItWithCancellation`: one-shot の `downloadDirectory` (`continueOnError: true`) で、最後のファイルの CREATE に
+    応答せず、その間に取り消す → `CancellationError` で終わり、CANCEL が wire に出る。変異: download のファイルの catch を前の形
+    (`guard continueOnError else { throw error }; record`) に戻す → `recursiveOperationIncomplete` で赤
+  - 取り消す点を READ でなく CREATE にした理由: 取り消された read の転送は CANCEL を送らず、送った READ の応答を `cleanupTimeout` (指定しなければ 5 秒) まで
+    待つ (`stopReadTransfer` → drain の timer)。応答しない READ では、テストの hang guard (3 秒) より長く待つ。本物のサーバは READ に答えるので、この待ちは
+    不具合とは扱っていない。2 周目のレビューの P3 (READ の途中の取り消しが transport の close として上がる) は、このテストでは確かめていない
+  - `testCopyDirectoryRecordsAFileThatRanOutOfThePerFileTimeoutAndGoesOn`: one-shot の `copyDirectory` (1 つの session、`.sharedSession`) で、1 つ目のファイルの
+    CREATE に応答せず、項目の timer (`SMBOperationDeadline.sleeperForTesting`) を鳴らす → `timedOut` で記録し、2 つ目のファイル (accessDenied) へ進み、
+    `recursiveOperationIncomplete` に 2 件。変異: `runRecursiveItem` の変換を外す → 赤 / session の copy で `runRecursiveItem` を素の `run` に戻す → このテストだけが赤
+  - テストの道具: `SMBValidateNegotiateScriptTransport` に `answersCancelOfUnansweredRequests` を足した (応答しない要求に CANCEL が来たら、サーバと同じく
+    STATUS_CANCELLED を返す)。無いと、取り消した CREATE の応答を待って止まる
 - [ ] `SMBRecursiveFailure.error` (対応方針の 3 つ目) は未決のまま。記録に入る `SMBTransportError` (`perFileTimeout` の `.timedOut`) の `error` は nil のまま
 
 ## 判断 (2026-12-06)

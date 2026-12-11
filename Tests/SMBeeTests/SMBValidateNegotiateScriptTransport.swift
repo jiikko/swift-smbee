@@ -136,6 +136,9 @@ final class SMBValidateNegotiateScriptTransport: SMBTransport, @unchecked Sendab
     private let beforeReceiveRegistration: (@Sendable () -> Void)?
     /// Recorded when sent and never answered, for a test that needs a request left waiting.
     private let unansweredRequests: Set<SMBWireRequestIdentity>
+    /// Answers a CANCEL of an unanswered request with STATUS_CANCELLED for that request, as a server does.
+    private let answersCancelOfUnansweredRequests: Bool
+    private var unansweredRequestsSent: [UInt64: (request: SMBWireRequestDescriptor, wasEncrypted: Bool, wasSigned: Bool)] = [:]
     private var outboundStorage: [UInt8] = []
     private var sentRequestIds: Set<UInt64> = []
     private var authenticationRequest: [UInt8]?
@@ -173,9 +176,11 @@ final class SMBValidateNegotiateScriptTransport: SMBTransport, @unchecked Sendab
         signsResponsesToSignedRequests: Bool = true,
         requestDecoder: SMBWireRequestDecoder? = nil,
         beforeReceiveRegistration: (@Sendable () -> Void)? = nil,
-        unansweredRequests: Set<SMBWireRequestIdentity> = []
+        unansweredRequests: Set<SMBWireRequestIdentity> = [],
+        answersCancelOfUnansweredRequests: Bool = false
     ) {
         self.unansweredRequests = unansweredRequests
+        self.answersCancelOfUnansweredRequests = answersCancelOfUnansweredRequests
         self.credential = credential
         self.blockWhenDrained = blockWhenDrained
         self.signsResponsesToSignedRequests = signsResponsesToSignedRequests
@@ -210,13 +215,29 @@ final class SMBValidateNegotiateScriptTransport: SMBTransport, @unchecked Sendab
                     throw SMBCodecError.invalidValue("CANCEL does not identify a previously sent request")
                 }
                 outboundStorage.append(contentsOf: bytes)
-                return nil
+                guard answersCancelOfUnansweredRequests,
+                      let cancelled = unansweredRequestsSent.removeValue(forKey: request.identity.messageId) else {
+                    return nil
+                }
+                return SendDelivery(
+                    responseSteps: [.packet(try SMB2Header(
+                        status: SMB2Status.cancelled,
+                        command: cancelled.request.identity.command,
+                        messageId: cancelled.request.identity.messageId,
+                        treeId: cancelled.request.treeId,
+                        sessionId: cancelled.request.sessionId
+                    ).encode())],
+                    request: cancelled.request,
+                    requestWasEncrypted: cancelled.wasEncrypted,
+                    requestWasSigned: cancelled.wasSigned
+                )
             }
             if unansweredRequests.contains(request.identity) {
                 guard sentRequestIds.insert(request.identity.messageId).inserted else {
                     throw SMBCodecError.invalidValue("duplicate SMB request MessageId \(request.identity.messageId)")
                 }
                 outboundStorage.append(contentsOf: bytes)
+                unansweredRequestsSent[request.identity.messageId] = (request, requestWasEncrypted, requestWasSigned)
                 return nil
             }
             guard let steps = responsesByRequest.removeValue(forKey: request.identity) else {

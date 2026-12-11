@@ -163,6 +163,110 @@ final class SMBRecursiveItemFailureTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(try String(contentsOf: destination.appendingPathComponent("ok.txt"), encoding: .utf8), "ok")
     }
 
+    /// Cancelling while the last file is opened ends the download with `CancellationError`: the cancellation is not
+    /// recorded as that file's failure, so the run does not end as `recursiveOperationIncomplete`. The CREATE is the
+    /// request left waiting: a cancelled READ waits for its answer up to the cleanup timeout instead of sending CANCEL.
+    func testCancellingTheLastFileOfADownloadDirectoryEndsItWithCancellation() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let listTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2CreateResponse(fileId: hexBytes("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), messageId: 4, treeId: 0x3344),
+            smb2QueryDirectoryResponse(entries: [
+                SMBTestWire.makeDirectoryEntry(name: "last.txt", isDirectory: false, fileSize: 3, nextOffset: 0)
+            ], messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+        ]))
+        let lastTransport = SMBValidateNegotiateScriptTransport(
+            inbound: try framed(authenticatedTreeResponses() + [
+                smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 5, treeId: 0x3344),
+                smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 6, treeId: 0)
+            ]),
+            // MessageId 5 on the wire: the scripted MessageIds leave out VALIDATE_NEGOTIATE.
+            unansweredRequests: [SMBWireRequestIdentity(messageId: 5, command: SMB2Commands.create)],
+            answersCancelOfUnansweredRequests: true
+        )
+        defer { lastTransport.close() }
+        let factory = TransportFactorySequence([listTransport, lastTransport]) {
+            SMBValidateNegotiateScriptTransport(inbound: [])
+        }
+
+        let destination = root.appendingPathComponent("downloaded")
+        let download = Task {
+            try await SMBClient.downloadDirectory(
+                host: "server",
+                share: "share",
+                path: "remote",
+                localDirectory: destination,
+                continueOnError: true,
+                credential: SMBCredential(username: "user", password: "pass"),
+                makeTransport: factory.make
+            )
+        }
+        try await smbIssue102AwaitWithTimeout("the last file's CREATE is on the wire") {
+            while try !SMBTestWire.unframed(lastTransport.outbound).contains(where: { try SMB2Header.decode($0).command == SMB2Commands.create }) {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        }
+        download.cancel()
+        do {
+            try await smbIssue102AwaitWithTimeout("the download ends") { try await download.value }
+            XCTFail("expected CancellationError")
+        } catch is CancellationError {
+        } catch {
+            XCTFail("expected CancellationError, got \(error)")
+        }
+        XCTAssertTrue(try outboundFrames(lastTransport, containCommand: SMB2Commands.cancel), "the CREATE was cancelled on the wire")
+    }
+
+    /// A file whose CREATE gets no answer runs out of `perFileTimeout`. On one session that is recorded and the copy goes on
+    /// to the next file, where a request time limit would end the copy.
+    func testCopyDirectoryRecordsAFileThatRanOutOfThePerFileTimeoutAndGoesOn() async throws {
+        let transport = SMBValidateNegotiateScriptTransport(
+            inbound: try framed(authenticatedTreeResponses() + [
+                smb2CreateResponse(fileId: hexBytes("00000000000000000000000000000011"), messageId: 4, treeId: 0x3344),
+                smb2CreateResponse(fileId: hexBytes("00000000000000000000000000000012"), messageId: 5, treeId: 0x3344),
+                smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
+                smb2QueryDirectoryResponse(entries: [
+                    SMBTestWire.makeDirectoryEntry(name: "slow.txt", isDirectory: false, fileSize: 1, nextOffset: 128),
+                    SMBTestWire.makeDirectoryEntry(name: "denied.txt", isDirectory: false, fileSize: 1, nextOffset: 0)
+                ], messageId: 7, treeId: 0x3344),
+                // The scripted MessageIds leave out VALIDATE_NEGOTIATE: 9 here is MessageId 10 on the wire.
+                smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.create, messageId: 9, treeId: 0x3344),
+                smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 10, treeId: 0x3344),
+                smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 11, treeId: 0x3344),
+                smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 12, treeId: 0x3344),
+                smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 13, treeId: 0)
+            ]),
+            unansweredRequests: [SMBWireRequestIdentity(messageId: 9, command: SMB2Commands.create)],
+            answersCancelOfUnansweredRequests: true
+        )
+        defer { transport.close() }
+        let timers = SMBPerFileTimerScript(transport: transport)
+        do {
+            try await SMBOperationDeadline.$sleeperForTesting.withValue(timers.sleep) {
+                try await smbIssue102AwaitWithTimeout("the copy ends") {
+                    try await SMBClient.copyDirectory(
+                        host: "server", share: "share", fromPath: "src", toPath: "dst",
+                        continueOnError: true, perFileTimeout: .seconds(30),
+                        credential: SMBCredential(username: "user", password: "pass"),
+                        makeTransport: { transport }
+                    )
+                }
+            }
+            XCTFail("expected recursiveOperationIncomplete")
+        } catch SMBError.recursiveOperationIncomplete(let failures) {
+            XCTAssertEqual(failures.map(\.path), ["src\\slow.txt", "src\\denied.txt"])
+            XCTAssertEqual(failures.first?.message, String(describing: SMBTransportError.timedOut))
+        } catch {
+            XCTFail("expected recursiveOperationIncomplete, got \(error)")
+        }
+        XCTAssertEqual(timers.callCount, 2, "the second file ran under its own per-file timer")
+    }
+
     /// On one session a share the server dropped fails every remaining item, so the copy stops at the first one instead
     /// of recording it and asking for the next file.
     func testSessionCopyDirectoryStopsWhenTheShareIsDropped() async throws {
@@ -218,5 +322,34 @@ private final class SMBTestAdjustableNow: @unchecked Sendable {
         lock.lock()
         instant = instant.advanced(by: duration)
         lock.unlock()
+    }
+}
+
+/// The per-file timer of the first file fires once that file's CREATE is on the wire; any later timer never fires.
+private final class SMBPerFileTimerScript: @unchecked Sendable {
+    private let transport: SMBValidateNegotiateScriptTransport
+    private let lock = NSLock()
+    private var calls = 0
+
+    var callCount: Int {
+        lock.withLock { calls }
+    }
+
+    init(transport: SMBValidateNegotiateScriptTransport) {
+        self.transport = transport
+    }
+
+    @Sendable func sleep(_ duration: Duration) async throws {
+        let call = lock.withLock { calls += 1; return calls }
+        guard call == 1 else {
+            try await Task.sleep(for: .seconds(3600))
+            return
+        }
+        for _ in 0..<1_000 {
+            let creates = try SMBTestWire.unframed(transport.outbound).filter { try SMB2Header.decode($0).command == SMB2Commands.create }
+            if creates.count >= 3 { return }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        throw SMBTransportError.connectionClosed
     }
 }

@@ -797,7 +797,7 @@ public actor SMBClientSession {
                     let retryable = Self.isReconnectFailureRetryable(error)
                     session.warn(
                         .watchReconnectFailed,
-                        "path=\(path) attempt=\(reconnectAttempts) max=\(maxReconnectAttempts) retryable=\(retryable)",
+                        "attempt=\(reconnectAttempts) max=\(maxReconnectAttempts) retryable=\(retryable)",
                         error: error
                     )
                     if !retryable || reconnectAttempts >= maxReconnectAttempts {

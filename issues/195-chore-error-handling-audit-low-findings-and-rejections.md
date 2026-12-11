@@ -127,5 +127,6 @@ watch の再接続に待ちが無い (189) / 上書きの upload が途中の失
 - 2026-12-12 (codex のレビュー。luna-max・read-only・195 と 186 を 1 本): 指摘 P1 2・P2 3 (この issue の分)。全部採った (コードと本文で確かめた)
   - 記録 3 は 173 で解消済みだった (上に書いた)。記録 5 の「到達しない」を訂正した。記録 2 の条件の文と決めた扱いの食い違いを注記した。記録 9 の「奇数の長さは捨てる」が後の指摘 2 と食い違っていたので直した
   - 記録 9 は決めて実装した (8bdfc3d・38699a8・588e753)。この記録に残るのは未確認の項 (share 名・DFS の target・readlink の target は今も U+FFFD に置き換える) と記録だけの項 (指摘 2 の dry run・指摘 5 の warning の間引き)
-  - 別件の `watch_reconnect_failed` の message の `path=` は、codex も docs/api-stability.md の契約と食い違うと確かめた。直す (下)
+  - 別件の `watch_reconnect_failed` の message の `path=` は、codex も docs/api-stability.md の契約と食い違うと確かめた。message から `path=` を外した (`SMBClientSession.withChangeNotifications`)。
+    テスト `SMBWatchReconnectBackoffTests.testRefusedReconnectsWaitLongerEachTimeUntilTheAttemptsRunOut` が、見ている path を warning の message が含まないことを見る。変異: `path=` を戻す → 赤 (Linux)
   - 残り: 記録 4 (Linux で `EINTR` を測る)、5 (条件を改めた)、7 (125)、9 の未確認の項

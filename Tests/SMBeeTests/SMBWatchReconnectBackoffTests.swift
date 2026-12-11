@@ -5,6 +5,8 @@ import XCTest
 
 /// Issue 189: a watch with `autoReconnect` waits between failed reconnects, stops at once when the reconnect itself is
 /// refused for a reason other than the connection, and stops waiting when the session is closed.
+private let watchReconnectWatchedPath = "watched-dir-4f1c"
+
 final class SMBWatchReconnectBackoffTests: SMBeeTestCase, SMBeeTestHelpers {
     func testRefusedReconnectsWaitLongerEachTimeUntilTheAttemptsRunOut() async throws {
         let refusal = SMBTransportError.connectFailed(SMBConnectFailure(reason: .refused, attempts: [], detail: nil))
@@ -26,6 +28,8 @@ final class SMBWatchReconnectBackoffTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(transports.makeCount, 3)
         XCTAssertEqual(sleeps.durations, [.seconds(2), .seconds(4)])
         XCTAssertEqual(warnings.warnings.map(\.reason), Array(repeating: "watch_reconnect_failed", count: 3))
+        // docs/api-stability.md: a warning never names a remote path.
+        XCTAssertEqual(warnings.warnings.filter { $0.message.contains(watchReconnectWatchedPath) }.map(\.message), [])
     }
 
     func testARejectedLogonOnReconnectIsTriedOnce() async throws {
@@ -161,7 +165,7 @@ final class SMBWatchReconnectBackoffTests: SMBeeTestCase, SMBeeTestHelpers {
         )
         let task = Task {
             try await client.withChangeNotifications(
-                path: "dir", autoReconnect: true, maxReconnectAttempts: maxReconnectAttempts
+                path: watchReconnectWatchedPath, autoReconnect: true, maxReconnectAttempts: maxReconnectAttempts
             ) { _ in }
         }
         try await smbIssue102AwaitWithTimeout("watch CREATE") { try await transport.waitForCommand(SMB2Commands.create) }

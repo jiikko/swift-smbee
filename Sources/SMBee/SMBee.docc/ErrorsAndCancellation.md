@@ -14,9 +14,9 @@ SMBee exposes three error families:
 
 Recursive operations with `continueOnError: true` report `SMBError.recursiveOperationIncomplete`.
 A cancellation is thrown at once instead of being recorded. `perFileTimeout` running out is recorded as
-``SMBTransportError/timedOut``. `copyDirectory` and `deleteRecursively` run every item on one session, so a lost
-connection, a request timeout or a share the server dropped is thrown at once as well; `downloadDirectory` and
-`uploadDirectory` connect again for each file and record such a failure against that file.
+``SMBTransportError/timedOut``. Every recursive operation (`copyDirectory`, `deleteRecursively`, `downloadDirectory`
+and `uploadDirectory`, the one-shot ones included) runs its items on one session, so a lost connection, a request
+timeout or a share the server dropped is thrown at once as well.
 Each ``SMBRecursiveFailure`` retains its path and diagnostic message; its `error` is the
 originating `SMBError`, or `nil` for non-SMB errors and values constructed with the
 message-only initializer. Its `underlying` is the error the item failed with, of any type
@@ -148,7 +148,7 @@ fails and moving the previous contents back fails too, the download throws the f
 `.<name>.smbee-backup-<UUID>` file beside it. A Linux replacement that cannot give the download the replaced item's
 permissions (``SMBee``, "Existing destinations") reports `local_permissions_failed` and keeps the download. These warnings name the item by the part SMBee generated
 (`smbee-<UUID>.tmp`, `smbee-<UUID>.part`, `smbee-backup-<UUID>`) and the error by domain and code, never by path.
-Those of the one-shot `download` and `downloadDirectory` come after their session is closed, so they name no session.
+Those of the one-shot `download` come after its session is closed, so they name no session; the one-shot `downloadDirectory` cleans up before it closes its session, so its warnings name that session.
 
 The socket transport that SMBee builds (``POSIXSocketTransport``) reports to its session: `socket_option_failed` when
 setting `TCP_NODELAY` fails (the connection goes on without it; each connect candidate tries it; not for `EINVAL`, on

@@ -1439,6 +1439,124 @@ public actor SMBClientSession {
         )
     }
 
+    /// Downloads the directory tree at `path` over this session. The parameters mean what they mean on the one-shot
+    /// `SMBClient.downloadDirectory(host:port:share:path:localDirectory:...)`, which connects and calls this.
+    ///
+    /// A lost connection, session or share ends the call even with `continueOnError`: the next file could not use it.
+    /// - Parameter atomic: Download into a hidden sibling staging directory and move it over `localDirectory` after the
+    ///   whole tree succeeds (best-effort; not transactional across filesystems or a crash). `skipExisting` and `resume`
+    ///   are ignored with it, and `dryRun` creates no staging directory.
+    /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    public func downloadDirectory(
+        path: String,
+        localDirectory: URL,
+        overwrite: Bool = true,
+        continueOnError: Bool = false,
+        skipExisting: Bool = false,
+        resume: Bool = false,
+        dryRun: Bool = false,
+        atomic: Bool = false,
+        include: [String] = [],
+        exclude: [String] = [],
+        perFileTimeout: Duration? = nil,
+        onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
+    ) async throws {
+        try ensureOpen()
+        let warningSession = session
+        let cleanup = SMBLocalCleanup { warningSession.warn($0, $1) }
+        let targetDirectory = localDirectory.standardizedFileURL
+        var stagingDirectory: URL?
+        if atomic && !dryRun {
+            let parent = targetDirectory.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+            stagingDirectory = parent.appendingPathComponent(".\(targetDirectory.lastPathComponent).smbee-\(UUID().uuidString).tmp")
+        }
+        let failures = SMBRecursiveFailureCollector()
+        let actionReporter = onAction.map { _ in SMBRecursiveActionReporter(label: "SMBee.session.download-directory") }
+        do {
+            try await SMBClient.downloadDirectoryRecursive(
+                client: self,
+                path: path,
+                localDirectory: stagingDirectory ?? targetDirectory,
+                actionDirectory: stagingDirectory == nil ? nil : targetDirectory,
+                overwrite: overwrite,
+                continueOnError: continueOnError,
+                skipExisting: atomic ? false : skipExisting,
+                resume: atomic ? false : resume,
+                dryRun: dryRun,
+                include: include,
+                exclude: exclude,
+                perFileTimeout: perFileTimeout,
+                failures: failures,
+                actionReporter: actionReporter,
+                onAction: onAction,
+                onProgress: onProgress,
+                depth: 0
+            )
+            try failures.throwIfNeeded()
+            if let stagingDirectory {
+                try smbInstallDownloadedItem(
+                    stagingDirectory,
+                    at: targetDirectory,
+                    overwrite: overwrite,
+                    fileManager: FileManager.default,
+                    cleanup: cleanup
+                )
+            }
+        } catch {
+            if let stagingDirectory {
+                cleanup.remove(stagingDirectory)
+            }
+            throw error
+        }
+    }
+
+    /// Uploads the local directory tree at `localDirectory` to `path` over this session. The parameters mean what they
+    /// mean on the one-shot `SMBClient.uploadDirectory(host:port:share:path:localDirectory:...)`, which connects and
+    /// calls this.
+    ///
+    /// A lost connection, session or share ends the call even with `continueOnError`: the next file could not use it.
+    /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
+    public func uploadDirectory(
+        path: String,
+        localDirectory: URL,
+        overwrite: Bool = true,
+        continueOnError: Bool = false,
+        skipExisting: Bool = false,
+        resume: Bool = false,
+        dryRun: Bool = false,
+        include: [String] = [],
+        exclude: [String] = [],
+        perFileTimeout: Duration? = nil,
+        onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
+    ) async throws {
+        try ensureOpen()
+        let failures = SMBRecursiveFailureCollector()
+        try await SMBClient.uploadDirectoryRecursive(
+            client: self,
+            path: path,
+            localDirectory: localDirectory,
+            overwrite: overwrite,
+            continueOnError: continueOnError,
+            skipExisting: skipExisting,
+            resume: resume,
+            dryRun: dryRun,
+            include: include,
+            exclude: exclude,
+            perFileTimeout: perFileTimeout,
+            failures: failures,
+            actionReporter: onAction.map { _ in SMBRecursiveActionReporter(label: "SMBee.session.upload-directory") },
+            onAction: onAction,
+            onProgress: onProgress,
+            depth: 0
+        )
+        try failures.throwIfNeeded()
+    }
+
     /// - Parameter overwrite: Replace an existing file at `toPath`. When false, an existing `toPath` fails the call. A
     ///   `toPath` that names the file being renamed (a change of letter case) is left to the server. See ``SMBee``
     ///   ("Existing destinations").

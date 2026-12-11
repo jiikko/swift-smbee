@@ -74,4 +74,21 @@
     download / upload の READ / WRITE の途中で per-file timeout が切れるテストは無い (新旧とも)
 - 反証レビューで採らなかった指摘: `assertAtomicUpload` が「最初の CREATE」から「rename の直前の CREATE」を見る形に変わり弱まった (1 本の transport に複数のファイルが載るため。resume では rename の前に stat の CREATE が入るので「最初」に戻せない) /
   operation 名が copyDirectory の `COPY` と揃わない (docs と smbcli に名前へ依存する所は無い)
-- [ ] 対応方針 2: `SMBClientSession` に公開の `uploadDirectory` / `downloadDirectory` を足す (暗号化を必須にしたい consumer が再帰の転送を使えるように)。atomic の staging が one-shot の側にあるので、移すかを決めてから
+- [x] 対応方針 2 (2026-12-11): `SMBClientSession` に公開の `downloadDirectory` / `uploadDirectory` を足した (暗号化を必須にしたい consumer が、自分の持つ session で再帰の転送を使える)。
+  atomic の staging・失敗の集計・`throwIfNeeded` は session の側へ移し、one-shot は `withSession` の中でそれを呼ぶだけにした (同じ処理を 2 つ持たない)。再帰の本体は `SMBClientAPI.swift` の
+  `downloadDirectoryRecursive` / `uploadDirectoryRecursive` のまま (`private` を外した)。本体を `SMBSession+Operations.swift` へ移す案は採らなかった (移しても呼ぶ側が変わるだけで、責務は減らない)
+  - one-shot の挙動を保つため、session が使えるままの失敗 (`recursiveOperationIncomplete`・ローカルの失敗。`SMBRecursiveFailureCollector.endsTheOperation` が false のもの) は `withSession` の中で受け、
+    TREE_DISCONNECT と LOGOFF の後に投げる。受けないと `withSession` が接続をいきなり閉じる (`testDownloadDirectoryAtomicFailurePreservesExistingDestinationAndRemovesStaging` の
+    「a denied READ leaves the session usable」が赤になるのを、受ける前の形で確かめた)。根の CREATE の失敗のように前は接続を閉じていたものも、TREE_DISCONNECT と LOGOFF で終わるようになった
+  - 変わった挙動: atomic の staging を消せなかったときの `local_cleanup_failed` の warning が session の診断 ID を含む (docs/api-stability.md の 126 の行に足した)
+  - テスト: `SMBSessionDirectoryTransferTests` (自分の session で 2 回 download して接続が 1 本のまま、その後も session が使える・upload の dry run)。
+    download の終わりで session を閉じる変異で赤
+  - 反証レビュー (opus) で直したもの: DocC の ErrorsAndCancellation.md が「downloadDirectory / uploadDirectory はファイルごとに接続し直す」(ed05e66 から古いまま) と
+    「one-shot の downloadDirectory の後始末の warning は session を名指さない」と書いていた → 両方直した。最後の呼び出しの後に session が使えることを見ていなかった → assert を足した
+  - 反証レビューの P3 で直していないもの (記録):
+    - session が使えるままの失敗でも TREE_DISCONNECT と LOGOFF を送ってから投げるので、その往復 (`disconnect` は detached で cleanup timeout 5 s を 2 回) の間に `operationTimeout` が切れると
+      `recursiveOperationIncomplete` の代わりに `SMBTransportError.timedOut` が返り、cancel もその往復の後になる。`recursiveOperationIncomplete` と成功の経路は HEAD でも同じ窓を持っていた。広がったのは根の CREATE の失敗のような、前は接続をすぐ閉じていた失敗
+    - 同じ `SMBClientSession` の watch (`autoReconnect`) がファイルとファイルの間で再接続すると、残りのファイルは新しい接続で続く (呼び出しの頭で捕まえた session の warning の出口は古いまま)。
+      「接続が切れたら止まる」はファイルの途中で切れたときの話
+    - atomic の staging の親 dir を、接続の後に作るようになった (作れないときは接続してから落ちる。接続に失敗したときに親 dir を残すことは無くなった)
+    - session の API のテストは dry run だけ。atomic・失敗の集計・install は one-shot のテスト (`SMBDirectoryTransferTests`) が同じ関数を通して見る

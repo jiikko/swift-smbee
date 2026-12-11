@@ -219,7 +219,7 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
         let generated = String(name[try XCTUnwrap(name.range(of: "smbee-", options: .backwards)).lowerBound...])
         let messages = recorder.warnings.filter { $0.reason == "local_cleanup_failed" }.map(\.message)
         XCTAssertTrue(
-            messages.contains("local_cleanup_failed item=\(generated) error=NSCocoaErrorDomain:513"),
+            messages.contains { $0.hasPrefix("local_cleanup_failed session=") && $0.hasSuffix(" item=\(generated) error=NSCocoaErrorDomain:513") },
             "\(messages)"
         )
         XCTAssertFalse(messages.contains { $0.contains("downloaded") || $0.contains(root.lastPathComponent) }, "\(messages)")

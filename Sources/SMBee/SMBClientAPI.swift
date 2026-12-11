@@ -1294,73 +1294,34 @@ public enum SMBClient {
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
         try await SMBOperationDeadline.run(timeout: operationTimeout) {
-            let cleanup = SMBLocalCleanup.withoutSession()
-            let targetDirectory = localDirectory.standardizedFileURL
-            let downloadDirectory: URL
-            let actionDirectory: URL?
-            let stagingDirectory: URL?
-            if atomic && !dryRun {
-                let parent = targetDirectory.deletingLastPathComponent()
-                try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-                let staging = parent.appendingPathComponent(
-                    ".\(targetDirectory.lastPathComponent).smbee-\(UUID().uuidString).tmp"
-                )
-                downloadDirectory = staging
-                actionDirectory = targetDirectory
-                stagingDirectory = staging
-            } else {
-                downloadDirectory = targetDirectory
-                actionDirectory = nil
-                stagingDirectory = nil
-            }
-            let failures = SMBRecursiveFailureCollector()
-            let actionReporter: SMBRecursiveActionReporter?
-            if onAction != nil {
-                actionReporter = SMBRecursiveActionReporter(label: "SMBee.session.download-directory")
-            } else {
-                actionReporter = nil
-            }
-            do {
-                // One connection for the whole tree (issue 126): a lost connection ends the operation instead of being
-                // recorded once per remaining file.
-                try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "DOWNLOAD_DIRECTORY") { session, treeId in
-                    try await downloadDirectoryRecursive(
-                        client: SMBClientSession(session: session, treeId: treeId),
+            // One connection for the whole tree (issue 126): a lost connection ends the operation instead of being
+            // recorded once per remaining file.
+            let deferredError: Error? = try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "DOWNLOAD_DIRECTORY") { session, treeId in
+                do {
+                    try await SMBClientSession(session: session, treeId: treeId).downloadDirectory(
                         path: path,
-                        localDirectory: downloadDirectory,
-                        actionDirectory: actionDirectory,
+                        localDirectory: localDirectory,
                         overwrite: overwrite,
                         continueOnError: continueOnError,
-                        skipExisting: atomic ? false : skipExisting,
-                        resume: atomic ? false : resume,
+                        skipExisting: skipExisting,
+                        resume: resume,
                         dryRun: dryRun,
+                        atomic: atomic,
                         include: include,
                         exclude: exclude,
                         perFileTimeout: perFileTimeout,
-                        failures: failures,
-                        actionReporter: actionReporter,
                         onAction: onAction,
-                        onProgress: onProgress,
-                        depth: 0
+                        onProgress: onProgress
                     )
+                    return nil
+                } catch where !SMBRecursiveFailureCollector.endsTheOperation(error) {
+                    // The session is still usable (a file failed, a local error): end it with TREE_DISCONNECT and LOGOFF
+                    // before throwing, as a one-shot that succeeds does.
+                    return error
                 }
-                try failures.throwIfNeeded()
-                if let stagingDirectory {
-                    // Best-effort local atomicity: the tree is staged in a sibling directory and moved or swapped in at the end.
-                    // The final rename is not transactional across filesystems or a crash during the replacement.
-                    try smbInstallDownloadedItem(
-                        stagingDirectory,
-                        at: targetDirectory,
-                        overwrite: overwrite,
-                        fileManager: FileManager.default,
-                        cleanup: cleanup
-                    )
-                }
-            } catch {
-                if let stagingDirectory {
-                    cleanup.remove(stagingDirectory)
-                }
-                throw error
+            }
+            if let deferredError {
+                throw deferredError
             }
         }
     }
@@ -1392,7 +1353,7 @@ public enum SMBClient {
         }
     }
 
-    private static func downloadDirectoryRecursive(
+    static func downloadDirectoryRecursive(
         client: SMBClientSession,
         path: String,
         localDirectory: URL,
@@ -1937,40 +1898,38 @@ public enum SMBClient {
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
         try await SMBOperationDeadline.run(timeout: operationTimeout) {
-            let failures = SMBRecursiveFailureCollector()
-            let actionReporter: SMBRecursiveActionReporter?
-            if onAction != nil {
-                actionReporter = SMBRecursiveActionReporter(label: "SMBee.session.upload-directory")
-            } else {
-                actionReporter = nil
-            }
             // One connection for the whole tree (issue 126): a lost connection ends the operation instead of being recorded
             // once per remaining file.
-            try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "UPLOAD_DIRECTORY") { session, treeId in
-                try await uploadDirectoryRecursive(
-                    client: SMBClientSession(session: session, treeId: treeId),
-                    path: path,
-                    localDirectory: localDirectory,
-                    overwrite: overwrite,
-                    continueOnError: continueOnError,
-                    skipExisting: skipExisting,
-                    resume: resume,
-                    dryRun: dryRun,
-                    include: include,
-                    exclude: exclude,
-                    perFileTimeout: perFileTimeout,
-                    failures: failures,
-                    actionReporter: actionReporter,
-                    onAction: onAction,
-                    onProgress: onProgress,
-                    depth: 0
-                )
+            let deferredError: Error? = try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "UPLOAD_DIRECTORY") { session, treeId in
+                do {
+                    try await SMBClientSession(session: session, treeId: treeId).uploadDirectory(
+                        path: path,
+                        localDirectory: localDirectory,
+                        overwrite: overwrite,
+                        continueOnError: continueOnError,
+                        skipExisting: skipExisting,
+                        resume: resume,
+                        dryRun: dryRun,
+                        include: include,
+                        exclude: exclude,
+                        perFileTimeout: perFileTimeout,
+                        onAction: onAction,
+                        onProgress: onProgress
+                    )
+                    return nil
+                } catch where !SMBRecursiveFailureCollector.endsTheOperation(error) {
+                    // The session is still usable (a file failed, a local error): end it with TREE_DISCONNECT and LOGOFF
+                    // before throwing, as a one-shot that succeeds does.
+                    return error
+                }
             }
-            try failures.throwIfNeeded()
+            if let deferredError {
+                throw deferredError
+            }
         }
     }
 
-    private static func uploadDirectoryRecursive(
+    static func uploadDirectoryRecursive(
         client: SMBClientSession,
         path: String,
         localDirectory: URL,

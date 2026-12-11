@@ -47,6 +47,8 @@
 - **再帰の 1 entry ごとの判定の順 (名前の検査・exclude・reparse の skip・include・skipExisting) が download・upload・copy の 3 つで違う**。判定を返す関数 1 つにする (前は「126 で再帰を session の層へ移すとき」を条件にしていたが、126 は本体を移さずに閉じたので、条件は「この 3 つの判定のどれかを次に変えるとき」に替えた。2026-12-12)。exclude に当たる reparse point を skip として報告するかを先に決める
   - 126 は 2026-12-11 に done。再帰の本体は `SMBClientAPI.swift` に残したまま (session の公開 API から呼ぶ形) で閉じたので、この判定の順はまだ 3 つに分かれている (継続)
 - **`\\server\share[\path]` の分解が 4 か所、UNC の組み立てが 2 か所**。134 で DFS の解決を切り出すときに寄せる
+  → 2026-12-12 (codex のレビュー): 分解は `dfsShare`・`dfsRelativePath`・`SMBDfsReferralTarget.parse`・`treeConnectPath`。組み立ては root (`\\host\share`) を作るのが 2 か所 (`SMBClient` の tree connect・`treeConnectPath` の作り直し)、
+  DFS の resolver が referral の address に suffix を足すのを含めると 3 か所。134 は done (DFS の解決を `SMBDfsResolver` へ切り出した) で、この項は扱わなかった。今から着手できる (root だけ寄せるか、suffix の連結も含めるかを先に決める)
 - **リモートの親ディレクトリを順に作って `nameCollision` を無視する処理が、CLI とライブラリにある** (監査の時点の記述)。5 行の loop で、寄せても複雑性は下がらないという評価もあった。125 で session の層に同じ操作を置くなら、CLI の側は消える
   → 2026-12-12 の今: CLI の 2 か所 (`mput`・`put --create-dirs`) は `RemoteParentDirectoryMaker` を共有し、`nameCollision` の後に stat して directory でなければ止める (203)。
   ライブラリは扱いが分かれる: `createDirectoryIfNeeded` は衝突を無条件に「既にある」と読み、`copyDirectory` は `overwrite` か `skipExisting` のときだけ読む。125 は未完で、session の層の共通の操作はまだ無い
@@ -58,9 +60,11 @@
 - **CLI の text の出力と JSON の出力が、同じ値の書式を別々に持つ** (`formatDate` と `dateString`・`formatHex` と `hex`・変更の種別の語)。
   → 2026-12-12: 再提起の条件を満たす入力があった (codex のレビュー)。変更通知の rename の種別が、text (`SMBCLI.swift`) では `renamed-old` / `renamed-new`、`--json` (`SMBCLIOutput.swift`) では `renamedOldName` / `renamedNewName` と出る。
   JSON の値は `SMBCLIOutputTests` が固定する契約なので、揃えるなら text の側を変える。揃えるか、出力ごとの表記として残して文書に書くかは判断が要る (未決)。日付と hex は食い違っていない (同じ ISO8601 の options と同じ format)。
-  130 は done で、型を `SMBee` に残し、`docs/api-stability.md` に互換を「保証しない」と書いた。置き場は決まったので、表記の差はこの issue で独立に決められる。
-  「JSON の値はテストが固定する」は今の期待値の話で、公開の互換の約束ではない (130 の決定)
-- **FILETIME の変換が 2 か所で、`NTLM.currentNTTime` は範囲の検査を持たない**。NTLM の側は今の時刻を変えるだけで、範囲の外にならない。throws にする副作用に見合わない。再提起の条件: NTLM が今の時刻以外を変換するようになったとき
+  130 は done で、Swift の型 (`SMBCLIOutput` など) を `SMBee` に残し、その型の安定を `docs/api-stability.md` で「保証しない」と書いた。置き場は決まったので、表記の差はこの issue で独立に決められる。
+  JSON と NDJSON の出力は別で、`docs/smbcli-json.md` が 0.x の CLI の契約と定める (既にある key は消さない・名前を変えない)。テストはその契約を守る検査の 1 つ。
+  揃えるなら JSON を保って text の側を変える。残すなら表記の差を文書に書く (2026-12-12 に直した。前の直しで「公開の互換の約束ではない」と書いたのは誤り)
+- **FILETIME の変換が 2 か所で、`NTLM.currentNTTime` は範囲の検査を持たない**。NTLM の側は今の時刻を変えるだけで、範囲の外にならない。throws にする副作用に見合わない。再提起の条件: NTLM が今の時刻以外を変換するようになったとき。
+  2026-12-12 (codex のレビュー): ホストの時計が 1601 年より前を指すと、負の値を `UInt64` にして落ちる。macOS と Linux の時計がそこまで戻るとは考えにくいので、範囲の検査は足さない (未確認。時計をそこまで戻せる環境が示されたら再提起する)
 - **SID の文字列の規則が encode と decode で違う** (authority が 2^32 以上の SID を読んで書き戻すと失敗する)。実際の Windows・Samba でその authority が出るかは未確認で、公開の値型を作るのは今の頻度に対して大きい。再提起の条件: 2^32 以上の authority を返すサーバの実例
 
 ## 評価が割れた点

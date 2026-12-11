@@ -6,9 +6,9 @@
 ## 概要
 
 2026-12-05 の polymorphism 監査 (audit skill → forge Minimum+。3 体の調査 + 相互の反証 + 統合) の全数勘定を記録する。
-統合の結果は high 0・medium 1・low 10・除外 1・評価の対立 3。今すぐ直す不具合は無く、どれも「次にその箇所を触るときに行う」扱いにした。個別の issue は起こしていない。
+統合の結果は high 0・medium 1・low 10・除外 1・評価の対立 3。今すぐ直す不具合は無く、構造を変える候補は「次にその箇所を触るときに行う」扱いにした。例外は待たずにできる 2 件 (low-3 の写しの削除と low-10 のテストの追加) で、どちらも後に済んだ (下の各項)。個別の issue は起こしていない。
 監査は 123〜146 を読んだ上で回した。エラーの分類は 139、転送の停止の優先度と変更通知の語は 146、署名のラベルと completionTarget は 121 と重なるので、出し直していない。
-→ 2026-12-12 (codex のレビュー): 本文で重なりを確かめられるのは、139 のエラーの分類・146 の転送の停止の優先度・121 の候補 5 (`logNegotiatePerf` の署名の accessor) だけ。`completionTarget` は 121・146 の本文に無く、146 の変更通知の項は offset と名前の decode の話で、語の扱いではない。
+→ 2026-12-12 (codex のレビュー): 本文で重なりを確かめられるのは、139 のエラーの分類・146 の転送の停止の優先度・121 の候補 1 (`logNegotiatePerf` の署名の accessor) だけ。`completionTarget` は 121・146 の本文に無く、146 の変更通知の項は offset と名前の decode の話で、語の扱いではない。
 
 この issue は low の記録なので、opus の反証レビューは通していない (issue 運用の規約の「low は自己レビュー」)。main が grep で確かめた事実は、項ごとに書いた。
 
@@ -51,7 +51,7 @@
 
 - 所在: `SMBSessionCrypto.swift` の `signingCMACContext` まわり (監査の指摘。main は未確認)。`AESCMAC.Context` は `canImport(CryptoExtras) && !canImport(CommonCrypto)` のときだけある
 - 寄せるなら「Context の無い backend では sign の速い経路が無いこと」を `AESCMAC.swift` の側に閉じるだけにする
-- **着手する条件**: 121 で `SMBSessionSecurityContext` を触るとき (監査 (2026-12-05) より後の変更のこと。型と署名の処理を移した d91ca6e・da7dc48 は 12-04 で、監査はその後のコードを見た)。hot path なので Performance の gate と smoke が要る
+- **着手する条件**: どの issue でも、`SMBSessionSecurityContext` の署名の鍵・algorithm・CMAC の Context の持ち方を変えるとき (監査 (2026-12-05) より後の変更のこと。型と署名の処理を移した d91ca6e・da7dc48 は 12-04 で、監査はその後のコードを見た。2026-12-12 に「121 で型を触るとき」から改めた。監査の後の e48ec33 (186) は setter の名前を `…ForTesting` に変えただけで、持ち方は変えていないので、この条件は来ていない)。hot path なので Performance の gate と smoke が要る
 
 ## 外した候補 (再提起するなら、ここに書いた条件を満たすこと)
 

@@ -158,6 +158,31 @@ final class SMBIoctlCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertNil(expired)
     }
 
+    /// A server's TTL is capped: the process-wide cache must not keep a referral, and the host it names, for days (issue 131 L8).
+    func testDfsReferralCacheCapsTheServersTTL() async throws {
+        let clock = ReferralCacheClock()
+        let cache = SMBDfsReferralCache(maximumTTL: 1800, now: { clock.now })
+        let key = SMBDfsReferralCache.Key(
+            host: "server", port: 445, path: "\\\\server\\dfsroot\\link",
+            credential: SMBCredential(username: "user", password: "pass"), securityPolicy: SMBSecurityPolicy()
+        )
+        let referral = SMBDfsReferralResult(pathConsumed: 0, headerFlags: 0, referrals: [])
+
+        await cache.put(referral, for: key, ttl: UInt32.max)
+        clock.advance(1799)
+        let beforeCap = await cache.get(key)
+        XCTAssertNotNil(beforeCap)
+        clock.advance(2)
+        let afterCap = await cache.get(key)
+        XCTAssertNil(afterCap)
+
+        // A TTL under the cap is kept as the server gave it.
+        await cache.put(referral, for: key, ttl: 10)
+        clock.advance(11)
+        let afterShortTTL = await cache.get(key)
+        XCTAssertNil(afterShortTTL)
+    }
+
     func testDfsReferralCacheKeySeparatesCredentialIdentities() throws {
         let path = "\\\\server\\dfsroot\\link"
         let passwordCredential = SMBCredential(username: "user", password: "pass", domain: "DOMAIN")
@@ -402,5 +427,22 @@ final class SMBIoctlCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         bytes.append(contentsOf: NTLM.utf16le(value))
         bytes.append(0)
         bytes.append(0)
+    }
+}
+
+private final class ReferralCacheClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current = Date(timeIntervalSince1970: 1_000_000)
+
+    var now: Date {
+        lock.lock()
+        defer { lock.unlock() }
+        return current
+    }
+
+    func advance(_ seconds: TimeInterval) {
+        lock.lock()
+        current = current.addingTimeInterval(seconds)
+        lock.unlock()
     }
 }

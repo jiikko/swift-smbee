@@ -424,6 +424,10 @@ public enum SMBClient {
     /// Resolve `path` through DFS referrals and connect using the same credential.
     /// The returned relative path must be used with the returned session for the
     /// original DFS suffix (for example, `link\\file`).
+    /// Each referral after the first is asked of the server the previous referral names, and the final connection goes to
+    /// the server the last one names, all with `credential`: a server you do not trust can name a host of its choosing
+    /// and receive your authentication there. Use ``resolveDFS(host:port:credential:path:timeout:maxHops:makeTransport:)``
+    /// to see the target before connecting. Referrals are cached in the process for their `TimeToLive`, at most 30 minutes.
     /// The first referral is asked of `host`, and so is the connection when `path` is not in a DFS namespace; later
     /// referrals and the final connection go to the server each referral names.
     /// Samba answers `STATUS_NOT_FOUND`, which reads as not DFS, when the server named in `path` is not one it takes
@@ -2860,17 +2864,32 @@ actor SMBDfsReferralCache {
         let expiresAt: Date
     }
 
+    /// The server chooses the TTL (MS-DFSC 2.2.5.x `TimeToLive`, up to 2^32-1 seconds), and the cache is shared by the whole
+    /// process. A server that answers with a huge TTL would otherwise keep its referral, and the target it names, for every
+    /// later lookup with the same key until the process exits (issue 131 L8, issue 169). Half an hour is the TTL Windows
+    /// gives a link by default; lower the cap if a referral must be re-read sooner.
+    static let defaultMaximumTTL: TimeInterval = 30 * 60
+
     private let maximumEntries: Int
+    private let maximumTTL: TimeInterval
+    private let now: @Sendable () -> Date
     private var entries: [Key: Entry] = [:]
 
-    init(maximumEntries: Int = 256) {
+    init(
+        maximumEntries: Int = 256,
+        maximumTTL: TimeInterval = SMBDfsReferralCache.defaultMaximumTTL,
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
         precondition(maximumEntries > 0)
+        precondition(maximumTTL > 0)
         self.maximumEntries = maximumEntries
+        self.maximumTTL = maximumTTL
+        self.now = now
     }
 
     func get(_ key: Key) -> SMBDfsReferralResult? {
         guard let entry = entries[key] else { return nil }
-        guard entry.expiresAt > Date() else {
+        guard entry.expiresAt > now() else {
             entries.removeValue(forKey: key)
             return nil
         }
@@ -2878,13 +2897,13 @@ actor SMBDfsReferralCache {
     }
 
     func put(_ referral: SMBDfsReferralResult, for key: Key, ttl: UInt32) {
-        let now = Date()
+        let now = now()
         entries = entries.filter { $0.value.expiresAt > now }
         if entries[key] == nil, entries.count >= maximumEntries,
            let evictionKey = entries.min(by: { $0.value.expiresAt < $1.value.expiresAt })?.key {
             entries.removeValue(forKey: evictionKey)
         }
-        entries[key] = Entry(referral: referral, expiresAt: Date().addingTimeInterval(TimeInterval(ttl)))
+        entries[key] = Entry(referral: referral, expiresAt: now.addingTimeInterval(min(TimeInterval(ttl), maximumTTL)))
     }
 
     var count: Int { entries.count }

@@ -67,7 +67,17 @@ main が確かめた範囲を各行に書く。
     そこへ NTLMv2 の応答が送られる。1 hop 目は 180 で `host` 引数へ問い合わせるようになったので、残るのは 2 hop 目からの向き先。
     DocC に「referral 先へ同じ資格情報で接続する」と書き、TTL に上限を付ける。向き先の allowlist・承認の callback は利用者が選ぶ API に留める。
     外した候補: 別のホストへの referral でその hop の暗号化を必須にする (暗号化を使わない正規の DFS の構成を壊す。再提起するなら、暗号化の無い referral 先で実害が出た例を添える)
+  - → 2026-12-11 に、169 の記録 1 のうち TTL の上限と doc を入れた。`SMBDfsReferralCache` は server の TTL を 30 分 (`defaultMaximumTTL`。Windows が link に付ける TTL) で切る。
+    時刻は init で差し替えられる (`now:`)。`SMBIoctlCodecTests.testDfsReferralCacheCapsTheServersTTL` で固定し、上限の `min` を外す変異で red (30 分を過ぎても cache が当たった)。
+    `connectFollowingDFS` の doc comment に、2 つ目以降の referral と最後の接続が referral の名指す server へ同じ `credential` で行くこと、接続前に向き先を見るなら `resolveDFS` を使うこと、cache は最長 30 分を書いた。
+    残り: リセットと注入の口 (process 全体の static のまま)・鍵に transport を含まない・同じ user 名で誤った password の呼び出しにも cache が当たる・向き先の allowlist と承認の callback。
+    どれも公開の API を足す変更で、需要 (cache を消したい・向き先を絞りたい利用者) が出てから扱う
 - 記録だけ **L9 `Duration?` が「上限なし (明示)」と「指定なし」を同じ値で表す**。124 の修正 (生成を 1 つの関数に寄せる) で足りるかを、124 の後に見る
+  → 2026-12-11 に見た。124 の後は足りている。公開の入口 (`SMBee.connect`・`SMBClient.connect`・one-shot・`dfsReferral`) は `requestTimeout: Duration? = SMBClient.defaultRequestTimeout` で、
+  引数を省くと 60 秒、`nil` は利用者が書いたときだけの「上限なし」になる (DocC の SessionsAndTrees と `SMBee.connect` の doc comment がそう書く)。
+  `nil` が「指定なし」の意味で残るのは internal の `SMBSession.init` (省くと `nil`) だけで、本番の生成は引数に既定の無い `SMBClient.makeSession` に寄せてあり、
+  SwiftLint の `no_direct_smb_session_init` が Sources の中の直接の生成を止める。型を分ける (`enum { unbounded, bounded(Duration) }`) のは公開の API を変えるので採らない。
+  再提起するなら、公開の入口か本番の生成で `nil` が省いた意味で渡る経路を示すこと
 
 ## 保留 (発見として残すが、今は直さない)
 

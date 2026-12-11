@@ -46,6 +46,7 @@ MS-SMB2 の条文はどの体も照合していない。
    利用者が選ぶ API に留める。条件: 131 の L8 (cache の鍵・リセットの口) か [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md) に着手するとき
    → 134 (2026-12-10) は解決を `SMBDfsResolver` に切り出しただけで、referral 先へ同じ資格情報で接続することも TTL の上限も変えていない (継続)。
      1 hop 目は `host` 引数へ問い合わせるようになった (180) ので、資格情報が UNC の server 名へ送られることは無くなった
+   → 131 の L8 (2026-12-11) で TTL の上限 (30 分) と doc comment (`connectFollowingDFS`) を入れた。向き先の allowlist・承認の callback は 131 に残した (継続)。
 2. **`--nt-hash` の値と URL の中の password が argv に載る** (`AuthOptions` / `makeCredential`、`SMBURLParser`)。`ps` や shell の履歴から読める。
    `--nt-hash` の help と README に書き、`SMB_NT_HASH` か stdin を勧める。`--nt-hash-stdin` を足すか・URL の password を受けたときに stderr へ
    警告を出すかは判断が要る。URL の password を断る変更は [161](161-bug-smbcli-shares-drops-url-password.md) の方向とぶつかるので採らない。

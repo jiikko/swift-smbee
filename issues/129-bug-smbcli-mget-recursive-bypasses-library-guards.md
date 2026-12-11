@@ -90,8 +90,12 @@ include / exclude の照合も別の実装で、`smbcli get -r` (`SMBee.download
     `mget -r` の skip は何も表示しない。README・docs/coverage.md は「再帰の download は reparse を飛ばす」とだけ書き、mget には触れていない。照合を 1 つにするときに揃える
   - 対応方針 4: 呼び出し元の無い endpoint 版の `appendRemoteRecursiveBatchGlobEntries` と `remoteDirectoryEntries(endpoint:)` を消した (compiler が通ることで呼び出し元が無いと確かめた)
 - [x] `watch --reconnect` も `--operation-timeout` で終わる (2026-12-11): `Watch.run` の 2 つの枝を両方 `transport.withOperationDeadline` の中に入れた
-  (前は `--reconnect` の枝だけが期限を通らず、`TransportOptions.validate()` も効かなかった)。テスト `SMBCLIWatchTests` (loopback のサーバ。CHANGE_NOTIFY に答えず、
+  (前は `--reconnect` の枝だけが期限を通らなかった。`TransportOptions.validate()` は ArgumentParser の `OptionGroup` が parse の時点で呼ぶので、前から効いていた。
+  55e5e7f の commit message の「validate() も効かなかった」は誤り)。テスト `SMBCLIWatchTests` (loopback のサーバ。CHANGE_NOTIFY に答えず、
   CANCEL に STATUS_CANCELLED で答える): `--reconnect` の有無の両方で、期限が切れると `SMBTransportError.timedOut` で終わる。
   変異: 前の `Watch.run` に戻す → `--reconnect` のテストが 30 秒の安全網で赤 (付けない方は緑のまま)
+  - 反証レビュー (opus、2026-12-11): 製品のコードは壊せなかった (`--operation-timeout` 無しは前と同じ・期限で cancel されても session を close する・再接続の backoff も cancel で抜ける・exit 5)。
+    直した: テストの待ちに 10 秒の打ち切りがあり、負荷で CREATE まで 10 秒を超えると CHANGE_NOTIFY の assert が赤になりうる → 打ち切りを外し、外側の 30 秒の安全網に任せた。
+    記録: 偽のサーバは STATUS_PENDING を返さないので、非同期の CANCEL (AsyncId 付き) の経路はこのテストで通らない (Samba は PENDING を返す)。期限が切れる仕組みはこの経路に依らない
 - 247 から継続 (2026-12-07): 2 つの glob の照合 (`globMatches`・`smbGlobMatches`。どちらも `fnmatch(pattern, name, 0)`) を 1 つに寄せるときに、大小と NFC / NFD の扱いを決めて文書に書く。非 ASCII の名前の表のテストを先に書く。`FNM_CASEFOLD` を足すだけでは、OS の差と正規化の差が残る。
 - 137 から継続 (2026-12-09): ローカルへ書く側の衝突は、`mget -r` とライブラリの `get -r` の両方にある。APFS では NFC と NFD・大小だけが違う 2 つのリモート名が同じファイルに写り、`--no-overwrite` を通り抜けうる。macOS の `:` も同じ問題を起こしうる (どれも未確認)。保存先の途中のパスにある symlink も辿る (`out/child -> /elsewhere` なら `/elsewhere/nested.txt` に書く)。2 つの経路を 1 つに寄せるときに、扱いを一緒に決める。`--progress` の行は `\` 区切りの相対パスのまま出る (表示の問題だけ)

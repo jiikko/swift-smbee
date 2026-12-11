@@ -59,7 +59,8 @@ final class SMBCLIWatchTests: SMBeeTestCase, SMBeeTestHelpers {
             "smb://127.0.0.1:\(server.port)/share/dir", "--anonymous", "--operation-timeout", "60"
         ] + extraArguments)
         let sleeper: @Sendable (Duration) async throws -> Void = { _ in
-            for _ in 0..<1000 where !sawChangeNotify.value {
+            // No bound of its own: the 30 s awaitWithTimeout around the watch is the hang guard.
+            while !sawChangeNotify.value {
                 try await Task.sleep(for: .milliseconds(10)) // sleep-ok: poll tick of the condition above
             }
         }

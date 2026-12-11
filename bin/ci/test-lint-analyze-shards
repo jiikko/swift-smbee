@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# bin/ci/analyzer-rules の matrix と bin/ci/lint-analyze の --shard の自己テスト (issue 235)。build も analyze もしない
+# (lint-analyze --list-files は analyze するファイルを出して終える)。CI の job analyzer-rules が matrix を作る前に回す。
+# 何を確かめるか: matrix が analyzer_rules の全部の規則を、shards_of の数の組で出すこと / 組のファイルの和が全部の
+# ファイルと一致し、重ならないこと / 分けてはいけない規則・範囲の外の組・数字でない組を断ること。
+set -euo pipefail
+unset CDPATH
+cd "$(dirname "$0")/../.."
+
+failures=0
+checks=0
+check() {
+  checks=$((checks + 1))
+  if [ "$2" = "$3" ]; then
+    echo "ok: $1"
+  else
+    echo "FAIL: $1: expected [$3], got [$2]" >&2
+    failures=$((failures + 1))
+  fi
+}
+rejects() {
+  local name="$1"; shift
+  local rc=0
+  bin/ci/lint-analyze "$@" --list-files > /dev/null 2>&1 || rc=$?
+  checks=$((checks + 1))
+  if [ "$rc" -ne 0 ]; then
+    echo "ok: rejects $name (rc=$rc)"
+  else
+    echo "FAIL: accepted $name: lint-analyze $*" >&2
+    failures=$((failures + 1))
+  fi
+}
+
+# matrix: 規則ごとに 1..N の組を並べる。
+matrix=$(bin/ci/analyzer-rules --matrix)
+expected=""
+while IFS= read -r rule; do
+  count=$(bin/ci/analyzer-rules --shards "$rule")
+  for ((k = 1; k <= count; k++)); do expected="$expected$rule $k/$count;"; done
+done < <(bin/ci/analyzer-rules)
+actual=$(printf '%s' "$matrix" | python3 -c '
+import json, sys
+print("".join(e["rule"] + " " + e["shard"] + ";" for e in json.load(sys.stdin)["include"]))')
+check "matrix lists every analyzer rule and shard" "$actual" "$expected"
+check "unused_declaration is not split" "$(bin/ci/analyzer-rules --shards unused_declaration)" "1"
+
+# 組の和: 規則ごとに、全部の組のファイルを合わせると、分けないときの一覧と一致し、重ならない。
+all=$(bin/ci/lint-analyze --list-files | LC_ALL=C sort)
+check "the whole list is not empty" "$([ -n "$all" ] && echo yes)" "yes"
+check "the whole list holds absolute paths" "$(printf '%s\n' "$all" | grep -cv '^/' || true)" "0"
+while IFS= read -r rule; do
+  count=$(bin/ci/analyzer-rules --shards "$rule")
+  union=""
+  for ((k = 1; k <= count; k++)); do
+    part=$(bin/ci/lint-analyze --only-rule "$rule" --shard "$k/$count" --list-files)
+    check "$rule $k/$count is not empty" "$([ -n "$part" ] && echo yes)" "yes"
+    union="$union$part"$'\n'
+  done
+  check "$rule: shards cover every file once" "$(printf '%s' "$union" | LC_ALL=C sort)" "$all"
+done < <(bin/ci/analyzer-rules)
+
+# 断る形。
+rejects "splitting unused_declaration" --only-rule unused_declaration --shard 1/2
+rejects "a shard count other than shards_of" --only-rule unused_import --shard 1/3
+rejects "a shard without --only-rule" --shard 1/2
+rejects "K above N" --only-rule unused_import --shard 3/2
+rejects "K of zero" --only-rule unused_import --shard 0/2
+rejects "full-width digits" --only-rule unused_import --shard "１/2"
+rejects "a shard that is not K/N" --only-rule unused_import --shard 2
+rejects "--shard without a value" --only-rule unused_import --shard
+rejects "an unknown rule" --only-rule unused_imports
+
+# 設定に規則を足すと、分けない組で matrix に出る。
+config=$(mktemp)
+trap 'rm -f "$config"' EXIT
+awk '{ print } /^  - unused_import$/ { print "  - capture_variable" }' .swiftlint.yml > "$config"
+check "a new analyzer rule joins the matrix unsplit" \
+  "$(SMBEE_SWIFTLINT_CONFIG="$config" bin/ci/analyzer-rules --matrix | grep -o '"capture_variable","shard":"[^"]*"')" \
+  '"capture_variable","shard":"1/1"'
+
+echo "test-lint-analyze-shards: $checks checks, $failures failed"
+[ "$failures" -eq 0 ]

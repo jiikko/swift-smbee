@@ -1,14 +1,24 @@
 #!/usr/bin/env bash
 # .swiftlint.yml の analyzer_rules の一覧を出す。CI の swiftlint-analyze の matrix を作る (issue 235)。
-#   bin/ci/analyzer-rules          1 行に 1 つ
-#   bin/ci/analyzer-rules --json   JSON の配列 (GitHub Actions の fromJSON に渡す)
+#   bin/ci/analyzer-rules                1 行に 1 つ
+#   bin/ci/analyzer-rules --matrix       GitHub Actions の matrix の JSON ({"include":[{"rule":…,"shard":"K/N"}, …]})
+#   bin/ci/analyzer-rules --shards RULE  その規則を何組のファイルに分けて回すか (一覧に無い規則なら rc=1)
 # SMBEE_SWIFTLINT_CONFIG で読む設定のファイルを替えられる (検査の確かめ用)。
 # 一覧が空なら rc=1 (matrix が空になると analyze が 1 本も走らないまま緑になる)。
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+mode="list"
 case "${1:-}" in
-  -h|--help) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-  ""|--json) ;;
+  -h|--help) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  "") ;;
+  --matrix) mode="matrix" ;;
+  --shards)
+    mode="shards"
+    if [ $# -ne 2 ]; then
+      echo "analyzer-rules: --shards takes one rule name (see --help)" >&2
+      exit 2
+    fi
+    ;;
   *) echo "analyzer-rules: unknown argument: $1 (see --help)" >&2; exit 2 ;;
 esac
 rules=$(awk '
@@ -20,8 +30,37 @@ if [ -z "$rules" ]; then
   echo "analyzer-rules: no analyzer_rules in .swiftlint.yml" >&2
   exit 1
 fi
-if [ "${1:-}" = "--json" ]; then
-  printf '%s\n' "$rules" | awk 'BEGIN { printf "[" } { printf "%s\"%s\"", (NR > 1 ? "," : ""), $0 } END { print "]" }'
-else
-  printf '%s\n' "$rules"
-fi
+
+# 2 組以上に分けてよいのは、ファイルごとに判定する規則だけ。unused_declaration は全部のファイルからの参照を集めて判定するので、
+# 分けると別の組だけが使う宣言を未使用と報告する。unused_import は 1 ファイルの中の参照だけで判定する (2026-12-12 に手元で
+# 確かめた: 製品の 61 ファイルを 2 組に分けた違反の和が、全部を 1 回で回した違反と一致した。1 ファイルだけを渡しても検出した)。
+# 組の数を増やすと、macOS の job が組の数だけ増え、どの job もクリーン build (CI で約 4 分) を繰り返す。
+shards_of() {
+  case "$1" in
+    unused_import) echo 2 ;;
+    *) echo 1 ;;
+  esac
+}
+
+case "$mode" in
+  list)
+    printf '%s\n' "$rules"
+    ;;
+  shards)
+    if ! printf '%s\n' "$rules" | grep -qxF -- "$2"; then
+      echo "analyzer-rules: $2 is not in analyzer_rules of .swiftlint.yml" >&2
+      exit 1
+    fi
+    shards_of "$2"
+    ;;
+  matrix)
+    entries=""
+    while IFS= read -r rule; do
+      count=$(shards_of "$rule")
+      for ((k = 1; k <= count; k++)); do
+        entries="${entries:+$entries,}{\"rule\":\"$rule\",\"shard\":\"$k/$count\"}"
+      done
+    done <<< "$rules"
+    echo "{\"include\":[$entries]}"
+    ;;
+esac

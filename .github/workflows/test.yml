@@ -43,24 +43,26 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      rules: ${{ steps.rules.outputs.rules }}
+      matrix: ${{ steps.rules.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7
+      - name: Check how lint-analyze splits the files
+        run: bin/ci/test-lint-analyze-shards
       - id: rules
-        run: echo "rules=$(bin/ci/analyzer-rules --json)" >> "$GITHUB_OUTPUT"
+        run: echo "matrix=$(bin/ci/analyzer-rules --matrix)" >> "$GITHUB_OUTPUT"
 
   swiftlint-analyze:
-    name: SwiftLint analyzer rule ${{ matrix.rule }}
+    name: SwiftLint analyzer rule ${{ matrix.rule }} ${{ matrix.shard }}
     needs: analyzer-rules
     runs-on: macos-26
     timeout-minutes: 30
-    # 規則ごとに job を分けて並べる。1 つの job で両方を回すと 23〜29 分かかり、上限の 30 分に近かった (issue 235。
-    # 手元の測定で所要の約 4 分の 3 は unused_import)。target やファイルで分けない: unused_declaration は全部の
-    # ファイルからの参照を見るので、分けると偽の違反と偽の緑が出る。どちらの job も全部の target を build して見る。
+    # 規則ごとに job を分けて並べ、unused_import はさらにファイルを 2 組に分ける。1 つの job で両方を回すと 23〜29 分、
+    # 規則で分けても unused_import は 20〜28 分かかり、上限の 30 分に近かった (issue 235)。unused_declaration は全部の
+    # ファイルからの参照を見るので分けない (分けると偽の違反と偽の緑が出る)。分けてよい規則と組の数は
+    # bin/ci/analyzer-rules の shards_of が決める。どの job も全部の target を build する。
     strategy:
       fail-fast: false
-      matrix:
-        rule: ${{ fromJSON(needs.analyzer-rules.outputs.rules) }}
+      matrix: ${{ fromJSON(needs.analyzer-rules.outputs.matrix) }}
     steps:
       - name: Note the start time
         run: echo "ANALYZE_STARTED=$(date +%s)" >> "$GITHUB_ENV"
@@ -71,16 +73,17 @@ jobs:
         # analyzer rules は上の `lint` (build tool plugin と同じ経路) では評価されない。
         # bin/ci/lint-analyze がクリーン build のコンパイラログを作って analyze --strict を回す
         # (issues/083)。
-        run: bin/ci/lint-analyze --only-rule "${{ matrix.rule }}"
+        run: bin/ci/lint-analyze --only-rule "${{ matrix.rule }}" --shard "${{ matrix.shard }}"
       - name: Write the job duration to the summary
         # 所要の伸びを毎 run で見えるようにする (issue 235)。閾値の warning は、分布を見てから決める。
         # 測るのは最初の step から (runner の割り当てと checkout の前は入らない)。
         if: always()
         env:
           RULE: ${{ matrix.rule }}
+          SHARD: ${{ matrix.shard }}
         run: |
           seconds=$(( $(date +%s) - ANALYZE_STARTED ))
-          echo "swiftlint-analyze ${RULE}: $((seconds / 60))m $((seconds % 60))s (from the first step)" >> "$GITHUB_STEP_SUMMARY"
+          echo "swiftlint-analyze ${RULE} ${SHARD}: $((seconds / 60))m $((seconds % 60))s (from the first step)" >> "$GITHUB_STEP_SUMMARY"
 
   build-test:
     # public repo なので macOS runner は無料 (.claude/rules gha-runner)。

@@ -102,5 +102,16 @@
     | path | `standardizedFileURL` で正規化 | 渡された URL のまま |
   - 一致のテストの置き場: `Tests/SMBeeTests/SMBEntryLayerParityTests.swift`。次の操作を寄せるときは、ここに行を足してから寄せる
 - [ ] 204 から移した (2026-12-09): one-shot の download と `smbcli cat` は `onChunk` の中でローカルへ同期に書く。入口を寄せるときに `SMBLocalFileIO.run` (upload の source・download の sink・再開の照合が使う) へ載せる
-- [ ] 206 の記録 3 から移した (2026-12-10): one-shot の `download(resume: true)` は、先頭の比較 (one-shot の `read`) と本体 (`withReadStreamCore`) で接続を 2 本使う (`SMBClientAPI.swift` の `downloadCore`。`SMBOperationDeadlineTests` が transport 2 本の並びで固定している)。
+- [x] 206 の記録 3 から移した (2026-12-10): one-shot の `download(resume: true)` は、先頭の比較 (one-shot の `read`) と本体 (`withReadStreamCore`) で接続を 2 本使う (`SMBClientAPI.swift` の `downloadCore`。`SMBOperationDeadlineTests` が transport 2 本の並びで固定している)。
   意図を書いたコメントは無く、performance 監査の 1 体は直す候補、別の 1 体はテストの口 (`SMBDownloadTestSeams.beforeResumeAppendConnection`) から意図した形と読んだ。入口を寄せるときに、1 本にするか、2 本のままにして理由をコードに書くかを決める
+  - 2026-12-11: 1 本にした。`downloadCore` の resume は 1 回の `withSession` (retry は `.onConnectionLossBeforeDelivery`。追記が何も書かないうちに接続が切れたら、比較からやり直す) の中で、
+    先頭の比較 (`requireResumePrefixMatches`。`SMBSession.readFile`) と追記 (`SMBSession.streamFile`) を続けて行う。2 本にする理由は見つからなかった (同じファイルを読む 2 つの操作で、
+    間に接続を切る必要が無い)。テストの口は `beforeResumeAppendConnection` から `beforeResumeAppend` に改名した
+  - テスト: `SMBOperationDeadlineTests` の resume の 3 本と `SMBDownloadTests.testDownloadResumeAppendsFromExistingLocalSize` を、1 本の接続の台本と `makeCount == 1` に書き直した。
+    追記の前に別の接続で `read` する変異 (前の形と同じく接続を 2 本使う) で、台本の尽きた transport の factory を test process が呼んで落ちる (`SMBDownloadTests` の 1 本だけでも落ちる)
+  - 所要は未実測: 減るのは接続 1 本の確立 (NEGOTIATE から TREE_CONNECT) と切断。性能の CI は resume を測らない。trigger: resume の所要を測る benchmark を足すとき
+  - 反証レビュー (opus) で直したもの: 先頭が一致しないときのテストが無かった (前から) → `testDownloadResumeRefusesALocalFileWhoseStartDiffers` を足した。一致しないとき接続をいきなり閉じるようになっていた
+    (HEAD は先頭の読みの接続を TREE_DISCONNECT と LOGOFF で閉じてから投げた) → 比較の結果を `withSession` の外へ返して、閉じてから投げる形にした。
+    変異: 比較を無視する → 追記が台本の外を読んで test process が落ちる / 一致しないエラーを `withSession` の中で投げる → 新しいテストの LOGOFF の assert が赤
+  - 反証レビューの P3 で直していないもの (記録): 再試行は 1 回の `withSession` で 1 回だけになった (HEAD は先頭の読みと追記がそれぞれ 1 回ずつ再試行できた。先頭の読みで切れ、追記が何も渡す前にも切れると、今は
+    `connectionLost(operation: "READ")`)。書き込みのハンドルを接続の前に開くので、読み取り専用のローカルファイルは、比べる前に権限のエラーになる (中身は変わらない)

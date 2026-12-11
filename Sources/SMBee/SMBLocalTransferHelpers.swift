@@ -15,7 +15,7 @@ enum SMBDownloadTestSeams {
     /// Lets deterministic tests hold after prefix equality has been computed and before it is acted on.
     @TaskLocal static var afterResumePrefixComparison: (@Sendable () async throws -> Void)?
     /// Marks the point at which a validated resume is about to start its append stream.
-    @TaskLocal static var beforeResumeAppendConnection: (@Sendable () async throws -> Void)?
+    @TaskLocal static var beforeResumeAppend: (@Sendable () async throws -> Void)?
     /// Lets deterministic tests exercise cancellation immediately before destination installation.
     @TaskLocal static var beforeDestinationInstall: (@Sendable () async throws -> Void)?
     /// Lets deterministic tests cancel a download after `SMBDownloadTemporaryFileRemoval.beginInstall()`.

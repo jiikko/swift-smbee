@@ -558,18 +558,14 @@ final class SMBOperationDeadlineTests: SMBeeTestCase {
         downloadGate.reset()
     }
 
-    func testResumeDownloadCoversPrefixComparisonAndUsesTwoOneShotConnections() async throws {
+    func testResumeDownloadCoversPrefixComparisonAndUsesOneConnection() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-resume-deadline-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let successfulDestination = directory.appendingPathComponent("complete.bin")
         try Data("hello ".utf8).write(to: successfulDestination)
-        let successfulTransports = try [
-            makeResumeTransport(readBytes: Array("hello ".utf8)),
-            makeResumeTransport(readBytes: Array("world".utf8))
-        ]
-        let successfulFactory = SMBDeadlineTransportSequence(successfulTransports)
+        let successfulFactory = SMBDeadlineTransportSequence([try makeOneConnectionResumeTransport(prefix: Array("hello ".utf8), appended: Array("world".utf8))])
         let successfulClock = SMBDeadlineManualSleeper()
         let successfulGate = SMBDeadlineAsyncGate()
         let successfulOperation = Task {
@@ -614,7 +610,7 @@ final class SMBOperationDeadlineTests: SMBeeTestCase {
             throw error
         }
         XCTAssertEqual(try Data(contentsOf: successfulDestination), Data("hello world".utf8))
-        XCTAssertEqual(successfulFactory.makeCount, 2, "resume prefix validation and append use separate one-shot sessions")
+        XCTAssertEqual(successfulFactory.makeCount, 1, "resume prefix validation and append share one connection")
         successfulClock.reset()
         successfulGate.reset()
 
@@ -628,9 +624,8 @@ final class SMBOperationDeadlineTests: SMBeeTestCase {
     ) async throws {
         let destination = directory.appendingPathComponent("resume-\(phase.rawValue).bin")
         try Data("hello ".utf8).write(to: destination)
-        let prefixTransport = try makeResumeTransport(readBytes: Array("hello ".utf8))
-        let unusedAppendTransport = try makeResumeTransport(readBytes: Array("world".utf8))
-        let factory = SMBDeadlineTransportSequence([prefixTransport, unusedAppendTransport])
+        let transport = try makeOneConnectionResumeTransport(prefix: Array("hello ".utf8), appended: Array("world".utf8))
+        let factory = SMBDeadlineTransportSequence([transport])
         let afterComparisonCount = SMBDeadlineCounter()
         let appendBoundaryCount = SMBDeadlineCounter()
         let clock = SMBDeadlineManualSleeper()
@@ -647,7 +642,7 @@ final class SMBOperationDeadlineTests: SMBeeTestCase {
                         try await cancellationGate.suspendUntilReleased()
                     }
                 }, operation: {
-                    try await SMBDownloadTestSeams.$beforeResumeAppendConnection.withValue({
+                    try await SMBDownloadTestSeams.$beforeResumeAppend.withValue({
                         appendBoundaryCount.increment()
                     }, operation: {
                         try await SMBOperationDeadline.$sleeperForTesting.withValue({
@@ -690,15 +685,15 @@ final class SMBOperationDeadlineTests: SMBeeTestCase {
             label: "resume \(phase.rawValue)"
         )
 
-        XCTAssertEqual(factory.makeCount, 1, "cancellation must prevent the append one-shot connection")
+        XCTAssertEqual(factory.makeCount, 1, "cancellation must not reconnect")
         XCTAssertEqual(try Data(contentsOf: destination), Data("hello ".utf8), "cancellation must preserve the resume destination")
-        XCTAssertEqual(appendBoundaryCount.value, 0, "cancellation must stop before entering the append connection")
+        XCTAssertEqual(appendBoundaryCount.value, 0, "cancellation must stop before the append")
         if phase == .beforeComparison {
             XCTAssertEqual(afterComparisonCount.value, 0, "the pre-comparison check must stop prefix comparison")
         } else {
             XCTAssertEqual(afterComparisonCount.value, 1, "the post-comparison gate must run after equality is computed")
         }
-        XCTAssertEqual(prefixTransport.closeCount, 1)
+        XCTAssertEqual(transport.closeCount, 1)
         clock.reset()
         cancellationGate.reset()
     }
@@ -719,6 +714,22 @@ private func makeResumeTransport(readBytes: [UInt8], fileSize: UInt64 = 11) thro
         try deadlineStatusResponse(command: SMB2Commands.close, messageId: 6, sessionId: 0x1122_3344_5566_7788),
         try deadlineStatusResponse(command: SMB2Commands.treeDisconnect, messageId: 7, sessionId: 0x1122_3344_5566_7788),
         try SMB2Header(command: SMB2Commands.logoff, messageId: 8, sessionId: 0x1122_3344_5566_7788).encode()
+    ]
+    return SMBDeadlineTransport(inbound: try SMBTestWire.framed(sessionPackets + fileOperations))
+}
+
+/// One connection that answers the resume's prefix read, then its append read.
+private func makeOneConnectionResumeTransport(prefix: [UInt8], appended: [UInt8], fileSize: UInt64 = 11) throws -> SMBDeadlineTransport {
+    let sessionPackets = try SMBIssue102WireFixtures.anonymousSessionResponses()
+    let fileOperations = [
+        try deadlineCreateResponse(fileId: deadlineFileId, messageId: 4, size: fileSize),
+        try deadlineReadResponse(prefix, messageId: 5),
+        try deadlineStatusResponse(command: SMB2Commands.close, messageId: 6, sessionId: 0x1122_3344_5566_7788),
+        try deadlineCreateResponse(fileId: deadlineFileId, messageId: 7, size: fileSize),
+        try deadlineReadResponse(appended, messageId: 8),
+        try deadlineStatusResponse(command: SMB2Commands.close, messageId: 9, sessionId: 0x1122_3344_5566_7788),
+        try deadlineStatusResponse(command: SMB2Commands.treeDisconnect, messageId: 10, sessionId: 0x1122_3344_5566_7788),
+        try SMB2Header(command: SMB2Commands.logoff, messageId: 11, sessionId: 0x1122_3344_5566_7788).encode()
     ]
     return SMBDeadlineTransport(inbound: try SMBTestWire.framed(sessionPackets + fileOperations))
 }

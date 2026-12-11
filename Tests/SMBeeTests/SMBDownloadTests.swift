@@ -344,21 +344,18 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let fileId = hexBytes("00112233445566778899aabbccddeeff")
-        let prefixTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+        // The prefix check and the append share one connection (issue 125).
+        let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
             smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344, size: 11),
             smb2ReadResponse(Array("hello ".utf8), messageId: 5, treeId: 0x3344),
             smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 8, treeId: 0)
+            smb2CreateResponse(fileId: fileId, messageId: 7, treeId: 0x3344, size: 11),
+            smb2ReadResponse(Array("world".utf8), messageId: 8, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 9, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 10, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 11, treeId: 0)
         ]))
-        let resumeTransport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
-            smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344, size: 11),
-            smb2ReadResponse(Array("world".utf8), messageId: 5, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: 0x3344),
-            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 8, treeId: 0)
-        ]))
-        let factory = TransportFactorySequence([prefixTransport, resumeTransport])
+        let factory = TransportFactorySequence([transport])
         SMBTransportTestOverride.factory = { factory.make() }
         defer { SMBTransportTestOverride.factory = nil }
 
@@ -373,6 +370,46 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
         )
 
         XCTAssertEqual(try Data(contentsOf: destination), Data("hello world".utf8))
+        XCTAssertEqual(factory.makeCount, 1)
+    }
+
+    /// A local file whose start differs from the remote file is not appended to, and the session still ends cleanly.
+    func testDownloadResumeRefusesALocalFileWhoseStartDiffers() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        let destination = directory.appendingPathComponent("download.txt")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("HELLO ".utf8).write(to: destination)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let fileId = hexBytes("00112233445566778899aabbccddeeff")
+        let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344, size: 11),
+            smb2ReadResponse(Array("hello ".utf8), messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 8, treeId: 0)
+        ]))
+        let factory = TransportFactorySequence([transport])
+        SMBTransportTestOverride.factory = { factory.make() }
+        defer { SMBTransportTestOverride.factory = nil }
+
+        do {
+            try await SMBee.download(
+                host: "server",
+                credential: SMBCredential(username: "user", password: "pass"),
+                share: "share",
+                path: "remote.txt",
+                localFile: destination,
+                overwrite: false,
+                resume: true
+            )
+            XCTFail("expected the prefix mismatch")
+        } catch SMBCodecError.invalidValue(let message) {
+            XCTAssertEqual(message, "local resume prefix does not match remote file")
+        }
+        XCTAssertEqual(try Data(contentsOf: destination), Data("HELLO ".utf8))
+        XCTAssertEqual(try unframed(transport.outbound).filter { try SMB2Header.decode($0).command == SMB2Commands.create }.count, 1)
+        XCTAssertTrue(try outboundFrames(transport, containCommand: SMB2Commands.logoff), "a mismatch leaves the session usable")
     }
 
     /// A removal that fails and leaves the file is reported once, by the part SMBee generated (issue 253).

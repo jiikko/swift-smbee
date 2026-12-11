@@ -1123,43 +1123,31 @@ public enum SMBClient {
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         if resume, fileManager.fileExists(atPath: destination.path) {
             let existingSize = try localFileSize(at: destination, fileManager: fileManager)
-            if existingSize > 0 {
-                let overlap = min(existingSize, UInt64(64 * 1024))
-                let remotePrefix = try await read(
-                    host: host, port: port, share: share, path: path,
-                    range: SMBReadRange(offset: 0, length: overlap),
-                    credential: credential, timeout: timeout, makeTransport: makeTransport
-                )
-                let localHandle = try FileHandle(forReadingFrom: destination)
-                let localPrefix = try localHandle.read(upToCount: Int(overlap)) ?? Data()
-                try localHandle.close()
-                try await SMBDownloadTestSeams.beforeResumePrefixComparison?()
-                try Task.checkCancellation()
-                let prefixMatches = Data(remotePrefix) == localPrefix
-                try await SMBDownloadTestSeams.afterResumePrefixComparison?()
-                guard prefixMatches else {
-                    throw SMBCodecError.invalidValue("local resume prefix does not match remote file")
-                }
-                try Task.checkCancellation()
-            }
             let handle = try FileHandle(forWritingTo: destination)
             let progress = SMBReadStreamProgress()
             do {
                 try handle.seekToEnd()
-                try await SMBDownloadTestSeams.beforeResumeAppendConnection?()
-                try await withReadStreamCore(
-                    host: host,
-                    port: port,
-                    share: share,
-                    path: path,
-                    range: SMBReadRange(offset: existingSize, length: UInt64.max),
-                    credential: credential,
-                    timeout: timeout,
-                    makeTransport: makeTransport,
-                    onProgress: onProgress,
-                    progress: progress
-                ) { chunk in
-                    try handle.write(contentsOf: Data(chunk))
+                // One connection for the prefix check and the append (issue 125): the check and the stream read the same
+                // file. A connection lost before the append delivers anything runs both again.
+                let prefixMatches = try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .onConnectionLossBeforeDelivery(hasDelivered: { progress.startedYielding }), operationName: "READ") { session, treeId in
+                    // A mismatch returns rather than throws, so the session still ends with TREE_DISCONNECT and LOGOFF.
+                    if existingSize > 0, try await !resumePrefixMatches(session: session, treeId: treeId, path: path, destination: destination, existingSize: existingSize) {
+                        return false
+                    }
+                    try await SMBDownloadTestSeams.beforeResumeAppend?()
+                    try await session.streamFile(
+                        treeId: treeId,
+                        path: path,
+                        range: SMBReadRange(offset: existingSize, length: UInt64.max),
+                        progress: progress,
+                        onProgress: onProgress
+                    ) { chunk in
+                        try handle.write(contentsOf: Data(chunk))
+                    }
+                    return true
+                }
+                guard prefixMatches else {
+                    throw SMBCodecError.invalidValue("local resume prefix does not match remote file")
                 }
                 try Task.checkCancellation()
                 try handle.close()
@@ -1324,6 +1312,33 @@ public enum SMBClient {
                 throw deferredError
             }
         }
+    }
+
+    /// Compares the first 64 KiB of `destination` with the remote file, so a resume does not append to a different file.
+    private static func resumePrefixMatches(
+        session: SMBSession, treeId: UInt32, path: String, destination: URL, existingSize: UInt64
+    ) async throws -> Bool {
+        let overlap = min(existingSize, UInt64(64 * 1024))
+        let prefixProgress = SMBReadStreamProgress()
+        let remotePrefix: [UInt8]
+        do {
+            remotePrefix = try await session.readFile(
+                treeId: treeId, path: path, range: SMBReadRange(offset: 0, length: overlap), progress: prefixProgress, onProgress: nil
+            )
+        } catch {
+            await prefixProgress.finishProgressNotifications()
+            throw error
+        }
+        await prefixProgress.finishProgressNotifications()
+        let localHandle = try FileHandle(forReadingFrom: destination)
+        let localPrefix = try localHandle.read(upToCount: Int(overlap)) ?? Data()
+        try localHandle.close()
+        try await SMBDownloadTestSeams.beforeResumePrefixComparison?()
+        try Task.checkCancellation()
+        let prefixMatches = Data(remotePrefix) == localPrefix
+        try await SMBDownloadTestSeams.afterResumePrefixComparison?()
+        try Task.checkCancellation()
+        return prefixMatches
     }
 
     private static func localFileSize(at url: URL, fileManager: FileManager) throws -> UInt64 {

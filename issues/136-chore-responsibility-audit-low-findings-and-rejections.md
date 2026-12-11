@@ -27,7 +27,7 @@
 どれもファイルの中の同居で、得るものは探すコストだけ。3 体のうち反証の担当が「今 issue にするのは早い」と判定したものを含む。所在は同日の反証レビュー (opus) が実物と突き合わせた (`InMemoryTransport` が public・`SMB2ReadCodecs.swift` の public のモデル 5 つ・`SMBLocalTransferHelpers.swift` の 4 群・`localFileSize` の写し)。
 
 - **`SMBLocalTransferHelpers.swift` に変更理由の違う 4 群** (chunk の大きさ・進捗の配送・`SMBRecursiveActionReporter`・glob)。条件: 131 の L5 と 129 (glob を 1 つにする) を行うときに、それぞれの群を行き先へ移す。先に動かすと二度手間になる
-- **`SMBTransport.swift` に `InMemoryTransport` (テスト用の fake。public) が同居**。条件: 130 の判断 (公開面を狭めるか) と同じときに、別のファイルへ移すか・公開をやめるかを決める。consumer が使っているかは未確認
+- **`SMBTransport.swift` に `InMemoryTransport` (テスト用の fake。public) が同居**。条件: `InMemoryTransport` を移すか公開をやめるかを決めるとき (130 は CLI 用の 4 型だけを決めて done になり、この型は対象外だった。2026-12-12 に改めた)。そのときに、別のファイルへ移すか・公開をやめるかを決める。consumer が使っているかは未確認
 - **`SMBDebug.swift` に callback を実行する 2 関数 (`runSMBUserSyncCallbackOnPreferredExecutor`・`runSMBUserAsyncCallbackOnPreferredExecutor`) が同居**。呼び出し元は 2 か所 (どちらも `SMBClient.swift`。main が grep で確かめた) で、動かして得るものが小さい。条件: callback の実行の契約を次に変えるとき
 - **`Sources/smbcli/SMBCLI.swift` に転送の検証・資格情報の取得が同居**。条件: 130 の判断の後。`localFileSize` はライブラリの `smbFileSizeValue` と同じ処理の写しなので、130 で型を動かすときに 1 つにする
 - **`SMB2ReadCodecs.swift` に CHANGE_NOTIFY・sparse の public のモデル 5 つが残る**。条件: CHANGE_NOTIFY か sparse の公開 API を次に触るとき。ファイルの改名は coverage の床 (`SMB2ReadCodecs.swift=90`) と docs/coverage.md の書き換えを伴い、得るものが名前だけなので行わない

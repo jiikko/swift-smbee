@@ -30,9 +30,11 @@
   条件: 124・128 でこの周辺を触るとき。`SMBOperationContext` に `isExpired(at:)`・`remaining(at:)` を置く。時計が同じことを assert する案は退けた (下)
   → 2026-12-12: 124・128 はこの項を扱わずに done になった。条件を「`SMBSession` の期限の比較 (`SMBClient.swift` の deadline の判定) を次に変えるとき」に改める。本番は両方 `ContinuousClock` で実害が無く、期限の経路を触ると smoke が要るので、この項だけのためには動かさない
 - **`SMBLocalUploadSource` は、FileHandle の位置と `initialOffset` の一致を自分で守らない** (E2)。今の呼び出しは 1 か所 (`SMBClientSession` の upload) で、作った後、最初の `nextChunk` より前に必ず seek するので発火しない。
-  条件: 呼び出しを足すとき。init で seek する (init を throws にする) か、handle を private にする
+  条件: 呼び出しを足すとき。handle を private にするか、最初の `nextChunk` の中で位置を決める。init で seek する案は使えない
+  (同じ handle を使う resume の比較が init の後に offset 0 へ seek し、その後で呼び出し側が remoteSize へ seek する。2026-12-12 に codex のレビューで直した)
 - **prefix read の上限 (64 MiB) を呼び出し側 2 か所が確かめ、共有の `SMBClient.prefixRead` は確かめない** (E2)。エラーの文が 2 か所で違う。
-  条件: 125 で入口を 1 つにするとき、guard を `prefixRead` の先頭へ移す
+  条件: prefix read の入口 (`readPrefix`・`withPrefixReadStream`) を 1 つにするとき、guard を `prefixRead` の先頭へ移す。125 が寄せたのは通常の read で、prefix の入口は含まない (2026-12-12)。
+  guard は CREATE を送る前に置く (今の 2 か所は要求を送る前に断る。CREATE の後へ移すと、断る前に open が 1 回走る)
 - **`ScopedTree` が子の `SMBClientTreeSession` と同じ session・treeId の写しを持ち、`closeIfMatching`・`prepareCloseIntentIfMatching` の guard が常に真になる** (E4 に近い重複)。
   条件: 132 の対応方針 4 と同じ commit。消す前に guard を常に偽にする壊し方を当て、落ちるテストがあるかを見る
 - **`SMBShareName`・`SMBPath` の `rawValue` が `public var` で、検証を通った値を代入で変えられる** (E4)。`SMBPath` の init の呼び出しは `Sources`・`Tests` に 0 件で、公開 API もこの型を受けない (監査のエージェントの数え)。
@@ -41,13 +43,15 @@
   codec の `0x10` (2 か所) を `SMBFileAttributes.directory` に替える件は、公開の形を変えずに入れられる。`SMBReparsePoint.kind` を tag からの計算にする件は、`kind` が `public var` なので setter が消える (公開の形が変わる。型の扱いと一緒に決める)
 
 facade のテストの設計の補足: 「close の後に facade と lease が 0 件」の assert は総数を見るだけなので、session ごと捨てる経路では壊しても落ちない可能性がある。152 で経路ごとに期待の件数を書き分ける。
+→ 2026-12-12 (codex のレビュー): 152 の後も、180 の順序のテスト (`SMBTreeFacadeRegistrationTests`) は `SMBOperationLifecycle` のイベントのモデルを検査するもので、本番の close の経路ごとのテストではない。
+152 自身も、本番の 3 つの登録箇所のうちテストが捕まえるのは 1 か所と記録している。経路ごとの件数は書き分けられていない (継続)
 
 ## 外した候補 (再提起するなら、ここに書いた条件を満たすこと)
 
 - **prefix read の長さを値の型 (`SMBPrefixReadLength`) にする**: 呼び出し側が 2 か所では型を足す得が無い。再提起の条件: 上限を確かめる呼び出し側が 3 つ以上になったとき
 - **`SMBSession.init` で、session の時計と期限の時計が同じことを assert する**: 時計は値として比べられず、テストでしか起きない食い違いのために本番に防御を足すことになる
 - **`SMBDirectoryEntry`・`SMBFileStat` が `isDirectory` と `attributes` を両方持つ**: 公開の DTO で、作った後に書き換える箇所が `Sources` に無い。`isDirectory` を計算に変えると `public init` と fixture が変わる
-- **公開 API のパスを `String` から `SMBPath` に変える**: 公開面が大きく変わる。正規化の規則は `SMBPath.normalize` の 1 か所にある (呼び出しは 2026-12-12 に 5 か所: `SMB2ReadCodecs.swift` 2・`SMBClientSession.swift`・`SMBProbe.swift`・`SMBUploadTarget.swift`。監査のときは 3 か所。「1 か所に閉じている」は呼び出しの数としては誤りだった)
+- **公開 API のパスを `String` から `SMBPath` に変える**: 公開面が大きく変わる。正規化の規則は `SMBPath.normalize` の 1 か所にある (`SMBPath.swift` の外からの呼び出しは 2026-12-12 に 5 か所 (中の 10 か所を含めると 15): `SMB2ReadCodecs.swift` 2・`SMBClientSession.swift`・`SMBProbe.swift`・`SMBUploadTarget.swift`。監査のときは 3 か所。「1 か所に閉じている」は呼び出しの数としては誤りだった)
 
 ## 評価が割れた点
 
@@ -68,7 +72,7 @@ facade のテストの設計の補足: 「close の後に facade と lease が 0
 - 2026-12-12 (codex のレビュー。luna-max・read-only・155 と 151 を 1 本): 指摘 P2 6 件 (この issue の分)。全部採った (コードと issue の本文で確かめた)
   - 154 の行: `path` は今も操作ごとに意味が違う (`SMBRecursiveOperation.swift` の doc)。「解消」を「緩和」に直した
   - `isClosed` の行: 152 の対応方針 4 は登録されていない TreeId の問い合わせを断る項で、この横展開とは別。`SMBClientTreeSession.swift` に `isClosed` を見た後で actor をまたぐ `await` が残る。
-    条件: `SMBClientTreeSession` の close と操作の入口を次に触るとき、`isClosed` の後の `await` を全部挙げ、close と競合したときの結果を確かめる
+    条件: `SMBClientTreeSession` か `SMBClientSession.withTree` (同じ形: `isClosed` を見た直後に `setupSession.acquireOperationLease` を await する) の close と操作の入口を次に触るとき、`isClosed` の後の `await` を全部挙げ、close と競合したときの結果を確かめる
   - cleanup の期限: 時計を見る経路の数を直した (上)。`SMBOperationContext`・`rawValue`: 条件の issue が扱わずに done になったので条件を改めた (上)。`SMBPath` の「1 か所」を直した (上)
   - 反証できなかった項目: 152・153 の medium、facade のテスト、`SMBLocalUploadSource`、prefix read の上限、`ScopedTree`、codec の `0x10`、外した候補 1〜3。全数勘定と監査の範囲は元の出力が repo に無く確かめられない
 - 2026-12-11: 着手の条件が来ていない項目を除いて、今できるものを片付けた

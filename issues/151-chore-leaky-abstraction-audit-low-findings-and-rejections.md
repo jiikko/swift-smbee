@@ -31,11 +31,11 @@ L4 (capability の嘘)・L7 (投機的な抽象) の発見は 0 件。L1 (依存
 
 ## 記録だけ (今は動かさない。着手する条件を書く)
 
-- **`makeTransport` の factory が毎回新しい instance を返す前提が、引数の doc に無い** (L5)。条件: 127 の作業と同じ commit で、`makeTransport` を受ける公開の入口の doc に「接続と再接続のたびに呼ぶ。毎回新しい instance を返す」と書く
+- **`makeTransport` の factory が毎回新しい instance を返す前提が、引数の doc に無い** (L5)。条件 (127 は done で、この doc を足さずに閉じた。2026-12-12 に「公開の入口の doc を次に直すとき」に改める): `makeTransport` を受ける公開の入口の doc に「接続と再接続のたびに呼ぶ。毎回新しい instance を返す」と書く
 - **`InMemoryTransport` が「send 1 回 = 1 frame」を前提にする** (L5)。条件: 136 の条件 (130 の判断で移すか公開をやめるとき) に、型の doc に前提を書き、frame の長さの読みを `DirectTCPFraming` に寄せる
   → 2026-12-12 (codex のレビューで訂正): 130 は CLI 用の 4 型だけを決めて done になり、`InMemoryTransport` は対象に入っていない。条件を「`InMemoryTransport` を移すか公開をやめるかを決めるとき (136 の記録)」に改める。130 の判断をこの型の決定と数えない
-- **`SMBClient` の `pipeTransceive` が DCE/RPC の fragment の判定を知っている** (L1)。条件: 146 の「3 つ目の RPC を足すとき」
-- **MessageId・Flags・Signature の offset を codec の外 (`SMBSessionCrypto.swift`・`SMBClient` の `patchMessageId`) が数字で持つ** (L6)。条件: header を組み直す経路を足すとき。そのとき `SMB2Header` に offset の定数と `patchMessageId(into:)` を置く (挙動を変えない単独の commit。署名に触るので smoke 1 回)。
+- **`SMBSession` (`SMBClient.swift`) の `pipeTransceive` が DCE/RPC の fragment の判定を知っている** (L1)。条件: 146 の「3 つ目の RPC を足すとき」 (高位のメソッドで数える。今は `listShares`・`lookupSIDs` の 2 つ)
+- **MessageId・Flags・Signature の offset を codec の外 (`SMBSessionCrypto.swift`・`SMBSession` (`SMBClient.swift`) の `patchMessageId`) が数字で持つ** (L6)。条件: header を組み直す経路を足すとき。そのとき `SMB2Header` に offset の定数と `patchMessageId(into:)` を置く (挙動を変えない単独の commit。署名に触るので smoke 1 回)。
   `patchMessageId` が短い packet を何もせずに通す点は、そのときに warn にする。wire の形は固定で、書き間違いは見つかっていない (反証の担当が「今動かすのは早い」と判定)
 - **`SMBTransport` の `throws` に型が無い** (L5)。typed throws (`throws(SMBTransportError)`) は公開 API の変更。条件: 139 の案 B を採るとき。採らないと決めたら、理由を `TransportRequirements.md` に書く
 
@@ -64,7 +64,7 @@ L4 (capability の嘘)・L7 (投機的な抽象) の発見は 0 件。L1 (依存
 - 139 で継続 (2026-12-06): 139 は案 A (分類を 1 つ置く) を採り、案 B は採らなかった。L5 の typed throws の条件 (139 の案 B を採るとき) は満たされていない
 - 149 で解消 (2026-12-07): 全数勘定の medium (`smbReplaceItem` の Linux の枝の backup の名前) は `smbReplacementBackupURL(for:)` で呼ぶたびに一意になった (commit「fix(local): Linux の smbReplaceItem の backup の名前を呼び出しごとに一意にする (issue 149)」)
 
-- 148 で解消 (2026-12-10): 148 の 1・2・3・4 は直した。5 (InMemory の cancel の mode) と対応方針 3 (conformer を横断する 1 つの表のテスト) は採らなかった。理由は 148 の「結果」
+- 148 で解消 (2026-12-10): 148 の 1・2・3 は直し、4 (data も error も無い receive が `[]` を返す) は今のまま (契約どおり EOF として扱われる。148 の「結果」)。5 (InMemory の cancel の mode) と対応方針 3 (conformer を横断する 1 つの表のテスト) は採らなかった。理由は 148 の「結果」
 - 2026-12-11: 記録の 2 項を片付けた。`TransportRequirements.md` に、`makeTransport` は接続と再接続のたびに呼ばれ毎回新しい instance を返すこと (127 を待たずに入れた。文書だけ) と、
   `SMBTransport` の `throws` に型を付けない理由 (取り消された呼び出しは `CancellationError` を投げる必要があり、`throws(SMBTransportError)` では運べない) を書いた。
   139 は案 B を採らずに done になったので、L5 の typed throws の項の条件 (採らないと決めたら理由を書く) が満たされた。残りの 3 項 (`InMemoryTransport` 136・`pipeTransceive` 146・header の offset) は条件待ち

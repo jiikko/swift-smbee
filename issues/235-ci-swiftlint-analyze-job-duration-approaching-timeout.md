@@ -117,4 +117,7 @@ ci の監査 (2026-12-05。forge Minimum+。3 体 + クロスレビュー) の�
   - 増える費用: macOS の job が 1 本増え、どの job もクリーン build (約 4 分) を繰り返すので、macOS の runner の時間は 1 run で約 5 分増える見込み (未実測)。
     2026-12-11 の Test run 48822908060 では、`SwiftLint (strict)` の job に macOS の runner が 15 分付かず、step を 1 つも走らせずに取り消された (同じ形は直近 30 run に他に 2 件)。分けた後に runner の待ちが増えるかも、下の CI の run で見る
 - [ ] 分けた後の CI の run で確かめる (3 run 以上): unused_import の 2 つの job がどちらも 15 分前後以下か、どの組も `Done analyzing! Found 0 violations … in <その組のファイル数> files` か、runner の待ちが増えていないか
+  - run 1 (2026-12-12、6ae0300、Test run 48834350766、verify-agent-push は rc=0): unused_import 1/2 は 14 分 26 秒 (92 files)、2/2 は 14 分 58 秒 (91 files)、unused_declaration 1/1 は 7 分 44 秒 (183 files)。どれも `Found 0 violations`。
+    92 + 91 = 183 で、`Sources` と `Tests` の `.swift` の数 (183) と合う。job の開始から数えた所要で、分ける前の unused_import の job (直近 8 run で 20.2〜27.6 分) より 6〜13 分短い。
+    runner の待ち (job を作ってから始まるまで): unused_import の 2 本は約 2 分、unused_declaration は約 6 分 (macOS の runner が空くのを待った)。Test の run 全体は 17 分 11 秒 (作成 17:16:15 → 最後の job の終わり 17:33:26)。1 run なので揺れとは区別できない
 - [x] 所要の見張り (2026-12-09): job summary に `swiftlint-analyze <規則>: Xm Ys (from the first step)` を毎 run 書く (`if: always()`)。閾値の warning は分布を見てから決める

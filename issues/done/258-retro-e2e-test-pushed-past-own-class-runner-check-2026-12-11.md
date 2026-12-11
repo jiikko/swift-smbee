@@ -46,7 +46,7 @@ push の前に回したのは、次の 3 つだった。
 ### A の対応
 
 - `make lint` が、SwiftLint の strict の後に `bin/ci/check-e2e-class-runners` を回すようにした。
-  - `make lint` は [done/238](done/238-chore-no-local-entry-for-ci-strict-swiftlint.md) で「CI の strict lint と同じコマンド」として作った。今回、その範囲をこの検査まで広げた。
+  - `make lint` は [done/238](238-chore-no-local-entry-for-ci-strict-swiftlint.md) で「CI の strict lint と同じコマンド」として作った。今回、その範囲をこの検査まで広げた。
   - この repo の CLAUDE.md は、Swift のファイルを変えた push の前に `make lint` を求めている。この Mac で push の前に毎回回しているのも `make lint`。
   - 検査は runner のファイル (`.github/workflows`・`bin/e2e`・`Makefile`) も読む。そこで、filter を持つ runner だけを変えた push の前にも `make lint` を回すよう、CLAUDE.md に書いた。手元で止まるのは、この手順を守ったときだけ。守らなければ、止めるのは CI の検査だけになる。
   - 検査の差し替え口 `TEST_ROOT` / `RUNNER_PATHS` は、`make lint` からは `env -u` で外して渡す。親のシェルや make の引数の値で別の木を見て、緑になるのを防ぐ。

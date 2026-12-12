@@ -11,7 +11,7 @@ ci の監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture
 | 統合の出力 | 行き先 |
 |---|---|
 | medium-1 Performance の reference の build | [234](done/234-ci-performance-reference-build-ignores-restored-cache.md) |
-| medium-2 swiftlint-analyze の所要 | [235](235-ci-swiftlint-analyze-job-duration-approaching-timeout.md) |
+| medium-2 swiftlint-analyze の所要 | [235](done/235-ci-swiftlint-analyze-job-duration-approaching-timeout.md) |
 | low-4 schedule だけの workflow | [236](done/236-ci-schedule-only-workflows-never-run-on-their-own-change.md) |
 | low-1 | 記録 1 |
 | low-2 | 記録 2 |
@@ -92,3 +92,4 @@ ci の監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture
 - 2026-12-09: 起票した 234・235・236 に着手した (236 は案 a を入れた。234 は reference の worktree へ .build を写す形を入れ、効果は run で測る。235 は analyze が読むログから `-v` を外した)。記録 6 は 234 の後も残る (reference の build の量が減るだけで、build を測定の外へ出してはいない)。記録 1〜5 は再提起の条件を待つ。
 - 2026-12-09: 236 で解消 (done)。234・235 は継続。
 - 2026-12-11: 200 は done (記録 1〜3 を直した。比較のコードの例外は skip でなく rc 2。この issue の記録 6 の「gate が skip にならないこと」の前提は変わらない)
+- 2026-12-13: 235 で解消 (done)。unused_import をファイルの 2 組に分け、分けた後の 3 run で各 job が 13.1〜15.1 分・Test の run の全体が 17.2〜22.9 分。low-8 (235 の案 d) は採らずに閉じた (分けた後は 30 分の上限まで 7 分以上ある)

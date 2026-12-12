@@ -35,7 +35,7 @@ ci の監査 (2026-12-05。forge Minimum+。3 体 + クロスレビュー) の�
 
 ### 採用したときの前提との差
 
-[done/083](done/083-ci-swiftlint-analyzer-unused-declaration.md) が analyzer を入れたときの実測は、手元で build 34 秒 + analyze 135 秒、対象は 55 files (`Done analyzing! … in 55 files`)。今の CI のログは `in 139 files` で、`find Sources Tests -name '*.swift' | wc -l` の 139 (2026-12-05) と一致する。前提が変わったときに見直す仕組みは無かった。
+[done/083](083-ci-swiftlint-analyzer-unused-declaration.md) が analyzer を入れたときの実測は、手元で build 34 秒 + analyze 135 秒、対象は 55 files (`Done analyzing! … in 55 files`)。今の CI のログは `in 139 files` で、`find Sources Tests -name '*.swift' | wc -l` の 139 (2026-12-05) と一致する。前提が変わったときに見直す仕組みは無かった。
 
 ### 伸びた理由の仮説 (どれも未確認)
 
@@ -72,7 +72,7 @@ ci の監査 (2026-12-05。forge Minimum+。3 体 + クロスレビュー) の�
 
 - `.github/workflows/test.yml` (job `swiftlint-analyze`)
 - `bin/ci/lint-analyze`
-- [done/083](done/083-ci-swiftlint-analyzer-unused-declaration.md)
+- [done/083](083-ci-swiftlint-analyzer-unused-declaration.md)
 
 ## 進捗
 

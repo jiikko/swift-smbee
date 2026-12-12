@@ -97,7 +97,7 @@ ci の監査 (2026-12-05。forge Minimum+。3 体 + クロスレビュー) の�
   - 記録: run 47667212304 の analyze は時間切れでなく `swift-plugin-server produced malformed response` で落ちていた (どの issue にも記録が無かった)。また出たら flaky として起票する
   - 変更: `.github/workflows/test.yml` の job `swiftlint-analyze` に matrix と所要の step、`bin/ci/lint-analyze` の冒頭の入口の説明
 - [x] 実装の反証レビュー (2026-12-09、opus の read-only 1 体): P2 (直した): `--only-rule` は設定の analyzer_rules を読まないので、手で書いた matrix だと yml に足した規則を CI が回さないまま緑になる → matrix を `.swiftlint.yml` から作る job `analyzer-rules` (`bin/ci/analyzer-rules --json`。一覧が空なら rc=1) を足し、`bin/ci/lint-analyze` は一覧に無い `--only-rule` を build の前に拒否する。確かめた: 空の一覧 → rc=1 / コメント付きの行と後ろの別の key → `["a","b"]` / 綴りの誤り → 拒否。P3 (受容): analyze が 0 ファイルを見て緑になる形は、分割の前からある (build のログの module 名だけを見ている)。所要の step は `ANALYZE_STARTED` が無いと 0 から数える (最初の step が落ちたときだけ)
-- [ ] 分けた後の CI の run で、2 つの job の所要と `Done analyzing! … in <全ファイル> files`・違反 0 件を確かめる (3 run 以上。同じ設定で 15〜26 分揺れる)。unused_import の job が 22 分を超え続けるなら、unused_import をファイルの一覧で分ける (unused_import がファイルごとに判定するかは未確認)
+- [x] (2026-12-13: 下の「unused_import をファイルの 2 組に分ける」が置き換えた。22 分を超え続けたのでファイルの一覧で分け、確かめは下の 3 run の項に移した) 分けた後の CI の run で、2 つの job の所要と `Done analyzing! … in <全ファイル> files`・違反 0 件を確かめる (3 run 以上。同じ設定で 15〜26 分揺れる)。unused_import の job が 22 分を超え続けるなら、unused_import をファイルの一覧で分ける (unused_import がファイルごとに判定するかは未確認)
   - run 1 (2026-12-09、5dac1ef、Test run 48276472595): unused_import 22 分 44 秒 / unused_declaration 8 分 04 秒 (job の開始から終わりまで。どちらも `Done analyzing! Found 0 violations, 0 serious in 162 files.`)。分ける前の 1 本の job は 23〜29 分。Test workflow の最長は unused_import の job で、所要は分ける前とあまり変わらない (unused_declaration の分だけ短い)。見込み (20〜22 分) より少し長い
   - run 2 (2026-12-09、070b7f3、Test run 48289979564): unused_import 22 分 26 秒 / unused_declaration 7 分 28 秒 (どちらも `Done analyzing! Found 0 violations, 0 serious in 163 files.`)
 - [x] unused_import をファイルの 2 組に分ける (2026-12-12、ユーザーの依頼「品質を落とさない解決策があるならやって」。commit: 「ci: unused_import の analyze をファイルの 2 組に分けて並べ、analyze したファイルの数を確かめる」ほか 4 本):
@@ -116,8 +116,16 @@ ci の監査 (2026-12-05。forge Minimum+。3 体 + クロスレビュー) の�
   - 未確認: symlink の `.swift` は一覧に入らない (`find -type f`。今の木には無い)。SwiftLint が自分で列挙していた分け方の前の一覧と、明示した一覧の直接の比較はしていない (どちらも 183 ファイルで、数は合う)
   - 増える費用: macOS の job が 1 本増え、どの job もクリーン build (約 4 分) を繰り返すので、macOS の runner の時間は 1 run で約 5 分増える見込み (未実測)。
     2026-12-11 の Test run 48822908060 では、`SwiftLint (strict)` の job に macOS の runner が 15 分付かず、step を 1 つも走らせずに取り消された (同じ形は直近 30 run に他に 2 件)。分けた後に runner の待ちが増えるかも、下の CI の run で見る
-- [ ] 分けた後の CI の run で確かめる (3 run 以上): unused_import の 2 つの job がどちらも 15 分前後以下か、どの組も `Done analyzing! Found 0 violations … in <その組のファイル数> files` か、runner の待ちが増えていないか
+- [x] 分けた後の CI の run で確かめる (3 run 以上): unused_import の 2 つの job がどちらも 15 分前後以下か、どの組も `Done analyzing! Found 0 violations … in <その組のファイル数> files` か、runner の待ちが増えていないか
   - run 1 (2026-12-12、6ae0300、Test run 48834350766、verify-agent-push は rc=0): unused_import 1/2 は 14 分 26 秒 (92 files)、2/2 は 14 分 58 秒 (91 files)、unused_declaration 1/1 は 7 分 44 秒 (183 files)。どれも `Found 0 violations`。
     92 + 91 = 183 で、`Sources` と `Tests` の `.swift` の数 (183) と合う。job の開始から数えた所要で、分ける前の unused_import の job (直近 8 run で 20.2〜27.6 分) より 6〜13 分短い。
     runner の待ち (job を作ってから始まるまで): unused_import の 2 本は約 2 分、unused_declaration は約 6 分 (macOS の runner が空くのを待った)。Test の run 全体は 17 分 11 秒 (作成 17:16:15 → 最後の job の終わり 17:33:26)。1 run なので揺れとは区別できない
+  - run 2 (2026-12-12、3aa861c、Test run 48895325009): unused_import 1/2 は 14.4 分 (92 files)、2/2 は 13.4 分 (91 files)、unused_declaration 1/1 は 8.3 分 (183 files)。
+    1/2 は `Found 1 violation` で落ちた。issue 195 の変更が `POSIXSocketTransportReceiveTests.swift` に残した使わない import で、検査が本物の違反を捕まえた (次の commit で直した)。2/2 と unused_declaration は 0 件
+  - run 3 (2026-12-12、5e112a2、Test run 48899843881、verify-agent-push は rc=0): unused_import 1/2 は 13.1 分 (92 files)、2/2 は 15.1 分 (91 files)、unused_declaration 1/1 は 7.9 分 (183 files)。どれも `Found 0 violations`
+  - 決着 (2026-12-13、`gh api .../actions/runs/<id>/jobs` の created_at・started_at・completed_at と `gh run view --job <id> --log` の Done の行で測った):
+    unused_import の 2 本は 3 run で 13.1〜15.1 分 (分ける前は 20.2〜27.6 分)。どの組も analyze したファイルの数が 92 + 91 = 183 で合う。
+    runner の待ちは増えた: 分ける前の 3 run (48780375455・48766052630・48727971003。job の作成の時刻が負にならないもの) で 0.1〜2.2 分、分けた後の 3 run で 1.3〜7.5 分 (macOS の job が 1 本増えたため)。
+    それでも Test の run の全体 (作成 → 最後の更新) は、分ける前の同じ 3 run の 24.4〜25.8 分から 17.2〜22.9 分に縮んだ。30 分の上限まで 7 分以上ある。
+    分ける前の run のうち 3 本は、job の作成の時刻が開始より後になっていた (再実行で作成の時刻が書き換わった) ので、待ちの比較から外した
 - [x] 所要の見張り (2026-12-09): job summary に `swiftlint-analyze <規則>: Xm Ys (from the first step)` を毎 run 書く (`if: always()`)。閾値の warning は分布を見てから決める

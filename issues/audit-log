@@ -39,3 +39,26 @@
 2026-12-05 19:41	ci	forge-Minimum+	issues/234-ci-performance-reference-build-ignores-restored-cache.md issues/235-ci-swiftlint-analyze-job-duration-approaching-timeout.md issues/236-ci-schedule-only-workflows-never-run-on-their-own-change.md issues/237-chore-ci-audit-low-findings-and-rejections.md
 2026-12-05 20:01	lint-from-done	forge-Minimum+	issues/238-chore-no-local-entry-for-ci-strict-swiftlint.md issues/239-test-swiftlint-custom-rules-have-no-fixture-tests.md issues/240-chore-cleanup-close-lint-rules-stuck-at-warning-with-stale-notes.md issues/241-chore-lint-from-done-audit-low-findings-and-rejections.md
 2026-12-05 20:21	general	forge-Minimum+	issues/242-bug-connect-stops-at-first-timed-out-address.md issues/243-bug-overwrite-download-metadata-differs-between-darwin-and-linux.md issues/244-docs-release-process-and-tags-missing-while-docs-assume-them.md issues/245-test-declared-minimum-macos-15-never-exercised.md issues/246-docs-agent-instructions-and-reference-docs-drift.md issues/247-chore-general-audit-low-findings-and-rejections.md
+2026-12-14 22:14	general	maximum-direct	issues/260-design-maximum-audit-smbee-2026-12-14.md
+2026-12-14 22:14	design	maximum-direct	issues/260-design-maximum-audit-smbee-2026-12-14.md
+2026-12-14 22:14	architecture	maximum-direct	issues/260-design-maximum-audit-smbee-2026-12-14.md
+2026-12-14 22:14	resource-leaks	maximum-direct	issues/260-design-maximum-audit-smbee-2026-12-14.md
+2026-12-14 22:14	performance	maximum-direct	issues/260-design-maximum-audit-smbee-2026-12-14.md
+2026-12-14 22:14	memory	maximum-direct	issues/260-design-maximum-audit-smbee-2026-12-14.md
+2026-12-14 22:14	concurrency	maximum-direct	issues/260-design-maximum-audit-smbee-2026-12-14.md
+2026-12-14 22:14	error-handling	maximum-direct	issues/260-design-maximum-audit-smbee-2026-12-14.md
+2026-12-14 22:14	logging	maximum-direct	issues/260-design-maximum-audit-smbee-2026-12-14.md
+2026-12-14 22:14	security	maximum-direct	issues/260-design-maximum-audit-smbee-2026-12-14.md
+2026-12-14 22:14	privacy	maximum-direct	issues/260-design-maximum-audit-smbee-2026-12-14.md
+2026-12-14 22:14	dependencies	maximum-direct	issues/260-design-maximum-audit-smbee-2026-12-14.md
+2026-12-14 22:14	reliability	maximum-direct	issues/260-design-maximum-audit-smbee-2026-12-14.md
+2026-12-14 22:14	correctness	maximum-direct	issues/260-design-maximum-audit-smbee-2026-12-14.md
+2026-12-14 22:14	configuration	maximum-direct	issues/260-design-maximum-audit-smbee-2026-12-14.md
+2026-12-14 22:14	dead-code	maximum-direct	issues/260-design-maximum-audit-smbee-2026-12-14.md
+2026-12-14 22:14	duplication	maximum-direct	issues/260-design-maximum-audit-smbee-2026-12-14.md
+2026-12-14 22:14	maintainability	maximum-direct	issues/260-design-maximum-audit-smbee-2026-12-14.md
+2026-12-14 22:14	docs	maximum-direct	issues/260-design-maximum-audit-smbee-2026-12-14.md
+2026-12-14 22:14	test	maximum-direct	issues/260-design-maximum-audit-smbee-2026-12-14.md
+2026-12-14 22:14	test-cleanup	maximum-direct	issues/260-design-maximum-audit-smbee-2026-12-14.md
+2026-12-14 22:14	test-helpers	maximum-direct	issues/260-design-maximum-audit-smbee-2026-12-14.md
+2026-12-14 22:14	ci	maximum-direct	issues/260-design-maximum-audit-smbee-2026-12-14.md

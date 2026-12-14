@@ -16,29 +16,29 @@
 
 ## 監査観点
 
-- `general`: 実装と利用上の契約、既存課題との重複
-- `design`: 状態・エラー伝播・転送境界
-- `architecture`: モジュール境界、ビルド・実行時構成
-- `resource-leaks`: 解除・破棄、ストリーム・接続の寿命
-- `performance`: I/O、繰り返し処理、計算量
-- `memory`: 全件保持、キャッシュ・バッファの上限
-- `concurrency`: 並行処理、キャンセル、再入
-- `error-handling`: 成功・失敗・スキップの区別
-- `logging`: 診断の粒度、出力の成功判定
-- `security`: アクセス制御と入力境界の静的確認のみ
-- `privacy`: ログ・外部送信・秘密情報の扱いの静的確認
-- `dependencies`: 宣言・ロック・ビルド時依存
-- `reliability`: リトライ・復旧・エラー時のデータ保持
-- `correctness`: 結果・状態・公開契約の一致
-- `configuration`: 環境差、構成の初期値
-- `dead-code`: 使われていない分岐とテスト
-- `duplication`: 近接した処理の異常系・分岐重複
-- `maintainability`: 責務、変更時の影響、テスト可能性
-- `docs`: 利用案内と実装の整合
-- `test`: 通常・境界条件のアサーション
-- `test-cleanup`: 旧試験と現在の検証経路の重複
-- `test-helpers`: テストダブル、収集条件、誤合格
-- `ci`: ワークフローの差分判定・検証範囲
+- `design`: 設計と契約
+- `responsibility`: 境界と責務
+- `duplication`: 重複処理と既存Issue
+- `polymorphism`: 型別・経路別処理
+- `leaky-abstraction`: サービス境界
+- `encapsulation`: 状態の所有
+- `entry-parity`: 入口ごとの差
+- `ui-components`: UI部品（CLIのみなら対象外）
+- `ux`: 利用者から見た結果
+- `security`: 入力境界の静的確認のみ
+- `resource-leaks`: リソース寿命
+- `broken-code`: 確認された不具合
+- `dead-code`: 不要または到達不能な分岐
+- `error-handling`: 失敗の伝播
+- `false-green`: 検証と誤合格
+- `performance`: 計算量とI/O
+- `concurrency`: 並列・キャンセル
+- `test-cleanup`: 旧テストの扱い
+- `test-helpers`: fixture・テストヘルパー
+- `dependency`: 依存とツール
+- `ci`: ワークフロー
+- `lint-from-done`: 完了Issueとの照合
+- `general`: 製品契約と残課題
 
 ## 検証と制約
 

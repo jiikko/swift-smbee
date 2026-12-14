@@ -1881,6 +1881,7 @@ public enum SMBClient {
         }
     }
 
+    /// - Parameter skipExisting: In a non-resume upload, skip collisions even when overwrite is enabled.
     /// - Parameter resume: When true, skips files whose remote destination size already matches the local source
     ///   size and uploads the missing ones. A file of another size is replaced when `overwrite` is true, even with
     ///   `skipExisting` (`resume` takes precedence). With `overwrite: false` it is skipped with `skipExisting` or
@@ -2052,7 +2053,8 @@ public enum SMBClient {
                             try await client.upload(
                                 path: remoteChild,
                                 fileURL: localChild,
-                                overwrite: overwrite,
+                                // Non-resume skips collisions rather than opening them for replacement.
+                                overwrite: overwrite && (resume || !skipExisting),
                                 atomicReplace: resume,
                                 onProgress: onProgress
                             )
@@ -2072,6 +2074,7 @@ public enum SMBClient {
         }
     }
 
+    /// - Parameter skipExisting: In a non-resume upload, skip collisions even when overwrite is enabled.
     /// - Parameter resume: When true, skips files whose remote destination size already matches the local source
     ///   size and uploads the missing ones. A file of another size is replaced when `overwrite` is true, even with
     ///   `skipExisting` (`resume` takes precedence). With `overwrite: false` it is skipped with `skipExisting` or
@@ -2124,6 +2127,7 @@ public enum SMBClient {
         )
     }
 
+    /// - Parameter skipExisting: In a non-resume upload, skip collisions even when overwrite is enabled.
     /// - Parameter resume: When true, skips files whose remote destination size already matches the local source
     ///   size and uploads the missing ones. A file of another size is replaced when `overwrite` is true, even with
     ///   `skipExisting` (`resume` takes precedence). With `overwrite: false` it is skipped with `skipExisting` or
@@ -2360,7 +2364,8 @@ public enum SMBClient {
 
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
-    /// - Throws: ``SMBError/invalidRecursion(_:)`` when `toPath` is `fromPath` or inside it, and, with `overwrite`, when `toPath` is an
+    /// - Parameter skipExisting: Skip colliding files and directories even when overwrite is enabled.
+    /// - Throws: ``SMBError/invalidRecursion(_:)`` when `toPath` is `fromPath` or inside it, and, when `overwrite` is true and `skipExisting` is false, if it is an
     ///   ancestor of `fromPath` that `fromPath` contains again (copying `a\b` into `a` while `a\b\b` exists), before anything is
     ///   written: that copy would overwrite source files before reading them (issue 250).
     /// - Parameter operationTimeout: Deadline for connection, and the complete operation. See ``SMBOperationDeadline``.
@@ -2404,7 +2409,8 @@ public enum SMBClient {
     }
 
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
-    /// - Throws: ``SMBError/invalidRecursion(_:)`` when `toPath` is `fromPath` or inside it, and, with `overwrite`, when `toPath` is an
+    /// - Parameter skipExisting: Skip colliding files and directories even when overwrite is enabled.
+    /// - Throws: ``SMBError/invalidRecursion(_:)`` when `toPath` is `fromPath` or inside it, and, when `overwrite` is true and `skipExisting` is false, if it is an
     ///   ancestor of `fromPath` that `fromPath` contains again (copying `a\b` into `a` while `a\b\b` exists), before anything is
     ///   written: that copy would overwrite source files before reading them (issue 250).
     public static func copyDirectory(
@@ -2444,7 +2450,8 @@ public enum SMBClient {
     }
 
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
-    /// - Throws: ``SMBError/invalidRecursion(_:)`` when `toPath` is `fromPath` or inside it, and, with `overwrite`, when `toPath` is an
+    /// - Parameter skipExisting: Skip colliding files and directories even when overwrite is enabled.
+    /// - Throws: ``SMBError/invalidRecursion(_:)`` when `toPath` is `fromPath` or inside it, and, when `overwrite` is true and `skipExisting` is false, if it is an
     ///   ancestor of `fromPath` that `fromPath` contains again (copying `a\b` into `a` while `a\b\b` exists), before anything is
     ///   written: that copy would overwrite source files before reading them (issue 250).
     /// - Parameter operationTimeout: Deadline for credential resolution, connection, and the complete operation. See ``SMBOperationDeadline``.

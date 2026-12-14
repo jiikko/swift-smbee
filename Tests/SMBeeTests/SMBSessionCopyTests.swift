@@ -569,7 +569,8 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             SMB2Commands.close
         ])
         XCTAssertEqual(readUInt32LE(requests[1], at: 100), 0x0000_0002)
-        XCTAssertEqual(readUInt32LE(requests[5], at: 100), 0x0000_0002)
+        let destinationRequest = try XCTUnwrap(requests.dropFirst(5).first)
+        XCTAssertEqual(readUInt32LE(destinationRequest, at: 100), 0x0000_0002)
         XCTAssertEqual(readUInt32LE(requests[6], at: 68), SMB2Ioctl.fsctlSrvRequestResumeKey)
         XCTAssertEqual(Array(requests[8][112..<requests[8].count]), Array("data".utf8))
         XCTAssertEqual(readUInt32LE(requests[14], at: 100), 0x0000_0002)
@@ -708,12 +709,15 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             treeId: 0x3344,
             fromPath: "src",
             toPath: "dst",
-            overwrite: false,
+            overwrite: true,
             skipExisting: true
         ) { action in
             recorder.append(action)
         }
 
+        let requests = try unframed(transport.outbound)
+        let destinationRequest = try XCTUnwrap(requests.dropFirst(5).first)
+        XCTAssertEqual(readUInt32LE(destinationRequest, at: 100), 0x0000_0002)
         XCTAssertEqual(recorder.actions, [
             SMBRecursiveAction(kind: .mkdir, path: "dst", relativePath: ""),
             SMBRecursiveAction(kind: .skip, path: "dst\\exists.txt", relativePath: "exists.txt")
@@ -752,7 +756,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             treeId: 0x3344,
             fromPath: "src",
             toPath: "dst",
-            overwrite: false,
+            overwrite: true,
             skipExisting: true
         ) { action in
             recorder.append(action)

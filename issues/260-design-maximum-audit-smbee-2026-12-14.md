@@ -9,7 +9,7 @@
 
 ## 新規課題
 
-- [#261 再帰 put と cp の既存スキップが上書き優先になる](./261-bug-recursive-skip-existing-can-overwrite.md) (HIGH)
+- [#261 再帰 put と cp の既存スキップが上書き優先になる](./done/261-bug-recursive-skip-existing-can-overwrite.md) (HIGH)
 - [#262 通知コールバックの失敗を監視接続の切断として扱う](./262-bug-watch-callback-error-triggers-reconnect.md) (MEDIUM)
 - [#263 有効なダウンロード名が一時ファイル名の上限を超える](./263-bug-long-local-name-exceeds-staging-name-limit.md) (MEDIUM)
 - [#264 stdoutの出力待ちで割り込みの終了期限を登録できない](./264-bug-interrupt-exit-timer-blocked-by-output-lock.md) (MEDIUM)

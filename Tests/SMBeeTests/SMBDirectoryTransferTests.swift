@@ -505,7 +505,7 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
             share: "share",
             path: "",
             localDirectory: localDirectory,
-            overwrite: false,
+            overwrite: true,
             skipExisting: true,
             credential: SMBCredential(username: "user", password: "pass"),
             makeTransport: factory.make,
@@ -514,6 +514,9 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
 
         XCTAssertEqual(factory.makeCount, 1)
         XCTAssertFalse(try outboundFrames(uploadTransport, containCommand: SMB2Commands.write))
+        let uploadCreates = try unframed(uploadTransport.outbound).filter { try SMB2Header.decode($0).command == SMB2Commands.create }
+        let request = try XCTUnwrap(uploadCreates.first)
+        XCTAssertEqual(readUInt32LE(request, at: 100), 0x0000_0002)
         XCTAssertEqual(recorder.actions, [SMBRecursiveAction(kind: .skip, path: "exists.txt", relativePath: "exists.txt")])
     }
 

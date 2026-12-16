@@ -29,3 +29,4 @@ Sources/smbcli/SMBCLI.swift の SMBCLIStandardError / SMBCLIInterruption。
   - P2: 既定の強制終了 (報告を上限つきで待ってから終わる) の配線を見るテストが無かった → 報告と終了を init で差し替えられる形にし、`testTheForcedExitEndsWhileItsReportIsBlocked` を足した
   - P3: docs/smbcli-json.md の「JSON の error は全部の終わり方で出る」に、読まれない pipe では出ないことを足した。テストが戻した実装で止まらないよう、`receiveInterrupt` を別の thread で呼び、上限つきで待つ形にした
 - 変異 (Linux、2026-12-16): 案内を同期で先に書く (直す前の順) → `testCtrlCActsWhileAStdoutWriteHoldsTheOutputLock` が赤 (最初は 120 秒の見張りで落ちたので、判定に失敗したら後始末して返す形に直した)。既定の強制終了が報告を上限なしで待つ → `testTheForcedExitEndsWhileItsReportIsBlocked` が赤
+- 2026-12-17: 05dde91 の CI で macOS の Test (build-test・macos-15・macos-tsan) と analyzer の 2 job がテストの build で落ちた: `testCtrlCActsWhileAStdoutWriteHoldsTheOutputLock` (async) の中の `DispatchSemaphore.wait` は Darwin では async の文脈から使えない (Linux の container では通っていた)。同期の helper `waitOutsideAsync` 経由にした。同じ形を macOS の `swiftc -typecheck` で確かめた (直接の呼び出しはエラー、helper 経由は通る)

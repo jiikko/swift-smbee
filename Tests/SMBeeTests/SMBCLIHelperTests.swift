@@ -81,7 +81,7 @@ final class SMBCLIHelperTests: SMBeeTestCase {
             standardOutputSharesStandardError: false
         )
         DispatchQueue.global().async { output.writeData(Data("blocked".utf8)) }
-        XCTAssertEqual(stdoutEntered.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(waitOutsideAsync(stdoutEntered, seconds: 5), .success)
 
         let exits = ForcedExitRecorder()
         let scheduled = ScheduledExitRecorder()
@@ -99,7 +99,7 @@ final class SMBCLIHelperTests: SMBeeTestCase {
             interruption.receiveInterrupt()
             handled.signal()
         }
-        guard handled.wait(timeout: .now() + 5) == .success else {
+        guard waitOutsideAsync(handled, seconds: 5) == .success else {
             stdoutRelease.signal()
             task.cancel()
             return XCTFail("the first Ctrl-C waited for the output lock")
@@ -111,12 +111,12 @@ final class SMBCLIHelperTests: SMBeeTestCase {
             interruption.receiveInterrupt()
             handled.signal()
         }
-        XCTAssertEqual(handled.wait(timeout: .now() + 5), .success, "the second Ctrl-C returned without the output lock")
+        XCTAssertEqual(waitOutsideAsync(handled, seconds: 5), .success, "the second Ctrl-C returned without the output lock")
         XCTAssertEqual(exits.reasons, [.secondInterrupt])
         XCTAssertEqual(stderrLines.entries, [], "the notice waits for the stdout write")
 
         stdoutRelease.signal()
-        XCTAssertEqual(stderrWritten.wait(timeout: .now() + 5), .success, "the notice is written once stdout moves")
+        XCTAssertEqual(waitOutsideAsync(stderrWritten, seconds: 5), .success, "the notice is written once stdout moves")
         XCTAssertEqual(stderrLines.entries, ["Interrupted: cleaning up (press Ctrl-C again to exit now)\n"])
     }
 
@@ -766,6 +766,11 @@ final class SMBCLIHelperTests: SMBeeTestCase {
         XCTAssertThrowsError(try ByteRangeLock.validateOptions(length: 0, holdSeconds: 1))
         XCTAssertNoThrow(try ByteRangeLock.validateOptions(length: 1, holdSeconds: 7 * 24 * 60 * 60))
     }
+}
+
+/// `DispatchSemaphore.wait` is unavailable in an async function on Darwin; a synchronous function may call it.
+private func waitOutsideAsync(_ semaphore: DispatchSemaphore, seconds: Double) -> DispatchTimeoutResult {
+    semaphore.wait(timeout: .now() + seconds)
 }
 
 private final class ScheduledExitRecorder: @unchecked Sendable {

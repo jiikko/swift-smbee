@@ -33,3 +33,10 @@
 反映した: 013 の実測を引いていなかった (P1)、窓の始まりと方針 2・3 の書き方 (P2)、テストが取り消しの経路をほとんど通らないこと・8.9 秒の説明 (P3)。崩せなかった主張: このテストを扱う issue は他に無い (148 は `stateUpdateHandler` の `.waiting` の扱いで別の問題)。
 
 - 148 (2026-12-10) が `NWConnectionTransport.connect` を変えた: `.cancelled` は continuation へ失敗として渡し、`await` の後で `Task.checkCancellation()` してから変換する。先頭の `checkCancellation` から `withTaskCancellationHandler` までの窓と、start の前の cancel の扱いは変えていない (この issue の仮説はそのまま)
+
+## 進捗
+
+- [x] 方針 1 (2026-12-16): 直近 60 本の Test の run のうち失敗した 15 本 (12-09〜12-14) の `--log-failed` を全部取り、このテストの失敗と `timed out after 5.0s` を探した。0 件 (起票の 3a89d23 の 1 本だけ)。15 本の失敗は analyzer の unused_import / unused_declaration・Linux の build・ほかのテストの flaky だった
+- [x] 方針 2・3 をまとめた (再現を待たず、OS が start の前の cancel に `.cancelled` を知らせるかに依らない直し方にした): `NWConnectStartGate` (`NWConnectionTransport.swift`) が start と `onCancel` の cancel を 1 つの lock で順序付ける。cancel が先なら start を呼ばずに `NWConnectionCancelled` で resume し、`CancellationError` になる。後なら今までどおり start 済みの接続の cancel
+- [x] テスト `NWConnectionTransportErrorContractTests.testAConnectCancelledBeforeItStartsTheConnectionThrowsWithoutStartingIt`: factory の中で task を取り消して `onCancel` を本体より先に走らせる。fake は start の前の cancel に何も知らせない (仮説の macOS 26 の振る舞い) ので、直す前の形では start が呼ばれ、待ちが 3 秒の上限で切れる見込み
+- 未確認: このテストは Network.framework なので macOS でしか走らず、この Mac には XCTest が無い。直す前の形で赤になるかの変異は CI で見ていない。macOS 26 の runner で `.cancelled` が届くかも測っていない

@@ -322,6 +322,27 @@ final class NWConnectionTransportErrorContractTests: SMBeeTestCase {
         }
     }
 
+    /// Cancelled after the check at the top of `connect`: `onCancel` cancels the connection before the body starts it. The
+    /// fake, like Network.framework is suspected to on macOS 26, reports nothing for a connection cancelled before its
+    /// start, so a connect that started it anyway would wait for ever (issue 256).
+    func testAConnectCancelledBeforeItStartsTheConnectionThrowsWithoutStartingIt() async throws {
+        let fake = FakeNWConnection(startState: nil)
+        let transport = NWConnectionTransport(connectionFactory: { _, _, _ in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return fake
+        })
+        defer { transport.close() }
+        let connecting = Task { try await transport.connect(host: "127.0.0.1", port: 445) }
+
+        do {
+            try await smbIssue102AwaitWithTimeout("connect cancelled before start returns") { try await connecting.value }
+            XCTFail("a cancelled connect must throw")
+        } catch is CancellationError {
+        }
+        XCTAssertFalse(fake.hasStarted)
+        XCTAssertTrue(fake.isCancelled)
+    }
+
     func testAReceiveThatFailsIsConnectionLoss() async throws {
         let fake = FakeNWConnection(receiveResult: .failure(.posix(.ECONNRESET)))
         let transport = NWConnectionTransport(connectionFactory: { _, _, _ in fake })

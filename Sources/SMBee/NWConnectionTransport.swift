@@ -68,6 +68,7 @@ public final class NWConnectionTransport: SMBTransport, @unchecked Sendable {
             throw SMBTransportError.connectionClosed
         }
 
+        let startGate = NWConnectStartGate()
         do {
             try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { continuation in
@@ -94,10 +95,13 @@ public final class NWConnectionTransport: SMBTransport, @unchecked Sendable {
                             break
                         }
                     }
-                    connection.start(queue: queue)
+                    if !startGate.start(connection, queue: queue),
+                       resumer.resume(continuation, with: .failure(NWConnectionCancelled())) {
+                        connection.stateUpdateHandler = nil
+                    }
                 }
             } onCancel: {
-                connection.cancel()
+                startGate.cancel(connection)
             }
         } catch {
             // The handler runs on Network.framework's queue, outside the Task, so whether the caller cancelled is read here.
@@ -416,6 +420,31 @@ private final class NWBatchSendCompletion: @unchecked Sendable {
 
         guard let completion else { return }
         completion.0.resume(with: completion.1)
+    }
+}
+
+/// Orders a connect's `start` against its cancellation (issue 256). `onCancel` runs before the body when the task was
+/// cancelled after the check at the top of `connect`, so its `cancel()` can come before `start`; whether Network.framework
+/// then reports `.cancelled` was measured only on macOS 27 (issue 013). Under one lock, either the cancel comes after the
+/// start (and `.cancelled` is reported as for any started connection), or the connection is never started.
+private final class NWConnectStartGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    /// Returns false, without starting, once `cancel` has run.
+    func start(_ connection: any NWConnectionTransportConnection, queue: DispatchQueue) -> Bool {
+        lock.withLock {
+            guard !cancelled else { return false }
+            connection.start(queue: queue)
+            return true
+        }
+    }
+
+    func cancel(_ connection: any NWConnectionTransportConnection) {
+        lock.withLock {
+            cancelled = true
+            connection.cancel()
+        }
     }
 }
 

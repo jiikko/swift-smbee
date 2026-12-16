@@ -52,3 +52,13 @@ P1 は無し。P2 1 件を反映した: 自動の merge は「CI の緑を待つ
 - 247 から継続 (2026-12-07): 依存を上げる手順を書くとき (230 を含む) に、CLAUDE.md の「smoke が要る変更」に依存の更新を足す。macOS の側の暗号の経路は、手元の smoke でしか実サーバと照合されない。pre-push の smoke の印は `Sources/SMBee` の subtree の hash に結び付くので、`Package.resolved` だけを変えても古い印が有効なまま。印の鍵に `Package.resolved` を入れる案は、247 の監査で意見が割れて採っていない。
 
 - 2026-12-09: [230](done/230-security-swift-crypto-pin-in-advisory-range-and-upper-bound-blocks-fixes.md) は done (swift-crypto を 5.2.0 に固定し、宣言を "4.0.0"..<"6.0.0" に広げた)。この issue は継続
+
+## 推奨案の反証 (2026-12-16、opus の read-only サブエージェント 1 体)
+
+先回りで選ぼうとした案 (dependabot に `swift` を 2 つの group で足し、今の週 1 の自動の merge のまま、CLAUDE.md の「smoke が要る」に依存の更新を足す) は崩れたので、選ばずにユーザーに聞く。
+
+- P1 (main が確かめた): 自動の merge は reusable workflow が `GITHUB_TOKEN` で `gh pr merge --squash` するので、merge の commit の push では Test・E2E・Performance が起動しない。dependabot の merge の唯一の例 `500d7bc` (PR #6) は workflow の run も check も 0 件 (`gh api repos/jiikko/swift-smbee/actions/runs?head_sha=<sha>` と `commits/<sha>/check-runs` が 0)。PR の Performance は 20 ペアの比較をしない (reference を用意する step は push と `workflow_dispatch` だけ)。swift-crypto の更新が遅くしても、次の人の push の `verify-agent-push` がその分を背負う。**github-actions の更新にも今この穴がある**
+- P1: 依存の更新を「smoke が要る」に足すことと、smoke を通らない自動の merge は両立しない
+- P2: group にしても major は入りうる (`"4.0.0"..<"6.0.0"`・`from: "1.3.0"`)。`update-types: [minor, patch]` で major を分ける
+- P2 (未確認): dependabot の Swift の toolchain が `swift-tools-version: 6.2` より古いと、更新の job が manifest を読めずに PR を出さないまま失敗する。足したら最初の job を見る
+- 崩せなかった主張: PR では 3 つの workflow が起動する・secret は要らない・swiftlint を別の group にすれば lint の赤が暗号の更新を止めない

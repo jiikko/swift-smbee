@@ -74,3 +74,7 @@ dependency 監査 (2026-12-05。forge Minimum+。swift-language-expert・archite
 - 記録 1・2・4 は手つかず (記録 1 はユーザー判断、2 は 230 の 2 と同じ作業、4 は shared-workflows の側)。記録の issue として残すものが無くなるまで done にしない
 
 - 2026-12-09: [230](done/230-security-swift-crypto-pin-in-advisory-range-and-upper-bound-blocks-fixes.md) は done (swift-crypto を 5.2.0 に固定し、宣言を "4.0.0"..<"6.0.0" に広げた)。この issue は継続
+
+- 2026-12-16: 記録 2 を測った (macOS、CommandLineTools の Swift、使い捨ての worktree で `exact:` に固定して `swift build`): swift-crypto 4.0.0 と swift-argument-parser 1.3.0 では smbcli が `CommandConfiguration` の Sendable (static の `configuration`) で落ちる。1.3.1 では `asyncParseAsRoot` が無くて落ちる (cache の repo を tag ごとに `git grep` すると、`asyncParseAsRoot` は 1.8.1 から)。1.8.1 と swift-crypto 4.0.0 では build が通る。`Package.swift` の下限を `from: "1.8.1"` に上げ、理由をその行に書いた。swift-crypto の下限 4.0.0 は macOS で build が通った。Linux (CryptoExtras の経路) の下限は測っていない。SwiftLintPlugins は plugin なので測っていない
+- 2026-12-16: 記録 4: `@main` の参照は残し、理由 (同じ持ち主の repo・tag が 0 個 (`gh api repos/jiikko/shared-workflows/tags` で確かめた)・直しが全部の repo に届く) と、SHA で固定に変える条件を `auto-merge-dependabot.yml` のその行に書いた。合わせて、merge が GITHUB_TOKEN の push なので merge の commit で push の workflow が起動しないこと (231 の反証で分かった) を書いた
+- 残り: 記録 1 (build tool plugin を製品の target から外すか。done/064 の選択と親の repo の方針を改めることになるので、ユーザー判断)

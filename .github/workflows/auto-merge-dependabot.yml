@@ -13,4 +13,7 @@ jobs:
       checks: read
       statuses: read
       actions: read
+    # @main on purpose: the same owner's repo, with no tags, whose fixes reach every repo that calls it. Pin it to a SHA
+    # if shared-workflows starts taking changes from others (issue 233 記録 4). Its merge pushes with GITHUB_TOKEN, so the
+    # merge commit starts no push workflows (issue 231).
     uses: jiikko/shared-workflows/.github/workflows/auto-merge-dependabot.yml@main

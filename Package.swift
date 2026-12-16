@@ -12,7 +12,8 @@ let package = Package(
         // 暗号プリミティブ (AES-GCM / HMAC / SHA) は自作せず swift-crypto に委ねる。
         // SMB protocol / framing は SMBee 自身で実装する。
         .package(url: "https://github.com/apple/swift-crypto.git", "4.0.0"..<"6.0.0"),
-        .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.3.0"),
+        // 1.8.1: smbcli uses `asyncParseAsRoot`, and 1.3.0 fails Swift 6 checking on `CommandConfiguration` (issue 233 記録 2).
+        .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.8.1"),
         .package(url: "https://github.com/SimplyDanny/SwiftLintPlugins", from: "0.63.0"),
     ],
     targets: [

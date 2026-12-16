@@ -99,7 +99,11 @@ final class SMBCLIHelperTests: SMBeeTestCase {
             interruption.receiveInterrupt()
             handled.signal()
         }
-        XCTAssertEqual(handled.wait(timeout: .now() + 5), .success, "the first Ctrl-C returned without the output lock")
+        guard handled.wait(timeout: .now() + 5) == .success else {
+            stdoutRelease.signal()
+            task.cancel()
+            return XCTFail("the first Ctrl-C waited for the output lock")
+        }
         let result = await task.result
         XCTAssertThrowsError(try result.get()) { XCTAssertTrue($0 is CancellationError, "\($0)") }
         XCTAssertEqual(scheduled.delays, [.seconds(5)])

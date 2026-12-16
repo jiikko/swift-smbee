@@ -28,3 +28,4 @@ Sources/smbcli/SMBCLI.swift の SMBCLIStandardError / SMBCLIInterruption。
   - P2: 案内を別の queue へ回したので、main の `Error: interrupted` や強制終了の報告が案内より先に出る・案内が出ないまま終わる順がありえた (`SMBCLIInterruptProcessTests` の 2 つの assert が落ちうる) → main と既定の強制終了は、案内の queue が空になるのを上限 (`reportLimit`、1 秒) つきで待ってから書く (`waitForNotice`)
   - P2: 既定の強制終了 (報告を上限つきで待ってから終わる) の配線を見るテストが無かった → 報告と終了を init で差し替えられる形にし、`testTheForcedExitEndsWhileItsReportIsBlocked` を足した
   - P3: docs/smbcli-json.md の「JSON の error は全部の終わり方で出る」に、読まれない pipe では出ないことを足した。テストが戻した実装で止まらないよう、`receiveInterrupt` を別の thread で呼び、上限つきで待つ形にした
+- 変異 (Linux、2026-12-16): 案内を同期で先に書く (直す前の順) → `testCtrlCActsWhileAStdoutWriteHoldsTheOutputLock` が赤 (最初は 120 秒の見張りで落ちたので、判定に失敗したら後始末して返す形に直した)。既定の強制終了が報告を上限なしで待つ → `testTheForcedExitEndsWhileItsReportIsBlocked` が赤

@@ -1,7 +1,9 @@
 # Dependabot: GitHub Actions の action バージョンを自動更新する。
 # 対象は .github/workflows/ 配下の `uses:` (github-actions ecosystem。directory: / で
 # dependabot が workflows ディレクトリを自動探索する)。
-# PR のマージは .github/workflows/auto-merge-dependabot.yml が CI green を待って行う。
+# github-actions の PR のマージは .github/workflows/auto-merge-dependabot.yml が行う (失敗した check が無ければ merge する。
+# merge の push では push の workflow が起動しない。issue 231)。
+# swift の PR は .github/workflows/dependabot-swift-hold.yml が止め、人が smoke の後に merge する (ユーザー決定 2026-12-17)。
 ---
 version: 2
 updates:
@@ -17,5 +19,32 @@ updates:
       github-actions:
         patterns:
           - "*"
+    commit-message:
+      prefix: chore(deps)
+  - package-ecosystem: swift
+    directory: /
+    schedule:
+      interval: monthly
+      time: "07:00"
+      timezone: Asia/Tokyo
+    open-pull-requests-limit: 5
+    # 名前は URL の形 (github.com/apple/swift-crypto) で来うるので、前に * を付ける。最初の PR で group に入ったかを見る。
+    # major は group に入れず単独の PR にする: 壊れる major が patch の更新 (swift-crypto の修正) を止めないように。
+    # SwiftLintPlugins は別の group: lint の規則が増えて赤になる更新が、暗号の更新を止めないように。
+    groups:
+      swift-runtime:
+        patterns:
+          - "*swift-crypto"
+          - "*swift-argument-parser"
+        update-types:
+          - minor
+          - patch
+      swiftlint:
+        patterns:
+          - "*SwiftLintPlugins"
+          - "*swiftlintplugins"
+        update-types:
+          - minor
+          - patch
     commit-message:
       prefix: chore(deps)

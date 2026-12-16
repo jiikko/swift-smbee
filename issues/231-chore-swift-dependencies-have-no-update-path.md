@@ -62,3 +62,10 @@ P1 は無し。P2 1 件を反映した: 自動の merge は「CI の緑を待つ
 - P2: group にしても major は入りうる (`"4.0.0"..<"6.0.0"`・`from: "1.3.0"`)。`update-types: [minor, patch]` で major を分ける
 - P2 (未確認): dependabot の Swift の toolchain が `swift-tools-version: 6.2` より古いと、更新の job が manifest を読めずに PR を出さないまま失敗する。足したら最初の job を見る
 - 崩せなかった主張: PR では 3 つの workflow が起動する・secret は要らない・swiftlint を別の group にすれば lint の赤が暗号の更新を止めない
+
+## 決定 (ユーザー決定 2026-12-17: 「Swift は足し、手で merge」)
+
+- `.github/dependabot.yml` に `package-ecosystem: swift` を足した (monthly・group は `swift-runtime` (swift-crypto・swift-argument-parser) と `swiftlint`、どちらも minor と patch だけで、major は単独の PR)。名前が URL の形で来うるので pattern は前に `*` を付けた。最初の PR で group に入ったかと、dependabot の job が manifest (`swift-tools-version: 6.2`) を読めたか (Insights → Dependency graph → Dependabot) を見る
+- `.github/workflows/dependabot-swift-hold.yml`: branch が `dependabot/swift/` で始まる PR にだけ失敗する check を立てる。reusable の自動の merge は失敗した check のある PR を残すので、Swift の更新は人が `bin/e2e/smoke-all` の後に merge して push する (その push で Test・E2E・Performance が master で走る)。ほかの PR では job が skip され、自動の merge はそれを失敗に数えない
+- CLAUDE.md の「smoke が要る」に依存の更新を足した (247 から継続の項目)
+- 残り: Dependabot alerts を有効にするか (repo の設定。ユーザーが操作する)、CI の resolve に `--force-resolved-versions` を付けるか (先に食い違ったときの挙動を測る)。github-actions の自動の merge でも master の push の workflow が走らない件は、この issue の外 (reusable の側か、merge の後に `workflow_dispatch` を起こす step) で、今は記録だけ

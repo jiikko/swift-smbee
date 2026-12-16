@@ -1,0 +1,24 @@
+name: Dependabot Swift hold
+
+# A Swift dependency update (swift-crypto above all) is merged by hand after bin/e2e/smoke-all, not by
+# auto-merge-dependabot.yml (user decision 2026-12-17, issue 231): that merge pushes with GITHUB_TOKEN, which starts no
+# push workflow on master, and the macOS crypto path meets a real server only in the local smoke. The reusable
+# auto-merge picks PRs by author alone; it leaves a PR with a failed check open, so this check holds the Swift ones.
+# Other PRs skip the job, which the auto-merge does not count as a failure.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  hold:
+    name: merge Swift dependency updates by hand
+    if: startsWith(github.head_ref, 'dependabot/swift/')
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 1
+    steps:
+      - name: Hold for a human merge after the smoke
+        run: |
+          echo "::error::Run bin/e2e/smoke-all on this PR's branch, then merge it by hand and push (issue 231)."
+          exit 1

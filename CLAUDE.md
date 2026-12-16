@@ -122,7 +122,9 @@ docs/testing.md「Performance はテストを Release で build する」。
 ### smoke が要る変更 / 要らない変更
 
 - **要る**: CREATE/READ/WRITE/QUERY_*/SET_INFO 等の codec、署名（CMAC/GMAC）、暗号（CCM/GCM）、
-  SESSION_SETUP / NTLM、transform header、negotiate、session/transport の挙動変更。
+  SESSION_SETUP / NTLM、transform header、negotiate、session/transport の挙動変更。依存の更新 (`Package.swift` の依存・
+  `Package.resolved`。dependabot の swift の PR も含む): macOS の暗号の経路が実サーバと照合されるのは smoke だけ。smoke の印は
+  `Sources/SMBee` の subtree の hash に結び付くので、`Package.resolved` だけを変えても古い印が有効なまま残る。手で回す (issue 231)。
 - **要らない（unit で十分）**: test 追加のみ、docs、CI yaml、CLI の文言、コメント。
   例: perf-regression test（issue 003）は production 非変更なので smoke 不要。
 

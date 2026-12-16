@@ -106,3 +106,4 @@ ux 監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture-re
   - 記録 5: get・put・cp の `--verify` と `--dry-run` の検査は既に `validate()` にあった (221 の後)。`setacl` の ACE の検査を `validate()` へ移し、password を読む前に断る。テスト `testSetACLRefusesMissingOrMalformedACEsWhileParsing`
   - 記録 7: `mget` の名前の検査の error が、名前・理由・ディレクトリを出す (`SMBCLIFileFailure` で包む)。テスト `testAnInvalidRemoteEntryNameIsReportedWithItsDirectory`
   - 記録 8: 期限を 1 つにする作り替えはせず、help を実装に合わせた (`--operation-timeout` の help に「--verify では各ファイルの照合が別の期限を持つ」)
+  - 追補 (2026-12-16): setacl に足した `validate()` が `SMBCLIURLCommand` の既定の `validate()` (URL の検査) を上書きし、URL が壊れているときに ACE の欠けを先に報告していた (Linux の全体の run で `SMBCLIURLValidationTests.testAMalformedURLIsAnArgumentMistakeWithTheUsageOfTheCommand` が赤)。`validateSMBURLs` を先に呼ぶ形に直した

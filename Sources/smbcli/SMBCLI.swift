@@ -937,6 +937,7 @@ struct SetACL: AsyncParsableCommand {
 
     /// Before `run` reads a password (issue 229): a missing or malformed ACE needs no credential to report.
     func validate() throws {
+        try validateSMBURLs(smbURLArguments)
         _ = try makeDACL()
     }
 

@@ -1,7 +1,7 @@
 # 138 bug: DCERPC.decodeBindAck が 24〜25 byte の bind_ack で範囲外を読んで落ちる (範囲を検査しない LE 読みの写しが 6 ファイルにある)
 
 起票日: 2026-12-05
-関連: [146](../146-chore-duplication-audit-low-findings-and-rejections.md), [121](../121-refactor-smbsession-state-collaborators.md)
+関連: [146](../146-chore-duplication-audit-low-findings-and-rejections.md), [121](../pending/121-refactor-smbsession-state-collaborators.md)
 
 ## 概要
 

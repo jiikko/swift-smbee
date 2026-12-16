@@ -1,7 +1,7 @@
 # 125 refactor: CREATE → 操作 → CLOSE の本体が 3 つの入口に写されている
 
 起票日: 2026-12-04
-関連: [123-bug-one-shot-list-retry-duplicates-entries.md](done/123-bug-one-shot-list-retry-duplicates-entries.md), [121-refactor-smbsession-state-collaborators.md](121-refactor-smbsession-state-collaborators.md)
+関連: [123-bug-one-shot-list-retry-duplicates-entries.md](done/123-bug-one-shot-list-retry-duplicates-entries.md), [121-refactor-smbsession-state-collaborators.md](pending/121-refactor-smbsession-state-collaborators.md)
 
 ## 概要
 

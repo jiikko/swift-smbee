@@ -58,7 +58,7 @@ concurrency 監査 (2026-12-05。forge Minimum+) の発見 (型は K1: check-the
 ## 関連
 
 - [208-bug-concurrent-session-close-returns-before-cleanup-finishes.md](208-bug-concurrent-session-close-returns-before-cleanup-finishes.md): session 側の同じ形
-- [121-refactor-smbsession-state-collaborators.md](../121-refactor-smbsession-state-collaborators.md): `SMBSession` の状態の分割
+- [121-refactor-smbsession-state-collaborators.md](../pending/121-refactor-smbsession-state-collaborators.md): `SMBSession` の状態の分割
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 

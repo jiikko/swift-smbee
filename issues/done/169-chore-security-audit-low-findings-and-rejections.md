@@ -1,7 +1,7 @@
 # 169 chore: security 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [164](164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [165](165-security-signed-session-accepts-unsigned-response-without-signing-required.md), [166](166-bug-fs-full-size-information-decode-traps-on-multiplication-overflow.md), [167](167-security-smbcli-text-output-prints-server-strings-with-control-characters.md), [168](168-security-negotiate-preauth-salt-is-all-zero.md), [063](../063-api-credential-password-deprecation.md), [done/117](117-feat-aes256-cipher-negotiation.md), [121](../121-refactor-smbsession-state-collaborators.md), [131](131-chore-design-audit-low-findings-and-rejections.md), [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [146](../146-chore-duplication-audit-low-findings-and-rejections.md), [147](../147-chore-polymorphism-audit-findings-and-rejections.md), [163](163-chore-entry-parity-audit-low-findings-and-rejections.md)
+関連: [164](164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [165](165-security-signed-session-accepts-unsigned-response-without-signing-required.md), [166](166-bug-fs-full-size-information-decode-traps-on-multiplication-overflow.md), [167](167-security-smbcli-text-output-prints-server-strings-with-control-characters.md), [168](168-security-negotiate-preauth-salt-is-all-zero.md), [063](../063-api-credential-password-deprecation.md), [done/117](117-feat-aes256-cipher-negotiation.md), [121](../pending/121-refactor-smbsession-state-collaborators.md), [131](131-chore-design-audit-low-findings-and-rejections.md), [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [146](../146-chore-duplication-audit-low-findings-and-rejections.md), [147](../147-chore-polymorphism-audit-findings-and-rejections.md), [163](163-chore-entry-parity-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -65,7 +65,7 @@ MS-SMB2 の条文はどの体も照合していない。
 6. **`SMBSessionSecurityContext.init` が `try? prepareSigningContext()` で失敗を捨て、ログも出さない** (`SMBSessionCrypto.swift`)。
    後の `prepareSigningContext()` が同じ失敗を投げる経路があるので保護は外れない。error-handling の監査で扱う
 7. **`SMBSessionSecurityContext` は struct で、nonce の読み出しと加算は `seal` の中で同期に行われる**。今は nonce の再利用は起きない。
-   [121](../121-refactor-smbsession-state-collaborators.md) は「actor・protocol・別の executor は足さない」と決めて struct として切り出した (済み)。
+   [121](../pending/121-refactor-smbsession-state-collaborators.md) は「actor・protocol・別の executor は足さない」と決めて struct として切り出した (済み)。
    将来この型を参照型・actor に変えるなら、読み出しと加算の間に `await` を入れないこと
 
 ## 外した候補 (再提起の条件つき)

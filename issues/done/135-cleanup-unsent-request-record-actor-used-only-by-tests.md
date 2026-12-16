@@ -1,7 +1,7 @@
 # 135 cleanup: SMBUnsentRequestRecord の actor を本番が使わず、テストだけが使う
 
 起票日: 2026-12-04
-関連: [121-refactor-smbsession-state-collaborators.md](../121-refactor-smbsession-state-collaborators.md), [done/106-feat-unsent-request-retirement-primitive.md](106-feat-unsent-request-retirement-primitive.md), [done/119-refactor-split-smbclient-and-test-monoliths.md](119-refactor-split-smbclient-and-test-monoliths.md)
+関連: [121-refactor-smbsession-state-collaborators.md](../pending/121-refactor-smbsession-state-collaborators.md), [done/106-feat-unsent-request-retirement-primitive.md](106-feat-unsent-request-retirement-primitive.md), [done/119-refactor-split-smbclient-and-test-monoliths.md](119-refactor-split-smbclient-and-test-monoliths.md)
 
 ## 概要
 

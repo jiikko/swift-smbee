@@ -1,7 +1,10 @@
 # 121 refactor: SMBSession の状態を collaborator (struct) へ切り出す
 
 起票日: 2026-12-04
-関連: [done/102-task-architecture-review-2026-10-01.md](done/102-task-architecture-review-2026-10-01.md), [done/106-feat-unsent-request-retirement-primitive.md](done/106-feat-unsent-request-retirement-primitive.md), [done/119-refactor-split-smbclient-and-test-monoliths.md](done/119-refactor-split-smbclient-and-test-monoliths.md), [../docs/architecture.md](../docs/architecture.md)
+
+> **pending (2026-12-16)**: 候補 1・2 は済み (下の進捗)。残る候補 3 (`SMBWireRequestTable`)・4 (`SMBReaderEpoch`) と transfer の engine は reader と送信の hot path の作り替えで、この issue 自身が「送信の経路か transfer の engine に機能を足すとき」を着手の条件にしている。先回りで作り替えない (`verify-design-intent-before-refactor.md` の trigger 待ち)。
+> 再開の条件: 送信の経路 (sender loop・`sendFramedPacket`)・応答の照合 (`pendingResponses`)・transfer の engine のどれかに機能を足す issue が起きたとき。そのときこの issue を `issues/` へ戻し、候補 3 から始める
+関連: [done/102-task-architecture-review-2026-10-01.md](../done/102-task-architecture-review-2026-10-01.md), [done/106-feat-unsent-request-retirement-primitive.md](../done/106-feat-unsent-request-retirement-primitive.md), [done/119-refactor-split-smbclient-and-test-monoliths.md](../done/119-refactor-split-smbclient-and-test-monoliths.md), [../docs/architecture.md](../../docs/architecture.md)
 
 ## 概要
 

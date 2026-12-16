@@ -15,3 +15,12 @@ Sources/smbcli/SMBCLI.swift の SMBCLIStandardError / SMBCLIInterruption。
 ## 改善案・受け入れ条件
 
 キャンセルと期限登録を出力より先に行い、強制終了も診断書き込み完了に依存させない。別sinkのstdoutだけを止めたローカルCLIテストで、初回/2回目・JSON/通常の終了契約を検証。
+
+## 進捗
+
+- [x] 確かめた (2026-12-16): `SMBCLIStandardError` は stdout と stderr の書き込みを同じ `lock` の中で行う。`SMBCLIInterruption.receiveInterrupt` は案内を stderr へ書いてから終了の予約と cancel をし、強制終了 (2 回目の Ctrl-C・5 秒の時間切れ) も `reportForcedExit` の書き込みを待ってから SIGINT で終わる。stdout の書き込みが読まれない pipe で止まると、どれも lock を待ち続ける
+- [x] 直した (`Sources/smbcli/SMBCLIInterruption.swift`):
+  - 1 回目の Ctrl-C は、終了の予約 → 案内 → cancel の順にし、案内は専用の queue (`smbcli.interrupt.notice`) で書く。signal の queue が塞がらないので、2 回目の Ctrl-C も受け取れる
+  - 強制終了は報告の書き込みを `smbcliWait(atMost: forcedExitReportLimit)` (1 秒) だけ待ってから SIGINT で終わる。書けなければ報告 (JSON の error を含む) は出ないが、終わり方 (SIGINT・`$?` 130) は同じ。docs/smbcli-exit-codes.md に書いた
+- [x] テスト (`SMBCLIHelperTests`): `testCtrlCActsWhileAStdoutWriteHoldsTheOutputLock` (stdout の sink だけを止めた `SMBCLIStandardError` で書き込み中に、1 回目で cancel と 5 秒の予約、2 回目で強制終了。案内は stdout が動いた後に出る)、`testForcedExitWaitsForItsReportOnlyUpToTheLimit`
+- 子プロセスの smbcli で stdout の pipe を止めて Ctrl-C を送るテストは置いていない (既存の `SMBCLIInterruptProcessTests` は stdout を読む形)。JSON の 1 回目は案内を出さないので経路は同じ

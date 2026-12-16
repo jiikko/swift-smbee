@@ -16,6 +16,9 @@ final class SMBCLIInterruption: @unchecked Sendable {
     }
 
     static let cleanupLimit: DispatchTimeInterval = .seconds(5)
+    /// How long a forced exit waits for its report. The report waits for the output lock, which a write to a stdout pipe
+    /// that nobody reads holds forever (issue 264); the exit must not wait with it.
+    static let forcedExitReportLimit: DispatchTimeInterval = .seconds(1)
 
     private let lock = NSLock()
     private var interrupts = 0
@@ -23,23 +26,31 @@ final class SMBCLIInterruption: @unchecked Sendable {
     private let jsonOutput: Bool
     private let forceExit: @Sendable (ForcedExit) -> Void
     private let scheduleExit: @Sendable (DispatchTimeInterval, @escaping @Sendable () -> Void) -> Void
+    private let writeNotice: @Sendable (String) -> Void
     // The handler may block in a task's cancellation handler (a download removing its temporary file on a mount that
     // does not answer), so it does not run on the main queue, and the scheduled exit runs on yet another queue.
     private let signalQueue = DispatchQueue(label: "smbcli.interrupt")
+    // The notice waits for the output lock (issue 264), so it is written on its own queue: the signal queue stays free for
+    // a second Ctrl-C.
+    private let noticeQueue = DispatchQueue(label: "smbcli.interrupt.notice")
 
     init(
         jsonOutput: Bool,
         forceExit: (@Sendable (ForcedExit) -> Void)? = nil,
         scheduleExit: @escaping @Sendable (DispatchTimeInterval, @escaping @Sendable () -> Void) -> Void = { delay, exit in
             DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: exit)
-        }
+        },
+        writeNotice: @escaping @Sendable (String) -> Void = { writeStandardError($0) }
     ) {
         self.jsonOutput = jsonOutput
         self.forceExit = forceExit ?? { reason in
-            SMBCLIInterruption.reportForcedExit(reason, jsonOutput: jsonOutput)
+            smbcliWait(atMost: SMBCLIInterruption.forcedExitReportLimit) {
+                SMBCLIInterruption.reportForcedExit(reason, jsonOutput: jsonOutput)
+            }
             smbcliTerminateByInterrupt()
         }
         self.scheduleExit = scheduleExit
+        self.writeNotice = writeNotice
     }
 
     var wasInterrupted: Bool {
@@ -87,11 +98,14 @@ final class SMBCLIInterruption: @unchecked Sendable {
             forceExit(.secondInterrupt)
             return
         }
-        if !jsonOutput {
-            writeStandardError("Interrupted: cleaning up (press Ctrl-C again to exit now)\n")
-        }
-        // Scheduled before the cancel, whose handlers run here and may block.
+        // Scheduled before what can block: the cancel, whose handlers run here, and the notice, which waits for the output
+        // lock (issue 264).
         scheduleExit(Self.cleanupLimit) { [forceExit = self.forceExit] in forceExit(.cleanupTimedOut) }
+        if !jsonOutput {
+            noticeQueue.async { [writeNotice] in
+                writeNotice("Interrupted: cleaning up (press Ctrl-C again to exit now)\n")
+            }
+        }
         task?.cancel()
     }
 
@@ -107,6 +121,17 @@ final class SMBCLIInterruption: @unchecked Sendable {
             writeStandardError("Interrupted: the cleanup did not finish within 5 seconds; exiting\n")
         }
     }
+}
+
+/// Runs `work` on another thread and returns when it finishes or after `limit`, whichever comes first; `work` goes on
+/// running past the limit.
+func smbcliWait(atMost limit: DispatchTimeInterval, for work: @escaping @Sendable () -> Void) {
+    let finished = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+        work()
+        finished.signal()
+    }
+    _ = finished.wait(timeout: .now() + limit)
 }
 
 /// Whether the command line asked for JSON output, for an error raised before the command was parsed (issue 221).

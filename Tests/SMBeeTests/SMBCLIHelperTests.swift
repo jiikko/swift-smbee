@@ -62,6 +62,65 @@ final class SMBCLIHelperTests: SMBeeTestCase {
         XCTAssertEqual(events.entries, ["schedule", "cancel"])
     }
 
+    /// A write to a stdout pipe that nobody reads holds the output lock; Ctrl-C must still cancel, schedule the limit and,
+    /// the second time, exit (issue 264).
+    func testCtrlCActsWhileAStdoutWriteHoldsTheOutputLock() async throws {
+        let stdoutEntered = DispatchSemaphore(value: 0)
+        let stdoutRelease = DispatchSemaphore(value: 0)
+        let stderrLines = EventLog()
+        let stderrWritten = DispatchSemaphore(value: 0)
+        let output = SMBCLIStandardError(
+            standardError: {
+                stderrLines.append($0)
+                stderrWritten.signal()
+            },
+            standardOutput: { _ in
+                stdoutEntered.signal()
+                stdoutRelease.wait()
+            },
+            standardOutputSharesStandardError: false
+        )
+        DispatchQueue.global().async { output.writeData(Data("blocked".utf8)) }
+        XCTAssertEqual(stdoutEntered.wait(timeout: .now() + 5), .success)
+
+        let exits = ForcedExitRecorder()
+        let scheduled = ScheduledExitRecorder()
+        let interruption = SMBCLIInterruption(
+            jsonOutput: false,
+            forceExit: exits.record,
+            scheduleExit: scheduled.record,
+            writeNotice: { output.write($0) }
+        )
+        let task = interruption.adopt(Task { try await Task.sleep(for: .seconds(600)) })
+
+        interruption.receiveInterrupt()
+        let result = await task.result
+        XCTAssertThrowsError(try result.get()) { XCTAssertTrue($0 is CancellationError, "\($0)") }
+        XCTAssertEqual(scheduled.delays, [.seconds(5)])
+        interruption.receiveInterrupt()
+        XCTAssertEqual(exits.reasons, [.secondInterrupt])
+        XCTAssertEqual(stderrLines.entries, [], "the notice waits for the stdout write")
+
+        stdoutRelease.signal()
+        XCTAssertEqual(stderrWritten.wait(timeout: .now() + 5), .success, "the notice is written once stdout moves")
+        XCTAssertEqual(stderrLines.entries, ["Interrupted: cleaning up (press Ctrl-C again to exit now)\n"])
+    }
+
+    func testForcedExitWaitsForItsReportOnlyUpToTheLimit() {
+        let release = DispatchSemaphore(value: 0)
+        let blocked = EventLog()
+        smbcliWait(atMost: .milliseconds(100)) {
+            release.wait()
+            blocked.append("report")
+        }
+        XCTAssertEqual(blocked.entries, [], "returned while the report was still blocked")
+        release.signal()
+
+        let finished = EventLog()
+        smbcliWait(atMost: .seconds(600)) { finished.append("report") }
+        XCTAssertEqual(finished.entries, ["report"], "a report that finishes is waited for")
+    }
+
     func testCtrlCBeforeTheCommandStartsCancelsItWhenAdopted() async {
         let interruption = SMBCLIInterruption(jsonOutput: false, forceExit: { _ in }, scheduleExit: { _, _ in })
         interruption.receiveInterrupt()

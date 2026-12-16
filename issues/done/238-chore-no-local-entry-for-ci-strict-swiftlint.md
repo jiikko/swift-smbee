@@ -36,7 +36,7 @@ lint-from-done の監査 (2026-12-05。forge Minimum+。3 体 + クロスレビ�
 
 ### 発火条件
 
-Swift のファイルを変えて、strict lint だけが拾う warning を入れたまま push したとき。CI の Test が赤になり、`bin/ci/verify-agent-push` が通らず、直して push し直すことになる (CI の 1 周が増える。2026-12-05 の 2 push では Performance の終了まで約 28〜30 分。[237](../237-chore-ci-audit-low-findings-and-rejections.md) の記録 4)。
+Swift のファイルを変えて、strict lint だけが拾う warning を入れたまま push したとき。CI の Test が赤になり、`bin/ci/verify-agent-push` が通らず、直して push し直すことになる (CI の 1 周が増える。2026-12-05 の 2 push では Performance の終了まで約 28〜30 分。[237](237-chore-ci-audit-low-findings-and-rejections.md) の記録 4)。
 
 ## 対応方針
 

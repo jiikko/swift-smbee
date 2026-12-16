@@ -95,8 +95,9 @@ Error output shape:
 {"category":"smb","error":"The file or directory does not exist (CREATE: 0xC0000034 STATUS_OBJECT_NAME_NOT_FOUND)","exitCode":4,"ok":false}
 ```
 
-A recursive transfer, copy or delete that failed on some items (`--continue-on-error`) also has `failures`, one
-object per item in the order they failed, with the same text as the item's line in `error`:
+A recursive transfer, copy or delete that failed on some items (`--continue-on-error`, or `--verify` finding
+mismatches) also has `failures`, one object per item in the order they failed. `message` is the item's text in `error`
+without its `path: ` prefix (it can hold several lines):
 
 ```json
 {"category":"smb","error":"recursive operation incomplete\na: m","exitCode":1,"failures":[{"message":"m","path":"a"}],"ok":false}

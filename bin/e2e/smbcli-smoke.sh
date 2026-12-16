@@ -31,7 +31,7 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir -p "${local_dir}/dir/child"
-mkdir -p "${local_dir}/batch-source" "${local_dir}/batch-plan" "${local_dir}/batch-download"
+mkdir -p "${local_dir}/batch-source" "${local_dir}/batch-plan" "${local_dir}/batch-download" "${local_dir}/batch-none"
 printf "hello smbee command smoke\n" > "${local_dir}/file.txt"
 printf "nested payload\n" > "${local_dir}/dir/child/nested.txt"
 printf "batch one\n" > "${local_dir}/batch-source/one.txt"
@@ -59,6 +59,8 @@ for flag in "" "--recursive" "--dry-run"; do
 done
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" rm "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/batch/dir.txt"
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mget --dry-run --json "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/batch" "*.txt" "${local_dir}/batch-plan" | grep -F '"command":"mget"' | grep -F '"dryRun":true'
+# A pattern that matches nothing still ends with the summary (issue 229).
+SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mget --json "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/batch" "*.none" "${local_dir}/batch-none" | grep -F '"command":"mget"' | grep -F '"count":0'
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mget --json "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/batch" "*.txt" "${local_dir}/batch-download" | grep -F '"command":"mget"' | grep -F '"action":"downloaded"'
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mget --no-overwrite --json "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/batch" "*.txt" "${local_dir}/batch-download" | grep -F '"command":"mget"' | grep -F '"skipped":2'
 cmp "${local_dir}/batch-source/one.txt" "${local_dir}/batch-download/one.txt"

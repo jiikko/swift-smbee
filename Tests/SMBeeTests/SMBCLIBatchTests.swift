@@ -288,6 +288,9 @@ final class SMBCLIBatchTests: SMBeeTestCase, SMBeeTestHelpers {
     /// The error names the entry, the reason and the directory (issue 229).
     func testAnInvalidRemoteEntryNameIsReportedWithItsDirectory() throws {
         XCTAssertNoThrow(try validateRemoteEntryName("ok.txt", in: "dir"))
+        XCTAssertThrowsError(try validateRemoteEntryName("", in: "")) { error in
+            XCTAssertTrue(cliErrorText(error).hasPrefix("Error: \\: "), cliErrorText(error))
+        }
         XCTAssertThrowsError(try validateRemoteEntryName("..", in: "dir\\sub")) { error in
             XCTAssertEqual(
                 cliErrorText(error),

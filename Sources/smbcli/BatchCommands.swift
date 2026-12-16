@@ -561,7 +561,8 @@ func validateRemoteEntryName(_ name: String, in directory: String) throws {
     case .nul: "holds a NUL character"
     }
     throw SMBCLIFileFailure(
-        path: directory,
+        // The share root is "": name it as SMB does.
+        path: directory.isEmpty ? "\\" : directory,
         underlying: SMBError.protocolError("invalid remote directory entry name \"\(name)\": it \(reason)")
     )
 }

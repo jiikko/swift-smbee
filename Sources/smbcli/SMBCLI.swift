@@ -1670,7 +1670,7 @@ struct TransportOptions: ParsableArguments {
     @Option(name: .long, help: "Socket I/O timeout in seconds (connect and each recv/send)")
     var timeout: Double?
 
-    @Option(name: .long, help: "Overall operation timeout in seconds. With --verify, the check of each file has a timeout of its own")
+    @Option(name: .long, help: "Overall operation timeout in seconds. With --verify, each check of a file (its size, its hash) gets this timeout again")
     var operationTimeout: Double?
 
     @Option(name: .long, help: "Per-file timeout in seconds for get -r, put -r and cp -r; other commands ignore it")

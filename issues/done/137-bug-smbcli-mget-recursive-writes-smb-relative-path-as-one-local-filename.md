@@ -1,7 +1,7 @@
 # 137 bug: smbcli の mget -r が、SMB の相対パス (`\` 区切り) をそのまま 1 つのローカルのファイル名にする
 
 起票日: 2026-12-05
-関連: [129](../129-bug-smbcli-mget-recursive-bypasses-library-guards.md), [146](../146-chore-duplication-audit-low-findings-and-rejections.md)
+関連: [129](129-bug-smbcli-mget-recursive-bypasses-library-guards.md), [146](../146-chore-duplication-audit-low-findings-and-rejections.md)
 
 ## 概要
 

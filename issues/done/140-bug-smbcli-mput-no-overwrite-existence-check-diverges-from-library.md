@@ -1,7 +1,7 @@
 # 140 bug: smbcli の mput --no-overwrite の「リモートに同名があるか」の判定がライブラリと食い違い、stat の失敗を「無い」と読む
 
 起票日: 2026-12-05
-関連: [129](../129-bug-smbcli-mget-recursive-bypasses-library-guards.md), [146](../146-chore-duplication-audit-low-findings-and-rejections.md)
+関連: [129](129-bug-smbcli-mget-recursive-bypasses-library-guards.md), [146](../146-chore-duplication-audit-low-findings-and-rejections.md)
 
 ## 概要
 

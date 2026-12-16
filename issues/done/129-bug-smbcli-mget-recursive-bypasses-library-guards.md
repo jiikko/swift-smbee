@@ -1,7 +1,7 @@
 # 129 bug: smbcli mget -r の再帰と glob の照合がライブラリの守りを通らない
 
 起票日: 2026-12-04
-関連: [done/016-perf-batch-recursive-cli-reuses-session.md](done/016-perf-batch-recursive-cli-reuses-session.md)
+関連: [done/016-perf-batch-recursive-cli-reuses-session.md](016-perf-batch-recursive-cli-reuses-session.md)
 
 ## 概要
 
@@ -40,7 +40,7 @@ include / exclude の照合も別の実装で、`smbcli get -r` (`SMBee.download
 
 ## 記録の監査から移したもの (2026-12-10)
 
-[163](done/163-chore-entry-parity-audit-low-findings-and-rejections.md) の entry-parity 監査の記録のうち、`mget`・`mput` をライブラリの再帰へ寄せる作業で閉じるもの:
+[163](163-chore-entry-parity-audit-low-findings-and-rejections.md) の entry-parity 監査の記録のうち、`mget`・`mput` をライブラリの再帰へ寄せる作業で閉じるもの:
 - (2026-12-11 に決着: help を「get -r, put -r and cp -r だけが読み、ほかは無視する」に直し、`watch --reconnect` も `withOperationDeadline` の中で動くようにした。進捗の最後の項) `--per-file-timeout` は全部のサブコマンドが受け付ける (`TransportOptions`) が、読むのは `get -r`・`put -r`・`cp -r` だけ。`watch --reconnect` の枝は
   `withOperationDeadline` を通らず、`--operation-timeout` も `TransportOptions.validate()` も効かない。上限を当てるか、help の文を直す
 - (2026-12-11 に決着: ユーザー決定「別名を足す」。`mget`・`mput` に `get -r`・`put -r` と同じ名前の `--skip-existing` を足し、`--no-overwrite` はその別名として飛ばす動きのまま残した。
@@ -102,3 +102,8 @@ include / exclude の照合も別の実装で、`smbcli get -r` (`SMBee.download
 - 137 から継続 (2026-12-09): ローカルへ書く側の衝突は、`mget -r` とライブラリの `get -r` の両方にある。APFS では NFC と NFD・大小だけが違う 2 つのリモート名が同じファイルに写り、`--no-overwrite` を通り抜けうる。macOS の `:` も同じ問題を起こしうる (どれも未確認)。保存先の途中のパスにある symlink も辿る (`out/child -> /elsewhere` なら `/elsewhere/nested.txt` に書く)。2 つの経路を 1 つに寄せるときに、扱いを一緒に決める。`--progress` の行は `\` 区切りの相対パスのまま出る (表示の問題だけ)
 - 2026-12-16 決着 (137 から継続の項目): この Mac の APFS (大小を区別しない既定の形) で測った。`A.txt` を作ると `a.txt` も在ると答え、NFC の `café` を作ると NFD の `café` も在ると答えた (同じファイル)。`mget -r` (`BatchCommands.swift` の `MGet.download`) とライブラリの `get -r` (`SMBClient.downloadDirectoryRecursive`) は、どちらも `--skip-existing` の有無を転送の直前にファイルごとに `fileExists` で見るので、同じ名前に写る 2 つ目のリモートのファイルは飛ばされる (「`--no-overwrite` を通り抜ける」は成り立たない)。上書きの指定 (既定) では 2 つ目が 1 つ目を置き換え、`--no-replace` では 2 つ目が「既に在る」で失敗する。どちらも、大小を区別する場所から区別しない場所へ写す `cp -r` などの道具と同じ扱いで、直さない。保存先の途中のパスの symlink を辿ることも同じ (ローカルの dir の symlink は利用者が置いたもの)。macOS の `:` は APFS の名前に使える (Finder が `/` と見せる) ので、書けないことは無い (測っていない)
 - 再提起に要るもの: 2 つ目が飛ばされた・置き換えたことを利用者が知る手段が無くて困った例 (今は skip の行・download の行が両方出る)
+
+## 検証 (2026-12-17)
+
+- 手元: Linux の container の unit 全体 (1335 本・0 failures) と、Apple container の Samba 4.19 (smb311-signing-required) に当てた `SMBeeE2ETests` (29 本・0 failures)。新しいテストは、直す前の形に戻す変異で赤になることを Linux で確かめた (256 のテストは macOS だけなので CI で通ったことだけを確かめた)
+- CI: f97bb5a の Test の run (49839263237) は macos-15 で 1359 本・0 failures (所要の上限の検査だけが赤で、beaa9db で直した)、E2E・Performance・Issues は success。beaa9db の run は (49848684769 ほか) で Test・E2E・Performance・Issues が success (Test は runner が割り当てられず 15 分で cancelled になった job を 2 回再実行した)。Performance の regression gate は PASS で、read_stream・write_stream の throughput と CPU はどれも within noise

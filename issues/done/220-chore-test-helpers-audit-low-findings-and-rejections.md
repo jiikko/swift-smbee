@@ -10,10 +10,10 @@ test-helpers 監査 (2026-12-05。forge Minimum+。swift-language-expert・archi
 
 | 統合の出力 | 行き先 |
 |---|---|
-| medium-1 (性能のテストの写しと directory entry)・low-8 (gate の手順) | [216](done/216-test-perf-fixture-directory-entry-unreadable-by-production-decoder.md) |
-| medium-2 (handshake の写し)・medium-3 (置き場)・medium-5 (frame の分割)・low-7 (再発防止の lint)・割れた点 1・2 | [217](done/217-refactor-test-wire-builders-copied-across-files-with-divergent-bytes.md) |
-| medium-4 (hang guard の寄せの残り)・low-3 (`waitForOutboundFrameCount`) | [218](done/218-test-hang-guard-implemented-five-ways-with-one-self-check.md) |
-| medium-6 (E2E の環境変数) | [219](done/219-test-e2e-target-env-parsing-copied-and-bad-port-skips-green.md) |
+| medium-1 (性能のテストの写しと directory entry)・low-8 (gate の手順) | [216](216-test-perf-fixture-directory-entry-unreadable-by-production-decoder.md) |
+| medium-2 (handshake の写し)・medium-3 (置き場)・medium-5 (frame の分割)・low-7 (再発防止の lint)・割れた点 1・2 | [217](217-refactor-test-wire-builders-copied-across-files-with-divergent-bytes.md) |
+| medium-4 (hang guard の寄せの残り)・low-3 (`waitForOutboundFrameCount`) | [218](218-test-hang-guard-implemented-five-ways-with-one-self-check.md) |
+| medium-6 (E2E の環境変数) | [219](219-test-e2e-target-env-parsing-copied-and-bad-port-skips-green.md) |
 | low-1・2・4・5・6 (5 件) と割れた点 3 | この issue の記録 1〜5 |
 | 外した候補 7 | この issue の「外した候補」の 6 項目と、「寄せないと決めた範囲」(統合の出力の 6 番目。別の節に書いた) |
 
@@ -50,16 +50,16 @@ test-helpers 監査 (2026-12-05。forge Minimum+。swift-language-expert・archi
 
 - 該当: `SMBUnsentRequestActivationTests.swift`・`SMBClientCloseReconnectTestSupport.swift`・`SMBWireDiagnosticsTests.swift`・`SMBeeTestSupport.swift` の中の型 (報告。型の名前の一覧は残っていない)
 - 意見が割れた: 値型 (append・ready・remove) に寄せる案と、寄せずに「取り消し済みの task から呼ぶ」テストを各型に足す案。寄せる部分が数行で、各型が lock の中での呼び方を守る必要は残るので、複雑性が下がるか疑わしい。テストを足す案を先に比べる
-- [013](013-linux-ci-intermittent-hang.md) の決定 (上限は 1 件ずつ付けず、テストごとの見張りで持つ) は、寄せる理由にしない
+- [013](../013-linux-ci-intermittent-hang.md) の決定 (上限は 1 件ずつ付けず、テストごとの見張りで持つ) は、寄せる理由にしない
 
 ## 外した候補
 
 1. **数を待つ待ち手を値型に寄せることを、候補として推すこと**: 記録 5 のとおり。参考の案として残す
-2. **M1・M2 の helper の待ち方を `SMBContinuationCountBarrier` や `smbIssue102AwaitWithTimeout` の上に組み直す**: flaky を観測しておらず、characterization の変異の表 ([done/010](done/010-bug-linux-unit-suite-hang-multiflight-demux.md)) を取り直す手間に見合わない。再提起に要るのは、この待ち方が原因の flaky の記録
+2. **M1・M2 の helper の待ち方を `SMBContinuationCountBarrier` や `smbIssue102AwaitWithTimeout` の上に組み直す**: flaky を観測しておらず、characterization の変異の表 ([done/010](010-bug-linux-unit-suite-hang-multiflight-demux.md)) を取り直す手間に見合わない。再提起に要るのは、この待ち方が原因の flaky の記録
 3. **共有の negotiate の応答の SecurityBufferOffset を独立の issue にすること**: 反証レビューで、値の違いではなく書く位置の違い (共有は 116 の位置、本番が読むのは 120) で、共有が誤りだと分かった。独立の issue にはせず、217 の対応方針 1 で直す
 4. **fake の受信の状態機械が「本番に無い経路を通しうる」という重さの断定**: 記録 1 のとおり、影響するテストの数が出るまで上げない
 5. **`ManualSMBSleeper` が取り消し済みの task からの sleep も数えるという主張**: 記録 2 のとおり崩れた
-6. **既存の issue と重なる項目**: CREATE の応答の fake 8 か所 ([202](done/202-perf-create-response-attributes-discarded-then-requeried.md))、`BlockingReceiveTransport` ([213](done/213-test-cleanup-candidates-fake-only-duplicate-and-weak-oracle-tests.md))、`creditWindowChunkSize` ほか ([143](done/143-test-credit-payload-capacity-rule-copied-test-only-helper.md)・[185](done/185-cleanup-test-only-copies-of-production-formulas.md))、brace の深さの loop ([214](done/214-chore-test-cleanup-audit-kept-tests-and-rejections.md))、`InMemoryTransport` の置き場 ([136](136-chore-responsibility-audit-low-findings-and-rejections.md)・[151](151-chore-leaky-abstraction-audit-low-findings-and-rejections.md))、`dispatchReceivedPacket` ([182](done/182-test-receive-dispatch-tests-bypass-production-frame-path.md))
+6. **既存の issue と重なる項目**: CREATE の応答の fake 8 か所 ([202](202-perf-create-response-attributes-discarded-then-requeried.md))、`BlockingReceiveTransport` ([213](213-test-cleanup-candidates-fake-only-duplicate-and-weak-oracle-tests.md))、`creditWindowChunkSize` ほか ([143](143-test-credit-payload-capacity-rule-copied-test-only-helper.md)・[185](185-cleanup-test-only-copies-of-production-formulas.md))、brace の深さの loop ([214](214-chore-test-cleanup-audit-kept-tests-and-rejections.md))、`InMemoryTransport` の置き場 ([136](../136-chore-responsibility-audit-low-findings-and-rejections.md)・[151](../151-chore-leaky-abstraction-audit-low-findings-and-rejections.md))、`dispatchReceivedPacket` ([182](182-test-receive-dispatch-tests-bypass-production-frame-path.md))
 
 ## 寄せないと決めた範囲
 
@@ -100,3 +100,8 @@ test-helpers 監査 (2026-12-05。forge Minimum+。swift-language-expert・archi
 - 2026-12-11: 185 は done (NTProofStr・writeChunk・balanceAfterSending の写しを消した)
 
 - 2026-12-16 (この issue を閉じる): 記録 3 を直した。M1・M2 の待ちと結果の取り出しの写し (`m1`/`m2` の接頭辞の 6 つずつ。接頭辞の他は同じだった) を `Tests/SMBeeTests/SMBYieldPollingSupport.swift` の 1 組 (`smbStartTask`・`smbYieldUntil`・`smbYieldForResult`・`SMBTaskResultBox`・`SMBYieldPollTimeout`・`smbYieldPollLimit`) にし、2 つのファイルはそれを使う。待ち方 (`Task.yield` を回数で上限) は変えていない (外した候補 2 のまま)。記録 1・2・4・5 は「再提起に要る証拠」つきの見送りで、今の作業は無い
+
+## 検証 (2026-12-17)
+
+- 手元: Linux の container の unit 全体 (1335 本・0 failures) と、Apple container の Samba 4.19 (smb311-signing-required) に当てた `SMBeeE2ETests` (29 本・0 failures)。新しいテストは、直す前の形に戻す変異で赤になることを Linux で確かめた (256 のテストは macOS だけなので CI で通ったことだけを確かめた)
+- CI: f97bb5a の Test の run (49839263237) は macos-15 で 1359 本・0 failures (所要の上限の検査だけが赤で、beaa9db で直した)、E2E・Performance・Issues は success。beaa9db の run は (49848684769 ほか) で Test・E2E・Performance・Issues が success (Test は runner が割り当てられず 15 分で cancelled になった job を 2 回再実行した)。Performance の regression gate は PASS で、read_stream・write_stream の throughput と CPU はどれも within noise

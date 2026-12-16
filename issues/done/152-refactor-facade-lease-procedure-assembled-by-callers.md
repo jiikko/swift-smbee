@@ -1,7 +1,7 @@
 # 152 refactor: facade と lease の手順を呼び出し側が組み立てている (退役した owner の再登録を harness が断らない)
 
 起票日: 2026-12-05
-関連: [121](../pending/121-refactor-smbsession-state-collaborators.md), [132](../132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [153](../waiting/153-refactor-tree-identity-lazily-registered-on-lookup.md), [155](../155-chore-encapsulation-audit-low-findings-and-rejections.md)
+関連: [121](../pending/121-refactor-smbsession-state-collaborators.md), [132](132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [153](../waiting/153-refactor-tree-identity-lazily-registered-on-lookup.md), [155](../155-chore-encapsulation-audit-low-findings-and-rejections.md)
 
 ## 概要
 

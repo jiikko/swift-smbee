@@ -38,7 +38,7 @@ general の監査 (2026-12-05。forge Minimum+。swift-language-expert・archite
 
 - 該当: `Sources/smbcli/BatchCommands.swift` の `globMatches` と `Sources/SMBee/SMBLocalTransferHelpers.swift` の `smbGlobMatches`。どちらも `fnmatch(pattern, name, 0)`。
 - 大文字と小文字を区別し、NFC / NFD の違う名前は一致しない。`fnmatch` の多バイトの扱いは Darwin と glibc で違いうる。SMB の名前はふつう大小を区別しないので、利用者の期待と食い違いうる。実行して確かめてはいない。
-- 起票しない。同じ照合が 2 か所にあることは [129](../129-bug-smbcli-mget-recursive-bypasses-library-guards.md) が扱う。129 で 1 つに寄せるときに、大小と正規化の扱いを決めて文書に書き、非 ASCII の名前の表のテストを先に書く。`FNM_CASEFOLD` を足すだけでは OS の差と正規化の差が残る。
+- 起票しない。同じ照合が 2 か所にあることは [129](129-bug-smbcli-mget-recursive-bypasses-library-guards.md) が扱う。129 で 1 つに寄せるときに、大小と正規化の扱いを決めて文書に書き、非 ASCII の名前の表のテストを先に書く。`FNM_CASEFOLD` を足すだけでは OS の差と正規化の差が残る。
 
 ### 4. `SMBError.cancelled` が実質届かず、exit code の文書と食い違う
 
@@ -48,7 +48,7 @@ general の監査 (2026-12-05。forge Minimum+。swift-language-expert・archite
 ### 5. 外した候補
 
 - Static Linux SDK (musl) で `Glibc` の import が通らない: 計画も需要も無い配布の形への推測。再提起の条件は、musl での配布を実際に始めるとき。
-- swift-docc-plugin を依存に足し、CI で DocC の警告を error にする: リンク 2 本の直しに対して重く、利用者の依存の解決に載る。plugin・依存が利用者の build に載る実害は [233](../233-chore-dependency-audit-low-findings-and-rejections.md) の記録 1 にある。直しは [246](246-docs-agent-instructions-and-reference-docs-drift.md) の 2。
+- swift-docc-plugin を依存に足し、CI で DocC の警告を error にする: リンク 2 本の直しに対して重く、利用者の依存の解決に載る。plugin・依存が利用者の build に載る実害は [233](233-chore-dependency-audit-low-findings-and-rejections.md) の記録 1 にある。直しは [246](246-docs-agent-instructions-and-reference-docs-drift.md) の 2。
 - pre-push の印の鍵に `Package.resolved` の hash を入れる: 記録 2。
 
 ## 攻めたが見つからなかった範囲

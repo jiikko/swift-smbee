@@ -144,7 +144,7 @@ commit: 「fix: NWConnectionTransport の失敗を SMBTransportError で投げ�
 - 対応方針 3 の conformer を横断する 1 つの表のテストは置いていない。NW は上のテスト、POSIX は `SMBConnectFailureTests` が同じ写しを個別に見る
 - 詳細 4 (data も error も無く完了でもない receive が `[]` を返す): 今のまま。呼び出し元が `[]` を `connectionClosed` と読むので、契約 (「空配列は EOF」) どおりに扱われる
 - `.failed(.dns(PolicyDenied))` は `nameResolution` に分類され、`notPermitted` にならない (届くかは未実測。2 周目の P3)
-- 既に cancel された Task が connect に入ると、`onCancel` が `start` より前に走る。`start` の前に cancel された接続が `.cancelled` を届けるかは未確認 (先頭の `checkCancellation` から `install` までの窓)。この窓は [256](../256-test-nwconnection-connect-cancellation-times-out-under-tsan.md) が扱う (148 は窓を変えていない)
+- 既に cancel された Task が connect に入ると、`onCancel` が `start` より前に走る。`start` の前に cancel された接続が `.cancelled` を届けるかは未確認 (先頭の `checkCancellation` から `install` までの窓)。この窓は [256](256-test-nwconnection-connect-cancellation-times-out-under-tsan.md) が扱う (148 は窓を変えていない)
 - rule-harvest: 「別の queue の callback の中で Task の cancel を判定しない」を dotfiles の rule `swift-off-actor-callback-outside-actor` に追記した
 - 247 の「NWConnectionTransport の E2E」: 足さない。e2e.yml の container Samba は Linux の runner だけで動き、Network.framework が無い。macOS の CI で Samba を起こす手段ができたら再検討する
 

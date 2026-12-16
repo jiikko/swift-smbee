@@ -32,7 +32,7 @@ ci の監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture
 - 実測: run 42472383238 (Wire stress E2E、2026-11-08、schedule) が `error: failed downloading 'https://github.com/realm/SwiftLint/releases/download/0.65.0/SwiftLintBinary.artifactbundle.zip'` を 3 回繰り返して失敗した (`prewarm: swift package resolve failed (attempt 1/3)` から)。監査が調べた失敗 run の中で、download の失敗はこの 1 件だけ。
 - 取りに行くのは E2E の container だけではない。Performance の job `samba-network-performance` (run 47505375827 のログに `Downloading binary artifact … SwiftLintBinary`) と、`test.yml` の `bin/ci/swiftpm-resolve-then` を使う job も毎回取る。cache から取るのは `resource-performance` だけ。
 - [done/085](085-retro-perf-ci-swiftpm-cache-2026-08-28.md) の 5 番は、`resource-performance` の cold cache の初回の download について「再発してから issue にする」と決めた。cache を持たない job の失敗は、その決定の範囲の外。ここでは同じ考え方を当て、3 か月で 1 件なので今は retry (3 回) のまま受け入れる、と監査の記録として判断した (ユーザーの決定ではない)。
-- 再提起の条件: download の失敗による赤が 2 件目に出たとき。そのときの案は、SwiftPM の artifact の dir を `actions/cache` で持ち越して container に mount する (performance.yml の `RESOURCE_SWIFTPM_CACHE_DIR` と同じ形) か、Linux で build tool plugin を外すか ([233](../233-chore-dependency-audit-low-findings-and-rejections.md) の記録 1)。
+- 再提起の条件: download の失敗による赤が 2 件目に出たとき。そのときの案は、SwiftPM の artifact の dir を `actions/cache` で持ち越して container に mount する (performance.yml の `RESOURCE_SWIFTPM_CACHE_DIR` と同じ形) か、Linux で build tool plugin を外すか ([233](233-chore-dependency-audit-low-findings-and-rejections.md) の記録 1)。
 
 ### 2. docs や CLAUDE.md だけの push でも Test・E2E・Performance が全部起動する
 

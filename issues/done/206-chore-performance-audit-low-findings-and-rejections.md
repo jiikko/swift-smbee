@@ -48,7 +48,7 @@ performance 監査 (forge Minimum+。2026-12-05。調査 3 体 + 相互の反証
 
 - `downloadCore` は、先頭 64 KiB の比較 (one-shot の `read`) と本体 (`withReadStreamCore`) で 2 接続を使う。`SMBOperationDeadlineTests` が transport 2 本の並びでこの形を固定している (反証レビューが確かめた)
 - 調査の 1 体は直す候補に挙げ、別の 1 体はテスト用の口 (`beforeResumeAppendConnection`) があるので意図した形と読んで外した。意図を書いたコメントは無い
-- 直すかは決めていない。[125](../125-refactor-operation-bodies-copied-across-three-entry-layers.md)・[126](126-perf-library-recursive-transfer-reconnects-per-file.md) で入口を寄せるときに、意図を確かめて決める
+- 直すかは決めていない。[125](125-refactor-operation-bodies-copied-across-three-entry-layers.md)・[126](126-perf-library-recursive-transfer-reconnects-per-file.md) で入口を寄せるときに、意図を確かめて決める
 
 ### 記録 4: DFS の referral のキャッシュが、DFS でない結果と前方一致を扱わない (low)
 
@@ -101,5 +101,5 @@ performance 監査 (forge Minimum+。2026-12-05。調査 3 体 + 相互の反証
 - 2026-12-06: [179](179-bug-query-directory-buffer-ignores-negotiated-max-transact-size.md) で解消 (QUERY_DIRECTORY の出力の長さを交渉した MaxTransactSize で絞る。64 KiB のバッファの大きさそのものは変えていない)。この issue は継続
 - [x] 記録 1 の doc を直す (2026-12-10): `SMBClientSession.directoryEntry(matching:)` の doc コメントと DocC の `SessionsAndTrees.md` が「pattern で 1 回問い合わせ、全件の列挙は要らない」と書いていたので、親を全件列挙して client 側で比べること・件数に比例して重いことに直した。DocC の「`*`・`?` はサーバが解釈する」も、列挙の pattern は `*` 固定で名前どうしを比べるので、普通の字として比べると直した。全件を保持する件 (low) は直していない
 - [x] 記録 7 を 017 に書き足す (2026-12-10): 方針ごとの今の実装を読み直して 017 の「done にしたときの内訳」に書いた
-- [x] 記録 3 は [125](../125-refactor-operation-bodies-copied-across-three-entry-layers.md) の進捗に移した (2026-12-10。入口を寄せるときに決める)
+- [x] 記録 3 は [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md) の進捗に移した (2026-12-10。入口を寄せるときに決める)
 - 205 で解消 (2026-12-10): C (受信の予約) は同じ binary の A/B で差が揺れに埋もれたので採らず、205 を閉じた

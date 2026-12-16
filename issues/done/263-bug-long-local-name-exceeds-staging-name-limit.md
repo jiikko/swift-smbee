@@ -2,7 +2,7 @@
 
 **優先度**: MEDIUM  
 **作成日**: 2026-12-14  
-**監査**: [#260](./260-design-maximum-audit-smbee-2026-12-14.md)
+**監査**: [#260](260-design-maximum-audit-smbee-2026-12-14.md)
 
 ## 確認箇所
 
@@ -23,3 +23,8 @@ Sources/SMBee/SMBClientAPI.swift の downloadCore、SMBClientSession.swift の a
 - [x] テスト (`SMBDownloadTests`): `testSiblingNamesKeepTheDestinationNameOnlyWhileTheyFitTheFileNameLimit` (backup の 204/205 byte、一時ファイルの 207/208 byte、68 文字の「が」(NFC 204 / NFD 408 byte) は短い形・「あ」は名前を残す)、`testADestinationNameNearTheLimitStillDownloadsAndKeepsTheOldContentsWhenTheInstallFails` (250 byte の宛先で一時ファイルを作り、install の失敗では元の中身が戻り、成功では置き換わって何も残らない)
 - 未確認: atomic の `downloadDirectory` を長い名前で通しで回すテストは置いていない (staging の名前は同じ関数を通る)。macOS の `replaceItemAt` が自分で作る一時の名前は SMBee の外
 - 敵対的レビュー (opus 1 体、2026-12-16): P1・P2 なし。P3 (直した): 呼び出し側の 2 か所にテストが無かった → `testAOneShotDownloadToADestinationNameNearTheLimitSucceeds`・`SMBDirectoryTransferTests.testDownloadDirectoryAtomicStagesADestinationNameNearTheLimit` (250 byte の宛先)。`docs/api-stability.md` に名前の変更を足した。記録 (直していない): 名前の長さ (255 byte) だけを見ていて、パス全体の長さ (Darwin の PATH_MAX 1024) は見ない。atomic の staging は最終のパスより約 48 byte 長いので、上限に近い深い木は staging の中で ENAMETOOLONG になりうる (前から同じ。未実行)。崩せなかった主張: 短い形の一意性 (UUID)・警告が生成部を取り出すこと (`SMBLocalCleanup.failure` は最後の `smbee-` から取る)・ほかに宛先名から名前を作る所が無いこと
+
+## 検証 (2026-12-17)
+
+- 手元: Linux の container の unit 全体 (1335 本・0 failures) と、Apple container の Samba 4.19 (smb311-signing-required) に当てた `SMBeeE2ETests` (29 本・0 failures)。新しいテストは、直す前の形に戻す変異で赤になることを Linux で確かめた (256 のテストは macOS だけなので CI で通ったことだけを確かめた)
+- CI: f97bb5a の Test の run (49839263237) は macos-15 で 1359 本・0 failures (所要の上限の検査だけが赤で、beaa9db で直した)、E2E・Performance・Issues は success。beaa9db の run は (49848684769 ほか) で Test・E2E・Performance・Issues が success (Test は runner が割り当てられず 15 分で cancelled になった job を 2 回再実行した)。Performance の regression gate は PASS で、read_stream・write_stream の throughput と CPU はどれも within noise

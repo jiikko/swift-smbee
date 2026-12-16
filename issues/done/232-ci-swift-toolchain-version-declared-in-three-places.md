@@ -45,7 +45,7 @@ CI の yaml と script だけの変更で、smoke は不要。push の後に `bi
 ## 関連
 
 - [done/057-ci-perf-environment-metadata-and-image-pinning.md](057-ci-perf-environment-metadata-and-image-pinning.md): 計測の image の固定
-- [233-chore-dependency-audit-low-findings-and-rejections.md](../233-chore-dependency-audit-low-findings-and-rejections.md)
+- [233-chore-dependency-audit-low-findings-and-rejections.md](233-chore-dependency-audit-low-findings-and-rejections.md)
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 

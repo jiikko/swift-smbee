@@ -19,7 +19,7 @@
 
 `NWConnectionTransport.connect` (`Sources/SMBee/NWConnectionTransport.swift`) の先頭の `Task.checkCancellation()` から `withTaskCancellationHandler` に入るまでに取り消しが届くと、`onCancel` が本体より先に同期で走り、`connection.cancel()` が `stateUpdateHandler` を付けて `connection.start(queue:)` を呼ぶより前になる (本体の途中に届けば、`onCancel` は別の thread で本体と並んで走る)。start の前に cancel された接続が `.cancelled` を知らせなければ、continuation が resume されず待ちが残る。
 
-[013](013-linux-ci-intermittent-hang.md) が同じ競合を調べ、production の候補を `NWConnectionTransport.connect` だけと書いている。013 は macOS 27.0.1 で cancel → handler を付ける → start の順を 1 回測り、`.cancelled` が届いた。job `macos-tsan` の runner は `macos-26` (`.github/workflows/test.yml`) で、そこでは測っていない。残る問いは 2 つで、どちらかは分かっていない: macOS 26 で `.cancelled` が届かない (待ちが残る) か、TSan の下で `.cancelled` が遅れて届いた (5 秒を超えた後に届いた) か。
+[013](../013-linux-ci-intermittent-hang.md) が同じ競合を調べ、production の候補を `NWConnectionTransport.connect` だけと書いている。013 は macOS 27.0.1 で cancel → handler を付ける → start の順を 1 回測り、`.cancelled` が届いた。job `macos-tsan` の runner は `macos-26` (`.github/workflows/test.yml`) で、そこでは測っていない。残る問いは 2 つで、どちらかは分かっていない: macOS 26 で `.cancelled` が届かない (待ちが残る) か、TSan の下で `.cancelled` が遅れて届いた (5 秒を超えた後に届いた) か。
 
 ## 対応方針
 
@@ -41,3 +41,8 @@
 - [x] テスト `NWConnectionTransportErrorContractTests.testAConnectCancelledBeforeItStartsTheConnectionThrowsWithoutStartingIt`: factory の中で task を取り消して `onCancel` を本体より先に走らせる。fake は start の前の cancel に何も知らせない (仮説の macOS 26 の振る舞い) ので、直す前の形では start が呼ばれ、待ちが 3 秒の上限で切れる見込み
 - 未確認: このテストは Network.framework なので macOS でしか走らず、この Mac には XCTest が無い。直す前の形で赤になるかの変異は CI で見ていない。macOS 26 の runner で `.cancelled` が届くかも測っていない
 - 敵対的レビュー (opus 1 体、2026-12-16): 新しいテストは直す前の形で 3 秒の上限で赤になる (読み合わせ)、gate の lock で deadlock しない、resume は 1 回、と崩せなかった。記録: `close()` は gate を通らずに cancel するので、`install` と start の間の close は今も cancel の後に start する (前から同じ窓。gate の注記に書いた)。この修正は 8.9 秒の失敗のもう 1 つの仮説 (start の後の cancel で `.cancelled` が TSan の下で遅れる) には効かない。どちらが原因だったかは分かっていない
+
+## 検証 (2026-12-17)
+
+- 手元: Linux の container の unit 全体 (1335 本・0 failures) と、Apple container の Samba 4.19 (smb311-signing-required) に当てた `SMBeeE2ETests` (29 本・0 failures)。新しいテストは、直す前の形に戻す変異で赤になることを Linux で確かめた (256 のテストは macOS だけなので CI で通ったことだけを確かめた)
+- CI: f97bb5a の Test の run (49839263237) は macos-15 で 1359 本・0 failures (所要の上限の検査だけが赤で、beaa9db で直した)、E2E・Performance・Issues は success。beaa9db の run は (49848684769 ほか) で Test・E2E・Performance・Issues が success (Test は runner が割り当てられず 15 分で cancelled になった job を 2 回再実行した)。Performance の regression gate は PASS で、read_stream・write_stream の throughput と CPU はどれも within noise

@@ -2,7 +2,7 @@
 
 **優先度**: HIGH  
 **作成日**: 2026-12-14  
-**監査**: [#260](../260-design-maximum-audit-smbee-2026-12-14.md)
+**監査**: [#260](260-design-maximum-audit-smbee-2026-12-14.md)
 
 ## 確認箇所
 

@@ -38,7 +38,7 @@ CI の yaml だけの変更で、smoke は不要。push の後に `bin/ci/verify
 ## 関連
 
 - [230-security-swift-crypto-pin-in-advisory-range-and-upper-bound-blocks-fixes.md](done/230-security-swift-crypto-pin-in-advisory-range-and-upper-bound-blocks-fixes.md)
-- [233-chore-dependency-audit-low-findings-and-rejections.md](233-chore-dependency-audit-low-findings-and-rejections.md): reusable workflow を `@main` で参照している件
+- [233-chore-dependency-audit-low-findings-and-rejections.md](done/233-chore-dependency-audit-low-findings-and-rejections.md): reusable workflow を `@main` で参照している件
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 

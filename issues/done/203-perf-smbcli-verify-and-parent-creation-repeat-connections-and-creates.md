@@ -36,7 +36,7 @@ performance 監査 (forge Minimum+。2026-12-05) の発見。調査の 3 体が�
 2. B: 1 回の実行の中で「作った、またはディレクトリだと確かめた」祖先の集合を持つ。
    `nameCollision` を受けただけで集合に入れない: 同じ名前の普通のファイルがあるときも `nameCollision` になるので ([195](../195-chore-error-handling-audit-low-findings-and-rejections.md) の記録 7)、祖先 1 つにつき 1 回だけ stat で種別を確かめ、ディレクトリなら集合に入れ、ファイルなら error にする。
    空の catch には warn を出すか、上の確認に置き換える
-3. B は 140 の方針 2・195 の記録 7 (条件は [125](../125-refactor-operation-bodies-copied-across-three-entry-layers.md) で 4 か所を 1 つに寄せるとき) と同じ変更で決める。集合だけを先に足すと、その 2 つが決まった後に仕組みが 2 つ残る
+3. B は 140 の方針 2・195 の記録 7 (条件は [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md) で 4 か所を 1 つに寄せるとき) と同じ変更で決める。集合だけを先に足すと、その 2 つが決まった後に仕組みが 2 つ残る
 4. 接続の数を unit で固定するには差し込み口が要る: `SMBClient` の one-shot (stat・read・connect など) は `makeTransport:` の引数を持つが、CLI が呼ぶ `SMBee` の facade (`SMBee.stat`・`SMBee.makeDirectory`) と `remoteSHA256Hex` は受けない。
    この経路の差し替えは `SMBTransportTestOverride` の static だけで、CLI のテストへ広げると並列の実行で順序に依る失敗になる。1 で session に載せれば、session を作る所 1 か所に引数で渡せる
 5. `SHA256Accumulator` が chunk を `Data(chunk)` に写す点は、1 のついでに外す (SHA-256 の計算に比べて小さいので単独では扱わない)
@@ -50,7 +50,7 @@ performance 監査 (forge Minimum+。2026-12-05) の発見。調査の 3 体が�
 
 - `Sources/smbcli/SMBCLI.swift`・`Sources/smbcli/BatchCommands.swift`
 - `Sources/SMBee/SMBTransferVerification.swift`・`Sources/SMBee/SMBTransportTestOverride.swift`
-- [125](../125-refactor-operation-bodies-copied-across-three-entry-layers.md) (入口の 3 層の写し。寄せる作業と重なる)
+- [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md) (入口の 3 層の写し。寄せる作業と重なる)
 
 ## 進捗
 

@@ -1,7 +1,7 @@
 # 132 bug: SMBClientSession の、要求の無い await を挟む操作が、途中の再接続の後に古い FileId を新しい接続へ送る
 
 起票日: 2026-12-04
-関連: [125-refactor-operation-bodies-copied-across-three-entry-layers.md](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [121-refactor-smbsession-state-collaborators.md](pending/121-refactor-smbsession-state-collaborators.md)
+関連: [125-refactor-operation-bodies-copied-across-three-entry-layers.md](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [121-refactor-smbsession-state-collaborators.md](../pending/121-refactor-smbsession-state-collaborators.md)
 
 ## 概要
 
@@ -100,3 +100,8 @@ main はコードの形を確かめた。**実行での再現はしていない*
   - テスト `SMBClientSessionIncarnationShapeTests.testEachOperationReadsTheLiveSessionOnce`: ファイルの member ごとに `liveSession` を読む回数を数え、2 回以上は `performReconnect` (古い session を閉じて新しいものを入れる) と `withChangeNotifications` (購読ごとに控え直し、再接続の後は新しい session へ警告と overflow を送る) だけに限る。型で止める案 (`withIncarnation { session, treeId in }`) は採らなかった: 本体が closure の外で property を読む形を compiler は止めないので、結局名前で数える検査が要る
 - 敵対的レビュー (opus 1 体、2026-12-16): 本番の挙動の差は見つからなかった (改名で読む session が変わった所は無い。keepalive・withFileLock・watch の警告は前と同じ)。テストの検出の限界の指摘 (P2・P3) を受けて、テストの冒頭に「検出しないもの」(`treeId` を session と離して読む・別の member を通して読む・読む位置) を書き、文字列の中の `//` で行を切らない・`override` などの宣言の形も数える、に直した。字句の検査なので、ここまでで止める
 - 変異 (Linux、2026-12-16): `setSparse` を控えずに 2 回読む形に戻す → `testEachOperationReadsTheLiveSessionOnce` が赤
+
+## 検証 (2026-12-17)
+
+- 手元: Linux の container の unit 全体 (1335 本・0 failures) と、Apple container の Samba 4.19 (smb311-signing-required) に当てた `SMBeeE2ETests` (29 本・0 failures)。新しいテストは、直す前の形に戻す変異で赤になることを Linux で確かめた (256 のテストは macOS だけなので CI で通ったことだけを確かめた)
+- CI: f97bb5a の Test の run (49839263237) は macos-15 で 1359 本・0 failures (所要の上限の検査だけが赤で、beaa9db で直した)、E2E・Performance・Issues は success。beaa9db の run は (49848684769 ほか) で Test・E2E・Performance・Issues が success (Test は runner が割り当てられず 15 分で cancelled になった job を 2 回再実行した)。Performance の regression gate は PASS で、read_stream・write_stream の throughput と CPU はどれも within noise

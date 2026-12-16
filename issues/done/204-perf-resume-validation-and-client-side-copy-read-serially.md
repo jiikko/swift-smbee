@@ -46,7 +46,7 @@ performance 監査 (forge Minimum+。2026-12-05) の発見。**効果は見積�
 
 - `SMBClientAPI.swift` の read stream の doc は「`onChunk` は session の直列の executor の上で走る。短く保つ」と書いている (読み直した)
 - 調査の報告では、one-shot の download と `smbcli cat` は `onChunk` の中でファイル・標準出力へ同期で書き、`SMBClientSession` の download は `SMBDownloadSink` で別の queue へ渡している
-- 利用者の I/O を伴う callback を executor の外へ出す部品を 1 つに決め、download・cat・A の比較を全部それに載せる。[125](../125-refactor-operation-bodies-copied-across-three-entry-layers.md) で入口を寄せるときの前提にする
+- 利用者の I/O を伴う callback を executor の外へ出す部品を 1 つに決め、download・cat・A の比較を全部それに載せる。[125](125-refactor-operation-bodies-copied-across-three-entry-layers.md) で入口を寄せるときの前提にする
 - 未確認: 出力先のパイプが 60 秒を超えて止まったとき、届いていた応答より先に要求の時間切れの処理が走るか
 
 ## テスト
@@ -72,6 +72,6 @@ performance 監査 (forge Minimum+。2026-12-05) の発見。**効果は見積�
     - P3 (記録だけ): 食い違いの後の drain が `cleanupTimeout` を超えると、`SMBTransferWindow.selectedStopReason` が期限切れを offset の失敗より上に置くので、利用者には食い違いでなく `timedOut` が返る。直列のときは起きなかった。drain が期限を超えるのは接続が詰まっているときで、そのとき再開を断る結果は同じなので直さない。再提起の条件: 食い違いの後に timedOut が返った実例
 - [x] B は見送り (2026-12-09、推奨どおり): `copyFileClientSide` の直近に、直列であること・見送った理由 (落ちる実サーバが未確認・READ と WRITE の window が同じ credit を取り合う)・再提起の条件 (落ちる実サーバの名前と転送の速さの実測) を書いた
 - [x] callback を executor の外へ出す部品を 1 つにする: 一部済み (2026-12-09)。upload の source・download の sink に写されていた「queue + continuation」を `SMBLocalFileIO.run` に寄せ、照合もそれを使う。one-shot の download と `smbcli cat` が `onChunk` の中で同期に書く形は残る (125 で入口を寄せるときに載せる)
-  - 残りの 2 か所は [125](../125-refactor-operation-bodies-copied-across-three-entry-layers.md) の進捗へ移した (2026-12-09)。この issue の残りは無い
+  - 残りの 2 か所は [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md) の進捗へ移した (2026-12-09)。この issue の残りは無い
 - 2026-12-06: 159 で解消 (同じファイルへの copy を断る検査が入った)。この issue の順番の判断は 192 と残る。継続
 - 2026-12-06: 192 で解消 (同じ関数の開き方を `SMBUploadTarget` に寄せた。A を window に載せるときは 192 の後の形の上で測る)。継続

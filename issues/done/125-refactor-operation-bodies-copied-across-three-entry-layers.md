@@ -1,7 +1,7 @@
 # 125 refactor: CREATE → 操作 → CLOSE の本体が 3 つの入口に写されている
 
 起票日: 2026-12-04
-関連: [123-bug-one-shot-list-retry-duplicates-entries.md](done/123-bug-one-shot-list-retry-duplicates-entries.md), [121-refactor-smbsession-state-collaborators.md](pending/121-refactor-smbsession-state-collaborators.md)
+関連: [123-bug-one-shot-list-retry-duplicates-entries.md](123-bug-one-shot-list-retry-duplicates-entries.md), [121-refactor-smbsession-state-collaborators.md](../pending/121-refactor-smbsession-state-collaborators.md)
 
 ## 概要
 
@@ -51,7 +51,7 @@
 
 ## 記録の監査から移したもの (2026-12-10)
 
-- [163](done/163-chore-entry-parity-audit-low-findings-and-rejections.md): `get --create-dirs` が何も変えない。one-shot の download は必ず親の dir を作り、session の download は作らない。
+- [163](163-chore-entry-parity-audit-low-findings-and-rejections.md): `get --create-dirs` が何も変えない。one-shot の download は必ず親の dir を作り、session の download は作らない。
   download を 1 本にするとき、親を作るかを引数にし、CLI の flag は外すか働くようにする
 
 ## 進捗
@@ -123,3 +123,8 @@
   - download の 2 つの実装の差 (上の表) は、12-11 の決定どおり呼ぶ側の明示として残す
   - 敵対的レビュー (opus 1 体、2026-12-16): watch の close の窓は前と同じ (`isWatchingOpen()` は `!isClosed`、最初の CHANGE_NOTIFY の前に聞く)、sink の書き込みは stream が戻る前に終わる、と崩せなかった。P3 (直した): one-shot の download は sink を書くのに利用者の callback の包み (`onChunkIsUserCallback` の既定の true) を通っていた → session と同じく false を渡す (`withReadStreamCore` に引数を足した)
   - 変異 (Linux、2026-12-16): one-shot の watch だけが `watchTree` を反転させる → `SMBEntryLayerParityTests` の一致のテストが赤
+
+## 検証 (2026-12-17)
+
+- 手元: Linux の container の unit 全体 (1335 本・0 failures) と、Apple container の Samba 4.19 (smb311-signing-required) に当てた `SMBeeE2ETests` (29 本・0 failures)。新しいテストは、直す前の形に戻す変異で赤になることを Linux で確かめた (256 のテストは macOS だけなので CI で通ったことだけを確かめた)
+- CI: f97bb5a の Test の run (49839263237) は macos-15 で 1359 本・0 failures (所要の上限の検査だけが赤で、beaa9db で直した)、E2E・Performance・Issues は success。beaa9db の run は (49848684769 ほか) で Test・E2E・Performance・Issues が success (Test は runner が割り当てられず 15 分で cancelled になった job を 2 回再実行した)。Performance の regression gate は PASS で、read_stream・write_stream の throughput と CPU はどれも within noise

@@ -1,7 +1,7 @@
 # 265 (bug): one-shot の操作と session の stream が、利用側 callback の error を接続断として扱う
 
 起票日: 2026-12-16
-関連: [262](262-bug-watch-callback-error-triggers-reconnect.md)
+関連: [262](done/262-bug-watch-callback-error-triggers-reconnect.md)
 
 ## 概要
 

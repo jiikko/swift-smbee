@@ -54,7 +54,7 @@ test-helpers 監査 (2026-12-05。forge Minimum+) の発見。重さは low: 今
 
 - [013-linux-ci-intermittent-hang.md](../013-linux-ci-intermittent-hang.md): 寄せの決定と、自己検査が 1 つだけを試すことの記録。待ちの上限の方針もそちら
 - `docs/testing.md` の hang guard の段落
-- [220-chore-test-helpers-audit-low-findings-and-rejections.md](../220-chore-test-helpers-audit-low-findings-and-rejections.md)
+- [220-chore-test-helpers-audit-low-findings-and-rejections.md](220-chore-test-helpers-audit-low-findings-and-rejections.md)
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 

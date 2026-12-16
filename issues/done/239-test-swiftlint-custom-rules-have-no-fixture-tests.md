@@ -47,7 +47,7 @@ custom rule の `regex`・`included`・`excluded` を書き換えたとき、Swi
 2. fixture 用に `.swiftlint.yml` を分けるなら、`custom_rules` を 2 か所に書かない形 (`parent_config` など) にできるか。2 か所に書くと、検査するのは写しの方になる。
 3. fixture の Swift のファイルが、build・strict lint・analyzer・`scripts/check-test-discovery.sh` などの他の検査に拾われないか。
 
-順序: rule を足す・正規表現を広げる・warning を error に上げる変更 ([240](240-chore-cleanup-close-lint-rules-stuck-at-warning-with-stale-notes.md) と [241](../241-chore-lint-from-done-audit-low-findings-and-rejections.md) の候補) は、この検査を入れてから行う。
+順序: rule を足す・正規表現を広げる・warning を error に上げる変更 ([240](240-chore-cleanup-close-lint-rules-stuck-at-warning-with-stale-notes.md) と [241](241-chore-lint-from-done-audit-low-findings-and-rejections.md) の候補) は、この検査を入れてから行う。
 
 ## 関連ファイル
 

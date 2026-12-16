@@ -2,7 +2,7 @@
 
 **優先度**: MEDIUM  
 **作成日**: 2026-12-14  
-**監査**: [#260](./260-design-maximum-audit-smbee-2026-12-14.md)
+**監査**: [#260](260-design-maximum-audit-smbee-2026-12-14.md)
 
 ## 確認箇所
 
@@ -30,3 +30,8 @@ Sources/smbcli/SMBCLI.swift の SMBCLIStandardError / SMBCLIInterruption。
   - P3: docs/smbcli-json.md の「JSON の error は全部の終わり方で出る」に、読まれない pipe では出ないことを足した。テストが戻した実装で止まらないよう、`receiveInterrupt` を別の thread で呼び、上限つきで待つ形にした
 - 変異 (Linux、2026-12-16): 案内を同期で先に書く (直す前の順) → `testCtrlCActsWhileAStdoutWriteHoldsTheOutputLock` が赤 (最初は 120 秒の見張りで落ちたので、判定に失敗したら後始末して返す形に直した)。既定の強制終了が報告を上限なしで待つ → `testTheForcedExitEndsWhileItsReportIsBlocked` が赤
 - 2026-12-17: 05dde91 の CI で macOS の Test (build-test・macos-15・macos-tsan) と analyzer の 2 job がテストの build で落ちた: `testCtrlCActsWhileAStdoutWriteHoldsTheOutputLock` (async) の中の `DispatchSemaphore.wait` は Darwin では async の文脈から使えない (Linux の container では通っていた)。同期の helper `waitOutsideAsync` 経由にした。同じ形を macOS の `swiftc -typecheck` で確かめた (直接の呼び出しはエラー、helper 経由は通る)
+
+## 検証 (2026-12-17)
+
+- 手元: Linux の container の unit 全体 (1335 本・0 failures) と、Apple container の Samba 4.19 (smb311-signing-required) に当てた `SMBeeE2ETests` (29 本・0 failures)。新しいテストは、直す前の形に戻す変異で赤になることを Linux で確かめた (256 のテストは macOS だけなので CI で通ったことだけを確かめた)
+- CI: f97bb5a の Test の run (49839263237) は macos-15 で 1359 本・0 failures (所要の上限の検査だけが赤で、beaa9db で直した)、E2E・Performance・Issues は success。beaa9db の run は (49848684769 ほか) で Test・E2E・Performance・Issues が success (Test は runner が割り当てられず 15 分で cancelled になった job を 2 回再実行した)。Performance の regression gate は PASS で、read_stream・write_stream の throughput と CPU はどれも within noise

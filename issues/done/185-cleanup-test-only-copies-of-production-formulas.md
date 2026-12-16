@@ -62,7 +62,7 @@
     - 要確認 (文書の食い違い。前から): `SMBSession+Operations.swift` の `copyFileClientSide` の上のコメントは「試したサーバは server-side copy を断らない」、`docs/coverage.md` の server-side copychunk の行は
       「Samba の test FS は unsupported を返し fallback を通る」と書く。E2E の copy は結果の bytes だけを比べ、経路を見ない。確かめ方: `SMBEE_DEBUG=1` の E2E の run の log で
       FSCTL_SRV_COPYCHUNK の応答の status と、その後の WRITE を数える。分かった方に、もう片方を直す
-    - 1 つ目と 3 つ目は 185 の範囲 (テストだけの写しを消す) の外で前からあるので、[259](../259-chore-client-side-copy-fallback-path-unverified.md) に移した。2 つ目は判断の記録として残す
+    - 1 つ目と 3 つ目は 185 の範囲 (テストだけの写しを消す) の外で前からあるので、[259](259-chore-client-side-copy-fallback-path-unverified.md) に移した。2 つ目は判断の記録として残す
 - 2026-12-11: 対応方針の 3 つ (NTProofStr・writeChunk・balanceAfterSending) が済み、codex の 3 周で製品の不具合は出なかった。done
 - [x] balanceAfterSending (2026-12-11): 関数と `SMBRequestCodecTests.testSMB2CreditChargeAndBalanceHelpers` の 2 行を消した。消した assert は「残高 3 から 2 を引くと 1・1 から 2 を引くと 0 で止める」で、
   本番の `SMB2CreditWindowFastState` は残高を確かめてから引くので、この規則を使っていない。失ったカバレッジは本番に無い規則の分だけ

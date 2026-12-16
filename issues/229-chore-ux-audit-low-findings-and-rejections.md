@@ -98,3 +98,11 @@ ux 監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture-re
 - 2026-12-09: 221 は done。終了コードと stderr の文は `cliFailureReport(_:jsonOutput:showsUsage:)` (`Sources/smbcli/SMBCLI.swift`) が決める (継続)。
 
 - 2026-12-11: 225 は done (ライブラリの再帰の download / upload の resume が overwrite: false を守る。CLI の断りは今どおり)
+
+- 2026-12-16: 記録 1・2・3・5・7・8 を直した。残るのは記録 4 (待っている間の案内の行。見た目の決定なので、見本を見せて決める)
+  - 記録 1: `--json` の error に `failures: [{path, message}]` を足した (`errorJSONString`。`SMBCLIFileFailure` に包まれていても出す)。`message` は `error` の text のその行と同じ。docs/smbcli-json.md に例を書いた。キーの追加なので 0.x の互換の範囲。テスト `testParseTimeValidationErrorsShowTheMessageNotTheParserWrapper` の後半に足した
+  - 記録 2: `mget`・`mput` が 0 件のときも summary (`count` 0) を出す (text も JSON も)。終了コードは 0 のまま (0 件を失敗にするかはユーザー判断のまま)。docs に書いた。テスト `SMBCLIBatchTests.testMPutThatMatchesNothingStillPrintsTheSummary` (smbcli を子プロセスで起こす)
+  - 記録 3: `TransportOptions.validate` の文が範囲の外の option の名前を出す (`--operation-timeout must be finite, …`)。テスト `testAnInvalidTimeoutNamesItsOption`
+  - 記録 5: get・put・cp の `--verify` と `--dry-run` の検査は既に `validate()` にあった (221 の後)。`setacl` の ACE の検査を `validate()` へ移し、password を読む前に断る。テスト `testSetACLRefusesMissingOrMalformedACEsWhileParsing`
+  - 記録 7: `mget` の名前の検査の error が、名前・理由・ディレクトリを出す (`SMBCLIFileFailure` で包む)。テスト `testAnInvalidRemoteEntryNameIsReportedWithItsDirectory`
+  - 記録 8: 期限を 1 つにする作り替えはせず、help を実装に合わせた (`--operation-timeout` の help に「--verify では各ファイルの照合が別の期限を持つ」)

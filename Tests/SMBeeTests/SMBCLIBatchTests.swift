@@ -277,11 +277,22 @@ final class SMBCLIBatchTests: SMBeeTestCase, SMBeeTestHelpers {
 
     func testValidateRemoteEntryNameRejectsSeparatorFollowedByCombiningMark() {
         for name in ["entry/\u{0301}name", "entry\\\u{0301}name"] {
-            XCTAssertThrowsError(try validateRemoteEntryName(name)) { error in
-                guard case SMBError.protocolError = error else {
+            XCTAssertThrowsError(try validateRemoteEntryName(name, in: "dir")) { error in
+                guard let failure = error as? SMBCLIFileFailure, case SMBError.protocolError = failure.underlying else {
                     return XCTFail("expected protocolError, got \(error)")
                 }
             }
+        }
+    }
+
+    /// The error names the entry, the reason and the directory (issue 229).
+    func testAnInvalidRemoteEntryNameIsReportedWithItsDirectory() throws {
+        XCTAssertNoThrow(try validateRemoteEntryName("ok.txt", in: "dir"))
+        XCTAssertThrowsError(try validateRemoteEntryName("..", in: "dir\\sub")) { error in
+            XCTAssertEqual(
+                cliErrorText(error),
+                "Error: dir\\sub: The server's reply broke the protocol: invalid remote directory entry name \"..\": it is . or ..\n"
+            )
         }
     }
 
@@ -352,6 +363,40 @@ final class SMBCLIBatchTests: SMBeeTestCase, SMBeeTestHelpers {
     }
 
     /// Issue 129: mget and mput take --skip-existing, the name get -r and put -r use, and keep --no-overwrite as its older name.
+    /// docs/smbcli-json.md: the summary ends the output also when nothing matched (issue 229).
+    func testMPutThatMatchesNothingStillPrintsTheSummary() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        for json in [true, false] {
+            let process = Process()
+            process.executableURL = try smbcliExecutable()
+            process.arguments = ["mput", directory.path, "*.none", "smb://user@127.0.0.1:1/share/dir"] + (json ? ["--json"] : [])
+            let stdout = Pipe()
+            let stderr = Pipe()
+            process.standardOutput = stdout
+            process.standardError = stderr
+            try process.run()
+            let output = String(decoding: stdout.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            let diagnostics = String(decoding: stderr.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            process.waitUntilExit()
+
+            XCTAssertEqual(process.terminationStatus, 0, diagnostics)
+            XCTAssertTrue(diagnostics.contains("Warning: no files matched *.none"), diagnostics)
+            if json {
+                let object = try XCTUnwrap(
+                    JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: Any], output
+                )
+                XCTAssertEqual(object["command"] as? String, "mput")
+                XCTAssertEqual(object["action"] as? String, "uploaded")
+                XCTAssertEqual(object["count"] as? Int, 0)
+                XCTAssertEqual(object["ok"] as? Bool, true)
+            } else {
+                XCTAssertEqual(output, "uploaded: 0\n")
+            }
+        }
+    }
+
     func testMGetAndMPutTakeSkipExistingAndTheOlderNoOverwrite() throws {
         for flag in ["--skip-existing", "--no-overwrite"] {
             XCTAssertTrue(try MGet.parse(["smb://host/share/dir", "*", "/tmp/out", flag]).skipExisting, flag)

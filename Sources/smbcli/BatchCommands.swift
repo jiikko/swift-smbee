@@ -83,6 +83,8 @@ struct MGet: AsyncParsableCommand {
                 )
                 if listing.isEmpty {
                     writeStandardErrorLine("Warning: no files matched \(pattern)")
+                    // The summary still ends the output, as docs/smbcli-json.md promises (issue 229).
+                    writeBatchSummary(command: "mget", action: dryRun ? "planned" : "downloaded", count: 0, skipped: 0, dryRun: dryRun, json: json)
                     return
                 }
 
@@ -212,6 +214,7 @@ struct MPut: AsyncParsableCommand {
             : try localBatchGlobEntries(directory: localDirectory, include: pattern, exclude: exclude)
         if files.isEmpty {
             writeStandardErrorLine("Warning: no files matched \(pattern)")
+            writeBatchSummary(command: "mput", action: dryRun ? "planned" : "uploaded", count: 0, skipped: 0, dryRun: dryRun, json: json)
             return
         }
 
@@ -524,7 +527,7 @@ private func appendRemoteBatchGlobEntries(
     let directoryPath = relativeDirectory.isEmpty ? rootPath : try SMBPath.join(rootPath, relativeDirectory)
     let entries = try await remoteDirectoryEntries(session: session, path: directoryPath)
     for entry in entries {
-        try validateRemoteEntryName(entry.name)
+        try validateRemoteEntryName(entry.name, in: directoryPath)
         let relativePath = relativeDirectory.isEmpty ? entry.name : try SMBPath.join(relativeDirectory, entry.name)
         if recursiveEntryIsExcluded(name: entry.name, relativePath: relativePath, exclude: exclude) {
             continue
@@ -547,12 +550,20 @@ private func appendRemoteBatchGlobEntries(
     }
 }
 
-func validateRemoteEntryName(_ name: String) throws {
-    do {
-        try SMBPath.validateDirectoryEntryName(name)
-    } catch {
-        throw SMBError.protocolError("invalid remote directory entry name")
+/// Names the entry, the reason and its directory (issue 229). The name is the server's; the text output escapes its
+/// controls line by line (issue 167).
+func validateRemoteEntryName(_ name: String, in directory: String) throws {
+    guard let problem = SMBPath.componentProblem(name) else { return }
+    let reason = switch problem {
+    case .empty: "is empty"
+    case .dotOrDotDot: "is . or .."
+    case .separator: "holds a path separator"
+    case .nul: "holds a NUL character"
     }
+    throw SMBCLIFileFailure(
+        path: directory,
+        underlying: SMBError.protocolError("invalid remote directory entry name \"\(name)\": it \(reason)")
+    )
 }
 
 /// A directory that holds names SMBee cannot decode ends the walk before anything is transferred, as `get -r` records

@@ -105,6 +105,18 @@ func cliErrorMessage(_ error: Error) -> String {
     cliErrorLines(error).joined(separator: "\n")
 }
 
+/// The items a recursive operation failed on, for the JSON `failures` key (issue 229): a consumer reads them without
+/// parsing the `error` text.
+private func recursiveFailures(in error: Error) -> [SMBRecursiveFailure]? {
+    if let failure = error as? SMBCLIFileFailure {
+        return recursiveFailures(in: failure.underlying)
+    }
+    if case let SMBError.recursiveOperationIncomplete(failures) = error {
+        return failures
+    }
+    return nil
+}
+
 /// SMBee's own errors print their sentence. A local file error keeps `message`: its description is not the same on
 /// Darwin and Linux (issue 190).
 private func cliFailureLines(_ failure: SMBRecursiveFailure) -> [String] {
@@ -923,10 +935,15 @@ struct SetACL: AsyncParsableCommand {
     @OptionGroup
     var debug: DebugOptions
 
+    /// Before `run` reads a password (issue 229): a missing or malformed ACE needs no credential to report.
+    func validate() throws {
+        _ = try makeDACL()
+    }
+
     func run() async throws {
         debug.apply()
-        let (endpoint, credential) = try makeReadEndpointAndCredential(url: url, auth: auth)
         let dacl = try makeDACL()
+        let (endpoint, credential) = try makeReadEndpointAndCredential(url: url, auth: auth)
         try await transport.withOperationDeadline {
             try await SMBee.setSecurityInfo(
                 host: endpoint.host,
@@ -1647,7 +1664,7 @@ struct TransportOptions: ParsableArguments {
     @Option(name: .long, help: "Socket I/O timeout in seconds (connect and each recv/send)")
     var timeout: Double?
 
-    @Option(name: .long, help: "Overall operation timeout in seconds")
+    @Option(name: .long, help: "Overall operation timeout in seconds. With --verify, the check of each file has a timeout of its own")
     var operationTimeout: Double?
 
     @Option(name: .long, help: "Per-file timeout in seconds for get -r, put -r and cp -r; other commands ignore it")
@@ -1673,9 +1690,14 @@ struct TransportOptions: ParsableArguments {
     }
 
     func validate() throws {
-        for value in [timeout, operationTimeout, perFileTimeout].compactMap({ $0 }) {
+        let options: [(name: String, value: Double?)] = [
+            ("--timeout", timeout), ("--operation-timeout", operationTimeout), ("--per-file-timeout", perFileTimeout)
+        ]
+        for (name, value) in options {
+            guard let value else { continue }
             guard value.isFinite, value > 0, value <= 7 * 24 * 60 * 60 else {
-                throw ValidationError("timeout values must be finite, greater than zero, and at most 7 days")
+                // Names the option, as `ByteRangeLock.validateOptions` does (issue 229).
+                throw ValidationError("\(name) must be finite, greater than zero, and at most 7 days")
             }
         }
     }
@@ -2115,12 +2137,17 @@ func withBatchFileContext<T>(path: String, _ body: () async throws -> T) async t
 
 func errorJSONString(_ error: Error) throws -> String {
     let outcome = cliErrorOutcome(error)
-    let object: [String: Any] = [
+    var object: [String: Any] = [
         "ok": false,
         "error": cliErrorMessage(error),
         "category": outcome.category,
         "exitCode": Int(outcome.code)
     ]
+    if let failures = recursiveFailures(in: error) {
+        object["failures"] = failures.map { failure in
+            ["path": failure.path, "message": cliFailureLines(failure).joined(separator: "\n")]
+        }
+    }
     let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     guard let string = String(data: data, encoding: .utf8) else {
         throw ValidationError("failed to encode JSON")

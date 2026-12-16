@@ -76,6 +76,8 @@ or skipped item, followed by one summary object. The summary has
 {"command":"mput","action":"uploaded","count":1,"skipped":0,"dryRun":false,"ok":true}
 ```
 
+A batch whose pattern matches no file prints the warning on stderr and only the summary (`count` 0), and exits 0.
+
 `mget` and `mput` deliberately have no interactive confirmation prompt: this
 keeps stdin usable in scripts. Use `--dry-run` to review the exact transfer
 plan before running a mutating batch command; it emits the same action records
@@ -91,6 +93,13 @@ Error output shape:
 
 ```json
 {"category":"smb","error":"The file or directory does not exist (CREATE: 0xC0000034 STATUS_OBJECT_NAME_NOT_FOUND)","exitCode":4,"ok":false}
+```
+
+A recursive transfer, copy or delete that failed on some items (`--continue-on-error`) also has `failures`, one
+object per item in the order they failed, with the same text as the item's line in `error`:
+
+```json
+{"category":"smb","error":"recursive operation incomplete\na: m","exitCode":1,"failures":[{"message":"m","path":"a"}],"ok":false}
 ```
 
 `category` is `smb`, `usage`, `interrupted`, or `other`. `smb` covers every `SMBError` and

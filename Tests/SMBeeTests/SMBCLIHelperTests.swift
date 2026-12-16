@@ -425,6 +425,15 @@ final class SMBCLIHelperTests: SMBeeTestCase {
         }
     }
 
+    /// The message names the option out of range (issue 229).
+    func testAnInvalidTimeoutNamesItsOption() {
+        for option in ["--timeout", "--operation-timeout", "--per-file-timeout"] {
+            XCTAssertThrowsError(try TransportOptions.parse(["--timeout", "5", option, "0"])) { error in
+                XCTAssertTrue(TransportOptions.message(for: error).hasPrefix("\(option) must be"), TransportOptions.message(for: error))
+            }
+        }
+    }
+
     func testSetACLWritesDenyACEsBeforeAllowACEs() throws {
         let command = try SetACL.parse([
             "smb://user@host/share/f",
@@ -436,6 +445,13 @@ final class SMBCLIHelperTests: SMBeeTestCase {
         XCTAssertEqual(dacl.map(\.trusteeSID), ["S-1-5-21-1-2-3-1001", "S-1-1-0", "S-1-5-32-545"])
 
         XCTAssertNil(try SetACL.parse(["smb://user@host/share/f", "--owner", "S-1-5-32-544"]).makeDACL())
+    }
+
+    /// Refused while parsing, before `run` could ask for a password (issue 229).
+    func testSetACLRefusesMissingOrMalformedACEsWhileParsing() {
+        for arguments in [["smb://user@host/share/f"], ["smb://user@host/share/f", "--allow", "S-1-1-0"]] {
+            XCTAssertThrowsError(try SetACL.parse(arguments), "\(arguments)")
+        }
     }
 
     func testSuccessJSONStringShape() throws {
@@ -527,6 +543,22 @@ final class SMBCLIHelperTests: SMBeeTestCase {
             json["error"] as? String,
             "recursive operation incomplete\na: m\nb: Access was denied (WRITE: 0xC0000022 STATUS_ACCESS_DENIED)"
         )
+        // ... and as structure, so a consumer does not parse the text (issue 229).
+        XCTAssertEqual(json["failures"] as? [[String: String]], [
+            ["path": "a", "message": "m"],
+            ["path": "b", "message": "Access was denied (WRITE: 0xC0000022 STATUS_ACCESS_DENIED)"]
+        ])
+        let wrapped = try XCTUnwrap(
+            JSONSerialization.jsonObject(
+                with: Data(try errorJSONString(SMBCLIFileFailure(path: "dir", underlying: incomplete)).utf8)
+            ) as? [String: Any]
+        )
+        XCTAssertEqual((wrapped["failures"] as? [[String: String]])?.map { $0["path"] }, ["a", "b"])
+        let single = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(try errorJSONString(SMBError.accessDenied(status: 0xc000_0022, operation: "WRITE")).utf8))
+                as? [String: Any]
+        )
+        XCTAssertNil(single["failures"], "only a recursive failure has the key")
     }
 
     /// A failure that is not an `SMBError` prints the sentence of SMBee's own errors; another error keeps its message,

@@ -36,6 +36,49 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertFalse(FileManager.default.fileExists(atPath: second.url.path))
     }
 
+    func testSiblingNamesKeepTheDestinationNameOnlyWhileTheyFitTheFileNameLimit() {
+        let backup = "smbee-backup-\(UUID().uuidString)"
+        let temporary = "smbee-\(UUID().uuidString).tmp"
+        XCTAssertEqual(smbSiblingItemName(of: String(repeating: "a", count: 204), generated: backup).utf8.count, 255)
+        XCTAssertEqual(smbSiblingItemName(of: String(repeating: "a", count: 205), generated: backup), ".\(backup)")
+        XCTAssertEqual(smbSiblingItemName(of: String(repeating: "a", count: 207), generated: temporary).utf8.count, 255)
+        XCTAssertEqual(smbSiblingItemName(of: String(repeating: "a", count: 208), generated: temporary), ".\(temporary)")
+        // 68 × "が" is 204 bytes composed and 408 decomposed: HFS+ stores the longer form.
+        XCTAssertEqual(smbSiblingItemName(of: String(repeating: "\u{304C}", count: 68), generated: backup), ".\(backup)")
+        XCTAssertEqual(
+            smbSiblingItemName(of: String(repeating: "\u{3042}", count: 68), generated: backup),
+            ".\(String(repeating: "\u{3042}", count: 68)).\(backup)"
+        )
+    }
+
+    func testADestinationNameNearTheLimitStillDownloadsAndKeepsTheOldContentsWhenTheInstallFails() throws {
+        let directory = try makeScratchDirectory()
+        let destination = directory.appendingPathComponent(String(repeating: "n", count: 250))
+        try Data("old".utf8).write(to: destination)
+        let temporary = try makeSMBDownloadTemporaryFile(in: directory, besideDestinationNamed: destination.lastPathComponent)
+        try temporary.handle.write(contentsOf: Data("new".utf8))
+        try temporary.handle.close()
+        XCTAssertTrue(temporary.url.lastPathComponent.hasPrefix(".smbee-"), temporary.url.lastPathComponent)
+        let cleanup = SMBLocalCleanup { _, _ in }
+        var moves = 0
+
+        XCTAssertThrowsError(
+            try smbReplaceItemByMoving(at: destination, with: temporary.url, fileManager: .default, cleanup: cleanup) { from, to in
+                moves += 1
+                guard moves != 2 else { throw CocoaError(.fileWriteOutOfSpace) }
+                try FileManager.default.moveItem(at: from, to: to)
+            }
+        )
+        XCTAssertEqual(moves, 3, "moved aside, failed to install, moved back")
+        XCTAssertEqual(try Data(contentsOf: destination), Data("old".utf8))
+
+        try smbReplaceItemByMoving(at: destination, with: temporary.url, fileManager: .default, cleanup: cleanup) {
+            try FileManager.default.moveItem(at: $0, to: $1)
+        }
+        XCTAssertEqual(try Data(contentsOf: destination), Data("new".utf8))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [destination.lastPathComponent])
+    }
+
     func testReplacementBackupNameIsUniquePerCallAndNamesTheDestination() {
         let destination = URL(fileURLWithPath: "/tmp/smbee-dir/report.txt")
         let first = smbReplacementBackupURL(for: destination)

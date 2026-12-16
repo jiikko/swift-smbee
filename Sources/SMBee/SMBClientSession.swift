@@ -1496,7 +1496,9 @@ public actor SMBClientSession {
         if atomic && !dryRun {
             let parent = targetDirectory.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-            stagingDirectory = parent.appendingPathComponent(".\(targetDirectory.lastPathComponent).smbee-\(UUID().uuidString).tmp")
+            stagingDirectory = parent.appendingPathComponent(
+                smbSiblingItemName(of: targetDirectory.lastPathComponent, generated: "smbee-\(UUID().uuidString).tmp")
+            )
         }
         let failures = SMBRecursiveFailureCollector()
         let actionReporter = onAction.map { _ in SMBRecursiveActionReporter(label: "SMBee.session.download-directory") }

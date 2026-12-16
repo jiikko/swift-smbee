@@ -150,7 +150,7 @@ the download's error path, after its file is closed, and only that try warns: a 
 `smbcli` does 5 seconds after Ctrl-C) leaves the file without a warning. On Linux, a replacement moves the destination aside before moving the download in; when that move
 fails and moving the previous contents back fails too, the download throws the first error and reports
 `local_restore_failed`. The destination may then be missing or partly written, and the previous contents are in the
-`.<name>.smbee-backup-<UUID>` file beside it. A Linux replacement that cannot give the download the replaced item's
+`.<name>.smbee-backup-<UUID>` file beside it (`.smbee-backup-<UUID>` when the name with that suffix would pass 255 bytes; temporary files and staging directories drop the name the same way). A Linux replacement that cannot give the download the replaced item's
 permissions (``SMBee``, "Existing destinations") reports `local_permissions_failed` and keeps the download. These warnings name the item by the part SMBee generated
 (`smbee-<UUID>.tmp`, `smbee-<UUID>.part`, `smbee-backup-<UUID>`) and the error by domain and code, never by path.
 Those of the one-shot `download` come after its session is closed, so they name no session; the one-shot `downloadDirectory` cleans up before it closes its session, so its warnings name that session.

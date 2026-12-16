@@ -264,8 +264,20 @@ func smbSetPermissions(_ url: URL, _ mode: mode_t) throws {
 /// one directory, or a backup left by an earlier failed restore, do not make the move aside fail (issue 149).
 func smbReplacementBackupURL(for destination: URL) -> URL {
     destination.deletingLastPathComponent()
-        .appendingPathComponent(".\(destination.lastPathComponent).smbee-backup-\(UUID().uuidString)")
+        .appendingPathComponent(smbSiblingItemName(of: destination.lastPathComponent, generated: "smbee-backup-\(UUID().uuidString)"))
 }
+
+/// The name of an item SMBee creates beside a local destination: `.<destination>.<generated>`, or `.<generated>` when that
+/// would pass the 255-byte file name limit (`NAME_MAX` on Linux, APFS and HFS+). A destination name that fits the limit can
+/// still be too long once the generated part (about 50 bytes) is added, and the download would then fail with
+/// ENAMETOOLONG before it starts (issue 263). Counted in both UTF-8 forms, since HFS+ stores names decomposed.
+func smbSiblingItemName(of destinationName: String, generated: String) -> String {
+    let named = ".\(destinationName).\(generated)"
+    let byteCount = max(named.utf8.count, named.decomposedStringWithCanonicalMapping.utf8.count)
+    return byteCount <= smbLocalFileNameMaxBytes ? named : ".\(generated)"
+}
+
+let smbLocalFileNameMaxBytes = 255
 
 /// Removes what a download created beside its destination (a temporary file, a staging directory, a backup) and reports,
 /// as `local_cleanup_failed`, a removal that failed unless the item is known to be gone (issue 253). Built where the operation
@@ -396,14 +408,16 @@ func smbDownloadThroughTemporaryFile(
     }
 }
 
+/// Named `.smbee-<UUID>.part`, or with `destinationName`, `.<destination>.smbee-<UUID>.tmp` (see `smbSiblingItemName`).
 func makeSMBDownloadTemporaryFile(
     in directory: URL,
-    prefix: String = ".smbee-",
-    suffix: String = ".part"
+    besideDestinationNamed destinationName: String? = nil
 ) throws -> (url: URL, handle: FileHandle) {
     let fileManager = FileManager.default
     for _ in 0..<8 {
-        let url = directory.appendingPathComponent("\(prefix)\(UUID().uuidString)\(suffix)")
+        let name = destinationName.map { smbSiblingItemName(of: $0, generated: "smbee-\(UUID().uuidString).tmp") }
+            ?? ".smbee-\(UUID().uuidString).part"
+        let url = directory.appendingPathComponent(name)
         if let createTemporaryFile = SMBDownloadTestSeams.createTemporaryFile {
             do {
                 return (url, try createTemporaryFile(url))

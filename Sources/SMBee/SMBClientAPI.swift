@@ -1160,11 +1160,7 @@ public enum SMBClient {
             await progress.finishProgressNotifications()
             return
         }
-        let temporaryFile = try makeSMBDownloadTemporaryFile(
-            in: directory,
-            prefix: ".\(destination.lastPathComponent).smbee-",
-            suffix: ".tmp"
-        )
+        let temporaryFile = try makeSMBDownloadTemporaryFile(in: directory, besideDestinationNamed: destination.lastPathComponent)
         let progress = SMBReadStreamProgress()
         try await smbDownloadThroughTemporaryFile(
             to: destination,

@@ -2,75 +2,6 @@ import Foundation
 import XCTest
 @testable import SMBee
 
-private let m2PollLimit = 50_000
-
-private struct M2WaitError: Error, CustomStringConvertible {
-    let label: String
-
-    var description: String {
-        "condition '\(label)' did not become true"
-    }
-}
-
-private final class M2ResultBox<Value: Sendable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storage: Result<Value, Error>?
-
-    var result: Result<Value, Error>? {
-        lock.withLock { storage }
-    }
-
-    func store(_ result: Result<Value, Error>) {
-        lock.withLock {
-            if storage == nil {
-                storage = result
-            }
-        }
-    }
-}
-
-private func m2Start<Value: Sendable>(
-    _ operation: @escaping @Sendable () async throws -> Value
-) -> (Task<Void, Never>, M2ResultBox<Value>) {
-    let result = M2ResultBox<Value>()
-    let task = Task { @Sendable in
-        do {
-            result.store(.success(try await operation()))
-        } catch {
-            result.store(.failure(error))
-        }
-    }
-    return (task, result)
-}
-
-private func m2WaitUntil(
-    _ label: String,
-    _ condition: @escaping @Sendable () -> Bool
-) async throws {
-    for _ in 0..<m2PollLimit {
-        if condition() {
-            return
-        }
-        try Task.checkCancellation()
-        await Task.yield()
-    }
-    throw M2WaitError(label: label)
-}
-
-private func m2WaitForResult<Value: Sendable>(
-    _ label: String,
-    _ result: M2ResultBox<Value>
-) async throws -> Result<Value, Error> {
-    for _ in 0..<m2PollLimit {
-        if let value = result.result {
-            return value
-        }
-        try Task.checkCancellation()
-        await Task.yield()
-    }
-    throw M2WaitError(label: label)
-}
-
 private final class M2ReceiveTransport: SMBTransport, @unchecked Sendable {
     private struct PendingReceive {
         let continuation: CheckedContinuation<[UInt8], Error>
@@ -250,7 +181,7 @@ final class SMBeePendingResponseStateTests: SMBeeTestCase {
     func testClosingAfterSentCancellationDoesNotResumeTombstoneTwice() async throws {
         let transport = M2ReceiveTransport()
         let session = m2Session(transport)
-        let (task, result) = m2Start {
+        let (task, result) = smbStartTask {
             try await session.readChunk(treeId: 0x3344, fileId: m2FileId(), offset: 0, length: 3)
         }
         defer {
@@ -258,17 +189,17 @@ final class SMBeePendingResponseStateTests: SMBeeTestCase {
             transport.close()
         }
 
-        try await m2WaitUntil("sent READ frame") {
+        try await smbYieldUntil("sent READ frame") {
             ((try? SMBTestWire.unframed(transport.outbound).count) ?? 0) >= 1
         }
-        try await m2WaitUntil("receive loop after sent READ") {
+        try await smbYieldUntil("receive loop after sent READ") {
             transport.didStartReceive
         }
         task.cancel()
-        try await m2WaitUntil("sent READ and CANCEL frames") {
+        try await smbYieldUntil("sent READ and CANCEL frames") {
             ((try? SMBTestWire.unframed(transport.outbound).count) ?? 0) >= 2
         }
-        m2AssertCancellation(try await m2WaitForResult("cancelled READ", result))
+        m2AssertCancellation(try await smbYieldForResult("cancelled READ", result))
 
         await session.closeTransport(cause: "m2_tombstone_double_resume")
     }
@@ -276,7 +207,7 @@ final class SMBeePendingResponseStateTests: SMBeeTestCase {
     func testClosingCancelsBlockedSendOwnedByCancelledTombstone() async throws {
         let transport = M2BlockingSendTransport()
         let session = m2Session(transport)
-        let (task, result) = m2Start {
+        let (task, result) = smbStartTask {
             try await session.readChunk(treeId: 0x3344, fileId: m2FileId(), offset: 0, length: 3)
         }
         defer {
@@ -284,15 +215,15 @@ final class SMBeePendingResponseStateTests: SMBeeTestCase {
             transport.releaseBlockedSend()
         }
 
-        try await m2WaitUntil("blocked first send") {
+        try await smbYieldUntil("blocked first send") {
             transport.didStartFirstSend
         }
         task.cancel()
-        m2AssertCancellation(try await m2WaitForResult("cancelled blocked READ", result))
+        m2AssertCancellation(try await smbYieldForResult("cancelled blocked READ", result))
 
         await session.closeTransport(cause: "m2_cancel_blocked_send")
         transport.releaseBlockedSend()
-        try await m2WaitUntil("blocked send observes cancellation") {
+        try await smbYieldUntil("blocked send observes cancellation") {
             transport.didObserveSendCancellation
         }
     }

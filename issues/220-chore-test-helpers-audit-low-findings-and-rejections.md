@@ -98,3 +98,5 @@ test-helpers 監査 (2026-12-05。forge Minimum+。swift-language-expert・archi
 - 2026-12-11: 182 は done (テスト用の受信の入口も本番と同じ commitReceivedFrame を通す)
 
 - 2026-12-11: 185 は done (NTProofStr・writeChunk・balanceAfterSending の写しを消した)
+
+- 2026-12-16 (この issue を閉じる): 記録 3 を直した。M1・M2 の待ちと結果の取り出しの写し (`m1`/`m2` の接頭辞の 6 つずつ。接頭辞の他は同じだった) を `Tests/SMBeeTests/SMBYieldPollingSupport.swift` の 1 組 (`smbStartTask`・`smbYieldUntil`・`smbYieldForResult`・`SMBTaskResultBox`・`SMBYieldPollTimeout`・`smbYieldPollLimit`) にし、2 つのファイルはそれを使う。待ち方 (`Task.yield` を回数で上限) は変えていない (外した候補 2 のまま)。記録 1・2・4・5 は「再提起に要る証拠」つきの見送りで、今の作業は無い

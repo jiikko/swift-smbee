@@ -70,6 +70,15 @@ final class SMBEntryLayerParityTests: SMBeeTestCase, SMBeeTestHelpers {
                 ) { _ in }
             },
             session: { try await $0.withDirectoryStream(path: "dir") { _ in } }
+        ),
+        Operation(
+            name: "withChangeNotifications", refused: SMB2Commands.changeNotify,
+            oneShot: {
+                try await SMBClient.withChangeNotifications(
+                    host: "server", share: "share", path: "dir", credential: credential, makeTransport: $0
+                ) { _ in }
+            },
+            session: { try await $0.withChangeNotifications(path: "dir") { _ in } }
         )
     ]
 

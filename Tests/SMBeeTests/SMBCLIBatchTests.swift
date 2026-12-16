@@ -377,8 +377,8 @@ final class SMBCLIBatchTests: SMBeeTestCase, SMBeeTestHelpers {
             process.standardOutput = stdout
             process.standardError = stderr
             try process.run()
-            let output = String(decoding: stdout.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-            let diagnostics = String(decoding: stderr.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            let output = try XCTUnwrap(String(bytes: stdout.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8))
+            let diagnostics = try XCTUnwrap(String(bytes: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8))
             process.waitUntilExit()
 
             XCTAssertEqual(process.terminationStatus, 0, diagnostics)

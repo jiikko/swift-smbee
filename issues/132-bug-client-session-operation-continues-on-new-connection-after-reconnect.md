@@ -94,3 +94,7 @@ main はコードの形を確かめた。**実行での再現はしていない*
     どちらも 099123a の前から同じ。直すなら、再接続の後に削除をやり直す仕組みが要る
 - [ ] 控え忘れを型で止める (125 の後)
 - 209 で継続 (2026-12-09): `withFileLock` は session と treeId を lock を取る前に控え、body の後の UNLOCK と CLOSE をその組へ送る。body の間に再接続すると古い session は閉じているので UNLOCK が失敗し、`SMBError.cleanupFailed(.file)` を投げる (新しい接続へは何も送らない)。`withFileLock` についてはこの issue の窓は閉じた。ほかの操作 (要求の無い await を挟むもの) は残る
+- [x] 控え忘れを止める (2026-12-16。125 を閉じた後):
+  - `SMBClientSession` の actor の property を `liveSession` に改名した (compiler が挙げた 52 か所を置き換えた)。読む回数を名前で数えられるようにするため
+  - 2 回以上読んでいた操作 (`setSparse`・`zeroRange`・`allocatedRanges`・`readPrefix`・`withPrefixReadStream`・`delete` とテスト用の 2 つ) は、最初に `let (session, treeId) = (liveSession, treeId)` と組で控える形にした
+  - テスト `SMBClientSessionIncarnationShapeTests.testEachOperationReadsTheLiveSessionOnce`: ファイルの member ごとに `liveSession` を読む回数を数え、2 回以上は `performReconnect` (古い session を閉じて新しいものを入れる) と `withChangeNotifications` (購読ごとに控え直し、再接続の後は新しい session へ警告と overflow を送る) だけに限る。型で止める案 (`withIncarnation { session, treeId in }`) は採らなかった: 本体が closure の外で property を読む形を compiler は止めないので、結局名前で数える検査が要る

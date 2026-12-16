@@ -1019,6 +1019,9 @@ struct Cat: AsyncParsableCommand {
                 range: try range.map(parseRange),
                 timeout: transport.duration
             ) { chunk in
+                // Written on the session's executor, unlike a download's file (issue 125 kept it): the session is this
+                // command's alone, so only this read waits, and a stdout that does not drain holds the reads back instead
+                // of letting them pile up. Move it off if `cat` ever shares its session.
                 SMBCLIStandardError.shared.writeData(Data(chunk))
             }
         }
@@ -1070,7 +1073,9 @@ struct Get: AsyncParsableCommand {
     @Flag(help: "Show transfer progress")
     var progress = false
 
-    @Flag(help: "Create local parent directories before downloading")
+    // `SMBee.download` creates the parents whatever this says (issue 125 kept both entries as they are); the flag stays
+    // so that scripts passing it keep working.
+    @Flag(help: "Create local parent directories before downloading (get always does; kept for scripts)")
     var createDirs = false
 
     @Option(help: "Verify completed transfer: none, size, or hash (hash reads content back). A mismatch exits 1; with --recursive the first mismatch stops the check unless --continue-on-error is given")

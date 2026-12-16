@@ -42,7 +42,7 @@ public actor SMBClientSession {
         let child: SMBClientTreeSession
     }
 
-    private var session: SMBSession
+    private var liveSession: SMBSession
     private var treeId: UInt32
     private let facadeOwner = SMBFacadeOwnerAllocator.make()
     private var childTrees: [UUID: ScopedTree] = [:]
@@ -88,7 +88,7 @@ public actor SMBClientSession {
             try await Task.sleep(for: $0)
         }
     ) {
-        self.session = session
+        self.liveSession = session
         self.treeId = treeId
         self.reconnectInfo = reconnectInfo
         self.closeSetupDeadlineSleeper = closeSetupDeadlineSleeper
@@ -97,18 +97,18 @@ public actor SMBClientSession {
     }
 
     func retainsAuthenticationCredentialForTesting() async -> Bool {
-        await session.retainsAuthenticationCredentialForTesting()
+        await liveSession.retainsAuthenticationCredentialForTesting()
     }
 
     func wireSessionForTesting() -> SMBSession {
-        session
+        liveSession
     }
 
     /// The dialect, signing and encryption of the current connection. After a reconnect this
     /// describes the new connection, which is held to the same `SMBSecurityPolicy`.
     public func negotiatedSecurity() async throws -> SMBNegotiatedSecurity {
         try ensureOpen()
-        guard let security = await session.negotiatedSecurity() else {
+        guard let security = await liveSession.negotiatedSecurity() else {
             throw SMBError.connectionLost(operation: "NEGOTIATED_SECURITY")
         }
         return security
@@ -123,6 +123,7 @@ public actor SMBClientSession {
     /// expected (unmeasured) to follow it for non-POSIX SMB2 clients instead of reporting IO_REPARSE_TAG_SYMLINK. Re-evaluate if symlink creation becomes public.
     func installSymbolicLinkReparsePointForTesting(path: String, target: String) async throws {
         try ensureOpen()
+        let (session, treeId) = (liveSession, treeId)
         try await withOpenedHandle(on: session, treeId: treeId, request: .setReparsePoint(path: path)) { opened in
             try await session.setSymbolicLinkReparsePoint(
                 treeId: treeId,
@@ -190,6 +191,7 @@ public actor SMBClientSession {
     /// the server reports the same values in both (issue 202).
     func createAndQueryInfoStatsForTesting(path: String, directory: Bool) async throws -> (create: SMBFileStat, queryInfo: SMBFileStat) {
         try ensureOpen()
+        let (session, treeId) = (liveSession, treeId)
         return try await withOpenedHandle(on: session, treeId: treeId, request: .readMetadata(path: path, directory: directory)) { opened in
             (opened.stat, try await session.queryInfo(treeId: treeId, fileId: opened.fileId))
         }
@@ -214,7 +216,7 @@ public actor SMBClientSession {
         guard let info = reconnectInfo else {
             throw SMBError.connectionLost(operation: "RECONNECT")
         }
-        let oldSession = session
+        let oldSession = liveSession
         await oldSession.closeTransportAndWait(cause: "reconnect_old_session")
         try Task.checkCancellation()
         guard !isClosed else {
@@ -249,7 +251,7 @@ public actor SMBClientSession {
             guard !isClosed else {
                 throw SMBError.connectionLost(operation: "RECONNECT")
             }
-            session = newSession
+            liveSession = newSession
             treeId = newTreeId
             sessionGeneration &+= 1
             reconnectCandidate = nil
@@ -309,7 +311,7 @@ public actor SMBClientSession {
         }
 
         isClosed = true
-        let closingSession = session
+        let closingSession = liveSession
         let closingTreeId = treeId
         let closingChildren = Array(childTrees.values)
         let waiters = Array(reconnectWaiters.values)
@@ -446,7 +448,7 @@ public actor SMBClientSession {
 
     public func echo() async throws {
         try ensureOpen()
-        try await session.echo()
+        try await liveSession.echo()
     }
 
     /// Hold an SMB2 byte-range lock on `path` while `body` runs.
@@ -477,7 +479,7 @@ public actor SMBClientSession {
         _ body: @Sendable () async throws -> T
     ) async throws -> T {
         try ensureOpen()
-        let session = session
+        let session = liveSession
         let treeId = treeId
         return try await withOpenedHandle(on: session, treeId: treeId, request: .byteRangeLock(path: path)) { opened in
             let fileId = opened.fileId
@@ -550,7 +552,7 @@ public actor SMBClientSession {
     }
 
     private func keepAliveSession() -> SMBSession? {
-        isClosed ? nil : session
+        isClosed ? nil : liveSession
     }
 
     /// Stop the periodic keepalive task if one is active. An ECHO already sent is cancelled; the connection stays open.
@@ -565,7 +567,7 @@ public actor SMBClientSession {
     ) async throws -> T {
         try ensureOpen()
         let setupID = UUID()
-        let setupSession = session
+        let setupSession = liveSession
         treeSetupSessions[setupID] = setupSession
         let childTreeId: UInt32
         do {
@@ -672,7 +674,7 @@ public actor SMBClientSession {
     package func list(path: String, onUndecodableNames: @escaping SMBUndecodableNames.Handler) async throws -> [SMBDirectoryEntry] {
         try ensureOpen()
         let collector = SMBDirectoryEntryCollector()
-        try await session.enumerateDirectory(treeId: treeId, path: path, onUndecodableNames: onUndecodableNames) { entry in
+        try await liveSession.enumerateDirectory(treeId: treeId, path: path, onUndecodableNames: onUndecodableNames) { entry in
             collector.append(entry)
         }
         return collector.entries
@@ -716,7 +718,7 @@ public actor SMBClientSession {
 
     private func directoryEntry(inParent parent: String, leaf: String) async throws -> SMBDirectoryEntry? {
         let collector = SMBDirectoryEntryCollector()
-        try await session.enumerateDirectory(treeId: treeId, path: parent, onUndecodableNames: SMBUndecodableNames.leaveOut) { entry in
+        try await liveSession.enumerateDirectory(treeId: treeId, path: parent, onUndecodableNames: SMBUndecodableNames.leaveOut) { entry in
             collector.append(entry)
         }
         return SMBDirectoryEntrySelection.entry(matching: leaf, from: collector.entries)
@@ -728,7 +730,7 @@ public actor SMBClientSession {
         onEntry: @escaping @Sendable (SMBDirectoryEntry) async throws -> Void
     ) async throws {
         try ensureOpen()
-        try await session.enumerateDirectory(treeId: treeId, path: path, onUndecodableNames: SMBUndecodableNames.leaveOut, onEntry: onEntry)
+        try await liveSession.enumerateDirectory(treeId: treeId, path: path, onUndecodableNames: SMBUndecodableNames.leaveOut, onEntry: onEntry)
     }
 
     /// Watch `path` for changes, delivering each event to `onChange` until the task is
@@ -778,21 +780,18 @@ public actor SMBClientSession {
         while true {
             guard !isClosed else { return }
             try Task.checkCancellation()
-            let watchedSession = session
+            let watchedSession = liveSession
             let watchedTreeId = treeId
             let watchedGeneration = sessionGeneration
             do {
-                try await withOpenedHandle(on: watchedSession, treeId: watchedTreeId, request: .changeNotify(path: path)) { opened in
-                    guard !isClosed else { return }
-                    try await watchedSession.changeNotify(
-                        treeId: watchedTreeId,
-                        fileId: opened.fileId,
-                        filter: filter,
-                        watchTree: watchTree,
-                        shouldContinue: { await self.isWatchingOpen() },
-                        onChange: deliverChange
-                    )
-                }
+                try await watchedSession.watchChanges(
+                    treeId: watchedTreeId,
+                    path: path,
+                    filter: filter,
+                    watchTree: watchTree,
+                    shouldContinue: { await self.isWatchingOpen() },
+                    onChange: deliverChange
+                )
                 return
             } catch let failure as SMBWatchCallbackFailure {
                 // As for any other error: a watch that `close()` ended returns.
@@ -814,7 +813,7 @@ public actor SMBClientSession {
                     guard !isClosed else { return }
                     reconnectAttempts += 1
                     let retryable = Self.isReconnectFailureRetryable(error)
-                    session.warn(
+                    liveSession.warn(
                         .watchReconnectFailed,
                         "attempt=\(reconnectAttempts) max=\(maxReconnectAttempts) retryable=\(retryable)",
                         error: error
@@ -834,7 +833,7 @@ public actor SMBClientSession {
                 reconnectAttempts = 0
                 // The subscription lapsed during the reconnect; signal a full rescan before
                 // resubscribing so the caller can reconcile any changes missed in the gap.
-                try await session.invokeAsyncUserCallback(label: "watch.onChange.overflow") {
+                try await liveSession.invokeAsyncUserCallback(label: "watch.onChange.overflow") {
                     try await onChange(.overflow)
                 }
             }
@@ -901,17 +900,17 @@ public actor SMBClientSession {
 
     public func stat(path: String) async throws -> SMBFileStat {
         try ensureOpen()
-        return try await session.stat(treeId: treeId, path: path)
+        return try await liveSession.stat(treeId: treeId, path: path)
     }
 
     public func readlink(path: String) async throws -> SMBReparsePoint {
         try ensureOpen()
-        return try await session.readlink(treeId: treeId, path: path)
+        return try await liveSession.readlink(treeId: treeId, path: path)
     }
 
     public func securityInfo(path: String) async throws -> SMBSecurityInfo {
         try ensureOpen()
-        return try await session.securityInfo(treeId: treeId, path: path)
+        return try await liveSession.securityInfo(treeId: treeId, path: path)
     }
 
     public func setSecurityInfo(path: String, dacl: [SMBAccessControlEntry], force: Bool = false) async throws {
@@ -933,13 +932,14 @@ public actor SMBClientSession {
         force: Bool = false
     ) async throws {
         try ensureOpen()
-        try await session.setSecurityInfo(treeId: treeId, path: path, ownerSID: ownerSID, groupSID: groupSID, dacl: dacl, force: force)
+        try await liveSession.setSecurityInfo(treeId: treeId, path: path, ownerSID: ownerSID, groupSID: groupSID, dacl: dacl, force: force)
     }
 
     /// Mark `path` as a sparse file (FSCTL_SET_SPARSE). Idempotent on servers that
     /// already treat the file as sparse.
     public func setSparse(path: String, sparse: Bool = true) async throws {
         try ensureOpen()
+        let (session, treeId) = (liveSession, treeId)
         try await withOpenedHandle(on: session, treeId: treeId, request: .sparse(path: path)) { opened in
             try await session.setSparse(treeId: treeId, fileId: opened.fileId, sparse: sparse)
         }
@@ -950,6 +950,7 @@ public actor SMBClientSession {
     /// first to reclaim space.
     public func zeroRange(path: String, offset: UInt64, length: UInt64) async throws {
         try ensureOpen()
+        let (session, treeId) = (liveSession, treeId)
         try await withOpenedHandle(on: session, treeId: treeId, request: .sparse(path: path)) { opened in
             try await session.setZeroData(treeId: treeId, fileId: opened.fileId, offset: offset, length: length)
         }
@@ -963,6 +964,7 @@ public actor SMBClientSession {
         try ensureOpen()
         // A read-only open: the write access of `.sparse` fails on a read-only share or a read-only user (issue 177).
         // The FSCTL itself asks for no more: bits 14-15 (RequiredAccess) of its control code 0x940CF are FILE_READ_ACCESS.
+        let (session, treeId) = (liveSession, treeId)
         return try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: false)) { opened in
             let ranges = try await session.queryAllocatedRanges(treeId: treeId, fileId: opened.fileId, offset: offset, length: length)
             return ranges
@@ -971,7 +973,7 @@ public actor SMBClientSession {
 
     public func volumeInfo() async throws -> SMBVolumeInfo {
         try ensureOpen()
-        return try await session.volumeInfo(treeId: treeId)
+        return try await liveSession.volumeInfo(treeId: treeId)
     }
 
     /// - Parameter knownSize: `withReadStream(path:range:knownSize:...)` と同じ意味
@@ -987,7 +989,7 @@ public actor SMBClientSession {
         let progress = SMBReadStreamProgress()
         let data: [UInt8]
         do {
-            data = try await session.readFile(
+            data = try await liveSession.readFile(
                 treeId: treeId, path: path, range: range, knownSize: knownSize, progress: progress, onProgress: onProgress
             )
         } catch {
@@ -1044,7 +1046,7 @@ public actor SMBClientSession {
         try ensureOpen()
         try Task.checkCancellation()
         do {
-            try await session.streamFile(
+            try await liveSession.streamFile(
                 treeId: treeId,
                 path: path,
                 range: range,
@@ -1082,6 +1084,7 @@ public actor SMBClientSession {
         }
         guard maxLength > 0 else { return [] }
 
+        let (session, treeId) = (liveSession, treeId)
         return try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: false)) { opened in
             let data = try await SMBClient.prefixRead(
                 session: session,
@@ -1126,6 +1129,7 @@ public actor SMBClientSession {
         guard maxLength > 0 else { return }
 
         let progress = SMBReadStreamProgress()
+        let (session, treeId) = (liveSession, treeId)
         do {
             try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: false)) { opened in
                 let fileId = opened.fileId
@@ -1147,7 +1151,7 @@ public actor SMBClientSession {
 
     public func makeDirectory(path: String) async throws {
         try ensureOpen()
-        try await session.makeDirectory(treeId: treeId, path: path)
+        try await liveSession.makeDirectory(treeId: treeId, path: path)
     }
 
     /// - Parameter atomicReplace: Write to a temporary file beside `path` and rename it over `path` once complete, so a
@@ -1162,7 +1166,7 @@ public actor SMBClientSession {
     ) async throws {
         try ensureOpen()
         // Kept for the whole upload: a reconnect must not move its later requests to the new connection (issue 132).
-        let (session, treeId) = (self.session, self.treeId)
+        let (session, treeId) = (self.liveSession, self.treeId)
         let target = try await session.openUploadTarget(treeId: treeId, path: path, overwrite: overwrite, atomicReplace: atomicReplace)
         do {
             try await session.write(treeId: treeId, fileId: target.fileId, data: data, onProgress: onProgress)
@@ -1192,7 +1196,7 @@ public actor SMBClientSession {
     ) async throws {
         try ensureOpen()
         // Kept for the whole upload: a reconnect must not move its later requests to the new connection (issue 132).
-        let (session, treeId) = (self.session, self.treeId)
+        let (session, treeId) = (self.liveSession, self.treeId)
         let target = try await session.openUploadTarget(treeId: treeId, path: path, overwrite: overwrite, atomicReplace: atomicReplace)
         let fileId = target.fileId
         let progress = SMBTransferProgressEmitter(totalBytes: totalBytes, onProgress: onProgress)
@@ -1266,7 +1270,7 @@ public actor SMBClientSession {
         if !overwrite && FileManager.default.fileExists(atPath: localFile.path) {
             throw SMBCodecError.invalidValue("local destination already exists")
         }
-        let warningSession = session
+        let warningSession = liveSession
         let cleanup = SMBLocalCleanup { warningSession.warn($0, $1) }
         let temporaryFile = try makeSMBDownloadTemporaryFile(in: localFile.deletingLastPathComponent())
         let progress = SMBReadStreamProgress()
@@ -1309,7 +1313,7 @@ public actor SMBClientSession {
     ) async throws {
         try ensureOpen()
         // Kept for the whole upload: a reconnect must not move its later requests to the new connection (issue 132).
-        let (session, treeId) = (self.session, self.treeId)
+        let (session, treeId) = (self.liveSession, self.treeId)
         guard !(resume && atomicReplace) else {
             throw SMBCodecError.invalidValue("resume and atomicReplace cannot be combined")
         }
@@ -1395,7 +1399,7 @@ public actor SMBClientSession {
     /// connection is closed, and the temporary file of an atomic upload (deleted by path, and named uniquely) is deleted on
     /// the current connection instead, as it was before the upload kept its connection (issue 132).
     private func abandonUpload(_ target: SMBUploadTarget, openedOn session: SMBSession, treeId: UInt32) async {
-        let (current, currentTreeId) = (self.session, self.treeId)
+        let (current, currentTreeId) = (self.liveSession, self.treeId)
         guard current !== session, target.temporaryPath != nil, !isClosed else {
             await session.abandonUploadTarget(treeId: treeId, target)
             return
@@ -1430,7 +1434,7 @@ public actor SMBClientSession {
     ///   so a failure leaves `toPath` as it was. See ``SMBee`` ("Existing destinations").
     public func copy(fromPath: String, toPath: String, overwrite: Bool = false, atomicReplace: Bool = false) async throws {
         try ensureOpen()
-        try await session.copyFile(treeId: treeId, fromPath: fromPath, toPath: toPath, overwrite: overwrite, atomicReplace: atomicReplace)
+        try await liveSession.copyFile(treeId: treeId, fromPath: fromPath, toPath: toPath, overwrite: overwrite, atomicReplace: atomicReplace)
     }
 
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
@@ -1451,7 +1455,7 @@ public actor SMBClientSession {
     ) async throws {
         try ensureOpen()
         try SMBPath.validateDirectoryCopyTarget(fromPath: fromPath, toPath: toPath)
-        try await session.copyDirectory(
+        try await liveSession.copyDirectory(
             treeId: treeId,
             fromPath: fromPath,
             toPath: toPath,
@@ -1491,7 +1495,7 @@ public actor SMBClientSession {
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
         try ensureOpen()
-        let warningSession = session
+        let warningSession = liveSession
         let cleanup = SMBLocalCleanup { warningSession.warn($0, $1) }
         let targetDirectory = localDirectory.standardizedFileURL
         var stagingDirectory: URL?
@@ -1591,7 +1595,7 @@ public actor SMBClientSession {
     ///   ("Existing destinations").
     public func rename(fromPath: String, toPath: String, overwrite: Bool = false) async throws {
         try ensureOpen()
-        try await session.renamePath(treeId: treeId, fromPath: fromPath, toPath: toPath, overwrite: overwrite)
+        try await liveSession.renamePath(treeId: treeId, fromPath: fromPath, toPath: toPath, overwrite: overwrite)
     }
 
     @available(*, deprecated, renamed: "rename(fromPath:toPath:overwrite:)", message: "Use overwrite: (same meaning).")
@@ -1616,6 +1620,7 @@ public actor SMBClientSession {
         onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil
     ) async throws {
         try ensureOpen()
+        let (session, treeId) = (liveSession, treeId)
         if recursive {
             try await session.deleteRecursively(
                 treeId: treeId,
@@ -1640,7 +1645,7 @@ public actor SMBClientSession {
 
     public func updateMetadata(path: String, update: SMBFileMetadataUpdate, directory: Bool = false) async throws {
         try ensureOpen()
-        try await session.updateMetadata(treeId: treeId, path: path, directory: directory, update: update)
+        try await liveSession.updateMetadata(treeId: treeId, path: path, directory: directory, update: update)
     }
 
     private func ensureOpen() throws {

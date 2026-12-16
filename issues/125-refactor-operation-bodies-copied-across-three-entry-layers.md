@@ -115,3 +115,9 @@
     変異: 比較を無視する → 追記が台本の外を読んで test process が落ちる / 一致しないエラーを `withSession` の中で投げる → 新しいテストの LOGOFF の assert が赤
   - 反証レビューの P3 で直していないもの (記録): 再試行は 1 回の `withSession` で 1 回だけになった (HEAD は先頭の読みと追記がそれぞれ 1 回ずつ再試行できた。先頭の読みで切れ、追記が何も渡す前にも切れると、今は
     `connectionLost(operation: "READ")`)。書き込みのハンドルを接続の前に開くので、読み取り専用のローカルファイルは、比べる前に権限のエラーになる (中身は変わらない)
+- 2026-12-16 (この issue を閉じる):
+  - 3 つの入口の層で handle を開く本体を数え直した (`grep -n 'withOpenedHandle(\|bestEffortClose(\|openForMetadata(' Sources/SMBee/SMBClient{API,Session,TreeSession}.swift`)。複数の入口に写っていたのは watch (CREATE → CHANGE_NOTIFY → CLOSE) の one-shot と session の 2 か所だけで、残りは session にしか無い操作 (lock・sparse・prefix の読み・テスト用) だった
+  - watch の本体を `SMBSession.watchChanges(treeId:path:filter:watchTree:shouldContinue:onChange:)` (`SMBSession+Operations.swift`) にし、両方の入口から呼ぶ。session の側の「CREATE の後に close されていたら CHANGE_NOTIFY を送らない」は、`changeNotify` が最初の要求の前に `shouldContinue` を聞くので同じになる。`SMBEntryLayerParityTests` に `withChangeNotifications` の行を足した (CHANGE_NOTIFY を断るサーバで、2 つの入口の要求の列・本体・CLOSE の FileId が同じ)
+  - 204 から移した項目: one-shot の download と resume の追記も、session と同じ `SMBDownloadSink` (`SMBLocalFileIO` の queue) で書く。`smbcli cat` は寄せない (専用の one-shot の session で stdout へ書くので、止まるのはその読みだけで、流れない stdout が読みを抑える。理由をコードに書いた)。性能の CI は one-shot の download を測っていない (`SMBeePerformanceRegressionTests` に呼び出しが無い)
+  - 163 から移した `get --create-dirs`: one-shot の download は親を必ず作る (12-11 の決定で入口の挙動は変えない) ので、flag は何も変えない。help を「get はいつも作る。script のために残す」に直した
+  - download の 2 つの実装の差 (上の表) は、12-11 の決定どおり呼ぶ側の明示として残す

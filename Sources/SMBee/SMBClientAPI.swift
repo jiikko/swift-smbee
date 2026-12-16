@@ -617,9 +617,7 @@ public enum SMBClient {
         onChange: @escaping @Sendable (SMBChangeNotifyEvent) async throws -> Void
     ) async throws {
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "CHANGE_NOTIFY") { session, treeId in
-            try await withOpenedHandle(on: session, treeId: treeId, request: .changeNotify(path: path)) { opened in
-                try await session.changeNotify(treeId: treeId, fileId: opened.fileId, filter: filter, watchTree: watchTree, onChange: onChange)
-            }
+            try await session.watchChanges(treeId: treeId, path: path, filter: filter, watchTree: watchTree, onChange: onChange)
         }
     }
 
@@ -1128,6 +1126,7 @@ public enum SMBClient {
             let progress = SMBReadStreamProgress()
             do {
                 try handle.seekToEnd()
+                let sink = SMBDownloadSink(handle: handle)
                 // One connection for the prefix check and the append (issue 125): the check and the stream read the same
                 // file. A connection lost before the append delivers anything runs both again.
                 let prefixMatches = try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .onConnectionLossBeforeDelivery(hasDelivered: { progress.startedYielding }), operationName: "READ") { session, treeId in
@@ -1143,7 +1142,7 @@ public enum SMBClient {
                         progress: progress,
                         onProgress: onProgress
                     ) { chunk in
-                        try handle.write(contentsOf: Data(chunk))
+                        try await sink.write(chunk)
                     }
                     return true
                 }
@@ -1169,7 +1168,9 @@ public enum SMBClient {
             cleanup: cleanup,
             progress: progress
         ) { handle in
-            // Writes on the read's own task; the session download goes through `SMBDownloadSink` (issue 204).
+            // Writes on the local file queue, as the session download does (issue 125): the read's task does not block
+            // in the write.
+            let sink = SMBDownloadSink(handle: handle)
             try await withReadStreamCore(
                 host: host,
                 port: port,
@@ -1182,7 +1183,7 @@ public enum SMBClient {
                 onProgress: onProgress,
                 progress: progress
             ) { chunk in
-                try handle.write(contentsOf: Data(chunk))
+                try await sink.write(chunk)
             }
         }
     }

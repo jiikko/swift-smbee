@@ -190,6 +190,23 @@ extension SMBSession {
         }
     }
 
+    /// The body both watch entries share (issue 125): `shouldContinue` is asked before each CHANGE_NOTIFY, the first
+    /// included, so a session closed while the CREATE was in flight sends none.
+    func watchChanges(
+        treeId: UInt32,
+        path: String,
+        filter: SMBChangeNotifyFilter,
+        watchTree: Bool,
+        shouldContinue: @escaping @Sendable () async -> Bool = { true },
+        onChange: @escaping @Sendable (SMBChangeNotifyEvent) async throws -> Void
+    ) async throws {
+        try await withOpenedHandle(on: self, treeId: treeId, request: .changeNotify(path: path)) { opened in
+            try await changeNotify(
+                treeId: treeId, fileId: opened.fileId, filter: filter, watchTree: watchTree, shouldContinue: shouldContinue, onChange: onChange
+            )
+        }
+    }
+
     func renamePath(treeId: UInt32, fromPath: String, toPath: String, overwrite: Bool) async throws {
         try await withOpenedHandle(on: self, treeId: treeId, request: .rename(path: fromPath)) { opened in
             try await rename(treeId: treeId, fileId: opened.fileId, newPath: toPath, replaceIfExists: overwrite)

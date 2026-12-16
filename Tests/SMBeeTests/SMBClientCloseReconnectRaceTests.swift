@@ -2995,7 +2995,13 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         }
         XCTAssertEqual(callbackCount.value, 1)
         XCTAssertEqual(transports.makeCount, 0)
-        await client.close()
+        // The fake answers TREE_DISCONNECT only when told: without the answer close() waits for its cleanup timeout.
+        let closing = Task { await client.close() }
+        try await smbIssue102AwaitWithTimeout("close sends TREE_DISCONNECT") {
+            try await transport.waitForCommand(SMB2Commands.treeDisconnect)
+        }
+        try transport.completeTreeDisconnect()
+        try await smbIssue102AwaitWithTimeout("close returns after TREE_DISCONNECT") { await closing.value }
     }
 
     func testRepeatedReconnectableReceiveFailuresReportOverflowEachTime() async throws {

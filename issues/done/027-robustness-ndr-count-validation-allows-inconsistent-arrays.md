@@ -2,7 +2,6 @@
 
 - 種別: input validation / robustness
 - 重要度: medium-high
-- 状態: open
 - 関連: `Sources/SMBee/LSARPC.swift`, `Sources/SMBee/DCERPC.swift` (`NDRReader`)
 
 ## 問題

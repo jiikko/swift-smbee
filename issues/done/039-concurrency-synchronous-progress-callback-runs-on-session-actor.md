@@ -2,7 +2,6 @@
 
 - 種別: concurrency / callback contract / availability
 - 重要度: medium
-- 状態: open
 - 関連: `Sources/SMBee/SMBClient.swift` (`SMBTransferProgressEmitter`, read/write/upload/download)
 
 ## 問題

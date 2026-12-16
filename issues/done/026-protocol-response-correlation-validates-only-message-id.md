@@ -2,7 +2,6 @@
 
 - 種別: protocol state machine / robustness
 - 重要度: medium-high
-- 状態: open
 - 関連: `Sources/SMBee/SMBClient.swift` (`SMBPendingResponse`, `demuxedWireTransaction`, `dispatchReceivedPacket`)
 
 ## 問題

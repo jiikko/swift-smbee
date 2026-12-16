@@ -1,6 +1,5 @@
 # 075 perf: Linux の SMB 3.0.2 AES-CCM pure-Swift fallback が約 0.3 MiB/s
 
-状態: **open**
 起票: 2026-07-30
 関連: `Sources/SMBee/AESCCM.swift`（Linux pure-Swift fallback） /
 `Tests/SMBeeTests/SMBeeE2ETests.swift`（4GiB 境界・全読 E2E）

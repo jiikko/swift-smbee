@@ -2,7 +2,6 @@
 
 - 種別: data integrity / portability / filesystem failure
 - 重要度: medium-high
-- 状態: open
 - 関連: `Sources/SMBee/SMBClient.swift` (`smbReplaceItem`, download replacement paths)
 
 ## 問題

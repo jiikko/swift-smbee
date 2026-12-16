@@ -2,7 +2,6 @@
 
 - 種別: CI / authentication compatibility / E2E gap
 - 重要度: medium-high
-- 状態: open
 - 関連: `test/e2e/smb/guest.conf`, `.github/workflows/e2e.yml`, `Tests/SMBeeTests/SMBeeE2ETests.swift`
 
 ## 問題

@@ -2,7 +2,7 @@
 
 - 種別: test
 - 起票: 2026-09-08 (retro [`085`](085-retro-perf-ci-swiftpm-cache-2026-08-28.md) 項目 4 の切り出し)
-- 状態: **open / 頻度を見てから着手**
+- 起票時の見立て: 頻度を見てから着手
 - 関連: `bin/ci/run-resource-performance` / `bin/ci/test-performance-scripts` (shell test の先例) /
   prewarm を導入した commit `68ab66d`
 

@@ -2,7 +2,6 @@
 
 - 種別: resource leak / structured concurrency / CLI cleanup
 - 重要度: medium
-- 状態: open
 - 関連: `Sources/smbcli/BatchCommands.swift` (`MGet.run`, `MPut.run`)
 
 ## 問題

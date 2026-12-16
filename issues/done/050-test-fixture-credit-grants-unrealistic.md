@@ -2,7 +2,6 @@
 
 - 種別: test infrastructure
 - 重要度: medium
-- 状態: open
 - 関連: `Tests/SMBeeTests/SMBeeTests.swift` の応答ヘルパー群 (`smb2StatusResponse` / `smb2CreateResponse` 等),
   `Tests/SMBeeTests/SMBeePerformanceRegressionTests.swift`, 3da1a41 の charge-0 会計修正
 

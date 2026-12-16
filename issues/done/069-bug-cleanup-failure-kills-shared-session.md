@@ -1,6 +1,6 @@
 # 069 design: 単一 handle の cleanup 失敗が closeTransport で共有 session 全体を巻き添えにする
 
-状態: **open（未修正バグではなく、cleanup 失敗時の session invalidation policy の再検討）**
+起票時の見立て: 未修正バグではなく、cleanup 失敗時の session invalidation policy の再検討
 起票: 2026-07-27（issue 067 A の敵対的レビューで検出、codex 反証レビューで位置づけを訂正）
 関連: `Sources/SMBee/SMBClient.swift`（`SMBSession.bestEffortClose` / `closeTransport`） /
 `issues/065-leak-cleanup-wire-operations-have-no-deadline.md`（状態 done・cleanup timeout はここで実装済み。本 issue はその timeout が効いた後の巻き添え範囲の話）

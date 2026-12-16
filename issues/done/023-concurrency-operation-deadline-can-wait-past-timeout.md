@@ -2,7 +2,6 @@
 
 - 種別: concurrency / cancellation / API semantics
 - 重要度: medium-high
-- 状態: open
 - 関連: `Sources/SMBee/SMBOperationDeadline.swift`, `issues/018-leak-pending-wire-continuations-on-cancel-or-close.md`
 
 ## 問題

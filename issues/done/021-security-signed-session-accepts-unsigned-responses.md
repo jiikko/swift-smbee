@@ -2,7 +2,6 @@
 
 - 種別: security / protocol validation
 - 重要度: high
-- 状態: open
 - 関連: `Sources/SMBee/SMBClient.swift` (`verifySigned`, `signedWireTransaction`, `close`)
 
 ## 問題

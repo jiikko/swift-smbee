@@ -2,7 +2,6 @@
 
 - 種別: resource exhaustion / protocol validation
 - 重要度: medium-high
-- 状態: open
 - 関連: `Sources/SMBee/SMBClient.swift` (`pipeTransceive`), `Sources/SMBee/DCERPC.swift`
 
 ## 問題

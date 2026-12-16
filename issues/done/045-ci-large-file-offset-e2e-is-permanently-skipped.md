@@ -2,7 +2,6 @@
 
 - 種別: CI / large-file correctness / E2E gap
 - 重要度: medium
-- 状態: open
 - 関連: `Tests/SMBeeTests/SMBeeE2ETests.swift` (`testReadStreamCountsFileLargerThan4GiB`)
 
 ## 問題

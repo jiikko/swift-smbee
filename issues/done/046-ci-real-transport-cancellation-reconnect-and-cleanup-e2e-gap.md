@@ -2,7 +2,6 @@
 
 - 種別: CI / resource lifecycle / concurrency E2E gap
 - 重要度: high
-- 状態: open
 - 関連: `.github/workflows/e2e.yml`, `Tests/SMBeeTests/SMBeeE2ETests.swift`, issues/040, issues/041
 
 ## 問題

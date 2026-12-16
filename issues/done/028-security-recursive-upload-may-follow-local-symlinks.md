@@ -2,7 +2,6 @@
 
 - 種別: security / filesystem traversal / API semantics
 - 重要度: medium-high
-- 状態: open
 - 関連: `Sources/SMBee/SMBClient.swift` (`uploadDirectoryRecursive`), `Sources/smbcli/BatchCommands.swift` (`localRecursiveBatchGlobEntries`)
 
 ## 問題

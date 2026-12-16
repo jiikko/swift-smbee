@@ -2,7 +2,6 @@
 
 - 種別: CI / coverage quality
 - 重要度: medium
-- 状態: open
 - 関連: `scripts/check-code-coverage.sh`, `.github/workflows/test.yml`
 
 ## 問題

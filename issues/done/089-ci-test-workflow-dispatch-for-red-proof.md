@@ -2,7 +2,6 @@
 
 - 種別: ci
 - 起票: 2026-09-08 (retro [`084`](084-retro-audit-analyzer-rules-2026-08-27.md) 項目 5 の切り出し)
-- 状態: **open**
 - 関連: `.github/workflows/test.yml` / `.github/workflows/wire-stress-e2e.yml` (`workflow_dispatch` の先例) /
   [`083`](083-ci-swiftlint-analyzer-unused-declaration.md)
 

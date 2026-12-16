@@ -1,6 +1,5 @@
 # 076 refactor: 4GiB 境界 E2E の sentinel 定数の 3 箇所同期を整理する
 
-状態: **open**
 起票: 2026-07-31
 関連: `Tests/SMBeeTests/SMBeeE2ETests.swift`（`testReadRangesAround4GiBBoundary` の定数） /
 `bin/e2e/container-samba.sh` / `test/e2e/start-samba-ci.sh`（fixture 作成の dd 引数） /

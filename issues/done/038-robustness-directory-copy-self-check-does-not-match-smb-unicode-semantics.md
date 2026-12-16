@@ -2,7 +2,6 @@
 
 - 種別: recursion safety / Unicode / server compatibility
 - 重要度: medium
-- 状態: open
 - 関連: `Sources/SMBee/SMBPath.swift` (`validateDirectoryCopyTarget`)
 
 ## 問題

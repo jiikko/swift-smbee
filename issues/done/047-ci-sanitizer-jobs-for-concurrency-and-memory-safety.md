@@ -2,7 +2,6 @@
 
 - 種別: CI / dynamic analysis / regression prevention
 - 重要度: medium-high
-- 状態: open
 - 関連: `.github/workflows/test.yml`, `@unchecked Sendable`, transport/crypto codec implementations
 
 ## 問題

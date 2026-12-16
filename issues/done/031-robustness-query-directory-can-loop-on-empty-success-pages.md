@@ -2,7 +2,6 @@
 
 - 種別: resource exhaustion / protocol progress
 - 重要度: medium-high
-- 状態: open
 - 関連: `Sources/SMBee/SMBClient.swift` (`queryDirectory`), `Sources/SMBee/SMB2ReadCodecs.swift`
 
 ## 問題

@@ -1,6 +1,5 @@
 # 004 ci: throughput / CPU / memory の性能退行を補助指標として計測する
 
-状態: **open**
 起票: 2026-07-01
 関連: `issues/003-ci-performance-regression-metrics.md` / `.github/workflows/test.yml` / `Tests/SMBeeTests/SMBeePerformanceRegressionTests.swift`
 

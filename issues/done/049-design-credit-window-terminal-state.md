@@ -2,7 +2,6 @@
 
 - 種別: design / concurrency robustness
 - 重要度: medium-high
-- 状態: open
 - 関連: `Sources/SMBee/SMB2Header.swift` (`SMB2CreditWindow`), `Sources/SMBee/SMBClient.swift`
   (`wireFailure` / `failWire` / `reserveCredit`), issues/010 §B, 2026-07-11 の credit deadlock 群 (3da1a41 / 5ffdec0)
 

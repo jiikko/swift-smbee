@@ -2,7 +2,6 @@
 
 - 種別: workflow / regression prevention
 - 重要度: medium
-- 状態: open
 - 関連: `CLAUDE.md`「実装を変更したら smoke E2E を回す」, `bin/e2e/container-samba.sh`,
   2026-07-11 の CI 障害 (9f6745c: QUERY_DIRECTORY 拡大 / 91026d2: 署名必須の誤適用)
 

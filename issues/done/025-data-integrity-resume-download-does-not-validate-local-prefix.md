@@ -2,7 +2,6 @@
 
 - 種別: data integrity / API semantics
 - 重要度: medium
-- 状態: open
 - 関連: `Sources/SMBee/SMBClient.swift` (static `download(... resume:)`)
 
 ## 問題

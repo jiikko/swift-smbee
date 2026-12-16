@@ -2,7 +2,6 @@
 
 - 種別: boundary value / crash safety
 - 重要度: medium
-- 状態: open
 - 関連: `Sources/SMBee/SMB2ReadCodecs.swift` (`dateToFiletime`), metadata update API
 
 ## 問題

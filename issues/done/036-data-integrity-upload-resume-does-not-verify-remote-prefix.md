@@ -2,7 +2,6 @@
 
 - 種別: data integrity / resume semantics
 - 重要度: medium-high
-- 状態: open
 - 関連: `Sources/SMBee/SMBClient.swift` (`SMBClientSession.upload(fileURL:resume:)`)
 
 ## 問題

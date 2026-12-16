@@ -2,7 +2,6 @@
 
 - 種別: CI / test coverage
 - 重要度: low-medium
-- 状態: open
 - 関連: `testClientSessionKeepAliveSendsPeriodicEchoUntilClose` の CI flake (5ffdec0 / d87198c で修正),
   issues/047 (sanitizer job), issues/013 (hang 時の sample 取得), `.github/workflows/test.yml`
 

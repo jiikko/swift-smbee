@@ -2,7 +2,6 @@
 
 - 種別: resource leak / cancellation consistency
 - 重要度: medium-high
-- 状態: open
 - 関連: `Sources/SMBee/SMBClient.swift` (`copyFile`, `copyDirectory`, `deleteRecursively`, named pipe cleanup)
 
 ## 問題

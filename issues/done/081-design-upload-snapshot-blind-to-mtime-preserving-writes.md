@@ -1,6 +1,5 @@
 # 081 design: upload の SMBLocalFileSnapshot 照合は mtime 保存書き込みを検出できない (既知の限界の明文化 + ctime 追加の評価)
 
-状態: **open**
 起票: 2026-08-21
 種別: `design` (P3。既知の限界の明文化が主。検出強化は評価してから)
 起源: obaket issue 542 (upload ソース同一性設計) の敵対的レビューで、参照実装として

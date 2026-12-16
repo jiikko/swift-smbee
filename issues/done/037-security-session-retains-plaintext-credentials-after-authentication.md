@@ -2,7 +2,6 @@
 
 - 種別: security hardening / secret lifetime
 - 重要度: medium
-- 状態: open
 - 関連: `Sources/SMBee/NTLM.swift` (`SMBCredential`), `Sources/SMBee/SMBClient.swift` (`SMBSession`, reconnect)
 
 ## 問題

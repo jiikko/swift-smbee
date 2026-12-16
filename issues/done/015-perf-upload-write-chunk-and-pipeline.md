@@ -2,7 +2,6 @@
 
 - 種別: perf
 - 起票: 2026-07-11
-- 状態: open
 - 関連: `issues/014-perf-ccm-decrypt-and-read-throughput.md` の read 側 follow-up
 
 ## 症状 / リスク

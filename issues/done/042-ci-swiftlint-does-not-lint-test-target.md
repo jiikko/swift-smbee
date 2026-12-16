@@ -2,7 +2,6 @@
 
 - 種別: CI / lint coverage
 - 重要度: medium-high
-- 状態: open
 - 関連: `Package.swift`, `.swiftlint.yml`, `.github/workflows/test.yml`
 
 ## 問題

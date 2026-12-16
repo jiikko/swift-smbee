@@ -266,7 +266,24 @@ enum NTLM {
     }
 
     static func ntowfv2(ntHash: [UInt8], username: String, domain: String) -> [UInt8] {
-        return SMBCrypto.hmacMD5(key: ntHash, message: utf16le(username.uppercased() + domain))
+        return SMBCrypto.hmacMD5(key: ntHash, message: utf16le(uppercasedPerCharacter(username) + domain))
+    }
+
+    /// NTOWFv2's Uppercase(User) (MS-NLMP 3.3.2) maps each character to one character, as the server does. Swift's
+    /// `uppercased()` uses the full mapping, which turns "ß" into "SS": the hash then differs from the server's and the
+    /// logon fails (issue 241 記録 12, measured on Samba 4.19: smbclient logs on as "straße", SMBee did not). A character
+    /// whose uppercase is more than one character keeps its case.
+    static func uppercasedPerCharacter(_ value: String) -> String {
+        var result = String.UnicodeScalarView()
+        for scalar in value.unicodeScalars {
+            let upper = scalar.properties.uppercaseMapping.unicodeScalars
+            if upper.count == 1, let mapped = upper.first {
+                result.append(mapped)
+            } else {
+                result.append(scalar)
+            }
+        }
+        return String(result)
     }
 
     static func ntowfv2(credential: SMBCredential) throws -> [UInt8] {

@@ -2,6 +2,22 @@ import XCTest
 @testable import SMBee
 
 final class SMBNTLMTests: SMBeeTestCase, SMBeeTestHelpers {
+    /// The user name is uppercased one character to one, as Samba and Windows do (issue 241 記録 12): "straße" hashes as
+    /// "STRAßE", not "STRASSE".
+    func testNTOWFv2UppercasesTheUserNameOneCharacterToOne() {
+        XCTAssertEqual(NTLM.uppercasedPerCharacter("straße"), "STRA\u{00DF}E")
+        XCTAssertEqual(NTLM.uppercasedPerCharacter("User\u{01C6}"), "USER\u{01C4}")
+        XCTAssertEqual(NTLM.uppercasedPerCharacter("\u{0149}a"), "\u{0149}A", "ŉ's uppercase is two characters")
+        XCTAssertEqual(
+            NTLM.ntowfv2(password: "pw", username: "straße", domain: "WORKGROUP"),
+            NTLM.ntowfv2(password: "pw", username: "STRA\u{00DF}E", domain: "WORKGROUP")
+        )
+        XCTAssertNotEqual(
+            NTLM.ntowfv2(password: "pw", username: "straße", domain: "WORKGROUP"),
+            NTLM.ntowfv2(password: "pw", username: "STRASSE", domain: "WORKGROUP")
+        )
+    }
+
     func testNTLMv2KnownVectors() {
         let ntowfv2 = NTLM.ntowfv2(password: "SecREt01", username: "User", domain: "Domain")
         XCTAssertEqual(hex(ntowfv2), "54993fb8ba7bc2d6eacaef6bdc226c49")

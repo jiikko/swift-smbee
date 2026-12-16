@@ -2944,6 +2944,60 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         XCTAssertFalse(try SMBTestWire.commands(candidate.outbound).contains(SMB2Commands.create))
     }
 
+    func testConnectionErrorThrownByChangeCallbackPropagatesWithoutReconnecting() async throws {
+        let candidate = SMBValidateNegotiateScriptTransport(
+            inbound: try SMBTestWire.framed(
+                SMBIssue102WireFixtures.anonymousReconnectResponsesWithCleanup()
+            ),
+            credential: .anonymous
+        )
+        let transports = SMBContinuationTransportFactory(transports: [candidate])
+        let transport = SMBContinuationWatchTransport()
+        let oldSession = SMBSession(
+            host: "server",
+            port: 445,
+            credential: .anonymous,
+            transport: transport,
+            initialCredits: 4
+        )
+        let client = makeClientSession(
+            session: oldSession,
+            credentialProvider: { .anonymous },
+            makeTransport: { transports.makeTransport() }
+        )
+        let callbackCount = SMBIssue108OverflowCount()
+        let watcher = Task {
+            try await client.withChangeNotifications(path: "dir", autoReconnect: true) { _ in
+                _ = callbackCount.signalAndRead()
+                throw SMBError.connectionLost(operation: "another session")
+            }
+        }
+
+        try await smbIssue102AwaitWithTimeout("callback watch CREATE") {
+            try await transport.waitForCommand(SMB2Commands.create)
+        }
+        try transport.completeCreate()
+        try await smbIssue102AwaitWithTimeout("callback watch CHANGE_NOTIFY") {
+            try await transport.waitForCommand(SMB2Commands.changeNotify)
+        }
+        try transport.completeChangeNotify()
+        let thrown: Error? = try await smbIssue102AwaitWithTimeout("watcher returns the callback's error") {
+            do {
+                try await watcher.value
+                return nil
+            } catch {
+                return error
+            }
+        }
+
+        guard case .connectionLost(operation: "another session")? = thrown as? SMBError else {
+            return XCTFail("expected the callback's error, got \(String(describing: thrown))")
+        }
+        XCTAssertEqual(callbackCount.value, 1)
+        XCTAssertEqual(transports.makeCount, 0)
+        await client.close()
+    }
+
     func testRepeatedReconnectableReceiveFailuresReportOverflowEachTime() async throws {
         let reconnectFrames = try SMBTestWire.framed(
             SMBIssue102WireFixtures.anonymousSessionResponses()

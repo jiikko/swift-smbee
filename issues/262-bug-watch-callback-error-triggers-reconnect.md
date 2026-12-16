@@ -15,3 +15,10 @@ Sources/SMBee/SMBClientSession.swift の withChangeNotifications / isReconnectab
 ## 改善案・受け入れ条件
 
 利用側callbackが投げたエラーと監視接続自身のエラーを区別する。前者では元の失敗を返し、新しい接続や偽のoverflow通知を作らない。実際の監視切断に対する再接続は維持する。
+
+## 進捗
+
+- [x] 確かめた (2026-12-16): `withChangeNotifications` の catch は、`onChange` が投げた error と監視の接続の error を区別せず、`SMBFailureKind` で `.connectionLost` などに分類されれば再接続していた。`SMBSession.changeNotify` も `withOpenedHandle` も error を変換せずに通す
+- [x] 直した: `onChange` を `SMBWatchCallbackFailure` で包んで渡し、watch の catch の先頭で包みを解いて元の error をそのまま投げる (再接続も、合成の overflow の通知もしない)。再接続の後の合成の overflow の callback は、前から catch の外で投げていたので、どちらの callback の error も投げたまま返る形に揃った。DocC (`autoReconnect`) に書いた
+- [x] テスト `SMBClientCloseReconnectRaceTests.testConnectionErrorThrownByChangeCallbackPropagatesWithoutReconnecting`: callback が `SMBError.connectionLost` を投げると、watch はその error を返し、新しい transport を作らない (`makeCount == 0`)
+- 実サーバでの確認はしていない (wire は変わらないので smoke は対象外。CHANGE_NOTIFY の要求の列は同じ)

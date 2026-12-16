@@ -5,6 +5,11 @@ enum SMBClientCloseEvent: Sendable, Equatable {
     case returnedWithoutJoining
 }
 
+/// What `withChangeNotifications` wraps an error thrown by `onChange` in, so the watch loop returns it as thrown.
+private struct SMBWatchCallbackFailure: Error {
+    let underlying: any Error
+}
+
 /// When the destination already exists, download and upload write over it unless `overwrite: false` is passed, while copy
 /// and rename fail unless asked to replace it: see ``SMBee`` ("Existing destinations").
 public actor SMBClientSession {
@@ -742,7 +747,8 @@ public actor SMBClientSession {
     ///   reports changes while a subscription is registered, events that occur during the
     ///   reconnect gap are missed; a `.overflow` (full rescan) event is delivered after each
     ///   successful resubscribe so callers can reconcile. Cancellation and non-connection
-    ///   errors always propagate.
+    ///   errors always propagate, and so does any error `onChange` throws, as thrown: a connection error from another
+    ///   session's operation inside `onChange` does not reconnect this watch.
     /// - Parameter maxReconnectAttempts: consecutive reconnect failures tolerated before the
     ///   last error propagates. Reset to zero after any successful resubscribe. The first reconnect starts at once; after
     ///   each failed one the watch waits 2s, 4s, 8s and so on, at most 30s, so the 5 attempts it makes when this is not
@@ -759,6 +765,15 @@ public actor SMBClientSession {
         onChange: @escaping @Sendable (SMBChangeNotifyEvent) async throws -> Void
     ) async throws {
         try ensureOpen()
+        // A failure of `onChange` is the caller's, not the watch connection's: a callback that fails on another
+        // session's dropped connection must not make this watch reconnect (issue 262).
+        let deliverChange: @Sendable (SMBChangeNotifyEvent) async throws -> Void = { event in
+            do {
+                try await onChange(event)
+            } catch {
+                throw SMBWatchCallbackFailure(underlying: error)
+            }
+        }
         var reconnectAttempts = 0
         while true {
             guard !isClosed else { return }
@@ -775,10 +790,12 @@ public actor SMBClientSession {
                         filter: filter,
                         watchTree: watchTree,
                         shouldContinue: { await self.isWatchingOpen() },
-                        onChange: onChange
+                        onChange: deliverChange
                     )
                 }
                 return
+            } catch let failure as SMBWatchCallbackFailure {
+                throw failure.underlying
             } catch is CancellationError {
                 throw CancellationError()
             } catch {

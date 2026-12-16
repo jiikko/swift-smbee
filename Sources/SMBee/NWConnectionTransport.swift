@@ -427,6 +427,8 @@ private final class NWBatchSendCompletion: @unchecked Sendable {
 /// cancelled after the check at the top of `connect`, so its `cancel()` can come before `start`; whether Network.framework
 /// then reports `.cancelled` was measured only on macOS 27 (issue 013). Under one lock, either the cancel comes after the
 /// start (and `.cancelled` is reported as for any started connection), or the connection is never started.
+/// `close()` cancels through `connectionSlot`, not this gate: a close between `install` and the start still starts a
+/// cancelled connection. Route it here too once a run shows that order leaving a connect waiting.
 private final class NWConnectStartGate: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false

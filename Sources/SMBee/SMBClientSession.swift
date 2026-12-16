@@ -795,6 +795,8 @@ public actor SMBClientSession {
                 }
                 return
             } catch let failure as SMBWatchCallbackFailure {
+                // As for any other error: a watch that `close()` ended returns.
+                guard !isClosed else { return }
                 throw failure.underlying
             } catch is CancellationError {
                 throw CancellationError()
@@ -1432,7 +1434,7 @@ public actor SMBClientSession {
     }
 
     /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
-    /// - Throws: ``SMBError/invalidRecursion(_:)`` when `toPath` is `fromPath` or inside it, and, with `overwrite`, when `toPath` is an
+    /// - Throws: ``SMBError/invalidRecursion(_:)`` when `toPath` is `fromPath` or inside it, and, when `overwrite` is true and `skipExisting` is false, if it is an
     ///   ancestor of `fromPath` that `fromPath` contains again (copying `a\b` into `a` while `a\b\b` exists), before anything is
     ///   written: that copy would overwrite source files before reading them (issue 250).
     public func copyDirectory(

@@ -24,3 +24,7 @@ Sources/smbcli/SMBCLI.swift の SMBCLIStandardError / SMBCLIInterruption。
   - 強制終了は報告の書き込みを `smbcliWait(atMost: forcedExitReportLimit)` (1 秒) だけ待ってから SIGINT で終わる。書けなければ報告 (JSON の error を含む) は出ないが、終わり方 (SIGINT・`$?` 130) は同じ。docs/smbcli-exit-codes.md に書いた
 - [x] テスト (`SMBCLIHelperTests`): `testCtrlCActsWhileAStdoutWriteHoldsTheOutputLock` (stdout の sink だけを止めた `SMBCLIStandardError` で書き込み中に、1 回目で cancel と 5 秒の予約、2 回目で強制終了。案内は stdout が動いた後に出る)、`testForcedExitWaitsForItsReportOnlyUpToTheLimit`
 - 子プロセスの smbcli で stdout の pipe を止めて Ctrl-C を送るテストは置いていない (既存の `SMBCLIInterruptProcessTests` は stdout を読む形)。JSON の 1 回目は案内を出さないので経路は同じ
+- 敵対的レビュー (opus 1 体、2026-12-16) で直したもの:
+  - P2: 案内を別の queue へ回したので、main の `Error: interrupted` や強制終了の報告が案内より先に出る・案内が出ないまま終わる順がありえた (`SMBCLIInterruptProcessTests` の 2 つの assert が落ちうる) → main と既定の強制終了は、案内の queue が空になるのを上限 (`reportLimit`、1 秒) つきで待ってから書く (`waitForNotice`)
+  - P2: 既定の強制終了 (報告を上限つきで待ってから終わる) の配線を見るテストが無かった → 報告と終了を init で差し替えられる形にし、`testTheForcedExitEndsWhileItsReportIsBlocked` を足した
+  - P3: docs/smbcli-json.md の「JSON の error は全部の終わり方で出る」に、読まれない pipe では出ないことを足した。テストが戻した実装で止まらないよう、`receiveInterrupt` を別の thread で呼び、上限つきで待つ形にした

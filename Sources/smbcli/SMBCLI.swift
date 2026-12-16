@@ -38,6 +38,7 @@ enum SMBCLIMain {
             failure = error
         }
         if interruption.wasInterrupted {
+            interruption.waitForNotice()
             // Whatever the cancelled operation threw (CancellationError, a connection error from the closed transport),
             // or a command that returned anyway with a result the cancellation cut short, the cause is the Ctrl-C.
             if command.stopsOnInterrupt {

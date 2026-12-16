@@ -79,6 +79,32 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [destination.lastPathComponent])
     }
 
+    func testAOneShotDownloadToADestinationNameNearTheLimitSucceeds() async throws {
+        let fileId = hexBytes("00112233445566778899aabbccddeeff")
+        let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344, size: 5),
+            smb2ReadResponse(Array("hello".utf8), messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 7, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 8, treeId: 0)
+        ]))
+        let directory = try makeScratchDirectory()
+        let name = String(repeating: "n", count: 250)
+        let destination = directory.appendingPathComponent(name)
+
+        try await SMBClient.download(
+            host: "server",
+            share: "share",
+            path: "remote.txt",
+            localFile: destination,
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: { transport }
+        )
+
+        XCTAssertEqual(try Data(contentsOf: destination), Data("hello".utf8))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [name])
+    }
+
     func testReplacementBackupNameIsUniquePerCallAndNamesTheDestination() {
         let destination = URL(fileURLWithPath: "/tmp/smbee-dir/report.txt")
         let first = smbReplacementBackupURL(for: destination)

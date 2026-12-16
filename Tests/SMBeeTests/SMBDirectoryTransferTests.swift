@@ -27,6 +27,30 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(factory.makeCount, 1)
     }
 
+    /// A destination name the file system takes can be too long for `.<name>.smbee-<UUID>.tmp`: the staging directory
+    /// then leaves the name out (issue 263).
+    func testDownloadDirectoryAtomicStagesADestinationNameNearTheLimit() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        let name = String(repeating: "d", count: 250)
+        let destination = root.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let factory = try twoFileDirectoryDownloadTransports()
+
+        try await SMBClient.downloadDirectory(
+            host: "server",
+            share: "share",
+            path: "remote",
+            localDirectory: destination,
+            atomic: true,
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: factory.make
+        )
+
+        XCTAssertEqual(try String(contentsOf: destination.appendingPathComponent("a.txt"), encoding: .utf8), "alpha")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), [name])
+    }
+
     /// Without `overwrite`, the staged tree is not swapped in over an existing directory: the download fails with the
     /// error of the single-file download, keeps the destination as it was and removes the staging directory (issue 160).
     func testDownloadDirectoryAtomicWithoutOverwriteKeepsExistingDestination() async throws {

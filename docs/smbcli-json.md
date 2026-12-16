@@ -98,7 +98,8 @@ Error output shape:
 command met it); `other` is any other error (see [smbcli-exit-codes.md](smbcli-exit-codes.md)). `exitCode` matches the process exit
 status. For `interrupted` (Ctrl-C) the process ends by SIGINT, which a shell reports as
 `$?` = 130, the same number as `exitCode`; the object is written on every way out (the
-command stopping, the 5-second cleanup limit, a second Ctrl-C).
+command stopping, the 5-second cleanup limit, a second Ctrl-C), unless stdout or stderr is a pipe nobody reads: then
+`smbcli` waits at most 1 second for the write and ends by SIGINT without it.
 
 ## Compatibility and update policy
 

@@ -16,9 +16,9 @@ final class SMBCLIInterruption: @unchecked Sendable {
     }
 
     static let cleanupLimit: DispatchTimeInterval = .seconds(5)
-    /// How long a forced exit waits for its report. The report waits for the output lock, which a write to a stdout pipe
-    /// that nobody reads holds forever (issue 264); the exit must not wait with it.
-    static let forcedExitReportLimit: DispatchTimeInterval = .seconds(1)
+    /// How long an exit after Ctrl-C waits for the notice and its own report. Both wait for the output lock, which a write
+    /// to a stdout pipe that nobody reads holds forever (issue 264); the exit must not wait with them.
+    static let reportLimit: DispatchTimeInterval = .seconds(1)
 
     private let lock = NSLock()
     private var interrupts = 0
@@ -31,26 +31,40 @@ final class SMBCLIInterruption: @unchecked Sendable {
     // does not answer), so it does not run on the main queue, and the scheduled exit runs on yet another queue.
     private let signalQueue = DispatchQueue(label: "smbcli.interrupt")
     // The notice waits for the output lock (issue 264), so it is written on its own queue: the signal queue stays free for
-    // a second Ctrl-C.
-    private let noticeQueue = DispatchQueue(label: "smbcli.interrupt.notice")
+    // a second Ctrl-C. What is written after it (main's error, a forced exit's report) first waits for this queue, within
+    // `reportLimit`, so the notice still comes first.
+    private let noticeQueue: DispatchQueue
 
+    /// `reportForcedExit` and `terminate` replace what the forced exit that `forceExit` leaves out does (tests).
     init(
         jsonOutput: Bool,
         forceExit: (@Sendable (ForcedExit) -> Void)? = nil,
         scheduleExit: @escaping @Sendable (DispatchTimeInterval, @escaping @Sendable () -> Void) -> Void = { delay, exit in
             DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: exit)
         },
-        writeNotice: @escaping @Sendable (String) -> Void = { writeStandardError($0) }
+        writeNotice: @escaping @Sendable (String) -> Void = { writeStandardError($0) },
+        reportForcedExit: (@Sendable (ForcedExit) -> Void)? = nil,
+        terminate: @escaping @Sendable () -> Void = { smbcliTerminateByInterrupt() }
     ) {
+        let noticeQueue = DispatchQueue(label: "smbcli.interrupt.notice")
+        let report = reportForcedExit ?? { SMBCLIInterruption.reportForcedExit($0, jsonOutput: jsonOutput) }
         self.jsonOutput = jsonOutput
+        self.noticeQueue = noticeQueue
         self.forceExit = forceExit ?? { reason in
-            smbcliWait(atMost: SMBCLIInterruption.forcedExitReportLimit) {
-                SMBCLIInterruption.reportForcedExit(reason, jsonOutput: jsonOutput)
+            smbcliWait(atMost: SMBCLIInterruption.reportLimit) {
+                noticeQueue.sync {}
+                report(reason)
             }
-            smbcliTerminateByInterrupt()
+            terminate()
         }
         self.scheduleExit = scheduleExit
         self.writeNotice = writeNotice
+    }
+
+    /// Lets the notice of a Ctrl-C come out before what the caller writes next, waiting at most `reportLimit`.
+    func waitForNotice() {
+        let queue = noticeQueue
+        smbcliWait(atMost: Self.reportLimit) { queue.sync {} }
     }
 
     var wasInterrupted: Bool {

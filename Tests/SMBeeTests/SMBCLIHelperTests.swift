@@ -93,17 +93,52 @@ final class SMBCLIHelperTests: SMBeeTestCase {
         )
         let task = interruption.adopt(Task { try await Task.sleep(for: .seconds(600)) })
 
-        interruption.receiveInterrupt()
+        // On another thread: a receiveInterrupt that waited for the output lock would otherwise hang the suite.
+        let handled = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            interruption.receiveInterrupt()
+            handled.signal()
+        }
+        XCTAssertEqual(handled.wait(timeout: .now() + 5), .success, "the first Ctrl-C returned without the output lock")
         let result = await task.result
         XCTAssertThrowsError(try result.get()) { XCTAssertTrue($0 is CancellationError, "\($0)") }
         XCTAssertEqual(scheduled.delays, [.seconds(5)])
-        interruption.receiveInterrupt()
+        DispatchQueue.global().async {
+            interruption.receiveInterrupt()
+            handled.signal()
+        }
+        XCTAssertEqual(handled.wait(timeout: .now() + 5), .success, "the second Ctrl-C returned without the output lock")
         XCTAssertEqual(exits.reasons, [.secondInterrupt])
         XCTAssertEqual(stderrLines.entries, [], "the notice waits for the stdout write")
 
         stdoutRelease.signal()
         XCTAssertEqual(stderrWritten.wait(timeout: .now() + 5), .success, "the notice is written once stdout moves")
         XCTAssertEqual(stderrLines.entries, ["Interrupted: cleaning up (press Ctrl-C again to exit now)\n"])
+    }
+
+    /// The forced exit that `forceExit` leaves out: a report blocked on the output lock does not keep it from ending.
+    func testTheForcedExitEndsWhileItsReportIsBlocked() {
+        let release = DispatchSemaphore(value: 0)
+        let terminated = DispatchSemaphore(value: 0)
+        let reports = EventLog()
+        let interruption = SMBCLIInterruption(
+            jsonOutput: true,
+            scheduleExit: { _, _ in },
+            writeNotice: { _ in },
+            reportForcedExit: { reason in
+                reports.append("\(reason)")
+                release.wait()
+            },
+            terminate: { terminated.signal() }
+        )
+        _ = interruption.adopt(Task { try await Task.sleep(for: .seconds(600)) })
+
+        interruption.receiveInterrupt()
+        DispatchQueue.global().async { interruption.receiveInterrupt() }
+
+        XCTAssertEqual(terminated.wait(timeout: .now() + 5), .success, "terminated after the report limit")
+        XCTAssertEqual(reports.entries, ["secondInterrupt"])
+        release.signal()
     }
 
     func testForcedExitWaitsForItsReportOnlyUpToTheLimit() {

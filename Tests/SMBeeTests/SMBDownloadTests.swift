@@ -893,13 +893,6 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
         name.range(of: "smbee-", options: .backwards).map { String(name[$0.lowerBound...]) }
     }
 
-    private func makeScratchDirectory() throws -> URL {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
-        return directory
-    }
-
     private struct FinishedDownload {
         let entry: String
         let result: Result<Void, Error>

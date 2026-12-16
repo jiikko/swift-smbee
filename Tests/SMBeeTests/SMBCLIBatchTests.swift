@@ -368,9 +368,7 @@ final class SMBCLIBatchTests: SMBeeTestCase, SMBeeTestHelpers {
     /// Issue 129: mget and mput take --skip-existing, the name get -r and put -r use, and keep --no-overwrite as its older name.
     /// docs/smbcli-json.md: the summary ends the output also when nothing matched (issue 229).
     func testMPutThatMatchesNothingStillPrintsTheSummary() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = try makeScratchDirectory()
         for json in [true, false] {
             let process = Process()
             process.executableURL = try smbcliExecutable()

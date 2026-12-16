@@ -29,6 +29,15 @@ class SMBeeTestCase: XCTestCase {
         super.invokeTest()
     }
 
+    /// A new directory of its own under the temporary directory, removed when the test ends (issue 241 記録 1). Tests that
+    /// build the path by hand have written a name without its UUID (issue 149) and left the directory behind.
+    func makeScratchDirectory() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        return directory
+    }
+
     /// The `smbcli` executable that `swift build` put next to the test bundle, for tests that run it as a process.
     func smbcliExecutable() throws -> URL {
         #if os(macOS)

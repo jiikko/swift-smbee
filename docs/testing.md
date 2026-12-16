@@ -46,6 +46,8 @@ throw する待ちは `CancellationError` を投げ、throw しない待ちは�
 最初のテストの前と最後のテストの後の止まりは対象外で、CI の `sample` と step timeout が残る。network performance のハーネスは
 古い commit へ写して比べるため `XCTestCase` を直接継承し、見張りを持たない。デバッガでテストを止めるときは
 `SMBEE_TEST_HANG_WATCHDOG=off` で見張りを外す。
+ローカルの一時 dir が要るテストは `SMBeeTestCase.makeScratchDirectory()` を使う（名前に UUID が入り、テストの終わりに消える。issue 241）。
+既存の手組みの `temporaryDirectory.appendingPathComponent(...)` は、そのテストを触るときに移す。
 
 テスト基盤（fake transport・hang guard・見張り）そのものを確かめるクラスは `SMBTest…Tests` と名付け、本物の `SMBSession` や client を通るテストは置かない。
 CI の stress の step（test.yml「Cancel and teardown bounded stress」）はこの名前で外す。製品の cancel / teardown の interleaving を繰り返すための step で、基盤の自己テストを 20 回回しても何も増えないため（issue 252）。各回の `Executed N tests` が 100 を下回ると落ちる（`bin/ci/require-xctest-executed`。filter と skip が当たりすぎ・当たらなさすぎで 0 件のまま 20 回通るのを止める。issue 200）。

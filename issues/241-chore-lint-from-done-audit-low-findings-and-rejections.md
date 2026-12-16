@@ -131,3 +131,5 @@ lint-from-done の監査 (2026-12-05。forge Minimum+。swift-language-expert・
 - 2026-12-09: [238](done/238-chore-no-local-entry-for-ci-strict-swiftlint.md) は done (pre-push・make test には入れない)
 
 - 2026-12-11: 183 で解消: `bin/ci/check-e2e-class-runners` が、E2E のクラスの名前と runner の filter が名指しするクラスを突き合わせる
+
+- 2026-12-16: 記録 1 の根の案: `SMBDownloadTests` の private な `makeScratchDirectory()` を `SMBeeTestCase` へ上げ (名前に UUID が入り、`addTeardownBlock` で消す)、この日に書いたテストはそれを使う。docs/testing.md の Tier 1 に入口を書いた。手組みの一時 dir は 14 ファイル 61 か所 (`grep -rn 'temporaryDirectory.appendingPathComponent' Tests/SMBeeTests`) で、触るときに移す (一度に書き換えない。挙動は同じで、書き損じの再発は名前の UUID で防げる)

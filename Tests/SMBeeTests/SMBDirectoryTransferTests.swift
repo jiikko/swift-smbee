@@ -30,11 +30,9 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
     /// A destination name the file system takes can be too long for `.<name>.smbee-<UUID>.tmp`: the staging directory
     /// then leaves the name out (issue 263).
     func testDownloadDirectoryAtomicStagesADestinationNameNearTheLimit() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        let root = try makeScratchDirectory()
         let name = String(repeating: "d", count: 250)
         let destination = root.appendingPathComponent(name)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
         let factory = try twoFileDirectoryDownloadTransports()
 
         try await SMBClient.downloadDirectory(

@@ -8,3 +8,4 @@
 ## 進捗
 
 - [x] テストの穴 (2026-12-16): `SMBSessionCopyTests.testClientSideCopyCutsAWriteToTheCreditsItReserved`。宛先の CREATE の応答で 3 credit を与えて READ が 131073 byte を 1 本で読み、READ の応答で 1 credit だけ与えるので、WRITE は MaxWriteSize 131072 でなく credit の 64 KiB で切られ、offset 0・65536・131072 の 3 本になる。変異 (Linux): `writeChunk` の `payloadLength` を `maximumLength` にする (credit で切らない) → 赤
+- [x] 食い違い (2026-12-17): Apple container の Samba 4.19 (Ubuntu 24.04、smb311-signing-required の設定) に、Linux の container の `smbcli cp --replace` を `SMBEE_DEBUG=1` で当てた (300000 byte)。FSCTL_SRV_REQUEST_RESUME_KEY は成功 (144 byte の応答)、FSCTL_SRV_COPYCHUNK_WRITE は error の形の応答 (73 byte)、その後に READ 1 本と WRITE 1 本 (300112 byte) が出て、読み戻した中身は元と同じだった。docs/coverage.md の「Samba の test FS は unsupported を返し fallback を通る」が正しく、`copyFileClientSide` の上のコメント (「試したサーバは断らない」) が誤りだったので直した。error の status の値は `SMBEE_TRACE_WIRE=1` を付けていないので見ていない (fallback に入ったので、`SMBServerSideCopyFallback.allowedStatuses` か error の形の応答のどちらか)

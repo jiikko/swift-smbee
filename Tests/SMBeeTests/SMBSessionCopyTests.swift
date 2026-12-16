@@ -91,6 +91,42 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(writes.map { Array($0[112...]) }, [Array("abcd".utf8), Array("efgh".utf8), Array("i".utf8)])
     }
 
+    /// A WRITE is cut again to what its credits carry (issue 259): with one credit left after the READ, each WRITE carries
+    /// 64 KiB although MaxWriteSize allows 128 KiB.
+    func testClientSideCopyCutsAWriteToTheCreditsItReserved() async throws {
+        let treeId: UInt32 = 0x3344
+        let sourceFileId = hexBytes("00112233445566778899aabbccddeeff")
+        let destinationFileId = hexBytes("ffeeddccbbaa99887766554433221100")
+        let content = (0..<131_073).map { UInt8(truncatingIfNeeded: $0 &* 7) }
+        let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(
+            authenticatedTreeResponses(treeId: treeId, credential: .anonymous, maxWriteSize: 131_072) + [
+                try smb2CreateResponse(fileId: sourceFileId, messageId: 4, treeId: treeId, size: UInt64(content.count)),
+                try smb2CreateResponse(fileId: destinationFileId, messageId: 5, treeId: treeId, credits: 3),
+                try smb2IoctlResponse(
+                    output: [], status: SMB2Status.notSupported, messageId: 6, treeId: treeId, fileId: sourceFileId,
+                    ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey
+                ),
+                try smb2ReadResponse(content, messageId: 7, treeId: treeId, credits: 1),
+                try smb2WriteResponse(count: 65_536, messageId: 10, treeId: treeId),
+                try smb2WriteResponse(count: 65_536, messageId: 11, treeId: treeId),
+                try smb2WriteResponse(count: 1, messageId: 12, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 13, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 14, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 15, treeId: treeId)
+            ]
+        ), credential: .anonymous)
+        let session = try await SMBClient.connect(host: "server", share: "share", credential: .anonymous, makeTransport: { transport })
+
+        try await awaitWithTimeout(seconds: 10, "client-side copy") {
+            try await session.copy(fromPath: "source.txt", toPath: "copy.txt")
+        }
+
+        let writes = try unframed(transport.outbound).filter { try SMB2Header.decode($0).command == SMB2Commands.write }
+        XCTAssertEqual(writes.map { readUInt64LE($0, at: 72) }, [0, 65_536, 131_072])
+        XCTAssertEqual(writes.map { $0.count - 112 }, [65_536, 65_536, 1])
+        XCTAssertEqual(writes.flatMap { Array($0[112...]) }, content)
+    }
+
     func testSessionCopyFileFallsBackWhenCopyChunkReturnsErrorFormatResponse() async throws {
         // Real Samba (on filesystems without copy offload) replies to FSCTL_SRV_COPYCHUNK_WRITE
         // with a StructureSize-9 SMB2 ERROR response carrying STATUS_INVALID_DEVICE_REQUEST,

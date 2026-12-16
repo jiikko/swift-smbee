@@ -11,8 +11,8 @@ import Glibc
 /// Text goes out through `SMBCLIOutput.terminalSafeLine` / `terminalSafeText`, so a name the server chose cannot drive
 /// the terminal (issue 167); only `writeData` (a file's bytes for `cat`) is written as it is.
 ///
-/// Each write is one sink call made under the lock, so a write from another thread (the progress queue, the signal
-/// queue, the warning handler) cannot land between the newline and the text.
+/// Each write is one sink call made under the lock, so a write from another thread (the progress queue, the interrupt
+/// notice queue, the warning handler) cannot land between the newline and the text.
 final class SMBCLIStandardError: @unchecked Sendable {
     static let shared = SMBCLIStandardError(
         standardError: { FileHandle.standardError.write(Data($0.utf8)) },

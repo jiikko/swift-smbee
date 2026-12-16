@@ -5,7 +5,8 @@ import SMBee
 
 /// Ctrl-C cancels the running command instead of ending the process, so the library's cleanup runs (issue 173):
 /// a download removes its temporary file when its task is cancelled, and the error paths close the transport.
-/// The cleanup gets `cleanupLimit`; the limit or a second Ctrl-C ends the process without waiting.
+/// The cleanup gets `cleanupLimit`; the limit or a second Ctrl-C ends the process without waiting for it, and waits for
+/// its own message at most `reportLimit`.
 ///
 /// Every way out ends with SIGINT itself (`smbcliTerminateByInterrupt`), not `exit(130)`: a shell stops a loop such as
 /// `for f in *; do smbcli get …; done` only when the child died of SIGINT, and `$?` still reads 130.

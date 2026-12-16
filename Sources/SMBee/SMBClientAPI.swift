@@ -993,12 +993,14 @@ public enum SMBClient {
         makeTransport: (@Sendable () -> SMBTransport)?,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)?,
         progress: SMBReadStreamProgress,
+        onChunkIsUserCallback: Bool = true,
         onChunk: @escaping @Sendable ([UInt8]) async throws -> Void
     ) async throws {
         try Task.checkCancellation()
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .onConnectionLossBeforeDelivery(hasDelivered: { progress.startedYielding }), operationName: "READ") { session, treeId in
             try await session.streamFile(
-                treeId: treeId, path: path, range: range, progress: progress, onProgress: onProgress, onChunk: onChunk
+                treeId: treeId, path: path, range: range, progress: progress, onProgress: onProgress,
+                onChunkIsUserCallback: onChunkIsUserCallback, onChunk: onChunk
             )
         }
     }
@@ -1140,7 +1142,8 @@ public enum SMBClient {
                         path: path,
                         range: SMBReadRange(offset: existingSize, length: UInt64.max),
                         progress: progress,
-                        onProgress: onProgress
+                        onProgress: onProgress,
+                        onChunkIsUserCallback: false
                     ) { chunk in
                         try await sink.write(chunk)
                     }
@@ -1181,7 +1184,8 @@ public enum SMBClient {
                 timeout: timeout,
                 makeTransport: makeTransport,
                 onProgress: onProgress,
-                progress: progress
+                progress: progress,
+                onChunkIsUserCallback: false
             ) { chunk in
                 try await sink.write(chunk)
             }

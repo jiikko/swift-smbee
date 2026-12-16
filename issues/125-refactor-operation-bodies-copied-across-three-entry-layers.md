@@ -121,3 +121,5 @@
   - 204 から移した項目: one-shot の download と resume の追記も、session と同じ `SMBDownloadSink` (`SMBLocalFileIO` の queue) で書く。`smbcli cat` は寄せない (専用の one-shot の session で stdout へ書くので、止まるのはその読みだけで、流れない stdout が読みを抑える。理由をコードに書いた)。性能の CI は one-shot の download を測っていない (`SMBeePerformanceRegressionTests` に呼び出しが無い)
   - 163 から移した `get --create-dirs`: one-shot の download は親を必ず作る (12-11 の決定で入口の挙動は変えない) ので、flag は何も変えない。help を「get はいつも作る。script のために残す」に直した
   - download の 2 つの実装の差 (上の表) は、12-11 の決定どおり呼ぶ側の明示として残す
+  - 敵対的レビュー (opus 1 体、2026-12-16): watch の close の窓は前と同じ (`isWatchingOpen()` は `!isClosed`、最初の CHANGE_NOTIFY の前に聞く)、sink の書き込みは stream が戻る前に終わる、と崩せなかった。P3 (直した): one-shot の download は sink を書くのに利用者の callback の包み (`onChunkIsUserCallback` の既定の true) を通っていた → session と同じく false を渡す (`withReadStreamCore` に引数を足した)
+  - 変異 (Linux、2026-12-16): one-shot の watch だけが `watchTree` を反転させる → `SMBEntryLayerParityTests` の一致のテストが赤

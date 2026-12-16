@@ -3,6 +3,10 @@ import XCTest
 /// An `SMBClientSession` operation reads the actor's current session once, and its tree with it (issue 132): a reconnect
 /// that finishes while the operation awaits replaces both, so a second read would send the old handle on the new
 /// connection. The reads are counted by name, so the property is called `liveSession` and nothing else in the file is.
+///
+/// A lexical count, so it does not see: a `treeId` read apart from the session after an await, a read reached through
+/// another member (each member is counted on its own), or where in the body the one read is. It stops the shape issue 132
+/// found (one body reading the property again after an await); the review of 6d4cac8 listed these gaps.
 final class SMBClientSessionIncarnationShapeTests: SMBeeTestCase {
     /// Members that read it more than once on purpose.
     /// - `performReconnect`: reads the old session to close it and stores the new one.
@@ -17,7 +21,10 @@ final class SMBClientSessionIncarnationShapeTests: SMBeeTestCase {
             .deletingLastPathComponent()
             .appendingPathComponent("Sources/SMBee/SMBClientSession.swift")
         let lines = try String(contentsOf: sourceURL, encoding: .utf8).components(separatedBy: "\n")
-        let member = try NSRegularExpression(pattern: #"^    (?:@\w+(?:\([^)]*\))? )*(?:(?:public|private|internal|package|fileprivate|nonisolated|static|private\(set\)) )*(?:func (\w+)|(init)\b|(deinit)\b|var (\w+))"#)
+        let member = try NSRegularExpression(
+            pattern: #"^    (?:@\w+(?:\(.*?\))? )*(?:(?:public|private|internal|package|fileprivate|nonisolated|nonisolated\(unsafe\)|static|final|override|convenience|private\(set\)) )*(?:func (\w+)|(init)\b|(deinit)\b|var (\w+)|(subscript)\b)"#
+        )
+        let stringLiteral = try NSRegularExpression(pattern: #""(?:[^"\\]|\\.)*""#)
         let read = try NSRegularExpression(pattern: #"\bliveSession\b"#)
         // Keyed by the declaration's line: overloads (`upload`) are separate members.
         var counts: [Int: (name: String, reads: Int)] = [:]
@@ -26,13 +33,17 @@ final class SMBClientSessionIncarnationShapeTests: SMBeeTestCase {
         for (index, line) in lines.enumerated() {
             let range = NSRange(line.startIndex..., in: line)
             if let match = member.firstMatch(in: line, range: range),
-               let name = (1...4).compactMap({ group -> String? in
+               let name = (1...5).compactMap({ group -> String? in
                    let groupRange = match.range(at: group)
                    return groupRange.location == NSNotFound ? nil : (line as NSString).substring(with: groupRange)
                }).first {
                 current = (index + 1, name)
             }
-            let code = line.components(separatedBy: "//").first ?? line
+            // Strings first, so `"smb://…"` does not hide the rest of the line as a comment.
+            let withoutStrings = stringLiteral.stringByReplacingMatches(
+                in: line, range: NSRange(line.startIndex..., in: line), withTemplate: "\"\""
+            )
+            let code = withoutStrings.components(separatedBy: "//").first ?? withoutStrings
             let reads = read.numberOfMatches(in: code, range: NSRange(code.startIndex..., in: code))
             guard reads > 0, let current else { continue }
             counts[current.line, default: (current.name, 0)].reads += reads

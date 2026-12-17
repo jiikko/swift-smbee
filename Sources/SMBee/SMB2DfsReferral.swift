@@ -2,6 +2,8 @@ public struct SMBDfsReferralResult: Sendable {
     public let pathConsumed: Int
     public let headerFlags: UInt32
     public let referrals: [SMBDfsReferral]
+    /// Versions of the entries the decoder skipped (it reads versions 3 and 4), so an empty referral can say why.
+    var unreadReferralVersions: [UInt16] = []
 
     /// Referral targets with a parseable `\\server\share` network address, in
     /// server-provided priority order.
@@ -75,12 +77,15 @@ public struct SMBDfsReferral: Sendable {
     public var target: SMBDfsReferralTarget? {
         SMBDfsReferralTarget(networkAddress: networkAddress)
     }
+
+    /// A domain or DC referral, whose strings the decoder does not read (issue 009).
+    var isNameList: Bool { flags & SMB2DfsReferral.nameListReferralFlag != 0 }
 }
 
 enum SMB2DfsReferral {
     private static let referralHeaderSize = 8
     private static let referralV3V4FixedSize = 34
-    private static let nameListReferralFlag: UInt16 = 0x0002
+    fileprivate static let nameListReferralFlag: UInt16 = 0x0002
 
     static func encodeRequestInput(path: String, maxLevel: UInt16 = 4) -> [UInt8] {
         var writer = SMBByteWriter()
@@ -96,6 +101,7 @@ enum SMB2DfsReferral {
         let numberOfReferrals = Int(try reader.readUInt16LE())
         let headerFlags = try reader.readUInt32LE()
         var referrals: [SMBDfsReferral] = []
+        var unreadVersions: [UInt16] = []
         var entryOffset = referralHeaderSize
 
         for _ in 0..<numberOfReferrals {
@@ -105,11 +111,18 @@ enum SMB2DfsReferral {
             guard size >= 4, entryOffset + size <= bytes.count else { throw SMBCodecError.truncated }
             if versionNumber == 3 || versionNumber == 4 {
                 referrals.append(try decodeReferralV3V4(bytes: bytes, entryOffset: entryOffset, size: size, versionNumber: versionNumber))
+            } else {
+                unreadVersions.append(versionNumber)
             }
             entryOffset += size
         }
 
-        return SMBDfsReferralResult(pathConsumed: pathConsumed, headerFlags: headerFlags, referrals: referrals)
+        return SMBDfsReferralResult(
+            pathConsumed: pathConsumed,
+            headerFlags: headerFlags,
+            referrals: referrals,
+            unreadReferralVersions: unreadVersions
+        )
     }
 
     private static func decodeReferralV3V4(bytes: [UInt8], entryOffset: Int, size: Int, versionNumber: UInt16) throws -> SMBDfsReferral {

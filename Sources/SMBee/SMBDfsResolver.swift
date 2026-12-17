@@ -73,8 +73,8 @@ struct SMBDfsResolver: Sendable {
         throw SMBCodecError.invalidValue("DFS referral exceeded maxHops (\(maxHops))")
     }
 
-    /// Targets with an unusable share name are dropped from `targets`; when none is left, say why the first one was
-    /// dropped instead of reporting an empty referral (issue 195 記録 6).
+    /// When no target is left, say why instead of reporting an empty referral: the first target dropped for its share name
+    /// (issue 195 記録 6), entries in versions the decoder does not read, or a name list (issue 288).
     private static func noUsableTargetError(_ referral: SMBDfsReferralResult) -> Error {
         for address in referral.referrals.compactMap(\.networkAddress) {
             do {
@@ -82,6 +82,13 @@ struct SMBDfsResolver: Sendable {
             } catch {
                 return SMBCodecError.invalidValue("DFS referral did not include a usable share target (\(address): \(error))")
             }
+        }
+        if !referral.unreadReferralVersions.isEmpty {
+            let versions = Set(referral.unreadReferralVersions).sorted().map(String.init).joined(separator: ", ")
+            return SMBCodecError.invalidValue("DFS referral used referral version \(versions), which SMBee does not read")
+        }
+        if referral.referrals.contains(where: \.isNameList) {
+            return SMBCodecError.invalidValue("DFS referral is a name list (a domain or DC referral), which SMBee does not follow")
         }
         return SMBCodecError.invalidValue("DFS referral did not include a share target")
     }

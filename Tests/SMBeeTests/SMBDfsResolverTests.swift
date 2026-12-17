@@ -122,6 +122,36 @@ final class SMBDfsResolverTests: SMBeeTestCase, SMBeeTestHelpers {
         }
     }
 
+    func testAReferralWithOnlyVersionsSMBeeDoesNotReadSaysWhich() async throws {
+        let resolver = makeResolver(log: FetchLog()) { _ in
+            SMBDfsReferralResult(pathConsumed: 0, headerFlags: 0, referrals: [], unreadReferralVersions: [2, 1, 2])
+        }
+
+        do {
+            _ = try await resolver.resolve(host: "server", path: "\\\\server\\dfs\\link", maxHops: 8)
+            XCTFail("a referral in versions SMBee does not read resolved")
+        } catch let error as SMBCodecError {
+            XCTAssertEqual(error, .invalidValue("DFS referral used referral version 1, 2, which SMBee does not read"))
+        }
+    }
+
+    func testANameListReferralSaysSMBeeDoesNotFollowIt() async throws {
+        let resolver = makeResolver(log: FetchLog()) { _ in
+            let nameList = SMBDfsReferral(
+                versionNumber: 3, serverType: 0, flags: 0x0002, timeToLive: 300,
+                dfsPath: nil, alternatePath: nil, networkAddress: nil
+            )
+            return SMBDfsReferralResult(pathConsumed: 0, headerFlags: 0, referrals: [nameList])
+        }
+
+        do {
+            _ = try await resolver.resolve(host: "server", path: "\\\\server\\dfs\\link", maxHops: 8)
+            XCTFail("a name list referral resolved")
+        } catch let error as SMBCodecError {
+            XCTAssertEqual(error, .invalidValue("DFS referral is a name list (a domain or DC referral), which SMBee does not follow"))
+        }
+    }
+
     func testAChainLongerThanMaxHopsIsRefused() async throws {
         let log = FetchLog()
         let resolver = makeResolver(log: log) { hop in

@@ -290,6 +290,7 @@ final class SMBIoctlCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(decoded.referrals.count, 1)
         XCTAssertEqual(decoded.referrals[0].versionNumber, 3)
         XCTAssertEqual(decoded.referrals[0].networkAddress, "\\\\target\\share")
+        XCTAssertEqual(decoded.unreadReferralVersions, [99])
     }
 
     func testSMB2DfsReferralResponseSurvivesEveryPrefixAndOneByteChange() throws {

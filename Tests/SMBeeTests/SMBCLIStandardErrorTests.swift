@@ -4,6 +4,18 @@ import Foundation
 import XCTest
 
 final class SMBCLIStandardErrorTests: SMBeeTestCase {
+    func testAWaitingNoticeReachesATerminalOnlyAndClosesAnOpenProgressLine() {
+        let piped = RecordedStreams()
+        piped.writer(standardOutputSharesStandardError: true).writeWaitingNotice("Waiting")
+        XCTAssertEqual(piped.standardErrorCalls, [])
+
+        let terminal = RecordedStreams()
+        let output = terminal.writer(standardOutputSharesStandardError: true, standardErrorIsTerminal: true)
+        output.writeProgress("P")
+        output.writeWaitingNotice("Waiting")
+        XCTAssertEqual(terminal.standardErrorCalls, ["\rP", "\nWaiting\n"])
+    }
+
     func testALineWrittenWhileTheProgressLineIsOpenStartsOnItsOwnLineInOneWrite() {
         let streams = RecordedStreams()
         let output = streams.writer(standardOutputSharesStandardError: true)
@@ -158,11 +170,12 @@ private final class RecordedStreams: @unchecked Sendable {
     var standardOutputData: Data { lock.withLock { outputCalls.reduce(Data(), +) } }
     var standardOutput: String? { String(bytes: standardOutputData, encoding: .utf8) }
 
-    func writer(standardOutputSharesStandardError: Bool) -> SMBCLIStandardError {
+    func writer(standardOutputSharesStandardError: Bool, standardErrorIsTerminal: Bool = false) -> SMBCLIStandardError {
         SMBCLIStandardError(
             standardError: { [self] text in lock.withLock { errorCalls.append(text) } },
             standardOutput: { [self] text in lock.withLock { outputCalls.append(text) } },
-            standardOutputSharesStandardError: standardOutputSharesStandardError
+            standardOutputSharesStandardError: standardOutputSharesStandardError,
+            standardErrorIsTerminal: standardErrorIsTerminal
         )
     }
 }

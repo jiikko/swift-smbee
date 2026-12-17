@@ -7,6 +7,11 @@ process exits with the same non-zero exit code. A diagnostic line (a warning,
 the JSON error object) always starts on a line of its own, even when it is
 written while a `--progress` line is open.
 
+While `lock --wait` / `--hold-seconds` waits, `watch` runs, or `--password-stdin` reads a password typed at a
+terminal, `smbcli` says so on stderr (`Waiting for the lock on share/a.txt (offset 0, length 10)...`). These lines
+appear only when stderr is a terminal, and `lock` and `watch` leave them out with `--json`: a script that reads stderr
+through a pipe gets the same lines as before.
+
 Names come from the server, so `smbcli` never writes a terminal control raw. In
 the text output and on stderr, C0 (line breaks included), DEL, C1, U+2028 /
 U+2029 and the bidi controls are written as `\uXXXX`; `\` itself is not

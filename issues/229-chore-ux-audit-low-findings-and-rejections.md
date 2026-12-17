@@ -111,3 +111,14 @@ ux 監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture-re
 - 2026-12-17: 上で重なる候補として挙げた 151 は done になった (残りの条件はコードの直近のコメントと 136 へ移した)
 - 2026-12-17: 146 から移した (146 を閉じるため): `smbcli watch` の text の出力は rename の種別を `renamed-old` / `renamed-new` と出し、`--json` は `renamedOldName` / `renamedNewName` と出す (`SMBCLI.formatChangeAction`・`SMBCLIOutput.changeActionName`)。
   ほかの種別 (`added`・`removed`・`modified`・`other(…)`) は同じ。JSON の値は docs/smbcli-json.md の契約で変えない。text を JSON に揃えて 1 つの関数にするか、text の表記のまま残して文書に書くかを、ユーザーに聞く
+- 2026-12-17: 記録 4 はユーザー決定 (2026-12-17: 「B (端末のときだけ)」) で直した。見本の A の文を、stderr が端末のときだけ出す (`SMBCLIStandardError.writeWaitingNotice`)
+  - lock: 接続の後、`--wait` なら待つ前に `Waiting for the lock on share/a.txt (offset 0, length 10)...`、`--hold-seconds` が 0 より大きければ持つ間に
+    `Holding the lock for 30s; Ctrl-C releases it.`、どちらかを出したら放した後に `Released the lock.`。`--json` では出さない
+  - watch: 接続の前に `Watching share/dir for changes; Ctrl-C stops.` (一回きりの watch は `SMBee.withChangeNotifications` の中で接続するので、接続の後に差し込む口が無い)。`--json` では出さない
+  - `--password-stdin`: stdin も端末のときだけ `Reading the password from stdin; finish with Ctrl-D.`。資格情報を読む関数はコマンドの `--json` を知らないので、`--json` でも出る
+    (人が端末で打っている場面に限るので、stdout の JSON は変わらない)
+  - テスト: `SMBCLIStandardErrorTests.testAWaitingNoticeReachesATerminalOnlyAndClosesAnOpenProgressLine` (端末でない stderr には出ない)、
+    `SMBCLIWaitingNoticeTests` (lock・watch が頼む文と、`--json` で頼まないこと。コマンドを in-process で起こし、`SMBCLIWaitingNoticeTestOverride` で受ける)。
+    `--password-stdin` の案内は stdin が端末であることが条件で、pty が要るので自動のテストは無い (未確認)
+  - docs/smbcli-json.md に書いた
+- 残り: rename の表記 (`renamed-old` / `renamedOldName`) をユーザーに聞く (上の 2026-12-17 の項)

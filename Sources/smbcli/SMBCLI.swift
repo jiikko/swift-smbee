@@ -326,6 +326,10 @@ struct Watch: AsyncParsableCommand, SMBCLIStopsOnInterrupt {
         let (endpoint, credential) = try makeReadEndpointAndCredential(url: url, auth: auth)
         let json = json
         let recursive = recursive
+        if !json {
+            // Before connecting: the one-shot watch connects inside SMBee.withChangeNotifications.
+            writeWaitingNotice("Watching \(noticePath(share: endpoint.share, path: endpoint.path)) for changes; Ctrl-C stops.")
+        }
         let emit: @Sendable (SMBChangeNotifyEvent) throws -> Void = { event in
             if json {
                 printJSON(try SMBCLIOutput.jsonString(for: event))
@@ -781,15 +785,26 @@ struct ByteRangeLock: AsyncParsableCommand {
                 host: endpoint.host, port: endpoint.port, credential: credential,
                 share: endpoint.share, timeout: transport.duration
             )
+            let holds = (holdSeconds ?? 0) > 0
+            let notifies = !json && (wait || holds)
             do {
+                if notifies && wait {
+                    writeWaitingNotice(
+                        "Waiting for the lock on \(noticePath(share: endpoint.share, path: endpoint.path)) (offset \(offset), length \(length))..."
+                    )
+                }
                 _ = try await session.withFileLock(
                     path: endpoint.path, offset: offset, length: length,
                     shared: shared, failImmediately: !wait
                 ) {
-                    if let holdSeconds, holdSeconds > 0 {
+                    if let holdSeconds, holds {
+                        if notifies {
+                            writeWaitingNotice("Holding the lock for \(holdSeconds.rounded() == holdSeconds ? String(Int(holdSeconds)) : String(holdSeconds))s; Ctrl-C releases it.")
+                        }
                         try await Task.sleep(for: .milliseconds(Int64((holdSeconds * 1000).rounded())))
                     }
                 }
+                if notifies { writeWaitingNotice("Released the lock.") }
                 await session.close()
             } catch {
                 await session.close()
@@ -2404,6 +2419,10 @@ private func readNTHash(options: AuthOptions, environment: [String: String]) thr
 
 private func readPassword(options: AuthOptions, environment: [String: String]) throws -> String? {
     if options.passwordStdin {
+        // Only when a person types it: a password piped in arrives without being asked for.
+        if isatty(STDIN_FILENO) != 0 {
+            writeWaitingNotice("Reading the password from stdin; finish with Ctrl-D.")
+        }
         guard let password = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) else {
             throw ValidationError("Password from stdin must be valid UTF-8")
         }

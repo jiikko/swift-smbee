@@ -17,7 +17,8 @@ final class SMBCLIStandardError: @unchecked Sendable {
     static let shared = SMBCLIStandardError(
         standardError: { FileHandle.standardError.write(Data($0.utf8)) },
         standardOutput: { FileHandle.standardOutput.write($0) },
-        standardOutputSharesStandardError: smbcliStandardStreamsShareAFile()
+        standardOutputSharesStandardError: smbcliStandardStreamsShareAFile(),
+        standardErrorIsTerminal: isatty(STDERR_FILENO) != 0
     )
 
     private let lock = NSLock()
@@ -27,15 +28,25 @@ final class SMBCLIStandardError: @unchecked Sendable {
     /// When stdout goes elsewhere (a file, a pipe), a stdout line does not land on the progress line, and closing the
     /// line for it would make the progress scroll one line per file instead of rewriting itself.
     private let standardOutputSharesStandardError: Bool
+    private let standardErrorIsTerminal: Bool
 
     init(
         standardError: @escaping @Sendable (String) -> Void,
         standardOutput: @escaping @Sendable (Data) -> Void,
-        standardOutputSharesStandardError: Bool
+        standardOutputSharesStandardError: Bool,
+        standardErrorIsTerminal: Bool
     ) {
         self.standardError = standardError
         self.standardOutput = standardOutput
         self.standardOutputSharesStandardError = standardOutputSharesStandardError
+        self.standardErrorIsTerminal = standardErrorIsTerminal
+    }
+
+    /// Only a person at a terminal is told what smbcli waits for: a script reading stderr through a pipe or a CI log
+    /// gets the same lines as before (issue 229, ユーザー決定 2026-12-17).
+    func writeWaitingNotice(_ line: String) {
+        guard standardErrorIsTerminal else { return }
+        writeErrorLine(line)
     }
 
     func writeProgress(_ text: String) {
@@ -108,6 +119,25 @@ func writeStandardError(_ string: String) {
 /// One line of stderr; a line break inside `line` is escaped like any other control.
 func writeStandardErrorLine(_ line: String) {
     SMBCLIStandardError.shared.writeErrorLine(line)
+}
+
+func writeWaitingNotice(_ line: String) {
+    if let sink = SMBCLIWaitingNoticeTestOverride.sink {
+        sink(line)
+        return
+    }
+    SMBCLIStandardError.shared.writeWaitingNotice(line)
+}
+
+/// Commands write to the process's stderr, whose terminal check a test cannot change; a test that runs a command
+/// in process sets this to see which notices it asks for.
+enum SMBCLIWaitingNoticeTestOverride {
+    nonisolated(unsafe) static var sink: (@Sendable (String) -> Void)?
+}
+
+/// `share/path` as a person reads it in a notice.
+func noticePath(share: String, path: String) -> String {
+    path.isEmpty ? share : "\(share)/\(path)"
 }
 
 func printLine(_ line: String) {

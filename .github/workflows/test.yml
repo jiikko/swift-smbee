@@ -18,25 +18,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  swiftlint:
-    name: SwiftLint (strict)
-    runs-on: macos-26
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-      - name: Resolve packages (retry transient download failures)
-        run: bin/ci/swiftpm-resolve-then
-      - name: Verify SwiftLint has no warnings and every E2E class has a runner
-        # The command plugin uses the repository-pinned SwiftLint binary from
-        # SwiftLintPlugins. --strict promotes every warning to an error.
-        # make lint then runs bin/ci/check-e2e-class-runners (issue 258), also run by test-registration-coverage.
-        # The command lives in the Makefile so the local entry (make lint) runs the same check.
-        run: make lint
-      - name: Check every custom rule against its fixtures
-        # Self-test of .swiftlint.yml (issue 239): test/swiftlint-custom-rules marks the lines each custom rule must
-        # and must not report. Kept out of make lint, the check run before a push.
-        run: make test-lint-rules
-
   analyzer-rules:
     # bin/ci/analyzer-rules の組と lint-analyze の --shard の自己テスト。build が要らないので ubuntu で回し、
     # analyze の job とは並べて走らせる (待たせると macOS の job の開始が遅れる。issue 278)。
@@ -100,6 +81,7 @@ jobs:
       - name: Select an Xcode whose Swift satisfies .swift-version
         run: bin/ci/select-xcode-for-swift-version
       - name: Resolve packages (retry transient download failures)
+        id: resolve
         run: bin/ci/swiftpm-resolve-then
       # swift build は SwiftLintBuildToolPlugin も実行する (lint は brew でなく plugin)。
       - name: Build
@@ -144,6 +126,23 @@ jobs:
             [ "$status" -eq 0 ] || exit "$status"
             bin/ci/require-xctest-executed "$log" 100
           done
+
+      # The strict lint was its own macOS job: 1 minute of work that waited 4-5 minutes, up to 20 on a busy day, for a
+      # runner of its own (issue 0287). It runs here even when the build or the tests fail, so a push still learns both.
+      - name: Verify SwiftLint has no warnings and every E2E class has a runner
+        if: ${{ !cancelled() && steps.resolve.outcome == 'success' }}
+        timeout-minutes: 10
+        # The command plugin uses the repository-pinned SwiftLint binary from
+        # SwiftLintPlugins. --strict promotes every warning to an error.
+        # make lint then runs bin/ci/check-e2e-class-runners (issue 258), also run by test-registration-coverage.
+        # The command lives in the Makefile so the local entry (make lint) runs the same check.
+        run: make lint
+      - name: Check every custom rule against its fixtures
+        if: ${{ !cancelled() && steps.resolve.outcome == 'success' }}
+        timeout-minutes: 10
+        # Self-test of .swiftlint.yml (issue 239): test/swiftlint-custom-rules marks the lines each custom rule must
+        # and must not report. Kept out of make lint, the check run before a push.
+        run: make test-lint-rules
 
   macos15-build-test:
     # Package.swift declares macOS 15 as the minimum. Code built with the .swift-version Swift line runs on

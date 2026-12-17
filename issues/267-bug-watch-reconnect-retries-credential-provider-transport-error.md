@@ -56,3 +56,23 @@
 中心の主張 (provider の error を包まずに投げる・分類で retryable になる・backoff と回数・production の呼び出し元は watch だけ・doc の 2 か所・HEAD でも同じ挙動) は崩れなかった。
 採った指摘: 案 1 の取り消しの扱いと解く位置 (P2 2 件)、第 3 の案 (P2)、方向は 189 で決まっていること (P3)、265 の「watch 以外の reconnect も通る」は誤り (P3。265 を直した)。
 案 1 で壊れる既存の利用者・テストは見つからなかった (smbcli の `watch --reconnect` は固定の credential、`SMBWatchReconnectBackoffTests` の provider は `{ .anonymous }` だけ)。
+
+## 進捗
+
+- [x] 案 1 で直した (commit `fix: watch の再接続で credential provider が投げた error を再試行せず、そのまま伝える (issue 267)`)。
+  `SMBClientSession.performReconnect` が provider の error を `SMBCallerCallbackError` に包み (`CancellationError` は包まない)、`withChangeNotifications` の再接続の catch が警告と throw の前に解く
+  - 案 3 (reconnectInfo を作るところで包む) は採らなかった: provider を再接続で呼ぶのは `performReconnect` の 1 か所だけで、そこで包めば同じ範囲に付く。引数の無い provider 用の `marking` を足す分だけ増える
+- [x] テスト (`SMBWatchReconnectBackoffTests`): provider が `SMBTransportError.timedOut` を投げる (transport を作らない・待たない・警告 1 件で `retryable=false`・警告の error 欄が `SMBTransportError: timedOut`・同じ error が返る) と、provider が `CancellationError` を投げる (警告 0 件・取り消しで終わる)
+- [x] 変異 4 本で赤 (Linux の container): 包まない・解かない・`CancellationError` も包む・警告に包んだ error を渡す。元のテストは 9 本とも緑。Linux のユニットテスト全体は 1344 本、0 失敗
+- [x] doc: `docs/api-stability.md` の Breaking changes に 267 の行を足した。`withChangeNotifications` の説明は既に「provider が投げたら即座に伝える」と書いていて、変えていない
+
+## 実装の反証レビュー (2026-12-17、opus の read-only サブエージェント 1 体)
+
+壊せなかった: 内部の型の漏れ (performReconnect を呼ぶのは reconnect だけ、reconnect を呼ぶのは watch とテスト用の口だけで、どの待ち手も同じ catch で解く。smbcli の `watch --reconnect` は固定の credential で provider は投げない)、
+onChange の包みとの取り違え (2 つの catch の範囲は重ならない)、close との競合 (`guard !isClosed` で抜け、包みの有無は結果を変えない)、ほかの provider の呼び出し元 (one-shot の `withSession` は provider を呼んだ後の操作だけを再試行するので、provider の `SMBTransportError` は今も再試行しない)。
+
+- P3-1 (採った): テストが警告の error 欄を見ていなかった。assert を足し、警告に包んだ error を渡す変異で赤を確かめた
+- P3-2 (記録。未確認のリスク): watch の task の取り消しが actor へ回り込む前に provider が別の error を投げると、取り消しではなく provider の error で終わる。
+  同じ窓は変更前から、再試行しない error (logonFailure など) で同じ形で起きる (この変更は窓に入る error の種類を増やしただけ)。
+  smbcli は取り消しの後の error を問わず exit 0 で終わるので、CLI の利用者には見えない。再現は試していない。直すなら再接続の catch の先頭で `Task.isCancelled` を見て `CancellationError` を投げる。
+  再提起の条件: この窓で取り消しの後に provider の error が利用者へ届くテスト (取り消しと provider の失敗の順を差し込み口で固定したもの) を添える

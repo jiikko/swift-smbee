@@ -139,7 +139,9 @@ final class SMBWatchReconnectBackoffTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(transports.makeCount, 0)
         XCTAssertEqual(sleeps.durations, [])
         XCTAssertEqual(warnings.warnings.map(\.reason), ["watch_reconnect_failed"])
-        XCTAssertTrue(warnings.warnings.first?.message.contains("retryable=false") == true, "\(warnings.warnings)")
+        let message = warnings.warnings.first?.message ?? ""
+        XCTAssertTrue(message.contains("retryable=false"), message)
+        XCTAssertTrue(message.contains("error=SMBee.SMBTransportError: timedOut"), message)
     }
 
     func testACredentialProviderThatIsCancelledEndsTheWatchAsCancelledWithoutAWarning() async throws {

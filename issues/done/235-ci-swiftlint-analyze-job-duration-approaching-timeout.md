@@ -129,3 +129,5 @@ ci の監査 (2026-12-05。forge Minimum+。3 体 + クロスレビュー) の�
     それでも Test の run の全体 (作成 → 最後の更新) は、分ける前の同じ 3 run の 24.4〜25.8 分から 17.2〜22.9 分に縮んだ。30 分の上限まで 7 分以上ある。
     分ける前の run のうち 3 本は、job の作成の時刻が開始より後になっていた (再実行で作成の時刻が書き換わった) ので、待ちの比較から外した
 - [x] 所要の見張り (2026-12-09): job summary に `swiftlint-analyze <規則>: Xm Ys (from the first step)` を毎 run 書く (`if: always()`)。閾値の warning は分布を見てから決める
+
+- 2026-12-17: 規則と組ごとに job を分ける形は 278 で置き換えた (1 つの job で build を 1 回にし、組ごとに swiftlint を同時に起こす)。組の分け方 (`shards_of`) と unused_declaration を分けない判断はそのまま

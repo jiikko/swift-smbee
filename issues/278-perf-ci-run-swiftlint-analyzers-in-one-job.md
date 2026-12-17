@@ -100,6 +100,9 @@ unused_import の 2 組は 31 ファイルずつ通り、unused_declaration は�
   (未実測。bash 3.2 に `wait -n` が無いので枠の実装が要る)。今は採らず、次に analyzer の門の時間が問題になったときの trigger とする
 - analyze の step の 22.5 分は、step の上限 26 分に対して余裕が 3.5 分しか無かったので、step の上限を 40 分・job の上限を 48 分に広げた
   (止まったときのための上限。門の時間の目標ではない)
+- 2 回目 (commit「ci: analyzer の job の上限を広げ…」、run 50039976526・job 154259514441): job 22 分 5 秒、build 3 分 33 秒、
+  unused_declaration 426 秒 (1,702 MiB)・unused_import 1/2 1,054 秒 (1,787 MiB)・2/2 1,038 秒 (2,071 MiB)、違反 0、ファイルの数は全部。
+  1 回目とほぼ同じ (unused_import は 1 回目より約 1.7 分短い)。`bin/ci/verify-agent-push` は成功
 - 同じ run の build-test と SwiftLint (strict) は runner を得られず取り消された (「not acquired by Runner … capacity constraints」。step は 1 つも走っていない)
 - [x] 失敗の経路: 違反のある組だけが rc≠0 になり、全部の組の出力が出て job が落ちること (上の手元の写しで確かめた)
 

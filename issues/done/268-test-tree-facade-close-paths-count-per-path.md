@@ -17,7 +17,7 @@
 
 ## 関連
 
-- [155](done/155-chore-encapsulation-audit-low-findings-and-rejections.md)・[152](done/152-refactor-facade-lease-procedure-assembled-by-callers.md)
+- [155](155-chore-encapsulation-audit-low-findings-and-rejections.md)・[152](152-refactor-facade-lease-procedure-assembled-by-callers.md)
 
 ## 進捗
 
@@ -26,7 +26,14 @@
 - [x] tree の close の後始末が 2 か所で重なっていることを実測した (2026-12-17、Linux の container の全体のテスト 1346 本)
   - `SMBClientTreeSession.closeReporting` の片付けが終わった分岐の `retireFacade` を外しても緑、`SMBClientSession.withTree` の `closeChild` の `retireFacade` を外しても緑
   - `withTree` で作った tree は、どの経路でも最後に `closeChild` を通るので、片方を外してももう片方が同じ owner を retire する
-  - `closeReporting` の側が単独で効くのは、session の close が期限切れになり (`closeBarrierTimeout`)、`withTree` の body がまだ走っている間だけ。
-    この間は `performClose` の `closeForParentClose` が child を閉じ、body が終わるまで `closeChild` は走らない
-- [ ] 残り: 上の間 (session の close の期限切れの後、body がまだ走っている) に child の facade の記録が残らないことを確かめるテスト。
-  `closeReporting` の `retireFacade` を外す変異で赤になるはず (未実測)。どちらかの後始末を外す変更はしない (重なりは 2 経路の守りとして残す)
+  - ~~`closeReporting` の側が単独で効くのは、session の close が期限切れになり (`closeBarrierTimeout`)、`withTree` の body がまだ走っている間だけ~~
+    この見立ては誤りだった (下の観測)
+- [x] 「body がまだ走っている間に `closeReporting` の retire だけが効く窓」を、本番の 3 つの経路で測った (2026-12-17、Linux の container。テストを書いて facade の件数と送った command を読んだ)
+  - 外からの `client.close()` が barrier の期限切れで終わる (`cleanupTimeoutSleeper` を投げさせた): TREE_DISCONNECT を送らない (送ったのは TREE_CONNECT だけ)。
+    期限切れでは `performClose` が走らず transport を落とすので、子の `closeForParentClose` に届かない。body の間 facade は 2 件のまま、body の後は 1 件
+  - body の中の `tree.close()`: body は lease の内側なので `closeReporting` は `.startedOnly` で返り、retire しない (前後とも 2 件)
+  - body の中の `client.close()`: 子の片付けは body が終わるのを待つ (3 秒の間に TREE_DISCONNECT が出ない)
+  - 結論: `withTree` の子はどの経路でも最後に `closeChild` の `closeReporting(joinEvenInsideLease: true)` を通り、そこで `closeReporting` の `.joined` の retire と
+    `closeChild` の retire が続けて走る。片方だけが効く窓は無いので、経路ごとに片方を外して赤にするテストは置けない。重なりは 2 つの守りとして残し、
+    両方を外す退行は既存のテストが捕まえる: worktree で 2 つの retire を両方外すと、`SMBClientCloseReconnectRaceTests.testScopedTreeLifecycleRecordsAreReclaimedAfterEveryProductionClose` が 4 件の赤 (全体 1344 本のうち、ほかは緑)
+  - 試しに書いたテストは commit せずに捨てた (どれも窓に入らず、片方を外す変異で赤にならない形だった)

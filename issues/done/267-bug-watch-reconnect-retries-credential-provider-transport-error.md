@@ -78,4 +78,5 @@ onChange の包みとの取り違え (2 つの catch の範囲は重ならない
   smbcli は取り消しの後の error を問わず exit 0 で終わるので、CLI の利用者には見えない。再現は試していない。直すなら再接続の catch の先頭で `Task.isCancelled` を見て `CancellationError` を投げる。
   再提起の条件: この窓で取り消しの後に provider の error が利用者へ届くテスト (取り消しと provider の失敗の順を差し込み口で固定したもの) を添える
 
-- 利用者の closure の印を型で強制する案は [271](../271-refactor-caller-closure-error-mark-by-type.md) に起こした (rule-harvest の候補を反証レビューで却下した代わり)
+- 利用者の closure の印を型で強制する案は [271](271-refactor-caller-closure-error-mark-by-type.md) に起こした (rule-harvest の候補を反証レビューで却下した代わり)
+- 2026-12-17: 271 へ切り出した印の型での強制は 271 で解消 (`SMBDelivery`)

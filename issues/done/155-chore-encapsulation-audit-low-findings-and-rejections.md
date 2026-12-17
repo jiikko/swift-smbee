@@ -70,7 +70,7 @@ facade のテストの設計の補足: 「close の後に facade と lease が 0
 
 - [x] 着手する条件が来た項目から、それぞれの issue で扱う (この issue は記録)。2026-12-17 にユーザー指示「これらを対応して」で残りを次のとおり決着して閉じた
   - `SMBOperationContext`・`SMBLocalUploadSource`・prefix read の上限・`rawValue` の setter: 着手する条件を各型の直前のコメントへ移した (`SMBOperationDeadline.swift`・`SMBLocalTransferHelpers.swift`・`SMBClientSession.maxPrefixReadLength`・`SMBPath.swift` の `SMBShareName`)
-  - facade のテストの経路ごとの件数: テストを足す作業なので [268](../268-test-tree-facade-close-paths-count-per-path.md) に移した
+  - facade のテストの経路ごとの件数: テストを足す作業なので [268](268-test-tree-facade-close-paths-count-per-path.md) に移した
   - `ScopedTree` と `isClosed` の後の `await` の棚卸しは上の 2026-12-17 の項で済んだ
 - 2026-12-12 (codex のレビュー。luna-max・read-only・155 と 151 を 1 本): 指摘 P2 6 件 (この issue の分)。全部採った (コードと issue の本文で確かめた)
   - 154 の行: `path` は今も操作ごとに意味が違う (`SMBRecursiveOperation.swift` の doc)。「解消」を「緩和」に直した
@@ -107,3 +107,4 @@ facade のテストの設計の補足: 「close の後に facade と lease が 0
   | `abandonUpload` | `abandonUploadTarget`・`deleteAbandonedUploadTemporary` | 閉じた後は元の接続で片付ける枝に入る。片付けは best-effort |
   | `ensureOpen` の後に `liveSession` の操作を await する公開の操作 (`updateMetadata` など) | 操作そのもの | close が接続を閉じると、操作は接続断の error で終わる。close の前に始めた操作が、終わるか error になるかのどちらかで、取り残しは無い |
   再提起するなら、close と並べて走らせたときに、操作が lease・tree・handle を close の後まで持ち越す実行の手順を示す
+- 2026-12-17: 268 へ移した項は 268 で決着 (経路ごとに片方だけが効く窓は無く、両方を外す退行は既存のテストが捕まえると実測した)

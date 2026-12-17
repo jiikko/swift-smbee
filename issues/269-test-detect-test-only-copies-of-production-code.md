@@ -30,5 +30,14 @@
     (暗号の pure Swift の実装。`AESCCMBackendTests` は `AESCCM.seal` の結果と `sealFallback` の結果を並べて比べる。本番の `seal` がこの 2 つを通らずに同じ計算を別に持つのかは未確認)
   - 測っていないもの: func 以外 (型・プロパティ・init)、名前の重なり (同名の別の関数の参照を足して数える)、`ForTesting` で終わらない差し込み口から呼ぶもの
   - 268 では `bestEffortTreeDisconnect` を本番の経路と取り違えてテストを足し、revert した。この形の取り違えを止めるのが 269 の検査の役目になる
-- [ ] 上の 5 個と 2 個を、消す・ForTesting に名前を変える・本番で使う理由をコメントに書く、のどれにするか決める
-- [ ] 検査にするなら CI の時間 (今の近似は 5 分 45 秒) を縮める形を決める
+- [x] 上の 5 個と 2 個の扱いを決めた (2026-12-17。どれも非公開の宣言で、外の挙動は変わらない)
+  - `SMB2Create.decodeFileId`: 消す。テストは本番が使う `decodeOpenedFile` の `fileId` を見る形にする
+  - `SMBSession.bestEffortTreeDisconnect`: `bestEffortTreeDisconnectForTesting` に名前を変える (268 の取り違えを名前で止める)
+  - `setSymbolicLinkReparsePoint`・`SMB2CreateRequest.setReparsePoint`: そのまま。doc が既に「`installSymbolicLinkReparsePointForTesting` だけが通る」と書いている
+  - `AESCCM.sealFallback` / `openFallback`・`AESCMAC.pureSwiftAuthenticationCode`: そのまま。doc が既にテストの oracle だと書いている
+- [ ] 検査にするか (ユーザーの判断待ち。CI の費用が増えるため)
+  - 案 (a) の近似は dupscan (dotfiles の道具) を使い、CI には無い。CI で回すなら Swift の構文木を読む道具を repo に足すことになる
+  - 案 (b) (製品の target だけの build のログで `unused_declaration` の analyze) は CI の道具だけで回せる。ただし 2026-12-09 の手元の計測で、
+    テストからだけ使う宣言が 190 件出た (大半は `*ForTesting` の差し込み口)。`ForTesting` で終わる名前と許す一覧を除いて残りを落とす形になり、
+    macOS の build と analyze で 3 分ほど増える (製品の target だけで 56 files・約 3 分)。(a) が拾う「`ForTesting` の中だけから呼ばれる」7 個は拾えない
+  - 検査を入れないなら、今回の手順 (dupscan refs で参照を囲む関数の名前で分ける) を監査の手順として残して閉じる

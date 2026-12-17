@@ -53,8 +53,8 @@
 
 ## 関連
 
-- [123](done/123-bug-one-shot-list-retry-duplicates-entries.md): callback を呼んだ後は再試行しないと決めた (取り違えとは別の不具合)
-- [262](done/262-bug-watch-callback-error-triggers-reconnect.md)・[265](done/265-bug-one-shot-and-stream-read-user-callback-error-as-connection-loss.md)・[267](done/267-bug-watch-reconnect-retries-credential-provider-transport-error.md)
+- [123](123-bug-one-shot-list-retry-duplicates-entries.md): callback を呼んだ後は再試行しないと決めた (取り違えとは別の不具合)
+- [262](262-bug-watch-callback-error-triggers-reconnect.md)・[265](265-bug-one-shot-and-stream-read-user-callback-error-as-connection-loss.md)・[267](267-bug-watch-reconnect-retries-credential-provider-transport-error.md)
 
 ## 型の設計 (2026-12-17)
 
@@ -62,12 +62,14 @@
   - `.caller(closure)`: 利用者の closure。呼ぶと投げた error に `SMBCallerCallbackError` の印を付ける。READ では `invokeAsyncUserCallback` を通す
   - `.callerUnclassified(closure)`: 利用者の closure だが、失敗を分類する catch の外で呼ぶので印を付けない (session と tree の `withDirectoryStream`。done/265)
   - `.library(closure)`: SMBee 自身の closure (collector・download の sink・resume の照合)。印を付けない。inline で呼ぶのは `streamRead` だけで、
-    `queryDirectory`・`changeNotify`・`prefixRead` の `.stream` は今どおりどの case も `invokeAsyncUserCallback` で呼ぶ
+    `queryDirectory`・`changeNotify` は今どおりどの case も `invokeAsyncUserCallback` で呼ぶ
 - 印は closure を呼ぶ所 (`SMBDelivery` の呼び出し) で 1 回だけ付ける。公開の入口と途中の層は `SMBDelivery` を渡すだけで、`marking` を重ねない
   (重ねると 2 重に包まれ、解いた後も `SMBCallerCallbackError` が利用者に届く)
 - 公開の入口から呼ばれる内部の関数は、素の closure でなくこの型で受ける: `SMBSession.enumerateDirectory`・`watchChanges`・`streamFile`、
-  `SMBClient.streamRead`、2 つの `withReadStreamCore`、`prefixRead` の sink の `.stream`。呼ぶ側は case を選ばないと compile が通らない。
+  `SMBClient.streamRead`、2 つの `withReadStreamCore`。呼ぶ側は case を選ばないと compile が通らない。
   強制されるのは case を選ぶことまでで、利用者の closure に `.library` を選ぶ誤りは止めない
+- `prefixRead` の sink の `.stream` は enum を使わない。呼ぶ側は `withPrefixReadStream` だけで、渡すのは必ず利用者の closure なので、
+  引数を `onCallerChunk` にして `prefixRead` の中で印を付ける (反証レビューの P2: `.library` を受けても意味を決められず、試す呼び出し元も無い)
 - `onChunkIsUserCallback` は消す。`streamRead` は `.library` 以外を `invokeAsyncUserCallback` で呼ぶ (今の true / false と同じ)
 - 下の層の `queryDirectory`・`changeNotify` は素の closure のまま。どちらも渡された closure を必ず `invokeAsyncUserCallback` で呼び、印には関わらない。
   テストが直接呼んでいる (6 か所・7 か所) ので、ここを変えるとテストを変えずに通すことができなくなる。
@@ -84,7 +86,20 @@
 
 - [x] 型の設計 (上の節)。opus の反証レビュー 1 体 (2026-12-17) で P1 なし。採った: 強制の範囲の書き過ぎと下の層の抜け道 (P2)・`prefixRead` の `.library` の扱いと `Sendable` (P2)・印を 1 回だけ付ける (P3)・inline は `streamRead` だけ (P3)。
   崩れなかった: 全部の呼び出し元の case の対応・executor と `CancellationError`・`markStarted` の順・`as?` の 4 か所の置き換え・watch の catch の形・テストと smbcli が変わる関数を呼ばないこと
-- [ ] 挙動を変えない寄せの commit
+- [x] 挙動を変えない寄せの commit: `refactor: 利用者の closure に印を付けるかを SMBDelivery の case で選ばせる (issue 271)`。
+  テストは変えずに通った (Linux の container で unit 1344 件・失敗 0、E2E の smb302-encrypted-required と smb311-signing-required が rc=0、
+  `make lint`、macOS の `swift build`)
+  - 実装の反証レビュー (opus 1 体): P1・P2 なし。呼び出し元ごとの印と executor の対応・印を付ける時点 (retry ごと・watch の周ごとに作り直しても、
+    `marking` は状態を持たないので同じ)・`CancellationError` と credential provider の分類・`.overflow` が印の外のまま、で崩れなかった
+  - 採った: tree の `withDirectoryStream` に `.caller` を選んでも落ちるテストが無い (P3)。`test: tree の withDirectoryStream も、利用者が投げた接続断を
+    そのまま返すことを確かめる (issue 271)` で `SMBUserCallbackErrorTests` に行を足し、`.callerUnclassified` を `.caller` に変える変異で赤を確かめた
+  - 記録 (直さない): SMBee 自身の closure (download の sink・readAll・resume の照合) を `streamRead` が inline で呼ぶことを確かめるテストが無い (P3)。
+    `isCallerClosure` を常に true にしても緑のままのはず (未実測)。executor の上を回っても値と error は変わらず、遅くなるだけなので、性能のテストの外では見えない
+  - 却下: `prefixRead` で印の closure をチャンクごとに作る (P3、費用だけ)。増えるのは 1 チャンクあたり closure 1 個で、READ の往復 1 回に比べて小さい。
+    ループの外へ出すには Optional を挟むことになり、読みにくくなる
+- [x] 下の層 (`queryDirectory`・`changeNotify`) を直に呼べる場所を lint で限るか: 限らない (2026-12-17)。今は再帰の copy・delete が SMBee 自身の closure で
+  呼ぶだけで、利用者の closure を渡す呼び出しは無い。2 つの関数の doc に「公開の入口からは `enumerateDirectory` / `watchChanges` を通す」と書いた。
+  公開の入口がこの 2 つを直に呼ぶようになったら、lint (`no_unscoped_smb_create` と同じ形の custom rule) で限るかを見直す
 
 ## 反証レビュー (2026-12-17、opus の read-only サブエージェント 1 体)
 

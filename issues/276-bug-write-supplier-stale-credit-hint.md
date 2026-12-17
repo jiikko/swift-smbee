@@ -1,0 +1,18 @@
+# 276: WRITE 応答の直前の残高と直後の送信数を組み合わせ、次の供給サイズを過小にする
+
+## 対象・発生条件
+- 基準 `f646f160ea3381f30bf9bef58422ad19738ed72f`。公開 `SMBClientSession.upload(path:totalBytes:nextChunk:)` (省略可能な引数を除く) から `Sources/SMBee/SMBClient.swift` の `stepWriteTransfer` (9485–9514)、`completeWriteTransferRequest` (10725)、`applyCreditGrants` (8235) を通る経路。既存契約は [issue 102 M3](done/102-task-architecture-review-2026-10-01.md)。
+- 1 MiB の WRITE で 16 credit を使い切ったとき、supplier の次の上限を決めるために `await creditWindow.balance` が 0 を読む。session に戻る前に直前の WRITE が完了し、最後の送信スロットが退役して 16 credit が補充されると、古い残高 0 と新しい残スロット数 0 の組合せになる。従来の revision の記録は「送信中の WRITE が残る場合」の待機には効くが、この場合は待機分岐に入らない。
+
+## 観測事実・影響・未検証
+- Mac の既存試験 `SMBWritePipelineTests.testSupplierWaitsForCreditBeforeChoosingTheNextWriteSize` (通常の合成 2 MiB、CREATE と WRITE ごとに 16 credit)。基準の `make test` と `swift test --filter SMBWritePipelineTests.testSupplierWaitsForCreditBeforeChoosingTheNextWriteSize` で、次の 1 MiB の要求が 65,536 B に縮んだ。未変更バイナリの単独 5 回中 5 回で同じ失敗。再現率はこの実行環境の値で、一般の通信での頻度ではない。
+- 診断専用に残高と件数だけを観測し、取得値 0、再開時の同窓の値 16、送信中スロット数 1→0、creditRevision 0→1 を確認。2 回目の supplier 上限・実 WRITE ともに 65,536 B。余分な供給と要求を招く。試験の後続の connectionClosed は 2 要求だけを想定した模擬相手での結果で、実サーバーでの切断やデータ破損を示すものではない。診断出力は変更に含めない。
+- スループットへの影響は未計測。サーバーによる少量付与、他の操作による消費は別であり、常に 1 MiB を保証する変更ではない。
+
+## 修正案・維持する契約
+- 残高が 0 で送信中の WRITE もない場合でも、読み取り前後で creditRevision が変化したら 1 credit に縮めず再評価する。既存の待機ループは古い revision を渡せば待機せず再評価する。送信中で 0 のままなら従来どおり応答で起床する。同期 snapshot の用途を増やさず、既存の設計検査を維持する。
+- ヒントは予約ではない。supplier 呼出し後の本予約と送信時の上限、取消・期限検査、0 credit かつ送信中なしでの EOF・供給エラーの取得、公開 API は変えない。
+
+## 完了条件・次のアクション
+- 既存試験が実入口から supplier の全 3 回の上限、各 1 MiB の WRITE 2 回、全バイト一致を検査するため、同じ検査を複製しない。修正後は単独 20/20 回成功。SMBWritePipelineTests (実残高 0 のままの `testZeroCreditWithNoCommittedWriteStillCallsSupplier` を含む 23 件)、同期 snapshot の用途検査と取消前の供給エラーの試験の計 25 件も成功。旧実装の失敗を負対照とする。
+- 最終コミットで `make test`、`make lint` と clean な macOS の `make smoke` を確認。未変更 master にもある READ timer 試験の失敗とは分けて記録する。push 後に `bin/ci/verify-agent-push` で必須 CI と比較結果を確認するまでは未完了。

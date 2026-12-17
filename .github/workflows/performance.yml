@@ -81,13 +81,16 @@ jobs:
           git worktree add --detach "${reference_dir}" "${previous_sha}"
           echo "PERFORMANCE_REFERENCE_DIR=${reference_dir}" >> "${GITHUB_ENV}"
           # The restored .build is usually the previous run's current build, which is this reference commit
-          # (issue 234). Seed the reference worktree with it before the current build changes .build, so pair 1
-          # rebuilds only the reference's own modules instead of every dependency. The marker is written by the
-          # step "Record the commit of the cached build"; restore keys do not say which entry matched.
-          # reference_skip_build stays false: the copy is only the input of an incremental build.
+          # (issue 234). Copy it into the reference worktree before the current build changes .build. The marker is
+          # written by the step "Record the commit of the cached build"; restore keys do not say which entry matched.
+          # When the marker equals the reference commit, pair 1 runs the reference with --skip-build (issue 0287): an
+          # incremental build on the copy still recompiled SMBee and SMBeeTests in full (140-322 s), because the fresh
+          # checkout gives every source a new timestamp. The restore-key prefix hashes .swift-version, the image digest
+          # and Package.resolved, so the copied binary was built with the same toolchain and dependencies.
           cached_sha="$(cat .build/performance-build-sha 2>/dev/null || true)"
           if [ -n "${cached_sha}" ] && [ "${cached_sha}" = "${previous_sha}" ]; then
             cp -a .build "${reference_dir}/.build"
+            echo "PERFORMANCE_REFERENCE_PREBUILT=true" >> "${GITHUB_ENV}"
             echo "PERF_REFERENCE_BUILD_SEED seeded=true sha=${previous_sha}"
           else
             echo "PERF_REFERENCE_BUILD_SEED seeded=false cached=${cached_sha:-none} reference=${previous_sha}"
@@ -107,7 +110,7 @@ jobs:
             offset=$((pair - 1))
             append=false
             current_skip_build="${RESOURCE_SKIP_BUILD}"
-            reference_skip_build=false
+            reference_skip_build="${PERFORMANCE_REFERENCE_PREBUILT:-false}"
             if [ "${pair}" -gt 1 ]; then
               append=true
               current_skip_build=true

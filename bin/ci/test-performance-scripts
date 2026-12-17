@@ -78,6 +78,9 @@ write_docker_stub() {
 #!/usr/bin/env bash
 set -euo pipefail
 if [ "${1:-}" = image ] && [ "${2:-}" = inspect ]; then
+  if [ -n "${DOCKER_STUB_MISSING_IMAGE:-}" ] && [ "${3:-}" = "${DOCKER_STUB_MISSING_IMAGE}" ]; then
+    exit 1
+  fi
   printf '%s\n' "${DOCKER_STUB_IMAGE_DIGEST:-}"
   exit 0
 fi
@@ -144,7 +147,7 @@ expect_resource_performance_docker_argv() {
     -v "${SCRIPT_DIR}/resource-performance-container:/workspace/bin/ci/resource-performance-container:ro" \
     -v "${SCRIPT_DIR}/cpu-model:/workspace/bin/ci/cpu-model:ro" \
     -w /workspace \
-    swift:test \
+    "$("${SCRIPT_DIR}/resource-performance-image" --tag-only swift:test)" \
     bash \
     bin/ci/resource-performance-container \
     > "${expected_file}"
@@ -231,6 +234,7 @@ test_syntax_checks() {
     "${SCRIPT_DIR}/swift-image" \
     "${SCRIPT_DIR}/run-performance-regression" \
     "${SCRIPT_DIR}/run-resource-performance" \
+    "${SCRIPT_DIR}/resource-performance-image" \
     "${SCRIPT_DIR}/prewarm-swiftpm-artifacts" \
     "${SCRIPT_DIR}/resource-performance-container" \
     "${SCRIPT_DIR}/cpu-model" \
@@ -1494,6 +1498,33 @@ test_run_resource_performance_log_path() {
   test ! -e "${docker_stub_marker}"
 }
 
+# The measurement image is made once (docker run + commit) when missing, and reused when present, so the 40 paired
+# runs do not each install time with apt-get (issue 0287).
+test_resource_performance_image() {
+  local scenario_dir tag docker_log out
+  scenario_dir="$(new_scenario_dir)"
+  write_docker_stub "${scenario_dir}"
+  docker_log="${scenario_dir}/image-docker-call"
+  tag="$("${SCRIPT_DIR}/resource-performance-image" --tag-only swift:test)"
+  test "${tag}" != "$("${SCRIPT_DIR}/resource-performance-image" --tag-only swift:other)"
+
+  out="$(PATH="${scenario_dir}:${PATH}" DOCKER_STUB_LOG="${docker_log}" \
+    "${SCRIPT_DIR}/resource-performance-image" swift:test)"
+  test "${out}" = "${tag}"
+  test ! -e "${docker_log}.count"
+
+  out="$(PATH="${scenario_dir}:${PATH}" DOCKER_STUB_LOG="${docker_log}" DOCKER_STUB_MISSING_IMAGE="${tag}" \
+    "${SCRIPT_DIR}/resource-performance-image" swift:test)"
+  test "${out}" = "${tag}"
+  test "$(cat "${docker_log}.count")" -eq 3
+  test "$(sed -n 1p "${docker_log}.1")" = run
+  grep -qxF swift:test "${docker_log}.1"
+  grep -qF 'apt-get install -y -qq time' "${docker_log}.1"
+  test "$(sed -n 1p "${docker_log}.2")" = commit
+  test "$(sed -n 3p "${docker_log}.2")" = "${tag}"
+  test "$(sed -n 1p "${docker_log}.3")" = rm
+}
+
 test_run_resource_performance_default_cache_mount() {
   local scenario_dir scenario_repo docker_log cache_dir
   scenario_dir="$(new_scenario_dir)"
@@ -2171,6 +2202,7 @@ run_scenario test_network_performance_summary
 run_scenario test_network_performance_study_summary
 run_scenario test_network_performance_study_rtt_shaping
 run_scenario test_swift_image
+run_scenario test_resource_performance_image
 run_scenario test_run_resource_performance_log_path
 run_scenario test_run_resource_performance_default_cache_mount
 run_scenario test_run_resource_performance_override_cache_mount
@@ -2195,7 +2227,7 @@ run_scenario test_resource_performance_container_prewarm_branch
 run_scenario test_prewarm_has_no_array_expansions
 run_scenario test_cpu_model
 
-expected_scenario_count=29
+expected_scenario_count=30
 printf 'ran %s scenarios\n' "${scenario_count}"
 if [ "${scenario_count}" -ne "${expected_scenario_count}" ]; then
   printf 'expected %s scenarios, ran %s\n' \

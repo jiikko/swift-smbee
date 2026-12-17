@@ -77,6 +77,8 @@ public struct SMBFileStat: Equatable, Sendable {
     }
 }
 
+/// `readlink` refuses a symlink or mount point whose name has an odd UTF-16LE byte length with
+/// ``SMBCodecError/invalidValue(_:)``, so `rawData` is not returned for it.
 public struct SMBReparsePoint: Equatable, Sendable {
     public var tag: UInt32
     public var kind: SMBReparseKind

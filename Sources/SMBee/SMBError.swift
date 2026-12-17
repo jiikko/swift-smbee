@@ -8,6 +8,16 @@ public enum SMBCleanupFailureResource: Equatable, Sendable {
 }
 
 public enum SMBError: Error, Equatable, Sendable {
+    /// A FILE_CREATE of a file found its name taken: by a file (`nameCollision`) or, on Samba, by a directory
+    /// (`fileIsADirectory`, measured on 4.19, 2026-12-09). Only for a CREATE whose source is not read through the same
+    /// path, so that `fileIsADirectory` can only be about the destination.
+    package var isTakenNameOnFileCreate: Bool {
+        switch self {
+        case .nameCollision, .fileIsADirectory: true
+        default: false
+        }
+    }
+
     case notFound(status: UInt32, operation: String)
     case accessDenied(status: UInt32, operation: String)
     case sharingViolation(status: UInt32, operation: String)

@@ -314,14 +314,12 @@ func remoteNameIsTaken(_ stat: () async throws -> Void) async throws -> Bool {
 /// With `--skip-existing` the upload creates the file with FILE_CREATE, which fails when the name is taken (also by another
 /// client after `remoteNameIsTaken` said it was free): a name collision for a file, and on Samba 4.19
 /// STATUS_FILE_IS_A_DIRECTORY for a directory (measured 2026-12-09, smb302-encrypted-required). Both count as a skip, as
-/// a name collision does in `SMBClient.uploadDirectory(skipExisting:)`. Returns false for that skip.
+/// they do in `SMBClient.uploadDirectory(skipExisting:)`. Returns false for that skip.
 func uploadUnlessNameIsTaken(skipExisting: Bool, _ upload: () async throws -> Void) async throws -> Bool {
     do {
         try await upload()
         return true
-    } catch SMBError.nameCollision where skipExisting {
-        return false
-    } catch SMBError.fileIsADirectory where skipExisting {
+    } catch let error as SMBError where error.isTakenNameOnFileCreate && skipExisting {
         return false
     }
 }

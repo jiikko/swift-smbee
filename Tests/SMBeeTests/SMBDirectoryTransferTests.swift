@@ -542,6 +542,57 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(recorder.actions, [SMBRecursiveAction(kind: .skip, path: "exists.txt", relativePath: "exists.txt")])
     }
 
+    func testUploadDirectorySkipExistingSkipsAFileWhoseRemoteNameIsADirectory() async throws {
+        let (transport, actions) = try await uploadOneFileAnsweringCreate(
+            with: SMB2Status.fileIsADirectory,
+            overwrite: true,
+            skipExisting: true
+        )
+
+        XCTAssertFalse(try outboundFrames(transport, containCommand: SMB2Commands.write))
+        XCTAssertEqual(actions, [SMBRecursiveAction(kind: .skip, path: "exists.txt", relativePath: "exists.txt")])
+    }
+
+    func testUploadDirectoryWithoutSkipExistingFailsOnAFileWhoseRemoteNameIsADirectory() async throws {
+        do {
+            _ = try await uploadOneFileAnsweringCreate(with: SMB2Status.fileIsADirectory, overwrite: true, skipExisting: false)
+            XCTFail("expected fileIsADirectory")
+        } catch SMBError.fileIsADirectory {
+        }
+    }
+
+    private func uploadOneFileAnsweringCreate(
+        with status: UInt32,
+        overwrite: Bool,
+        skipExisting: Bool
+    ) async throws -> (SMBValidateNegotiateScriptTransport, [SMBRecursiveAction]) {
+        let localDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: localDirectory, withIntermediateDirectories: true)
+        try Data("local".utf8).write(to: localDirectory.appendingPathComponent("exists.txt"))
+        defer { try? FileManager.default.removeItem(at: localDirectory) }
+
+        let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2StatusResponse(status: status, command: SMB2Commands.create, messageId: 4, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 6, treeId: 0)
+        ]))
+        let factory = TransportFactorySequence([transport])
+        let recorder = RecursiveActionRecorder()
+
+        try await SMBClient.uploadDirectory(
+            host: "server",
+            share: "share",
+            path: "",
+            localDirectory: localDirectory,
+            overwrite: overwrite,
+            skipExisting: skipExisting,
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: factory.make,
+            onAction: { recorder.append($0) }
+        )
+        return (transport, recorder.actions)
+    }
+
     func testUploadDirectoryResumeSkipsMatchingSizeAndUploadsMismatchedOrMissingFiles() async throws {
         let localDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: localDirectory, withIntermediateDirectories: true)

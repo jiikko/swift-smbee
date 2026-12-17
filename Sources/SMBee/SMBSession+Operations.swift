@@ -555,6 +555,9 @@ extension SMBSession {
                             }
                             await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .copy, path: destinationChild, relativePath: relativeChild))
                         }
+                    // Not `isTakenNameOnFileCreate`: `copyFile` opens the source first, so a `fileIsADirectory` here may be about
+                    // the source (changed into a directory after the listing), and a directory at the destination still fails.
+                    // Telling them apart needs the destination's stat; add it if a copy onto a same-named directory is reported (issue 146).
                     } catch SMBError.nameCollision where skipExisting {
                         await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .skip, path: destinationChild, relativePath: relativeChild))
                     } catch {

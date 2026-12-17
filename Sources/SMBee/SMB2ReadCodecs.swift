@@ -1277,6 +1277,10 @@ enum SMB2ReparsePoint {
         guard offset >= 0, length >= 0, offset + length <= bytes.count else {
             throw SMBCodecError.truncated
         }
+        // An odd length would drop the last byte and return another target (issue 146).
+        guard length.isMultiple(of: 2) else {
+            throw SMBCodecError.invalidValue("reparse point name has an odd UTF-16LE byte length")
+        }
         return decodeUTF16LE(Array(bytes[offset..<offset + length]))
     }
 }

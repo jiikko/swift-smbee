@@ -1881,7 +1881,8 @@ public enum SMBClient {
         }
     }
 
-    /// - Parameter skipExisting: In a non-resume upload, skip collisions even when overwrite is enabled.
+    /// - Parameter skipExisting: In a non-resume upload, skip collisions even when overwrite is enabled, including a
+    ///   remote directory with the file's name.
     /// - Parameter resume: When true, skips files whose remote destination size already matches the local source
     ///   size and uploads the missing ones. A file of another size is replaced when `overwrite` is true, even with
     ///   `skipExisting` (`resume` takes precedence). With `overwrite: false` it is skipped with `skipExisting` or
@@ -2063,7 +2064,7 @@ public enum SMBClient {
                             await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .upload, path: remoteChild, relativePath: relativeChild))
                         }
                     }
-                } catch SMBError.nameCollision where skipExisting && !(resume && overwrite) {
+                } catch let error as SMBError where error.isTakenNameOnFileCreate && skipExisting && !(resume && overwrite) {
                     if let actionReporter {
                         await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: remoteChild, relativePath: relativeChild))
                     }
@@ -2074,7 +2075,8 @@ public enum SMBClient {
         }
     }
 
-    /// - Parameter skipExisting: In a non-resume upload, skip collisions even when overwrite is enabled.
+    /// - Parameter skipExisting: In a non-resume upload, skip collisions even when overwrite is enabled, including a
+    ///   remote directory with the file's name.
     /// - Parameter resume: When true, skips files whose remote destination size already matches the local source
     ///   size and uploads the missing ones. A file of another size is replaced when `overwrite` is true, even with
     ///   `skipExisting` (`resume` takes precedence). With `overwrite: false` it is skipped with `skipExisting` or
@@ -2127,7 +2129,8 @@ public enum SMBClient {
         )
     }
 
-    /// - Parameter skipExisting: In a non-resume upload, skip collisions even when overwrite is enabled.
+    /// - Parameter skipExisting: In a non-resume upload, skip collisions even when overwrite is enabled, including a
+    ///   remote directory with the file's name.
     /// - Parameter resume: When true, skips files whose remote destination size already matches the local source
     ///   size and uploads the missing ones. A file of another size is replaced when `overwrite` is true, even with
     ///   `skipExisting` (`resume` takes precedence). With `overwrite: false` it is skipped with `skipExisting` or

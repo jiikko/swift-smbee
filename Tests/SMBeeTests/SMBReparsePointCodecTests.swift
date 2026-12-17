@@ -17,6 +17,23 @@ final class SMBReparsePointCodecTests: SMBeeTestCase {
         XCTAssertEqual(decoded.flags, 1)
     }
 
+    func testANameWithAnOddByteLengthIsRefusedInsteadOfLosingItsLastByte() throws {
+        var encoded = try SMB2ReparsePoint.encodeSymbolicLink(
+            substituteName: "../target.txt",
+            printName: "../target.txt",
+            relative: true
+        )
+        let substituteNameLength = readUInt16LE(encoded, at: 10)
+        encoded[10] = UInt8(truncatingIfNeeded: substituteNameLength - 1)
+        encoded[11] = UInt8(truncatingIfNeeded: (substituteNameLength - 1) >> 8)
+
+        XCTAssertThrowsError(try SMB2ReparsePoint.decode(encoded)) { error in
+            guard case SMBCodecError.invalidValue = error else {
+                return XCTFail("expected invalidValue, got \(error)")
+            }
+        }
+    }
+
     func testSetReparsePointCreateDoesNotFollowTheTarget() {
         let request = SMB2CreateRequest.setReparsePoint(path: "link")
 

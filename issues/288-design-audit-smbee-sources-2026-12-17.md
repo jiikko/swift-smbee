@@ -135,3 +135,34 @@ flow style (`- { ... }`) の matrix の行は自己テストの数え方から�
 `SMBFileIdLedgerKey.init(bytes:)` の precondition (production の呼び出し元は全部 16 byte を先に検査する)、`cancelPostAuthRequest` の precondition (transaction の取り消しからしか呼ばれない)、
 悪意のあるサーバの credit の grant による overflow (`SMB2CreditWindow.applyGrant` が `UInt32.max` で飽和する)、要求より大きい READ の応答 (どの decode も要求長と比べる)。
 既に記録のあるもの (102・117・131・144・146・149・150・151・160・164・169・181・195・201・263・280〜282・293・295 ほか) は再提出していない。
+
+### error-handling / false-green (2026-12-18、opus の検出 4 本: SMBClient.swift・大きいファイル 10 本・読み残しを 25 本と 24 本 + DocC の 2 つに分けた 2 本)
+
+見た範囲: 監査した木 (8027cd3) の Swift 59 本と DocC 6 本を全部 (2 本目は 61 本を担当して時間切れになり、本文まで読んだ 10 本以外を 3・4 本目に回した)。
+発見 3 件 (直した 1・起票 1・既存の issue に足した 1・却下 0)。false-green (F1〜F5) は 0 件: このライブラリの合否の経路 (署名・暗号の検証、`validateResponse*`、
+`verifyTransformResponseSessionId`、`SMBTransferVerification`、probe、`SMBCLIOutput` の終了コード) は判定できないときも投げるか 0 以外を返す。
+攻めたが見つからなかった範囲: codec の decode の throw の漏れ、POSIX / NW の transport の catch、upload の後始末の失敗の記録 (`noteUploadCleanup`)、download の設置の restore・permissions の警告、
+recursive の continueOnError の分類、warning の reason と DocC の一覧の対応。
+
+- **直した** G3D-01: DFS の referral に読める target が無いとき、decoder が飛ばした version (3 / 4 以外) と name list を理由に入れる
+  (commit「fix: DFS の referral に読める target が無いとき、読まない version と name list を理由に入れる (issue 288)」)
+- **起票** G3B-01: atomic でないストリームの upload が、供給された byte 数と totalBytes の食い違いを知らせない → 296
+- **293 に足した** G3A-01: 隔離中の tree への request の失敗を、取り消し・切断も含めて `treeUnavailable` に置き換える → 293 の I
+
+未確認 (直さなかった):
+
+- `SMB2_FLAGS_SERVER_TO_REDIR` を応答で確かめる所が無い。3.0.x の CMAC の署名は両方向で同じ鍵なので、暗号化の無い署名だけの session で、MITM が client 自身の request
+  (StructureSize が request と response で同じ 4 の ECHO・LOGOFF・TREE_DISCONNECT) を送り返すと、署名の検証を通って成功の応答として受け取られうる。3.1.1 の GMAC は nonce に送り手の bit を入れ、
+  暗号化は方向ごとに鍵が違うので当たらない。demux の経路を全部は辿っておらず、MS-SMB2 の該当の MUST も確かめていない (security の型。次の監査で見る)
+- `NWConnectionTransport.send` が frame を送り終えた後の `Task.checkCancellation()` で `CancellationError` を投げ、session は取り消しとして credit を返金する (POSIX は成功か poison の 2 通り)。
+  送信中の request の task を session が生きたまま取り消す呼び出し元が見つからない (G2 の未確認「sendFramedPacket の返金」の前提側)
+- `withTree` の body が失敗したとき、TREE_DISCONNECT の `.notAttempted` / `.startedOnly` を `warnTreeCleanupFailure` が警告しない (`prepareTreeCleanupIntent` が nil を返す原因のうち `makeRequestIdentity` の nil だけ、別の所で報告されるかを確かめられない。UInt64 の要求番号を使い切ったときだけ)
+- `SMBOperationDeadline.runRecursiveItem` で、項目の中の request の timeout と項目の timer が同時に起きると、`timedOut` が `SMBRecursiveItemTimedOut` に読み替わり、次の項目が閉じた session で connectionClosed になる (窓を作る手順が無い)
+- credit の予約の token の不一致・二重登録を `CancellationError` で返し (`isExpectedDuringCleanup` なので警告も出ない)、`registerFacade` が cycle になる parent を何も言わずに無視する。production から届く経路を示せない
+- NEGOTIATE の応答の PREAUTH context の HashAlgorithmCount が 2 以上でも先頭を採る (ENCRYPTION / SIGNING は count != 1 を拒否する。仕様が count 1 を MUST にしているかは確かめていない)
+- `SRVSVC.decodeNetrShareEnumResponse` が entriesRead と conformant count の食い違いを少ない方で読む (形の壊れた応答だけ)
+- `SMBClient.existingLocalFileSize` の `try?` が ENOENT 以外 (EACCES) も nil にし、resume の skip の判定が「サイズ違い」になる (後の download が同じ error を投げると読んだが辿り切っていない)
+- `SMBTransferVerification.remoteSHA256Hex` が読んだ byte 数をサイズと照合しない (短い読み取りは `withReadStream` 側で投げると読んだが、担当の範囲で確かめていない)
+- `finishWriteTransferAfterDrain` の `terminallyClosed && wireFailure == nil && selectedError == nil` の `.finished(nil)` には届かないと読んだ (stop の理由の優先順位は確かめていない)
+
+既に記録のあるもの (009・065・117・125・146・148・150・151・165・181・188・195・201・204・225・256・281・288 の G2・293・294・295 ほか) は再提出していない。

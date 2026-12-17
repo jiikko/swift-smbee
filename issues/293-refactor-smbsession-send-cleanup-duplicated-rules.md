@@ -22,6 +22,25 @@
 | G | 関数の中の局所の写しと、2 つの関数の同じ式 | `reserveVariableCredit` と `reserveTransferCredit` の 3 回ずつの片付け・`runSenderLoop` の停止した転送の 3 回・`applyResponseEffect` の accepted final の保存 2 回 (ここまで関数の中)・`deferReadPayloadDecode` の式 (`completeOrdinaryDrainIfReady` と `markRequestSent` の 2 つの関数) | 関数の中のものは private helper に、2 つの関数の式は 1 つの関数にする |
 | H | cleanup の hard grace が `Self.defaultWireDrainGrace` に固定され、init で渡す `wireDrainGrace` は普通の取り消しにしか効かない | `SMBCleanupDeadlines` の production の生成 2 か所 (`prepareTreeCleanupIntent`・`signedWireTransaction`。ほかにテスト用の `parkCleanupPendingForTesting`)・`SMBCleanupPreparation.swift` の引数を渡さないときの値 | cleanup の hard deadline の「最大 60 秒 (requestTimeout で短くなる)」は公開の契約として書かれている (`docs/api-stability.md` の cleanup の節・`SMBee.docc` の SessionsAndTrees と ErrorsAndCancellation)。`wireDrainGrace` に連動させるとこの契約が変わるので、連動させないならその理由をコードに書き、60 秒の値を 1 か所にする。分けた理由の記述は無い。`wireDrainGrace:` を渡すのはテストだけで、production の値は同じ 60 秒 |
 
+## error-handling の監査で足したもの (288 の G3A-01)
+
+- **I. 隔離中の tree の、admission を通った後の request の失敗を、元の error に関わらず `treeUnavailable` に置き換える**。`SMBSession.enqueuePostAuthRequest` の catch は、
+  request の tree に `retirementLedger.treeLifecycle` の記録 (TREE_DISCONNECT の隔離・回収の途中) があると、取り消し (`CancellationError`)・wire の喪失
+  (`SMBTransportError.connectionClosed` / `socketFailure`)・`timedOut` も `SMBError.treeUnavailable` にし、元の error はログにも出ない。条件に `messageId` が無いので、MID を取った後の request も入る。
+  置き換えた後の error で C の caller state を分けるので、取り消しは `.cancelled` でなく `.localRefusal` になる (`== .cancelled` を読むのは `isAwaitingLocalRetirementAck` だけで、診断の値の違いに留まる)。
+  065 の 2026-10-12 の追記が決めたのは「隔離した tree への新しい request は MID を取らずに treeUnavailable で断る」ことで、DocC の `ErrorsAndCancellation.md` と api-stability も
+  `treeUnavailable` を「refused the request locally」と定義している。断った理由が隔離でない失敗まで置き換えるとは決めていない。
+  - 届く経路: `prepareTreeCleanupIntent` は MID を持つ普通の request を待たずに隔離を始める (断るのは転送の record だけ)。公開の `SMBClientTreeSession.close()` か親の `SMBClientSession.close()` を、
+    同じ tree の request が unstructured task で飛んでいる間に呼び、その間に接続が切れるか、その request が取り消されるか時間切れになると入る。`withTree` の終わりでは body が戻っているので、構造化された body の request は当たらない
+  - 影響: wire の喪失が treeUnavailable になると watch の再接続・`withSession` の再試行の対象から外れる (065 の分類。ただし利用者がその tree を閉じている最中の話)。
+    CLI の終了コードは、wire の喪失はどちらも 5 で変わらないが、取り消し (`CancellationError`、Ctrl-C でないもの) は 1 から 5 に変わる (`docs/smbcli-exit-codes.md`)
+  - 直し方の注意: credit の待ちの catch (`reserveVariableCredit`・`reserveTransferCredit`) の `cancellationToken.isCancelled` は Task の取り消しではなく、tree の隔離 (`prepareTreeCleanupIntent`) か
+    file の退役 (`beginFileCleanupIntent`) が token を取り消したことを指す。`SMB2CreditWindow.reserveUpTo` はその断りを `CancellationError` で投げ、catch が token の状態で `treeUnavailable` に戻している。
+    だから「`CancellationError` はそのまま通す」と error の型で分けると、065 の隔離の断りの一部が `CancellationError` に変わる。分けるのは error の型ではなく、admission の断り (token の取り消し・`admissionRefusal`) と、
+    admission を通った後の失敗 (Task の取り消し・transport の error) の別。file の退役が token を取り消すと tree が生きていても `treeUnavailable` になる形も、意図かを確かめて一緒に扱う
+  - 再現: admission を通った後 (列に並んだ後か MID を取った後) に `close()` で隔離を始め、その後で task を取り消すか transport を落とす。credit の待ちの間に隔離を始める形では、
+    隔離が待ちを正しく `treeUnavailable` で止めるので、問題は示せない
+
 ## 288 の中で直したもの
 
 - 所有フラグ 4 つの判定と、send の状態から tree の仕事を持ち続けるかの判定を、record の計算プロパティ `ownsSendWork` / `holdsTreeWork` に寄せた (commit「refactor: 入口と SMBSession に写した規則を 1 か所に寄せる (issue 288)」)

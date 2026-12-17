@@ -1,4 +1,4 @@
-# 0298 (bug): tree の lease の中から detached の Task で close を待つと、soft の期限まで止まり、TREE_DISCONNECT を送らずに失敗する
+# 298 (bug): tree の lease の中から detached の Task で close を待つと、soft の期限まで止まり、TREE_DISCONNECT を送らずに失敗する
 
 起票日: 2026-12-18
 

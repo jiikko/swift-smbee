@@ -173,9 +173,9 @@ recursive の continueOnError の分類、warning の reason と DocC の一覧�
 発見 2 件 (直した 0・起票 2・却下 0)。どちらも直し方に判断が要るので、その場では直さず起票した。
 
 - **起票** G4A-01 / G4B-01 / G4C-01 (3 体が同じものを見つけた): TREE_CONNECT が成功した後に暗号化の鍵が無いことで断ると、サーバの tree を切らずに残す。
-  長く使う session の `withTree` だけで残る → 0297。`withTree` のほかの 2 つの guard は、反証レビューで外した (transport が閉じている / 本番で届かない)
+  長く使う session の `withTree` だけで残る → 297。`withTree` のほかの 2 つの guard は、反証レビューで外した (transport が閉じている / 本番で届かない)
 - **起票** G4D-01: tree の lease の中から detached の Task で `tree.close()` を待つと、soft の期限まで止まり、TREE_DISCONNECT を送らずに失敗する。
-  DocC の「callback の中の close は待たない」と食い違う → 0298。検出は「期限が無いので永久に止まる」と書いていたが、反証レビューで soft の期限の `expireClose` が解くことを確かめて直した
+  DocC の「callback の中の close は待たない」と食い違う → 298。検出は「期限が無いので永久に止まる」と書いていたが、反証レビューで soft の期限の `expireClose` が解くことを確かめて直した
 
 攻めたが見つからなかった範囲:
 

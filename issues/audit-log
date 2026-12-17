@@ -69,4 +69,4 @@
 2026-12-18 00:40	design+responsibility+duplication+polymorphism+leaky-abstraction+encapsulation+entry-parity	direct	issues/288-design-audit-smbee-sources-2026-12-17.md (監査した木の 58 本を全部読んだ。直した 4 commit・起票 293/294/295・121 追記・却下 7)
 2026-12-18 01:05	security+broken-code+dead-code	direct	issues/288-design-audit-smbee-sources-2026-12-17.md (59 本を全部読んだ。発見 7: 直した 6・未確認 1。使わない引数 2 つも直した。samba-compat を client-steps に寄せた)
 2026-12-18 01:25	error-handling+false-green	direct	issues/288-design-audit-smbee-sources-2026-12-17.md (59 本と DocC を全部読んだ。発見 3: 直した 1・起票 296・293 に追記 1。false-green 0)
-2026-12-18 04:40	resource-leaks+concurrency	direct	issues/288-design-audit-smbee-sources-2026-12-17.md (59 本と DocC を全部読んだ。発見 2: 起票 0297/0298。直した 0)
+2026-12-18 04:40	resource-leaks+concurrency	direct	issues/288-design-audit-smbee-sources-2026-12-17.md (59 本と DocC を全部読んだ。発見 2: 起票 297/298。直した 0)

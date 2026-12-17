@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # The client half of bin/e2e/container-samba.sh: probe, the E2E suites of the profile, the required-tests check and the
 # smbcli smoke, against a Samba that is already up. container-samba.sh runs it on the host, or (SMBEE_E2E_CLIENT=linux-container)
-# inside the Linux swift container of bin/linux-test, so both clients go through the same steps (issue 270).
+# inside the Linux swift container of bin/linux-test, so both clients go through the same steps (issue 270). The CI job
+# e2e-api (.github/workflows/e2e.yml) runs it too, inside the swift image, with SMBEE_E2E_REQUIRE_PROFILE_LIST=1 and the
+# smbcli smoke left to the job e2e-cli.
 #
 # Env (set by container-samba.sh): SMBEE_E2E_HOST / PORT / PROFILE / USERNAME / PASSWORD / SHARE, SMBEE_E2E_TEST_FILTER,
 # SMBEE_E2E_SKIP_EXTRA_API_TESTS, SMBEE_E2E_SKIP_REQUIRED_TESTS, SMBEE_E2E_SKIP_CLI_SMOKE, XCTEST_LOG (every `swift test`
 # appends here), and SMBEE_SWIFT_SCRATCH_PATH (a --scratch-path for every swift command; empty uses .build).
+# SMBEE_E2E_REQUIRE_PROFILE_LIST=1 (CI) fails a profile without test/e2e/required-tests/<profile>.txt instead of warning.
 unset CDPATH
 set -euo pipefail
 
@@ -56,6 +59,12 @@ else
   fi
 fi
 
+if [ "${SMBEE_E2E_PROFILE}" = "guest" ]; then
+  printf '\n== smbcli anonymous read ==\n'
+  SMBEE_DEBUG=1 swift run ${scratch_args[@]+"${scratch_args[@]}"} smbcli ls "smb://${SMBEE_E2E_HOST}:${SMBEE_E2E_PORT}/public"
+  SMBEE_DEBUG=1 swift run ${scratch_args[@]+"${scratch_args[@]}"} smbcli cat "smb://${SMBEE_E2E_HOST}:${SMBEE_E2E_PORT}/public/known.txt" --guest
+fi
+
 # `swift test` exits 0 when the filter matches nothing or every case XCTSkips, so require the profile's named
 # tests to have passed (the same lists the CI E2E jobs read).
 if [ "${SMBEE_E2E_SKIP_REQUIRED_TESTS:-0}" = "1" ]; then
@@ -66,9 +75,12 @@ else
   profile_list="test/e2e/required-tests/${SMBEE_E2E_PROFILE}.txt"
   if [ -f "${profile_list}" ]; then
     required_lists+=(--from "${profile_list}")
+  elif [ "${SMBEE_E2E_REQUIRE_PROFILE_LIST:-0}" = "1" ]; then
+    printf 'ERROR: %s must name the tests of profile %s\n' "${profile_list}" "${SMBEE_E2E_PROFILE}" >&2
+    exit 1
   else
-    # Only the profiles of bin/e2e/smoke-all need a list (smoke-all refuses to start without one); a hand-run of
-    # another profile still checks the supplemental case below, and says what it did not check.
+    # Every profile of the CI matrix has a list; a hand-run of a new profile still checks the supplemental case below,
+    # and says what it did not check.
     printf 'WARNING: no %s; the named tests of profile %s are not checked\n' "${profile_list}" "${SMBEE_E2E_PROFILE}" >&2
   fi
   if [ "${SMBEE_E2E_SKIP_EXTRA_API_TESTS:-0}" != "1" ]; then

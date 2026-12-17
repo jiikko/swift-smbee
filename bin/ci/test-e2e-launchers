@@ -121,7 +121,7 @@ fixture_passed="Test Case '-[SMBeeTests.FixtureTests testRan]' passed (0.010 sec
 run_local_launcher() {
   local root="$1" config="$2"
   shift 2
-  env -u SMBEE_E2E_SKIP_REQUIRED_TESTS -u SMBEE_E2E_TEST_FILTER -u SMBEE_E2E_CLIENT \
+  env -u SMBEE_E2E_SKIP_REQUIRED_TESTS -u SMBEE_E2E_REQUIRE_PROFILE_LIST -u SMBEE_E2E_TEST_FILTER -u SMBEE_E2E_CLIENT \
     PATH="${root}/fakebin:${PATH}" SAMBA_CONFIG="${config}" SMBEE_E2E_CONTAINER_NAME=fake-samba \
     SMBEE_E2E_PROFILE=fixture SMBEE_E2E_SKIP_EXTRA_API_TESTS=1 SMBEE_E2E_SKIP_CLI_SMOKE=1 \
     FAKE_NC_STATUS=0 FAKE_CONTAINER_LOGS='smbd: waiting for connections' FAKE_SWIFT_TEST_OUTPUT="${fixture_passed}" \
@@ -499,6 +499,42 @@ test_local_launcher_profile_without_a_list_warns() {
   grep -qF 'Local container E2E completed successfully.' "${root}/log/out"
 }
 
+# The CI job e2e-api passes SMBEE_E2E_REQUIRE_PROFILE_LIST=1: a profile without a list fails instead of warning.
+test_client_steps_require_a_profile_list_in_ci() {
+  local root status=0
+  root="$(new_repo "${valid_init}")"
+  run_local_launcher "${root}" test/e2e/smb/fixture.conf FAKE_SWIFT_TEST_OUTPUT= SMBEE_E2E_PROFILE=nolist \
+    SMBEE_E2E_REQUIRE_PROFILE_LIST=1 || status=$?
+  expect_eq "${status}" 1 'a profile without a list'
+  grep -qF 'ERROR: test/e2e/required-tests/nolist.txt must name the tests of profile nolist' "${root}/log/err"
+  if grep -qF 'WARNING: no test/e2e/required-tests/nolist.txt' "${root}/log/err"; then fail 'warned instead of failing'; fi
+}
+
+# The guest profile also reads the public share with smbcli (moved from the e2e-api job, which now runs client-steps.sh).
+test_client_steps_guest_reads_with_smbcli() {
+  local root
+  root="$(new_repo "${valid_init}")"
+  run_local_launcher "${root}" test/e2e/smb/fixture.conf SMBEE_E2E_PROFILE=guest SMBEE_E2E_SKIP_REQUIRED_TESTS=1
+  grep -qE '^swift \[run\] .*\[smbcli\] \[ls\] \[smb://[^]]+/public\]$' "${root}/log/calls"
+  grep -qE '^swift \[run\] .*\[smbcli\] \[cat\] \[smb://[^]]+/public/known\.txt\] \[--guest\]$' "${root}/log/calls"
+}
+
+# Every profile of the CI job e2e-api names its cases in test/e2e/required-tests/, and the job forwards the switch that fails
+# one without a list into the swift container (scenario test_client_steps_require_a_profile_list_in_ci covers the switch).
+test_every_e2e_api_profile_has_a_required_test_list() {
+  local job profile count=0 lines
+  job="$(sed -n '/^  e2e-api:/,/^  [a-z0-9-]*:$/p' "${REPO_ROOT}/.github/workflows/e2e.yml")"
+  # A profile line this extraction cannot read (a quoted value, a trailing comment) must fail, not drop out.
+  lines="$(grep -cE '^ *(- )?profile:' <<< "${job}")"
+  while IFS= read -r profile; do
+    count=$((count + 1))
+    [[ -f "${REPO_ROOT}/test/e2e/required-tests/${profile}.txt" ]] || fail "e2e.yml profile ${profile} has no test/e2e/required-tests/${profile}.txt"
+  done < <(sed -n 's/^ *profile: *\([A-Za-z0-9_.-]*\) *$/\1/p' <<< "${job}")
+  [[ "${count}" -ge 10 && "${count}" -eq "${lines}" ]] || fail "read ${count} of the ${lines} profile lines of the e2e-api matrix"
+  grep -qE '^ *SMBEE_E2E_REQUIRE_PROFILE_LIST: "1"$' <<< "${job}" || fail 'e2e-api does not set SMBEE_E2E_REQUIRE_PROFILE_LIST=1'
+  grep -qE '^ *DOCKER_RUN_ENV: .*\bSMBEE_E2E_REQUIRE_PROFILE_LIST\b' <<< "${job}" || fail 'e2e-api does not forward SMBEE_E2E_REQUIRE_PROFILE_LIST into the container'
+}
+
 # --- smoke-all (issue 198) -----------------------------------------------------------
 
 # A git repo holding smoke-all, a committed Sources/SMBee and a container-samba.sh fake that records the knobs.
@@ -785,6 +821,9 @@ run_scenario test_local_launcher_stops_when_swift_test_fails
 run_scenario test_xctest_rejects_a_name_that_is_not_an_identifier
 run_scenario test_xctest_executed_counts
 run_scenario test_local_launcher_profile_without_a_list_warns
+run_scenario test_client_steps_require_a_profile_list_in_ci
+run_scenario test_client_steps_guest_reads_with_smbcli
+run_scenario test_every_e2e_api_profile_has_a_required_test_list
 run_scenario test_smoke_all_pins_the_knobs
 run_scenario test_smoke_all_refuses_a_profile_without_a_list
 run_scenario test_smoke_all_linux_client_writes_no_marker
@@ -800,7 +839,7 @@ run_scenario test_pre_push_checks_every_ref
 run_scenario test_pre_push_passes_a_change_outside_the_wire_code
 
 # Pin the count so a scenario deleted from the list above cannot pass silently.
-expected_scenarios=50
+expected_scenarios=53
 if [[ "${scenario_count}" -ne "${expected_scenarios}" ]]; then
   printf 'expected %s scenarios, ran %s\n' "${expected_scenarios}" "${scenario_count}" >&2
   exit 1

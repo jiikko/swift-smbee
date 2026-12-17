@@ -34,7 +34,6 @@ jobs:
             profile: smb302-encrypted-required
             scope: full
             test_filter: SMBeeE2ETests
-            # required_test: test/e2e/required-tests/smb302-encrypted-required.txt (also read by bin/e2e/container-samba.sh).
           # Keep full 3.1.1 coverage in samba-compat.yml, but gate PR/push on an
           # authenticated read/write smoke for both 3.1.1 signing-only and
           # encrypted profiles. This catches GMAC/GCM regressions without making
@@ -44,71 +43,52 @@ jobs:
             profile: smb302-max-trans-32k
             scope: max-transact-size
             test_filter: SMBeeE2ETests.testProbeNegotiatesExpectedProfile|SMBeeE2ETests.testOperationsFitASmallNegotiatedMaxTransactSize
-            required_test: >-
-              SMBeeE2ETests.testProbeNegotiatesExpectedProfile
-              SMBeeE2ETests.testOperationsFitASmallNegotiatedMaxTransactSize
           - swift_version: "6.2"
             profile: smb311-signing-required
             scope: authenticated-smoke
             test_filter: SMBeeE2ETests.testAuthenticatedFastSmoke
-            # required_test: test/e2e/required-tests/smb311-signing-required.txt
           - swift_version: "6.2"
             profile: smb311-encrypted-required
             scope: encrypted-large-io
             test_filter: SMB311EncryptedLargeIOE2ETests.testSMB311EncryptedLargeReadWrite
-            required_test: SMB311EncryptedLargeIOE2ETests.testSMB311EncryptedLargeReadWrite
           # Issue 116: a 3.1.1 server that picks AES-128-CMAC signing (verified because encryption is
           # off) and one that picks the AES-128-CCM cipher.
           - swift_version: "6.2"
             profile: smb311-cmac-signing
             scope: cmac-signing
             test_filter: SMB311NegotiatedAlgorithmsE2ETests|SMBeeE2ETests.testProbeNegotiatesExpectedProfile
-            required_test: SMB311NegotiatedAlgorithmsE2ETests.testSMB311CMACSigningOnTheWire
           - swift_version: "6.2"
             profile: smb311-ccm-encrypted
             scope: ccm-encryption
             test_filter: SMB311NegotiatedAlgorithmsE2ETests|SMBeeE2ETests.testProbeNegotiatesExpectedProfile
-            required_test: SMB311NegotiatedAlgorithmsE2ETests.testSMB311CCMEncryptionRoundTrip
           # Issue 117: a 3.1.1 server that allows only AES-256-GCM (32-byte keys, KDF L=256).
           - swift_version: "6.2"
             profile: smb311-aes256-encrypted
             scope: aes256-encryption
             test_filter: SMB311NegotiatedAlgorithmsE2ETests|SMBeeE2ETests.testProbeNegotiatesExpectedProfile
-            required_test: SMB311NegotiatedAlgorithmsE2ETests.testSMB311AES256EncryptionRoundTrip
           # Issue 117: AES-256-CCM (32-byte keys, 11-byte nonce) against the server's own CCM.
           - swift_version: "6.2"
             profile: smb311-aes256-ccm-encrypted
             scope: aes256-ccm-encryption
             test_filter: SMB311NegotiatedAlgorithmsE2ETests|SMBeeE2ETests.testProbeNegotiatesExpectedProfile
-            required_test: SMB311NegotiatedAlgorithmsE2ETests.testSMB311AES256CCMEncryptionRoundTrip
           # Issues 164 and 165: a server that signs without requiring it, and maps unknown users to guest.
           - swift_version: "6.2"
             profile: smb311-signing-optional
             scope: signing-optional
             test_filter: SMBSessionProtectionE2ETests|SMBeeE2ETests.testProbeNegotiatesExpectedProfile
-            required_test: >-
-              SMBSessionProtectionE2ETests.testSigningOptionalServerSignsEveryResponseToASignedRequest
-              SMBSessionProtectionE2ETests.testCredentialsMappedToGuestAreRefused
-              SMBSessionProtectionE2ETests.testAnonymousConnectReachesAGuestShareOnSMB311
           - swift_version: "6.2"
             profile: guest
             scope: anonymous-smoke
             test_filter: SMBeeE2ETests.testGuestAnonymousSmoke|SMBSessionProtectionE2ETests
-            required_test: >-
-              SMBeeE2ETests.testGuestAnonymousSmoke
-              SMBSessionProtectionE2ETests.testCredentialsMappedToGuestAreRefused
-              SMBSessionProtectionE2ETests.testSigningOptionalServerSignsEveryResponseToASignedRequest
           - swift_version: "6.2"
             profile: msdfs
             scope: dfs-referral
             test_filter: SMBDfsReferralE2ETests
-            required_test: SMBDfsReferralE2ETests.testDfsReferralDecodesSambaMsdfsLink
           - swift_version: "6.2"
             samba_base_image: debian:13-slim
             profile: smb422-reparse
             scope: reparse-point
             test_filter: SMBReparsePointE2ETests
-            # required_test: test/e2e/required-tests/smb422-reparse.txt
     env:
       SAMBA_CONTAINER: smbee-samba-api-${{ matrix.profile }}-${{ matrix.swift_version }}
       SAMBA_BASE_IMAGE: ${{ matrix.samba_base_image || 'ubuntu:24.04' }}
@@ -126,60 +106,19 @@ jobs:
       - name: Start Samba
         run: bash test/e2e/start-samba-ci.sh
 
+      # bin/e2e/client-steps.sh holds the probe, the suites of each profile and the required-tests check, so the local
+      # container-samba.sh and this job run the same steps. Every profile names its cases in
+      # test/e2e/required-tests/<profile>.txt (SMBEE_E2E_REQUIRE_PROFILE_LIST=1 fails one without a list): `swift test`
+      # exits 0 when the filter matches nothing or every case XCTSkips (issues/087).
       - name: Probe + API E2E tests (Swift in container)
         env:
           SWIFT_VERSION: ${{ matrix.swift_version }}
-          SMBEE_E2E: "1"
-          SMBEE_DEBUG: "1"
-          TEST_FILTER: ${{ matrix.test_filter }}
-          DOCKER_RUN_ENV: SMBEE_E2E SMBEE_DEBUG TEST_FILTER
-          REQUIRED_TEST: ${{ matrix.required_test || '' }}
-          SCOPE: ${{ matrix.scope }}
-        # `swift test` exits 0 when E2E cases XCTSkip or the filter matches nothing, so the
-        # exit status alone cannot prove the fixture-backed case ran (issues/087).
-        shell: bash # pipefail: a later `| tee` must not hide its left side (issue 196)
-        run: |
-          set +e
-          bash test/e2e/run-swift-in-container.sh '
-            swift run smbcli probe "smb://${SMBEE_E2E_HOST}:${SMBEE_E2E_PORT}"
-            swift test --filter "${TEST_FILTER}"
-            swift test --filter SMBOperationalCoverageE2ETests
-            swift test --filter SMBUnicodePathE2ETests
-            if [ "${SMBEE_E2E_PROFILE}" = smb311-signing-required ]; then
-              # Raw signed CREATE with a separator before a combining mark (issue 103); needs the unencrypted profile.
-              swift test --filter SMBPathSeparatorE2ETests
-            fi
-            if [ "${SMBEE_E2E_PROFILE}" = smb302-encrypted-required ]; then
-              swift test --filter SMBeeSharedSessionRangedReadE2ETests
-              swift test --filter SMBeeOperationDeadlineE2ETests
-            fi
-            if [ "${SMBEE_E2E_PROFILE}" = guest ]; then
-              swift run smbcli ls "smb://${SMBEE_E2E_HOST}:${SMBEE_E2E_PORT}/public"
-              swift run smbcli cat "smb://${SMBEE_E2E_HOST}:${SMBEE_E2E_PORT}/public/known.txt" --guest
-            fi
-          ' 2>&1 | tee e2e-api.log
-          status=${PIPESTATUS[0]}
-          set -e
-          if [ "$status" -ne 0 ]; then
-            exit "$status"
-          fi
-          # Every profile names the cases it exists for: an empty filter match or a profile-gated XCTSkip would
-          # otherwise pass on exit status alone (issues/087, issues/102 #10). The profiles the local smoke also runs
-          # keep their list in test/e2e/required-tests/ (one source for both, issue 198); the rest list it in the matrix
-          # (space-separated). The supplemental filters run on every profile (supplemental.txt, issue 183).
-          profile_list="test/e2e/required-tests/${SMBEE_E2E_PROFILE}.txt"
-          if [ -n "${REQUIRED_TEST}" ] && [ -f "${profile_list}" ]; then
-            echo "${SMBEE_E2E_PROFILE}: set matrix.required_test or ${profile_list}, not both" >&2
-            exit 1
-          elif [ -n "${REQUIRED_TEST}" ]; then
-            # shellcheck disable=SC2086 # space-separated list of test names
-            bin/ci/require-xctest-passed e2e-api.log ${REQUIRED_TEST} --from test/e2e/required-tests/supplemental.txt
-          elif [ -f "${profile_list}" ]; then
-            bin/ci/require-xctest-passed e2e-api.log --from "${profile_list}" --from test/e2e/required-tests/supplemental.txt
-          else
-            echo "matrix.required_test or ${profile_list} must name the cases of every profile (${SMBEE_E2E_PROFILE})" >&2
-            exit 1
-          fi
+          SMBEE_E2E_TEST_FILTER: ${{ matrix.test_filter }}
+          XCTEST_LOG: e2e-api.log
+          SMBEE_E2E_SKIP_CLI_SMOKE: "1"
+          SMBEE_E2E_REQUIRE_PROFILE_LIST: "1"
+          DOCKER_RUN_ENV: SMBEE_E2E_TEST_FILTER XCTEST_LOG SMBEE_E2E_SKIP_CLI_SMOKE SMBEE_E2E_REQUIRE_PROFILE_LIST
+        run: bash test/e2e/run-swift-in-container.sh 'bash bin/e2e/client-steps.sh'
 
       - name: Samba logs and teardown
         if: always()

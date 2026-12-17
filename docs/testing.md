@@ -125,13 +125,14 @@ E2E ハーネスの流れ（XCTest から driver 経由 ⓥ）:
   3.1.1 の GMAC signing-only path と GCM encrypted path を最低 1 本ずつ通す。
   `smb311-cmac-signing` と `smb311-ccm-encrypted` は issue 116 の 2 つの経路（3.1.1 の CMAC 署名、
   CCM の transform）を、`smb311-aes256-encrypted` / `smb311-aes256-ccm-encrypted` は issue 117 の AES-256（GCM / CCM）の transform を、
-  `smb311-signing-optional` は issue 164・165 の署名を必須にしないサーバーとの session を通す。手元で回すときは
-  `SMBEE_E2E_TEST_FILTER=SMB311NegotiatedAlgorithmsE2ETests`（signing-optional は `SMBSessionProtectionE2ETests`）を付ける
-  （付けないと `SMBeeE2ETests` だけが走る）。profile が必ず通すテストは、ローカルの smoke でも回す 3 つの profile
-  （`smb302-encrypted-required`・`smb311-signing-required`・`smb422-reparse`）は `test/e2e/required-tests/<profile>.txt` に、ほかは matrix の
-  `required_test`（空白で区切って複数を書ける）に書き、どれも 1 回 passed で skip されていないことを `bin/ci/require-xctest-passed` で確かめる。
-  同じ一覧を `bin/e2e/container-samba.sh` も読むので、`bin/e2e/smoke-all` の marker は名指しのテストが通ったときだけ書かれる（issue 198）。
-  `SMBEE_E2E_TEST_FILTER` で絞って `container-samba.sh` を単独で回すときは `SMBEE_E2E_SKIP_REQUIRED_TESTS=1` でこの確認を飛ばす
+  `smb311-signing-optional` は issue 164・165 の署名を必須にしないサーバーとの session を通す。`smb302-encrypted-required`・`smb311-signing-required`・`smb422-reparse` 以外の
+  profile を手元で回すときは、`.github/workflows/e2e.yml` の matrix にあるその profile の `test_filter` を `SMBEE_E2E_TEST_FILTER` に渡す
+  （渡さないと `SMBeeE2ETests` だけが走り、その profile の必須テストの確認で落ちる。`bin/linux-test e2e` も同じ）。profile が必ず通すテストは、どの profile も
+  `test/e2e/required-tests/<profile>.txt` に書き、どれも 1 回 passed で skip されていないことを `bin/ci/require-xctest-passed` で確かめる。
+  CI の job `e2e-api` とローカルの `bin/e2e/container-samba.sh` は同じ `bin/e2e/client-steps.sh` で probe・各 profile の suite・この確認を回す
+  （CI は一覧の無い profile を失敗にする `SMBEE_E2E_REQUIRE_PROFILE_LIST=1` を渡し、smbcli の smoke は job `e2e-cli` に任せる）。
+  そのため `bin/e2e/smoke-all` の marker は名指しのテストが通ったときだけ書かれる（issue 198）。
+  必須テストの一部しか含まない filter で絞って `container-samba.sh` を単独で回すときは、`SMBEE_E2E_SKIP_REQUIRED_TESTS=1` でこの確認を飛ばす
   （`smoke-all` は 0 を渡すので、シェルに残った値は marker に届かない）。
 - API E2E と compatibility matrix は `SMBOperationalCoverageE2ETests` も実行し、実サーバの
   allocation size と単一 read deadline を検証する。smb302-encrypted-required と smb311-signing-required では、Samba の手前の proxy で

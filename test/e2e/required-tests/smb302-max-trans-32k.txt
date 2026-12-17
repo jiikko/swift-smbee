@@ -1,0 +1,2 @@
+SMBeeE2ETests.testProbeNegotiatesExpectedProfile
+SMBeeE2ETests.testOperationsFitASmallNegotiatedMaxTransactSize

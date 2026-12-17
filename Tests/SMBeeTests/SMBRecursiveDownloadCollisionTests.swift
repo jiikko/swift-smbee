@@ -18,13 +18,56 @@ final class SMBRecursiveDownloadCollisionTests: SMBeeTestCase, SMBeeTestHelpers 
         try await assertRecursiveDownloadSkipsALateCollision()
     }
 
-#if os(Linux)
-    func testRecursiveDownloadSkipsALateCollisionWithTheLinuxExclusiveRenameFallback() async throws {
-        try await SMBDownloadTestSeams.$linuxNoReplaceRenameError.withValue(ENOSYS) {
+#if canImport(Darwin)
+    private static let renameUnsupported = ENOTSUP
+    private static let linkUnsupported = ENOTSUP
+#else
+    private static let renameUnsupported = ENOSYS
+    private static let linkUnsupported = EPERM
+#endif
+
+    // A volume without an exclusive rename falls back to a hard link.
+    func testRecursiveDownloadSkipsALateCollisionWithTheHardLinkFallback() async throws {
+        try await SMBDownloadTestSeams.$noReplaceRenameError.withValue(Self.renameUnsupported) {
             try await assertRecursiveDownloadSkipsALateCollision()
         }
     }
-#endif
+
+    // A volume with neither (exFAT) checks the name, then renames.
+    func testRecursiveDownloadSkipsALateCollisionWithTheCheckThenRenameFallback() async throws {
+        try await SMBDownloadTestSeams.$noReplaceRenameError.withValue(Self.renameUnsupported) {
+            try await SMBDownloadTestSeams.$noReplaceLinkError.withValue(Self.linkUnsupported) {
+                try await assertRecursiveDownloadSkipsALateCollision()
+            }
+        }
+    }
+
+    func testRecursiveDownloadFailsWithoutPublishingWhenTheExclusiveRenameIsDenied() async throws {
+        try await assertRecursiveDownloadFailsWithoutPublishing(renameError: EACCES, linkError: nil)
+    }
+
+    func testRecursiveDownloadFailsWithoutPublishingWhenTheHardLinkIsDenied() async throws {
+        try await assertRecursiveDownloadFailsWithoutPublishing(renameError: Self.renameUnsupported, linkError: EACCES)
+    }
+
+    private func assertRecursiveDownloadFailsWithoutPublishing(renameError: Int32, linkError: Int32?) async throws {
+        let destination = try makeDestinationDirectory()
+        let transport = try makeTransport(readSecondFile: false)
+        do {
+            try await SMBDownloadTestSeams.$noReplaceRenameError.withValue(renameError) {
+                try await SMBDownloadTestSeams.$noReplaceLinkError.withValue(linkError) {
+                    try await SMBClient.downloadDirectory(
+                        host: "server", share: "share", path: "root", localDirectory: destination,
+                        skipExisting: true, credential: SMBCredential(username: "user", password: "pass"), makeTransport: { transport }
+                    )
+                }
+            }
+            XCTFail("a denied install is not a skipped destination")
+        } catch let error as POSIXError {
+            XCTAssertEqual(error.code, .EACCES)
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path), [])
+    }
 
     private func assertRecursiveDownloadSkipsALateCollision() async throws {
         let destination = try makeDestinationDirectory()
@@ -121,29 +164,69 @@ final class SMBRecursiveDownloadCollisionTests: SMBeeTestCase, SMBeeTestHelpers 
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path), [Self.firstFile])
     }
 
-    func testRecursiveDownloadRefusesALateSymbolicLinkWithoutFollowingIt() async throws {
+    // Skip-existing keeps whatever holds the name when the file is installed, of any kind, without following a link.
+    func testRecursiveDownloadSkipsALateSymbolicLinkWithoutFollowingIt() async throws {
         let destination = try makeDestinationDirectory()
         let file = destination.appendingPathComponent(Self.firstFile)
         let target = destination.appendingPathComponent("target.txt")
-        let transport = try makeTransport(readSecondFile: false)
         try Self.localContents.write(to: target, options: .withoutOverwriting)
-        let beforeInstall: @Sendable () async throws -> Void = {
+        try await assertRecursiveDownloadSkipsALateItem(in: destination, extraNames: ["target.txt"]) {
             try FileManager.default.createSymbolicLink(at: file, withDestinationURL: target)
-        }
-        do {
-            try await SMBDownloadTestSeams.$beforeDestinationInstall.withValue(beforeInstall) {
-                try await SMBClient.downloadDirectory(
-                    host: "server", share: "share", path: "root", localDirectory: destination,
-                    skipExisting: true, credential: SMBCredential(username: "user", password: "pass"), makeTransport: { transport }
-                )
-            }
-            XCTFail("a symbolic link is not a competing regular destination")
-        } catch let error as POSIXError {
-            XCTAssertEqual(error.code, .EEXIST)
         }
         XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: file.path), target.path)
         XCTAssertEqual(try Data(contentsOf: target), Self.localContents)
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path).sorted(), [Self.firstFile, "target.txt"])
+    }
+
+    func testRecursiveDownloadSkipsADanglingSymbolicLinkWithoutFollowingIt() async throws {
+        let destination = try makeDestinationDirectory()
+        let file = destination.appendingPathComponent(Self.firstFile)
+        let missing = destination.appendingPathComponent("missing.txt")
+        // Present before the walk: the walk's existence check follows the link and does not see it.
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: missing)
+        try await assertRecursiveDownloadSkipsALateItem(in: destination) {}
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: file.path), missing.path)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: missing.path))
+    }
+
+    func testRecursiveDownloadSkipsALateDirectory() async throws {
+        let destination = try makeDestinationDirectory()
+        let directory = destination.appendingPathComponent(Self.firstFile)
+        let marker = directory.appendingPathComponent("marker")
+        try await assertRecursiveDownloadSkipsALateItem(in: destination) {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            try Self.localContents.write(to: marker, options: .withoutOverwriting)
+        }
+        XCTAssertEqual(try Data(contentsOf: marker), Self.localContents)
+    }
+
+    private func assertRecursiveDownloadSkipsALateItem(
+        in destination: URL,
+        extraNames: [String] = [],
+        makeItem: @escaping @Sendable () throws -> Void
+    ) async throws {
+        let actions = RecursiveActionRecorder()
+        let transport = try makeTransport(readSecondFile: true)
+        let first = destination.appendingPathComponent(Self.firstFile).path
+        let beforeInstall: @Sendable () async throws -> Void = {
+            // Runs before each install; make the item once. attributesOfItem does not follow a final symbolic link.
+            if (try? FileManager.default.attributesOfItem(atPath: first)) == nil {
+                try makeItem()
+            }
+        }
+        try await SMBDownloadTestSeams.$beforeDestinationInstall.withValue(beforeInstall) {
+            try await SMBClient.downloadDirectory(
+                host: "server", share: "share", path: "root", localDirectory: destination,
+                skipExisting: true, credential: SMBCredential(username: "user", password: "pass"),
+                makeTransport: { transport }, onAction: { actions.append($0) }
+            )
+        }
+        XCTAssertEqual(actions.actions.map(\.kind), [.mkdir, .skip, .download])
+        XCTAssertEqual(actions.actions.map(\.relativePath), ["", Self.firstFile, Self.secondFile])
+        XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent(Self.secondFile)), Data("ok".utf8))
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: destination.path).sorted(),
+            ([Self.firstFile, Self.secondFile] + extraNames).sorted()
+        )
     }
 
     // The real Get command writes process stdout, including from its action-reporting queue; use an isolated file

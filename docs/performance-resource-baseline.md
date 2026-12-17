@@ -101,6 +101,10 @@ max RSSはprocess lifetime high-waterとして区別する。いずれもObserve
 最初のinvocationだけcompilerを含むため、XCTest process RSSの通常範囲やoperation間比較には使わない。
 同様に`ru_maxrss`はprocess peakであり、read/write固有allocationの差分ではない。
 
+process の値は`/usr/bin/time -v`で採る。swift のimageにtimeは入っていないので、`bin/ci/resource-performance-image`が
+jobの中で1回だけtimeを入れたimageを作り（`docker run`+`docker commit`。tagはbaseのimageの名前から決める）、
+両側の40回の計測はそのimageで走る（issue 0287。以前は計測ごとに`apt-get`で入れて約5秒かかっていた）。
+
 ## Guardrail decision
 
 20/20 invocationでfalse positiveが0になることを確認した。

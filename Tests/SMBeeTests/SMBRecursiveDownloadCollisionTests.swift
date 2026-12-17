@@ -75,11 +75,12 @@ final class SMBRecursiveDownloadCollisionTests: SMBeeTestCase, SMBeeTestHelpers 
         let file = destination.appendingPathComponent(Self.firstFile)
         let actions = RecursiveActionRecorder()
         let transport = try makeTransport(readSecondFile: false)
+        let beforeInstall: @Sendable () async throws -> Void = {
+            try Self.localContents.write(to: file, options: .withoutOverwriting)
+            throw POSIXError(.EIO)
+        }
         do {
-            try await SMBDownloadTestSeams.$beforeDestinationInstall.withValue({
-                try Self.localContents.write(to: file, options: .withoutOverwriting)
-                throw POSIXError(.EIO)
-            }) {
+            try await SMBDownloadTestSeams.$beforeDestinationInstall.withValue(beforeInstall) {
                 try await SMBClient.downloadDirectory(
                     host: "server", share: "share", path: "root", localDirectory: destination,
                     skipExisting: true, credential: SMBCredential(username: "user", password: "pass"),
@@ -104,11 +105,12 @@ final class SMBRecursiveDownloadCollisionTests: SMBeeTestCase, SMBeeTestHelpers 
 
     private func installLateFile(in destination: URL, run: @Sendable () async throws -> Void) async throws {
         let file = destination.appendingPathComponent(Self.firstFile)
-        try await SMBDownloadTestSeams.$beforeDestinationInstall.withValue({
+        let beforeInstall: @Sendable () async throws -> Void = {
             if !FileManager.default.fileExists(atPath: file.path) {
                 try Self.localContents.write(to: file, options: .withoutOverwriting)
             }
-        }) {
+        }
+        try await SMBDownloadTestSeams.$beforeDestinationInstall.withValue(beforeInstall) {
             try await run()
         }
     }

@@ -31,6 +31,8 @@ without `close()` does not log off: its keepalive ends at its next tick, and the
 on the same session. An ECHO failure other than `CancellationError` closes the underlying
 connection, not the session handle. A cancelled ECHO ends keepalive without closing the connection.
 Keepalive and ordinary session operations do not reconnect it themselves.
+The periodic task does not inherit task-local values from the call that starts it, including that operation's
+deadline. Warnings still use the handler the session was built with.
 
 ## Require encryption and read what was negotiated
 

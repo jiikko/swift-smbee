@@ -520,7 +520,9 @@ public actor SMBClientSession {
         // the loop and lets `SMBSession.deinit` close the transport, and a reconnect moves the ECHOs to the new
         // connection (issue 172, user decision 2026-12-06). This is the exception to issue 132's "keep the session an
         // operation started with": a keepalive has no operation that started on the old connection.
-        keepAliveTask = Task { [weak self] in
+        // This session-owned task must not inherit a short-lived caller's deadline or a task-local handler
+        // that captures the facade. Keep the startup priority, not the caller's operation scope.
+        keepAliveTask = Task.detached(priority: Task.currentPriority) { [weak self] in
             while !Task.isCancelled {
                 do {
                     try await sleeper(interval)

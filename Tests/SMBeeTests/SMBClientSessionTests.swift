@@ -1232,9 +1232,11 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let clock = SMBActivationTestClock()
         let released = SMBContinuationCountBarrier()
         var clientSession: SMBClientSession? = await makeKeepAliveClientSession(clock: clock, onWireRelease: { released.signal() })
-        try await clientSession?.startKeepAlive(interval: .seconds(60))
+        // The session was created outside this scope: it has no reason to retain this temporary handler.
+        try await startKeepAliveInTransientWarningScope(try XCTUnwrap(clientSession))
         let startedKeepAlive = await clientSession?.keepAliveTaskForTesting()
         let keepAlive = try XCTUnwrap(startedKeepAlive)
+        defer { keepAlive.cancel() }
         try await awaitWithTimeout("the keepalive sleeps") { await clock.waitForSleepCount(atLeast: 1) }
 
         clientSession = nil
@@ -1285,15 +1287,23 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
     func testStopKeepAliveDuringAnEchoLeavesTheConnectionOpen() async throws {
         let transport = ControlledReceiveTransport()
         let clock = SMBActivationTestClock()
+        let wireClock = SMBActivationTestClock()
         let session = SMBSession(
             host: "server", port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
-            transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey
+            transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey,
+            wireDrainGrace: .seconds(5), sessionTime: wireClock.source
         )
         await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
         let clientSession = SMBClientSession(session: session, treeId: 0x3344, keepAliveSleeper: { try await clock.source.sleep($0) })
 
-        try await clientSession.startKeepAlive(interval: .seconds(60))
+        // A short setup operation returns before the first periodic ECHO. Only its caller has that deadline.
+        try await SMBOperationDeadline.run(
+            timeout: .seconds(30), time: wireClock.source,
+            sleeper: { try await Task.sleep(for: $0) },
+            operation: { try await clientSession.startKeepAlive(interval: .seconds(60)) }
+        )
+        wireClock.advance(by: .seconds(60), resumeDueSleeps: true)
         let startedKeepAlive = await clientSession.keepAliveTaskForTesting()
         let keepAlive = try XCTUnwrap(startedKeepAlive)
         try await awaitWithTimeout("the keepalive sleeps") { await clock.waitForSleepCount(atLeast: 1) }
@@ -1305,9 +1315,33 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         await clientSession.stopKeepAlive()
         try await awaitWithTimeout("the stopped keepalive ends") { await keepAlive.value }
 
-        let transportClosed = await session.isTransportClosedForTesting()
-        XCTAssertFalse(transportClosed)
+        let echoHeader = try SMB2Header.decode(try XCTUnwrap(try unframed(transport.outbound).first))
+        let drainDeadline = await session.wireDrainDeadlineForTesting(messageId: echoHeader.messageId)
+        let expectedDeadline = wireClock.source.now().advanced(by: .seconds(5))
+        guard drainDeadline == expectedDeadline else {
+            await session.closeTransportAndWait(cause: "test_cleanup")
+            return XCTFail("the ECHO did not get the full wire drain grace: \(String(describing: drainDeadline))")
+        }
+
+        try await waitForOutboundFrameCount(2, transport: transport)
+        transport.enqueueInbound(try framed([smb2EchoResponse(messageId: echoHeader.messageId)]))
+        try await awaitWithTimeout("the cancelled ECHO final is accepted") {
+            await session.waitForReceivedPacketDispatchCountForTesting(atLeast: 1)
+        }
+        let probe = Task { try await clientSession.echo() }
+        defer { probe.cancel() }
+        try await waitForOutboundFrameCount(3, transport: transport)
+        let probeHeader = try SMB2Header.decode(try XCTUnwrap(try unframed(transport.outbound).last))
+        XCTAssertEqual(probeHeader.command, SMB2Commands.echo)
+        XCTAssertNotEqual(probeHeader.messageId, echoHeader.messageId)
+        transport.enqueueInbound(try framed([smb2EchoResponse(messageId: probeHeader.messageId)]))
+        try await awaitWithTimeout("another operation uses the same connection") { try await probe.value }
         await session.closeTransportAndWait(cause: "test_cleanup")
+    }
+
+    private func startKeepAliveInTransientWarningScope(_ client: SMBClientSession) async throws {
+        let handler: SMBWarningHandler = { [client] _ in withExtendedLifetime(client) {} }
+        try await SMBClient.withWarningHandler(handler) { try await client.startKeepAlive(interval: .seconds(60)) }
     }
 
     private func makeKeepAliveClientSession(

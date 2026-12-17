@@ -2674,6 +2674,53 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         XCTAssertEqual(warnings.warnings.map(\.reason), [SMBWarningReason.treeCleanupFailed.rawValue])
     }
 
+    func testDetachedTreeCloseAwaitedInsideItsLeaseWaitsForTheSoftDeadlineAndSendsNoDisconnect() async throws {
+        let cleanupClock = ManualSMBSleeper()
+        let transport = SMBContinuationWatchTransport()
+        defer {
+            if transport.closeCount == 0 { transport.failConnection() }
+        }
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: .anonymous,
+            transport: transport,
+            initialCredits: 4,
+            cleanupTimeout: .seconds(5),
+            sessionTime: cleanupClock.sessionTime,
+            cleanupTimeoutSleeper: { try await cleanupClock.sleep(for: $0) }
+        )
+        let client = SMBClientSession(session: session, treeId: 1)
+        let detachedCloseReturned = SMBContinuationCountBarrier()
+        let detachedCloseEvent = SMBContinuationCloseEventLatch()
+        defer { detachedCloseEvent.reset() }
+        let setup: Task<Void, Error> = Task {
+            try await client.withTree(share: "other") { tree in
+                await Task.detached { await tree.closeForTesting(onEvent: detachedCloseEvent.signal) }.value
+                detachedCloseReturned.signal()
+            }
+        }
+
+        try await smbIssue102AwaitWithTimeout("TREE_CONNECT request") {
+            try await transport.waitForCommand(SMB2Commands.treeConnect)
+        }
+        try transport.completeTreeConnect(treeId: 0x5566)
+        try await smbIssue102AwaitWithTimeout("the detached close waits on the cleanup soft deadline") {
+            try await cleanupClock.waitUntilCallCount(atLeast: 1)
+        }
+        XCTAssertEqual(cleanupClock.requestedDurations.first, .seconds(5))
+        XCTAssertTrue(cleanupClock.fireNext())
+        do {
+            try await smbIssue102AwaitWithTimeout("withTree returns when the cleanup times out") { try await setup.value }
+            XCTFail("expected the tree's cleanup to fail")
+        } catch SMBError.cleanupFailed(resource: .tree(treeId: 0x5566), underlying: let reason) {
+            XCTAssertTrue(reason.contains("operation lease barrier exceeded the cleanup soft deadline"), reason)
+        }
+        XCTAssertEqual(detachedCloseReturned.currentCount, 1)
+        XCTAssertNil(detachedCloseEvent.event, "the detached close joined the cleanup instead of returning without joining")
+        XCTAssertEqual(transport.sentTreeDisconnectTreeIDs, [])
+    }
+
     func testCancelledTreeConnectClearsSetupBeforeClientClose() async throws {
         let setupDeadlineSleeper = SMBContinuationSleeperGate()
         let cleanupSleeper = SMBContinuationSleeperGate()

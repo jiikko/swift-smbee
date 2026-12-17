@@ -58,5 +58,25 @@ done/207 (lease の ID と ancestry)・done/211 (lease の待ち。外した候�
 
 ## 進捗
 
-- [ ] 方針を決める
-- [ ] 再現テストで止まり方を確かめる
+- [x] 方針を決める: (a)。DocC (ErrorsAndCancellation・SessionsAndTrees) に、判定が呼んだ Task の ancestry によることと、detached の close を待つと止まることを書いた。
+  `SMBOperationLifecycle.close` の判定の直前に、(b) を採らない理由のコメントを置いた
+- [x] 再現テストで止まり方を確かめる: `testDetachedTreeCloseAwaitedInsideItsLeaseWaitsForTheSoftDeadlineAndSendsNoDisconnect`
+  - 実行して確かめた: soft の期限で `cleanupFailed(tree)` (理由 "operation lease barrier exceeded the cleanup soft deadline") になり、TREE_DISCONNECT は送られない。本文の読みどおり
+  - 変異で red を確認: 判定を ancestry に関わらず「待たない」にする (`forceStartOnly = !joinEvenInsideLease`)。close の event が `returnedWithoutJoining` になって落ちる
+  - 3 回続けて緑。macOS の swift build rc=0、make lint rc=0、Linux の unit 1390 件 失敗 0
+  - commit「docs: lease の中から detached の close を待つと止まることを書き、再現テストで固める (issue 298)」
+
+## 反証レビュー (opus) の結果
+
+- (a) の判断は覆らなかった。採らない案:
+  - (b) 待っている Task を見つける: Swift に「誰がこの Task を待っているか」を知る API が無い
+  - 同じ owner の lease だけが塞いでいるときに即座に失敗させる: 関係の無い Task (取り消しのボタン) が、別の Task の `list` が持つ同じ tree の lease を待つ close は、文書どおり合流して待つ必要がある。
+    `SMBOperationLifecycle.isBlocked` は owner ごとの数しか見ないので、2 つを見分けられない
+  - 合流する側だけを期限で外し、cleanup は生かしておく: soft の期限で intent が退役する (`retireUnsentForDeadline`・`retireUnknown`) ので、
+    その後の `prepareTreeCleanupIntent` は nil を返して再試行は `.notAttempted` になる。「送っていない cleanup は soft の期限で MessageId 無しに退役する」の文書とも食い違い、5 秒の止まりも残る
+- P2 (直した): session の `close()` も同じに止まる (body が持つ `parentLease` は session の owner のもの)。`cleanupTimeout` の後に `close_barrier_timeout` を警告し、
+  TREE_DISCONNECT と LOGOFF を送らずに接続を落とす (`SMBClientSession.close` の `closeFacade(…sessionCloseBarrierDeadline: true)`)。DocC とコメントを session の close まで広げた。
+  session の形の再現テストは書いていない (コードを読んで確かめた)
+- P3 (直した): 「cleanup timeout」の語を soft の期限に揃えた。ancestry を持たない Task の列挙を例として書いた。途中の assert (`currentCount == 0`) は何も示していなかったので外した
+- 同じ形の別の入口: tree の `withDirectoryStream` の `onEntry` と `list` も同じ (DocC の "callback" が含む)。session の `withDirectoryStream` は lease を取らないので起きない。
+  兄弟の tree を detached で閉じても止まらない (subtree の数に兄弟は入らない)

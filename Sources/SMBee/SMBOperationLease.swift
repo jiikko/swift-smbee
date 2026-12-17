@@ -309,6 +309,11 @@ actor SMBOperationLifecycle {
         joinEvenInsideLease: Bool = false,
         cleanup: @escaping @Sendable () async -> SMBOperationCloseOutcome
     ) async -> SMBOperationCloseDisposition {
+        // "Inside the lease" is the caller's task-local ancestry only. A detached task that a lease holder awaits has none,
+        // so it joins and waits for that lease until a deadline frees it: a tree's cleanup soft deadline, or the session
+        // close's barrier deadline in `closeFacade` (documented in ErrorsAndCancellation, issue 298). Nothing here can see
+        // that the task awaiting this close holds the lease; revisit if Swift exposes the awaiting task. Failing fast when
+        // only the same owner's lease blocks was rejected: a close from an unrelated task must still join and wait.
         let ancestry = SMBOperationTaskContext.ancestry
         let forceStartOnly = !joinEvenInsideLease && SMBOperationTaskContext.hasActiveLease(in: ancestry)
         guard case .close(let worker, let shouldJoin) = transitionOperationLifecycle(

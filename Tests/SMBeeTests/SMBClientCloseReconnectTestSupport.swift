@@ -1667,6 +1667,10 @@ final class SMBContinuationCloseEventLatch: @unchecked Sendable {
     private var eventStorage: SMBClientCloseEvent?
     private var waiters: [Waiter] = []
 
+    var event: SMBClientCloseEvent? {
+        lock.withLock { eventStorage }
+    }
+
     var pendingWaiterCount: Int {
         lock.withLock { waiters.count }
     }

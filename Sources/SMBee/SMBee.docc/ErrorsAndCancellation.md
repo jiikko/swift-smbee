@@ -66,6 +66,20 @@ When `close()` is called inside a callback holding an active operation lease, it
 cleanup and returns without waiting for completion. Calls from outside an active lease
 join the shared cleanup and wait for its result to finish.
 
+"Inside" means the task that calls `close()` runs in that callback's task context: the
+callback itself, its structured child tasks, and `Task {}` created from it. Other tasks
+are outside, for example a `Task.detached`, or a task created from a Dispatch block or an
+earlier-created task fed through a stream. If the callback awaits such a task that calls
+`close()` on the tree the callback works on, or on its session, the close waits for the
+lease the callback holds, the callback waits for the close, and both stay stuck for five
+seconds:
+
+- A tree's cleanup then fails at its soft deadline without sending TREE_DISCONNECT.
+- The session's close stops waiting, warns `close_barrier_timeout`, and drops the
+  connection without TREE_DISCONNECT or LOGOFF.
+
+Call `close()` directly in the callback, or do not wait for the detached task.
+
 ```swift
 do {
     try await SMBee.upload(

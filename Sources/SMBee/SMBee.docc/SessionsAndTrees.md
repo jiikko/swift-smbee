@@ -148,7 +148,9 @@ means that the selected Tree is closing or retired; it does not invalidate other
 the shared session and does not trigger automatic reconnect. If `close()` is called from
 inside a callback that holds an active operation lease, it starts cleanup and returns
 without waiting for that cleanup; calls outside such callbacks wait for the shared cleanup
-to finish.
+to finish. A detached task counts as outside even when the callback awaits it, so do not
+wait in the callback for a detached `close()` of the tree or the session
+(see <doc:ErrorsAndCancellation>).
 
 ## Resolving canonical names on case-insensitive shares
 

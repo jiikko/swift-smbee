@@ -65,3 +65,4 @@
 2026-12-17 23:35	dependency	direct	issues/288-design-audit-smbee-sources-2026-12-17.md (0 件)
 2026-12-17 23:35	ci	direct	issues/288-design-audit-smbee-sources-2026-12-17.md (1 件。直した)
 2026-12-17 23:35	lint-from-done	direct	issues/288-design-audit-smbee-sources-2026-12-17.md (0 件)
+2026-12-18 00:20	design+responsibility+duplication+polymorphism+leaky-abstraction+encapsulation+entry-parity	direct	issues/288-design-audit-smbee-sources-2026-12-17.md (途中: 28/57 本。直した 2 commit・起票 293/294・121 追記・却下 5)

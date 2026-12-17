@@ -221,3 +221,7 @@ file の遷移だけが `.treeDisconnected` と `.terminal` を先に扱う・`c
     A/B の差は、read_stream・write_stream の throughput と user CPU のどれも within noise（-1.1%〜+0.9%）
 - 候補 3・4 と transfer の engine は未着手（trigger: 送信の経路か transfer の engine に機能を足すとき）
 - 201 から継続 (2026-12-10): 候補 3 で、record の `responseProtectionPolicy` を表の操作に寄せることと、接続前 (pre-auth) の枝を NEGOTIATE・SESSION_SETUP だけに限ること (テストの `SMBSession(signingKey:)` を最大 150 前後直す) も一緒に行う。201 は省略時の policy を外し、`SMBPostAuthEnqueueTarget` と `SMBSessionSetupOutcome` を入れたところまで
+- 288 から継続 (2026-12-18): 候補 3 と transfer の engine に、288 の監査 (設計系) の 2 件を含める。同じ trigger で行い、先回りしない
+  - タイマーの状態の持ち主が 2〜3 ある。wire drain の deadline・task・identity は record と `SMBPendingResponse` の両方に、cleanup のタイマーの task・identity は record・pending・tree の intent の 3 か所にあり、組で書かれている (片方だけを更新すると cancel が古いタイマーを見る)。候補 3 で持ち主を 1 つにする
+  - read と write の transfer engine は、名前の X を Read / Write に変えると同じになる関数が 19 組ある (`extension SMBSession` の転送の部分を `func` の名前で数えた。名前の違う写しは数えていない)。写しの間の差は 3 つで、どれも差を分ける理由は commit にも本文にも無い: drain タイマーを write は同じか早い deadline なら張り直さない (read は毎回張り直す。274 は製品のタイマーを変えないと決めている) / `discardCompleted…Slots` は read だけが変化を signal する / `failTransferRequest` は read を関数に任せ write は inline。共通の状態と手順を 1 つにする
+  - 送信と cleanup の経路のほかの写し (FileId の拒否の規則・cleanup のタイマーの選び方・caller state の分類・wire drain の終端のブロック・ledger と lifecycle の組の遷移・wire transaction の前置き) は 293 に書いた。候補 3 と一緒に寄せる

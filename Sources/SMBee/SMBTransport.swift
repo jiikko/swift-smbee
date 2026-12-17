@@ -114,7 +114,8 @@ final class SMBTransportConnectionSlot<Value>: @unchecked Sendable {
 /// Receive behavior for the in-memory test transport. The default releases one preloaded
 /// response frame after each successful full send and then waits for close, matching a live
 /// connection without synthetic future-response preload. Select `eofWhenDrained` explicitly
-/// in tests that need to exercise peer EOF.
+/// in tests that need to exercise peer EOF. In `sendGatedWaitUntilClosed`, each `send` must carry exactly one
+/// direct-TCP frame: the transport decodes one request from each call and releases its response.
 public enum InMemoryTransportMode: Sendable {
     case eofWhenDrained
     case waitUntilClosed
@@ -151,6 +152,9 @@ struct SMBWireRequestDescriptor: Sendable {
 
 typealias SMBWireRequestDecoder = @Sendable ([UInt8]) throws -> SMBWireRequestDescriptor
 
+// Public and in this file although SMBee's own tests are its only known users; whether consumers use it is unknown. Making
+// it internal is a breaking change (listed in docs/api-stability.md "Breaking changes"), and moving it to its own file gains
+// only search cost. Decide both when a consumer's use is known or the transport contract next changes (issue 136).
 public final class InMemoryTransport: SMBTransport, @unchecked Sendable {
     private struct PendingReceive {
         let id: UUID
@@ -361,7 +365,7 @@ public final class InMemoryTransport: SMBTransport, @unchecked Sendable {
         var offset = 0
         while offset < bytes.count {
             guard offset + 4 <= bytes.count, bytes[offset] == 0 else { throw SMBCodecError.truncated }
-            let length = (Int(bytes[offset + 1]) << 16) | (Int(bytes[offset + 2]) << 8) | Int(bytes[offset + 3])
+            let length = try DirectTCPFraming.length(from: Array(bytes[offset..<offset + 4]))
             let end = offset + 4 + length
             guard end <= bytes.count else { throw SMBCodecError.truncated }
             frames.append(Array(bytes[offset..<end]))
@@ -380,9 +384,9 @@ public final class InMemoryTransport: SMBTransport, @unchecked Sendable {
         _ framedBytes: [UInt8],
         decoder: SMBWireRequestDecoder?
     ) throws -> SMBWireRequestDescriptor {
-        guard framedBytes.count >= 4 else { throw SMBCodecError.truncated }
-        let length = (Int(framedBytes[1]) << 16) | (Int(framedBytes[2]) << 8) | Int(framedBytes[3])
-        guard framedBytes[0] == 0, framedBytes.count == length + 4 else { throw SMBCodecError.truncated }
+        guard framedBytes.count >= 4, framedBytes[0] == 0 else { throw SMBCodecError.truncated }
+        let length = try DirectTCPFraming.length(from: Array(framedBytes[0..<4]))
+        guard framedBytes.count == length + 4 else { throw SMBCodecError.truncated }
         let packet = Array(framedBytes.dropFirst(4))
         if let decoder { return try decoder(packet) }
         guard !packet.starts(with: SMB3TransformHeader.protocolId) else {

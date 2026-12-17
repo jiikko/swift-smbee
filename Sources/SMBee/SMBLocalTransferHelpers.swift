@@ -6,6 +6,8 @@ import Glibc
 import Darwin
 #endif
 
+// Four groups with different reasons to change share this file: chunk sizes, progress delivery,
+// `SMBRecursiveActionReporter` and glob matching. Move a group out when its own behavior next changes, not before (issue 136).
 enum SMBDownloadTestSeams {
     /// Lets a deterministic READ test suspend the production decode-return edge.
     @TaskLocal static var beforeReadDecodeFinishForTesting:

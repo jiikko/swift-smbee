@@ -2356,6 +2356,8 @@ func makeServerEndpointAndCredential(url: String, auth: AuthOptions) throws -> (
     return (endpoint, try makeCredential(username: endpoint.username, password: endpoint.password, auth: auth))
 }
 
+// Credential reading and transfer verification share this file with the commands. Split them out when either is next
+// changed (issue 136); the credential side changes with issue 063.
 /// `environment` and `warn` are parameters so the tests can give the environment and read the warning.
 func makeCredential(
     username: String?,

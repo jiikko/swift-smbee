@@ -128,6 +128,8 @@ struct SMBCallbackDurationMeasurement: Sendable {
     }
 }
 
+// The two callback runners live with the debug helpers because only `SMBClient.swift` calls them (2 call sites).
+// Move them next to the callback contract when that contract next changes (issue 136).
 @concurrent
 func runSMBUserSyncCallbackOnPreferredExecutor(
     _ operation: @escaping @Sendable () -> Void,

@@ -54,6 +54,11 @@
 
 ## 進捗
 
-- [ ] 着手する条件が来た項目から、それぞれの issue で扱う (この issue は記録)
+- [x] 着手する条件が来た項目から、それぞれの issue で扱う (この issue は記録)。2026-12-17 にユーザー指示「これらを対応して」で残りを次のとおり決着して閉じた
+  - `InMemoryTransport`: frame の長さの読み 2 か所 (`unframe`・`requestDescriptor`) を `DirectTCPFraming.length(from:)` の呼び出しにし、`InMemoryTransportMode` の doc に「`sendGatedWaitUntilClosed` では send 1 回が 1 frame」を書いた (151 の L5)。
+    移すか公開をやめるかは、利用者の使い方が分かるか transport の契約を次に変えるときに決める (条件を型の直前のコメントに書いた)
+  - `SMBLocalTransferHelpers.swift` の 4 群・`SMBDebug.swift` の callback の 2 関数・`SMBCLI.swift` の資格情報と検証: 着手する条件を各ファイルの該当箇所のコメントへ移した (`SMBDownloadTestSeams` の直前・`runSMBUserSyncCallbackOnPreferredExecutor` の直前・`makeCredential` の直前)
+  - `SMB2ReadCodecs.swift` の分割 (2026-12-12 の「未判断」): 分けない。2026-10 以降の 20 commit はどれも 1 つの command の領域を変えており、2 つの領域を一緒に変えた commit は無い。codec は状態を持たない enum で型の名前で見つかるので、分けても読む範囲は短くならず、coverage の床と docs/coverage.md の書き換えが増える。
+    public のモデルは CHANGE_NOTIFY か sparse の公開 API を次に変えるときに移し、1 つの変更が 2 つの command の領域を一緒に変えたら、その command を外へ出す (ファイルの冒頭のコメントに書いた)
 - 2026-12-11: 131 は done (L1〜L9 は決着。L8 の残り (DFS の cache のリセットと注入の口・向き先の allowlist) は利用者の需要が出たときに新しい issue で扱う)。この issue への影響: `SMBLocalTransferHelpers.swift` の条件の 131 L5 は来たが群は移さなかった (上の記録の項。2026-12-12 に「影響は無い」から直した)
 - 2026-12-17: `SMBCLI.swift` の `localFileSize` の写しを、ライブラリの `smbFileSizeValue` の呼び出しにした (`smbFileSizeValue` を `package` にした。error の文と型は CLI のまま)

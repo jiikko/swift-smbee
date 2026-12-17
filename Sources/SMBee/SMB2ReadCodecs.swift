@@ -1,4 +1,9 @@
 import Foundation
+// Codecs of every SMB2 command, not only READ, plus the public CHANGE_NOTIFY and allocated-range models. Not split by command:
+// each codec is a stateless enum found by its type name, and the commits that touch this file each change one command's
+// region, so splitting moves code without shortening what a change has to read; the rename would also move the coverage
+// floor (`SMB2ReadCodecs.swift=90`) and docs/coverage.md. Move the public models when the CHANGE_NOTIFY or sparse public API
+// next changes, and split a command out when one change has to edit two command regions together (issue 136).
 enum SMB2Commands {
     static let negotiate: UInt16 = 0
     static let sessionSetup: UInt16 = 1

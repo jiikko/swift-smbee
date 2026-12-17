@@ -7,7 +7,7 @@
 all-audit-on-diy で `Sources/SMBee` に audit skill の全タイプをかけ、見つけたものをこのセッションで直す・起票する・却下する記録。
 
 - 起点: c68a19e
-- 母集合: `git ls-files Sources/SMBee` の 63 ファイル (Swift 57 本・34,324 行、DocC 6 本)。関連として `Tests/` (126 ファイル)・`docs/` (13 ファイル)・root の CLAUDE.md を読む
+- 母集合: `git ls-files Sources/SMBee` のファイル (Swift 58 本・34,324 行、DocC 6 本。起票時は Swift を 57 本と数え違えていた。行数は数え直していない)。関連として `Tests/` (126 ファイル)・`docs/` (13 ファイル)・root の CLAUDE.md を読む
 - 前回の監査: 260 (2026-12-14、repo 全体)。各タイプの却下理由は done の 131〜247 の chore issue
 
 ## タイプごとの結果
@@ -44,10 +44,12 @@ all-audit-on-diy で `Sources/SMBee` に audit skill の全タイプをかけ、
 
 ### 設計系 (design / responsibility / duplication / polymorphism / leaky-abstraction / encapsulation / entry-parity)
 
-検出は opus の 2 本。1 本目は 57 本のうち 27 本 (入口の層と SMBSession+Operations など) を読み、2 本目は `SMBClient.swift` の 11,529 行を全部読んだ。
-残りの 29 本 (crypto・codec・transport・credit・`SMBLocalTransferHelpers.swift` の本体など) は 3 本目で読む (下に追記する)。ui-components は対象外 (SwiftUI・AppKit・UIKit を import するファイルが 0 本)。
+検出は opus の 3 本。1 本目は入口の層と SMBSession+Operations などの 27 本を読み、2 本目は `SMBClient.swift` の 11,529 行を全部読んだ。
+3 本目は残りの crypto・codec・transport・credit・`SMBLocalTransferHelpers.swift` などの 34 本を本文まで読んだ (ファイルごとの「発見 / 候補なし」の表は 295 の起票の元にした作業ノートにある。
+数え方は 1 本目と重なるファイルを含む。監査した木 (837a375) の 58 本は、どれも少なくとも 1 本が本文まで読んだ。その後に #24 が分けた
+`SMBLocalDownloadInstallation.swift` の中身は、分ける前の `SMBLocalTransferHelpers.swift` として読んだ)。ui-components は対象外 (SwiftUI・AppKit・UIKit を import するファイルが 0 本)。
 
-直した (2 commit):
+直した (4 commit):
 
 - 「refactor: 入口と SMBSession に写した規則を 1 か所に寄せる (issue 288)」
   - パスの連結の 2 実装 (SMBClientAPI の `joinSMBPath` と `SMBSession.joinSMBPath`、字面が同じ) を `SMBPathSeparator.joiningSMBChild(_:to:)` 1 つに。131 が「125 の中で扱う」とした写しで、125 は触れずに done になっていた
@@ -58,13 +60,21 @@ all-audit-on-diy で `Sources/SMBee` に audit skill の全タイプをかけ、
   - `SMBURLParser` の scheme / host / port と userinfo の写しを private helper に。`SMBProbe.swift` から別のファイルへ移す案は採らない (移すだけでは写しも結合も減らない)
 - 「fix: treeUnavailable の operation を拒んだ位置によらず同じ名前にする (issue 288)」: 同じ CREATE が拒まれた位置で "CREATE" にも "CREATE response" にもなり、テストが両方を固定していた。転送も "READ" / "READ transfer" / "READ transfer response" に分かれていた。`docs/api-stability.md` に行を足した
 
+- 「refactor: 監査で見つけた小さな写しと古いコメントを直す (issue 288)」(3 本目の発見): テスト用の sleeper を選ぶ式の写し (`SMBOperationDeadline`)・同じ本文の
+  `isBlocked` と `isReferenced`・自動で作られる実装と同じ手書きの `==` / `hash` 3 つ・`SMBLocalTransferHelpers.swift` の冒頭の古い群の一覧
+- 「ci: E2E の job e2e-api の段を bin/e2e/client-steps.sh に寄せる (issue 288)」: CI の e2e-api の段がローカルの `client-steps.sh` の段の並びを写していた
+  (下の ci の節の修正で、片方にだけ足した)。matrix の `required_test` も `test/e2e/required-tests/` へ移した。opus の反証は P1・P2 なし、P3 の 3 件を同じ commit で直した
+
 反証レビュー (opus、1 本): 寄せの 6 項目は壊せなかった。転送の名前の食い違い (enqueue の検査が転送でも label から名前を作る) を見つけ、fix の commit で直した。
 
 起票した:
 
-- 293: `SMBSession` の送信と cleanup の経路に残る写し 8 種 (FileId の拒否の規則・cleanup のタイマーの選び方・caller state の分類・wire drain の終端のブロック・ledger と lifecycle の組の遷移・wire transaction の前置き・関数の中の局所の写し・cleanup の hard grace の固定)。121 の候補 3 と同じ trigger で寄せる
+- 293: `SMBSession` の送信と cleanup の経路に残る写し 8 種 (FileId の拒否の規則・cleanup のタイマーの選び方・caller state の分類・wire drain の終端のブロック・ledger と lifecycle の組の遷移・request identity を作る手順・関数の中の局所の写し・cleanup の hard grace の固定)。121 の候補 3 と同じ trigger で寄せる
 - 294: one-shot の `listShares` / `lookupSIDs` が `withSession` を通らず、接続の喪失が `SMBTransportError` のまま出る (entry-parity)。直すと公開の error の型が変わるので、選択肢を書いた
 - 121 に書き足した: タイマーの状態の持ち主が 2〜3 ある・read と write の transfer engine の 19 組の写しと 3 つの差
+- 295: 3 本目の発見のうち、`SMBSession` の外の写し 7 件 (credit の予約の前段・lifecycle の数え方・回収の述語・NTLM の配置・NEGOTIATE の snapshot・IOCTL の encoder・
+  POSIX の差し替え口の errno) と、意味を決める 2 件 (2 つの transport の ETIMEDOUT の写像・DFS の path の解析と error の文)
+- 293・294・295 の本文は opus の反証レビューを通した (293・294 は 1 本、295 は 1 本。P1・P2 を本文で直した)
 
 却下した (理由):
 
@@ -72,6 +82,8 @@ all-audit-on-diy で `Sources/SMBee` に audit skill の全タイプをかけ、
 - 約 15 の操作の encode → `signedWireTransaction` → decode → `throwIfFailure` の繰り返し: decoder と応答の型が操作ごとに違い、寄せても薄い委譲が増えるだけ
 - readTransfers / writeTransfers の分岐を polymorphism にする: 集合は read と write の 2 つで閉じている (実装の写しは 121 に書いた)
 - `orphanResponseCountForTesting` が 0 を返す: テスト用の口で設計系の対象外
+- `AESCCMCryptoExtras` が CCM の組み立てと CMAC の subkey の倍化を写している: Linux の CCM の性能のための backend (075) で、互いに依存させない方を採る。理由と、直すときの条件は 295 の「採らないもの」
+- 3 本目の 34 本のうち 21 本は候補なし。既に決めた記録のあるもの (136・138・146・147・151・155・189・191 ほか) は再提出していない
 - queuedRequestOwned を見ない 3 フラグの判定 2 か所 (wire drain の完了の判定) を `ownsSendWork` に寄せる: fullySent の後の判定で、queued の所有は既に外れている別の規則
 
 未確認:
@@ -79,3 +91,6 @@ all-audit-on-diy で `Sources/SMBee` に audit skill の全タイプをかけ、
 - `SMBClientSession.upload(data:)` が error の経路で `progress.finish()` を呼ばない (174 の範囲。resource-leaks で見る)
 - `SMBClientTreeSession.list` が `.callerUnclassified` を渡す
 - 293 の B (intent の `timeoutTask == nil` の状態) に production から届くか
+- `SMBSessionSecurityContext` の `signingRequired` / `signingAlgorithm` / `encryptionAlgorithm` が internal の var で、`installSessionKeys` が algorithm を NEGOTIATE の後に読む順序を呼び出し元が守っているだけ (本番で書くのは connect の 1 か所)
+- `NWConnectionTransport.receive` が data なし・未完了・error なしで `[]` (EOF の意味) を返す組に、`minimumIncompleteLength: 1` の下で届くか (測っていない)
+- 使わない引数 2 つ (`POSIXSocketTransport.socketError` の `descriptor`・`POSIXSendOperation.complete(with:)` の `error`): dead-code の型で見る

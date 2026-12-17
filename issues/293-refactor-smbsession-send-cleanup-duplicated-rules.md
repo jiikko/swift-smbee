@@ -4,4 +4,31 @@
 
 ## 概要
 
-288 の監査 (設計系) で見つかった。本文は反証レビューの後に入れる。
+288 の監査 (設計系) で、`Sources/SMBee/SMBClient.swift` の `actor SMBSession` に、同じ規則を何か所にも写した箇所が見つかった。
+どれも今は不具合を起こしていないが、規則を変えるときに写しの 1 つだけが変わり、compile もテストも止めない形になっている。
+送信の経路・応答の照合・cleanup の状態に触るので、121 (pending) が着手の条件にしている「送信の経路・pendingResponses・transfer の engine に機能を足すとき」に合わせて、121 の候補 3 と一緒に寄せる。
+先回りでは作り替えない (`verify-design-intent-before-refactor.md` の trigger 待ち)。
+
+## 写しの一覧 (どれも `Sources/SMBee/SMBClient.swift`。行番号は動くので関数名で書く)
+
+| 記号 | 写し | 場所 | 寄せ方 |
+|---|---|---|---|
+| A | CLOSE が未解決の FileId を台帳 (`cleanupLedger`) で拒む規則と文言 | 判定は `validateFileIdAdmission` の 2 つの overload・`validateTransferFileAdmission`・`beginCleanupAttempt` ("already has an unresolved CLOSE attempt") の 4 か所。`beginFileCleanupIntent` は他の record を拒むための同じ文言を作るだけ | 台帳の問い合わせと error の生成を 1 つにする。overload の片方は cleanup の FileId を bytes で、もう片方は key で受ける |
+| B | cleanup のタイマーの選び方 (tree の intent の持ち主なら intent のタイマー) | `registerPendingResponse` と `enqueuePostAuthRequest` | 1 つの関数にし、intent のタイマーが無いときの意味を決める。前者は intent の `timeoutIdentity` か `timeoutTask` が nil なら、`cleanupDeadlines` があるときに新しいタイマーを起こす。後者は intent の値を nil のまま採る。その状態に production から届くかは未確認。121 の「タイマーの持ち主を 1 つに」が済めば、この写しは消える |
+| C | error を `SMBRequestCallerState` に分ける規則 | enqueue の catch・`runSenderLoop`・`failPendingResponse`・`normalizeActiveRequestRecordAtTerminalJoin`・`failAllPendingResponses`・`failTransferRequest` | `SMBRequestCallerState(classifying:)` を 1 つ置く。今は同じ `treeUnavailable` が拒んだ位置で `.localRefusal` にも `.transportError` にもなる。読むのは `== .pending` / `== .cancelled` と診断・テストのスナップショットだけなので、挙動への影響は無い |
+| D | wire drain の持ち主が deadline に達したら終端にするブロック | `sendQueuedControl`・`wireDrainDeadlineDidFire`・`completeOrdinaryDrainIfReady`・`applyResponseEffect`・`markRequestSent` | 1 つの関数にし、record の更新は `updateActivePostAuthRecord` / `transitionTransferRequest` を通す (今は一部が `activeRecord.wire` を直接書く) |
+| E | tree cleanup ledger と tree lifecycle を 2 つ組で遷移させる呼び出し | `performTreeCleanup`・cleanup のタイマーの各所・応答の成功時・`prepareTreeCleanupIntent` | `SMBResourceRetirementLedger` に組の遷移 (begin / retire / success) を足す |
+| F | `makeRequestIdentity` と "SMB request sequence exhausted" の guard | 10 か所 (`signedWireTransaction`・`validateNegotiateWireTransaction`・`signedLongPollWireTransaction`・`demuxedWireTransaction`・`readChunkReportingRequestedLength`・`writeChunk`・`prepareTreeCleanupIntent`・`stepWriteTransfer`・`admitReadTransferRequest` など)。header の decode・generation のガード・cancellation handler まで揃っているのは一部だけ (cancellation handler を持つのは `signedWireTransaction`・`validateNegotiateWireTransaction`・`longPollDemuxedWireTransaction` の 3 つ) | identity を作って尽きたら throw する手順を 1 つの関数にする |
+| G | 関数の中の局所の写しと、2 つの関数の同じ式 | `reserveVariableCredit` と `reserveTransferCredit` の 3 回ずつの片付け・`runSenderLoop` の停止した転送の 3 回・`applyResponseEffect` の accepted final の保存 2 回 (ここまで関数の中)・`deferReadPayloadDecode` の式 (`completeOrdinaryDrainIfReady` と `markRequestSent` の 2 つの関数) | 関数の中のものは private helper に、2 つの関数の式は 1 つの関数にする |
+| H | cleanup の hard grace が `Self.defaultWireDrainGrace` に固定され、init で渡す `wireDrainGrace` は普通の取り消しにしか効かない | `SMBCleanupDeadlines` の production の生成 2 か所 (`prepareTreeCleanupIntent`・`signedWireTransaction`。ほかにテスト用の `parkCleanupPendingForTesting`)・`SMBCleanupPreparation.swift` の引数を渡さないときの値 | cleanup の hard deadline の「最大 60 秒 (requestTimeout で短くなる)」は公開の契約として書かれている (`docs/api-stability.md` の cleanup の節・`SMBee.docc` の SessionsAndTrees と ErrorsAndCancellation)。`wireDrainGrace` に連動させるとこの契約が変わるので、連動させないならその理由をコードに書き、60 秒の値を 1 か所にする。分けた理由の記述は無い。`wireDrainGrace:` を渡すのはテストだけで、production の値は同じ 60 秒 |
+
+## 288 の中で直したもの
+
+- 所有フラグ 4 つの判定と、send の状態から tree の仕事を持ち続けるかの判定を、record の計算プロパティ `ownsSendWork` / `holdsTreeWork` に寄せた (commit「refactor: 入口と SMBSession に写した規則を 1 か所に寄せる (issue 288)」)
+- CLOSE の cleanup ledger を始める 4 段 (未解決なら拒む・上限・`.beginAttempt`・`beginFileCleanupIntent`) は `beginCleanupAttempt` に寄せた (同じ commit)
+- `treeUnavailable` の operation の名前 ("CREATE" と "CREATE response"、転送の "READ transfer response") を `treeOperationName` / `admissionOperationName` に寄せた (commit「fix: treeUnavailable の operation を拒んだ位置によらず同じ名前にする (issue 288)」)
+
+## 関連
+
+- 121 (pending): 候補 3 `SMBWireRequestTable`・transfer の engine。同じ監査の「タイマーの状態の持ち主が 2〜3 ある」と「read / write の transfer engine の 19 組の写し」はそちらに書き足した
+- 153 (waiting): treeId から tree の identity を引き直す件。今の木で引き直しているのは `validateTransferFileAdmission` で、`validateFileIdAdmission` の 2 つの overload は identity を引数で受ける (153 が `cleanupFileId` を消したと記録している)。A を寄せるときは 153 の進み具合と合わせる

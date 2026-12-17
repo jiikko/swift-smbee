@@ -47,3 +47,16 @@ xcrun xctest -XCTest SMBeeTests.SMBTransferM4Tests/testProductionReadDrainTimerU
 `make lint` と `bin/ci/test-issue-conventions` は成功。`make test` では本件を含む READ は成功したが、
 別の `SMBWritePipelineTests.testSupplierWaitsForCreditBeforeChoosingTheNextWriteSize` が失敗した。
 WRITE の修正取り込み後に全体と push 後の検査を確認してから、この記録を done へ移す。
+
+## merge と検証 (2026-12-17)
+
+- PR #12 を master へ rebase merge した (commit「test: READ の drain 期限で再登録中のタイマーを取りこぼさない (issue 274)」)。merge の前に opus の read-only の反証レビューを通し、止める指摘は無かった
+- PR 7 本 (#9〜#15) を積んだ木で、`make lint` (strict) は違反 0、Linux の全 unit は 1,351 件・skip 34・失敗 0。master で落ちていた
+  `SMBTransferM4Tests.testProductionReadDrainTimerUsesTheFixedDeadlineAfterALateFailure` と
+  `SMBWritePipelineTests.testSupplierWaitsForCreditBeforeChoosingTheNextWriteSize` も、このとき通った (#12 と #14 で直った)
+- merge した後の master (51bedac) で、macOS の `swift build` と Linux の E2E 2 プロファイル (smb302-encrypted-required: 117 件・skip 12、
+  smb311-signing-required: 99 件・skip 33、どちらも失敗 0) が通った。この Mac では `make smoke` が動かないので、この 2 つで代えた
+  (smoke の印は書かない)
+- PR の CI のうち macOS の job の一部は runner が付かずに取り消された (issue 278)。`bin/ci/verify-agent-push` は 278 を積んだ後の最終の tip で回す
+- レビューの P3 (直していない): 足した `XCTAssertEqual(cleanupSleeper.activeSleepCount, 0)` は共有の sleeper の全部の sleep を数えるので、drain のタイマー以外
+  (`sessionTime` を通る回復の経路の sleep) が将来増えると、この主張と無関係に赤くなる。本文の行番号 (`:730` など) は symbol 名に直していない

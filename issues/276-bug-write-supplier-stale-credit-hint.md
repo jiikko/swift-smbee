@@ -16,3 +16,19 @@
 ## 完了条件・次のアクション
 - 既存試験が実入口から supplier の全 3 回の上限、各 1 MiB の WRITE 2 回、全バイト一致を検査するため、同じ検査を複製しない。修正後は単独 20/20 回成功。SMBWritePipelineTests (実残高 0 のままの `testZeroCreditWithNoCommittedWriteStillCallsSupplier` を含む 23 件)、同期 snapshot の用途検査と取消前の供給エラーの試験の計 25 件も成功。旧実装の失敗を負対照とする。
 - 最終コミットで `make test`、`make lint` と clean な macOS の `make smoke` を確認。未変更 master にもある READ timer 試験の失敗とは分けて記録する。push 後に `bin/ci/verify-agent-push` で必須 CI と比較結果を確認するまでは未完了。
+
+## merge と検証 (2026-12-17)
+
+- PR #14 を master へ rebase merge した (commit「fix(transfer): WRITEのcredit補充後に古い残高で供給サイズを決めない (issue 276)」)。merge の前に opus の read-only の反証レビューを通し、止める指摘は無かった
+- PR 7 本 (#9〜#15) を積んだ木で、`make lint` (strict) は違反 0、Linux の全 unit は 1,351 件・skip 34・失敗 0。master で落ちていた
+  `SMBTransferM4Tests.testProductionReadDrainTimerUsesTheFixedDeadlineAfterALateFailure` と
+  `SMBWritePipelineTests.testSupplierWaitsForCreditBeforeChoosingTheNextWriteSize` も、このとき通った (#12 と #14 で直った)
+- merge した後の master (51bedac) で、macOS の `swift build` と Linux の E2E 2 プロファイル (smb302-encrypted-required: 117 件・skip 12、
+  smb311-signing-required: 99 件・skip 33、どちらも失敗 0) が通った。この Mac では `make smoke` が動かないので、この 2 つで代えた
+  (smoke の印は書かない)
+- PR の CI のうち macOS の job の一部は runner が付かずに取り消された (issue 278)。`bin/ci/verify-agent-push` は 278 を積んだ後の最終の tip で回す
+- レビューの P2 (残る窓・未修正): 直したのは、credit の付与が速い経路 (`SMB2CreditWindow.grantIfUncontended`) を通るときだけ。同じ session で別の操作が credit を
+  待っている (読み込みを並べているなど) と、`grantSynchronously` が nil を返して `applyCreditGrants` は `await creditWindow.grant` で待つ。
+  `commitResponseEffects` の中の `completeWriteTransferRequest` は slot をその前に外すので、その間に再開した `stepWriteTransfer` は、残高 0・committedSlotCount 0・
+  revision も変わっていない状態を読み、1 credit (65,536 B) に縮める。データは壊れない。直すなら slot を外すときに revision を進める (または知らせる)
+  か、外すのを付与の後に移す。この経路を通るテストは無い

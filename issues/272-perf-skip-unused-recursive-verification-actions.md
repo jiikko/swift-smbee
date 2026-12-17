@@ -31,3 +31,16 @@
 再現条件: Swift の単体ドライバに両版から SMBRecursiveAction、TransferVerifyMode (ArgumentParser への準拠のみ外す)、RecursiveTransferVerifier、生成・記録の行をそれぞれ抽出。モードと件数を引数で渡し、0 から件数未満の i ごとに download / upload / copy を順に循環させる。合成の relativePath は `tree/folder-{i÷100}/nested/dummy-file-{i}.bin` (整数除算)、path はその先頭に `synthetic-root/` を付加。配列にはせず毎回 1 件だけ作り、長さ合計 (10 万件は 10,055,780) と保持数を出力。検証の実施自体は含まない。
 
 負対照: `init?(mode:)` の none 判定を外すと `testRecursiveCommandsNeedNoActionBufferWithoutVerification` で 3 コマンド × 3 オプションの 9 assert が失敗。復元後は `swift test --filter SMBCLIVerificationFailureTests` 6 件成功。size と hash は転送対象を元の順で取り出す試験で確認。
+
+## merge と検証 (2026-12-17)
+
+- PR #10 を master へ rebase merge した (commit「perf(smbcli): 検証しない再帰転送でファイルごとの action を保持しない (issue 272)」)。merge の前に opus の read-only の反証レビューを通し、止める指摘は無かった
+- PR 7 本 (#9〜#15) を積んだ木で、`make lint` (strict) は違反 0、Linux の全 unit は 1,351 件・skip 34・失敗 0。master で落ちていた
+  `SMBTransferM4Tests.testProductionReadDrainTimerUsesTheFixedDeadlineAfterALateFailure` と
+  `SMBWritePipelineTests.testSupplierWaitsForCreditBeforeChoosingTheNextWriteSize` も、このとき通った (#12 と #14 で直った)
+- merge した後の master (51bedac) で、macOS の `swift build` と Linux の E2E 2 プロファイル (smb302-encrypted-required: 117 件・skip 12、
+  smb311-signing-required: 99 件・skip 33、どちらも失敗 0) が通った。この Mac では `make smoke` が動かないので、この 2 つで代えた
+  (smoke の印は書かない)
+- PR の CI のうち macOS の job の一部は runner が付かずに取り消された (issue 278)。`bin/ci/verify-agent-push` は 278 を積んだ後の最終の tip で回す
+- レビューの P3 (直していない): `testRecursiveCommandsNeedNoActionBufferWithoutVerification` は、`init?(mode: .none)` が nil を返すことと解析の結果しか見ないので、
+  呼び出し元が verifier を無条件に作る形 (`RecursiveTransferVerifier(mode: .size)`) に戻しても緑になる。性能だけの変更なので受け入れた

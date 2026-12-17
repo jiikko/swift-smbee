@@ -29,3 +29,15 @@
 - 修正前に追加テストだけを走らせた負対照は 2 条件で失敗。修正後の `swift test --filter SMBCLIAtomicReplaceTests` は 11 件すべて成功（skip なし）。`make lint` は違反 0 件。
 - Mac の `make test` は調査時の master (1,355 件) と修正後 (1,356 件) の両方で、34 件 skip、2 テストが失敗（3 failures）。`testProductionReadDrainTimerUsesTheFixedDeadlineAfterALateFailure` と `testSupplierWaitsForCreditBeforeChoosingTheNextWriteSize` で、親名の判定とは別の転送テスト。ここでは失敗を成功に数えず、別の修正は混ぜない。
 - 続き: この 2 テストの失敗を解消した上で全体の単体テストを再確認する。コミットしたツリーで `make smoke`、push した最終 SHA で `bin/ci/verify-agent-push` の結果を照合する。Samba の標準スモークだけでは双方の表記が同一階層にあるシナリオを証明できない。実機で追加確認する場合は、正規化の違いを残せる隔離した転送元と模擬共有に、片方ずつ別名の空の子ファイルを置く入力を用意する。空の転送先へ `mput -r` し、区別する共有で両ディレクトリと各子を別々に列挙できることを確かめる。同一視する共有でディレクトリ数が 2 になることは要求しない。
+
+## merge と検証 (2026-12-17)
+
+- PR #11 を master へ rebase merge した (commit「fix(smbcli): mputで親を作成済みと判断する際にUnicodeの綴りを区別する (issue 273)」)。merge の前に opus の read-only の反証レビューを通し、止める指摘は無かった
+- PR 7 本 (#9〜#15) を積んだ木で、`make lint` (strict) は違反 0、Linux の全 unit は 1,351 件・skip 34・失敗 0。master で落ちていた
+  `SMBTransferM4Tests.testProductionReadDrainTimerUsesTheFixedDeadlineAfterALateFailure` と
+  `SMBWritePipelineTests.testSupplierWaitsForCreditBeforeChoosingTheNextWriteSize` も、このとき通った (#12 と #14 で直った)
+- merge した後の master (51bedac) で、macOS の `swift build` と Linux の E2E 2 プロファイル (smb302-encrypted-required: 117 件・skip 12、
+  smb311-signing-required: 99 件・skip 33、どちらも失敗 0) が通った。この Mac では `make smoke` が動かないので、この 2 つで代えた
+  (smoke の印は書かない)
+- PR の CI のうち macOS の job の一部は runner が付かずに取り消された (issue 278)。`bin/ci/verify-agent-push` は 278 を積んだ後の最終の tip で回す
+- レビューの P3 (範囲の外・未確認): `Sources/SMBee/SMBDfsResolver.swift` の `visited` も String の集合で、NFC と NFD の綴りを同じとみなす。DFS の参照の綴りが正規化だけ違う形は起きにくいと見て、ここでは直さない

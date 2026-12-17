@@ -29,3 +29,16 @@ DocC と CLI の JSON 説明を現行のイベント順に合わせ、検証表�
 - `make lint` の違反は 0 件。初回調査時の Mac の `make test` は当時の master と同じ 1,355 件中 34 件 skip、`testProductionReadDrainTimerUsesTheFixedDeadlineAfterALateFailure` と `testSupplierWaitsForCreditBeforeChoosingTheNextWriteSize` の 2 テストで 3 failures。これらを成功に数えない。
 - issue 271 取り込み後も同じ 2 種の負対照が失敗し、復元後の watch・再接続・中断に関する 14 件はすべて成功した（skip なし）。
 - 続き: 上記 2 件の解消後に全体を再確認する。コミット後に `make smoke` で両プロファイルの watch 再接続テストが skip ではなく passed であることを確認し、push 後に `bin/ci/verify-agent-push` を最終 SHA で確認する。
+
+## merge と検証 (2026-12-17)
+
+- PR #15 を master へ rebase merge した (commit「docs(watch): 再接続時の overflow は再購読を試みる前と明記し順序をテストする (issue 275)」)。merge の前に opus の read-only の反証レビューを通し、止める指摘は無かった
+- PR 7 本 (#9〜#15) を積んだ木で、`make lint` (strict) は違反 0、Linux の全 unit は 1,351 件・skip 34・失敗 0。master で落ちていた
+  `SMBTransferM4Tests.testProductionReadDrainTimerUsesTheFixedDeadlineAfterALateFailure` と
+  `SMBWritePipelineTests.testSupplierWaitsForCreditBeforeChoosingTheNextWriteSize` も、このとき通った (#12 と #14 で直った)
+- merge した後の master (51bedac) で、macOS の `swift build` と Linux の E2E 2 プロファイル (smb302-encrypted-required: 117 件・skip 12、
+  smb311-signing-required: 99 件・skip 33、どちらも失敗 0) が通った。この Mac では `make smoke` が動かないので、この 2 つで代えた
+  (smoke の印は書かない)
+- PR の CI のうち macOS の job の一部は runner が付かずに取り消された (issue 278)。`bin/ci/verify-agent-push` は 278 を積んだ後の最終の tip で回す
+- レビューで見つかった既存の挙動 (再購読で落ちるサーバに対して、待ちなしで上限なく再接続を繰り返す) は 277 に起こした。smbcli の `watch --reconnect` の help と
+  `maxReconnectAttempts` の doc の食い違いも 277 で直す

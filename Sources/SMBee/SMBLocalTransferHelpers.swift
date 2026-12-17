@@ -141,11 +141,13 @@ final class SMBLocalUploadSource: @unchecked Sendable {
     let handle: FileHandle
     let totalBytes: UInt64
     let progress: SMBTransferProgressEmitter
+    private let initialOffset: UInt64
     private(set) var bytesTransferred: UInt64
 
     init(handle: FileHandle, totalBytes: UInt64, initialOffset: UInt64, progress: SMBTransferProgressEmitter) {
         self.handle = handle
         self.totalBytes = totalBytes
+        self.initialOffset = initialOffset
         self.bytesTransferred = initialOffset
         self.progress = progress
     }
@@ -162,7 +164,8 @@ final class SMBLocalUploadSource: @unchecked Sendable {
                 throw SMBCodecError.invalidValue("local source file ended before its initial size")
             }
             bytesTransferred += UInt64(data.count)
-            progress.emit(bytesTransferred: bytesTransferred)
+            // Progress counts this transfer, not the bytes a resume found on the server (issue 308).
+            progress.emit(bytesTransferred: bytesTransferred - initialOffset)
             return Array(data)
         }
     }

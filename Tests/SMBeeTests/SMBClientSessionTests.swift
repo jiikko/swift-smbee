@@ -1003,8 +1003,12 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let fileURL = try writeTemporaryFile(bytes: Array("hello world".utf8))
         defer { try? FileManager.default.removeItem(at: fileURL) }
 
-        try await clientSession.upload(path: "file.bin", fileURL: fileURL, overwrite: false, resume: true)
+        let progress = TransferProgressCollector()
+        try await clientSession.upload(path: "file.bin", fileURL: fileURL, overwrite: false, resume: true, onProgress: progress.append)
 
+        // A resumed upload counts this transfer, as a resumed download and a ranged read do (issue 308).
+        XCTAssertEqual(progress.snapshots.map(\.bytesTransferred), [5])
+        XCTAssertEqual(progress.snapshots.map(\.totalBytes), [5])
         let requests = try unframed(transport.outbound)
         XCTAssertEqual(requests.map { try? SMB2Header.decode($0).command }, [
             SMB2Commands.create,

@@ -33,3 +33,15 @@
 ## 関連
 
 225 (resume の 3 値の判定)・204・125・288 (監査の記録。G6)
+
+## 進捗
+
+- [x] commit「fix: resume した upload の progress を今回の転送で数える (issue 308)」。`SMBLocalUploadSource` は既にサーバにある分を引いて出し、
+  `SMBClientSession.upload(path:fileURL:…)` は emitter を prefix の照合の後 (最初の WRITE の直前) に作り、`totalBytes` を残りの byte 数にする。
+  `SMBTransferProgress` の 3 つの欄に doc を足した。api-stability の Breaking changes に行を足した (`smbcli put --resume` の percent も 0 から始まる)。
+- テスト: `testClientSessionStreamingUploadResumeWritesFromRemoteSize` が snapshot を `[5]` / `[5]` と見る (直す前は `[11]` / `[11]` で red)。
+  `SMBDownloadTests.testDownloadResumeAppendsFromExistingLocalSize` に、今の download の数え方 (残りの 5 byte) を固定する assert を足した。
+- 速さの起点 (prefix の照合を含まない) は壁時計の値なのでテストで assert していない (`avoid-wall-clock-assertions`)。
+- 調べて直さなかったもの: `uploadDirectory(resume: true)` は各ファイルを `resume: true` でなく `atomicReplace` で送り直すので、この変更の外。
+  `totalBytes` が nil になる経路は無い (emitter の作り手は全部値を渡す)。doc にそう書いた。
+- 未確認のまま残すもの: upload が FLUSH と commit の前に `progress.finish()` を呼ぶので、FLUSH の長いサーバでは 100% の後に呼び出しが戻るまで間が空く。実測していない。

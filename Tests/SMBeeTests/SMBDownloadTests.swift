@@ -428,6 +428,7 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
         SMBTransportTestOverride.factory = { factory.make() }
         defer { SMBTransportTestOverride.factory = nil }
 
+        let progress = TransferProgressCollector()
         try await SMBee.download(
             host: "server",
             credential: SMBCredential(username: "user", password: "pass"),
@@ -435,11 +436,15 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
             path: "remote.txt",
             localFile: destination,
             overwrite: false,
-            resume: true
+            resume: true,
+            onProgress: progress.append
         )
 
         XCTAssertEqual(try Data(contentsOf: destination), Data("hello world".utf8))
         XCTAssertEqual(factory.makeCount, 1)
+        // A resumed download counts this transfer: the bytes after the local prefix (issue 308).
+        XCTAssertEqual(progress.snapshots.last?.bytesTransferred, 5)
+        XCTAssertEqual(progress.snapshots.last?.totalBytes, 5)
     }
 
     /// A local file whose start differs from the remote file is not appended to, and the session still ends cleanly.

@@ -1353,13 +1353,7 @@ public actor SMBClientSession {
             target = try await session.openUploadTarget(treeId: treeId, path: path, overwrite: overwrite, atomicReplace: atomicReplace)
         }
         let fileId = target.fileId
-        let progress = SMBTransferProgressEmitter(totalBytes: totalBytes, onProgress: onProgress)
-        let source = SMBLocalUploadSource(
-            handle: handle,
-            totalBytes: totalBytes,
-            initialOffset: remoteSize,
-            progress: progress
-        )
+        var progress: SMBTransferProgressEmitter?
         do {
             if remoteSize > 0 {
                 let comparer = try SMBUploadResumePrefixComparer(handle: handle)
@@ -1385,6 +1379,16 @@ public actor SMBClientSession {
                 }
             }
             try handle.seek(toOffset: remoteSize)
+            // Made after the resume's prefix check, so the rate counts from the first WRITE as a read's counts from its
+            // first READ (issue 308).
+            let transferProgress = SMBTransferProgressEmitter(totalBytes: totalBytes - remoteSize, onProgress: onProgress)
+            progress = transferProgress
+            let source = SMBLocalUploadSource(
+                handle: handle,
+                totalBytes: totalBytes,
+                initialOffset: remoteSize,
+                progress: transferProgress
+            )
             try await session.write(
                 treeId: treeId,
                 fileId: fileId,
@@ -1392,7 +1396,7 @@ public actor SMBClientSession {
             ) { maxLength in
                 try await source.nextChunk(maximumLength: maxLength)
             }
-            await progress.finish()
+            await transferProgress.finish()
             guard source.bytesTransferred == totalBytes else {
                 throw SMBCodecError.invalidValue("local source file ended before its initial size")
             }
@@ -1406,7 +1410,7 @@ public actor SMBClientSession {
             try await session.commitUploadTarget(treeId: treeId, target)
         } catch {
             // A callback still queued would reach the caller after the error (issue 174); the download waits the same way.
-            await progress.finish()
+            await progress?.finish()
             await abandonUpload(target, openedOn: session, treeId: treeId)
             throw error
         }

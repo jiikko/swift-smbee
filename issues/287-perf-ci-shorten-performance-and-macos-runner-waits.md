@@ -125,6 +125,14 @@ runner を得られず 1 時間 12〜18 分後に取り消された (「not acqu
 - 前の master の build は、見込みどおりこの run では飛ばしていない: `PERF_REFERENCE_BUILD_SEED seeded=true prebuilt=false … build_inputs=none->2783370991`
   (キャッシュの印が commit だけの古い形)。build は今の commit 222 秒・前の master 225 秒。飛ばす効果は、この run が書いた印を読む次の run で見る
 
+## 前の master の build を飛ばした run (2026-12-18、先頭 75abe5b、Performance run 50167964715・job 154708824200)
+
+- `PERF_REFERENCE_BUILD_SEED seeded=true prebuilt=true sha=ce2e8de…`。`Build complete!` は今の commit の 1 回 (184 秒) だけで、前の master の pair 1 は build しなかった
+- job `resource-performance` **13.8 分** (前は 17.7〜28.1 分)。pair の間隔 28.6 秒・テストの中央値 11.7 秒・起動の費用 2.6 秒 / 回 (前 7.2〜9.5 秒)
+- 同じ verify で Test・E2E・Performance が success、gate は PASS
+- [x] push の後の CI で、`resource-performance` の step の所要と内訳を前と比べる
+- [x] 同じ run で、gate の結果と、前の master の pair 1 に build が無いことを確かめる
+
 ## 番号の桁 (2026-12-17)
 
 - 採番の道具が 4 桁の `0287` を出し、repo の検査 `bin/ci/test-issue-conventions` (3 桁だけを通す。`issues/README.md` も 3 桁) が Issues の workflow で落ちた。

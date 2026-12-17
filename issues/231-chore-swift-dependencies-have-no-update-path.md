@@ -69,3 +69,7 @@ P1 は無し。P2 1 件を反映した: 自動の merge は「CI の緑を待つ
 - `.github/workflows/dependabot-swift-hold.yml`: branch が `dependabot/swift/` で始まる PR にだけ失敗する check を立てる。reusable の自動の merge は失敗した check のある PR を残すので、Swift の更新は人が `bin/e2e/smoke-all` の後に merge して push する (その push で Test・E2E・Performance が master で走る)。ほかの PR では job が skip され、自動の merge はそれを失敗に数えない
 - CLAUDE.md の「smoke が要る」に依存の更新を足した (247 から継続の項目)
 - 残り: Dependabot alerts を有効にするか (repo の設定。ユーザーが操作する)、CI の resolve に `--force-resolved-versions` を付けるか (先に食い違ったときの挙動を測る)。github-actions の自動の merge でも master の push の workflow が走らない件は、この issue の外 (reusable の側か、merge の後に `workflow_dispatch` を起こす step) で、今は記録だけ
+- 2026-12-17 実測 (`--force-resolved-versions` の前に測る項): HEAD を `git archive` で一時の dir に出し、`Package.resolved` の swift-argument-parser だけを 1.8.0 (`Package.swift` の `from: "1.8.1"` を満たさない) に書き換えて、手元 (Swift 6.4、CommandLineTools) で `swift package resolve` を 2 通り打った。
+  - 付けない: rc=0。`Package.resolved` を知らせずに 1.8.2 に書き直して進む (stderr に警告も無い)。CI の resolve も同じ形なら、食い違いは緑のまま通る
+  - `--force-resolved-versions`: rc=1。`error: an out-of-date resolved file was detected at …/Package.resolved, which is not allowed when automatic dependency resolution is disabled` で止まり、`Package.resolved` は 1.8.0 のまま
+  - CI の Linux のイメージ (`bin/ci/swift-image`) では測っていない。付けるかは「食い違いを CI で止めたいか」の判断で、止める側の失敗は Dependabot の PR が `Package.resolved` を一緒に直す限り起きない見込み (未確認)。ユーザーに聞く

@@ -1,9 +1,4 @@
 import Foundation
-#if os(Linux)
-import Glibc
-#else
-import Darwin
-#endif
 @testable import SMBee
 @testable import smbcli
 import XCTest

@@ -24,6 +24,8 @@ enum SMBDownloadTestSeams {
     @TaskLocal static var noReplaceRenameError: Int32?
     /// Replaces the result of that hard link, to exercise the check-then-rename fallback (exFAT has neither).
     @TaskLocal static var noReplaceLinkError: Int32?
+    /// Runs between the check and the ordinary rename of that fallback, to make a name appear in that window.
+    @TaskLocal static var beforeCheckedRename: (@Sendable () throws -> Void)?
     /// Lets deterministic tests cancel a download after `SMBDownloadTemporaryFileRemoval.beginInstall()`.
     @TaskLocal static var afterDestinationInstallBegins: (@Sendable () -> Void)?
     /// Observes each progress snapshot queued by a READ stream in deterministic error-path tests.
@@ -189,7 +191,8 @@ struct SMBDownloadDestinationCollision: Error {}
 /// by an ordinary move does not protect that window, so the staged same-directory file is published under the
 /// destination's name only if that name is free: an exclusive rename, or a hard link where the volume does not
 /// support it. A volume with neither (exFAT on macOS, measured 2026-12-17) gets the check and an ordinary rename, as
-/// master did: there a name created between the two can still be replaced (user decision 2026-12-17, issue 281).
+/// before issue 281: there a file or symbolic link created between the two can still be replaced (user decision
+/// 2026-12-17, issue 281).
 private func smbInstallDownloadedFileSkippingExisting(_ downloaded: URL, at destination: URL, cleanup: SMBLocalCleanup) throws {
     var code = SMBDownloadTestSeams.noReplaceRenameError ?? smbRenameWithoutReplacing(downloaded, at: destination)
     if smbNoReplaceRenameIsUnsupported(code) {
@@ -199,7 +202,10 @@ private func smbInstallDownloadedFileSkippingExisting(_ downloaded: URL, at dest
             cleanup.remove(downloaded)
         } else if smbHardLinkIsUnsupported(code) {
             if (try? smbLinkStatus(destination)) != nil { throw SMBDownloadDestinationCollision() }
+            try SMBDownloadTestSeams.beforeCheckedRename?()
             code = smbPOSIXCall(downloaded, destination) { rename($0, $1) }
+            // rename(2) does not put a file over a directory: one made since the check is the name being taken.
+            if code == EISDIR { throw SMBDownloadDestinationCollision() }
         }
     }
     guard code != 0 else { return }
@@ -211,26 +217,31 @@ private func smbInstallDownloadedFileSkippingExisting(_ downloaded: URL, at dest
 /// The errors that say the volume or kernel cannot do an exclusive rename, as opposed to the rename itself failing:
 /// a denied rename, for example, is not a reason to try linking.
 private func smbNoReplaceRenameIsUnsupported(_ code: Int32) -> Bool {
-#if canImport(Darwin)
-    // renamex_np(2): ENOTSUP when RENAME_EXCL is not supported by the volume (exFAT, measured 2026-12-17).
-    return code == ENOTSUP
-#else
-    // A Linux kernel or filesystem without RENAME_NOREPLACE reports an unsupported flag (EINVAL/EOPNOTSUPP)
-    // or syscall (ENOSYS).
-    return code == ENOSYS || code == EINVAL || code == EOPNOTSUPP
-#endif
+    smbNoReplaceRenameUnsupportedErrors.contains(code)
 }
+
+#if canImport(Darwin)
+// renamex_np(2): ENOTSUP when RENAME_EXCL is not supported by the volume (exFAT, measured 2026-12-17).
+private let smbNoReplaceRenameUnsupportedErrors: Set<Int32> = [ENOTSUP]
+#else
+// A Linux kernel or filesystem without RENAME_NOREPLACE reports an unsupported flag (EINVAL/EOPNOTSUPP) or syscall
+// (ENOSYS), per renameat2(2); not measured on a real volume (issue 281).
+private let smbNoReplaceRenameUnsupportedErrors: Set<Int32> = [ENOSYS, EINVAL, EOPNOTSUPP]
+#endif
 
 /// The errors that say the volume has no hard links. The staged file is ours, so a Linux EPERM is not the
 /// protected_hardlinks refusal but vfat's "does not support hard links" (link(2)).
 private func smbHardLinkIsUnsupported(_ code: Int32) -> Bool {
-#if canImport(Darwin)
-    // link(2): ENOTSUP on exFAT and FAT (measured 2026-12-17).
-    return code == ENOTSUP
-#else
-    return code == EPERM || code == EOPNOTSUPP
-#endif
+    smbHardLinkUnsupportedErrors.contains(code)
 }
+
+#if canImport(Darwin)
+// link(2): ENOTSUP on exFAT and FAT (measured 2026-12-17).
+private let smbHardLinkUnsupportedErrors: Set<Int32> = [ENOTSUP]
+#else
+// link(2): EPERM on vfat; EOPNOTSUPP. Not measured on a real volume (issue 281).
+private let smbHardLinkUnsupportedErrors: Set<Int32> = [EPERM, EOPNOTSUPP]
+#endif
 
 /// Runs a two-path call and reads errno before the paths' storage is released.
 private func smbPOSIXCall(_ source: URL, _ target: URL, _ call: (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32) -> Int32 {

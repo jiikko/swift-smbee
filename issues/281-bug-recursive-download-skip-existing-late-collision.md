@@ -14,8 +14,8 @@ macOS の隔離した作業ツリーで、既存の `beforeDestinationInstall` �
 
 ## 修正案
 
-- 非 atomic の再帰ダウンロードで、`skipExisting` が優先されるファイルは、ステージしたデータを宛先に置くときも非置換とする。存在確認と置換を分けず、OS の非置換操作で保存する。macOS の排他的 rename、Linux の `renameat2(RENAME_NOREPLACE)` を優先し、Linux で未対応の場合だけ同じディレクトリのハードリンクに切り替える。どちらも使えなければ、上書きせず失敗にする。
-- 宛先名が衝突した場合だけ、その衝突が確認できた通常ファイルを `skip` にする。転送、取消、権限、ストレージ等の失敗はスキップとせず、従来の失敗処理を通す。書き残した一時ファイルは従来どおり片付ける。
+- 非 atomic の再帰ダウンロードで、`skipExisting` が優先されるファイルは、ステージしたデータを宛先に置くときも非置換とする。存在確認と置換を分けず、OS の非置換操作で保存する。macOS の排他的 rename、Linux の `renameat2(RENAME_NOREPLACE)` を優先し、Linux で未対応の場合だけ同じディレクトリのハードリンクに切り替える。どちらも使えなければ、上書きせず失敗にする。(→ 下の「レビューとユーザー決定」の 1・3 で変えた)
+- 宛先名が衝突した場合だけ、その衝突が確認できた通常ファイルを `skip` にする (→ 決定 2 で、種類に関わらず skip に変えた)。転送、取消、権限、ストレージ等の失敗はスキップとせず、従来の失敗処理を通す。書き残した一時ファイルは従来どおり片付ける。
 - 明示的な `overwrite: false` の失敗、上書きの既定、ドライラン、atomic staged tree、`resume && overwrite` 優先（[issue 225](done/225-bug-recursive-resume-overwrites-despite-no-overwrite.md)）を変えない。別コマンドや親アプリの依存更新は範囲外。
 
 ## 完了条件・次のアクション
@@ -43,3 +43,8 @@ PR #19 の反証レビュー (opus) で、ボリュームの種類によって�
 - [x] `make lint`・macOS の `swift build`・Linux の全 unit (1363 件、失敗 0)。macOS のテストはこの Mac で build できないので CI に委ねる
 - 範囲の外 (Fable の反証で出た): リモートのディレクトリの名前でローカルに壊れた symlink かファイルが途中で現れたときは、`createDirectory` が失敗として記録する (skip にならない)。ファイルだけを扱うこの issue では直していない
 - 未実測: SMB・NFS でマウントしたフォルダの rename / link の対応
+- 2 回目の反証 (Fable、1e908a5): P1 なし。採った: Linux の「未対応」の errno (rename の ENOSYS / EINVAL / EOPNOTSUPP、link の EPERM / EOPNOTSUPP) を全部テストで回す
+  (テストは値を自分で並べ、実装の一覧を読まない) / 確かめてから移す間に現れたディレクトリ (rename が EISDIR) も skip にし、seam `beforeCheckedRename` で窓を作るテストを足した /
+  壊れた symlink のテストを 2 つの切り替え先でも回す / 古い言い方の直し。Linux の errno は renameat2(2)・link(2) の記述で、実ボリュームでは未実測。
+  記録だけ: install の失敗が skip の経路だけ POSIXError になる (Cocoa のエラーと同じく `SMBFailureKind.unclassified` なので continueOnError は変わらない。互換性の行に書く) /
+  `resume && skipExisting && !overwrite` の途中の衝突のテストは無い (issue 225 のテストが分岐を守る。未確認) / link の後に staged の名前を消せないと 2 つ目の名前が残る (warning は出る)

@@ -18,28 +18,59 @@ final class SMBRecursiveDownloadCollisionTests: SMBeeTestCase, SMBeeTestHelpers 
         try await assertRecursiveDownloadSkipsALateCollision()
     }
 
+    // The errors that mean "this volume cannot", each of which must lead to the next fallback, not to a failure.
 #if canImport(Darwin)
-    private static let renameUnsupported = ENOTSUP
-    private static let linkUnsupported = ENOTSUP
+    private static let renameUnsupported: [Int32] = [ENOTSUP]
+    private static let linkUnsupported: [Int32] = [ENOTSUP]
 #else
-    private static let renameUnsupported = ENOSYS
-    private static let linkUnsupported = EPERM
+    private static let renameUnsupported: [Int32] = [ENOSYS, EINVAL, EOPNOTSUPP]
+    private static let linkUnsupported: [Int32] = [EPERM, EOPNOTSUPP]
 #endif
 
     // A volume without an exclusive rename falls back to a hard link.
     func testRecursiveDownloadSkipsALateCollisionWithTheHardLinkFallback() async throws {
-        try await SMBDownloadTestSeams.$noReplaceRenameError.withValue(Self.renameUnsupported) {
-            try await assertRecursiveDownloadSkipsALateCollision()
+        for renameError in Self.renameUnsupported {
+            try await SMBDownloadTestSeams.$noReplaceRenameError.withValue(renameError) {
+                try await assertRecursiveDownloadSkipsALateCollision()
+            }
         }
     }
 
     // A volume with neither (exFAT) checks the name, then renames.
     func testRecursiveDownloadSkipsALateCollisionWithTheCheckThenRenameFallback() async throws {
-        try await SMBDownloadTestSeams.$noReplaceRenameError.withValue(Self.renameUnsupported) {
-            try await SMBDownloadTestSeams.$noReplaceLinkError.withValue(Self.linkUnsupported) {
+        for linkError in Self.linkUnsupported {
+            try await withBothFallbacks(linkError: linkError) {
                 try await assertRecursiveDownloadSkipsALateCollision()
             }
         }
+    }
+
+    func testRecursiveDownloadSkipsADanglingSymbolicLinkInEachFallback() async throws {
+        try await SMBDownloadTestSeams.$noReplaceRenameError.withValue(Self.renameUnsupported[0]) {
+            try await testRecursiveDownloadSkipsADanglingSymbolicLinkWithoutFollowingIt()
+        }
+        try await withBothFallbacks(linkError: Self.linkUnsupported[0]) {
+            try await testRecursiveDownloadSkipsADanglingSymbolicLinkWithoutFollowingIt()
+        }
+    }
+
+    // In the check-then-rename fallback, a directory made after the check is still the name being taken.
+    func testRecursiveDownloadSkipsADirectoryMadeBetweenTheCheckAndTheRename() async throws {
+        let destination = try makeDestinationDirectory()
+        let directory = destination.appendingPathComponent(Self.firstFile)
+        let makeDirectory: @Sendable () throws -> Void = {
+            if (try? FileManager.default.attributesOfItem(atPath: directory.path)) == nil {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            }
+        }
+        try await withBothFallbacks(linkError: Self.linkUnsupported[0]) {
+            try await SMBDownloadTestSeams.$beforeCheckedRename.withValue(makeDirectory) {
+                try await assertRecursiveDownloadSkipsALateItem(in: destination) {}
+            }
+        }
+        var isDirectory: ObjCBool = false
+        XCTAssertTrue(FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory))
+        XCTAssertTrue(isDirectory.boolValue)
     }
 
     func testRecursiveDownloadFailsWithoutPublishingWhenTheExclusiveRenameIsDenied() async throws {
@@ -47,7 +78,15 @@ final class SMBRecursiveDownloadCollisionTests: SMBeeTestCase, SMBeeTestHelpers 
     }
 
     func testRecursiveDownloadFailsWithoutPublishingWhenTheHardLinkIsDenied() async throws {
-        try await assertRecursiveDownloadFailsWithoutPublishing(renameError: Self.renameUnsupported, linkError: EACCES)
+        try await assertRecursiveDownloadFailsWithoutPublishing(renameError: Self.renameUnsupported[0], linkError: EACCES)
+    }
+
+    private func withBothFallbacks(linkError: Int32, _ run: () async throws -> Void) async throws {
+        try await SMBDownloadTestSeams.$noReplaceRenameError.withValue(Self.renameUnsupported[0]) {
+            try await SMBDownloadTestSeams.$noReplaceLinkError.withValue(linkError) {
+                try await run()
+            }
+        }
     }
 
     private func assertRecursiveDownloadFailsWithoutPublishing(renameError: Int32, linkError: Int32?) async throws {

@@ -31,6 +31,12 @@ Swift task cancellation is reported as `CancellationError`. An operation deadlin
 reports `SMBTransportError.timedOut`, but it is cooperative: the call waits for the
 operation task to finish and may return later than the configured duration.
 
+An atomic `downloadDirectory` checks for cancellation after traversing the tree and delivering the
+last action, just before installing the staged directory. Cancellation observed there leaves an
+existing destination untouched (or a missing destination absent). Cleanup attempts to remove the staging
+directory on the error path and reports a failure to do so as described below. Cancellation does not roll
+back an installation that has already begun.
+
 `SMBError.securityPolicyNotMet(_:)` means the connection did not meet the
 ``SMBSecurityPolicy`` passed to `connect` and was closed before any share was used.
 

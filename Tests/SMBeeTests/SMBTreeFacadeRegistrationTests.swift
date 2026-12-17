@@ -25,6 +25,55 @@ final class SMBTreeFacadeRegistrationTests: SMBeeTestCase {
         }
     }
 
+    /// Issue 268: the TREE_DISCONNECT that is not a tree's own close registers a facade of its own, and leaves no record of it.
+    func testABestEffortTreeDisconnectLeavesNoRecordOfItsFacade() async throws {
+        let transport = SMBContinuationWatchTransport()
+        let session = await makeSessionWithPublishedTree(transport: transport)
+        let before = await session.operationLifecycleRecordCountsForTesting()
+
+        let treeId = Self.treeId
+        let disconnect = Task { await session.bestEffortTreeDisconnect(treeId: treeId) }
+        try await smbIssue102AwaitWithTimeout("TREE_DISCONNECT is sent") {
+            try await transport.waitForCommand(SMB2Commands.treeDisconnect)
+        }
+        try transport.completeTreeDisconnect()
+        guard case .success = await disconnect.value else { return XCTFail("TREE_DISCONNECT should succeed") }
+
+        let after = await session.operationLifecycleRecordCountsForTesting()
+        XCTAssertEqual(after.facades, before.facades)
+        XCTAssertEqual(after.closeWorkers, 0)
+        XCTAssertEqual(after.parentRecords, before.parentRecords)
+        XCTAssertEqual(after.executorRecords, before.executorRecords)
+        XCTAssertEqual(after.retiredFacades, 0)
+        await session.closeTransportAndWait(cause: "best_effort_tree_disconnect_records_test_complete")
+    }
+
+    /// Issue 268: a TREE_DISCONNECT on a session whose connection already ended is not attempted, and its facade is not
+    /// left behind.
+    func testABestEffortTreeDisconnectThatCannotPrepareLeavesNoRecordOfItsFacade() async throws {
+        let transport = SMBContinuationWatchTransport()
+        let session = await makeSessionWithPublishedTree(transport: transport)
+        await session.closeTransportAndWait(cause: "best_effort_tree_disconnect_after_close_test")
+        let before = await session.operationLifecycleRecordCountsForTesting()
+
+        let outcome = await session.bestEffortTreeDisconnect(treeId: Self.treeId)
+
+        XCTAssertEqual(outcome, .notAttempted("TREE_DISCONNECT Tree is unavailable"))
+        let after = await session.operationLifecycleRecordCountsForTesting()
+        XCTAssertEqual(after.facades, before.facades)
+        XCTAssertEqual(after.executorRecords, before.executorRecords)
+        XCTAssertEqual(after.retiredFacades, 0)
+    }
+
+    private static let treeId: UInt32 = 0x0268
+
+    private func makeSessionWithPublishedTree(transport: SMBContinuationWatchTransport) async -> SMBSession {
+        let session = SMBSession(host: "server", port: 445, credential: .anonymous, transport: transport, initialCredits: 8)
+        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
+        _ = await session.ensureTreeIdentity(treeId: Self.treeId)
+        return session
+    }
+
     private enum LifecycleEvent: CaseIterable {
         case acquireFirst, acquireSecond, stopAdmission, retire, releaseFirst, releaseSecond
     }

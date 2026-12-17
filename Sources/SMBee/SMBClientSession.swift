@@ -1435,7 +1435,6 @@ public actor SMBClientSession {
         onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil
     ) async throws {
         try ensureOpen()
-        try SMBPath.validateDirectoryCopyTarget(fromPath: fromPath, toPath: toPath)
         try await liveSession.copyDirectory(
             treeId: treeId,
             fromPath: fromPath,
@@ -1606,27 +1605,15 @@ public actor SMBClientSession {
         onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil
     ) async throws {
         try ensureOpen()
-        let (session, treeId) = (liveSession, treeId)
-        if recursive {
-            try await session.deleteRecursively(
-                treeId: treeId,
-                path: path,
-                directory: directory,
-                continueOnError: continueOnError,
-                dryRun: dryRun,
-                onAction: onAction
-            )
-            return
-        }
-        if dryRun {
-            if let onAction {
-                await session.invokeSyncUserCallback(label: "recursive.onAction") {
-                    onAction(SMBRecursiveAction(kind: .delete, path: path, relativePath: ""))
-                }
-            }
-            return
-        }
-        try await session.deleteNonRecursive(treeId: treeId, path: path, directory: directory)
+        try await liveSession.delete(
+            treeId: treeId,
+            path: path,
+            directory: directory,
+            recursive: recursive,
+            continueOnError: continueOnError,
+            dryRun: dryRun,
+            onAction: onAction
+        )
     }
 
     public func updateMetadata(path: String, update: SMBFileMetadataUpdate, directory: Bool = false) async throws {

@@ -21,6 +21,13 @@ final class SMBPathSeparatorTests: SMBeeTestCase {
         )
     }
 
+    func testJoiningAChildDropsTheParentBoundarySeparatorsAndKeepsTheShareRootBare() {
+        XCTAssertEqual(SMBPathSeparator.joiningSMBChild("b", to: "\\a/"), "a\\b")
+        XCTAssertEqual(SMBPathSeparator.joiningSMBChild("b", to: "a\\\u{0301}"), "a\\\u{0301}\\b")
+        XCTAssertEqual(SMBPathSeparator.joiningSMBChild("b", to: ""), "b")
+        XCTAssertEqual(SMBPathSeparator.joiningSMBChild("b", to: "\\"), "b")
+    }
+
     func testA1SMBPathUsesScalarSeparatorBoundariesForDotSegments() throws {
         let rejectedPaths = [
             "../\u{0301}y",

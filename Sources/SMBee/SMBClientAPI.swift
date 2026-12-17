@@ -1405,8 +1405,8 @@ public enum SMBClient {
         for entry in entries {
             try Task.checkCancellation()
             try SMBPath.validateDirectoryEntryName(entry.name)
-            let remoteChild = joinSMBPath(path, entry.name)
-            let relativeChild = joinSMBPath(relativePath, entry.name)
+            let remoteChild = SMBPathSeparator.joiningSMBChild(entry.name, to: path)
+            let relativeChild = SMBPathSeparator.joiningSMBChild(entry.name, to: relativePath)
             let localChild = localDirectory.appendingPathComponent(entry.name)
             let actionChild = reportedDirectory.appendingPathComponent(entry.name)
             if entry.isReparsePoint {
@@ -2001,8 +2001,8 @@ public enum SMBClient {
         for child in try smbLocalDirectoryChildren(of: localDirectory) {
             try Task.checkCancellation()
             let localChild = child.url
-            let remoteChild = joinSMBPath(path, child.name)
-            let relativeChild = joinSMBPath(relativePath, child.name)
+            let remoteChild = SMBPathSeparator.joiningSMBChild(child.name, to: path)
+            let relativeChild = SMBPathSeparator.joiningSMBChild(child.name, to: relativePath)
             if recursiveEntryIsExcluded(name: child.name, relativePath: relativeChild, exclude: exclude) {
                 continue
             }
@@ -2402,7 +2402,6 @@ public enum SMBClient {
     ) async throws {
         try await SMBOperationDeadline.run(timeout: operationTimeout) {
             try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "COPY") { session, treeId in
-                try SMBPath.validateDirectoryCopyTarget(fromPath: fromPath, toPath: toPath)
                 try await session.copyDirectory(
                     treeId: treeId,
                     fromPath: fromPath,
@@ -2673,26 +2672,15 @@ public enum SMBClient {
     ) async throws {
         try await SMBOperationDeadline.run(timeout: operationTimeout) {
             try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "DELETE") { session, treeId in
-                if recursive {
-                    try await session.deleteRecursively(
-                        treeId: treeId,
-                        path: path,
-                        directory: directory,
-                        continueOnError: continueOnError,
-                        dryRun: dryRun,
-                        onAction: onAction
-                    )
-                    return
-                }
-                if dryRun {
-                    if let onAction {
-                        await session.invokeSyncUserCallback(label: "recursive.onAction") {
-                            onAction(SMBRecursiveAction(kind: .delete, path: path, relativePath: ""))
-                        }
-                    }
-                    return
-                }
-                try await session.deleteNonRecursive(treeId: treeId, path: path, directory: directory)
+                try await session.delete(
+                    treeId: treeId,
+                    path: path,
+                    directory: directory,
+                    recursive: recursive,
+                    continueOnError: continueOnError,
+                    dryRun: dryRun,
+                    onAction: onAction
+                )
             }
         }
     }
@@ -2784,12 +2772,6 @@ public enum SMBClient {
         } catch SMBError.nameCollision {
             return false
         }
-    }
-
-    private static func joinSMBPath(_ parent: String, _ child: String) -> String {
-        let trimmedParent = SMBPathSeparator.trimmingBoundarySeparators(parent, kind: .smb)
-        if trimmedParent.isEmpty { return child }
-        return "\(trimmedParent)\\\(child)"
     }
 
 }

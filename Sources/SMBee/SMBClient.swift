@@ -1883,21 +1883,7 @@ actor SMBSession {
         let uncommittedRequestIdentities = activePostAuthRequestRecords.values.compactMap { record -> SMBRequestIdentity? in
             guard record.treeIdentity == identity,
                   record.cleanupTreeIdentity == nil else { return nil }
-            switch record.send {
-            case .notStarted:
-                return record.identity
-            case .neverSubmitted:
-                let creditSettled = record.credit == .refunded || record.credit == .discardedOnTerminal
-                let hasOwnedWork = record.queuedRequestOwned
-                    || record.unselectedControlOwned
-                    || record.originalSendOwned
-                    || record.selectedCancelOwned
-                return creditSettled && !hasOwnedWork ? nil : record.identity
-            case .committed, .fullySent:
-                return record.outstandingCreditGrantAcknowledgements > 0 ? record.identity : nil
-            case .failed:
-                return nil
-            }
+            return record.holdsTreeWork ? record.identity : nil
         }
         for requestIdentity in uncommittedRequestIdentities {
             await beginTreeRequestBarrier(
@@ -3702,17 +3688,7 @@ actor SMBSession {
             return response
         }
         if let cleanupKey {
-            guard retirementLedger.cleanupLedger[cleanupKey] == nil else {
-                throw SMBCodecError.invalidValue("SMB FileId already has an unresolved CLOSE attempt")
-            }
-            guard retirementLedger.cleanupAttemptCount < Self.maxCleanupAttempts else {
-                closeTransportAtCleanupLedgerLimit()
-                throw SMBTransportError.connectionClosed
-            }
-            transitionCleanupLedger(cleanupKey, owner: requestIdentity, .beginAttempt)
-            if requestHeader.command == SMB2Commands.close {
-                await beginFileCleanupIntent(cleanupKey, owner: requestIdentity)
-            }
+            try await beginCleanupAttempt(cleanupKey, owner: requestIdentity, command: requestHeader.command)
         }
         return try await withCheckedThrowingContinuation { continuation in
             registerPendingResponse(
@@ -3839,17 +3815,7 @@ actor SMBSession {
         sendKind: SMBPostAuthSendKind
     ) async throws -> SMBReceivedFrame? {
         if let cleanupKey {
-            guard retirementLedger.cleanupLedger[cleanupKey] == nil else {
-                throw SMBCodecError.invalidValue("SMB FileId already has an unresolved CLOSE attempt")
-            }
-            guard retirementLedger.cleanupAttemptCount < Self.maxCleanupAttempts else {
-                closeTransportAtCleanupLedgerLimit()
-                throw SMBTransportError.connectionClosed
-            }
-            transitionCleanupLedger(cleanupKey, owner: identity, .beginAttempt)
-            if header.command == SMB2Commands.close {
-                await beginFileCleanupIntent(cleanupKey, owner: identity)
-            }
+            try await beginCleanupAttempt(cleanupKey, owner: identity, command: header.command)
         }
         let maximumCreditCharge = creditReservation?.charge ?? max(1, header.creditCharge)
         let creditCancellationToken = creditReservation?.cancellationToken
@@ -4075,12 +4041,7 @@ actor SMBSession {
                         }
                     }
                 }
-                let hasOwnedWork = activePostAuthRequestRecords[identity].map {
-                    $0.queuedRequestOwned
-                        || $0.unselectedControlOwned
-                        || $0.originalSendOwned
-                        || $0.selectedCancelOwned
-                } ?? false
+                let hasOwnedWork = activePostAuthRequestRecords[identity]?.ownsSendWork ?? false
                 if !isAwaitingLocalRetirementAck, !hasOwnedWork {
                     reclaimActivePostAuthRequestRecordIfEligible(identity)
                 }
@@ -5114,21 +5075,7 @@ actor SMBSession {
         } else if let record = activePostAuthRequestRecords[requestIdentity],
                   record.treeIdentity == tree,
                   record.cleanupTreeIdentity == nil {
-            switch record.send {
-            case .notStarted:
-                stillOwned = true
-            case .neverSubmitted:
-                let creditSettled = record.credit == .refunded || record.credit == .discardedOnTerminal
-                let hasOwnedWork = record.queuedRequestOwned
-                    || record.unselectedControlOwned
-                    || record.originalSendOwned
-                    || record.selectedCancelOwned
-                stillOwned = !creditSettled || hasOwnedWork
-            case .committed, .fullySent:
-                stillOwned = record.outstandingCreditGrantAcknowledgements > 0
-            case .failed:
-                stillOwned = false
-            }
+            stillOwned = record.holdsTreeWork
         } else {
             stillOwned = false
         }
@@ -5151,10 +5098,7 @@ actor SMBSession {
             guard record.outstandingCreditGrantAcknowledgements == 0,
                   !record.creditRefundPending,
                   record.transferOwner?.retirementReceipt?.isComplete != false,
-                  !record.queuedRequestOwned,
-                  !record.unselectedControlOwned,
-                  !record.originalSendOwned,
-                  !record.selectedCancelOwned,
+                  !record.ownsSendWork,
                   treeCreditPreparations[requestIdentity] == nil,
                   pendingMessageIdByIdentity[requestIdentity] == nil else {
                 return
@@ -5321,10 +5265,7 @@ actor SMBSession {
         guard
               record.caller != .pending,
               !record.creditRefundPending,
-              !record.queuedRequestOwned,
-              !record.unselectedControlOwned,
-              !record.originalSendOwned,
-              !record.selectedCancelOwned,
+              !record.ownsSendWork,
               record.cleanupTimeoutTask == nil,
               record.cleanupTimeoutIdentity == nil,
               record.wireDrainDeadline == nil,
@@ -5553,6 +5494,22 @@ actor SMBSession {
             false
         default:
             true
+        }
+    }
+
+    /// Starts the ledger attempt of a request that retires `cleanupKey`, before the request is registered or queued. A
+    /// FileId with an unresolved attempt is refused, and reaching `maxCleanupAttempts` closes the transport.
+    private func beginCleanupAttempt(_ cleanupKey: SMBFileIdLedgerKey, owner: SMBRequestIdentity, command: UInt16) async throws {
+        guard retirementLedger.cleanupLedger[cleanupKey] == nil else {
+            throw SMBCodecError.invalidValue("SMB FileId already has an unresolved CLOSE attempt")
+        }
+        guard retirementLedger.cleanupAttemptCount < Self.maxCleanupAttempts else {
+            closeTransportAtCleanupLedgerLimit()
+            throw SMBTransportError.connectionClosed
+        }
+        transitionCleanupLedger(cleanupKey, owner: owner, .beginAttempt)
+        if command == SMB2Commands.close {
+            await beginFileCleanupIntent(cleanupKey, owner: owner)
         }
     }
 
@@ -8322,12 +8279,6 @@ actor SMBSession {
         let balance = await creditWindow.balance
         let cap = min(SMB2Credit.payloadCapacity(credits: max(1, balance)), UInt64(UInt32.max))
         return min(requested, UInt32(cap))
-    }
-
-    nonisolated func joinSMBPath(_ parent: String, _ child: String) -> String {
-        let trimmedParent = SMBPathSeparator.trimmingBoundarySeparators(parent, kind: .smb)
-        if trimmedParent.isEmpty { return child }
-        return "\(trimmedParent)\\\(child)"
     }
 
     private func debugDump(_ label: String, _ bytes: [UInt8]) {

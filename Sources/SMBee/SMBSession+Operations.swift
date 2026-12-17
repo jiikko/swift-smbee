@@ -169,6 +169,38 @@ extension SMBSession {
         return SMBOpenedHandle(fileId: opened.fileId, stat: opened.stat)
     }
 
+    /// The delete that the one-shot and the session entries both run.
+    func delete(
+        treeId: UInt32,
+        path: String,
+        directory: Bool,
+        recursive: Bool,
+        continueOnError: Bool,
+        dryRun: Bool,
+        onAction: (@Sendable (SMBRecursiveAction) -> Void)?
+    ) async throws {
+        if recursive {
+            try await deleteRecursively(
+                treeId: treeId,
+                path: path,
+                directory: directory,
+                continueOnError: continueOnError,
+                dryRun: dryRun,
+                onAction: onAction
+            )
+            return
+        }
+        if dryRun {
+            if let onAction {
+                await invokeSyncUserCallback(label: "recursive.onAction") {
+                    onAction(SMBRecursiveAction(kind: .delete, path: path, relativePath: ""))
+                }
+            }
+            return
+        }
+        try await deleteNonRecursive(treeId: treeId, path: path, directory: directory)
+    }
+
     func deleteNonRecursive(treeId: UInt32, path: String, directory: Bool) async throws {
         do {
             try await deleteOnClose(treeId: treeId, path: path, directory: directory)
@@ -511,9 +543,9 @@ extension SMBSession {
             ) { entry in
                 try Task.checkCancellation()
                 try SMBPath.validateDirectoryEntryName(entry.name)
-                let sourceChild = self.joinSMBPath(fromPath, entry.name)
-                let destinationChild = self.joinSMBPath(toPath, entry.name)
-                let relativeChild = self.joinSMBPath(relativePath, entry.name)
+                let sourceChild = SMBPathSeparator.joiningSMBChild(entry.name, to: fromPath)
+                let destinationChild = SMBPathSeparator.joiningSMBChild(entry.name, to: toPath)
+                let relativeChild = SMBPathSeparator.joiningSMBChild(entry.name, to: relativePath)
                 if recursiveEntryIsExcluded(name: entry.name, relativePath: relativeChild, exclude: exclude) {
                     return
                 }
@@ -615,11 +647,11 @@ extension SMBSession {
                 ) { entry in
                     try Task.checkCancellation()
                     try SMBPath.validateDirectoryEntryName(entry.name)
-                    let childPath = self.joinSMBPath(path, entry.name)
+                    let childPath = SMBPathSeparator.joiningSMBChild(entry.name, to: path)
                     if entry.isReparsePoint {
                         do {
                             if dryRun {
-                                await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .delete, path: childPath, relativePath: self.joinSMBPath(relativePath, entry.name)))
+                                await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .delete, path: childPath, relativePath: SMBPathSeparator.joiningSMBChild(entry.name, to: relativePath)))
                             } else {
                                 try await withOpenedHandle(
                                     on: self,
@@ -627,7 +659,7 @@ extension SMBSession {
                                     request: .deleteReparsePoint(path: childPath, directory: entry.isDirectory),
                                     closing: .reportingFailure
                                 ) { _ in }
-                                await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .delete, path: childPath, relativePath: self.joinSMBPath(relativePath, entry.name)))
+                                await self.invokeSyncUserCallback(label: "recursive.onAction", callback: onAction, with: SMBRecursiveAction(kind: .delete, path: childPath, relativePath: SMBPathSeparator.joiningSMBChild(entry.name, to: relativePath)))
                             }
                         } catch {
                             try collector.recordItemFailure(error, path: childPath, continueOnError: continueOnError)
@@ -643,7 +675,7 @@ extension SMBSession {
                             dryRun: dryRun,
                             onAction: onAction,
                             depth: depth + 1,
-                            relativePath: self.joinSMBPath(relativePath, entry.name),
+                            relativePath: SMBPathSeparator.joiningSMBChild(entry.name, to: relativePath),
                             failures: collector
                         )
                     } catch {

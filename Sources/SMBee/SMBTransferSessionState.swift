@@ -303,6 +303,28 @@ final class SMBSessionActiveRequestRecord {
     var admissionRefusal: SMBTransferAdmissionRefusal?
     var transferOwner: SMBTransferRequestOwner?
 
+    /// The request still holds a queued item, an unselected control, the original send or a selected cancel, so its record
+    /// is not reclaimed and its tree is not released yet.
+    var ownsSendWork: Bool {
+        queuedRequestOwned || unselectedControlOwned || originalSendOwned || selectedCancelOwned
+    }
+
+    /// The request of a tree still has work the tree's cleanup waits for: it has not been sent, it was never submitted but
+    /// its credit is unsettled or it owns send work, or it was sent and credit grants are still to be acknowledged.
+    var holdsTreeWork: Bool {
+        switch send {
+        case .notStarted:
+            return true
+        case .neverSubmitted:
+            let creditSettled = credit == .refunded || credit == .discardedOnTerminal
+            return !creditSettled || ownsSendWork
+        case .committed, .fullySent:
+            return outstandingCreditGrantAcknowledgements > 0
+        case .failed:
+            return false
+        }
+    }
+
     init(
         identity: SMBRequestIdentity,
         command: UInt16,

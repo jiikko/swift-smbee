@@ -98,6 +98,14 @@ enum SMBPathSeparator {
         return isSeparator(last, kind: kind)
     }
 
+    /// The SMB path of `child` inside `parent`: `parent` without its boundary separators, a backslash and `child`, or `child`
+    /// alone when `parent` is the share root. `child` is one name from a directory listing and is not checked here.
+    static func joiningSMBChild(_ child: String, to parent: String) -> String {
+        let trimmedParent = trimmingBoundarySeparators(parent, kind: .smb)
+        if trimmedParent.isEmpty { return child }
+        return "\(trimmedParent)\\\(child)"
+    }
+
     static func replacingSeparators(_ value: String, kind: Kind, with replacement: String) -> String {
         var result = String.UnicodeScalarView()
         for scalar in value.unicodeScalars {

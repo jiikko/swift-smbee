@@ -96,29 +96,16 @@ public enum SMBURLParser {
     }
 
     public static func parseServerURL(_ value: String) throws -> ServerURL {
-        guard let components = URLComponents(string: value), components.scheme == "smb", let host = components.host else {
-            throw SMBCodecError.invalidValue("expected smb://[user@]host[:port]")
-        }
-        let port = components.port ?? 445
-        guard (1...65535).contains(port) else {
-            throw SMBCodecError.invalidValue("invalid port")
-        }
+        let (components, host, port) = try serverComponents(value, usage: "smb://[user@]host[:port]")
         guard components.percentEncodedPath.isEmpty || components.percentEncodedPath == "/" else {
             throw SMBCodecError.invalidValue("SMB server URL must not include a share/path")
         }
-        let username = try components.percentEncodedUser.map(decodeSMBURLUserInfo)
-        let password = try components.percentEncodedPassword.map(decodeSMBURLUserInfo)
-        return ServerURL(username: username, password: password, host: host, port: UInt16(port))
+        let (username, password) = try userInfo(components)
+        return ServerURL(username: username, password: password, host: host, port: port)
     }
 
     public static func parseReadURL(_ value: String) throws -> ReadURL {
-        guard let components = URLComponents(string: value), components.scheme == "smb", let host = components.host else {
-            throw SMBCodecError.invalidValue("expected smb://[user@]host[:port]/share[/path]")
-        }
-        let port = components.port ?? 445
-        guard (1...65535).contains(port) else {
-            throw SMBCodecError.invalidValue("invalid port")
-        }
+        let (components, host, port) = try serverComponents(value, usage: "smb://[user@]host[:port]/share[/path]")
         // Leading and trailing slashes are dropped (`smb://host/share/dir/`), but an empty component inside the path
         // (`a//b`) is refused, as `SMBPath.normalize` refuses it for the library's paths.
         let trimmedPath = SMBPathSeparator.trimmingBoundarySeparators(components.percentEncodedPath, kind: .slash)
@@ -133,9 +120,27 @@ public enum SMBURLParser {
         let normalizedShare = try SMBShareName(share).rawValue
         let path = parts.dropFirst().joined(separator: "\\")
         let normalizedPath = try SMBPath.normalize(path)
-        let username = try components.percentEncodedUser.map(decodeSMBURLUserInfo)
-        let password = try components.percentEncodedPassword.map(decodeSMBURLUserInfo)
-        return ReadURL(username: username, password: password, host: host, port: UInt16(port), share: normalizedShare, path: normalizedPath)
+        let (username, password) = try userInfo(components)
+        return ReadURL(username: username, password: password, host: host, port: port, share: normalizedShare, path: normalizedPath)
+    }
+
+    /// The `smb` URL's components, host and port (445 when the URL names none). `usage` is the form the error shows.
+    private static func serverComponents(_ value: String, usage: String) throws -> (URLComponents, String, UInt16) {
+        guard let components = URLComponents(string: value), components.scheme == "smb", let host = components.host else {
+            throw SMBCodecError.invalidValue("expected \(usage)")
+        }
+        let port = components.port ?? 445
+        guard (1...65535).contains(port) else {
+            throw SMBCodecError.invalidValue("invalid port")
+        }
+        return (components, host, UInt16(port))
+    }
+
+    private static func userInfo(_ components: URLComponents) throws -> (username: String?, password: String?) {
+        (
+            try components.percentEncodedUser.map(decodeSMBURLUserInfo),
+            try components.percentEncodedPassword.map(decodeSMBURLUserInfo)
+        )
     }
 
     private static func decodeSMBURLPathComponent(_ value: String) throws -> String {

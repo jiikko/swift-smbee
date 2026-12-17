@@ -120,3 +120,10 @@ unused_import の 2 組は 31 ファイルずつ通り、unused_declaration は�
 - 手元の確かめ (写し・製品の target だけ・3 枠): 8 組を 3 枠で 1 回ずつ取り、unused_import の 7 組は 0 違反で全部のファイルを解析し、
   違反のある unused_declaration だけを失敗に数えて rc=1。自己テスト 38 件 (`SMBEE_LINT_ANALYZE_JOBS` の 0・abc・1000・全角の 3 を断る検査を含む)
 - [ ] CI の run で job の所要と組ごとの所要を読み、見込みと比べる
+- 反証レビュー (opus の read-only 1 体、commit「ci: analyzer の組を細かく分け…」): 偽の緑になる経路は無かった (組は mkdir で 1 枠だけが取る /
+  回らなかった組は rc のファイルが無く失敗に数える / 枠が途中で死んでも残りの組は他の枠が取る / scratch は組を取る前に消す / 出力は組ごとのファイル /
+  bash 3.2 の `set -u` で空の配列も通る)。採った P3: `SMBEE_LINT_ANALYZE_JOBS=08` が検査を通り、`for (( ))` が 8 進として読んで build の後に落ちた
+  → 10 進に直し、自己テストに `00` を足した / 自己テストは呼び出し元の `SMBEE_LINT_ANALYZE_JOBS` を外す。
+  受け入れた P3: 組を取る仕組み (mkdir の印) を壊す変異 (`|| continue` → `|| true`) は、同じ組を 2 枠が同じ出力へ回しても緑になりうるが、
+  自己テストは build をしないので検査できない (CI の所要と組ごとの行で見る) / 手元の Mac では枠が CPU の数 (最大 8) になり、メモリは最大で約 6 GB /
+  `make lint-analyze` を 2 本同時に回すと scratch を消し合う (前からある形。失敗に数えられ、緑にはならない)

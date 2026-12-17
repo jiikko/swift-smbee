@@ -11,7 +11,7 @@
 # `--shard K/N` は analyze するファイルを大きさの順に N 組へ配った K 組目に絞る。N は analyzer-rules --shards の値と
 # 同じでなければ拒否する (ファイルをまたいで判定する規則を分けると、偽の違反と偽の緑が出る)。
 # `--list-files` は build も analyze もせず、analyze するファイルを 1 行に 1 つ出して終える (自己テスト用)。
-# `--list-units` は引数なしの run が同時に起こす組と、組ごとのファイルを「規則 K/N パス」で 1 行に 1 つ出して終える (自己テスト用)。
+# `--list-units` は引数なしの run が枠で回す組と、組ごとのファイルを「規則 K/N パス」で 1 行に 1 つ出して終える (自己テスト用)。
 #
 # 使い捨ての scratch path でクリーン build するのは、増分 build の verbose ログには
 # 再コンパイルされた module の swiftc 引数しか出ないため。引数の無いファイルは analyze が
@@ -174,6 +174,8 @@ if [ "${#jobs}" -gt 3 ] || [ "$jobs" -lt 1 ]; then
   echo "lint-analyze: SMBEE_LINT_ANALYZE_JOBS must be between 1 and 999 (got $jobs)" >&2
   exit 2
 fi
+# 先頭の 0 を落とす (`08` を for (( )) が 8 進として読み、build の後に落ちる)。
+jobs=$((10#$jobs))
 scratch="${SMBEE_LINT_ANALYZE_SCRATCH:-./tmp/lint-analyze}"
 if [ "$list_only" -eq 0 ]; then
   rm -rf "$scratch"

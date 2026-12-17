@@ -5,6 +5,8 @@
 # ファイルと一致し、重ならないこと / 分けてはいけない規則・範囲の外の組・数字でない組を断ること。
 set -euo pipefail
 unset CDPATH
+# 呼び出し元の枠の数は、--list-units の値の検査に当たって全部の検査を落とすので外す。
+unset SMBEE_LINT_ANALYZE_JOBS
 cd "$(dirname "$0")/../.."
 
 failures=0
@@ -57,7 +59,7 @@ while IFS= read -r rule; do
   check "$rule: shards cover every file once" "$(printf '%s' "$union" | LC_ALL=C sort)" "$all"
 done < <(bin/ci/analyzer-rules)
 
-# 引数なしの run が同時に起こす組 (lint-analyze --list-units は、その run と同じループで組とファイルを決める): 組の一覧は
+# 引数なしの run が枠で回す組 (lint-analyze --list-units は、その run と同じループで組とファイルを決める): 組の一覧は
 # analyzer-rules --units と同じで、規則ごとに組のファイルを合わせると全部のファイルと一致し、重ならない (issue 278)。
 units=$(bin/ci/lint-analyze --list-units)
 check "the run's units are analyzer-rules --units" \
@@ -67,7 +69,7 @@ while IFS= read -r rule; do
     "$(printf '%s\n' "$units" | awk -v r="$rule" '$1 == r { print $3 }' | LC_ALL=C sort)" "$all"
 done < <(bin/ci/analyzer-rules)
 rejects "--list-units with --only-rule" --only-rule unused_import --list-units
-for bad in 0 abc 1000 "３"; do
+for bad in 0 00 abc 1000 "３"; do
   rc=0
   SMBEE_LINT_ANALYZE_JOBS="$bad" bin/ci/lint-analyze --list-units > /dev/null 2>&1 || rc=$?
   check "SMBEE_LINT_ANALYZE_JOBS=$bad is refused before the build" "$rc" "2"

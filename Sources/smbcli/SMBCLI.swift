@@ -1735,7 +1735,7 @@ struct SMBCLIVerificationFailure: Error, CustomStringConvertible {
 /// under that flag. An error that is not a verification failure (the connection, a local file that cannot be opened) still
 /// ends the command at once.
 func verifyEach<Item>(
-    _ items: [Item],
+    _ items: some Sequence<Item>,
     continueOnError: Bool,
     _ check: (Item) async throws -> Void
 ) async throws {
@@ -1953,7 +1953,7 @@ private func verifyRecursiveDownloads(
     localDirectory: URL,
     transport: TransportOptions
 ) async throws {
-    let downloads = actions.filter { $0.kind == .download }
+    let downloads = actions.lazy.filter { $0.kind == .download }
     guard !downloads.isEmpty else { return }
     try await withRemoteVerifySession(endpoint: endpoint, credential: credential, transport: transport) { reader in
         try await verifyEach(downloads, continueOnError: continueOnError) { action in
@@ -1972,7 +1972,7 @@ func verifyRecursiveUploads(
     localDirectory: URL,
     transport: TransportOptions
 ) async throws {
-    let uploads = actions.filter { $0.kind == .upload }
+    let uploads = actions.lazy.filter { $0.kind == .upload }
     guard !uploads.isEmpty else { return }
     try await withRemoteVerifySession(endpoint: endpoint, credential: credential, transport: transport) { reader in
         try await verifyEach(uploads, continueOnError: continueOnError) { action in
@@ -2022,7 +2022,7 @@ func verifyRecursiveCopies(
     credential: SMBCredential,
     transport: TransportOptions
 ) async throws {
-    let copies = actions.filter { $0.kind == .copy }
+    let copies = actions.lazy.filter { $0.kind == .copy }
     guard !copies.isEmpty else { return }
     try await withRemoteVerifySession(endpoint: source, credential: credential, transport: transport) { reader in
         try await verifyEach(copies, continueOnError: continueOnError) { action in

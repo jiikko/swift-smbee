@@ -345,6 +345,72 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
 
     // MARK: - --verify reads every file on one session (issue 203)
 
+    /// The transfer itself succeeds, but independent readback reports a different size. Not calling verification,
+    /// checking a directory instead, or verifying the wrong remote path must not pass this test (issue 283).
+    func testRecursiveCommandsActuallyReadBackTheTransferredFile() async throws {
+        try requireURLCredential()
+        let local = try makeLocalDirectory()
+        defer { try? FileManager.default.removeItem(at: local) }
+        let source = local.appendingPathComponent("source")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        try Data("hello".utf8).write(to: source.appendingPathComponent("a.txt"))
+        let create = SMB2Commands.create
+        let close = SMB2Commands.close
+        let flush = SMB2Commands.flush
+        let cases: [(transfer: [UInt16], verification: [UInt16], names: [String], command: () async throws -> Void)] = [
+            ([create, Self.oneEmptyEntry, Self.endOfDirectory, close, create, close],
+             [Self.createFiveBytes, close], ["src\\a.txt"], {
+                 try await Get.parse([self.share + "/src", local.appendingPathComponent("out").path, "-r", "--verify", "size"]).run()
+             }),
+            ([create, close, create, SMB2Commands.write, flush, close],
+             [create, close], ["dst\\a.txt"], {
+                 try await Put.parse([source.path, self.share + "/dst", "-r", "--verify", "size"]).run()
+             }),
+            ([create, create, close, Self.oneEmptyEntry, create, create, flush, close, close, Self.endOfDirectory, close],
+             [create, close, Self.createFiveBytes, close], ["src\\a.txt", "dst\\a.txt"], {
+                 try await Copy.parse([self.share + "/src", self.share + "/dst", "-r", "--verify", "size"]).run()
+             })
+        ]
+        // Each command gets a transfer connection and one independent readback session.
+        for test in cases {
+            let verification = try scriptedTransport(test.verification)
+            let factory = TransportFactorySequence([try scriptedTransport(test.transfer), verification]) {
+                SMBValidateNegotiateScriptTransport(inbound: [])
+            }
+            SMBTransportTestOverride.factory = factory.make
+            defer { SMBTransportTestOverride.factory = nil }
+            do {
+                try await test.command()
+                XCTFail("a readback mismatch must fail: \(test.names)")
+            } catch let failure as SMBCLIVerificationFailure {
+                XCTAssertTrue(failure.reason.contains("size verification failed"), "\(failure)")
+            }
+            XCTAssertEqual(factory.makeCount, 2)
+            XCTAssertEqual(try unframed(verification.outbound)
+                .filter { try SMB2Header.decode($0).command == create }
+                .map { try createRequestName($0) }, test.names)
+        }
+    }
+
+    func testRecursiveReadbackWithNoMatchingActionsDoesNotConnect() async throws {
+        let endpoint = try SMBURLParser.parseReadURL("smb://server/share/src")
+        let options = try TransportOptions.parse([])
+        let factory = TransportFactorySequence([]) { SMBValidateNegotiateScriptTransport(inbound: []) }
+        SMBTransportTestOverride.factory = factory.make
+        defer { SMBTransportTestOverride.factory = nil }
+        for actions in [[], [SMBRecursiveAction(kind: .download, path: "other")]] {
+            try await verifyRecursiveUploads(
+                mode: .size, continueOnError: false, actions: actions, endpoint: endpoint, credential: .anonymous,
+                localDirectory: FileManager.default.temporaryDirectory, transport: options
+            )
+            try await verifyRecursiveCopies(
+                mode: .hash, continueOnError: false, actions: actions, source: endpoint, destination: endpoint,
+                credential: .anonymous, transport: options
+            )
+        }
+        XCTAssertEqual(factory.makeCount, 0)
+    }
+
     func testRecursiveVerifyReadsEveryFileOnOneConnection() async throws {
         try requireURLCredential()
         let local = try makeLocalDirectory()
@@ -360,7 +426,12 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
             try await verifyRecursiveUploads(
                 mode: .size,
                 continueOnError: false,
-                actions: [SMBRecursiveAction(kind: .upload, path: "dir\\a.txt", relativePath: "a.txt"), SMBRecursiveAction(kind: .upload, path: "dir\\b.txt", relativePath: "b.txt")],
+                actions: [
+                    SMBRecursiveAction(kind: .copy, path: "other"), // must not be opened or validated
+                    SMBRecursiveAction(kind: .upload, path: "dir\\a.txt", relativePath: "a.txt"),
+                    SMBRecursiveAction(kind: .skip, path: "skipped"),
+                    SMBRecursiveAction(kind: .upload, path: "dir\\b.txt", relativePath: "b.txt")
+                ],
                 endpoint: endpoint,
                 credential: credential,
                 localDirectory: local,
@@ -433,6 +504,8 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
     private static let createDirectory: UInt16 = 0xFFF4
     /// The CREATE of a stat of a 5-byte file.
     private static let createFiveBytes: UInt16 = 0xFFF5
+    private static let oneEmptyEntry: UInt16 = 0xFFF6
+    private static let endOfDirectory: UInt16 = 0xFFF7
 
     /// The commands the client sent after the tree connect, without the validate-negotiate IOCTL and the teardown.
     private func commands(_ transport: SMBValidateNegotiateScriptTransport) throws -> [UInt16] {
@@ -490,6 +563,12 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
         for (index, command) in (commands + (teardown ? [SMB2Commands.treeDisconnect, SMB2Commands.logoff] : [])).enumerated() {
             let messageId = UInt64(4 + index)
             switch command {
+            case Self.oneEmptyEntry:
+                responses.append(try smb2QueryDirectoryResponse(entries: [
+                    SMBTestWire.makeDirectoryEntry(name: "a.txt", isDirectory: false, fileSize: 0, nextOffset: 0)
+                ], messageId: messageId, treeId: treeId))
+            case Self.endOfDirectory:
+                responses.append(try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: messageId, treeId: treeId))
             case Self.createNotFound, Self.createCollision, Self.createAccessDenied:
                 let status = [
                     Self.createNotFound: SMB2Status.objectNameNotFound,

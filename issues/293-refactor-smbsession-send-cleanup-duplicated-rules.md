@@ -41,6 +41,13 @@
   - 再現: admission を通った後 (列に並んだ後か MID を取った後) に `close()` で隔離を始め、その後で task を取り消すか transport を落とす。credit の待ちの間に隔離を始める形では、
     隔離が待ちを正しく `treeUnavailable` で止めるので、問題は示せない
 
+## 進捗
+
+- [x] F: commit「refactor: request の identity を作って尽きたら投げる手順を 1 つの関数に寄せる (issue 293)」。`requireRequestIdentity(generation:)` と
+  `requestSequenceExhausted` を足し、throw する 8 か所と転送の 2 か所がそれを使う。尽きたときに黙って返す 2 か所 (`makeRequestIdentity` を
+  `?`/`return` で受ける) は残した。header の decode・generation のガード・cancellation handler の揃え方は G の残りと一緒に見る
+- [ ] A・B・C・D・E・G・H・I
+
 ## 288 の中で直したもの
 
 - 所有フラグ 4 つの判定と、send の状態から tree の仕事を持ち続けるかの判定を、record の計算プロパティ `ownsSendWork` / `holdsTreeWork` に寄せた (commit「refactor: 入口と SMBSession に写した規則を 1 か所に寄せる (issue 288)」)

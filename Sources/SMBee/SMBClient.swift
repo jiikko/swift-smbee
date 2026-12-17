@@ -1262,9 +1262,7 @@ actor SMBSession {
             throw wireFailure ?? SMBTransportError.connectionClosed
         }
         let treeIdentity = try validateTransferFileAdmission(command: SMB2Commands.read, treeId: treeId, fileId: fileId)
-        guard let requestIdentity = makeRequestIdentity(generation: generation) else {
-            throw SMBCodecError.invalidValue("SMB request sequence exhausted")
-        }
+        let requestIdentity = try requireRequestIdentity(generation: generation)
         let maximumLength = UInt32(min(UInt64(negotiatedReadChunkSize()), length))
         let reservation = try await reserveVariableCredit(
             maximumPayloadLength: maximumLength,
@@ -1433,9 +1431,7 @@ actor SMBSession {
             }
             let treeIdentity = try validateTransferFileAdmission(command: SMB2Commands.write, treeId: treeId, fileId: fileId)
             let maximumLength = range.count
-            guard let requestIdentity = makeRequestIdentity(generation: generation) else {
-                throw SMBCodecError.invalidValue("SMB request sequence exhausted")
-            }
+            let requestIdentity = try requireRequestIdentity(generation: generation)
             let reservation = try await reserveVariableCredit(
                 maximumPayloadLength: UInt32(maximumLength),
                 command: SMB2Commands.write,
@@ -2603,9 +2599,7 @@ actor SMBSession {
         responseProtectionPolicy: SMBResponseProtectionPolicy = .sessionDefault,
         onRegistered: @Sendable () -> Void = {}
     ) async throws {
-        guard let identity = makeRequestIdentity(generation: Self.initialWireGeneration) else {
-            throw SMBCodecError.invalidValue("SMB request sequence exhausted")
-        }
+        let identity = try requireRequestIdentity(generation: Self.initialWireGeneration)
         _ = try await withCheckedThrowingContinuation { continuation in
             storePendingResponse(messageId: messageId, pending: SMBPendingResponse(
                 requestIdentity: identity,
@@ -2824,9 +2818,7 @@ actor SMBSession {
     ) async throws {
         let treeIdentity = ensureTreeIdentity(treeId: treeId) ?? registerTreeIdentity(treeId: treeId)
         let fileKey = SMBFileIdLedgerKey(bytes: fileId, treeIdentity: treeIdentity)
-        guard let requestIdentity = makeRequestIdentity(generation: Self.initialWireGeneration) else {
-            throw SMBCodecError.invalidValue("SMB request sequence exhausted")
-        }
+        let requestIdentity = try requireRequestIdentity(generation: Self.initialWireGeneration)
         let deadlines = SMBCleanupDeadlines(
             intentAt: sessionTime.now(),
             softBudget: cleanupTimeout,
@@ -3370,9 +3362,7 @@ actor SMBSession {
         if let suppliedIdentity {
             requestIdentity = suppliedIdentity
         } else {
-            guard let identity = makeRequestIdentity(generation: generation) else {
-                throw SMBCodecError.invalidValue("SMB request sequence exhausted")
-            }
+            let identity = try requireRequestIdentity(generation: generation)
             requestIdentity = identity
         }
         let cleanupDeadlines: SMBCleanupDeadlines?
@@ -3441,9 +3431,7 @@ actor SMBSession {
         guard let generation = readerLifecycle.activeGeneration else {
             throw wireFailure ?? SMBTransportError.connectionClosed
         }
-        guard let requestIdentity = makeRequestIdentity(generation: generation) else {
-            throw SMBCodecError.invalidValue("SMB request sequence exhausted")
-        }
+        let requestIdentity = try requireRequestIdentity(generation: generation)
         let frame = try await withTaskCancellationHandler {
             try await demuxedWireTransaction(
                 packet: packet,
@@ -3481,9 +3469,7 @@ actor SMBSession {
         guard let generation = readerLifecycle.activeGeneration else {
             throw wireFailure ?? SMBTransportError.connectionClosed
         }
-        guard let requestIdentity = makeRequestIdentity(generation: generation) else {
-            throw SMBCodecError.invalidValue("SMB request sequence exhausted")
-        }
+        let requestIdentity = try requireRequestIdentity(generation: generation)
         let response: SMBReceivedFrame
         do {
             response = try await longPollDemuxedWireTransaction(
@@ -3609,9 +3595,7 @@ actor SMBSession {
         if let suppliedIdentity {
             requestIdentity = suppliedIdentity
         } else {
-            guard let identity = makeRequestIdentity(generation: generation) else {
-                throw SMBCodecError.invalidValue("SMB request sequence exhausted")
-            }
+            let identity = try requireRequestIdentity(generation: generation)
             requestIdentity = identity
         }
         let treeOperation = Self.treeOperationName(responseLabel: responseLabel)
@@ -4961,6 +4945,15 @@ actor SMBSession {
         for byteIndex in 0..<MemoryLayout<UInt64>.size {
             packet[24 + byteIndex] = UInt8(truncatingIfNeeded: messageId >> (byteIndex * 8))
         }
+    }
+
+    private func requireRequestIdentity(generation: UInt64) throws -> SMBRequestIdentity {
+        guard let identity = makeRequestIdentity(generation: generation) else { throw Self.requestSequenceExhausted }
+        return identity
+    }
+
+    private static var requestSequenceExhausted: SMBCodecError {
+        .invalidValue("SMB request sequence exhausted")
     }
 
     private func makeRequestIdentity(generation: UInt64) -> SMBRequestIdentity? {
@@ -9368,7 +9361,7 @@ extension SMBSession {
                 }
                 let supplierPreparation = sourceBuffer == nil && sourceNeedsCreditHint
                 guard let preparationIdentity = makeRequestIdentity(generation: state.generation) else {
-                    let error = SMBCodecError.invalidValue("SMB request sequence exhausted")
+                    let error = Self.requestSequenceExhausted
                     stopWriteTransfer(
                         state,
                         for: .offsetFailure(offset: state.window.requestFrontier, error: error),
@@ -9942,7 +9935,7 @@ extension SMBSession {
             UInt64(min(negotiatedReadChunkSize(), Int(SMBTransferWindow.maximumSlotLength)))
         ))
         guard let preparationIdentity = makeRequestIdentity(generation: state.generation) else {
-            let error = SMBCodecError.invalidValue("SMB request sequence exhausted")
+            let error = Self.requestSequenceExhausted
             stopReadTransfer(
                 state,
                 for: .offsetFailure(offset: requestFrontier, error: error),

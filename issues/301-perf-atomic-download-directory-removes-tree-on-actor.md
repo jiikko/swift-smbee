@@ -50,3 +50,15 @@
 
 - [ ] 282 と一緒に順序を決める
 - [ ] 再現テストを書き、直して変異で red を確かめる
+
+## 進捗
+
+- 方針の反証 (opus, 2026-12-18): 「282・290 の順序が決まるまで止める」は誤り。282 (「配置に入った後の移動・置換は中断／ロールバックしない」) と 290 は済んでいて、
+  残る決定は無い。`SMBLocalFileIO.run` は取り消しを見ない continuation なので、「取り消しを確かめてから配置し、巻き戻さない」順序はそのまま保てる。
+- [x] commit「fix: atomic の downloadDirectory の木の差し替えと staging の削除を session の actor の外で回す (issue 301)」。
+  `SMBClientSession.downloadDirectory` の `smbInstallDownloadedItem` と失敗時の `cleanup.remove(stagingDirectory)` を `SMBLocalFileIO.run` で回す。
+  削除は投げないので、`SMBLocalFileIO.run` に投げない overload を足した (`unused_try_optional` が捨てる `try?` を止める)。
+  差し替えの中で読む差し込み口は無い (`SMBLocalCleanup` は `removeLocalItem` を作るときに取る) ので、task-local の差し込み口は queue に移っても効く。
+- テスト `SMBSessionDirectoryTransferTests.testRemovingAFailedAtomicStagingTreeLeavesTheSessionFreeForOtherCalls`: 根の CREATE を拒ませて失敗させ、
+  staging の削除を semaphore で止め、その間に同じ session の `wireSessionForTesting()` を呼ぶ。直す前は 5 秒の待ちが切れて red。
+- 残したもの (直さない): ファイルごとの確定の rename と一時ファイルの削除は 1 回が小さいので actor の上のまま。

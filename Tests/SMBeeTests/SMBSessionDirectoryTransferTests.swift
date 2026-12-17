@@ -44,6 +44,49 @@ final class SMBSessionDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
         await session.close()
     }
 
+    func testRemovingAFailedAtomicStagingTreeLeavesTheSessionFreeForOtherCalls() async throws {
+        let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses(credential: .anonymous) + [
+            smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.create, messageId: 4, treeId: Self.treeId),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 5, treeId: Self.treeId),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 6, treeId: 0)
+        ]), credential: .anonymous)
+        let session = try await SMBClient.connect(host: "server", share: "share", credential: .anonymous, makeTransport: { transport })
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let removalEntered = SMBContinuationCountBarrier()
+        let releaseRemoval = DispatchSemaphore(value: 0)
+        // Releases a removal still held when the assertion below has failed, so the download can end.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 20) { releaseRemoval.signal() }
+        let heldRemoval: @Sendable (URL) throws -> Void = { url in
+            removalEntered.signal()
+            releaseRemoval.wait()
+            try FileManager.default.removeItem(at: url)
+        }
+        let download = Task {
+            try await SMBDownloadTestSeams.$removeLocalItem.withValue(heldRemoval) {
+                try await session.downloadDirectory(path: "remote", localDirectory: root.appendingPathComponent("downloaded"), atomic: true)
+            }
+        }
+        try await awaitWithTimeout(seconds: 10, "the failed download removes its staging tree") {
+            try await removalEntered.waitForCount(1)
+        }
+
+        do {
+            _ = try await awaitWithTimeout(seconds: 5, "another call on the session while the staging tree is removed") {
+                await session.wireSessionForTesting()
+            }
+        } catch {
+            XCTFail("the session's actor was held by the removal of the staging tree: \(error)")
+        }
+        releaseRemoval.signal()
+        do {
+            try await download.value
+            XCTFail("expected the denied CREATE to fail the download")
+        } catch SMBError.accessDenied {
+        }
+        await session.close()
+    }
+
     func testUploadDirectoryRunsOnTheCallersSession() async throws {
         let localDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: localDirectory, withIntermediateDirectories: true)

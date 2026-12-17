@@ -100,6 +100,14 @@ enum SMBLocalFileIO {
             }
         }
     }
+
+    static func run<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume(returning: body())
+            }
+        }
+    }
 }
 
 /// Compares the bytes already on the server with the local file from its start, chunk by chunk in offset order, before an

@@ -1538,19 +1538,23 @@ public actor SMBClientSession {
             try failures.throwIfNeeded()
             if let stagingDirectory {
                 // The final action callback can cancel after the last traversal check.
-                // Once installation starts, let it complete without rolling it back.
+                // Once installation starts, let it complete without rolling it back: the local I/O run does not
+                // observe cancellation. Replacing a tree removes the old one, which can take seconds, so it runs off
+                // this actor and leaves the session free for other calls (issue 301).
                 try Task.checkCancellation()
-                try smbInstallDownloadedItem(
-                    stagingDirectory,
-                    at: targetDirectory,
-                    overwrite: overwrite,
-                    fileManager: FileManager.default,
-                    cleanup: cleanup
-                )
+                try await SMBLocalFileIO.run {
+                    try smbInstallDownloadedItem(
+                        stagingDirectory,
+                        at: targetDirectory,
+                        overwrite: overwrite,
+                        fileManager: FileManager.default,
+                        cleanup: cleanup
+                    )
+                }
             }
         } catch {
             if let stagingDirectory {
-                cleanup.remove(stagingDirectory)
+                await SMBLocalFileIO.run { cleanup.remove(stagingDirectory) }
             }
             throw error
         }

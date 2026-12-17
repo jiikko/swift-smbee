@@ -21,6 +21,9 @@ SMBEE_E2E_SKIP_CLI_SMOKE="${SMBEE_E2E_SKIP_CLI_SMOKE:-0}"
 # 1 skips the check that the profile's named tests ran (test/e2e/required-tests/). For a hand-run narrowed with
 # SMBEE_E2E_TEST_FILTER; bin/e2e/smoke-all always passes 0, so a value left in the shell cannot reach the marker (issue 198).
 SMBEE_E2E_SKIP_REQUIRED_TESTS="${SMBEE_E2E_SKIP_REQUIRED_TESTS:-0}"
+# The required-tests list of bin/e2e/client-steps.sh (empty: the profile's) and its CI switch, passed on to the client.
+SMBEE_E2E_REQUIRED_TESTS_LIST="${SMBEE_E2E_REQUIRED_TESTS_LIST:-}"
+SMBEE_E2E_REQUIRE_PROFILE_LIST="${SMBEE_E2E_REQUIRE_PROFILE_LIST:-0}"
 # Where the client steps (bin/e2e/client-steps.sh) run: host (swift on this Mac), or linux-container (the Linux swift
 # container of bin/linux-test, for a Mac without Xcode, which cannot build the test target). A host-built client cannot
 # reach an Apple container's IP (EHOSTUNREACH; issue 270), so linux-container reaches Samba on its container IP instead of
@@ -127,13 +130,14 @@ printf '\nSamba is ready.\n'
 
 export SMBEE_E2E_HOST SMBEE_E2E_PORT SMBEE_E2E_PROFILE SMBEE_E2E_USERNAME SMBEE_E2E_PASSWORD SMBEE_E2E_SHARE
 export SMBEE_E2E_TEST_FILTER SMBEE_E2E_SKIP_EXTRA_API_TESTS SMBEE_E2E_SKIP_REQUIRED_TESTS SMBEE_E2E_SKIP_CLI_SMOKE
+export SMBEE_E2E_REQUIRED_TESTS_LIST SMBEE_E2E_REQUIRE_PROFILE_LIST
 
 if [ "${SMBEE_E2E_CLIENT}" = linux-container ]; then
   XCTEST_LOG="/workspace/${XCTEST_LOG#"${REPO_ROOT}/"}" \
     "${REPO_ROOT}/bin/linux-test" run \
     -e SMBEE_E2E_HOST -e SMBEE_E2E_PORT -e SMBEE_E2E_PROFILE -e SMBEE_E2E_USERNAME -e SMBEE_E2E_PASSWORD \
     -e SMBEE_E2E_SHARE -e SMBEE_E2E_TEST_FILTER -e SMBEE_E2E_SKIP_EXTRA_API_TESTS -e SMBEE_E2E_SKIP_REQUIRED_TESTS \
-    -e SMBEE_E2E_SKIP_CLI_SMOKE -e XCTEST_LOG \
+    -e SMBEE_E2E_SKIP_CLI_SMOKE -e SMBEE_E2E_REQUIRED_TESTS_LIST -e SMBEE_E2E_REQUIRE_PROFILE_LIST -e XCTEST_LOG \
     -- bin/e2e/client-steps.sh
 else
   XCTEST_LOG="${XCTEST_LOG}" bin/e2e/client-steps.sh

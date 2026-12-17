@@ -242,9 +242,9 @@ EOF
 # The repository's own workflows must pass and must contain the tee steps this check is about.
 scenarios=$((scenarios + 1))
 (cd "${REPO_ROOT}" && "${CHECK}") > "${temporary}/repo.out"
-# At least 3 tee steps: the repository had 4 when issue 196 added this check, and the e2e-api job moved its own to bin/e2e/client-steps.sh.
+# At least 2 tee steps: the repository had 4 when issue 196 added this check; e2e-api and samba-compat moved theirs to bin/e2e/client-steps.sh.
 tee_count="$(sed -n 's/.* \([0-9][0-9]*\) steps pipe into tee$/\1/p' "${temporary}/repo.out")"
-[[ -n "${tee_count}" && "${tee_count}" -ge 3 ]] || { echo "FAILED repo: $(cat "${temporary}/repo.out")" >&2; exit 1; }
+[[ -n "${tee_count}" && "${tee_count}" -ge 2 ]] || { echo "FAILED repo: $(cat "${temporary}/repo.out")" >&2; exit 1; }
 echo "scenario: repository workflows ($(cat "${temporary}/repo.out"))"
 
 scenarios=$((scenarios + 1))

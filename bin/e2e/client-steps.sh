@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # The client half of bin/e2e/container-samba.sh: probe, the E2E suites of the profile, the required-tests check and the
 # smbcli smoke, against a Samba that is already up. container-samba.sh runs it on the host, or (SMBEE_E2E_CLIENT=linux-container)
-# inside the Linux swift container of bin/linux-test, so both clients go through the same steps (issue 270). The CI job
-# e2e-api (.github/workflows/e2e.yml) runs it too, inside the swift image, with SMBEE_E2E_REQUIRE_PROFILE_LIST=1 and the
-# smbcli smoke left to the job e2e-cli.
+# inside the Linux swift container of bin/linux-test, so both clients go through the same steps (issue 270). The CI jobs
+# e2e-api (.github/workflows/e2e.yml) and samba-compat (.github/workflows/samba-compat.yml) run it too, inside the swift
+# image, with SMBEE_E2E_REQUIRE_PROFILE_LIST=1 and without the smbcli smoke (e2e.yml runs it in the job e2e-cli; samba-compat
+# does not run it).
 #
 # Env (set by container-samba.sh): SMBEE_E2E_HOST / PORT / PROFILE / USERNAME / PASSWORD / SHARE, SMBEE_E2E_TEST_FILTER,
 # SMBEE_E2E_SKIP_EXTRA_API_TESTS, SMBEE_E2E_SKIP_REQUIRED_TESTS, SMBEE_E2E_SKIP_CLI_SMOKE, XCTEST_LOG (every `swift test`
 # appends here), and SMBEE_SWIFT_SCRATCH_PATH (a --scratch-path for every swift command; empty uses .build).
-# SMBEE_E2E_REQUIRE_PROFILE_LIST=1 (CI) fails a profile without test/e2e/required-tests/<profile>.txt instead of warning.
+# SMBEE_E2E_REQUIRED_TESTS_LIST names the list of required tests (test/e2e/required-tests/<profile>.txt when unset; samba-compat
+# runs a wider filter than e2e-api and passes its own). SMBEE_E2E_REQUIRE_PROFILE_LIST=1 (CI) fails a missing list instead of warning.
 unset CDPATH
 set -euo pipefail
 
@@ -72,7 +74,12 @@ if [ "${SMBEE_E2E_SKIP_REQUIRED_TESTS:-0}" = "1" ]; then
 else
   printf '\n== Required tests ran ==\n'
   required_lists=()
-  profile_list="test/e2e/required-tests/${SMBEE_E2E_PROFILE}.txt"
+  profile_list="${SMBEE_E2E_REQUIRED_TESTS_LIST:-test/e2e/required-tests/${SMBEE_E2E_PROFILE}.txt}"
+  if [ -n "${SMBEE_E2E_REQUIRED_TESTS_LIST:-}" ] && [ ! -f "${profile_list}" ]; then
+    # A list asked for by name and missing would otherwise check nothing at all on a local run.
+    printf 'ERROR: SMBEE_E2E_REQUIRED_TESTS_LIST names %s, which does not exist (paths are from the repository root)\n' "${profile_list}" >&2
+    exit 1
+  fi
   if [ -f "${profile_list}" ]; then
     required_lists+=(--from "${profile_list}")
   elif [ "${SMBEE_E2E_REQUIRE_PROFILE_LIST:-0}" = "1" ]; then

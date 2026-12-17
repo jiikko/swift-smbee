@@ -148,10 +148,12 @@ E2E ハーネスの流れ（XCTest から driver 経由 ⓥ）:
   unit の経路の XCTSkip で緑のまま残る。`bin/ci/check-e2e-class-runners` が `test.yml` の `test-registration-coverage` job で落とす。
   push の前の `make lint` も続けてこれを回す（issue 183・258。fixture のテストは `bin/ci/test-check-e2e-class-runners`）。
 - `.github/workflows/samba-compat.yml` は重い互換性 matrix。`workflow_dispatch` と週次 schedule で、
-  distro-provided Samba、Swift 6.2、`test/e2e/smb/*.conf` profile の代表組み合わせを回す。
+  distro-provided Samba、Swift 6.2、`test/e2e/smb/*.conf` profile の代表組み合わせを回す。段は e2e-api と同じ `bin/e2e/client-steps.sh` で、
+  filter はどの profile でも `SMBeeE2ETests`、必須テストの一覧は `test/e2e/required-tests/compat/` から matrix の `required_list` で選ぶ。smbcli の smoke は回さない。
+  client-steps.sh に寄せたので、古い Samba (ubuntu:22.04・debian:12) でも Unicode・profile ごとの追加の suite が走る (必須にしているのは一覧の 1 件と supplemental だけ)。
 - schedule で起動する `samba-compat.yml` と `wire-stress-e2e.yml` は、自分の workflow の file を変えた master への push でも走る
-  (issue 236)。`bin/ci/verify-agent-push` はこの run を待たないので、この 2 つの file を変えたら
-  `gh run list --workflow <file> --event push` で結果を見る。
+  (issue 236)。`samba-compat.yml` は、段の中身の `bin/e2e/client-steps.sh` と `test/e2e/required-tests/compat/` を変えた push でも走る。
+  `bin/ci/verify-agent-push` はこの run を待たないので、これらを変えたら `gh run list --workflow <file> --event push` で結果を見る。
 - SwiftLint は、`test.yml` の job `build-test` の step「Verify SwiftLint has no warnings…」が `make lint` で warning まで落とし、job
   `swiftlint-analyze`（SwiftLint analyzer rules）が `bin/ci/lint-analyze` で analyzer の規則を回す（クリーン build 1 回の後、規則と
   ファイルの組を `SMBEE_LINT_ANALYZE_JOBS` の枠で順に回す。issue 278。組の分け方の自己テストは `bin/ci/test-lint-analyze-shards`）。

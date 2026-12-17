@@ -40,7 +40,7 @@ for profile in "${profiles[@]}"; do
   fi
 done
 
-# The knobs that choose what runs (profile, config, image, filter, the three skips, the client) are set here, so values left in the
+# The knobs that choose what runs (profile, config, image, filter, the three skips, the required-tests list, the smbcli binary, the client) are set here, so values left in the
 # calling shell cannot narrow what the marker certifies (issue 198). The rest (host, port, credentials, container name,
 # the tests' own variables) can only make a run fail, and a skipped named test fails the required-tests check.
 printf '== E2E smoke: smb302-encrypted-required ==\n'
@@ -50,6 +50,8 @@ SMBEE_E2E_TEST_FILTER=SMBeeE2ETests \
 SMBEE_E2E_SKIP_EXTRA_API_TESTS=0 \
 SMBEE_E2E_SKIP_CLI_SMOKE=0 \
 SMBEE_E2E_SKIP_REQUIRED_TESTS=0 \
+SMBEE_E2E_REQUIRED_TESTS_LIST='' \
+SMBCLI='' \
 SMBEE_E2E_CLIENT="${client}" \
 SAMBA_CONFIG=test/e2e/smb/smb302-encrypted-required.conf \
   bin/e2e/container-samba.sh
@@ -61,6 +63,8 @@ SMBEE_E2E_TEST_FILTER=SMBeeE2ETests \
 SMBEE_E2E_SKIP_EXTRA_API_TESTS=0 \
 SMBEE_E2E_SKIP_CLI_SMOKE=0 \
 SMBEE_E2E_SKIP_REQUIRED_TESTS=0 \
+SMBEE_E2E_REQUIRED_TESTS_LIST='' \
+SMBCLI='' \
 SMBEE_E2E_CLIENT="${client}" \
 SAMBA_CONFIG=test/e2e/smb/smb311-signing-required.conf \
   bin/e2e/container-samba.sh
@@ -72,6 +76,8 @@ SMBEE_E2E_TEST_FILTER=SMBReparsePointE2ETests \
 SMBEE_E2E_SKIP_EXTRA_API_TESTS=1 \
 SMBEE_E2E_SKIP_CLI_SMOKE=1 \
 SMBEE_E2E_SKIP_REQUIRED_TESTS=0 \
+SMBEE_E2E_REQUIRED_TESTS_LIST='' \
+SMBCLI='' \
 SMBEE_E2E_CLIENT="${client}" \
 SAMBA_CONFIG=test/e2e/smb/smb422-reparse.conf \
   bin/e2e/container-samba.sh

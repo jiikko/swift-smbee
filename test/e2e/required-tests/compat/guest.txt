@@ -1,0 +1,2 @@
+# samba-compat runs SMBeeE2ETests on every profile; the guest profile proves the anonymous session here.
+SMBeeE2ETests.testGuestAnonymousSmoke

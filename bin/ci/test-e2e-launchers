@@ -121,7 +121,7 @@ fixture_passed="Test Case '-[SMBeeTests.FixtureTests testRan]' passed (0.010 sec
 run_local_launcher() {
   local root="$1" config="$2"
   shift 2
-  env -u SMBEE_E2E_SKIP_REQUIRED_TESTS -u SMBEE_E2E_REQUIRE_PROFILE_LIST -u SMBEE_E2E_TEST_FILTER -u SMBEE_E2E_CLIENT \
+  env -u SMBEE_E2E_SKIP_REQUIRED_TESTS -u SMBEE_E2E_REQUIRE_PROFILE_LIST -u SMBEE_E2E_REQUIRED_TESTS_LIST -u SMBEE_E2E_TEST_FILTER -u SMBEE_E2E_CLIENT \
     PATH="${root}/fakebin:${PATH}" SAMBA_CONFIG="${config}" SMBEE_E2E_CONTAINER_NAME=fake-samba \
     SMBEE_E2E_PROFILE=fixture SMBEE_E2E_SKIP_EXTRA_API_TESTS=1 SMBEE_E2E_SKIP_CLI_SMOKE=1 \
     FAKE_NC_STATUS=0 FAKE_CONTAINER_LOGS='smbd: waiting for connections' FAKE_SWIFT_TEST_OUTPUT="${fixture_passed}" \
@@ -510,6 +510,16 @@ test_client_steps_require_a_profile_list_in_ci() {
   if grep -qF 'WARNING: no test/e2e/required-tests/nolist.txt' "${root}/log/err"; then fail 'warned instead of failing'; fi
 }
 
+# SMBEE_E2E_REQUIRED_TESTS_LIST (samba-compat) replaces the profile's list.
+test_client_steps_read_the_named_list() {
+  local root
+  root="$(new_repo "${valid_init}")"
+  run_local_launcher "${root}" test/e2e/smb/fixture.conf SMBEE_E2E_PROFILE=nolist SMBEE_E2E_REQUIRE_PROFILE_LIST=1 \
+    SMBEE_E2E_REQUIRED_TESTS_LIST=test/e2e/required-tests/fixture.txt SMBEE_E2E_SKIP_EXTRA_API_TESTS=1
+  grep -qF 'FixtureTests.testRan: passed once' "${root}/log/out"
+  grep -qF 'Local container E2E completed successfully.' "${root}/log/out"
+}
+
 # The guest profile also reads the public share with smbcli (moved from the e2e-api job, which now runs client-steps.sh).
 test_client_steps_guest_reads_with_smbcli() {
   local root
@@ -535,6 +545,43 @@ test_every_e2e_api_profile_has_a_required_test_list() {
   grep -qE '^ *DOCKER_RUN_ENV: .*\bSMBEE_E2E_REQUIRE_PROFILE_LIST\b' <<< "${job}" || fail 'e2e-api does not forward SMBEE_E2E_REQUIRE_PROFILE_LIST into the container'
 }
 
+# samba-compat runs client-steps.sh with a list of its own per matrix row, and forwards the list and the strict switch.
+test_every_samba_compat_row_names_an_existing_list() {
+  local workflow="${REPO_ROOT}/.github/workflows/samba-compat.yml" list count=0 rows
+  # Count the profile lines of the block-style rows whichever key comes first, so such a row without a list does not drop out
+  # of both counts (a flow-style row, `- { ... }`, is counted by neither).
+  rows="$(grep -cE '^ *(- )?profile:' "${workflow}")"
+  while IFS= read -r list; do
+    count=$((count + 1))
+    [[ -f "${REPO_ROOT}/${list}" ]] || fail "samba-compat.yml names a missing list ${list}"
+  done < <(sed -n 's/^ *required_list: *\([A-Za-z0-9_./-]*\) *$/\1/p' "${workflow}")
+  [[ "${count}" -ge 1 && "${count}" -eq "${rows}" ]] || fail "read ${count} required_list lines for the ${rows} samba-compat rows"
+  grep -qE '^ *SMBEE_E2E_REQUIRED_TESTS_LIST: \$\{\{ matrix\.required_list \}\}$' "${workflow}" || fail 'samba-compat does not pass matrix.required_list'
+  grep -qE '^ *SMBEE_E2E_REQUIRE_PROFILE_LIST: "1"$' "${workflow}" || fail 'samba-compat does not set SMBEE_E2E_REQUIRE_PROFILE_LIST=1'
+  grep -qE '^ *DOCKER_RUN_ENV: .*\bSMBEE_E2E_REQUIRED_TESTS_LIST\b.*\bSMBEE_E2E_REQUIRE_PROFILE_LIST\b' "${workflow}" || fail 'samba-compat does not forward the list switches into the container'
+  grep -qF "bash test/e2e/run-swift-in-container.sh 'bash bin/e2e/client-steps.sh'" "${workflow}" || fail 'samba-compat does not run bin/e2e/client-steps.sh'
+}
+
+# The CI E2E jobs keep every check of client-steps.sh: a skip switch in their env would turn the required-tests check off.
+test_ci_e2e_jobs_set_no_skip_switch() {
+  local workflow
+  for workflow in e2e.yml samba-compat.yml; do
+    if grep -nE '^[^#]*\bSMBEE_E2E_SKIP_(REQUIRED_TESTS|EXTRA_API_TESTS)\b' "${REPO_ROOT}/.github/workflows/${workflow}"; then
+      fail "${workflow} sets a switch that skips the required-tests check of client-steps.sh"
+    fi
+  done
+}
+
+# A list named by SMBEE_E2E_REQUIRED_TESTS_LIST that does not exist fails even without the CI switch.
+test_client_steps_fail_on_a_missing_named_list() {
+  local root
+  root="$(new_repo "${valid_init}")"
+  if run_local_launcher "${root}" test/e2e/smb/fixture.conf SMBEE_E2E_REQUIRED_TESTS_LIST=test/e2e/required-tests/missing.txt; then
+    fail 'a missing named list passed'
+  fi
+  grep -qF 'SMBEE_E2E_REQUIRED_TESTS_LIST names test/e2e/required-tests/missing.txt, which does not exist' "${root}/log/err"
+}
+
 # --- smoke-all (issue 198) -----------------------------------------------------------
 
 # A git repo holding smoke-all, a committed Sources/SMBee and a container-samba.sh fake that records the knobs.
@@ -545,9 +592,9 @@ new_smoke_repo() {
   cp "${REPO_ROOT}/bin/e2e/smoke-all" "${root}/bin/e2e/"
   cat > "${root}/bin/e2e/container-samba.sh" <<'FAKE'
 #!/usr/bin/env bash
-printf '%s filter=%s extra=%s cli=%s required=%s image=%s client=%s\n' "${SMBEE_E2E_PROFILE:-}" "${SMBEE_E2E_TEST_FILTER:-unset}" \
+printf '%s filter=%s extra=%s cli=%s required=%s list=%s image=%s client=%s\n' "${SMBEE_E2E_PROFILE:-}" "${SMBEE_E2E_TEST_FILTER:-unset}" \
   "${SMBEE_E2E_SKIP_EXTRA_API_TESTS:-unset}" "${SMBEE_E2E_SKIP_CLI_SMOKE:-unset}" "${SMBEE_E2E_SKIP_REQUIRED_TESTS:-unset}" \
-  "${SAMBA_BASE_IMAGE:-unset}" "${SMBEE_E2E_CLIENT:-unset}" >> log/knobs
+  "${SMBEE_E2E_REQUIRED_TESTS_LIST:-profile}${SMBCLI:+ smbcli=${SMBCLI}}" "${SAMBA_BASE_IMAGE:-unset}" "${SMBEE_E2E_CLIENT:-unset}" >> log/knobs
 FAKE
   chmod +x "${root}/bin/e2e/container-samba.sh"
   for profile in smb302-encrypted-required smb311-signing-required smb422-reparse; do
@@ -580,11 +627,11 @@ test_smoke_all_pins_the_knobs() {
   local root
   root="$(new_smoke_repo)"
   run_smoke_all "${root}" SMBEE_E2E_TEST_FILTER=Narrowed SMBEE_E2E_SKIP_EXTRA_API_TESTS=1 SMBEE_E2E_SKIP_CLI_SMOKE=1 \
-    SMBEE_E2E_SKIP_REQUIRED_TESTS=1 SAMBA_BASE_IMAGE=other:1
+    SMBEE_E2E_SKIP_REQUIRED_TESTS=1 SMBEE_E2E_REQUIRED_TESTS_LIST=weak.txt SMBCLI=/other/smbcli SAMBA_BASE_IMAGE=other:1
   expect_eq "$(cat "${root}/log/knobs")" "$(printf '%s\n' \
-    'smb302-encrypted-required filter=SMBeeE2ETests extra=0 cli=0 required=0 image=ubuntu:24.04 client=host' \
-    'smb311-signing-required filter=SMBeeE2ETests extra=0 cli=0 required=0 image=ubuntu:24.04 client=host' \
-    'smb422-reparse filter=SMBReparsePointE2ETests extra=1 cli=1 required=0 image=debian:13-slim client=host')" 'knobs per profile'
+    'smb302-encrypted-required filter=SMBeeE2ETests extra=0 cli=0 required=0 list=profile image=ubuntu:24.04 client=host' \
+    'smb311-signing-required filter=SMBeeE2ETests extra=0 cli=0 required=0 list=profile image=ubuntu:24.04 client=host' \
+    'smb422-reparse filter=SMBReparsePointE2ETests extra=1 cli=1 required=0 list=profile image=debian:13-slim client=host')" 'knobs per profile'
   grep -qFx 'profiles=smb302-encrypted-required,smb311-signing-required,smb422-reparse' "${root}"/tmp/e2e-verified-tree-*
 }
 
@@ -769,7 +816,7 @@ test_xctest_from_list() {
 # Every list in test/e2e/required-tests/ names at least one Class.testMethod.
 test_required_test_lists_are_well_formed() {
   local list line count=0
-  for list in "${REPO_ROOT}"/test/e2e/required-tests/*.txt; do
+  for list in "${REPO_ROOT}"/test/e2e/required-tests/*.txt "${REPO_ROOT}"/test/e2e/required-tests/compat/*.txt; do
     count=$((count + 1))
     while IFS= read -r line || [[ -n "${line}" ]]; do
       line="${line%%#*}"
@@ -823,6 +870,10 @@ run_scenario test_xctest_executed_counts
 run_scenario test_local_launcher_profile_without_a_list_warns
 run_scenario test_client_steps_require_a_profile_list_in_ci
 run_scenario test_client_steps_guest_reads_with_smbcli
+run_scenario test_client_steps_read_the_named_list
+run_scenario test_every_samba_compat_row_names_an_existing_list
+run_scenario test_ci_e2e_jobs_set_no_skip_switch
+run_scenario test_client_steps_fail_on_a_missing_named_list
 run_scenario test_every_e2e_api_profile_has_a_required_test_list
 run_scenario test_smoke_all_pins_the_knobs
 run_scenario test_smoke_all_refuses_a_profile_without_a_list
@@ -839,7 +890,7 @@ run_scenario test_pre_push_checks_every_ref
 run_scenario test_pre_push_passes_a_change_outside_the_wire_code
 
 # Pin the count so a scenario deleted from the list above cannot pass silently.
-expected_scenarios=53
+expected_scenarios=57
 if [[ "${scenario_count}" -ne "${expected_scenarios}" ]]; then
   printf 'expected %s scenarios, ran %s\n' "${expected_scenarios}" "${scenario_count}" >&2
   exit 1

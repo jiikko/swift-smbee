@@ -5,10 +5,14 @@ on:
   schedule:
     - cron: "17 18 * * 1"
   # schedule だけだと、この file を変えた commit が次の schedule まで一度も走らない (issue 236)。
-  # 呼ぶスクリプト (test/e2e/*) は e2e.yml が push のたびに走らせるので、ここでは自分の file だけを見る。
+  # 段の中身は bin/e2e/client-steps.sh と test/e2e/required-tests/compat/ にあるので、それも見る (e2e.yml は client-steps.sh を
+  # 回すが、古い Samba の image と compat の一覧はここにしか無い)。ほかの test/e2e/* は e2e.yml が push のたびに走らせる。
   push:
     branches: [master]
-    paths: [".github/workflows/samba-compat.yml"]
+    paths:
+      - ".github/workflows/samba-compat.yml"
+      - "bin/e2e/client-steps.sh"
+      - "test/e2e/required-tests/compat/**"
 
 permissions:
   contents: read
@@ -31,31 +35,31 @@ jobs:
           - samba_base: ubuntu:24.04
             profile: smb302-encrypted-required
             swift_version: "6.2"
-            required_test: SMBeeE2ETests.testAuthenticatedFastSmoke
+            required_list: test/e2e/required-tests/compat/authenticated.txt
           - samba_base: ubuntu:24.04
             profile: smb302-signing-required
             swift_version: "6.2"
-            required_test: SMBeeE2ETests.testAuthenticatedFastSmoke
+            required_list: test/e2e/required-tests/compat/authenticated.txt
           - samba_base: ubuntu:24.04
             profile: smb311-signing-required
             swift_version: "6.2"
-            required_test: SMBeeE2ETests.testAuthenticatedFastSmoke
+            required_list: test/e2e/required-tests/compat/authenticated.txt
           - samba_base: ubuntu:24.04
             profile: smb311-encrypted-required
             swift_version: "6.2"
-            required_test: SMBeeE2ETests.testAuthenticatedFastSmoke
+            required_list: test/e2e/required-tests/compat/authenticated.txt
           - samba_base: ubuntu:24.04
             profile: guest
             swift_version: "6.2"
-            required_test: SMBeeE2ETests.testGuestAnonymousSmoke
+            required_list: test/e2e/required-tests/compat/guest.txt
           - samba_base: ubuntu:22.04
             profile: smb302-encrypted-required
             swift_version: "6.2"
-            required_test: SMBeeE2ETests.testAuthenticatedFastSmoke
+            required_list: test/e2e/required-tests/compat/authenticated.txt
           - samba_base: debian:12
             profile: smb302-encrypted-required
             swift_version: "6.2"
-            required_test: SMBeeE2ETests.testAuthenticatedFastSmoke
+            required_list: test/e2e/required-tests/compat/authenticated.txt
     env:
       SAMBA_CONTAINER: smbee-samba-${{ strategy.job-index }}
       SAMBA_BASE_IMAGE: ${{ matrix.samba_base }}
@@ -79,35 +83,19 @@ jobs:
       - name: Start Samba
         run: bash test/e2e/start-samba-ci.sh
 
+      # The same steps as e2e.yml e2e-api (bin/e2e/client-steps.sh), with the whole SMBeeE2ETests on every profile and a
+      # required-tests list of its own (the per-profile lists of e2e-api name cases this filter does not run). `swift test`
+      # passes when every case XCTSkips, so the list names the case that proves the profile authenticated (issues/087).
       - name: Probe + API E2E tests (Swift in container)
         env:
           SWIFT_VERSION: ${{ matrix.swift_version }}
-          SMBEE_E2E: "1"
-          SMBEE_DEBUG: "1"
-          DOCKER_RUN_ENV: SMBEE_E2E SMBEE_DEBUG
-          REQUIRED_TEST: ${{ matrix.required_test || '' }}
-        # Exit status alone passes when every case XCTSkips for the profile; require the case
-        # that proves this profile authenticated (issues/087, issues/102 #10).
-        shell: bash # pipefail: a later `| tee` must not hide its left side (issue 196)
-        run: |
-          set +e
-          bash test/e2e/run-swift-in-container.sh '
-            swift run smbcli probe "smb://${SMBEE_E2E_HOST}:${SMBEE_E2E_PORT}"
-            swift test --filter SMBeeE2ETests
-            swift test --filter SMBOperationalCoverageE2ETests
-          ' 2>&1 | tee samba-compat.log
-          status=${PIPESTATUS[0]}
-          set -e
-          if [ "$status" -ne 0 ]; then
-            exit "$status"
-          fi
-          if [ -z "${REQUIRED_TEST}" ]; then
-            echo "matrix.required_test must be set for every profile (${SMBEE_E2E_PROFILE})" >&2
-            exit 1
-          fi
-          bin/ci/require-xctest-passed samba-compat.log "${REQUIRED_TEST}"
-          # The supplemental filter must not pass on an empty match or a skip either (issue 183).
-          bin/ci/require-xctest-passed samba-compat.log SMBOperationalCoverageE2ETests.testReadOperationTimeoutReturnsTimedOutOnRealServer
+          SMBEE_E2E_TEST_FILTER: SMBeeE2ETests
+          SMBEE_E2E_REQUIRED_TESTS_LIST: ${{ matrix.required_list }}
+          XCTEST_LOG: samba-compat.log
+          SMBEE_E2E_SKIP_CLI_SMOKE: "1"
+          SMBEE_E2E_REQUIRE_PROFILE_LIST: "1"
+          DOCKER_RUN_ENV: SMBEE_E2E_TEST_FILTER SMBEE_E2E_REQUIRED_TESTS_LIST XCTEST_LOG SMBEE_E2E_SKIP_CLI_SMOKE SMBEE_E2E_REQUIRE_PROFILE_LIST
+        run: bash test/e2e/run-swift-in-container.sh 'bash bin/e2e/client-steps.sh'
 
       - name: Samba logs and teardown
         if: always()

@@ -871,10 +871,9 @@ actor SMBSession {
             case let other?: cipherLabel = "0x\(String(other, radix: 16))"
             }
         }
-        let signingLabel = security.signingAlgorithm == .aesGMAC ? "gmac" : "cmac"
         let credits = await creditWindow.balance
         SMBPerfLog.line(
-            "negotiate dialect=0x\(String(result.dialect, radix: 16)) cipher=\(cipherLabel) signing=\(signingLabel) maxRead=\(result.maxReadSize) maxWrite=\(result.maxWriteSize) credits=\(credits)"
+            "negotiate dialect=0x\(String(result.dialect, radix: 16)) cipher=\(cipherLabel) signing=\(security.signingAlgorithm.logLabel) maxRead=\(result.maxReadSize) maxWrite=\(result.maxWriteSize) credits=\(credits)"
         )
     }
 

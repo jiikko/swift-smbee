@@ -1,3 +1,10 @@
+// After the minimum-dialect check, the 3.0.x / 3.1.1 branches compare the raw wire value
+// (`SMBNegotiateConstants.dialect3xx` in `SMBClient.swift` (connect, validateNegotiateAfterTreeConnect,
+// verifyFinalSessionSetupResponse, logNegotiatePerf), `SMBSessionCrypto.swift` and `SMBNegotiate.swift`), so a dialect added
+// here and to `authenticatedDialects` takes the 3.0.x branches unless each comparison is changed; the compiler does not stop it.
+// Moving them to a property switched over every case is left until a dialect is added or SMB 2.x authentication is decided:
+// MS-SMB2 defines nothing after 3.1.1, and the set is closed until then (issue 147). Do it then, with a test that pins the
+// NEGOTIATE dialect order if `authenticatedDialects` comes from `allCases`, and with smoke (it is on the wire).
 /// An SMB dialect that SMBee authenticates with. Order follows the protocol version.
 public enum SMBDialect: Comparable, CaseIterable, Sendable {
     case smb300

@@ -10,6 +10,13 @@ public enum SMBSessionSigningAlgorithm: CaseIterable, Sendable {
         case .aesGMAC: SMBNegotiateConstants.aesGMAC
         }
     }
+
+    var logLabel: String {
+        switch self {
+        case .aesCMAC: "cmac"
+        case .aesGMAC: "gmac"
+        }
+    }
 }
 
 /// The cipher a session encrypts requests with.
@@ -139,6 +146,10 @@ enum SMBVerifiedResponseProtection: Equatable {
 /// nonce with no `await` between them.
 struct SMBSessionSecurityContext {
     private var signingKey: [UInt8]?
+    // This `#if` and the two around `prepareSigningContext` / the CMAC sign path could live in `AESCMAC.swift` as "this backend
+    // has no fast CMAC context". Left until the signing key, algorithm or CMAC context storage changes for another reason:
+    // it is the signing hot path, so moving it needs the Performance gate and smoke (issue 147). Folding the key, algorithm
+    // and context into one enum is not planned before a third signing algorithm.
 #if canImport(CryptoExtras) && !canImport(CommonCrypto)
     private var signingCMACContext: AESCMAC.Context?
 #endif

@@ -81,7 +81,13 @@ D2 (届かない arm) と D3 (種別の表の書き漏れ) の発見は 0 件だ
 
 ## 進捗
 
-- [ ] 着手する条件が来た項目から扱う (この issue は記録)
+- [x] 着手する条件が来た項目から扱う (この issue は記録)。2026-12-17 にユーザー指示「これらを対応して」で次のとおり決着して閉じた
+  - 署名の `logLabel` (D4): 入れた。`SMBSessionSigningAlgorithm.logLabel` (`cmac`・`gmac`) を足し、`logNegotiatePerf` の三項演算子を置き換えた。ログに出る値は同じ。テスト用の口 (`performanceSigningStateForTesting`) の `"AES-CMAC"` は `SMBeePerformanceRegressionTests` が assert するので変えていない。
+    テストは足していない (ログの値は変わらず、algorithm を足すと `default` の無い switch が compile で止める)
+  - dialect の比較 (D1)・資格情報の種別 (D1)・`TransferVerifyMode` の switch (D1)・CMAC の `#if` (D4): 着手する条件と寄せ先を、それぞれコードの直近のコメントへ移した (`SMBDialect` の直前 (`SMBSecurityPolicy.swift`)・`SMBCredential` の直前 (`NTLM.swift`)・`TransferVerifyMode` の直前 (`SMBCLI.swift`)・`SMBSessionSecurityContext.signingKey` の下 (`SMBSessionCrypto.swift`))。
+    コメントに書いた dialect の比較の場所は、`dialect30x` / `dialect311` を参照する箇所を `git grep` で数え直した (SMBClient.swift の connect・logNegotiatePerf・validateNegotiateAfterTreeConnect・verifyFinalSessionSetupResponse と、テスト用の口 1 か所。SMBSessionCrypto.swift 1・SMBNegotiate.swift 4)
+  - 「記録の監査から移したもの」の 3 件 (163 の password の読み方・空の username、169 の argv): 資格情報の種別と一緒に扱うので、063 の本文へ移した
+  - 「外した候補」(署名の 3 つを enum 1 つにまとめる) は、CMAC の `#if` のコメントに再提起の条件 (3 つ目の署名の algorithm) を書いた
 - [x] 待たずに入れられる 2 つ (2026-12-11):
   - anonymous の鍵のテスト: `SMBIoctlCodecTests.testDfsReferralCacheKeySeparatesCredentialIdentities` に、anonymous と、user と domain が空の password の資格情報で鍵が分かれることを足した。
     `SMBDfsReferralCache.Key` の anonymous の枝を外す変異で red (Linux)

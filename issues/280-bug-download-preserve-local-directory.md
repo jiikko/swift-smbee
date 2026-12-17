@@ -9,7 +9,7 @@
 ## 根拠
 
 - `master` の `9a59bc4844e6a176ce6a388a73a435d2aa18f904`。[`SMBClientAPI` の再帰ファイル処理](../Sources/SMBee/SMBClientAPI.swift) は `overwrite` をそのままファイルの download に渡す。
-- [ローカル確定処理](../Sources/SMBee/SMBLocalTransferHelpers.swift) の `smbInstallDownloadedItem` は既存項目があるとき、`overwrite` だけを見て `smbReplaceItem` を呼ぶ。Darwin では `replaceItemAt`、Linux では退避からの入れ替えを使い、ファイルでディレクトリを置き換える場合を拒否していない。
+- [ローカル確定処理](../Sources/SMBee/SMBLocalTransferHelpers.swift) の `smbInstallDownloadedItem` (起票の時点の場所。#24 (issue 290) で `Sources/SMBee/SMBLocalDownloadInstallation.swift` に移った) は既存項目があるとき、`overwrite` だけを見て `smbReplaceItem` を呼ぶ。Darwin では `replaceItemAt`、Linux では退避からの入れ替えを使い、ファイルでディレクトリを置き換える場合を拒否していない。
 - 以前の macOS の隔離テストでは、模擬共有が列挙する `a.txt` に対し、既存の `a.txt/local-only` が消えて転送が成功した。今回の再現も一時ディレクトリと模擬通信だけを使う。
 
 ## 対応

@@ -53,6 +53,10 @@ PR #15 (issue 275) のレビューで見つかった (2026-12-17)。275 はこ�
 
 ## 進捗
 
+- 291 (watch の再接続の判定を `SMBWatchReconnectPolicy` に移した) を done にしたときに引き継いだ: `Sources/SMBee/SMBFailureKind.swift` の冒頭のコメントが、もう無い
+  `SMBClientSession.isReconnectable` を指している (正しくは `SMBWatchReconnectPolicy.isSubscriptionFailureReconnectable`)。
+  この issue の本文の `reconnectBackoff`・`isReconnectFailureRetryable` も 291 の前の名前なので、着手するときに今の名前で読み直す
+
 - [x] 起票と反証レビュー (2026-12-17、opus の read-only 1 体)。崩れなかった主張: ループは実在する (待ちは再接続の失敗の catch の中だけ)、
   ほかに止めるもの (世代の検査・`performReconnect`・`reconnectInfo`) は無い、ACCESS_DENIED は throw する、smbcli の `watch --reconnect` が通り一回きりの watch は
   再接続しない (`retry: .never`)、同じ記録の issue は無い。採った指摘: 再接続できる status でも起きる・「最初の応答」の案は静かな watch を壊す・今の形を期待する既存のテスト・

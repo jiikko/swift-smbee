@@ -23,3 +23,11 @@
 ## 対応記録
 
 `SMBCLIAuthenticationTests`、`SMBCLIHelperTests`、`SMBCLIWaitingNoticeTests` の macOS 対象57件が通過。URLパスワードとCLI hashの優先順、環境パスワードの保持、開いたままの stdin を待たずに実 `smbcli shares` が hash 形式エラーを返すことを合成データで確認した。公開資格情報の型、認証通信、端末への問い合わせ内容は変更しない。
+
+## PR #25 の反証レビュー (2026-12-17、Fable 1 体、読み取りだけ)
+
+P1・P2 なし。パスワードを探す順 (URL > `--password-stdin` > `SMB_PASSWORD` > 端末のプロンプト)・端末でないときの誤り・NT hash の順は前と同じ。branch の 1 本目の commit の件名が別の issue の番号「(289)」だったので、squash で PR の題 (292) の件名にして merge した。記録だけの P3:
+- stdin と `SMB_PASSWORD` の順を入れ替えても、どのテストも落ちない。stdin の CR/LF の除去と、端末でないときの「Set SMB_PASSWORD...」の経路にもテストが無い (pipe を渡す subprocess のテストで足せる)。完了条件の「合成入力で優先順を固定」は一部だけ。
+- `testURLPasswordWinsOverStdinAndTheEnvironment` には待ちの上限が無い。順が stdin 先に退行すると、CI では空の stdin で赤になるが、開発者の端末ではテストの runner の stdin を読んで止まる (推論。未確認)。
+- SMBCLI.swift から「資格情報と転送の照合が同じファイルにある。次に触るとき分ける (issue 136)」のコメントが消えた。照合の半分は今も当てはまる。
+- doc comment 「Selection alone never checks...」が `selectCredential` ではなく `private enum CredentialSelection` に付いている。

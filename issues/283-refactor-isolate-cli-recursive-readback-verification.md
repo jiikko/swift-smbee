@@ -37,3 +37,6 @@ macOS の `SMBCLIAtomicReplaceTests` で12件が通過。合成の3ファイル�
 - この項目は未完了のままにする。今回の範囲は照合開始後の二重配列のみ。`--verify none` / `--dry-run` で recorder が作られないことを 3 コマンドの実入口で検出すること、照合責務の切り出し、実サーバーでの包括的な測定は別の確認とする。
 - PR #22 の反証レビュー (2026-12-17、Fable 1 体・Opus 1 体、読み取りだけ): P1・P2 なし。記録だけの P3: `.lazy` を配列の `filter` に戻してもテストは緑のまま (メモリの主張は上の局所計測だけが支える。計測の harness は repo に無く再現できない) /
   対象 0 件で接続しないテストは upload と copy だけで、`verifyRecursiveDownloads` の `guard !downloads.isEmpty` を外す変異を捕まえるテストがあるかは未確認。
+- PR #27 の反証レビュー (2026-12-17、Fable 1 体、読み取りだけ): P1・P2 なし。master と合わせた木でも #22 の `.lazy.filter` と `some Sequence`、対象 0 件で接続しない guard は残る。
+  新しいテストは master に合わせた木の Linux で通った (16 件、失敗 0)。記録だけの P3: 移したときに、再試行がある理由 (大きいローカルのファイルを hash している間に NAS が idle の session を切る) のコメントが消え、`issues/done/203` にだけ残る /
+  投げた誤り・取り消しで session を閉じること、hash の経路、get / cp、2 回目の切断を再試行しないことは、テストに無い (前から)。

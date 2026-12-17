@@ -22,3 +22,10 @@
 
 - 同一ソースの Mac `make test`: 1,332成功、34 skip、失敗0。failure分類／watch backoff／close-reconnect競合は68成功、skip・失敗0。`make lint`: 189ファイルで指摘0。
 - 3つの判定本体は移動前後で一致し、公開入口の差分は呼び出す名前の3か所だけと確認した。analyzer、MacのSamba 3プロファイル、push後の状況は個別PRの検証欄で追跡する。
+
+## PR #26 の反証レビュー (2026-12-17、Fable 1 体、読み取りだけ)
+
+P1・P2 なし。移した 3 つの関数の本体は、機械で比べて 1 字も違わない。呼び出し元 3 か所は名前を変えただけ。docs/api-stability.md の 189・262・267 の行は挙動を書いていて、今も成り立つ。記録だけの P3:
+- `Sources/SMBee/SMBFailureKind.swift` の冒頭のコメントが、もう無い `SMBClientSession.isReconnectable` を指している (`SMBWatchReconnectPolicy.isSubscriptionFailureReconnectable` が正しい)。issue 277 も古い名前 (`reconnectBackoff`・`isReconnectFailureRetryable`) で書かれている。
+- テストは名前を変えただけ。呼び出し元で 2 つの判定を取り違える退行は、既存の watch の挙動のテストだけが捕まえる (前と同じ)。
+- 完了条件の `make lint-analyze` と Mac の `make smoke` は、この Mac では動かないので未実施。PR の CI は merge の時点で走り切っていない (ユーザー指示 2026-12-17: refactor の PR はレビューで問題が無ければ CI を待たずに merge してよい)。

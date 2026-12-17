@@ -26,8 +26,11 @@ await session.close()
 
 Call ``SMBClientSession/close()`` when you are done: it logs off and closes the connection. A session released
 without `close()` does not log off: its keepalive ends at its next tick, and the connection closes once nothing else
-(a child tree, an operation in flight) holds it. The keepalive started with ``SMBClientSession/startKeepAlive(interval:)`` follows reconnects: after the next
-operation reconnects, its ECHOs go to the new connection.
+(a child tree, an operation in flight) holds it. The keepalive started with
+``SMBClientSession/startKeepAlive(interval:)`` follows a reconnect by an auto-reconnecting watch
+on the same session. An ECHO failure other than `CancellationError` closes the underlying
+connection, not the session handle. A cancelled ECHO ends keepalive without closing the connection.
+Keepalive and ordinary session operations do not reconnect it themselves.
 
 ## Require encryption and read what was negotiated
 

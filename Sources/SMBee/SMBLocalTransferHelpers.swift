@@ -740,8 +740,8 @@ enum SMBWriteTransferProgressDelivery: Sendable {
     case transferEmitter(SMBTransferProgressEmitter)
 }
 
-/// The one-shot recursive directory facades open short-lived wire sessions per file. Keep
-/// their action callbacks serialized on one operation-owned session executor for the full walk.
+/// Recursive download and upload serialize action callbacks on one operation-owned executor for the full walk,
+/// separate from the wire session. The one-shot variants use a single wire session for that tree.
 final class SMBRecursiveActionReporter: @unchecked Sendable {
     private let executor: SMBSessionExecutor
     private let logger: SMBSessionDebugLogger

@@ -1,25 +1,28 @@
 # Callback execution
 
-SMBee invokes transfer and event callbacks on the session's serial executor (S). This
-includes READ `onChunk`, WRITE `nextChunk` suppliers, directory `onEntry`, change
-notification and watch `onChange`, recursive `onAction`, and direct per-chunk progress
-callbacks. Each operation awaits its callback before advancing, so callback order and
-existing error and cancellation propagation are preserved. An error that `onEntry`,
-`onChange`, or `onChunk` throws ends the operation with that error as thrown, also when its
-type is a connection loss such as `SMBTransportError.timedOut`: SMBee does not reconnect,
-retry, or report it as `SMBError.connectionLost`.
+SMBee invokes READ `onChunk`, WRITE `nextChunk` suppliers, directory `onEntry`, change
+notification and watch `onChange`, and direct per-chunk progress callbacks on the session's
+serial executor (S). Recursive download and upload are an exception: their `onAction` callbacks
+run in order on a serial executor owned by that transfer, separate from the wire session.
+A one-shot recursive download or upload opens a single wire connection for the tree; the
+callback executor does not create a connection per file.
+
+Each operation awaits these callbacks before advancing. An error thrown by `onEntry`, `onChange`,
+or `onChunk` is not treated as a connection failure, even if its type is
+`SMBTransportError.timedOut`. A persistent watch returns an ordinary notification's callback error
+as thrown while the session is open. If `close()` has already ended the watch when that error
+is handled, the watch returns normally. A throw from the separate `.overflow` callback after
+reconnect still propagates.
 
 Keep these callbacks short. Move CPU-heavy work, blocking I/O, and long waits to a Task or
-actor that your application owns. A synchronous callback occupies S until it returns; the
-same session's cancellation, close, and deadline jobs wait behind it. An async callback
-that suspends releases S, allowing those session jobs to proceed, but the transfer operation
-still awaits the callback's return. Work performed before the first suspension has the same
-blocking effect as synchronous work.
+actor that your application owns. A synchronous callback occupies its executor until it
+returns. On S, this can hold up session jobs such as cancellation and close; for recursive
+download and upload, it holds up that transfer's progression. An async callback that
+suspends lets other work use its executor, but the operation still awaits the callback's
+return. Work before the first suspension has the same blocking effect as synchronous work.
 
 SMBee does not promise a particular thread. Callback code can hop to an actor required by
-its own isolation. For one-shot recursive directory helpers, action callbacks are serialized
-on the serial executor owned by that recursive operation because those helpers use short-lived
-wire sessions for individual files.
+its own isolation.
 
 `SMBTransferProgressEmitter` callbacks remain on their dedicated coalescing queue. They are
 delivered independently from S, and transfer completion continues to await the final progress

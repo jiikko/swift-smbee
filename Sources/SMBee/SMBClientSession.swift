@@ -503,9 +503,11 @@ public actor SMBClientSession {
     /// Start sending periodic authenticated SMB2 ECHO requests for this persistent session.
     ///
     /// Each tick uses the connection the session holds at that moment, so after a reconnect the ECHOs go to the new
-    /// connection. If an ECHO fails, the connection is closed and the loop keeps running without sending ECHOs:
-    /// the keepalive does not reconnect by itself, and the next operation reconnects (when the session was opened with
-    /// reconnect support), after which the ECHOs resume. The loop ends on ``stopKeepAlive()``, on ``close()``, and when
+    /// connection. If an ECHO fails with an error other than `CancellationError`, this closes the underlying
+    /// connection, not the session facade. The loop skips ECHOs until an auto-reconnecting watch on this session
+    /// reconnects; keepalive and ordinary operations do not reconnect it themselves. An ECHO that throws
+    /// `CancellationError` ends the loop without closing the connection. The loop also ends on
+    /// ``stopKeepAlive()``, on ``close()``, and when
     /// the last reference to this session is released without calling ``close()``.
     public func startKeepAlive(interval: Duration = .seconds(60)) throws {
         try ensureOpen()
@@ -526,7 +528,7 @@ public actor SMBClientSession {
                     break
                 }
                 guard let session = await self?.keepAliveSession() else { break }
-                // A closed connection has nothing to keep alive until an operation reconnects.
+                // A closed connection has nothing to keep alive until an auto-reconnecting watch reconnects.
                 guard await session.isWireLive else { continue }
                 // A stopKeepAlive() that landed during the lookups above must not take a MessageId for one more ECHO.
                 guard !Task.isCancelled else { break }
@@ -748,9 +750,10 @@ public actor SMBClientSession {
     ///   reconnect gap can be missed. After reconnecting, the watch calls `onChange(.overflow)`
     ///   before it tries to open the directory and subscribe again. Treat this as a request to
     ///   rescan, not confirmation of a new subscription: changes can still be missed while the
-    ///   callback runs and until the next subscription is active. Cancellation and non-connection
-    ///   errors always propagate, and so does any error `onChange` throws, as thrown: a connection error from another
-    ///   session's operation inside `onChange` does not reconnect this watch.
+    ///   callback runs and until the next subscription is active. Callback errors do not trigger a reconnect.
+    ///   If `close()` has ended the watch when an ordinary notification's callback error is handled, the watch returns
+    ///   normally; otherwise it throws that error as thrown. A throw from the separate reconnect `.overflow` callback
+    ///   propagates. Task cancellation observed while the watch is open throws `CancellationError`.
     /// - Parameter maxReconnectAttempts: consecutive reconnect failures tolerated before the
     ///   last error propagates. Reset to zero on successful reconnect, before trying to resubscribe.
     ///   The first reconnect starts at once; after
@@ -1476,7 +1479,8 @@ public actor SMBClientSession {
     /// - Parameter atomic: Download into a hidden sibling staging directory and move it over `localDirectory` after the
     ///   whole tree succeeds (best-effort; not transactional across filesystems or a crash). `skipExisting` and `resume`
     ///   are ignored with it, and `dryRun` creates no staging directory.
-    /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    /// - Parameter onAction: Runs on this transfer's serial callback executor, separate from the wire session.
+    ///   Keep it short; see ``Callbacks``.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
     public func downloadDirectory(
         path: String,
@@ -1553,7 +1557,8 @@ public actor SMBClientSession {
     /// calls this.
     ///
     /// A lost connection, session or share ends the call even with `continueOnError`: the next file could not use it.
-    /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    /// - Parameter onAction: Runs on this transfer's serial callback executor, separate from the wire session.
+    ///   Keep it short; see ``Callbacks``.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
     public func uploadDirectory(
         path: String,

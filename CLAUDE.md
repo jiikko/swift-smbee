@@ -70,8 +70,9 @@ Swift のファイルを変えたら push の前に `make lint` も回す（CI �
 job `SwiftLint (strict)` が毎回回す）。`make lint-analyze` は別の検査で、片方では代えられない。
 
 関数・型・import を置き換えたり消したりしたら（参照だけを消して宣言が未使用になったときも）`make lint-analyze` も回す（unused_declaration /
-unused_import。`swift build` の lint plugin では走らない analyzer rules で、CI の `swiftlint-analyze`
-job と同じもの。手元で build 30s + analyze 2 分強）。
+unused_import。`swift build` の lint plugin では走らない analyzer rules で、CI の `SwiftLint analyzer rules`
+と同じ入口）。クリーン build は 1 回で、そのログを使って規則・ファイルの組ごとに analyzer を並列実行する（issue 278）。
+各組の一覧は `bin/ci/lint-analyze --list-units` で確認できる。
 
 SMB 3.0.2 encrypted、SMB 3.1.1 signing、Samba 4.22 reparseの3プロファイルをまとめて検証し、
 push 前ゲート用マーカーを作るには `bin/e2e/smoke-all`（または

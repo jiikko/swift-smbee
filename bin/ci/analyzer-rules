@@ -36,11 +36,12 @@ fi
 # 確かめた: 製品の 61 ファイルを 2 組に分けた違反の和が、全部を 1 回で回した違反と一致した。1 ファイルだけを渡しても検出した)。
 # 組は lint-analyze が 1 つの job の中で、CPU の数の枠で順に回す (build は 1 回。issue 278)。組の数は枠の数と独立で、
 # 組を細かくすると最後の組を待つ間に空く枠が減る。2026-12-17 の CI (3 CPU) では、3 本を同時に起こしたとき unused_declaration
-# 7.1 分・unused_import の 2 組 17〜19 分だった。7 組なら 1 組 5 分前後で、unused_declaration の後ろに並べても約 15 分の見込み。
-# 最大のファイル (SMBClient.swift) は全体の約 11% で、それを含む組が突出しない範囲で細かくしている。
+# 7.1 分・unused_import の 2 組 17〜19 分だった。unused_import を 7 組 (全部で 8 組) にした run (Test run 50062419903) では、
+# 組の和が 54 分に増え、3 枠で 3 巡して最後の巡に 1 枠が空き、job は 23.7 分だった。組の数を枠の数の倍数に寄せ、
+# unused_import を 5 組 (全部で 6 組、3 枠で 2 巡) にして試している (issue 278)。
 shards_of() {
   case "$1" in
-    unused_import) echo 7 ;;
+    unused_import) echo 5 ;;
     *) echo 1 ;;
   esac
 }

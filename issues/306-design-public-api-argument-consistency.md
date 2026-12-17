@@ -4,4 +4,25 @@
 
 ## 概要
 
-288 の G6 (ux) の検出。 (本文は反証レビューの後に入れる)
+288 の G6 (ux) の検出 (G6B-04・G6B-05・G6B-06・G6B-12)。どれも compile error で止まる (知らないうちに壊れはしない) が、入口を移るたびに書き直しが要る。
+並びを変えるのは source の破壊的変更なので、1.0 の前にまとめて決める。
+
+## 詳細
+
+- G6B-04: `lookupSIDs` は `SMBClientSession` と `SMBClientTreeSession` に無く (`SMBClientSession` には `listShares`・`securityInfo`、`SMBClientTreeSession` には `listShares` がある)、credential provider の overload も無い。
+  session で `securityInfo` を読んだ利用者は、SID を名前にするたびに新しい接続を張る。引数の順は `SMBee.lookupSIDs(credential, sids)` と `SMBClient.lookupSIDs(sids, credential)` で逆。
+- G6B-05: `SMBee.*` はおおむね `host, port, credential, share, path, …`、`SMBClient.*` は `host, port, share, path, …, credential, timeout…`。
+  ファサードの中でも `SMBee.setSecurityInfo` の `ownerSID:groupSID:` の overload は credential が後ろ (残り 2 つの overload は前)。
+- G6B-06: provider の overload ごとに `onProgress`・`timeout` の有無がばらつく。`SMBClient.read` の provider と deadline の overload は `onProgress` を持たないが、
+  同じ形のファサードの `SMBee.read(…credentialProvider:…operationTimeout:onProgress:)` は持つ。`SMBClient` を直に使い `makeTransport` を差す利用者は、provider を自分で呼んで `credential:` の overload に渡す必要がある (ファサードもそうしている)。
+- G6B-12: `SMBClientSession.withReadStream` は `onProgress, operationTimeout` の順で、static の API (`timeout, operationTimeout, onProgress`) と逆。
+
+## 対応方針
+
+- 今すぐ互換を保って直せるもの: 欠けた overload を足す (G6B-04 の session の `lookupSIDs` と provider の overload、G6B-06 の `onProgress`)。足す overload の並びはファサードの形に揃える。
+- 並びを変えるもの (G6B-05・G6B-12・lookupSIDs の順) は 1.0 の前にまとめる。その時期に、引数の並びの規約を api-stability に 1 行書き、古い並びを deprecated の overload で残すかを決める。
+- 226・229 は引数の名前と上書きの向きだけを見た。並びの決定は無い。
+
+## 関連
+
+226・229・294 (one-shot の listShares・lookupSIDs の error)・128・288 (監査の記録。G6)

@@ -71,3 +71,7 @@
 2026-12-18 01:25	error-handling+false-green	direct	issues/288-design-audit-smbee-sources-2026-12-17.md (59 本と DocC を全部読んだ。発見 3: 直した 1・起票 296・293 に追記 1。false-green 0)
 2026-12-18 04:40	resource-leaks+concurrency	direct	issues/288-design-audit-smbee-sources-2026-12-17.md (59 本と DocC を全部読んだ。発見 2: 起票 297/298。直した 0)
 2026-12-18 05:05	performance	direct	issues/288-design-audit-smbee-sources-2026-12-17.md (59 本と DocC を全部読んだ。発見 3: 起票 299/301・却下 1 (done/300)。直した 0)
+2026-12-18 05:40	ux	direct	issues/288-design-audit-smbee-sources-2026-12-17.md (59 本と DocC。発見 33: 直した 9・起票 302/303/304/306/307/308/309・却下 2・done/305)
+2026-12-18 05:40	general	direct	issues/288-design-audit-smbee-sources-2026-12-17.md (ux と 1 回の走査でまとめた)
+2026-12-18 05:40	test-cleanup	direct	issues/288-design-audit-smbee-sources-2026-12-17.md (飛ばした: 対象は Sources/SMBee でテストは外)
+2026-12-18 05:40	test-helpers	direct	issues/288-design-audit-smbee-sources-2026-12-17.md (飛ばした: 対象は Sources/SMBee でテストは外)

@@ -246,3 +246,47 @@ recursive の continueOnError の分類、warning の reason と DocC の一覧�
 - one-shot の download の resume の `resumePrefixMatches` が、64 KiB を呼び出し側の Task で同期に読む。量は小さいが、DocC Callbacks.md の「local file reads and writes on independent I/O queues」は全経路では成り立たない
 
 既に記録のあるもの (012・014・017・061・068・075・097・126・179・203・204・205・206・225・279・288 の G4) は再提出していない。
+
+### ux / general (2026-12-18、opus の検出 4 本: SMBClient.swift・大きいファイル 9 本・残りの 25 本・残りの 24 本 + DocC 6 つ)
+
+見た範囲: 監査した木 (5149125) の Swift 59 本と DocC 6 つ。全文を読まなかった範囲: SMBClient.swift の transfer の状態機械 (`extension SMBSession` の後半) は throw・doc・宣言を
+抜き出しで全部見て、本文は一部だけ。AESCMAC の S-box の表、AESCCM の 140 行より後、AESCCMCryptoExtras・MD4・DCERPC の一部は throw と関数だけ。
+発見 33 件 (G6A 2・G6B 13・G6C 10・G6D 8)。直した 9・起票 7 本 (22 件)・却下 2 件 (+ 起票しなかった 305)。
+
+直した (「fix: GCM の tag の失敗を SMBCodecError に写し、文書の食い違いを直す (issue 288 の G6)」):
+
+- G6C-01: GCM の tag の失敗が swift-crypto の `CryptoKitError` のまま届いた (CCM は `SMBCodecError`)。`SMBCrypto.aesGCMOpen` で写した。Linux の swift-crypto は tag の不一致を
+  `authenticationFailure` でなく `underlyingCoreCryptoError` で返すので、open の失敗は全部 tag の失敗として写す
+- G6A-02: 下限を下回る dialect の `securityPolicyNotMet` の文に下限が無く、値が `0x302` だった。選ばれた dialect と下限を名前で出す
+- G6C-07: `SMBCLIOutput.hex` が UInt64 の 2^63 以上で trap した (`Int(value)`)
+- G6B-01・G6B-08・G6D-05・G6C-05: doc の食い違い (`withPrefixReadStream` の「withReadStream にも timeout が無い」、`cleanupFailed` の `.session`、
+  `SMBWarning` の「warning が唯一の場所」と「session の診断 ID」、`SMBFailureKind` と docs/smbcli-exit-codes.md の「SMBCodecError は解析できなかった応答」)
+
+起票:
+
+- 302: 利用者に届くエラー文 (G6A-01・G6D-02・G6C-04・G6C-06・G6D-08・G6C-10・G6B-11)
+- 303: ローカルの宛先の失敗を型で見分けられない (G6B-02・G6B-10)
+- 304: 共通の dialect が無い NEGOTIATE の STATUS_NOT_SUPPORTED が「対応づけていない status」になる (G6D-01。実サーバの status は未実測)
+- 306: 公開 API の引数の順・overload の欠け (G6B-04・G6B-05・G6B-06・G6B-12)
+- 307: withTree が lease を取る前に close に負けると body を走らせずに cleanupFailed を投げる (G6D-03)
+- 308: resume の progress の数え方が upload と download で逆 (G6D-04)
+- 309: 公開の DocC の欠け (G6B-03 の doc・G6B-07・G6B-09・G6B-13・G6C-08・G6C-09・G6D-06・G6D-07)
+
+却下:
+
+- G6C-02 (`.unsupported` の文が分類済みの status でも "SMBee does not map"): 223 の案 b が写しを残すと決め、文に status 名が出るので読める、と判断した
+- G6C-03 (connect の失敗の文の重複と case 名・errno): 222 の P3 が受容した
+- G6B-03 (`SMBProbe.probe` に時間の上限が無い) は起票しなかった: `SMBOperationDeadline.run` で包めば戻り、smbcli は `--timeout` を通している → done/305。doc の欠けだけ 309 へ
+
+未確認 (直さなかった):
+
+- 内部の語を含む `SMBCodecError.invalidValue` の文 ("SMB FileId is unresolved after CLOSE" など 11 種): 不変条件が破れたときにしか届かないと読んだ
+- "SMB session authentication credential is unavailable"・"SMB negotiated write size is zero" の到達
+- `.startedOnly` の "TREE_DISCONNECT cleanup started" が withTree まで届くか
+- upload の `progress.finish()` が FLUSH の前に出る (FLUSH の長いサーバで 100% の後に待つ)
+
+既に記録のあるもの (063・118・125・128・136・139・144・146・147・148・150・151・155・159・160・181・189・193・195・201・222・223・229・267・280・284・288 の G2〜G5・294・295・298) は再提出していない。
+
+### test-cleanup / test-helpers
+
+飛ばした: 監査の対象は `Sources/SMBee` で、テストは対象の外。

@@ -1327,6 +1327,10 @@ struct Put: AsyncParsableCommand {
     }
 
     func run() async throws {
+        try await run(singleFileOutput: .shared)
+    }
+
+    func run(singleFileOutput: SMBCLIStandardError) async throws {
         debug.apply()
         let overwrite = try replacesExisting
         let (endpoint, credential) = try makeEndpointAndCredential(url: destination, auth: auth)
@@ -1381,39 +1385,14 @@ struct Put: AsyncParsableCommand {
             }
             return
         }
-        if progress {
-            let progressWriter = TransferProgressWriter()
-            defer { progressWriter.finish() }
-            try await transport.withOperationDeadline {
-                if createDirs {
-                    try await makeRemoteParentDirectories(endpoint: endpoint, credential: credential, remotePath: endpoint.path, transport: transport)
-                }
-                try await SMBee.upload(
-                    host: endpoint.host,
-                    port: endpoint.port,
-                    credential: credential,
-                    share: endpoint.share,
-                    path: endpoint.path,
-                    fileURL: URL(fileURLWithPath: source),
-                    overwrite: overwrite,
-                    resume: resume,
-                    atomicReplace: atomic.atomicReplace,
-                    timeout: transport.duration,
-                    onProgress: { progress in progressWriter.emit(progress) }
-                )
-            }
-            progressWriter.finish()
-            try await verifyTransfer(
-                mode: verify,
-                download: false,
-                path: endpoint.path,
-                reader: .oneShot(endpoint: endpoint, credential: credential, transport: transport),
-                localFile: URL(fileURLWithPath: source)
-            )
-            if json {
-                printJSON(try successJSONString(command: "put", path: endpoint.path))
-            }
-            return
+        let localFile = URL(fileURLWithPath: source)
+        let progressWriter = progress ? TransferProgressWriter(output: singleFileOutput) : nil
+        defer { progressWriter?.finish() }
+        let onProgress: (@Sendable (SMBTransferProgress) -> Void)?
+        if let progressWriter {
+            onProgress = { progress in progressWriter.emit(progress) }
+        } else {
+            onProgress = nil
         }
         try await transport.withOperationDeadline {
             if createDirs {
@@ -1425,22 +1404,24 @@ struct Put: AsyncParsableCommand {
                 credential: credential,
                 share: endpoint.share,
                 path: endpoint.path,
-                localFile: URL(fileURLWithPath: source),
+                fileURL: localFile,
                 overwrite: overwrite,
                 resume: resume,
                 atomicReplace: atomic.atomicReplace,
-                timeout: transport.duration
+                timeout: transport.duration,
+                onProgress: onProgress
             )
         }
+        progressWriter?.finish()
         try await verifyTransfer(
-                mode: verify,
-                download: false,
-                path: endpoint.path,
-                reader: .oneShot(endpoint: endpoint, credential: credential, transport: transport),
-                localFile: URL(fileURLWithPath: source)
-            )
+            mode: verify,
+            download: false,
+            path: endpoint.path,
+            reader: .oneShot(endpoint: endpoint, credential: credential, transport: transport),
+            localFile: localFile
+        )
         if json {
-            printJSON(try successJSONString(command: "put", path: endpoint.path))
+            singleFileOutput.writeJSON(try successJSONString(command: "put", path: endpoint.path))
         }
     }
 }

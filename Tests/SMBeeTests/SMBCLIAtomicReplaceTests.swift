@@ -32,6 +32,119 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
         }
     }
 
+    func testSinglePutProgressChangesOnlyStderrAndEndsBeforeVerification() async throws {
+        try requireURLCredential()
+        let local = try makeLocalDirectory()
+        defer { try? FileManager.default.removeItem(at: local) }
+        let file = local.appendingPathComponent("a.txt")
+        let contents = Data("hello".utf8)
+        try contents.write(to: file)
+
+        for progress in [false, true] {
+            for sizeMatches in [true, false] {
+                try await checkSinglePut(file: file, contents: contents, progress: progress, sizeMatches: sizeMatches)
+            }
+        }
+    }
+
+    func testSinglePutEndsTheProgressLineWhenTheUploadFailsAfterWriting() async throws {
+        try requireURLCredential()
+        let local = try makeLocalDirectory()
+        defer { try? FileManager.default.removeItem(at: local) }
+        let file = local.appendingPathComponent("a.txt")
+        try Data("hello".utf8).write(to: file)
+        let upload = try scriptedTransport([
+            SMB2Commands.create, SMB2Commands.write, SMB2Commands.flush, Self.renameCollision,
+            SMB2Commands.close, SMB2Commands.create, SMB2Commands.close
+        ])
+        let output = SinglePutOutput()
+        do {
+            try await run({ args in
+                try await Put.parse([file.path, "\(self.share)/a.txt"] + args).run(singleFileOutput: output.writer)
+            }, ["--atomic-replace", "--no-replace", "--progress", "--verify", "size", "--json"], on: upload)
+            XCTFail("a rename collision must fail")
+        } catch SMBError.nameCollision {
+            // The upload wrote its bytes and opened a progress line, but did not reach verification.
+        }
+        XCTAssertEqual(try commands(upload), [
+            SMB2Commands.create, SMB2Commands.write, SMB2Commands.flush, SMB2Commands.setInfo,
+            SMB2Commands.close, SMB2Commands.create, SMB2Commands.close
+        ])
+        assertFinishedProgressLine(output.events[...])
+    }
+
+    private func checkSinglePut(file: URL, contents: Data, progress: Bool, sizeMatches: Bool) async throws {
+        let path = "parent/a.txt"
+        let smbPath = "parent\\a.txt"
+        let parents = try scriptedTransport([SMB2Commands.create, SMB2Commands.close])
+        let upload = try uploadTransport(atomic: false)
+        let verify = try scriptedTransport([sizeMatches ? Self.createFiveBytes : SMB2Commands.create, SMB2Commands.close])
+        let output = SinglePutOutput()
+        let made = LockedCounter()
+        let factory = TransportFactorySequence([parents, upload, verify]) { SMBValidateNegotiateScriptTransport(inbound: []) }
+        SMBTransportTestOverride.factory = {
+            made.increment()
+            if made.value == 3 { output.record(.verifyStarted) }
+            return factory.make()
+        }
+        defer { SMBTransportTestOverride.factory = nil }
+
+        let args = [file.path, "\(share)/\(path)", "--create-dirs", "--verify", "size", "--json"] + (progress ? ["--progress"] : [])
+        do {
+            try await Put.parse(args).run(singleFileOutput: output.writer)
+            XCTAssertTrue(sizeMatches, "a size mismatch must fail")
+        } catch let failure as SMBCLIVerificationFailure {
+            XCTAssertFalse(sizeMatches, "unexpected mismatch: \(failure)")
+            XCTAssertEqual(failure.path, smbPath)
+            XCTAssertEqual(cliErrorOutcome(failure).code, SMBCLIExitCode.other)
+        }
+
+        XCTAssertEqual(made.value, 3)
+        XCTAssertEqual(try commands(parents), [SMB2Commands.create, SMB2Commands.close])
+        XCTAssertEqual(try commands(upload), [SMB2Commands.create, SMB2Commands.write, SMB2Commands.flush, SMB2Commands.close])
+        XCTAssertEqual(try commands(verify), [SMB2Commands.create, SMB2Commands.close])
+        XCTAssertEqual(try firstCreateName(parents), "parent")
+        XCTAssertEqual(try firstCreateName(upload), smbPath)
+        XCTAssertEqual(try firstCreateName(verify), smbPath)
+        let writes = try unframed(upload.outbound).filter { try SMB2Header.decode($0).command == SMB2Commands.write }
+        XCTAssertEqual(try writes.map(writePayload(from:)), [Array(contents)])
+
+        let events = output.events
+        let verifyStart = try XCTUnwrap(events.firstIndex(of: .verifyStarted))
+        if progress {
+            assertFinishedProgressLine(events[..<verifyStart])
+        } else {
+            XCTAssertEqual(verifyStart, 0, "no output when progress is off and verification has not begun")
+        }
+        let afterVerify = Array(events.dropFirst(verifyStart + 1))
+        if sizeMatches {
+            XCTAssertEqual(afterVerify.count, 1)
+            guard case let .stdout(data) = afterVerify.first else { return XCTFail("expected one success JSON object") }
+            let result = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual(result["ok"] as? Bool, true)
+            XCTAssertEqual(result["command"] as? String, "put")
+            XCTAssertEqual(result["path"] as? String, smbPath)
+            XCTAssertTrue(data.suffix(1).elementsEqual([0x0A]))
+        } else {
+            XCTAssertTrue(afterVerify.isEmpty, "a mismatch must not emit success JSON or a late progress line")
+        }
+    }
+
+    private func assertFinishedProgressLine(_ updates: ArraySlice<SinglePutOutput.Event>) {
+        XCTAssertGreaterThan(updates.count, 1, "at least one progress update and the closing newline")
+        XCTAssertEqual(updates.last, .stderr("\n"))
+        for event in updates.dropLast() {
+            guard case let .stderr(line) = event else { return XCTFail("unexpected output before the closing newline: \(event)") }
+            XCTAssertTrue(line.hasPrefix("\rtransferred "))
+        }
+    }
+
+    private func firstCreateName(_ transport: SMBValidateNegotiateScriptTransport) throws -> String {
+        let frames = try unframed(transport.outbound)
+        let create = try XCTUnwrap(frames.first { try SMB2Header.decode($0).command == SMB2Commands.create })
+        return try createRequestName(create)
+    }
+
     func testCpCopiesThroughATemporaryFileOnlyWithTheFlag() async throws {
         try requireURLCredential()
         let copy: ([String]) async throws -> Void = { try await Copy.parse(["\(self.share)/a.txt", "\(self.share)/b.txt", "--replace"] + $0).run() }
@@ -446,5 +559,31 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
         let names = try requests.filter { (try? SMB2Header.decode($0).command) == SMB2Commands.create }.map(createRequestName)
         XCTAssertEqual(names, (source.map { [$0] } ?? []) + [path], message, file: file, line: line)
         XCTAssertFalse(requests.contains { (try? SMB2Header.decode($0).command) == SMB2Commands.setInfo }, message, file: file, line: line)
+    }
+}
+
+private final class SinglePutOutput: @unchecked Sendable {
+    enum Event: Equatable {
+        case stderr(String)
+        case stdout(Data)
+        case verifyStarted
+    }
+
+    private let lock = NSLock()
+    private var storage: [Event] = []
+
+    var events: [Event] { lock.withLock { storage } }
+
+    var writer: SMBCLIStandardError {
+        SMBCLIStandardError(
+            standardError: { self.record(.stderr($0)) },
+            standardOutput: { self.record(.stdout($0)) },
+            standardOutputSharesStandardError: false,
+            standardErrorIsTerminal: false
+        )
+    }
+
+    func record(_ event: Event) {
+        lock.withLock { storage.append(event) }
     }
 }

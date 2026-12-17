@@ -29,3 +29,5 @@ Sources/SMBee/SMBClientSession.swift の withChangeNotifications / isReconnectab
 
 - 手元: Linux の container の unit 全体 (1335 本・0 failures) と、Apple container の Samba 4.19 (smb311-signing-required) に当てた `SMBeeE2ETests` (29 本・0 failures)。新しいテストは、直す前の形に戻す変異で赤になることを Linux で確かめた (256 のテストは macOS だけなので CI で通ったことだけを確かめた)
 - CI: f97bb5a の Test の run (49839263237) は macos-15 で 1359 本・0 failures (所要の上限の検査だけが赤で、beaa9db で直した)、E2E・Performance・Issues は success。beaa9db の run は (49848684769 ほか) で Test・E2E・Performance・Issues が success (Test は runner が割り当てられず 15 分で cancelled になった job を 2 回再実行した)。Performance の regression gate は PASS で、read_stream・write_stream の throughput と CPU はどれも within noise
+
+→ 265 (2026-12-17) で `SMBWatchCallbackFailure` を `SMBCallerCallbackError` に置き換えた (one-shot と stream の callback と共通の包み)。挙動は同じで、このテストはそのまま通る。

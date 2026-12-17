@@ -4,7 +4,10 @@ SMBee invokes transfer and event callbacks on the session's serial executor (S).
 includes READ `onChunk`, WRITE `nextChunk` suppliers, directory `onEntry`, change
 notification and watch `onChange`, recursive `onAction`, and direct per-chunk progress
 callbacks. Each operation awaits its callback before advancing, so callback order and
-existing error and cancellation propagation are preserved.
+existing error and cancellation propagation are preserved. An error that `onEntry`,
+`onChange`, or `onChunk` throws ends the operation with that error as thrown, also when its
+type is a connection loss such as `SMBTransportError.timedOut`: SMBee does not reconnect,
+retry, or report it as `SMBError.connectionLost`.
 
 Keep these callbacks short. Move CPU-heavy work, blocking I/O, and long waits to a Task or
 actor that your application owns. A synchronous callback occupies S until it returns; the

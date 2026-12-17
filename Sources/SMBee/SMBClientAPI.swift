@@ -114,6 +114,9 @@ public enum SMBClient {
                 return result
             } catch {
                 await session.closeTransportAndWait(cause: "with_session_failure", diagnosticError: error)
+                if let callerError = error as? SMBCallerCallbackError {
+                    throw callerError.underlying
+                }
                 guard error.isSMBConnectionLoss else {
                     throw error
                 }
@@ -569,6 +572,7 @@ public enum SMBClient {
         onEntry: @escaping @Sendable (SMBDirectoryEntry) async throws -> Void
     ) async throws {
         let delivery = SMBOneShotDelivery()
+        let onEntry = SMBCallerCallbackError.marking(onEntry)
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .onConnectionLossBeforeDelivery(hasDelivered: { delivery.hasStarted }), operationName: "LIST") { session, treeId in
             try await session.enumerateDirectory(treeId: treeId, path: path, onUndecodableNames: SMBUndecodableNames.leaveOut) { entry in
                 delivery.markStarted()
@@ -616,6 +620,7 @@ public enum SMBClient {
         makeTransport: (@Sendable () -> SMBTransport)? = nil,
         onChange: @escaping @Sendable (SMBChangeNotifyEvent) async throws -> Void
     ) async throws {
+        let onChange = SMBCallerCallbackError.marking(onChange)
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "CHANGE_NOTIFY") { session, treeId in
             try await session.watchChanges(treeId: treeId, path: path, filter: filter, watchTree: watchTree, onChange: onChange)
         }
@@ -997,6 +1002,7 @@ public enum SMBClient {
         onChunk: @escaping @Sendable ([UInt8]) async throws -> Void
     ) async throws {
         try Task.checkCancellation()
+        let onChunk = onChunkIsUserCallback ? SMBCallerCallbackError.marking(onChunk) : onChunk
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .onConnectionLossBeforeDelivery(hasDelivered: { progress.startedYielding }), operationName: "READ") { session, treeId in
             try await session.streamFile(
                 treeId: treeId, path: path, range: range, progress: progress, onProgress: onProgress,
@@ -2806,6 +2812,27 @@ enum SMBOneShotRetry {
             false
         case let .onConnectionLossBeforeDelivery(hasDelivered):
             hasDelivered()
+        }
+    }
+}
+
+/// An error a caller's callback threw, on its way through SMBee to the catch that classifies the failure of the operation.
+/// It is the caller's and says nothing about the connection, even when its type is a connection loss, so that catch returns
+/// `underlying` as it is, without a reconnect, a retry or a `oneShotConnectionLost` warning (issues 262, 265). It is the
+/// error that is marked, not the call: a real loss that ends the operation after the callback threw (the READ window ranks a
+/// session failure above a callback's error) arrives without the mark and is still reported as a loss.
+struct SMBCallerCallbackError: Error {
+    let underlying: any Error
+
+    static func marking<Value>(
+        _ callback: @escaping @Sendable (Value) async throws -> Void
+    ) -> @Sendable (Value) async throws -> Void {
+        { value in
+            do {
+                try await callback(value)
+            } catch {
+                throw SMBCallerCallbackError(underlying: error)
+            }
         }
     }
 }

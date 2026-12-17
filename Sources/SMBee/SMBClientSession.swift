@@ -5,11 +5,6 @@ enum SMBClientCloseEvent: Sendable, Equatable {
     case returnedWithoutJoining
 }
 
-/// What `withChangeNotifications` wraps an error thrown by `onChange` in, so the watch loop returns it as thrown.
-private struct SMBWatchCallbackFailure: Error {
-    let underlying: any Error
-}
-
 /// When the destination already exists, download and upload write over it unless `overwrite: false` is passed, while copy
 /// and rename fail unless asked to replace it: see ``SMBee`` ("Existing destinations").
 public actor SMBClientSession {
@@ -767,15 +762,7 @@ public actor SMBClientSession {
         onChange: @escaping @Sendable (SMBChangeNotifyEvent) async throws -> Void
     ) async throws {
         try ensureOpen()
-        // A failure of `onChange` is the caller's, not the watch connection's: a callback that fails on another
-        // session's dropped connection must not make this watch reconnect (issue 262).
-        let deliverChange: @Sendable (SMBChangeNotifyEvent) async throws -> Void = { event in
-            do {
-                try await onChange(event)
-            } catch {
-                throw SMBWatchCallbackFailure(underlying: error)
-            }
-        }
+        let deliverChange = SMBCallerCallbackError.marking(onChange)
         var reconnectAttempts = 0
         while true {
             guard !isClosed else { return }
@@ -793,10 +780,10 @@ public actor SMBClientSession {
                     onChange: deliverChange
                 )
                 return
-            } catch let failure as SMBWatchCallbackFailure {
+            } catch let callerError as SMBCallerCallbackError {
                 // As for any other error: a watch that `close()` ended returns.
                 guard !isClosed else { return }
-                throw failure.underlying
+                throw callerError.underlying
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -1045,6 +1032,7 @@ public actor SMBClientSession {
     ) async throws {
         try ensureOpen()
         try Task.checkCancellation()
+        let onChunk = onChunkIsUserCallback ? SMBCallerCallbackError.marking(onChunk) : onChunk
         do {
             try await liveSession.streamFile(
                 treeId: treeId,
@@ -1057,6 +1045,9 @@ public actor SMBClientSession {
                 onChunk: onChunk
             )
         } catch {
+            if let callerError = error as? SMBCallerCallbackError {
+                throw callerError.underlying
+            }
             if progress.startedYielding, error.isSMBConnectionLoss {
                 throw SMBError.connectionLost(operation: "READ")
             }
@@ -1129,6 +1120,7 @@ public actor SMBClientSession {
         guard maxLength > 0 else { return }
 
         let progress = SMBReadStreamProgress()
+        let onChunk = SMBCallerCallbackError.marking(onChunk)
         let (session, treeId) = (liveSession, treeId)
         do {
             try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: false)) { opened in
@@ -1142,6 +1134,9 @@ public actor SMBClientSession {
                 )
             }
         } catch {
+            if let callerError = error as? SMBCallerCallbackError {
+                throw callerError.underlying
+            }
             if progress.startedYielding, error.isSMBConnectionLoss {
                 throw SMBError.connectionLost(operation: "READ")
             }

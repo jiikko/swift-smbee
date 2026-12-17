@@ -1782,6 +1782,59 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         XCTAssertEqual(transport.closeCount, 0)
     }
 
+    /// A loss of the connection while the READs drain after `onChunk` threw is still a loss: the window prefers the
+    /// session's failure to the callback's error, and that failure is reported as `connectionLost`, not returned raw as if
+    /// the caller had thrown it (issue 265).
+    func testConnectionLossWhileDrainingAfterCallbackThrowIsReportedAsConnectionLost() async throws {
+        let testChunkSize = chunkSize
+        let transport = SMBReadPipelineScriptTransport()
+        let cleanupSleeper = ManualSMBSleeper()
+        let session = makeSession(
+            transport: transport,
+            credits: 256,
+            cleanupTimeout: .seconds(5),
+            cleanupTimeoutSleeper: { try await cleanupSleeper.sleep(for: $0) }
+        )
+        let client = SMBClientSession(session: session, treeId: 1)
+        let callbackEntered = SMBContinuationCountBarrier()
+        let callbackGate = SMBContinuationAsyncGate()
+        let callbackGateClock = ManualSMBSleeper()
+        defer {
+            callbackGate.release()
+            transport.failConnection()
+        }
+
+        let operation = Task {
+            try await client.withReadStream(path: "file.bin", knownSize: UInt64(testChunkSize * 8)) { _ in
+                callbackEntered.signal()
+                try await callbackGate.suspend(
+                    timeout: .seconds(30),
+                    sleeper: { try await callbackGateClock.sleep(for: $0) }
+                )
+                throw SMBReadPipelineCallbackFailure.injected
+            }
+        }
+        try await waitForCommand(transport, SMB2Commands.create, label: "drain-loss READ CREATE")
+        try transport.completeCreate()
+        try await waitForReadCount(transport, 4)
+        try transport.respond(to: transport.readRequests[0], payload: Array(repeating: 0x10, count: testChunkSize))
+        try await smbIssue102AwaitWithTimeout("throwing onChunk entered") {
+            try await callbackEntered.waitForCount(1)
+        }
+        callbackGate.release()
+        try await waitForSleeperCall(cleanupSleeper, count: 1, label: "callback throw starts bounded READ drain")
+        transport.failConnection()
+
+        do {
+            try await smbIssue102AwaitWithTimeout("READ fails after the drain lost its connection") {
+                try await operation.value
+            }
+            XCTFail("the read completed")
+        } catch SMBError.connectionLost(let operation) {
+            XCTAssertEqual(operation, "READ")
+        }
+    }
+
     func testOperationDeadlineDrainsCommittedReadsWithoutCancelPackets() async throws {
         let testChunkSize = chunkSize
         let transport = SMBReadPipelineScriptTransport()

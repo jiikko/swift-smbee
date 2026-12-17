@@ -72,7 +72,7 @@ final class SMBOneShotListRetryTests: SMBeeTestCase, SMBeeTestHelpers {
             throw SMBTransportError.connectionClosed
         }
 
-        XCTAssertEqual(error as? SMBError, .connectionLost(operation: "LIST"))
+        XCTAssertEqual(error as? SMBTransportError, .connectionClosed, "the caller gets back what onEntry threw (issue 265)")
         XCTAssertEqual(transports.makeCount, 1, "an error thrown by onEntry is not a reason to list again")
         XCTAssertEqual(delivered.entries.map(\.name), ["a.txt"])
     }

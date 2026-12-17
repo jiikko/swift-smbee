@@ -81,7 +81,7 @@ final class SMBOneShotRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
         try await assertOneShotTimesOutWhenServerGoesSilent(
             answeredAfterTreeConnect: answeredAfterTreeConnect,
             expectedAttempts: 1,
-            expected: .failure(Self.isRequestTimeout)
+            expected: .failure(Self.isConnectionLost("LIST_SHARES"))
         ) { makeTransport in
             _ = try await SMBClient.listShares(
                 host: "server",
@@ -95,7 +95,7 @@ final class SMBOneShotRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
         try await assertOneShotTimesOutWhenServerGoesSilent(
             answeredAfterTreeConnect: answeredAfterTreeConnect,
             expectedAttempts: 1,
-            expected: .failure(Self.isRequestTimeout)
+            expected: .failure(Self.isConnectionLost("LOOKUP_SIDS"))
         ) { makeTransport in
             _ = try await SMBClient.lookupSIDs(
                 host: "server",
@@ -191,9 +191,11 @@ final class SMBOneShotRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
         return true
     }
 
-    private static func isRequestTimeout(_ error: Error) -> Bool {
-        guard case SMBTransportError.timedOut = error else { return false }
-        return true
+    private static func isConnectionLost(_ operation: String) -> @Sendable (Error) -> Bool {
+        { error in
+            guard case SMBError.connectionLost(operation: let reported) = error else { return false }
+            return reported == operation
+        }
     }
 
     /// Runs `operation` against servers that answer the handshake and `answeredAfterTreeConnect`, then go

@@ -18,7 +18,8 @@ final class SMBeeOperationTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
                 )
             }
             XCTFail("listShares unexpectedly succeeded without server response")
-        } catch SMBTransportError.timedOut {
+        } catch SMBError.connectionLost(operation: "LIST_SHARES") {
+            // The socket timeout after the TCP connection was established is a loss of the connection (issue 294).
         }
     }
 

@@ -54,3 +54,20 @@
 - 288: この発見を出した監査の記録
 - 139 (done): `shares` の終了コードを 5 に揃えた
 - 124・215 (done): one-shot の request timeout。191 (done): 接続の確立の前の失敗は包まない
+
+## 決定
+
+案 A (`withSession` に寄せ、`retry: .never`) を採った。ユーザー許可 (2026-12-06) により、opus の反証レビューの上で推奨を採った。
+レビューは A を壊すものを見つけず、列挙の漏れを 3 つ挙げた (どれも同じ commit で直した):
+`SMBeeOperationTimeoutTests.testSMBeeListSharesPassesTimeoutToDefaultTransport` (handshake に応答しないサーバでのソケットの timeout も `connectionLost` になる)、
+`docs/smbcli-exit-codes.md` の 5 の行が `shares` を名指ししていたこと、`makeOneShotSession` の doc が呼び出し元に 2 つを挙げていたこと。
+191 の区別 (TCP が張れなかった `connectFailed` / `invalidAddress` は包まない) は `isSMBConnectionLoss` が偽を返すので保たれる。
+`lookupSIDs` の空入力の guard は `withSession` の前に残した (`testLookupSIDsEmptyInputShortCircuits` は接続しない)。
+
+## 進捗
+
+- [x] commit「refactor: one-shot の listShares と lookupSIDs を withSession に寄せる (issue 294)」
+  - 接続の喪失は `connectionLost(operation: "LIST_SHARES")` / `"LOOKUP_SIDS"` と `one_shot_connection_lost` の warning になる。試行は 1 回のまま
+  - `docs/api-stability.md` の変更の表に行を足した。smbcli の終了コードは 5 のまま (`SMBCLIExitCode.code(for:)`)
+  - 変異で red: listShares を元の手組みに戻す (`SMBOneShotRequestTimeoutTests` の listShares 3 本と `testSMBeeListSharesPassesTimeoutToDefaultTransport` が落ちる)
+- 残り: smbcli が SID の名前を引けなかったときの stderr の文は error の文が変わる (`connectionLost` の文になる)。手元で文を固めたテストは無い (grep で 0 件)

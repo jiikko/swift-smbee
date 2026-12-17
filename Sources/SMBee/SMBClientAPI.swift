@@ -101,7 +101,7 @@ public enum SMBClient {
                 let treeId = try await session.treeConnect(share: share)
                 let result = try await operation(session, treeId)
                 // Graceful teardown on success (best-effort TREE_DISCONNECT → LOGOFF → TCP close),
-                // matching listShares / the persistent SMBClientSession.close() path. Error paths
+                // matching the persistent SMBClientSession.close() path. Error paths
                 // below close the already-suspect session and retain the failure as a diagnostic.
                 await session.disconnect(treeId: treeId)
                 return result
@@ -270,17 +270,17 @@ public enum SMBClient {
         timeout: Duration? = nil,
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws -> [SMBShareInfo] {
-        let makeTransport = resolvedTransportFactory(makeTransport, timeout: timeout)
-        let session = makeOneShotSession(host: host, port: port, credential: credential, transport: makeTransport())
-        do {
-            try await session.connect()
-            let treeId = try await session.treeConnect(share: "IPC$")
-            let shares = try await session.listShares(treeId: treeId)
-            await session.disconnect(treeId: treeId)
-            return shares
-        } catch {
-            await session.closeTransportAndWait(cause: "list_shares_failure", diagnosticError: error)
-            throw error
+        try await withSession(
+            host: host,
+            port: port,
+            share: "IPC$",
+            credential: credential,
+            timeout: timeout,
+            makeTransport: makeTransport,
+            retry: .never,
+            operationName: "LIST_SHARES"
+        ) { session, treeId in
+            try await session.listShares(treeId: treeId)
         }
     }
 
@@ -309,17 +309,17 @@ public enum SMBClient {
         makeTransport: (@Sendable () -> SMBTransport)? = nil
     ) async throws -> [SMBResolvedSIDName?] {
         guard !sids.isEmpty else { return [] }
-        let makeTransport = resolvedTransportFactory(makeTransport, timeout: timeout)
-        let session = makeOneShotSession(host: host, port: port, credential: credential, transport: makeTransport())
-        do {
-            try await session.connect()
-            let treeId = try await session.treeConnect(share: "IPC$")
-            let names = try await session.lookupSIDs(treeId: treeId, sids: sids)
-            await session.disconnect(treeId: treeId)
-            return names
-        } catch {
-            await session.closeTransportAndWait(cause: "lookup_sids_failure", diagnosticError: error)
-            throw error
+        return try await withSession(
+            host: host,
+            port: port,
+            share: "IPC$",
+            credential: credential,
+            timeout: timeout,
+            makeTransport: makeTransport,
+            retry: .never,
+            operationName: "LOOKUP_SIDS"
+        ) { session, treeId in
+            try await session.lookupSIDs(treeId: treeId, sids: sids)
         }
     }
 

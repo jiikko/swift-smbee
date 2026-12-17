@@ -30,7 +30,7 @@ extension SMBClient {
         )
     }
 
-    /// The session of a one-shot API (`withSession`, `listShares`, `lookupSIDs`). Their public signatures
+    /// The session of a one-shot API (`withSession`). Their public signatures
     /// take no request timeout or security policy (docs/api-stability.md; the policy scope is issue 118),
     /// so they use `defaultRequestTimeout` and the policy that accepts what the server negotiates. Nor do they take a
     /// warning handler: it comes from ``SMBClient/withWarningHandler(_:isolation:operation:)`` (issue 187).

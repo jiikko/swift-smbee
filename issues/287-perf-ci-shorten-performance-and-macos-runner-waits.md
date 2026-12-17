@@ -1,4 +1,4 @@
-# 0287 (perf): CI の push から検証が終わるまでを縮める (性能の job の起動と build・macOS の runner の待ち)
+# 287 (perf): CI の push から検証が終わるまでを縮める (性能の job の起動と build・macOS の runner の待ち)
 
 起票日: 2026-12-17
 
@@ -107,3 +107,10 @@ runner を得られず 1 時間 12〜18 分後に取り消された (「not acqu
 - [278](278-perf-ci-run-swiftlint-analyzers-in-one-job.md): analyzer の job (この issue の 3 点のうちの 1 つ。測定はそちらに書く)
 - [234](done/234-ci-performance-reference-build-ignores-restored-cache.md): 前の master の build にキャッシュを写す (この issue が `--skip-build` に進める)
 - `docs/agent-performance-verification.md`: 20 ペアの規則 (変えていない)
+
+## 番号の桁 (2026-12-17)
+
+- 採番の道具が 4 桁の `0287` を出し、repo の検査 `bin/ci/test-issue-conventions` (3 桁だけを通す。`issues/README.md` も 3 桁) が Issues の workflow で落ちた。
+  ユーザー決定 (2026-12-17): 287 に改名する。検査と README は 3 桁のまま
+- コード・docs・workflow のコメントと commit message には「issue 0287」が残っている。走っている verify の run を取り消さないよう、
+  `issues/` の外は書き換えていない。次にそのファイルを触る commit で「issue 287」に直す

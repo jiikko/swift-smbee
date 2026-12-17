@@ -1,7 +1,7 @@
 # 146 chore: duplication 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [137](done/137-bug-smbcli-mget-recursive-writes-smb-relative-path-as-one-local-filename.md), [138](done/138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [140](done/140-bug-smbcli-mput-no-overwrite-existence-check-diverges-from-library.md), [141](done/141-design-local-recursive-walk-differs-between-put-and-mput.md), [142](done/142-bug-timeout-range-validated-only-in-cli.md), [143](done/143-test-credit-payload-capacity-rule-copied-test-only-helper.md), [144](done/144-refactor-smb-name-component-validation-rules-diverge.md), [145](done/145-bug-range-and-filetime-boundary-values-trap.md), [131](done/131-chore-design-audit-low-findings-and-rejections.md), [136](136-chore-responsibility-audit-low-findings-and-rejections.md)
+関連: [137](done/137-bug-smbcli-mget-recursive-writes-smb-relative-path-as-one-local-filename.md), [138](done/138-bug-dcerpc-bind-ack-traps-on-short-input-unchecked-le-readers.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [140](done/140-bug-smbcli-mput-no-overwrite-existence-check-diverges-from-library.md), [141](done/141-design-local-recursive-walk-differs-between-put-and-mput.md), [142](done/142-bug-timeout-range-validated-only-in-cli.md), [143](done/143-test-credit-payload-capacity-rule-copied-test-only-helper.md), [144](done/144-refactor-smb-name-component-validation-rules-diverge.md), [145](done/145-bug-range-and-filetime-boundary-values-trap.md), [131](done/131-chore-design-audit-low-findings-and-rejections.md), [136](done/136-chore-responsibility-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -110,3 +110,4 @@
     直す途中で、`decodeResponseStub` の fault の枝が status を offset 20 から読んでいたことが分かった。C706 §12.6.4.7 では status は offset 24 (alloc_hint 4・p_cont_id 2・cancel_count 1・reserved 1 の後)。両方を `DCERPC.faultError` 1 つにして 24 から読む。
     テスト `SMBRPCCodecTests.testPipeTransceiveReportsTheStatusOfAFaultPDU` (IOCTL の応答に fault PDU を返し、status と、pipe をそれ以上読まないことを見る)。変異: status の位置を 20 に戻す → 赤、`validateResponseFragments` の fault の枝を外す → 赤 (`invalid DCE/RPC response fragment correlation`)
   - 停止の優先度の続き (domain-review-on-session で見つけた写し): `SMBTransferWindow.selectedStopReason` の offset の候補と `hasHigherPriorityStopThanReadBoundary` が同じ分類を switch で書いていたので、`outranksOffsetFailures` を使う形にした (挙動は変えない。転送のテスト 171 本・0 failures)
+- 2026-12-17: 136 は done になった (残りの条件は各コードの直近のコメントへ移した。SMB2ReadCodecs.swift は分けないと決めた)

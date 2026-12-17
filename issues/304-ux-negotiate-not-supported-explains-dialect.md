@@ -39,3 +39,10 @@
   minimum が 3.0 より上なら `securityPolicyNotMet`、3.0 なら `protocolError` (SMB 3 を要るという文) にする。api-stability の Breaking changes に行を足した。smbcli の終了コードは 1 のまま。
 - テスト: unit `testANegotiateThatSharesNoOfferedDialectNamesThePolicyOrTheMissingSMB3` (3 つの minimum。直す前は 3 つとも `unsupported` で red)、
   E2E `testConnectRequiringSMB311FromAnSMB302ServerFailsTheSecurityPolicy` (smb302-encrypted-required の required。直す前は red、直した後は 1 回 passed)。
+- 反証 (opus, 2026-12-18): P1 なし。P3 を 3 件。
+  - P3-1 (採った): DFS の resolver (`SMBDfsResolver.resolve` の `isReadAsNotDFS`) は hop の connect の `unsupported(0xC00000BB)` を「DFS でない」と読んで warning を出し、同じ失敗をもう 1 回していた。
+    minimum が 3.0 より上ならその失敗で呼び出しが終わる。api-stability の行に書いた。
+  - P3-2 (採った): minimum 3.0 の枝の `protocolError` は "The server's reply broke the protocol" の前置きが付き、status も落ちる。3.1.1 の申告を断る NOT_SUPPORTED は仕様どおりで壊れていない。
+    commit「fix: minimum が SMB 3.0 の NEGOTIATE の STATUS_NOT_SUPPORTED は unsupported のまま投げる (issue 304)」で元の `unsupported` に戻した。
+  - P3-3 (記録): `SMBProbe` は 2.0.2〜3.1.1 を申告し、方針を持たないので、NOT_SUPPORTED は `unsupported(0xC00000BB, "NEGOTIATE")` のまま。connect と揃えない。
+  - 未確認: NEGOTIATE の 0xC00000BB が「共通の dialect が無い」以外の理由で返る実装 (NAS など) は読んでいない。MS-SMB2 3.3.5.4 はこの用途でだけ使う。

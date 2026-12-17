@@ -687,12 +687,12 @@ actor SMBSession {
         let result: SMBProbeResult
         do {
             result = try SMBNegotiateCodec.decodeResponse(negotiateResponse)
-        } catch SMBError.unsupported(let status, "NEGOTIATE") where status == SMB2Status.notSupported {
+        } catch SMBError.unsupported(let status, "NEGOTIATE")
+                    where status == SMB2Status.notSupported && securityPolicy.minimumDialect > .smb300 {
             // The server shares none of the offered dialects (MS-SMB2 3.3.5.4; Samba with `server max protocol = SMB3_02`
-            // answers an offer of 3.1.1 only this way). The offer starts at the policy's minimum (issue 304).
-            guard securityPolicy.minimumDialect > .smb300 else {
-                throw SMBError.protocolError(SMBNegotiateCodec.authenticatedUnsupportedMessage)
-            }
+            // answers an offer of 3.1.1 only this way). The offer starts at the policy's minimum, so a raised minimum is
+            // what it did not meet (issue 304). With the full 3.x offer the status stays as `unsupported`: `protocolError`
+            // would say the reply broke the protocol and drop the status.
             throw SMBError.securityPolicyNotMet(
                 "the server supports no dialect at or above the required minimum \(securityPolicy.minimumDialect.displayName)"
             )

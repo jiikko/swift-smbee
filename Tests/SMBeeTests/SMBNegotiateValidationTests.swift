@@ -467,8 +467,8 @@ final class SMBNegotiateValidationTests: SMBeeTestCase, SMBeeTestHelpers {
 
     /// A server that shares none of the offered dialects answers NEGOTIATE with STATUS_NOT_SUPPORTED (MS-SMB2 3.3.5.4;
     /// Samba with `server max protocol = SMB3_02` does so for an offer of 3.1.1 only, measured in E2E). With a raised minimum
-    /// that is the policy not being met; with the full 3.x offer the server speaks no SMB 3 (issue 304).
-    func testANegotiateThatSharesNoOfferedDialectNamesThePolicyOrTheMissingSMB3() async throws {
+    /// that is the policy not being met; with the full 3.x offer the server's status is kept (issue 304).
+    func testANegotiateThatSharesNoOfferedDialectNamesThePolicyOrKeepsTheStatus() async throws {
         for minimum in [SMBDialect.smb300, .smb302, .smb311] {
             let transport = InMemoryTransport(inbound: try frame([
                 smb2StatusResponse(status: SMB2Status.notSupported, command: SMB2Commands.negotiate, messageId: 0, treeId: 0)
@@ -486,9 +486,10 @@ final class SMBNegotiateValidationTests: SMBeeTestCase, SMBeeTestHelpers {
             } catch SMBError.securityPolicyNotMet(let message) {
                 XCTAssertGreaterThan(minimum, .smb300, message)
                 XCTAssertTrue(message.contains("minimum \(minimum.displayName)"), message)
-            } catch SMBError.protocolError(let message) {
-                XCTAssertEqual(minimum, .smb300, message)
-                XCTAssertTrue(message.contains("SMB 3"), message)
+            } catch SMBError.unsupported(let status, let operation) {
+                XCTAssertEqual(minimum, .smb300)
+                XCTAssertEqual(status, SMB2Status.notSupported)
+                XCTAssertEqual(operation, "NEGOTIATE")
             } catch {
                 XCTFail("\(minimum): \(String(reflecting: error))")
             }

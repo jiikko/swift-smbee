@@ -65,7 +65,17 @@
   - 2 周目の敵対的レビュー (opus): P1・P2 なし。記録だけの P3: 呼び出し元の取り消しで credit の待ちが `CancellationError` を投げ、session へ戻る hop の間に隔離が走ると、
     隔離が token を取り消すので treeUnavailable になる。2390e09 より前と同じ挙動で、原因はどちらも本当なので直さない。上の層が `CancellationError` を時間切れに読み替える形が出たら再評価する。
   - 未確認の前提: catch の時点で `retirementLedger.treeLifecycle[tree]` が残っていること (TREE_DISCONNECT の回収が request の退役の barrier を待つかは辿っていない)。
-- [ ] A・B・C・D・E
+- [x] A・E: commit「refactor: FileId の未解決の CLOSE の問い合わせと tree の台帳の組の遷移を 1 か所に寄せる (issue 293 A・E)」。
+  - A: 台帳の問い合わせを `hasUnresolvedClose(_:)`、断りの error を `SMBSession.fileIdUnresolvedAfterClose` に寄せた (admission の 2 か所・`beginCleanupAttempt`・`beginFileCleanupIntent`)。
+    `validateFileIdAdmission` の bytes を受ける overload を消し、唯一の呼び出し元 (`signedWireTransaction` の系) が key を作ってから key の overload を呼ぶ。
+    内部の不変条件の文 ("cleanup CLOSE has no Tree identity" ほか) は、どちらが先に出るかの順が変わりうるが、どのテストも見ておらず利用者には届かない。
+    変異で red を確認: `hasUnresolvedClose` を常に false (6 件 red)。
+  - E: `SMBResourceRetirementLedger` に `beginTreeCleanup`・`retireTreeCleanupUnsentForDeadline`・`resolveTreeCleanup` を足し、組の 8 か所 (begin 1・期限で退役 5・最後の応答 2) が使う。遷移の順は前と同じ。
+    組でない 3 か所 (`forgetRetired`・`beginDrain`・`registered` の後の lifecycle だけの `retireUnknown`。台帳の側は `applyCleanupDeadlineEvent` が動かす) は残した。
+  - **見えていない遷移 (変異が緑)**: `retireTreeCleanupUnsentForDeadline` から lifecycle の `.retireUnknown` を外しても unit は全部緑 (1398 件 失敗 0)。
+    `quarantined` と `retiredUnknown` を見分ける読み手は、同じ持ち主の cleanup の request の admission (`validateTreeAdmission`) と診断のスナップショットだけで、期限の後に持ち主は送らない。
+    寄せる前から 5 か所とも見えていなかった。テストを足すなら診断のスナップショット (`treeLifecycle` の状態) を期限の後に読む形になる。
+- [ ] B・C・D (B は 121 の「タイマーの持ち主を 1 つに」で消える。C・D は送信の経路の record の更新で、121 の候補 3 と一緒に寄せる。trigger は概要のとおり)
 
 ## 288 の中で直したもの
 

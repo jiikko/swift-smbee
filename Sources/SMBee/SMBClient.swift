@@ -1839,8 +1839,7 @@ actor SMBSession {
             closeTransportAtCleanupLedgerLimit()
             return nil
         }
-        _ = retirementLedger.transitionTreeLifecycle(identity, owner: owner, event: .beginQuarantine)
-        _ = retirementLedger.transitionTreeCleanupLedger(identity, owner: owner, event: .beginAttempt)
+        retirementLedger.beginTreeCleanup(identity, owner: owner)
         treeCleanupIntentPreparationWaiters[identity] = []
         if let hook = treeCleanupQuarantineBegunHookForTesting { await hook(identity) }
 
@@ -2102,20 +2101,14 @@ actor SMBSession {
             )
             let header = try SMB2Header.decode(response)
             try SMBErrorMapper.throwIfFailure(status: header.status, operation: "TREE_DISCONNECT")
-            _ = retirementLedger.transitionTreeCleanupLedger(
-                identity,
-                owner: intent.owner,
-                event: .finalResponse(messageId: header.messageId, succeeded: true)
-            )
-            _ = retirementLedger.transitionTreeLifecycle(identity, owner: intent.owner, event: .retire)
+            retirementLedger.resolveTreeCleanup(identity, owner: intent.owner, messageId: header.messageId, succeeded: true)
             _ = transitionCleanupLedger(nil, owner: intent.owner, .treeDisconnected(identity))
             finishTreeCleanupIntent(identity, owner: intent.owner, forgetRetired: true)
             return .success
         } catch {
             let failedAfterSoft = softExpiredCleanupOwners.contains(intent.owner)
             if !failedAfterSoft {
-                _ = retirementLedger.transitionTreeCleanupLedger(identity, owner: intent.owner, event: .retireUnsentForDeadline)
-                _ = retirementLedger.transitionTreeLifecycle(identity, owner: intent.owner, event: .retireUnknown)
+                retirementLedger.retireTreeCleanupUnsentForDeadline(identity, owner: intent.owner)
             }
             finishTreeCleanupIntent(identity, owner: intent.owner, forgetRetired: false)
             return .failed(SMBCleanupFailure(
@@ -3644,18 +3637,24 @@ actor SMBSession {
             cleanupTreeIdentity: cleanupTreeIdentity,
             admittedTreeIdentity: creditReservation?.treeIdentity
         )
-        try validateFileIdAdmission(
-            packet: packet,
-            command: requestHeader.command,
-            cleanupFileId: cleanupFileId,
-            treeIdentity: requestTreeIdentity
-        )
         let cleanupKey: SMBFileIdLedgerKey?
-        if let cleanupFileId, let requestTreeIdentity {
+        if let cleanupFileId {
+            guard let requestTreeIdentity else {
+                throw SMBCodecError.invalidValue("cleanup CLOSE has no Tree identity")
+            }
+            guard cleanupFileId.count == 16 else {
+                throw SMBCodecError.invalidValue("cleanup CLOSE FileId does not match its ledger key")
+            }
             cleanupKey = SMBFileIdLedgerKey(bytes: cleanupFileId, treeIdentity: requestTreeIdentity)
         } else {
             cleanupKey = nil
         }
+        try validateFileIdAdmission(
+            packet: packet,
+            command: requestHeader.command,
+            cleanupKey: cleanupKey,
+            treeIdentity: requestTreeIdentity
+        )
         if postAuthActive, requestHeader.messageId == Self.postAuthMessageIdPlaceholder {
             guard let postAuthSendKind else {
                 throw SMBCodecError.invalidValue("post-auth request is missing its sender kind")
@@ -4195,7 +4194,7 @@ actor SMBSession {
         _ fileKey: SMBFileIdLedgerKey,
         owner closingRequest: SMBRequestIdentity
     ) async {
-        let callerError = SMBCodecError.invalidValue("SMB FileId is unresolved after CLOSE")
+        let callerError = Self.fileIdUnresolvedAfterClose
         var refusalRecords: [SMBSessionActiveRequestRecord] = []
         for record in activePostAuthRequestRecords.values {
             if record.identity == closingRequest { continue }
@@ -5503,10 +5502,19 @@ actor SMBSession {
         }
     }
 
+    /// The error of a request on a FileId whose CLOSE has not resolved: the open may still be live on the server, or gone.
+    static let fileIdUnresolvedAfterClose = SMBCodecError.invalidValue("SMB FileId is unresolved after CLOSE")
+
+    /// Whether a CLOSE of `fileKey` was started and has not resolved. Every admission of a request on a FileId asks this
+    /// (issue 293 A).
+    private func hasUnresolvedClose(_ fileKey: SMBFileIdLedgerKey) -> Bool {
+        retirementLedger.cleanupLedger[fileKey] != nil
+    }
+
     /// Starts the ledger attempt of a request that retires `cleanupKey`, before the request is registered or queued. A
     /// FileId with an unresolved attempt is refused, and reaching `maxCleanupAttempts` closes the transport.
     private func beginCleanupAttempt(_ cleanupKey: SMBFileIdLedgerKey, owner: SMBRequestIdentity, command: UInt16) async throws {
-        guard retirementLedger.cleanupLedger[cleanupKey] == nil else {
+        guard !hasUnresolvedClose(cleanupKey) else {
             throw SMBCodecError.invalidValue("SMB FileId already has an unresolved CLOSE attempt")
         }
         guard retirementLedger.cleanupAttemptCount < Self.maxCleanupAttempts else {
@@ -5516,39 +5524,6 @@ actor SMBSession {
         transitionCleanupLedger(cleanupKey, owner: owner, .beginAttempt)
         if command == SMB2Commands.close {
             await beginFileCleanupIntent(cleanupKey, owner: owner)
-        }
-    }
-
-    private func validateFileIdAdmission(
-        packet: [UInt8],
-        command: UInt16,
-        cleanupFileId: [UInt8]?,
-        treeIdentity: SMBTreeIdentity?
-    ) throws {
-        guard let offset = Self.fileIdOffsetInRequest(command: command) else {
-            if cleanupFileId != nil {
-                throw SMBCodecError.invalidValue("cleanup CLOSE packet does not carry a FileId")
-            }
-            return
-        }
-        guard offset + 16 <= packet.count else { throw SMBCodecError.truncated }
-        guard let treeIdentity else {
-            if cleanupFileId != nil {
-                throw SMBCodecError.invalidValue("cleanup CLOSE has no Tree identity")
-            }
-            return
-        }
-        let packetKey = SMBFileIdLedgerKey(packet: packet, offset: offset, treeIdentity: treeIdentity)
-        if let cleanupFileId {
-            guard command == SMB2Commands.close,
-                  cleanupFileId.count == 16,
-                  packetKey == SMBFileIdLedgerKey(bytes: cleanupFileId, treeIdentity: treeIdentity) else {
-                throw SMBCodecError.invalidValue("cleanup CLOSE FileId does not match its ledger key")
-            }
-            return
-        }
-        guard retirementLedger.cleanupLedger[packetKey] == nil else {
-            throw SMBCodecError.invalidValue("SMB FileId is unresolved after CLOSE")
         }
     }
 
@@ -5618,8 +5593,8 @@ actor SMBSession {
             }
             return
         }
-        guard retirementLedger.cleanupLedger[fileKey] == nil else {
-            let callerError = SMBCodecError.invalidValue("SMB FileId is unresolved after CLOSE")
+        guard !hasUnresolvedClose(fileKey) else {
+            let callerError = Self.fileIdUnresolvedAfterClose
             if typedTransferRefusal {
                 throw SMBTransferAdmissionRefusal(
                     scope: .file(fileKey),
@@ -5648,8 +5623,8 @@ actor SMBSession {
               admittedTreeIdentity == nil || admittedTreeIdentity == treeIdentity else {
             throw SMBError.treeUnavailable(treeId: treeId, operation: transferOperationName(for: command))
         }
-        guard retirementLedger.cleanupLedger[SMBFileIdLedgerKey(bytes: fileId, treeIdentity: treeIdentity)] == nil else {
-            throw SMBCodecError.invalidValue("SMB FileId is unresolved after CLOSE")
+        guard !hasUnresolvedClose(SMBFileIdLedgerKey(bytes: fileId, treeIdentity: treeIdentity)) else {
+            throw Self.fileIdUnresolvedAfterClose
         }
         return treeIdentity
     }
@@ -5684,8 +5659,7 @@ actor SMBSession {
             transitionCleanupLedger(cleanupKey, owner: identity, .retireUnsentForDeadline)
         }
         if let tree = record.cleanupTreeIdentity {
-            _ = retirementLedger.transitionTreeCleanupLedger(tree, owner: identity, event: .retireUnsentForDeadline)
-            _ = retirementLedger.transitionTreeLifecycle(tree, owner: identity, event: .retireUnknown)
+            retirementLedger.retireTreeCleanupUnsentForDeadline(tree, owner: identity)
         }
     }
 
@@ -5776,8 +5750,7 @@ actor SMBSession {
                         transitionCleanupLedger(fileId, owner: identity, .retireUnsentForDeadline)
                     }
                     if let tree = pending.cleanupTreeIdentity {
-                        _ = retirementLedger.transitionTreeCleanupLedger(tree, owner: identity, event: .retireUnsentForDeadline)
-                        _ = retirementLedger.transitionTreeLifecycle(tree, owner: identity, event: .retireUnknown)
+                        retirementLedger.retireTreeCleanupUnsentForDeadline(tree, owner: identity)
                     }
                     pending.continuationResumed = true
                     resolvePendingCompletion(
@@ -5802,8 +5775,7 @@ actor SMBSession {
             }
             if let treeIntent, let tree = treeEntry?.key {
                 softExpiredCleanupOwners.insert(identity)
-                _ = retirementLedger.transitionTreeCleanupLedger(tree, owner: treeIntent.owner, event: .retireUnsentForDeadline)
-                _ = retirementLedger.transitionTreeLifecycle(tree, owner: treeIntent.owner, event: .retireUnknown)
+                retirementLedger.retireTreeCleanupUnsentForDeadline(tree, owner: treeIntent.owner)
                 var updatedIntent = treeIntent
                 updatedIntent.timeoutTask = nil
                 updatedIntent.timeoutIdentity = nil
@@ -5831,8 +5803,7 @@ actor SMBSession {
 
         let refusalError: Error
         if let tree = record.cleanupTreeIdentity {
-            _ = retirementLedger.transitionTreeCleanupLedger(tree, owner: identity, event: .retireUnsentForDeadline)
-            _ = retirementLedger.transitionTreeLifecycle(tree, owner: identity, event: .retireUnknown)
+            retirementLedger.retireTreeCleanupUnsentForDeadline(tree, owner: identity)
             if let intent = treeCleanupIntents[tree] {
                 await operationLifecycle.expireClose(intent.facadeOwner)
             }
@@ -7275,15 +7246,11 @@ actor SMBSession {
             softExpiredCleanupOwners.remove(pending.requestIdentity)
         }
         if let cleanupTree = pending.cleanupTreeIdentity {
-            _ = retirementLedger.transitionTreeCleanupLedger(
+            retirementLedger.resolveTreeCleanup(
                 cleanupTree,
                 owner: pending.requestIdentity,
-                event: .finalResponse(messageId: messageId, succeeded: status == SMB2Status.success)
-            )
-            _ = retirementLedger.transitionTreeLifecycle(
-                cleanupTree,
-                owner: pending.requestIdentity,
-                event: status == SMB2Status.success ? .retire : .retireUnknown
+                messageId: messageId,
+                succeeded: status == SMB2Status.success
             )
             if status == SMB2Status.success {
                 _ = transitionCleanupLedger(

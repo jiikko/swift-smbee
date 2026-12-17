@@ -156,6 +156,23 @@ struct SMBResourceRetirementLedger {
         return (next, true)
     }
 
+    /// A tree's cleanup attempt and its lifecycle move together: the attempt begins as the tree is quarantined, and every
+    /// end of the attempt retires the tree, known (`.retire`) only when the TREE_DISCONNECT succeeded (issue 293 E).
+    mutating func beginTreeCleanup(_ tree: SMBTreeIdentity, owner: SMBRequestIdentity) {
+        _ = transitionTreeLifecycle(tree, owner: owner, event: .beginQuarantine)
+        _ = transitionTreeCleanupLedger(tree, owner: owner, event: .beginAttempt)
+    }
+
+    mutating func retireTreeCleanupUnsentForDeadline(_ tree: SMBTreeIdentity, owner: SMBRequestIdentity) {
+        _ = transitionTreeCleanupLedger(tree, owner: owner, event: .retireUnsentForDeadline)
+        _ = transitionTreeLifecycle(tree, owner: owner, event: .retireUnknown)
+    }
+
+    mutating func resolveTreeCleanup(_ tree: SMBTreeIdentity, owner: SMBRequestIdentity, messageId: UInt64, succeeded: Bool) {
+        _ = transitionTreeCleanupLedger(tree, owner: owner, event: .finalResponse(messageId: messageId, succeeded: succeeded))
+        _ = transitionTreeLifecycle(tree, owner: owner, event: succeeded ? .retire : .retireUnknown)
+    }
+
     mutating func transitionTreeCleanupLedger(
         _ tree: SMBTreeIdentity,
         owner: SMBRequestIdentity,

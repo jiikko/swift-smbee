@@ -42,3 +42,8 @@ DocC と CLI の JSON 説明を現行のイベント順に合わせ、検証表�
 - PR の CI のうち macOS の job の一部は runner が付かずに取り消された (issue 278)。`bin/ci/verify-agent-push` は 278 を積んだ後の最終の tip で回す
 - レビューで見つかった既存の挙動 (再購読で落ちるサーバに対して、待ちなしで上限なく再接続を繰り返す) は 277 に起こした。smbcli の `watch --reconnect` の help と
   `maxReconnectAttempts` の doc の食い違いも 277 で直す
+
+## 完了 (2026-12-18)
+
+- push した最終の先頭 75abe5b (master) の `bin/ci/verify-agent-push` が rc=0: Test run 50167964725・E2E run 50167964679・Performance run 50167964715 が success、
+  性能の regression gate は PASS (監査のセッションが回した。run の結論は gh で確かめた)。この commit はこの issue の変更を含む

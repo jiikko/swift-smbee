@@ -1,7 +1,7 @@
 # 272: 再帰転送で検証をしないときは、検証用の全ファイルのパスを保持しない
 
 ## 対象・発生条件・影響
-- 対象: `f646f160ea3381f30bf9bef58422ad19738ed72f` の `Sources/smbcli/SMBCLI.swift`。Get (1109)、Put (1319)、Copy (1548)、RecursiveTransferVerifier (1924)。[前回監査](done/260-design-maximum-audit-smbee-2026-12-14.md)で静的な指摘のみに留めた項目。
+- 対象: `f646f160ea3381f30bf9bef58422ad19738ed72f` の `Sources/smbcli/SMBCLI.swift`。Get (1109)、Put (1319)、Copy (1548)、RecursiveTransferVerifier (1924)。[前回監査](260-design-maximum-audit-smbee-2026-12-14.md)で静的な指摘のみに留めた項目。
 - `get -r`、`put -r`、`cp -r` の既定・明示的な `--verify none`・許可される `--dry-run` で発生。単一ファイルや `mget` / `mput` は対象外。
 - コードで確認: 各コマンドは結果表示や件数集計とは別に、検証用配列に転送・計画対象ファイルの action (path と relativePath を含む) を追加する。配列を読むのは size/hash の検証時だけ。検証なしでも転送終了までファイル数とパス総量に応じた記憶域を占める。終了後も解放されないリークではない。
 
@@ -44,3 +44,8 @@
 - PR の CI のうち macOS の job の一部は runner が付かずに取り消された (issue 278)。`bin/ci/verify-agent-push` は 278 を積んだ後の最終の tip で回す
 - レビューの P3 (直していない): `testRecursiveCommandsNeedNoActionBufferWithoutVerification` は、`init?(mode: .none)` が nil を返すことと解析の結果しか見ないので、
   呼び出し元が verifier を無条件に作る形 (`RecursiveTransferVerifier(mode: .size)`) に戻しても緑になる。性能だけの変更なので受け入れた
+
+## 完了 (2026-12-18)
+
+- push した最終の先頭 75abe5b (master) の `bin/ci/verify-agent-push` が rc=0: Test run 50167964725・E2E run 50167964679・Performance run 50167964715 が success、
+  性能の regression gate は PASS (監査のセッションが回した。run の結論は gh で確かめた)。この commit はこの issue の変更を含む

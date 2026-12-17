@@ -60,3 +60,8 @@ WRITE の修正取り込み後に全体と push 後の検査を確認してか�
 - PR の CI のうち macOS の job の一部は runner が付かずに取り消された (issue 278)。`bin/ci/verify-agent-push` は 278 を積んだ後の最終の tip で回す
 - レビューの P3 (直していない): 足した `XCTAssertEqual(cleanupSleeper.activeSleepCount, 0)` は共有の sleeper の全部の sleep を数えるので、drain のタイマー以外
   (`sessionTime` を通る回復の経路の sleep) が将来増えると、この主張と無関係に赤くなる。本文の行番号 (`:730` など) は symbol 名に直していない
+
+## 完了 (2026-12-18)
+
+- push した最終の先頭 75abe5b (master) の `bin/ci/verify-agent-push` が rc=0: Test run 50167964725・E2E run 50167964679・Performance run 50167964715 が success、
+  性能の regression gate は PASS (監査のセッションが回した。run の結論は gh で確かめた)。この commit はこの issue の変更を含む

@@ -41,3 +41,8 @@
   (smoke の印は書かない)
 - PR の CI のうち macOS の job の一部は runner が付かずに取り消された (issue 278)。`bin/ci/verify-agent-push` は 278 を積んだ後の最終の tip で回す
 - レビューの P3 (範囲の外・未確認): `Sources/SMBee/SMBDfsResolver.swift` の `visited` も String の集合で、NFC と NFD の綴りを同じとみなす。DFS の参照の綴りが正規化だけ違う形は起きにくいと見て、ここでは直さない。この判断と再評価の条件は `SMBDfsResolver.resolve` の `visited` の直前のコメントに残した
+
+## 完了 (2026-12-18)
+
+- push した最終の先頭 75abe5b (master) の `bin/ci/verify-agent-push` が rc=0: Test run 50167964725・E2E run 50167964679・Performance run 50167964715 が success、
+  性能の regression gate は PASS (監査のセッションが回した。run の結論は gh で確かめた)。この commit はこの issue の変更を含む

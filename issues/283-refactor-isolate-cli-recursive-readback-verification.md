@@ -8,7 +8,7 @@
 
 [SMBCLI.swift](../Sources/smbcli/SMBCLI.swift) の `Get.run`、`Put.run`、`Copy.run` はそれぞれ、転送対象の記録、転送後の照合、要約・成功出力をつなぐ。照合側の `verifyRecursiveDownloads` / `verifyRecursiveUploads` / `verifyRecursiveCopies` と、そのセッションの寿命やパスの組み立ても同じファイルにある。CLI の認証、引数、転送本体を変更せず照合だけ直す境界が見えにくい。[136](done/136-chore-responsibility-audit-low-findings-and-rejections.md) の「転送の検証を次に変えるとき」の具体的な続き。
 
-[272](272-perf-skip-unused-recursive-verification-actions.md) は照合しない場合のバッファを省いた。残った課題は、[既存のテスト](../Tests/SMBeeTests/SMBCLIVerificationFailureTests.swift) が `Get/Put/Copy.parse` と `RecursiveTransferVerifier.init` を別々に呼ぶだけで、`run()` の一箇所が無条件に recorder を作る退行を捕まえないこと。[203](done/203-perf-smbcli-verify-and-parent-creation-repeat-connections-and-creates.md) の照合テストには helper を直接呼ぶものもあり、helper の成功から CLI 全経路が照合を呼ぶとは言えない。現在ユーザーの転送が誤ること、または実サーバーで遅いことは、この調査では確認していない。
+[272](done/272-perf-skip-unused-recursive-verification-actions.md) は照合しない場合のバッファを省いた。残った課題は、[既存のテスト](../Tests/SMBeeTests/SMBCLIVerificationFailureTests.swift) が `Get/Put/Copy.parse` と `RecursiveTransferVerifier.init` を別々に呼ぶだけで、`run()` の一箇所が無条件に recorder を作る退行を捕まえないこと。[203](done/203-perf-smbcli-verify-and-parent-creation-repeat-connections-and-creates.md) の照合テストには helper を直接呼ぶものもあり、helper の成功から CLI 全経路が照合を呼ぶとは言えない。現在ユーザーの転送が誤ること、または実サーバーで遅いことは、この調査では確認していない。
 
 ## 修正案と維持する契約
 

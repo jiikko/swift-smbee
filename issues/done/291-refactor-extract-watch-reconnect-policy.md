@@ -29,3 +29,9 @@ P1・P2 なし。移した 3 つの関数の本体は、機械で比べて 1 字
 - `Sources/SMBee/SMBFailureKind.swift` の冒頭のコメントが、もう無い `SMBClientSession.isReconnectable` を指している (`SMBWatchReconnectPolicy.isSubscriptionFailureReconnectable` が正しい)。issue 277 も古い名前 (`reconnectBackoff`・`isReconnectFailureRetryable`) で書かれている。
 - テストは名前を変えただけ。呼び出し元で 2 つの判定を取り違える退行は、既存の watch の挙動のテストだけが捕まえる (前と同じ)。
 - 完了条件の `make lint-analyze` と Mac の `make smoke` は、この Mac では動かないので未実施。PR の CI は merge の時点で走り切っていない (ユーザー指示 2026-12-17: refactor の PR はレビューで問題が無ければ CI を待たずに merge してよい)。
+
+## 完了 (2026-12-18)
+
+- push した最終の先頭 75abe5b (master) の `bin/ci/verify-agent-push` が rc=0: Test run 50167964725・E2E run 50167964679・Performance run 50167964715 が success、
+  性能の regression gate は PASS (監査のセッションが回した。run の結論は gh で確かめた)。この commit はこの issue の変更を含む
+- Mac の `make smoke` とテストを含む `make lint-analyze` は、この Mac では動かないので回していない。同じ verify の CI の E2E と SwiftLint analyzer rules の job で代えた

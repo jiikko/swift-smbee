@@ -6,7 +6,7 @@
 
 非 atomic の `smbcli get -r --skip-existing` や公開 `downloadDirectory(skipExisting: true)` で、一覧を処理する時点に宛先が無く、転送完了前に別アプリが同じ名前の通常ファイルを作ると、そのデータを上書きし得る。CLI は成功としてダウンロードを数え、呼び出し元は既存ファイルが守られたと誤認する。
 
-`SMBClient.downloadDirectoryRecursive` は `fileExists` を入口で一度確認するが、ファイルを保存するときのセッションには `overwrite` をそのまま渡す。1 ファイルの `overwrite: false` は拒否する（[issue 160](done/160-bug-download-overwrite-false-differs-between-one-shot-and-session.md)）。本件は再帰ダウンロードのスキップ方針の抜けで、[issue 261](done/261-bug-recursive-skip-existing-can-overwrite.md) の再帰 upload/copy と別の経路。
+`SMBClient.downloadDirectoryRecursive` は `fileExists` を入口で一度確認するが、ファイルを保存するときのセッションには `overwrite` をそのまま渡す。1 ファイルの `overwrite: false` は拒否する（[issue 160](160-bug-download-overwrite-false-differs-between-one-shot-and-session.md)）。本件は再帰ダウンロードのスキップ方針の抜けで、[issue 261](261-bug-recursive-skip-existing-can-overwrite.md) の再帰 upload/copy と別の経路。
 
 ## 観測結果
 
@@ -16,7 +16,7 @@ macOS の隔離した作業ツリーで、既存の `beforeDestinationInstall` �
 
 - 非 atomic の再帰ダウンロードで、`skipExisting` が優先されるファイルは、ステージしたデータを宛先に置くときも非置換とする。存在確認と置換を分けず、OS の非置換操作で保存する。macOS の排他的 rename、Linux の `renameat2(RENAME_NOREPLACE)` を優先し、Linux で未対応の場合だけ同じディレクトリのハードリンクに切り替える。どちらも使えなければ、上書きせず失敗にする。(→ 下の「レビューとユーザー決定」の 1・3 で変えた)
 - 宛先名が衝突した場合だけ、その衝突が確認できた通常ファイルを `skip` にする (→ 決定 2 で、種類に関わらず skip に変えた)。転送、取消、権限、ストレージ等の失敗はスキップとせず、従来の失敗処理を通す。書き残した一時ファイルは従来どおり片付ける。
-- 明示的な `overwrite: false` の失敗、上書きの既定、ドライラン、atomic staged tree、`resume && overwrite` 優先（[issue 225](done/225-bug-recursive-resume-overwrites-despite-no-overwrite.md)）を変えない。別コマンドや親アプリの依存更新は範囲外。
+- 明示的な `overwrite: false` の失敗、上書きの既定、ドライラン、atomic staged tree、`resume && overwrite` 優先（[issue 225](225-bug-recursive-resume-overwrites-despite-no-overwrite.md)）を変えない。別コマンドや親アプリの依存更新は範囲外。
 
 ## 完了条件・次のアクション
 
@@ -48,3 +48,8 @@ PR #19 の反証レビュー (opus) で、ボリュームの種類によって�
   壊れた symlink のテストを 2 つの切り替え先でも回す / 古い言い方の直し。Linux の errno は renameat2(2)・link(2) の記述で、実ボリュームでは未実測。
   記録だけ: install の失敗が skip の経路だけ POSIXError になる (Cocoa のエラーと同じく `SMBFailureKind.unclassified` なので continueOnError は変わらない。互換性の行に書く) /
   `resume && skipExisting && !overwrite` の途中の衝突のテストは無い (issue 225 のテストが分岐を守る。未確認) / link の後に staged の名前を消せないと 2 つ目の名前が残る (warning は出る)
+
+## 完了 (2026-12-18)
+
+- push した最終の先頭 75abe5b (master) の `bin/ci/verify-agent-push` が rc=0: Test run 50167964725・E2E run 50167964679・Performance run 50167964715 が success、
+  性能の regression gate は PASS (監査のセッションが回した。run の結論は gh で確かめた)。この commit はこの issue の変更を含む

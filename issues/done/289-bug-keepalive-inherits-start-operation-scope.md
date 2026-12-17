@@ -11,7 +11,7 @@
 
 `startKeepAlive` の非構造化 `Task { [weak self] … }` は起動時の TaskLocal を引き継ぐ。弱参照にしているのは直接の `self` で、TaskLocal の値がつかむ参照には効かない。また通常の要求の登録は `SMBOperationDeadline.operationContext?.deadline` を控え、送信済み要求の取消ではその期限と接続の `wireDrainGrace` の早い方を採る。
 
-[172](done/172-bug-keepalive-task-outlives-dropped-client-session.md) は直接保持していた古い wire session を tick ごとに引き直す修正で、今回もその挙動を維持する。変更前の 172 のテストは TaskLocal に参照がない場合の解放と、開始操作に期限がない場合の停止を確認していた。ここで扱うのは端末のメモリ量や全転送の遅さではなく、特定の操作順でのオブジェクトの寿命と接続の寿命である。
+[172](172-bug-keepalive-task-outlives-dropped-client-session.md) は直接保持していた古い wire session を tick ごとに引き直す修正で、今回もその挙動を維持する。変更前の 172 のテストは TaskLocal に参照がない場合の解放と、開始操作に期限がない場合の停止を確認していた。ここで扱うのは端末のメモリ量や全転送の遅さではなく、特定の操作順でのオブジェクトの寿命と接続の寿命である。
 
 ## 修正案と維持する契約
 
@@ -40,3 +40,9 @@ keepalive の開始時に呼び出し元の TaskLocal をコピーしない。�
   - `SMBOperationTaskContext.ancestry` も引き継がなくなり、lease の中で始めた keepalive の後始末が `forceStartOnly` でなく join になる。トップレベルで始めたときと同じ形で、意図どおりと読んだ。lease と組んだときの待ちは未確認。
   - 隣の `reconnectTask = Task { … }` は、最初に待った呼び出し元の `operationContext` の期限を引き継ぐ (同じ形。実害の再現は未確認)。
   - Mac の `make smoke` は、この Mac では動かない (smoke が要る変更だが、暗号・codec には触れていない)。
+
+## 完了 (2026-12-18)
+
+- push した最終の先頭 75abe5b (master) の `bin/ci/verify-agent-push` が rc=0: Test run 50167964725・E2E run 50167964679・Performance run 50167964715 が success、
+  性能の regression gate は PASS (監査のセッションが回した。run の結論は gh で確かめた)。この commit はこの issue の変更を含む
+- Mac の `make smoke` とテストを含む `make lint-analyze` は、この Mac では動かないので回していない。同じ verify の CI の E2E と SwiftLint analyzer rules の job で代えた

@@ -30,3 +30,9 @@
 - #19 を先に master へ merge し、その上で #24 を載せ直した。上の「281 の変更は扱わない」「確定処理127行」は、載せ直す前の記述。
 - #19 が足した確定の関数 (`SMBDownloadDestinationCollision`、`smbInstallDownloadedFileSkippingExisting`、errno の集合 2 つと判定の関数、`smbPOSIXCall`、`smbRenameWithoutReplacing`、Linux の `SMBLinuxNoReplaceRename`) も新しいファイルへ移した。master の 161〜376 行をそのまま移した形で、本文の変更は `smbInstallDownloadedFileSkippingExisting` の `private` を外したことだけ (呼び出し元の `smbDownloadThroughTemporaryFile` が元のファイルに残るため)。テスト用の TaskLocal (`SMBDownloadTestSeams`) と skipExisting の分岐は、元のファイルに残る。
 - 反証レビュー (Fable 1 体、読み取りだけ): P1 なし。移した本文は 1 字も違わない。`no_direct_replace_item_at` の除外は新しいファイルへ移り、fixture も合わせてある。記録だけの P3: issue 280 の本文が `smbInstallDownloadedItem` を古いファイルで指している / fixture の冒頭にあった runner (`bin/ci/test-swiftlint-custom-rules`、issue 239) の案内が消えた。
+
+## 完了 (2026-12-18)
+
+- push した最終の先頭 75abe5b (master) の `bin/ci/verify-agent-push` が rc=0: Test run 50167964725・E2E run 50167964679・Performance run 50167964715 が success、
+  性能の regression gate は PASS (監査のセッションが回した。run の結論は gh で確かめた)。この commit はこの issue の変更を含む
+- Mac の `make smoke` とテストを含む `make lint-analyze` は、この Mac では動かないので回していない。同じ verify の CI の E2E と SwiftLint analyzer rules の job で代えた

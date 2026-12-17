@@ -1,7 +1,7 @@
 # 276: WRITE 応答の直前の残高と直後の送信数を組み合わせ、次の供給サイズを過小にする
 
 ## 対象・発生条件
-- 基準 `f646f160ea3381f30bf9bef58422ad19738ed72f`。公開 `SMBClientSession.upload(path:totalBytes:nextChunk:)` (省略可能な引数を除く) から `Sources/SMBee/SMBClient.swift` の `stepWriteTransfer` (9485–9514)、`completeWriteTransferRequest` (10725)、`applyCreditGrants` (8235) を通る経路。既存契約は [issue 102 M3](done/102-task-architecture-review-2026-10-01.md)。
+- 基準 `f646f160ea3381f30bf9bef58422ad19738ed72f`。公開 `SMBClientSession.upload(path:totalBytes:nextChunk:)` (省略可能な引数を除く) から `Sources/SMBee/SMBClient.swift` の `stepWriteTransfer` (9485–9514)、`completeWriteTransferRequest` (10725)、`applyCreditGrants` (8235) を通る経路。既存契約は [issue 102 M3](102-task-architecture-review-2026-10-01.md)。
 - 1 MiB の WRITE で 16 credit を使い切ったとき、supplier の次の上限を決めるために `await creditWindow.balance` が 0 を読む。session に戻る前に直前の WRITE が完了し、最後の送信スロットが退役して 16 credit が補充されると、古い残高 0 と新しい残スロット数 0 の組合せになる。従来の revision の記録は「送信中の WRITE が残る場合」の待機には効くが、この場合は待機分岐に入らない。
 
 ## 観測事実・影響・未検証
@@ -33,3 +33,9 @@
   revision も変わっていない状態を読み、1 credit (65,536 B) に縮める。データは壊れない。直すなら slot を外すときに revision を進める (または知らせる)
   か、外すのを付与の後に移す。この経路を通るテストは無い
 - 2026-12-17: 上の P2 (付与を待つ経路の窓) は 279 に切り出した
+
+## 完了 (2026-12-18)
+
+- push した最終の先頭 75abe5b (master) の `bin/ci/verify-agent-push` が rc=0: Test run 50167964725・E2E run 50167964679・Performance run 50167964715 が success、
+  性能の regression gate は PASS (監査のセッションが回した。run の結論は gh で確かめた)。この commit はこの issue の変更を含む
+- 付与を待つ経路の窓 (P2) は 279 に切り出した

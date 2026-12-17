@@ -1,5 +1,5 @@
-// Fixture for bin/ci/test-swiftlint-custom-rules (issue 239): the helper is the one place that calls replaceItemAt.
+// The former installer file is no longer exempt from no_direct_replace_item_at.
 
-func smbReplaceItem(at destination: URL, with source: URL, fileManager: FileManager) throws {
-    _ = try fileManager.replaceItemAt(destination, withItemAt: source) // clean: no_direct_replace_item_at
+func invalidDirectReplacementOutsideInstaller(at destination: URL, with source: URL, fileManager: FileManager) throws {
+    _ = try fileManager.replaceItemAt(destination, withItemAt: source) // expect: no_direct_replace_item_at
 }

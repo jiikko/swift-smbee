@@ -290,3 +290,44 @@ recursive の continueOnError の分類、warning の reason と DocC の一覧�
 ### test-cleanup / test-helpers
 
 飛ばした: 監査の対象は `Sources/SMBee` で、テストは対象の外。
+
+## 起票した issue の対応 (2026-12-18、同じセッションで順に)
+
+ユーザーの指示「作った issue はこのセッションで順次修正していって」で、起票した issue を順に直した。epic にはまとめていない (`issues/README.md` が `issues/epic/` を採用しないと決めている)。
+
+| issue | 状態 | 対応 |
+|---|---|---|
+| 293 | pending | F・G・H・I・A・E を直した。B・C・D は 121 の候補 3 と一緒に (trigger は本文の冒頭)。E の lifecycle の `.retireUnknown` はどのテストも見ていない (本文に記録) |
+| 294 | done | one-shot の listShares / lookupSIDs の接続の喪失を `connectionLost` に |
+| 295 | open | 寄せ (B・C・E・G と A の前段・F の request) は済んだ。残りは D (147 D1 と一緒に)・F の encoder (実サーバの確認が要る)・A の後段・H・I (意味を決める) |
+| 296 | done | atomic でないストリームの upload も byte 数を照合 |
+| 297 | done | TREE_CONNECT の断りでサーバに残る tree |
+| 298 | done | detached task からの tree の close が自分を待つ |
+| 299 | pending | upload の resume の stat。trigger は本文の冒頭 |
+| 300 | done | 却下 (Linux の CCM) |
+| 301 | done | atomic な downloadDirectory の後片付けを actor の外へ |
+| 302 | open | 1・2・4 を直した (cleanupFailed の文・socket の語・名前の検査と数値)。3 (`truncated` の文脈) と 5 (`operation` の語彙) は方針を決めてから |
+| 303 | open | ローカルの宛先の失敗の型の分類を決める必要がある (判断待ち) |
+| 304 | done | NEGOTIATE の STATUS_NOT_SUPPORTED を、minimum が 3.0 より上なら `securityPolicyNotMet` に (Samba で実測。opus の反証の P3 2 件を直した) |
+| 305 | done | 起票しなかった (既にある) |
+| 306 | pending | session の lookupSIDs・provider の overload・onProgress を足した。引数の並びは 1.0 の前に |
+| 307 | done | withTree が lease の前に close に負けたとき |
+| 308 | done | resume した upload の progress を今回の転送で数える |
+| 309 | open | DocC の穴は一部埋めた。公開の API の判断が残る |
+
+判断が要るもの (ユーザーへ): 303 の error の分類・302 の 3 と 5・309 の API・295 の H と I・306 の並び (1.0)。
+
+## 全数勘定
+
+| タイプ | 発見 | 直した | 起票 | 却下・その他 |
+|---|---|---|---|---|
+| dependency | 0 | 0 | 0 | 0 |
+| ci | 1 | 1 | 0 | 0 |
+| lint-from-done | 0 | 0 | 0 | 0 |
+| 設計系 (7 タイプ) | 本文の節 | 4 commit | 293・294・295 (+121 に追記) | 本文の「却下した」 |
+| security / broken-code / dead-code | 7 | 6 | 0 | 未確認 1 |
+| error-handling / false-green | 3 | 1 | 296 | 293 に追記 1 |
+| resource-leaks / concurrency | 2 | 0 | 297・298 | 0 |
+| performance | 3 | 0 | 299・301 | 却下 1 (300) |
+| ux / general | 33 | 9 | 302・303・304・306・307・308・309 (22 件) | 却下 2・305 |
+| test-cleanup / test-helpers | 飛ばした (対象の外) | | | |

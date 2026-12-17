@@ -2071,7 +2071,7 @@ public enum SMBClient {
                             // Refused before the transfer: the atomic upload would write the whole file to a temporary
                             // file and only then fail its rename (issue 225). A dry run without `skipExisting` plans the
                             // upload, as it does for an existing destination without `resume`.
-                            throw SMBError.nameCollision(status: SMB2Status.objectNameCollision, operation: "resume upload size check")
+                            throw SMBError.nameCollision(status: SMB2Status.objectNameCollision, operation: "UPLOAD")
                         case .missing, .differs:
                             break
                         }
@@ -2425,7 +2425,7 @@ public enum SMBClient {
         onAction: (@Sendable (SMBRecursiveAction) -> Void)? = nil
     ) async throws {
         try await SMBOperationDeadline.run(timeout: operationTimeout) {
-            try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "COPY") { session, treeId in
+            try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "COPY_DIRECTORY") { session, treeId in
                 try await session.copyDirectory(
                     treeId: treeId,
                     fromPath: fromPath,

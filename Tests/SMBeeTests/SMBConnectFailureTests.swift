@@ -477,6 +477,24 @@ final class SMBConnectFailureTests: SMBeeTestCase {
         XCTAssertEqual(recorder.warnings.map(\.reason), [], "a connect that never succeeded is the caller's error, not a warning")
     }
 
+    /// A one-shot copy of a directory names its call, so it is told apart from a copy of one file.
+    func testOneShotCopyDirectoryNamesItsCallWhenTheConnectionIsLost() async throws {
+        let recorder = ConnectWarningRecorder()
+        do {
+            try await SMBClient.withWarningHandler(recorder.record) {
+                try await SMBClient.copyDirectory(
+                    host: "server", share: "share", fromPath: "source", toPath: "destination", credential: Self.credential,
+                    makeTransport: { InMemoryTransport(inbound: [], mode: .eofWhenDrained) }
+                )
+            }
+            XCTFail("copyDirectory unexpectedly succeeded")
+        } catch SMBError.connectionLost(let operation) {
+            XCTAssertEqual(operation, "COPY_DIRECTORY")
+        }
+        XCTAssertTrue(recorder.warnings.allSatisfy { $0.message.contains("operation=COPY_DIRECTORY") }, "\(recorder.warnings)")
+        XCTAssertFalse(recorder.warnings.isEmpty)
+    }
+
     /// A connection lost after the connect is still retried once and then wrapped, and each loss is reported with its
     /// cause, which `connectionLost` drops.
     func testOneShotCallReportsTheCauseOfEachConnectionLoss() async throws {

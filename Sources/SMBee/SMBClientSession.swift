@@ -633,7 +633,7 @@ public actor SMBClientSession {
         func errorForMissingLease() async -> Error {
             guard !isClosed else { return SMBError.connectionLost(operation: "SESSION") }
             await retireChildBeforeBody()
-            return SMBError.treeUnavailable(treeId: childTreeId, operation: "withTree")
+            return SMBError.treeUnavailable(treeId: childTreeId, operation: "WITH_TREE")
         }
         // The server connected the tree that the client refuses; disconnect it so it does not stay connected for as long
         // as this session does (issue 297).

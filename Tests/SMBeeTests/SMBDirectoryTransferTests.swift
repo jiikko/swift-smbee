@@ -966,9 +966,10 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
             XCTFail("expected recursiveOperationIncomplete")
         } catch let SMBError.recursiveOperationIncomplete(failures) {
             XCTAssertEqual(failures.map(\.path), ["mismatch.txt"])
-            guard case .nameCollision? = failures.first?.error else {
+            guard case .nameCollision(_, let operation)? = failures.first?.error else {
                 return XCTFail("expected nameCollision, got \(failures)")
             }
+            XCTAssertEqual(operation, "UPLOAD")
         }
 
         XCTAssertEqual(factory.makeCount, 1)

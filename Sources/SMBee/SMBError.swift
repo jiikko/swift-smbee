@@ -7,6 +7,10 @@ public enum SMBCleanupFailureResource: Equatable, Sendable {
     case session
 }
 
+/// `operation` names what failed, for messages and logs; do not parse it. A case that carries a server `status` names the
+/// wire request (`CREATE`, `SET_INFO rename`, the RPC `LsarLookupSids`). `connectionLost` and `treeUnavailable` name the
+/// public call in upper snake case (`UPLOAD`, `COPY_DIRECTORY`, `WITH_TREE`); the `one_shot_connection_lost` warning
+/// carries the same name.
 public enum SMBError: Error, Equatable, Sendable {
     /// A FILE_CREATE of a file found its name taken: by a file (`nameCollision`) or, on Samba, by a directory
     /// (`fileIsADirectory`, measured on 4.19, 2026-12-09). Only for a CREATE whose source is not read through the same

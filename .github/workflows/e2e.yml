@@ -145,6 +145,10 @@ jobs:
             swift test --filter "${TEST_FILTER}"
             swift test --filter SMBOperationalCoverageE2ETests
             swift test --filter SMBUnicodePathE2ETests
+            if [ "${SMBEE_E2E_PROFILE}" = smb311-signing-required ]; then
+              # Raw signed CREATE with a separator before a combining mark (issue 103); needs the unencrypted profile.
+              swift test --filter SMBPathSeparatorE2ETests
+            fi
             if [ "${SMBEE_E2E_PROFILE}" = smb302-encrypted-required ]; then
               swift test --filter SMBeeSharedSessionRangedReadE2ETests
               swift test --filter SMBeeOperationDeadlineE2ETests

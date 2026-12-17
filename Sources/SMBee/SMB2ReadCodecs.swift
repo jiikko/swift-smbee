@@ -661,7 +661,7 @@ enum SMB2QueryInfo {
         let nameLength = Int(readUInt32LE(data, at: 8))
         guard data.count >= 12 + nameLength else { throw SMBCodecError.truncated }
         return (
-            filesystemName: try utf16LEString(Array(data[12..<12 + nameLength])),
+            filesystemName: try decodeEvenLengthUTF16LE(Array(data[12..<12 + nameLength])),
             maxComponentLength: maxComponentLength,
             filesystemAttributes: attributes
         )
@@ -674,7 +674,7 @@ enum SMB2QueryInfo {
         let labelLength = Int(readUInt32LE(data, at: 12))
         guard data.count >= 18 + labelLength else { throw SMBCodecError.truncated }
         return (
-            volumeLabel: try utf16LEString(Array(data[18..<18 + labelLength])),
+            volumeLabel: try decodeEvenLengthUTF16LE(Array(data[18..<18 + labelLength])),
             volumeSerialNumber: serialNumber
         )
     }
@@ -785,20 +785,6 @@ enum SMB2QueryInfo {
             parts.append("\(readUInt32LE(data, at: offset + 8 + index * 4))")
         }
         return parts.joined(separator: "-")
-    }
-
-    private static func utf16LEString(_ bytes: [UInt8]) throws -> String {
-        guard bytes.count.isMultiple(of: 2) else {
-            throw SMBCodecError.invalidValue("UTF-16LE byte length must be even")
-        }
-        var codeUnits: [UInt16] = []
-        codeUnits.reserveCapacity(bytes.count / 2)
-        var index = 0
-        while index < bytes.count {
-            codeUnits.append(UInt16(bytes[index]) | (UInt16(bytes[index + 1]) << 8))
-            index += 2
-        }
-        return String(decoding: codeUnits, as: UTF16.self)
     }
 }
 
@@ -1277,11 +1263,7 @@ enum SMB2ReparsePoint {
         guard offset >= 0, length >= 0, offset + length <= bytes.count else {
             throw SMBCodecError.truncated
         }
-        // An odd length would drop the last byte and return another target (issue 146).
-        guard length.isMultiple(of: 2) else {
-            throw SMBCodecError.invalidValue("reparse point name has an odd UTF-16LE byte length")
-        }
-        return decodeUTF16LE(Array(bytes[offset..<offset + length]))
+        return try decodeEvenLengthUTF16LE(Array(bytes[offset..<offset + length]))
     }
 }
 
@@ -1928,6 +1910,15 @@ func decodeUTF16LEName(_ bytes: [UInt8]) -> String? {
 
 func decodeUTF16LE(_ bytes: [UInt8]) -> String {
     String(decoding: utf16LEUnits(bytes), as: UTF16.self)
+}
+
+/// For a name the caller returns as a value, where dropping the last byte of an odd length would return another name.
+/// Unpaired surrogates still become U+FFFD, unlike `decodeUTF16LEName`.
+func decodeEvenLengthUTF16LE(_ bytes: [UInt8]) throws -> String {
+    guard bytes.count.isMultiple(of: 2) else {
+        throw SMBCodecError.invalidValue("UTF-16LE byte length must be even")
+    }
+    return decodeUTF16LE(bytes)
 }
 
 private func utf16LEUnits(_ bytes: [UInt8]) -> [UInt16] {

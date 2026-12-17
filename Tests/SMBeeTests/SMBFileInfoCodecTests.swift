@@ -535,6 +535,19 @@ final class SMBFileInfoCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(info.volumeLabel, "DATA")
     }
 
+    func testFileFsVolumeInformationRefusesALabelWithAnOddByteLength() {
+        var payload = Array(repeating: UInt8(0), count: 18)
+        let label = Array(NTLM.utf16le("DATA").dropLast())
+        writeUInt32LE(UInt32(label.count), to: &payload, at: 12)
+        payload.append(contentsOf: label)
+
+        XCTAssertThrowsError(try SMB2QueryInfo.decodeVolumeInformation(smb2QueryInfoResponse(payload: payload))) { error in
+            guard case SMBCodecError.invalidValue = error else {
+                return XCTFail("expected invalidValue, got \(error)")
+            }
+        }
+    }
+
     func testSecurityDescriptorDecodesOwnerGroupAndDACLFromFixture() throws {
         var payload = Array(repeating: UInt8(0), count: 20)
         let ownerSIDOffset = payload.count

@@ -373,6 +373,27 @@ final class SMBeeE2ETests: SMBeeTestCase {
         XCTAssertEqual(resolved.last??.name, "Everyone")
     }
 
+    /// A session resolves SIDs over a scoped IPC$ tree and stays usable on its own share afterwards (issue 306).
+    func testSessionLookupSIDsResolvesOverIPCAndKeepsTheSessionUsable() async throws {
+        let target = try requireE2E()
+        guard ProcessInfo.processInfo.environment["SMBEE_E2E_PROFILE"] != "guest" else {
+            throw XCTSkip("LSARPC needs an authenticated user")
+        }
+        let session = try await SMBee.connect(host: target.host, port: target.port, credential: target.credential, share: target.share)
+        let resolved = try await session.lookupSIDs(sids: ["S-1-5-21-1000-2000-3000-5000", "S-1-1-0"])
+        XCTAssertEqual(resolved.count, 2)
+        XCTAssertNil(resolved[0])
+        XCTAssertEqual(resolved[1]?.name, "Everyone")
+        let fromTree = try await session.withTree(share: "IPC$") { tree in
+            try await tree.lookupSIDs(sids: ["S-1-1-0"])
+        }
+        XCTAssertEqual(fromTree.first??.name, "Everyone")
+        let empty = try await session.lookupSIDs(sids: [])
+        XCTAssertEqual(empty.count, 0)
+        _ = try await session.list()
+        await session.close()
+    }
+
     /// While no CHANGE_NOTIFY is outstanding, Samba keeps the changes for the next one; when they do not fit its output
     /// buffer, it answers with STATUS_NOTIFY_ENUM_DIR, which becomes `.overflow` (issue 181, 記録 1).
     func testChangeNotifyOverflowingTheBufferReportsOverflow() async throws {

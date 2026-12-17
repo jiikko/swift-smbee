@@ -26,3 +26,18 @@
 ## 関連
 
 226・229・294 (one-shot の listShares・lookupSIDs の error)・128・288 (監査の記録。G6)
+
+## 方針の反証 (opus, 2026-12-18)
+
+- 欠けた overload だけを先に足し、並びの変更は 1.0 の前にまとめる方針は反証されなかった。
+- 注意 (P3): `SMBClient.read(…credentialProvider:operationTimeout:…)` に `onProgress: … = nil` を持つ別の overload を足すと、今の overload (`SMBClientAPI.swift` の provider と deadline の 2 つ) と呼び出しがあいまいになる。
+  足すなら今の signature に引数を入れ、末尾の `makeTransport` の closure より前に置く (末尾の closure の結び付きを変えない)。
+- session の `lookupSIDs` は credential を取らないので、「ファサードの並び」が縛るのは `sids` だけ。
+
+## 進捗
+
+- [x] G6B-04 の session の口: commit「feat: SMBClientSession と SMBClientTreeSession に lookupSIDs を足す (issue 306)」。`SMBClientSession.lookupSIDs(sids:)` は listShares と同じく
+  IPC$ の tree を一時に張って `SMBClientTreeSession.lookupSIDs(sids:)` を呼ぶ。空の `sids` は IPC$ に繋がずに返す (one-shot と同じ)。
+  E2E `testSessionLookupSIDsResolvesOverIPCAndKeepsTheSessionUsable` を smb302-encrypted-required の required に足し、Linux の container で 1 回 passed を確かめた。
+- [ ] G6B-04 の credential provider の overload・G6B-06 の `onProgress` の欠け (上の P3 の形で足す)
+- [ ] 並びの変更 (G6B-05・G6B-12・lookupSIDs の順) は 1.0 の前にまとめる

@@ -691,6 +691,16 @@ public actor SMBClientSession {
         }
     }
 
+    /// Resolve SIDs to account names over IPC$ using this authenticated session, as the one-shot
+    /// `SMBClient.lookupSIDs(host:port:sids:credential:timeout:makeTransport:)` does on its own connection. Positional
+    /// result; unmapped SIDs are nil. An empty `sids` returns without connecting IPC$.
+    public func lookupSIDs(sids: [String]) async throws -> [SMBResolvedSIDName?] {
+        guard !sids.isEmpty else { return [] }
+        return try await withTree(share: "IPC$") { tree in
+            try await tree.lookupSIDs(sids: sids)
+        }
+    }
+
     /// Resolve DFS referral metadata through a scoped DFS-root tree on this session.
     public func dfsReferral(share: String, path: String) async throws -> SMBDfsReferralResult {
         try await withTree(share: share) { tree in

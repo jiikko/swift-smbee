@@ -147,6 +147,14 @@ public actor SMBClientTreeSession {
         }
     }
 
+    /// Resolve SIDs to account names through the `lsarpc` named pipe on this tree (MS-LSAT). Positional result; unmapped
+    /// SIDs are nil. This is intended for an IPC$ tree returned by `SMBClientSession.withTree`.
+    public func lookupSIDs(sids: [String]) async throws -> [SMBResolvedSIDName?] {
+        try await withOperationLease(operation: "LOOKUP_SIDS") {
+            try await session.lookupSIDs(treeId: treeId, sids: sids)
+        }
+    }
+
     public func dfsReferral(path: String) async throws -> SMBDfsReferralResult {
         try await withOperationLease(operation: "DFS_REFERRAL") {
             try await session.dfsReferral(treeId: treeId, path: path)

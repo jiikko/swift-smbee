@@ -3128,7 +3128,7 @@ actor SMBSession {
             $0.firstWord == words.firstWord && $0.secondWord == words.secondWord
         }) ?? words
         guard let owner = makeRequestIdentity(generation: Self.initialWireGeneration) else { return }
-        if retirementLedger.cleanupLedger[key] == nil {
+        if !retirementLedger.hasUnresolvedClose(key) {
             transitionCleanupLedger(key, owner: owner, .beginAttempt)
         }
         transitionCleanupLedger(key, owner: owner, .retireUnsentForDeadline)
@@ -5505,16 +5505,10 @@ actor SMBSession {
     /// The error of a request on a FileId whose CLOSE has not resolved: the open may still be live on the server, or gone.
     static let fileIdUnresolvedAfterClose = SMBCodecError.invalidValue("SMB FileId is unresolved after CLOSE")
 
-    /// Whether a CLOSE of `fileKey` was started and has not resolved. Every admission of a request on a FileId asks this
-    /// (issue 293 A).
-    private func hasUnresolvedClose(_ fileKey: SMBFileIdLedgerKey) -> Bool {
-        retirementLedger.cleanupLedger[fileKey] != nil
-    }
-
     /// Starts the ledger attempt of a request that retires `cleanupKey`, before the request is registered or queued. A
     /// FileId with an unresolved attempt is refused, and reaching `maxCleanupAttempts` closes the transport.
     private func beginCleanupAttempt(_ cleanupKey: SMBFileIdLedgerKey, owner: SMBRequestIdentity, command: UInt16) async throws {
-        guard !hasUnresolvedClose(cleanupKey) else {
+        guard !retirementLedger.hasUnresolvedClose(cleanupKey) else {
             throw SMBCodecError.invalidValue("SMB FileId already has an unresolved CLOSE attempt")
         }
         guard retirementLedger.cleanupAttemptCount < Self.maxCleanupAttempts else {
@@ -5593,7 +5587,7 @@ actor SMBSession {
             }
             return
         }
-        guard !hasUnresolvedClose(fileKey) else {
+        guard !retirementLedger.hasUnresolvedClose(fileKey) else {
             let callerError = Self.fileIdUnresolvedAfterClose
             if typedTransferRefusal {
                 throw SMBTransferAdmissionRefusal(
@@ -5623,7 +5617,7 @@ actor SMBSession {
               admittedTreeIdentity == nil || admittedTreeIdentity == treeIdentity else {
             throw SMBError.treeUnavailable(treeId: treeId, operation: transferOperationName(for: command))
         }
-        guard !hasUnresolvedClose(SMBFileIdLedgerKey(bytes: fileId, treeIdentity: treeIdentity)) else {
+        guard !retirementLedger.hasUnresolvedClose(SMBFileIdLedgerKey(bytes: fileId, treeIdentity: treeIdentity)) else {
             throw Self.fileIdUnresolvedAfterClose
         }
         return treeIdentity

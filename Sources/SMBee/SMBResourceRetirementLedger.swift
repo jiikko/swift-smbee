@@ -47,6 +47,12 @@ struct SMBResourceRetirementLedger {
 
     var cleanupAttemptCount: Int { cleanupLedger.count + treeCleanupLedger.count }
 
+    /// Whether a CLOSE of `fileKey` was started and has not resolved: a resolved attempt leaves no entry. Every admission
+    /// of a request on a FileId asks this (issue 293 A).
+    func hasUnresolvedClose(_ fileKey: SMBFileIdLedgerKey) -> Bool {
+        cleanupLedger[fileKey] != nil
+    }
+
     mutating func registerTreeIdentity(
         treeId: UInt32,
         sessionInstance: UUID,

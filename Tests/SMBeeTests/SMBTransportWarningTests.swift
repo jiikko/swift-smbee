@@ -149,7 +149,7 @@ final class SMBTransportWarningTests: SMBeeTestCase {
 
     private func openTransport(_ lifecycle: POSIXLifecycleRecorder) -> POSIXSocketTransport {
         POSIXSocketTransport(
-            writer: { _, bytes, offset in bytes.count - offset },
+            writer: { _, bytes, offset in POSIXSocketCallResult(bytes.count - offset) },
             shutdown: lifecycle.shutdown,
             close: lifecycle.close
         )

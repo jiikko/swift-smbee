@@ -60,4 +60,7 @@
   `SMBTransferWindowTests` のテストは、slot を放す述語が待つ持ち主 8 つと slot の解放のそれぞれを外して receipt が閉じないことを見る形に書き直した (変異 2 本で red: receipt の述語から `slotReleased` を外す / slot の述語から `!packetOwned` を外す)
 - [x] B: commit「refactor: operation の lifecycle の subtree の数の増減を 1 つの関数に寄せる (issue 295)」。`transitionOperationLifecycle` の中の入れ子の関数 `adjustSubtree` にした (形の検査 `testSourceShapeOperationLifecycleWritesStayInsideTransition` は変えずに通る)。
   変異で red: 付け替えで古い祖先から lease の数を引く行を外す (`testReparentingFacadeMovesExistingLeaseAndBarrierCounts` が落ちる)
-- [ ] A・D・E・F・G (寄せ)、H・I (意味を決める)
+- [x] G: commit「refactor: POSIX の reader / writer の差し替え口も errno を結果と一緒に返す (issue 295)」。`POSIXSocketWriter` / `POSIXSocketReader` が `POSIXSocketCallResult<Int>` を返し、
+  send / recv の EINTR の判定と `socketError` の errno は結果から読む。テストの fake は errno を結果で返し、`setPOSIXErrno` を消した。
+  変異で red: send の EINTR の判定を大域の errno に戻す (`testPOSIXSocketTransportRetriesInterruptedWriter` ほか 1 本が落ちる)
+- [ ] A・D・E・F (寄せ)、H・I (意味を決める)

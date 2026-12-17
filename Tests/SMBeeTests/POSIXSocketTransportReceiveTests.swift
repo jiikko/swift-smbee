@@ -116,7 +116,7 @@ final class POSIXSocketTransportReceiveTests: SMBeeTestCase {
         let transports = (0..<count).map { index in
             POSIXSocketTransport(
                 socketFileDescriptor: Int32(100 + index),
-                writer: { _, bytes, offset in bytes.count - offset },
+                writer: { _, bytes, offset in POSIXSocketCallResult(bytes.count - offset) },
                 reader: gate.read
             )
         }
@@ -148,7 +148,7 @@ final class POSIXSocketTransportReceiveTests: SMBeeTestCase {
         let transport = POSIXSocketTransport(
             timeout: .seconds(1),
             syscalls: clock.syscalls,
-            writer: { _, bytes, offset in bytes.count - offset },
+            writer: { _, bytes, offset in POSIXSocketCallResult(bytes.count - offset) },
             reader: reader.read
         )
 
@@ -167,7 +167,7 @@ final class POSIXSocketTransportReceiveTests: SMBeeTestCase {
             bytes: [],
             beforeRead: { transportReference.closeTransport() }
         )
-        let transport = POSIXSocketTransport(writer: { _, bytes, offset in bytes.count - offset }, reader: reader.read)
+        let transport = POSIXSocketTransport(writer: { _, bytes, offset in POSIXSocketCallResult(bytes.count - offset) }, reader: reader.read)
         transportReference.set(transport)
 
         do {
@@ -187,7 +187,7 @@ final class POSIXSocketTransportReceiveTests: SMBeeTestCase {
         let reader = POSIXInterruptedReader(interruptions: 3, clock: clock, step: .seconds(3600), bytes: [0x7e])
         let transport = POSIXSocketTransport(
             syscalls: clock.syscalls,
-            writer: { _, bytes, offset in bytes.count - offset },
+            writer: { _, bytes, offset in POSIXSocketCallResult(bytes.count - offset) },
             reader: reader.read
         )
 
@@ -205,7 +205,7 @@ final class POSIXSocketTransportReceiveTests: SMBeeTestCase {
         let transport = POSIXSocketTransport(
             timeout: .seconds(1),
             syscalls: clock.syscalls,
-            writer: { _, bytes, offset in bytes.count - offset },
+            writer: { _, bytes, offset in POSIXSocketCallResult(bytes.count - offset) },
             reader: reader.read
         )
 
@@ -227,7 +227,7 @@ final class POSIXSocketTransportReceiveTests: SMBeeTestCase {
         lifecycle: POSIXReceiveLifecycleRecorder
     ) -> POSIXSocketTransport {
         POSIXSocketTransport(
-            writer: { _, bytes, offset in bytes.count - offset },
+            writer: { _, bytes, offset in POSIXSocketCallResult(bytes.count - offset) },
             reader: reader.read,
             shutdown: lifecycle.shutdown,
             close: lifecycle.close
@@ -271,7 +271,7 @@ private final class POSIXReceiveReaderScript: @unchecked Sendable {
     var callCount: Int { lock.withLock { callCountStorage } }
     var maxLengths: [Int] { lock.withLock { maxLengthsStorage } }
 
-    func read(_ descriptor: Int32, _ buffer: UnsafeMutableRawPointer?, _ maxLength: Int) -> Int {
+    func read(_ descriptor: Int32, _ buffer: UnsafeMutableRawPointer?, _ maxLength: Int) -> POSIXSocketCallResult<Int> {
         _ = descriptor
         lock.withLock {
             callCountStorage += 1
@@ -290,8 +290,7 @@ private final class POSIXReceiveReaderScript: @unchecked Sendable {
                 }
             }
         }
-        setPOSIXErrno(errnoValue)
-        return returnedCount
+        return POSIXSocketCallResult(returnedCount, errno: errnoValue)
     }
 }
 
@@ -355,13 +354,13 @@ private final class POSIXBlockedReaderGate: @unchecked Sendable {
 
     var entered: Int { lock.withLock { enteredStorage } }
 
-    func read(_ descriptor: Int32, _ buffer: UnsafeMutableRawPointer?, _ maxLength: Int) -> Int {
+    func read(_ descriptor: Int32, _ buffer: UnsafeMutableRawPointer?, _ maxLength: Int) -> POSIXSocketCallResult<Int> {
         _ = descriptor
         lock.withLock { enteredStorage += 1 }
         enteredSignal.signal()
         releaseSignal.wait()
         buffer?.storeBytes(of: 0x5a, as: UInt8.self)
-        return min(1, maxLength)
+        return POSIXSocketCallResult(min(1, maxLength))
     }
 
     func waitForEntered(_ count: Int, timeout: DispatchTime) {
@@ -403,7 +402,7 @@ private final class POSIXInterruptedReader: @unchecked Sendable {
 
     var callCount: Int { lock.withLock { callCountStorage } }
 
-    func read(_ descriptor: Int32, _ buffer: UnsafeMutableRawPointer?, _ maxLength: Int) -> Int {
+    func read(_ descriptor: Int32, _ buffer: UnsafeMutableRawPointer?, _ maxLength: Int) -> POSIXSocketCallResult<Int> {
         _ = descriptor
         let call = lock.withLock { () -> Int in
             callCountStorage += 1
@@ -412,8 +411,7 @@ private final class POSIXInterruptedReader: @unchecked Sendable {
         beforeRead?()
         clock.advance(by: step)
         if call <= interruptions {
-            setPOSIXErrno(EINTR)
-            return -1
+            return POSIXSocketCallResult(-1, errno: EINTR)
         }
         let count = min(bytes.count, maxLength)
         bytes.withUnsafeBytes { source in
@@ -421,7 +419,6 @@ private final class POSIXInterruptedReader: @unchecked Sendable {
                 buffer.copyMemory(from: base, byteCount: count)
             }
         }
-        setPOSIXErrno(0)
-        return count
+        return POSIXSocketCallResult(count, errno: 0)
     }
 }

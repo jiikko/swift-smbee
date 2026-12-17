@@ -600,8 +600,7 @@ final class POSIXSocketTransportConnectAndSendTests: SMBeeTestCase, SMBeeTestHel
             writer: { _, _, _ in
                 writes.increment()
                 clock.advance(by: .milliseconds(500))
-                setPOSIXErrno(EINTR)
-                return -1
+                return POSIXSocketCallResult(-1, errno: EINTR)
             }
         )
 
@@ -861,7 +860,7 @@ final class POSIXSocketTransportConnectAndSendTests: SMBeeTestCase, SMBeeTestHel
         let reader = BlockingPOSIXReader()
         let lifecycle = POSIXLifecycleRecorder()
         let transport = POSIXSocketTransport(
-            writer: { _, bytes, offset in bytes.count - offset },
+            writer: { _, bytes, offset in POSIXSocketCallResult(bytes.count - offset) },
             reader: reader.read,
             shutdown: lifecycle.shutdown,
             close: lifecycle.close

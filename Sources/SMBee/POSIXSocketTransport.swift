@@ -6,8 +6,8 @@ import Glibc
 import Darwin
 #endif
 
-internal typealias POSIXSocketWriter = @Sendable (Int32, [UInt8], Int) throws -> Int
-internal typealias POSIXSocketReader = @Sendable (Int32, UnsafeMutableRawPointer?, Int) -> Int
+internal typealias POSIXSocketWriter = @Sendable (Int32, [UInt8], Int) throws -> POSIXSocketCallResult<Int>
+internal typealias POSIXSocketReader = @Sendable (Int32, UnsafeMutableRawPointer?, Int) -> POSIXSocketCallResult<Int>
 /// Returns the call's errno, or 0 when it succeeded.
 internal typealias POSIXSocketLifecycleHook = @Sendable (Int32) -> Int32
 internal typealias POSIXSocketSendEnqueueHook = @Sendable () -> Void
@@ -217,7 +217,7 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
     /// tests can wrap the live behaviour (e.g. observe a send blocked in the kernel) instead
     /// of re-implementing the per-platform flags.
     static let liveWriter: POSIXSocketWriter = { descriptor, bytes, offset in
-        bytes.withUnsafeBytes { buffer in
+        let count = bytes.withUnsafeBytes { buffer in
             DarwinOrGlibc.send(
                 descriptor,
                 buffer.baseAddress!.advanced(by: offset),
@@ -225,9 +225,11 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
                 DarwinOrGlibc.sendFlagsSuppressingSIGPIPE
             )
         }
+        return POSIXSocketCallResult(count, errno: count < 0 ? DarwinOrGlibc.errnoValue : 0)
     }
     static let liveReader: POSIXSocketReader = { descriptor, buffer, maxLength in
-        DarwinOrGlibc.recv(descriptor, buffer, maxLength, 0)
+        let count = DarwinOrGlibc.recv(descriptor, buffer, maxLength, 0)
+        return POSIXSocketCallResult(count, errno: count < 0 ? DarwinOrGlibc.errnoValue : 0)
     }
     static let liveShutdown: POSIXSocketLifecycleHook = { descriptor in DarwinOrGlibc.shutdown(descriptor) }
     static let liveClose: POSIXSocketLifecycleHook = { descriptor in DarwinOrGlibc.close(descriptor) }
@@ -549,9 +551,9 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
                 guard beforeWriterCall(), descriptorAllowsSyscall(descriptor) else {
                     throw SMBTransportError.connectionClosed
                 }
-                let count: Int
+                let result: POSIXSocketCallResult<Int>
                 do {
-                    count = try writer(descriptor, segment, sent)
+                    result = try writer(descriptor, segment, sent)
                 } catch {
                     // The write boundary is unknown once the writer has been entered.
                     // Retire the connection before returning this lease so no new send
@@ -559,7 +561,8 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
                     poison()
                     throw error
                 }
-                if count < 0, DarwinOrGlibc.errnoValue == EINTR {
+                let count = result.value
+                if count < 0, result.errno == EINTR {
                     // The next attempt rechecks cancellation/poison, so an interrupted send cannot spin forever.
                     do {
                         try checkInterruptedCallWithinTimeout(since: callStarted)
@@ -570,7 +573,7 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
                     continue
                 }
                 guard count > 0, count <= segment.count - sent else {
-                    let error = socketError(operation: "send")
+                    let error = socketError(operation: "send", errnoValue: count < 0 ? result.errno : nil)
                     poison()
                     throw error
                 }
@@ -594,12 +597,13 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
                 guard descriptorAllowsSyscall(descriptor) else {
                     throw SMBTransportError.connectionClosed
                 }
-                count = reader(
+                let result = reader(
                     descriptor,
                     buffer.baseAddress.map { UnsafeMutableRawPointer($0) },
                     maxLength
                 )
-                errnoValue = DarwinOrGlibc.errnoValue
+                count = result.value
+                errnoValue = result.errno
                 if count < 0, errnoValue == EINTR {
                     try checkInterruptedCallWithinTimeout(since: callStarted)
                 }

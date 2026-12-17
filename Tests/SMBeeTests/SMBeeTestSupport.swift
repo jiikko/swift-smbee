@@ -367,27 +367,27 @@ final class InterleavingPOSIXWriter: @unchecked Sendable {
         enqueueCounter.increment()
     }
 
-    func write(_ descriptor: Int32, _ bytes: [UInt8], _ offset: Int) -> Int {
+    func write(_ descriptor: Int32, _ bytes: [UInt8], _ offset: Int) -> POSIXSocketCallResult<Int> {
         _ = descriptor
         if bytes == [1, 2, 3], offset == 0 {
             lock.withLock { outboundStorage.append(1) }
-            return 1
+            return POSIXSocketCallResult(1)
         }
         if bytes == [1, 2, 3], offset == 1 {
             lock.withLock { didEnterARest = true }
             aRestCounter.increment()
             aRestGate.wait()
             lock.withLock { outboundStorage.append(contentsOf: [2, 3]) }
-            return 2
+            return POSIXSocketCallResult(2)
         }
         if bytes == [9, 9] {
             lock.withLock {
                 outboundStorage.append(contentsOf: bytes[offset...])
             }
-            return bytes.count - offset
+            return POSIXSocketCallResult(bytes.count - offset)
         }
         lock.withLock { outboundStorage.append(contentsOf: bytes[offset...]) }
-        return bytes.count - offset
+        return POSIXSocketCallResult(bytes.count - offset)
     }
 
     func releaseA() {
@@ -418,7 +418,7 @@ final class BlockingPOSIXWriter: @unchecked Sendable {
     var outbound: [UInt8] { lock.withLock { outboundStorage } }
     var descriptors: [Int32] { lock.withLock { descriptorsStorage } }
 
-    func write(_ descriptor: Int32, _ bytes: [UInt8], _ offset: Int) -> Int {
+    func write(_ descriptor: Int32, _ bytes: [UInt8], _ offset: Int) -> POSIXSocketCallResult<Int> {
         lock.withLock {
             started = true
             callCountStorage += 1
@@ -436,11 +436,11 @@ final class BlockingPOSIXWriter: @unchecked Sendable {
             // buffer between the signal and the append (observed on Linux CI).
             startedCounter.increment()
             gate.wait()
-            return 1
+            return POSIXSocketCallResult(1)
         }
         lock.withLock { outboundStorage.append(contentsOf: bytes[offset...]) }
         startedCounter.increment()
-        return bytes.count - offset
+        return POSIXSocketCallResult(bytes.count - offset)
     }
 
     func release() {
@@ -462,16 +462,16 @@ final class BlockingPOSIXReader: @unchecked Sendable {
     var callCount: Int { lock.withLock { callCountStorage } }
     var descriptors: [Int32] { lock.withLock { descriptorsStorage } }
 
-    func read(_ descriptor: Int32, _ buffer: UnsafeMutableRawPointer?, _ maxLength: Int) -> Int {
+    func read(_ descriptor: Int32, _ buffer: UnsafeMutableRawPointer?, _ maxLength: Int) -> POSIXSocketCallResult<Int> {
         lock.withLock {
             callCountStorage += 1
             descriptorsStorage.append(descriptor)
         }
         startedCounter.increment()
         gate.wait()
-        guard maxLength > 0 else { return 0 }
+        guard maxLength > 0 else { return POSIXSocketCallResult(0) }
         buffer?.storeBytes(of: UInt8(1), as: UInt8.self)
-        return 1
+        return POSIXSocketCallResult(1)
     }
 
     func release() {
@@ -501,13 +501,13 @@ final class LivePOSIXSyscallProbe: @unchecked Sendable {
     var insideAtShutdown: [Bool] { lock.withLock { insideAtShutdownStorage } }
     var insideAtClose: [Bool] { lock.withLock { insideAtCloseStorage } }
 
-    func write(_ descriptor: Int32, _ bytes: [UInt8], _ offset: Int) throws -> Int {
+    func write(_ descriptor: Int32, _ bytes: [UInt8], _ offset: Int) throws -> POSIXSocketCallResult<Int> {
         lock.withLock { enteredStorage += 1 }
         defer { lock.withLock { returnedStorage += 1 } }
         return try POSIXSocketTransport.liveWriter(descriptor, bytes, offset)
     }
 
-    func read(_ descriptor: Int32, _ buffer: UnsafeMutableRawPointer?, _ maxLength: Int) -> Int {
+    func read(_ descriptor: Int32, _ buffer: UnsafeMutableRawPointer?, _ maxLength: Int) -> POSIXSocketCallResult<Int> {
         lock.withLock { enteredStorage += 1 }
         defer { lock.withLock { returnedStorage += 1 } }
         return POSIXSocketTransport.liveReader(descriptor, buffer, maxLength)
@@ -547,7 +547,7 @@ final class FailingPOSIXWriter: @unchecked Sendable {
 
     var callCount: Int { lock.withLock { callCountStorage } }
 
-    func write(_ descriptor: Int32, _ bytes: [UInt8], _ offset: Int) throws -> Int {
+    func write(_ descriptor: Int32, _ bytes: [UInt8], _ offset: Int) throws -> POSIXSocketCallResult<Int> {
         _ = descriptor
         _ = bytes
         _ = offset
@@ -556,7 +556,7 @@ final class FailingPOSIXWriter: @unchecked Sendable {
             return callCountStorage
         }
         if callCount == 1 {
-            return 1
+            return POSIXSocketCallResult(1)
         }
         throw SMBTransportError.socketFailure("injected send failure")
     }
@@ -568,17 +568,16 @@ final class EINTRPOSIXWriter: @unchecked Sendable {
 
     var callCount: Int { lock.withLock { callCountStorage } }
 
-    func write(_ descriptor: Int32, _ bytes: [UInt8], _ offset: Int) -> Int {
+    func write(_ descriptor: Int32, _ bytes: [UInt8], _ offset: Int) -> POSIXSocketCallResult<Int> {
         _ = descriptor
         let callCount = lock.withLock { () -> Int in
             callCountStorage += 1
             return callCountStorage
         }
         if callCount == 1 {
-            setPOSIXErrno(EINTR)
-            return -1
+            return POSIXSocketCallResult(-1, errno: EINTR)
         }
-        return bytes.count - offset
+        return POSIXSocketCallResult(bytes.count - offset)
     }
 }
 
@@ -596,14 +595,6 @@ final class POSIXInterruptionClock: @unchecked Sendable {
     func advance(by duration: Duration) {
         lock.withLock { instant = instant.advanced(by: duration) }
     }
-}
-
-func setPOSIXErrno(_ value: Int32) {
-#if os(Linux)
-    Glibc.errno = value
-#else
-    Darwin.errno = value
-#endif
 }
 
 enum POSIXLifecycleOperation: Equatable {

@@ -247,10 +247,12 @@ bin/linux-test smoke                                  # smoke-all の 3 profile 
 - E2E は `bin/e2e/container-samba.sh` に `SMBEE_E2E_CLIENT=linux-container` を渡したものと同じで、client の工程 (`bin/e2e/client-steps.sh`) を container の中で回す。
   Samba はホストの port に出さず、container の IP で繋ぐ (ホストで build した client は Apple container の IP へ届かない)
 - `smoke` はマーカーを書かない。マーカーは macOS の client の暗号の経路が実サーバと照合されたことを証明するもので、Linux の client はその経路を通らない。
-  マーカーを作れるのは macOS の client で回す `make smoke` だけ
+  マーカーを作れるのは macOS の client で回す `bin/e2e/smoke-all` (`make smoke`) だけ。マーカーが無いと、`Sources/SMBee` を変えた push は
+  pre-push のゲートが止める (止めずに push する指定は CLAUDE.md の `SMBEE_SKIP_E2E_GATE=1`)
 - 依存はホストで resolve してホストの artifact の cache を埋め、container には読み取り専用で mount する (SwiftLint の artifact を取り直さない)。
   build は container の中の scratch path で毎回クリーン build。build の最中に tree を書き換えると落ちる
-- 全部の出力は `tmp/linux-test/` に残り、最後に `swift test` ごとの集計・rc・log のパスを出す
+- `unit`・`e2e`・`smoke` の出力は `tmp/linux-test/` に残り、最後に `swift test` ごとの集計・rc・log のパスを出す
+- `e2e smb422-reparse` は、`bin/e2e/smoke-all` がこの profile に渡す値 (image・filter・skip) を環境変数で渡す。渡さないと必須のテストの照合で落ちる
 
 `SMBEE_E2E_KEEP_CONTAINER=1` を使った場合の後始末:
 

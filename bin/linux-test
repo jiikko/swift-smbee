@@ -10,7 +10,7 @@
 #          Args replace that, e.g. `bin/linux-test unit --filter SMBWatchReconnectBackoffTests`.
 #   e2e    bin/e2e/container-samba.sh with its client steps in this container; <profile> names test/e2e/smb/<profile>.conf.
 #          The other knobs (SAMBA_BASE_IMAGE, SMBEE_E2E_TEST_FILTER, SMBEE_E2E_SKIP_*) are read from the environment as
-#          container-samba.sh reads them.
+#          container-samba.sh reads them; smb422-reparse needs the values bin/e2e/smoke-all passes for it (or use smoke).
 #   smoke  bin/e2e/smoke-all's three profiles with the Linux client. It writes no push-gate marker: the marker
 #          certifies the macOS client (its crypto path), which this does not run.
 #   run    <command> in the container, from the repo root (/workspace), with SMBEE_SWIFT_SCRATCH_PATH set; -e NAME
@@ -118,14 +118,6 @@ logged() {
   return "${rc}"
 }
 
-unit_body() {
-  # shellcheck disable=SC2016  # expanded inside the container.
-  run_in_container -- bash -euo pipefail -c '
-    swift build --scratch-path "${SMBEE_SWIFT_SCRATCH_PATH}" --build-tests
-    swift test --scratch-path "${SMBEE_SWIFT_SCRATCH_PATH}" --skip-build "$@"
-  ' linux-test-unit "$@"
-}
-
 command="$1"
 shift
 case "${command}" in
@@ -136,7 +128,13 @@ case "${command}" in
     if [[ $# -eq 0 ]]; then
       set -- --skip SMBeeE2ETests
     fi
-    logged unit unit_body "$@"
+    # A separate process, not a function: `logged` runs its command in a pipeline, where a function's errexit is off,
+    # so a failed host resolve inside run_in_container would go on to start the container.
+    # shellcheck disable=SC2016  # expanded inside the container.
+    logged unit "$0" run -- bash -euo pipefail -c '
+      swift build --scratch-path "${SMBEE_SWIFT_SCRATCH_PATH}" --build-tests
+      swift test --scratch-path "${SMBEE_SWIFT_SCRATCH_PATH}" --skip-build "$@"
+    ' linux-test-unit "$@"
     ;;
   e2e)
     if [[ $# -ne 1 ]]; then

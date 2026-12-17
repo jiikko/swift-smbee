@@ -86,5 +86,5 @@ else
   swift build ${scratch_args[@]+"${scratch_args[@]}"} --product smbcli
 
   printf '\n== smbcli command smoke ==\n'
-  SMBCLI="${build_dir}/debug/smbcli" SMBEE_E2E_SMOKE_ROOT="smbee-local-container-cli-$$" bin/e2e/smbcli-smoke.sh
+  SMBCLI="${SMBCLI:-${build_dir}/debug/smbcli}" SMBEE_E2E_SMOKE_ROOT="smbee-local-container-cli-$$" bin/e2e/smbcli-smoke.sh
 fi

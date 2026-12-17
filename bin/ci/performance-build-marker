@@ -19,14 +19,16 @@ usage() {
   sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2
 }
 
-# The scripts that decide how the measured binary is built: the swift test arguments and the container's
-# environment. Both sides of a pair mount them from the current checkout (run-resource-performance), so a commit
-# that changes them must rebuild the reference instead of measuring a binary built the old way (issue 0287).
+# The scripts that decide how the measured binary is built: the swift test arguments, the container's environment
+# and the image it runs in. Both sides of a pair mount them from the current checkout (run-resource-performance), so a
+# commit that changes them must rebuild the reference instead of measuring a binary built the old way (issue 0287).
 # The restore-key prefix of the cache already covers .swift-version, the image digest and Package.resolved.
+# cksum prints one line per file (checksum, size, name), so moving bytes between files changes the hash too.
 build_inputs() {
-  cat "${SCRIPT_DIR}/resource-performance-container" \
-    "${SCRIPT_DIR}/run-resource-performance" \
-    "${SCRIPT_DIR}/prewarm-swiftpm-artifacts" | cksum | cut -d' ' -f1
+  local per_file
+  per_file="$(cd "${SCRIPT_DIR}" && cksum resource-performance-container run-resource-performance \
+    prewarm-swiftpm-artifacts resource-performance-image)"
+  printf '%s\n' "${per_file}" | cksum | cut -d' ' -f1
 }
 
 case "${1:-}" in
@@ -40,8 +42,9 @@ case "${1:-}" in
     ;;
   write)
     [ "$#" -eq 3 ] && [ -n "$3" ] || { usage; exit 2; }
+    inputs="$(build_inputs)"
     mkdir -p "$2/.build"
-    printf '%s %s\n' "$3" "$(build_inputs)" > "$2/.build/performance-build-sha"
+    printf '%s %s\n' "$3" "${inputs}" > "$2/.build/performance-build-sha"
     ;;
   seed)
     [ "$#" -eq 4 ] && [ -n "$4" ] || { usage; exit 2; }

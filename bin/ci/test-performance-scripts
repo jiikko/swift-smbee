@@ -1557,7 +1557,32 @@ test_performance_build_marker() {
   test -d "${reference}/.build/release"
   grep -qxF 'PERFORMANCE_REFERENCE_PREBUILT=true' "${env_file}"
 
-  # A marker from other build scripts, and the old marker that holds only the commit.
+  # Changing any one build script disables the skip: the marker is written with the old scripts and read with the new.
+  local script copy
+  for script in resource-performance-container run-resource-performance prewarm-swiftpm-artifacts \
+    resource-performance-image; do
+    copy="$(mktemp -d "${scenario_dir}/scripts.XXXXXX")"
+    cp "${SCRIPT_DIR}/performance-build-marker" "${SCRIPT_DIR}/resource-performance-container" \
+      "${SCRIPT_DIR}/run-resource-performance" "${SCRIPT_DIR}/prewarm-swiftpm-artifacts" \
+      "${SCRIPT_DIR}/resource-performance-image" "${copy}/"
+    "${copy}/performance-build-marker" write "${repo}" aaa
+    printf '# changed\n' >> "${copy}/${script}"
+    : > "${env_file}"
+    reference="$(mktemp -d "${scenario_dir}/r.XXXXXX")"
+    out="$(GITHUB_ENV="${env_file}" "${copy}/performance-build-marker" seed "${repo}" "${reference}" aaa)"
+    grep -qF 'seeded=true prebuilt=false' <<<"${out}"
+    test ! -s "${env_file}"
+  done
+
+  # A marker from other build scripts, the old marker that holds only the commit, and one without a newline.
+  "${SCRIPT_DIR}/performance-build-marker" write "${repo}" aaa
+  local current
+  current="$(cut -d' ' -f2 "${repo}/.build/performance-build-sha")"
+  : > "${env_file}"
+  printf 'aaa %s' "${current}" > "${repo}/.build/performance-build-sha"
+  reference="$(mktemp -d "${scenario_dir}/r.XXXXXX")"
+  out="$(GITHUB_ENV="${env_file}" "${SCRIPT_DIR}/performance-build-marker" seed "${repo}" "${reference}" aaa)"
+  grep -qF 'seeded=true prebuilt=true' <<<"${out}"
   for marker in 'aaa 1' 'aaa'; do
     : > "${env_file}"
     printf '%s\n' "${marker}" > "${repo}/.build/performance-build-sha"

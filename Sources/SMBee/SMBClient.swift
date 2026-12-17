@@ -1802,7 +1802,6 @@ actor SMBSession {
         let deadlines = SMBCleanupDeadlines(
             intentAt: sessionTime.now(),
             softBudget: cleanupTimeout,
-            hardGrace: Self.defaultWireDrainGrace,
             requestTimeout: requestTimeout
         )
         guard retirementLedger.cleanupAttemptCount < Self.maxCleanupAttempts else {
@@ -2822,7 +2821,6 @@ actor SMBSession {
         let deadlines = SMBCleanupDeadlines(
             intentAt: sessionTime.now(),
             softBudget: cleanupTimeout,
-            hardGrace: Self.defaultWireDrainGrace,
             requestTimeout: requestTimeout
         )
         let timerIdentity = UUID()
@@ -3372,7 +3370,6 @@ actor SMBSession {
             cleanupDeadlines = SMBCleanupDeadlines(
                 intentAt: sessionTime.now(),
                 softBudget: cleanupTimeout,
-                hardGrace: Self.defaultWireDrainGrace,
                 requestTimeout: requestTimeout
             )
         } else {

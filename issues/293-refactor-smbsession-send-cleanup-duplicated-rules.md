@@ -46,7 +46,9 @@
 - [x] F: commit「refactor: request の identity を作って尽きたら投げる手順を 1 つの関数に寄せる (issue 293)」。`requireRequestIdentity(generation:)` と
   `requestSequenceExhausted` を足し、throw する 8 か所と転送の 2 か所がそれを使う。尽きたときに黙って返す 2 か所 (`makeRequestIdentity` を
   `?`/`return` で受ける) は残した。header の decode・generation のガード・cancellation handler の揃え方は G の残りと一緒に見る
-- [ ] A・B・C・D・E・G・H・I
+- [x] H: commit「refactor: cleanup の hard grace を 1 つの定数にし、wireDrainGrace に連動させない理由を書く (issue 293)」。`SMBCleanupDeadlines.hardGrace` (60 秒) に寄せ、
+  `hardGrace:` の引数と production の 3 か所の `Self.defaultWireDrainGrace` を消した。連動させない理由 (公開の「最大 60 秒」の約束) を定数の doc に書いた
+- [ ] A・B・C・D・E・G・I
 
 ## 288 の中で直したもの
 

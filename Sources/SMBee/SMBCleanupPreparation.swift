@@ -17,6 +17,12 @@ struct SMBSessionIncarnationIdentity: Hashable, Sendable {
 /// Absolute cleanup deadlines are captured when cleanup intent is registered. A request
 /// timeout can shorten the hard bound, but nil still leaves the finite hard grace in force.
 struct SMBCleanupDeadlines: Sendable, Equatable {
+    /// The longest a cleanup waits after its soft budget. It is the "at most 60 seconds" that docs/api-stability.md and the
+    /// DocC (SessionsAndTrees, ErrorsAndCancellation) promise, so it does not follow `SMBSession`'s `wireDrainGrace`, which
+    /// only tests change and which bounds the drain of an ordinary cancelled request (issue 293 H). To tie the two together,
+    /// change that promise first.
+    static let hardGrace: Duration = .seconds(60)
+
     let intentAt: ContinuousClock.Instant
     let softAt: ContinuousClock.Instant
     let hardAt: ContinuousClock.Instant
@@ -24,10 +30,9 @@ struct SMBCleanupDeadlines: Sendable, Equatable {
     init(
         intentAt: ContinuousClock.Instant,
         softBudget: Duration = .seconds(5),
-        hardGrace: Duration = .seconds(60),
         requestTimeout: Duration? = nil
     ) {
-        precondition(hardGrace > .zero)
+        let hardGrace = Self.hardGrace
         // softBudget and requestTimeout come from the caller (`cleanupTimeout:` and `requestTimeout:` of the public
         // initializer, which does not throw). A negative one is a deadline already past, so it counts as zero instead of
         // trapping (issue 142).

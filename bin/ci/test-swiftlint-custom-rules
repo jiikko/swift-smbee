@@ -18,7 +18,7 @@
 # 検出しないもの: built-in rule の検出 (fixture の中のものは無視する)・analyzer rules・
 # fixture に書いていない変種の取りこぼし (fixture は書いた形しか試さない)。
 #
-# 起動: macOS (CI の swiftlint job) と手元。Xcode の無い Mac では TOOLCHAIN_DIR=/Library/Developer/CommandLineTools を付ける。
+# 起動: macOS (CI の build-test job の step) と手元。Xcode の無い Mac では TOOLCHAIN_DIR=/Library/Developer/CommandLineTools を付ける。
 set -euo pipefail
 unset CDPATH
 

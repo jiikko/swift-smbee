@@ -28,7 +28,7 @@ test-self-all: build
 setup-hooks:
 	git config core.hooksPath bin/hooks
 
-# CI の job swiftlint (.github/workflows/test.yml) が呼ぶ strict lint。warning も落とす。
+# CI の job build-test (.github/workflows/test.yml) の step が呼ぶ strict lint。warning も落とす。
 # swift build の build tool plugin は --strict を渡さないので、warning では止まらない。
 # Xcode の無い Mac では sourcekitd を読めずに落ちるので TOOLCHAIN_DIR=/Library/Developer/CommandLineTools を付ける。
 # check-e2e-class-runners は build の要らない数秒の検査で、CI では test-registration-coverage の job でも回る。
@@ -42,7 +42,7 @@ lint:
 	env -u SWIFT_VERSION_PINS_ROOT bin/ci/check-swift-version-pins
 
 # .swiftlint.yml の custom rule の自己テスト (fixture に当てる。issue 239)。push の前の make lint には入れず、
-# CI の job swiftlint が毎回回す。custom rule を足す・regex や included / excluded を変えたら回す。
+# CI の job build-test の step が毎回回す。custom rule を足す・regex や included / excluded を変えたら回す。
 test-lint-rules:
 	bin/ci/test-swiftlint-custom-rules
 

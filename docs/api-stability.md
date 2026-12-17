@@ -30,6 +30,8 @@ connection, session, share/tree/file, transfer, and DFS operations are covered b
 source-compatibility contract. The facade and the lower-level client do not expose identical
 overloads. In particular, custom transports can be supplied only to `SMBClient` overloads
 whose signatures include `makeTransport`; `SMBee` does not promise transport injection.
+Every `makeTransport` is called for the first connection and again for each reconnect, and must
+return a new instance each time (`Sources/SMBee/SMBee.docc/TransportRequirements.md`).
 Credential and credential-provider overloads may differ in whether `makeTransport` is
 optional, defaulted, or required. The declared signature of each overload is the contract;
 do not infer that every overload accepts the same arguments.

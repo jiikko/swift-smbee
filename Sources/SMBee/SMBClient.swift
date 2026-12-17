@@ -1476,6 +1476,9 @@ actor SMBSession {
         }
     }
 
+    // The SMB session knows where a DCE/RPC response ends (`DCERPC.validateResponseFragments`): the named pipe read has no
+    // other end marker. Moving the fragment loop next to the RPC callers is left until a third RPC is added (counted by the
+    // high-level methods, now `listShares` and `lookupSIDs`), when the pipe steps would be shared anyway (issues 146, 151).
     func pipeTransceive(treeId: UInt32, fileId: [UInt8], input: [UInt8], maxOutputResponse: UInt32 = 65_536) async throws -> [UInt8] {
         // The response fragments are matched to this call id; an input without a DCE/RPC header is a caller bug, not
         // a reason to skip the check (issue 195 記録 8).
@@ -4979,6 +4982,10 @@ actor SMBSession {
         }
     }
 
+    // The MessageId offset (24) is written here as a number, as the signature offset (48..<64) is in
+    // `SMBSessionCrypto.swift`. When a path that rebuilds headers is added, move the offsets and this patch to `SMB2Header`
+    // (a separate commit that changes nothing; smoke once, since it touches signing) and warn on the short packet that this
+    // passes through untouched (issue 151). The wire layout is fixed, and no misplaced offset has been found.
     private static func patchMessageId(_ packet: inout [UInt8], to messageId: UInt64) {
         guard packet.count >= SMB2Header.encodedSize else { return }
         for byteIndex in 0..<MemoryLayout<UInt64>.size {

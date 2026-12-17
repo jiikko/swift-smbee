@@ -28,7 +28,7 @@
 
 - **`SMBLocalTransferHelpers.swift` に変更理由の違う 4 群** (chunk の大きさ・進捗の配送・`SMBRecursiveActionReporter`・glob)。条件: 131 の L5 と 129 (glob を 1 つにする) を行うときに、それぞれの群を行き先へ移す。先に動かすと二度手間になる
   → 2026-12-12 (codex のレビュー): どちらの条件も来た (131 L5 の 87a5375 は chunk の上限の参照を、129 の 1c8b807 は glob の関数を、このファイルで変えた) が、群は移さなかった。条件を群ごとに改める: それぞれの群 (chunk・進捗の配送・reporter・glob) の責務を次に変えるときに、その群を行き先へ移す
-- **`SMBTransport.swift` に `InMemoryTransport` (テスト用の fake。public) が同居**。条件: `InMemoryTransport` を移すか公開をやめるかを決めるとき (130 は CLI 用の 4 型だけを決めて done になり、この型は対象外だった。2026-12-12 に改めた)。そのときに、別のファイルへ移すか・公開をやめるかを決める。consumer が使っているかは未確認
+- **`SMBTransport.swift` に `InMemoryTransport` (テスト用の fake。public) が同居**。条件: `InMemoryTransport` を移すか公開をやめるかを決めるとき (130 は CLI 用の 4 型だけを決めて done になり、この型は対象外だった。2026-12-12 に改めた)。そのときに、別のファイルへ移すか・公開をやめるかを決める。consumer が使っているかは未確認。同じときに 151 の L5 も扱う (この型が「send 1 回 = 1 frame」を前提にすることを型の doc に書き、frame の長さの読みを `DirectTCPFraming` に寄せる。151 は 2026-12-17 に閉じてここへ寄せた)
 - **`SMBDebug.swift` に callback を実行する 2 関数 (`runSMBUserSyncCallbackOnPreferredExecutor`・`runSMBUserAsyncCallbackOnPreferredExecutor`) が同居**。呼び出し元は 2 か所 (どちらも `SMBClient.swift`。main が grep で確かめた) で、動かして得るものが小さい。条件: callback の実行の契約を次に変えるとき
 - **`Sources/smbcli/SMBCLI.swift` に転送の検証・資格情報の取得が同居**。条件: 130 の判断の後 → 130 は done (2026-12-11。CLI 用の 4 型は `SMBee` に残し、互換を保証しないと書いた。型は動かしていない)。条件を分けて改める (2026-12-12): CLI の中の責務の整理は `SMBCLI.swift` の転送の検証か資格情報の取得を次に変えるとき。`localFileSize` はライブラリの `smbFileSizeValue` と同じ処理の写しなので、どちらかのサイズの変換を次に触るときに 1 つにする
 - **`SMB2ReadCodecs.swift` に CHANGE_NOTIFY・sparse の public のモデル 5 つが残る**。条件: CHANGE_NOTIFY か sparse の公開 API を次に触るとき。ファイルの改名は coverage の床 (`SMB2ReadCodecs.swift=90`) と docs/coverage.md の書き換えを伴い、得るものが名前だけなので行わない

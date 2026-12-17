@@ -1129,7 +1129,7 @@ public enum SMBClient {
         let destination = localFile.standardizedFileURL
         let directory = destination.deletingLastPathComponent()
         guard overwrite || resume || !fileManager.fileExists(atPath: destination.path) else {
-            throw SMBCodecError.invalidValue("local destination already exists")
+            throw SMBCodecError.localDestination(.alreadyExists)
         }
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         if resume, fileManager.fileExists(atPath: destination.path) {
@@ -1147,20 +1147,25 @@ public enum SMBClient {
                         return false
                     }
                     try await SMBDownloadTestSeams.beforeResumeAppend?()
-                    try await session.streamFile(
-                        treeId: treeId,
-                        path: path,
-                        range: SMBReadRange(offset: existingSize, length: UInt64.max),
-                        progress: progress,
-                        onProgress: onProgress,
-                        onChunk: .library { chunk in
-                            try await sink.write(chunk)
-                        }
-                    )
+                    do {
+                        try await session.streamFile(
+                            treeId: treeId,
+                            path: path,
+                            range: SMBReadRange(offset: existingSize, length: UInt64.max),
+                            progress: progress,
+                            onProgress: onProgress,
+                            onChunk: .library { chunk in
+                                try await sink.write(chunk)
+                            }
+                        )
+                    } catch where SMBReadRange.startsPastEndOfFile(error) {
+                        // The local file is longer than the remote one, and its first 64 KiB matched (issue 303).
+                        return false
+                    }
                     return true
                 }
                 guard prefixMatches else {
-                    throw SMBCodecError.invalidValue("local resume prefix does not match remote file")
+                    throw SMBCodecError.localDestination(.resumeMismatch)
                 }
                 try Task.checkCancellation()
                 try handle.close()

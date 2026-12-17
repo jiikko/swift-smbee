@@ -332,6 +332,15 @@ public struct SMBReadRange: Equatable, Sendable {
         self.length = length
     }
 
+    private static let startsPastEndOfFileMessage = "read range starts past end of file"
+
+    /// Whether `error` is the refusal of a range that starts past the end of the file, which a resumed download reads as
+    /// a local file longer than the remote one (issue 303).
+    static func startsPastEndOfFile(_ error: any Error) -> Bool {
+        guard case let SMBCodecError.invalidValue(message)? = error as? SMBCodecError else { return false }
+        return message.hasPrefix(startsPastEndOfFileMessage)
+    }
+
     /// The offset and length every read entry (one-shot `read` / `withReadStream`, `SMBClientSession`) sends for `range`
     /// in a file of `size` bytes (issue 125).
     ///
@@ -345,7 +354,7 @@ public struct SMBReadRange: Equatable, Sendable {
     ) throws -> (offset: UInt64, length: UInt64) {
         let start = range?.offset ?? 0
         guard start <= size else {
-            throw SMBCodecError.invalidValue("read range starts past end of file (offset \(start), file size \(size))")
+            throw SMBCodecError.invalidValue("\(startsPastEndOfFileMessage) (offset \(start), file size \(size))")
         }
         let available = size - start
         guard let range else { return (start, available) }

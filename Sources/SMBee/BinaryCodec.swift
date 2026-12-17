@@ -1,7 +1,8 @@
 /// A validation or wire-format error detected before an SMB operation can complete.
 ///
 /// Public APIs use `invalidValue` for invalid arguments and inconsistent local or
-/// remote data, and `truncated` when a received protocol message ends unexpectedly.
+/// remote data, `localDestination` when the local destination of a download refuses it, and `truncated` when a received
+/// protocol message ends unexpectedly.
 public enum SMBCodecError: Error, Equatable, Sendable {
     // Carries no operation (issue 302 item 3): a value here would break every `catch SMBCodecError.truncated` and the
     // comparisons of the 77 throw sites, and wrapping it in `SMBError` higher up changes its `SMBFailureKind`. It is
@@ -9,6 +10,18 @@ public enum SMBCodecError: Error, Equatable, Sendable {
     // real server or at the error review before 1.0, by adding a new case such as `truncatedResponse(operation:)`.
     case truncated
     case invalidValue(String)
+    case localDestination(SMBLocalDestinationProblem)
+}
+
+/// Why a download refused its local destination, so a caller can skip an existing file or start a resume over without
+/// reading the message (issue 303).
+public enum SMBLocalDestinationProblem: Equatable, Sendable {
+    /// Something already exists at the destination and `overwrite` is false.
+    case alreadyExists
+    /// The destination of a file download is a directory.
+    case isDirectory
+    /// The local file of a resumed download is not the start of the remote file: its first bytes differ, or it is longer.
+    case resumeMismatch
 }
 
 struct SMBByteWriter {

@@ -1284,7 +1284,7 @@ public actor SMBClientSession {
         try ensureOpen()
         try Task.checkCancellation()
         if !overwrite && !skipExisting && FileManager.default.fileExists(atPath: localFile.path) {
-            throw SMBCodecError.invalidValue("local destination already exists")
+            throw SMBCodecError.localDestination(.alreadyExists)
         }
         let warningSession = liveSession
         let cleanup = SMBLocalCleanup { warningSession.warn($0, $1) }

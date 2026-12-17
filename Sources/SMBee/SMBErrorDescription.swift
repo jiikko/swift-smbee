@@ -91,6 +91,12 @@ extension SMBCodecError: LocalizedError {
             "A message ended before its fields did"
         case let .invalidValue(detail):
             detail
+        case .localDestination(.alreadyExists):
+            "local destination already exists"
+        case .localDestination(.isDirectory):
+            "local destination is a directory"
+        case .localDestination(.resumeMismatch):
+            "local resume prefix does not match remote file"
         }
     }
 }

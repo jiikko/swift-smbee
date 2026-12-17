@@ -184,7 +184,7 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
                 credential: SMBCredential(username: "user", password: "pass")
             )
             XCTFail("expected local destination error")
-        } catch SMBCodecError.invalidValue("local destination already exists") {
+        } catch SMBCodecError.localDestination(.alreadyExists) {
             XCTAssertEqual(try Data(contentsOf: destination), Data("existing".utf8))
         } catch {
             XCTFail("expected local destination error, got \(error)")
@@ -254,7 +254,7 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
                 try Data("created meanwhile".utf8).write(to: destination)
             }, operation: download)
             XCTFail("\(entry): the download replaced a destination created during the transfer")
-        } catch SMBCodecError.invalidValue("local destination already exists") {
+        } catch SMBCodecError.localDestination(.alreadyExists) {
         } catch {
             XCTFail("\(entry): expected the local destination error, got \(error)")
         }
@@ -478,11 +478,53 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
                 resume: true
             )
             XCTFail("expected the prefix mismatch")
-        } catch SMBCodecError.invalidValue(let message) {
-            XCTAssertEqual(message, "local resume prefix does not match remote file")
+        } catch SMBCodecError.localDestination(.resumeMismatch) {
         }
         XCTAssertEqual(try Data(contentsOf: destination), Data("HELLO ".utf8))
         XCTAssertEqual(try unframed(transport.outbound).filter { try SMB2Header.decode($0).command == SMB2Commands.create }.count, 1)
+        XCTAssertTrue(try outboundFrames(transport, containCommand: SMB2Commands.logoff), "a mismatch leaves the session usable")
+    }
+
+    /// A local file longer than the remote one is a resume mismatch, also when its first 64 KiB match the remote file
+    /// (issue 303 G6B-10): it used to be the refusal of a read range the caller never passed.
+    func testDownloadResumeRefusesALocalFileLongerThanTheRemoteOneWhoseStartMatches() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        let destination = directory.appendingPathComponent("download.bin")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let remote = [UInt8](repeating: 0x61, count: 64 * 1024)
+        let local = Data(remote + Array("appended".utf8))
+        try local.write(to: destination)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let fileId = hexBytes("00112233445566778899aabbccddeeff")
+        let remoteSize = UInt64(remote.count)
+        let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses() + [
+            smb2CreateResponse(fileId: fileId, messageId: 4, treeId: 0x3344, size: remoteSize),
+            smb2ReadResponse(remote, messageId: 5, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344),
+            smb2CreateResponse(fileId: fileId, messageId: 7, treeId: 0x3344, size: remoteSize),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 8, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 9, treeId: 0x3344),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 10, treeId: 0)
+        ]))
+        let factory = TransportFactorySequence([transport])
+        SMBTransportTestOverride.factory = { factory.make() }
+        defer { SMBTransportTestOverride.factory = nil }
+
+        do {
+            try await SMBee.download(
+                host: "server",
+                credential: SMBCredential(username: "user", password: "pass"),
+                share: "share",
+                path: "remote.bin",
+                localFile: destination,
+                overwrite: false,
+                resume: true
+            )
+            XCTFail("expected the resume mismatch")
+        } catch SMBCodecError.localDestination(.resumeMismatch) {
+        }
+        XCTAssertEqual(try Data(contentsOf: destination), local)
         XCTAssertTrue(try outboundFrames(transport, containCommand: SMB2Commands.logoff), "a mismatch leaves the session usable")
     }
 

@@ -127,7 +127,7 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
                 makeTransport: factory.make
             )
             XCTFail("expected local destination error")
-        } catch SMBCodecError.invalidValue("local destination already exists") {
+        } catch SMBCodecError.localDestination(.alreadyExists) {
         } catch {
             XCTFail("expected local destination error, got \(error)")
         }
@@ -217,7 +217,7 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
                 )
             }
             XCTFail("a file must not replace the local directory")
-        } catch SMBCodecError.invalidValue("local destination is a directory") {
+        } catch SMBCodecError.localDestination(.isDirectory) {
             // The conflict is a failure rather than a successful download or skip.
         } catch {
             XCTFail("expected a destination directory conflict, got \(error)")
@@ -877,7 +877,7 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
             XCTFail("expected recursiveOperationIncomplete")
         } catch let SMBError.recursiveOperationIncomplete(failures) {
             XCTAssertEqual(failures.map(\.path), ["remote\\partial.txt"])
-            XCTAssertTrue(failures.first?.message.contains("already exists") == true, "\(failures)")
+            XCTAssertEqual(failures.first?.underlying as? SMBCodecError, .localDestination(.alreadyExists), "\(failures)")
         }
 
         XCTAssertEqual(factory.makeCount, 1)

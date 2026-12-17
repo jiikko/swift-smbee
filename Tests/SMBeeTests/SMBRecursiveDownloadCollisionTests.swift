@@ -151,7 +151,7 @@ final class SMBRecursiveDownloadCollisionTests: SMBeeTestCase, SMBeeTestHelpers 
                 )
             }
             XCTFail("expected the local destination error")
-        } catch SMBCodecError.invalidValue("local destination already exists") {
+        } catch SMBCodecError.localDestination(.alreadyExists) {
         }
         XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent(Self.firstFile)), Self.localContents)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path), [Self.firstFile])

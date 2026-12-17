@@ -42,3 +42,15 @@ api-stability の Breaking changes の表に 1 行要る。159 が「パスの�
 
 280 (宛先がディレクトリ)・160・159・125 (resume の照合が先頭 64 KiB だけ)・288 (監査の記録。G6)
 - 2026-12-18: 280 を done にした (宛先がディレクトリのときに断る修正)。この issue の失敗の型の設計は継続
+
+## 決定と対応 (2026-12-18。ユーザー指示で fable に判断を聞いて決めた)
+
+- 案 b を採った: `SMBCodecError` に `localDestination(SMBLocalDestinationProblem)` を足し、`alreadyExists` / `isDirectory` / `resumeMismatch` で見分ける。
+  api-stability の Error contract は `SMBCodecError` を「ローカルの整合の検査」と定義し、宛先の状態はここに収まる。型が `SMBCodecError` のままなので、
+  `SMBFailureKind` (`.unclassified`)・smbcli の `cliFailureLines` の `underlying is SMBCodecError`・`SMBClient.swift` の `is SMBCodecError` の分岐は変わらない。
+  文 (`errorDescription`) は前と同じ。internal の `SMBDownloadDestinationCollision` は残す。
+- G6B-10: 余分な open を足さず、resume の枝で「range が EOF を越える」を `resumeMismatch` に写す (`SMBReadRange.startsPastEndOfFile(_:)`。文の頭は `bounds` と 1 つの定数)。
+- `SMBRecursiveFailure.message` (`String(describing:)`) は `localDestination(…)` になる。Breaking changes に書いた。
+- 範囲外で残すもの: upload の resume の食い違い (`SMBUploadResumePrefixComparer.mismatch`) は `invalidValue` のまま。
+- commit「feat: download のローカルの宛先の失敗を SMBCodecError.localDestination の case で見分けられるようにする (issue 303)」。
+  変異で red を確認: resume の枝の写しを外す (G6B-10 のテストが range の文で落ちる)・`isDirectory` を元の `invalidValue` に戻す (2 本)。

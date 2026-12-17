@@ -50,8 +50,8 @@ jobs:
   swiftlint-analyze:
     name: SwiftLint analyzer rules
     runs-on: macos-26
-    # analyze の step の上限 (26 分) が先に効くよう、前の step (checkout・resolve の再試行) の分を足す。
-    timeout-minutes: 34
+    # analyze の step の上限 (40 分) が先に効くよう、前の step (checkout・resolve の再試行) の分を足す。
+    timeout-minutes: 48
     # クリーン build を 1 回だけ行い、規則と組 (bin/ci/analyzer-rules --units) ごとに swiftlint を同時に起こす。swiftlint
     # analyze は 1 コアしか使わないので、組を job に分けると build と runner の割り当てを組の数だけ繰り返す (分けていた
     # 2026-12 の run で、1 run の macOS の runner の時間約 55 分のうち約 36 分がこの 3 job だった。issue 278)。
@@ -67,7 +67,8 @@ jobs:
         # bin/ci/lint-analyze がクリーン build のコンパイラログを作って analyze --strict を回す
         # (issues/083)。job の上限より短い上限を付け、時間切れでも下の upload が組ごとの出力を残せるようにする
         # (組の出力は、全部の組が終わってから log に出る。issue 278)。
-        timeout-minutes: 26
+        # 3 組を同時に起こした最初の run で 22.5 分 (issue 278)。止まったときの上限なので、その倍近くを取る。
+        timeout-minutes: 40
         run: bin/ci/lint-analyze
       - name: Upload each analyze run's output
         # 診断のための写しなので、upload の失敗では job を落とさない。

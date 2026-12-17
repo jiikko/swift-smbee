@@ -77,9 +77,30 @@ unused_import の 2 組は 31 ファイルずつ通り、unused_declaration は�
 
 - 見込み (未実測): macOS の job が 1 run あたり 7 本 → 5 本。analyzer の runner の時間は約 36 分 → 約 13 分
   (build 2.5 分 + CPU 時間の和 約 29 分を runner のコアの数で割った分。macos-26 の標準の runner のコアの数は未確認)。run の所要はほぼ同じ
-- [ ] 最初の CI の run で: job の所要、組ごとの所要と最大の常駐メモリ、`Done analyzing` のファイルの数 (unused_declaration は全部、unused_import は 2 組の和が全部)、違反 0。
-  メモリで遅くなる・落ちるなら、同時に起こす数を 2 本に絞る (unused_import の 2 組を続けて回す) か、組を job に戻すかを決め直す
-- [ ] runner のコアの数を job のログで確かめる (足りなければ、組の数と同時に起こす数を見直す)
+- [x] 最初の CI の run で: job の所要、組ごとの所要と最大の常駐メモリ、`Done analyzing` のファイルの数、違反 0 (下の「最初の CI の run」)
+- [x] runner のコアの数を job のログで確かめる: 3 CPU・7,168 MiB
+
+## 最初の CI の run (2026-12-17、commit「ci: SwiftLint analyzer を 1 つの job にまとめ…」、run 50031052303・job 154228851389)
+
+| | 所要 | 最大の常駐メモリ | ファイル | 違反 |
+|---|---:|---:|---:|---:|
+| job 全体 (最初の step から summary まで) | 23 分 13 秒 | | | |
+| クリーン build (`--build-tests`) | 3 分 9 秒 | | | |
+| unused_declaration 1/1 | 426 秒 (7.1 分) | 1,689 MiB | 188 (全部) | 0 |
+| unused_import 1/2 | 1,154 秒 (19.2 分) | 1,734 MiB | 94 | 0 |
+| unused_import 2/2 | 1,139 秒 (19.0 分) | 2,044 MiB | 94 (2 組で 188) | 0 |
+
+- 3 組の最大の常駐メモリの和は約 5.4 GB (runner の 7 GB の中で、落ちてはいない)
+- macOS の runner の時間: analyzer は 3 job の約 36 分 → 1 job の約 23 分 (約 13 分減)。macOS の job は 1 run あたり 7 本 → 5 本
+- 同時に起こすと 1 組が遅くなる: unused_import の 1 組は、job を分けていたとき (runner を 1 本で使う) の analyze 11.4 分から約 19 分に延びた
+  (同じ 94 ファイル前後。1.7 倍)。CPU (3 コアに 3 本と runner の agent) とメモリのどちらが効いているかは、この run の log では分からない (未切り分け)
+- そのため analyzer の門を通るまでの時間は延びた: job を分けていたときは runner が揃えば約 14〜16 分、今は約 23 分。
+  runner の待ち (macOS の job が runner を得られず 1 時間を超えて取り消される) は job の数が減る分だけ減る見込みだが、未実測
+- unused_declaration は 7 分で終わり、残りの 12 分は 1 コアが空く。組を細かく分けて 3 本の枠で順に回せば、和の約 45 分 ÷ 3 ≈ 15 分まで縮む見込み
+  (未実測。bash 3.2 に `wait -n` が無いので枠の実装が要る)。今は採らず、次に analyzer の門の時間が問題になったときの trigger とする
+- analyze の step の 22.5 分は、step の上限 26 分に対して余裕が 3.5 分しか無かったので、step の上限を 40 分・job の上限を 48 分に広げた
+  (止まったときのための上限。門の時間の目標ではない)
+- 同じ run の build-test と SwiftLint (strict) は runner を得られず取り消された (「not acquired by Runner … capacity constraints」。step は 1 つも走っていない)
 - [x] 失敗の経路: 違反のある組だけが rc≠0 になり、全部の組の出力が出て job が落ちること (上の手元の写しで確かめた)
 
 ## 関連

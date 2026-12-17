@@ -1529,6 +1529,9 @@ public actor SMBClientSession {
             )
             try failures.throwIfNeeded()
             if let stagingDirectory {
+                // The final action callback can cancel after the last traversal check.
+                // Once installation starts, let it complete without rolling it back.
+                try Task.checkCancellation()
                 try smbInstallDownloadedItem(
                     stagingDirectory,
                     at: targetDirectory,

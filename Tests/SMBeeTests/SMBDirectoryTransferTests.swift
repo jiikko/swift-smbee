@@ -7,7 +7,8 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
     func testDownloadDirectoryAtomicSuccessReplacesFromStagingAndCleansUp() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
         let destination = root.appendingPathComponent("downloaded")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        try Data("previous".utf8).write(to: destination.appendingPathComponent("old.txt"))
         defer { try? FileManager.default.removeItem(at: root) }
         let factory = try twoFileDirectoryDownloadTransports()
 
@@ -23,8 +24,63 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
 
         XCTAssertEqual(try String(contentsOf: destination.appendingPathComponent("a.txt"), encoding: .utf8), "alpha")
         XCTAssertEqual(try String(contentsOf: destination.appendingPathComponent("b.txt"), encoding: .utf8), "beta")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path).sorted(), ["a.txt", "b.txt"])
         XCTAssertEqual(try atomicStagingDirectories(in: root, destinationName: "downloaded"), [])
         XCTAssertEqual(factory.makeCount, 1)
+    }
+
+    /// Cancelling from the final action leaves no next iteration to observe the cancellation (issue 282).
+    func testDownloadDirectoryAtomicCancellationFromTheFinalActionDoesNotInstall() async throws {
+        for destinationExists in [true, false] {
+            let root = try makeScratchDirectory()
+            let destination = root.appendingPathComponent("downloaded")
+            let oldFile = destination.appendingPathComponent("old.txt")
+            let oldBytes = Data("previous".utf8)
+            if destinationExists {
+                try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+                try oldBytes.write(to: oldFile)
+            }
+            let factory = try twoFileDirectoryDownloadTransports()
+            let actions = RecursiveActionRecorder()
+
+            let download = Task {
+                try await SMBClient.downloadDirectory(
+                    host: "server",
+                    share: "share",
+                    path: "remote",
+                    localDirectory: destination,
+                    continueOnError: true,
+                    atomic: true,
+                    credential: SMBCredential(username: "user", password: "pass"),
+                    makeTransport: factory.make,
+                    onAction: { action in
+                        actions.append(action)
+                        guard action.kind == .download, action.relativePath == "b.txt" else { return }
+                        // The destination has not been published while the final callback is running.
+                        XCTAssertEqual(FileManager.default.fileExists(atPath: destination.path), destinationExists)
+                        if destinationExists {
+                            XCTAssertEqual(try? Data(contentsOf: oldFile), oldBytes)
+                        }
+                        withUnsafeCurrentTask { $0?.cancel() }
+                        XCTAssertTrue(Task.isCancelled, "onAction marks the transfer task as cancelled")
+                    }
+                )
+            }
+
+            switch await download.result {
+            case .success:
+                XCTFail("must not install a staged tree after cancellation")
+            case .failure(let error):
+                XCTAssertTrue(error is CancellationError, "expected task cancellation, got \(error)")
+            }
+            XCTAssertEqual(actions.actions.filter { $0.kind == .download }.map(\.relativePath), ["a.txt", "b.txt"])
+            let names = try FileManager.default.contentsOfDirectory(atPath: root.path)
+            XCTAssertEqual(names, destinationExists ? ["downloaded"] : [], "do not publish a new tree or leave staging")
+            if destinationExists {
+                XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path), ["old.txt"])
+                XCTAssertEqual(try? Data(contentsOf: oldFile), oldBytes)
+            }
+        }
     }
 
     /// A destination name the file system takes can be too long for `.<name>.smbee-<UUID>.tmp`: the staging directory

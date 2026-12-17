@@ -108,10 +108,7 @@ func cliErrorMessage(_ error: Error) -> String {
 /// The items a recursive operation failed on, for the JSON `failures` key (issue 229): a consumer reads them without
 /// parsing the `error` text.
 private func recursiveFailures(in error: Error) -> [SMBRecursiveFailure]? {
-    if let failure = error as? SMBCLIFileFailure {
-        return recursiveFailures(in: failure.underlying)
-    }
-    if case let SMBError.recursiveOperationIncomplete(failures) = error {
+    if case let SMBError.recursiveOperationIncomplete(failures) = SMBCLIFileFailure.unwrapped(error) {
         return failures
     }
     return nil
@@ -2084,9 +2081,7 @@ struct SMBCLIErrorOutcome: Equatable {
 /// The exit code and the `--json` category of a failure. `exit(with:)` and `errorJSONString` both read it, so the
 /// process status and the JSON `exitCode` cannot disagree (issue 139).
 func cliErrorOutcome(_ error: Error) -> SMBCLIErrorOutcome {
-    if let failure = error as? SMBCLIFileFailure {
-        return cliErrorOutcome(failure.underlying)
-    }
+    let error = SMBCLIFileFailure.unwrapped(error)
     if SMBCLI.exitCode(for: error) == .validationFailure {
         return SMBCLIErrorOutcome(code: SMBCLIExitCode.usage, category: "usage")
     }
@@ -2109,6 +2104,16 @@ func cliErrorOutcome(_ error: Error) -> SMBCLIErrorOutcome {
 struct SMBCLIFileFailure: Error {
     let path: String
     let underlying: Error
+
+    /// The error without the file names, for the readers that classify it (exit code, JSON `failures`).
+    /// `cliErrorLines` unwraps on its own: it writes each name in front of the message.
+    static func unwrapped(_ error: Error) -> Error {
+        var error = error
+        while let failure = error as? SMBCLIFileFailure {
+            error = failure.underlying
+        }
+        return error
+    }
 }
 
 /// `put --create-dirs` makes the parents on one session instead of one connection per ancestor (issue 203).

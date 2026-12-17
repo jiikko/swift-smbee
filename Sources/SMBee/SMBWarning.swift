@@ -1,9 +1,10 @@
 /// A failure that SMBee absorbed and continued past: a cleanup that did not get through, or a connection it closed on
-/// its own. The operation that was running still returns its own result; the warning is the only place the failure shows.
+/// its own. The operation that was running still returns its own result. Some reasons accompany the operation's error
+/// instead, such as `one_shot_connection_lost`; see "Warnings" in ErrorsAndCancellation.
 public struct SMBWarning: Sendable, Equatable {
     /// A stable identifier, such as `cleanup_close_failed`, for filtering and counting.
     public let reason: String
-    /// One line for a log. It carries the session's diagnostic ID and the error, never credentials or file contents.
+    /// One line for a log. It carries the error and, when a session is involved, its diagnostic ID; never credentials or file contents.
     public let message: String
 
     public init(reason: String, message: String) {

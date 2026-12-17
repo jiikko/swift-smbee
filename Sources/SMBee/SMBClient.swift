@@ -686,8 +686,10 @@ actor SMBSession {
         }
         guard let negotiatedDialect = SMBDialect(wireValue: result.dialect),
               negotiatedDialect >= securityPolicy.minimumDialect else {
+            let selected = SMBDialect(wireValue: result.dialect)?.displayName
+                ?? "dialect 0x" + String(format: "%04x", Int(result.dialect))
             throw SMBError.securityPolicyNotMet(
-                "NEGOTIATE selected dialect 0x\(String(result.dialect, radix: 16)) below the required minimum"
+                "the server selected \(selected), below the required minimum \(securityPolicy.minimumDialect.displayName)"
             )
         }
         if result.dialect == SMBNegotiateConstants.dialect311 {

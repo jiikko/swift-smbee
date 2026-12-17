@@ -453,6 +453,8 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
                 if minimum > .smb300 { XCTFail("\(minimum): expected 3.0 to be rejected") }
             } catch SMBError.securityPolicyNotMet(let message) {
                 XCTAssertGreaterThan(minimum, .smb300, message)
+                XCTAssertTrue(message.contains("selected SMB 3.0,"), message)
+                XCTAssertTrue(message.contains("minimum \(minimum.displayName)"), message)
             } catch {
                 // With minimum 3.0 the script ends after NEGOTIATE, so SESSION_SETUP fails on the transport.
                 XCTAssertEqual(minimum, .smb300, "\(error)")

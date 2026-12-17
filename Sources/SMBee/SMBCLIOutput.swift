@@ -116,7 +116,8 @@ public enum SMBCLIOutput {
     }
 
     public static func hex<T: FixedWidthInteger>(_ value: T, width: Int) -> String {
-        "0x" + String(format: "%0\(width)x", Int(value))
+        let digits = String(UInt64(truncatingIfNeeded: value), radix: 16)
+        return "0x" + String(repeating: "0", count: max(0, width - digits.count)) + digits
     }
 
     /// One line for a terminal: every scalar a terminal could act on, the line break included, becomes `\uXXXX`

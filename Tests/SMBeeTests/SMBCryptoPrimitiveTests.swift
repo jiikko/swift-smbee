@@ -235,6 +235,26 @@ final class SMBCryptoPrimitiveTests: SMBeeTestCase, SMBeeTestHelpers {
         )
     }
 
+    func testAESGCMOpenReportsATamperedTagAsSMBCodecError() throws {
+        let key = Array(repeating: UInt8(0x11), count: 16)
+        let nonce = Array(repeating: UInt8(0x22), count: 12)
+        let sealed = try SMBCrypto.aesGCMSeal(key: key, nonce: nonce, plaintext: [1, 2, 3], authenticatedData: [4, 5])
+        var tag = sealed.tag
+        tag[0] ^= 0x01
+        XCTAssertThrowsError(try SMBCrypto.aesGCMOpen(
+            key: key,
+            nonce: nonce,
+            ciphertext: sealed.ciphertext,
+            authenticatedData: [4, 5],
+            tag: tag
+        )) { error in
+            guard case SMBCodecError.invalidValue(let message) = error else {
+                return XCTFail("\(error)")
+            }
+            XCTAssertEqual(message, "AES-GCM authentication failed")
+        }
+    }
+
     func testSMB3TransformNonceLengthMatchesEncryptionAlgorithmNonceSizes() {
         XCTAssertEqual(
             SMBSessionSecurityContext.transformNonce(counter: 0x0102_0304_0506_0708, length: 11),

@@ -67,16 +67,19 @@ public enum SMBCrypto {
         authenticatedData: [UInt8],
         tag: [UInt8]
     ) throws -> [UInt8] {
-        let sealedBox = try AES.GCM.SealedBox(
-            nonce: AES.GCM.Nonce(data: nonce),
-            ciphertext: ciphertext,
-            tag: tag
-        )
-        return try Array(AES.GCM.open(
-            sealedBox,
-            using: SymmetricKey(data: key),
-            authenticating: authenticatedData
-        ))
+        let sealedBox: AES.GCM.SealedBox
+        do {
+            sealedBox = try AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: nonce), ciphertext: ciphertext, tag: tag)
+        } catch {
+            throw SMBCodecError.invalidValue("AES-GCM nonce or tag has an invalid length: \(error)")
+        }
+        do {
+            return try Array(AES.GCM.open(sealedBox, using: SymmetricKey(data: key), authenticating: authenticatedData))
+        } catch {
+            // Same error as a failed AES-CCM tag (AESCCM.swift). swift-crypto reports a tag mismatch as
+            // `authenticationFailure` on Apple platforms and as `underlyingCoreCryptoError` on Linux.
+            throw SMBCodecError.invalidValue("AES-GCM authentication failed")
+        }
     }
 
     public static func aesGMAC(key: [UInt8], nonce: [UInt8], authenticatedData: [UInt8]) throws -> [UInt8] {

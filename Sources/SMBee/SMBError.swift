@@ -46,7 +46,7 @@ public enum SMBError: Error, Equatable, Sendable {
     /// A scoped Tree is closing or has been retired, so the operation was refused locally.
     /// This does not mean the shared SMB session or another Tree has failed.
     case treeUnavailable(treeId: UInt32, operation: String)
-    /// A scoped cleanup request failed. `resource` identifies the File, Tree, or session;
+    /// A scoped cleanup request failed. `resource` identifies the File or Tree;
     /// `underlying` preserves the originating status or failure description.
     case cleanupFailed(resource: SMBCleanupFailureResource, underlying: String)
     /// The connection did not meet the `SMBSecurityPolicy` passed to `connect`, so it was closed.

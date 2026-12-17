@@ -1064,7 +1064,7 @@ public actor SMBClientSession {
     /// not used as an unbounded download; use `withReadStream(range:)` for larger reads. A connection
     /// loss after a chunk was yielded is normalized to `SMBError.connectionLost(operation: "READ")`.
     ///
-    /// There is no built-in operation timeout (the same holds for `withReadStream`). A caller that
+    /// There is no built-in operation timeout (`withReadStream` takes `operationTimeout:`). A caller that
     /// needs a deadline wraps this call in `SMBOperationDeadline.run(timeout:)`: the cancellation it
     /// raises is observed after each chunk and by an in-flight READ, and the handle is then closed
     /// best-effort. If that CLOSE gets no response either, the session tears down the whole

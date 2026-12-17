@@ -28,7 +28,7 @@ package enum SMBFailureKind: Equatable, Sendable {
     /// `CancellationError`: the caller cancelled, or the server answered STATUS_CANCELLED through
     /// `SMBErrorMapper.throwIfFailure`.
     case cancellation
-    /// Any other error, from outside SMBee or SMBee's own `SMBCodecError` (a reply it could not parse).
+    /// Any other error, from outside SMBee or SMBee's own `SMBCodecError` (invalid input, a malformed reply, or a failed consistency check).
     case unclassified
 
     package init(_ error: Error) {

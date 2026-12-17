@@ -19,6 +19,14 @@ public enum SMBDialect: Comparable, CaseIterable, Sendable {
         default: return nil
         }
     }
+
+    var displayName: String {
+        switch self {
+        case .smb300: "SMB 3.0"
+        case .smb302: "SMB 3.0.2"
+        case .smb311: "SMB 3.1.1"
+        }
+    }
 }
 
 /// Requirements a connection must meet before `connect` returns it. A reconnect of the

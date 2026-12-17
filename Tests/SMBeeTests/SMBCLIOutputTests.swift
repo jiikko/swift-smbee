@@ -29,6 +29,12 @@ final class SMBCLIOutputTests: SMBeeTestCase {
         XCTAssertEqual(object["maxWriteSize"] as? Int, 4_194_304)
     }
 
+    func testHexPadsToWidthAndKeepsTheFullWidthOfA64BitValue() {
+        XCTAssertEqual(SMBCLIOutput.hex(UInt32(0x22), width: 8), "0x00000022")
+        XCTAssertEqual(SMBCLIOutput.hex(UInt64.max, width: 16), "0xffffffffffffffff")
+        XCTAssertEqual(SMBCLIOutput.hex(UInt64(0x1_0000_0001), width: 8), "0x100000001")
+    }
+
     func testDirectoryEntriesJSONShape() throws {
         let entries = [
             SMBDirectoryEntry(name: "docs", fileSize: 0, isDirectory: true, attributes: 0x0000_0010),

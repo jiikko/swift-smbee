@@ -2,14 +2,6 @@ import Foundation
 
 struct SMBFacadeOwner: Hashable, Sendable {
     let rawValue: UInt64
-
-    static func == (lhs: SMBFacadeOwner, rhs: SMBFacadeOwner) -> Bool {
-        lhs.rawValue == rhs.rawValue
-    }
-
-    func hash(into hasher: inout Hasher) {
-        hasher.combine(rawValue)
-    }
 }
 
 enum SMBFacadeOwnerAllocator {
@@ -398,7 +390,7 @@ actor SMBOperationLifecycle {
             closing.remove(owner)
             expiredCloses.remove(owner)
             closeWorkers.removeValue(forKey: owner)
-            if isReferenced(owner) {
+            if isBlocked(owner: owner) {
                 retiredFacades.insert(owner)
             } else {
                 facadeParents.removeValue(forKey: owner)
@@ -464,7 +456,7 @@ actor SMBOperationLifecycle {
             var candidate: SMBFacadeOwner? = owner
             while let current = candidate {
                 candidate = facadeParents[current]
-                if retiredFacades.contains(current), !isReferenced(current) {
+                if retiredFacades.contains(current), !isBlocked(owner: current) {
                     retiredFacades.remove(current)
                     facadeParents.removeValue(forKey: current)
                 }
@@ -561,10 +553,6 @@ actor SMBOperationLifecycle {
             candidate = facadeParents[current]
         }
         return false
-    }
-
-    private func isReferenced(_ owner: SMBFacadeOwner) -> Bool {
-        subtreeLeaseCounts[owner, default: 0] > 0 || subtreeBarrierCounts[owner, default: 0] > 0
     }
 
     private func isAdmissionStopped(_ owner: SMBFacadeOwner) -> Bool {

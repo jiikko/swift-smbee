@@ -6,8 +6,10 @@ import Glibc
 import Darwin
 #endif
 
-// Four groups with different reasons to change share this file: chunk sizes, progress delivery,
-// `SMBRecursiveActionReporter` and glob matching. Move a group out when its own behavior next changes, not before (issue 136).
+// Groups with different reasons to change share this file: the local file reads of an upload (snapshot, resume prefix,
+// source), the download's temporary file and local cleanup, chunk sizes, progress delivery, `SMBRecursiveActionReporter`,
+// glob matching and the read sinks. Move a group out when its own behavior next changes, not before (issue 136; the install
+// of a downloaded item moved to SMBLocalDownloadInstallation.swift that way, issue 290).
 enum SMBDownloadTestSeams {
     /// Lets a deterministic READ test suspend the production decode-return edge.
     @TaskLocal static var beforeReadDecodeFinishForTesting:

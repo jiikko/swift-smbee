@@ -47,14 +47,17 @@ public enum SMBOperationDeadline {
         operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {
         let time = SMBSessionMonotonicTime.production()
-        let sleeper: @Sendable (Duration) async throws -> Void = sleeperForTesting ?? { duration in
-            try await time.sleep(duration)
-        }
-        return try await run(timeout: timeout, time: time, sleeper: sleeper, operation: operation)
+        return try await run(timeout: timeout, time: time, sleeper: Self.sleeper(for: time), operation: operation)
     }
 
-    /// Internal callers that own their clock (session cleanup) pass it explicitly; the public
-    /// entry above resolves the per-task test sleeper, so exactly one place picks the clock.
+    /// Every entry that picks its own clock resolves the sleeper here, so a test's `sleeperForTesting` reaches all of them.
+    private static func sleeper(for time: SMBSessionMonotonicTime) -> @Sendable (Duration) async throws -> Void {
+        sleeperForTesting ?? { duration in
+            try await time.sleep(duration)
+        }
+    }
+
+    /// Internal callers that own their clock (session cleanup) pass it explicitly.
     static func run<T: Sendable>(
         timeout: Duration?,
         sleeper: @escaping @Sendable (Duration) async throws -> Void,
@@ -81,9 +84,7 @@ public enum SMBOperationDeadline {
             return try await operation()
         }
         let time = SMBSessionMonotonicTime.production()
-        let base: @Sendable (Duration) async throws -> Void = sleeperForTesting ?? { duration in
-            try await time.sleep(duration)
-        }
+        let base = Self.sleeper(for: time)
         let fired = SMBRecursiveItemTimerFired()
         let sleeper: @Sendable (Duration) async throws -> Void = { duration in
             try await base(duration)

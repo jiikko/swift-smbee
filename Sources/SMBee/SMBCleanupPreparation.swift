@@ -7,34 +7,11 @@ struct SMBTreeIdentity: Hashable, Sendable {
     let generation: UInt64
     let treeId: UInt32
     let incarnationSequence: UInt64
-
-    static func == (lhs: SMBTreeIdentity, rhs: SMBTreeIdentity) -> Bool {
-        lhs.sessionInstance == rhs.sessionInstance
-            && lhs.generation == rhs.generation
-            && lhs.treeId == rhs.treeId
-            && lhs.incarnationSequence == rhs.incarnationSequence
-    }
-
-    func hash(into hasher: inout Hasher) {
-        hasher.combine(sessionInstance)
-        hasher.combine(generation)
-        hasher.combine(treeId)
-        hasher.combine(incarnationSequence)
-    }
 }
 
 struct SMBSessionIncarnationIdentity: Hashable, Sendable {
     let sessionInstance: UUID
     let generation: UInt64
-
-    static func == (lhs: SMBSessionIncarnationIdentity, rhs: SMBSessionIncarnationIdentity) -> Bool {
-        lhs.sessionInstance == rhs.sessionInstance && lhs.generation == rhs.generation
-    }
-
-    func hash(into hasher: inout Hasher) {
-        hasher.combine(sessionInstance)
-        hasher.combine(generation)
-    }
 }
 
 /// Absolute cleanup deadlines are captured when cleanup intent is registered. A request

@@ -21,4 +21,13 @@
 
 ## 進捗
 
-- [ ] 経路ごとのテストを置く
+- [x] `bestEffortTreeDisconnect` の 2 つの分岐 (片付けが終わった / 接続が終わった後で用意できない) に件数のテストを置いた
+  (commit `test: bestEffortTreeDisconnect の後に、その経路の facade の記録が残らないことを件数で確かめる (issue 268)`)。
+  分岐ごとに `retireFacade` を外す変異で、その分岐のテストだけが赤になった
+- [x] tree の close の後始末が 2 か所で重なっていることを実測した (2026-12-17、Linux の container の全体のテスト 1346 本)
+  - `SMBClientTreeSession.closeReporting` の片付けが終わった分岐の `retireFacade` を外しても緑、`SMBClientSession.withTree` の `closeChild` の `retireFacade` を外しても緑
+  - `withTree` で作った tree は、どの経路でも最後に `closeChild` を通るので、片方を外してももう片方が同じ owner を retire する
+  - `closeReporting` の側が単独で効くのは、session の close が期限切れになり (`closeBarrierTimeout`)、`withTree` の body がまだ走っている間だけ。
+    この間は `performClose` の `closeForParentClose` が child を閉じ、body が終わるまで `closeChild` は走らない
+- [ ] 残り: 上の間 (session の close の期限切れの後、body がまだ走っている) に child の facade の記録が残らないことを確かめるテスト。
+  `closeReporting` の `retireFacade` を外す変異で赤になるはず (未実測)。どちらかの後始末を外す変更はしない (重なりは 2 経路の守りとして残す)

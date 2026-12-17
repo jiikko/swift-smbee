@@ -176,6 +176,76 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         }
     }
 
+    func testTreeScopedReservationRefusesATokenCancelledBeforeItArrives() async throws {
+        let tree = treeIdentity(id: 6, incarnation: 1)
+        let window = SMB2CreditWindow(initialCredits: 0, diagnosticSessionId: "prep-scoped-cancelled")
+        let request = requestIdentity(sequence: 61)
+        let token = SMBTreeCreditCancellationToken(tree: tree, request: request)
+        XCTAssertNil(token.cancel())
+
+        do {
+            _ = try await window.reserveUpToWithBalance(
+                maximumCharge: 1,
+                waitIfUnavailable: false,
+                treeIdentity: tree,
+                requestIdentity: request,
+                cancellationToken: token
+            )
+            XCTFail("a token cancelled by tree quarantine before the reservation must refuse it")
+        } catch is CancellationError {}
+    }
+
+    func testTreeScopedReservationRefusesASecondReservationForTheSameRequestUntilTheFirstReturns() async throws {
+        let tree = treeIdentity(id: 5, incarnation: 1)
+        let request = requestIdentity(sequence: 51)
+        let window = SMB2CreditWindow(initialCredits: 3, diagnosticSessionId: "prep-scoped-duplicate")
+        let claimed = POSIXAsyncCounter()
+        let (gate, opener) = AsyncStream<Void>.makeStream()
+        let heldToken = SMBTreeCreditCancellationToken(
+            tree: tree,
+            request: request,
+            grantClaimedBeforeAcceptForTesting: { _ in
+                claimed.increment()
+                return Task {
+                    for await _ in gate { return }
+                }
+            }
+        )
+        let first = Task {
+            try await window.reserveUpToWithBalance(
+                maximumCharge: 1,
+                waitIfUnavailable: true,
+                treeIdentity: tree,
+                requestIdentity: request,
+                cancellationToken: heldToken
+            )
+        }
+        await claimed.wait(until: 1)
+
+        do {
+            _ = try await window.reserveUpTo(
+                maximumCharge: 1,
+                treeIdentity: tree,
+                requestIdentity: request,
+                cancellationToken: SMBTreeCreditCancellationToken(tree: tree, request: request)
+            )
+            XCTFail("a second reservation for a request whose first is still running must be refused")
+        } catch is CancellationError {}
+
+        opener.yield()
+        opener.finish()
+        let firstResult = try await first.value
+        XCTAssertEqual(firstResult.charge, 1)
+
+        let balance = try await window.reserve(
+            charge: 1,
+            treeIdentity: tree,
+            requestIdentity: request,
+            cancellationToken: SMBTreeCreditCancellationToken(tree: tree, request: request)
+        )
+        XCTAssertEqual(balance, 1, "the request can reserve again once its first reservation has returned")
+    }
+
     func testTreeScopedCancellationLeavesOtherTreeWaiterAndWindowAlive() async throws {
         let treeA = treeIdentity(id: 3, incarnation: 1)
         let treeB = treeIdentity(id: 4, incarnation: 1)

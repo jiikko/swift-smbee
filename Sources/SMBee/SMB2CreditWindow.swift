@@ -297,32 +297,30 @@ actor SMB2CreditWindow {
         requestIdentity: SMBRequestIdentity,
         cancellationToken: SMBTreeCreditCancellationToken
     ) async throws -> UInt32 {
-        guard cancellationToken.tree == treeIdentity,
-              cancellationToken.request == requestIdentity,
-              scopedReservationTokens[requestIdentity] == nil else {
-            throw CancellationError()
-        }
-        scopedReservationTokens[requestIdentity] = cancellationToken
-        defer { scopedReservationTokens.removeValue(forKey: requestIdentity) }
-        guard !cancellationToken.isCancelled else { throw CancellationError() }
-        let reservation = try await reserveCredits(
-            upTo: requestedCharge,
-            minimumCharge: requestedCharge,
-            messageId: nil,
-            command: nil,
+        try await withScopedReservation(
             treeIdentity: treeIdentity,
             requestIdentity: requestIdentity,
             cancellationToken: cancellationToken
-        )
-        // Optional-chained so an unset hook adds no suspension between claim and accept.
-        await cancellationToken.refundInterleavingHookForTesting?(
-            .grantClaimedBeforeAccept(charge: reservation.charge)
-        )
-        guard cancellationToken.acceptGrant() else {
-            throw CancellationError()
+        ) {
+            let reservation = try await reserveCredits(
+                upTo: requestedCharge,
+                minimumCharge: requestedCharge,
+                messageId: nil,
+                command: nil,
+                treeIdentity: treeIdentity,
+                requestIdentity: requestIdentity,
+                cancellationToken: cancellationToken
+            )
+            // Optional-chained so an unset hook adds no suspension between claim and accept.
+            await cancellationToken.refundInterleavingHookForTesting?(
+                .grantClaimedBeforeAccept(charge: reservation.charge)
+            )
+            guard cancellationToken.acceptGrant() else {
+                throw CancellationError()
+            }
+            await reservationAcquiredHookForTesting?(reservation.charge)
+            return reservation.remainingBalance
         }
-        await reservationAcquiredHookForTesting?(reservation.charge)
-        return reservation.remainingBalance
     }
 
     /// Reserves credits for one Tree-scoped request. The caller creates the token before
@@ -334,27 +332,23 @@ actor SMB2CreditWindow {
         requestIdentity: SMBRequestIdentity,
         cancellationToken: SMBTreeCreditCancellationToken
     ) async throws -> UInt16 {
-        guard cancellationToken.tree == treeIdentity, cancellationToken.request == requestIdentity else {
-            throw CancellationError()
-        }
-        guard scopedReservationTokens[requestIdentity] == nil else {
-            throw CancellationError()
-        }
-        scopedReservationTokens[requestIdentity] = cancellationToken
-        defer { scopedReservationTokens.removeValue(forKey: requestIdentity) }
-        guard !cancellationToken.isCancelled else { throw CancellationError() }
-
-        let reservation = try await reserveUpToResult(
-            maximumCharge: maximumCharge,
-            waitIfUnavailable: true,
-            messageId: nil,
-            command: nil,
+        try await withScopedReservation(
             treeIdentity: treeIdentity,
             requestIdentity: requestIdentity,
             cancellationToken: cancellationToken
-        )
-        guard cancellationToken.acceptGrant() else { throw CancellationError() }
-        return reservation.charge
+        ) {
+            let reservation = try await reserveUpToResult(
+                maximumCharge: maximumCharge,
+                waitIfUnavailable: true,
+                messageId: nil,
+                command: nil,
+                treeIdentity: treeIdentity,
+                requestIdentity: requestIdentity,
+                cancellationToken: cancellationToken
+            )
+            guard cancellationToken.acceptGrant() else { throw CancellationError() }
+            return reservation.charge
+        }
     }
 
     /// Performs the same immediate reservation as `reserveUpTo`, but optionally returns
@@ -401,6 +395,38 @@ actor SMB2CreditWindow {
         requestIdentity: SMBRequestIdentity,
         cancellationToken: SMBTreeCreditCancellationToken
     ) async throws -> (charge: UInt16, balance: UInt32) {
+        try await withScopedReservation(
+            treeIdentity: treeIdentity,
+            requestIdentity: requestIdentity,
+            cancellationToken: cancellationToken
+        ) {
+            let reservation = try await reserveUpToResult(
+                maximumCharge: maximumCharge,
+                waitIfUnavailable: waitIfUnavailable,
+                messageId: nil,
+                command: nil,
+                treeIdentity: treeIdentity,
+                requestIdentity: requestIdentity,
+                cancellationToken: cancellationToken
+            )
+            if let grantGate = cancellationToken.grantClaimedBeforeAcceptForTesting?(reservation.charge) {
+                await grantGate.value
+            }
+            if reservation.charge > 0, !cancellationToken.acceptGrant() {
+                throw CancellationError()
+            }
+            return (reservation.charge, reservation.remainingBalance)
+        }
+    }
+
+    /// The token stays registered until `body` returns, so tree quarantine can cancel the reservation at any point up to
+    /// the grant's acceptance. A token for another tree or request, or a second reservation for the same request, is refused.
+    private func withScopedReservation<Result: Sendable>(
+        treeIdentity: SMBTreeIdentity,
+        requestIdentity: SMBRequestIdentity,
+        cancellationToken: SMBTreeCreditCancellationToken,
+        _ body: () async throws -> Result
+    ) async throws -> Result {
         guard cancellationToken.tree == treeIdentity,
               cancellationToken.request == requestIdentity,
               scopedReservationTokens[requestIdentity] == nil else {
@@ -409,23 +435,7 @@ actor SMB2CreditWindow {
         scopedReservationTokens[requestIdentity] = cancellationToken
         defer { scopedReservationTokens.removeValue(forKey: requestIdentity) }
         guard !cancellationToken.isCancelled else { throw CancellationError() }
-
-        let reservation = try await reserveUpToResult(
-            maximumCharge: maximumCharge,
-            waitIfUnavailable: waitIfUnavailable,
-            messageId: nil,
-            command: nil,
-            treeIdentity: treeIdentity,
-            requestIdentity: requestIdentity,
-            cancellationToken: cancellationToken
-        )
-        if let grantGate = cancellationToken.grantClaimedBeforeAcceptForTesting?(reservation.charge) {
-            await grantGate.value
-        }
-        if reservation.charge > 0, !cancellationToken.acceptGrant() {
-            throw CancellationError()
-        }
-        return (reservation.charge, reservation.remainingBalance)
+        return try await body()
     }
 
     private func reserveUpToResult(

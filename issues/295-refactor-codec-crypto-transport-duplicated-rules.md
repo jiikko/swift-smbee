@@ -68,4 +68,8 @@
 - [x] F の定数: commit「refactor: QUERY_INFO と SET_INFO の security の定数を 1 か所に寄せる (issue 295)」。`SMB2SecurityInformation` (infoType・owner・group・dacl) に寄せ、
   `SMB2QueryInfo` と `SMB2SetInfo` の写しを消した。値は変わらない置き換えなので、新しいテストは足していない (既存の codec のテストが送る bytes を見る)
 - [ ] F の encoder: OutputOffset の違いが VALIDATE_NEGOTIATE に要るかを実サーバで確かめてから寄せる (この Mac では smoke が回らない)
-- [ ] A・D (寄せ)、H・I (意味を決める)
+- [x] A の前段: commit「refactor: tree スコープの credit の予約の前段を 1 つの関数に寄せる (issue 295)」。token の照合・登録と defer での削除・取り消しの検査を
+  `withScopedReservation` に寄せ、3 つの入口がそれを通る。前段は既存のテストで守られていなかった (二重登録の断り・defer・取り消しの検査を外す変異が 3 本とも緑) ので、
+  テストを 2 本足した。前段の取り消しの検査だけを外す変異は緑のまま: `reserveCredits` が suspension を挟まずに同じ検査をするため (違いは window が失敗済みのときにどちらの error が先に出るかだけ)
+- [ ] A の後段: hook の順 (`reservationAcquiredHookForTesting` が accept の前か後か) と charge 0 の結果 (CancellationError か `(0, balance)` か) を揃える。振る舞いを変えるので、どれに揃えるかを決めてから
+- [ ] D (寄せ)、H・I (意味を決める)

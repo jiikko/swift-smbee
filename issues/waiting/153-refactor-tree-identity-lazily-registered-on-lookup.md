@@ -53,6 +53,7 @@
   - 反証レビュー 2 周目 (opus) の P3: 暗号化の検査を登録より前に出すと、downgrade の検出 (VALIDATE_NEGOTIATE_INFO が transport を閉じる) を飛ばす → 順は前のまま
     (検証 → 暗号化の検査)。暗号化の検査で落ちると TreeId が登録のまま残る。本番に map を列挙する読み手が無いので受け入れた (コメントに書いた)。
     再提起するなら、残った登録を読む本番の経路を示すこと
+    → 297 で、長く使う session の `withTree` は断った tree をサーバで切り、登録も退役させるようにした (one-shot と reconnect は transport を閉じるので前のまま)
   - 1 周目の P3 (記録): lint の `no_direct_smb_session_init` は factory のファイル自身を外すので、factory の中で `unconnectedTreeIds` を書き忘れると
     `.registerOnFirstUse` になる。止めるのは `testProductionSessionRefuses…` (`makeSession` を通す。`makeOneShotSession` も `makeSession` を通る)
   - `reserveTransferCredit` の `treeUnavailable` はテストで守れない: READ・WRITE の呼び出し元は先に `validateFileIdAdmission` を通る。届くのは、begin と予約の間に tree が退役したときだけ

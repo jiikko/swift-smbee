@@ -2634,6 +2634,46 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         XCTAssertEqual(warnings.warnings.map(\.reason), [])
     }
 
+    func testRefusedTreeWhoseDisconnectFailsWarnsAndStillThrowsTheRefusal() async throws {
+        let cleanupSleeper = SMBContinuationSleeperGate()
+        let transport = SMBContinuationWatchTransport()
+        defer {
+            if transport.closeCount == 0 { transport.failConnection() }
+            cleanupSleeper.fireAll()
+            cleanupSleeper.reset()
+        }
+        let warnings = WarningRecorder()
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: .anonymous,
+            transport: transport,
+            initialCredits: 4,
+            cleanupTimeoutSleeper: { try await cleanupSleeper.sleep(for: $0) },
+            warningHandler: { warnings.record($0) }
+        )
+        let client = SMBClientSession(session: session, treeId: 1)
+        let setup: Task<Void, Error> = Task {
+            try await client.withTree(share: "encrypted") { _ in }
+        }
+
+        try await smbIssue102AwaitWithTimeout("TREE_CONNECT request") {
+            try await transport.waitForCommand(SMB2Commands.treeConnect)
+        }
+        try transport.completeTreeConnect(treeId: 0x5566, shareFlags: SMBTreeConnectConstants.shareFlagEncryptData)
+        try await smbIssue102AwaitWithTimeout("TREE_DISCONNECT of the refused tree") {
+            try await transport.waitForCommand(SMB2Commands.treeDisconnect)
+        }
+        try transport.completeTreeDisconnect(status: SMB2Status.accessDenied)
+        do {
+            try await smbIssue102AwaitWithTimeout("withTree returns the refusal") { try await setup.value }
+            XCTFail("expected the missing encryption key to refuse the tree")
+        } catch SMBError.protocolError(let message) {
+            XCTAssertTrue(message.contains("no SMB encryption key"), message)
+        }
+        XCTAssertEqual(warnings.warnings.map(\.reason), [SMBWarningReason.treeCleanupFailed.rawValue])
+    }
+
     func testCancelledTreeConnectClearsSetupBeforeClientClose() async throws {
         let setupDeadlineSleeper = SMBContinuationSleeperGate()
         let cleanupSleeper = SMBContinuationSleeperGate()

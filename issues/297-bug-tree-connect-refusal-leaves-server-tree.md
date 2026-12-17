@@ -65,5 +65,23 @@
 
 ## 進捗
 
-- [ ] 切り方を決める
-- [ ] 直してテストを書き、変異で red を確かめる
+- [x] 切り方を決める: (c)。`SMBSession.connectTree(share:)` が断りを TreeId と一緒に値 (`SMBConnectedTree`) で返し、`withTree` が child を作ってから
+  本番の退役の経路 (`closeChild` → `SMBClientTreeSession.closeReporting`) で切って投げる。`treeConnect(share:)` は今までどおり投げる (one-shot と reconnect は transport を閉じる)
+- [x] 直してテストを書き、変異で red を確かめる
+  - commit「fix: withTree が暗号化の鍵の無さで断った tree を、サーバで切ってから投げる (issue 297)」
+  - commit「test: 断った tree の TREE_DISCONNECT が失敗したら警告し、断りを投げることを固める (issue 297)」
+  - テスト `testTreeConnectRefusedForMissingEncryptionKeyDisconnectsTheServerTree`: 断りを child を作る前に投げる変異で red (TREE_DISCONNECT が来ない)
+  - テスト `testRefusedTreeWhoseDisconnectFailsWarnsAndStillThrowsTheRefusal`: `warnTreeCleanupFailure` を外す変異で red (警告が `[]`)
+  - 確かめたこと: macOS の swift build rc=0、make lint rc=0、Linux の unit 1388 件 失敗 0 (2 本目を足す前)、足した後の 2 本は Linux で緑
+
+## 敵対的レビュー (opus) の結果
+
+- 壊せなかった: close・reconnect との競合 (close が勝てば親の close が child を退役させ、`connectionLost` を投げる。lease の取れない分岐と同じ)、
+  `treeConnect(share:)` のほかの呼び出し元 (失敗で transport を閉じるのは前と同じ)
+- 届く範囲の訂正: 3.0 / 3.0.2 の鍵の無い認証済みの session は、この断りより前に `validateNegotiateAfterTreeConnect` が落ちる (本文の「届かないもの」のとおり)。
+  新しい枝に届くのは匿名の session (3.x のどれでも) と、3.1.1 の共通の cipher の無い session
+- P3 (直した): 警告の経路にテストが無かった → 2 本目のテストを足した
+- P2 (採らない・未確認のリスクとして記録): MS-SMB2 3.3.5.2.11 で、RejectUnencryptedAccess が TRUE のサーバ (Windows) は、暗号化していない
+  TREE_DISCONNECT を ACCESS_DENIED で断るかもしれない。そのときは呼ぶたびに `tree_cleanup_failed` の警告が出て、ledger の entry とサーバの tree は残る。
+  採らない理由: 残るのは前と同じで、前はそれが見えなかった。警告は残ったことを正しく知らせる (warn-log の規範)。
+  再提起するなら、条文と、Windows のサーバで匿名の session を ENCRYPT_DATA の share に繋いだときの TREE_DISCONNECT の status を添えること

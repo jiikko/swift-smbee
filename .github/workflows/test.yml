@@ -38,31 +38,24 @@ jobs:
         run: make test-lint-rules
 
   analyzer-rules:
-    # matrix の規則を .swiftlint.yml の analyzer_rules から作る。`--only-rule` は設定の規則の一覧を読まないので、
-    # 手で書いた一覧だと、yml に足した規則を CI が回さないまま緑になる (issue 235 の反証レビュー)。
+    # bin/ci/analyzer-rules の組と lint-analyze の --shard の自己テスト。build が要らないので ubuntu で回し、
+    # analyze の job とは並べて走らせる (待たせると macOS の job の開始が遅れる。issue 278)。
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    outputs:
-      matrix: ${{ steps.rules.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7
       - name: Check how lint-analyze splits the files
         run: bin/ci/test-lint-analyze-shards
-      - id: rules
-        run: echo "matrix=$(bin/ci/analyzer-rules --matrix)" >> "$GITHUB_OUTPUT"
 
   swiftlint-analyze:
-    name: SwiftLint analyzer rule ${{ matrix.rule }} ${{ matrix.shard }}
-    needs: analyzer-rules
+    name: SwiftLint analyzer rules
     runs-on: macos-26
-    timeout-minutes: 30
-    # 規則ごとに job を分けて並べ、unused_import はさらにファイルを 2 組に分ける。1 つの job で両方を回すと 23〜29 分、
-    # 規則で分けても unused_import は 20〜28 分かかり、上限の 30 分に近かった (issue 235)。unused_declaration は全部の
-    # ファイルからの参照を見るので分けない (分けると偽の違反と偽の緑が出る)。分けてよい規則と組の数は
-    # bin/ci/analyzer-rules の shards_of が決める。どの job も全部の target を build する。
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.analyzer-rules.outputs.matrix) }}
+    # analyze の step の上限 (26 分) が先に効くよう、前の step (checkout・resolve の再試行) の分を足す。
+    timeout-minutes: 34
+    # クリーン build を 1 回だけ行い、規則と組 (bin/ci/analyzer-rules --units) ごとに swiftlint を同時に起こす。swiftlint
+    # analyze は 1 コアしか使わないので、組を job に分けると build と runner の割り当てを組の数だけ繰り返す (分けていた
+    # 2026-12 の run で、1 run の macOS の runner の時間約 55 分のうち約 36 分がこの 3 job だった。issue 278)。
+    # unused_declaration は全部のファイルからの参照を見るので組に分けない (分けると偽の違反と偽の緑が出る。issue 235)。
     steps:
       - name: Note the start time
         run: echo "ANALYZE_STARTED=$(date +%s)" >> "$GITHUB_ENV"
@@ -72,18 +65,29 @@ jobs:
       - name: Analyze against a clean verbose build
         # analyzer rules は上の `lint` (build tool plugin と同じ経路) では評価されない。
         # bin/ci/lint-analyze がクリーン build のコンパイラログを作って analyze --strict を回す
-        # (issues/083)。
-        run: bin/ci/lint-analyze --only-rule "${{ matrix.rule }}" --shard "${{ matrix.shard }}"
+        # (issues/083)。job の上限より短い上限を付け、時間切れでも下の upload が組ごとの出力を残せるようにする
+        # (組の出力は、全部の組が終わってから log に出る。issue 278)。
+        timeout-minutes: 26
+        run: bin/ci/lint-analyze
+      - name: Upload each analyze run's output
+        # 診断のための写しなので、upload の失敗では job を落とさない。
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: swiftlint-analyze-units
+          path: |
+            tmp/lint-analyze/unit-*.out
+            tmp/lint-analyze/unit-*.rc
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Write the job duration to the summary
         # 所要の伸びを毎 run で見えるようにする (issue 235)。閾値の warning は、分布を見てから決める。
-        # 測るのは最初の step から (runner の割り当てと checkout の前は入らない)。
+        # 測るのは最初の step から (runner の割り当てと checkout の前は入らない)。組ごとの所要は analyze の step のログにある。
         if: always()
-        env:
-          RULE: ${{ matrix.rule }}
-          SHARD: ${{ matrix.shard }}
         run: |
           seconds=$(( $(date +%s) - ANALYZE_STARTED ))
-          echo "swiftlint-analyze ${RULE} ${SHARD}: $((seconds / 60))m $((seconds % 60))s (from the first step)" >> "$GITHUB_STEP_SUMMARY"
+          echo "swiftlint-analyze: $((seconds / 60))m $((seconds % 60))s (from the first step)" >> "$GITHUB_STEP_SUMMARY"
 
   build-test:
     # public repo なので macOS runner は無料 (.claude/rules gha-runner)。

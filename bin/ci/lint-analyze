@@ -5,11 +5,13 @@
 # コンパイラログを渡す `swiftlint analyze` でしか走らない (issues/083)。
 # .swiftlint.yml の analyzer_rules がここ以外から評価される経路は無い。
 #
-# 入口: `make lint-analyze` (両方の規則) / CI の `swiftlint-analyze` job (test.yml。`bin/ci/analyzer-rules --matrix` の
-# 規則と組ごとに `--only-rule <規則> --shard K/N` を渡す。issue 235)。`--shard` 以外の引数はそのまま analyze へ渡る。
+# 入口: `make lint-analyze` と CI の `swiftlint-analyze` job (test.yml) は引数なしで呼ぶ。クリーン build を 1 回だけ行い、
+# `bin/ci/analyzer-rules --units` の規則と組ごとに swiftlint を同時に起こす (issue 278)。
+# `--only-rule <規則> [--shard K/N]` を渡すと、その 1 本だけを回す。`--shard` 以外の引数はそのまま analyze へ渡る。
 # `--shard K/N` は analyze するファイルを大きさの順に N 組へ配った K 組目に絞る。N は analyzer-rules --shards の値と
 # 同じでなければ拒否する (ファイルをまたいで判定する規則を分けると、偽の違反と偽の緑が出る)。
 # `--list-files` は build も analyze もせず、analyze するファイルを 1 行に 1 つ出して終える (自己テスト用)。
+# `--list-units` は引数なしの run が同時に起こす組と、組ごとのファイルを「規則 K/N パス」で 1 行に 1 つ出して終える (自己テスト用)。
 #
 # 使い捨ての scratch path でクリーン build するのは、増分 build の verbose ログには
 # 再コンパイルされた module の swiftc 引数しか出ないため。引数の無いファイルは analyze が
@@ -32,6 +34,7 @@ previous=""
 shard="1/1"
 shard_given=0
 list_only=0
+list_units=0
 only_rules=()
 analyze_args=()
 for argument in "$@"; do
@@ -48,6 +51,7 @@ for argument in "$@"; do
   case "$argument" in
     --shard) previous="$argument"; continue ;;
     --list-files) list_only=1; previous=""; continue ;;
+    --list-units) list_only=1; list_units=1; previous=""; continue ;;
   esac
   analyze_args+=("$argument")
   previous="$argument"
@@ -56,30 +60,34 @@ if [ "$previous" = "--shard" ]; then
   echo "lint-analyze: --shard needs K/N" >&2
   exit 2
 fi
-case "$shard" in
-  */*) shard_index="${shard%%/*}"; shard_count="${shard#*/}" ;;
-  *) shard_index=""; shard_count="" ;;
-esac
-case "$shard_index$shard_count" in
-  ""|*[!0123456789]*) echo "lint-analyze: --shard must be K/N with 1 <= K <= N (got $shard)" >&2; exit 2 ;;
-esac
-if [ "${#shard_index}" -gt 3 ] || [ "${#shard_count}" -gt 3 ] \
-  || [ "$shard_index" -lt 1 ] || [ "$shard_index" -gt "$shard_count" ]; then
-  echo "lint-analyze: --shard must be K/N with 1 <= K <= N (got $shard)" >&2
-  exit 2
-fi
-# --shard を渡したら 1/1 でも組の数を照合する (分けるはずの規則を 1/1 で回すと、分けた効果が消えたまま緑になる)。
-if [ "$shard_given" -eq 1 ] || [ "$shard_count" -ne 1 ]; then
-  if [ "${#only_rules[@]}" -ne 1 ]; then
-    echo "lint-analyze: --shard $shard needs exactly one --only-rule" >&2
+
+# 組 K/N を検査して、analyze する組として受け付ける。rule は組の数を照合する規則 (空なら照合しない)。
+check_shard() {
+  local unit_shard="$1" given="$2" rule="$3" index count allowed
+  case "$unit_shard" in
+    */*) index="${unit_shard%%/*}"; count="${unit_shard#*/}" ;;
+    *) index=""; count="" ;;
+  esac
+  case "$index$count" in
+    ""|*[!0123456789]*) echo "lint-analyze: --shard must be K/N with 1 <= K <= N (got $unit_shard)" >&2; exit 2 ;;
+  esac
+  if [ "${#index}" -gt 3 ] || [ "${#count}" -gt 3 ] || [ "$index" -lt 1 ] || [ "$index" -gt "$count" ]; then
+    echo "lint-analyze: --shard must be K/N with 1 <= K <= N (got $unit_shard)" >&2
     exit 2
   fi
-  allowed=$(bin/ci/analyzer-rules --shards "${only_rules[0]}")
-  if [ "$allowed" != "$shard_count" ]; then
-    echo "lint-analyze: ${only_rules[0]} is analyzed in $allowed shard(s) (bin/ci/analyzer-rules --shards), not $shard_count" >&2
-    exit 1
+  # --shard を渡したら 1/1 でも組の数を照合する (分けるはずの規則を 1/1 で回すと、分けた効果が消えたまま緑になる)。
+  if [ "$given" -eq 1 ] || [ "$count" -ne 1 ]; then
+    if [ -z "$rule" ]; then
+      echo "lint-analyze: --shard $unit_shard needs exactly one --only-rule" >&2
+      exit 2
+    fi
+    allowed=$(bin/ci/analyzer-rules --shards "$rule")
+    if [ "$allowed" != "$count" ]; then
+      echo "lint-analyze: $rule is analyzed in $allowed shard(s) (bin/ci/analyzer-rules --shards), not $count" >&2
+      exit 1
+    fi
   fi
-fi
+}
 
 # analyze するファイル。.swiftlint.yml の included の dir の .swift を全部挙げ、大きさの降順 (同じ大きさは名前順) に組へ配る。
 # パスは絶対パスで渡す (相対パスは compiler log の引数と照合されず、0 ファイルを見て緑になる。2026-12-12 に手元で確かめた)。
@@ -107,31 +115,109 @@ if grep -Eq "^[\"']?excluded[\"']?[[:space:]]*:" "$config"; then
   echo "lint-analyze: top-level excluded in $config is not applied to the file list; apply it here first" >&2
   exit 1
 fi
-files=()
-while IFS= read -r file; do
-  files+=("$file")
-done < <(
+shard_files() {
+  local index="${1%%/*}" count="${1#*/}"
   while IFS= read -r dir; do
     find "$PWD/$dir" -type f -name '*.swift'
   done <<< "$included" \
     | while IFS= read -r file; do printf '%s\t%s\n' "$(wc -c < "$file" | tr -d ' ')" "$file"; done \
     | LC_ALL=C sort -t "$(printf '\t')" -k1,1nr -k2,2 \
-    | awk -F '\t' -v k="$shard_index" -v n="$shard_count" '(NR - 1) % n == k - 1 { print $2 }'
-)
-if [ "${#files[@]}" -eq 0 ]; then
-  echo "lint-analyze: no Swift file in shard $shard; refusing to report a vacuous pass" >&2
-  exit 1
+    | awk -F '\t' -v k="$index" -v n="$count" '(NR - 1) % n == k - 1 { print $2 }'
+}
+
+# 回す組。--only-rule を渡したらその 1 本 (規則は analyze_args に入っている)、無ければ analyzer-rules の全部の組。
+# --only-rule の無い --list-files は、analyze する全部のファイルを 1 回ずつ出す (自己テストが組の和と比べる)。
+unit_rules=()
+unit_shards=()
+if [ "$list_units" -eq 1 ] && [ "${#only_rules[@]}" -gt 0 ]; then
+  echo "lint-analyze: --list-units lists the units of a run without --only-rule" >&2
+  exit 2
 fi
-if [ "$list_only" -eq 1 ]; then
-  printf '%s\n' "${files[@]}"
-  exit 0
+if [ "${#only_rules[@]}" -gt 0 ]; then
+  single_rule=""
+  if [ "${#only_rules[@]}" -eq 1 ]; then single_rule="${only_rules[0]}"; fi
+  check_shard "$shard" "$shard_given" "$single_rule"
+  unit_rules+=("")
+  unit_shards+=("$shard")
+else
+  if [ "$shard_given" -eq 1 ]; then
+    echo "lint-analyze: --shard $shard needs exactly one --only-rule" >&2
+    exit 2
+  fi
+  if [ "$list_only" -eq 1 ] && [ "$list_units" -eq 0 ]; then
+    every_file=$(shard_files 1/1)
+    if [ -z "$every_file" ]; then
+      echo "lint-analyze: no Swift file in the included paths; refusing to report a vacuous pass" >&2
+      exit 1
+    fi
+    printf '%s\n' "$every_file"
+    exit 0
+  fi
+  while read -r rule unit_shard; do
+    check_shard "$unit_shard" 1 "$rule"
+    unit_rules+=("$rule")
+    unit_shards+=("$unit_shard")
+  done < <(bin/ci/analyzer-rules --units)
+  if [ "${#unit_rules[@]}" -eq 0 ]; then
+    echo "lint-analyze: bin/ci/analyzer-rules --units listed no rule; refusing to report a vacuous pass" >&2
+    exit 1
+  fi
 fi
 
 scratch="${SMBEE_LINT_ANALYZE_SCRATCH:-./tmp/lint-analyze}"
-rm -rf "$scratch"
-mkdir -p "$scratch"
-log="$scratch/compile.log"
+if [ "$list_only" -eq 0 ]; then
+  rm -rf "$scratch"
+  mkdir -p "$scratch"
+fi
+unit_counts=()
+for i in "${!unit_rules[@]}"; do
+  list="$scratch/files-$i.txt"
+  if [ "$list_only" -eq 1 ]; then list=$(mktemp); fi
+  shard_files "${unit_shards[$i]}" > "$list"
+  count=$(wc -l < "$list" | tr -d ' ')
+  if [ "$count" -eq 0 ]; then
+    echo "lint-analyze: no Swift file in shard ${unit_shards[$i]}; refusing to report a vacuous pass" >&2
+    exit 1
+  fi
+  if [ "$list_units" -eq 1 ]; then
+    while IFS= read -r file; do echo "${unit_rules[$i]} ${unit_shards[$i]} $file"; done < "$list"
+    rm -f "$list"
+  elif [ "$list_only" -eq 1 ]; then
+    cat "$list"
+    rm -f "$list"
+  fi
+  unit_counts+=("$count")
+done
+if [ "$list_only" -eq 1 ]; then
+  exit 0
+fi
 
+# swiftlint は SwiftLintPlugins の binary を直接起こす。`swift package plugin` 経由だと、起こすたびに package の .build の
+# lock を持つので、同時に起こしても 1 本ずつしか進まない (2026-12-17 に手元で測った: 30 ファイルを 3 本に分けて、
+# plugin 経由は 136 秒 → 117 秒、直接は 111 秒 → 68 秒。issue 278)。binary は Package.resolved のバージョンと照合してから使う。
+swiftlint=""
+while IFS= read -r candidate; do
+  if [ -n "$swiftlint" ]; then
+    echo "lint-analyze: more than one SwiftLint binary under .build/artifacts ($swiftlint, $candidate)" >&2
+    exit 1
+  fi
+  swiftlint="$PWD/$candidate"
+done < <(find .build/artifacts -type f -path '*/SwiftLintBinary.artifactbundle/macos/swiftlint' 2>/dev/null)
+pinned=$(awk '
+  /"identity" *:/ { inside = ($0 ~ /"identity" *: *"swiftlintplugins"/) }
+  inside && /"version" *:/ { gsub(/[",]/, ""); print $NF; exit }
+' Package.resolved)
+if [ -z "$swiftlint" ] || [ ! -x "$swiftlint" ]; then
+  echo "lint-analyze: no SwiftLint binary under .build/artifacts; run swift package resolve first" >&2
+  exit 1
+fi
+actual=$("$swiftlint" version)
+if [ -z "$pinned" ] || [ "$actual" != "$pinned" ]; then
+  echo "lint-analyze: $swiftlint is SwiftLint ${actual:-?}, but Package.resolved pins swiftlintplugins ${pinned:-?}; run swift package resolve" >&2
+  exit 1
+fi
+
+log="$scratch/compile.log"
 echo "lint-analyze: clean verbose build -> $log"
 swift build -v --build-tests --scratch-path "$scratch/build" > "$log" 2> "$scratch/compile.err"
 
@@ -149,15 +235,57 @@ analyze_log="$scratch/compile-for-analyze.log"
 sed -E 's/ -v( |$)/ \1/g' "$log" > "$analyze_log"
 echo "lint-analyze: removed -v from $(grep -cE -- ' -v( |$)' "$log" || true) compiler log lines"
 
-echo "lint-analyze: swiftlint analyze --strict (shard $shard, ${#files[@]} files)"
-analyze_out="$scratch/analyze.out"
-swift package plugin --allow-writing-to-package-directory swiftlint -- \
-  analyze --strict --compiler-log-path "$analyze_log" ${analyze_args[@]+"${analyze_args[@]}"} "${files[@]}" 2>&1 \
-  | tee "$analyze_out"
+# 組ごとに 1 本の swiftlint を同時に起こす。swiftlint analyze はファイルを 1 本ずつ処理し、1 コアしか使わない
+# (2026-12-17 の手元の測定で CPU 時間と経過時間がほぼ等しい)。出力は組ごとのファイルに取り、全部が終わってから順に出す。
+echo "lint-analyze: $(sysctl -n hw.ncpu 2>/dev/null || echo '?') CPU(s), $(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1048576 )) MiB of memory"
+pids=()
+for i in "${!unit_rules[@]}"; do
+  label="${unit_rules[$i]:-${only_rules[*]}} ${unit_shards[$i]}"
+  echo "lint-analyze: swiftlint analyze --strict ($label, ${unit_counts[$i]} files)"
+  rule_args=()
+  if [ -n "${unit_rules[$i]}" ]; then rule_args=(--only-rule "${unit_rules[$i]}"); fi
+  files=()
+  while IFS= read -r file; do files+=("$file"); done < "$scratch/files-$i.txt"
+  (
+    started=$SECONDS
+    rc=0
+    # 最大の常駐メモリを取る (同時に起こす数を決める材料。issue 278)。time は swiftlint の rc をそのまま返す。
+    /usr/bin/time -l "$swiftlint" analyze --strict --compiler-log-path "$analyze_log" ${rule_args[@]+"${rule_args[@]}"} \
+      ${analyze_args[@]+"${analyze_args[@]}"} "${files[@]}" > "$scratch/unit-$i.out" 2>&1 || rc=$?
+    echo "$rc $((SECONDS - started))" > "$scratch/unit-$i.rc"
+  ) &
+  pids+=($!)
+done
+# 組の rc は組のファイルに書く。wait の rc で止めると、残りの組の出力を出さずに終わる。
+for pid in "${pids[@]}"; do
+  wait "$pid" || true
+done
 
 # 渡したファイルを全部 analyze したことを、SwiftLint の最後の行の数で確かめる (パスの照合が外れると 0 ファイルで緑になる)。
-done_line=$(grep -E '^Done analyzing! ' "$analyze_out" | tail -n 1 || true)
-if ! printf '%s\n' "$done_line" | grep -qE " in ${#files[@]} files?\.$"; then
-  echo "lint-analyze: expected SwiftLint to analyze ${#files[@]} files, got: ${done_line:-no 'Done analyzing!' line}" >&2
+failures=0
+for i in "${!unit_rules[@]}"; do
+  label="${unit_rules[$i]:-${only_rules[*]}} ${unit_shards[$i]}"
+  rc=""
+  seconds="?"
+  if [ -s "$scratch/unit-$i.rc" ]; then read -r rc seconds < "$scratch/unit-$i.rc"; fi
+  rss=$(awk '/maximum resident set size/ { printf "%d MiB", $1 / 1048576 }' "$scratch/unit-$i.out")
+  echo "::group::lint-analyze: $label (rc=${rc:-none}, ${seconds}s, ${rss:-? MiB})"
+  cat "$scratch/unit-$i.out"
+  echo "::endgroup::"
+  # 違反の行は group の外にも出す (畳んだままでも見えるように)。
+  grep -E ': (error|warning): .*\((unused_[a-z_]+)\)$' "$scratch/unit-$i.out" || true
+  done_line=$(grep -E '^Done analyzing! ' "$scratch/unit-$i.out" | tail -n 1 || true)
+  if [ "$rc" != "0" ]; then
+    echo "lint-analyze: $label: swiftlint exited with ${rc:-no status}" >&2
+    failures=$((failures + 1))
+  elif ! printf '%s\n' "$done_line" | grep -qE " in ${unit_counts[$i]} files?\.$"; then
+    echo "lint-analyze: $label: expected SwiftLint to analyze ${unit_counts[$i]} files, got: ${done_line:-no 'Done analyzing!' line}" >&2
+    failures=$((failures + 1))
+  else
+    echo "lint-analyze: $label: $done_line (${seconds}s, ${rss:-? MiB})"
+  fi
+done
+if [ "$failures" -ne 0 ]; then
+  echo "lint-analyze: $failures of ${#unit_rules[@]} analyze run(s) failed" >&2
   exit 1
 fi

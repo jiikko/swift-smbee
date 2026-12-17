@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# .swiftlint.yml の analyzer_rules の一覧を出す。CI の swiftlint-analyze の matrix を作る (issue 235)。
+# .swiftlint.yml の analyzer_rules の一覧を出す。bin/ci/lint-analyze が同時に起こす analyze の組を決める (issue 235, 278)。
 #   bin/ci/analyzer-rules                1 行に 1 つ
-#   bin/ci/analyzer-rules --matrix       GitHub Actions の matrix の JSON ({"include":[{"rule":…,"shard":"K/N"}, …]})
+#   bin/ci/analyzer-rules --units        analyze の組を 1 行に 1 つ (「規則 K/N」)
 #   bin/ci/analyzer-rules --shards RULE  その規則を何組のファイルに分けて回すか (一覧に無い規則なら rc=1)
 # SMBEE_SWIFTLINT_CONFIG で読む設定のファイルを替えられる (検査の確かめ用)。
-# 一覧が空なら rc=1 (matrix が空になると analyze が 1 本も走らないまま緑になる)。
+# 一覧が空なら rc=1 (組が無いと analyze が 1 本も走らないまま緑になる)。
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 mode="list"
 case "${1:-}" in
   -h|--help) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   "") ;;
-  --matrix) mode="matrix" ;;
+  --units) mode="units" ;;
   --shards)
     mode="shards"
     if [ $# -ne 2 ]; then
@@ -34,7 +34,9 @@ fi
 # 2 組以上に分けてよいのは、ファイルごとに判定する規則だけ。unused_declaration は全部のファイルからの参照を集めて判定するので、
 # 分けると別の組だけが使う宣言を未使用と報告する。unused_import は 1 ファイルの中の参照だけで判定する (2026-12-12 に手元で
 # 確かめた: 製品の 61 ファイルを 2 組に分けた違反の和が、全部を 1 回で回した違反と一致した。1 ファイルだけを渡しても検出した)。
-# 組の数を増やすと、macOS の job が組の数だけ増え、どの job もクリーン build (CI で約 4 分) を繰り返す。
+# 組は lint-analyze が 1 つの job の中で同時に起こす (build は 1 回)。組を増やすと、同時に走る swiftlint の数とメモリが増える
+# (2026-12-17 の手元の測定で、1 本の最大の常駐メモリは unused_import の最大のファイルで約 0.7 GB、製品の target だけの
+# unused_declaration で約 1.4 GB)。
 shards_of() {
   case "$1" in
     unused_import) echo 2 ;;
@@ -53,14 +55,12 @@ case "$mode" in
     fi
     shards_of "$2"
     ;;
-  matrix)
-    entries=""
+  units)
     while IFS= read -r rule; do
       count=$(shards_of "$rule")
       for ((k = 1; k <= count; k++)); do
-        entries="${entries:+$entries,}{\"rule\":\"$rule\",\"shard\":\"$k/$count\"}"
+        echo "$rule $k/$count"
       done
     done <<< "$rules"
-    echo "{\"include\":[$entries]}"
     ;;
 esac

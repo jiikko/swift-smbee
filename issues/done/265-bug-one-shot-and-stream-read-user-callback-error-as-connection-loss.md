@@ -59,7 +59,7 @@ P2 を直した: 最初の本文は発火の例に `SMBError.connectionLost` を
 
 ### 反証レビュー (opus 2 体、2026-12-17)
 
-- 壊す観点: P2 (上の設計の変更) を採った。P3: watch の再接続で `info.credentialProvider()` が `SMBTransportError` の接続断を投げると、`isReconnectFailureRetryable` が再試行に数え、`watch_reconnect_failed` の警告と backoff の後にやり直す。`withChangeNotifications` の doc の「a credential provider that throws propagates at once」と食い違う。コードで確かめた (`performReconnect`)。HEAD から同じ挙動で、直すには reconnect の経路 (`performReconnect`) に手が入るので (2026-12-17 訂正: 前は「watch 以外の reconnect も通る」と書いたが、production の呼び出し元は watch の loop だけ。0267 の反証レビューが確かめた)、この issue では直さず記録する (ユーザー指示 2026-12-17「issue にして」で 0267 に起こした)
+- 壊す観点: P2 (上の設計の変更) を採った。P3: watch の再接続で `info.credentialProvider()` が `SMBTransportError` の接続断を投げると、`isReconnectFailureRetryable` が再試行に数え、`watch_reconnect_failed` の警告と backoff の後にやり直す。`withChangeNotifications` の doc の「a credential provider that throws propagates at once」と食い違う。コードで確かめた (`performReconnect`)。HEAD から同じ挙動で、直すには reconnect の経路 (`performReconnect`) に手が入るので (2026-12-17 訂正: 前は「watch 以外の reconnect も通る」と書いたが、production の呼び出し元は watch の loop だけ。267 の反証レビューが確かめた)、この issue では直さず記録する (ユーザー指示 2026-12-17「issue にして」で 267 に起こした)
 - 素通り・回帰の観点: P2 (Breaking changes の行が無い) を採った。P3 の 4 件:
   - 123 の記述との関係 → 上に書いた
   - 警告の assert だけが捕まえる変異が無い → 包む形では、解き忘れは包みが公開の API に漏れて error の assert が先に落ちる。警告だけが出る形 (解いた後で分類を続ける) は「包まずにそのまま投げる」変異と同じ結果で、そちらでは警告の assert も落ちた (one-shot の行が 2 件ずつ)

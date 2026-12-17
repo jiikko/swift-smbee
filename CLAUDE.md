@@ -95,6 +95,9 @@ SAMBA_CONFIG=test/e2e/smb/smb311-encrypted-required.conf bin/e2e/container-samba
 profile の使い分け・SMB 3.1.1 だけ確認する起動例・wire trace は [docs/testing.md](docs/testing.md)
 「ローカル実行 — Apple container / macOS」が正本。
 
+Xcode の無い Mac (test の target を macOS で build できない) では、unit も E2E も `bin/linux-test unit` / `bin/linux-test e2e <profile>` /
+`bin/linux-test smoke` で Linux の container に回させる。`smoke` は push 前ゲートのマーカーを書かない (macOS の暗号の経路を通らないため)。
+
 > ⚠️ **この Mac に Docker Desktop / colima / podman は無い。探さない・入れない。**
 > コンテナは常に Apple の `container` CLI (`brew install container`)。`docker` コマンドが
 > 見つからないのは正常であり、Docker をインストールする方向に進まないこと (2026-07-17 指摘)。

@@ -232,6 +232,26 @@ SMBEE_E2E_SKIP_CLI_SMOKE=1 \
 bin/e2e/container-samba.sh
 ```
 
+#### Xcode の無い Mac では `bin/linux-test` で回す
+
+Xcode が無い (Command Line Tools だけの) Mac では、test の target を macOS で build できない (XCTest が無い)。
+unit と E2E は `bin/linux-test` で Linux の swift の container (`bin/ci/swift-image`) に回させる (issue 270)。使い方は `bin/linux-test --help`。
+
+```sh
+bin/linux-test unit                                   # make test と同じ範囲 (--skip SMBeeE2ETests)
+bin/linux-test unit --filter SMBWatchReconnectBackoffTests
+bin/linux-test e2e smb311-signing-required            # container-samba.sh の工程を Linux の client で
+bin/linux-test smoke                                  # smoke-all の 3 profile を Linux の client で (マーカーは書かない)
+```
+
+- E2E は `bin/e2e/container-samba.sh` に `SMBEE_E2E_CLIENT=linux-container` を渡したものと同じで、client の工程 (`bin/e2e/client-steps.sh`) を container の中で回す。
+  Samba はホストの port に出さず、container の IP で繋ぐ (ホストで build した client は Apple container の IP へ届かない)
+- `smoke` はマーカーを書かない。マーカーは macOS の client の暗号の経路が実サーバと照合されたことを証明するもので、Linux の client はその経路を通らない。
+  マーカーを作れるのは macOS の client で回す `make smoke` だけ
+- 依存はホストで resolve してホストの artifact の cache を埋め、container には読み取り専用で mount する (SwiftLint の artifact を取り直さない)。
+  build は container の中の scratch path で毎回クリーン build。build の最中に tree を書き換えると落ちる
+- 全部の出力は `tmp/linux-test/` に残り、最後に `swift test` ごとの集計・rc・log のパスを出す
+
 `SMBEE_E2E_KEEP_CONTAINER=1` を使った場合の後始末:
 
 ```sh

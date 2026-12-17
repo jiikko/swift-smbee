@@ -20,6 +20,9 @@ import Foundation
 /// file of another size is replaced when `overwrite` is true, even with `skipExisting`, and otherwise skipped with
 /// `skipExisting` or failed (issue 225). `smbcli` names the same choice `--replace` / `--no-replace` in `get`, `put`,
 /// `cp`, and `mv`.
+/// When `skipExisting` takes precedence in a non-atomic recursive download, installation also skips a regular file
+/// created at the destination during the transfer. It needs filesystem support for an exclusive rename (macOS) or a
+/// same-directory hard link (Linux); an unsupported install fails rather than risking replacement.
 ///
 /// An upload or a copy writes into its destination as it goes, so a failure leaves an existing destination partly
 /// written (issue 192). A destination that the failed transfer created is deleted again when the server numbers its files

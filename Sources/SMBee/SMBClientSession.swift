@@ -1222,15 +1222,32 @@ public actor SMBClientSession {
         }
     }
 
+    /// The recursive walk already checked destinations for a fast skip. Apply the same policy when the staged file
+    /// is installed, and return false only for a confirmed competing file, not for other transfer failures.
+    func downloadSkippingExisting(
+        path: String,
+        localFile: URL,
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)?
+    ) async throws -> Bool {
+        do {
+            try await downloadCore(path: path, localFile: localFile, overwrite: false, skipExisting: true, onProgress: onProgress)
+            return true
+        } catch is SMBDownloadDestinationCollision {
+            try Task.checkCancellation()
+            return false
+        }
+    }
+
     private func downloadCore(
         path: String,
         localFile: URL,
         overwrite: Bool,
+        skipExisting: Bool = false,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)?
     ) async throws {
         try ensureOpen()
         try Task.checkCancellation()
-        if !overwrite && FileManager.default.fileExists(atPath: localFile.path) {
+        if !overwrite && !skipExisting && FileManager.default.fileExists(atPath: localFile.path) {
             throw SMBCodecError.invalidValue("local destination already exists")
         }
         let warningSession = liveSession
@@ -1241,6 +1258,7 @@ public actor SMBClientSession {
             to: localFile,
             temporaryFile: temporaryFile,
             overwrite: overwrite,
+            skipExisting: skipExisting,
             cleanup: cleanup,
             progress: progress
         ) { handle in

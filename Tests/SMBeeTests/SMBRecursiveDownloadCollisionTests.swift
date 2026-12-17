@@ -1,0 +1,156 @@
+import Foundation
+@testable import SMBee
+@testable import smbcli
+import XCTest
+
+final class SMBRecursiveDownloadCollisionTests: SMBeeTestCase, SMBeeTestHelpers {
+    private static let treeId: UInt32 = 0x3344
+    private static let firstFile = "appeared.txt"
+    private static let secondFile = "next.txt"
+    private static let localContents = Data("other task's bytes".utf8)
+
+    func testRecursiveDownloadSkipsALateCollisionAndContinues() async throws {
+        let destination = try makeDestinationDirectory()
+        let actions = RecursiveActionRecorder()
+        let transport = try makeTransport(readSecondFile: true)
+        try await installLateFile(in: destination) {
+            try await SMBClient.downloadDirectory(
+                host: "server", share: "share", path: "root", localDirectory: destination,
+                skipExisting: true, credential: SMBCredential(username: "user", password: "pass"),
+                makeTransport: { transport }, onAction: { actions.append($0) }
+            )
+        }
+
+        XCTAssertEqual(actions.actions.map(\.kind), [.mkdir, .skip, .download])
+        XCTAssertEqual(actions.actions.map(\.relativePath), ["", Self.firstFile, Self.secondFile])
+        try assertKeptLateFileAndDownloadedRemaining(in: destination)
+    }
+
+    func testRecursiveCLIGetSkipsALateCollisionAndContinues() async throws {
+        let destination = try makeDestinationDirectory()
+        let transport = try makeTransport(readSecondFile: true)
+        SMBTransportTestOverride.factory = { transport }
+        defer { SMBTransportTestOverride.factory = nil }
+        let get = try Get.parse([
+            "smb://user:pass@server/share/root", destination.path, "-r", "--skip-existing", "--json"
+        ])
+        try await installLateFile(in: destination) { try await get.run() }
+        try assertKeptLateFileAndDownloadedRemaining(in: destination)
+    }
+
+    func testExplicitNoOverwriteStillFailsOnALateCollision() async throws {
+        let destination = try makeDestinationDirectory()
+        let transport = try makeTransport(readSecondFile: false)
+        do {
+            try await installLateFile(in: destination) {
+                try await SMBClient.downloadDirectory(
+                    host: "server", share: "share", path: "root", localDirectory: destination, overwrite: false,
+                    credential: SMBCredential(username: "user", password: "pass"), makeTransport: { transport }
+                )
+            }
+            XCTFail("expected the local destination error")
+        } catch SMBCodecError.invalidValue("local destination already exists") {
+        }
+        XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent(Self.firstFile)), Self.localContents)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path), [Self.firstFile])
+    }
+
+    func testResumeWithOverwriteTakesPrecedenceOverSkipExisting() async throws {
+        let destination = try makeDestinationDirectory()
+        let actions = RecursiveActionRecorder()
+        let transport = try makeTransport(readSecondFile: true)
+        try await installLateFile(in: destination) {
+            try await SMBClient.downloadDirectory(
+                host: "server", share: "share", path: "root", localDirectory: destination,
+                skipExisting: true, resume: true, credential: SMBCredential(username: "user", password: "pass"),
+                makeTransport: { transport }, onAction: { actions.append($0) }
+            )
+        }
+        XCTAssertEqual(actions.actions.map(\.kind), [.mkdir, .download, .download])
+        XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent(Self.firstFile)), Data("new".utf8))
+    }
+
+    func testRecursiveDownloadDoesNotSkipAnUnrelatedLocalFailure() async throws {
+        let destination = try makeDestinationDirectory()
+        let file = destination.appendingPathComponent(Self.firstFile)
+        let actions = RecursiveActionRecorder()
+        let transport = try makeTransport(readSecondFile: false)
+        do {
+            try await SMBDownloadTestSeams.$beforeDestinationInstall.withValue({
+                try Self.localContents.write(to: file, options: .withoutOverwriting)
+                throw POSIXError(.EIO)
+            }) {
+                try await SMBClient.downloadDirectory(
+                    host: "server", share: "share", path: "root", localDirectory: destination,
+                    skipExisting: true, credential: SMBCredential(username: "user", password: "pass"),
+                    makeTransport: { transport }, onAction: { actions.append($0) }
+                )
+            }
+            XCTFail("a local I/O failure is not a skipped destination")
+        } catch let error as POSIXError {
+            XCTAssertEqual(error.code, .EIO)
+        }
+        XCTAssertEqual(actions.actions.map(\.kind), [.mkdir])
+        XCTAssertEqual(try Data(contentsOf: file), Self.localContents)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path), [Self.firstFile])
+    }
+
+    private func makeDestinationDirectory() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-281-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        addTeardownBlock { try FileManager.default.removeItem(at: directory) }
+        return directory
+    }
+
+    private func installLateFile(in destination: URL, run: @Sendable () async throws -> Void) async throws {
+        let file = destination.appendingPathComponent(Self.firstFile)
+        try await SMBDownloadTestSeams.$beforeDestinationInstall.withValue({
+            if !FileManager.default.fileExists(atPath: file.path) {
+                try Self.localContents.write(to: file, options: .withoutOverwriting)
+            }
+        }) {
+            try await run()
+        }
+    }
+
+    private func assertKeptLateFileAndDownloadedRemaining(in destination: URL) throws {
+        XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent(Self.firstFile)), Self.localContents)
+        XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent(Self.secondFile)), Data("ok".utf8))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path).sorted(), [Self.firstFile, Self.secondFile])
+    }
+
+    private func makeTransport(readSecondFile: Bool) throws -> SMBValidateNegotiateScriptTransport {
+        let treeId = Self.treeId
+        let fileId = Array(repeating: UInt8(1), count: 16)
+        var responses = try authenticatedTreeResponses() + [
+            smb2CreateResponse(fileId: fileId, messageId: 4, treeId: treeId),
+            smb2QueryDirectoryResponse(entries: [
+                SMBTestWire.makeDirectoryEntry(name: Self.firstFile, isDirectory: false, fileSize: 3, nextOffset: 0)
+            ], messageId: 5, treeId: treeId),
+            smb2QueryDirectoryResponse(entries: [
+                SMBTestWire.makeDirectoryEntry(name: Self.secondFile, isDirectory: false, fileSize: 2, nextOffset: 0)
+            ], messageId: 6, treeId: treeId),
+            smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 7, treeId: treeId),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 8, treeId: treeId)
+        ]
+        responses += try readResponses(fileId: fileId, firstMessageId: 9, data: "new")
+        if readSecondFile {
+            responses += try readResponses(fileId: fileId, firstMessageId: 12, data: "ok")
+        }
+        let teardown: UInt64 = readSecondFile ? 15 : 12
+        responses += try [
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: teardown, treeId: treeId),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: teardown + 1, treeId: 0)
+        ]
+        return SMBValidateNegotiateScriptTransport(inbound: try framed(responses))
+    }
+
+    private func readResponses(fileId: [UInt8], firstMessageId: UInt64, data: String) throws -> [[UInt8]] {
+        let treeId = Self.treeId
+        return try [
+            smb2CreateResponse(fileId: fileId, messageId: firstMessageId, treeId: treeId, size: UInt64(data.utf8.count)),
+            smb2ReadResponse(Array(data.utf8), messageId: firstMessageId + 1, treeId: treeId),
+            smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: firstMessageId + 2, treeId: treeId)
+        ]
+    }
+}

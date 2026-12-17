@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Regression tests for the Samba launchers and their shared helpers (issue 087):
-#   test/e2e/launcher-common.sh, test/e2e/start-samba-ci.sh, bin/e2e/container-samba.sh,
+#   test/e2e/launcher-common.sh, test/e2e/start-samba-ci.sh, bin/e2e/container-samba.sh and its client steps
+#   bin/e2e/client-steps.sh (host and linux-container clients, issue 270),
 #   the "really ran" gates bin/ci/require-xctest-passed and bin/ci/require-xctest-executed (issue 200 記録 3), the required-test lists of test/e2e/required-tests/
 #   (issue 198), bin/e2e/smoke-all's pinning of the knobs it passes to container-samba.sh, and the push gate
 #   bin/hooks/pre-push that reads smoke-all's marker (issue 200 記録 2).
@@ -55,7 +56,7 @@ new_repo() {
   local root
   root="$(mktemp -d "${temporary}/repo.XXXXXX")"
   mkdir -p "${root}/bin/e2e" "${root}/bin/ci" "${root}/test/e2e/smb" "${root}/fakebin" "${root}/log"
-  cp "${REPO_ROOT}/bin/e2e/container-samba.sh" "${root}/bin/e2e/"
+  cp "${REPO_ROOT}/bin/e2e/container-samba.sh" "${REPO_ROOT}/bin/e2e/client-steps.sh" "${root}/bin/e2e/"
   cp "${REPO_ROOT}/bin/ci/docker-pull-retry" "${REPO_ROOT}/bin/ci/require-xctest-passed" "${root}/bin/ci/"
   mkdir -p "${root}/test/e2e/required-tests"
   cp "${REPO_ROOT}/test/e2e/required-tests/supplemental.txt" "${root}/test/e2e/required-tests/"
@@ -82,6 +83,7 @@ printf '\n' >> "${root}/log/calls"
 case "${name} \${1:-}" in
   'nc '*) exit "\${FAKE_NC_STATUS:-1}" ;;
   'container logs') printf '%s\n' "\${FAKE_CONTAINER_LOGS:-}" ;;
+  'container inspect') printf '%b' "\${FAKE_CONTAINER_INSPECT:-}" ;;
   # Printed by the first \`swift test\` only: the launcher runs several, and a real case runs in just one of them.
   'swift test') [[ -z "\${FAKE_SWIFT_TEST_STATUS:-}" ]] || exit "\${FAKE_SWIFT_TEST_STATUS}"; [[ -e "${root}/log/swift-test-printed" ]] || { printf '%b' "\${FAKE_SWIFT_TEST_OUTPUT:-}"; : > "${root}/log/swift-test-printed"; } ;;
 esac
@@ -119,7 +121,7 @@ fixture_passed="Test Case '-[SMBeeTests.FixtureTests testRan]' passed (0.010 sec
 run_local_launcher() {
   local root="$1" config="$2"
   shift 2
-  env -u SMBEE_E2E_SKIP_REQUIRED_TESTS -u SMBEE_E2E_TEST_FILTER \
+  env -u SMBEE_E2E_SKIP_REQUIRED_TESTS -u SMBEE_E2E_TEST_FILTER -u SMBEE_E2E_CLIENT \
     PATH="${root}/fakebin:${PATH}" SAMBA_CONFIG="${config}" SMBEE_E2E_CONTAINER_NAME=fake-samba \
     SMBEE_E2E_PROFILE=fixture SMBEE_E2E_SKIP_EXTRA_API_TESTS=1 SMBEE_E2E_SKIP_CLI_SMOKE=1 \
     FAKE_NC_STATUS=0 FAKE_CONTAINER_LOGS='smbd: waiting for connections' FAKE_SWIFT_TEST_OUTPUT="${fixture_passed}" \
@@ -390,6 +392,71 @@ test_local_launcher_stops_when_swift_test_fails() {
   if grep -qF '== Required tests ran ==' "${root}/log/out"; then fail 'continued after the failure'; fi
 }
 
+# --- linux-container client (issue 270) ----------------------------------------------
+
+# A fake bin/linux-test that records its argv and runs the command after `--` on the host, with the container's
+# /workspace paths read back as the scratch repo, so the client steps, the XCTest log path and the cleanup run for real.
+write_fake_linux_test() {
+  local root="$1"
+  cat > "${root}/bin/linux-test" <<EOF
+#!/usr/bin/env bash
+printf 'linux-test' >> "${root}/log/calls"
+for arg in "\$@"; do printf ' [%s]' "\${arg}" >> "${root}/log/calls"; done
+printf '\n' >> "${root}/log/calls"
+printf 'XCTEST_LOG=%s\n' "\${XCTEST_LOG:-unset}" >> "${root}/log/linux-test-env"
+while [[ \$# -gt 0 && "\$1" != -- ]]; do shift; done
+shift
+XCTEST_LOG="${root}/\${XCTEST_LOG#/workspace/}" exec "\$@"
+EOF
+  chmod +x "${root}/bin/linux-test"
+}
+
+run_linux_client_launcher() {
+  local root="$1"
+  shift
+  write_fake_linux_test "${root}"
+  run_local_launcher "${root}" test/e2e/smb/fixture.conf SMBEE_E2E_CLIENT=linux-container \
+    FAKE_CONTAINER_INSPECT='[{"networks":[{"ipv4Address" : "192.168.64.7/24"}]}]\n' "$@"
+}
+
+test_linux_client_reaches_samba_on_its_container_ip() {
+  local root
+  root="$(new_repo "${valid_init}")"
+  run_linux_client_launcher "${root}"
+  grep -qF 'Local container E2E completed successfully.' "${root}/log/out"
+  if [[ "$(run_line container "${root}")" == *' [-p] '* ]]; then fail 'published a host port for the Linux client'; fi
+  grep -qFx 'nc [-z] [192.168.64.7] [445]' "${root}/log/calls"
+  grep -qF ' [-e] [XCTEST_LOG] [--] [bin/e2e/client-steps.sh]' "${root}/log/calls"
+  grep -qE '^XCTEST_LOG=/workspace/tmp/container-samba-xctest\.[^/]+/swift-test\.log$' "${root}/log/linux-test-env"
+  grep -qF 'FixtureTests.testRan: passed once' "${root}/log/out"
+  if compgen -G "${root}/tmp/container-samba-xctest.*" >/dev/null; then fail 'left the XCTest log dir'; fi
+}
+
+test_linux_client_fails_when_no_test_ran() {
+  local root status=0
+  root="$(new_repo "${valid_init}")"
+  run_linux_client_launcher "${root}" FAKE_SWIFT_TEST_OUTPUT= || status=$?
+  expect_eq "${status}" 1 'no case ran'
+  grep -qF 'FixtureTests.testRan: expected exactly 1 passed and 0 skipped, got passed=0 skipped=0' "${root}/log/err"
+}
+
+test_linux_client_stops_without_a_container_ip() {
+  local root status=0
+  root="$(new_repo "${valid_init}")"
+  run_linux_client_launcher "${root}" FAKE_CONTAINER_INSPECT='[]\n' || status=$?
+  expect_eq "${status}" 1 'no IP'
+  grep -qF 'Could not read the IPv4 address of container fake-samba' "${root}/log/err"
+  if grep -q '^linux-test ' "${root}/log/calls"; then fail 'ran the client without an address'; fi
+}
+
+test_local_launcher_rejects_an_unknown_client() {
+  local root status=0
+  root="$(new_repo "${valid_init}")"
+  run_local_launcher "${root}" test/e2e/smb/fixture.conf SMBEE_E2E_CLIENT=docker || status=$?
+  expect_eq "${status}" 1 'unknown client'
+  if [[ -f "${root}/log/calls" ]] && grep -q '^container ' "${root}/log/calls"; then fail 'called container'; fi
+}
+
 # require-xctest-executed (issue 200 記録 3): the largest "Executed N tests" must reach the minimum.
 test_xctest_executed_counts() {
   local dir status
@@ -442,9 +509,9 @@ new_smoke_repo() {
   cp "${REPO_ROOT}/bin/e2e/smoke-all" "${root}/bin/e2e/"
   cat > "${root}/bin/e2e/container-samba.sh" <<'FAKE'
 #!/usr/bin/env bash
-printf '%s filter=%s extra=%s cli=%s required=%s image=%s\n' "${SMBEE_E2E_PROFILE:-}" "${SMBEE_E2E_TEST_FILTER:-unset}" \
+printf '%s filter=%s extra=%s cli=%s required=%s image=%s client=%s\n' "${SMBEE_E2E_PROFILE:-}" "${SMBEE_E2E_TEST_FILTER:-unset}" \
   "${SMBEE_E2E_SKIP_EXTRA_API_TESTS:-unset}" "${SMBEE_E2E_SKIP_CLI_SMOKE:-unset}" "${SMBEE_E2E_SKIP_REQUIRED_TESTS:-unset}" \
-  "${SAMBA_BASE_IMAGE:-unset}" >> log/knobs
+  "${SAMBA_BASE_IMAGE:-unset}" "${SMBEE_E2E_CLIENT:-unset}" >> log/knobs
 FAKE
   chmod +x "${root}/bin/e2e/container-samba.sh"
   for profile in smb302-encrypted-required smb311-signing-required smb422-reparse; do
@@ -468,7 +535,7 @@ smoke_git() {
 run_smoke_all() {
   local root="$1"
   shift
-  (cd "${root}" && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$@" \
+  (cd "${root}" && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u SMBEE_E2E_CLIENT GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$@" \
     bash bin/e2e/smoke-all >"${root}/log/out" 2>"${root}/log/err")
 }
 
@@ -479,10 +546,30 @@ test_smoke_all_pins_the_knobs() {
   run_smoke_all "${root}" SMBEE_E2E_TEST_FILTER=Narrowed SMBEE_E2E_SKIP_EXTRA_API_TESTS=1 SMBEE_E2E_SKIP_CLI_SMOKE=1 \
     SMBEE_E2E_SKIP_REQUIRED_TESTS=1 SAMBA_BASE_IMAGE=other:1
   expect_eq "$(cat "${root}/log/knobs")" "$(printf '%s\n' \
-    'smb302-encrypted-required filter=SMBeeE2ETests extra=0 cli=0 required=0 image=ubuntu:24.04' \
-    'smb311-signing-required filter=SMBeeE2ETests extra=0 cli=0 required=0 image=ubuntu:24.04' \
-    'smb422-reparse filter=SMBReparsePointE2ETests extra=1 cli=1 required=0 image=debian:13-slim')" 'knobs per profile'
+    'smb302-encrypted-required filter=SMBeeE2ETests extra=0 cli=0 required=0 image=ubuntu:24.04 client=host' \
+    'smb311-signing-required filter=SMBeeE2ETests extra=0 cli=0 required=0 image=ubuntu:24.04 client=host' \
+    'smb422-reparse filter=SMBReparsePointE2ETests extra=1 cli=1 required=0 image=debian:13-slim client=host')" 'knobs per profile'
   grep -qFx 'profiles=smb302-encrypted-required,smb311-signing-required,smb422-reparse' "${root}"/tmp/e2e-verified-tree-*
+}
+
+# The Linux-container client (bin/linux-test smoke) runs the same profiles but certifies nothing: the marker is for the
+# macOS client, so no marker is written, and uncommitted Sources/SMBee does not stop it (issue 270).
+test_smoke_all_linux_client_writes_no_marker() {
+  local root
+  root="$(new_smoke_repo)"
+  printf 'dirty\n' >> "${root}/Sources/SMBee/x.swift"
+  run_smoke_all "${root}" SMBEE_E2E_CLIENT=linux-container
+  expect_eq "$(grep -c 'client=linux-container$' "${root}/log/knobs")" 3 'every profile ran with the Linux client'
+  grep -qF 'E2E smoke passed with the Linux-container client; no push-gate marker' "${root}/log/out"
+  if compgen -G "${root}/tmp/e2e-verified-tree-*" >/dev/null; then fail 'wrote a marker for the Linux client'; fi
+}
+
+test_smoke_all_rejects_an_unknown_client() {
+  local root status=0
+  root="$(new_smoke_repo)"
+  run_smoke_all "${root}" SMBEE_E2E_CLIENT=docker || status=$?
+  expect_eq "${status}" 2 'unknown client'
+  [[ ! -f "${root}/log/knobs" ]] || fail 'a profile ran with an unknown client'
 }
 
 test_smoke_all_refuses_a_profile_without_a_list() {
@@ -700,6 +787,12 @@ run_scenario test_xctest_executed_counts
 run_scenario test_local_launcher_profile_without_a_list_warns
 run_scenario test_smoke_all_pins_the_knobs
 run_scenario test_smoke_all_refuses_a_profile_without_a_list
+run_scenario test_smoke_all_linux_client_writes_no_marker
+run_scenario test_smoke_all_rejects_an_unknown_client
+run_scenario test_linux_client_reaches_samba_on_its_container_ip
+run_scenario test_linux_client_fails_when_no_test_ran
+run_scenario test_linux_client_stops_without_a_container_ip
+run_scenario test_local_launcher_rejects_an_unknown_client
 run_scenario test_pre_push_rejects_wire_change_without_marker
 run_scenario test_pre_push_sees_a_file_moved_out
 run_scenario test_pre_push_stops_when_git_cannot_diff
@@ -707,7 +800,7 @@ run_scenario test_pre_push_checks_every_ref
 run_scenario test_pre_push_passes_a_change_outside_the_wire_code
 
 # Pin the count so a scenario deleted from the list above cannot pass silently.
-expected_scenarios=44
+expected_scenarios=50
 if [[ "${scenario_count}" -ne "${expected_scenarios}" ]]; then
   printf 'expected %s scenarios, ran %s\n' "${expected_scenarios}" "${scenario_count}" >&2
   exit 1

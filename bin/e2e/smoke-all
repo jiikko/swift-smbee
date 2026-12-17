@@ -7,15 +7,28 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 cd "${REPO_ROOT}"
 
-if [ -n "$(git status --porcelain --untracked-files=all -- Sources/SMBee)" ]; then
-  printf 'ERROR: Sources/SMBee has uncommitted changes; commit them before running smoke-all\n' >&2
-  printf '(the marker certifies the committed Sources/SMBee subtree, not the dirty worktree).\n' >&2
-  exit 1
-fi
+# Which client runs the E2E steps (bin/e2e/container-samba.sh). The marker certifies the macOS client: its crypto path is
+# checked against a real server only here (CLAUDE.md). A Linux-container client (bin/linux-test smoke, for a Mac that
+# cannot build the tests) runs the same profiles but writes no marker, so it also accepts uncommitted Sources/SMBee.
+client="${SMBEE_E2E_CLIENT:-host}"
+case "${client}" in
+  host|linux-container) ;;
+  *)
+    printf 'ERROR: SMBEE_E2E_CLIENT must be host or linux-container; got %s\n' "${client}" >&2
+    exit 2
+    ;;
+esac
 
-# Snapshot the subtree identity up front: the marker must describe the code that the
-# profiles below actually exercised, so a mid-run commit invalidates the run (issues/079).
-tree="$(git rev-parse HEAD:Sources/SMBee)"
+if [ "${client}" = host ]; then
+  if [ -n "$(git status --porcelain --untracked-files=all -- Sources/SMBee)" ]; then
+    printf 'ERROR: Sources/SMBee has uncommitted changes; commit them before running smoke-all\n' >&2
+    printf '(the marker certifies the committed Sources/SMBee subtree, not the dirty worktree).\n' >&2
+    exit 1
+  fi
+  # Snapshot the subtree identity up front: the marker must describe the code that the
+  # profiles below actually exercised, so a mid-run commit invalidates the run (issues/079).
+  tree="$(git rev-parse HEAD:Sources/SMBee)"
+fi
 
 profiles=(smb302-encrypted-required smb311-signing-required smb422-reparse)
 # Each profile's run must prove its named tests ran (bin/e2e/container-samba.sh reads these lists); a missing list
@@ -27,7 +40,7 @@ for profile in "${profiles[@]}"; do
   fi
 done
 
-# The knobs that choose what runs (profile, config, image, filter, the three skips) are set here, so values left in the
+# The knobs that choose what runs (profile, config, image, filter, the three skips, the client) are set here, so values left in the
 # calling shell cannot narrow what the marker certifies (issue 198). The rest (host, port, credentials, container name,
 # the tests' own variables) can only make a run fail, and a skipped named test fails the required-tests check.
 printf '== E2E smoke: smb302-encrypted-required ==\n'
@@ -37,6 +50,7 @@ SMBEE_E2E_TEST_FILTER=SMBeeE2ETests \
 SMBEE_E2E_SKIP_EXTRA_API_TESTS=0 \
 SMBEE_E2E_SKIP_CLI_SMOKE=0 \
 SMBEE_E2E_SKIP_REQUIRED_TESTS=0 \
+SMBEE_E2E_CLIENT="${client}" \
 SAMBA_CONFIG=test/e2e/smb/smb302-encrypted-required.conf \
   bin/e2e/container-samba.sh
 
@@ -47,6 +61,7 @@ SMBEE_E2E_TEST_FILTER=SMBeeE2ETests \
 SMBEE_E2E_SKIP_EXTRA_API_TESTS=0 \
 SMBEE_E2E_SKIP_CLI_SMOKE=0 \
 SMBEE_E2E_SKIP_REQUIRED_TESTS=0 \
+SMBEE_E2E_CLIENT="${client}" \
 SAMBA_CONFIG=test/e2e/smb/smb311-signing-required.conf \
   bin/e2e/container-samba.sh
 
@@ -57,8 +72,14 @@ SMBEE_E2E_TEST_FILTER=SMBReparsePointE2ETests \
 SMBEE_E2E_SKIP_EXTRA_API_TESTS=1 \
 SMBEE_E2E_SKIP_CLI_SMOKE=1 \
 SMBEE_E2E_SKIP_REQUIRED_TESTS=0 \
+SMBEE_E2E_CLIENT="${client}" \
 SAMBA_CONFIG=test/e2e/smb/smb422-reparse.conf \
   bin/e2e/container-samba.sh
+
+if [ "${client}" = linux-container ]; then
+  printf '\nE2E smoke passed with the Linux-container client; no push-gate marker (it certifies the macOS client).\n'
+  exit 0
+fi
 
 mkdir -p tmp
 # The run is only valid if the subtree the profiles exercised is still what HEAD points

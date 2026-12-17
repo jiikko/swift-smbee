@@ -19,6 +19,7 @@ if "${SCRIPT_DIR}/smoke-all" 2>&1 \
       /^Test Suite '\''Selected tests'\'' (passed|failed)/ ||
       /^Local container E2E completed successfully/ ||
       /^E2E smoke verified Sources\/SMBee tree:/ ||
+      /^E2E smoke passed with the Linux-container client/ ||
       /^ERROR:/ {
         print
         fflush()

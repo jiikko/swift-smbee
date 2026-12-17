@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# usage: bin/linux-test unit [swift test args...]
+#        bin/linux-test e2e <profile>
+#        bin/linux-test smoke
+#        bin/linux-test run [-e NAME]... -- <command> [args...]
+#
+# Runs the tests in the Linux swift container (Apple `container`, image bin/ci/swift-image), for a Mac without Xcode,
+# where the test target does not build on the host (issue 270).
+#   unit   swift build --build-tests, then swift test. With no args it skips SMBeeE2ETests (what `make test` runs).
+#          Args replace that, e.g. `bin/linux-test unit --filter SMBWatchReconnectBackoffTests`.
+#   e2e    bin/e2e/container-samba.sh with its client steps in this container; <profile> names test/e2e/smb/<profile>.conf.
+#          The other knobs (SAMBA_BASE_IMAGE, SMBEE_E2E_TEST_FILTER, SMBEE_E2E_SKIP_*) are read from the environment as
+#          container-samba.sh reads them.
+#   smoke  bin/e2e/smoke-all's three profiles with the Linux client. It writes no push-gate marker: the marker
+#          certifies the macOS client (its crypto path), which this does not run.
+#   run    <command> in the container, from the repo root (/workspace), with SMBEE_SWIFT_SCRATCH_PATH set; -e NAME
+#          passes that variable from this shell. container-samba.sh uses it for the client steps.
+#
+# Before each container, SwiftPM resolves on the host (bin/ci/swiftpm-resolve-then, with retries), which fills the host
+# artifact cache; the container mounts that cache read-only, so it does not download the SwiftLint artifact (about
+# 75 MB) again. The build goes to a scratch path inside the container (/root/lb), not the repo's .build: a host
+# `make lint` rewrites .build/artifacts with host paths, and the container's build then stops before compiling.
+# Each container is a clean build. Do not edit the tree while a build runs (it stops with "was modified during the build").
+#
+# unit / e2e / smoke write the full output to tmp/linux-test/<time>-<mode>.log and print it as they go; the last lines are
+# the XCTest totals (one line per `swift test`), the rc and the log path.
+# Env: SMBEE_LINUX_TEST_MEMORY (default 8g), SMBEE_LINUX_TEST_CPUS (default 6), SWIFTPM_ARTIFACTS_DIR (host cache).
+# rc: the command's rc; 2 usage.
+unset CDPATH
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+cd "${REPO_ROOT}"
+
+usage() {
+  sed -n '2,29s/^# \{0,1\}//p' "$0"
+}
+
+if [[ $# -eq 0 ]]; then
+  usage >&2
+  exit 2
+fi
+
+artifacts_dir() {
+  if [[ -n "${SWIFTPM_ARTIFACTS_DIR:-}" ]]; then
+    printf '%s\n' "${SWIFTPM_ARTIFACTS_DIR}"
+  else
+    printf '%s\n' "${HOME}/Library/Caches/org.swift.swiftpm/artifacts"
+  fi
+}
+
+container_name=''
+remove_container() {
+  if [[ -n "${container_name}" ]]; then
+    container rm -f "${container_name}" >/dev/null 2>&1 || true
+  fi
+}
+
+# run_in_container [-e NAME]... -- <command> [args...]
+run_in_container() {
+  local env_args=()
+  while [[ $# -gt 0 && "$1" != -- ]]; do
+    if [[ "$1" != -e || $# -lt 2 ]]; then
+      usage >&2
+      exit 2
+    fi
+    env_args+=(-e "$2")
+    shift 2
+  done
+  if [[ $# -lt 2 ]]; then
+    usage >&2
+    exit 2
+  fi
+  shift
+
+  if ! command -v container >/dev/null 2>&1; then
+    printf 'Apple container CLI is required but was not found in PATH (brew install container; not Docker).\n' >&2
+    exit 1
+  fi
+  local cache
+  cache="$(artifacts_dir)"
+  SWIFTPM_ARTIFACTS_DIR="${cache}" "${REPO_ROOT}/bin/ci/swiftpm-resolve-then"
+
+  container_name="smbee-linux-test-$$-${RANDOM}"
+  trap remove_container EXIT
+  trap 'remove_container; exit 130' INT TERM
+  local rc=0
+  container run --rm --name "${container_name}" \
+    -m "${SMBEE_LINUX_TEST_MEMORY:-8g}" -c "${SMBEE_LINUX_TEST_CPUS:-6}" \
+    -v "${REPO_ROOT}:/workspace" \
+    -v "${cache}:/root/.cache/org.swift.swiftpm/artifacts:ro" \
+    -w /workspace \
+    -e SMBEE_SWIFT_SCRATCH_PATH=/root/lb \
+    ${env_args[@]+"${env_args[@]}"} \
+    "$("${REPO_ROOT}/bin/ci/swift-image")" "$@" || rc=$?
+  return "${rc}"
+}
+
+# logged <mode> <command> [args...]: tees the output to tmp/linux-test/ and prints the totals, rc and log path last.
+logged() {
+  local mode="$1"
+  shift
+  local log_dir="${REPO_ROOT}/tmp/linux-test"
+  mkdir -p "${log_dir}"
+  local log
+  log="${log_dir}/$(date '+%Y%m%d-%H%M%S')-${mode}.log"
+  local rc=0
+  set +e
+  "$@" 2>&1 | tee "${log}"
+  rc="${PIPESTATUS[0]}"
+  set -e
+  printf '\n== linux-test %s ==\n' "${mode}"
+  # One line per `swift test`: the totals of its top suite ('All tests' unfiltered, 'Selected tests' with --filter / --skip).
+  grep -A 1 -E "^Test Suite '(All tests|Selected tests)' (passed|failed)" "${log}" |
+    grep -E "Executed [0-9]+ tests?, with" || printf 'no XCTest totals in the log\n'
+  printf 'rc=%s\nlog: %s\n' "${rc}" "${log}"
+  return "${rc}"
+}
+
+unit_body() {
+  # shellcheck disable=SC2016  # expanded inside the container.
+  run_in_container -- bash -euo pipefail -c '
+    swift build --scratch-path "${SMBEE_SWIFT_SCRATCH_PATH}" --build-tests
+    swift test --scratch-path "${SMBEE_SWIFT_SCRATCH_PATH}" --skip-build "$@"
+  ' linux-test-unit "$@"
+}
+
+command="$1"
+shift
+case "${command}" in
+  -h|--help)
+    usage
+    ;;
+  unit)
+    if [[ $# -eq 0 ]]; then
+      set -- --skip SMBeeE2ETests
+    fi
+    logged unit unit_body "$@"
+    ;;
+  e2e)
+    if [[ $# -ne 1 ]]; then
+      usage >&2
+      exit 2
+    fi
+    profile="$1"
+    if [[ ! -f "test/e2e/smb/${profile}.conf" ]]; then
+      printf 'No Samba config test/e2e/smb/%s.conf\n' "${profile}" >&2
+      exit 2
+    fi
+    logged "e2e-${profile}" env SMBEE_E2E_CLIENT=linux-container SMBEE_E2E_PROFILE="${profile}" \
+      SAMBA_CONFIG="test/e2e/smb/${profile}.conf" bin/e2e/container-samba.sh
+    ;;
+  smoke)
+    if [[ $# -ne 0 ]]; then
+      usage >&2
+      exit 2
+    fi
+    logged smoke env SMBEE_E2E_CLIENT=linux-container bin/e2e/smoke-all
+    ;;
+  run)
+    run_in_container "$@"
+    ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac

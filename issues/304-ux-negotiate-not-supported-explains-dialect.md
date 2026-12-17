@@ -30,3 +30,12 @@
 ## 関連
 
 147 (dialect の比較)・118 (security policy)・201・288 (監査の記録。G6)
+
+## 進捗
+
+- 実測 (2026-12-18, Linux の container の Samba, profile smb302-encrypted-required = `server max protocol = SMB3_02`): `minimumDialect: .smb311` の connect (3.1.1 だけを申告) に、
+  Samba は NEGOTIATE を `0xC00000BB STATUS_NOT_SUPPORTED` で返し、SMBee は `SMBError.unsupported(status: 3221225659, operation: "NEGOTIATE")` を投げていた。
+- [x] commit「fix: 申告したどの dialect も話さないサーバへの connect を、最低の dialect の方針で断る (issue 304)」。NEGOTIATE の STATUS_NOT_SUPPORTED を、
+  minimum が 3.0 より上なら `securityPolicyNotMet`、3.0 なら `protocolError` (SMB 3 を要るという文) にする。api-stability の Breaking changes に行を足した。smbcli の終了コードは 1 のまま。
+- テスト: unit `testANegotiateThatSharesNoOfferedDialectNamesThePolicyOrTheMissingSMB3` (3 つの minimum。直す前は 3 つとも `unsupported` で red)、
+  E2E `testConnectRequiringSMB311FromAnSMB302ServerFailsTheSecurityPolicy` (smb302-encrypted-required の required。直す前は red、直した後は 1 回 passed)。

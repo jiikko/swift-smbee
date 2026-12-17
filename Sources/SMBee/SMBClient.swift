@@ -684,7 +684,19 @@ actor SMBSession {
         let negotiateResponse = try await sendPreauthRequest(
             negotiate, responseLabel: "NEGOTIATE response",
             preauthMessages: &preauthMessages, foldResponse: true)
-        let result = try SMBNegotiateCodec.decodeResponse(negotiateResponse)
+        let result: SMBProbeResult
+        do {
+            result = try SMBNegotiateCodec.decodeResponse(negotiateResponse)
+        } catch SMBError.unsupported(let status, "NEGOTIATE") where status == SMB2Status.notSupported {
+            // The server shares none of the offered dialects (MS-SMB2 3.3.5.4; Samba with `server max protocol = SMB3_02`
+            // answers an offer of 3.1.1 only this way). The offer starts at the policy's minimum (issue 304).
+            guard securityPolicy.minimumDialect > .smb300 else {
+                throw SMBError.protocolError(SMBNegotiateCodec.authenticatedUnsupportedMessage)
+            }
+            throw SMBError.securityPolicyNotMet(
+                "the server supports no dialect at or above the required minimum \(securityPolicy.minimumDialect.displayName)"
+            )
+        }
         negotiateResponseResult = result
         security.signingRequired = result.signingRequired
         guard SMBNegotiateCodec.supportsAuthenticatedConnection(dialect: result.dialect) else {

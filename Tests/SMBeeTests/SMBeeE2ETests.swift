@@ -373,6 +373,24 @@ final class SMBeeE2ETests: SMBeeTestCase {
         XCTAssertEqual(resolved.last??.name, "Everyone")
     }
 
+    /// A server whose dialects all fall below `minimumDialect` refuses the NEGOTIATE (MS-SMB2 3.3.5.4); connect reports the
+    /// policy it could not meet, not an unmapped status (issue 304).
+    func testConnectRequiringSMB311FromAnSMB302ServerFailsTheSecurityPolicy() async throws {
+        let target = try requireE2EProfile("smb302-encrypted-required")
+        do {
+            let session = try await SMBee.connect(
+                host: target.host, port: target.port, credential: target.credential, share: target.share,
+                securityPolicy: SMBSecurityPolicy(minimumDialect: .smb311)
+            )
+            await session.close()
+            XCTFail("an SMB 3.0.2 server cannot meet a minimum of SMB 3.1.1")
+        } catch SMBError.securityPolicyNotMet(let detail) {
+            XCTAssertTrue(detail.contains("SMB 3.1.1"), detail)
+        } catch {
+            XCTFail("expected securityPolicyNotMet, got \(String(reflecting: error))")
+        }
+    }
+
     /// A session resolves SIDs over a scoped IPC$ tree and stays usable on its own share afterwards (issue 306).
     func testSessionLookupSIDsResolvesOverIPCAndKeepsTheSessionUsable() async throws {
         let target = try requireE2E()

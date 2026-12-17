@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import SMBee
 
-final class SMBNegotiateValidationTests: SMBeeTestCase {
+final class SMBNegotiateValidationTests: SMBeeTestCase, SMBeeTestHelpers {
     private let sessionId: UInt64 = 0x1122_3344_5566_7788
     private let treeId: UInt32 = 0x3344
     private let signingKey = Array(repeating: UInt8(0x11), count: 16)
@@ -462,6 +462,37 @@ final class SMBNegotiateValidationTests: SMBeeTestCase {
             await session.closeTransport(cause: "unit_test")
             let negotiate = try XCTUnwrap(try SMBTestWire.unframed(transport.outbound).first)
             XCTAssertEqual(offeredDialects(in: negotiate), offered, "\(minimum)")
+        }
+    }
+
+    /// A server that shares none of the offered dialects answers NEGOTIATE with STATUS_NOT_SUPPORTED (MS-SMB2 3.3.5.4;
+    /// Samba with `server max protocol = SMB3_02` does so for an offer of 3.1.1 only, measured in E2E). With a raised minimum
+    /// that is the policy not being met; with the full 3.x offer the server speaks no SMB 3 (issue 304).
+    func testANegotiateThatSharesNoOfferedDialectNamesThePolicyOrTheMissingSMB3() async throws {
+        for minimum in [SMBDialect.smb300, .smb302, .smb311] {
+            let transport = InMemoryTransport(inbound: try frame([
+                smb2StatusResponse(status: SMB2Status.notSupported, command: SMB2Commands.negotiate, messageId: 0, treeId: 0)
+            ]))
+            let session = SMBSession(
+                host: "server",
+                port: 445,
+                credential: SMBCredential(username: "user", password: "pass"),
+                transport: transport,
+                securityPolicy: SMBSecurityPolicy(minimumDialect: minimum)
+            )
+            do {
+                try await session.connect()
+                XCTFail("\(minimum): expected the refused NEGOTIATE to fail connect")
+            } catch SMBError.securityPolicyNotMet(let message) {
+                XCTAssertGreaterThan(minimum, .smb300, message)
+                XCTAssertTrue(message.contains("minimum \(minimum.displayName)"), message)
+            } catch SMBError.protocolError(let message) {
+                XCTAssertEqual(minimum, .smb300, message)
+                XCTAssertTrue(message.contains("SMB 3"), message)
+            } catch {
+                XCTFail("\(minimum): \(String(reflecting: error))")
+            }
+            await session.closeTransport(cause: "unit_test")
         }
     }
 

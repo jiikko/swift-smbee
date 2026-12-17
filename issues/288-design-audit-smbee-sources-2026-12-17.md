@@ -166,3 +166,46 @@ recursive の continueOnError の分類、warning の reason と DocC の一覧�
 - `finishWriteTransferAfterDrain` の `terminallyClosed && wireFailure == nil && selectedError == nil` の `.finished(nil)` には届かないと読んだ (stop の理由の優先順位は確かめていない)
 
 既に記録のあるもの (009・065・117・125・146・148・150・151・165・181・188・195・201・204・225・256・281・288 の G2・293・294・295 ほか) は再提出していない。
+
+### resource-leaks / concurrency (2026-12-18、opus の検出 4 本: SMBClient.swift・大きいファイル 9 本・残りの 25 本・残りの 24 本 + DocC 6 つ)
+
+見た範囲: 監査した木 (fb2866b) の Swift 59 本と DocC 6 つを全部。
+発見 2 件 (直した 0・起票 2・却下 0)。どちらも直し方に判断が要るので、その場では直さず起票した。
+
+- **起票** G4A-01 / G4B-01 / G4C-01 (3 体が同じものを見つけた): TREE_CONNECT が成功した後に暗号化の鍵が無いことで断ると、サーバの tree を切らずに残す。
+  長く使う session の `withTree` だけで残る → 0297。`withTree` のほかの 2 つの guard は、反証レビューで外した (transport が閉じている / 本番で届かない)
+- **起票** G4D-01: tree の lease の中から detached の Task で `tree.close()` を待つと、soft の期限まで止まり、TREE_DISCONNECT を送らずに失敗する。
+  DocC の「callback の中の close は待たない」と食い違う → 0298。検出は「期限が無いので永久に止まる」と書いていたが、反証レビューで soft の期限の `expireClose` が解くことを確かめて直した
+
+攻めたが見つからなかった範囲:
+
+- transfer の credit の予約と返金。どの throw の経路も返金を通る。
+- read / write の drain timer。張り替えのたびに cancel し、identity で照合している。
+- `prepareTreeCleanupIntent` の waiter、`scheduleCancel` の登録の順。どちらも同じ executor の上で起きる。
+- POSIX の lease の数え方と `POSIXSendOperation` の install / cancel / activate の競合。
+- NW の send gate と resumer の二重 resume。
+- temporary file の removal の遷移。
+- `SMB2CreditWindow` の waiter の resume の全経路と、cancel と grant の token の調停。
+- `withOpenedHandle` の全経路の close。copyDirectory / deleteRecursively の handle の close。
+- reconnect の waiter と candidate の後片付け。
+- `SMBOperationDeadline` の task group の子の待ち方。
+- `AESCCM` の `CCCryptorRelease`。
+
+未確認 (直さなかった):
+
+- `stopKeepAlive()` の後、または `startKeepAlive` を 2 回目に呼んだ後に `close()` すると、取り消した古い keepalive の Task を待たない。
+  その Task の ECHO が応答待ちのまま TREE_DISCONNECT / LOGOFF が送られると、`keepaliveFailed` の警告が余分に 1 件出るかもしれない。順序を作る手順が無い。289 の範囲と見る。
+- `smbDownloadThroughTemporaryFile` (SMBLocalTransferHelpers.swift) で `handle.close()` が throw すると、catch の `smbCloseIgnoringFailure` がもう一度 close する。
+  FileHandle が、失敗した close の後に fd を無効にするか (別の thread が再利用した番号を閉じないか) は確かめていない。
+- `SMBLocalFileIO` が、共有の concurrent queue で blocking のローカル I/O をする。応答しないネットワークのマウント先へ多数の download を並べると、GCD の thread を占めうる。
+  174 の記録 1 (socket) と同じ仕組みで、測っていない。
+- `cancelPostAuthRequest` が、record があって messageId も queue の entry も無いときに、`cancelledBeforeEnqueue` へ insert して caller を `.cancelled` にする。
+  sender loop が precommit で断ってから record を回収するまでの間に、await を挟む経路があるかは確かめていない。
+- `streamRead` の driver が不変条件の違反 ("READ payload reached retirement before decode") で throw すると、`readTransfers` の entry を消さずに出る。
+  到達には `SMBTransferWindow` の不変条件が破れている必要がある。
+- G3 から引き継いだもの:
+  - 失敗した upload の catch の `progress.finish()` と callback の順。emitter の serial queue の barrier で、throw より前の emit は届く。throw の後に emit が来るかは追い切れていない。
+  - NW の send が、送った後に CancellationError を返す形。post-auth の送信は sender loop で、取り消すのは close だけ。届く呼び出し元は見つからない。
+  - `runRecursiveItem` の timedOut と fired の競合。窓はあるが、作る手順が無い。被害は error の型が変わることだけ。
+
+既に記録のあるもの (073・124・148・172・174・186・192・207・210・211・256・288 の G2 と G3・289・295) は再提出していない。

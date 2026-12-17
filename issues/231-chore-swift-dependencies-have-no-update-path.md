@@ -48,7 +48,7 @@ P1 は無し。P2 1 件を反映した: 自動の merge は「CI の緑を待つ
 ## 進捗
 
 - [ ] dependabot の swift と、自動の merge の範囲の決定 (ユーザー判断)
-- [ ] `--force-resolved-versions`
+- [x] `--force-resolved-versions` (ユーザー決定 2026-12-17: 「付ける」)
 - 247 から継続 (2026-12-07): 依存を上げる手順を書くとき (230 を含む) に、CLAUDE.md の「smoke が要る変更」に依存の更新を足す。macOS の側の暗号の経路は、手元の smoke でしか実サーバと照合されない。pre-push の smoke の印は `Sources/SMBee` の subtree の hash に結び付くので、`Package.resolved` だけを変えても古い印が有効なまま。印の鍵に `Package.resolved` を入れる案は、247 の監査で意見が割れて採っていない。
 
 - 2026-12-09: [230](done/230-security-swift-crypto-pin-in-advisory-range-and-upper-bound-blocks-fixes.md) は done (swift-crypto を 5.2.0 に固定し、宣言を "4.0.0"..<"6.0.0" に広げた)。この issue は継続
@@ -73,3 +73,16 @@ P1 は無し。P2 1 件を反映した: 自動の merge は「CI の緑を待つ
   - 付けない: rc=0。`Package.resolved` を知らせずに 1.8.2 に書き直して進む (stderr に警告も無い)。CI の resolve も同じ形なら、食い違いは緑のまま通る
   - `--force-resolved-versions`: rc=1。`error: an out-of-date resolved file was detected at …/Package.resolved, which is not allowed when automatic dependency resolution is disabled` で止まり、`Package.resolved` は 1.8.0 のまま
   - CI の Linux のイメージ (`bin/ci/swift-image`) では測っていない。付けるかは「食い違いを CI で止めたいか」の判断で、止める側の失敗は Dependabot の PR が `Package.resolved` を一緒に直す限り起きない見込み (未確認)。ユーザーに聞く
+
+## 決定と対応 (ユーザー決定 2026-12-17: 「付ける・alerts は自分で有効化」)
+
+- CI の resolve (`bin/ci/prewarm-swiftpm-artifacts`。`bin/ci/swiftpm-resolve-then` と `bin/linux-test` が通る) に `--force-resolved-versions` を付けた。
+  `Package.swift` を満たさない `Package.resolved` は、書き直されて緑で通るのではなく resolve で落ちる
+  - 付ける前の実測 (2026-12-17。`git archive HEAD` の写しで): 今の HEAD は手元 (Swift 6.4、CommandLineTools) でも CI の Linux のイメージ (Swift 6.2.4、`bin/linux-test run`) でも、
+    付けても付けなくても rc=0 で `Package.resolved` を変えない (形式の書き直しによる偽の赤は無い)。swift-argument-parser を 1.8.0 に書き換えた写しは、Linux でも rc=1・
+    `error: an out-of-date resolved file was detected …` で止まり、ファイルを変えない (手元の結果は上の 2026-12-17 実測)
+  - 食い違いは一時的な失敗ではないが、再試行の輪 (キャッシュを消して 15 秒おきに 3 回) を同じく回る。まれな場面なので、SwiftPM の error の文で分ける形 (出力の字面に頼る) にはせず、
+    最後の失敗の文に直し方 (`swift package resolve` を打って commit する) を足した
+  - テスト: `bin/ci/test-performance-scripts` の `test_prewarm_retry_then_success` が、各試行の argv にフラグがあることを見る。フラグを外す変異で赤、戻して緑 (29 scenarios)
+  - docs/testing.md の resolve の項に書いた
+- [ ] Dependabot alerts を有効にする (repo の設定。ユーザーが GitHub の Settings → Code security で操作する)。有効にしたら `gh api repos/jiikko/swift-smbee/dependabot/alerts` が 403 でなくなることを見て、この issue を閉じる

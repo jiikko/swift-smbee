@@ -158,9 +158,12 @@ if ! validate_purge_target; then
   exit 2
 fi
 
+# --force-resolved-versions: a Package.resolved that no longer satisfies Package.swift fails here instead of being
+# rewritten while the build stays green (issue 231). That failure is not transient, so it also costs the retries
+# below; SwiftPM's own "out-of-date resolved file" line above each attempt names it.
 attempt=1
 while [ "${attempt}" -le "${max_attempts}" ]; do
-  if swift package resolve; then
+  if swift package resolve --force-resolved-versions; then
     exit 0
   fi
   if ! purge_artifacts; then
@@ -173,4 +176,5 @@ while [ "${attempt}" -le "${max_attempts}" ]; do
 done
 
 printf 'swift package resolve failed after %s attempts\n' "${max_attempts}" >&2
+printf 'If SwiftPM reported an out-of-date Package.resolved, run swift package resolve and commit Package.resolved.\n' >&2
 exit 1

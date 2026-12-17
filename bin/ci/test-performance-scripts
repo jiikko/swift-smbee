@@ -323,6 +323,8 @@ test_prewarm_retry_then_success() {
   fi
 
   test "$(wc -l < "${call_log}")" -eq 2
+  # Every attempt refuses a Package.resolved that Package.swift no longer matches (issue 231).
+  test "$(grep -c -x -F 'package resolve --force-resolved-versions ' "${call_log}")" -eq 2
   purge_count="$(grep -F -c '; purged ' "${scenario_dir}/run.err" || true)"
   test "${purge_count}" -eq 1
   test ! -e "${sentinel}"

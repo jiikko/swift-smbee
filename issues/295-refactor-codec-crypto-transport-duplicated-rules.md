@@ -58,4 +58,6 @@
 
 - [x] C: commit「refactor: 回収の receipt を閉じる述語を slot を放す述語の上に置く (issue 295)」。`SMBTransferRetirementReceiptReadiness` を消し、`canCloseRetirementReceipt` を `canReleaseRetiringSlot && slotReleased` にした。
   `SMBTransferWindowTests` のテストは、slot を放す述語が待つ持ち主 8 つと slot の解放のそれぞれを外して receipt が閉じないことを見る形に書き直した (変異 2 本で red: receipt の述語から `slotReleased` を外す / slot の述語から `!packetOwned` を外す)
-- [ ] A・B・D・E・F・G (寄せ)、H・I (意味を決める)
+- [x] B: commit「refactor: operation の lifecycle の subtree の数の増減を 1 つの関数に寄せる (issue 295)」。`transitionOperationLifecycle` の中の入れ子の関数 `adjustSubtree` にした (形の検査 `testSourceShapeOperationLifecycleWritesStayInsideTransition` は変えずに通る)。
+  変異で red: 付け替えで古い祖先から lease の数を引く行を外す (`testReparentingFacadeMovesExistingLeaseAndBarrierCounts` が落ちる)
+- [ ] A・D・E・F・G (寄せ)、H・I (意味を決める)

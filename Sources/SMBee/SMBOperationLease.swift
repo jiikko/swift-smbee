@@ -342,6 +342,20 @@ actor SMBOperationLifecycle {
     }
 
     private func transitionOperationLifecycle(_ event: SMBOperationLifecycleEvent) -> SMBOperationLifecycleTransition {
+        /// Adds `delta` to `start` and each of its ancestors, removing a count that reaches 0.
+        func adjustSubtree(_ counts: inout [SMBFacadeOwner: Int], from start: SMBFacadeOwner?, by delta: Int) {
+            var candidate = start
+            while let current = candidate {
+                candidate = facadeParents[current]
+                let updated = counts[current, default: 0] + delta
+                if updated <= 0 {
+                    counts.removeValue(forKey: current)
+                } else {
+                    counts[current] = updated
+                }
+            }
+        }
+
         switch event {
         case .registerFacade(let owner, let parent, let sessionExecutor):
             knownFacades.insert(owner)
@@ -349,37 +363,11 @@ actor SMBOperationLifecycle {
                 let oldParent = facadeParents[owner]
                 let leaseCount = subtreeLeaseCounts[owner, default: 0]
                 let barrierCount = subtreeBarrierCounts[owner, default: 0]
-                var newAncestors: [SMBFacadeOwner] = []
-                var newAncestor: SMBFacadeOwner? = parent
-                while let current = newAncestor {
-                    newAncestors.append(current)
-                    newAncestor = facadeParents[current]
-                }
-                var oldAncestor = oldParent
-                while let current = oldAncestor {
-                    oldAncestor = facadeParents[current]
-                    if leaseCount > 0 {
-                        let updated = subtreeLeaseCounts[current, default: 0] - leaseCount
-                        if updated <= 0 {
-                            subtreeLeaseCounts.removeValue(forKey: current)
-                        } else {
-                            subtreeLeaseCounts[current] = updated
-                        }
-                    }
-                    if barrierCount > 0 {
-                        let updated = subtreeBarrierCounts[current, default: 0] - barrierCount
-                        if updated <= 0 {
-                            subtreeBarrierCounts.removeValue(forKey: current)
-                        } else {
-                            subtreeBarrierCounts[current] = updated
-                        }
-                    }
-                }
+                adjustSubtree(&subtreeLeaseCounts, from: oldParent, by: -leaseCount)
+                adjustSubtree(&subtreeBarrierCounts, from: oldParent, by: -barrierCount)
                 facadeParents[owner] = parent
-                for current in newAncestors {
-                    if leaseCount > 0 { subtreeLeaseCounts[current, default: 0] += leaseCount }
-                    if barrierCount > 0 { subtreeBarrierCounts[current, default: 0] += barrierCount }
-                }
+                adjustSubtree(&subtreeLeaseCounts, from: parent, by: leaseCount)
+                adjustSubtree(&subtreeBarrierCounts, from: parent, by: barrierCount)
                 _ = transitionOperationLifecycle(.resumeReadyBarrierWaiters)
             }
             if let sessionExecutor { facadeExecutors[owner] = sessionExecutor }
@@ -405,24 +393,11 @@ actor SMBOperationLifecycle {
             let id = SMBOperationLeaseID.make(owner: owner)
             let lease = SMBOperationLease(id: id, session: session, tree: tree)
             leases[id] = SMBOperationLeaseRecord(lease: lease)
-            var candidate: SMBFacadeOwner? = owner
-            while let current = candidate {
-                subtreeLeaseCounts[current, default: 0] += 1
-                candidate = facadeParents[current]
-            }
+            adjustSubtree(&subtreeLeaseCounts, from: owner, by: 1)
             return .lease(lease)
         case .release(let id):
             guard let record = leases.removeValue(forKey: id) else { return .noChange }
-            var candidate: SMBFacadeOwner? = record.lease.owner
-            while let current = candidate {
-                candidate = facadeParents[current]
-                let count = subtreeLeaseCounts[current, default: 0]
-                if count <= 1 {
-                    subtreeLeaseCounts.removeValue(forKey: current)
-                } else {
-                    subtreeLeaseCounts[current] = count - 1
-                }
-            }
+            adjustSubtree(&subtreeLeaseCounts, from: record.lease.owner, by: -1)
             _ = transitionOperationLifecycle(.pruneRetiredFacades(record.lease.owner))
             _ = transitionOperationLifecycle(.resumeReadyBarrierWaiters)
             return .noChange
@@ -430,25 +405,12 @@ actor SMBOperationLifecycle {
             let receipt = SMBOperationBarrierReceipt(owner: owner, sequence: nextBarrierSequence, kind: kind)
             nextBarrierSequence &+= 1
             barriers[receipt.sequence] = SMBOperationBarrierRecord(receipt: receipt)
-            var candidate: SMBFacadeOwner? = owner
-            while let current = candidate {
-                subtreeBarrierCounts[current, default: 0] += 1
-                candidate = facadeParents[current]
-            }
+            adjustSubtree(&subtreeBarrierCounts, from: owner, by: 1)
             return .barrier(receipt)
         case .completeBarrier(let receipt):
             guard barriers[receipt.sequence]?.receipt == receipt else { return .noChange }
             barriers.removeValue(forKey: receipt.sequence)
-            var candidate: SMBFacadeOwner? = receipt.owner
-            while let current = candidate {
-                candidate = facadeParents[current]
-                let count = subtreeBarrierCounts[current, default: 0]
-                if count <= 1 {
-                    subtreeBarrierCounts.removeValue(forKey: current)
-                } else {
-                    subtreeBarrierCounts[current] = count - 1
-                }
-            }
+            adjustSubtree(&subtreeBarrierCounts, from: receipt.owner, by: -1)
             _ = transitionOperationLifecycle(.pruneRetiredFacades(receipt.owner))
             _ = transitionOperationLifecycle(.resumeReadyBarrierWaiters)
             return .noChange

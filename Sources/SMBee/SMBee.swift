@@ -14,6 +14,7 @@ import Foundation
 /// argument to choose. Copy with `overwrite: true` refuses a `toPath` that is the same path as `fromPath`, ignoring
 /// letter case; rename does not, whatever `overwrite` says, and the server decides. A directory is written over file by file and keeps the
 /// files that only the destination has, except an `atomic` directory download, which replaces the whole local directory.
+/// When installing a downloaded file, an existing directory at its destination is a conflict even with `overwrite: true`.
 /// Outside `atomic`, a single-file `resume` continues an existing file whatever `overwrite` says, and `skipExisting`
 /// skips an existing item. A directory `resume` enters existing directories and skips the files of the same size; a
 /// file of another size is replaced when `overwrite` is true, even with `skipExisting`, and otherwise skipped with

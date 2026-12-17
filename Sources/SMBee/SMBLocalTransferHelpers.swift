@@ -165,6 +165,12 @@ func smbInstallDownloadedItem(
         guard overwrite else {
             throw SMBCodecError.invalidValue("local destination already exists")
         }
+        // A file download cannot discard a directory tree. Inspect the last component without following symlinks.
+        // A staged directory still uses the same installer for explicit whole-tree replacement.
+        if (try smbLinkStatus(destination)).st_mode & S_IFMT == S_IFDIR,
+           (try smbLinkStatus(downloaded)).st_mode & S_IFMT == S_IFREG {
+            throw SMBCodecError.invalidValue("local destination is a directory")
+        }
         try smbReplaceItem(at: destination, with: downloaded, fileManager: fileManager, cleanup: cleanup)
     } else {
         try fileManager.moveItem(at: downloaded, to: destination)

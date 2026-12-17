@@ -1,7 +1,7 @@
 # 133 refactor: credit window と lease の型が、名前の合わないファイルに同居している
 
 起票日: 2026-12-04
-関連: [131-chore-design-audit-low-findings-and-rejections.md](done/131-chore-design-audit-low-findings-and-rejections.md) (L7), [121-refactor-smbsession-state-collaborators.md](pending/121-refactor-smbsession-state-collaborators.md)
+関連: [131-chore-design-audit-low-findings-and-rejections.md](131-chore-design-audit-low-findings-and-rejections.md) (L7), [121-refactor-smbsession-state-collaborators.md](../pending/121-refactor-smbsession-state-collaborators.md)
 
 ## 概要
 
@@ -64,3 +64,5 @@
 - [x] `SMBUnsentRequestRecord.swift` の名前を中身に合わせる (上の「135 から足したもの」)。2026-12-11 に `SMBRequestRecord.swift` へ改名した (中身は変えていない。
   ファイル名を名指しするコード・設定・テストは `git grep` で 0 件。Linux の全体は 1263 本・0 failures)
 - 2026-12-11: 131 は done (L1〜L9 は決着。L8 の残り (DFS の cache のリセットと注入の口・向き先の allowlist) は利用者の需要が出たときに新しい issue で扱う)。この issue への影響は無い
+- 2026-12-17: 決着して閉じる。`SMBCleanupPreparation.swift` に残るのは tree の identity (`SMBTreeIdentity`・`SMBSessionIncarnationIdentity`) と後片付けの期限 (`SMBCleanupDeadlines` と 2 つの enum) の 146 行で、credit の token と lease は出ていった。
+  identity を別のファイルへ移すのは探すコストだけの変更なので行わない (この issue の「3 問」と同じ理由)。再提起するなら、identity と期限を一緒に変えずに別々に変えた commit が続くことを示す

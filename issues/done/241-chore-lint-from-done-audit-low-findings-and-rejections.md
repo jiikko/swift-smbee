@@ -90,7 +90,7 @@ lint-from-done の監査 (2026-12-05。forge Minimum+。swift-language-expert・
 - 該当: `scripts/check-code-coverage.sh` の `CRITICAL_FILE_FLOORS`。表にあるのは 6 ファイル (SMBClient・SMB2ReadCodecs・SMB2Header・POSIXSocketTransport・SMBCrypto・AESCCM) で、[done/119](119-refactor-split-smbclient-and-test-monoliths.md) で分けた `SMBClientAPI.swift`・`SMBClientSession.swift` に下限は無い (反証レビューが表を読んだ)。
 - これは done/119 が意図して選んだ結果。119 の対応方針は、`SMBClient.swift=65` の下限を保つために、unit のカバレッジが高い `SMBSession` を `SMBClient.swift` に残し、unit では測りにくい入口の層 (E2E で守る) を `SMBClientAPI.swift` へ出した。
 - 監査の 1 体の案「1000 行を超えるファイルに下限か免除を強制する」は、行数を代理の指標にしている、と別の 1 体が指摘した。起票しない。
-- 再提起するなら: done/119 のこの選択を引いたうえで、下限をファイル名で持つこと自体を見直す案 (module 全体の下限をファイルごとの最低値として掛ける・分割の手順に下限の移し先を入れる) を並べ、[133](../133-refactor-credit-window-and-lease-types-live-in-misnamed-files.md) と範囲を突き合わせる。
+- 再提起するなら: done/119 のこの選択を引いたうえで、下限をファイル名で持つこと自体を見直す案 (module 全体の下限をファイルごとの最低値として掛ける・分割の手順に下限の移し先を入れる) を並べ、[133](133-refactor-credit-window-and-lease-types-live-in-misnamed-files.md) と範囲を突き合わせる。
 
 ### 11. `issues/done/` の 45 ファイルが、本文に「状態: open」を持つ
 

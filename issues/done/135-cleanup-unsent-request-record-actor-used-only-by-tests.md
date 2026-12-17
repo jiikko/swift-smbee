@@ -52,4 +52,4 @@ grep は型を解決しないので、消す前に `make lint-analyze` (unused_d
 - `setReservationAcquiredHookForTesting` と `waitForPendingWaiterCount` は `SMBCleanupPreparationTests` などがまだ使うので残した
 - テスト: Linux の全体 (`--skip SMBeeE2ETests`、hang しうる `testCleanupSoftTimeoutKeepsRecordUntilClaimedGrantRefundCompletes` を skip) で 1231 本・0 failures (消す前は 1245 本。差の 14 本が消したテスト)。macOS の build と `make lint` も通った
 - 対応方針 4 の coverage の比較はしていない (代わりに上の変異で取り消しの経路を確かめた)。全体の line coverage の床は、消した行の分だけ数字が動く。CI の coverage の job で見る
-- `Sources/SMBee/SMBUnsentRequestRecord.swift` には、もう `SMBUnsentRequestRecord` が無い (`SMBRequestIdentity`・receipt・`SMBTransferRequestHandle` などが残る)。名前の直しは [133](../133-refactor-credit-window-and-lease-types-live-in-misnamed-files.md) に足した
+- `Sources/SMBee/SMBUnsentRequestRecord.swift` には、もう `SMBUnsentRequestRecord` が無い (`SMBRequestIdentity`・receipt・`SMBTransferRequestHandle` などが残る)。名前の直しは [133](133-refactor-credit-window-and-lease-types-live-in-misnamed-files.md) に足した

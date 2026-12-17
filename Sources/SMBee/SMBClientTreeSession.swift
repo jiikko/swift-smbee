@@ -27,7 +27,7 @@ public actor SMBClientTreeSession {
         self.facadeOwner = facadeOwner
     }
 
-    /// The outcome is dropped here and in `closeIfMatching`: every SMBClientTreeSession comes from `withTree`, which joins
+    /// The outcome is dropped here and in `closeForParentClose`: every SMBClientTreeSession comes from `withTree`, which joins
     /// the same cleanup on each of its exits and reports a failure (`warnTreeCleanupFailure`). Reporting here too would
     /// report it twice.
     public func close() async {
@@ -38,13 +38,11 @@ public actor SMBClientTreeSession {
         _ = await closeReporting(onEvent: onEvent)
     }
 
-    func closeIfMatching(session expectedSession: SMBSession, treeId expectedTreeId: UInt32) async {
-        guard session === expectedSession, treeId == expectedTreeId else { return }
+    func closeForParentClose() async {
         _ = await closeReporting()
     }
 
-    func prepareCloseIntentIfMatching(session expectedSession: SMBSession, treeId expectedTreeId: UInt32) async {
-        guard session === expectedSession, treeId == expectedTreeId else { return }
+    func prepareCloseIntentForParentClose() async {
         isClosed = true
         if cleanupIntent != nil { return }
         cleanupIntent = await session.prepareTreeCleanupIntent(

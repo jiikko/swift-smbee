@@ -31,16 +31,10 @@ public actor SMBClientSession {
         let warningHandler: SMBWarningHandler?
     }
 
-    private struct ScopedTree: Sendable {
-        let session: SMBSession
-        let treeId: UInt32
-        let child: SMBClientTreeSession
-    }
-
     private var liveSession: SMBSession
     private var treeId: UInt32
     private let facadeOwner = SMBFacadeOwnerAllocator.make()
-    private var childTrees: [UUID: ScopedTree] = [:]
+    private var childTrees: [UUID: SMBClientTreeSession] = [:]
     private var treeSetupSessions: [UUID: SMBSession] = [:]
     private let reconnectInfo: ReconnectInfo?
     private var keepAliveTask: Task<Void, Never>?
@@ -330,10 +324,7 @@ public actor SMBClientSession {
             await closingSession.registerFacade(owner: facadeOwner)
             await preparationHook?()
             for child in closingChildren {
-                await child.child.prepareCloseIntentIfMatching(
-                    session: child.session,
-                    treeId: child.treeId
-                )
+                await child.prepareCloseIntentForParentClose()
             }
         }
         closePreparationTask = preparation
@@ -387,7 +378,7 @@ public actor SMBClientSession {
         let children = Array(childTrees.values)
         childTrees.removeAll()
         for child in children {
-            await child.child.closeIfMatching(session: child.session, treeId: child.treeId)
+            await child.closeForParentClose()
         }
         guard cancelledRequestsDrained else { return }
         await closingSession.disconnect(treeId: closingTreeId)
@@ -590,7 +581,7 @@ public actor SMBClientSession {
         let childID = UUID()
         // The child retains the exact wire session and TreeId that TREE_CONNECT returned, so
         // close cannot accidentally apply a stale TreeId to a replacement reconnect session.
-        childTrees[childID] = ScopedTree(session: setupSession, treeId: childTreeId, child: child)
+        childTrees[childID] = child
         finishTreeSetup(setupID)
         func closeChild() async -> SMBOperationCloseOutcome {
             let cleanup = await child.closeReporting(joinEvenInsideLease: true)
@@ -598,7 +589,7 @@ public actor SMBClientSession {
             await setupSession.retireFacade(owner: childOwner)
             return cleanup
         }
-        // The closing session owns the child from here (`closeIfMatching` in `performClose`) and `withTree` returns
+        // The closing session owns the child from here (`closeForParentClose` in `performClose`) and `withTree` returns
         // without waiting for its TREE_DISCONNECT, so its failure is not reported: the session is ending the connection
         // anyway (issue 253).
         guard !isClosed else {

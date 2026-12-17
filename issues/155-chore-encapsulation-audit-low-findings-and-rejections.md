@@ -88,3 +88,7 @@ facade のテストの設計の補足: 「close の後に facade と lease が 0
   - 残り: `SMBOperationContext` (124・128)、`SMBLocalUploadSource` (呼び出しを足すとき。今は resume の比較が同じ handle を先に読むので、init で seek する案は使えない。
     最初の `nextChunk` で seek する形が候補)、prefix read の上限 (125。`prefixRead` へ移すと CREATE の後の検査になり、`withPrefixReadStream` の「要求を送る前に断る」が変わる)、
     `ScopedTree` (132)、`rawValue` (144)
+- 2026-12-17 (ユーザー指示「これらを対応して」): `ScopedTree` を消した。`SMBClientTreeSession` の `session`・`treeId` は `let` で、`ScopedTree` は子を作ったときと同じ値から組み立てていたので、2 つの guard は常に真だった。
+  `childTrees` は子をそのまま持ち、`closeIfMatching`・`prepareCloseIntentIfMatching` は guard の無い `closeForParentClose`・`prepareCloseIntentForParentClose` にした。
+  消す前に guard を常に偽にする変異を当てた: close の guard → `SMBClientCloseReconnectRaceTests.testCloseWaitsForScopedTreeSetupAndOwnsPublishedChild` が赤、prepare の guard → 同じクラスの 3 本 (`testParentCloseWaitsForPrecommitTransferRefusalToRefundAndCompleteReceipt` など) が赤。
+  親の close が子を閉じる経路は今もこれらのテストが守る。Linux の全体は 1338 本・0 failures

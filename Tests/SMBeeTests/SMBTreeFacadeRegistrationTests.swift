@@ -12,7 +12,7 @@ final class SMBTreeFacadeRegistrationTests: SMBeeTestCase {
         let registered = await session.operationLifecycleRecordCountsForTesting().facades
 
         let outcome = await tree.closeReporting()
-        await tree.prepareCloseIntentIfMatching(session: session, treeId: treeId)
+        await tree.prepareCloseIntentForParentClose()
 
         XCTAssertEqual(outcome, .notAttempted("TREE_DISCONNECT could not register cleanup intent"))
         XCTAssertEqual(registered, 1)

@@ -797,6 +797,11 @@ final class SMBTransferM4Tests: SMBeeTestCase {
             try await transport.waitForReadCount(2)
         }
 
+        // A request seen by the transport may still be in the sender. A late send completion
+        // also rearms the timer; this test isolates the rearm caused by the late READ failure.
+        try await bounded("join both READ send owners before cancellation") {
+            await session.waitForActiveSendTasksForTesting()
+        }
         operation.cancel()
         _ = try await bounded("cancel starts the production READ drain timer") {
             await session.waitForReadTransfersStoppedForTesting()
@@ -810,10 +815,14 @@ final class SMBTransferM4Tests: SMBeeTestCase {
             return true
         }
 
+        let beforeFailure = await session.receivedPacketDispatchCountForTesting()
         virtualTime.advance(by: .seconds(1))
         try transport.respond(to: transport.readRequests[0], status: SMB2Status.accessDenied)
         let fixedDeadlineTimerRearmed = try? await bounded("late failure keeps the original D") {
-            while !cleanupSleeper.isSleeping(for: .seconds(4)) {
+            // A cancelled driver can stop again and replace a sleeper between observations.
+            // Check the live count in the wait, not in a separate sample after it returns.
+            while await session.receivedPacketDispatchCountForTesting() == beforeFailure ||
+                cleanupSleeper.activeSleepCount(for: .seconds(4)) != 1 {
                 try Task.checkCancellation()
                 await Task.yield()
             }
@@ -829,29 +838,36 @@ final class SMBTransferM4Tests: SMBeeTestCase {
             return
         }
         XCTAssertEqual(cleanupSleeper.activeSleepCount(for: .seconds(5)), 0)
-        XCTAssertEqual(cleanupSleeper.activeSleepCount(for: .seconds(4)), 1)
+        XCTAssertEqual(transport.closeCount, 0)
 
         virtualTime.advance(by: .seconds(4))
-        cleanupSleeper.fire(for: .seconds(4))
         let closedAtDeadline = try? await bounded("production timer terminalizes exactly at D") {
-            try await transport.waitForCloseCount(1)
+            // Stay at D. A replacement computed at t=1 still requests four seconds, and
+            // one computed at D requests zero. Never fire an extended five-second timer.
+            while transport.closeCount == 0 {
+                try Task.checkCancellation()
+                cleanupSleeper.fire(for: .seconds(4))
+                cleanupSleeper.fire(for: .zero)
+                await Task.yield()
+            }
             return true
         }
         XCTAssertEqual(closedAtDeadline, true, "the real timer callback treats exact D as expired")
         if closedAtDeadline != true { transport.failConnection() }
-        _ = try? await bounded("production timer joins its terminal reader") {
+        try await bounded("production timer joins its terminal reader") {
             try await terminalJoinCompleted.waitForCount(1)
-            return true
         }
-        do {
-            try await bounded("production deadline READ operation returns") { try await operation.value }
+        let result = try await bounded("production deadline READ operation returns") { await operation.result }
+        switch result {
+        case .success:
             XCTFail("READ unexpectedly succeeded after its drain deadline")
-        } catch {
-            // The first stop remains the public cancellation result.
+        case .failure(let error):
+            XCTAssertTrue(error is CancellationError, "the first stop must win, got \(type(of: error))")
         }
         XCTAssertGreaterThanOrEqual(terminalJoinCompleted.currentCount, 1)
         XCTAssertEqual(transport.closeCount, 1)
         let recovered = try await waitForRecovery(session, label: "production READ timer owner recovery")
+        XCTAssertEqual(cleanupSleeper.activeSleepCount, 0)
         XCTAssertEqual(recovered.records, 0)
         XCTAssertEqual(recovered.lifecycle.readTransfers, 0)
         XCTAssertEqual(recovered.lifecycle.readTimers, 0)

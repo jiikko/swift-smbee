@@ -2817,7 +2817,8 @@ enum SMBOneShotRetry {
 
 /// An error a caller's callback threw, on its way through SMBee to the catch that classifies the failure of the operation.
 /// It is the caller's and says nothing about the connection, even when its type is a connection loss, so that catch returns
-/// `underlying` as it is, without a reconnect, a retry or a `oneShotConnectionLost` warning (issues 262, 265). It is the
+/// `underlying` as it is, without a reconnect, a retry or a `oneShotConnectionLost` warning (issues 262, 265; the credential
+/// provider a watch calls to reconnect is marked the same way, 267). It is the
 /// error that is marked, not the call: a real loss that ends the operation after the callback threw (the READ window ranks a
 /// session failure above a callback's error) arrives without the mark and is still reported as a loss.
 struct SMBCallerCallbackError: Error {

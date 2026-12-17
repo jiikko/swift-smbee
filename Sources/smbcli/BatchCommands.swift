@@ -336,7 +336,8 @@ func uploadUnlessNameIsTaken(skipExisting: Bool, _ upload: () async throws -> Vo
 final class RemoteParentDirectoryMaker {
     private let session: SMBClientSession
     private let namesFailedDirectory: Bool
-    private var confirmed: Set<String> = []
+    // A server can keep NFC and NFD siblings distinct even though Swift String equality folds them (issue 273).
+    private var confirmed: Set<[UInt8]> = []
 
     /// `namesFailedDirectory` wraps a failure in `SMBCLIFileFailure` named by the directory, for batches that report which
     /// path failed (issue 222).
@@ -346,13 +347,15 @@ final class RemoteParentDirectoryMaker {
     }
 
     func makeParents(of remotePath: String) async throws {
-        for path in try remoteParentDirectoryPaths(for: remotePath) where !confirmed.contains(path) {
+        for path in try remoteParentDirectoryPaths(for: remotePath) {
+            let spelling = Array(path.utf8)
+            guard !confirmed.contains(spelling) else { continue }
             if namesFailedDirectory {
                 try await withBatchFileContext(path: path) { try await makeOrConfirmDirectory(path) }
             } else {
                 try await makeOrConfirmDirectory(path)
             }
-            confirmed.insert(path)
+            confirmed.insert(spelling)
         }
     }
 

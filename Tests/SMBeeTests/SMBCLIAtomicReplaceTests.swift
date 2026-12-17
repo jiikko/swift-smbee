@@ -177,6 +177,36 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(creates, ["sub", "sub", "sub\\a.txt", "sub\\b.txt", "sub\\deep", "sub\\deep\\c.txt"])
     }
 
+    /// Drive the actual mput parent loop without requiring a local filesystem that can store both spellings (issue 273).
+    func testMPutChecksEachParentSpellingOnceEvenWhenTheServerFoldsNames() async throws {
+        let nfc = "root\\caf\u{E9}"
+        let nfd = "root\\cafe\u{301}"
+        let make = [SMB2Commands.create, SMB2Commands.close]
+        let existing = [Self.createCollision, Self.createDirectory, SMB2Commands.close]
+        for foldsNames in [false, true] {
+            let transport = try scriptedTransport(make + make + (foldsNames ? existing : make))
+            let session = try await SMBClient.connect(
+                host: "server", share: "share", credential: SMBCredential(username: "user", password: "pass"),
+                makeTransport: { transport }
+            )
+            try await awaitWithTimeout(seconds: 10, "mput parent spellings") {
+                try await withBatchSession(session) {
+                    let parents = RemoteParentDirectoryMaker(session: session, namesFailedDirectory: true)
+                    for path in [nfc, nfd] {
+                        try await parents.makeParents(of: path + "\\a.txt")
+                        try await parents.makeParents(of: path + "\\b.txt")
+                    }
+                }
+            }
+            let names = try unframed(transport.outbound)
+                .filter { try SMB2Header.decode($0).command == SMB2Commands.create }
+                .map { Array(try createRequestName($0).utf8) }
+            // If the second MKDIR collided, stat must open that exact spelling once to confirm it is a directory.
+            let expected = foldsNames ? ["root", nfc, nfd, nfd] : ["root", nfc, nfd]
+            XCTAssertEqual(names, expected.map { Array($0.utf8) })
+        }
+    }
+
     func testMPutStopsWhenAParentNameIsAFile() async throws {
         try requireURLCredential()
         let local = try makeLocalDirectory()

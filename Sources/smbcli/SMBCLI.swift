@@ -1106,7 +1106,7 @@ struct Get: AsyncParsableCommand {
         let overwrite = try replacesExisting
         let (endpoint, credential) = try makeEndpointAndCredential(url: source, auth: auth)
         if recursive {
-            let verifier = RecursiveTransferVerifier()
+            let verifier = RecursiveTransferVerifier(mode: verify)
             let localDirectory = URL(fileURLWithPath: destination).standardizedFileURL
             let progressWriter = progress ? TransferProgressWriter() : nil
             defer { progressWriter?.finish() }
@@ -1130,7 +1130,7 @@ struct Get: AsyncParsableCommand {
                     perFileTimeout: transport.perFileDuration,
                     onAction: { action in
                         writeRecursiveAction(action, json: json, dryRun: dryRun)
-                        verifier.record(action)
+                        verifier?.record(action)
                         tally.record(action)
                     },
                     onProgress: { progress in
@@ -1139,7 +1139,7 @@ struct Get: AsyncParsableCommand {
                 )
             }
             progressWriter?.finish()
-            if verify != .none {
+            if let verifier {
                 try await verifyRecursiveDownloads(
                     mode: verify,
                     continueOnError: continueOnError,
@@ -1316,7 +1316,7 @@ struct Put: AsyncParsableCommand {
         let overwrite = try replacesExisting
         let (endpoint, credential) = try makeEndpointAndCredential(url: destination, auth: auth)
         if recursive {
-            let verifier = RecursiveTransferVerifier()
+            let verifier = RecursiveTransferVerifier(mode: verify)
             let localDirectory = URL(fileURLWithPath: source).standardizedFileURL
             let progressWriter = progress ? TransferProgressWriter() : nil
             defer { progressWriter?.finish() }
@@ -1340,7 +1340,7 @@ struct Put: AsyncParsableCommand {
                     perFileTimeout: transport.perFileDuration,
                     onAction: { action in
                         writeRecursiveAction(action, json: json, dryRun: dryRun)
-                        verifier.record(action)
+                        verifier?.record(action)
                         tally.record(action)
                     },
                     onProgress: { progress in
@@ -1349,7 +1349,7 @@ struct Put: AsyncParsableCommand {
                 )
             }
             progressWriter?.finish()
-            if verify != .none {
+            if let verifier {
                 try await verifyRecursiveUploads(
                     mode: verify,
                     continueOnError: continueOnError,
@@ -1545,7 +1545,7 @@ struct Copy: AsyncParsableCommand {
         let (from, to) = try sameShareEndpoints(source: source, destination: destination, commandName: "cp")
         let credential = try makeCredential(username: from.username, password: from.password, auth: auth)
         if recursive {
-            let verifier = RecursiveTransferVerifier()
+            let verifier = RecursiveTransferVerifier(mode: verify)
             let tally = RecursiveActionTally(counting: .copy)
             try await transport.withOperationDeadline {
                 try await SMBee.copyDirectory(
@@ -1565,11 +1565,11 @@ struct Copy: AsyncParsableCommand {
                     perFileTimeout: transport.perFileDuration
                 ) { action in
                     writeRecursiveAction(action, json: json, dryRun: dryRun)
-                    verifier.record(action)
+                    verifier?.record(action)
                     tally.record(action)
                 }
             }
-            if verify != .none {
+            if let verifier {
                 try await verifyRecursiveCopies(mode: verify, continueOnError: continueOnError, actions: verifier.actions, source: from, destination: to, credential: credential, transport: transport)
             }
             tally.writeSummary(command: "cp", verb: "copied", dryRun: dryRun, json: json)
@@ -1921,9 +1921,14 @@ private func localFileSize(_ url: URL) throws -> UInt64 {
     return size
 }
 
-private final class RecursiveTransferVerifier: @unchecked Sendable {
+final class RecursiveTransferVerifier: @unchecked Sendable {
     private let lock = NSLock()
     private var storage: [SMBRecursiveAction] = []
+
+    // Without a verification pass, retaining every file's paths until the traversal ends serves no purpose.
+    init?(mode: TransferVerifyMode) {
+        guard mode != .none else { return nil }
+    }
 
     var actions: [SMBRecursiveAction] {
         lock.lock()

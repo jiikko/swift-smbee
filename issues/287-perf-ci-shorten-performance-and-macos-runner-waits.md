@@ -108,6 +108,23 @@ runner を得られず 1 時間 12〜18 分後に取り消された (「not acqu
 - [234](done/234-ci-performance-reference-build-ignores-restored-cache.md): 前の master の build にキャッシュを写す (この issue が `--skip-build` に進める)
 - `docs/agent-performance-verification.md`: 20 ペアの規則 (変えていない)
 
+## push の後の 1 回目の run (2026-12-17、commit e7305ed、Performance run 50069613900・job 154361924559)
+
+- job `resource-performance` 21.1 分 (成功)。前の run は 17.7 分 (69d6417a) と 28.1 分 (83016794)。runner の速さが run ごとに違うので、
+  job の所要どうしは比べず、計測 1 回あたりの起動の費用で比べる
+- 計測 1 回あたりの起動の費用 = pair 2〜20 の 1 pair の間隔 ÷ 2 − `Executed 13 tests` の所要の中央値 (各 run の 40 回):
+
+  | run | pair の間隔 | テストの中央値 | 起動の費用 / 回 |
+  |---|---:|---:|---:|
+  | 69d6417a (前) | 37.7 秒 | 11.6 秒 | 7.2 秒 |
+  | 83016794 (前) | 48.5 秒 | 14.8 秒 | 9.5 秒 |
+  | e7305ed (後) | 37.0 秒 | 14.7 秒 | **3.8 秒** |
+
+  1 回あたり 3.4〜5.7 秒、40 回で 2.3〜3.8 分縮んだ。テストの所要が同じくらいの 83016794 と比べると、pair の間隔は 48.5 → 37.0 秒
+- 計測の image は job の中で 1 回だけ作った (pair 1 の最初の `debconf` の行の 1 回だけ)
+- 前の master の build は、見込みどおりこの run では飛ばしていない: `PERF_REFERENCE_BUILD_SEED seeded=true prebuilt=false … build_inputs=none->2783370991`
+  (キャッシュの印が commit だけの古い形)。build は今の commit 222 秒・前の master 225 秒。飛ばす効果は、この run が書いた印を読む次の run で見る
+
 ## 番号の桁 (2026-12-17)
 
 - 採番の道具が 4 桁の `0287` を出し、repo の検査 `bin/ci/test-issue-conventions` (3 桁だけを通す。`issues/README.md` も 3 桁) が Issues の workflow で落ちた。

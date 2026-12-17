@@ -9505,7 +9505,10 @@ extension SMBSession {
                         continue
                     }
                     if balance == 0 {
-                        if state.window.committedSlotCount == 0 {
+                        // The final WRITE can retire and replenish the window while the balance read
+                        // is suspended. Do not combine the old zero with the new empty slot set:
+                        // the changed revision makes the next iteration recheck instead of waiting.
+                        if state.window.committedSlotCount == 0, state.creditRevision == revisionBeforeBalance {
                             supplierLength = min(candidateLength, SMB2Credit.unitSize)
                         } else {
                             _ = transitionTransferRequest(handle.identifier, .revokePreparing(slotIndex: slotIndex, at: nil))

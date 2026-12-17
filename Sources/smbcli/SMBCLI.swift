@@ -140,7 +140,7 @@ private func cliErrorLines(_ error: Error) -> [String] {
         return ["recursive operation incomplete"] + lines
     }
     guard SMBCLI.exitCode(for: error) == .validationFailure else {
-        return [(error as? LocalizedError)?.errorDescription ?? String(describing: error)]
+        return [smbReadableDescription(of: error)]
     }
     return [SMBCLI.message(for: error)]
 }

@@ -3,6 +3,16 @@ import XCTest
 @testable import SMBee
 
 final class SMBNegotiateCodecTests: SMBeeTestCase, SMBeeTestHelpers {
+    /// `smbcli probe` reports what a connect would get only while both offer the same security mode and capabilities.
+    func testProbeNegotiateRequestOffersWhatAConnectOffers() throws {
+        let guid = UUID()
+        let connectOffer = try SMBNegotiateRequestSnapshot.clientOffer(clientGuid: guid, dialects: SMBNegotiateCodec.probeDialects)
+        let probe = try SMBNegotiateCodec.encodeRequest(clientGuid: guid, salt: SMBNegotiateCodec.makePreauthSalt())
+
+        XCTAssertEqual(readUInt16LE(probe, at: 68), connectOffer.securityMode)
+        XCTAssertEqual(readUInt32LE(probe, at: 72), connectOffer.capabilities)
+    }
+
     func testNegotiateDecodeReportsServerCapabilitiesAndEncryptionSupport() throws {
         let plain = try SMBNegotiateCodec.decodeResponse(SMBTestWire.negotiateResponse(messageId: 0, capabilities: 0x0000_0007))
         XCTAssertEqual(plain.capabilities, 0x0000_0007)

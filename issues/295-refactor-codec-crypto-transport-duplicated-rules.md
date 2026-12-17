@@ -63,4 +63,6 @@
 - [x] G: commit「refactor: POSIX の reader / writer の差し替え口も errno を結果と一緒に返す (issue 295)」。`POSIXSocketWriter` / `POSIXSocketReader` が `POSIXSocketCallResult<Int>` を返し、
   send / recv の EINTR の判定と `socketError` の errno は結果から読む。テストの fake は errno を結果で返し、`setPOSIXErrno` を消した。
   変異で red: send の EINTR の判定を大域の errno に戻す (`testPOSIXSocketTransportRetriesInterruptedWriter` ほか 1 本が落ちる)
-- [ ] A・D・E・F (寄せ)、H・I (意味を決める)
+- [x] E: commit「refactor: NEGOTIATE の request の申告を connect と probe で 1 つの工場に寄せる (issue 295)」。`SMBNegotiateRequestSnapshot.clientOffer(clientGuid:dialects:)` を足し、
+  connect と公開の `encodeRequest(clientGuid:…)` の両方が使う。テスト `testProbeNegotiateRequestOffersWhatAConnectOffers` (変異で red: probe の能力だけを 0 にする)
+- [ ] A・D・F (寄せ)、H・I (意味を決める)

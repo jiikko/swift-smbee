@@ -661,10 +661,8 @@ actor SMBSession {
             transport.close()
             throw SMBTransportError.connectionClosed
         }
-        let requestSnapshot = try SMBNegotiateRequestSnapshot(
-            clientGuid: UUID().smbWireBytes,
-            capabilities: SMBNegotiateConstants.globalCapEncryption,
-            securityMode: SMBNegotiateConstants.signingEnabled,
+        let requestSnapshot = try SMBNegotiateRequestSnapshot.clientOffer(
+            clientGuid: UUID(),
             dialects: SMBNegotiateCodec.authenticatedDialects.filter {
                 SMBDialect(wireValue: $0).map { $0 >= securityPolicy.minimumDialect } ?? false
             }

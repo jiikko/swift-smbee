@@ -61,6 +61,16 @@ struct SMBNegotiateRequestSnapshot: Equatable, Sendable {
         self.securityMode = securityMode
         self.dialects = dialects
     }
+
+    /// What this client offers. Both the connect and `smbcli probe` send it, so a probe reports what a connect would get.
+    static func clientOffer(clientGuid: UUID, dialects: [UInt16]) throws -> SMBNegotiateRequestSnapshot {
+        try SMBNegotiateRequestSnapshot(
+            clientGuid: clientGuid.smbWireBytes,
+            capabilities: SMBNegotiateConstants.globalCapEncryption,
+            securityMode: SMBNegotiateConstants.signingEnabled,
+            dialects: dialects
+        )
+    }
 }
 
 public enum SMBNegotiateConstants {
@@ -173,12 +183,7 @@ public enum SMBNegotiateCodec {
         salt: [UInt8],
         offeredDialects: [UInt16] = probeDialects
     ) throws -> [UInt8] {
-        let snapshot = try SMBNegotiateRequestSnapshot(
-            clientGuid: clientGuid.smbWireBytes,
-            capabilities: SMBNegotiateConstants.globalCapEncryption,
-            securityMode: SMBNegotiateConstants.signingEnabled,
-            dialects: offeredDialects
-        )
+        let snapshot = try SMBNegotiateRequestSnapshot.clientOffer(clientGuid: clientGuid, dialects: offeredDialects)
         return try encodeRequest(snapshot: snapshot, messageId: messageId, salt: salt)
     }
 

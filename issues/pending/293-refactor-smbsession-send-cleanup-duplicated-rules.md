@@ -2,6 +2,9 @@
 
 起票日: 2026-12-17
 
+> 保留 (2026-12-18): A・E・F・G・H・I は済んだ。残りの B・C・D は送信の経路の record とタイマーの持ち主に触るので、121 (pending) の候補 3
+> (「送信の経路・pendingResponses・transfer の engine に機能を足すとき」) に着手するときに一緒に再開する。
+
 ## 概要
 
 288 の監査 (設計系) で、`Sources/SMBee/SMBClient.swift` の `actor SMBSession` に、同じ規則を何か所にも写した箇所が見つかった。

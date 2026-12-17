@@ -4875,21 +4875,7 @@ actor SMBSession {
         pendingResponses[messageId] = pending
         if let frame = pending.acceptedFinalFrame,
            let status = pending.acceptedFinalStatus {
-            let deferReadPayloadDecode: Bool
-            if case .transfer(let ticket) = pending.completionTarget,
-               readTransfers[ticket.transferIdentifier] != nil {
-                deferReadPayloadDecode = true
-            } else {
-                deferReadPayloadDecode = false
-            }
-            finishAcceptedFinal(
-                messageId: messageId,
-                frame: frame,
-                status: status,
-                deferReadPayloadDecode: deferReadPayloadDecode,
-                prevalidatedReadPayloadLength: pending.earlyReadPayloadLength,
-                prevalidatedWriteResult: pending.earlyWriteResult
-            )
+            finishAcceptedFinal(of: pending, messageId: messageId, frame: frame, status: status)
             if !hasReaderEligibleResponseOutstanding {
                 makeReaderDormantIfIdle(generation: pending.generation)
             }
@@ -6882,25 +6868,15 @@ actor SMBSession {
                     )
                     return
                 }
-                pending.asyncId = asyncId
-                pending.pendingCount = pendingCount
-                pending.finalSeen = true
-                pending.acceptedFinalFrame = frame
-                pending.acceptedFinalStatus = status
-                if sendPhase == .sending {
-                    pending.earlyReadPayloadLength = stopReadTransferForEarlyFinal(
-                        pending.completionTarget,
-                        frame: frame,
-                        status: status,
-                        at: acceptedAt
-                    )
-                    pending.earlyWriteResult = stopWriteTransferForEarlyFinal(
-                        pending.completionTarget,
-                        frame: frame,
-                        status: status,
-                        at: acceptedAt
-                    )
-                }
+                recordAcceptedFinal(
+                    &pending,
+                    asyncId: asyncId,
+                    pendingCount: pendingCount,
+                    frame: frame,
+                    status: status,
+                    sendPhase: sendPhase,
+                    at: acceptedAt
+                )
                 if case .transfer = pending.completionTarget {
                     // Transfer wire state is projected through transitionTransferRequest above.
                 } else {
@@ -6934,25 +6910,15 @@ actor SMBSession {
             }
             guard var pending = pendingResponses[effect.messageId],
                   pending.requestIdentity == identity else { return }
-            pending.asyncId = asyncId
-            pending.pendingCount = pendingCount
-            pending.finalSeen = true
-            pending.acceptedFinalFrame = frame
-            pending.acceptedFinalStatus = status
-            if sendPhase == .sending {
-                pending.earlyReadPayloadLength = stopReadTransferForEarlyFinal(
-                    pending.completionTarget,
-                    frame: frame,
-                    status: status,
-                    at: acceptedAt
-                )
-                pending.earlyWriteResult = stopWriteTransferForEarlyFinal(
-                    pending.completionTarget,
-                    frame: frame,
-                    status: status,
-                    at: acceptedAt
-                )
-            }
+            recordAcceptedFinal(
+                &pending,
+                asyncId: asyncId,
+                pendingCount: pendingCount,
+                frame: frame,
+                status: status,
+                sendPhase: sendPhase,
+                at: acceptedAt
+            )
             pendingResponses[effect.messageId] = pending
         }
     }
@@ -7083,6 +7049,36 @@ actor SMBSession {
         cleanupSoftDeadlineAppliedHookForTesting?()
     }
 
+    /// A final that arrives while the request is still being sent also stops the transfer it belongs to.
+    private func recordAcceptedFinal(
+        _ pending: inout SMBPendingResponse,
+        asyncId: UInt64?,
+        pendingCount: Int,
+        frame: SMBReceivedFrame,
+        status: UInt32,
+        sendPhase: SMBPendingResponseSendPhase,
+        at acceptedAt: ContinuousClock.Instant
+    ) {
+        pending.asyncId = asyncId
+        pending.pendingCount = pendingCount
+        pending.finalSeen = true
+        pending.acceptedFinalFrame = frame
+        pending.acceptedFinalStatus = status
+        guard sendPhase == .sending else { return }
+        pending.earlyReadPayloadLength = stopReadTransferForEarlyFinal(
+            pending.completionTarget,
+            frame: frame,
+            status: status,
+            at: acceptedAt
+        )
+        pending.earlyWriteResult = stopWriteTransferForEarlyFinal(
+            pending.completionTarget,
+            frame: frame,
+            status: status,
+            at: acceptedAt
+        )
+    }
+
     private func stopReadTransferForEarlyFinal(
         _ target: SMBPendingResponseCompletionTarget,
         frame: SMBReceivedFrame,
@@ -7156,6 +7152,30 @@ actor SMBSession {
                 failTransferRequest(ticket, error: error)
             }
         }
+    }
+
+    /// A READ of a live read transfer leaves its payload for the transfer's driver to decode.
+    private func finishAcceptedFinal(
+        of pending: SMBPendingResponse,
+        messageId: UInt64,
+        frame: SMBReceivedFrame,
+        status: UInt32
+    ) {
+        let deferReadPayloadDecode: Bool
+        if case .transfer(let ticket) = pending.completionTarget,
+           readTransfers[ticket.transferIdentifier] != nil {
+            deferReadPayloadDecode = true
+        } else {
+            deferReadPayloadDecode = false
+        }
+        finishAcceptedFinal(
+            messageId: messageId,
+            frame: frame,
+            status: status,
+            deferReadPayloadDecode: deferReadPayloadDecode,
+            prevalidatedReadPayloadLength: pending.earlyReadPayloadLength,
+            prevalidatedWriteResult: pending.earlyWriteResult
+        )
     }
 
     private func finishAcceptedFinal(
@@ -7422,19 +7442,7 @@ actor SMBSession {
                 )
                 return nil
             }
-            let deferReadPayloadDecode: Bool
-            if case .transfer(let ticket) = pending.completionTarget,
-               readTransfers[ticket.transferIdentifier] != nil {
-                deferReadPayloadDecode = true
-            } else { deferReadPayloadDecode = false }
-            finishAcceptedFinal(
-                messageId: messageId,
-                frame: frame,
-                status: status,
-                deferReadPayloadDecode: deferReadPayloadDecode,
-                prevalidatedReadPayloadLength: pending.earlyReadPayloadLength,
-                prevalidatedWriteResult: pending.earlyWriteResult
-            )
+            finishAcceptedFinal(of: pending, messageId: messageId, frame: frame, status: status)
             return nil
         }
         if pending.cleanupFileId != nil || pending.cleanupTreeIdentity != nil {

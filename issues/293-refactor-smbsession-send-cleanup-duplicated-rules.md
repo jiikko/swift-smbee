@@ -54,7 +54,10 @@
   回帰テストを足すかは未決 (lease の close がその request の barrier を待つ形で組むことになる)
 - [x] G の一部 (`runSenderLoop`): commit「refactor: sender loop が MessageId を取る前に返す request の片付けを 1 つの関数に寄せる (issue 293)」。
   停止した転送の 3 回と、commit の前の失敗の catch の 1 回 (計 4 か所) を `returnSelectedRequestBeforeCommit(_:)` に寄せた
-- [ ] A・B・C・D・E・I、G の残り (`applyResponseEffect` の accepted final の保存 2 回・`deferReadPayloadDecode` の式)
+- [x] G の残り: 「refactor: accepted final の保存と deferReadPayloadDecode の式を 1 か所に寄せる (issue 293)」。
+  `recordAcceptedFinal(_:asyncId:pendingCount:frame:status:sendPhase:at:)` と `finishAcceptedFinal(of:messageId:frame:status:)`。
+  変異で red: 式を常に false にする (1 本)、送信中の早い final の停止を外す (5 本)
+- [ ] A・B・C・D・E・I
 
 ## 288 の中で直したもの
 

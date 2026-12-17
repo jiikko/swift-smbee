@@ -606,7 +606,7 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
             } while count < 0 && errnoValue == EINTR
             guard count > 0 else {
                 if count == 0 { throw SMBTransportError.connectionClosed }
-                throw socketError(operation: "recv", descriptor: descriptor, errnoValue: errnoValue)
+                throw socketError(operation: "recv", errnoValue: errnoValue)
             }
             guard count <= maxLength else {
                 throw SMBTransportError.socketFailure("recv returned invalid byte count")
@@ -828,14 +828,14 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
                         let descriptor = try sendBlocking(segments, beforeWriterCall: operation.beginWriterCall)
                         if isSocketOpen(descriptor), let continuation = operation.completeSuccessfully() {
                             continuation.resume()
-                        } else if let continuation = operation.complete(with: SMBTransportError.connectionClosed) {
+                        } else if let continuation = operation.completeWithFailure() {
                             if operation.didCallWriter {
                                 poison()
                             }
                             continuation.resume(throwing: SMBTransportError.connectionClosed)
                         }
                     } catch {
-                        if let continuation = operation.complete(with: error) {
+                        if let continuation = operation.completeWithFailure() {
                             if operation.didCallWriter {
                                 // A writer call that errors before writing any bytes still
                                 // poisons conservatively: its write boundary is not observable,
@@ -1081,7 +1081,6 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
 
     private func socketError(
         operation: String,
-        descriptor: Int32? = nil,
         errnoValue: Int32? = nil
     ) -> Error {
         let errnoValue = errnoValue ?? DarwinOrGlibc.errnoValue
@@ -1094,7 +1093,6 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
         if errnoValue == EBADF {
             return SMBTransportError.connectionClosed
         }
-        _ = descriptor
         return SMBTransportError.socketFailure("\(operation) failed: errno \(errnoValue)")
     }
 
@@ -1206,8 +1204,7 @@ private final class POSIXSendOperation: @unchecked Sendable {
         return continuation
     }
 
-    func complete(with error: Error) -> CheckedContinuation<Void, Error>? {
-        _ = error
+    func completeWithFailure() -> CheckedContinuation<Void, Error>? {
         lock.lock()
         defer { lock.unlock() }
         guard case .active = state else { return nil }

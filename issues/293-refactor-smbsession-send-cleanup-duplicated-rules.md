@@ -48,7 +48,11 @@
   `?`/`return` で受ける) は残した。header の decode・generation のガード・cancellation handler の揃え方は G の残りと一緒に見る
 - [x] H: commit「refactor: cleanup の hard grace を 1 つの定数にし、wireDrainGrace に連動させない理由を書く (issue 293)」。`SMBCleanupDeadlines.hardGrace` (60 秒) に寄せ、
   `hardGrace:` の引数と production の 3 か所の `Self.defaultWireDrainGrace` を消した。連動させない理由 (公開の「最大 60 秒」の約束) を定数の doc に書いた
-- [ ] A・B・C・D・E・G・I
+- [x] G の一部 (`reserveVariableCredit` と `reserveTransferCredit` の片付け): commit「refactor: credit の待ちを捨てるときの片付けを 1 つの関数に寄せる (issue 293)」。
+  3 行の写し 7 か所を `settleAbandonedCreditPreparation(for:)` に寄せた。**この片付けの barrier の解決 (`completeOperationBarrierIfWireWorkIsComplete` と
+  `completeReadyOperationBarriers`) を helper から外しても unit は全部緑だった** (1385 件 失敗 0)。credit の待ちを途中で捨てた request の barrier を、どのテストも見ていない。
+  回帰テストを足すかは未決 (lease の close がその request の barrier を待つ形で組むことになる)
+- [ ] A・B・C・D・E・I、G の残り (`runSenderLoop` の停止した転送の 3 回・`applyResponseEffect` の accepted final の保存 2 回・`deferReadPayloadDecode` の式)
 
 ## 288 の中で直したもの
 

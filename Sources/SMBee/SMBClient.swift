@@ -7907,30 +7907,15 @@ actor SMBSession {
                 )
             } catch {
                 if cancellationToken.isCancelled || retirementLedger.treeLifecycle[treeIdentity] != nil {
-                    treeCreditPreparations.removeValue(forKey: requestIdentity)
-                    completeOperationBarrierIfWireWorkIsComplete(
-                        for: requestIdentity,
-                        progress: .precommitRetirementSettled
-                    )
-                    await completeReadyOperationBarriers()
+                    await settleAbandonedCreditPreparation(for: requestIdentity)
                     throw SMBError.treeUnavailable(treeId: treeIdentity.treeId, operation: operation)
                 }
-                treeCreditPreparations.removeValue(forKey: requestIdentity)
-                completeOperationBarrierIfWireWorkIsComplete(
-                    for: requestIdentity,
-                    progress: .precommitRetirementSettled
-                )
-                await completeReadyOperationBarriers()
+                await settleAbandonedCreditPreparation(for: requestIdentity)
                 throw error
             }
             if retirementLedger.treeLifecycle[treeIdentity] != nil {
                 await refundCredit(charge: charge)
-                treeCreditPreparations.removeValue(forKey: requestIdentity)
-                completeOperationBarrierIfWireWorkIsComplete(
-                    for: requestIdentity,
-                    progress: .precommitRetirementSettled
-                )
-                await completeReadyOperationBarriers()
+                await settleAbandonedCreditPreparation(for: requestIdentity)
                 throw SMBError.treeUnavailable(treeId: treeIdentity.treeId, operation: operation)
             }
             treeCreditPreparations.removeValue(forKey: requestIdentity)
@@ -7954,6 +7939,16 @@ actor SMBSession {
             treeIdentity: treeIdentity,
             requestIdentity: requestIdentity
         )
+    }
+
+    /// A credit wait that ends without handing its credit to a request still holds the request's operation barrier open.
+    private func settleAbandonedCreditPreparation(for requestIdentity: SMBRequestIdentity) async {
+        treeCreditPreparations.removeValue(forKey: requestIdentity)
+        completeOperationBarrierIfWireWorkIsComplete(
+            for: requestIdentity,
+            progress: .precommitRetirementSettled
+        )
+        await completeReadyOperationBarriers()
     }
 
     private func refundUnclaimedCredit(_ reservation: SMBPreReservedCredit) async {
@@ -8059,43 +8054,23 @@ actor SMBSession {
                 if let hook = transferCreditRetirementHookForTesting {
                     await hook(requestIdentity)
                 }
-                treeCreditPreparations.removeValue(forKey: requestIdentity)
-                completeOperationBarrierIfWireWorkIsComplete(
-                    for: requestIdentity,
-                    progress: .precommitRetirementSettled
-                )
-                await completeReadyOperationBarriers()
+                await settleAbandonedCreditPreparation(for: requestIdentity)
                 if let refusal = activePostAuthRequestRecords[requestIdentity]?.transferOwner?.admissionRefusal {
                     throw refusal.callerError
                 }
                 throw SMBError.treeUnavailable(treeId: treeId, operation: operation)
             }
-            treeCreditPreparations.removeValue(forKey: requestIdentity)
-            completeOperationBarrierIfWireWorkIsComplete(
-                for: requestIdentity,
-                progress: .precommitRetirementSettled
-            )
-            await completeReadyOperationBarriers()
+            await settleAbandonedCreditPreparation(for: requestIdentity)
             throw error
         }
         if let refusal = activePostAuthRequestRecords[requestIdentity]?.transferOwner?.admissionRefusal {
             if reservation.charge > 0 { await refundCredit(charge: reservation.charge) }
-            treeCreditPreparations.removeValue(forKey: requestIdentity)
-            completeOperationBarrierIfWireWorkIsComplete(
-                for: requestIdentity,
-                progress: .precommitRetirementSettled
-            )
-            await completeReadyOperationBarriers()
+            await settleAbandonedCreditPreparation(for: requestIdentity)
             throw refusal.callerError
         }
         if retirementLedger.treeLifecycle[treeIdentity] != nil {
             if reservation.charge > 0 { await refundCredit(charge: reservation.charge) }
-            treeCreditPreparations.removeValue(forKey: requestIdentity)
-            completeOperationBarrierIfWireWorkIsComplete(
-                for: requestIdentity,
-                progress: .precommitRetirementSettled
-            )
-            await completeReadyOperationBarriers()
+            await settleAbandonedCreditPreparation(for: requestIdentity)
             throw SMBError.treeUnavailable(treeId: treeId, operation: operation)
         }
         treeCreditPreparations.removeValue(forKey: requestIdentity)

@@ -40,4 +40,4 @@
   smb311-signing-required: 99 件・skip 33、どちらも失敗 0) が通った。この Mac では `make smoke` が動かないので、この 2 つで代えた
   (smoke の印は書かない)
 - PR の CI のうち macOS の job の一部は runner が付かずに取り消された (issue 278)。`bin/ci/verify-agent-push` は 278 を積んだ後の最終の tip で回す
-- レビューの P3 (範囲の外・未確認): `Sources/SMBee/SMBDfsResolver.swift` の `visited` も String の集合で、NFC と NFD の綴りを同じとみなす。DFS の参照の綴りが正規化だけ違う形は起きにくいと見て、ここでは直さない
+- レビューの P3 (範囲の外・未確認): `Sources/SMBee/SMBDfsResolver.swift` の `visited` も String の集合で、NFC と NFD の綴りを同じとみなす。DFS の参照の綴りが正規化だけ違う形は起きにくいと見て、ここでは直さない。この判断と再評価の条件は `SMBDfsResolver.resolve` の `visited` の直前のコメントに残した

@@ -42,6 +42,10 @@ struct SMBDfsResolver: Sendable {
             throw SMBCodecError.invalidValue("DFS maxHops must be greater than zero")
         }
         var hop = SMBDfsHop(server: host, path: path)
+        // Swift's String equality treats NFC and NFD spellings as the same key, so two hops whose paths differ only in
+        // Unicode normalization read as a loop. smbcli mput compares raw bytes for the same reason (issue 273). Kept as
+        // String here: a referral that names the same target in another normalization is not expected. Revisit if a
+        // server returns such a referral and this reports a false "DFS referral loop detected".
         var visited = Set<String>()
 
         for hopCount in 0..<maxHops {

@@ -70,7 +70,7 @@
   - 未確認の前提: catch の時点で `retirementLedger.treeLifecycle[tree]` が残っていること (TREE_DISCONNECT の回収が request の退役の barrier を待つかは辿っていない)。
 - [x] A・E: commit「refactor: FileId の未解決の CLOSE の問い合わせと tree の台帳の組の遷移を 1 か所に寄せる (issue 293 A・E)」。
   - A: 台帳の問い合わせを `hasUnresolvedClose(_:)`、断りの error を `SMBSession.fileIdUnresolvedAfterClose` に寄せた (admission の 2 か所・`beginCleanupAttempt`・`beginFileCleanupIntent`)。
-    `validateFileIdAdmission` の bytes を受ける overload を消し、唯一の呼び出し元 (`signedWireTransaction` の系) が key を作ってから key の overload を呼ぶ。
+    `validateFileIdAdmission` の bytes を受ける overload を消し、唯一の呼び出し元 `demuxedWireTransaction` が key を作ってから key の overload を呼ぶ。
     内部の不変条件の文 ("cleanup CLOSE has no Tree identity" ほか) は、どちらが先に出るかの順が変わりうるが、どのテストも見ておらず利用者には届かない。
     変異で red を確認: `hasUnresolvedClose` を常に false (6 件 red)。
   - E: `SMBResourceRetirementLedger` に `beginTreeCleanup`・`retireTreeCleanupUnsentForDeadline`・`resolveTreeCleanup` を足し、組の 8 か所 (begin 1・期限で退役 5・最後の応答 2) が使う。遷移の順は前と同じ。
@@ -89,4 +89,4 @@
 ## 関連
 
 - 121 (pending): 候補 3 `SMBWireRequestTable`・transfer の engine。同じ監査の「タイマーの状態の持ち主が 2〜3 ある」と「read / write の transfer engine の 19 組の写し」はそちらに書き足した
-- 153 (waiting): treeId から tree の identity を引き直す件。今の木で引き直しているのは `validateTransferFileAdmission` で、`validateFileIdAdmission` の 2 つの overload は identity を引数で受ける (153 が `cleanupFileId` を消したと記録している)。A を寄せるときは 153 の進み具合と合わせる
+- 153 (waiting): treeId から tree の identity を引き直す件。今の木で引き直しているのは `validateTransferFileAdmission` で、`validateFileIdAdmission` は identity を引数で受ける (153 が `cleanupFileId` を消したと記録している)。A で bytes を受ける overload は消した (2026-12-18)

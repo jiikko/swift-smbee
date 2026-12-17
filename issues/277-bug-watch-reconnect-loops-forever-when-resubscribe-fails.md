@@ -6,7 +6,7 @@
 
 `SMBClientSession.withChangeNotifications(autoReconnect: true)` は、再接続 (`reconnect(expectedGeneration:)`) が通った時点で
 `reconnectAttempts` を 0 に戻し、`onChange(.overflow)` を呼んでから、ループの頭で再購読 (`watchChanges`。CREATE と CHANGE_NOTIFY) する。
-再接続の後の待ち (`reconnectBackoff`。2 秒から倍にして最大 30 秒) は、再接続そのものが失敗したときにしか入らない。
+再接続の後の待ち (`SMBWatchReconnectPolicy.backoff`。2 秒から倍にして最大 30 秒) は、再接続そのものが失敗したときにしか入らない。
 
 このため、再接続 (NEGOTIATE・SESSION_SETUP・TREE_CONNECT) は受けるが、再購読の CREATE か CHANGE_NOTIFY で接続を落とす
 (または接続を保ったまま再接続できる種類の status を返す。下の詳細) サーバに対しては、
@@ -19,7 +19,7 @@ PR #15 (issue 275) のレビューで見つかった (2026-12-17)。275 はこ�
 
 - 該当: `Sources/SMBee/SMBClientSession.swift` の `withChangeNotifications(path:filter:watchTree:autoReconnect:maxReconnectAttempts:onChange:)`。
   `reconnectAttempts = 0` が再接続の成功の直後にあり、再購読の成功を待たない
-- 再購読の失敗が `SMBClientSession.isReconnectable` で偽になる error (ACCESS_DENIED は `.authentication`) なら throw するので、この形にはならない。
+- 再購読の失敗が `SMBWatchReconnectPolicy.isSubscriptionFailureReconnectable` で偽になる error (ACCESS_DENIED は `.authentication`) なら throw するので、この形にはならない。
   繰り返すのは、再購読の段の失敗が再接続できる種類のとき: 接続断・transport の失敗のほか、接続を保ったまま返る NETWORK_NAME_DELETED (`.shareUnavailable`)、
   USER_SESSION_DELETED と NETWORK_SESSION_EXPIRED (`.connectionLost`。`SMBFailureKind.init`) も含む
 - smbcli の `watch --reconnect` がこの経路を使う (`Watch.run`)。一回きりの `SMBee.withChangeNotifications` は再接続しないので対象外
@@ -56,6 +56,7 @@ PR #15 (issue 275) のレビューで見つかった (2026-12-17)。275 はこ�
 - 291 (watch の再接続の判定を `SMBWatchReconnectPolicy` に移した) を done にしたときに引き継いだ: `Sources/SMBee/SMBFailureKind.swift` の冒頭のコメントが、もう無い
   `SMBClientSession.isReconnectable` を指している (正しくは `SMBWatchReconnectPolicy.isSubscriptionFailureReconnectable`)。
   この issue の本文の `reconnectBackoff`・`isReconnectFailureRetryable` も 291 の前の名前なので、着手するときに今の名前で読み直す
+  → 2026-12-18 に SMBFailureKind.swift のコメントと、この本文の `reconnectBackoff`・`isReconnectable` を今の名前に直した (`isReconnectFailureRetryable` は名前が変わっていない。`SMBWatchReconnectPolicy` の static になっただけ)。
 
 - [x] 起票と反証レビュー (2026-12-17、opus の read-only 1 体)。崩れなかった主張: ループは実在する (待ちは再接続の失敗の catch の中だけ)、
   ほかに止めるもの (世代の検査・`performReconnect`・`reconnectInfo`) は無い、ACCESS_DENIED は throw する、smbcli の `watch --reconnect` が通り一回きりの watch は

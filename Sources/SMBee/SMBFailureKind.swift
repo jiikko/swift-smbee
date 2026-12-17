@@ -1,6 +1,7 @@
 /// What an error says about the connection (issue 139). The policies (`Error.isSMBConnectionLoss`,
-/// `SMBClientSession.isReconnectable`, `Error.isExpectedDuringCleanup`, `SMBCLIExitCode.code(for:)`) each decide from
-/// this one value with their own switch, so a new case makes every one of them choose.
+/// `SMBWatchReconnectPolicy.isSubscriptionFailureReconnectable` and `.isReconnectFailureRetryable`,
+/// `Error.isExpectedDuringCleanup`, `SMBCLIExitCode.code(for:)`) each decide from this one value with their own switch,
+/// so a new case makes every one of them choose.
 package enum SMBFailureKind: Equatable, Sendable {
     /// `SMBTransportError.connectionClosed` / `.socketFailure`, raw from a session.
     case transportClosed

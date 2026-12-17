@@ -841,20 +841,14 @@ enum SMB2Read {
     }
 
     static func decodeResponse(_ bytes: [UInt8]) throws -> [UInt8] {
-        var reader = SMBByteReader(bytes: Array(bytes.dropFirst(SMB2Header.encodedSize)))
-        guard try reader.readUInt16LE() == 17 else {
-            throw SMBCodecError.invalidValue("invalid READ response structure size")
-        }
-        let rawDataOffset = UInt64(try reader.readUInt8())
-        try reader.skip(count: 1)
-        let rawDataLength = UInt64(try reader.readUInt32LE())
-        guard rawDataOffset + rawDataLength <= UInt64(bytes.count) else { throw SMBCodecError.truncated }
-        let dataOffset = Int(rawDataOffset)
-        let dataLength = Int(rawDataLength)
-        return Array(bytes[dataOffset..<dataOffset + dataLength])
+        Array(bytes[try payloadRange(bytes)])
     }
 
     static func responsePayloadLength(_ bytes: [UInt8]) throws -> Int {
+        try payloadRange(bytes).count
+    }
+
+    private static func payloadRange(_ bytes: [UInt8]) throws -> Range<Int> {
         let bodyOffset = SMB2Header.encodedSize
         guard bytes.count >= bodyOffset + 2 else { throw SMBCodecError.truncated }
         guard readUInt16LE(bytes, at: bodyOffset) == 17 else {
@@ -865,7 +859,7 @@ enum SMB2Read {
         guard bytes.count >= bodyOffset + 8 else { throw SMBCodecError.truncated }
         let dataLength = UInt64(readUInt32LE(bytes, at: bodyOffset + 4))
         guard dataOffset + dataLength <= UInt64(bytes.count) else { throw SMBCodecError.truncated }
-        return Int(dataLength)
+        return Int(dataOffset)..<Int(dataOffset + dataLength)
     }
 }
 

@@ -12,11 +12,11 @@
 
 - 案 (a): Sources の private / internal の宣言のうち、参照元が全部 `*ForTesting` の関数の中にあるものを挙げて落とす検査 (意図した差し込み口は理由つきの許可の一覧で持つ)
 - 案 (b): テストの target を除いた build のログでもう 1 本 analyze を回す。`dispatchReceivedPacket` のように ForTesting から呼ばれる private を未使用と数えない見込みが高いので、(a) の方が合う
-- 採る前に、誤検出の量と CI の時間を測る ([done/083](done/083-ci-swiftlint-analyzer-unused-declaration.md) と同じ手順)。新しい検査なので、入れるときは敵対的レビューを通す
+- 採る前に、誤検出の量と CI の時間を測る ([done/083](083-ci-swiftlint-analyzer-unused-declaration.md) と同じ手順)。新しい検査なので、入れるときは敵対的レビューを通す
 
 ## 関連
 
-- [186](done/186-chore-dead-code-audit-low-findings-and-rejections.md)
+- [186](186-chore-dead-code-audit-low-findings-and-rejections.md)
 
 ## 進捗
 
@@ -35,9 +35,14 @@
   - `SMBSession.bestEffortTreeDisconnect`: `bestEffortTreeDisconnectForTesting` に名前を変える (268 の取り違えを名前で止める)
   - `setSymbolicLinkReparsePoint`・`SMB2CreateRequest.setReparsePoint`: そのまま。doc が既に「`installSymbolicLinkReparsePointForTesting` だけが通る」と書いている
   - `AESCCM.sealFallback` / `openFallback`・`AESCMAC.pureSwiftAuthenticationCode`: そのまま。doc が既にテストの oracle だと書いている
-- [ ] 検査にするか (ユーザーの判断待ち。CI の費用が増えるため)
+- [x] 検査にするか: 足さない (ユーザー決定 2026-12-17: 「足さない (手順を残して閉じる)」。CI の時間を増やさない)
   - 案 (a) の近似は dupscan (dotfiles の道具) を使い、CI には無い。CI で回すなら Swift の構文木を読む道具を repo に足すことになる
   - 案 (b) (製品の target だけの build のログで `unused_declaration` の analyze) は CI の道具だけで回せる。ただし 2026-12-09 の手元の計測で、
     テストからだけ使う宣言が 190 件出た (大半は `*ForTesting` の差し込み口)。`ForTesting` で終わる名前と許す一覧を除いて残りを落とす形になり、
     macOS の build と analyze で 3 分ほど増える (製品の target だけで 56 files・約 3 分)。(a) が拾う「`ForTesting` の中だけから呼ばれる」7 個は拾えない
   - 検査を入れないなら、今回の手順 (dupscan refs で参照を囲む関数の名前で分ける) を監査の手順として残して閉じる
+- 次の dead-code の監査で同じ形を探す手順 (上の測り方。2026-12-17 に 5 分 45 秒):
+  1. Sources の公開でない func の名前を `git grep` で拾い、`ForTesting` で終わるものと public / open を除く
+  2. 名前ごとに `dupscan refs -format json <名前> Sources` を打ち、参照を囲む関数の名前で分ける
+  3. 参照が無いもの (テストだけが呼ぶ) と、参照が全部 `*ForTesting` の中にあるものを候補にし、executor の要件 (`enqueue`) のように runtime が呼ぶものを外す
+  - この手順は名前の重なり (同名の別の関数)・func 以外の宣言・`ForTesting` で終わらない差し込み口を見ない (上の「測っていないもの」)

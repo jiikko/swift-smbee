@@ -120,5 +120,6 @@ ux 監査 (2026-12-05。forge Minimum+。swift-language-expert・architecture-re
   - テスト: `SMBCLIStandardErrorTests.testAWaitingNoticeReachesATerminalOnlyAndClosesAnOpenProgressLine` (端末でない stderr には出ない)、
     `SMBCLIWaitingNoticeTests` (lock・watch が頼む文と、`--json` で頼まないこと。コマンドを in-process で起こし、`SMBCLIWaitingNoticeTestOverride` で受ける)。
     `--password-stdin` の案内は stdin が端末であることが条件で、pty が要るので自動のテストは無い (未確認)
+  - 変異 (worktree で 1 本ずつ): 端末の判定を外す → `testAWaitingNoticeReachesATerminalOnlyAndClosesAnOpenProgressLine` だけ赤、lock の `--json` の判定を外す → `testLockThatNeitherWaitsNorHoldsOrPrintsJSONAsksForNoNotice` だけ赤、watch の `--json` の判定を外す → `testWatchTellsHowToStopUnlessItPrintsJSON` だけ赤
   - docs/smbcli-json.md に書いた
 - 残り: rename の表記 (`renamed-old` / `renamedOldName`) をユーザーに聞く (上の 2026-12-17 の項)

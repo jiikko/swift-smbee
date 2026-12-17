@@ -90,7 +90,7 @@
     転送は `transitionTransferRequest(.beginPreparing)` が `security.responseProtectionPolicy` を入れ、鍵が変わるのは connect の中だけ)
 - §3: `public private(set)` にしない。0.1 の source 互換 (docs/api-stability.md) に掛かり、`.anonymous` に username を足す逆向きは塞げない。
   connect の入口で、匿名の印と username・password・NT hash が同時にある資格情報を断る (API は変えない)。資格情報の表し方の作り直しは
-  [063](../063-api-credential-password-deprecation.md) に任せる
+  [063](../pending/063-api-credential-password-deprecation.md) に任せる
 
 ## 完了 (2026-12-10)
 

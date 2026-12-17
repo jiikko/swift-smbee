@@ -233,7 +233,7 @@ keeps a deprecated overload is listed under "Deprecated names" instead, and new 
 
 `SMBCredential.password` remains source-compatible in 0.1, but direct secret reads and
 writes are not intended for the 1.0 API. The staged replacement and deprecation plan is
-tracked in [`issues/063-api-credential-password-deprecation.md`](../issues/063-api-credential-password-deprecation.md).
+tracked in issue 063 (`issues/pending/`, deferred until just before 1.0).
 No deprecation attribute will be added until a non-readable replacement credential API
 exists. Continue supplying secrets through `SMBCredential(username:password:domain:)` or
 an `SMBCredentialProvider`. `SMBClient.connect(..., credential:)` retains a reconnect closure that

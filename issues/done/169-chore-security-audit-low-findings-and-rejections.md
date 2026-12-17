@@ -1,7 +1,7 @@
 # 169 chore: security 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [164](164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [165](165-security-signed-session-accepts-unsigned-response-without-signing-required.md), [166](166-bug-fs-full-size-information-decode-traps-on-multiplication-overflow.md), [167](167-security-smbcli-text-output-prints-server-strings-with-control-characters.md), [168](168-security-negotiate-preauth-salt-is-all-zero.md), [063](../063-api-credential-password-deprecation.md), [done/117](117-feat-aes256-cipher-negotiation.md), [121](../pending/121-refactor-smbsession-state-collaborators.md), [131](131-chore-design-audit-low-findings-and-rejections.md), [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md), [163](163-chore-entry-parity-audit-low-findings-and-rejections.md)
+関連: [164](164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [165](165-security-signed-session-accepts-unsigned-response-without-signing-required.md), [166](166-bug-fs-full-size-information-decode-traps-on-multiplication-overflow.md), [167](167-security-smbcli-text-output-prints-server-strings-with-control-characters.md), [168](168-security-negotiate-preauth-salt-is-all-zero.md), [063](../pending/063-api-credential-password-deprecation.md), [done/117](117-feat-aes256-cipher-negotiation.md), [121](../pending/121-refactor-smbsession-state-collaborators.md), [131](131-chore-design-audit-low-findings-and-rejections.md), [134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md), [163](163-chore-entry-parity-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -52,7 +52,7 @@ MS-SMB2 の条文はどの体も照合していない。
    警告を出すかは判断が要る。URL の password を断る変更は [161](161-bug-smbcli-shares-drops-url-password.md) の方向とぶつかるので採らない。
    条件: 147 の「D1: 資格情報の種別」・163 の「password の読み方」と同じ作業で
 3. **`SMBCredential` を `String(describing:)` / `dump` / `Mirror` に渡すと `password` と `ntHash` が出る** (`NTLM.swift`。
-   `CustomStringConvertible` / `CustomReflectable` の conformance は無い。main が grep で確かめた)。[063](../063-api-credential-password-deprecation.md) が
+   `CustomStringConvertible` / `CustomReflectable` の conformance は無い。main が grep で確かめた)。[063](../pending/063-api-credential-password-deprecation.md) が
    置き換えの型でこれを扱う。063 を待たずに今の型へ conformance を足す案もある (利用者が同じ conformance を足していると重複する)。063 に残す
 4. **公開の列挙の API (`SMBClientSession.list(path:)`・`SMBee.list`・`SMBClient.list` など) は `SMBDirectoryEntry.name` を検査せずに返す**。
    `SMBPath.validateDirectoryEntryName` (`package static func`) を呼ぶのは 4 か所: `SMBSession+Operations.swift` の `copyDirectory` と `deleteRecursively`・

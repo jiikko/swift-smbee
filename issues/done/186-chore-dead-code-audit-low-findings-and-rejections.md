@@ -122,4 +122,5 @@
   - 記録 8: `SMBSessionSecurityContext.setSigningKey`・`setEncryptionKeys` を `…ForTesting` に改名した。呼ぶのは `install…ForTesting` の 3 つとテストの 3 か所
   - 確かめたこと: Linux で関係する 6 クラス 90 本 (性能のテストの型を含む) が通った。macOS の `swift build` と `make lint` も通った。`make lint-analyze` はこの Mac では回らないので CI の analyzer の job で見る
   - 残り: 記録 11 (誤検出の量と CI の時間の実測)
-- 2026-12-17 (ユーザー指示「これらを対応して」): 記録 11 は検査を新しく作る作業なので [269](../269-test-detect-test-only-copies-of-production-code.md) に移して閉じた
+- 2026-12-17 (ユーザー指示「これらを対応して」): 記録 11 は検査を新しく作る作業なので [269](269-test-detect-test-only-copies-of-production-code.md) に移して閉じた
+- 2026-12-17: 269 で決着 (写しを 1 つ消し 1 つ改名。検査は足さず、監査の手順を 269 に残した)

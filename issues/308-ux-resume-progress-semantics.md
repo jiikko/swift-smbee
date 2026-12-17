@@ -22,6 +22,14 @@
 - テスト: resume の upload と download で、最初の snapshot の `bytesTransferred`・`totalBytes`・`bytesPerSecond` の起点を assert する。
 - 関連して未確認: upload は `progress.finish()` を FLUSH と commit の前に呼ぶ。FLUSH が長いサーバでは、100% が出てから呼び出しが戻るまで時間が空く。
 
+## 判断 (2026-12-18、opus の反証レビューの上で)
+
+- **「今回の転送」に揃える**: resume の upload も、`totalBytes` を残りの byte 数、`bytesTransferred` を今回送った byte 数にする (download の resume と同じ)。
+  理由: 範囲を指定した read と `withReadStream(range:)` は同じ `SMBReadStreamProgress` で範囲に対して数える。ファイル全体に対する位置に揃えると、resume の download だけが範囲に対して数えない read になる。
+  Callbacks.md と 225 はどちらの意味も決めていない (`SMBTransferProgress` に doc が無い)。今の download の意味を固定するテストは無い。smbcli は progress を文で出すだけで、`--json` の契約に progress は無い。
+- 速さは今回の byte と、その起点からの経過で出す。起点はどの転送でも同じ点にする (今の `SMBTransferProgressEmitter` は作った時点が起点で、CREATE と upload の prefix の照合を含む)。
+- `SMBTransferProgress` の 3 つの欄に doc を足し、範囲・resume で何に対して数えるかを書く。
+
 ## 関連
 
 225 (resume の 3 値の判定)・204・125・288 (監査の記録。G6)

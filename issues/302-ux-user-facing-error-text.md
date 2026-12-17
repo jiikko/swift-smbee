@@ -43,6 +43,18 @@
   smbcli の文には status 名が出て何が起きたかは読める、と判断した。`.unsupported` の DocC も「表に無い status は全部ここ」と書く。覆すなら 223 を名指しして理由を書く。
 - G6C-03 (connect の失敗の "Could not connect: connect failed (refused): connect: 61"): 222 の P3 が「`connectFailed` の内訳は値の並びのまま文に入る」を受容した。
 
+## 方針の反証 (opus, 2026-12-18)
+
+- 1・2・4 を先に直す範囲は反証されなかった。訂正:
+  - 1: warning の `treeCleanupFailed … error=` も同じ `SMBCleanupFailure.description` を読むので、`underlying` を読みやすくすると warning の文も変わる。
+    warning に診断のダンプを残すなら、`SMBCleanupFailure` (internal) に 2 つの文字列を持たせる。
+  - smbcli の `--json` の `"error"` は `cliErrorMessage` (errorDescription) から作るので文は変わるが、キーと型は変わらない。この repo に文を解析する呼び出し側は無い (`Sources/smbcli` を grep)。
+  - 文に依存するテスト: `SMBClientCloseReconnectRaceTests` (`accessDenied`・`timedOut`・`lease barrier exceeded` の部分一致)、`SMBWarningTests` (`UNLOCK`)、
+    `POSIXSocketTransportReceiveTests` (`recv failed: errno 5`)、`NWConnectionTransportTests` (`receive failed: errno …`)、`SMBSessionCopyTests`・`SMBPathAndURLTests` (`invalid directory entry name`)、
+    `SMBEntryLayerParityTests` (`read range starts past end of file`)。
+  - 4 の危険: サーバの名前をそのまま `errorDescription` に入れると、NUL・ESC などの制御文字が入る (ライブラリはエスケープしない。smbcli は出力の時点でエスケープする。167)。
+    smbcli の `validateRemoteEntryName` (`BatchCommands.swift`) は既に `componentProblem` を理由の文に写している。理由の写しはライブラリへ寄せ、二重に持たない。
+
 ## 関連
 
 222 (説明文を付けた)・223 (`.unsupported` を残した)・229 (smbcli の文)・209 (cleanupFailed の transport の喪失)・288 (監査の記録。G6)

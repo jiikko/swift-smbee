@@ -57,7 +57,15 @@
 - [x] G の残り: 「refactor: accepted final の保存と deferReadPayloadDecode の式を 1 か所に寄せる (issue 293)」。
   `recordAcceptedFinal(_:asyncId:pendingCount:frame:status:sendPhase:at:)` と `finishAcceptedFinal(of:messageId:frame:status:)`。
   変異で red: 式を常に false にする (1 本)、送信中の早い final の停止を外す (5 本)
-- [ ] A・B・C・D・E・I
+- [x] I: commit「fix: 隔離中の tree の request が admission の後に失敗したら、元の error のまま返す (issue 293 I)」と
+  「fix: 隔離が credit の token を取り消した通常の request も treeUnavailable で断る (issue 293 I)」。`enqueuePostAuthRequest` の catch が名付け直すのは、
+  既に `treeUnavailable` の error と、MessageId を取っておらず credit の token が取り消された request (`refusedByCreditCancellation`) だけ。
+  1 本目だけでは、通常の credit の待ち (`reserveCredit`) が隔離の断りを `CancellationError` で返す窓 (token の取り消しから `cancelWaiters` まで) があった (opus の敵対的レビューの P1)。
+  テストは送った CREATE の接続の喪失 (SMBTransportError のまま) と、grant を取って受け取る前に隔離した FLUSH (treeUnavailable) の 2 本。どちらも直す前に red。
+  - 2 周目の敵対的レビュー (opus): P1・P2 なし。記録だけの P3: 呼び出し元の取り消しで credit の待ちが `CancellationError` を投げ、session へ戻る hop の間に隔離が走ると、
+    隔離が token を取り消すので treeUnavailable になる。2390e09 より前と同じ挙動で、原因はどちらも本当なので直さない。上の層が `CancellationError` を時間切れに読み替える形が出たら再評価する。
+  - 未確認の前提: catch の時点で `retirementLedger.treeLifecycle[tree]` が残っていること (TREE_DISCONNECT の回収が request の退役の barrier を待つかは辿っていない)。
+- [ ] A・B・C・D・E
 
 ## 288 の中で直したもの
 

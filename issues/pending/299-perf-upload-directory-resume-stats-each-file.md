@@ -2,6 +2,8 @@
 
 起票日: 2026-12-18
 
+再開の trigger (pending): 利用者からの「resume の upload が遅い」という報告、または `SMBClient.uploadDirectoryRecursive` の照合・stat を次に変える変更。再開したら下の「判断」の案 b から始める。
+
 ## 概要
 
 `uploadDirectory(..., resume: true)` は、ローカルのファイル 1 本ごとに `remoteResumeTarget(client:path:size:)` (SMBClientAPI.swift) を呼ぶ。
@@ -21,7 +23,7 @@
 - resume は「多くのファイルが既に在る」ときに使う機能なので、この往復の数が所要を決める。
 - 正しさには影響しない。遅いだけで、何も出ない。性能のテスト (`SMBeePerformanceRegressionTests`・`SMBeeNetworkPerformanceE2ETests`・`SMBeeSmallReadPerformanceE2ETests`) は `uploadDirectory` も resume も測っていない。
 
-## 対応方針 (未決。判断が要る)
+## 対応方針
 
 done/140 が同じ形の判断を既に下している。140 は smbcli の `mput` の「リモートに同名があるか」の事前の照合をやめ、
 upload の FILE_CREATE が返す `nameCollision` で決める形にした (stat を打つのは `--dry-run` と `--atomic-replace` だけ)。
@@ -43,7 +45,18 @@ resume の判定 (宛先の大きさが同じなら送らない) に列挙を使
 
 done/140 (mput の事前の照合をやめた判断)・done/225 (resume の 3 値の判定)・done/203 (`--verify size` の列挙の案を見送り)・done/206 (性能の監査の記録)・288 (監査の記録。G5)
 
+## 判断 (2026-12-18、opus の反証レビューの上で)
+
+- **pending にする。再開の trigger**: 利用者からの「resume の upload が遅い」という報告、または `SMBClient.uploadDirectoryRecursive` の照合・stat を次に変える変更。
+  理由: 直す価値は RTT のある回線での往復の数で決まるが、この Mac では実サーバの RTT を測れない (`perf-claims-need-measurement`)。CI の Performance の job は directory の resume を測っていない。
+- **最初の起票の根拠の訂正**: 「140・203 が列挙での照合を却下した」は不正確。203 は列挙で stat を省く案を「後に回す」としただけで、却下していない。
+  140 は存在の照合を列挙でやることを却下したが、同じ issue で「skip するファイルごとに stat の往復が増え、量を測っていなかった」を P2 として直している (production の経路から stat を外した)。
+  140 で ACCESS_DENIED・SHARING_VIOLATION が問題になったのは stat の側 (列挙は飛ばし、stat がバッチを止めた) で、列挙の側ではない。
+- **再開するときの第一候補は案 b**: 列挙で名前がちょうど 1 つに当たれば列挙の大きさを使い、当たらない・あいまいな名前だけ今の stat に落とす。
+  大文字小文字・正規化の差は「当たらない」になって stat に落ちるので、正しさは今と同じ。download の向きは既に列挙で resume を判定している (`downloadDirectoryRecursive` が `entry.fileSize` とローカルの大きさを比べる)。
+  案 b で変わる意味は、列挙に当たったのに stat なら ACCESS_DENIED・SHARING_VIOLATION になるファイルが skip になること (140 の「SHARING_VIOLATION は在る」と同じ扱い)。実装の前にこの差を表にする。
+
 ## 進捗
 
-- [ ] 照合の規則を決める
-- [ ] 前後を測ってから直す
+- [x] 照合の規則を決める (上の判断。再開したら案 b)
+- [ ] 前後を測ってから直す (pending の trigger が来たら)

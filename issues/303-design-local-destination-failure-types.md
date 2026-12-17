@@ -27,6 +27,17 @@ docs/api-stability.md は「人向けの関連値の文字列を解析しない�
 どれを採っても、resume の枝で `existingSize > remote size` を先に判定し、G6B-10 の 2 つの文を 1 つにする。
 api-stability の Breaking changes の表に 1 行要る。159 が「パスの検査は invalidValue」を受け入れているが、これはパスの文字ではなく宛先の状態の分岐なので別の論点。
 
+## 方針の反証 (opus, 2026-12-18)
+
+案 a (SMBError に case を足す) への指摘。判断は残る (公開の error の分類なので 1.0 の前にまとめて決める候補):
+- case を足すのは 0.x の間は許される (api-stability「New cases may be added during 0.x」)。ただし今 `SMBCodecError.invalidValue` を投げる呼び出しが別の型を投げるのは「既存の呼び出しの挙動の変更」で、Breaking changes に行が要る。
+- P2: 分類に収まらない。`SMBError` は「対応づけた SMB の status・再帰の操作・session の error」、`SMBCodecError` は「ローカルの整合の検査」と定義され、
+  `SMBFailureKind.operationFailed` は「サーバが操作そのものを断った」。ローカルの宛先の失敗はどれにも当たらない。DocC・kind の対応・場合によっては `SMBFailureKind` の新しい case (公開の enum。smbcli の終了コードに響く) を一緒に決める。
+- 網羅の switch がある所 (`SMBRecursiveOperation.endsTheOperation`・`SMBWarning`・`SMBWatchReconnectPolicy`・`SMBCLIOutput`・smbcli の `RemoteVerificationReadback` など) で新しい case の扱いを決める。smbcli の `cliFailureLines` は `underlying is SMBCodecError` を特別に扱うので、文が変わる。
+- `downloadSkippingExisting` は、internal の `SMBDownloadDestinationCollision` を別の型のまま残せば影響しない。
+- 「`existingSize > remoteSize` を先に判定する」には prefix の照合より前にリモートの大きさが要るが、`resumePrefixMatches` は `readFile` 経由で CREATE の大きさを出さない。余分な open か helper の作り替えが要る。
+- 残る非対称: upload の resume の食い違い (`SMBUploadResumePrefixComparer.mismatch`) は `invalidValue` のまま。
+
 ## 関連
 
 280 (宛先がディレクトリ)・160・159・125 (resume の照合が先頭 64 KiB だけ)・288 (監査の記録。G6)

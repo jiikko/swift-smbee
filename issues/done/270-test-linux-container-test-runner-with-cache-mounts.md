@@ -8,7 +8,7 @@ Xcode の無い Mac では、テストの target を macOS で build できな�
 Linux の swift のイメージを起こし、`container run …` を手で組んで回している。組み方を覚えている人しか回せず、cache の mount を忘れると止まる。
 1 本の道具 (`bin/` の下のスクリプトか Makefile の target) にまとめ、SwiftPM の artifact の cache の mount を入れる。
 
-[266](done/266-retro-issue-batch-audit-follow-ups-2026-12-17.md) の 3 から切り出した (ユーザー指示 2026-12-17「3 は issue にして」)。
+[266](266-retro-issue-batch-audit-follow-ups-2026-12-17.md) の 3 から切り出した (ユーザー指示 2026-12-17「3 は issue にして」)。
 266 の 3 は unit の道具だったが、E2E も同じ問題 (artifact の download・container の IP へ届かない) を踏み、手組みのまま照合を落とした (下の「踏んだこと 5」) ので、ここで一緒に扱う。
 
 ## 詳細
@@ -57,12 +57,12 @@ Linux の swift のイメージを起こし、`container run …` を手で組�
 
 ## 受け入れ条件
 
-- [ ] unit を 1 コマンドで回せ、2 回目からは artifact を download しない。判定は、2 回目の前後で cache の dir の中身 (ファイルと mtime) が変わらないこと
+- [x] unit を 1 コマンドで回せ、2 回目からは artifact を download しない。判定は、2 回目の前後で cache の dir の中身 (ファイルと mtime) が変わらないこと
   (`--scratch-path` が container の中なので、`.build/artifacts` への展開は毎回起きる。download と展開は分けて見る)
-- [ ] E2E を profile を指定して 1 コマンドで回せ、`bin/e2e/container-samba.sh` と同じ工程 (probe・suite の並び・required-tests の照合・smbcli の smoke) を通り、
+- [x] E2E を profile を指定して 1 コマンドで回せ、`bin/e2e/container-samba.sh` と同じ工程 (probe・suite の並び・required-tests の照合・smbcli の smoke) を通り、
   照合が落ちれば rc が 0 にならない。終わった後に自分が起こした container が残らない
-- [ ] ホストで `make lint` を回した直後に道具を回しても build の前で落ちない (この順で 1 回回して確かめる)
-- [ ] docs/testing.md と CLAUDE.md から辿れる
+- [x] ホストで `make lint` を回した直後に道具を回しても build の前で落ちない (この順で 1 回回して確かめる)
+- [x] docs/testing.md と CLAUDE.md から辿れる
 
 ## 関連ファイル
 
@@ -75,3 +75,22 @@ Linux の swift のイメージを起こし、`container run …` を手で組�
 - 2026-12-17: 起票。opus の read-only の反証レビュー 1 体を通した。採った指摘: E2E の工程の取りこぼしと偽の緑 (P1)・既にある部品 `swiftpm-resolve-then` / `prewarm-swiftpm-artifacts` / `run-swift-in-container.sh` (P1)・download の判定の仕方 (P2)・make lint の後の確かめ方 (P2)・Samba の起こし方の分け方 (P2)・tree の写しの案 (P2)・E2E まで広げた断り (P3)。
   採らなかった指摘: 「Apple の `container run` が `swift:<v>@sha256:…` を受けるかは未確認」は、2026-12-17 に `bin/ci/swift-image` の返す digest 指定のイメージで container が起動していた (`container ls` の IMAGE が `docker.io/library/swift@sha256:dd349c6d…`) ので、確認済み
 - 2026-12-17: 266 は done になった (この issue は継続)
+- 2026-12-17: `bin/linux-test` (unit / e2e <profile> / smoke / run) を足した。commit `test: Xcode の無い Mac で unit と E2E を Linux の container に回させる bin/linux-test を足す (issue 270)`・
+  `docs: Xcode の無い Mac で unit と E2E を回す bin/linux-test を testing.md と CLAUDE.md から指す (issue 270)`・`test: bin/linux-test の unit がホストの resolve の失敗を飲まないようにし、反証レビューの指摘を直す (issue 270)`
+  - 形: `container-samba.sh` の client の工程を `bin/e2e/client-steps.sh` に切り出し、`SMBEE_E2E_CLIENT=host|linux-container` で回す場所を選ぶ。Linux の client は
+    Samba の container の IP (`container inspect` の `ipv4Address`) で繋ぐ。`smoke-all` は client を各 profile へ渡し、Linux の client ではマーカーを書かない
+    (マーカーは macOS の client の暗号の経路を証明する。CLAUDE.md)。artifact の cache はホストで `bin/ci/swiftpm-resolve-then` を通して埋め、読み取り専用で mount する
+  - 実測 (この Mac): ホストの cache を読み取り専用で mount すると container の resolve は `from cache` (17 秒)。unit の 2 回目の前後でホストの cache の dir (ファイルと mtime) は同じ。
+    `make lint` の直後に `e2e smb311-signing-required` rc=0 (必須 3 件 passed・smbcli の smoke まで)、`e2e smb302-encrypted-required` rc=0 (必須 19 件)。
+    filter を何も拾わない名前にすると照合で rc=1。どの run の後も container と XCTest の log の dir は残らない
+  - 変異 (`bin/ci/test-e2e-launchers`、50 場面): 照合を外す・Linux の client で port を出す・Linux の client でマーカーを書く・XCTest の log のパスを読み替えない・
+    smoke-all が client を渡さない・IP が取れないときの guard を外す、の 6 本がどれも狙った場面で赤
+  - 反証レビュー (opus 1 体): P1 なし。採った: unit で resolve の失敗を飲んでいた (P2。別のプロセスにした)・`SMBCLI` の上書き (P3)・文書 4 点 (P3)
+  - 記録して残すもの:
+    - Samba の container の名前は固定 (`smbee-samba-container-e2e`) のままで、`make smoke` と `bin/linux-test e2e` を同時に回すと互いの Samba を消す (どちらかが落ちる。前からある形)
+    - Ctrl-C が container の作成の直前に来ると、`--rm` の container が build を終えるまで残りうる (狭い窓)
+    - `SMBEE_E2E_CLIENT=linux-container` が shell に残ったまま `make smoke` を回すと「passed」と出てマーカーは無い (pre-push が止めるので安全な側)
+  - 採らなかった案:
+    - tree の写し (worktree) を mount する案: `container-samba.sh` も今の tree で回すので揃え、未 commit の変更を確かめられる方を採った。build の最中に tree を書き換えると落ちることは docs と `--help` に書いた
+    - `test/e2e/run-swift-in-container.sh` に寄せる案: Docker 専用 (`--network host`・`docker pull`) で、Apple container の起こし方と mount が違う
+

@@ -21,4 +21,5 @@
 ## 残課題
 
 - [x] 1 の rule への追記: ユーザー指示 (2026-12-17「retro の 1 は rule に追記」)。dotfiles の `survey-receiver-guards-before-passing-new-values.md` の発動点と、その checklist の「extension の実装つきの要件」に逆向き (conformer の側で同名のメソッドを書く) を足した (dotfiles の commit「rules: protocol の extension の実装と同名のメソッドを conformer に書くときの規範を足す」)
-- [x] 3 の道具の issue 化: ユーザー指示 (2026-12-17「3 は issue にして」)。[270](../270-test-linux-container-test-runner-with-cache-mounts.md) に起こした
+- [x] 3 の道具の issue 化: ユーザー指示 (2026-12-17「3 は issue にして」)。[270](270-test-linux-container-test-runner-with-cache-mounts.md) に起こした
+- 2026-12-17: 3 から切り出した 270 で解消 (`bin/linux-test`)

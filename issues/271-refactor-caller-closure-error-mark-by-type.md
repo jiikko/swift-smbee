@@ -56,9 +56,34 @@
 - [123](done/123-bug-one-shot-list-retry-duplicates-entries.md): callback を呼んだ後は再試行しないと決めた (取り違えとは別の不具合)
 - [262](done/262-bug-watch-callback-error-triggers-reconnect.md)・[265](done/265-bug-one-shot-and-stream-read-user-callback-error-as-connection-loss.md)・[267](done/267-bug-watch-reconnect-retries-credential-provider-transport-error.md)
 
+## 型の設計 (2026-12-17)
+
+- 内部の型 `SMBDelivery<Value>: Sendable` (enum) を足す。値を渡す closure が誰のものかを case で持つ
+  - `.caller(closure)`: 利用者の closure。呼ぶと投げた error に `SMBCallerCallbackError` の印を付ける。READ では `invokeAsyncUserCallback` を通す
+  - `.callerUnclassified(closure)`: 利用者の closure だが、失敗を分類する catch の外で呼ぶので印を付けない (session と tree の `withDirectoryStream`。done/265)
+  - `.library(closure)`: SMBee 自身の closure (collector・download の sink・resume の照合)。印を付けない。inline で呼ぶのは `streamRead` だけで、
+    `queryDirectory`・`changeNotify`・`prefixRead` の `.stream` は今どおりどの case も `invokeAsyncUserCallback` で呼ぶ
+- 印は closure を呼ぶ所 (`SMBDelivery` の呼び出し) で 1 回だけ付ける。公開の入口と途中の層は `SMBDelivery` を渡すだけで、`marking` を重ねない
+  (重ねると 2 重に包まれ、解いた後も `SMBCallerCallbackError` が利用者に届く)
+- 公開の入口から呼ばれる内部の関数は、素の closure でなくこの型で受ける: `SMBSession.enumerateDirectory`・`watchChanges`・`streamFile`、
+  `SMBClient.streamRead`、2 つの `withReadStreamCore`、`prefixRead` の sink の `.stream`。呼ぶ側は case を選ばないと compile が通らない。
+  強制されるのは case を選ぶことまでで、利用者の closure に `.library` を選ぶ誤りは止めない
+- `onChunkIsUserCallback` は消す。`streamRead` は `.library` 以外を `invokeAsyncUserCallback` で呼ぶ (今の true / false と同じ)
+- 下の層の `queryDirectory`・`changeNotify` は素の closure のまま。どちらも渡された closure を必ず `invokeAsyncUserCallback` で呼び、印には関わらない。
+  テストが直接呼んでいる (6 か所・7 か所) ので、ここを変えるとテストを変えずに通すことができなくなる。
+  このため新しい入口が `queryDirectory` を直に呼ぶと、印を付けずに通る (今は再帰の copy・delete が SMBee 自身の closure で直に呼ぶ)。
+  呼べる場所を lint (custom rule) で限るかは、型の寄せの後に別に決める
+- tree の `list` は tree の `withDirectoryStream` を collector で呼ぶので `.callerUnclassified` を通る。挙動は同じで、case の名前だけが合わない
+- 合成の `.overflow` は `SMBClientSession` の watch の中で生の `onChange` を呼んでおり、内部の関数を通らないので型の外のまま (理由のコメントはある)
+- 解く側: `SMBCallerCallbackError.callerError(in:)` (印があれば中身、無ければ nil) を足し、`as? SMBCallerCallbackError` の 4 か所をこれに寄せる。
+  watch の `catch let … as SMBCallerCallbackError` は、`CancellationError` の catch より前に印を解く順が要るので、catch の形のまま残す
+- `CancellationError` の扱いは揃えない (挙動を変えない寄せにする)。`.caller` は今の `marking` と同じく `CancellationError` も包み、各 catch の先頭で解く
+- credential provider は今の形のまま (上の対応方針)
+
 ## 進捗
 
-- [ ] 型の設計 (引数の型・`onChunkIsUserCallback` の置き換え・`CancellationError` の扱い)
+- [x] 型の設計 (上の節)。opus の反証レビュー 1 体 (2026-12-17) で P1 なし。採った: 強制の範囲の書き過ぎと下の層の抜け道 (P2)・`prefixRead` の `.library` の扱いと `Sendable` (P2)・印を 1 回だけ付ける (P3)・inline は `streamRead` だけ (P3)。
+  崩れなかった: 全部の呼び出し元の case の対応・executor と `CancellationError`・`markStarted` の順・`as?` の 4 か所の置き換え・watch の catch の形・テストと smbcli が変わる関数を呼ばないこと
 - [ ] 挙動を変えない寄せの commit
 
 ## 反証レビュー (2026-12-17、opus の read-only サブエージェント 1 体)

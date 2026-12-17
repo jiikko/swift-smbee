@@ -97,7 +97,7 @@ unused_import の 2 組は 31 ファイルずつ通り、unused_declaration は�
 - そのため analyzer の門を通るまでの時間は延びた: job を分けていたときは runner が揃えば約 14〜16 分、今は約 23 分。
   runner の待ち (macOS の job が runner を得られず 1 時間を超えて取り消される) は job の数が減る分だけ減る見込みだが、未実測
 - unused_declaration は 7 分で終わり、残りの 12 分は 1 コアが空く。組を細かく分けて 3 本の枠で順に回せば、和の約 45 分 ÷ 3 ≈ 15 分まで縮む見込み
-  (未実測。bash 3.2 に `wait -n` が無いので枠の実装が要る)。今は採らず、次に analyzer の門の時間が問題になったときの trigger とする
+  (未実測。bash 3.2 に `wait -n` が無いので枠の実装が要る)。→ 2026-12-17 にユーザーが「analyzer を枠で順に回す案で進めて」と決め、下の「枠で順に回す」で入れた
 - analyze の step の 22.5 分は、step の上限 26 分に対して余裕が 3.5 分しか無かったので、step の上限を 40 分・job の上限を 48 分に広げた
   (止まったときのための上限。門の時間の目標ではない)
 - 2 回目 (commit「ci: analyzer の job の上限を広げ…」、run 50039976526・job 154259514441): job 22 分 5 秒、build 3 分 33 秒、
@@ -110,3 +110,13 @@ unused_import の 2 組は 31 ファイルずつ通り、unused_declaration は�
 
 - [235](done/235-ci-swiftlint-analyze-job-duration-approaching-timeout.md): 規則と組で job を分けた決定 (この issue が置き換える)
 - [083](done/083-ci-swiftlint-analyzer-unused-declaration.md): analyzer を CI に入れた
+
+## 枠で順に回す (2026-12-17、ユーザー決定「analyzer を枠で順に回す案で進めて」)
+
+- `bin/ci/analyzer-rules`: unused_import を 2 組 → 7 組に分ける (1 組 5 分前後の見込み。最大のファイル SMBClient.swift は全体 4.9 MB の約 11%)
+- `bin/ci/lint-analyze`: 組を CPU の数 (`SMBEE_LINT_ANALYZE_JOBS` で替えられる。1〜999。build の前に確かめる) の枠で一覧の順に取って回す。
+  組を取った印は `mkdir` (1 つの枠だけが成功する)。取れなかった組・rc のファイルの無い組は、今までどおり失敗に数える。終わった組をその場で 1 行出す
+- 見込み (未実測): 1 回目の run の和 約 45 分 ÷ 3 枠 ≈ 15 分 + build 3 分 ≈ job 18〜19 分 (今は約 22 分)
+- 手元の確かめ (写し・製品の target だけ・3 枠): 8 組を 3 枠で 1 回ずつ取り、unused_import の 7 組は 0 違反で全部のファイルを解析し、
+  違反のある unused_declaration だけを失敗に数えて rc=1。自己テスト 38 件 (`SMBEE_LINT_ANALYZE_JOBS` の 0・abc・1000・全角の 3 を断る検査を含む)
+- [ ] CI の run で job の所要と組ごとの所要を読み、見込みと比べる

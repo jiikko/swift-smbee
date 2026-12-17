@@ -6,7 +6,7 @@
 # .swiftlint.yml の analyzer_rules がここ以外から評価される経路は無い。
 #
 # 入口: `make lint-analyze` と CI の `swiftlint-analyze` job (test.yml) は引数なしで呼ぶ。クリーン build を 1 回だけ行い、
-# `bin/ci/analyzer-rules --units` の規則と組ごとに swiftlint を同時に起こす (issue 278)。
+# `bin/ci/analyzer-rules --units` の規則と組を、CPU の数 (SMBEE_LINT_ANALYZE_JOBS で替えられる) の枠で順に回す (issue 278)。
 # `--only-rule <規則> [--shard K/N]` を渡すと、その 1 本だけを回す。`--shard` 以外の引数はそのまま analyze へ渡る。
 # `--shard K/N` は analyze するファイルを大きさの順に N 組へ配った K 組目に絞る。N は analyzer-rules --shards の値と
 # 同じでなければ拒否する (ファイルをまたいで判定する規則を分けると、偽の違反と偽の緑が出る)。
@@ -164,6 +164,16 @@ else
   fi
 fi
 
+# 枠の数 (下の analyze)。build の前に値を確かめる。
+ncpu=$(sysctl -n hw.ncpu 2>/dev/null || echo 1)
+jobs="${SMBEE_LINT_ANALYZE_JOBS:-$ncpu}"
+case "$jobs" in
+  ""|*[!0123456789]*) echo "lint-analyze: SMBEE_LINT_ANALYZE_JOBS must be a positive integer (got $jobs)" >&2; exit 2 ;;
+esac
+if [ "${#jobs}" -gt 3 ] || [ "$jobs" -lt 1 ]; then
+  echo "lint-analyze: SMBEE_LINT_ANALYZE_JOBS must be between 1 and 999 (got $jobs)" >&2
+  exit 2
+fi
 scratch="${SMBEE_LINT_ANALYZE_SCRATCH:-./tmp/lint-analyze}"
 if [ "$list_only" -eq 0 ]; then
   rm -rf "$scratch"
@@ -235,28 +245,42 @@ analyze_log="$scratch/compile-for-analyze.log"
 sed -E 's/ -v( |$)/ \1/g' "$log" > "$analyze_log"
 echo "lint-analyze: removed -v from $(grep -cE -- ' -v( |$)' "$log" || true) compiler log lines"
 
-# 組ごとに 1 本の swiftlint を同時に起こす。swiftlint analyze はファイルを 1 本ずつ処理し、1 コアしか使わない
-# (2026-12-17 の手元の測定で CPU 時間と経過時間がほぼ等しい)。出力は組ごとのファイルに取り、全部が終わってから順に出す。
-echo "lint-analyze: $(sysctl -n hw.ncpu 2>/dev/null || echo '?') CPU(s), $(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1048576 )) MiB of memory"
-pids=()
-for i in "${!unit_rules[@]}"; do
-  label="${unit_rules[$i]:-${only_rules[*]}} ${unit_shards[$i]}"
-  echo "lint-analyze: swiftlint analyze --strict ($label, ${unit_counts[$i]} files)"
-  rule_args=()
+# 組を決まった数の枠で順に回す。swiftlint analyze はファイルを 1 本ずつ処理し、1 コアしか使わない (2026-12-17 の手元の測定で
+# CPU 時間と経過時間がほぼ等しい)。枠の数は CPU の数で、組はそれより多く細かく分けてある (analyzer-rules の shards_of)。
+# 同時に起こしすぎると 1 本ずつが遅くなり (3 CPU の runner に 3 本で約 1.7 倍)、組が大きいと最後の組を待つ間に枠が空く。
+# 枠は組を一覧の順に取る (一覧の先頭の unused_declaration が一番長い)。出力は組ごとのファイルに取り、全部が終わってから順に出す。
+if [ "$jobs" -gt "${#unit_rules[@]}" ]; then jobs="${#unit_rules[@]}"; fi
+echo "lint-analyze: $ncpu CPU(s), $(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1048576 )) MiB of memory, ${#unit_rules[@]} unit(s) in $jobs slot(s)"
+
+run_unit() {
+  local i="$1" label="$2" started rc file
+  local rule_args=() files=()
   if [ -n "${unit_rules[$i]}" ]; then rule_args=(--only-rule "${unit_rules[$i]}"); fi
-  files=()
   while IFS= read -r file; do files+=("$file"); done < "$scratch/files-$i.txt"
+  started=$SECONDS
+  rc=0
+  # 最大の常駐メモリを取る (同時に起こす数を決める材料。issue 278)。time は swiftlint の rc をそのまま返す。
+  /usr/bin/time -l "$swiftlint" analyze --strict --compiler-log-path "$analyze_log" ${rule_args[@]+"${rule_args[@]}"} \
+    ${analyze_args[@]+"${analyze_args[@]}"} "${files[@]}" > "$scratch/unit-$i.out" 2>&1 || rc=$?
+  echo "$rc $((SECONDS - started))" > "$scratch/unit-$i.rc"
+  # 終わった組をその場で出す (時間切れで job ごと切られても、どこまで進んだかが log に残る)。
+  echo "lint-analyze: finished $label (rc=$rc, $((SECONDS - started))s)"
+}
+
+pids=()
+for ((slot = 1; slot <= jobs; slot++)); do
   (
-    started=$SECONDS
-    rc=0
-    # 最大の常駐メモリを取る (同時に起こす数を決める材料。issue 278)。time は swiftlint の rc をそのまま返す。
-    /usr/bin/time -l "$swiftlint" analyze --strict --compiler-log-path "$analyze_log" ${rule_args[@]+"${rule_args[@]}"} \
-      ${analyze_args[@]+"${analyze_args[@]}"} "${files[@]}" > "$scratch/unit-$i.out" 2>&1 || rc=$?
-    echo "$rc $((SECONDS - started))" > "$scratch/unit-$i.rc"
+    for i in "${!unit_rules[@]}"; do
+      # mkdir は 1 つの枠だけが成功するので、組を取った印に使う。取れなかった組は別の枠が回している。
+      mkdir "$scratch/claim-$i" 2> /dev/null || continue
+      label="${unit_rules[$i]:-${only_rules[*]}} ${unit_shards[$i]}"
+      echo "lint-analyze: slot $slot: swiftlint analyze --strict ($label, ${unit_counts[$i]} files)"
+      run_unit "$i" "$label"
+    done
   ) &
   pids+=($!)
 done
-# 組の rc は組のファイルに書く。wait の rc で止めると、残りの組の出力を出さずに終わる。
+# 組の rc は組のファイルに書く。wait の rc で止めると、残りの組の出力を出さずに終わる。rc のファイルの無い組は下で失敗に数える。
 for pid in "${pids[@]}"; do
   wait "$pid" || true
 done

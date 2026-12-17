@@ -40,7 +40,7 @@ done < <(bin/ci/analyzer-rules)
 actual=$(bin/ci/analyzer-rules --units | tr '\n' ';')
 check "the units list every analyzer rule and shard" "$actual" "$expected"
 check "unused_declaration is not split" "$(bin/ci/analyzer-rules --shards unused_declaration)" "1"
-check "unused_import is split in 2" "$(bin/ci/analyzer-rules --shards unused_import)" "2"
+check "unused_import is split in 7" "$(bin/ci/analyzer-rules --shards unused_import)" "7"
 
 # 組の和: 規則ごとに、全部の組のファイルを合わせると、分けないときの一覧と一致し、重ならない。
 all=$(bin/ci/lint-analyze --list-files | LC_ALL=C sort)
@@ -67,15 +67,20 @@ while IFS= read -r rule; do
     "$(printf '%s\n' "$units" | awk -v r="$rule" '$1 == r { print $3 }' | LC_ALL=C sort)" "$all"
 done < <(bin/ci/analyzer-rules)
 rejects "--list-units with --only-rule" --only-rule unused_import --list-units
+for bad in 0 abc 1000 "３"; do
+  rc=0
+  SMBEE_LINT_ANALYZE_JOBS="$bad" bin/ci/lint-analyze --list-units > /dev/null 2>&1 || rc=$?
+  check "SMBEE_LINT_ANALYZE_JOBS=$bad is refused before the build" "$rc" "2"
+done
 
 # 断る形。
 rejects "splitting unused_declaration" --only-rule unused_declaration --shard 1/2
 rejects "a shard count other than shards_of" --only-rule unused_import --shard 1/3
 rejects "unused_import in one shard" --only-rule unused_import --shard 1/1
 rejects "a shard without --only-rule" --shard 1/2
-rejects "K above N" --only-rule unused_import --shard 3/2
-rejects "K of zero" --only-rule unused_import --shard 0/2
-rejects "full-width digits" --only-rule unused_import --shard "１/2"
+rejects "K above N" --only-rule unused_import --shard 8/7
+rejects "K of zero" --only-rule unused_import --shard 0/7
+rejects "full-width digits" --only-rule unused_import --shard "１/7"
 rejects "a shard that is not K/N" --only-rule unused_import --shard 2
 rejects "--shard without a value" --only-rule unused_import --shard
 rejects "an unknown rule" --only-rule unused_imports

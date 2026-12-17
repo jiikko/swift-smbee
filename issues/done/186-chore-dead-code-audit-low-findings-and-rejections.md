@@ -1,7 +1,7 @@
 # 186 chore: dead-code 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [182](done/182-test-receive-dispatch-tests-bypass-production-frame-path.md), [183](done/183-test-operation-deadline-e2e-class-never-runs.md), [184](done/184-test-executor-probe-points-recorded-but-never-asserted.md), [185](done/185-cleanup-test-only-copies-of-production-formulas.md), [121](pending/121-refactor-smbsession-state-collaborators.md), [130](done/130-design-cli-only-types-in-library-public-api.md), [135](done/135-cleanup-unsent-request-record-actor-used-only-by-tests.md), [143](done/143-test-credit-payload-capacity-rule-copied-test-only-helper.md), [150](waiting/150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md), [172](done/172-bug-keepalive-task-outlives-dropped-client-session.md)
+関連: [182](182-test-receive-dispatch-tests-bypass-production-frame-path.md), [183](183-test-operation-deadline-e2e-class-never-runs.md), [184](184-test-executor-probe-points-recorded-but-never-asserted.md), [185](185-cleanup-test-only-copies-of-production-formulas.md), [121](../pending/121-refactor-smbsession-state-collaborators.md), [130](130-design-cli-only-types-in-library-public-api.md), [135](135-cleanup-unsent-request-record-actor-used-only-by-tests.md), [143](143-test-credit-payload-capacity-rule-copied-test-only-helper.md), [150](../waiting/150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md), [172](172-bug-keepalive-task-outlives-dropped-client-session.md)
 
 ## 概要
 
@@ -76,11 +76,11 @@
 10. **[未確認] 性能のテストの fixture 作りで `FileManager.createFile` の戻り値を捨てている** (`SMBeePerformanceRegressionTests`・`SMBeeNetworkPerformanceE2ETests`)。
     監査の報告では、直近の Test の run の compiler の警告はこの 2 ファイルの戻り値の未使用だけ。作成の失敗が表に出ないと、空の入力を測って緑になりうる (作成が失敗した例は確認していない)。
     条件: false-green の監査 (この後に回す) で、同じ形と合わせて扱う
-    → 2026-12-05 の false-green 監査で扱った。どちらのファイルも `createFile` の直後に `try FileHandle(forWritingTo:)` があり、作成に失敗すれば throw で落ちる。発見に数えない ([200](done/200-chore-false-green-audit-low-findings-and-rejections.md) の外した候補 7)
+    → 2026-12-05 の false-green 監査で扱った。どちらのファイルも `createFile` の直後に `try FileHandle(forWritingTo:)` があり、作成に失敗すれば throw で落ちる。発見に数えない ([200](200-chore-false-green-audit-low-findings-and-rejections.md) の外した候補 7)
 11. **再発防止の検査の案**: 「本番が使わない写しをテストが検査する」形は 135・143・182・185 で出ている。
     案 (a) Sources の private / internal の宣言のうち、参照元が全部 `*ForTesting` の関数の中にあるものを挙げて落とす検査 (意図した差し込み口は理由つきの許可の一覧で持つ)。
     案 (b) テストの target を除いた build のログでもう 1 本 analyze を回す。**(b) は `dispatchReceivedPacket` のように ForTesting から呼ばれる private を未使用と数えない見込みが高い**ので、(a) の方が合う。
-    条件: 採る前に、誤検出の量と CI の時間を測る ([done/083](done/083-ci-swiftlint-analyzer-unused-declaration.md) と同じ手順)
+    条件: 採る前に、誤検出の量と CI の時間を測る ([done/083](083-ci-swiftlint-analyzer-unused-declaration.md) と同じ手順)
 
 ## 外した候補 (再提起の条件つき)
 
@@ -122,4 +122,4 @@
   - 記録 8: `SMBSessionSecurityContext.setSigningKey`・`setEncryptionKeys` を `…ForTesting` に改名した。呼ぶのは `install…ForTesting` の 3 つとテストの 3 か所
   - 確かめたこと: Linux で関係する 6 クラス 90 本 (性能のテストの型を含む) が通った。macOS の `swift build` と `make lint` も通った。`make lint-analyze` はこの Mac では回らないので CI の analyzer の job で見る
   - 残り: 記録 11 (誤検出の量と CI の時間の実測)
-- 2026-12-17 (ユーザー指示「これらを対応して」): 記録 11 は検査を新しく作る作業なので [269](269-test-detect-test-only-copies-of-production-code.md) に移して閉じた
+- 2026-12-17 (ユーザー指示「これらを対応して」): 記録 11 は検査を新しく作る作業なので [269](../269-test-detect-test-only-copies-of-production-code.md) に移して閉じた

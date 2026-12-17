@@ -51,4 +51,4 @@ CLI の JSON の形 (docs/smbcli-json.md) や終了コードを変えると、�
 ## 追記 (2026-12-05。dead-code 監査)
 
 - public の `SMBURLParser.parseProbeURL` (`SMBProbe.swift`) は Sources・Tests・docs のどこからも参照されない (宣言の 1 件だけ。b48b265 で `grep -rnw`)。
-  この issue の公開の面の整理と同じ作業で、消すか deprecated を付ける。詳細は [186](../186-chore-dead-code-audit-low-findings-and-rejections.md) の記録 1
+  この issue の公開の面の整理と同じ作業で、消すか deprecated を付ける。詳細は [186](186-chore-dead-code-audit-low-findings-and-rejections.md) の記録 1

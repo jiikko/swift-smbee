@@ -88,6 +88,7 @@ referral の一覧が 64 KiB を超える namespace は、知らせずに「DFS 
 ## 追記 (2026-12-05。dead-code 監査)
 
 - TREE_CONNECT の応答の `capabilities` と `SMBTreeConnectConstants.shareCapDFS` は decode・宣言されているが、本番は読んでいない。直し方を決めるときに、
-  share の `SHARE_CAP_DFS` を見て referral を試すかを決める形を候補に入れる。詳細は [186](../186-chore-dead-code-audit-low-findings-and-rejections.md) の記録 4
+  share の `SHARE_CAP_DFS` を見て referral を試すかを決める形を候補に入れる。詳細は [186](../done/186-chore-dead-code-audit-low-findings-and-rejections.md) の記録 4
 - 2026-12-11: 131 は done (L1〜L9 は決着。L8 の残り (DFS の cache のリセットと注入の口・向き先の allowlist) は利用者の需要が出たときに新しい issue で扱う)。この issue への影響は無い
 - 2026-12-17: 関連の 151 は done になった (残りの条件はコードの直近のコメントと 136 へ移した)。この issue の扱いは変わらない
+- 2026-12-17: 関連の 186 は done になった (残りの記録 11 は 269 へ移した)。この issue の扱いは変わらない

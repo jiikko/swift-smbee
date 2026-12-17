@@ -1,7 +1,7 @@
 # 255 (ci): `#if DEBUG` の中だけにある名前を DEBUG の外から参照する所を push の前に見つける
 
 起票日: 2026-12-06
-関連: [188](188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [106](106-feat-unsent-request-retirement-primitive.md), [186](../186-chore-dead-code-audit-low-findings-and-rejections.md), [119](119-refactor-split-smbclient-and-test-monoliths.md), [100](100-retro-098-091-097-2026-09-30.md), [101](101-retro-075-2026-10-01.md)
+関連: [188](188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md), [106](106-feat-unsent-request-retirement-primitive.md), [186](186-chore-dead-code-audit-low-findings-and-rejections.md), [119](119-refactor-split-smbclient-and-test-monoliths.md), [100](100-retro-098-091-097-2026-09-30.md), [101](101-retro-075-2026-10-01.md)
 
 ## 概要
 

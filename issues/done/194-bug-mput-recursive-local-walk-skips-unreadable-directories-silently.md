@@ -1,7 +1,7 @@
 # 194 bug: smbcli mput -r のローカルの走査が、読めない directory を何も出さずに飛ばして成功にする
 
 起票日: 2026-12-05
-関連: [141](141-design-local-recursive-walk-differs-between-put-and-mput.md), [195](../195-chore-error-handling-audit-low-findings-and-rejections.md)
+関連: [141](141-design-local-recursive-walk-differs-between-put-and-mput.md), [195](195-chore-error-handling-audit-low-findings-and-rejections.md)
 
 ## 概要
 

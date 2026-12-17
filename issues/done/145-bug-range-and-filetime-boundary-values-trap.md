@@ -1,7 +1,7 @@
 # 145 bug: smbcli の --range の上端と dateToFiletime の上端の値で、整数の変換が範囲を超えて落ちる
 
 起票日: 2026-12-05
-関連: [146](../146-chore-duplication-audit-low-findings-and-rejections.md)
+関連: [146](146-chore-duplication-audit-low-findings-and-rejections.md)
 
 ## 概要
 

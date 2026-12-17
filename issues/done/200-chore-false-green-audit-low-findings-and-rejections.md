@@ -75,7 +75,7 @@ false-green 監査 (forge Minimum+。2026-12-05。調査 3 体 + 相互の反証
 4. **`SMBeeOperationDeadlineE2ETests` がどの runner にも当たらない** — 183 で起票済み
 5. **`SMBeeSharedSessionRangedReadE2ETests` の multiflight が CI で skip される** — テストに理由のコメントがある意図した skip ([done/075](075-perf-linux-aes-ccm-pure-swift-throughput.md)・[done/080](080-bug-ci-multiflight-connection-closed.md))
 6. **`AESCCMBenchmarkTests` と release 専用の `SMBeeResourcePerformanceTests` の skip** — 手で回すベンチと release の build だけのテストで、理由つき。183 でも数えていない
-7. **性能の fixture が `createFile` の戻り値を捨てる** — [186](../186-chore-dead-code-audit-low-findings-and-rejections.md) の記録 10 が、この監査で扱うとして回してきた項。
+7. **性能の fixture が `createFile` の戻り値を捨てる** — [186](186-chore-dead-code-audit-low-findings-and-rejections.md) の記録 10 が、この監査で扱うとして回してきた項。
    どちらのファイルも、`createFile` の直後に `try FileHandle(forWritingTo:)` がある (`SMBeePerformanceRegressionTests.swift` と、`SMBeeNetworkPerformanceE2ETests.swift` の recorder の初期化)。
    作成に失敗すればそこで throw してテストが落ちるので、「空の入力を測って緑」にはならない。発見に数えない (残るのは compiler の警告だけ)。186 の記録 10 にもこの結論を書いた
 8. **Apple container の側を CI の関門にしない** — [done/087](087-refactor-e2e-launcher-runtime-difference.md) の決定。marker が push の関門として読まれる点だけを 198 にした

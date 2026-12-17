@@ -1,7 +1,7 @@
 # 155 chore: encapsulation 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [152](done/152-refactor-facade-lease-procedure-assembled-by-callers.md), [153](waiting/153-refactor-tree-identity-lazily-registered-on-lookup.md), [154](done/154-bug-recursive-action-path-mixes-local-and-remote-paths.md), [121](pending/121-refactor-smbsession-state-collaborators.md), [125](done/125-refactor-operation-bodies-copied-across-three-entry-layers.md), [128](done/128-api-operation-timeout-missing-on-smbclient-upload-copy-delete.md), [132](done/132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [144](done/144-refactor-smb-name-component-validation-rules-diverge.md)
+関連: [152](152-refactor-facade-lease-procedure-assembled-by-callers.md), [153](../waiting/153-refactor-tree-identity-lazily-registered-on-lookup.md), [154](154-bug-recursive-action-path-mixes-local-and-remote-paths.md), [121](../pending/121-refactor-smbsession-state-collaborators.md), [125](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [128](128-api-operation-timeout-missing-on-smbclient-upload-copy-delete.md), [132](132-bug-client-session-operation-continues-on-new-connection-after-reconnect.md), [144](144-refactor-smb-name-component-validation-rules-diverge.md)
 
 ## 概要
 
@@ -70,7 +70,7 @@ facade のテストの設計の補足: 「close の後に facade と lease が 0
 
 - [x] 着手する条件が来た項目から、それぞれの issue で扱う (この issue は記録)。2026-12-17 にユーザー指示「これらを対応して」で残りを次のとおり決着して閉じた
   - `SMBOperationContext`・`SMBLocalUploadSource`・prefix read の上限・`rawValue` の setter: 着手する条件を各型の直前のコメントへ移した (`SMBOperationDeadline.swift`・`SMBLocalTransferHelpers.swift`・`SMBClientSession.maxPrefixReadLength`・`SMBPath.swift` の `SMBShareName`)
-  - facade のテストの経路ごとの件数: テストを足す作業なので [268](268-test-tree-facade-close-paths-count-per-path.md) に移した
+  - facade のテストの経路ごとの件数: テストを足す作業なので [268](../268-test-tree-facade-close-paths-count-per-path.md) に移した
   - `ScopedTree` と `isClosed` の後の `await` の棚卸しは上の 2026-12-17 の項で済んだ
 - 2026-12-12 (codex のレビュー。luna-max・read-only・155 と 151 を 1 本): 指摘 P2 6 件 (この issue の分)。全部採った (コードと issue の本文で確かめた)
   - 154 の行: `path` は今も操作ごとに意味が違う (`SMBRecursiveOperation.swift` の doc)。「解消」を「緩和」に直した

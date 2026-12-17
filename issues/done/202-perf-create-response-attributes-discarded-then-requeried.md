@@ -36,7 +36,7 @@ CREATE の応答の値を既に使っている経路は無い。
 2. **テストの fake を先に寄せる**: CREATE の応答を 0 埋めで組む所が 6 ファイルに 8 か所ある (`grep -rn 'count: 88)' Tests`): `SMBeeTestSupport.swift` の `smb2CreateResponse`・`SMBeePerformanceRegressionTests.swift` の `smb2CreateResponse` (private)・
    `SMBOperationDeadlineTests.swift`・`SMBChangeNotifyReceiveTimeoutTests.swift`・`SMBClientCloseReconnectTestSupport.swift` (3 か所)・`SMBRequestCodecTests.swift`。
    関門に関わる最初の 2 つは必ず先に寄せる。残りをどこまで寄せるかは着手のときに決める。寄せる先は、大きさ・属性・時刻を引数に取り、省いたときは今と同じ 0 埋めの wire を返す関数。片方だけ直すと、関門の側の fake が 0 埋めのまま残り、QUERY_INFO を打たなくなった変更が「大きさ 0 の読み」で通ってしまう
-3. **codec**: 応答を 1 つの構造体に decode する関数を足し、`decodeFileId` はそれを呼ぶ薄い関数として残す ([146](../146-chore-duplication-audit-low-findings-and-rejections.md) の codec の扱いと同じ向き)。
+3. **codec**: 応答を 1 つの構造体に decode する関数を足し、`decodeFileId` はそれを呼ぶ薄い関数として残す ([146](146-chore-duplication-audit-low-findings-and-rejections.md) の codec の扱いと同じ向き)。
    決めるのは `SMBSession.create` の戻り値の型を変えるかどうか (FileId だけを要る呼び出し元が多い)。
    reparse tag は CREATE の応答に無い。FileAttributes に reparse の bit があるので、tag の QUERY_INFO はその bit が立つときだけ打てばよい
 4. **呼び出し側**: 大きさ・時刻の出所を create の結果 1 か所にする。経路ごとに出所が食い違わないようにする。

@@ -23,3 +23,23 @@ macOS の隔離した作業ツリーで、既存の `beforeDestinationInstall` �
 - 実際の `Get` コマンドと公開 API から、既存テスト seam で操作の途中に作った合成ファイルの内容が保たれ、API でスキップが通知され、次のファイルを取得し、一時ファイルが残らないことを確認する。
 - `overwrite: false`（スキップなし）が衝突を失敗扱いすること、`resume && overwrite` が既存契約どおりに優先すること、別のローカル失敗がスキップにならないことを確認する。
 - macOS/Linux の検証結果と、最終 SHA の repo 所定ゲートを PR に記録する。実共有やユーザーのファイルは使わない。
+
+## レビューとユーザー決定 (2026-12-17)
+
+PR #19 の反証レビュー (opus) で、ボリュームの種類によって全部のファイルが失敗する形と、途中で現れたものの扱いが時刻で分かれる形が出た。ユーザーの決定:
+
+1. **macOS でも、排他の rename が使えなければ hard link に切り替える** (上の修正案の「Linux だけ」を変えた)。
+2. **途中で現れたものは、種類に関わらず skip する** (ファイル・ディレクトリ・symlink (たどらない)・一覧の前からあった壊れた symlink)。インストールの時点で名前が取られていれば (EEXIST)、`.skip` と通知する。
+   上の修正案の「確認できた通常ファイルだけ skip」は採らない。#17 (issue 280) のディレクトリを断るエラーと、同じ衝突で別のエラーになる形も、これで無くなる。
+3. **排他の rename も hard link も使えないボリュームでは、名前が空いていることを確かめてから普通の rename で置く** (master と同じ窓が残る。上の修正案の「使えなければ失敗」は採らない)。
+   使い捨てのディスクイメージで測った (macOS、2026-12-17。`renamex_np(RENAME_EXCL)` / `link()`): APFS は両方できる、FAT (MS-DOS) は排他の rename だけ、exFAT はどちらもできず ENOTSUP。
+   2 を勧めたときに「exFAT でも link で通る見込み」と書いたのは誤りで、実測の後に 3 を聞いた。
+
+## 進捗
+
+- [x] 1〜3 を実装 (`smbInstallDownloadedFileSkippingExisting`。macOS の rename 未対応は ENOTSUP、link 未対応は macOS ENOTSUP・Linux EPERM / EOPNOTSUPP)。errno は path の領域を解放する前に読む
+- [x] テスト: link への切り替え・確かめてから rename・断られた rename / link は skip にしない・途中のディレクトリ / symlink / 壊れた symlink を skip。
+  変異で赤を確かめた: 確かめる段を外す → check-then-rename のテストが赤 / EEXIST を通常ファイルだけに戻す → ディレクトリ・symlink・壊れた symlink の 3 本が赤
+- [x] `make lint`・macOS の `swift build`・Linux の全 unit (1363 件、失敗 0)。macOS のテストはこの Mac で build できないので CI に委ねる
+- 範囲の外 (Fable の反証で出た): リモートのディレクトリの名前でローカルに壊れた symlink かファイルが途中で現れたときは、`createDirectory` が失敗として記録する (skip にならない)。ファイルだけを扱うこの issue では直していない
+- 未実測: SMB・NFS でマウントしたフォルダの rename / link の対応

@@ -20,10 +20,10 @@ enum SMBDownloadTestSeams {
     @TaskLocal static var beforeResumeAppend: (@Sendable () async throws -> Void)?
     /// Lets deterministic tests exercise cancellation immediately before destination installation.
     @TaskLocal static var beforeDestinationInstall: (@Sendable () async throws -> Void)?
-#if os(Linux)
-    /// Exercises the unsupported exclusive-rename path against the real local filesystem.
-    @TaskLocal static var linuxNoReplaceRenameError: Int32?
-#endif
+    /// Replaces the result of the exclusive rename, to exercise the hard-link fallback against the real local filesystem.
+    @TaskLocal static var noReplaceRenameError: Int32?
+    /// Replaces the result of that hard link, to exercise the check-then-rename fallback (exFAT has neither).
+    @TaskLocal static var noReplaceLinkError: Int32?
     /// Lets deterministic tests cancel a download after `SMBDownloadTemporaryFileRemoval.beginInstall()`.
     @TaskLocal static var afterDestinationInstallBegins: (@Sendable () -> Void)?
     /// Observes each progress snapshot queued by a READ stream in deterministic error-path tests.
@@ -181,23 +181,71 @@ func smbInstallDownloadedItem(
     }
 }
 
-/// A regular local destination won the race to the name at install time. Only recursive skip-existing handles this.
+/// A local name (any kind: file, directory, symbolic link, even a dangling one) won the race to the destination at
+/// install time. Only recursive skip-existing handles this, and reports the entry as skipped (issue 281).
 struct SMBDownloadDestinationCollision: Error {}
 
 /// Install a *file* without replacing a destination that appears concurrently. A separate existence check followed
-/// by an ordinary move does not protect that window. Both paths require a same-directory staging file; if the
-/// filesystem does not support the no-replace operation, propagate its error instead of falling back to overwrite.
+/// by an ordinary move does not protect that window, so the staged same-directory file is published under the
+/// destination's name only if that name is free: an exclusive rename, or a hard link where the volume does not
+/// support it. A volume with neither (exFAT on macOS, measured 2026-12-17) gets the check and an ordinary rename, as
+/// master did: there a name created between the two can still be replaced (user decision 2026-12-17, issue 281).
 private func smbInstallDownloadedFileSkippingExisting(_ downloaded: URL, at destination: URL, cleanup: SMBLocalCleanup) throws {
-#if canImport(Darwin)
-    let code = renamex_np(downloaded.path, destination.path, UInt32(RENAME_EXCL)) == 0 ? 0 : errno
-#else
-    let code = smbLinuxInstallDownloadedFileWithoutReplacing(downloaded, at: destination, cleanup: cleanup)
-#endif
-    guard code != 0 else { return }
-    if code == EEXIST, let status = try? smbLinkStatus(destination), status.st_mode & S_IFMT == S_IFREG {
-        throw SMBDownloadDestinationCollision()
+    var code = SMBDownloadTestSeams.noReplaceRenameError ?? smbRenameWithoutReplacing(downloaded, at: destination)
+    if smbNoReplaceRenameIsUnsupported(code) {
+        // A link publishes a second name for the closed staged file without replacing an existing name.
+        code = SMBDownloadTestSeams.noReplaceLinkError ?? smbPOSIXCall(downloaded, destination) { link($0, $1) }
+        if code == 0 {
+            cleanup.remove(downloaded)
+        } else if smbHardLinkIsUnsupported(code) {
+            if (try? smbLinkStatus(destination)) != nil { throw SMBDownloadDestinationCollision() }
+            code = smbPOSIXCall(downloaded, destination) { rename($0, $1) }
+        }
     }
+    guard code != 0 else { return }
+    // EEXIST is the name being taken, whatever now holds it: skip-existing keeps it (and does not follow a link).
+    if code == EEXIST { throw SMBDownloadDestinationCollision() }
     throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+}
+
+/// The errors that say the volume or kernel cannot do an exclusive rename, as opposed to the rename itself failing:
+/// a denied rename, for example, is not a reason to try linking.
+private func smbNoReplaceRenameIsUnsupported(_ code: Int32) -> Bool {
+#if canImport(Darwin)
+    // renamex_np(2): ENOTSUP when RENAME_EXCL is not supported by the volume (exFAT, measured 2026-12-17).
+    return code == ENOTSUP
+#else
+    // A Linux kernel or filesystem without RENAME_NOREPLACE reports an unsupported flag (EINVAL/EOPNOTSUPP)
+    // or syscall (ENOSYS).
+    return code == ENOSYS || code == EINVAL || code == EOPNOTSUPP
+#endif
+}
+
+/// The errors that say the volume has no hard links. The staged file is ours, so a Linux EPERM is not the
+/// protected_hardlinks refusal but vfat's "does not support hard links" (link(2)).
+private func smbHardLinkIsUnsupported(_ code: Int32) -> Bool {
+#if canImport(Darwin)
+    // link(2): ENOTSUP on exFAT and FAT (measured 2026-12-17).
+    return code == ENOTSUP
+#else
+    return code == EPERM || code == EOPNOTSUPP
+#endif
+}
+
+/// Runs a two-path call and reads errno before the paths' storage is released.
+private func smbPOSIXCall(_ source: URL, _ target: URL, _ call: (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32) -> Int32 {
+    source.path.withCString { source in
+        target.path.withCString { target in call(source, target) == 0 ? 0 : errno }
+    }
+}
+
+private func smbRenameWithoutReplacing(_ downloaded: URL, at destination: URL) -> Int32 {
+#if canImport(Darwin)
+    return smbPOSIXCall(downloaded, destination) { renamex_np($0, $1, UInt32(RENAME_EXCL)) }
+#else
+    guard let rename = SMBLinuxNoReplaceRename.rename else { return ENOSYS }
+    return smbPOSIXCall(downloaded, destination) { rename(AT_FDCWD, $0, AT_FDCWD, $1, SMBLinuxNoReplaceRename.noReplace) }
+#endif
 }
 
 #if os(Linux)
@@ -208,28 +256,6 @@ private enum SMBLinuxNoReplaceRename {
     // once, without requiring a new system-module dependency or a kernel syscall number for each architecture.
     static let rename: Function? = dlsym(nil, "renameat2").map { unsafeBitCast($0, to: Function.self) }
     static let noReplace: CUnsignedInt = 1 // Linux RENAME_NOREPLACE.
-}
-
-private func smbLinuxInstallDownloadedFileWithoutReplacing(_ downloaded: URL, at destination: URL, cleanup: SMBLocalCleanup) -> Int32 {
-    let code: Int32
-    if let testError = SMBDownloadTestSeams.linuxNoReplaceRenameError {
-        code = testError
-    } else if let rename = SMBLinuxNoReplaceRename.rename {
-        code = downloaded.path.withCString { source in
-            destination.path.withCString { target in
-                rename(AT_FDCWD, source, AT_FDCWD, target, SMBLinuxNoReplaceRename.noReplace) == 0 ? 0 : errno
-            }
-        }
-    } else {
-        code = ENOSYS
-    }
-    // A Linux kernel/filesystem without RENAME_NOREPLACE reports an unsupported flag (EINVAL/EOPNOTSUPP)
-    // or syscall (ENOSYS). Keep every other error; for example, a denied rename is not a reason to try linking.
-    guard code == ENOSYS || code == EINVAL || code == EOPNOTSUPP else { return code }
-    // A link publishes a second name for the closed staged file without replacing an existing name.
-    guard link(downloaded.path, destination.path) == 0 else { return errno }
-    cleanup.remove(downloaded)
-    return 0
 }
 #endif
 

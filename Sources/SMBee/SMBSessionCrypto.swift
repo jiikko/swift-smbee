@@ -168,7 +168,9 @@ struct SMBSessionSecurityContext {
         self.signingKey = signingKey
         self.signingAlgorithm = signingAlgorithm
         self.signingRequired = signingRequired
-        // Dropped on purpose (see above): `connect` reports the same failure.
+        // Dropped on purpose (see above): `connect` reports the same failure. Only tests pass a key here
+        // (the keyed `SMBSession` init); when that init next changes, leave the context to the caller or give the keyed init
+        // a `ForTesting` name (issue 195).
         // swiftlint:disable:next unused_try_optional
         try? prepareSigningContext()
     }

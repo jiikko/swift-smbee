@@ -15,6 +15,9 @@ public actor SMBClientSession {
     // download (issues/070): prefix reads are for small heads (the obaket thumbnail consumer reads
     // at most 4 MiB), and larger reads belong to withReadStream(range:). It does not bound how
     // long the handle stays open — a slow onChunk or server does; only a caller deadline does.
+    // `readPrefix` and `withPrefixReadStream` each check this before sending anything (with different messages), and the shared
+    // `SMBClient.prefixRead` does not. When the two entries become one, move the check to the start of the shared path, still
+    // before the CREATE (issue 155).
     static let maxPrefixReadLength: UInt64 = 64 * 1024 * 1024
 
     /// Everything needed to rebuild a dropped connection for opt-in watch resubscribe.

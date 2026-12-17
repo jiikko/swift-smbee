@@ -1,5 +1,8 @@
 import Foundation
 
+// `rawValue` here and on `SMBPath` is a `public var`, so a validated value can be changed by assignment. Removing the setter
+// breaks the public API; decide it, and whether `SMBPath` (no public API takes it) stays public, together with
+// `SMBReparsePoint.kind`'s setter when breaking changes are next taken (docs/api-stability.md "Breaking changes", issue 155).
 public struct SMBShareName: Equatable, Sendable {
     public var rawValue: String
 

@@ -291,6 +291,9 @@ struct NDRReader {
             | (UInt32(bytes[cursor + 3]) << 24)
     }
 
+    // Unpaired surrogates become U+FFFD here (share names), as in DFS referral paths, while directory and change-notify
+    // names leave such an entry out (`decodeUTF16LEName`). No server has been shown to return them in these fields; if one
+    // is, apply the same check (issue 195).
     mutating func readConformantVaryingString() throws -> String {
         let maxCount = try readUInt32()
         let offset = try readUInt32()

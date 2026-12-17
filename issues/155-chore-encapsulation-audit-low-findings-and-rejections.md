@@ -68,7 +68,10 @@ facade のテストの設計の補足: 「close の後に facade と lease が 0
 
 ## 進捗
 
-- [ ] 着手する条件が来た項目から、それぞれの issue で扱う (この issue は記録)
+- [x] 着手する条件が来た項目から、それぞれの issue で扱う (この issue は記録)。2026-12-17 にユーザー指示「これらを対応して」で残りを次のとおり決着して閉じた
+  - `SMBOperationContext`・`SMBLocalUploadSource`・prefix read の上限・`rawValue` の setter: 着手する条件を各型の直前のコメントへ移した (`SMBOperationDeadline.swift`・`SMBLocalTransferHelpers.swift`・`SMBClientSession.maxPrefixReadLength`・`SMBPath.swift` の `SMBShareName`)
+  - facade のテストの経路ごとの件数: テストを足す作業なので [268](268-test-tree-facade-close-paths-count-per-path.md) に移した
+  - `ScopedTree` と `isClosed` の後の `await` の棚卸しは上の 2026-12-17 の項で済んだ
 - 2026-12-12 (codex のレビュー。luna-max・read-only・155 と 151 を 1 本): 指摘 P2 6 件 (この issue の分)。全部採った (コードと issue の本文で確かめた)
   - 154 の行: `path` は今も操作ごとに意味が違う (`SMBRecursiveOperation.swift` の doc)。「解消」を「緩和」に直した
   - `isClosed` の行: 152 の対応方針 4 は登録されていない TreeId の問い合わせを断る項で、この横展開とは別。`SMBClientTreeSession.swift` に `isClosed` を見た後で actor をまたぐ `await` が残る。

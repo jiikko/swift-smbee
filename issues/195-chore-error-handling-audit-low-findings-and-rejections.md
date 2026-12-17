@@ -153,3 +153,10 @@ watch の再接続に待ちが無い (189) / 上書きの upload が途中の失
     warning と debug のログにその文が出る。SMBee 自身の error の case には path を持つものが無い (`case .*(.*path: String` の grep で 0 件)。
     直すなら、`error=` を型と status などの決まった値だけにし、自由な文を載せない形にする (どの error の何を残すかの設計が要る)。
     条件: warning の formatter (`emitWarning`) を次に変えるとき、または利用者の error の文が warning に出て困るという報告が来たとき
+
+- 2026-12-17 (ユーザー指示「これらを対応して」で残りを決着して閉じた):
+  - 記録 4: 解消済みだった (commit「fix(transport): signal で割り込まれた recv を読み直し、socket の timeout を越えて読み直さない (issue 195 記録 4)」)。上の 2026-12-12 の「残り」の行は古い
+  - 記録 5・記録 9 の未確認の項 (share 名・DFS の target)・記録 9 の指摘 5 (warning の間引き)・記録 10: 着手する条件をコードの直近のコメントへ移した (`SMBSessionSecurityContext.init`・`DCERPC.readConformantVaryingString`・`SMBSession.warnUndecodableNames`・`SMBClient.diagnosticError`)
+  - 記録 7 (ライブラリの `nameCollision`): 146 と同じ項として `SMBClient.createDirectoryIfNeeded` の直前のコメントへ移した
+  - 記録 9 の readlink の target: 奇数の長さは 146 で断るようにした。対の無い surrogate は今までどおり U+FFFD
+  - 記録 9 の指摘 2 (削除の dry run の限界): docc に書いてある。揃えるなら別 issue を起こす

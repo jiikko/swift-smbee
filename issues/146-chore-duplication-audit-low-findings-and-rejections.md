@@ -85,7 +85,16 @@
 
 ## 進捗
 
-- [ ] 着手する条件が来た項目から、それぞれの issue で扱う (この issue は記録)
+- [x] 着手する条件が来た項目から、それぞれの issue で扱う (この issue は記録)。2026-12-17 にユーザー指示「これらを対応して」で残りを次のとおり決着して閉じた
+  - READ の codec の 2 関数: `SMB2Read.payloadRange(_:)` 1 つに寄せた (commit「refactor: READ の応答の 2 つの decode を 1 つの範囲の計算に寄せる」)。読む field・順・投げる error は同じ。`decodeResponse` は frame 全体を写さなくなった。engine の 4 経路は 121 のまま
+  - UTF-16LE の奇数の長さ (readlink): `decodePathBuffer` は奇数の長さを `SMBCodecError.invalidValue` で断る。`uploadDirectory(skipExisting:)` の同名のディレクトリ: skip にした (140 の mput と同じ)。判定は `SMBError.isTakenNameOnFileCreate` 1 つで、smbcli の `uploadUnlessNameIsTaken` も呼ぶ
+    (commit「fix: readlink は奇数の長さの名前を断り、uploadDirectory(skipExisting:) は同名のディレクトリを skip にする」)。どちらも推奨を opus の read-only の反証レビューに通し、壊せなかった (ユーザー許可 (2026-12-06) によりレビューの上で推奨を採った)。
+    レビューの指摘「copyDirectory にも同じ穴がある」は採らなかった: `copyFile` は先に source を開くので、`fileIsADirectory` が source のもの (一覧の後にディレクトリへ変わった) か宛先のものか決められない。宛先の stat で見分ける案と、採る条件 (copy の同名のディレクトリの報告) を `copyDirectory` の catch のコメントに書いた。
+    readlink を断ると `rawData` も返らない点は `SMBReparsePoint` の doc に書いた。変異 3 本はどれも赤
+  - NTLM の AV_PAIR・FileId の guard (13 か所。`git grep 'fileId.count == 16'` で数え直した)・(Offset, Length) の検査と `SMBByteReader` の開始位置・named pipe の手順・再帰の判定の順・ライブラリの `nameCollision`: 着手する条件をコードの直近のコメントへ移した
+    (`NTLM.targetInfoContainsTimestamp` の直前・`SMBFileIdLedgerKey` の直前・`SMBByteReader` の直前・`SMBSession.listShares` の直前・`recursiveEntryIsIncluded` の直前・`SMBClient.createDirectoryIfNeeded` の直前)
+  - CLI の text と JSON の rename の表記 (`renamed-old` と `renamedOldName`): 利用者に見える文言の判断なので、ユーザーに聞く項として [229](229-chore-ux-audit-low-findings-and-rejections.md) に移した
+  - 138 から継続の decoder の表 (まだ入れていない decoder): 足すときは同じ関数を呼ぶ、という記録のまま。表に入れる作業の条件は無く、decoder を次に変えるときに足す
 - 139 で解消 (2026-12-06): medium の接続断の分類と終了コードは `SMBFailureKind` 1 つに寄せた (案 A)。表のテストは `SMBFailureKindTests`
 - 138 から継続 (2026-12-09): prefix と 1 byte の書き換えを通す表のテスト (`assertDecoderSurvivesPrefixesAndOneByteChanges`) に、まだ入れていない decoder がある: SMB3 の transform header・LSARPC の LookupSids・security descriptor・reparse point・copychunk・allocated ranges・validate negotiate・session setup の flags。足すときは同じ関数を呼ぶ。`DCERPC.decodeBindAck` は本体を frag_length でなく `bytes.count` まで読む。`SMBByteReader.readBytes` の `offset + count` は count が Int.max 近くだと加算で trap しうる (表のテストでは届かなかった)
 - 140 から継続 (2026-12-09): ライブラリの `uploadDirectory(skipExisting:)` は upload の衝突 (`nameCollision`) だけを skip にする。Samba 4.19 はディレクトリがある名前への FILE_CREATE に `STATUS_FILE_IS_A_DIRECTORY` を返すので、同名のディレクトリでは skip にならず失敗する (mput は 140 で skip にした)。揃えるかは、ライブラリの挙動の変更として決める

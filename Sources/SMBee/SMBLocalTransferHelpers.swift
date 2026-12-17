@@ -116,6 +116,10 @@ final class SMBUploadResumePrefixComparer: @unchecked Sendable {
     }
 }
 
+// The handle's position must equal `initialOffset` before the first `nextChunk`, and this type does not enforce it: the one
+// caller (`SMBClientSession`'s upload) seeks first. When a second caller is added, seek in the first `nextChunk` or make
+// `handle` private. Seeking in init does not work: the resume comparison reads the same handle from offset 0 after init,
+// and the caller then seeks to the remote size (issue 155).
 /// Serialized file-backed WRITE source. The transfer owner invokes `nextChunk` one at a time.
 final class SMBLocalUploadSource: @unchecked Sendable {
     let handle: FileHandle
@@ -543,6 +547,9 @@ package func smbGlobMatches(_ pattern: String, _ value: String) -> Bool {
     fnmatch(pattern, value, 0) == 0
 }
 
+// The recursive download, upload and copy each check an entry (name, exclude, reparse skip, include, skipExisting) in a
+// different order. Fold them into one function returning the decision when one of these checks next changes, and decide
+// first whether an excluded reparse point is reported as skipped (issue 146).
 func recursiveEntryIsIncluded(name: String, relativePath: String, include: [String]) -> Bool {
     guard !include.isEmpty else { return true }
     return include.contains { recursiveGlobMatches($0, name: name, relativePath: relativePath) }

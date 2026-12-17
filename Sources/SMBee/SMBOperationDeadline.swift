@@ -17,6 +17,9 @@ private final class SMBRecursiveItemTimerFired: @unchecked Sendable {
     }
 }
 
+// The clock and the deadline are a pair, but `SMBSession` takes `deadline` out and compares it with its own clock. Both are
+// `ContinuousClock` in production, so they disagree only when a test injects `now`. Add `isExpired(at:)` / `remaining(at:)`
+// here when `SMBSession`'s deadline comparison next changes; not on its own, since the deadline path needs smoke (issue 155).
 struct SMBOperationContext: Sendable {
     let now: @Sendable () -> ContinuousClock.Instant
     let deadline: ContinuousClock.Instant

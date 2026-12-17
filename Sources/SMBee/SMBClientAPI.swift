@@ -2764,6 +2764,9 @@ public enum SMBClient {
         }
     }
 
+    // Reads any `nameCollision` as "already there", while `copyDirectory` (`SMBSession+Operations.swift`) reuses the directory
+    // only with `overwrite` and skips it with `skipExisting`, and the CLI's `RemoteParentDirectoryMaker` stats the name and stops if it is a file.
+    // Make them one operation when the session layer gets a shared directory-creation step (issue 146).
     @discardableResult
     private static func createDirectoryIfNeeded(client: SMBClientSession, path: String) async throws -> Bool {
         do {

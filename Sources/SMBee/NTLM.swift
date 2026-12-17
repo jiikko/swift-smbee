@@ -343,6 +343,10 @@ enum NTLM {
         return Array(message[bufferOffset..<bufferOffset + length])
     }
 
+    // `targetInfoContainsTimestamp`, `serverTimestamp` and `makeMICCompatibleTargetInfo` each walk the AV_PAIRs, and treat
+    // MsvAvTimestamp (AvId 7) and an out-of-range pair differently; they differ only on malformed TargetInfo. Before reading
+    // it once into one type, decide whether malformed TargetInfo is refused or read as "no timestamp": choosing wrongly can
+    // fail authentication against macOS or Samba, so the change needs smoke on all profiles (issue 146).
     private static func targetInfoContainsTimestamp(_ bytes: [UInt8]) -> Bool {
         var offset = 0
         while offset + 4 <= bytes.count {

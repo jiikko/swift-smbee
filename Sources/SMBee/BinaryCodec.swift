@@ -57,6 +57,11 @@ struct SMBByteWriter {
     }
 }
 
+// Decoders start by copying the body (`Array(bytes.dropFirst(SMB2Header.encodedSize))`) and some read fields by absolute
+// position (`readUInt32LE(_:at:)`) instead. A start position (`SMBByteReader(bytes:offset:)` already compiles: `offset` has
+// a default) would let them read in place. Decide it with the cursor-vs-position question for the LE reads, so that
+// decoders read one way (issues 138, 146). The (Offset, Length) bounds checks of eight responses are written separately
+// too; folding them and adding a lower bound narrows what is accepted, so check the real servers' offsets with smoke first.
 struct SMBByteReader {
     let bytes: [UInt8]
     private(set) var offset: Int = 0

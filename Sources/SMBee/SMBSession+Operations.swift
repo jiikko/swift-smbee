@@ -703,6 +703,8 @@ extension SMBSession {
         }
     }
 
+    // `listShares` and `lookupSIDs` each open the named pipe, bind and transceive. Fold the steps when a third RPC (counted by
+    // high-level methods) is added, in the shape of `withOpenedHandle` (issues 146, 151).
     func listShares(treeId: UInt32) async throws -> [SMBShareInfo] {
         return try await withOpenedHandle(on: self, treeId: treeId, request: .namedPipe(path: "srvsvc")) { opened in
             let bind = try DCERPC.encodeBind(callId: 1, abstractSyntax: SRVSVC.interfaceUUID, abstractVersion: SRVSVC.interfaceVersion)

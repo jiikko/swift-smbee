@@ -143,6 +143,8 @@ enum SMBOpenedHandleClosing: Sendable {
     case reportingFailure
 }
 
+// FileId is checked to be 16 bytes at about 13 call sites (guards) and here (a precondition); they agree today. A 16-byte
+// value type would replace them all, and is a change of its own, not part of another one (issue 146).
 struct SMBFileIdLedgerKey: Hashable, Sendable {
     // FileIds are fixed at 16 bytes. Keeping their two words inline avoids allocating a
     // short Array every time a request is admitted or rechecked before MID commit.
@@ -393,6 +395,9 @@ actor SMBSession {
         }
     }
 
+    // Carries the error's free text. SMBee's own errors hold no path, but a caller's transport or credential provider can throw
+    // text with a path or a secret, which then reaches warnings and debug logs. Limit `error=` to the type and fixed values
+    // (status) when the warning formatter next changes or such a leak is reported (issue 195).
     private static func diagnosticError(_ error: Error) -> String {
         let description = String(describing: error).replacingOccurrences(of: "\n", with: " ")
         return "\(String(reflecting: type(of: error))): \(description)"
@@ -1098,6 +1103,8 @@ actor SMBSession {
         return .changes(page.changes)
     }
 
+    // Not thinned: a file with a broken name that keeps changing warns on every CHANGE_NOTIFY response (re-reading is a
+    // read, so it does not loop). Thin it if that is reported (issue 195).
     /// Gives the count only: warnings never carry a remote path (docs/api-stability.md).
     private nonisolated func warnUndecodableNames(_ names: [[UInt8]], operation: String, outcome: String) {
         guard !names.isEmpty else { return }

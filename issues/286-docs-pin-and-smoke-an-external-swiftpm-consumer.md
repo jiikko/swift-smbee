@@ -1,10 +1,12 @@
 # 286 (docs): 外部 SwiftPM アプリが同じリビジョンから導入できる例を用意する
 
+起票日: 2026-12-17
+
 対象: `master` の `9a59bc4844e6a176ce6a388a73a435d2aa18f904`。
 
 ## 現状と理由
 
-[README](../README.md) は機能一覧とリポジトリ内部の説明が中心で、外部 SwiftPM パッケージからライブラリを利用し始める最小のマニフェスト例がない。[API 方針](../docs/api-stability.md#L1-L23) には「0.1 は公開 API の契約名で、リリースタグではない」「ソースを特定の revision で利用する」とある。[GitHub Releases](https://github.com/jiikko/swift-smbee/releases) に公開 release はない（2026-12-17 確認）。`from: "0.1.0"` で実際に導入できるようには読ませない。
+[README](../README.md) は機能一覧とリポジトリ内部の説明が中心で、外部 SwiftPM パッケージからライブラリを利用し始める最小のマニフェスト例がない。[API 方針](../docs/api-stability.md) (冒頭の節) には「0.1 は公開 API の契約名で、リリースタグではない」「ソースを特定の revision で利用する」とある。[GitHub Releases](https://github.com/jiikko/swift-smbee/releases) に公開 release はない（2026-12-17 確認）。`from: "0.1.0"` で実際に導入できるようには読ませない。
 
 既存の Obaket 利用は [067](067-perf-partial-read-api-for-thumbnails.md) に記録されており、GUI での利用がないという指摘ではない。README の「後段で GUI から利用する」はこの利用実績と読み合わせて更新する。一方で、他の利用者が独立した package で解決・ビルドする手順は、既存アプリ内の組み込みと別に確認できる。比較した [AMSMB2](https://github.com/amosavian/AMSMB2/releases) と [SwiftSMB](https://github.com/RuiNelson/SwiftSMB/releases/tag/v5.4.0) はタグ付き release を公開している。機能の多さや成熟度を release 数だけで比較する意図ではない。
 

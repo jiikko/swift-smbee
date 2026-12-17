@@ -1,10 +1,12 @@
 # 284 (refactor): put の --progress を単一ファイル転送の分岐にしない
 
+起票日: 2026-12-17
+
 対象: `master` の `9a59bc4844e6a176ce6a388a73a435d2aa18f904`。
 
 ## 事実と影響
 
-[SMBCLI.swift の Put.run](../Sources/smbcli/SMBCLI.swift#L1384) は単一ファイルの `--progress` の有無で、親作成、期限、upload、完了後の照合、成功 JSON をほぼ二重に実装する。選択する upload の引数ラベルも `fileURL:` と `localFile:` で異なる。仮に片方だけ変更してもコンパイラは揃っているかを検査しない。現行の 2 経路が異なる出力を誤って返すことは確認していない。
+[SMBCLI.swift の Put.run](../Sources/smbcli/SMBCLI.swift) (`Put.run` の `if progress {`) は単一ファイルの `--progress` の有無で、親作成、期限、upload、完了後の照合、成功 JSON をほぼ二重に実装する。選択する upload の引数ラベルも `fileURL:` と `localFile:` で異なる。仮に片方だけ変更してもコンパイラは揃っているかを検査しない。現行の 2 経路が異なる出力を誤って返すことは確認していない。
 
 単一ファイルの `Get.run` は転送本体を一度だけ書き、進捗が必要なときだけ callback を渡す。これと別に、再帰の `Get.run` / `Put.run` は `progressWriter` が nil の場合でも `onProgress` に writer を呼ぶ optional chaining の closure を渡す。表示を必要としない経路にも callback が登録されることは静的に確認したが、スケジュール回数や時間の差は未測定。
 

@@ -1,10 +1,12 @@
 # 285 (ci): macOS の取消・終了ストレスで skip を実行数に数えない
 
+起票日: 2026-12-17
+
 対象: `master` の `9a59bc4844e6a176ce6a388a73a435d2aa18f904`。
 
 ## 発生条件と影響
 
-[macOS の Cancel and teardown bounded stress](../.github/workflows/test.yml#L112) は `KeepAlive|Cancel` を 20 回回し、各回の `swift test` 終了値が 0 で、`bin/ci/require-xctest-executed "$log" 100` が通ることを要求する。[判定スクリプト](../bin/ci/require-xctest-executed) は XCTest 要約のうち `Executed N tests` の最大値を取り、同じ行の `K tests skipped` を引かない。テストが選ばれた後で条件付き skip に変わると、意図した取消・解放の本体を一度も実行せずに下限を満たせる。
+[macOS の Cancel and teardown bounded stress](../.github/workflows/test.yml) (step「Cancel and teardown bounded stress」) は `KeepAlive|Cancel` を 20 回回し、各回の `swift test` 終了値が 0 で、`bin/ci/require-xctest-executed "$log" 100` が通ることを要求する。[判定スクリプト](../bin/ci/require-xctest-executed) は XCTest 要約のうち `Executed N tests` の最大値を取り、同じ行の `K tests skipped` を引かない。テストが選ばれた後で条件付き skip に変わると、意図した取消・解放の本体を一度も実行せずに下限を満たせる。
 
 [200 の記録 3](done/200-chore-false-green-audit-low-findings-and-rejections.md) と [252](done/252-ci-stress-step-repeats-harness-self-tests.md) は「filter/--skip の変更で対象が 0 件になる」状況を扱った。今回の差は XCTest が十分な件数を選び、その全体または大半が `XCTSkip` になる場合。[198](waiting/198-test-local-smoke-marker-written-without-proof-tests-ran.md) の Samba smoke マーカーでも、テスト名の skip と結果マーカーを確認する Wire stress E2E でもない。実際の GitHub Actions が全 skip で成功したことは確認していない。
 
@@ -19,5 +21,5 @@
 
 ## 完了条件・次のアクション
 
-- [launcher の自己テスト](../bin/ci/test-e2e-launchers#L460) から、100 件全 skip、103 件で 4 skip（実行 99）が拒否され、103 件で 2 skip（実行 101）、100 件で skip 欄なしが通ること。0 件、要約なし、異常な数値、複数 suite を含むログの扱いも固定する。
+- [launcher の自己テスト](../bin/ci/test-e2e-launchers) (`test_xctest_executed_counts`) から、100 件全 skip、103 件で 4 skip（実行 99）が拒否され、103 件で 2 skip（実行 101）、100 件で skip 欄なしが通ること。0 件、要約なし、異常な数値、複数 suite を含むログの扱いも固定する。
 - まず合成 XCTest ログで判定だけを実行する。現行判定の再現と、取り込む修正を外した対照が赤になることを確認する。実 CI の結果を記録するときは実行した run の URL と数を添える。

@@ -93,11 +93,13 @@ enum SMBErrorMapper {
     }
 
     static func throwIfFailure(status: UInt32, operation: String) throws {
-        if status == SMB2Status.cancelled {
-            throw CancellationError()
-        }
         guard status == SMB2Status.success else {
-            throw map(status: status, operation: operation)
+            throw failure(status: status, operation: operation)
         }
+    }
+
+    /// The error `throwIfFailure` throws for a status other than success.
+    static func failure(status: UInt32, operation: String) -> Error {
+        status == SMB2Status.cancelled ? CancellationError() : map(status: status, operation: operation)
     }
 }

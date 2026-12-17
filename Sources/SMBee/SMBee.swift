@@ -452,7 +452,7 @@ public enum SMBee {
         try await SMBClient.securityInfo(host: host, port: port, share: share, path: path, credentialProvider: credentialProvider, timeout: timeout)
     }
 
-    /// Writes the file's DACL (read-modify-write: owner/group are preserved). A structural
+    /// Writes the file's DACL. Only the DACL is sent: the request does not carry the owner or group, and the server keeps them. A structural
     /// lockout guard rejects an empty or deny-only DACL unless `force` is set.
     ///
     /// The ACEs are written in the order given, and Windows stops at the first ACEs that grant the

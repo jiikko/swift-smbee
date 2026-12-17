@@ -215,7 +215,7 @@ final class SMBIoctlCodecTests: SMBeeTestCase, SMBeeTestHelpers {
 
         await cache.put(referral, for: first, ttl: 1)
         await cache.put(referral, for: second, ttl: 60)
-        let count = await cache.count
+        let count = await cache.countForTesting
         let firstEntry = await cache.get(first)
         let secondEntry = await cache.get(second)
         XCTAssertEqual(count, 1)

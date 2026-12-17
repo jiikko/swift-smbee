@@ -2628,7 +2628,7 @@ actor SMBSession {
                 continuationResumed: false
             ))
             onRegistered()
-            resumePendingCountWaiters()
+            resumeSatisfiedTestingCountWaiters()
         }
     }
 
@@ -3228,7 +3228,7 @@ actor SMBSession {
                     ))
                     if kind == .requestSent {
                         requestSentWaiterRegistrationCountForTestingStorage += 1
-                        resumeRequestSentWaiterRegistrationCountWaiters()
+                        resumeSatisfiedTestingCountWaiters()
                     }
                 }
             }
@@ -3298,26 +3298,6 @@ actor SMBSession {
         guard let index = testingCountWaiters.firstIndex(where: { $0.id == id }) else { return }
         let waiter = testingCountWaiters.remove(at: index)
         waiter.continuation.resume()
-    }
-
-    private func resumePendingCountWaiters() {
-        resumeSatisfiedTestingCountWaiters()
-    }
-
-    private func resumeRequestSentCountWaiters() {
-        resumeSatisfiedTestingCountWaiters()
-    }
-
-    private func resumeRequestSentWaiterRegistrationCountWaiters() {
-        resumeSatisfiedTestingCountWaiters()
-    }
-
-    private func resumeCleanupLedgerCountWaiters() {
-        resumeSatisfiedTestingCountWaiters()
-    }
-
-    private func resumeReceivedPacketDispatchWaiters() {
-        resumeSatisfiedTestingCountWaiters()
     }
 
     private func unsignedWireTransaction(packet: [UInt8], responseLabel: String) async throws -> [UInt8] {
@@ -5797,7 +5777,7 @@ actor SMBSession {
                         pending.completionTarget,
                         with: .failure(SMBTransportError.timedOut)
                     )
-                    resumePendingCountWaiters()
+                    resumeSatisfiedTestingCountWaiters()
                 case .sending, .sent:
                     _ = applyCleanupDeadlineEvent(
                         .softTimeout,
@@ -6013,7 +5993,7 @@ actor SMBSession {
     ) -> SMBCleanupAttemptState? {
         let result = retirementLedger.transitionCleanupLedger(key, owner: owner, transition)
         if result.changed {
-            resumeCleanupLedgerCountWaiters()
+            resumeSatisfiedTestingCountWaiters()
         }
         return result.state
     }
@@ -6855,7 +6835,7 @@ actor SMBSession {
         deferReadPayloadDecode: Bool
     ) {
         receivedPacketDispatchCountForTestingStorage += 1
-        resumeReceivedPacketDispatchWaiters()
+        resumeSatisfiedTestingCountWaiters()
         guard let identity = effect.requestIdentity else {
             debugLine("discarded SMB response for unknown MessageId \(effect.messageId)")
             return
@@ -7156,20 +7136,8 @@ actor SMBSession {
             return nil
         }
         guard status == SMB2Status.success else {
-            do {
-                try SMBErrorMapper.throwIfFailure(status: status, operation: "READ")
-                stopReadTransfer(
-                    state,
-                    for: .readBoundary(
-                        offset: ticket.offset,
-                        requestedLength: ticket.requestedLength,
-                        receivedLength: 0
-                    ),
-                    at: acceptedAt
-                )
-            } catch {
-                stopReadTransfer(state, for: .offsetFailure(offset: ticket.offset, error: error), at: acceptedAt)
-            }
+            let error = SMBErrorMapper.failure(status: status, operation: "READ")
+            stopReadTransfer(state, for: .offsetFailure(offset: ticket.offset, error: error), at: acceptedAt)
             return nil
         }
 
@@ -7429,7 +7397,7 @@ actor SMBSession {
             }
             pendingResponses[messageId] = pending
             completeOperationBarrierIfWireWorkIsComplete(for: pending.requestIdentity)
-            resumeRequestSentCountWaiters()
+            resumeSatisfiedTestingCountWaiters()
             completeOrdinaryDrainIfReady(
                 messageId: messageId,
                 conditionCompletedAt: ownerRecoveryDecisionTime(originalOwnerRecoveredAt)
@@ -7450,7 +7418,7 @@ actor SMBSession {
         }
         pendingResponses[messageId] = pending
         completeOperationBarrierIfWireWorkIsComplete(for: pending.requestIdentity)
-        resumeRequestSentCountWaiters()
+        resumeSatisfiedTestingCountWaiters()
         if case .transfer(let ticket) = pending.completionTarget {
             let transferStopped: Bool
             if let readState = readTransfers[ticket.transferIdentifier] {
@@ -10290,8 +10258,7 @@ extension SMBSession {
             )
         }
         let deliveryOutcome: SMBTransferDeliveryState
-        if let callbackError {
-            _ = callbackError
+        if callbackError != nil {
             deliveryOutcome = .failed
         } else if callerCancelled || !advanceFrontier {
             deliveryOutcome = .discarded
@@ -10425,13 +10392,7 @@ extension SMBSession {
             result = .success(payload: [])
             boundaryLength = 0
         } else if status != SMB2Status.success {
-            do {
-                try SMBErrorMapper.throwIfFailure(status: status, operation: "READ")
-                result = .success(payload: [])
-                boundaryLength = 0
-            } catch {
-                result = .failure(error: error, isSessionFatal: false)
-            }
+            result = .failure(error: SMBErrorMapper.failure(status: status, operation: "READ"), isSessionFatal: false)
         } else {
             do {
                 if deferPayloadDecode {
@@ -10761,8 +10722,7 @@ extension SMBSession {
     ) -> SMBTransferFinalResult {
         do {
             guard status == SMB2Status.success else {
-                try SMBErrorMapper.throwIfFailure(status: status, operation: "WRITE")
-                throw SMBCodecError.invalidValue("WRITE final response was not successful")
+                throw SMBErrorMapper.failure(status: status, operation: "WRITE")
             }
             let count = try SMB2Write.decodeResponseCount(frame.bytes)
             guard count == ticket.requestedLength else {

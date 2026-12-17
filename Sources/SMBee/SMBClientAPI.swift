@@ -2966,5 +2966,5 @@ actor SMBDfsReferralCache {
         entries[key] = Entry(referral: referral, expiresAt: now.addingTimeInterval(min(TimeInterval(ttl), maximumTTL)))
     }
 
-    var count: Int { entries.count }
+    var countForTesting: Int { entries.count }
 }

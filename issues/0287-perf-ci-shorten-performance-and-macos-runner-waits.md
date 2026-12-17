@@ -51,7 +51,7 @@ runner を得られず 1 時間 12〜18 分後に取り消された (「not acqu
      含むので、写した binary は同じ toolchain と依存で作られている。`docs/performance-resource-baseline.md` の「CI build cost」の
      「写した後も --skip-build にしない」をこの規則に書き換えた
    - 反証レビューの指摘を受けて、飛ばす判定を `bin/ci/performance-build-marker` に移した (commit「ci: 前の master の build を飛ばす判定に build の script の
-     hash も入れ…」)。印は commit と build の script (`resource-performance-container`・`run-resource-performance`・`prewarm-swiftpm-artifacts`) の
+     hash も入れ…」)。印は commit と build の script (`resource-performance-container`・`run-resource-performance`・`prewarm-swiftpm-artifacts`・`resource-performance-image`) の
      hash の組で、両方が一致したときだけ飛ばす。script を変えた commit では、写した上で差分 build する (両側を同じ設定で測る)。
      今の master のキャッシュの印は commit だけの古い形なので、push の後の最初の run は写すが飛ばさない (`prebuilt=false`)。飛ばす効果が見えるのは 2 回目の run から
    - pair 1 の `/usr/bin/time -v` の値 (process の行) は、build を含む側と含まない側で違う。gate (`compare-resource-performance`) は
@@ -97,7 +97,7 @@ runner を得られず 1 時間 12〜18 分後に取り消された (「not acqu
 - [x] 直した差分 (`performance-build-marker`) の 2 周目の反証レビュー (opus): P1 なし。P2 の 2 件 (テストの期待値が実装と同じ関数の出力で、
   hash を定数にしても緑 / `resource-performance-image` が hash の外) と P3 の 3 件を直した (commit「ci: build の印の hash に計測の image の script も入れ…」)。
   実装をわざと壊して確かめた: hash を定数にすると赤、image の script を hash から外すと赤。
-  受け入れた P3: 3 つの script のどこか 1 バイトでも (コメントでも) 変わると、次の run は前の master を build し直す (時間がかかる側に倒れるだけ)
+  受け入れた P3: 4 つの script のどこか 1 バイトでも (コメントでも) 変わると、次の run は前の master を build し直す (時間がかかる側に倒れるだけ)
 - [ ] push の後の CI で、`resource-performance` の step の所要と内訳を前と比べる (見込み: 速かった回の形で 17.7 → 約 10 分、遅かった回の形で 27.5 → 約 14 分。未実測)
 - [ ] 同じ run で、gate の結果と、前の master の pair 1 に build が無いことを確かめる
 - [ ] build-test の job の所要と、lint の 2 つの step が走ったことを確かめる

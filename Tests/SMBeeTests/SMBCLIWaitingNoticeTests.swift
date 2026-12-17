@@ -1,5 +1,4 @@
 import ArgumentParser
-import Foundation
 @testable import SMBee
 @testable import smbcli
 import XCTest

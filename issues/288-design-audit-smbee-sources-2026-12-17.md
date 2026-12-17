@@ -93,4 +93,45 @@ all-audit-on-diy で `Sources/SMBee` に audit skill の全タイプをかけ、
 - 293 の B (intent の `timeoutTask == nil` の状態) に production から届くか
 - `SMBSessionSecurityContext` の `signingRequired` / `signingAlgorithm` / `encryptionAlgorithm` が internal の var で、`installSessionKeys` が algorithm を NEGOTIATE の後に読む順序を呼び出し元が守っているだけ (本番で書くのは connect の 1 か所)
 - `NWConnectionTransport.receive` が data なし・未完了・error なしで `[]` (EOF の意味) を返す組に、`minimumIncompleteLength: 1` の下で届くか (測っていない)
-- 使わない引数 2 つ (`POSIXSocketTransport.socketError` の `descriptor`・`POSIXSendOperation.complete(with:)` の `error`): dead-code の型で見る
+- 使わない引数 2 つ (`POSIXSocketTransport.socketError` の `descriptor`・`POSIXSendOperation.complete(with:)` の `error`): dead-code の型で見る → G2 で直した
+
+
+### security / broken-code / dead-code (2026-12-18、opus の検出 3 本: SMBClient.swift・残りの 58 本・その読み残し 4 本)
+
+見た範囲: 監査した木 (ddbe94b) の Swift 59 本を全部 (3 本目は 2 本目が時間切れで読み残した SMBClientAPI.swift・SMBClientSession.swift・SMBTransferWindow.swift・SMBee.swift の区間)。
+発見 7 件 (直した 6・未確認へ回した 1・起票 0・却下 0)。設計系の回で dead-code に回した使わない引数 2 つも直した。攻めたが見つからなかった範囲: codec の上限の検査 (READ の過大応答・DFS referral・DCE/RPC・transform header)、
+credit の飽和、path の正規化と share 名の検査、一時ファイルの作り方、署名と暗号の nonce、秘密のログへの出力。
+
+直した (commit「fix: 監査の G2 で見つけた到達しない文・古い doc・テスト専用の名前を直す (issue 288)」):
+
+- `SMBErrorMapper.throwIfFailure` の後の到達しない文 3 か所 (READ の転送の 2 か所の「成功なら空のデータ」と WRITE の "was not successful")。失敗の error を返す `SMBErrorMapper.failure` に寄せた
+- `finishReadTransferRetirement` の `_ = callbackError`
+- `resumeSatisfiedTestingCountWaiters` を呼ぶだけの private の関数 5 つ (`resumePendingCountWaiters` ほか)
+- `SMBee.setSecurityInfo` の doc の「read-modify-write: owner/group are preserved」(c087726 で読みを消した後も残っていた)
+- テストだけが読む `SMBDfsReferralCache.count` → `countForTesting`
+- 設計系の回から回した使わない引数 2 つ: `POSIXSocketTransport.socketError` の `descriptor`、`POSIXSendOperation.complete(with:)` の `error` (`completeWithFailure()` にした。commit「refactor: POSIXSocketTransport の使わない引数 2 つを消す (issue 288)」)
+
+samba-compat の段も `bin/e2e/client-steps.sh` に寄せた (commit「ci: samba-compat の段も bin/e2e/client-steps.sh に寄せる (issue 288)」。ユーザーの依頼。ci の型の続き)。
+反証 (opus) を 2 周。直さずに残したもの: 古い Samba で新しく走る suite (Unicode・profile ごとの追加) を必須にしていない (前は走らせていなかったので、弱くはなっていない)、
+flow style (`- { ... }`) の matrix の行は自己テストの数え方から外れる (block style のうちは数え方の食い違いで落ちる)。
+
+未確認 (直さなかった):
+
+- **G2C-02: one-shot の `operationTimeout` が READ の転送の途中で切れたとき、`withSession` が `SMBTransportError.timedOut` を `isSMBConnectionLoss` と読み、`oneShotConnectionLost` を警告して 2 回目の接続を試みる**。
+  `withTree` は「operation の deadline が過ぎて task が取り消された」を先に分けているが、`withSession`・`withReadStream` / prefix のストリーム・probe の喪失の判定には無い。
+  再現を 2 回試して、どちらも deadline の経路まで届かなかった: (1) `SMBDeadlineTransport` に応答の無い READ を渡すと、fake が send を `invalidValue("unexpected SMB request")` で拒み、
+  本物の喪失 (`connectionLost(operation: "READ")`) になった。(2) READ を受けて応答しない形にすると、deadline の後の転送が戻らず、テストの hang guard (3 秒) に当たった。
+  committed の READ の drain が one-shot の session の実時間の sleep を待っているかを観測してから直す (`isSMBConnectionLoss` に deadline の判定を入れる案は、効果を確かめられないので revert した)
+- `SMB2CreditWindow.resumeReadyWaiters` が `removeFirst` の後の `reserveForWaiter` の nil で、取り出した waiter を resume せずに捨てる形 (drain の間は `servicingWaiters` が fast path を塞ぐので届かないと読んだ。nil を作る unit test が無い)
+- `sendFramedPacket` の catch が、sender loop の commit 済みの charge を CancellationError のときに返金する (102 が取り消しを除外している。transport が sender loop の取り消し無しに CancellationError を投げる経路を示せていない)
+- interim の STATUS_PENDING を保護なしで受けて AsyncId を結び付ける (MITM が要り、できるのは DoS だけ。MS-SMB2 の条番号を確かめていない)
+- `SMBClientSession.withTree` の await の間に close の setup の deadline (5 秒) が切れると、child が `childTrees` に入った後で connectionLost になり、`closeForParentClose` を通らない (止める差し込み口が無い)
+- `SMBTransferWindow.stop` の後に準備中の slot が `.reservationPending` で wire の仕事に変わると `drainDeadlineHasWireWork` が古いまま (production から届くかを追い切れていない)
+- SET_INFO の security descriptor の control に `SE_DACL_PROTECTED` / `AUTO_INHERITED` を書かない (593fe06 から同じ。サーバの解釈は未確認)
+- 大小を区別しないローカルの FS での再帰 download (`Foo` と `foo`) は、設置の衝突の失敗になると読んだ (未実測)
+- `parkCleanupPendingForTesting` が FileId の 16 byte を確かめない (テストからしか呼ばれない)
+
+却下 (検出役の判断を確かめた): `treeConnect` の UNC の組み立て (`SMB2TreeConnect.treeConnectPath` が部分の数と `SMBShareName` を検査する)、
+`SMBFileIdLedgerKey.init(bytes:)` の precondition (production の呼び出し元は全部 16 byte を先に検査する)、`cancelPostAuthRequest` の precondition (transaction の取り消しからしか呼ばれない)、
+悪意のあるサーバの credit の grant による overflow (`SMB2CreditWindow.applyGrant` が `UInt32.max` で飽和する)、要求より大きい READ の応答 (どの decode も要求長と比べる)。
+既に記録のあるもの (102・117・131・144・146・149・150・151・160・164・169・181・195・201・263・280〜282・293・295 ほか) は再提出していない。

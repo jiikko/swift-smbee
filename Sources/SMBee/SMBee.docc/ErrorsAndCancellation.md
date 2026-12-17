@@ -157,7 +157,8 @@ succeeds and the TREE_DISCONNECT fails, `withTree` throws ``SMBError/cleanupFail
 `withTree` throws something else instead (the body's error, a timeout, a cancellation), a failed TREE_DISCONNECT is
 reported as `tree_cleanup_failed`, under the same rules as the other cleanup requests, and also not when the connection
 is gone by the time `withTree` throws. ``SMBClientTreeSession/close()`` reports nothing itself: `withTree` reports the
-same cleanup.
+same cleanup. When the session's `close()` starts before the body does, the body does not run and `withTree` throws
+``SMBError/connectionLost(operation:)`` (operation `SESSION`) without waiting: the session's close disconnects the tree.
 
 ``SMBClientSession/withFileLock(path:offset:length:shared:failImmediately:_:)`` throws
 ``SMBError/cleanupFailed(resource:underlying:)`` for the file when its body returned and the UNLOCK failed: the server

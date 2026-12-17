@@ -50,6 +50,7 @@ public actor SMBClientSession {
     private var closePreparationTask: Task<Void, Never>?
     private var closeTask: Task<Void, Never>?
     private var closePreparationHookForTesting: (@Sendable () async -> Void)?
+    private var withTreeBeforeLeaseHookForTesting: (@Sendable () async -> Void)?
     private var closeSetupDeadlineTask: Task<Void, Never>?
     private var closeSetupDrainWaiterID: UUID?
     private var closeSetupDrainContinuation: CheckedContinuation<Void, Never>?
@@ -173,6 +174,11 @@ public actor SMBClientSession {
     /// Test entry point keeps deterministic concurrency tests on the same reconnect path.
     func setClosePreparationHookForTesting(_ hook: (@Sendable () async -> Void)?) {
         closePreparationHookForTesting = hook
+    }
+
+    /// Runs in `withTree` after the child is published and before it takes the operation leases.
+    func setWithTreeBeforeLeaseHookForTesting(_ hook: (@Sendable () async -> Void)?) {
+        withTreeBeforeLeaseHookForTesting = hook
     }
 
     func reconnectForTesting(onRequest: @escaping @Sendable () -> Void) async throws {
@@ -616,21 +622,30 @@ public actor SMBClientSession {
         guard !isClosed else {
             throw SMBError.connectionLost(operation: "SESSION")
         }
+        // Before the body runs, a cleanup failure is only warned: `cleanupFailed` from `withTree` means the body ran.
+        func retireChildBeforeBody() async {
+            let cleanup = await closeChild()
+            await setupSession.warnTreeCleanupFailure(cleanup, treeId: childTreeId)
+        }
+        // A session close that wins the race for the leases owns the child, as for the guard above (issue 307).
+        func errorForMissingLease() async -> Error {
+            guard !isClosed else { return SMBError.connectionLost(operation: "SESSION") }
+            await retireChildBeforeBody()
+            return SMBError.treeUnavailable(treeId: childTreeId, operation: "withTree")
+        }
         // The server connected the tree that the client refuses; disconnect it so it does not stay connected for as long
         // as this session does (issue 297).
         if let refusal = connected.refusal {
-            let cleanup = await closeChild()
-            await setupSession.warnTreeCleanupFailure(cleanup, treeId: childTreeId)
+            await retireChildBeforeBody()
             throw refusal
         }
+        await withTreeBeforeLeaseHookForTesting?()
         guard let parentLease = await setupSession.acquireOperationLease(owner: facadeOwner, tree: nil) else {
-            let cleanup = await closeChild()
-            throw cleanup.cleanupError(treeId: childTreeId) ?? SMBError.treeUnavailable(treeId: childTreeId, operation: "withTree")
+            throw await errorForMissingLease()
         }
         guard let childLease = await setupSession.acquireOperationLease(owner: childOwner, tree: childIdentity) else {
             await setupSession.releaseOperationLease(parentLease)
-            let cleanup = await closeChild()
-            throw cleanup.cleanupError(treeId: childTreeId) ?? SMBError.treeUnavailable(treeId: childTreeId, operation: "withTree")
+            throw await errorForMissingLease()
         }
 
         let bodyResult: Result<T, Error> = await SMBOperationTaskContext.withLease(parentLease) {

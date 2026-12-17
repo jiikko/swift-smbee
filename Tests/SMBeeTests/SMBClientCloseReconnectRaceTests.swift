@@ -2795,6 +2795,70 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         XCTAssertEqual(cleanupSleeper.pendingSleepCount, 0)
     }
 
+    func testCloseThatStopsAdmissionBeforeTheTreeLeasesLeavesTheChildToCloseAndThrowsConnectionLost() async throws {
+        let cleanupSleeper = SMBContinuationSleeperGate()
+        let transport = SMBContinuationWatchTransport()
+        defer {
+            if transport.closeCount == 0 { transport.failConnection() }
+            cleanupSleeper.fireAll()
+            cleanupSleeper.reset()
+        }
+        let warnings = WarningRecorder()
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: .anonymous,
+            transport: transport,
+            initialCredits: 4,
+            cleanupTimeoutSleeper: { try await cleanupSleeper.sleep(for: $0) },
+            warningHandler: { warnings.record($0) }
+        )
+        let client = SMBClientSession(session: session, treeId: 1)
+        let reachedLease = SMBContinuationCountBarrier()
+        let leaseGate = SMBContinuationSleeperGate()
+        defer {
+            leaseGate.fireAll()
+            leaseGate.reset()
+        }
+        await client.setWithTreeBeforeLeaseHookForTesting {
+            reachedLease.signal()
+            try? await leaseGate.sleep(for: .zero)
+        }
+        let bodyCalls = SMBContinuationCountBarrier()
+        let setup: Task<Void, Error> = Task {
+            try await client.withTree(share: "other") { _ in bodyCalls.signal() }
+        }
+
+        try await smbIssue102AwaitWithTimeout("TREE_CONNECT request") {
+            try await transport.waitForCommand(SMB2Commands.treeConnect)
+        }
+        try transport.completeTreeConnect(treeId: 0x5566)
+        try await smbIssue102AwaitWithTimeout("withTree reaches the leases") { try await reachedLease.waitForCount(1) }
+        let close = Task { await client.close() }
+        try await smbIssue102AwaitWithTimeout("the close disconnects the published child") {
+            try await transport.waitForCommand(SMB2Commands.treeDisconnect)
+        }
+        leaseGate.fireAll()
+        do {
+            try await smbIssue102AwaitWithTimeout("withTree returns without joining the close's cleanup") {
+                try await setup.value
+            }
+            XCTFail("expected the close to win the leases")
+        } catch SMBError.connectionLost(operation: "SESSION") {
+            // The same error as a close that wins before the leases are reached.
+        }
+        XCTAssertEqual(bodyCalls.currentCount, 0)
+
+        try transport.completeTreeDisconnect()
+        try await smbIssue102AwaitWithTimeout("primary TREE_DISCONNECT after the child") {
+            try await transport.waitForCommand(SMB2Commands.treeDisconnect, occurrence: 2)
+        }
+        try transport.completeTreeDisconnect()
+        try await smbIssue102AwaitWithTimeout("close after the child handoff") { await close.value }
+        XCTAssertEqual(transport.sentTreeDisconnectTreeIDs, [0x5566, 1])
+        XCTAssertEqual(warnings.warnings.map(\.reason), [])
+    }
+
     func testCloseWaitsForScopedTreeSetupAndOwnsPublishedChild() async throws {
         let setupDeadlineSleeper = SMBContinuationSleeperGate()
         let cleanupSleeper = SMBContinuationSleeperGate()

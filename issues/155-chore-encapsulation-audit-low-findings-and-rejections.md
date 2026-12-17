@@ -92,3 +92,15 @@ facade のテストの設計の補足: 「close の後に facade と lease が 0
   `childTrees` は子をそのまま持ち、`closeIfMatching`・`prepareCloseIntentIfMatching` は guard の無い `closeForParentClose`・`prepareCloseIntentForParentClose` にした。
   消す前に guard を常に偽にする変異を当てた: close の guard → `SMBClientCloseReconnectRaceTests.testCloseWaitsForScopedTreeSetupAndOwnsPublishedChild` が赤、prepare の guard → 同じクラスの 3 本 (`testParentCloseWaitsForPrecommitTransferRefusalToRefundAndCompleteReceipt` など) が赤。
   親の close が子を閉じる経路は今もこれらのテストが守る。Linux の全体は 1338 本・0 failures
+- 2026-12-17: `isClosed` を見た後の `await` の棚卸し (上の表の low の行)。`SMBClientTreeSession.swift` と `SMBClientSession.swift` の `isClosed` を見る箇所を全部読んだ (読んだだけで、競合を起こす実行はしていない)。
+  close と競合して壊れる形は見つからなかった。各 `await` は次のどれかで守られている。
+  | 箇所 | `await` | 守り |
+  |---|---|---|
+  | `SMBClientTreeSession.withOperationLease` | `session.acquireOperationLease` | `isClosed` は速い断りの道だけ。正しさは session の quarantine (`prepareTreeCleanupIntent` が立て、`acquireOperationLease` の頭で断る) と lifecycle の `closing` (`isAdmissionStopped` が `.acquire` を断る) で決まる。先に lease を取った操作は close が待つ |
+  | `SMBClientSession.withTree` (`isClosed && closeSetupDeadlineExpired` の後) | `treeIdentity`・`registerFacade`・`SMBClientTreeSession.make` | setup は `treeSetupSessions` に載ったままで、close (`waitForTreeSetupsOrCloseDeadline`) が終わるのを待ってから `childTrees` を閉じる。`childTrees` へ載せた後の `guard !isClosed` は子を `closeForParentClose` に任せる (`testCloseWaitsForScopedTreeSetupAndOwnsPublishedChild`) |
+  | `SMBClientSession.withTree` (`guard !isClosed` の後) | `acquireOperationLease(owner: facadeOwner, tree: nil)` | 上の lease と同じ。close は `closeFacade` の `stopAdmission` で受け付けを止め、取られた lease を予算の中で待つ |
+  | `reconnect`・`performReconnect` | continuation・`closeTransportAndWait`・`credentialProvider`・`connect`・`treeConnect` | `await` のたびに `isClosed` を見直す。作りかけの session は `reconnectCandidate` に載せてから `connect` するので、close がそれを閉じる |
+  | `watch` のループ | `watchChanges`・`reconnect`・`waitBeforeReconnect` | `catch` のたびに `isClosed` を見直して戻る。`shouldContinue` も `isWatchingOpen` を読む |
+  | `abandonUpload` | `abandonUploadTarget`・`deleteAbandonedUploadTemporary` | 閉じた後は元の接続で片付ける枝に入る。片付けは best-effort |
+  | `ensureOpen` の後に `liveSession` の操作を await する公開の操作 (`updateMetadata` など) | 操作そのもの | close が接続を閉じると、操作は接続断の error で終わる。close の前に始めた操作が、終わるか error になるかのどちらかで、取り残しは無い |
+  再提起するなら、close と並べて走らせたときに、操作が lease・tree・handle を close の後まで持ち越す実行の手順を示す

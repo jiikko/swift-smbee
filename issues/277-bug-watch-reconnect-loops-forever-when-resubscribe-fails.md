@@ -4,4 +4,59 @@
 
 ## 概要
 
-`withChangeNotifications(autoReconnect: true)` は再接続が通ると試行の回数を 0 に戻してから再購読するので、再購読 (CREATE / CHANGE_NOTIFY) だけが落ち続けるサーバでは上限に届かない。本文は反証レビューの後に書く。
+`SMBClientSession.withChangeNotifications(autoReconnect: true)` は、再接続 (`reconnect(expectedGeneration:)`) が通った時点で
+`reconnectAttempts` を 0 に戻し、`onChange(.overflow)` を呼んでから、ループの頭で再購読 (`watchChanges`。CREATE と CHANGE_NOTIFY) する。
+再接続の後の待ち (`reconnectBackoff`。2 秒から倍にして最大 30 秒) は、再接続そのものが失敗したときにしか入らない。
+
+このため、再接続 (NEGOTIATE・SESSION_SETUP・TREE_CONNECT) は受けるが、再購読の CREATE か CHANGE_NOTIFY で接続を落とす
+(または接続を保ったまま再接続できる種類の status を返す。下の詳細) サーバに対しては、
+「再接続 → overflow → 再購読で接続断 → 再接続 …」を待ちなしで繰り返し、`maxReconnectAttempts` に届かない。利用者には overflow が出続け、
+`watch` は終わらない (smbcli で `--operation-timeout` を付けたときだけ、その期限で終わる。ライブラリにはその上限が無い)。
+
+PR #15 (issue 275) のレビューで見つかった (2026-12-17)。275 はこの挙動を文書に書いただけで、変えていない。
+
+## 詳細
+
+- 該当: `Sources/SMBee/SMBClientSession.swift` の `withChangeNotifications(path:filter:watchTree:autoReconnect:maxReconnectAttempts:onChange:)`。
+  `reconnectAttempts = 0` が再接続の成功の直後にあり、再購読の成功を待たない
+- 再購読の失敗が `SMBClientSession.isReconnectable` で偽になる error (ACCESS_DENIED は `.authentication`) なら throw するので、この形にはならない。
+  繰り返すのは、再購読の段の失敗が再接続できる種類のとき: 接続断・transport の失敗のほか、接続を保ったまま返る NETWORK_NAME_DELETED (`.shareUnavailable`)、
+  USER_SESSION_DELETED と NETWORK_SESSION_EXPIRED (`.connectionLost`。`SMBFailureKind.init`) も含む
+- smbcli の `watch --reconnect` がこの経路を使う (`Watch.run`)。一回きりの `SMBee.withChangeNotifications` は再接続しないので対象外
+- 実サーバで起きたという報告は無い。コードを読んだ上での指摘。上限や待ちを assert するテストは無いが、
+  `SMBClientCloseReconnectRaceTests.testRepeatedReconnectableReceiveFailuresReportOverflowEachTime` が今の形 (再購読のたびに落ち、待ちなしで overflow と再接続が 2 回続く)
+  を期待している。直すときはこのテストも同じ変更で直す (待ちの sleeper を差し込まないと、本物の 2 秒の待ちに入る)
+
+## 期待する動作
+
+- 回数は「再購読まで通った」ときにだけ 0 に戻す。再接続は通ったが再購読で落ちたものは、失敗した 1 回として数え、待ちを入れる
+- その結果、再購読で落ち続けるサーバでも `maxReconnectAttempts` 回で最後の error を返す
+
+## 対応方針 (案。実装の前に決める)
+
+- 「再購読まで通った」をどこで判定するか: CREATE が通り、CHANGE_NOTIFY が受理された (STATUS_PENDING の中間応答を受けた) 時点が候補。
+  「最初の最終応答」は採らない: 静かなディレクトリでは CHANGE_NOTIFY の long poll が受信の期限 (`.transportTimedOut`。smbcli は `--timeout` を渡す) に先に当たるので、
+  正常に動いている watch の期限切れを毎回失敗に数え、上限で終わらせてしまう (`SMBChangeNotifyReceiveTimeoutTests`)。
+  `watchChanges` の中に、購読が成り立った合図を外へ渡す口が要るかを先に調べる
+- 購読が成り立った後に落ちた接続断 (長く動いた後の通常の切断) は、今どおり回数を 0 から数え直す。区別できないと、長時間動く watch が
+  累積で上限に達してしまう
+- テスト: 再接続の応答は返し、CREATE で接続を落とす fake (と、接続を保ったまま NETWORK_NAME_DELETED を返す fake) を連ねて、`maxReconnectAttempts` 回で error が返ることと、試行の間に待ち
+  (`waitBeforeReconnect`) が入ることを見る。待ちの回数で見て、壁時計は使わない。今の実装で赤になることを先に確かめる
+- 文書: 275 で書いた「overflow は再購読の完了を意味しない」、`maxReconnectAttempts` の doc の「Reset to zero after any successful resubscribe」
+  (今のコードは再購読でなく再接続の成功で 0 に戻すので、今も実装と食い違う)、smbcli の `watch --reconnect` の help
+  (「A failed reconnect is tried again after 2s, 4s, 8s and 16s」) を、直した挙動に合わせる
+
+## 関連
+
+- 275 (PR #15): overflow と再購読の順を文書にした
+- [267](done/267-bug-watch-reconnect-retries-credential-provider-transport-error.md): 再接続の失敗の分類 (`isReconnectFailureRetryable`)
+
+## 進捗
+
+- [x] 起票と反証レビュー (2026-12-17、opus の read-only 1 体)。崩れなかった主張: ループは実在する (待ちは再接続の失敗の catch の中だけ)、
+  ほかに止めるもの (世代の検査・`performReconnect`・`reconnectInfo`) は無い、ACCESS_DENIED は throw する、smbcli の `watch --reconnect` が通り一回きりの watch は
+  再接続しない (`retry: .never`)、同じ記録の issue は無い。採った指摘: 再接続できる status でも起きる・「最初の応答」の案は静かな watch を壊す・今の形を期待する既存のテスト・
+  smbcli の help・`--operation-timeout` の上限
+- [ ] 判定の位置を決める
+- [ ] 赤のテストを書く
+- [ ] 直す・文書を合わせる

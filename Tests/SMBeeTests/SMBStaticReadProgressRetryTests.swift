@@ -59,6 +59,52 @@ final class SMBStaticReadProgressRetryTests: SMBeeTestCase {
         XCTAssertEqual(progress.callbackCount, progress.callbackCountAtReadReturn)
     }
 
+    /// The provider and deadline form reports progress too, and a trailing closure is still the transport (issue 306).
+    func testStaticReadWithAProviderAndADeadlineReportsProgressAndKeepsTheTrailingTransport() async throws {
+        let fileSize = UInt64(4_096)
+        let transport = try SMBStaticReadRetryScriptTransport(fileSize: fileSize, completesReadsAutomatically: true)
+        defer { transport.failConnection() }
+        let progress = SMBStaticReadRetryProgressRecorder(totalBytes: fileSize)
+
+        let data = try await SMBClient.read(
+            host: "server",
+            share: "share",
+            path: "provider-progress.bin",
+            credentialProvider: { .anonymous },
+            operationTimeout: .seconds(30),
+            makeTransport: { transport },
+            onProgress: progress.append
+        )
+        await progress.waitForCompletedProgress()
+        XCTAssertEqual(data.count, Int(fileSize))
+        XCTAssertEqual(progress.snapshots.last?.bytesTransferred, fileSize)
+
+        // Without onProgress, a trailing closure still binds to makeTransport, as it did before onProgress was added.
+        let second = try SMBStaticReadRetryScriptTransport(fileSize: fileSize, completesReadsAutomatically: true)
+        defer { second.failConnection() }
+        let provider: SMBCredentialProvider = { .anonymous }
+        let again = try await SMBClient.read(
+            host: "server",
+            share: "share",
+            path: "provider-progress.bin",
+            credentialProvider: provider,
+            operationTimeout: .seconds(30)
+        ) { second }
+        XCTAssertEqual(again.count, Int(fileSize))
+    }
+
+    func testStaticLookupSIDsWithAProviderAndNoSIDsAsksNothing() async throws {
+        let provider: SMBCredentialProvider = {
+            XCTFail("empty sids must not resolve the credential")
+            return .anonymous
+        }
+        let names = try await SMBClient.lookupSIDs(host: "server", sids: [], credentialProvider: provider) {
+            XCTFail("empty sids must not connect")
+            return InMemoryTransport(inbound: [])
+        }
+        XCTAssertEqual(names.count, 0)
+    }
+
     func testStaticReadStreamDoesNotReconnectAfterChunkWasDelivered() async throws {
         let fileSize = UInt64(1_048_576 * 3)
         let firstTransport = try SMBStaticReadRetryScriptTransport(

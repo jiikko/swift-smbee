@@ -154,6 +154,15 @@ public enum SMBee {
         try await SMBClient.lookupSIDs(host: host, port: port, sids: sids, credential: credential, timeout: timeout)
     }
 
+    public static func lookupSIDs(
+        host: String,
+        port: UInt16 = 445,
+        credentialProvider: SMBCredentialProvider,
+        sids: [String]
+    ) async throws -> [SMBResolvedSIDName?] {
+        try await SMBClient.lookupSIDs(host: host, port: port, sids: sids, credentialProvider: credentialProvider)
+    }
+
     /// Send an authenticated SMB2 ECHO and return when the server replies.
     ///
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.

@@ -321,6 +321,24 @@ public enum SMBClient {
         }
     }
 
+    /// Empty `sids` return without asking the provider, as the `credential:` form returns without connecting.
+    public static func lookupSIDs(
+        host: String,
+        port: UInt16 = 445,
+        sids: [String],
+        credentialProvider: SMBCredentialProvider,
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() }
+    ) async throws -> [SMBResolvedSIDName?] {
+        guard !sids.isEmpty else { return [] }
+        return try await lookupSIDs(
+            host: host,
+            port: port,
+            sids: sids,
+            credential: try await credentialProvider(),
+            makeTransport: makeTransport
+        )
+    }
+
     /// Send an authenticated SMB2 ECHO on a connected tree and return when the server replies.
     ///
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
@@ -916,6 +934,7 @@ public enum SMBClient {
     }
 
     /// - Parameter operationTimeout: Deadline for credential resolution, connection, and the complete read. See ``SMBOperationDeadline``.
+    /// - Parameter onProgress: After `makeTransport`, as in the `credential:` form, so a trailing closure stays the transport (issue 306).
     public static func read(
         host: String,
         port: UInt16 = 445,
@@ -924,7 +943,8 @@ public enum SMBClient {
         range: SMBReadRange? = nil,
         credentialProvider: @escaping SMBCredentialProvider,
         operationTimeout: Duration?,
-        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() }
+        makeTransport: @Sendable @escaping () -> SMBTransport = { SMBClient.makeDefaultTransport() },
+        onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws -> [UInt8] {
         try await SMBOperationDeadline.run(timeout: operationTimeout) {
             try await read(
@@ -934,7 +954,8 @@ public enum SMBClient {
                 path: path,
                 range: range,
                 credential: try await credentialProvider(),
-                makeTransport: makeTransport
+                makeTransport: makeTransport,
+                onProgress: onProgress
             )
         }
     }

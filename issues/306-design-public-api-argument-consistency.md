@@ -39,5 +39,12 @@
 - [x] G6B-04 の session の口: commit「feat: SMBClientSession と SMBClientTreeSession に lookupSIDs を足す (issue 306)」。`SMBClientSession.lookupSIDs(sids:)` は listShares と同じく
   IPC$ の tree を一時に張って `SMBClientTreeSession.lookupSIDs(sids:)` を呼ぶ。空の `sids` は IPC$ に繋がずに返す (one-shot と同じ)。
   E2E `testSessionLookupSIDsResolvesOverIPCAndKeepsTheSessionUsable` を smb302-encrypted-required の required に足し、Linux の container で 1 回 passed を確かめた。
-- [ ] G6B-04 の credential provider の overload・G6B-06 の `onProgress` の欠け (上の P3 の形で足す)
+- [x] G6B-04 の credential provider の overload・G6B-06 の `onProgress` の欠け: commit「feat: lookupSIDs の credential provider の overload と、provider と deadline の read の onProgress を足す (issue 306)」。
+  `SMBClient.lookupSIDs(…sids:credentialProvider:makeTransport:)` と `SMBee.lookupSIDs(…credentialProvider:sids:)` (空の sids は provider を呼ばない)、
+  `SMBClient.read(…credentialProvider:operationTimeout:makeTransport:onProgress:)`。
+  訂正: 上の P3 は `onProgress` を `makeTransport` の前に置く案だったが、Swift 6 の前方走査 (SE-0286) では、`{ transport }` の末尾の closure が先にある `onProgress` に結び付く。
+  `credential:` の overload と同じく `makeTransport` の後に置き、今の末尾の closure の呼び方が `makeTransport` に結び付くことをテストで見る。
+  変異で red を確認: `onProgress` を渡さない (120 秒の hang watchdog で red)・空の sids の guard を消す (provider が呼ばれて red)。
+- 調べて足さなかったもの: provider の overload のうち deadline の無い形 (`read(…credentialProvider:makeTransport:)` など) に `onProgress` が無いのは G6B-06 と同じ形だが、
+  deadline の形を使えば足りるので、ここでは足していない。並びの見直しと一緒に決める。
 - [ ] 並びの変更 (G6B-05・G6B-12・lookupSIDs の順) は 1.0 の前にまとめる

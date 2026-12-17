@@ -35,7 +35,8 @@ An atomic `downloadDirectory` checks for cancellation after traversing the tree 
 last action, just before installing the staged directory. Cancellation observed there leaves an
 existing destination untouched (or a missing destination absent). Cleanup attempts to remove the staging
 directory on the error path and reports a failure to do so as described below. Cancellation does not roll
-back an installation that has already begun.
+back an installation that has already begun, so cancellation requested after that check can still end the call with
+an error while the destination has been replaced: an error alone does not mean the destination is unchanged.
 
 `SMBError.securityPolicyNotMet(_:)` means the connection did not meet the
 ``SMBSecurityPolicy`` passed to `connect` and was closed before any share was used.

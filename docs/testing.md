@@ -73,8 +73,8 @@ SMB サーバ（Samba）をコンテナで起動し、SMBee/`smbcli` でゴー�
 test code は共通（Samba を起動 → golden path）で、**起動手段だけ差し替える**。
 
 > ⚠️ **CI(Docker/Linux) の前提**: Docker は Linux で動かす（macOS hosted runner では Docker 不可）。
-> よって **SMBee が Linux でビルド/実行できる**必要がある。既定は macOS / Linux ともに
-> `POSIXSocketTransport`。macOS で `NWConnectionTransport` を使うには明示的に注入する
+> よって **SMBee が Linux でビルド/実行できる**必要がある。transport を渡さないと、macOS / Linux ともに
+> `POSIXSocketTransport` を使う。macOS で `NWConnectionTransport` を使うには明示的に注入する
 > （[architecture.md](architecture.md)）。`Network.framework` への依存は `#if canImport(Network)` で隔離する。
 
 ゴールデンパス（probe → 認証 → 操作）:

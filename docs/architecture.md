@@ -51,17 +51,15 @@ protocol SMBTransport            // TCP 445 上の双方向バイトストリー
 ### session の reader（issue 010 M3）
 
 - `SMBSession` は一つの transport lifetime に一つの generation と reader handle を所有する。
-  同一 session の再接続はしない。再接続は `SMBClient` が新しい session / transport を作る。
-- reader は需要駆動で動く。request の `transport.send` が全量成功し、orphan replay を終えた後に
-  `.sent` の応答待ちが残っていれば起動する。`.sent` の応答待ちが 0 件になったら、最後の dispatch と
-  同じ actor turn で dormant に戻り、次の送信完了まで `transport.receive` に入らない（master の
-  `receiveLoop` と同じ idle の挙動）。cancel 後の final を待つ tombstone は `.sent` のまま残るので、
-  その final は reader が読む。dormant 中に届いた frame は次に reader が起きるまで transport に残る。
-- reader の受信ループは session actor に隔離され、reader Task は session を強参照する。framing、
-  復号、credit grant、generation 確認、demux は frame ごとの actor 間の受け渡し無しに同じ actor で
-  行う。`[weak self]` の Task は actor の外で始まり、Linux で frame ごとに余分な起床を生んだ
-  （issue 010 の probe 3）。応答待ちのまま session を手放すと reader が session を保持し続けるので、
-  中断には明示の close が要る（master の `receiveLoop` と同じ制約）。
+  同じ wire session を再接続することはない。one-shot の再試行や永続セッションの watch 再接続は新しい
+  `SMBSession` と transport を作る。
+- reader は需要駆動で、応答待ちの送信済み要求（取消後の final 待ちも含む）または sender loop が送信中の
+  final 未受理の要求がある間だけ受信する。最後の応答待ちが無くなったことは dispatch 後に同期で確認し、
+  reader を dormant に戻す。dormant 中に着いた frame は、次に reader が起きるまで transport に残る。
+- reader の受信ループは session actor に隔離され、reader Task は session を強参照する。framing、復号、
+  generation の確認と応答の照合は同じ actor で行う。1 frame の検証から相関状態の確定までは await を挟まず、
+  credit の付与はその後で行う。credit window に待機者がいるなど同期の付与ができない場合は await する。
+  応答待ちのまま session を手放すと reader が session を保持し続けるため、中断には明示の close が要る。
 - reader は自分が現在の reader (generation と handle) か確かめてから受信する。dormant にした後で
   古い Task が戻りきる前に次の reader が起きても、close はすべての reader Task を join する。
 - close は generation を terminal にしてから transport を閉じ、reader、通常 send、CANCEL send、
@@ -72,9 +70,9 @@ protocol SMBTransport            // TCP 445 上の双方向バイトストリー
 - `SMBTransport.close()` は未完了 connect / send / receive を相手側の応答待ちなしで終了させ、
   以後の I/O を拒否する契約を持つ。外部 conformer がこの要件を守らない場合、session teardown
   の join はその conformer の operation 完了に依存する。
-- 応答が full-send 完了通知より先に届いた場合は MessageId ごとの順序付き FIFO に退避し、`.sent`
-  後に replay する。orphan は unknown 応答を優先して退避し、総 frame 数を 64 に制限する。
-  required 応答を保持できない場合は session を閉じて黙った応答欠落を避ける。
+- full-send の完了通知より先に来た正当な final は、その要求の記録に保持する。応答の受理と caller への
+  完了通知は別で、後者は送信側の完了も待つ。未送信または対応する要求がない応答は後の要求のために保持せず、
+  credit の付与にも使わない。
 - 可変長の READ / WRITE は残高 snapshot から長さと charge を決めず、credit window が実際に予約した
   charge を受け取ってから payload 長と MessageId 範囲を確定する。credit が0なら待ち、1〜N 個あれば
   その範囲に request を縮めて送るため、並行要求の stale な multi-credit 見積もりで waiter が止まらない。
@@ -89,7 +87,8 @@ protocol SMBTransport            // TCP 445 上の双方向バイトストリー
   window の slot、MessageId 採番、pending 登録、response 完了、停止理由、drain 状態を記録し、共有 reader は
   これまでどおり応答を相関する。
 - window は最大4 slot を持ち、各 READ は最大1 MiB。request offset は commit 時に進み、completion の順序に
-  関係なく `onChunk` は offset 順に一度だけ呼ぶ。callback と progress 通知は session actor の外で実行する。
+  関係なく `onChunk` は offset 順に一度だけ呼ぶ。利用者の callback は session の serial executor 上、
+  集約した progress 通知とファイル I/O はそれぞれ別の queue 上で実行する。
 - credit は各 request の実予約 charge から payload 長を決める。転送に committed slot があれば予約を待たずに
   試し、取れない場合はその転送の slot 変化を待つ。committed slot がない場合は credit 予約を待てるため、
   1 credit の接続では従来と同じ逐次 READ になる。
@@ -124,8 +123,8 @@ SMBee を薄くラップする）。
 
 ## dialect / crypto scope（実測 2026-06-29）
 
-- macOS SMBX は macOS 26.5.1（最新）でも negotiated dialect が **0x0302 (SMB 3.0.2)** で上限。
-  3.1.1 は喋らない。
+- macOS 26.5.1 の SMBX では negotiated dialect に **0x0302 (SMB 3.0.2)** を観測した。
+  他のサーバー版での確認状況は [互換性表](compatibility-matrix.md) を参照。
 - Samba 等の 3.1.1 対応サーバでは **0x0311 (SMB 3.1.1)** も対象。
 - 3.1.1 は交渉で決まった署名（AES-GMAC / AES-CMAC）と暗号（AES-128 / AES-256 の GCM / CCM）を使う（issue 116・117）。
   GMAC / GCM はswift-cryptoで扱う。AES-CMACはCommonCrypto（Apple）と

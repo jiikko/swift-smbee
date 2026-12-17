@@ -26,10 +26,12 @@ The script exercises `probe`, `shares`, `ls`, `stat` (including allocation
 size), `cat`, `get`, `put`, recursive transfer, byte-level resume, SHA-256
 verification, decomposed-Unicode path round trip, `mkdir`, `cp`, `mv`, `rm`,
 `df`, SID-resolving `acl`, `ping`, byte-range `lock`, and `watch` against a
-temporary directory. It also probes sparse FSCTL support without failing the
-whole smoke when the server/filesystem legitimately does not support it (exit
-code 1, recorded with the last line of the error); authentication, not-found,
-and connection failures (exit codes 3, 4, 5) still fail the smoke. The
+temporary directory. It also probes sparse FSCTL support. Exit code 0 confirms
+that both probed operations succeeded. Exit code 1 is recorded with the last
+error line but does not fail the smoke; it can mean lack of support or another
+error, so it does not prove that sparse FSCTLs are unsupported. All other
+nonzero codes fail this step, including authentication, not-found, and
+connection failures (3, 4, 5). The
 watch check creates a file after subscribing and requires the matching change
 event within 10 seconds. The optional Markdown report records pass/fail, the
 failing step and exit code, client/server metadata, Unicode spelling behavior,
@@ -44,7 +46,7 @@ NEGOTIATE result. It never records `SMB_PASSWORD`.
 | Linux | Samba container | Ubuntu 24.04 profile `smb302-max-trans-32k` | 3.0.2 | required / CMAC | required / CCM | NTLMv2 password | automated PR/push E2E (`testProbeNegotiatesExpectedProfile`, `testOperationsFitASmallNegotiatedMaxTransactSize`) | Issue 179: `smb2 max trans = 32768`; a multi-page list, stat, security and volume queries and change watch fit the negotiated MaxTransactSize; a 64 KiB allocated-ranges IOCTL is still answered. |
 | Linux | Samba 4.22 container | Debian 13 profile `smb422-reparse` | 3.0.2 | required / CMAC | required / CCM | NTLMv2 password | automated PR/push reparse E2E | Creates a relative symlink reparse point over SMB; verifies stat/readlink, recursive copy skip, link-only delete, and external-target survival. |
 | Linux | Samba container | Ubuntu 24.04 profile `smb311-signing-required` | 3.1.1 | required / GMAC | off | NTLMv2 password | automated PR/push fast smoke, compat full E2E | Covers authenticated signing-only path. |
-| Linux | Samba container | Ubuntu 24.04 profile `smb311-encrypted-required` | 3.1.1 | required / GMAC | required / GCM | NTLMv2 password | automated PR/push fast smoke, compat full E2E | Covers authenticated transform path. |
+| Linux | Samba container | Ubuntu 24.04 profile `smb311-encrypted-required` | 3.1.1 | required / GMAC | required / GCM | NTLMv2 password | automated PR/push large encrypted READ/WRITE, compat full E2E | Covers the authenticated transform path; the PR/push test checks the bytes of a multi-part transfer. |
 | Linux | Samba container | Ubuntu 24.04 profile `smb311-cmac-signing` | 3.1.1 | required / CMAC | off | NTLMv2 password | automated PR/push E2E (`SMB311NegotiatedAlgorithmsE2ETests`) | Issue 116: a 3.1.1 server that picks AES-128-CMAC signing. |
 | Linux | Samba container | Ubuntu 24.04 profile `smb311-ccm-encrypted` | 3.1.1 | required / server default | required / AES-128-CCM | NTLMv2 password | automated PR/push E2E (`SMB311NegotiatedAlgorithmsE2ETests`) | Issue 116: 3.1.1 CCM transform. |
 | Linux | Samba container | Ubuntu 24.04 profile `smb311-aes256-encrypted` | 3.1.1 | required / server default | required / AES-256-GCM | NTLMv2 password | automated PR/push E2E (`SMB311NegotiatedAlgorithmsE2ETests`) | Issue 117: 32-byte keys (KDF L=256). |

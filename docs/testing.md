@@ -73,9 +73,9 @@ SMB サーバ（Samba）をコンテナで起動し、SMBee/`smbcli` でゴー�
 test code は共通（Samba を起動 → golden path）で、**起動手段だけ差し替える**。
 
 > ⚠️ **CI(Docker/Linux) の前提**: Docker は Linux で動かす（macOS hosted runner では Docker 不可）。
-> よって **SMBee が Linux でビルド/実行できる**必要がある。→ **決定: transport を抽象化**し
-> macOS=NWConnection / Linux=POSIXSocketTransport を差し替える（[architecture.md](architecture.md)）。
-> `Network.framework` 依存は `NWConnectionTransport` 内に `#if canImport(Network)` で閉じ込める。
+> よって **SMBee が Linux でビルド/実行できる**必要がある。既定は macOS / Linux ともに
+> `POSIXSocketTransport`。macOS で `NWConnectionTransport` を使うには明示的に注入する
+> （[architecture.md](architecture.md)）。`Network.framework` への依存は `#if canImport(Network)` で隔離する。
 
 ゴールデンパス（probe → 認証 → 操作）:
 
@@ -86,7 +86,7 @@ shares  : IPC$ + SRVSVC NetrShareEnum で public share が列挙できるか（�
 ls      : QUERY_DIRECTORY
 stat    : CREATE の応答の大きさと属性 (reparse point は tag の QUERY_INFO)
 cat     : READ（full / range）。download sha256 を期待値と照合
-put     : WRITE（streaming、large file >4GiB 含む）
+put     : WRITE（streaming）
 mkdir / rename / rm : SET_INFO / CREATE / disposition
 ```
 
@@ -101,12 +101,13 @@ E2E ハーネスの流れ（XCTest から driver 経由 ⓥ）:
 
 - 対象サーバには **macOS SMBX / Windows SMB Server / Samba** を含めるが、自動 E2E は **Samba（Linux）**。各実装は別物。
 - **signing/cipher の交渉差**: macOS SMBX は macOS 26.5.1 でも negotiated dialect が
-  **0x0302 (SMB 3.0.2)** で上限。SMB 3.0.2 は 3.1.1 negotiate contexts を返さず、
+  **0x0302 (SMB 3.0.2)** だった。SMB 3.0.2 は 3.1.1 negotiate contexts を返さず、
   signing/encryption は CMAC/CCM 系になる。
-- PR 必須 E2E は Samba を **SMB3_02 上限 + signing required + encryption required** に固定し、実 macOS の
-  3.0.2 上限をミラーする。3.0.2 用 AES-CMAC / AES-128-CCM は in-repo pure-Swift 実装で扱う。
-- Samba の **SMB 3.1.1 + AES-128-GMAC + AES-128-GCM** は `.github/workflows/samba-compat.yml` の
-  互換 matrix で確認する。3.1.1 は Samba 互換対象であり、macOS SMBX の前提 dialect ではない。
+- PR/push E2E の `smb302-encrypted-required` は Samba を **SMB3_02 上限 + signing required + encryption required** に
+  設定し、観測した SMBX 3.0.2 の交渉を模す。AES-CMAC / AES-128-CCM は通常、macOS では CommonCrypto、
+  Linux では swift-crypto の CryptoExtras を使う（[architecture.md](architecture.md)）。
+- PR/push E2E は 3.1.1 も検証する。GMAC の認証済み署名 smoke と、GCM での複数チャンクの暗号化 READ/WRITE を含む。
+  `.github/workflows/samba-compat.yml` ではより広い互換 matrix を回す。Samba の 3.1.1 の成功は SMBX の 3.1.1 対応を示さない。
 - したがって E2E（Samba）green ≠ macOS SMBX / Windows SMB Server 動作保証。**実サーバへの手動 smoke（Tier 3）を併用**する。
 
 ### CI 実行 — Docker / Linux runner

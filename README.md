@@ -23,9 +23,11 @@ CommonCrypto（Apple platform）、[swift-crypto](https://github.com/apple/swift
 - 対象サーバ: **SMB 3.x サーバ**（macOS SMBX / Windows SMB Server / Samba）。現時点の自動 E2E は Samba、Windows 実機 smoke は未追加。
 - dialect: authenticated operations are **SMB 3.x only**: **SMB 3.0 / 3.0.2 / 3.1.1**
   （サーバとの NEGOTIATE 結果に従う。probe は SMB 2.0.2 / 2.1 も表示できるが、SMB 2.1 以下への
-  authenticated fallback は非対応。macOS SMBX は現状 3.0.2 上限、Samba では 3.1.1 profile も検証。
+  authenticated fallback は非対応。macOS 26.5.1 の SMBX では 3.0.2 を観測し、Samba では 3.1.1 profile も検証。
   Windows SMB Server は実機 smoke 未追加）
-- signing / encryption: negotiated dialect に応じて AES-CMAC / AES-CCM（3.0.x）または AES-GMAC / AES-GCM（3.1.1）
+- signing / encryption: SMB 3.0.x は AES-CMAC / AES-128-CCM。SMB 3.1.1 は交渉結果に応じて
+  AES-GMAC または AES-CMAC で署名し、AES-128 / AES-256 の GCM または CCM で暗号化する。
+  検証した組み合わせは [互換性表](docs/compatibility-matrix.md) を参照。
 - 認証: **NTLMv2**（Kerberos は対象外）
 - まず CLI (`smbcli`) で動かし、後段で GUI から利用する
 
@@ -55,9 +57,9 @@ CommonCrypto（Apple platform）、[swift-crypto](https://github.com/apple/swift
 - durable handle / lease / oplock は未対応。byte-range lock はライブラリ API (`SMBClientSession.withFileLock`) と `smbcli lock` に対応するが、resilient/durable reconnect は未対応。
 - CHANGE_NOTIFY の `--reconnect` は再接続後、再購読を試みる前に `overflow` を通知する。変更を取りこぼす可能性があるため、受信側で一覧を取り直す必要がある（`watch` 自体は再一覧しない）。
 - DFS referral は metadata取得に加え、multi-hop auto-follow、loop detection、bounded TTL cache、path suffix rewriteに対応する。Samba msdfs E2Eは実施済みで、Windows DFSはpending。
-- reparse point / symlink / mount point / LX symlink の target は `readlink` API で扱える。recursive download/copyと`smbcli mget` (`-r` の有無によらず) はreparse entryをskipし、recursive deleteはサーバがreparse pointとして見せるlinkをfollowせずlink自体を削除する (サーバが自分で辿るsymlinkは、指す先として扱う。CREATE の応答からは見分けられない)。DFS/NFS の reparse data は MS-FSCC 上 opaque (client 解釈対象外) で、DFS link の解決は `smbcli dfs` (FSCTL_DFS_GET_REFERRALS)。実サーバ readlink smoke は未完了。
+- reparse point / symlink / mount point / LX symlink の target は `readlink` API で扱える。recursive download/copyと`smbcli mget` (`-r` の有無によらず) はreparse entryをskipし、recursive deleteはサーバがreparse pointとして見せるlinkをfollowせずlink自体を削除する (サーバが自分で辿るsymlinkは、指す先として扱う。CREATE の応答からは見分けられない)。DFS/NFS の reparse data は MS-FSCC 上 opaque (client 解釈対象外) で、DFS link の解決は `smbcli dfs` (FSCTL_DFS_GET_REFERRALS)。ライブラリの readlink は Samba 4.22 の実サーバー E2E で検証済み。macOS SMBX / Windows / NAS での手動確認は未完了。
 - single-file download/upload の byte-level resume と `--verify size|hash` (SHA-256 read-back) は対応済み。sparse file は `smbcli sparse` (SET_SPARSE / hole punch / allocated-range query) と `stat`/JSON の `allocationSize` に対応 (FS 依存)。通常の get/put/copy は file size と byte content を保証する logical-content policy であり、転送時の hole topology preservation は未対応。
-- keepalive は authenticated ECHO の失敗時に session を invalid にして transport を閉じるだけで、自動 reconnect はしない。次の操作が reconnect すると、keepalive は新しい接続で ECHO を続ける。通知監視の再接続は `withChangeNotifications(autoReconnect:)` / `smbcli watch --reconnect` の責務とする。
+- keepalive は authenticated ECHO が取消以外で失敗すると、その接続の transport を閉じる。取消では接続を閉じずに keepalive を終了し、どちらの場合も keepalive 自体は再接続しない。同じセッションで `withChangeNotifications(autoReconnect: true)` が再接続に成功すると、keepalive は新しい接続で ECHO を続ける。通常の list/read/write がそのセッションを自動で再接続するわけではない。
 - macOS の転送は data fork only。resource fork、Finder metadata、extended attribute、SMB alternate data stream は保存・列挙せず、Finder 相当コピーを保証しない。
 - サムネイル生成などの「多数ファイルの先頭だけ読む」用途向けに `SMBClientSession.readPrefix` / `withPrefixReadStream` がある（QUERY_INFO を発行せず CREATE→READ→CLOSE の 3 コマンド。EOF / short success は正常終了として取れた分だけ返す best-effort。offset 0 専用）。static facade には未公開で、persistent session からのみ呼べる。`maxLength` はどちらも 64 MiB まで（それより大きい読みは `withReadStream(range:)`）。
 - `SMBEE_PERF=1` で wire 診断（`[wire]` prefix・session ID 付きの first fault / victim / credit 待ち等の構造化イベント）を stderr に出せる。opt-in の開発用診断で常設ログではない。

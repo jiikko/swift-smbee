@@ -803,7 +803,8 @@ public enum SMBee {
     ///   skipped with `skipExisting` or fails with ``SMBCodecError/invalidValue(_:)``; pass `continueOnError` to
     ///   collect those failures. Existing directories are entered either way. This is size-based skip only, not
     ///   byte-level partial-file resume.
-    /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    /// - Parameter onAction: Runs on this transfer's serial callback executor, separate from the wire session.
+    ///   Keep it short; see ``Callbacks``.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
     public static func downloadDirectory(
         host: String,
@@ -859,7 +860,8 @@ public enum SMBee {
     ///   skipped with `skipExisting` or fails with ``SMBCodecError/invalidValue(_:)``; pass `continueOnError` to
     ///   collect those failures. Existing directories are entered either way. This is size-based skip only, not
     ///   byte-level partial-file resume.
-    /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    /// - Parameter onAction: Runs on this transfer's serial callback executor, separate from the wire session.
+    ///   Keep it short; see ``Callbacks``.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
     public static func downloadDirectory(
         host: String,
@@ -901,7 +903,8 @@ public enum SMBee {
         )
     }
 
-    /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    /// - Parameter onAction: Runs on this transfer's serial callback executor, separate from the wire session.
+    ///   Keep it short; see ``Callbacks``.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
     public static func downloadDirectory(
         host: String,
@@ -1130,7 +1133,8 @@ public enum SMBee {
     ///   An interrupted run can leave `.smbee-<UUID>.tmp` files behind. See ``SMBee`` ("Existing destinations") for the
     ///   permissions this needs.
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
-    /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    /// - Parameter onAction: Runs on this transfer's serial callback executor, separate from the wire session.
+    ///   Keep it short; see ``Callbacks``.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
     public static func uploadDirectory(
         host: String,
@@ -1184,7 +1188,8 @@ public enum SMBee {
     ///   byte-level partial-file resume.
     ///   An interrupted run can leave `.smbee-<UUID>.tmp` files behind. See ``SMBee`` ("Existing destinations") for the
     ///   permissions this needs.
-    /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    /// - Parameter onAction: Runs on this transfer's serial callback executor, separate from the wire session.
+    ///   Keep it short; see ``Callbacks``.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
     public static func uploadDirectory(
         host: String,
@@ -1224,7 +1229,8 @@ public enum SMBee {
         )
     }
 
-    /// - Parameter onAction: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
+    /// - Parameter onAction: Runs on this transfer's serial callback executor, separate from the wire session.
+    ///   Keep it short; see ``Callbacks``.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
     public static func uploadDirectory(
         host: String,

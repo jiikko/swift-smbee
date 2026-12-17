@@ -52,7 +52,9 @@
   3 行の写し 7 か所を `settleAbandonedCreditPreparation(for:)` に寄せた。**この片付けの barrier の解決 (`completeOperationBarrierIfWireWorkIsComplete` と
   `completeReadyOperationBarriers`) を helper から外しても unit は全部緑だった** (1385 件 失敗 0)。credit の待ちを途中で捨てた request の barrier を、どのテストも見ていない。
   回帰テストを足すかは未決 (lease の close がその request の barrier を待つ形で組むことになる)
-- [ ] A・B・C・D・E・I、G の残り (`runSenderLoop` の停止した転送の 3 回・`applyResponseEffect` の accepted final の保存 2 回・`deferReadPayloadDecode` の式)
+- [x] G の一部 (`runSenderLoop`): commit「refactor: sender loop が MessageId を取る前に返す request の片付けを 1 つの関数に寄せる (issue 293)」。
+  停止した転送の 3 回と、commit の前の失敗の catch の 1 回 (計 4 か所) を `returnSelectedRequestBeforeCommit(_:)` に寄せた
+- [ ] A・B・C・D・E・I、G の残り (`applyResponseEffect` の accepted final の保存 2 回・`deferReadPayloadDecode` の式)
 
 ## 288 の中で直したもの
 

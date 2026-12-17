@@ -4286,6 +4286,18 @@ actor SMBSession {
         scheduleTerminalJoin(cause: cause, diagnosticError: error)
     }
 
+    /// The sender loop drops a selected request before it takes a MessageId. A transfer request goes back to its window.
+    private func returnSelectedRequestBeforeCommit(_ item: inout SMBQueuedPostAuthRequest) async {
+        item.packet = nil
+        if case .transfer(let ticket) = item.completionTarget {
+            _ = transitionTransferRequest(
+                ticket.transferIdentifier,
+                .selectedPrecommitReturned(ticket, at: sessionTime.now())
+            )
+            await completeReadyOperationBarriers()
+        }
+    }
+
     private func runSenderLoop(taskID: UUID, generation: UInt64) async {
         sessionExecutor.recordExecutionContextForTesting(.senderLoop)
         while isGenerationActive(generation) {
@@ -4316,14 +4328,7 @@ actor SMBSession {
             // Synchronous on purpose: the stop check, MID allocation and send ownership stay in one
             // actor turn. Only the retired path suspends (credit refund), and it never commits.
             if retireStoppedTransferRequestBeforeCommit(item) {
-                item.packet = nil
-                if case .transfer(let ticket) = item.completionTarget {
-                    _ = transitionTransferRequest(
-                        ticket.transferIdentifier,
-                        .selectedPrecommitReturned(ticket, at: sessionTime.now())
-                    )
-                    await completeReadyOperationBarriers()
-                }
+                await returnSelectedRequestBeforeCommit(&item)
                 continue
             }
 
@@ -4332,27 +4337,13 @@ actor SMBSession {
             }
 
             if retireStoppedTransferRequestBeforeCommit(item) {
-                item.packet = nil
-                if case .transfer(let ticket) = item.completionTarget {
-                    _ = transitionTransferRequest(
-                        ticket.transferIdentifier,
-                        .selectedPrecommitReturned(ticket, at: sessionTime.now())
-                    )
-                    await completeReadyOperationBarriers()
-                }
+                await returnSelectedRequestBeforeCommit(&item)
                 continue
             }
             guard activeRecord.caller == .pending,
                   case .notStarted = activeRecord.send,
                   var packet = item.packet else {
-                item.packet = nil
-                if case .transfer(let ticket) = item.completionTarget {
-                    _ = transitionTransferRequest(
-                        ticket.transferIdentifier,
-                        .selectedPrecommitReturned(ticket, at: sessionTime.now())
-                    )
-                    await completeReadyOperationBarriers()
-                }
+                await returnSelectedRequestBeforeCommit(&item)
                 continue
             }
 
@@ -4538,14 +4529,7 @@ actor SMBSession {
                         $0.cleanupTimeoutIdentity = nil
                     }
                 }
-                item.packet = nil
-                if case .transfer(let ticket) = item.completionTarget {
-                    _ = transitionTransferRequest(
-                        ticket.transferIdentifier,
-                        .selectedPrecommitReturned(ticket, at: sessionTime.now())
-                    )
-                    await completeReadyOperationBarriers()
-                }
+                await returnSelectedRequestBeforeCommit(&item)
                 if let cleanupKey = item.cleanupKey {
                     transitionCleanupLedger(cleanupKey, owner: item.identity, .abandonUnsent)
                 }

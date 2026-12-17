@@ -1,0 +1,20 @@
+# 286 (docs): 外部 SwiftPM アプリが同じリビジョンから導入できる例を用意する
+
+対象: `master` の `9a59bc4844e6a176ce6a388a73a435d2aa18f904`。
+
+## 現状と理由
+
+[README](../README.md) は機能一覧とリポジトリ内部の説明が中心で、外部 SwiftPM パッケージからライブラリを利用し始める最小のマニフェスト例がない。[API 方針](../docs/api-stability.md#L1-L23) には「0.1 は公開 API の契約名で、リリースタグではない」「ソースを特定の revision で利用する」とある。[GitHub Releases](https://github.com/jiikko/swift-smbee/releases) に公開 release はない（2026-12-17 確認）。`from: "0.1.0"` で実際に導入できるようには読ませない。
+
+既存の Obaket 利用は [067](067-perf-partial-read-api-for-thumbnails.md) に記録されており、GUI での利用がないという指摘ではない。README の「後段で GUI から利用する」はこの利用実績と読み合わせて更新する。一方で、他の利用者が独立した package で解決・ビルドする手順は、既存アプリ内の組み込みと別に確認できる。比較した [AMSMB2](https://github.com/amosavian/AMSMB2/releases) と [SwiftSMB](https://github.com/RuiNelson/SwiftSMB/releases/tag/v5.4.0) はタグ付き release を公開している。機能の多さや成熟度を release 数だけで比較する意図ではない。
+
+## 修正案
+
+- README から辿れる短い導入例に、`Package.swift` の dependency と実際の product `SMBee`、`import SMBee`、検証時点で固定した完全 SHA を載せる。ライブラリを追加する方法と `smbcli` をソースから使う方法を区別する。
+- リポジトリ外の最小パッケージで依存を解決し、公開 API だけを参照して build する smoke を用意する。使った Swift と OS、consumer 側の `Package.resolved` に記録された推移依存のバージョン／revision、lint plugin の承認が必要だったかを記録する。SMBee 自身の SHA 固定だけで consumer の推移依存まで固定されたとは扱わない。[233](done/233-chore-dependency-audit-low-findings-and-rejections.md) の依存構成はこの issue では変更しない。
+- サーバーに接続する例を添えるなら、認証値は掲載しない。macOS 最低版・arm64 Linux の根拠は現行マニフェストと CI に合わせる。未実行の iOS、別 CPU、Windows/SMBX/NAS を検証済みにしない。
+
+## 完了条件・次のアクション
+
+- 検証した revision を固定した README の例を別のパッケージにコピーして、依存解決と `import SMBee` を含む build が再現する。macOS と Linux arm64 は個別に実行結果を記録し、未実行は未実行と書く。
+- テスト対象は外部 SwiftPM からの導入であり、既存アプリの依存更新、tag 作成、バイナリ配布、新 OS や新サーバーへの対応は行わない。

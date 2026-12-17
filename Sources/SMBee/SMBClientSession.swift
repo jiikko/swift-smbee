@@ -627,7 +627,9 @@ public actor SMBClientSession {
             let cleanup = await closeChild()
             await setupSession.warnTreeCleanupFailure(cleanup, treeId: childTreeId)
         }
-        // A session close that wins the race for the leases owns the child, as for the guard above (issue 307).
+        // A session close that wins the race for the leases owns the child, as for the guard above (issue 307). No production
+        // path denies these leases without `isClosed`: only the session close stops admission, and only the child's own
+        // close or the session close quarantines the tree. The second arm is a defence for a future path.
         func errorForMissingLease() async -> Error {
             guard !isClosed else { return SMBError.connectionLost(operation: "SESSION") }
             await retireChildBeforeBody()

@@ -2803,15 +2803,13 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             cleanupSleeper.fireAll()
             cleanupSleeper.reset()
         }
-        let warnings = WarningRecorder()
         let session = SMBSession(
             host: "server",
             port: 445,
             credential: .anonymous,
             transport: transport,
             initialCredits: 4,
-            cleanupTimeoutSleeper: { try await cleanupSleeper.sleep(for: $0) },
-            warningHandler: { warnings.record($0) }
+            cleanupTimeoutSleeper: { try await cleanupSleeper.sleep(for: $0) }
         )
         let client = SMBClientSession(session: session, treeId: 1)
         let reachedLease = SMBContinuationCountBarrier()
@@ -2856,7 +2854,6 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         try transport.completeTreeDisconnect()
         try await smbIssue102AwaitWithTimeout("close after the child handoff") { await close.value }
         XCTAssertEqual(transport.sentTreeDisconnectTreeIDs, [0x5566, 1])
-        XCTAssertEqual(warnings.warnings.map(\.reason), [])
     }
 
     func testCloseWaitsForScopedTreeSetupAndOwnsPublishedChild() async throws {

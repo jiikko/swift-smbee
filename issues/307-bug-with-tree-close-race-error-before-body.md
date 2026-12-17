@@ -35,3 +35,26 @@
 ## 関連
 
 155・209・253・268・298 (done。tree の lease の中の detached Task。DocC に書いて再現テストで固めた)・288 (監査の記録。G4・G6)
+
+## 進捗
+
+- [x] commit「fix: withTree が lease を取る前に close に負けたら、join せずに connectionLost を投げる (issue 307)」
+  - lease が取れず `isClosed` なら 253 と同じ形 (join せず close に任せ、`connectionLost(operation: "SESSION")`)。`isClosed` でないなら子を退役させて警告し、`treeUnavailable`
+  - body の前に `cleanupFailed` を投げる経路は無くなった。297 の断りの枝と同じ手順を `retireChildBeforeBody` に寄せた
+  - テスト `testCloseThatStopsAdmissionBeforeTheTreeLeasesLeavesTheChildToCloseAndThrowsConnectionLost`: 差し込み口 `setWithTreeBeforeLeaseHookForTesting` で止めて close を走らせる。
+    lease の nil の枝を前の形に戻す変異で red (close の cleanup に join して待ちが切れる)。3 回続けて緑
+  - 確かめたこと: macOS の swift build rc=0、make lint rc=0、Linux の unit 1391 件 失敗 0
+- [x] commit「fix: 307 の敵対的レビューの P3 を当てる (到達しない枝の理由・DocC の範囲・何も見ない assert)」
+
+## 敵対的レビュー (opus) の結果
+
+- 壊せなかった: 子は必ず close に渡る (close は `isClosed = true` と同じ同期の区間で `childTrees` を写し、子は `guard !isClosed` の前に `childTrees` に入る。
+  `closeTask` が先に終わっていても写しは close の開始時)。facade の退役も close の `closeForParentClose` が行う。parent の lease を持ったまま child の lease が nil になる形も、
+  `releaseOperationLease(parentLease)` が barrier を解くので前と同じ
+- P3 (直した): `isClosed` でない枝は本番から届かない (admission を止めるのは session の close だけ、tree を隔離するのは子の close と session の close だけ)。
+  守りとして残し、届かない理由をコメントに書いた
+- P3 (直した): テストの警告の assert は、どの形でも警告しないので何も見ていなかった → 外した
+- P3 (直した): DocC の文は、TREE_CONNECT の最中に close の setup の期限が transport を閉じる形 (`connectTree` の transport の error) と、297 の断りの形に当てはまらない → 「tree が繋がった後、body の前」に絞った
+- P3 (未対応・記録): child の lease だけが nil になる枝 (close の準備が tree を隔離した後、admission を止める前) のテストは無い。今のテストは parent の lease の枝に届く
+- 範囲外の既存の穴 (コードを読んだだけ・未再現): 253 の `guard !(isClosed && closeSetupDeadlineExpired)` から `childTrees[childID] = child` までの await (`treeIdentity`・`registerFacade`・`make`) の間に
+  setup の期限が来ると、`performClose` の写しが子を含まず、子が `childTrees` に残って facade が退役しない。transport は既に閉じているので、残るのは手元のメモリと ledger の entry だけ

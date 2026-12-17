@@ -1,3 +1,4 @@
+/// A second share connected on an ``SMBClientSession``, from ``SMBClientSession/withTree(share:operation:)``.
 public actor SMBClientTreeSession {
     private let session: SMBSession
     private let treeId: UInt32

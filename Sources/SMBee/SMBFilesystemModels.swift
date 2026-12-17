@@ -1,13 +1,18 @@
 import Foundation
 
+/// One entry of a directory listing (FILE_ID_BOTH_DIR_INFORMATION, MS-FSCC 2.4.17).
 public struct SMBDirectoryEntry: Equatable, Sendable {
     /// The name as the server sent it in QUERY_DIRECTORY, not checked by the listing APIs: it can be empty or contain
     /// `/`, `\` or NUL (`.` and `..` are left out), and two entries can have the same name. Check it before you use it as
     /// a local path component; the library's recursive download does (issue 144).
     public var name: String
+    /// The end-of-file position in bytes: the same value as ``SMBFileStat/size``.
     public var fileSize: UInt64
     public var isDirectory: Bool
+    /// The FILE_ATTRIBUTE_* bits as sent (MS-FSCC 2.6). ``SMBFileAttributes`` names the ones SMBee reads.
     public var attributes: UInt32
+    /// The server's file index for the item (the 8-byte FileId of the listing), or nil when the server sent 0.
+    /// It is not an open handle, and not the 16-byte file ID in ``SMBCleanupFailureResource/file(treeId:fileId:)``.
     public var fileId: UInt64?
     public var modifiedTime: Date?
     public var creationTime: Date?
@@ -35,7 +40,9 @@ public struct SMBDirectoryEntry: Equatable, Sendable {
     }
 }
 
+/// The metadata of one file or directory.
 public struct SMBFileStat: Equatable, Sendable {
+    /// The end-of-file position in bytes: the same value as ``SMBDirectoryEntry/fileSize``.
     public var size: UInt64
     public var allocationSize: UInt64?
     public var creationTime: Date?
@@ -181,6 +188,7 @@ public struct SMBSecurityInfo: Equatable, Sendable {
     public let ownerSID: String?
     public let groupSID: String?
     public let dacl: [SMBAccessControlEntry]?
+    /// The security descriptor's Control bits as sent (MS-DTYP 2.4.6).
     public let controlFlags: UInt16
 
     public init(ownerSID: String?, groupSID: String?, dacl: [SMBAccessControlEntry]?, controlFlags: UInt16) {
@@ -192,7 +200,9 @@ public struct SMBSecurityInfo: Equatable, Sendable {
 }
 
 public struct SMBAccessControlEntry: Equatable, Sendable {
+    /// AceType as sent (MS-DTYP 2.4.4.1), such as 0 for allow and 1 for deny.
     public let type: UInt8
+    /// AceFlags as sent (MS-DTYP 2.4.4.1), such as the inheritance bits.
     public let flags: UInt8
     public let accessMask: UInt32
     public let trusteeSID: String?
@@ -302,6 +312,7 @@ public struct SMBFileMetadataUpdate: Equatable, Sendable {
 
 public struct SMBShareInfo: Equatable, Sendable {
     public var name: String
+    /// shi1_type as sent (MS-SRVS 2.2.2.4), such as 0 for a disk share and 0x80000003 for IPC$. Listings from SMBee always set it.
     public var type: UInt32?
     public var comment: String?
 

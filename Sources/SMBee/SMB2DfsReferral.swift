@@ -1,4 +1,6 @@
+/// A DFS referral response (MS-DFSC 2.2.4).
 public struct SMBDfsReferralResult: Sendable {
+    /// How much of the requested path the referral covers, in bytes of its UTF-16 encoding (not characters).
     public let pathConsumed: Int
     public let headerFlags: UInt32
     public let referrals: [SMBDfsReferral]
@@ -52,19 +54,24 @@ struct SMBDfsUNCPath {
     }
 }
 
+/// Where a DFS path leads: the server and share to connect to and the path inside that share.
 public struct SMBDfsResolvedPath: Sendable, Equatable {
     public let host: String
     public let share: String
     public let path: String
+    /// The number of referrals followed. 0 means `path` was not in a DFS namespace.
     public let hops: Int
 }
 
+/// A session connected to the share a DFS path leads to, and the path to use on it.
 public struct SMBDfsConnection: Sendable {
     public let session: SMBClientSession
     public let path: String
+    /// The number of referrals followed. 0 means `path` was not in a DFS namespace.
     public let hops: Int
 }
 
+/// One entry of a DFS referral response (MS-DFSC 2.2.5): a version 3 or 4 referral entry as sent.
 public struct SMBDfsReferral: Sendable {
     public let versionNumber: UInt16
     public let serverType: UInt16

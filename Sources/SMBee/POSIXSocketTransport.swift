@@ -156,6 +156,7 @@ internal struct POSIXSocketSyscalls: @unchecked Sendable {
     }
 }
 
+/// An ``SMBTransport`` over a TCP socket, on Apple platforms and Linux. SMBee uses it when no transport is passed.
 public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
     private enum ConnectionState {
         case idle

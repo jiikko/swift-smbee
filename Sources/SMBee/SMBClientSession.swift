@@ -563,6 +563,10 @@ public actor SMBClientSession {
         keepAliveTask = nil
     }
 
+    /// Connects `share` on this session's authentication, runs `operation` with it, and disconnects it.
+    ///
+    /// The tree session lists, stats, reads links, lists shares and asks for DFS referrals. It does not read or write
+    /// files: connect a session to that share for that.
     public func withTree<T: Sendable>(
         share: String,
         operation: @Sendable (SMBClientTreeSession) async throws -> T
@@ -935,8 +939,7 @@ public actor SMBClientSession {
         return try await liveSession.volumeInfo(treeId: treeId)
     }
 
-    /// - Parameter knownSize: `withReadStream(path:range:knownSize:...)` と同じ意味
-    ///   (渡すと CREATE の応答の大きさの代わりにそれを使う)。
+    /// - Parameter knownSize: Same as in `withReadStream(path:range:knownSize:...)`.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
     public func read(
         path: String,
@@ -959,10 +962,9 @@ public actor SMBClientSession {
         return data
     }
 
-    /// - Parameter knownSize: 呼び出し側が既に知っているファイルサイズ。渡すと EOF
-    ///   クランプに CREATE の応答の大きさの代わりにそれを使う (往復の数は変わらない。
-    ///   issue 202)。値が実サイズより大きい場合は
-    ///   short read として loud に失敗する (`SMBSession.readFile` の doc 参照)。
+    /// - Parameter knownSize: A file size the caller already knows. The read is clamped to it instead of the size in the
+    ///   CREATE response; the number of round trips does not change. A value larger than the real size makes the
+    ///   read fail as a short read.
     /// - Parameter operationTimeout: Deadline from CREATE through all READs and CLOSE.
     /// - Parameter onChunk: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
@@ -1200,6 +1202,8 @@ public actor SMBClientSession {
     }
 
     /// Download a file using this already-connected session.
+    ///
+    /// The directory that holds `localFile` must exist. The one-shot `SMBClient.download` creates it instead.
     /// - Parameter operationTimeout: Deadline from temporary-file creation through stream cleanup and installation.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
     public nonisolated func download(

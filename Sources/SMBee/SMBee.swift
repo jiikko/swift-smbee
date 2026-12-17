@@ -2,10 +2,8 @@ import Foundation
 
 /// SMBee 🐝 — a pure-Swift SMB2/3 client.
 ///
-/// SMB protocol / framing / NTLMv2 flow / SMB3 crypto framing は本ライブラリで
-/// 自作し、暗号プリミティブの計算はCommonCrypto、swift-crypto、検証用pure-Swift実装に委ねる。
-/// 対象サーバは SMB 3.x サーバ (macOS SMBX / Windows SMB Server / Samba)。
-/// 自動 E2E は Samba、手動 smoke は実サーバで確認する。
+/// SMBee implements the SMB protocol, its framing, the NTLMv2 exchange, and SMB3 signing and encryption itself; the
+/// cryptographic primitives come from CommonCrypto or swift-crypto. It talks to SMB 3.x servers (macOS, Windows, Samba).
 ///
 /// ## Existing destinations
 ///
@@ -55,7 +53,7 @@ import Foundation
 /// `local_permissions_failed` and the download still succeeds. On Darwin the replacement goes through
 /// `FileManager.replaceItemAt`, whose handling of the previous item's metadata is not part of this contract.
 public enum SMBee {
-    /// ライブラリのバージョン (暫定)。
+    /// The library version. It is not yet tied to a release tag.
     public static let version = "0.0.1"
 
     /// - Parameters:
@@ -225,6 +223,8 @@ public enum SMBee {
         )
     }
 
+    /// Resolves a DFS path (`\\server\share[\path]`) to the server, share and path it leads to, without connecting
+    /// to them. See ``SMBClient/resolveDFS(host:port:credential:path:timeout:maxHops:makeTransport:)``.
     public static func resolveDFS(
         host: String, port: UInt16 = 445, credential: SMBCredential, path: String,
         timeout: Duration? = nil, maxHops: Int = 8
@@ -235,6 +235,7 @@ public enum SMBee {
         )
     }
 
+    /// Resolves a DFS path as ``resolveDFS(host:port:credential:path:timeout:maxHops:)`` does and lists the directory.
     public static func listFollowingDFS(
         host: String, port: UInt16 = 445, credential: SMBCredential, path: String,
         timeout: Duration? = nil, maxHops: Int = 8
@@ -245,6 +246,7 @@ public enum SMBee {
         )
     }
 
+    /// Resolves a DFS path as ``resolveDFS(host:port:credential:path:timeout:maxHops:)`` does and reads the file.
     public static func readFollowingDFS(
         host: String, port: UInt16 = 445, credential: SMBCredential, path: String,
         range: SMBReadRange? = nil, timeout: Duration? = nil, maxHops: Int = 8

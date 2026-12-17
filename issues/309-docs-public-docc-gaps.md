@@ -35,3 +35,17 @@
 ## 関連
 
 124・125・130 (保証外の一覧)・155・195・305・288 (監査の記録。G6)
+
+## 進捗
+
+- [x] commit「docs: 公開の型と DocC の欠けた説明を足し、日本語と内部の参照を外す (issue 309)」
+  - G6B-09: `SMBee` の冒頭と `version`、`SMBProbe` の enum の設計のメモ (`//` に移した)、`defaultRequestTimeout` (経緯は `//` に英語で移した)、`knownSize` の 2 つ
+  - G6B-13: 変更通知の 4 つの型 (`.overflow` を出す 3 つの場面を書いた)、`SMBee` と `SMBClient` の DFS の関数 (path の形 `\\server\share[\path]`)
+  - G6C-08: `pathConsumed` の単位、`SMBDfsResolvedPath`・`SMBDfsConnection` の `hops`、`SMBDfsReferral`、`SMBClientTreeSession`、`SMBCredential` (`DOMAIN\user` を分割しない)、2 つの transport
+  - G6D-06: `fileId` が open の handle でないこと、`fileSize` と `size` が同じ値であること、`attributes`・`controlFlags`・ACE の `type`/`flags`・`SMBShareInfo.type`
+  - G6D-07: `withTree` の doc と DocC (SMBee.md・SessionsAndTrees) に、tree の session は読み書きしないことを書いた
+  - G6B-07: `SMBClientSession.download` と one-shot の `SMBClient.download` の doc に親のディレクトリの差を書いた
+  - G6B-03 の doc: `SMBProbe.probe` に、上限が無いことと `SMBOperationDeadline.run` での付け方を書いた
+  - 確かめたこと: macOS の swift build rc=0、make lint rc=0。DocC の build の検査は repo に無いので、symbol の link は宣言と手で突き合わせた
+- [ ] 残り (公開の API の判断): G6C-09 の `SMB2Header` を internal にするか保証外の一覧に載せるか、G6D-06 の名前 (`fileId`・`fileSize`/`size`) を変えるか。
+  どちらも 306 (公開 API の揃え) と一緒に 1.0 の前に決める

@@ -1,11 +1,17 @@
 import Foundation
 
-/// The retry and the frame receive are written out here instead of shared with `SMBClient.withSession` and the session's
-/// reader (issue 146). Sharing the receive would move the session's reader, which reads each frame on its actor, into a
-/// function off the actor, so every frame would cross executors on the READ path. The probe's retry has no session to
-/// close and no warning to report, so a shared loop would only take branches for them. Reconsider when the probe gains
-/// a session (an authenticated probe) or the reader stops reading on the actor.
+// The retry and the frame receive are written out here instead of shared with `SMBClient.withSession` and the session's
+// reader (issue 146). Sharing the receive would move the session's reader, which reads each frame on its actor, into a
+// function off the actor, so every frame would cross executors on the READ path. The probe's retry has no session to
+// close and no warning to report, so a shared loop would only take branches for them. Reconsider when the probe gains
+// a session (an authenticated probe) or the reader stops reading on the actor.
+/// Reads what a server offers in NEGOTIATE, without logging on.
 public enum SMBProbe {
+    /// Sends one NEGOTIATE and returns what the server selected.
+    ///
+    /// The default transport has no receive timeout, so a host that accepts the TCP connection but never answers keeps
+    /// this call waiting. To bound it, wrap the call in ``SMBOperationDeadline/run(timeout:operation:)`` or pass a
+    /// `makeTransport` that returns a `POSIXSocketTransport(timeout:)`.
     public static func probe(
         host: String,
         port: UInt16 = 445,

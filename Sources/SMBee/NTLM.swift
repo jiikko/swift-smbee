@@ -4,7 +4,9 @@ import Foundation
 // (`NTLM.makeType3`, `ntowfv2(credential:)`, SMBClient's init / connect / validateNegotiateAfterTreeConnect /
 // negotiatedSecurity, `SMBDfsReferralCache.Key`). A new kind would fall into "otherwise password" in each. An internal `Kind`
 // is left for the replacement credential type of issue 063 (step 2), which changes connect and SESSION_SETUP anyway (issue 147).
+/// The account an SMB session logs on with (NTLMv2), or ``anonymous``.
 public struct SMBCredential: Sendable {
+    /// The user name alone. A `DOMAIN\user` value is not split: give the domain in ``domain``.
     public var username: String
     public var password: String
     public var ntHash: [UInt8]?

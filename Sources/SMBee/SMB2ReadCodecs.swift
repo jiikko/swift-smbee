@@ -26,8 +26,10 @@ enum SMB2Commands {
     static let oplockBreak: UInt16 = 18
 }
 
+/// One entry of a change notification.
 public struct SMBFileChange: Equatable, Sendable {
     public let action: SMBFileChangeAction
+    /// The changed item's path relative to the watched directory, as the server sent it.
     public let name: String
 
     public init(action: SMBFileChangeAction, name: String) {
@@ -36,12 +38,15 @@ public struct SMBFileChange: Equatable, Sendable {
     }
 }
 
+/// What happened to an item, from FILE_NOTIFY_INFORMATION's Action (MS-FSCC 2.7.1). A rename arrives as two entries,
+/// the old name and then the new one.
 public enum SMBFileChangeAction: Equatable, Sendable {
     case added
     case removed
     case modified
     case renamedOldName
     case renamedNewName
+    /// An Action value not listed above, kept as sent.
     case other(UInt32)
 
     init(rawValue: UInt32) {
@@ -56,6 +61,7 @@ public enum SMBFileChangeAction: Equatable, Sendable {
     }
 }
 
+/// Which kinds of change a watch reports: CHANGE_NOTIFY's CompletionFilter (MS-SMB2 2.2.35).
 public struct SMBChangeNotifyFilter: OptionSet, Sendable {
     public let rawValue: UInt32
 
@@ -75,8 +81,11 @@ public struct SMBChangeNotifyFilter: OptionSet, Sendable {
     public static let `default`: SMBChangeNotifyFilter = [.fileName, .dirName, .attributes, .lastWrite]
 }
 
+/// One response of a watch.
 public enum SMBChangeNotifyEvent: Equatable, Sendable {
     case changes([SMBFileChange])
+    /// Changes were lost, so rescan the directory. Sent when the server reports that its change buffer overflowed
+    /// (STATUS_NOTIFY_ENUM_DIR), when a change's name could not be decoded, and, with `autoReconnect`, after a watch reconnects.
     case overflow
 
     public var changes: [SMBFileChange]? {
@@ -86,6 +95,7 @@ public enum SMBChangeNotifyEvent: Equatable, Sendable {
         return nil
     }
 
+    /// True for ``overflow``.
     public var requiresRescan: Bool {
         self == .overflow
     }

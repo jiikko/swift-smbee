@@ -28,6 +28,7 @@ typealias NWConnectionTransportFactory = @Sendable (
     NWParameters
 ) -> any NWConnectionTransportConnection
 
+/// An ``SMBTransport`` over Network.framework, on Apple platforms. ``POSIXSocketTransport`` is the one with a timeout.
 public final class NWConnectionTransport: SMBTransport, @unchecked Sendable {
     // One connection per transport: close is terminal and a later connect is rejected
     // (issue 010 M3), so a frame queued for the old connection can never reach a new one.

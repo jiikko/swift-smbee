@@ -126,20 +126,18 @@ public enum SMBClient {
         }
     }
 
-    /// 既定の per-request response timeout (issue 010 §修正方針 3 の原設計値 60s)。
+    // A server that stops answering, or a half-dead TCP connection without RST (typical after the client wakes from
+    // sleep), is a production failure mode: with no limit the caller hangs without an error, so no retry above it fires
+    // either (a consumer saw a first READ wait forever after about 12.5 hours of sleep). The limit is on unless the
+    // caller opts out, because an opt-in limit is missed by every caller that forgets it (issue 010). On expiry the
+    // session closes its transport, so the command sequence window is not left with a hole.
+    /// The response limit for each request when `requestTimeout` is not passed: 60 seconds, long enough for one READ or
+    /// WRITE response of several MiB on a slow link.
     ///
-    /// 「server が応答を返さない / RST 無しの half-dead TCP (スリープ復帰後の典型)」は
-    /// **本番の失敗モード**であり、応答待ちが unbounded だと consumer は無言でハングする
-    /// (obaket issue 453 で実観測: 約 12.5h スリープ後の初回 read が永久に待った。
-    /// エラーが出ないため上位のリトライも発火しない)。smbclient / macOS SMBX も
-    /// request timeout を持つ。opt-in (nil 既定) は呼び忘れた consumer が全員この罠を
-    /// 踏むため、**既定で有効**にする。無効化したい caller は明示的に
-    /// `requestTimeout: nil` を渡す。long-poll 系 (change notify / blocking lock) は
-    /// `SMBRequestTimeoutPolicy` の除外により timer 対象外なので、この値を上げる必要はない。
-    /// named pipe の RPC (`listShares` / `lookupSIDs`) の応答はこの上限に入る (issue 215)。60s は 1 READ/WRITE 応答 (数 MiB frame) が低速回線でも
-    /// 収まる寛容側の値。timeout 発火時は `requestDidTimeOut` が transport ごと閉じる
-    /// (CommandSequenceWindow の穴を作らないため)。引数で上限を受け取らない one-shot の API
-    /// (`stat` / `list` / `listShares` など) の session にもこの値が当たる (issue 124)。
+    /// When a request exceeds it, the session closes its connection and the call fails with a timeout. Pass
+    /// `requestTimeout: nil` to turn it off. Long-polling requests (change notifications and blocking locks) are not
+    /// limited by it. The named-pipe RPCs of `listShares` and `lookupSIDs` are. One-shot calls that take no limit of
+    /// their own (`stat`, `list`, `listShares` and others) use this value.
     public static let defaultRequestTimeout: Duration = .seconds(60)
 
     /// - Parameters:
@@ -478,6 +476,8 @@ public enum SMBClient {
         )
     }
 
+    /// Resolves `path` (`\\server\share[\path]`) as ``resolveDFS(host:port:credential:path:timeout:maxHops:makeTransport:)``
+    /// does, then lists the resolved directory with the same credential.
     public static func listFollowingDFS(
         host: String, port: UInt16 = 445, credential: SMBCredential, path: String,
         timeout: Duration? = nil, maxHops: Int = 8
@@ -486,6 +486,8 @@ public enum SMBClient {
         return try await list(host: resolved.host, port: port, share: resolved.share, path: resolved.path, credential: credential, timeout: timeout)
     }
 
+    /// Resolves `path` (`\\server\share[\path]`) as ``resolveDFS(host:port:credential:path:timeout:maxHops:makeTransport:)``
+    /// does, then reads the resolved file with the same credential.
     public static func readFollowingDFS(
         host: String, port: UInt16 = 445, credential: SMBCredential, path: String,
         range: SMBReadRange? = nil, timeout: Duration? = nil, maxHops: Int = 8
@@ -1060,6 +1062,7 @@ public enum SMBClient {
         }
     }
 
+    /// Creates the directory that holds `localFile` when it is missing (``SMBClientSession`` does not).
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
     /// - Parameter operationTimeout: Deadline for connection, resume-prefix validation, transfer, local file work, and install.
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.

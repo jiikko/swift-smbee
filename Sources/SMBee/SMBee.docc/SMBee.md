@@ -12,7 +12,7 @@ Custom ``SMBTransport`` implementations must meet the requirements in
 Use the high-level ``SMBee`` facade for one-shot operations. Use
 ``SMBClientSession`` when several operations should reuse one authenticated
 session, and ``SMBClientSession/withTree(share:operation:)`` when that session
-must access more than one share.
+must list or stat another share (it does not read or write files there).
 
 Authenticated operations support SMB 3.0, 3.0.2, and 3.1.1. Kerberos, durable
 handles, SMB1, and the optional protocol features listed in the project README

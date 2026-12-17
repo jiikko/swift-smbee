@@ -20,4 +20,15 @@
 
 ## 進捗
 
-- [ ] 誤検出の量と CI の時間を測る
+- [x] 案 (a) の近似を手で測った (2026-12-17)。Sources の公開でない func 1015 個 (`git grep` で宣言を拾い、`ForTesting` と public / open を除いた) について、
+  `dupscan refs -format json <名前> Sources` の参照 (テストのファイルを除く) を、囲む関数の名前で分けた。1 個 0.3 秒ほどで、全部で 5 分 45 秒
+  - 参照が全部 `*ForTesting` の中: 7 個。`cancelTestingCountWaiter`・`resumeRequestSentWaiterRegistrationCountWaiters`・`waitForPendingWaiterCount`・
+    `setAcquisitionHookInstalled`・`setGrantHookInstalled` はテストの差し込み口の部品で、意図したもの。`setSymbolicLinkReparsePoint` と `SMB2CreateRequest.setReparsePoint` は
+    FSCTL_SET_REPARSE_POINT を送る本番の形の関数で、テストの準備 (`installSymbolicLinkReparsePointForTesting`) だけが使う
+  - Sources の中に参照が無い (テストだけが呼ぶ): 6 個。`enqueue` は executor の要件で runtime が呼ぶ (誤検出)。残りの 5 個は本番が使わない:
+    `SMBSession.bestEffortTreeDisconnect` (テストが tree の片付けを起こす口)・`SMB2Create.decodeFileId`・`AESCCM.sealFallback` / `openFallback`・`AESCMAC.pureSwiftAuthenticationCode`
+    (暗号の pure Swift の実装。`AESCCMBackendTests` は `AESCCM.seal` の結果と `sealFallback` の結果を並べて比べる。本番の `seal` がこの 2 つを通らずに同じ計算を別に持つのかは未確認)
+  - 測っていないもの: func 以外 (型・プロパティ・init)、名前の重なり (同名の別の関数の参照を足して数える)、`ForTesting` で終わらない差し込み口から呼ぶもの
+  - 268 では `bestEffortTreeDisconnect` を本番の経路と取り違えてテストを足し、revert した。この形の取り違えを止めるのが 269 の検査の役目になる
+- [ ] 上の 5 個と 2 個を、消す・ForTesting に名前を変える・本番で使う理由をコメントに書く、のどれにするか決める
+- [ ] 検査にするなら CI の時間 (今の近似は 5 分 45 秒) を縮める形を決める

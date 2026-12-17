@@ -228,8 +228,11 @@ private func smbHardLinkIsUnsupported(_ code: Int32) -> Bool {
 
 /// Runs a two-path call and reads errno before the paths' storage is released.
 private func smbPOSIXCall(_ source: URL, _ target: URL, _ call: (UnsafePointer<CChar>, UnsafePointer<CChar>) -> Int32) -> Int32 {
-    source.path.withCString { source in
-        target.path.withCString { target in call(source, target) == 0 ? 0 : errno }
+    source.withUnsafeFileSystemRepresentation { source in
+        target.withUnsafeFileSystemRepresentation { target in
+            guard let source, let target else { return EINVAL }
+            return call(source, target) == 0 ? 0 : errno
+        }
     }
 }
 

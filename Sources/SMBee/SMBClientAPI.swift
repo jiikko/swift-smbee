@@ -1425,7 +1425,9 @@ public enum SMBClient {
             }
             // With `resume`, a directory is entered to resume its files, and a file reaching here differs in size:
             // `skipExisting` keeps it unless `overwrite` asks to replace it (issue 225).
-            if skipExisting && (!resume || (!overwrite && !entry.isDirectory)) && fileManager.fileExists(atPath: localChild.path) {
+            let skipExistingFile = skipExisting && !(resume && overwrite)
+            let skipLocalChild = entry.isDirectory ? skipExisting && !resume : skipExistingFile
+            if skipLocalChild && fileManager.fileExists(atPath: localChild.path) {
                 if let actionReporter {
                     await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .skip, path: actionChild.path, relativePath: relativeChild))
                 }
@@ -1466,11 +1468,16 @@ public enum SMBClient {
                             await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .download, path: actionChild.path, relativePath: relativeChild))
                         }
                     } else {
-                        try await SMBOperationDeadline.runRecursiveItem(timeout: perFileTimeout) {
+                        let downloaded = try await SMBOperationDeadline.runRecursiveItem(timeout: perFileTimeout) {
+                            if skipExistingFile {
+                                return try await client.downloadSkippingExisting(path: remoteChild, localFile: localChild, onProgress: onProgress)
+                            }
                             try await client.download(path: remoteChild, localFile: localChild, overwrite: overwrite, onProgress: onProgress)
+                            return true
                         }
                         if let actionReporter {
-                            await actionReporter.report(onAction, action: SMBRecursiveAction(kind: .download, path: actionChild.path, relativePath: relativeChild))
+                            let kind: SMBRecursiveAction.Kind = downloaded ? .download : .skip
+                            await actionReporter.report(onAction, action: SMBRecursiveAction(kind: kind, path: actionChild.path, relativePath: relativeChild))
                         }
                     }
                 } catch {

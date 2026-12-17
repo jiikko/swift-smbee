@@ -171,6 +171,31 @@ func smbInstallDownloadedItem(
     }
 }
 
+/// A regular local destination won the race to the name at install time. Only recursive skip-existing handles this.
+struct SMBDownloadDestinationCollision: Error {}
+
+/// Install a *file* without replacing a destination that appears concurrently. A separate existence check followed
+/// by an ordinary move does not protect that window. Both paths require a same-directory staging file; if the
+/// filesystem does not support the no-replace operation, propagate its error instead of falling back to overwrite.
+private func smbInstallDownloadedFileSkippingExisting(_ downloaded: URL, at destination: URL, cleanup: SMBLocalCleanup) throws {
+#if canImport(Darwin)
+    let result = renamex_np(downloaded.path, destination.path, UInt32(RENAME_EXCL))
+#else
+    // Publish a second name for the closed staged file without replacing any existing name.
+    let result = link(downloaded.path, destination.path)
+#endif
+    if result != 0 {
+        let code = errno
+        if code == EEXIST, let status = try? smbLinkStatus(destination), status.st_mode & S_IFMT == S_IFREG {
+            throw SMBDownloadDestinationCollision()
+        }
+        throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+    }
+#if os(Linux)
+    cleanup.remove(downloaded)
+#endif
+}
+
 /// Replaces `destination` (file or directory) with `source`. `replaceItemAt` gives an atomic swap on
 /// Darwin, but swift-corelibs-foundation implements it unreliably on Linux — it non-deterministically
 /// either throws "file doesn't exist" or returns without actually swapping, leaving the old content.
@@ -372,6 +397,7 @@ func smbDownloadThroughTemporaryFile(
     to destination: URL,
     temporaryFile: (url: URL, handle: FileHandle),
     overwrite: Bool,
+    skipExisting: Bool = false,
     cleanup: SMBLocalCleanup,
     progress: SMBReadStreamProgress,
     isolation: isolated (any Actor)? = #isolation,
@@ -395,13 +421,17 @@ func smbDownloadThroughTemporaryFile(
             try await SMBDownloadTestSeams.beforeDestinationInstall?()
             try removal.beginInstall()
             SMBDownloadTestSeams.afterDestinationInstallBegins?()
-            try smbInstallDownloadedItem(
-                temporaryFile.url,
-                at: destination,
-                overwrite: overwrite,
-                fileManager: FileManager.default,
-                cleanup: cleanup
-            )
+            if skipExisting {
+                try smbInstallDownloadedFileSkippingExisting(temporaryFile.url, at: destination, cleanup: cleanup)
+            } else {
+                try smbInstallDownloadedItem(
+                    temporaryFile.url,
+                    at: destination,
+                    overwrite: overwrite,
+                    fileManager: FileManager.default,
+                    cleanup: cleanup
+                )
+            }
         } catch {
             smbCloseIgnoringFailure(handle)
             removal.removeAfterFailure()

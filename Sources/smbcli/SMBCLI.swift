@@ -2222,27 +2222,6 @@ final class TransferProgressWriter: @unchecked Sendable {
         }
     }}
 
-struct AuthOptions: ParsableArguments {
-    @Option(help: "NTLM domain/workgroup")
-    var domain: String = ""
-
-    @Option(help: "NT hash as 32 hexadecimal characters")
-    var ntHash: String?
-
-    @Flag(help: "Read password from standard input")
-    var passwordStdin = false
-
-    @Flag(help: "Authenticate anonymously. A URL without a user also connects anonymously, with a warning on stderr")
-    var anonymous = false
-
-    @Flag(help: "Alias for --anonymous")
-    var guest = false
-
-    var usesAnonymousAuthentication: Bool {
-        anonymous || guest
-    }
-}
-
 struct DebugOptions: ParsableArguments {
     @Flag(help: "Enable redacted SMB debug logging")
     var debug = false
@@ -2258,10 +2237,6 @@ struct DebugOptions: ParsableArguments {
             setenv("SMBEE_TRACE_WIRE", "1", 1)
         }
     }
-}
-
-func makeReadEndpointAndCredential(url: String, auth: AuthOptions) throws -> (SMBURLParser.ReadURL, SMBCredential) {
-    try makeEndpointAndCredential(url: url, auth: auth)
 }
 
 // mv / cp は同一 authenticated session / tree 内の操作なので、source と destination が
@@ -2363,114 +2338,6 @@ func validateTransferDryRun(dryRun: Bool, recursive: Bool, verify: TransferVerif
     guard verify == .none else {
         throw ValidationError("--verify cannot be used with --dry-run")
     }
-}
-
-func makeEndpointAndCredential(url: String, auth: AuthOptions) throws -> (SMBURLParser.ReadURL, SMBCredential) {
-    let endpoint = try SMBURLParser.parseReadURL(url)
-    return (endpoint, try makeCredential(username: endpoint.username, password: endpoint.password, auth: auth))
-}
-
-/// The server-URL counterpart of `makeEndpointAndCredential`, for subcommands that take `smb://user[:pass]@host` without a share.
-func makeServerEndpointAndCredential(url: String, auth: AuthOptions) throws -> (SMBURLParser.ServerURL, SMBCredential) {
-    let endpoint = try SMBURLParser.parseServerURL(url)
-    return (endpoint, try makeCredential(username: endpoint.username, password: endpoint.password, auth: auth))
-}
-
-// Credential reading and transfer verification share this file with the commands. Split them out when either is next
-// changed (issue 136); the credential side changes with issue 063.
-/// `environment` and `warn` are parameters so the tests can give the environment and read the warning.
-func makeCredential(
-    username: String?,
-    password urlPassword: String?,
-    auth: AuthOptions,
-    environment: [String: String] = ProcessInfo.processInfo.environment,
-    warn: (String) -> Void = { writeStandardErrorLine("Warning: \($0)") }
-) throws -> SMBCredential {
-    let givesSecret = urlPassword != nil || auth.ntHash != nil || auth.passwordStdin
-        || environment["SMB_PASSWORD"] != nil || environment["SMB_NT_HASH"] != nil
-    if auth.usesAnonymousAuthentication {
-        guard username?.isEmpty != false, !givesSecret else {
-            throw ValidationError("--anonymous cannot be combined with a username, password, or NT hash")
-        }
-        return .anonymous
-    }
-    guard let username, !username.isEmpty else {
-        // A URL without a user connects anonymously (done/044 keeps that for scripts), and says so: a forgotten user
-        // otherwise shows only as the server's refusal, or as an anonymous session the user did not mean (issue 228).
-        guard !givesSecret else {
-            throw ValidationError("A password or NT hash was given, but the SMB URL has no username (smb://user@host/share)")
-        }
-        warn("the SMB URL has no username, so smbcli connects anonymously (pass --anonymous to say so)")
-        return .anonymous
-    }
-    if let ntHash = try readNTHash(options: auth, environment: environment) {
-        guard urlPassword == nil, !auth.passwordStdin, environment["SMB_PASSWORD"] == nil else {
-            throw ValidationError("Use either an NT hash or a password, not both")
-        }
-        return try SMBCredential(username: username, ntHash: ntHash, domain: auth.domain)
-    }
-    guard let password = try urlPassword ?? readPassword(options: auth, environment: environment) else {
-        throw ValidationError("Set SMB_PASSWORD, SMB_NT_HASH, pass --password-stdin/--nt-hash, or include a password in the SMB URL")
-    }
-    return SMBCredential(username: username, password: password, domain: auth.domain)
-}
-
-private func readNTHash(options: AuthOptions, environment: [String: String]) throws -> [UInt8]? {
-    guard let value = options.ntHash ?? environment["SMB_NT_HASH"] else {
-        return nil
-    }
-    return try parseNTHash(value)
-}
-
-private func readPassword(options: AuthOptions, environment: [String: String]) throws -> String? {
-    if options.passwordStdin {
-        // Only when a person types it: a password piped in arrives without being asked for.
-        if isatty(STDIN_FILENO) != 0 {
-            writeWaitingNotice("Reading the password from stdin; finish with Ctrl-D.")
-        }
-        guard let password = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) else {
-            throw ValidationError("Password from stdin must be valid UTF-8")
-        }
-        return password.trimmingCharacters(in: CharacterSet(charactersIn: "\r\n"))
-    }
-    if let envPassword = environment["SMB_PASSWORD"] {
-        return envPassword
-    }
-    // 最終フォールバック: 対話端末でのみ echo を切ってパスワード入力を促す。
-    // 自動化 (パイプ/CI) では stdin が TTY でないため発火せず、既存の
-    // ValidationError 経路 (SMB_PASSWORD/--password-stdin 等の要求) を維持する。
-    if isatty(STDIN_FILENO) != 0 {
-        return try promptPasswordInteractively()
-    }
-    return nil
-}
-
-private func promptPasswordInteractively() throws -> String {
-    // getpass は /dev/tty から echo 無効で読み、末尾改行を含めない。
-    // Glibc/Darwin 双方で利用可能。
-    guard let raw = getpass("SMB password: ") else {
-        throw ValidationError("Failed to read password from the terminal")
-    }
-    return String(cString: raw)
-}
-
-func parseNTHash(_ value: String) throws -> [UInt8] {
-    let hex = value.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard hex.count == 32 else {
-        throw ValidationError("NT hash must be 32 hexadecimal characters")
-    }
-    var bytes: [UInt8] = []
-    bytes.reserveCapacity(16)
-    var index = hex.startIndex
-    while index < hex.endIndex {
-        let next = hex.index(index, offsetBy: 2)
-        guard let byte = UInt8(hex[index..<next], radix: 16) else {
-            throw ValidationError("NT hash must contain only hexadecimal characters")
-        }
-        bytes.append(byte)
-        index = next
-    }
-    return bytes
 }
 
 func formatTransferProgress(_ progress: SMBTransferProgress) -> String {

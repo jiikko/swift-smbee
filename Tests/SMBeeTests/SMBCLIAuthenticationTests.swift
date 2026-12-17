@@ -1,0 +1,69 @@
+import Foundation
+import SMBee
+@testable import smbcli
+import XCTest
+
+final class SMBCLIAuthenticationTests: SMBeeTestCase {
+    func testURLPasswordWinsOverStdinAndTheEnvironment() throws {
+        let credential = try makeCredential(
+            username: "test", password: "from-url", auth: AuthOptions.parse(["--password-stdin", "--domain", "TEST"]),
+            environment: ["SMB_PASSWORD": "from-env"]
+        )
+        XCTAssertEqual(credential.username, "test")
+        XCTAssertEqual(credential.domain, "TEST")
+        XCTAssertEqual(credential.password, "from-url")
+    }
+
+    func testAnExplicitHashWinsOverTheHashEnvironmentAndAnEnvironmentPasswordIsNotTrimmed() throws {
+        let credential = try makeCredential(
+            username: "test", password: nil, auth: AuthOptions.parse(["--nt-hash", "00112233445566778899aabbccddeeff"]),
+            environment: ["SMB_NT_HASH": "not a hash"]
+        )
+        XCTAssertEqual(credential.ntHash, try parseNTHash("00112233445566778899aabbccddeeff"))
+        let environmentCredential = try makeCredential(
+            username: "test", password: nil, auth: AuthOptions.parse([]), environment: ["SMB_PASSWORD": "\r\nfrom-env\r\n"]
+        )
+        XCTAssertEqual(environmentCredential.password, "\r\nfrom-env\r\n")
+    }
+
+    // Keep the pipe open and never contact any real account/server. The real CLI must validate the malformed hash
+    // before considering the conflict with --password-stdin or waiting for that pipe's EOF.
+    func testSharesRejectsMalformedHashBeforeWaitingForStdin() async throws {
+        let requests = LockedCounter()
+        let server = try POSIXLoopbackServer(mode: .serveFrames { _ in
+            requests.increment()
+            return []
+        })
+        server.start()
+        defer { server.close() }
+
+        let process = Process()
+        process.executableURL = try smbcliExecutable()
+        process.arguments = ["shares", "smb://test@127.0.0.1:\(server.port)", "--nt-hash", "short", "--password-stdin", "--json"]
+        var environment = ProcessInfo.processInfo.environment
+        environment.removeValue(forKey: "SMB_PASSWORD")
+        environment.removeValue(forKey: "SMB_NT_HASH")
+        process.environment = environment
+        let stdin = Pipe()
+        let stderr = Pipe()
+        process.standardInput = stdin
+        process.standardError = stderr
+        process.standardOutput = FileHandle.nullDevice
+        try process.run()
+        defer { if process.isRunning { process.terminate() } }
+        // Hang guard only. Correct behavior does not wait for any SMB operation or stdin input.
+        for _ in 0..<500 where process.isRunning {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        guard !process.isRunning else { return XCTFail("credential rejection waited for stdin or the loopback server") }
+
+        XCTAssertEqual(process.terminationReason, .exit)
+        XCTAssertEqual(process.terminationStatus, SMBCLIExitCode.usage)
+        XCTAssertEqual(requests.value, 0)
+        let output = stderr.fileHandleForReading.readDataToEndOfFile()
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: output) as? [String: Any])
+        XCTAssertEqual(json["error"] as? String, "NT hash must be 32 hexadecimal characters")
+        XCTAssertEqual(json["category"] as? String, "usage")
+        XCTAssertEqual(json["exitCode"] as? Int, Int(SMBCLIExitCode.usage))
+    }
+}

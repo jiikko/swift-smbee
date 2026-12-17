@@ -977,6 +977,8 @@ actor SMBSession {
     ///   leaf を pattern に渡していたが、macOS 共有が要求表記をそのまま返して canonical を
     ///   隠すため、全列挙 + client 側照合へ切り替えた (obaket issue 505、2026-08-19 実測)。
     ///   server の pattern マッチ意味論に依存する新しい呼び出しを足す前に、その実測を思い出すこと。
+    /// Takes a raw closure and does not mark its errors: a public entry goes through `enumerateDirectory` / `watchChanges`,
+    /// whose `SMBDelivery` marks a caller's closure (issue 271).
     func queryDirectory(
         treeId: UInt32,
         fileId: [UInt8],
@@ -1052,6 +1054,8 @@ actor SMBSession {
         return try SMB2QueryDirectory.decodeResponse(response)
     }
 
+    /// Takes a raw closure and does not mark its errors: a public entry goes through `enumerateDirectory` / `watchChanges`,
+    /// whose `SMBDelivery` marks a caller's closure (issue 271).
     func changeNotify(
         treeId: UInt32,
         fileId: [UInt8],
@@ -1761,7 +1765,8 @@ actor SMBSession {
         try SMBErrorMapper.throwIfFailure(status: header.status, operation: "TREE_DISCONNECT")
     }
 
-    func bestEffortTreeDisconnect(treeId: UInt32) async -> SMBOperationCloseOutcome {
+    /// Only tests reach this: production retires a tree through `SMBClientTreeSession.closeReporting` (issue 269).
+    func bestEffortTreeDisconnectForTesting(treeId: UInt32) async -> SMBOperationCloseOutcome {
         guard let identity = retirementLedger.treeIdentityByTreeId[treeId] else {
             return .notAttempted("TREE_DISCONNECT has no published Tree incarnation")
         }

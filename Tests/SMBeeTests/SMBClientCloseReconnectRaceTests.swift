@@ -643,7 +643,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             credentialProvider: { .anonymous },
             makeTransport: { candidateFactory.makeTransport() }
         )
-        let disconnect = Task { await session.bestEffortTreeDisconnect(treeId: treeId) }
+        let disconnect = Task { await session.bestEffortTreeDisconnectForTesting(treeId: treeId) }
 
         try await smbIssue102AwaitWithTimeout("Tree-local cleanup quarantines the watch Tree") {
             try await transport.waitForCommand(SMB2Commands.treeDisconnect)
@@ -1291,7 +1291,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         _ = await session.ensureTreeIdentity(treeId: treeA)
         _ = await session.ensureTreeIdentity(treeId: treeB)
 
-        let treeCleanup = Task { await session.bestEffortTreeDisconnect(treeId: treeA) }
+        let treeCleanup = Task { await session.bestEffortTreeDisconnectForTesting(treeId: treeA) }
         try await smbIssue102AwaitWithTimeout("Tree cleanup reserves one shared attempt") {
             try await transport.waitForCommand(SMB2Commands.treeDisconnect)
         }

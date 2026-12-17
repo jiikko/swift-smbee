@@ -309,10 +309,6 @@ enum SMB2Create {
         try SMBPath.normalize(path)
     }
 
-    static func decodeFileId(_ bytes: [UInt8]) throws -> [UInt8] {
-        try decodeOpenedFile(bytes).fileId
-    }
-
     /// CreateAction (MS-SMB2 2.2.14) when the CREATE made a new file (FILE_SUPERSEDED 0 / FILE_OPENED 1 / FILE_CREATED 2 / FILE_OVERWRITTEN 3).
     static let createActionCreated: UInt32 = 2
 

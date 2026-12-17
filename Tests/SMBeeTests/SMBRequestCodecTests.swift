@@ -386,7 +386,7 @@ final class SMBRequestCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         response.replaceSubrange(128..<144, with: expectedFileId)
 
         XCTAssertEqual(response.count, 152)
-        XCTAssertEqual(try SMB2Create.decodeFileId(response), expectedFileId)
+        XCTAssertEqual(try SMB2Create.decodeOpenedFile(response).fileId, expectedFileId)
     }
 
     /// The CREATE response carries the FILE_NETWORK_OPEN_INFORMATION fields from byte 8 of its body (issue 202).

@@ -2849,8 +2849,9 @@ enum SMBDelivery<Value>: Sendable {
     /// SMBee's own closure (a collector, a download sink, a resume comparison): not marked, and READ calls it inline.
     case library(@Sendable (Value) async throws -> Void)
 
-    /// The closure to call. The mark is added here and nowhere else on the way down; a second `marking` would wrap the
-    /// error twice and hand the caller an `SMBCallerCallbackError`.
+    /// The closure to call. On these paths the mark is added here and nowhere else (the prefix read's sink, which only
+    /// ever holds a caller's closure, marks in `prefixRead`); a second `marking` would wrap the error twice and hand the
+    /// caller an `SMBCallerCallbackError`.
     var callable: @Sendable (Value) async throws -> Void {
         switch self {
         case let .caller(closure):

@@ -209,6 +209,11 @@ final class SMBeeFacadeTests: SMBeeTestCase, SMBeeTestHelpers {
                 await events.record(event)
                 switch event {
                 case .overflow:
+                    // Reconnected, but not yet watching: this is a rescan request, not a readiness signal (issue 275).
+                    let sent = try SMBTestWire.commands(secondTransport.outbound)
+                    XCTAssertTrue(sent.contains(SMB2Commands.treeConnect))
+                    XCTAssertFalse(sent.contains(SMB2Commands.create))
+                    XCTAssertFalse(sent.contains(SMB2Commands.changeNotify))
                     overflowReceived.signal()
                 case .changes(let changes) where changes.contains(where: { $0.name == "created.txt" }):
                     changeReceived.signal()
@@ -303,7 +308,7 @@ final class SMBeeFacadeTests: SMBeeTestCase, SMBeeTestHelpers {
         }
         firstTransport.finishInput()
 
-        try await smbIssue102AwaitWithTimeout("transport failure emits watch overflow before reconnect") {
+        try await smbIssue102AwaitWithTimeout("watch emits overflow after transport reconnect and before resubscription") {
             try await overflowReceived.waitForCount(
                 1,
                 timeout: .seconds(60),

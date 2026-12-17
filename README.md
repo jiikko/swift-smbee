@@ -53,7 +53,7 @@ CommonCrypto（Apple platform）、[swift-crypto](https://github.com/apple/swift
 - Kerberos / GSS は未対応。現状は NTLMv2 password / NT hash / anonymous を対象にする。
 - Windows SMB Server / NAS の実サーバ smoke は未完了。Samba と一部 macOS SMBX の確認が中心。
 - durable handle / lease / oplock は未対応。byte-range lock はライブラリ API (`SMBClientSession.withFileLock`) と `smbcli lock` に対応するが、resilient/durable reconnect は未対応。
-- CHANGE_NOTIFY は `--reconnect` で接続断時の再購読に対応 (取りこぼし分は overflow で通知)。
+- CHANGE_NOTIFY の `--reconnect` は再接続後、再購読を試みる前に `overflow` を通知する。変更を取りこぼす可能性があるため、受信側で一覧を取り直す必要がある（`watch` 自体は再一覧しない）。
 - DFS referral は metadata取得に加え、multi-hop auto-follow、loop detection、bounded TTL cache、path suffix rewriteに対応する。Samba msdfs E2Eは実施済みで、Windows DFSはpending。
 - reparse point / symlink / mount point / LX symlink の target は `readlink` API で扱える。recursive download/copyと`smbcli mget` (`-r` の有無によらず) はreparse entryをskipし、recursive deleteはサーバがreparse pointとして見せるlinkをfollowせずlink自体を削除する (サーバが自分で辿るsymlinkは、指す先として扱う。CREATE の応答からは見分けられない)。DFS/NFS の reparse data は MS-FSCC 上 opaque (client 解釈対象外) で、DFS link の解決は `smbcli dfs` (FSCTL_DFS_GET_REFERRALS)。実サーバ readlink smoke は未完了。
 - single-file download/upload の byte-level resume と `--verify size|hash` (SHA-256 read-back) は対応済み。sparse file は `smbcli sparse` (SET_SPARSE / hole punch / allocated-range query) と `stat`/JSON の `allocationSize` に対応 (FS 依存)。通常の get/put/copy は file size と byte content を保証する logical-content policy であり、転送時の hole topology preservation は未対応。

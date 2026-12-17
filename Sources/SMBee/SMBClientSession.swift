@@ -745,12 +745,15 @@ public actor SMBClientSession {
     ///   a dropped connection (transport failure / connection lost) triggers a reconnect and
     ///   the watch resubscribes, rather than propagating the error. Because CHANGE_NOTIFY only
     ///   reports changes while a subscription is registered, events that occur during the
-    ///   reconnect gap are missed; a `.overflow` (full rescan) event is delivered after each
-    ///   successful resubscribe so callers can reconcile. Cancellation and non-connection
+    ///   reconnect gap can be missed. After reconnecting, the watch calls `onChange(.overflow)`
+    ///   before it tries to open the directory and subscribe again. Treat this as a request to
+    ///   rescan, not confirmation of a new subscription: changes can still be missed while the
+    ///   callback runs and until the next subscription is active. Cancellation and non-connection
     ///   errors always propagate, and so does any error `onChange` throws, as thrown: a connection error from another
     ///   session's operation inside `onChange` does not reconnect this watch.
     /// - Parameter maxReconnectAttempts: consecutive reconnect failures tolerated before the
-    ///   last error propagates. Reset to zero after any successful resubscribe. The first reconnect starts at once; after
+    ///   last error propagates. Reset to zero on successful reconnect, before trying to resubscribe.
+    ///   The first reconnect starts at once; after
     ///   each failed one the watch waits 2s, 4s, 8s and so on, at most 30s, so the 5 attempts it makes when this is not
     ///   given span about 30s. A reconnect that fails for a reason other than the connection (a rejected logon or
     ///   share, a credential provider that throws) propagates at once, and each failed reconnect is reported as an

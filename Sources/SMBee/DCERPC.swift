@@ -68,8 +68,7 @@ enum DCERPC {
             guard header.fragLength >= 16 else { throw SMBCodecError.truncated }
             let fragmentEnd = cursor + Int(header.fragLength)
             if header.type == pduTypeFault {
-                guard fragmentEnd >= cursor + 24 else { throw SMBCodecError.truncated }
-                throw SMBCodecError.invalidValue("DCE/RPC fault status 0x\(String(format: "%08x", readUInt32LE(bytes, at: cursor + 20)))")
+                throw try faultError(bytes, at: cursor, fragmentEnd: fragmentEnd)
             }
             guard header.type == pduTypeResponse else {
                 throw SMBCodecError.invalidValue("expected DCE/RPC response, got pdu type \(header.type)")
@@ -95,6 +94,9 @@ enum DCERPC {
         while cursor < bytes.count {
             let header = try decodeHeader(Array(bytes[cursor...]))
             let length = Int(header.fragLength)
+            if first, header.type == pduTypeFault, expectedCallId == nil || header.callId == expectedCallId {
+                throw try faultError(bytes, at: cursor, fragmentEnd: cursor + length)
+            }
             guard header.type == pduTypeResponse, length >= 24,
                   expectedCallId == nil || header.callId == expectedCallId,
                   bytes[cursor + 4..<cursor + 8] == dataRepresentation[0..<4]
@@ -112,6 +114,13 @@ enum DCERPC {
             }
         }
         return false
+    }
+
+    /// The status of a fault PDU: after the 16-byte common header come alloc_hint (4), p_cont_id (2), cancel_count (1)
+    /// and reserved (1), so the status is at offset 24 (C706 §12.6.4.7).
+    private static func faultError(_ bytes: [UInt8], at cursor: Int, fragmentEnd: Int) throws -> SMBCodecError {
+        guard fragmentEnd >= cursor + 28, cursor + 28 <= bytes.count else { throw SMBCodecError.truncated }
+        return SMBCodecError.invalidValue("DCE/RPC fault status 0x\(String(format: "%08x", readUInt32LE(bytes, at: cursor + 24)))")
     }
 
     static func callId(_ bytes: [UInt8]) throws -> UInt32 {

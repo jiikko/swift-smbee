@@ -356,6 +356,47 @@ final class SMBRPCCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertTrue(transport.outbound.isEmpty)
     }
 
+    /// A server that answers the request with a fault PDU: the caller gets the fault's status, read from offset 24
+    /// (C706 §12.6.4.7), and the pipe is not read further.
+    func testPipeTransceiveReportsTheStatusOfAFaultPDU() async throws {
+        let fileId = hexBytes("00112233445566778899aabbccddeeff")
+        var fault: [UInt8] = [
+            0x05, 0x00, DCERPC.pduTypeFault, DCERPC.pfcFirstFrag | DCERPC.pfcLastFrag,
+            0x10, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00,
+            0x02, 0x00, 0x00, 0x00
+        ]
+        appendUInt32LE(0, to: &fault)
+        appendUInt16LE(0x0102, to: &fault)
+        fault += [0x03, 0x04]
+        appendUInt32LE(0x1c01_0002, to: &fault)
+        appendUInt32LE(0, to: &fault)
+        writeUInt16LE(UInt16(fault.count), to: &fault, at: 8)
+        let transport = InMemoryTransport(inbound: try framed([
+            try smb2IoctlResponse(output: fault, status: SMB2Status.success, messageId: 0, treeId: 0x3344, fileId: fileId)
+        ]))
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
+        )
+
+        do {
+            _ = try await session.pipeTransceive(
+                treeId: 0x3344, fileId: fileId, input: try DCERPC.encodeRequest(callId: 2, opnum: 15, stub: [])
+            )
+            XCTFail("expected the fault")
+        } catch SMBCodecError.invalidValue(let message) {
+            XCTAssertEqual(message, "DCE/RPC fault status 0x1c010002")
+        }
+        XCTAssertEqual(try unframed(transport.outbound).count, 1)
+        XCTAssertThrowsError(try DCERPC.decodeResponseStub(fault)) { error in
+            XCTAssertEqual(error as? SMBCodecError, .invalidValue("DCE/RPC fault status 0x1c010002"))
+        }
+    }
+
     func testDCERPCResponseFragmentValidationRejectsWrongCallID() throws {
         var response = try DCERPC.encodeRequest(callId: 99, opnum: 1, stub: [])
         response[2] = 2

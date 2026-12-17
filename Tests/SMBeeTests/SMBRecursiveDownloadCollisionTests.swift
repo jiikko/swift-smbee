@@ -1,4 +1,9 @@
 import Foundation
+#if os(Linux)
+import Glibc
+#else
+import Darwin
+#endif
 @testable import SMBee
 @testable import smbcli
 import XCTest
@@ -10,6 +15,18 @@ final class SMBRecursiveDownloadCollisionTests: SMBeeTestCase, SMBeeTestHelpers 
     private static let localContents = Data("other task's bytes".utf8)
 
     func testRecursiveDownloadSkipsALateCollisionAndContinues() async throws {
+        try await assertRecursiveDownloadSkipsALateCollision()
+    }
+
+#if os(Linux)
+    func testRecursiveDownloadSkipsALateCollisionWithTheLinuxExclusiveRenameFallback() async throws {
+        try await SMBDownloadTestSeams.$linuxNoReplaceRenameError.withValue(ENOSYS) {
+            try await assertRecursiveDownloadSkipsALateCollision()
+        }
+    }
+#endif
+
+    private func assertRecursiveDownloadSkipsALateCollision() async throws {
         let destination = try makeDestinationDirectory()
         let actions = RecursiveActionRecorder()
         let transport = try makeTransport(readSecondFile: true)
@@ -34,7 +51,15 @@ final class SMBRecursiveDownloadCollisionTests: SMBeeTestCase, SMBeeTestHelpers 
         let get = try Get.parse([
             "smb://user:pass@server/share/root", destination.path, "-r", "--skip-existing", "--json"
         ])
-        try await installLateFile(in: destination) { try await get.run() }
+        let output = try await captureStandardOutput {
+            try await installLateFile(in: destination) { try await get.run() }
+        }
+        let records = try output.split(separator: 0x0A).map { line in
+            try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line)) as? [String: Any])
+        }
+        XCTAssertEqual(records.compactMap { $0["action"] as? String }, ["mkdir", "skip", "download"])
+        XCTAssertEqual(records.compactMap { $0["relativePath"] as? String }, ["", Self.firstFile, Self.secondFile])
+        XCTAssertEqual(records.last?["ok"] as? Bool, true)
         try assertKeptLateFileAndDownloadedRemaining(in: destination)
     }
 
@@ -94,6 +119,51 @@ final class SMBRecursiveDownloadCollisionTests: SMBeeTestCase, SMBeeTestHelpers 
         XCTAssertEqual(actions.actions.map(\.kind), [.mkdir])
         XCTAssertEqual(try Data(contentsOf: file), Self.localContents)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path), [Self.firstFile])
+    }
+
+    func testRecursiveDownloadRefusesALateSymbolicLinkWithoutFollowingIt() async throws {
+        let destination = try makeDestinationDirectory()
+        let file = destination.appendingPathComponent(Self.firstFile)
+        let target = destination.appendingPathComponent("target.txt")
+        let transport = try makeTransport(readSecondFile: false)
+        try Self.localContents.write(to: target, options: .withoutOverwriting)
+        let beforeInstall: @Sendable () async throws -> Void = {
+            try FileManager.default.createSymbolicLink(at: file, withDestinationURL: target)
+        }
+        do {
+            try await SMBDownloadTestSeams.$beforeDestinationInstall.withValue(beforeInstall) {
+                try await SMBClient.downloadDirectory(
+                    host: "server", share: "share", path: "root", localDirectory: destination,
+                    skipExisting: true, credential: SMBCredential(username: "user", password: "pass"), makeTransport: { transport }
+                )
+            }
+            XCTFail("a symbolic link is not a competing regular destination")
+        } catch let error as POSIXError {
+            XCTAssertEqual(error.code, .EEXIST)
+        }
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: file.path), target.path)
+        XCTAssertEqual(try Data(contentsOf: target), Self.localContents)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path).sorted(), [Self.firstFile, "target.txt"])
+    }
+
+    // The real Get command writes process stdout, including from its action-reporting queue; use an isolated file
+    // instead of replacing the command's formatter or a pipe that could make the transfer wait on its reader.
+    private func captureStandardOutput(_ run: () async throws -> Void) async throws -> Data {
+        let output = try makeDestinationDirectory().appendingPathComponent("stdout")
+        try Data().write(to: output)
+        let handle = try FileHandle(forWritingTo: output)
+        defer { try? handle.close() }
+        let saved = dup(STDOUT_FILENO)
+        guard saved >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { _ = close(saved) }
+        guard dup2(handle.fileDescriptor, STDOUT_FILENO) >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        do {
+            defer { _ = dup2(saved, STDOUT_FILENO) }
+            try await run()
+        }
+        return try Data(contentsOf: output)
     }
 
     private func makeDestinationDirectory() throws -> URL {

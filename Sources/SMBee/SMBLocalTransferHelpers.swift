@@ -20,6 +20,10 @@ enum SMBDownloadTestSeams {
     @TaskLocal static var beforeResumeAppend: (@Sendable () async throws -> Void)?
     /// Lets deterministic tests exercise cancellation immediately before destination installation.
     @TaskLocal static var beforeDestinationInstall: (@Sendable () async throws -> Void)?
+#if os(Linux)
+    /// Exercises the unsupported exclusive-rename path against the real local filesystem.
+    @TaskLocal static var linuxNoReplaceRenameError: Int32?
+#endif
     /// Lets deterministic tests cancel a download after `SMBDownloadTemporaryFileRemoval.beginInstall()`.
     @TaskLocal static var afterDestinationInstallBegins: (@Sendable () -> Void)?
     /// Observes each progress snapshot queued by a READ stream in deterministic error-path tests.
@@ -185,22 +189,49 @@ struct SMBDownloadDestinationCollision: Error {}
 /// filesystem does not support the no-replace operation, propagate its error instead of falling back to overwrite.
 private func smbInstallDownloadedFileSkippingExisting(_ downloaded: URL, at destination: URL, cleanup: SMBLocalCleanup) throws {
 #if canImport(Darwin)
-    let result = renamex_np(downloaded.path, destination.path, UInt32(RENAME_EXCL))
+    let code = renamex_np(downloaded.path, destination.path, UInt32(RENAME_EXCL)) == 0 ? 0 : errno
 #else
-    // Publish a second name for the closed staged file without replacing any existing name.
-    let result = link(downloaded.path, destination.path)
+    let code = smbLinuxInstallDownloadedFileWithoutReplacing(downloaded, at: destination, cleanup: cleanup)
 #endif
-    if result != 0 {
-        let code = errno
-        if code == EEXIST, let status = try? smbLinkStatus(destination), status.st_mode & S_IFMT == S_IFREG {
-            throw SMBDownloadDestinationCollision()
-        }
-        throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+    guard code != 0 else { return }
+    if code == EEXIST, let status = try? smbLinkStatus(destination), status.st_mode & S_IFMT == S_IFREG {
+        throw SMBDownloadDestinationCollision()
     }
-#if os(Linux)
-    cleanup.remove(downloaded)
-#endif
+    throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
 }
+
+#if os(Linux)
+private enum SMBLinuxNoReplaceRename {
+    typealias Function = @convention(c) (CInt, UnsafePointer<CChar>, CInt, UnsafePointer<CChar>, CUnsignedInt) -> CInt
+
+    // glibc exposes renameat2 under _GNU_SOURCE, outside the default Swift Glibc import. Look up the libc wrapper
+    // once, without requiring a new system-module dependency or a kernel syscall number for each architecture.
+    static let rename: Function? = dlsym(nil, "renameat2").map { unsafeBitCast($0, to: Function.self) }
+    static let noReplace: CUnsignedInt = 1 // Linux RENAME_NOREPLACE.
+}
+
+private func smbLinuxInstallDownloadedFileWithoutReplacing(_ downloaded: URL, at destination: URL, cleanup: SMBLocalCleanup) -> Int32 {
+    let code: Int32
+    if let testError = SMBDownloadTestSeams.linuxNoReplaceRenameError {
+        code = testError
+    } else if let rename = SMBLinuxNoReplaceRename.rename {
+        code = downloaded.path.withCString { source in
+            destination.path.withCString { target in
+                rename(AT_FDCWD, source, AT_FDCWD, target, SMBLinuxNoReplaceRename.noReplace) == 0 ? 0 : errno
+            }
+        }
+    } else {
+        code = ENOSYS
+    }
+    // A Linux kernel/filesystem without RENAME_NOREPLACE reports an unsupported flag (EINVAL/EOPNOTSUPP)
+    // or syscall (ENOSYS). Keep every other error; for example, a denied rename is not a reason to try linking.
+    guard code == ENOSYS || code == EINVAL || code == EOPNOTSUPP else { return code }
+    // A link publishes a second name for the closed staged file without replacing an existing name.
+    guard link(downloaded.path, destination.path) == 0 else { return errno }
+    cleanup.remove(downloaded)
+    return 0
+}
+#endif
 
 /// Replaces `destination` (file or directory) with `source`. `replaceItemAt` gives an atomic swap on
 /// Darwin, but swift-corelibs-foundation implements it unreliably on Linux — it non-deterministically

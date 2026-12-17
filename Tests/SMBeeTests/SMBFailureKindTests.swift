@@ -133,7 +133,7 @@ final class SMBFailureKindTests: SMBeeTestCase {
         let actual = Expected(
             kind: SMBFailureKind(error),
             retriesOneShot: error.isSMBConnectionLoss,
-            reconnectsWatch: SMBClientSession.isReconnectable(error),
+            reconnectsWatch: SMBWatchReconnectPolicy.isSubscriptionFailureReconnectable(error),
             quietInCleanup: error.isExpectedDuringCleanup,
             outcome: cliErrorOutcome(error)
         )

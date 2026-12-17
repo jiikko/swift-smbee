@@ -116,7 +116,7 @@ final class SMBWatchReconnectBackoffTests: SMBeeTestCase, SMBeeTestHelpers {
     }
 
     func testTheBackoffDoublesFromTwoSecondsAndStopsAtThirty() {
-        XCTAssertEqual((1...7).map { SMBClientSession.reconnectBackoff(afterFailures: $0) }, [
+        XCTAssertEqual((1...7).map { SMBWatchReconnectPolicy.backoff(afterFailures: $0) }, [
             .seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30), .seconds(30), .seconds(30)
         ])
     }
@@ -164,13 +164,13 @@ final class SMBWatchReconnectBackoffTests: SMBeeTestCase, SMBeeTestHelpers {
     }
 
     func testReconnectFailuresThatAreNotAboutTheConnectionAreNotRetried() {
-        XCTAssertFalse(SMBClientSession.isReconnectFailureRetryable(SMBError.logonFailure(status: 0, operation: "SESSION_SETUP")))
-        XCTAssertFalse(SMBClientSession.isReconnectFailureRetryable(SMBError.accessDenied(status: 0, operation: "TREE_CONNECT")))
-        XCTAssertFalse(SMBClientSession.isReconnectFailureRetryable(
+        XCTAssertFalse(SMBWatchReconnectPolicy.isReconnectFailureRetryable(SMBError.logonFailure(status: 0, operation: "SESSION_SETUP")))
+        XCTAssertFalse(SMBWatchReconnectPolicy.isReconnectFailureRetryable(SMBError.accessDenied(status: 0, operation: "TREE_CONNECT")))
+        XCTAssertFalse(SMBWatchReconnectPolicy.isReconnectFailureRetryable(
             SMBError.unsupported(status: SMB2Status.badNetworkName, operation: "TREE_CONNECT")
         ))
-        XCTAssertTrue(SMBClientSession.isReconnectFailureRetryable(SMBTransportError.connectionClosed))
-        XCTAssertTrue(SMBClientSession.isReconnectFailureRetryable(SMBTransportError.invalidAddress))
+        XCTAssertTrue(SMBWatchReconnectPolicy.isReconnectFailureRetryable(SMBTransportError.connectionClosed))
+        XCTAssertTrue(SMBWatchReconnectPolicy.isReconnectFailureRetryable(SMBTransportError.invalidAddress))
     }
 
     private struct Watch {

@@ -1,7 +1,7 @@
 # 265 (bug): one-shot の操作と session の stream が、利用側 callback の error を接続断として扱う
 
 起票日: 2026-12-16
-関連: [262](done/262-bug-watch-callback-error-triggers-reconnect.md)
+関連: [262](262-bug-watch-callback-error-triggers-reconnect.md)
 
 ## 概要
 
@@ -66,3 +66,4 @@ P2 を直した: 最初の本文は発火の例に `SMBError.connectionLost` を
   - 再接続の後の `.overflow` を `onChange` に渡す呼び出しは包まない → catch の中から投げるので loop に戻らず、そのまま関数の外へ出る。HEAD と同じで、直さない。`.overflow` の呼び出しを `do` の中へ動かすと callback の error で再接続するようになる
   - doc → Callbacks に書いた
 - 崩せなかった主張: callback を受ける入口は上の 7 つで足りる (facade・credentialProvider と operationTimeout の overload・tree session の list・upload の supplier・download の内部の sink は、分類する catch を通らないか、利用側 callback ではない)、取り消しの挙動は HEAD と変わらない、各行は callback まで届いている (`timedOut` を出せるのは callback だけ)
+- CI: c83a1e7 で Test・E2E・Performance・Issues が成功 (`bin/ci/verify-agent-push` rc=0、2026-12-17)。性能の gate は PASS (read_stream・write_stream はどちらもノイズの範囲内)

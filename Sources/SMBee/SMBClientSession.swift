@@ -798,7 +798,7 @@ public actor SMBClientSession {
                 throw CancellationError()
             } catch {
                 guard !isClosed else { return }
-                guard autoReconnect, reconnectInfo != nil, Self.isReconnectable(error) else {
+                guard autoReconnect, reconnectInfo != nil, SMBWatchReconnectPolicy.isSubscriptionFailureReconnectable(error) else {
                     throw error
                 }
                 try Task.checkCancellation()
@@ -812,7 +812,7 @@ public actor SMBClientSession {
                     // A credential provider's error (marked by `performReconnect`) is classified `.unclassified`, so it is
                     // not retried; the caller gets it, and the warning names it, as the provider threw it.
                     let failure = SMBCallerCallbackError.callerError(in: error) ?? error
-                    let retryable = Self.isReconnectFailureRetryable(error)
+                    let retryable = SMBWatchReconnectPolicy.isReconnectFailureRetryable(error)
                     liveSession.warn(
                         .watchReconnectFailed,
                         "attempt=\(reconnectAttempts) max=\(maxReconnectAttempts) retryable=\(retryable)",
@@ -822,7 +822,7 @@ public actor SMBClientSession {
                         throw failure
                     }
                     do {
-                        try await waitBeforeReconnect(Self.reconnectBackoff(afterFailures: reconnectAttempts))
+                        try await waitBeforeReconnect(SMBWatchReconnectPolicy.backoff(afterFailures: reconnectAttempts))
                     } catch {
                         guard !isClosed else { return }
                         throw error
@@ -840,12 +840,6 @@ public actor SMBClientSession {
         }
     }
 
-    /// The wait after the `failures`-th consecutive failed reconnect of a watch: 2s doubled each time, at most 30s.
-    static func reconnectBackoff(afterFailures failures: Int) -> Duration {
-        let exponent = min(max(failures - 1, 0), 4)
-        return min(.seconds(2 << exponent), .seconds(30))
-    }
-
     private func waitBeforeReconnect(_ delay: Duration) async throws {
         let sleeper = reconnectBackoffSleeper
         let id = UUID()
@@ -856,41 +850,6 @@ public actor SMBClientSession {
             try await task.value
         } onCancel: {
             task.cancel()
-        }
-    }
-
-    /// Whether a failed reconnect is tried again after a backoff, or its error propagates at once (issue 189). Kept apart
-    /// from the one-shot retry (`isSMBConnectionLoss`, issue 191): a server that refuses connections while it restarts is
-    /// what this backoff waits out.
-    ///
-    /// `.invalidAddress` is tried again: whether macOS's getaddrinfo answers `EAI_AGAIN` (`.connectFailed`) or
-    /// `EAI_NONAME` (`.invalidAddress`) while offline has not been measured, and a watch should outlive a Wi-Fi switch.
-    /// Once that is measured as `EAI_AGAIN`, `.invalidAddress` can propagate at once.
-    ///
-    /// A status from the server propagates at once, `.notFound` (STATUS_BAD_NETWORK_NAME on TREE_CONNECT) and
-    /// `.operationFailed` included, as issue 189 decided: only the connection itself is waited out. A server still
-    /// starting could answer BAD_NETWORK_NAME before its shares are published; that has not been observed. To retry
-    /// these too, first capture such a server answering it during a restart.
-    static func isReconnectFailureRetryable(_ error: Error) -> Bool {
-        switch SMBFailureKind(error) {
-        case .transportClosed, .transportTimedOut, .connectFailed, .connectionLost, .shareUnavailable, .invalidAddress:
-            return true
-        case .treeUnavailable, .cleanupFailed, .cancelledStatus, .authentication, .notFound, .operationFailed,
-             .cancellation, .unclassified:
-            return false
-        }
-    }
-
-    /// Connection-loss errors that justify a watch reconnect (vs. propagating). `.shareUnavailable`
-    /// (STATUS_NETWORK_NAME_DELETED) reconnects: a share that was only dropped comes back with the session, and one that
-    /// was removed makes the reconnect's TREE_CONNECT fail with a status that `isReconnectFailureRetryable` propagates.
-    static func isReconnectable(_ error: Error) -> Bool {
-        switch SMBFailureKind(error) {
-        case .transportClosed, .transportTimedOut, .connectFailed, .connectionLost, .shareUnavailable:
-            return true
-        case .invalidAddress, .treeUnavailable, .cleanupFailed, .cancelledStatus, .authentication, .notFound,
-             .operationFailed, .cancellation, .unclassified:
-            return false
         }
     }
 

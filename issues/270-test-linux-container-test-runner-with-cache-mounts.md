@@ -8,7 +8,7 @@ Xcode の無い Mac では、テストの target を macOS で build できな�
 Linux の swift のイメージを起こし、`container run …` を手で組んで回している。組み方を覚えている人しか回せず、cache の mount を忘れると止まる。
 1 本の道具 (`bin/` の下のスクリプトか Makefile の target) にまとめ、SwiftPM の artifact の cache の mount を入れる。
 
-[266](266-retro-issue-batch-audit-follow-ups-2026-12-17.md) の 3 から切り出した (ユーザー指示 2026-12-17「3 は issue にして」)。
+[266](done/266-retro-issue-batch-audit-follow-ups-2026-12-17.md) の 3 から切り出した (ユーザー指示 2026-12-17「3 は issue にして」)。
 266 の 3 は unit の道具だったが、E2E も同じ問題 (artifact の download・container の IP へ届かない) を踏み、手組みのまま照合を落とした (下の「踏んだこと 5」) ので、ここで一緒に扱う。
 
 ## 詳細
@@ -74,3 +74,4 @@ Linux の swift のイメージを起こし、`container run …` を手で組�
 
 - 2026-12-17: 起票。opus の read-only の反証レビュー 1 体を通した。採った指摘: E2E の工程の取りこぼしと偽の緑 (P1)・既にある部品 `swiftpm-resolve-then` / `prewarm-swiftpm-artifacts` / `run-swift-in-container.sh` (P1)・download の判定の仕方 (P2)・make lint の後の確かめ方 (P2)・Samba の起こし方の分け方 (P2)・tree の写しの案 (P2)・E2E まで広げた断り (P3)。
   採らなかった指摘: 「Apple の `container run` が `swift:<v>@sha256:…` を受けるかは未確認」は、2026-12-17 に `bin/ci/swift-image` の返す digest 指定のイメージで container が起動していた (`container ls` の IMAGE が `docker.io/library/swift@sha256:dd349c6d…`) ので、確認済み
+- 2026-12-17: 266 は done になった (この issue は継続)

@@ -65,6 +65,27 @@ final class POSIXSocketTransportReceiveTests: SMBeeTestCase {
         assertCloseRunsOnce(transport, lifecycle: lifecycle)
     }
 
+    /// The receive timeout ends a recv with EAGAIN; ETIMEDOUT is the kernel giving up on the connection, a lost connection
+    /// as on NWConnectionTransport (issue 295 H).
+    func testReceiveTellsItsTimeoutFromAConnectionTheKernelGaveUpOn() async throws {
+        let cases: [(errno: Int32, expected: SMBTransportError)] = [
+            (EAGAIN, .timedOut),
+            (ETIMEDOUT, .socketFailure("receive failed: errno \(ETIMEDOUT)"))
+        ]
+        for testCase in cases {
+            let reader = POSIXReceiveReaderScript(bytes: [], returnedCount: -1, errnoValue: testCase.errno)
+            let lifecycle = POSIXReceiveLifecycleRecorder()
+            let transport = makeTransport(reader: reader, lifecycle: lifecycle)
+            do {
+                _ = try await transport.receive(maxLength: 8)
+                XCTFail("errno \(testCase.errno): recv unexpectedly returned bytes")
+            } catch let error as SMBTransportError {
+                XCTAssertEqual(error, testCase.expected, "errno \(testCase.errno)")
+            }
+            assertCloseRunsOnce(transport, lifecycle: lifecycle)
+        }
+    }
+
     func testReceiveRejectsReaderCountGreaterThanMaxLength() async throws {
         let reader = POSIXReceiveReaderScript(bytes: [1, 2, 3, 4], returnedCount: 5)
         let lifecycle = POSIXReceiveLifecycleRecorder()

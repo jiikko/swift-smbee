@@ -72,4 +72,8 @@
   `withScopedReservation` に寄せ、3 つの入口がそれを通る。前段は既存のテストで守られていなかった (二重登録の断り・defer・取り消しの検査を外す変異が 3 本とも緑) ので、
   テストを 2 本足した。前段の取り消しの検査だけを外す変異は緑のまま: `reserveCredits` が suspension を挟まずに同じ検査をするため (違いは window が失敗済みのときにどちらの error が先に出るかだけ)
 - [ ] A の後段: hook の順 (`reservationAcquiredHookForTesting` が accept の前か後か) と charge 0 の結果 (CancellationError か `(0, balance)` か) を揃える。振る舞いを変えるので、どれに揃えるかを決めてから
-- [ ] D (寄せ)、H・I (意味を決める)
+- [x] H (2026-12-18。ユーザー指示で fable に判断を聞いて決めた): 両方 `socketFailure` にした。POSIX の `socketError` は EAGAIN / EWOULDBLOCK だけを `timedOut` にし、
+  確立した接続の ETIMEDOUT は `socketFailure("… errno 60")`。148 の決定 (接続を持ったままの send / receive の失敗は `socketFailure`) と api-stability の Error contract に揃えた。
+  connect の ETIMEDOUT (`SMBConnectFailure.Reason.timedOut`) と EINTR の後の時間切れ (195) は変えない。commit「fix: POSIX の確立した接続の ETIMEDOUT を socketFailure にする (issue 295 H)」。
+  テストは直す前に red (`timedOut` が返った)。Breaking changes に行を足した。
+- [ ] D (寄せ。147 D1 と一緒に)、I (決定: hop ごとに 1 回解析し、利用者の path は入口で検査する)

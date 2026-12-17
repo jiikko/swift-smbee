@@ -1093,7 +1093,9 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
         if isConnectionTerminal() {
             return SMBTransportError.connectionClosed
         }
-        if errnoValue == EAGAIN || errnoValue == EWOULDBLOCK || errnoValue == ETIMEDOUT {
+        // SO_RCVTIMEO / SO_SNDTIMEO end a call with EAGAIN. ETIMEDOUT on a connected socket is the kernel giving up on
+        // the connection, so it is a lost connection as on NWConnectionTransport.ioError (issue 295 H).
+        if errnoValue == EAGAIN || errnoValue == EWOULDBLOCK {
             return SMBTransportError.timedOut
         }
         if errnoValue == EBADF {

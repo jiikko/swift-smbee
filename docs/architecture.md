@@ -112,7 +112,7 @@ protocol SMBTransport            // TCP 445 上の双方向バイトストリー
 | 層 | 役割 | ファイル |
 |----|----|----|
 | transport | TCP バイトストリーム。platform 差はここだけ | `SMBTransport`（protocol）・`POSIXSocketTransport`・`NWConnectionTransport`・`DirectTCPFraming` |
-| codec | SMB2 header / command codec | `SMB2*`（`SMB2Header.swift` の後半の credit window は session の層。issue 133）・`SMB3TransformHeader`・`BinaryCodec`・`SMBNegotiate`・`DCERPC`・`LSARPC` |
+| codec | SMB2 header / command codec | `SMB2*`（credit window と credit の取り消しの token は `SMB2CreditWindow.swift` で、session の層。issue 133）・`SMB3TransformHeader`・`BinaryCodec`・`SMBNegotiate`・`DCERPC`・`LSARPC` |
 | auth | NTLMv2 / SPNEGO | `NTLM`・`MD4` |
 | crypto | preauth / KDF / signing / encryption。GMAC/GCM（AES-128 / AES-256）はswift-cryptoで扱う。CMACはCommonCrypto（Apple）/ CryptoExtras（Linux）、CCM（AES-128 / AES-256）はCommonCrypto（Apple）/ CryptoExtras（Linux）で扱い、どちらも無いときは pure Swift の `AESBlockCipher` に落ちる | `SMBCrypto`・`SMBSessionCrypto`・`AESCCM*`・`AESCMAC` |
 | session | `SMBSession`（actor）: 接続シーケンス・直列化・credit・後片付け・cancellation | `SMBClient`（`actor SMBSession`）・`SMBSession+Operations`・`SMBSessionExecutor`・`SMBTransfer*`・`SMBOperationLease`・`SMBResourceRetirementLedger` ほか |

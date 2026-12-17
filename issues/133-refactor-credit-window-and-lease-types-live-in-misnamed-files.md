@@ -55,7 +55,12 @@
 - [x] lease の型を移した (2026-12-11、commit「refactor: 操作の lease の型を SMBCleanupPreparation.swift から SMBOperationLease.swift へ移す (issue 133)」)。
   `SMBFacadeOwner` から `SMBOperationLifecycle` (旧 `SMBOperationLeaseHarness`) まで。ソースの形を読むテストは新しいファイルを読む (`transitionOperationLifecycle` が見つからなければ落ちる)。
   `scripts/check-code-coverage.sh` の床と docs/coverage.md はこのファイルを名指ししていなかった (`grep` で 0 件) ので、床は足していない
-- [ ] credit window を `SMB2CreditWindow.swift` へ移す (credit window の挙動を変えるとき)
+- [x] credit window を `SMB2CreditWindow.swift` へ移した (2026-12-17。ユーザー指示「これらを対応して」で、着手の条件を待たずに行った。commit「refactor: credit window を SMB2CreditWindow.swift へ移す (issue 133)」)。
+  移したもの: `SMB2Header.swift` の `SMB2CreditWindowFastState`・`SMB2CreditWindow` と、`SMBCleanupPreparation.swift` の credit の token (`SMBTreeCreditGrantClaim`・`SMBCleanupCreditRefundInterleavingPoint`・`SMBTreeCreditCancellationToken`)。中身は変えていない。`SMB2Credit` は header に残した。
+  行数: header 228・window 825・cleanup 146。
+  移すときの 4 つ: 1 は床 `SMB2CreditWindow.swift=88` を足した (移す前の `SMB2Header.swift` と同じ値。移した後の実測は window 95.02%・header 99.34%。window の床を 99 にした run は rc=1 で落ちる)。
+  2 は該当なし (ソースの形を読むテストが読むのは `SMBOperationLease.swift` で、移したファイルを読むテストは `git grep` で 0 件)。3 は差し込み口を token と同じファイルに並べて移した。4 は docs/coverage.md が型名で書いているので直すところが無い。
+  docs/architecture.md の credit window の置き場所を直した。Linux の全体は 1338 本・0 failures (coverage つきの run)、`make lint` と macOS の build も通った
 - [x] `SMBUnsentRequestRecord.swift` の名前を中身に合わせる (上の「135 から足したもの」)。2026-12-11 に `SMBRequestRecord.swift` へ改名した (中身は変えていない。
   ファイル名を名指しするコード・設定・テストは `git grep` で 0 件。Linux の全体は 1263 本・0 failures)
 - 2026-12-11: 131 は done (L1〜L9 は決着。L8 の残り (DFS の cache のリセットと注入の口・向き先の allowlist) は利用者の需要が出たときに新しい issue で扱う)。この issue への影響は無い

@@ -13,7 +13,7 @@ LLVM_COV="${LLVM_COV:-llvm-cov}"
 # `path=percent,path=percent`.
 # Measured: SMBClient 69.95, SMB2ReadCodecs 95.84, SMB2Header 93.63,
 #           POSIXSocketTransport 89.08, SMBCrypto 100.00, AESCCM 95.77
-CRITICAL_FILE_FLOORS="${CRITICAL_FILE_FLOORS:-SMBClient.swift=65,SMB2ReadCodecs.swift=90,SMB2Header.swift=88,POSIXSocketTransport.swift=84,SMBCrypto.swift=95,AESCCM.swift=90}"
+CRITICAL_FILE_FLOORS="${CRITICAL_FILE_FLOORS:-SMBClient.swift=65,SMB2ReadCodecs.swift=90,SMB2Header.swift=88,SMB2CreditWindow.swift=88,POSIXSocketTransport.swift=84,SMBCrypto.swift=95,AESCCM.swift=90}"
 
 if ! command -v "$LLVM_COV" >/dev/null 2>&1; then
   swift_bin=$(command -v swift)

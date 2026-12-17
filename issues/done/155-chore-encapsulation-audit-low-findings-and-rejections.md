@@ -107,4 +107,4 @@ facade のテストの設計の補足: 「close の後に facade と lease が 0
   | `abandonUpload` | `abandonUploadTarget`・`deleteAbandonedUploadTemporary` | 閉じた後は元の接続で片付ける枝に入る。片付けは best-effort |
   | `ensureOpen` の後に `liveSession` の操作を await する公開の操作 (`updateMetadata` など) | 操作そのもの | close が接続を閉じると、操作は接続断の error で終わる。close の前に始めた操作が、終わるか error になるかのどちらかで、取り残しは無い |
   再提起するなら、close と並べて走らせたときに、操作が lease・tree・handle を close の後まで持ち越す実行の手順を示す
-- 2026-12-17: 268 へ移した項は 268 で決着 (経路ごとに片方だけが効く窓は無く、両方を外す退行は既存のテストが捕まえると実測した)
+- 2026-12-17: 268 へ移した項は 268 で決着。body 開始後は退役が重なる一方、開始前に親へ引き渡すと親だけが退役させる。両者を分けた検査と負対照は 268 の追試を参照。

@@ -2304,11 +2304,20 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         XCTAssertTrue(clock.fireNext(), "advance the session close barrier budget")
         try await transport.waitForCloseCount(1)
         await close.value
+        // Expiring the barrier skips performClose. The suspended body still owns both leases.
+        let suspended = await session.operationLifecycleRecordCountsForTesting()
+        XCTAssertEqual(suspended.facades, 2)
+        XCTAssertEqual(suspended.leases, 2)
         XCTAssertFalse(transport.sentCommands.contains(SMB2Commands.treeDisconnect))
         XCTAssertFalse(transport.sentCommands.contains(SMB2Commands.logoff))
 
         releaseCallback.release()
         _ = await operation.result
+        let drained = await session.operationLifecycleRecordCountsForTesting()
+        XCTAssertEqual(drained.facades, 1, "withTree must retire its child even after transport shutdown")
+        XCTAssertEqual(drained.leases, 0)
+        XCTAssertEqual(drained.parentRecords, 0)
+        XCTAssertEqual(drained.retiredFacades, 0)
         let closed = await session.isTransportClosedForTesting()
         XCTAssertTrue(closed)
         await session.setCleanupSoftDeadlineAppliedHookForTesting(nil)
@@ -2708,12 +2717,22 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             try await transport.waitForCommand(SMB2Commands.treeDisconnect, occurrence: 1)
         }
         XCTAssertEqual(setupDeadlineSleeper.pendingSleepCount, 0, "successful setup cancels its deadline")
+        let handedOff = await session.operationLifecycleRecordCountsForTesting()
+        XCTAssertEqual(handedOff.facades, 2, "the parent owns the newly connected child")
+        XCTAssertEqual(handedOff.leases, 0, "the scoped body never ran")
         try transport.completeTreeDisconnect()
         try await smbIssue102AwaitWithTimeout("primary TREE_DISCONNECT after child cleanup") {
             try await transport.waitForCommand(SMB2Commands.treeDisconnect, occurrence: 2)
         }
         try transport.completeTreeDisconnect()
         try await smbIssue102AwaitWithTimeout("close after setup handoff") { await close.value }
+
+        // withTree returned before closeChild. Only the parent can retire this child (issue 268).
+        let drained = await session.operationLifecycleRecordCountsForTesting()
+        XCTAssertEqual(drained.facades, 1, "only the session facade remains")
+        XCTAssertEqual(drained.leases, 0)
+        XCTAssertEqual(drained.parentRecords, 0)
+        XCTAssertEqual(drained.retiredFacades, 0)
 
         XCTAssertEqual(bodyCalls.currentCount, 0)
         XCTAssertEqual(transport.sentTreeDisconnectTreeIDs, [0x5566, 1])

@@ -235,6 +235,7 @@ test_syntax_checks() {
     "${SCRIPT_DIR}/run-performance-regression" \
     "${SCRIPT_DIR}/run-resource-performance" \
     "${SCRIPT_DIR}/resource-performance-image" \
+    "${SCRIPT_DIR}/performance-build-marker" \
     "${SCRIPT_DIR}/prewarm-swiftpm-artifacts" \
     "${SCRIPT_DIR}/resource-performance-container" \
     "${SCRIPT_DIR}/cpu-model" \
@@ -1525,6 +1526,49 @@ test_resource_performance_image() {
   test "$(sed -n 1p "${docker_log}.3")" = rm
 }
 
+# The reference's pair 1 skips its build only when the cached .build is that commit built by the same build scripts
+# (issue 0287). A different commit is not copied; different scripts are copied but rebuilt.
+test_performance_build_marker() {
+  local scenario_dir repo reference env_file out
+  scenario_dir="$(new_scenario_dir)"
+  repo="${scenario_dir}/repo"
+  env_file="${scenario_dir}/github-env"
+  mkdir -p "${repo}/.build/release"
+  : > "${env_file}"
+
+  mkdir -p "${scenario_dir}/r0"
+  out="$(GITHUB_ENV="${env_file}" "${SCRIPT_DIR}/performance-build-marker" seed "${repo}" "${scenario_dir}/r0" aaa)"
+  grep -qF 'seeded=false' <<<"${out}"
+  test ! -e "${scenario_dir}/r0/.build"
+
+  "${SCRIPT_DIR}/performance-build-marker" write "${repo}" aaa
+  test "$(cut -d' ' -f2 "${repo}/.build/performance-build-sha")" = "$("${SCRIPT_DIR}/performance-build-marker" inputs)"
+
+  mkdir -p "${scenario_dir}/r1"
+  out="$(GITHUB_ENV="${env_file}" "${SCRIPT_DIR}/performance-build-marker" seed "${repo}" "${scenario_dir}/r1" bbb)"
+  grep -qF 'seeded=false' <<<"${out}"
+  test ! -e "${scenario_dir}/r1/.build"
+  test ! -s "${env_file}"
+
+  reference="${scenario_dir}/r2"
+  mkdir -p "${reference}"
+  out="$(GITHUB_ENV="${env_file}" "${SCRIPT_DIR}/performance-build-marker" seed "${repo}" "${reference}" aaa)"
+  grep -qF 'seeded=true prebuilt=true' <<<"${out}"
+  test -d "${reference}/.build/release"
+  grep -qxF 'PERFORMANCE_REFERENCE_PREBUILT=true' "${env_file}"
+
+  # A marker from other build scripts, and the old marker that holds only the commit.
+  for marker in 'aaa 1' 'aaa'; do
+    : > "${env_file}"
+    printf '%s\n' "${marker}" > "${repo}/.build/performance-build-sha"
+    reference="$(mktemp -d "${scenario_dir}/r.XXXXXX")"
+    out="$(GITHUB_ENV="${env_file}" "${SCRIPT_DIR}/performance-build-marker" seed "${repo}" "${reference}" aaa)"
+    grep -qF 'seeded=true prebuilt=false' <<<"${out}"
+    test -d "${reference}/.build/release"
+    test ! -s "${env_file}"
+  done
+}
+
 test_run_resource_performance_default_cache_mount() {
   local scenario_dir scenario_repo docker_log cache_dir
   scenario_dir="$(new_scenario_dir)"
@@ -2203,6 +2247,7 @@ run_scenario test_network_performance_study_summary
 run_scenario test_network_performance_study_rtt_shaping
 run_scenario test_swift_image
 run_scenario test_resource_performance_image
+run_scenario test_performance_build_marker
 run_scenario test_run_resource_performance_log_path
 run_scenario test_run_resource_performance_default_cache_mount
 run_scenario test_run_resource_performance_override_cache_mount
@@ -2227,7 +2272,7 @@ run_scenario test_resource_performance_container_prewarm_branch
 run_scenario test_prewarm_has_no_array_expansions
 run_scenario test_cpu_model
 
-expected_scenario_count=30
+expected_scenario_count=31
 printf 'ran %s scenarios\n' "${scenario_count}"
 if [ "${scenario_count}" -ne "${expected_scenario_count}" ]; then
   printf 'expected %s scenarios, ran %s\n' \

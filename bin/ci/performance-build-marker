@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Writes and reads the marker that says which build the cached .build of the resource-performance job holds
+# (.build/performance-build-sha: "<commit> <hash of the build scripts>"). .github/workflows/performance.yml calls it.
+#   bin/ci/performance-build-marker write <repo root> <commit>
+#       after a successful measurement: record that <repo root>/.build is the build of <commit>
+#   bin/ci/performance-build-marker seed <repo root> <reference worktree> <reference commit>
+#       before the current build: copy <repo root>/.build into the reference worktree when it is the build of the
+#       reference commit, and append PERFORMANCE_REFERENCE_PREBUILT=true to $GITHUB_ENV when it was also built by
+#       the same build scripts, so pair 1 may run the reference with --skip-build. Prints one PERF_REFERENCE_BUILD_SEED line.
+#   bin/ci/performance-build-marker inputs
+#       print the hash of the build scripts
+# rc: 0 = done (also when nothing was copied), 1 = a copy or a write failed, 2 = usage error.
+set -euo pipefail
+unset CDPATH
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+usage() {
+  sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2
+}
+
+# The scripts that decide how the measured binary is built: the swift test arguments and the container's
+# environment. Both sides of a pair mount them from the current checkout (run-resource-performance), so a commit
+# that changes them must rebuild the reference instead of measuring a binary built the old way (issue 0287).
+# The restore-key prefix of the cache already covers .swift-version, the image digest and Package.resolved.
+build_inputs() {
+  cat "${SCRIPT_DIR}/resource-performance-container" \
+    "${SCRIPT_DIR}/run-resource-performance" \
+    "${SCRIPT_DIR}/prewarm-swiftpm-artifacts" | cksum | cut -d' ' -f1
+}
+
+case "${1:-}" in
+  -h|--help)
+    usage
+    exit 0
+    ;;
+  inputs)
+    [ "$#" -eq 1 ] || { usage; exit 2; }
+    build_inputs
+    ;;
+  write)
+    [ "$#" -eq 3 ] && [ -n "$3" ] || { usage; exit 2; }
+    mkdir -p "$2/.build"
+    printf '%s %s\n' "$3" "$(build_inputs)" > "$2/.build/performance-build-sha"
+    ;;
+  seed)
+    [ "$#" -eq 4 ] && [ -n "$4" ] || { usage; exit 2; }
+    repo_root="$2"
+    reference_dir="$3"
+    reference_sha="$4"
+    cached_sha=""
+    cached_inputs=""
+    if [ -r "${repo_root}/.build/performance-build-sha" ]; then
+      read -r cached_sha cached_inputs < "${repo_root}/.build/performance-build-sha" || true
+    fi
+    if [ -z "${cached_sha}" ] || [ "${cached_sha}" != "${reference_sha}" ]; then
+      echo "PERF_REFERENCE_BUILD_SEED seeded=false prebuilt=false cached=${cached_sha:-none} reference=${reference_sha}"
+      exit 0
+    fi
+    cp -a "${repo_root}/.build" "${reference_dir}/.build"
+    current_inputs="$(build_inputs)"
+    if [ "${cached_inputs}" = "${current_inputs}" ]; then
+      echo "PERFORMANCE_REFERENCE_PREBUILT=true" >> "${GITHUB_ENV:?GITHUB_ENV must name the file the workflow reads}"
+      echo "PERF_REFERENCE_BUILD_SEED seeded=true prebuilt=true sha=${reference_sha}"
+    else
+      # The copy is still the input of an incremental build: dependencies are not rebuilt.
+      echo "PERF_REFERENCE_BUILD_SEED seeded=true prebuilt=false sha=${reference_sha} build_inputs=${cached_inputs:-none}->${current_inputs}"
+    fi
+    ;;
+  *)
+    usage
+    exit 2
+    ;;
+esac

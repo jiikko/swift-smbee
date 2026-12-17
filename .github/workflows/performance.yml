@@ -81,20 +81,11 @@ jobs:
           git worktree add --detach "${reference_dir}" "${previous_sha}"
           echo "PERFORMANCE_REFERENCE_DIR=${reference_dir}" >> "${GITHUB_ENV}"
           # The restored .build is usually the previous run's current build, which is this reference commit
-          # (issue 234). Copy it into the reference worktree before the current build changes .build. The marker is
-          # written by the step "Record the commit of the cached build"; restore keys do not say which entry matched.
-          # When the marker equals the reference commit, pair 1 runs the reference with --skip-build (issue 0287): an
-          # incremental build on the copy still recompiled SMBee and SMBeeTests in full (140-322 s), because the fresh
-          # checkout gives every source a new timestamp. The restore-key prefix hashes .swift-version, the image digest
-          # and Package.resolved, so the copied binary was built with the same toolchain and dependencies.
-          cached_sha="$(cat .build/performance-build-sha 2>/dev/null || true)"
-          if [ -n "${cached_sha}" ] && [ "${cached_sha}" = "${previous_sha}" ]; then
-            cp -a .build "${reference_dir}/.build"
-            echo "PERFORMANCE_REFERENCE_PREBUILT=true" >> "${GITHUB_ENV}"
-            echo "PERF_REFERENCE_BUILD_SEED seeded=true sha=${previous_sha}"
-          else
-            echo "PERF_REFERENCE_BUILD_SEED seeded=false cached=${cached_sha:-none} reference=${previous_sha}"
-          fi
+          # (issue 234). bin/ci/performance-build-marker copies it into the reference worktree before the current
+          # build changes .build, and lets pair 1 skip the reference build only when the build scripts also match
+          # (issue 0287): an incremental build on the copy still recompiled SMBee and SMBeeTests in full (140-322 s),
+          # because the fresh checkout gives every source a new timestamp.
+          bin/ci/performance-build-marker seed "${GITHUB_WORKSPACE}" "${reference_dir}" "${previous_sha}"
       - name: Alternating paired Release resource metrics
         timeout-minutes: 60
         env:
@@ -146,7 +137,7 @@ jobs:
       - name: Record the commit of the cached build
         # actions/cache saves .build after the job when the job succeeds. The next run reads this marker to
         # decide whether the restored build matches its reference commit (step "Prepare previous successful master").
-        run: echo "${GITHUB_SHA}" > .build/performance-build-sha
+        run: bin/ci/performance-build-marker write "${GITHUB_WORKSPACE}" "${GITHUB_SHA}"
       - name: Build resource metrics artifact
         if: always()
         run: |

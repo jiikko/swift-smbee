@@ -207,8 +207,10 @@ paired runのreferenceは別のworktreeでbuildするため、prefix restoreし�
 前回成功したmaster = referenceのcommitのcurrent buildなので、job成功時に`.build/performance-build-sha`へcommitを記録し、
 次のrunは記録がreferenceのcommitと一致するときだけ`.build`をreferenceのworktreeへ写す（log: `PERF_REFERENCE_BUILD_SEED`）。
 写した`.build`の上の差分buildも、checkoutで全sourceのtimestampが変わるため自packageを全部compileし直していた
-（2026-12-17のrunで140〜322秒。currentと同じ）。記録がreferenceのcommitと完全に一致して写したときは、referenceの
-pair 1も`--skip-build`にする（issue 0287。currentのexact hitと同じ規則）。写していないときは通常buildする。
+（2026-12-17のrunで140〜322秒。currentと同じ）。記録はcommitとbuildのscript（`resource-performance-container`・
+`run-resource-performance`・`prewarm-swiftpm-artifacts`）のhashの組で、両方が一致したときだけreferenceのpair 1も
+`--skip-build`にする（issue 0287。`bin/ci/performance-build-marker`）。scriptが変わったcommitでは、両側を同じbuildの設定で
+測るために写した上で差分buildする。写していないときは通常buildする。
 pair 1のprocessの値（`/usr/bin/time -v`のelapsed・max_rss）はbuildを含む側と含まない側で違うが、gateは
 `type == "summary"`の行だけを読む。
 

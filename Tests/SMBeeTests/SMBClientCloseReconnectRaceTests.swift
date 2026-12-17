@@ -1661,6 +1661,64 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "parent_close_quarantines_child_credit_waiter")
     }
 
+    func testOrdinaryRequestWhoseGrantTreeQuarantineCancelsBeforeAcceptanceIsRefusedAsTreeUnavailable() async throws {
+        let transport = SMBContinuationWatchTransport()
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: .anonymous,
+            transport: transport,
+            initialCredits: 0
+        )
+        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        let treeId: UInt32 = 0x00a
+        let maybeTreeIdentity = await session.ensureTreeIdentity(treeId: treeId)
+        let treeIdentity = try XCTUnwrap(maybeTreeIdentity)
+        let tree = await SMBClientTreeSession.make(session: session, treeId: treeId, treeIdentity: treeIdentity)
+        let grantClaimed = SMBContinuationCountBarrier()
+        let releaseGrant = SMBAsyncCallbackSuspensionGate()
+        let quarantined = SMBContinuationCountBarrier()
+        defer { releaseGrant.release() }
+        await session.setCleanupCreditRefundInterleavingHookForTesting { point in
+            guard case .grantClaimedBeforeAccept = point else { return }
+            grantClaimed.signal()
+            await releaseGrant.suspend()
+        }
+        await session.setTreeCleanupIntentPreparedHookForTesting { _ in quarantined.signal() }
+
+        let request = Task {
+            try await session.flushThroughSenderLoopForTesting(treeId: treeId, fileId: [UInt8](repeating: 0xA0, count: 16))
+        }
+        await session.waitForCreditWaiterCountForTesting(atLeast: 1)
+        await session.grantCreditsForTesting(1)
+        try await smbIssue102AwaitWithTimeout("the waiter claims the grant and stops before accepting it") {
+            try await grantClaimed.waitForCount(1)
+        }
+        let treeClose = Task { await tree.close() }
+        try await smbIssue102AwaitWithTimeout("the quarantine cancels the request's credit while the grant is not yet accepted") {
+            try await quarantined.waitForCount(1)
+        }
+        releaseGrant.release()
+
+        let requestResult = await request.result
+        guard case .failure(let error) = requestResult,
+              case SMBError.treeUnavailable(treeId, _) = error else {
+            XCTFail("a quarantine refusal of an unsent request is treeUnavailable, not its cancellation: \(requestResult)")
+            await session.closeTransportAndWait(cause: "quarantine_cancelled_grant_unexpected_result")
+            await treeClose.value
+            return
+        }
+        await session.grantCreditsForTesting(1)
+        try await smbIssue102AwaitWithTimeout("TREE_DISCONNECT is sent") {
+            try await transport.waitForCommand(SMB2Commands.treeDisconnect)
+        }
+        try transport.completeTreeDisconnect()
+        await treeClose.value
+        await session.setCleanupCreditRefundInterleavingHookForTesting(nil)
+        await session.setTreeCleanupIntentPreparedHookForTesting(nil)
+        await session.closeTransportAndWait(cause: "quarantine_cancelled_grant_test_complete")
+    }
+
     func testTreeCloseRejectsOrdinaryCreditWaitBeforeAnyDeadlineFires() async throws {
         let cleanupClock = ManualSMBSleeper()
         let transport = SMBContinuationWatchTransport()

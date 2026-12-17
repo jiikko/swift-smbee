@@ -3982,13 +3982,15 @@ actor SMBSession {
                 propagatedError = refusal.callerError
             } else if let refusal = activeRecordForError?.transferOwner?.admissionRefusal {
                 propagatedError = refusal.callerError
-            } else if isTreeUnavailable(error),
+            } else if isTreeUnavailable(error) || refusedByCreditCancellation(identity),
                       let tree = activeRecordForError?.treeIdentity,
                       activeRecordForError?.cleanupTreeIdentity == nil,
                       case .some = retirementLedger.treeLifecycle[tree] {
-                // Every refusal of a quarantined tree already arrives as treeUnavailable (the credit waits, the queued
-                // requests failed at quarantine, the admission check); this names the request's own operation. A failure
-                // after admission (a lost connection, a cancellation, a timeout) keeps its own error (issue 293 I).
+                // A refusal of a quarantined tree: treeUnavailable from the admission check, the credit waits or the queued
+                // requests failed at quarantine, or the CancellationError the credit window throws when the quarantine has
+                // cancelled the request's credit token (a grant claimed but not yet accepted). This names the request's own
+                // operation. A failure after admission (a lost connection, a cancellation, a timeout) keeps its own error
+                // (issue 293 I).
                 let operation = admissionOperationName(
                     isTransfer: target.isTransfer,
                     command: header.command,
@@ -4078,6 +4080,13 @@ actor SMBSession {
                 failTransferRequest(ticket, error: error)
             }
         }
+    }
+
+    /// The request had no MessageId and its credit token was cancelled: the credit window refused it for a retirement
+    /// (tree quarantine, file or cleanup retirement), not for the caller's own cancellation.
+    private func refusedByCreditCancellation(_ identity: SMBRequestIdentity) -> Bool {
+        guard let record = activePostAuthRequestRecords[identity], record.messageId == nil else { return false }
+        return record.creditCancellationToken?.isCancelled == true
     }
 
     private func isTreeUnavailable(_ error: Error) -> Bool {

@@ -34,8 +34,9 @@ extension SMBSession {
         treeId: UInt32,
         path: String,
         onUndecodableNames: @escaping SMBUndecodableNames.Handler,
-        onEntry: @escaping @Sendable (SMBDirectoryEntry) async throws -> Void
+        onEntry: SMBDelivery<SMBDirectoryEntry>
     ) async throws {
+        let onEntry = onEntry.callable
         try await withOpenedHandle(on: self, treeId: treeId, request: .read(path: path, directory: true)) { opened in
             try await queryDirectory(treeId: treeId, fileId: opened.fileId, onUndecodableNames: onUndecodableNames, onEntry: onEntry)
         }
@@ -82,8 +83,7 @@ extension SMBSession {
         knownSize: UInt64? = nil,
         progress: SMBReadStreamProgress,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)?,
-        onChunkIsUserCallback: Bool = true,
-        onChunk: @escaping @Sendable ([UInt8]) async throws -> Void
+        onChunk: SMBDelivery<[UInt8]>
     ) async throws {
         try await withOpenedHandle(on: self, treeId: treeId, request: .read(path: path, directory: false)) { opened in
             let (start, requested) = try SMBReadRange.bounds(
@@ -97,7 +97,6 @@ extension SMBSession {
                 length: requested,
                 progress: progress,
                 onProgress: onProgress,
-                onChunkIsUserCallback: onChunkIsUserCallback,
                 onChunk: onChunk
             )
         }
@@ -198,8 +197,9 @@ extension SMBSession {
         filter: SMBChangeNotifyFilter,
         watchTree: Bool,
         shouldContinue: @escaping @Sendable () async -> Bool = { true },
-        onChange: @escaping @Sendable (SMBChangeNotifyEvent) async throws -> Void
+        onChange: SMBDelivery<SMBChangeNotifyEvent>
     ) async throws {
+        let onChange = onChange.callable
         try await withOpenedHandle(on: self, treeId: treeId, request: .changeNotify(path: path)) { opened in
             try await changeNotify(
                 treeId: treeId, fileId: opened.fileId, filter: filter, watchTree: watchTree, shouldContinue: shouldContinue, onChange: onChange

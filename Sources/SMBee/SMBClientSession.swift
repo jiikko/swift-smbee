@@ -672,9 +672,9 @@ public actor SMBClientSession {
     package func list(path: String, onUndecodableNames: @escaping SMBUndecodableNames.Handler) async throws -> [SMBDirectoryEntry] {
         try ensureOpen()
         let collector = SMBDirectoryEntryCollector()
-        try await liveSession.enumerateDirectory(treeId: treeId, path: path, onUndecodableNames: onUndecodableNames) { entry in
+        try await liveSession.enumerateDirectory(treeId: treeId, path: path, onUndecodableNames: onUndecodableNames, onEntry: .library { entry in
             collector.append(entry)
-        }
+        })
         return collector.entries
     }
 
@@ -716,9 +716,9 @@ public actor SMBClientSession {
 
     private func directoryEntry(inParent parent: String, leaf: String) async throws -> SMBDirectoryEntry? {
         let collector = SMBDirectoryEntryCollector()
-        try await liveSession.enumerateDirectory(treeId: treeId, path: parent, onUndecodableNames: SMBUndecodableNames.leaveOut) { entry in
+        try await liveSession.enumerateDirectory(treeId: treeId, path: parent, onUndecodableNames: SMBUndecodableNames.leaveOut, onEntry: .library { entry in
             collector.append(entry)
-        }
+        })
         return SMBDirectoryEntrySelection.entry(matching: leaf, from: collector.entries)
     }
 
@@ -728,7 +728,7 @@ public actor SMBClientSession {
         onEntry: @escaping @Sendable (SMBDirectoryEntry) async throws -> Void
     ) async throws {
         try ensureOpen()
-        try await liveSession.enumerateDirectory(treeId: treeId, path: path, onUndecodableNames: SMBUndecodableNames.leaveOut, onEntry: onEntry)
+        try await liveSession.enumerateDirectory(treeId: treeId, path: path, onUndecodableNames: SMBUndecodableNames.leaveOut, onEntry: .callerUnclassified(onEntry))
     }
 
     /// Watch `path` for changes, delivering each event to `onChange` until the task is
@@ -765,7 +765,6 @@ public actor SMBClientSession {
         onChange: @escaping @Sendable (SMBChangeNotifyEvent) async throws -> Void
     ) async throws {
         try ensureOpen()
-        let deliverChange = SMBCallerCallbackError.marking(onChange)
         var reconnectAttempts = 0
         while true {
             guard !isClosed else { return }
@@ -780,7 +779,7 @@ public actor SMBClientSession {
                     filter: filter,
                     watchTree: watchTree,
                     shouldContinue: { await self.isWatchingOpen() },
-                    onChange: deliverChange
+                    onChange: .caller(onChange)
                 )
                 return
             } catch let callerError as SMBCallerCallbackError {
@@ -804,7 +803,7 @@ public actor SMBClientSession {
                     reconnectAttempts += 1
                     // A credential provider's error (marked by `performReconnect`) is classified `.unclassified`, so it is
                     // not retried; the caller gets it, and the warning names it, as the provider threw it.
-                    let failure = (error as? SMBCallerCallbackError)?.underlying ?? error
+                    let failure = SMBCallerCallbackError.callerError(in: error) ?? error
                     let retryable = Self.isReconnectFailureRetryable(error)
                     liveSession.warn(
                         .watchReconnectFailed,
@@ -1017,7 +1016,7 @@ public actor SMBClientSession {
                     knownSize: knownSize,
                     onProgress: onProgress,
                     progress: progress,
-                    onChunk: onChunk
+                    onChunk: .caller(onChunk)
                 )
             } catch {
                 await progress.finishProgressNotifications()
@@ -1033,12 +1032,10 @@ public actor SMBClientSession {
         knownSize: UInt64?,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)?,
         progress: SMBReadStreamProgress,
-        onChunkIsUserCallback: Bool = true,
-        onChunk: @escaping @Sendable ([UInt8]) async throws -> Void
+        onChunk: SMBDelivery<[UInt8]>
     ) async throws {
         try ensureOpen()
         try Task.checkCancellation()
-        let onChunk = onChunkIsUserCallback ? SMBCallerCallbackError.marking(onChunk) : onChunk
         do {
             try await liveSession.streamFile(
                 treeId: treeId,
@@ -1047,12 +1044,11 @@ public actor SMBClientSession {
                 knownSize: knownSize,
                 progress: progress,
                 onProgress: onProgress,
-                onChunkIsUserCallback: onChunkIsUserCallback,
                 onChunk: onChunk
             )
         } catch {
-            if let callerError = error as? SMBCallerCallbackError {
-                throw callerError.underlying
+            if let callerError = SMBCallerCallbackError.callerError(in: error) {
+                throw callerError
             }
             if progress.startedYielding, error.isSMBConnectionLoss {
                 throw SMBError.connectionLost(operation: "READ")
@@ -1126,7 +1122,6 @@ public actor SMBClientSession {
         guard maxLength > 0 else { return }
 
         let progress = SMBReadStreamProgress()
-        let onChunk = SMBCallerCallbackError.marking(onChunk)
         let (session, treeId) = (liveSession, treeId)
         do {
             try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: false)) { opened in
@@ -1136,12 +1131,12 @@ public actor SMBClientSession {
                     treeId: treeId,
                     fileId: fileId,
                     maxLength: maxLength,
-                    sink: .stream(progress: progress, onChunk: onChunk)
+                    sink: .stream(progress: progress, onCallerChunk: onChunk)
                 )
             }
         } catch {
-            if let callerError = error as? SMBCallerCallbackError {
-                throw callerError.underlying
+            if let callerError = SMBCallerCallbackError.callerError(in: error) {
+                throw callerError
             }
             if progress.startedYielding, error.isSMBConnectionLoss {
                 throw SMBError.connectionLost(operation: "READ")
@@ -1289,10 +1284,10 @@ public actor SMBClientSession {
                 knownSize: nil,
                 onProgress: onProgress,
                 progress: progress,
-                onChunkIsUserCallback: false
-            ) { chunk in
-                try await sink.write(chunk)
-            }
+                onChunk: .library { chunk in
+                    try await sink.write(chunk)
+                }
+            )
         }
     }
 
@@ -1356,10 +1351,10 @@ public actor SMBClientSession {
                     length: remoteSize,
                     progress: readProgress,
                     allowsShortRead: true,
-                    onChunkIsUserCallback: false
-                ) { remote in
-                    try await comparer.compare(remote)
-                }
+                    onChunk: .library { remote in
+                        try await comparer.compare(remote)
+                    }
+                )
                 guard readProgress.received == remoteSize else {
                     throw SMBUploadResumePrefixComparer.mismatch
                 }

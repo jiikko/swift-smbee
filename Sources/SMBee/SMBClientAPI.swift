@@ -107,8 +107,8 @@ public enum SMBClient {
                 return result
             } catch {
                 await session.closeTransportAndWait(cause: "with_session_failure", diagnosticError: error)
-                if let callerError = error as? SMBCallerCallbackError {
-                    throw callerError.underlying
+                if let callerError = SMBCallerCallbackError.callerError(in: error) {
+                    throw callerError
                 }
                 guard error.isSMBConnectionLoss else {
                     throw error
@@ -524,9 +524,9 @@ public enum SMBClient {
         // empty collector and cannot hand an entry over twice (unlike `withDirectoryStream`).
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .onConnectionLoss, operationName: "LIST") { session, treeId in
             let collector = SMBDirectoryEntryCollector()
-            try await session.enumerateDirectory(treeId: treeId, path: path, onUndecodableNames: SMBUndecodableNames.leaveOut) { entry in
+            try await session.enumerateDirectory(treeId: treeId, path: path, onUndecodableNames: SMBUndecodableNames.leaveOut, onEntry: .library { entry in
                 collector.append(entry)
-            }
+            })
             return collector.entries
         }
     }
@@ -565,12 +565,11 @@ public enum SMBClient {
         onEntry: @escaping @Sendable (SMBDirectoryEntry) async throws -> Void
     ) async throws {
         let delivery = SMBOneShotDelivery()
-        let onEntry = SMBCallerCallbackError.marking(onEntry)
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .onConnectionLossBeforeDelivery(hasDelivered: { delivery.hasStarted }), operationName: "LIST") { session, treeId in
-            try await session.enumerateDirectory(treeId: treeId, path: path, onUndecodableNames: SMBUndecodableNames.leaveOut) { entry in
+            try await session.enumerateDirectory(treeId: treeId, path: path, onUndecodableNames: SMBUndecodableNames.leaveOut, onEntry: .caller { entry in
                 delivery.markStarted()
                 try await onEntry(entry)
-            }
+            })
         }
     }
 
@@ -613,9 +612,8 @@ public enum SMBClient {
         makeTransport: (@Sendable () -> SMBTransport)? = nil,
         onChange: @escaping @Sendable (SMBChangeNotifyEvent) async throws -> Void
     ) async throws {
-        let onChange = SMBCallerCallbackError.marking(onChange)
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .never, operationName: "CHANGE_NOTIFY") { session, treeId in
-            try await session.watchChanges(treeId: treeId, path: path, filter: filter, watchTree: watchTree, onChange: onChange)
+            try await session.watchChanges(treeId: treeId, path: path, filter: filter, watchTree: watchTree, onChange: .caller(onChange))
         }
     }
 
@@ -970,7 +968,7 @@ public enum SMBClient {
                     makeTransport: makeTransport,
                     onProgress: onProgress,
                     progress: progress,
-                    onChunk: onChunk
+                    onChunk: .caller(onChunk)
                 )
             } catch {
                 await progress.finishProgressNotifications()
@@ -991,15 +989,12 @@ public enum SMBClient {
         makeTransport: (@Sendable () -> SMBTransport)?,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)?,
         progress: SMBReadStreamProgress,
-        onChunkIsUserCallback: Bool = true,
-        onChunk: @escaping @Sendable ([UInt8]) async throws -> Void
+        onChunk: SMBDelivery<[UInt8]>
     ) async throws {
         try Task.checkCancellation()
-        let onChunk = onChunkIsUserCallback ? SMBCallerCallbackError.marking(onChunk) : onChunk
         try await withSession(host: host, port: port, share: share, credential: credential, timeout: timeout, makeTransport: makeTransport, retry: .onConnectionLossBeforeDelivery(hasDelivered: { progress.startedYielding }), operationName: "READ") { session, treeId in
             try await session.streamFile(
-                treeId: treeId, path: path, range: range, progress: progress, onProgress: onProgress,
-                onChunkIsUserCallback: onChunkIsUserCallback, onChunk: onChunk
+                treeId: treeId, path: path, range: range, progress: progress, onProgress: onProgress, onChunk: onChunk
             )
         }
     }
@@ -1055,7 +1050,7 @@ public enum SMBClient {
                     makeTransport: makeTransport,
                     onProgress: nil,
                     progress: progress,
-                    onChunk: onChunk
+                    onChunk: .caller(onChunk)
                 )
             } catch {
                 await progress.finishProgressNotifications()
@@ -1142,10 +1137,10 @@ public enum SMBClient {
                         range: SMBReadRange(offset: existingSize, length: UInt64.max),
                         progress: progress,
                         onProgress: onProgress,
-                        onChunkIsUserCallback: false
-                    ) { chunk in
-                        try await sink.write(chunk)
-                    }
+                        onChunk: .library { chunk in
+                            try await sink.write(chunk)
+                        }
+                    )
                     return true
                 }
                 guard prefixMatches else {
@@ -1184,10 +1179,10 @@ public enum SMBClient {
                 makeTransport: makeTransport,
                 onProgress: onProgress,
                 progress: progress,
-                onChunkIsUserCallback: false
-            ) { chunk in
-                try await sink.write(chunk)
-            }
+                onChunk: .library { chunk in
+                    try await sink.write(chunk)
+                }
+            )
         }
     }
 
@@ -1617,10 +1612,10 @@ public enum SMBClient {
             progress: progress,
             onProgress: onProgress,
             allowsShortRead: true,
-            onChunkIsUserCallback: false
-        ) { chunk in
-            result.append(chunk)
-        }
+            onChunk: .library { chunk in
+                result.append(chunk)
+            }
+        )
         return result.bytes
     }
 
@@ -1658,7 +1653,8 @@ public enum SMBClient {
             )
             try Task.checkCancellation()
             switch sink {
-            case let .stream(progress, onChunk):
+            case let .stream(progress, onCallerChunk):
+                let onChunk = SMBCallerCallbackError.marking(onCallerChunk)
                 progress.markYielding()
                 try await session.invokeAsyncUserCallback(label: "read.onChunk") {
                     try await onChunk(chunk)
@@ -2834,6 +2830,39 @@ struct SMBCallerCallbackError: Error {
                 throw SMBCallerCallbackError(underlying: error)
             }
         }
+    }
+
+    /// The caller's error that `error` carries, or nil when `error` is not marked.
+    static func callerError(in error: any Error) -> (any Error)? {
+        (error as? SMBCallerCallbackError)?.underlying
+    }
+}
+
+/// A closure an operation hands its values to, with whose it is. The internal operations that take a closure from a public
+/// entry take it as this type, so an entry names the owner instead of remembering to mark the closure (issue 271).
+enum SMBDelivery<Value>: Sendable {
+    /// The caller's closure: its errors carry `SMBCallerCallbackError`.
+    case caller(@Sendable (Value) async throws -> Void)
+    /// The caller's closure on a path with no catch that classifies the failure, so its errors are not marked: the session
+    /// and tree `withDirectoryStream` (issue 265 left them so).
+    case callerUnclassified(@Sendable (Value) async throws -> Void)
+    /// SMBee's own closure (a collector, a download sink, a resume comparison): not marked, and READ calls it inline.
+    case library(@Sendable (Value) async throws -> Void)
+
+    /// The closure to call. The mark is added here and nowhere else on the way down; a second `marking` would wrap the
+    /// error twice and hand the caller an `SMBCallerCallbackError`.
+    var callable: @Sendable (Value) async throws -> Void {
+        switch self {
+        case let .caller(closure):
+            SMBCallerCallbackError.marking(closure)
+        case let .callerUnclassified(closure), let .library(closure):
+            closure
+        }
+    }
+
+    /// Whether READ runs the closure on the session's executor (see `Callbacks`); SMBee's own closures run inline.
+    var isCallerClosure: Bool {
+        if case .library = self { false } else { true }
     }
 }
 

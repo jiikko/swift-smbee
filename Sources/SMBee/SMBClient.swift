@@ -11177,9 +11177,9 @@ extension SMBClient {
         progress: SMBReadStreamProgress,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil,
         allowsShortRead: Bool = false,
-        onChunkIsUserCallback: Bool = true,
-        onChunk: @escaping @Sendable ([UInt8]) async throws -> Void
+        onChunk delivery: SMBDelivery<[UInt8]>
     ) async throws {
+        let onChunk = delivery.callable
         let transferProgress = SMBTransferProgressEmitter(totalBytes: length, onProgress: onProgress)
         progress.installTransferProgressEmitter(transferProgress)
         guard length > 0 else {
@@ -11254,7 +11254,7 @@ extension SMBClient {
                         }
                         progress.markYielding()
                         do {
-                            if onChunkIsUserCallback {
+                            if delivery.isCallerClosure {
                                 try await session.invokeAsyncUserCallback(label: "read.onChunk") {
                                     try await onChunk(data)
                                 }

@@ -662,7 +662,8 @@ enum SMBPrefixReadSink: Sendable {
     case accumulate
     case stream(
         progress: SMBReadStreamProgress,
-        onChunk: @Sendable ([UInt8]) async throws -> Void
+        // The caller's closure: `SMBClient.prefixRead` marks its errors.
+        onCallerChunk: @Sendable ([UInt8]) async throws -> Void
     )
 }
 

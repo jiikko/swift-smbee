@@ -121,6 +121,46 @@ final class SMBWatchReconnectBackoffTests: SMBeeTestCase, SMBeeTestHelpers {
         ])
     }
 
+    /// Issue 267: the provider is the caller's, so a connection-loss error it throws is not the connection failing.
+    func testACredentialProviderThatThrowsATransportErrorEndsTheWatchAtOnceWithThatError() async throws {
+        let transports = SMBContinuationTransportFactory(transports: [])
+        let sleeps = SMBRecordedSleeps()
+        let warnings = WarningRecorder()
+        let watch = try await startWatch(
+            transports: transports, sleeper: sleeps.sleep, warnings: warnings,
+            credentialProvider: { throw SMBTransportError.timedOut }
+        )
+
+        do {
+            try await smbIssue102AwaitWithTimeout("watch stops on the provider's error") { try await watch.task.value }
+            XCTFail("the provider's error should propagate")
+        } catch SMBTransportError.timedOut {
+        }
+        XCTAssertEqual(transports.makeCount, 0)
+        XCTAssertEqual(sleeps.durations, [])
+        XCTAssertEqual(warnings.warnings.map(\.reason), ["watch_reconnect_failed"])
+        XCTAssertTrue(warnings.warnings.first?.message.contains("retryable=false") == true, "\(warnings.warnings)")
+    }
+
+    func testACredentialProviderThatIsCancelledEndsTheWatchAsCancelledWithoutAWarning() async throws {
+        let transports = SMBContinuationTransportFactory(transports: [])
+        let sleeps = SMBRecordedSleeps()
+        let warnings = WarningRecorder()
+        let watch = try await startWatch(
+            transports: transports, sleeper: sleeps.sleep, warnings: warnings,
+            credentialProvider: { throw CancellationError() }
+        )
+
+        do {
+            try await smbIssue102AwaitWithTimeout("watch stops on the provider's cancellation") { try await watch.task.value }
+            XCTFail("the provider's cancellation should propagate")
+        } catch is CancellationError {
+        }
+        XCTAssertEqual(transports.makeCount, 0)
+        XCTAssertEqual(sleeps.durations, [])
+        XCTAssertEqual(warnings.warnings.map(\.reason), [])
+    }
+
     func testReconnectFailuresThatAreNotAboutTheConnectionAreNotRetried() {
         XCTAssertFalse(SMBClientSession.isReconnectFailureRetryable(SMBError.logonFailure(status: 0, operation: "SESSION_SETUP")))
         XCTAssertFalse(SMBClientSession.isReconnectFailureRetryable(SMBError.accessDenied(status: 0, operation: "TREE_CONNECT")))
@@ -142,7 +182,8 @@ final class SMBWatchReconnectBackoffTests: SMBeeTestCase, SMBeeTestHelpers {
         transports: SMBContinuationTransportFactory,
         sleeper: @escaping @Sendable (Duration) async throws -> Void,
         warnings: WarningRecorder,
-        maxReconnectAttempts: Int = 5
+        maxReconnectAttempts: Int = 5,
+        credentialProvider: @escaping SMBCredentialProvider = { .anonymous }
     ) async throws -> Watch {
         let transport = SMBContinuationWatchTransport()
         let oldSession = SMBSession(
@@ -153,7 +194,7 @@ final class SMBWatchReconnectBackoffTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server",
             port: 445,
             share: "share",
-            credentialProvider: { .anonymous },
+            credentialProvider: credentialProvider,
             makeTransport: { transports.makeTransport() },
             requestTimeout: nil,
             requestTimeoutSleeper: { try await Task.sleep(for: $0) },

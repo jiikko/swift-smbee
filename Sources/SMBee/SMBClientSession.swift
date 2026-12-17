@@ -214,7 +214,16 @@ public actor SMBClientSession {
         guard !isClosed else {
             throw SMBError.connectionLost(operation: "RECONNECT")
         }
-        let credential = try await info.credentialProvider()
+        let credential: SMBCredential
+        do {
+            credential = try await info.credentialProvider()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // The provider is the caller's: an error it throws says nothing about the connection, even as an
+            // `SMBTransportError`, so the watch does not retry it (issue 267, as 265 does for callbacks).
+            throw SMBCallerCallbackError(underlying: error)
+        }
         try Task.checkCancellation()
         guard !isClosed else {
             throw SMBError.connectionLost(operation: "RECONNECT")
@@ -793,14 +802,17 @@ public actor SMBClientSession {
                 } catch {
                     guard !isClosed else { return }
                     reconnectAttempts += 1
+                    // A credential provider's error (marked by `performReconnect`) is classified `.unclassified`, so it is
+                    // not retried; the caller gets it, and the warning names it, as the provider threw it.
+                    let failure = (error as? SMBCallerCallbackError)?.underlying ?? error
                     let retryable = Self.isReconnectFailureRetryable(error)
                     liveSession.warn(
                         .watchReconnectFailed,
                         "attempt=\(reconnectAttempts) max=\(maxReconnectAttempts) retryable=\(retryable)",
-                        error: error
+                        error: failure
                     )
                     if !retryable || reconnectAttempts >= maxReconnectAttempts {
-                        throw error
+                        throw failure
                     }
                     do {
                         try await waitBeforeReconnect(Self.reconnectBackoff(afterFailures: reconnectAttempts))

@@ -1,0 +1,25 @@
+# 292 (refactor): CLI の資格情報の選択を標準入力と端末から分ける
+
+起票日: 2026-12-17
+
+対象: `master` の `d4a3f97e43a9e573488bf4b35b3830e5f2cc9766`。
+
+## 現状と影響
+
+`SMBCLI.swift` の `makeCredential` と `readPassword` は、どの資格情報を採るかと、stdin の EOF を待つ・端末で入力を促すといった副作用を同じ経路で決めている。たとえば URL にパスワードがあれば `--password-stdin` があっても読み取らず、NT hash の形式不正と入力の競合が同時にあれば、既存の順では形式不正を先に返す。入力源を触る際に、この順序まで変わっていないかを個別に検査しづらい。現在の認証が誤るという報告ではない。
+
+[136](done/136-chore-responsibility-audit-low-findings-and-rejections.md) の CLI の資格情報を切り出す提案を扱う。[063](pending/063-api-credential-password-deprecation.md) の公開資格情報の型・秘密の寿命は扱わない。
+
+## 修正案
+
+- CLI 内で、与えられた入力だけで資格情報を確定できるか、暗黙匿名接続の案内が必要か、stdin または対話端末から読む必要があるかを先に決める。端末確認と実際の読み取りは最後の実行部分だけに残す。
+- URL / stdin / 環境 / 端末の優先順、明示・暗黙の匿名、NT hash の検証と排他の順、既存エラーと案内を維持する。ライブラリ公開 API や認証通信は変えない。
+
+## 完了条件
+
+- 合成入力で優先順とエラーの先勝ちを固定する。実コマンド入口で、拒否が stdin を待たず、後続の認証通信へ進まないことを確認する。
+- 元の URL・環境・stdin・匿名の入口検証、unit、strict lint、analyzer を通す。実アカウント・実 NAS は使わない。
+
+## 対応記録
+
+`SMBCLIAuthenticationTests`、`SMBCLIHelperTests`、`SMBCLIWaitingNoticeTests` の macOS 対象57件が通過。URLパスワードとCLI hashの優先順、環境パスワードの保持、開いたままの stdin を待たずに実 `smbcli shares` が hash 形式エラーを返すことを合成データで確認した。公開資格情報の型、認証通信、端末への問い合わせ内容は変更しない。

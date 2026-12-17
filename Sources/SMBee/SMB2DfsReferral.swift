@@ -31,9 +31,11 @@ public struct SMBDfsReferralTarget: Sendable, Equatable {
         self = target
     }
 
+    static let referralTargetForm = "DFS referral target must be in \\\\server\\share form"
+
     /// The reason a `\\server\share` network address is not a usable target, for the error when no target is left.
     static func parse(networkAddress: String) throws -> SMBDfsReferralTarget {
-        let unc = try SMBDfsUNCPath(networkAddress, form: "DFS referral target must be in \\\\server\\share form")
+        let unc = try SMBDfsUNCPath(networkAddress, form: referralTargetForm)
         return try SMBDfsReferralTarget(host: unc.server, share: unc.share)
     }
 }
@@ -52,6 +54,9 @@ struct SMBDfsUNCPath {
         share = components[1]
         remainder = Array(components.dropFirst(2))
     }
+
+    /// The path inside the share, with `\` separators.
+    var relativePath: String { remainder.joined(separator: "\\") }
 }
 
 /// Where a DFS path leads: the server and share to connect to and the path inside that share.

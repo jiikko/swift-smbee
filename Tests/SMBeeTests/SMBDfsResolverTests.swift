@@ -87,6 +87,20 @@ final class SMBDfsResolverTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(resolved.hops, 0)
     }
 
+    /// The caller's own path is checked as the caller's, not as a referral target, and before anything is asked (issue 295 I).
+    func testAMalformedCallerPathIsRefusedAsTheCallersPathBeforeAnyReferral() async throws {
+        let log = FetchLog()
+        let resolver = makeResolver(log: log) { _ in throw Self.notDFS() }
+
+        do {
+            _ = try await resolver.resolve(host: "server", path: "\\\\server-only", maxHops: 8)
+            XCTFail("a path without a share resolved")
+        } catch let error as SMBCodecError {
+            XCTAssertEqual(error, .invalidValue("DFS path must be in \\\\server\\share[\\path] form"))
+        }
+        XCTAssertEqual(log.hops, [])
+    }
+
     func testAReferralLoopIsRefused() async throws {
         let log = FetchLog()
         let resolver = makeResolver(log: log) { hop in

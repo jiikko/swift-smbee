@@ -62,21 +62,21 @@ final class SMBPathSeparatorTests: SMBeeTestCase {
 
         let dfsPath = "\\\\server\\share\\\u{0301}leaf"
         XCTAssertEqual(try SMBClient.dfsShare(from: dfsPath), "share")
-        XCTAssertEqual(try SMBClient.dfsRelativePath(from: dfsPath), "\u{0301}leaf")
-        let target = try SMBClient.dfsTarget(from: "\\\\server\\\u{0301}share")
+        XCTAssertEqual(try SMBDfsUNCPath(dfsPath, form: "").relativePath, "\u{0301}leaf")
+        let target = try SMBDfsReferralTarget.parse(networkAddress: "\\\\server\\\u{0301}share")
         XCTAssertEqual(target.share, "\u{0301}share")
         XCTAssertEqual(try SMBClient.dfsShare(from: "\\\\server/share\\leaf"), "share")
-        XCTAssertEqual(try SMBClient.dfsRelativePath(from: "\\\\server\\share\\dir/file"), "dir\\file")
+        XCTAssertEqual(try SMBDfsUNCPath("\\\\server\\share\\dir/file", form: "").relativePath, "dir\\file")
         XCTAssertEqual(
-            try SMBClient.dfsRelativePath(from: "\\\\server\\share\\dir/\u{0301}file"),
+            try SMBDfsUNCPath("\\\\server\\share\\dir/\u{0301}file", form: "").relativePath,
             "dir\\\u{0301}file"
         )
 
-        let parsedTarget = try SMBClient.dfsTarget(from: "\\\\server/share\\leaf")
+        let parsedTarget = try SMBDfsReferralTarget.parse(networkAddress: "\\\\server/share\\leaf")
         XCTAssertEqual(parsedTarget.host, "server")
         XCTAssertEqual(parsedTarget.share, "share")
 
-        let markedHostTarget = try SMBClient.dfsTarget(from: "\\\\\u{0301}server/share")
+        let markedHostTarget = try SMBDfsReferralTarget.parse(networkAddress: "\\\\\u{0301}server/share")
         XCTAssertEqual(markedHostTarget.host, "\u{0301}server")
         XCTAssertEqual(markedHostTarget.share, "share")
 

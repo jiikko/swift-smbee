@@ -137,10 +137,10 @@ final class SMBIoctlCodecTests: SMBeeTestCase, SMBeeTestHelpers {
     }
 
     func testDfsTargetParsesUncShareAddress() throws {
-        let target = try SMBClient.dfsTarget(from: "\\\\target.example\\public")
+        let target = try SMBDfsReferralTarget.parse(networkAddress: "\\\\target.example\\public")
         XCTAssertEqual(target.host, "target.example")
         XCTAssertEqual(target.share, "public")
-        XCTAssertThrowsError(try SMBClient.dfsTarget(from: "not-a-unc-target"))
+        XCTAssertThrowsError(try SMBDfsReferralTarget.parse(networkAddress: "not-a-unc-target"))
     }
 
     func testDfsReferralCacheHonorsTTL() async throws {

@@ -76,4 +76,8 @@
   確立した接続の ETIMEDOUT は `socketFailure("… errno 60")`。148 の決定 (接続を持ったままの send / receive の失敗は `socketFailure`) と api-stability の Error contract に揃えた。
   connect の ETIMEDOUT (`SMBConnectFailure.Reason.timedOut`) と EINTR の後の時間切れ (195) は変えない。commit「fix: POSIX の確立した接続の ETIMEDOUT を socketFailure にする (issue 295 H)」。
   テストは直す前に red (`timedOut` が返った)。Breaking changes に行を足した。
-- [ ] D (寄せ。147 D1 と一緒に)、I (決定: hop ごとに 1 回解析し、利用者の path は入口で検査する)
+- [x] I (2026-12-18。fable に判断を聞いて決めた): `SMBDfsResolver` が hop の path を `SMBDfsUNCPath` で 1 回だけ解析し、endpoint と fallback の path をそこから取る。
+  hop 0 (利用者の path) は "DFS path must be in \\server\share[\path] form" で、referral を聞く前に断る。"DFS referral target must be…" はサーバが返した path (hop 1 以降) だけで、
+  文は `SMBDfsReferralTarget.referralTargetForm` 1 つ。`SMBClient.dfsTarget` / `dfsRelativePath` は消した (`dfsReferral` の `dfsShare` は残す)。
+  commit「fix: DFS の hop の path を 1 回だけ解析し、利用者の path の誤りを利用者の誤りとして返す (issue 295 I)」。テストは直す前に red。文言だけの変更なので Breaking changes の行は足さない。
+- [ ] D (寄せ。147 D1 と一緒に)

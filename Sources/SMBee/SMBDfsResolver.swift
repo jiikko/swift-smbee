@@ -49,7 +49,8 @@ struct SMBDfsResolver: Sendable {
         var visited = Set<String>()
 
         for hopCount in 0..<maxHops {
-            let endpoint = try SMBClient.dfsTarget(from: hop.path)
+            let unc = try Self.parseHopPath(hop.path, hopCount: hopCount)
+            let endpoint = try SMBDfsReferralTarget(host: unc.server, share: unc.share)
             guard visited.insert(hop.visitKey).inserted else {
                 throw SMBCodecError.invalidValue("DFS referral loop detected")
             }
@@ -60,7 +61,7 @@ struct SMBDfsResolver: Sendable {
                 reportFallback(status: status, hop: hop, hops: hopCount)
                 return SMBDfsResolvedPath(
                     host: hop.server, share: endpoint.share,
-                    path: try SMBClient.dfsRelativePath(from: hop.path), hops: hopCount
+                    path: unc.relativePath, hops: hopCount
                 )
             }
             guard let target = referral.targets.first,
@@ -71,6 +72,15 @@ struct SMBDfsResolver: Sendable {
             hop = SMBDfsHop(server: target.host, path: nextPath)
         }
         throw SMBCodecError.invalidValue("DFS referral exceeded maxHops (\(maxHops))")
+    }
+
+    /// Hop 0 is the caller's path, so a malformed one is the caller's error; a later hop's path comes from a referral
+    /// (issue 295 I).
+    private static func parseHopPath(_ path: String, hopCount: Int) throws -> SMBDfsUNCPath {
+        if hopCount == 0 {
+            return try SMBDfsUNCPath(path, form: "DFS path must be in \\\\server\\share[\\path] form")
+        }
+        return try SMBDfsUNCPath(path, form: SMBDfsReferralTarget.referralTargetForm)
     }
 
     /// When no target is left, say why instead of reporting an empty referral: the first target dropped for its share name

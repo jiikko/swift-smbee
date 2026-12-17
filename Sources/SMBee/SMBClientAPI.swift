@@ -10,14 +10,6 @@ public enum SMBClient {
         return try SMBShareName(unc.share).rawValue
     }
 
-    static func dfsTarget(from networkAddress: String) throws -> SMBDfsReferralTarget {
-        try SMBDfsReferralTarget.parse(networkAddress: networkAddress)
-    }
-
-    static func dfsRelativePath(from path: String) throws -> String {
-        try SMBDfsUNCPath(path, form: "DFS path must be in \\\\server\\share[\\path] form").remainder.joined(separator: "\\")
-    }
-
     static func dfsPathSuffix(_ path: String, consumedUTF16Bytes: Int) throws -> String {
         guard consumedUTF16Bytes >= 0, consumedUTF16Bytes.isMultiple(of: 2) else {
             throw SMBCodecError.invalidValue("DFS PathConsumed must be an even UTF-16 byte count")

@@ -5,3 +5,53 @@
 ## 概要
 
 276 の修正は付与が待たない経路だけを塞いだ。付与を待つ経路 (`await creditWindow.grant`) で同じ窓が残る。
+
+## 詳細
+
+276 (WRITE の応答で credit が補充されたのに、直前に読んだ残高 0 で次の供給を 1 credit に縮める) の修正は、残高を読む前に
+`creditRevision` を控え、読んだ後に revision が変わっていれば縮めずに読み直す形にした (`SMBClient.swift` の `stepWriteTransfer`
+の `revisionBeforeBalance`)。revision は付与の後の `signalWriteTransfersForCreditAvailability` で進む。
+
+PR #14 の反証レビュー (opus の read-only、2026-12-17) が、付与を待つ経路では同じ窓が残ると指摘した。コードで辿った順:
+
+1. WRITE の応答の処理で、`commitResponseEffects` が actor の 1 回の番の中で `completeWriteTransferRequest` を呼び、slot を外す
+   (この時点で `committedSlotCount` は 0 になりうる)
+2. 続く `await recordCreditGrants` → `applyCreditGrants`。`SMB2CreditWindow.grantIfUncontended` (中身は `grantSynchronously`) は、
+   別の操作が credit を待っている (`waitersPending`。同じ session で読み込みを並べているなど)・`failed`・`servicingWaiters`・
+   テストの hook を入れた (`grantHookInstalled`) のどれかで nil を返し、`await creditWindow.grant` で SMBClient の actor を手放す
+3. 手放している間に `stepWriteTransfer` が走り、`revisionBeforeBalance` を控えて `await creditWindow.balance` を読む。
+   `creditWindow` の actor で付与より先に読まれると残高は 0。revision はまだ進んでいない (進むのは 2 の付与が戻った後)
+4. 3 が SMBClient の actor に戻ったとき、2 の続き (revision を進める) より先に走ると、残高 0・`committedSlotCount` 0・revision 不変の
+   組を読み、`supplierLength = min(candidateLength, SMB2Credit.unitSize)` (65,536 B) に縮める
+
+- 本番で 3 が付与より先に読むには前提が要る: hook の無い本番では `grant` は `creditWindow` の actor の 1 回の番で終わり、そのジョブは
+  SMBClient の actor を手放す前に積まれる。3 の `await creditWindow.balance` はその後に積まれるので、先に読まれるには、優先度による
+  ジョブの入れ替わり (WRITE の task の優先度が受信の task より高い) などが要る (推論。未実測)。未再現
+- 起きたときの影響は 276 より狭い: この経路を通るのは別の操作が credit を待っているときで、`grant` は付与の直後に `resumeReadyWaiters` で
+  待っている側に credit を渡す。そのため付与の後に読んでも残高は本当に 0 でありうる。そのとき 1 credit に縮めるのは誤りではない。
+  誤りになるのは、待っている側に渡した後も credit が残る場合だけ。その場合は次の WRITE が 1 credit の大きさになり、余分な供給と要求が 1 回増える。データは壊れない
+- 付与が待つ経路そのものはテストが通る (`SMBWritePipelineTests.testCreditGrantBetweenBalanceReadAndRevisionSnapshotDoesNotLoseWakeup`。
+  付与の出どころは CREATE の応答)。WRITE の最後の応答で slot を外した後に付与が待つ組み合わせのテストは無い
+
+## 対応方針 (案。未決)
+
+- A: slot を外すとき (`completeWriteTransferRequest`) に、まだ付与が反映されていない応答があることを supplier に見せる
+  (例: 付与待ちの件数を持ち、0 でない間は縮めずに待つ)
+- B: slot を外す処理を付与の後へ移す (応答の処理の順が変わるので、READ と取り消しの経路への影響を先に洗う)
+- どちらでも、先に赤を確かめるテストを書く。差し込み口は既にある: `SMBClient.setCreditGrantActorHookForTesting` で入れる
+  `SMB2CreditWindow.grant` の先頭の hook は付与を当てる前に待ち、その間 `creditWindow` の actor は再入できるので `balance` が付与より先に返る
+  (hook を入れると `grantIfUncontended` も nil を返し、必ず待つ経路に入る)。`creditGrantAfterAwaitHookForTesting` は付与の後に呼ばれるので、この窓は作れない
+- 着手の前に、本番で 3 が付与より先に読まれうるか (上の前提) を確かめる。起きないなら、テストの hook でしか作れない窓として閉じる
+
+## 関連ファイル
+
+- `Sources/SMBee/SMBClient.swift`: `stepWriteTransfer` の `revisionBeforeBalance`・`applyCreditGrants`・`recordCreditGrants`・
+  `completeWriteTransferRequest`・`signalWriteTransfersForCreditAvailability`
+- `Sources/SMBee/SMB2CreditWindow.swift`: `grantIfUncontended`・`grant`
+- 276 (待たない経路の修正)
+
+## 進捗
+
+- 2026-12-17: 起票 (276 の反証レビューの P2 から)。opus の read-only の反証レビューを通し、P1 (差し込み口とテストが既にある)・
+  P2 (本番での到達の前提・影響の範囲)・P3 (nil を返す条件) を反映した。1〜4 の順・1 と 4 の間で creditRevision を進める経路が無いこと・
+  参照は反証されなかった

@@ -32,3 +32,4 @@
   `commitResponseEffects` の中の `completeWriteTransferRequest` は slot をその前に外すので、その間に再開した `stepWriteTransfer` は、残高 0・committedSlotCount 0・
   revision も変わっていない状態を読み、1 credit (65,536 B) に縮める。データは壊れない。直すなら slot を外すときに revision を進める (または知らせる)
   か、外すのを付与の後に移す。この経路を通るテストは無い
+- 2026-12-17: 上の P2 (付与を待つ経路の窓) は 279 に切り出した

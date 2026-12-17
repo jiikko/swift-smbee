@@ -136,9 +136,11 @@ E2E ハーネスの流れ（XCTest から driver 経由 ⓥ）:
   （`smoke-all` は 0 を渡すので、シェルに残った値は marker に届かない）。
 - API E2E と compatibility matrix は `SMBOperationalCoverageE2ETests` も実行し、実サーバの
   allocation size と単一 read deadline を検証する。smb302-encrypted-required と smb311-signing-required では、Samba の手前の proxy で
-  再起動を演じ、watch の再接続も検証する（issue 189。proxy は `SMBE2ERestartingProxy`）。PR / push の primary profile はさらに
-  `SMBUnicodePathE2ETests`・`SMBeeSharedSessionRangedReadE2ETests`・`SMBeeOperationDeadlineE2ETests` を実行し、Unicode path・
-  cancel 後の同一 session 再利用・期限つきの再帰の入口を回帰検証する。lock CLI は CLI smoke で検証する。
+  再起動を演じ、watch の再接続も検証する（issue 189。proxy は `SMBE2ERestartingProxy`）。API E2E はどの profile でも
+  `SMBUnicodePathE2ETests` で Unicode path を回帰検証する（`SMBEE_E2E_SKIP_EXTRA_API_TESTS=1` のときだけ追加の suite を全部飛ばす）。
+  `smb311-signing-required` では `SMBPathSeparatorE2ETests` で、結合文字の前の区切りを含む名前の署名つき CREATE に Samba がどう答えるかを測る
+  （暗号化しない profile が要る。issue 103・288）。PR / push の primary profile はさらに `SMBeeSharedSessionRangedReadE2ETests`・
+  `SMBeeOperationDeadlineE2ETests` を実行し、cancel 後の同一 session 再利用・期限つきの再帰の入口を回帰検証する。lock CLI は CLI smoke で検証する。
   これら追加の filter のテストも primary profile の一覧と `test/e2e/required-tests/supplemental.txt`（どの profile でも通る
   `testReadOperationTimeoutReturnsTimedOutOnRealServer`）で、1 回 passed したことを確かめる（issue 183）。
 - E2E のクラス（`SMBEE_E2E` を読むか `requireE2E…` を呼ぶファイルのクラス）を足したら、CI の workflow・`bin/e2e`・`Makefile` の
@@ -150,6 +152,9 @@ E2E ハーネスの流れ（XCTest から driver 経由 ⓥ）:
 - schedule で起動する `samba-compat.yml` と `wire-stress-e2e.yml` は、自分の workflow の file を変えた master への push でも走る
   (issue 236)。`bin/ci/verify-agent-push` はこの run を待たないので、この 2 つの file を変えたら
   `gh run list --workflow <file> --event push` で結果を見る。
+- SwiftLint は、`test.yml` の job `build-test` の step「Verify SwiftLint has no warnings…」が `make lint` で warning まで落とし、job
+  `swiftlint-analyze`（SwiftLint analyzer rules）が `bin/ci/lint-analyze` で analyzer の規則を回す（クリーン build 1 回の後、規則と
+  ファイルの組を `SMBEE_LINT_ANALYZE_JOBS` の枠で順に回す。issue 278。組の分け方の自己テストは `bin/ci/test-lint-analyze-shards`）。
 - CI の docker image は最初の `docker run` の前に `bin/ci/docker-pull-retry` で取得する（registry の一時的な
   通信失敗を再試行する。既に在る image は取得しない）。新しく image を使う job / script を足したら同じ形で取得する。
 - SwiftPM の依存（GitHub の release から取る SwiftLintBinary など）は、各 job / container の最初の swift コマンドの前に
@@ -241,7 +246,7 @@ Xcode が無い (Command Line Tools だけの) Mac では、test の target を 
 unit と E2E は `bin/linux-test` で Linux の swift の container (`bin/ci/swift-image`) に回させる (issue 270)。使い方は `bin/linux-test --help`。
 
 ```sh
-bin/linux-test unit                                   # make test と同じ範囲 (--skip SMBeeE2ETests)
+bin/linux-test unit                                   # --skip SMBeeE2ETests (make test は scanner の自己テストも外す)
 bin/linux-test unit --filter SMBWatchReconnectBackoffTests
 bin/linux-test e2e smb311-signing-required            # container-samba.sh の工程を Linux の client で
 bin/linux-test smoke                                  # smoke-all の 3 profile を Linux の client で (マーカーは書かない)
@@ -299,6 +304,12 @@ Samba profile:
   写した接続を 3.1.1 でも断ること（issue 164）を `SMBSessionProtectionE2ETests` で確かめる。`.anonymous` は
   `[guest]` share に 3.1.1 で入れることも同じクラスで見る。`guest` profile（3.0.2、signing auto）でも、guest の断りと、
   資格情報つきの鍵のある session で応答が全部署名されること（ECHO・エラーの status・LOCK を含む）を同じテストで回す。
+- `guest`: SMB 3.0.2 / signing auto / encryption off / `map to guest = Bad User`。匿名の session は鍵を持たず署名できないので、署名を必須にしない。
+  `SMBeeE2ETests.testGuestAnonymousSmoke` と `SMBSessionProtectionE2ETests` を回す。
+- `msdfs`: SMB 3.0.2 / signing mandatory / encryption required / `host msdfs = yes` と `msdfs root = yes` の `[dfsroot]` share。
+  DFS の referral を `SMBDfsReferralE2ETests` で確かめる。
+- `smb422-reparse`: SMB 3.0.2 / signing mandatory / encryption required。Samba 4.22 の reparse point を返すため、Samba の image を
+  `debian:13-slim`（`SAMBA_BASE_IMAGE`）にする。`SMBReparsePointE2ETests` を回す。
 
 ## Tier 3: 手動 smoke（実サーバ）— リリース前
 
@@ -339,6 +350,9 @@ gateは実用上の閾値を超え、かつ10ペア以上でHolm補正後 `p < 0
 manual runでは統計的検出力が不足するため、従来の実用閾値だけを使うsafeguardへfallbackする。有意差だけで
 改善と判断せず、effect sizeと95% CIを必ず併記する。artifactにはcurrent/reference双方のraw logとJSONLを
 保存し、同じpaired analysisを後から再現可能にする。
+
+reference の build は SwiftPM の build の cache から戻し、前の run が同じ reference の commit を build していたら
+`bin/ci/performance-build-marker` の印でそれを写して build を飛ばす（issue 287）。
 
 Swift image、runner OS/arch、CPU model/count、workloadが一致しない場合は誤判定を避けるためgateをskipし、
 summaryに理由を表示する。この場合、performance-sensitiveな修正は比較可能なrunを取り直すまで改善確認済みと
@@ -410,5 +424,5 @@ dispatch しない。
 | Tier | 対象 | CI | 役割 |
 |------|------|----|----|
 | 1 unit | なし（vector/fixture） | ✅ 必須 | ロジック・framing の正しさ |
-| 2 E2E | Samba コンテナ（ローカル=Apple container / CI=Docker on Linux） | ✅（e2e.yml。足場は手動、整い次第 push/PR） | 再現可能なゴールデンパス回帰 |
+| 2 E2E | Samba コンテナ（ローカル=Apple container / CI=Docker on Linux） | ✅（e2e.yml。master への push と PR） | 再現可能なゴールデンパス回帰 |
 | 3 smoke | 実 macOS SMBX / Windows SMB Server | 手動 | 実サーバの最終確認 |

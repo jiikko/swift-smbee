@@ -10,6 +10,9 @@
 - read workload: 160 MiB/sample (8 MiB × 20 transfer intervals)
 - write workload: 8 MiB/sample
 
+この基準 run の後、Performance の job は `ubuntu-24.04-arm` に移り、workload は下の日付つきの節のとおり変わった
+（今は read 8 MiB × 40・write 8 MiB × 14 iteration。`SMBeeResourcePerformanceTests` の `readIterationsPerSample` / `writeIterationsPerSample`）。
+
 測定用 Swift image は、リポジトリ直下の `.swift-image-digest` に manifest list digest を固定している（`<Swift のバージョン> sha256:…` の形。
 書いたバージョンが `.swift-version` と違うと `bin/ci/swift-image` が落ちる。issue 232）。
 `.swift-version` を変更した時、または意図的に測定 image を更新したい時は、
@@ -54,7 +57,7 @@ parser は検証済みの summary 行と write profile 行から、producer の�
   operation の `size_mib`（`PERF_RESOURCE_SAMPLE` の `total_size_mib`）で割った user/system CPU ms/MiB と、
   user + system CPU median を `sample_elapsed_ms` median で割った CPU utilization（比率）を持つ。
   workload または elapsed の分母が 0 または欠落する場合、該当値は JSON `null` となり、job summary では `n/a` と表示する。
-  read の 160 MiB/sample と write の 8 MiB/sample は異なるため、ms/MiB を operation 間で直接比較しない。
+  read と write は sample あたりの量が異なる（今は read 320 MiB・write 112 MiB）ため、ms/MiB を operation 間で直接比較しない。
 - `{"type":"derived_stage","baseline_run":N,"stage":...}` は、同一 baseline の
   `PERF_WRITE_PROFILE` の `median_ms` を `full_synthetic` の `median_ms` で割った比率を持つ。
   `full_synthetic` がない場合はこの派生行を出力しない。分母が 0、またはpipeline外の比較用
@@ -113,7 +116,7 @@ jobの中で1回だけtimeを入れたimageを作り（`docker run`+`docker comm
 |---|---:|---|
 | read throughput | `> 400 MiB/s` | 代表値medianの約71%、観測min 508.534より約21%低いcatastrophic境界 |
 | write throughput | `> 5 MiB/s` | 代表値medianの約69%、観測min 6.155より約19%低く、現行値を維持可能 |
-| sample duration | `>= 200 ms` | read min 267.460 / write min 1088.418で20/20 pass |
+| sample duration | `>= 200 ms`（2026-10-02 に `>= 100 ms` へ下げた。下の節） | read min 267.460 / write min 1088.418で20/20 pass |
 | XCTest max RSS | `< 512 MiB` | warm rangeと初回XCTest peakの双方から十分離れた絶対上限 |
 | user/system CPU | Observe | 上側outlierがあり、現時点ではfailure条件にしない |
 
@@ -139,15 +142,16 @@ gate を飛ばす (`No comparable baseline`)。以後の run はこの workload 
 
 ## History comparison
 
-master の `push` では、同一 workflow の直近の成功した `push` run（現在の run 自身を除く）にある、30日保持の
-`resource-performance-*` artifact を参照する。swift image、runner、operation ごとの
-`size_mib`/`runs`/`iterations` が一致した場合だけ、各 metric の代表値 median の増減率を比較する。
-初回、fork PR、artifact 期限切れ、取得失敗、parse failure、metadata/workload 不一致では
-`No comparable baseline` と表示する。この比較は Advisory であり、guardrail 判定と job の exit status には使わない。
+master の `push`（と `reference_sha` を渡した dispatch）では、直前の成功した master（または `reference_sha`）を同じ job の
+worktree に checkout し、current と交互に `baseline_runs` ペア測る。他の run の artifact は読まない。
+`bin/ci/compare-resource-performance --fail-on-regression` が、swift image・runner の OS / arch・CPU model / count と、
+operation ごとの `size_mib`/`runs`/`iterations` が一致したときだけ比べ、退行なら job を失敗させる。一致しないと
+`No comparable baseline` と表示して gate を skip する。閾値と判定の正本は docs/testing.md「Push 後の performance regression 確認」。
 
 ## Reproduction
 
-1. Performance workflowを`baseline_runs=20`でdispatchする。
+1. Performance workflowを`baseline_runs=20`でdispatchする（比べる commit を `reference_sha` に渡すと、push と同じく交互に測る。
+   渡さないと current だけを測り、artifact に reference の log / JSONL は入らない）。
 2. `resource-performance-<sha>` artifactを取得する。
 3. JSONLを集計する。
 
@@ -183,8 +187,8 @@ profileは`PERF_WRITE_PROFILE`としてlog、Summary、JSONL artifactへ保存�
 ## CI build cost
 
 従来はdeterministic contractsとresource metricsが別runnerでそれぞれSwift packageをbuildしていた。
-両方を同じRelease invocationへ統合し、resource testのための重複job/buildを1つ削除した。baseline収集時は初回だけ
-contractsも実行し、2回目以降はresource testのみ同じ`.build`を再利用する。
+両方を同じRelease invocationへ統合し、resource testのための重複job/buildを1つ削除した。今は invocation ごとに
+contracts と resource test の両方を回し（`bin/ci/resource-performance-container`）、build は最初の 1 回だけで、2 回目以降は同じ`.build`を再利用する。
 
 統合前run `29155413131`のbuild合計は276.87秒（debug contracts 82.43秒 + Release resource 194.44秒）、
 統合後run `29156285604`は193.51秒で、CPU build timeは30.1%減だった。50%目標には届かなかったため、`.build`を

@@ -46,6 +46,10 @@ CommonCrypto（Apple platform）、[swift-crypto](https://github.com/apple/swift
 - [docs/coverage.md](docs/coverage.md) — SMBee が実装済み・未検証・未対応の SMB surface とテスト状況
 - [docs/api-stability.md](docs/api-stability.md) — 0.1 public API freeze、error / concurrency / credential migration 方針
 - [docs/compatibility-matrix.md](docs/compatibility-matrix.md) — Samba / macOS SMBX / Windows / NAS の実サーバ smoke 記録
+- [docs/smbcli-json.md](docs/smbcli-json.md) — `smbcli --json` の出力の形（stdout / stderr の分け方・誤りの JSON）
+- [docs/smbcli-exit-codes.md](docs/smbcli-exit-codes.md) — `smbcli` の終了コードと、どの誤りがどの番号になるか
+- [docs/performance-resource-baseline.md](docs/performance-resource-baseline.md) — Performance の CI の基準 run と資源の測り方
+- [docs/agent-performance-verification.md](docs/agent-performance-verification.md) — agent が push した後に回す CI の確認 (`bin/ci/verify-agent-push`)
 - [todo2.md](todo2.md) — 現在の実装・互換性 backlog
 - [issues/done/todo.md](issues/done/todo.md) — 完了済みの旧実装 TODO
 

@@ -32,7 +32,7 @@ Specifications**。周辺の暗号・交渉メカニズムの一部だけが IET
 | RFC 2104 | HMAC | HMAC-MD5（NTLMv2）/ HMAC-SHA256（KDF） |
 | NIST SP 800-108 | KDF（counter mode） | SMB 3.x の鍵導出 |
 | NIST SP 800-38D | GCM / GMAC | 3.1.1 の encryption(GCM)・signing(GMAC) |
-| RFC 4493 / RFC 3610 / NIST SP 800-38C | AES-CMAC / AES-CCM | 3.0.2 の signing(CMAC)・encryption(CCM)。in-repo pure-Swift 実装で扱う |
+| RFC 4493 / RFC 3610 / NIST SP 800-38C | AES-CMAC / AES-CCM | 3.0.x の signing(CMAC)・encryption(CCM)。3.1.1 でも選ばれうる。CommonCrypto（Apple）/ CryptoExtras（Linux）で扱い、どちらも無いときは in-repo pure-Swift の `AESBlockCipher` に落ちる（docs/architecture.md「レイヤリング」） |
 | RFC 1001 / 1002 | NetBIOS | direct TCP 445 の 4 byte length header はこれ由来（445 では name service は使わない） |
 
 ## MVP スコープ（SMBee）
@@ -44,15 +44,16 @@ Specifications**。周辺の暗号・交渉メカニズムの一部だけが IET
   （macOS 26.5.1 でも 0x0302 が上限）、Windows SMB Server / Samba 等は negotiated dialect に従う。
 - **auth**: **NTLMv2**（SPNEGO 包装）。**Kerberos は対象外**。
 - **signing / encryption**: negotiated dialect 依存。
-  - **3.1.1**: AES-128-GMAC / AES-128-GCM（swift-crypto）。
-  - **3.0.2**: AES-CMAC / AES-128-CCM（in-repo pure-Swift 実装）。Linux ビルド維持が条件。
+  - **3.1.1**: signing は AES-GMAC か AES-CMAC、encryption は AES-128 / AES-256 の GCM か CCM を提示し、サーバが選ぶ
+    （`SMB311CryptoNegotiation`。下の「NEGOTIATE（3.1.1）の negotiate contexts」）。
+  - **3.0 / 3.0.2**: AES-CMAC / AES-128-CCM。どちらも CommonCrypto（Apple）/ CryptoExtras（Linux）で扱う。Linux ビルド維持が条件。
 - **対象サーバ**: **SMB 3.x サーバ**（macOS SMBX / Windows SMB Server / Samba）。Samba は E2E / 互換確認対象、Windows 実機 smoke は未追加。
 
 ## 接続ライフサイクルと実装する command
 
 ```
 TCP connect :445
- └ NEGOTIATE        … dialect 3.0.2 / 3.1.1 を提示（3.1.1 用 negotiate contexts 付き）
+ └ NEGOTIATE        … dialect 3.0 / 3.0.2 / 3.1.1 を提示（`authenticatedDialects`。3.1.1 用 negotiate contexts 付き）
      └ SESSION_SETUP … SPNEGO+NTLMv2 (type1 → CHALLENGE(type2) → type3)。複数往復
          └ TREE_CONNECT … \\host\share へ接続 (share = namespace)
              └ CREATE → {READ | WRITE | QUERY_DIRECTORY | QUERY_INFO | SET_INFO} → CLOSE
@@ -176,9 +177,9 @@ lease break 通知、終わった要求や知らない MessageId への応答）
 - **key derivation（SP 800-108 counter mode, HMAC-SHA256）**: 3.1.1 の label / context ⓥ
   （MS-SMB2 で確認。代表値: label `"SMBSigningKey"` / `"SMBC2SCipherKey"` / `"SMBS2CCipherKey"` /
   `"SMBAppKey"`、context = preauth integrity hash）。3.0/3.0.2 とは label が違う。
-- **signing = AES-128-GMAC**: メッセージに対する GMAC。swift-crypto の AES-GCM を「平文 0・AAD=メッセージ」
-  の MAC として使えるか要検証。
-- **encryption = TRANSFORM_HEADER + AES-128-GCM**: transform header（nonce / original message size /
+- **signing = AES-128-GMAC（サーバが CMAC を選べば CMAC）**: メッセージに対する GMAC。swift-crypto の AES-GCM を
+  「平文 0・AAD=メッセージ」で使う（`SMBCrypto`）。
+- **encryption = TRANSFORM_HEADER + AES-GCM / AES-CCM（AES-128 / AES-256）**: transform header（nonce / original message size /
   flags / signature(tag)）の後に GCM 暗号文。nonce 長・AAD 範囲・tag の置き場は SMB 固有 ⓥ。
 
 ### NTSTATUS（MS-ERREF）— error mapping の主要コード ⓥ

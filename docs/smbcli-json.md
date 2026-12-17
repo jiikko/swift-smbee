@@ -36,6 +36,9 @@ Commands with stable JSON output:
 
 `watch --json` prints newline-delimited JSON. Each line is either a `changes`
 event with file change entries or an `overflow` event with `rescanRequired`.
+With `--reconnect`, the watch also emits `overflow` after reconnecting, before
+it tries to subscribe again. Treat it as a reason to rescan, not a signal that
+the new subscription is active. Changes can still be missed in that gap.
 
 Mutating commands with stable success JSON output:
 

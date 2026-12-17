@@ -125,6 +125,76 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
         return (transport, TransportFactorySequence([transport]) { SMBValidateNegotiateScriptTransport(inbound: []) })
     }
 
+    func testNonAtomicDownloadDirectoryPreservesSameNameLocalDirectory() async throws {
+        try await assertNonAtomicDownloadPreservesLocalDirectory(createAtInstall: false)
+    }
+
+    func testNonAtomicDownloadDirectoryPreservesLocalDirectoryCreatedDuringTransfer() async throws {
+        try await assertNonAtomicDownloadPreservesLocalDirectory(createAtInstall: true)
+    }
+
+    private func assertNonAtomicDownloadPreservesLocalDirectory(createAtInstall: Bool) async throws {
+        let root = try makeScratchDirectory()
+        let destination = root.appendingPathComponent("downloaded")
+        let existing = destination.appendingPathComponent("a.txt")
+        let marker = existing.appendingPathComponent("local-only")
+        let localData = Data("local contents".utf8)
+        let createExisting: @Sendable () throws -> Void = {
+            try FileManager.default.createDirectory(at: existing, withIntermediateDirectories: true)
+            try localData.write(to: marker)
+        }
+        if !createAtInstall { try createExisting() }
+
+        let factory = try twoFileDirectoryDownloadTransports()
+        let beforeInstall: @Sendable () async throws -> Void = {
+            if createAtInstall && !FileManager.default.fileExists(atPath: existing.path) { try createExisting() }
+        }
+        do {
+            try await SMBDownloadTestSeams.$beforeDestinationInstall.withValue(beforeInstall) {
+                try await SMBClient.downloadDirectory(
+                    host: "server",
+                    share: "share",
+                    path: "remote",
+                    localDirectory: destination,
+                    credential: SMBCredential(username: "user", password: "pass"),
+                    makeTransport: factory.make
+                )
+            }
+            XCTFail("a file must not replace the local directory")
+        } catch SMBCodecError.invalidValue("local destination is a directory") {
+            // The conflict is a failure rather than a successful download or skip.
+        } catch {
+            XCTFail("expected a destination directory conflict, got \(error)")
+        }
+
+        XCTAssertEqual(try Data(contentsOf: marker), localData)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path), ["a.txt"], "no staged file or backup remains")
+        XCTAssertEqual(factory.makeCount, 1)
+    }
+
+    func testAtomicDownloadDirectoryStillReplacesPopulatedDestination() async throws {
+        let root = try makeScratchDirectory()
+        let destination = root.appendingPathComponent("downloaded")
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        try Data("local contents".utf8).write(to: destination.appendingPathComponent("local-only"))
+        let factory = try twoFileDirectoryDownloadTransports()
+
+        try await SMBClient.downloadDirectory(
+            host: "server",
+            share: "share",
+            path: "remote",
+            localDirectory: destination,
+            atomic: true,
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: factory.make
+        )
+
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.path).sorted(), ["a.txt", "b.txt"])
+        XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent("a.txt")), Data("alpha".utf8))
+        XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent("b.txt")), Data("beta".utf8))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["downloaded"])
+    }
+
     func testDownloadDirectorySkipsReparsePointWithoutFollowingTarget() async throws {
         let destination = FileManager.default.temporaryDirectory
             .appendingPathComponent("smbee-reparse-\(UUID().uuidString)")

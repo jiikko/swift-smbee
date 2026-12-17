@@ -56,3 +56,4 @@
 
 - [ ] 着手する条件が来た項目から、それぞれの issue で扱う (この issue は記録)
 - 2026-12-11: 131 は done (L1〜L9 は決着。L8 の残り (DFS の cache のリセットと注入の口・向き先の allowlist) は利用者の需要が出たときに新しい issue で扱う)。この issue への影響: `SMBLocalTransferHelpers.swift` の条件の 131 L5 は来たが群は移さなかった (上の記録の項。2026-12-12 に「影響は無い」から直した)
+- 2026-12-17: `SMBCLI.swift` の `localFileSize` の写しを、ライブラリの `smbFileSizeValue` の呼び出しにした (`smbFileSizeValue` を `package` にした。error の文と型は CLI のまま)

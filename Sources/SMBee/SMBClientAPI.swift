@@ -6,11 +6,8 @@ public enum SMBClient {
     private static let dfsReferralCache = SMBDfsReferralCache()
 
     static func dfsShare(from path: String) throws -> String {
-        let components = SMBPathSeparator.split(path, kind: .smb, omittingEmptySubsequences: true)
-        guard components.count >= 2 else {
-            throw SMBCodecError.invalidValue("DFS referral path must be in \\\\server\\share[\\path] form")
-        }
-        return try SMBShareName(components[1]).rawValue
+        let unc = try SMBDfsUNCPath(path, form: "DFS referral path must be in \\\\server\\share[\\path] form")
+        return try SMBShareName(unc.share).rawValue
     }
 
     static func dfsTarget(from networkAddress: String) throws -> SMBDfsReferralTarget {
@@ -18,11 +15,7 @@ public enum SMBClient {
     }
 
     static func dfsRelativePath(from path: String) throws -> String {
-        let components = SMBPathSeparator.split(path, kind: .smb, omittingEmptySubsequences: true)
-        guard components.count >= 2 else {
-            throw SMBCodecError.invalidValue("DFS path must be in \\\\server\\share[\\path] form")
-        }
-        return components.dropFirst(2).joined(separator: "\\")
+        try SMBDfsUNCPath(path, form: "DFS path must be in \\\\server\\share[\\path] form").remainder.joined(separator: "\\")
     }
 
     static func dfsPathSuffix(_ path: String, consumedUTF16Bytes: Int) throws -> String {

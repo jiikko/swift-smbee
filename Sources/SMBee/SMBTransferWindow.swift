@@ -79,6 +79,17 @@ enum SMBTransferStopReason {
     case sessionFailure(Error)
     case offsetFailure(offset: UInt64, error: Error)
     case readBoundary(offset: UInt64, requestedLength: UInt32, receivedLength: UInt32)
+
+    /// The reasons `SMBTransferWindow.selectedStopReason()` chooses before any offset's own failure: once one is
+    /// recorded, READ and WRITE stop handing out the slots that already completed.
+    var outranksOffsetFailures: Bool {
+        switch self {
+        case .callerCancelled, .operationDeadline, .sessionFailure:
+            true
+        case .offsetFailure, .readBoundary:
+            false
+        }
+    }
 }
 
 struct SMBTransferWindowSlotSnapshotForTesting: Equatable, Sendable {

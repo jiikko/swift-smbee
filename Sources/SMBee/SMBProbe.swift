@@ -1,5 +1,10 @@
 import Foundation
 
+/// The retry and the frame receive are written out here instead of shared with `SMBClient.withSession` and the session's
+/// reader (issue 146). Sharing the receive would move the session's reader, which reads each frame on its actor, into a
+/// function off the actor, so every frame would cross executors on the READ path. The probe's retry has no session to
+/// close and no warning to report, so a shared loop would only take branches for them. Reconsider when the probe gains
+/// a session (an authenticated probe) or the reader stops reading on the actor.
 public enum SMBProbe {
     public static func probe(
         host: String,

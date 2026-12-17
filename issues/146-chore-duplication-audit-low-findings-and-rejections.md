@@ -96,3 +96,16 @@
 
 - 2026-12-11: 131 は done (L1〜L9 は決着。L8 の残り (DFS の cache のリセットと注入の口・鍵に transport と password を含まない (NT hash の値も含まない: 同じ domain と username で違う NT hash も同じ鍵になる。影響は未確認)・向き先の allowlist) は利用者の需要が出たときに新しい issue で扱う)。この issue への影響は無い
 - 2026-12-12: codex のレビュー (1 周目) の指摘で、text と JSON の rename の表記の差・mget の exclude の解消・CLI の親ディレクトリの処理・UTF-16LE の decoder ごとの扱い・隠しファイルの決着・126 の条件・古い名前 (`withOpenedFile`・`appendRemoteRecursiveBatchGlobEntries`・DFS の `decodeUTF16LE`) を直した
+
+- 2026-12-17 (ユーザー指示「これらを対応して」で、条件の来ている項目から片付けた):
+  - 転送の停止の優先度: `isReadTransferStopTerminalPriority` と `isTransferStopTerminalPriority` を消し、`SMBTransferStopReason.outranksOffsetFailures` (`SMBTransferWindow.swift`) 1 つにした。
+    read と write で分ける意図は無かった (write の関数は M3 の fa229e8 で M2 の e5e5534 を写したもの。分ける理由はどちらの commit にも本文にも無い)。区分は `selectedStopReason` が offset の失敗より先に選ぶ理由と同じ
+  - UTF-16LE の encode: 写し 2 か所 (reparse point の `littleEndianBytes`・QUERY_DIRECTORY の search pattern) を `NTLM.utf16le` の呼び出しにした (出す byte は同じ)。
+    decode の奇数の長さの扱い (readlink の `decodePathBuffer`) は変えていない
+  - UNC の分解: DFS の 3 か所 (`dfsShare`・`dfsRelativePath`・`SMBDfsReferralTarget.parse`) は同じ形 (`/` と `\` の両方を区切りにし、空の部分を捨てる) なので `SMBDfsUNCPath` (`SMB2DfsReferral.swift`) に寄せた。
+    error の文は呼び出しごとのまま。TREE_CONNECT の `treeConnectPath` は wire に出す前の厳しい検査 (`\` だけ・空の部分を許さない・ちょうど 4 つ) なので寄せない (`SMBDfsUNCPath` の doc に書いた)。
+    root (`\\host\share`) の組み立て 2 か所は、片方が検査の後の作り直しで形が違うので寄せていない
+  - `SMBProbe.probe` の retry と frame の受信: 寄せない。理由を `SMBProbe` の doc に書いた (session の reader は actor の上で 1 frame ずつ読むので、共有の関数にすると frame ごとに actor をまたぐ。probe の retry には閉じる session も出す警告も無い)
+  - DCE/RPC の fault PDU: `validateResponseFragments` が最初の fragment の fault (call id が合うもの) を先に見て、status つきの error (`DCE/RPC fault status 0x…`) を投げる。
+    直す途中で、`decodeResponseStub` の fault の枝が status を offset 20 から読んでいたことが分かった。C706 §12.6.4.7 では status は offset 24 (alloc_hint 4・p_cont_id 2・cancel_count 1・reserved 1 の後)。両方を `DCERPC.faultError` 1 つにして 24 から読む。
+    テスト `SMBRPCCodecTests.testPipeTransceiveReportsTheStatusOfAFaultPDU` (IOCTL の応答に fault PDU を返し、status と、pipe をそれ以上読まないことを見る)。変異: status の位置を 20 に戻す → 赤、`validateResponseFragments` の fault の枝を外す → 赤 (`invalid DCE/RPC response fragment correlation`)

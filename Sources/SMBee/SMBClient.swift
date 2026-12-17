@@ -9328,7 +9328,7 @@ extension SMBSession {
             }
 
             let hasReadyRetirement = state.window.hasReadyRetirement
-            let terminalPriorityStop = state.window.selectedStopReason().map(Self.isTransferStopTerminalPriority) == true
+            let terminalPriorityStop = state.window.selectedStopReason()?.outranksOffsetFailures == true
             if committedBytesFromBuffer > 0, hasReadyRetirement, !terminalPriorityStop {
                 return .committed(length: committedBytesFromBuffer)
             }
@@ -10260,7 +10260,7 @@ extension SMBSession {
 
     fileprivate func nextReadTransferRetirement(_ handle: SMBReadTransferHandle) -> SMBTransferRetirement? {
         guard let state = readTransfers[handle.identifier] else { return nil }
-        if state.window.selectedStopReason().map(Self.isReadTransferStopTerminalPriority) == true {
+        if state.window.selectedStopReason()?.outranksOffsetFailures == true {
             discardCompletedReadTransferSlots(state)
             return nil
         }
@@ -10417,15 +10417,6 @@ extension SMBSession {
         }
         await removeReadTransfer(state)
         return .finished(error)
-    }
-
-    private static func isReadTransferStopTerminalPriority(_ reason: SMBTransferStopReason) -> Bool {
-        switch reason {
-        case .callerCancelled, .operationDeadline, .sessionFailure:
-            true
-        case .offsetFailure, .readBoundary:
-            false
-        }
     }
 
     private func completeReadTransferRequest(
@@ -10890,7 +10881,7 @@ extension SMBSession {
         _ handle: SMBWriteTransferHandle
     ) -> SMBTransferRetirement? {
         guard let state = writeTransfers[handle.identifier] else { return nil }
-        if state.window.selectedStopReason().map(Self.isTransferStopTerminalPriority) == true {
+        if state.window.selectedStopReason()?.outranksOffsetFailures == true {
             discardCompletedWriteTransferSlots(state)
             return nil
         }
@@ -11113,15 +11104,6 @@ extension SMBSession {
                 .terminalJoin(at: sessionTime.now())
             )
             signalWriteTransfer(state)
-        }
-    }
-
-    private static func isTransferStopTerminalPriority(_ reason: SMBTransferStopReason) -> Bool {
-        switch reason {
-        case .callerCancelled, .operationDeadline, .sessionFailure:
-            true
-        case .offsetFailure, .readBoundary:
-            false
         }
     }
 

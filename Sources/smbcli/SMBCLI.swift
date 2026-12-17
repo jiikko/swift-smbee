@@ -1911,13 +1911,10 @@ private func verifyTransfer(
 
 private func localFileSize(_ url: URL) throws -> UInt64 {
     let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
-    guard let raw = attributes[.size] else {
+    guard let size = smbFileSizeValue(from: attributes) else {
         throw SMBCLIVerificationFailure(path: url.path, reason: "local file size unavailable")
     }
-    if let number = raw as? NSNumber { return number.uint64Value }
-    if let value = raw as? UInt64 { return value }
-    if let value = raw as? Int, value >= 0 { return UInt64(value) }
-    throw SMBCLIVerificationFailure(path: url.path, reason: "local file size unavailable")
+    return size
 }
 
 private final class RecursiveTransferVerifier: @unchecked Sendable {

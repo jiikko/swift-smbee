@@ -29,11 +29,24 @@ public struct SMBDfsReferralTarget: Sendable, Equatable {
 
     /// The reason a `\\server\share` network address is not a usable target, for the error when no target is left.
     static func parse(networkAddress: String) throws -> SMBDfsReferralTarget {
-        let components = SMBPathSeparator.split(networkAddress, kind: .smb, omittingEmptySubsequences: true)
-        guard components.count >= 2, !components[0].isEmpty else {
-            throw SMBCodecError.invalidValue("DFS referral target must be in \\\\server\\share form")
-        }
-        return try SMBDfsReferralTarget(host: components[0], share: components[1])
+        let unc = try SMBDfsUNCPath(networkAddress, form: "DFS referral target must be in \\\\server\\share form")
+        return try SMBDfsReferralTarget(host: unc.server, share: unc.share)
+    }
+}
+
+/// A DFS path or referral address split as `\\server\share[\path]`, accepting `/` and `\` as separators.
+/// TREE_CONNECT checks its own path more strictly (`SMB2TreeConnect.treeConnectPath`): that one goes on the wire.
+struct SMBDfsUNCPath {
+    let server: String
+    let share: String
+    let remainder: [String]
+
+    init(_ path: String, form: @autoclosure () -> String) throws {
+        let components = SMBPathSeparator.split(path, kind: .smb, omittingEmptySubsequences: true)
+        guard components.count >= 2 else { throw SMBCodecError.invalidValue(form()) }
+        server = components[0]
+        share = components[1]
+        remainder = Array(components.dropFirst(2))
     }
 }
 

@@ -34,7 +34,7 @@ enum SMBDownloadTestSeams {
 
 /// Extracts the `.size` file attribute as `UInt64`. On Darwin the value bridges to `NSNumber`, but on
 /// Linux swift-corelibs-foundation it is a plain `Int`, so `as? NSNumber` alone fails there. Handle both.
-func smbFileSizeValue(from attributes: [FileAttributeKey: Any]) -> UInt64? {
+package func smbFileSizeValue(from attributes: [FileAttributeKey: Any]) -> UInt64? {
     guard let raw = attributes[.size] else { return nil }
     if let number = raw as? NSNumber { return number.uint64Value }
     if let value = raw as? UInt64 { return value }

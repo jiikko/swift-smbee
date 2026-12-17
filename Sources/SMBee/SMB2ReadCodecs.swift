@@ -1191,8 +1191,8 @@ enum SMB2ReparsePoint {
         printName: String,
         relative: Bool
     ) throws -> [UInt8] {
-        let substitute = Array(substituteName.utf16).flatMap(littleEndianBytes)
-        let printable = Array(printName.utf16).flatMap(littleEndianBytes)
+        let substitute = NTLM.utf16le(substituteName)
+        let printable = NTLM.utf16le(printName)
         var data = SMBByteWriter()
         data.writeUInt16LE(0)
         try data.writeUInt16LE(count: substitute.count, of: "reparse substitute name")
@@ -1208,10 +1208,6 @@ enum SMB2ReparsePoint {
         buffer.writeUInt16LE(0)
         buffer.writeBytes(data.bytes)
         return buffer.bytes
-    }
-
-    private static func littleEndianBytes(_ codeUnit: UInt16) -> [UInt8] {
-        [UInt8(truncatingIfNeeded: codeUnit), UInt8(truncatingIfNeeded: codeUnit >> 8)]
     }
 
     static func decode(_ bytes: [UInt8]) throws -> SMBReparsePoint {
@@ -1638,7 +1634,7 @@ enum SMB2QueryDirectory {
         guard !searchPattern.isEmpty else {
             throw SMBCodecError.invalidValue("QUERY_DIRECTORY search pattern must not be empty")
         }
-        let patternBytes = searchPattern.utf16.flatMap { [UInt8($0 & 0xff), UInt8($0 >> 8)] }
+        let patternBytes = NTLM.utf16le(searchPattern)
         let creditCharge = SMB2Credit.charge(forPayloadLength: UInt64(outputBufferLength))
         let header = try SMB2Header(
             creditCharge: creditCharge,

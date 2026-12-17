@@ -17,7 +17,7 @@ resource_performance_install_time() {
     return 0
   fi
   # run-resource-performance measures in the image from bin/ci/resource-performance-image, which already has time
-  # (issue 0287). This stays for an image without it, such as a caller that passes the plain Swift image.
+  # (issue 287). This stays for an image without it, such as a caller that passes the plain Swift image.
   apt-get update -qq
   apt-get install -y -qq time >/dev/null
 }

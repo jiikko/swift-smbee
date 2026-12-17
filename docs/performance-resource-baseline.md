@@ -103,7 +103,7 @@ max RSSはprocess lifetime high-waterとして区別する。いずれもObserve
 
 process の値は`/usr/bin/time -v`で採る。swift のimageにtimeは入っていないので、`bin/ci/resource-performance-image`が
 jobの中で1回だけtimeを入れたimageを作り（`docker run`+`docker commit`。tagはbaseのimageの名前から決める）、
-両側の40回の計測はそのimageで走る（issue 0287。以前は計測ごとに`apt-get`で入れて約5秒かかっていた）。
+両側の40回の計測はそのimageで走る（issue 287。以前は計測ごとに`apt-get`で入れて約5秒かかっていた）。
 
 ## Guardrail decision
 
@@ -213,7 +213,7 @@ paired runのreferenceは別のworktreeでbuildするため、prefix restoreし�
 写した`.build`の上の差分buildも、checkoutで全sourceのtimestampが変わるため自packageを全部compileし直していた
 （2026-12-17のrunで140〜322秒。currentと同じ）。記録はcommitとbuildのscript（`resource-performance-container`・
 `run-resource-performance`・`prewarm-swiftpm-artifacts`・`resource-performance-image`）のhashの組で、両方が一致したときだけreferenceのpair 1も
-`--skip-build`にする（issue 0287。`bin/ci/performance-build-marker`）。scriptが変わったcommitでは、両側を同じbuildの設定で
+`--skip-build`にする（issue 287。`bin/ci/performance-build-marker`）。scriptが変わったcommitでは、両側を同じbuildの設定で
 測るために写した上で差分buildする。写していないときは通常buildする。
 pair 1のprocessの値（`/usr/bin/time -v`のelapsed・max_rss）はbuildを含む側と含まない側で違うが、gateは
 `type == "summary"`の行だけを読む。

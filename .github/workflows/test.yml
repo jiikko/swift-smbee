@@ -128,7 +128,7 @@ jobs:
           done
 
       # The strict lint was its own macOS job: 1 minute of work that waited 4-5 minutes, up to 20 on a busy day, for a
-      # runner of its own (issue 0287). It runs here even when the build or the tests fail, so a push still learns both.
+      # runner of its own (issue 287). It runs here even when the build or the tests fail, so a push still learns both.
       - name: Verify SwiftLint has no warnings and every E2E class has a runner
         if: ${{ !cancelled() && steps.resolve.outcome == 'success' }}
         timeout-minutes: 10

@@ -21,7 +21,7 @@ usage() {
 
 # The scripts that decide how the measured binary is built: the swift test arguments, the container's environment
 # and the image it runs in. Both sides of a pair mount them from the current checkout (run-resource-performance), so a
-# commit that changes them must rebuild the reference instead of measuring a binary built the old way (issue 0287).
+# commit that changes them must rebuild the reference instead of measuring a binary built the old way (issue 287).
 # The restore-key prefix of the cache already covers .swift-version, the image digest and Package.resolved.
 # cksum prints one line per file (checksum, size, name), so moving bytes between files changes the hash too.
 build_inputs() {

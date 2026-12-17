@@ -1500,7 +1500,7 @@ test_run_resource_performance_log_path() {
 }
 
 # The measurement image is made once (docker run + commit) when missing, and reused when present, so the 40 paired
-# runs do not each install time with apt-get (issue 0287).
+# runs do not each install time with apt-get (issue 287).
 test_resource_performance_image() {
   local scenario_dir tag docker_log out
   scenario_dir="$(new_scenario_dir)"
@@ -1527,7 +1527,7 @@ test_resource_performance_image() {
 }
 
 # The reference's pair 1 skips its build only when the cached .build is that commit built by the same build scripts
-# (issue 0287). A different commit is not copied; different scripts are copied but rebuilt.
+# (issue 287). A different commit is not copied; different scripts are copied but rebuilt.
 test_performance_build_marker() {
   local scenario_dir repo reference env_file out
   scenario_dir="$(new_scenario_dir)"

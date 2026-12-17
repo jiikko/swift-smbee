@@ -83,7 +83,7 @@ jobs:
           # The restored .build is usually the previous run's current build, which is this reference commit
           # (issue 234). bin/ci/performance-build-marker copies it into the reference worktree before the current
           # build changes .build, and lets pair 1 skip the reference build only when the build scripts also match
-          # (issue 0287): an incremental build on the copy still recompiled SMBee and SMBeeTests in full (140-322 s),
+          # (issue 287): an incremental build on the copy still recompiled SMBee and SMBeeTests in full (140-322 s),
           # because the fresh checkout gives every source a new timestamp.
           bin/ci/performance-build-marker seed "${GITHUB_WORKSPACE}" "${reference_dir}" "${previous_sha}"
       - name: Alternating paired Release resource metrics

@@ -38,7 +38,7 @@ if docker image inspect "${tag}" >/dev/null 2>&1; then
   exit 0
 fi
 
-# Every one of the 40 paired measurements used to run apt-get in a fresh container, about 5 s each (issue 0287).
+# Every one of the 40 paired measurements used to run apt-get in a fresh container, about 5 s each (issue 287).
 # The image is made once per job instead; both sides of a pair run in it, so the comparison stays like for like.
 builder="smbee-resource-performance-build-$$"
 if ! docker run --name "${builder}" "${base}" \

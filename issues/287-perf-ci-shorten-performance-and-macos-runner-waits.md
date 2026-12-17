@@ -133,6 +133,13 @@ runner を得られず 1 時間 12〜18 分後に取り消された (「not acqu
 - [x] push の後の CI で、`resource-performance` の step の所要と内訳を前と比べる
 - [x] 同じ run で、gate の結果と、前の master の pair 1 に build が無いことを確かめる
 
+## 2 回目 (2026-12-18、先頭 475cc10、Performance run 50182716319・job 154761161319)
+
+- 今回も `prebuilt=true` で、build は今の commit の 1 回だけだった。ただし job は **19.4 分**で、1 回目の 13.8 分より長い
+- 長くなった分は runner の速さの差と読む: 今の commit の build 327 秒 (1 回目 184 秒)、テストの中央値 14.9 秒 (同 11.6 秒)、pair の間隔 38.1 秒 (同 28.6 秒)、
+  起動の費用 4.1 秒 / 回 (同 2.7 秒)。build もテストも同じ割合で遅いので、この変更の後退ではない。2 回の run だけなので、job の所要は 14〜20 分の幅で見る
+- analyzer (同じ verify の Test run 50182716119): job 20.7 分、組ごとに 365・526・456・593・546・501 秒
+
 ## 番号の桁 (2026-12-17)
 
 - 採番の道具が 4 桁の `0287` を出し、repo の検査 `bin/ci/test-issue-conventions` (3 桁だけを通す。`issues/README.md` も 3 桁) が Issues の workflow で落ちた。

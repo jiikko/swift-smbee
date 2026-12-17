@@ -787,14 +787,7 @@ final class SMBTransferWindow {
             return selected.reason
         }
 
-        let offsetCandidates = stopCandidates.filter {
-            switch $0.reason {
-            case .offsetFailure, .readBoundary:
-                true
-            case .callerCancelled, .operationDeadline, .sessionFailure:
-                false
-            }
-        }
+        let offsetCandidates = stopCandidates.filter { !$0.reason.outranksOffsetFailures }
         return offsetCandidates.min { left, right in
             let leftOffset = Self.offset(of: left.reason)
             let rightOffset = Self.offset(of: right.reason)
@@ -1003,14 +996,7 @@ final class SMBTransferWindow {
     }
 
     private var hasHigherPriorityStopThanReadBoundary: Bool {
-        stopCandidates.contains { candidate in
-            switch candidate.reason {
-            case .callerCancelled, .operationDeadline, .sessionFailure:
-                true
-            case .offsetFailure, .readBoundary:
-                false
-            }
-        }
+        stopCandidates.contains { $0.reason.outranksOffsetFailures }
     }
 
     private func recordWireDrainedIfReady(at time: ContinuousClock.Instant) {

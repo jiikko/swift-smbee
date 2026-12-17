@@ -109,3 +109,4 @@
   - DCE/RPC の fault PDU: `validateResponseFragments` が最初の fragment の fault (call id が合うもの) を先に見て、status つきの error (`DCE/RPC fault status 0x…`) を投げる。
     直す途中で、`decodeResponseStub` の fault の枝が status を offset 20 から読んでいたことが分かった。C706 §12.6.4.7 では status は offset 24 (alloc_hint 4・p_cont_id 2・cancel_count 1・reserved 1 の後)。両方を `DCERPC.faultError` 1 つにして 24 から読む。
     テスト `SMBRPCCodecTests.testPipeTransceiveReportsTheStatusOfAFaultPDU` (IOCTL の応答に fault PDU を返し、status と、pipe をそれ以上読まないことを見る)。変異: status の位置を 20 に戻す → 赤、`validateResponseFragments` の fault の枝を外す → 赤 (`invalid DCE/RPC response fragment correlation`)
+  - 停止の優先度の続き (domain-review-on-session で見つけた写し): `SMBTransferWindow.selectedStopReason` の offset の候補と `hasHigherPriorityStopThanReadBoundary` が同じ分類を switch で書いていたので、`outranksOffsetFailures` を使う形にした (挙動は変えない。転送のテスト 171 本・0 failures)

@@ -3636,9 +3636,7 @@ actor SMBSession {
             }
             requestIdentity = identity
         }
-        let treeOperation = responseLabel.hasSuffix(" response")
-            ? String(responseLabel.dropLast(" response".count))
-            : responseLabel
+        let treeOperation = Self.treeOperationName(responseLabel: responseLabel)
         let requestTreeIdentity = treeIdentityForRequest(
             treeId: requestHeader.treeId,
             command: requestHeader.command
@@ -3898,7 +3896,11 @@ actor SMBSession {
                 try validateTreeAdmission(
                     treeId: header.treeId,
                     command: header.command,
-                    operation: responseLabel,
+                    operation: admissionOperationName(
+                        isTransfer: target.isTransfer,
+                        command: header.command,
+                        responseLabel: responseLabel
+                    ),
                     owner: identity,
                     cleanupTreeIdentity: cleanupTreeIdentity
                 )
@@ -4005,9 +4007,11 @@ actor SMBSession {
             } else if let tree = activeRecordForError?.treeIdentity,
                       activeRecordForError?.cleanupTreeIdentity == nil,
                       case .some = retirementLedger.treeLifecycle[tree] {
-                let operation = responseLabel.hasSuffix(" response")
-                    ? String(responseLabel.dropLast(" response".count))
-                    : responseLabel
+                let operation = admissionOperationName(
+                    isTransfer: target.isTransfer,
+                    command: header.command,
+                    responseLabel: responseLabel
+                )
                 propagatedError = SMBError.treeUnavailable(treeId: tree.treeId, operation: operation)
             } else {
                 propagatedError = error
@@ -4104,6 +4108,19 @@ actor SMBSession {
         guard let error = underlyingError as? SMBError else { return false }
         if case .treeUnavailable = error { return true }
         return false
+    }
+
+    /// The `operation` of a ``SMBError/treeUnavailable(treeId:operation:)`` for a request whose log label is `responseLabel`
+    /// ("CREATE response" gives "CREATE"). Every place that refuses an ordinary request for its tree names it this way, so the
+    /// same refused request reads the same wherever it was stopped (issue 288).
+    static func treeOperationName(responseLabel: String) -> String {
+        responseLabel.hasSuffix(" response") ? String(responseLabel.dropLast(" response".count)) : responseLabel
+    }
+
+    /// The `operation` a tree admission check reports: a transfer is named by its command, as every other refusal of a
+    /// transfer names it, and an ordinary request by its log label.
+    private func admissionOperationName(isTransfer: Bool, command: UInt16, responseLabel: String) -> String {
+        isTransfer ? transferOperationName(for: command) : Self.treeOperationName(responseLabel: responseLabel)
     }
 
     private func transferOperationName(for command: UInt16) -> String {
@@ -4412,9 +4429,11 @@ actor SMBSession {
                 } else {
                     isTransferAdmission = false
                 }
-                let admissionOperation = isTransferAdmission
-                    ? transferOperationName(for: activeRecord.command)
-                    : item.responseLabel
+                let admissionOperation = admissionOperationName(
+                    isTransfer: isTransferAdmission,
+                    command: activeRecord.command,
+                    responseLabel: item.responseLabel
+                )
                 try validateTreeAdmission(
                     treeId: item.treeId,
                     command: item.command,

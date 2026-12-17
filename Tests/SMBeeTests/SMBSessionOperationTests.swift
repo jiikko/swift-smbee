@@ -233,7 +233,7 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
         do {
             _ = try await smbIssue102AwaitWithTimeout("the stat returns") { try await stat.value }
             XCTFail("a CREATE accepted for one tree went out after its TreeId named a later tree")
-        } catch SMBError.treeUnavailable(treeId: treeId, operation: "CREATE response") {
+        } catch SMBError.treeUnavailable(treeId: treeId, operation: "CREATE") {
         }
         XCTAssertEqual(reassignments.value, 1)
         XCTAssertFalse(transport.sentCommands.contains(SMB2Commands.create))

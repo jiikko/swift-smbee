@@ -73,3 +73,15 @@
   - 敵対的レビューは省いた: 文だけの変更で、判定・状態遷移・wire は変わらない。
 - 残る限界: `debugDescription` は双方向の制御文字 (U+202E) を逃がさない (smbcli は出力の時点で逃がす。167)。
 - [ ] 3 (`SMBCodecError.truncated` に文脈を足す) と 5 (`operation` の語彙) は未着手。どちらも公開の case か語彙の方針を決めてからにする (対応方針の節)。
+
+## 決定と対応 (2026-12-18。ユーザー指示で fable に判断を聞いて決めた)
+
+- 項目 5 (`operation` の語彙): 2 層の規約にした。status を写した case は wire の名前 (`CREATE`・`SET_INFO rename`・RPC は `LsarLookupSids`)、
+  `connectionLost` / `treeUnavailable` は公開の呼び出しの名前を大文字の snake で書く。`SMBError` の DocC に書き、外れた値を 3 つ直した:
+  `SMBClientSession` の withTree の断り `"withTree"` → `"WITH_TREE"`・one-shot の `copyDirectory` の `"COPY"` → `"COPY_DIRECTORY"`・
+  resume の uploadDirectory の衝突 `"resume upload size check"` → `"UPLOAD"`。文字列の照合は api-stability が求めないので Breaking changes の行は足さない。
+  commit「fix: 利用者に届く error の operation を公開の呼び出しの名前に揃える (issue 302)」。
+- 項目 3 (`truncated` の文脈): 見送る。投げる箇所が 77、テストの参照が 35 あり、case に値を足すと `catch SMBCodecError.truncated` と比較が全部壊れる。
+  上の層で `SMBError` に包むと `SMBFailureKind` が変わる。壊れた応答でしか出ず、どの応答かは wire の診断で追える。
+  理由は `SMBCodecError.truncated` の直近のコメントに残した。再提起の条件: 実サーバで `truncated` が出た報告か、1.0 の前の error の見直し。
+  そのときは新しい case `truncatedResponse(operation:)` を足す形にする。

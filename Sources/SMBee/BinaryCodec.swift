@@ -3,6 +3,10 @@
 /// Public APIs use `invalidValue` for invalid arguments and inconsistent local or
 /// remote data, and `truncated` when a received protocol message ends unexpectedly.
 public enum SMBCodecError: Error, Equatable, Sendable {
+    // Carries no operation (issue 302 item 3): a value here would break every `catch SMBCodecError.truncated` and the
+    // comparisons of the 77 throw sites, and wrapping it in `SMBError` higher up changes its `SMBFailureKind`. It is
+    // thrown only for a malformed response, which the wire diagnostics name. Reconsider on a report of `truncated` from a
+    // real server or at the error review before 1.0, by adding a new case such as `truncatedResponse(operation:)`.
     case truncated
     case invalidValue(String)
 }

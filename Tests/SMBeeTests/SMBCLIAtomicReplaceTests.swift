@@ -492,6 +492,39 @@ final class SMBCLIAtomicReplaceTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(names, ["dir\\b.txt"])
     }
 
+    /// Drive the parsed recursive command, not just a reader. A lost readback transport must not re-run the upload or
+    /// repeat checks that already passed. Later files use the replacement connection before it is closed (issue 283).
+    func testRecursivePutReusesTheReplacementReadbackSessionWithoutRepeatingEarlierWork() async throws {
+        try requireURLCredential()
+        let local = try makeLocalDirectory()
+        defer { try? FileManager.default.removeItem(at: local) }
+        for name in ["a.txt", "b.txt", "c.txt"] {
+            try Data("hello".utf8).write(to: local.appendingPathComponent(name))
+        }
+
+        let create = SMB2Commands.create
+        let close = SMB2Commands.close
+        let upload = [create, SMB2Commands.write, SMB2Commands.flush, close]
+        let stat = [Self.createFiveBytes, close]
+        let transfer = try scriptedTransport([create, close] + upload + upload + upload)
+        let firstReadback = try scriptedTransport(stat, teardown: false)
+        let replacementReadback = try scriptedTransport(stat + stat)
+        let factory = TransportFactorySequence([transfer, firstReadback, replacementReadback]) {
+            SMBValidateNegotiateScriptTransport(inbound: [])
+        }
+        SMBTransportTestOverride.factory = factory.make
+        defer { SMBTransportTestOverride.factory = nil }
+
+        try await Put.parse([local.path, share + "/dir", "-r", "--verify", "size"]).run()
+        XCTAssertEqual(factory.makeCount, 3, "one upload, one readback, one replacement")
+        XCTAssertEqual(try commands(transfer), [create, close] + upload + upload + upload)
+        XCTAssertEqual(try commands(replacementReadback), [create, close, create, close])
+        let requests = try unframed(replacementReadback.outbound)
+        let paths = try requests.filter { try SMB2Header.decode($0).command == create }.map(createRequestName)
+        XCTAssertEqual(paths, ["dir\\b.txt", "dir\\c.txt"], "retry b, then verify c on that connection")
+        XCTAssertEqual(try requests.suffix(2).map { try SMB2Header.decode($0).command }, [SMB2Commands.treeDisconnect, SMB2Commands.logoff])
+    }
+
     // MARK: - Helpers
 
     /// Script entries for a CREATE the server refuses.

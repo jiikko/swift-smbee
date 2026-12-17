@@ -1,7 +1,7 @@
 # 147 chore: polymorphism 監査 (2026-12-05) の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [121](pending/121-refactor-smbsession-state-collaborators.md), [130](done/130-design-cli-only-types-in-library-public-api.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [136](136-chore-responsibility-audit-low-findings-and-rejections.md), [131](done/131-chore-design-audit-low-findings-and-rejections.md)
+関連: [121](../pending/121-refactor-smbsession-state-collaborators.md), [130](130-design-cli-only-types-in-library-public-api.md), [139](139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](../146-chore-duplication-audit-low-findings-and-rejections.md), [136](../136-chore-responsibility-audit-low-findings-and-rejections.md), [131](131-chore-design-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -72,10 +72,10 @@ D2 (届かない arm) と D3 (種別の表の書き漏れ) の発見は 0 件だ
 ## 記録の監査から移したもの (2026-12-10)
 
 資格情報の種別 (D1) を触るときに一緒に扱う:
-- [163](done/163-chore-entry-parity-audit-low-findings-and-rejections.md): password の読み方が入口で違う。stdin は前後の CR / LF を落とし、env は落とさない。TTY の `getpass` は長い入力を切り詰めうる (macOS で未実測)。
+- [163](163-chore-entry-parity-audit-low-findings-and-rejections.md): password の読み方が入口で違う。stdin は前後の CR / LF を落とし、env は落とさない。TTY の `getpass` は長い入力を切り詰めうる (macOS で未実測)。
   正規化を 1 つの関数にする。`getpass` を自前の termios に替える案は、シグナルで抜けたときに echo を戻す後始末が要るので、`readpassphrase(3)` と比べてから
-- [163](done/163-chore-entry-parity-audit-low-findings-and-rejections.md): 空の username を anonymous に読み替える判断が CLI の `makeCredential` にしか無い。実サーバが空の username をどう扱うかは未確認
-- [169](done/169-chore-security-audit-low-findings-and-rejections.md) の記録 2: `--nt-hash` の値と URL の中の password が argv に載り、`ps` や shell の履歴から読める (`AuthOptions` / `makeCredential`、`SMBURLParser`)。
+- [163](163-chore-entry-parity-audit-low-findings-and-rejections.md): 空の username を anonymous に読み替える判断が CLI の `makeCredential` にしか無い。実サーバが空の username をどう扱うかは未確認
+- [169](169-chore-security-audit-low-findings-and-rejections.md) の記録 2: `--nt-hash` の値と URL の中の password が argv に載り、`ps` や shell の履歴から読める (`AuthOptions` / `makeCredential`、`SMBURLParser`)。
   `--nt-hash` の help と README に書き、`SMB_NT_HASH` か stdin を勧める。`--nt-hash-stdin` を足すか・URL の password を受けたときに stderr へ警告を出すかは判断が要る。
   URL の password を断る変更は done/161 の方向とぶつかるので採らない
 

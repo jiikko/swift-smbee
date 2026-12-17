@@ -1,7 +1,7 @@
 # 151 chore: leaky-abstraction 監査 (2026-12-05) の low の発見と、外した候補の記録
 
 起票日: 2026-12-05
-関連: [148](done/148-bug-nwconnection-transport-errors-bypass-connection-loss-classification.md), [149](done/149-bug-linux-replace-item-backup-name-is-fixed-literal.md), [150](waiting/150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md), [127](done/127-refactor-default-transport-factory-copied-28-places.md), [136](136-chore-responsibility-audit-low-findings-and-rejections.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [147](147-chore-polymorphism-audit-findings-and-rejections.md)
+関連: [148](done/148-bug-nwconnection-transport-errors-bypass-connection-loss-classification.md), [149](done/149-bug-linux-replace-item-backup-name-is-fixed-literal.md), [150](waiting/150-bug-dfs-fallback-treats-any-unmapped-status-as-non-dfs.md), [127](done/127-refactor-default-transport-factory-copied-28-places.md), [136](136-chore-responsibility-audit-low-findings-and-rejections.md), [139](done/139-bug-connection-loss-classified-three-ways-exit-code-differs-by-entry.md), [146](146-chore-duplication-audit-low-findings-and-rejections.md), [147](done/147-chore-polymorphism-audit-findings-and-rejections.md)
 
 ## 概要
 
@@ -71,3 +71,4 @@ L4 (capability の嘘)・L7 (投機的な抽象) の発見は 0 件。L1 (依存
 - 2026-12-12 (codex のレビュー。luna-max・read-only・155 と 151 を 1 本): この issue の分は指摘 P2 1 件 (`InMemoryTransport` の条件。上で直した)。ほかは反証できなかった
   - 要確認のまま: `pipeTransceive` の「3 つ目の RPC」は、高位のメソッド (`listShares`・`lookupSIDs` の 2 つ) で数える。呼び出しの数 (4) では数えない。`patchMessageId` は前からある経路で、条件の「header を組み直す経路を足す」はまだ来ていない。
     `makeTransport` は共有の `TransportRequirements.md` に要件があり、`SMBClient.connect` の引数の doc には無い。引数の doc に足す条件は、上の記録の項で「公開の入口の doc を次に直すとき」に改めた (127 は done。36facaf は `TransportRequirements.md` を直しただけ)
+- 2026-12-17: 147 は done になった (残りの着手する条件は各コードの直近のコメントへ、資格情報の件は 063 へ移した)

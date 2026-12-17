@@ -47,5 +47,10 @@
   - G6B-07: `SMBClientSession.download` と one-shot の `SMBClient.download` の doc に親のディレクトリの差を書いた
   - G6B-03 の doc: `SMBProbe.probe` に、上限が無いことと `SMBOperationDeadline.run` での付け方を書いた
   - 確かめたこと: macOS の swift build rc=0、make lint rc=0。DocC の build の検査は repo に無いので、symbol の link は宣言と手で突き合わせた
-- [ ] 残り (公開の API の判断): G6C-09 の `SMB2Header` を internal にするか保証外の一覧に載せるか、G6D-06 の名前 (`fileId`・`fileSize`/`size`) を変えるか。
+- [x] 残り (公開の API の判断): 下の「決定」の節。`SMB2Header` の型の doc に、1.0 まで仮の低水準の API であることを書いた。
   どちらも 306 (公開 API の揃え) と一緒に 1.0 の前に決める
+
+## 決定 (2026-12-18。ユーザー指示で fable に判断を聞いて決めた)
+
+- `SMB2Header` は公開のまま残し、「Not currently guaranteed」にも足さない。api-stability の 0.1 source contract が既に「raw SMB headers remain provisional low-level APIs until 1.0」と書いている。internal にするかは、ほかの wire codec と一緒に 1.0 で決める。
+- `fileId` と `fileSize` / `size` は改名しない。改名には Deprecated names の手続き (deprecated の別名を 1.0 まで残す) が要り、doc に違いを書いたので、誤用の報告が来るまで据え置く。覆すなら deprecated の別名つきの改名にする。

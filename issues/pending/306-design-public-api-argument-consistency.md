@@ -51,3 +51,8 @@
 - 調べて足さなかったもの: provider の overload のうち deadline の無い形 (`read(…credentialProvider:makeTransport:)` など) に `onProgress` が無いのは G6B-06 と同じ形だが、
   deadline の形を使えば足りるので、ここでは足していない。並びの見直しと一緒に決める。
 - [ ] 並びの変更 (G6B-05・G6B-12・lookupSIDs の順) は 1.0 の前にまとめる
+
+## 決定 (2026-12-18。ユーザー指示で fable に判断を聞いて決めた)
+
+- 引数の並びは今は変えない。1.0 の直前の breaking の束で、新しい並びを足し、古い並びを deprecated の転送として残して 1.0 で消す (063 のユーザー決定「1.0 の直前まで保留」と同じ扱い。0.1 source contract の best-effort source compatibility と Deprecated names の方針に合わせ、clean break は採らない)。
+- 並びの規約はファサードの形: `host, port, credential, share, path, …, timeout, operationTimeout, onProgress`、末尾に `makeTransport`。前倒しの条件は、並びの違いで誤用した報告。

@@ -1,3 +1,5 @@
+/// The 64-byte SMB2 message header (MS-SMB2 2.2.1). A provisional low-level API until 1.0, as the other raw wire
+/// codecs are (docs/api-stability.md, "0.1 source contract"): pin an exact revision if you use it.
 public struct SMB2Header: Equatable, Sendable {
     public static let encodedSize = 64
 

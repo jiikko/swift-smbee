@@ -1144,10 +1144,12 @@ public actor SMBClientSession {
     /// Upload bytes supplied asynchronously. The supplier receives the current credit-aware
     /// maximum chunk size for each request. Returning an empty chunk completes the byte stream.
     /// Progress is emitted after the supplier returns a non-empty chunk and before its WRITE is sent.
+    /// A stream that supplies a byte count other than `totalBytes` throws ``SMBCodecError/invalidValue(_:)`` after its
+    /// WRITEs, and the upload is abandoned like any other failure: a destination it created is deleted, an existing one
+    /// stays as far as it was written unless `atomicReplace` was used.
     /// - Parameter nextChunk: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
     /// - Parameter atomicReplace: Write to a temporary file beside `path` and rename it over `path` once complete, so a
-    ///   failure leaves `path` as it was. A stream that supplies a byte count other than `totalBytes` throws
-    ///   ``SMBCodecError/invalidValue(_:)`` instead of being renamed. See ``SMBee`` ("Existing destinations").
+    ///   failure leaves `path` as it was. See ``SMBee`` ("Existing destinations").
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
     public func upload(
         path: String,
@@ -1169,16 +1171,11 @@ public actor SMBClientSession {
         } else {
             progressDelivery = .transferEmitter(progress)
         }
-        let supplied = atomicReplace ? SMBSuppliedByteCount() : nil
-        let countedNextChunk: @Sendable (Int) async throws -> [UInt8]
-        if let supplied {
-            countedNextChunk = { maximumLength in
-                let chunk = try await nextChunk(maximumLength)
-                supplied.add(chunk.count)
-                return chunk
-            }
-        } else {
-            countedNextChunk = nextChunk
+        let supplied = SMBSuppliedByteCount()
+        let countedNextChunk: @Sendable (Int) async throws -> [UInt8] = { maximumLength in
+            let chunk = try await nextChunk(maximumLength)
+            supplied.add(chunk.count)
+            return chunk
         }
         do {
             try await session.write(
@@ -1189,7 +1186,7 @@ public actor SMBClientSession {
                 progressDelivery: progressDelivery
             )
             await progress.finish()
-            if let supplied, supplied.value != totalBytes {
+            if supplied.value != totalBytes {
                 throw SMBCodecError.invalidValue("upload stream supplied \(supplied.value) of \(totalBytes) bytes")
             }
             try await session.flush(treeId: treeId, fileId: fileId)

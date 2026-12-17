@@ -39,3 +39,17 @@
 
 - 192 (done): atomic の照合を足した
 - 288: この発見を出した監査の記録
+
+## 決定
+
+方針 1 (atomic でなくても照合し、食い違えば投げる) を採った。ユーザー許可 (2026-12-06) により、起票時の opus の反証レビューの上で推奨を採った。
+
+## 進捗
+
+- [x] commit「fix: atomic でないストリームの upload も、供給された byte 数を totalBytes と照合する (issue 296)」
+  - `SMBClientSession.upload(…totalBytes:nextChunk:…)` が `atomicReplace` に関わらず `SMBSuppliedByteCount` で数え、WRITE の後に食い違えば
+    `SMBCodecError.invalidValue("upload stream supplied N of M bytes")` を投げる。catch の `abandonUpload` が走るので、作った宛先は消え、既にあった宛先は書いたところまで残る
+  - doc comment・`SMBSuppliedByteCount` の doc・`docs/api-stability.md` (Cancellation の節の後) に 2 通りの結果を書いた
+  - テスト: `SMBUploadTargetTests` の `testStreamingUploadThatEndsEarlyFailsAndDeletesTheDestinationItCreated` (少ない側。作った宛先を消す命令列まで見る) と
+    `testStreamingUploadThatSuppliesMoreThanTotalBytesFails` (多い側)。変異で red: 照合を `atomicReplace` のときだけに戻す (2 本とも FLUSH へ進み落ちる)
+  - E2E の呼び出し (`SMBeeE2ETests` の `failingChunks`) は supplier が投げる形だけで、照合に届かない

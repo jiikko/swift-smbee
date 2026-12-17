@@ -18,8 +18,8 @@ struct SMBUploadTarget: Sendable {
     }
 }
 
-/// The bytes an atomic streaming upload's supplier returned. A stream that ends before `totalBytes` is not renamed over the
-/// destination it was meant to replace (the file-backed upload refuses a short source the same way).
+/// The bytes a streaming upload's supplier returned. A stream that supplies a count other than `totalBytes` fails instead of
+/// completing (the file-backed upload refuses a source whose size changed the same way).
 final class SMBSuppliedByteCount: @unchecked Sendable {
     private let lock = NSLock()
     private var total: UInt64 = 0

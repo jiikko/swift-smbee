@@ -312,6 +312,48 @@ final class SMBUploadTargetTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(cleanupLog, [])
     }
 
+    func testStreamingUploadThatEndsEarlyFailsAndDeletesTheDestinationItCreated() async throws {
+        let (transport, clientSession) = try makeClientSession([
+            try smb2CreateResponse(fileId: destinationId, messageId: 0, treeId: treeId, createAction: 2),
+            try smb2WriteResponse(count: 1, messageId: 1, treeId: treeId)
+        ] + (try createdCleanup(from: 2, reopenedIndex: 0x1234)) + [
+            try ok(SMB2Commands.setInfo, 5),
+            try ok(SMB2Commands.close, 6),
+            try ok(SMB2Commands.close, 7)
+        ])
+        let supplier = AsyncChunkSupplierRecorder(chunks: [[0x41], []])
+
+        do {
+            try await clientSession.upload(path: "file.bin", totalBytes: 5, nextChunk: { supplier.nextChunk(maxLength: $0) })
+            XCTFail("expected a stream that supplies fewer bytes than totalBytes to fail")
+        } catch SMBCodecError.invalidValue(let message) {
+            XCTAssertEqual(message, "upload stream supplied 1 of 5 bytes")
+        }
+
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(requestCommands(requests), createdDeletedCommands, "no FLUSH; the destination it created is deleted")
+        XCTAssertEqual(requests[5][67], 13, "FileDispositionInformation")
+    }
+
+    func testStreamingUploadThatSuppliesMoreThanTotalBytesFails() async throws {
+        let (_, clientSession) = try makeClientSession([
+            try smb2CreateResponse(fileId: destinationId, messageId: 0, treeId: treeId, createAction: 2),
+            try smb2WriteResponse(count: 2, messageId: 1, treeId: treeId)
+        ] + (try createdCleanup(from: 2, reopenedIndex: 0x1234)) + [
+            try ok(SMB2Commands.setInfo, 5),
+            try ok(SMB2Commands.close, 6),
+            try ok(SMB2Commands.close, 7)
+        ])
+        let supplier = AsyncChunkSupplierRecorder(chunks: [[0x41, 0x42], []])
+
+        do {
+            try await clientSession.upload(path: "file.bin", totalBytes: 1, nextChunk: { supplier.nextChunk(maxLength: $0) })
+            XCTFail("expected a stream that supplies more bytes than totalBytes to fail")
+        } catch SMBCodecError.invalidValue(let message) {
+            XCTAssertEqual(message, "upload stream supplied 2 of 1 bytes")
+        }
+    }
+
     func testAtomicStreamingUploadThatEndsEarlyIsNotRenamedOverTheDestination() async throws {
         let (transport, clientSession) = try makeClientSession([
             try smb2CreateResponse(fileId: destinationId, messageId: 0, treeId: treeId, createAction: 2),

@@ -575,13 +575,14 @@ public actor SMBClientSession {
         let setupID = UUID()
         let setupSession = liveSession
         treeSetupSessions[setupID] = setupSession
-        let childTreeId: UInt32
+        let connected: SMBConnectedTree
         do {
-            childTreeId = try await setupSession.treeConnect(share: share)
+            connected = try await setupSession.connectTree(share: share)
         } catch {
             finishTreeSetup(setupID)
             throw error
         }
+        let childTreeId = connected.treeId
         guard !(isClosed && closeSetupDeadlineExpired) else {
             finishTreeSetup(setupID)
             throw SMBError.connectionLost(operation: "SESSION")
@@ -614,6 +615,13 @@ public actor SMBClientSession {
         // anyway (issue 253).
         guard !isClosed else {
             throw SMBError.connectionLost(operation: "SESSION")
+        }
+        // The server connected the tree that the client refuses; disconnect it so it does not stay connected for as long
+        // as this session does (issue 297).
+        if let refusal = connected.refusal {
+            let cleanup = await closeChild()
+            await setupSession.warnTreeCleanupFailure(cleanup, treeId: childTreeId)
+            throw refusal
         }
         guard let parentLease = await setupSession.acquireOperationLease(owner: facadeOwner, tree: nil) else {
             let cleanup = await closeChild()

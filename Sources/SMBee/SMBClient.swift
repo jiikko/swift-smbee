@@ -187,6 +187,12 @@ private struct SMBTransferCreditPreparation: Sendable {
     let cancellationToken: SMBTreeCreditCancellationToken?
 }
 
+/// A tree the server connected, and the client's refusal to use it when it has one.
+struct SMBConnectedTree: Sendable {
+    let treeId: UInt32
+    let refusal: SMBError?
+}
+
 struct SMBTreeCleanupIntent: Sendable {
     let owner: SMBRequestIdentity
     let facadeOwner: SMBFacadeOwner
@@ -883,6 +889,15 @@ actor SMBSession {
     }
 
     func treeConnect(share: String) async throws -> UInt32 {
+        let connected = try await connectTree(share: share)
+        if let refusal = connected.refusal { throw refusal }
+        return connected.treeId
+    }
+
+    /// TREE_CONNECT, with a refusal that comes after the server connected the tree returned beside its TreeId: the caller
+    /// that keeps the session alive (`withTree`) retires the tree before it throws (issue 297). The callers of
+    /// `treeConnect(share:)` close the transport on the refusal, which ends the server's tree with it.
+    func connectTree(share: String) async throws -> SMBConnectedTree {
         let packet = try SMB2TreeConnect.encodeRequest(
             messageId: nextMessageId(),
             sessionId: sessionId,
@@ -892,14 +907,16 @@ actor SMBSession {
         let response = try await signedWireTransaction(packet: packet, responseLabel: "TREE_CONNECT response")
         let result = try SMB2TreeConnect.decodeResponse(response)
         // Registered before VALIDATE_NEGOTIATE_INFO, which is sent on the new tree and is admitted only for a known TreeId
-        // (issue 153). The validation stays ahead of the encryption check: on a downgrade it closes the transport. When
-        // the encryption check throws, the TreeId stays registered; no production code reads the map to enumerate trees.
+        // (issue 153). The validation stays ahead of the encryption check: on a downgrade it closes the transport.
         _ = registerTreeIdentity(treeId: result.treeId)
         try await validateNegotiateAfterTreeConnect(treeId: result.treeId, shareEncryptionRequired: result.encryptionRequired)
-        if result.encryptionRequired, !security.hasEncryptionKey {
-            throw SMBError.protocolError("TREE_CONNECT requires encryption but no SMB encryption key was negotiated")
+        guard !result.encryptionRequired || security.hasEncryptionKey else {
+            return SMBConnectedTree(
+                treeId: result.treeId,
+                refusal: .protocolError("TREE_CONNECT requires encryption but no SMB encryption key was negotiated")
+            )
         }
-        return result.treeId
+        return SMBConnectedTree(treeId: result.treeId, refusal: nil)
     }
 
     private func validateNegotiateAfterTreeConnect(treeId: UInt32, shareEncryptionRequired: Bool) async throws {

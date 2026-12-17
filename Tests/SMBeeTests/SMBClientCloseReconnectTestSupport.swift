@@ -994,7 +994,8 @@ class SMBContinuationWatchTransport: SMBContinuationScriptTransport, @unchecked 
     func completeTreeConnect(
         status: UInt32 = SMB2Status.success,
         treeId: UInt32 = 0x5566,
-        credits: UInt16 = 1
+        credits: UInt16 = 1,
+        shareFlags: UInt32 = 0
     ) throws {
         guard let request = watchLock.withLock({ treeConnectRequest }) else {
             throw SMBCodecError.invalidValue("test transport has no TREE_CONNECT request")
@@ -1011,6 +1012,7 @@ class SMBContinuationWatchTransport: SMBContinuationScriptTransport, @unchecked 
             response.append(contentsOf: Array(repeating: 0, count: 16))
             writeUInt16LE(16, to: &response, at: 64)
             response[66] = 1
+            writeUInt32LE(shareFlags, to: &response, at: 68)
         }
         try enqueue(response)
     }

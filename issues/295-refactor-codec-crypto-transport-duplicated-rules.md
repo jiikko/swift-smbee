@@ -65,4 +65,7 @@
   変異で red: send の EINTR の判定を大域の errno に戻す (`testPOSIXSocketTransportRetriesInterruptedWriter` ほか 1 本が落ちる)
 - [x] E: commit「refactor: NEGOTIATE の request の申告を connect と probe で 1 つの工場に寄せる (issue 295)」。`SMBNegotiateRequestSnapshot.clientOffer(clientGuid:dialects:)` を足し、
   connect と公開の `encodeRequest(clientGuid:…)` の両方が使う。テスト `testProbeNegotiateRequestOffersWhatAConnectOffers` (変異で red: probe の能力だけを 0 にする)
-- [ ] A・D・F (寄せ)、H・I (意味を決める)
+- [x] F の定数: commit「refactor: QUERY_INFO と SET_INFO の security の定数を 1 か所に寄せる (issue 295)」。`SMB2SecurityInformation` (infoType・owner・group・dacl) に寄せ、
+  `SMB2QueryInfo` と `SMB2SetInfo` の写しを消した。値は変わらない置き換えなので、新しいテストは足していない (既存の codec のテストが送る bytes を見る)
+- [ ] F の encoder: OutputOffset の違いが VALIDATE_NEGOTIATE に要るかを実サーバで確かめてから寄せる (この Mac では smoke が回らない)
+- [ ] A・D (寄せ)、H・I (意味を決める)

@@ -1180,10 +1180,10 @@ actor SMBSession {
             sessionId: sessionId,
             treeId: treeId,
             fileId: fileId,
-            infoType: SMB2QueryInfo.infoTypeSecurity,
+            infoType: SMB2SecurityInformation.infoType,
             fileInfoClass: 0,
             outputBufferLength: transactOutputLength(SMB2QueryInfo.defaultOutputBufferLength),
-            additionalInformation: SMB2QueryInfo.securityOwner | SMB2QueryInfo.securityGroup | SMB2QueryInfo.securityDACL
+            additionalInformation: SMB2SecurityInformation.owner | SMB2SecurityInformation.group | SMB2SecurityInformation.dacl
         )
         debugDump("QUERY_INFO security request", packet)
         let response = try await signedWireTransaction(packet: packet, responseLabel: "QUERY_INFO security response")

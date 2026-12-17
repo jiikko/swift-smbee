@@ -20,7 +20,7 @@ final class SMBFileInfoCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         // BufferLength(4)+BufferOffset(2)+Reserved(2) = 76.
         XCTAssertEqual(
             readUInt32LE(request, at: 64 + 12),
-            SMB2SetInfo.securityOwner | SMB2SetInfo.securityGroup
+            SMB2SecurityInformation.owner | SMB2SecurityInformation.group
         )
 
         let descriptor = try SMB2SetInfo.encodeSecurityDescriptor(
@@ -354,9 +354,9 @@ final class SMBFileInfoCodecTests: SMBeeTestCase, SMBeeTestHelpers {
             sessionId: 0x1122_3344,
             treeId: 0x5566_7788,
             fileId: fileId,
-            infoType: SMB2QueryInfo.infoTypeSecurity,
+            infoType: SMB2SecurityInformation.infoType,
             fileInfoClass: 0,
-            additionalInformation: SMB2QueryInfo.securityOwner | SMB2QueryInfo.securityGroup | SMB2QueryInfo.securityDACL
+            additionalInformation: SMB2SecurityInformation.owner | SMB2SecurityInformation.group | SMB2SecurityInformation.dacl
         )
 
         XCTAssertEqual(request[66], 0x03)

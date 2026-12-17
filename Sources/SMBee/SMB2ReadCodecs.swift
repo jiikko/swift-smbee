@@ -502,8 +502,8 @@ struct SMB2CreateRequest {
     /// `additionalInformation` is ``SMB2SetInfo/securityAdditionalInformation(ownerSID:groupSID:dacl:)``: the open asks
     /// for WRITE_DAC only to write the DACL and WRITE_OWNER only to write the owner or group.
     static func setSecurity(path: String, additionalInformation: UInt32) -> SMB2CreateRequest {
-        let writesDACL = additionalInformation & SMB2SetInfo.securityDACL != 0
-        let writesOwnerOrGroup = additionalInformation & (SMB2SetInfo.securityOwner | SMB2SetInfo.securityGroup) != 0
+        let writesDACL = additionalInformation & SMB2SecurityInformation.dacl != 0
+        let writesOwnerOrGroup = additionalInformation & (SMB2SecurityInformation.owner | SMB2SecurityInformation.group) != 0
         return SMB2CreateRequest(
             path: path,
             desiredAccess: (writesDACL ? 0x0004_0000 : 0) | (writesOwnerOrGroup ? 0x0008_0000 : 0),
@@ -522,20 +522,24 @@ struct SMB2CreateRequest {
     }
 }
 
+/// The security InfoType of QUERY_INFO / SET_INFO and the AdditionalInformation bits that pick the parts of the
+/// security descriptor (MS-SMB2 2.2.37 / 2.2.39).
+enum SMB2SecurityInformation {
+    static let infoType: UInt8 = 0x03
+    static let owner: UInt32 = 0x0000_0001
+    static let group: UInt32 = 0x0000_0002
+    static let dacl: UInt32 = 0x0000_0004
+}
+
 enum SMB2QueryInfo {
     static let infoTypeFile: UInt8 = 0x01
     static let infoTypeFilesystem: UInt8 = 0x02
-    static let infoTypeSecurity: UInt8 = 0x03
     static let fileNetworkOpenInformation: UInt8 = 34
     static let fileInternalInformation: UInt8 = 6
     static let fileAttributeTagInformation: UInt8 = 35
     static let fileFsVolumeInformation: UInt8 = 1
     static let fileFsAttributeInformation: UInt8 = 5
     static let fileFsFullSizeInformation: UInt8 = 7
-    static let securityOwner: UInt32 = 0x0000_0001
-    static let securityGroup: UInt32 = 0x0000_0002
-    static let securityDACL: UInt32 = 0x0000_0004
-
     private static let fixedPartSize = 40
     private static let bufferOffset = SMB2Header.encodedSize + fixedPartSize
     static let defaultOutputBufferLength: UInt32 = 65_536
@@ -1332,10 +1336,6 @@ enum SMB2SetInfo {
     private static let fixedPartSize = 32
     private static let bufferOffset = SMB2Header.encodedSize + fixedPartSize
     static let infoTypeFile: UInt8 = 0x01
-    static let infoTypeSecurity: UInt8 = 0x03
-    static let securityOwner: UInt32 = 0x0000_0001
-    static let securityGroup: UInt32 = 0x0000_0002
-    static let securityDACL: UInt32 = 0x0000_0004
     static let accessAllowedAceType: UInt8 = 0x00
     static let accessDeniedAceType: UInt8 = 0x01
     private static let securityDescriptorSelfRelative: UInt16 = 0x8000
@@ -1401,9 +1401,9 @@ enum SMB2SetInfo {
         dacl: [SMBAccessControlEntry]?
     ) throws -> UInt32 {
         var additionalInformation: UInt32 = 0
-        if ownerSID != nil { additionalInformation |= securityOwner }
-        if groupSID != nil { additionalInformation |= securityGroup }
-        if dacl != nil { additionalInformation |= securityDACL }
+        if ownerSID != nil { additionalInformation |= SMB2SecurityInformation.owner }
+        if groupSID != nil { additionalInformation |= SMB2SecurityInformation.group }
+        if dacl != nil { additionalInformation |= SMB2SecurityInformation.dacl }
         guard additionalInformation != 0 else {
             throw SMBCodecError.invalidValue("SET_SECURITY requires owner, group, or DACL")
         }
@@ -1429,7 +1429,7 @@ enum SMB2SetInfo {
             sessionId: sessionId,
             treeId: treeId,
             fileId: fileId,
-            infoType: infoTypeSecurity,
+            infoType: SMB2SecurityInformation.infoType,
             fileInfoClass: 0,
             additionalInformation: additionalInformation,
             buffer: descriptor

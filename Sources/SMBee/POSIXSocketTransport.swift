@@ -611,10 +611,11 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
             } while count < 0 && errnoValue == EINTR
             guard count > 0 else {
                 if count == 0 { throw SMBTransportError.connectionClosed }
-                throw socketError(operation: "recv", errnoValue: errnoValue)
+                // The same word as NWConnectionTransport.ioError, so a failure reads alike on either transport (issue 302).
+                throw socketError(operation: "receive", errnoValue: errnoValue)
             }
             guard count <= maxLength else {
-                throw SMBTransportError.socketFailure("recv returned invalid byte count")
+                throw SMBTransportError.socketFailure("receive returned an invalid byte count")
             }
             initializedCount = count
         }

@@ -73,8 +73,11 @@ struct SMBLocalFileSnapshot: Equatable {
 
     init(handle: FileHandle) throws {
         var value = stat()
-        guard fstat(handle.fileDescriptor, &value) == 0, value.st_size >= 0 else {
-            throw SMBCodecError.invalidValue("unable to inspect local source file")
+        guard fstat(handle.fileDescriptor, &value) == 0 else {
+            throw SMBCodecError.invalidValue("unable to inspect local source file: errno \(errno)")
+        }
+        guard value.st_size >= 0 else {
+            throw SMBCodecError.invalidValue("local source file reports a negative size (\(value.st_size))")
         }
         device = UInt64(value.st_dev)
         inode = UInt64(value.st_ino)

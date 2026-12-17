@@ -345,7 +345,7 @@ public struct SMBReadRange: Equatable, Sendable {
     ) throws -> (offset: UInt64, length: UInt64) {
         let start = range?.offset ?? 0
         guard start <= size else {
-            throw SMBCodecError.invalidValue("read range starts past end of file")
+            throw SMBCodecError.invalidValue("read range starts past end of file (offset \(start), file size \(size))")
         }
         let available = size - start
         guard let range else { return (start, available) }

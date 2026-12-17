@@ -80,6 +80,8 @@ final class SMBWarningTests: SMBeeTestCase, SMBeeTestHelpers {
             XCTFail("a failed UNLOCK must not return the body's result")
         } catch SMBError.cleanupFailed(resource: .file(treeId: Self.treeId, fileId: Self.fileId), underlying: let underlying) {
             XCTAssertTrue(underlying.contains("UNLOCK"), underlying)
+            // The sentence a person reads, not the case dump (issue 302).
+            XCTAssertFalse(underlying.contains("(status:"), underlying)
         }
         await session.close()
 

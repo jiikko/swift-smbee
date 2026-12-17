@@ -199,7 +199,7 @@ final class SMBEntryLayerParityTests: SMBeeTestCase, SMBeeTestHelpers {
                 try await entry.run { transport }
                 XCTFail("\(entry.name) read past the end of the file")
             } catch SMBCodecError.invalidValue(let reason) {
-                XCTAssertEqual(reason, "read range starts past end of file", entry.name)
+                XCTAssertEqual(reason, "read range starts past end of file (offset 1, file size 0)", entry.name)
             } catch {
                 XCTFail("\(entry.name): \(error)")
             }

@@ -56,7 +56,7 @@ final class POSIXSocketTransportReceiveTests: SMBeeTestCase {
         do {
             _ = try await transport.receive(maxLength: 8)
             XCTFail("negative recv unexpectedly returned a byte array")
-        } catch SMBTransportError.socketFailure("recv failed: errno 5") {
+        } catch SMBTransportError.socketFailure("receive failed: errno 5") {
         } catch {
             XCTFail("negative recv returned unexpected error: \(error)")
         }
@@ -73,7 +73,7 @@ final class POSIXSocketTransportReceiveTests: SMBeeTestCase {
         do {
             _ = try await transport.receive(maxLength: 4)
             XCTFail("reader count above maxLength unexpectedly succeeded")
-        } catch SMBTransportError.socketFailure("recv returned invalid byte count") {
+        } catch SMBTransportError.socketFailure("receive returned an invalid byte count") {
         } catch {
             XCTFail("oversized reader count returned unexpected error: \(error)")
         }

@@ -1601,7 +1601,7 @@ actor SMBSession {
     func unlockAfterLockedBody(treeId: UInt32, fileId: [UInt8], offset: UInt64, length: UInt64) async -> Error? {
         guard let error = await unlockFailure(treeId: treeId, fileId: fileId, offset: offset, length: length) else { return nil }
         if error is CancellationError { return error }
-        return SMBError.cleanupFailed(resource: .file(treeId: treeId, fileId: fileId), underlying: "UNLOCK: \(error)")
+        return SMBError.cleanupFailed(resource: .file(treeId: treeId, fileId: fileId), underlying: "UNLOCK: " + smbReadableDescription(of: error))
     }
 
     private func unlockFailure(treeId: UInt32, fileId: [UInt8], offset: UInt64, length: UInt64) async -> Error? {
@@ -2067,10 +2067,14 @@ actor SMBSession {
 
     func performTreeCleanup(_ intent: SMBTreeCleanupIntent, identity: SMBTreeIdentity) async -> SMBOperationCloseOutcome {
         guard treeCleanupIntents[identity]?.owner == intent.owner else {
-            return .notAttempted("TREE_DISCONNECT cleanup owner is no longer current")
+            return .notAttempted("TREE_DISCONNECT was not sent: another cleanup of the share took over")
         }
         if softExpiredCleanupOwners.contains(intent.owner) || sessionTime.now() >= intent.deadlines.softAt {
-            let timedOut = SMBCleanupFailure(description: String(describing: SMBTransportError.timedOut), isExpected: false)
+            let timedOut = SMBCleanupFailure(
+                error: SMBTransportError.timedOut,
+                diagnostic: String(describing: SMBTransportError.timedOut),
+                isExpected: false
+            )
             guard let timerIdentity = intent.timeoutIdentity else {
                 return .failed(timedOut)
             }
@@ -2115,7 +2119,8 @@ actor SMBSession {
             }
             finishTreeCleanupIntent(identity, owner: intent.owner, forgetRetired: false)
             return .failed(SMBCleanupFailure(
-                description: Self.diagnosticError(error),
+                error: error,
+                diagnostic: Self.diagnosticError(error),
                 isExpected: !wireWasLive || error.isExpectedDuringCleanup
             ))
         }

@@ -61,6 +61,12 @@ extension SMBError: LocalizedError {
     }
 }
 
+/// The sentence a person reads for an error that SMBee puts inside another error's text (`cleanupFailed`'s `underlying`):
+/// the readable description where there is one, the case dump otherwise. Warnings keep the dump (issue 302).
+func smbReadableDescription(of error: any Error) -> String {
+    (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+}
+
 extension SMBTransportError: LocalizedError {
     public var errorDescription: String? {
         switch self {

@@ -22,6 +22,16 @@ package enum SMBPathComponentProblem: Equatable, Sendable {
     case dotOrDotDot
     case separator
     case nul
+
+    /// Completes "the name ..." in a refusal of a name the server sent (issue 302).
+    package var reason: String {
+        switch self {
+        case .empty: "is empty"
+        case .dotOrDotDot: "is . or .."
+        case .separator: "holds a path separator"
+        case .nul: "holds a NUL character"
+        }
+    }
 }
 
 public struct SMBPath: Equatable, Sendable {
@@ -78,8 +88,10 @@ public struct SMBPath: Equatable, Sendable {
     }
 
     package static func validateDirectoryEntryName(_ name: String) throws {
-        guard componentProblem(name) == nil else {
-            throw SMBCodecError.invalidValue("invalid directory entry name")
+        if let problem = componentProblem(name) {
+            // debugDescription escapes C0 control characters and DEL, which a server-sent name may hold. It leaves
+            // bidirectional controls (U+202E) as they are; smbcli escapes those when it prints (issue 167).
+            throw SMBCodecError.invalidValue("invalid directory entry name \(name.debugDescription): it \(problem.reason)")
         }
     }
 

@@ -555,16 +555,10 @@ private func appendRemoteBatchGlobEntries(
 /// controls line by line (issue 167).
 func validateRemoteEntryName(_ name: String, in directory: String) throws {
     guard let problem = SMBPath.componentProblem(name) else { return }
-    let reason = switch problem {
-    case .empty: "is empty"
-    case .dotOrDotDot: "is . or .."
-    case .separator: "holds a path separator"
-    case .nul: "holds a NUL character"
-    }
     throw SMBCLIFileFailure(
         // The share root is "": name it as SMB does.
         path: directory.isEmpty ? "\\" : directory,
-        underlying: SMBError.protocolError("invalid remote directory entry name \"\(name)\": it \(reason)")
+        underlying: SMBError.protocolError("invalid remote directory entry name \"\(name)\": it \(problem.reason)")
     )
 }
 

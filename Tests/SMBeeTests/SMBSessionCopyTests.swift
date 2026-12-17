@@ -977,7 +977,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
                 dryRun: true
             )
             XCTFail("expected unsafe directory entry rejection")
-        } catch SMBCodecError.invalidValue("invalid directory entry name") {
+        } catch SMBCodecError.invalidValue(#"invalid directory entry name "bad\\name": it holds a path separator"#) {
         }
 
         XCTAssertEqual(try unframed(transport.outbound).map { try SMB2Header.decode($0).command }, [

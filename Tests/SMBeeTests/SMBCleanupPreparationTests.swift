@@ -796,7 +796,11 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         if resumesAfterReparent == 1 {
             XCTAssertEqual(outcome, .success)
         } else {
-            XCTAssertEqual(outcome, .failed(SMBCleanupFailure(description: "operation lease barrier exceeded the cleanup soft deadline", isExpected: false)))
+            XCTAssertEqual(outcome, .failed(SMBCleanupFailure(
+                description: "operation lease barrier exceeded the cleanup soft deadline",
+                reason: "TREE_DISCONNECT was not sent: operations on the share did not finish within the cleanup time limit",
+                isExpected: false
+            )))
         }
         await lifecycle.release(childLease)
         await lifecycle.completeBarrier(childBarrier)

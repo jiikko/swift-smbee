@@ -22,6 +22,20 @@ final class SMBPathAndURLTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(endpoint.path, "dir one\\file#.txt")
     }
 
+    /// A name the server sent is refused with the name and the reason, and its control characters are escaped, so the
+    /// text cannot drive a terminal that prints it (issue 302).
+    func testARefusedDirectoryEntryNameIsNamedWithItsReasonAndEscaped() {
+        XCTAssertThrowsError(try SMBPath.validateDirectoryEntryName("a\u{0}\u{1B}[31mb")) { error in
+            XCTAssertEqual(
+                error as? SMBCodecError,
+                .invalidValue(#"invalid directory entry name "a\0\u{1B}[31mb": it holds a NUL character"#)
+            )
+        }
+        XCTAssertThrowsError(try SMBPath.validateDirectoryEntryName("..")) { error in
+            XCTAssertEqual(error as? SMBCodecError, .invalidValue(#"invalid directory entry name "..": it is . or .."#))
+        }
+    }
+
     func testReadURLParserRejectsDotDotAndSeparatorComponents() {
         XCTAssertThrowsError(try SMBURLParser.parseReadURL("smb://user@server/share/../file.txt"))
         XCTAssertThrowsError(try SMBURLParser.parseReadURL("smb://user@server/share/dir%2Ffile.txt"))

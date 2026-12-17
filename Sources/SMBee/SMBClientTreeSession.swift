@@ -81,7 +81,7 @@ public actor SMBClientTreeSession {
         } else {
             onEvent?(.returnedWithoutJoining)
             await session.retireFacade(owner: facadeOwner)
-            return .notAttempted("TREE_DISCONNECT could not register cleanup intent")
+            return .notAttempted("TREE_DISCONNECT was not sent: the connection is gone or the share is already being disconnected")
         }
         cleanupIntent = intent
         let wireSession = session

@@ -368,7 +368,10 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             }
             XCTFail("a successful body must report its TREE_DISCONNECT failure")
         } catch SMBError.cleanupFailed(resource: .tree(treeId: 0x5566), underlying: let reason) {
-            XCTAssertTrue(reason.contains("accessDenied"), reason)
+            // The sentence a person reads, not the case dump (issue 302).
+            XCTAssertTrue(reason.contains("Access was denied"), reason)
+            XCTAssertTrue(reason.contains("STATUS_ACCESS_DENIED"), reason)
+            XCTAssertFalse(reason.contains("SMBError"), reason)
             XCTAssertTrue(reason.contains("TREE_DISCONNECT"), reason)
         }
         let wasClosed = await session.isTransportClosedForTesting()
@@ -506,7 +509,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             }
             XCTFail("expected the Tree cleanup soft timeout")
         } catch SMBError.cleanupFailed(resource: .tree(treeId: 0x6677), underlying: let reason) {
-            XCTAssertTrue(reason.contains("timedOut"), reason)
+            XCTAssertEqual(reason, "The operation timed out")
         }
         try await cleanupClock.waitUntilCallCount(atLeast: 2)
         XCTAssertEqual(cleanupClock.requestedDurations, [.seconds(5), .seconds(60)])
@@ -2547,7 +2550,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             }
             XCTFail("expected the expired Tree cleanup to be reported")
         } catch SMBError.cleanupFailed(resource: .tree(treeId: 0x6677), underlying: let reason) {
-            XCTAssertTrue(reason.contains("lease barrier exceeded"), reason)
+            XCTAssertTrue(reason.contains("did not finish within the cleanup time limit"), reason)
         }
         XCTAssertFalse(
             transport.sentCommands.contains(SMB2Commands.treeDisconnect),
@@ -2812,7 +2815,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             try await smbIssue102AwaitWithTimeout("withTree returns when the cleanup times out") { try await setup.value }
             XCTFail("expected the tree's cleanup to fail")
         } catch SMBError.cleanupFailed(resource: .tree(treeId: 0x5566), underlying: let reason) {
-            XCTAssertTrue(reason.contains("operation lease barrier exceeded the cleanup soft deadline"), reason)
+            XCTAssertTrue(reason.contains("did not finish within the cleanup time limit"), reason)
         }
         XCTAssertEqual(detachedCloseReturned.currentCount, 1)
         XCTAssertNil(detachedCloseEvent.event, "the detached close joined the cleanup instead of returning without joining")

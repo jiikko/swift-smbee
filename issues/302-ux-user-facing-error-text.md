@@ -58,3 +58,18 @@
 ## 関連
 
 222 (説明文を付けた)・223 (`.unsupported` を残した)・229 (smbcli の文)・209 (cleanupFailed の transport の喪失)・288 (監査の記録。G6)
+
+## 進捗
+
+- [x] 1・2・4 を commit「fix: 利用者に届くエラー文から case の並びと内部の語を外し、名前と数値を入れる (issue 302)」で直した。
+  - 1: `SMBCleanupFailure` (internal) に `reason` (人が読む文) を足し、`description` (診断のダンプ) は warning の `treeCleanupFailed … error=` に残した。
+    `cleanupFailed` の `underlying` は `smbReadableDescription(of:)` (errorDescription か case dump) で組む。UNLOCK も同じ。
+    production で届く内部の語 (`owner is no longer current`・`could not register cleanup intent`・`lease barrier exceeded`・`cleanup started`) を利用者の語に書き直した。
+    `bestEffortTreeDisconnectForTesting` の 2 つの理由はテストからしか届かないので据え置いた。
+  - 2: POSIX の受信の失敗を NW と同じ `receive failed: errno N` に揃えた (`recv returned invalid byte count` も `receive returned an invalid byte count`)。
+  - 4: `validateDirectoryEntryName` の文に名前 (`debugDescription` で C0 制御文字と DEL を逃がす) と理由を入れ、理由の語は `SMBPathComponentProblem.reason` に寄せて smbcli の `validateRemoteEntryName` もそれを読む。
+    `SMBReadRange.bounds` の文に offset と file size、`SMBLocalFileSnapshot.init` の fstat の失敗に errno を入れた (負の size は別の文)。
+  - 変異で red を確認: `underlying` を `failure.description` に戻す (5 件 red)・名前を逃がさずに入れる (新しいテスト red)。
+  - 敵対的レビューは省いた: 文だけの変更で、判定・状態遷移・wire は変わらない。
+- 残る限界: `debugDescription` は双方向の制御文字 (U+202E) を逃がさない (smbcli は出力の時点で逃がす。167)。
+- [ ] 3 (`SMBCodecError.truncated` に文脈を足す) と 5 (`operation` の語彙) は未着手。どちらも公開の case か語彙の方針を決めてからにする (対応方針の節)。

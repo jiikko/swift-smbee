@@ -121,9 +121,25 @@ struct SMBOperationBarrierReceipt: Hashable, Sendable {
 
 /// A cleanup that ran and failed, or ran out of time. `isExpected` is a failure the caller already sees through its own
 /// error (a cancellation, a connection that was gone before the request), which a warning would only repeat.
+/// `description` is the diagnostic dump a warning carries; `reason` is the sentence `cleanupFailed` gives (issue 302).
 struct SMBCleanupFailure: Equatable, Sendable {
     let description: String
+    let reason: String
     let isExpected: Bool
+
+    init(description: String, reason: String, isExpected: Bool) {
+        self.description = description
+        self.reason = reason
+        self.isExpected = isExpected
+    }
+
+    init(error: any Error, diagnostic: String, isExpected: Bool) {
+        self.init(
+            description: diagnostic,
+            reason: smbReadableDescription(of: error),
+            isExpected: isExpected
+        )
+    }
 }
 
 enum SMBOperationCloseOutcome: Equatable, Sendable {
@@ -143,11 +159,11 @@ extension SMBOperationCloseOutcome {
         case .success:
             return nil
         case .failed(let failure):
-            underlying = failure.description
+            underlying = failure.reason
         case .notAttempted(let reason):
             underlying = reason
         case .startedOnly:
-            underlying = "TREE_DISCONNECT cleanup started"
+            underlying = "TREE_DISCONNECT was sent and its result is not known yet"
         }
         return SMBError.cleanupFailed(resource: .tree(treeId: treeId), underlying: underlying)
     }
@@ -443,6 +459,7 @@ actor SMBOperationLifecycle {
                     guard barrierSatisfied else {
                         return .failed(SMBCleanupFailure(
                             description: "operation lease barrier exceeded the cleanup soft deadline",
+                            reason: "TREE_DISCONNECT was not sent: operations on the share did not finish within the cleanup time limit",
                             isExpected: false
                         ))
                     }

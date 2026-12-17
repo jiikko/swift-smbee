@@ -1,4 +1,4 @@
-# 288 bug: keepalive が開始操作の警告ハンドラーと期限を引き継ぐ
+# 289 bug: keepalive が開始操作の警告ハンドラーと期限を引き継ぐ
 
 対象: `390f613117e44ac0b62d743e2b8a448c0c445f82` の `SMBClientSession.startKeepAlive(interval:)`、`SMBSession.cancelPostAuthRequest(identity:)`
 
@@ -30,3 +30,13 @@ keepalive の開始時に呼び出し元の TaskLocal をコピーしない。�
 - 修正後は既存の警告・再接続・停止・終了を含む keepalive 関連 11/11 件が成功。上記の2条件は5回ずつ繰り返し、10/10 件が成功した。新たな RSS 改善量や全セッションでの資源解放は主張しない。
 - `make test`: 1,338 件中 1,304 成功、34 skip、失敗0。内訳は Samba E2E 26、計測用7、経路前提を満たさない接続テスト1。`make lint`: 188ファイルで指摘0、E2E runner 登録と Swift version pins も成功。
 - この Linux の単体検証には macOS の Apple container を使う `make smoke` や push 後の CI 確認を含まない。修正コミットを clean な Mac checkout で検証し、マーカーが生成された場合だけ通常の手順で push する。
+
+## レビュー (2026-12-17、PR #23)
+
+- 番号: PR を作った時点では 288 だったが、先に master へ入った `288-design-audit-smbee-sources-2026-12-17` と重なったので 289 に移した (PR の題と commit message の 288 はこの issue を指す)。
+- 反証レビュー (Fable 1 体・Opus 1 体、読み取りだけ): P1・P2 なし。記録だけの P3:
+  - keepalive の中で同期に呼ばれる警告ハンドラーから、`startKeepAlive` を呼んだ Task の利用者の TaskLocal (tracing の文脈など) が読めなくなった。ハンドラーは session を作ったときのものを使う (docc の記述どおり)。
+  - 優先度は `Task.currentPriority` (昇格中ならその値) を引き継ぐ。優先度を外す変異は緑のまま (未検証の推論)。
+  - `SMBOperationTaskContext.ancestry` も引き継がなくなり、lease の中で始めた keepalive の後始末が `forceStartOnly` でなく join になる。トップレベルで始めたときと同じ形で、意図どおりと読んだ。lease と組んだときの待ちは未確認。
+  - 隣の `reconnectTask = Task { … }` は、最初に待った呼び出し元の `operationContext` の期限を引き継ぐ (同じ形。実害の再現は未確認)。
+  - Mac の `make smoke` は、この Mac では動かない (smoke が要る変更だが、暗号・codec には触れていない)。

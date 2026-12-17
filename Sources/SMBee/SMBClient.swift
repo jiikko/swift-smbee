@@ -3982,9 +3982,13 @@ actor SMBSession {
                 propagatedError = refusal.callerError
             } else if let refusal = activeRecordForError?.transferOwner?.admissionRefusal {
                 propagatedError = refusal.callerError
-            } else if let tree = activeRecordForError?.treeIdentity,
+            } else if isTreeUnavailable(error),
+                      let tree = activeRecordForError?.treeIdentity,
                       activeRecordForError?.cleanupTreeIdentity == nil,
                       case .some = retirementLedger.treeLifecycle[tree] {
+                // Every refusal of a quarantined tree already arrives as treeUnavailable (the credit waits, the queued
+                // requests failed at quarantine, the admission check); this names the request's own operation. A failure
+                // after admission (a lost connection, a cancellation, a timeout) keeps its own error (issue 293 I).
                 let operation = admissionOperationName(
                     isTransfer: target.isTransfer,
                     command: header.command,

@@ -625,6 +625,46 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "tree_disconnect_soft_expiry_isolation_test_complete")
     }
 
+    func testSentRequestOnAQuarantinedTreeKeepsTheConnectionLossItFailedWith() async throws {
+        let transport = SMBContinuationWatchTransport()
+        defer { if transport.closeCount == 0 { transport.failConnection() } }
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: .anonymous,
+            transport: transport,
+            initialCredits: 8
+        )
+        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
+        let treeId: UInt32 = 0x3344
+        let optionalIdentity = await session.ensureTreeIdentity(treeId: treeId)
+        let identity = try XCTUnwrap(optionalIdentity)
+        let tree = await SMBClientTreeSession.make(session: session, treeId: treeId, treeIdentity: identity)
+        let quarantined = SMBContinuationCountBarrier()
+        await session.setTreeCleanupQuarantineBegunHookForTesting { _ in quarantined.signal() }
+        let stat = Task { try await tree.stat(path: "in-flight") }
+        try await smbIssue102AwaitWithTimeout("the stat's CREATE is sent") {
+            try await transport.waitForCommand(SMB2Commands.create)
+        }
+        let disconnect = Task { await session.bestEffortTreeDisconnectForTesting(treeId: treeId) }
+        try await smbIssue102AwaitWithTimeout("the tree is quarantined while the CREATE is in flight") {
+            try await quarantined.waitForCount(1)
+        }
+
+        transport.failConnection()
+        do {
+            _ = try await smbIssue102AwaitWithTimeout("the sent stat fails") { try await stat.value }
+            XCTFail("expected the lost connection to fail the stat")
+        } catch {
+            if case SMBError.treeUnavailable = error {
+                XCTFail("the connection loss is replaced by treeUnavailable: \(error)")
+            }
+            XCTAssertTrue(error is SMBTransportError, "the connection loss is kept: \(error)")
+        }
+        _ = await disconnect.value
+        await session.setTreeCleanupQuarantineBegunHookForTesting(nil)
+    }
+
     func testTreeLocalRefusalDoesNotTriggerWatchReconnect() async throws {
         let transport = SMBContinuationWatchTransport()
         let session = SMBSession(

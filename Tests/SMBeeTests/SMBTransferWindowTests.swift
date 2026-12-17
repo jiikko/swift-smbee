@@ -930,33 +930,38 @@ final class SMBTransferWindowTests: SMBeeTestCase {
         ))
     }
 
-    func testTransferRetirementReceiptWaitsForSelectedPrecommitAndPacketOwners() {
-        func isReady(selectedPrecommitOwned: Bool = false, packetOwned: Bool = false) -> Bool {
-            SMBTransferRetirementReceiptReadiness.isReady(
-                hasReceipt: true,
-                queueRemovalAcknowledged: true,
-                refundAcknowledged: true,
-                refundsPending: 0,
-                timerAcknowledged: true,
-                reservationPending: false,
-                supplierOwned: false,
-                decodeOwned: false,
-                deliveryOwned: false,
-                selectedPrecommitOwned: selectedPrecommitOwned,
-                packetOwned: packetOwned,
-                slotReleased: true
-            )
+    /// The receipt waits for every owner the slot release waits for (sender selection and the packet among them), and then
+    /// for the slot itself.
+    func testTransferRetirementReceiptWaitsForSlotReleaseOwnersAndTheReleasedSlot() throws {
+        let window = SMBTransferWindow(transferIdentifier: 104, direction: .read)
+        let ticket = try makeTicket(window, sequence: 1, length: 4)
+        func owner(_ change: (SMBTransferRequestOwner) -> Void = { _ in }) -> SMBTransferRequestOwner {
+            let owner = SMBTransferRequestOwner(handle: ticket.requestHandle, window: window, supplierOwned: false)
+            owner.retirementReceipt = SMBRetirementReceipt(identity: ticket.requestHandle.key.requestIdentity, completion: SMBRetirementReceiptCompletion())
+            owner.retirementQueueRemovalAcknowledged = true
+            owner.retirementRefundAcknowledged = true
+            owner.slotReleased = true
+            change(owner)
+            return owner
         }
 
-        XCTAssertTrue(isReady())
-        XCTAssertFalse(
-            isReady(selectedPrecommitOwned: true),
-            "sender selection and packet ownership are independent receipt acknowledgements"
-        )
-        XCTAssertFalse(
-            isReady(packetOwned: true),
-            "receipt cannot close until the selected packet owner returns"
-        )
+        XCTAssertTrue(owner().canCloseRetirementReceipt)
+        XCTAssertFalse(owner { $0.slotReleased = false }.canCloseRetirementReceipt, "the receipt waits for the released slot")
+        let ownerChanges: [(String, (SMBTransferRequestOwner) -> Void)] = [
+            ("supplier", { $0.supplierOwned = true }),
+            ("decode", { $0.decodeOwned = true }),
+            ("delivery", { $0.deliveryOwned = true }),
+            ("sender selection", { $0.selectedPrecommitOwned = true }),
+            ("packet", { $0.packetOwned = true }),
+            ("reservation", { $0.reservationPending = true }),
+            ("refund", { $0.retirementRefundsPending = 1 }),
+            ("timer", { $0.retirementTimerAcknowledged = false })
+        ]
+        for (name, change) in ownerChanges {
+            let unsettled = owner(change)
+            XCTAssertFalse(unsettled.canReleaseRetiringSlot, name)
+            XCTAssertFalse(unsettled.canCloseRetirementReceipt, "the receipt waits for the \(name) owner")
+        }
     }
 
     func testUnsentSlotReleaseWaitsForRefundAcknowledgementAfterOtherOwnersSettle() {

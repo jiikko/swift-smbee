@@ -72,36 +72,6 @@ enum SMBTransferRetiringSlotRelease {
     }
 }
 
-enum SMBTransferRetirementReceiptReadiness {
-    static func isReady(
-        hasReceipt: Bool,
-        queueRemovalAcknowledged: Bool,
-        refundAcknowledged: Bool,
-        refundsPending: Int,
-        timerAcknowledged: Bool,
-        reservationPending: Bool,
-        supplierOwned: Bool,
-        decodeOwned: Bool,
-        deliveryOwned: Bool,
-        selectedPrecommitOwned: Bool,
-        packetOwned: Bool,
-        slotReleased: Bool
-    ) -> Bool {
-        hasReceipt
-            && queueRemovalAcknowledged
-            && refundAcknowledged
-            && refundsPending == 0
-            && timerAcknowledged
-            && !reservationPending
-            && !supplierOwned
-            && !decodeOwned
-            && !deliveryOwned
-            && !selectedPrecommitOwned
-            && !packetOwned
-            && slotReleased
-    }
-}
-
 struct SMBTransferRequestOwnershipSnapshot: Equatable, Sendable {
     let identity: SMBRequestIdentity
     let command: UInt16
@@ -161,21 +131,9 @@ final class SMBTransferRequestOwner {
         supplierOwned || decodeOwned || deliveryOwned || selectedPrecommitOwned
     }
 
+    /// The receipt closes only after the slot it retires has been released.
     var canCloseRetirementReceipt: Bool {
-        SMBTransferRetirementReceiptReadiness.isReady(
-            hasReceipt: retirementReceipt != nil,
-            queueRemovalAcknowledged: retirementQueueRemovalAcknowledged,
-            refundAcknowledged: retirementRefundAcknowledged,
-            refundsPending: retirementRefundsPending,
-            timerAcknowledged: retirementTimerAcknowledged,
-            reservationPending: reservationPending,
-            supplierOwned: supplierOwned,
-            decodeOwned: decodeOwned,
-            deliveryOwned: deliveryOwned,
-            selectedPrecommitOwned: selectedPrecommitOwned,
-            packetOwned: packetOwned,
-            slotReleased: slotReleased
-        )
+        canReleaseRetiringSlot && slotReleased
     }
 
     var canReleaseRetiringSlot: Bool {

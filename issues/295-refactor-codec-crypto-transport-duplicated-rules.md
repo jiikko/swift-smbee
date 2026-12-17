@@ -53,3 +53,9 @@
 
 - 288: この発見を出した監査の記録。121・293: `SMBSession` の中の写し
 - 075・133・134・147・148・181・188 (done)
+
+## 進捗
+
+- [x] C: commit「refactor: 回収の receipt を閉じる述語を slot を放す述語の上に置く (issue 295)」。`SMBTransferRetirementReceiptReadiness` を消し、`canCloseRetirementReceipt` を `canReleaseRetiringSlot && slotReleased` にした。
+  `SMBTransferWindowTests` のテストは、slot を放す述語が待つ持ち主 8 つと slot の解放のそれぞれを外して receipt が閉じないことを見る形に書き直した (変異 2 本で red: receipt の述語から `slotReleased` を外す / slot の述語から `!packetOwned` を外す)
+- [ ] A・B・D・E・F・G (寄せ)、H・I (意味を決める)

@@ -2141,18 +2141,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let receiptCloseStart = try XCTUnwrap(normalized.range(of: "varcanCloseRetirementReceipt:Bool{"))
         let receiptCloseEnd = try XCTUnwrap(normalized.range(of: "varcanReleaseRetiringSlot:Bool{", range: receiptCloseStart.upperBound..<normalized.endIndex))
         let receiptClose = normalized[receiptCloseStart.lowerBound..<receiptCloseEnd.lowerBound]
-        XCTAssertTrue(receiptClose.contains("SMBTransferRetirementReceiptReadiness.isReady("))
-        let receiptReadinessStart = try XCTUnwrap(normalized.range(of: "enumSMBTransferRetirementReceiptReadiness{"))
-        let receiptReadinessEnd = try XCTUnwrap(
-            normalized.range(of: "structSMBTransferRequestOwnershipSnapshot:", range: receiptReadinessStart.upperBound..<normalized.endIndex)
-        )
-        let receiptReadiness = normalized[receiptReadinessStart.lowerBound..<receiptReadinessEnd.lowerBound]
-        XCTAssertTrue(receiptReadiness.contains("!supplierOwned"))
-        XCTAssertTrue(receiptReadiness.contains("!decodeOwned"))
-        XCTAssertTrue(receiptReadiness.contains("!deliveryOwned"))
-        XCTAssertTrue(receiptReadiness.contains("!selectedPrecommitOwned"))
-        XCTAssertTrue(receiptReadiness.contains("!packetOwned"))
-        XCTAssertTrue(receiptReadiness.contains("slotReleased"))
+        XCTAssertTrue(receiptClose.contains("canReleaseRetiringSlot&&slotReleased"))
 
         XCTAssertEqual(
             normalized.components(separatedBy: "window.reclaimEpochOwner()").count - 1,

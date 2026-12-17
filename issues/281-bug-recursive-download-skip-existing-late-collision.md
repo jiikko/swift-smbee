@@ -14,7 +14,7 @@ macOS の隔離した作業ツリーで、既存の `beforeDestinationInstall` �
 
 ## 修正案
 
-- 非 atomic の再帰ダウンロードで、`skipExisting` が優先されるファイルは、ステージしたデータを宛先に置くときも非置換とする。存在確認と置換を分けず、OS の非置換操作で保存する。
+- 非 atomic の再帰ダウンロードで、`skipExisting` が優先されるファイルは、ステージしたデータを宛先に置くときも非置換とする。存在確認と置換を分けず、OS の非置換操作で保存する。macOS の排他的 rename、Linux の `renameat2(RENAME_NOREPLACE)` を優先し、Linux で未対応の場合だけ同じディレクトリのハードリンクに切り替える。どちらも使えなければ、上書きせず失敗にする。
 - 宛先名が衝突した場合だけ、その衝突が確認できた通常ファイルを `skip` にする。転送、取消、権限、ストレージ等の失敗はスキップとせず、従来の失敗処理を通す。書き残した一時ファイルは従来どおり片付ける。
 - 明示的な `overwrite: false` の失敗、上書きの既定、ドライラン、atomic staged tree、`resume && overwrite` 優先（[issue 225](done/225-bug-recursive-resume-overwrites-despite-no-overwrite.md)）を変えない。別コマンドや親アプリの依存更新は範囲外。
 

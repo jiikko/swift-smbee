@@ -34,4 +34,4 @@
 
 ## 関連
 
-155・209・253・268・298 (tree の lease の中の detached Task)・288 (監査の記録。G4・G6)
+155・209・253・268・298 (done。tree の lease の中の detached Task。DocC に書いて再現テストで固めた)・288 (監査の記録。G4・G6)

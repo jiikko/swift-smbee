@@ -261,7 +261,7 @@ run_unit() {
   while IFS= read -r file; do files+=("$file"); done < "$scratch/files-$i.txt"
   started=$SECONDS
   rc=0
-  # 最大の常駐メモリを取る (同時に起こす数を決める材料。issue 278)。time は swiftlint の rc をそのまま返す。
+  # 最大の常駐メモリを取る (枠の数を決める材料。issue 278)。time は swiftlint の rc をそのまま返す。
   /usr/bin/time -l "$swiftlint" analyze --strict --compiler-log-path "$analyze_log" ${rule_args[@]+"${rule_args[@]}"} \
     ${analyze_args[@]+"${analyze_args[@]}"} "${files[@]}" > "$scratch/unit-$i.out" 2>&1 || rc=$?
   echo "$rc $((SECONDS - started))" > "$scratch/unit-$i.rc"

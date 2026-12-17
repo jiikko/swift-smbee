@@ -70,3 +70,4 @@
 2026-12-18 01:05	security+broken-code+dead-code	direct	issues/288-design-audit-smbee-sources-2026-12-17.md (59 本を全部読んだ。発見 7: 直した 6・未確認 1。使わない引数 2 つも直した。samba-compat を client-steps に寄せた)
 2026-12-18 01:25	error-handling+false-green	direct	issues/288-design-audit-smbee-sources-2026-12-17.md (59 本と DocC を全部読んだ。発見 3: 直した 1・起票 296・293 に追記 1。false-green 0)
 2026-12-18 04:40	resource-leaks+concurrency	direct	issues/288-design-audit-smbee-sources-2026-12-17.md (59 本と DocC を全部読んだ。発見 2: 起票 297/298。直した 0)
+2026-12-18 05:05	performance	direct	issues/288-design-audit-smbee-sources-2026-12-17.md (59 本と DocC を全部読んだ。発見 3: 起票 299/301・却下 1 (done/300)。直した 0)

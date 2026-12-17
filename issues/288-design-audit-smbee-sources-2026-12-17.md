@@ -209,3 +209,40 @@ recursive の continueOnError の分類、warning の reason と DocC の一覧�
   - `runRecursiveItem` の timedOut と fired の競合。窓はあるが、作る手順が無い。被害は error の型が変わることだけ。
 
 既に記録のあるもの (073・124・148・172・174・186・192・207・210・211・256・288 の G2 と G3・289・295) は再提出していない。
+
+### performance (2026-12-18、opus の検出 4 本: SMBClient.swift・大きいファイル 9 本・残りの 25 本・残りの 24 本 + DocC 6 つ)
+
+見た範囲: 監査した木 (59dddf3) の Swift 59 本と DocC 6 つを全部。各候補に「1 回の費用 × 回数」の見積もりを付けさせ、小さいものは発見にしていない。
+発見 3 件 (直した 0・起票 2・却下 1)。
+
+- **起票** G5B-01: `uploadDirectory` の resume が、ローカルのファイルごとに宛先へ stat (CREATE + CLOSE) を送る → 299。
+  done/140 が列挙での照合をやめた理由 (大文字小文字・正規化・ACCESS_DENIED・SHARING_VIOLATION) と食い違わない照合の決め方が要る
+- **起票** G5D-01: atomic の `downloadDirectory` が、木の差し替えと削除を `SMBClientSession` の actor の上で同期に回す
+  (10 万ファイルで 1〜5 秒の見積もり。その間 `close()` も待つ) → 301。282 で入った確定の順序と一緒に決める
+- **却下** G5C-01: Linux の AES-CCM が CBC-MAC の入力を byte 単位のループで詰め直し、全量を何度も写す。
+  075 の再開の trigger (実 Linux 利用で CCM read が 25 MiB/s 未満かつ CPU 律速) を満たさず (CI の fix-ab で 136.3 MiB/s・CPU ÷ wall 0.71)、
+  061 の起票の条件 (実測で全体の 10% 以上) も満たさない → done/300 に却下の理由と再提起の条件を残した
+
+「見積もりが小さい」で外したもの:
+
+- sender loop の列の `removeFirst`: 列の長さは credit の 256 で上限がある。
+- `pendingResponses` の走査: in-flight の数で上限がある。
+- slot の上限 4 の範囲の走査。
+- stop と終了の経路でだけ走る O(records) の走査。
+- progress の emit の頻度: chunk ごとに 1 回で、coalesce されている。
+- `SMB2CreditWindow` の待ち行列の `removeFirst`: 1,000 件でも 1 回の grant につき約 120 KB の memmove。
+- `SMBCLIOutput.dateString` の formatter の生成: stat の JSON でだけ使う。
+- GCM / GMAC の frame ごとの鍵の展開: µs の単位。
+
+増え続ける集合が無いことも確かめた。対象は `softExpiredCleanupOwners`・`terminalWireDrainTimerIdentities`・`cancelledBeforeEnqueue` で、それぞれ remove する経路がある。
+
+未確認 (直さなかった):
+
+- credit の付与と refund のたびに、`signalRead/WriteTransfersForCreditAvailability` が同じ session の全 transfer を起こす。
+  T=16 本の並行で 1 応答あたり数十 µs、1% 未満の見積もり。1 session で多数の転送を並行させる経路と、転送 1 本あたりの CPU の計測が揃ったら再評価する (279 と同じ関数)
+- resume の prefix の照合の `Data.elementsEqual([UInt8])` が memcmp にならず、1 byte ずつ回る。1 MiB あたり 0.5〜2 ms の見積もり。204 は「前後の実測は無い」と書いている
+- `SMBSessionReadTransfer.pendingReadDecodes` が Dictionary で、`nextReadTransferDecode` が `.first` (順序が決まらない) を取る。frontier の decode が後に回りうる。効果は小さいと読んだ
+- `registerPendingResponse` が request ごとに `UUID()` を作る。`SMBRequestIdentity` のコメントは「Linux では request ごとの UUID() が性能の関門に出る (010)」と書く。この経路が毎回の post-auth の経路かは確かめていない
+- one-shot の download の resume の `resumePrefixMatches` が、64 KiB を呼び出し側の Task で同期に読む。量は小さいが、DocC Callbacks.md の「local file reads and writes on independent I/O queues」は全経路では成り立たない
+
+既に記録のあるもの (012・014・017・061・068・075・097・126・179・203・204・205・206・225・279・288 の G4) は再提出していない。

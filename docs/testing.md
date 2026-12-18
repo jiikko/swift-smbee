@@ -106,7 +106,8 @@ E2E ハーネスの流れ（XCTest から driver 経由 ⓥ）:
 - PR/push E2E の `smb302-encrypted-required` は Samba を **SMB3_02 上限 + signing required + encryption required** に
   設定し、観測した SMBX 3.0.2 の交渉を模す。AES-CMAC / AES-128-CCM は通常、macOS では CommonCrypto、
   Linux では swift-crypto の CryptoExtras を使う（[architecture.md](architecture.md)）。
-- PR/push E2E は 3.1.1 も検証する。GMAC の認証済み署名 smoke と、GCM での複数チャンクの暗号化 READ/WRITE を含む。
+- PR/push E2E は 3.1.1 も検証する。CMAC の認証済み署名 smoke と、GCM での複数チャンクの暗号化 READ/WRITE を含む。
+  CI の Samba (Ubuntu noble の 9.12 以降) は AES-128-GMAC の署名を外したので、3.1.1 の署名は CMAC で交渉される。GMAC は実サーバで通していない (issue 311)。
   `.github/workflows/samba-compat.yml` ではより広い互換 matrix を回す。Samba の 3.1.1 の成功は SMBX の 3.1.1 対応を示さない。
 - したがって E2E（Samba）green ≠ macOS SMBX / Windows SMB Server 動作保証。**実サーバへの手動 smoke（Tier 3）を併用**する。
 
@@ -122,7 +123,7 @@ E2E ハーネスの流れ（XCTest から driver 経由 ⓥ）:
 - `.github/workflows/e2e.yml` の API E2E matrix は `smb302-encrypted-required` を full scope で回し、
   `smb311-signing-required` は authenticated fast smoke、`smb311-encrypted-required` は
   ECHO/list を含む 2MiB 超の encrypted large-I/O smoke で回す。これにより PR / push でも
-  3.1.1 の GMAC signing-only path と GCM encrypted path を最低 1 本ずつ通す。
+  3.1.1 の signing-only path (CMAC) と GCM encrypted path を最低 1 本ずつ通す。
   `smb311-cmac-signing` と `smb311-ccm-encrypted` は issue 116 の 2 つの経路（3.1.1 の CMAC 署名、
   CCM の transform）を、`smb311-aes256-encrypted` / `smb311-aes256-ccm-encrypted` は issue 117 の AES-256（GCM / CCM）の transform を、
   `smb311-signing-optional` は issue 164・165 の署名を必須にしないサーバーとの session を通す。`smb302-encrypted-required`・`smb311-signing-required`・`smb422-reparse` 以外の
@@ -295,7 +296,7 @@ Samba profile:
 - `smb302-encrypted-required`: PR 必須代表。SMB 3.0.2 / signing mandatory / encryption required。同じ directory を `read only = yes` で出す `[readonly]` share も持つ（書き込み権限を求めない操作の E2E。issue 177）。
 - `smb302-signing-required`: SMB 3.0.2 / signing mandatory / encryption off。AES-CMAC signing-only 経路の検証用（issue 097 の実転送計測でも使う）。
 - `smb302-max-trans-32k`: `smb302-encrypted-required` に `smb2 max trans = 32768` を足したもの。QUERY_DIRECTORY / QUERY_INFO / CHANGE_NOTIFY の出力の長さを交渉した MaxTransactSize に収めることの検証用（Samba は超えた要求を `INVALID_PARAMETER` で断る。issue 179）。
-- `smb311-signing-required`: SMB 3.1.1 / signing mandatory / encryption off。GMAC signing-only 経路の検証用。
+- `smb311-signing-required`: SMB 3.1.1 / signing mandatory / encryption off。signing-only 経路の検証用 (Samba が GMAC を外したので CMAC。issue 311)。
 - `smb311-encrypted-required`: SMB 3.1.1 / signing mandatory / encryption required。GCM transform 経路の検証用。
 - `smb311-cmac-signing`: SMB 3.1.1 / signing mandatory / encryption off / `server smb3 signing algorithms = AES-128-CMAC`（Samba 4.15 以降）。3.1.1 の CMAC 署名を実サーバーで検証する（暗号化した応答は署名を検証しないので暗号化は off）。署名の context を返さないサーバーは Samba では作れない（共通の署名アルゴリズムが無いと Samba 4.19 は NEGOTIATE を `INVALID_PARAMETER` で拒否する）ので、その経路は unit だけで見ている。
 - `smb311-ccm-encrypted`: SMB 3.1.1 / signing mandatory / encryption required / `server smb3 encryption algorithms = AES-128-CCM`（Samba 4.15 以降）。3.1.1 の CCM transform 経路の検証用。

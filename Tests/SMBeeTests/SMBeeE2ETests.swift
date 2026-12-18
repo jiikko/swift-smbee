@@ -41,19 +41,19 @@ final class SMBeeE2ETests: SMBeeTestCase {
         case "smb311-signing-required":
             XCTAssertEqual(result.dialect, SMBNegotiateConstants.dialect311)
             XCTAssertTrue(result.signingRequired)
-            XCTAssertEqual(result.signingAlgorithm, SMBNegotiateConstants.aesGMAC)
+            XCTAssertEqual(result.signingAlgorithm, SMBNegotiateConstants.aesCMAC)
             XCTAssertNil(result.cipher)
             XCTAssertEqual(result.preauthHashAlgorithm, SMBNegotiateConstants.sha512)
         case "smb311-signing-optional":
             XCTAssertEqual(result.dialect, SMBNegotiateConstants.dialect311)
             XCTAssertFalse(result.signingRequired)
-            XCTAssertEqual(result.signingAlgorithm, SMBNegotiateConstants.aesGMAC)
+            XCTAssertEqual(result.signingAlgorithm, SMBNegotiateConstants.aesCMAC)
             XCTAssertNil(result.cipher)
             XCTAssertEqual(result.preauthHashAlgorithm, SMBNegotiateConstants.sha512)
         case "smb311-encrypted-required":
             XCTAssertEqual(result.dialect, SMBNegotiateConstants.dialect311)
             XCTAssertTrue(result.signingRequired)
-            XCTAssertEqual(result.signingAlgorithm, SMBNegotiateConstants.aesGMAC)
+            XCTAssertEqual(result.signingAlgorithm, SMBNegotiateConstants.aesCMAC)
             XCTAssertEqual(result.cipher, SMBNegotiateConstants.aes128GCM)
             XCTAssertEqual(result.preauthHashAlgorithm, SMBNegotiateConstants.sha512)
         case "smb311-cmac-signing":
@@ -65,19 +65,19 @@ final class SMBeeE2ETests: SMBeeTestCase {
         case "smb311-ccm-encrypted":
             XCTAssertEqual(result.dialect, SMBNegotiateConstants.dialect311)
             XCTAssertTrue(result.signingRequired)
-            XCTAssertEqual(result.signingAlgorithm, SMBNegotiateConstants.aesGMAC)
+            XCTAssertEqual(result.signingAlgorithm, SMBNegotiateConstants.aesCMAC)
             XCTAssertEqual(result.cipher, SMBNegotiateConstants.aes128CCM)
             XCTAssertEqual(result.preauthHashAlgorithm, SMBNegotiateConstants.sha512)
         case "smb311-aes256-encrypted":
             XCTAssertEqual(result.dialect, SMBNegotiateConstants.dialect311)
             XCTAssertTrue(result.signingRequired)
-            XCTAssertEqual(result.signingAlgorithm, SMBNegotiateConstants.aesGMAC)
+            XCTAssertEqual(result.signingAlgorithm, SMBNegotiateConstants.aesCMAC)
             XCTAssertEqual(result.cipher, SMBNegotiateConstants.aes256GCM)
             XCTAssertEqual(result.preauthHashAlgorithm, SMBNegotiateConstants.sha512)
         case "smb311-aes256-ccm-encrypted":
             XCTAssertEqual(result.dialect, SMBNegotiateConstants.dialect311)
             XCTAssertTrue(result.signingRequired)
-            XCTAssertEqual(result.signingAlgorithm, SMBNegotiateConstants.aesGMAC)
+            XCTAssertEqual(result.signingAlgorithm, SMBNegotiateConstants.aesCMAC)
             XCTAssertEqual(result.cipher, SMBNegotiateConstants.aes256CCM)
             XCTAssertEqual(result.preauthHashAlgorithm, SMBNegotiateConstants.sha512)
         default:

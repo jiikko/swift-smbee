@@ -38,7 +38,7 @@ fi
 # 組を細かくすると最後の組を待つ間に空く枠が減る。2026-12-17 の CI (3 CPU) では、3 本を同時に起こしたとき unused_declaration
 # 7.1 分・unused_import の 2 組 17〜19 分だった。unused_import を 7 組 (全部で 8 組) にした run (Test run 50062419903) では、
 # 組の和が 54 分に増え、3 枠で 3 巡して最後の巡に 1 枠が空き、job は 23.7 分だった。組の数を枠の数の倍数に寄せ、
-# unused_import を 5 組 (全部で 6 組、3 枠で 2 巡) にして試している (issue 278)。
+# unused_import を 5 組 (全部で 6 組) にした。3 枠で 2 巡の job は 20.7〜21.8 分で、CI の枠を 2 にして測っている (issue 278)。
 shards_of() {
   case "$1" in
     unused_import) echo 5 ;;

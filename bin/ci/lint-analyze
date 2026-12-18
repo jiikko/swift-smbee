@@ -248,7 +248,7 @@ sed -E 's/ -v( |$)/ \1/g' "$log" > "$analyze_log"
 echo "lint-analyze: removed -v from $(grep -cE -- ' -v( |$)' "$log" || true) compiler log lines"
 
 # 組を決まった数の枠で順に回す。swiftlint analyze はファイルを 1 本ずつ処理し、1 コアしか使わない (2026-12-17 の手元の測定で
-# CPU 時間と経過時間がほぼ等しい)。枠の数は CPU の数で、組はそれより多く細かく分けてある (analyzer-rules の shards_of)。
+# CPU 時間と経過時間がほぼ等しい)。枠の数は指定しなければ CPU の数 (CI は test.yml で 2) で、組はそれより多く細かく分けてある (analyzer-rules の shards_of)。
 # 同時に起こしすぎると 1 本ずつが遅くなり (3 CPU の runner に 3 本で約 1.7 倍)、組が大きいと最後の組を待つ間に枠が空く。
 # 枠は組を一覧の順に取る (一覧の先頭の unused_declaration が一番長い)。出力は組ごとのファイルに取り、全部が終わってから順に出す。
 if [ "$jobs" -gt "${#unit_rules[@]}" ]; then jobs="${#unit_rules[@]}"; fi

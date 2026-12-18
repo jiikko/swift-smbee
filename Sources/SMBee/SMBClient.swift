@@ -530,7 +530,7 @@ actor SMBSession {
     private var receivedPacketDispatchCountForTestingStorage = 0
     /// Credit grants handed to `creditWindow.grant` whose balance has not come back yet (issue 279).
     private var creditGrantsInFlight = 0
-    private var writeSupplierCreditGrantWaitCountForTestingStorage = 0
+    private var writeSuppliersParkedForCreditGrantsForTestingStorage = 0
     private var lastFinalAcceptanceForTestingStorage: ContinuousClock.Instant?
     private var wireFailure: Error?
     /// Set once the session warned that it ended its wire (`session_closed_on_fault`, `cleanup_ledger_limit`), so a
@@ -3189,7 +3189,7 @@ actor SMBSession {
         await waitForTestingCount(.receivedPacketDispatches, atLeast: target)
     }
 
-    func waitForWriteSupplierCreditGrantWaitCountForTesting(atLeast target: Int) async {
+    func waitForWriteSuppliersParkedForCreditGrantsForTesting(atLeast target: Int) async {
         await waitForTestingCount(.writeSuppliersWaitingForCreditGrants, atLeast: target)
     }
 
@@ -3296,7 +3296,7 @@ actor SMBSession {
         case .cleanupFullSendCompletions:
             value = cleanupFullSendCompletionCountForTestingStorage
         case .writeSuppliersWaitingForCreditGrants:
-            value = writeSupplierCreditGrantWaitCountForTestingStorage
+            value = writeSuppliersParkedForCreditGrantsForTestingStorage
         }
         return isAtLeast ? value >= target : value == target
     }
@@ -8174,6 +8174,8 @@ actor SMBSession {
             creditGrantsInFlight += 1
             balance = await creditWindow.grant(totalCredits: totalCredits, receiptCount: receiptCount)
             creditGrantsInFlight -= 1
+            // A supplier parked on this grant must wake even when it carries no credits. A transfer's own final grant
+            // also wakes it through signalTransferWindowOwnerChange; a grant from another response does not.
             signalWriteTransfersForCreditAvailability()
         }
         if let hook = creditGrantAfterAwaitHookForTesting { await hook() }
@@ -9437,11 +9439,19 @@ extension SMBSession {
                            creditGrantsInFlight == 0 {
                             supplierLength = min(candidateLength, SMB2Credit.unitSize)
                         } else {
-                            if creditGrantsInFlight > 0 {
-                                writeSupplierCreditGrantWaitCountForTestingStorage += 1
-                                resumeSatisfiedTestingCountWaiters()
-                            }
                             _ = transitionTransferRequest(handle.identifier, .revokePreparing(slotIndex: slotIndex, at: nil))
+                            if creditGrantsInFlight > 0 {
+                                // The wait at the top of the loop parks only while a slot is committed, and none is:
+                                // park here until the decrement in applyCreditGrants signals this transfer.
+                                var parked = false
+                                await waitForWriteTransferEvent(handle, after: state.revision) {
+                                    parked = true
+                                    writeSuppliersParkedForCreditGrantsForTestingStorage += 1
+                                    resumeSatisfiedTestingCountWaiters()
+                                }
+                                if parked { writeSuppliersParkedForCreditGrantsForTestingStorage -= 1 }
+                                continue
+                            }
                             creditWaitRevision = revisionBeforeBalance
                             continue
                         }
@@ -10829,7 +10839,11 @@ extension SMBSession {
         return nil
     }
 
-    private func waitForWriteTransferEvent(_ handle: SMBWriteTransferHandle, after revision: UInt64) async {
+    private func waitForWriteTransferEvent(
+        _ handle: SMBWriteTransferHandle,
+        after revision: UInt64,
+        onParked: () -> Void = {}
+    ) async {
         guard let state = writeTransfers[handle.identifier], state.revision == revision else { return }
         await withCheckedContinuation { continuation in
             guard let current = writeTransfers[handle.identifier], current.revision == revision else {
@@ -10837,6 +10851,7 @@ extension SMBSession {
                 return
             }
             current.eventWaiters.append(continuation)
+            onParked()
         }
     }
 

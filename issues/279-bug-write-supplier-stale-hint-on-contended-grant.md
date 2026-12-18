@@ -64,3 +64,16 @@ PR #14 の反証レビュー (opus の read-only、2026-12-17) が、付与を�
   テスト `testSupplierWaitsForAGrantStillInFlightInsteadOfShrinkingToOneCredit` (最後の WRITE の付与を `setCreditGrantActorHookForTesting` で止め、
   supplier が待ちに入ることと、付与の後に 3 credit 分 (196,608 B) を求めることを見る)。変異で red: 縮める条件から `creditGrantsInFlight == 0` を外す。
   3 回続けて緑。付与が 0 credit のときの起こし直し (減らした後の signal) を外す変異はこのテストでは見えない (付与が 3 credit で、後の signal が起こす)。
+- 2026-12-18 敵対的レビュー (opus) の結果と対応:
+  - P2 (対応): 付与を待つ枝は `continue` で抜けるだけで、ループの先頭の待ちは `committedSlotCount > 0` のときしか入らないので、付与が当たるまで
+    balance の読み直しを繰り返す空回りになっていた。枝の中で `waitForWriteTransferEvent` で待つ形に直し、continuation が待ちに並んだ時点で数える口
+    (`waitForWriteSuppliersParkedForCreditGrantsForTesting`) をテストが待つ。変異で red: 待たずに `creditWaitRevision` を置いて `continue` する (空回り)。
+    数を足してすぐ戻す変異は前の口では緑のままだったので、数える位置を並んだ時点へ移した。
+  - P2 (対応): 0 credit の付与で起こされる経路のテスト `testAZeroCreditGrantStillWakesTheSupplierParkedOnIt` を足した。減らした後の signal を外す変異は
+    このテストでは緑のまま: その WRITE 自身の付与なら、付与の確認の後の `signalTransferWindowOwnerChange` が起こす (signal の呼び出し元を print で
+    観測した)。無条件の signal が要るのは、ほかの応答の付与で待ちに入ったときだけで、その形はこのテストでは作っていない (記録だけ)。
+  - P3 (記録): 返金 (`refundCredit` の `await creditWindow.refund`) で最後の slot が返るときにも、同じ古い 0 を読む窓がある。今回は付与だけを数えている。
+    再提起するなら、返金で slot 0・残高 0 になる経路を hook で再現してから。
+  - P3 (受容): 待つ経路の付与の後は、付与の credit が 1 以上でも signal が 2 回走る (無条件の分と `totalCredits > 0` の分)。revision を進めて読み直すだけで、
+    判断は変わらない。
+  - 反証できなかった: 数の増減の対 (`grant` は throw も取り消しもしない)、READ 側の同じ縮め方 (`SMB2Credit.unitSize` に縮めるのは WRITE だけ)。

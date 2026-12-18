@@ -50,6 +50,9 @@ jobs:
         # (組の出力は、全部の組が終わってから log に出る。issue 278)。
         # 3 組を同時に起こした最初の run で 22.5 分 (issue 278)。止まったときの上限なので、その倍近くを取る。
         timeout-minutes: 40
+        # 枠は 3 CPU の runner で 2 にする。3 本を同時に回すと 1 本ずつが遅くなり、6 組で 20.7〜21.8 分だった。2 本で縮むかを測る (issue 278)
+        env:
+          SMBEE_LINT_ANALYZE_JOBS: "2"
         run: bin/ci/lint-analyze
       - name: Upload each analyze run's output
         # 診断のための写しなので、upload の失敗では job を落とさない。

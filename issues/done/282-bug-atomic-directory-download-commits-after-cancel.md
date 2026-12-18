@@ -12,9 +12,9 @@
 
 ## 実装上の根拠と修正案
 
-[SMBClientAPI.swift](../Sources/SMBee/SMBClientAPI.swift) の `downloadDirectoryRecursive` は各項目の
+[SMBClientAPI.swift](../../Sources/SMBee/SMBClientAPI.swift) の `downloadDirectoryRecursive` は各項目の
 処理を始める前には `Task.checkCancellation()` を呼ぶ。最後の `onAction` が戻った後は次の項目がなく、
-[SMBClientSession.swift](../Sources/SMBee/SMBClientSession.swift) の `downloadDirectory` に正常に戻る。
+[SMBClientSession.swift](../../Sources/SMBee/SMBClientSession.swift) の `downloadDirectory` に正常に戻る。
 そこでエラーのない staging をそのまま `smbInstallDownloadedItem` に渡していた。
 
 `failures.throwIfNeeded()` の後、atomic な staging の確定処理に入る直前に `Task.checkCancellation()` を置く。
@@ -32,8 +32,8 @@
 - 最終版の単体テストと strict lint、実 Samba の smoke と push 用 CI を区別して確認する。
   未完了の検証がある間はこのファイルを `issues/done/` へ移さない。
 
-関連: [173: Ctrl-C 時の一時ファイル](done/173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md)、
-[253: ローカル後片付けの警告](done/253-bug-local-cleanup-failures-leave-files-without-warning.md)。
+関連: [173: Ctrl-C 時の一時ファイル](173-bug-smbcli-transfers-leave-temp-files-on-ctrl-c.md)、
+[253: ローカル後片付けの警告](253-bug-local-cleanup-failures-leave-files-without-warning.md)。
 
 
 ## 検証の経過
@@ -46,3 +46,11 @@
 - macOS の `make lint` は 188 ファイルで違反 0、`bin/ci/test-issue-conventions` は成功。
   `make test` は XCTest 1,363 件のうち 1,329 件成功・34 件 skip・失敗 0。
 - 残り: commit した状態の smoke と push 後の CI。最終の実行結果は PR に記録する。
+- 2026-12-18 検証の記録 (修正 `fix: honor cancellation before installing an atomic directory download (issue 282)` を含む e41ec58 で):
+  - smoke の代わり: この Mac では `make smoke` が動かないので、Linux の container の E2E を 2 profile 回した。`bin/linux-test e2e smb302-encrypted-required` rc=0、
+    `bin/linux-test e2e smb311-signing-required` rc=0。macOS の暗号の経路は実サーバとは照合していない (CI の E2E が Linux で回す範囲)。
+  - push 後の CI: `bin/ci/verify-agent-push e41ec58…` は rc=1。job `macos-15` に runner が割り当てられず打ち切られていた (テストの失敗ではない)。
+    その job だけ再実行して緑。Test https://github.com/jiikko/swift-smbee/actions/runs/50201522697 (再実行後 success)、
+    E2E https://github.com/jiikko/swift-smbee/actions/runs/50201522805 success、
+    Performance https://github.com/jiikko/swift-smbee/actions/runs/50201522570 success、Issues https://github.com/jiikko/swift-smbee/actions/runs/50201522653 success。
+  - PR は運用していない (master へ直に push する repo) ので、記録はこの issue に置く。残りは無いので done へ移す。

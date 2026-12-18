@@ -618,6 +618,43 @@ test_local_launcher_takes_the_filter_and_image_of_the_e2e_api_row() {
   expect_run_arg container "${root}" '[debian:13-slim]'
 }
 
+# A key of an earlier row does not leak into the row after it.
+test_local_launcher_does_not_take_a_value_of_the_row_before() {
+  local root
+  root="$(new_repo "${valid_init}")"
+  write_e2e_api_matrix "${root}" $'          - profile: other\n            samba_base_image: debian:13-slim\n            test_filter: OtherE2ETests\n          - profile: fixture\n            test_filter: FixtureTests\n'
+  run_local_launcher "${root}" test/e2e/smb/fixture.conf SAMBA_BASE_IMAGE=
+  grep -qxF 'swift [test] [--filter] [FixtureTests]' "${root}/log/calls" || fail "the run did not take the row's filter: $(cat "${root}/log/calls")"
+  expect_run_arg container "${root}" '[ubuntu:24.04]'
+}
+
+# The reader takes a row as GitHub Actions would, or fails, for shapes a future edit of e2e.yml may bring.
+test_ci_profile_value_reads_the_row_as_ci_does() {
+  local root value rc
+  root="$(new_repo "${valid_init}")"
+  printf '%s\n' 'jobs:' '  e2e-api: # the API job' '    strategy:' '      matrix:' '        include:' \
+    '          - profile: fixture' "            test_filter: 'FixtureTests|FixtureMoreTests'" '            samba_base_image: null' \
+    '          - profile: commented' '            test_filter: CommentedTests # a note' \
+    '        exclude:' '          - profile: excluded-only' '            test_filter: ExcludedTests' \
+    '        test_filter: [AxisTests]' \
+    '    steps:' '      - with:' '          include:' '            - profile: in-a-step' '              test_filter: StepTests' \
+    '  e2e-cli:' '    env:' '      X: y' > "${root}/.github/workflows/e2e.yml"
+  value="$("${root}/bin/e2e/ci-profile-value" fixture test_filter)" || fail 'the single-quoted row did not read'
+  expect_eq "${value}" 'FixtureTests|FixtureMoreTests' 'a single-quoted value loses its quotes, and no matrix axis after include is merged in'
+  rc=0; "${root}/bin/e2e/ci-profile-value" fixture samba_base_image >/dev/null || rc=$?
+  expect_eq "${rc}" 4 'samba_base_image: null is unset'
+  for value in excluded-only in-a-step; do
+    rc=0; "${root}/bin/e2e/ci-profile-value" "${value}" test_filter >/dev/null || rc=$?
+    expect_eq "${rc}" 3 "${value} is not an include row"
+  done
+  rc=0; "${root}/bin/e2e/ci-profile-value" commented test_filter >/dev/null 2>&1 || rc=$?
+  expect_eq "${rc}" 1 'a trailing comment fails its own row'
+  printf '%s\n' 'jobs:' '  e2e-api:' '    strategy:' '      matrix:' '        include:' \
+    '          - profile: fixture' '            test_filter: "Fixture\\Tests"' '    env:' '      X: y' > "${root}/.github/workflows/e2e.yml"
+  rc=0; "${root}/bin/e2e/ci-profile-value" fixture test_filter >/dev/null 2>&1 || rc=$?
+  expect_eq "${rc}" 1 'a value with a YAML escape is not read'
+}
+
 test_local_launcher_profile_without_an_e2e_api_row() {
   local root
   root="$(new_repo "${valid_init}")"
@@ -965,6 +1002,8 @@ run_scenario test_client_steps_fail_on_a_missing_named_list
 run_scenario test_every_e2e_api_profile_has_a_required_test_list
 run_scenario test_local_launcher_takes_the_filter_and_image_of_the_e2e_api_row
 run_scenario test_local_launcher_profile_without_an_e2e_api_row
+run_scenario test_local_launcher_does_not_take_a_value_of_the_row_before
+run_scenario test_ci_profile_value_reads_the_row_as_ci_does
 run_scenario test_local_launcher_keeps_a_filter_and_image_it_is_given
 run_scenario test_local_launcher_stops_on_a_row_it_cannot_read
 run_scenario test_ci_profile_value_reads_every_e2e_api_row
@@ -983,7 +1022,7 @@ run_scenario test_pre_push_checks_every_ref
 run_scenario test_pre_push_passes_a_change_outside_the_wire_code
 
 # Pin the count so a scenario deleted from the list above cannot pass silently.
-expected_scenarios=62
+expected_scenarios=64
 if [[ "${scenario_count}" -ne "${expected_scenarios}" ]]; then
   printf 'expected %s scenarios, ran %s\n' "${expected_scenarios}" "${scenario_count}" >&2
   exit 1

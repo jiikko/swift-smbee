@@ -4,15 +4,16 @@
 # e2e-api (.github/workflows/e2e.yml), so a local run of one profile (bin/e2e/container-samba.sh, bin/linux-test e2e) picks
 # the tests and the Samba image CI picks for it (issue 312). The matrix stays the only place that names them.
 #
-# It reads the block-style rows of `include:` (`- key: value` and `key: value` lines); a quoted value loses its quotes.
+# It reads the block-style rows of `include:` (`- key: value` and `key: value` lines); a quoted value loses its quotes, and
+# `null` / `~` leave the key unset.
 # A value it cannot read as one line fails instead of printing part of it: an empty one, a trailing `# comment`, and a
-# block value (`>-`, `|`), whose next line has no key.
+# block value (`>-`, `|`), whose next line has no key, and a value with a backslash (YAML escapes are not processed).
 # rc: 0 printed, 3 <profile> has no row, 4 the row has no <key>, 1 the workflow is missing or not readable, 2 usage.
 unset CDPATH
 set -euo pipefail
 
 if [[ $# -ne 2 || "$1" == -h || "$1" == --help ]]; then
-  sed -n '2,10s/^# \{0,1\}//p' "$0"
+  sed -n '2,12s/^# \{0,1\}//p' "$0"
   [[ $# -eq 1 && ( "$1" == -h || "$1" == --help ) ]] && exit 0
   exit 2
 fi
@@ -27,30 +28,39 @@ if [[ ! -f "${workflow}" ]]; then
 fi
 
 rc=0
-awk -v want_profile="${profile}" -v want_key="${key}" '
+awk -v want_profile="${profile}" -v want_key="${key}" -v quote="'" '
+  function indent(text) { match(text, /^ */); return RLENGTH }
   function flush() {
     if (row_profile == want_profile) {
       rows++
-      if (want_key in row) { value = row[want_key]; found_key = 1 } else { found_key = 0 }
+      found_key = (want_key in row)
+      value = found_key ? row[want_key] : ""
+      value_unreadable = (want_key in row_unreadable)
     }
     delete row
+    delete row_unreadable
     row_profile = ""
   }
-  /^  e2e-api:[[:space:]]*$/ { in_job = 1; next }
-  in_job && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { in_job = 0 }
+  /^  e2e-api:[[:space:]]*(#.*)?$/ { in_job = 1; next }
+  in_job && /^  [A-Za-z0-9_-]+:[[:space:]]*(#.*)?$/ { in_job = 0 }
   !in_job { next }
-  /^ +include:[[:space:]]*$/ { in_matrix = 1; next }
-  in_matrix && /^    [A-Za-z_]+:/ { flush(); in_matrix = 0 }
+  # Only the first `include:` of the job is the matrix (one in a later step is not).
+  !matrix_seen && /^ +include:[[:space:]]*(#.*)?$/ { in_matrix = 1; matrix_seen = 1; include_indent = indent($0); next }
   !in_matrix { next }
   /^[[:space:]]*(#|$)/ { next }
+  # A line no deeper than `include:` (exclude:, a matrix axis, the job env:) ends the rows.
+  indent($0) <= include_indent { flush(); in_matrix = 0; next }
   {
     line = $0
     if (line ~ /^ +- /) { flush(); sub(/^ +- /, "", line) } else { sub(/^ +/, "", line) }
     if (line !~ /^[A-Za-z_]+:/) { printf "ci-profile-value: cannot read matrix line: %s\n", $0 > "/dev/stderr"; bad = 1; next }
     k = line; sub(/:.*/, "", k)
     v = line; sub(/^[A-Za-z_]+:[[:space:]]*/, "", v); sub(/[[:space:]]+$/, "", v)
-    if (v ~ /^".*"$/) { v = substr(v, 2, length(v) - 2) }
-    if (v == "" || v ~ /[[:space:]]#/) { unreadable[k] = 1 }
+    # null and ~ leave the key unset, as CI reads them (`matrix.samba_base_image || ...` falls back).
+    if (v == "null" || v == "~") { next }
+    if (v ~ /^".*"$/ || v ~ ("^" quote ".*" quote "$")) { v = substr(v, 2, length(v) - 2) }
+    # A double-quoted value with a backslash would need YAML escapes, which this does not process.
+    if (v == "" || v ~ /[[:space:]]#/ || v ~ /\\/) { row_unreadable[k] = 1 }
     row[k] = v
     if (k == "profile") { row_profile = v }
   }
@@ -60,7 +70,7 @@ awk -v want_profile="${profile}" -v want_key="${key}" '
     if (rows == 0) { exit 3 }
     if (rows > 1) { printf "ci-profile-value: profile %s has %d rows in the e2e-api matrix\n", want_profile, rows > "/dev/stderr"; exit 1 }
     if (!found_key) { exit 4 }
-    if (want_key in unreadable) { printf "ci-profile-value: %s of profile %s is not a one-line value: %s\n", want_key, want_profile, value > "/dev/stderr"; exit 1 }
+    if (value_unreadable) { printf "ci-profile-value: %s of profile %s is not a one-line value: %s\n", want_key, want_profile, value > "/dev/stderr"; exit 1 }
     print value
   }
 ' "${workflow}" || rc=$?

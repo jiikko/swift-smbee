@@ -14,7 +14,7 @@ SMBEE_E2E_USERNAME="${SMBEE_E2E_USERNAME:-smbee}"
 SMBEE_E2E_PASSWORD="${SMBEE_E2E_PASSWORD:-smbee}"
 SMBEE_E2E_SHARE="${SMBEE_E2E_SHARE:-public}"
 SMBEE_E2E_KEEP_CONTAINER="${SMBEE_E2E_KEEP_CONTAINER:-0}"
-# Unset, the test filter and the Samba image are those of the profile's row in the CI job e2e-api, so a run of one
+# Unset or empty, the test filter and the Samba image are those of the profile's row in the CI job e2e-api, so a run of one
 # profile checks the cases CI runs there (issue 312; its required-tests list names them). A profile with no row there
 # runs SMBeeE2ETests on ubuntu:24.04. bin/e2e/smoke-all sets both itself.
 ci_profile_value() {
@@ -26,11 +26,11 @@ ci_profile_value() {
     *) exit 1 ;;
   esac
 }
-if [ -z "${SMBEE_E2E_TEST_FILTER+set}" ]; then
+if [ -z "${SMBEE_E2E_TEST_FILTER:-}" ]; then
   SMBEE_E2E_TEST_FILTER="$(ci_profile_value test_filter SMBeeE2ETests)"
   printf 'SMBEE_E2E_TEST_FILTER (from the e2e-api row of %s, or SMBeeE2ETests without one): %s\n' "${SMBEE_E2E_PROFILE}" "${SMBEE_E2E_TEST_FILTER}"
 fi
-if [ -z "${SAMBA_BASE_IMAGE+set}" ]; then
+if [ -z "${SAMBA_BASE_IMAGE:-}" ]; then
   SAMBA_BASE_IMAGE="$(ci_profile_value samba_base_image ubuntu:24.04)"
 fi
 SMBEE_E2E_SKIP_EXTRA_API_TESTS="${SMBEE_E2E_SKIP_EXTRA_API_TESTS:-0}"

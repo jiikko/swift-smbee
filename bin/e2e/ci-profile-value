@@ -21,6 +21,11 @@ if [[ $# -ne 2 || "$1" == -h || "$1" == --help ]]; then
 fi
 profile="$1"
 key="$2"
+# The key goes into an awk regex below, so only a plain name is accepted.
+if [[ ! "${key}" =~ ^[A-Za-z_]+$ ]]; then
+  printf 'ci-profile-value: <key> must be a name of letters and underscores; got %s\n' "${key}" >&2
+  exit 2
+fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 workflow="${REPO_ROOT}/.github/workflows/e2e.yml"
@@ -47,10 +52,13 @@ awk -v want_profile="${profile}" -v want_key="${key}" -v quote="'" '
   in_job && /^  [A-Za-z0-9_-]+:[[:space:]]*(#.*)?$/ { in_job = 0 }
   !in_job { next }
   # The fallback the job gives for a key a row leaves out (matrix.<key> or a quoted value, in an env expression).
-  match($0, "matrix\\." want_key "[[:space:]]*[|][|][[:space:]]*" quote "[^" quote "]*" quote) {
-    job_default = substr($0, RSTART, RLENGTH)
-    sub("^[^" quote "]*" quote, "", job_default)
-    sub(quote "$", "", job_default)
+  # Comment lines do not count, the value must not be empty, and two different fallbacks fail.
+  $0 !~ /^[[:space:]]*#/ && match($0, "[$][{][{][[:space:]]*matrix[.]" want_key "[[:space:]]*[|][|][[:space:]]*" quote "[^" quote "]+" quote "[[:space:]]*[}][}]") {
+    found_default = substr($0, RSTART, RLENGTH)
+    sub("^[^" quote "]*" quote, "", found_default)
+    sub(quote ".*$", "", found_default)
+    if (has_job_default && found_default != job_default) { printf "ci-profile-value: the e2e-api job gives two fallbacks for %s: %s and %s\n", want_key, job_default, found_default > "/dev/stderr"; bad = 1 }
+    job_default = found_default
     has_job_default = 1
   }
   # Only the first `include:` of the job is the matrix (one in a later step is not).

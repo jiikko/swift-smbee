@@ -25,6 +25,13 @@ if [ "${client}" = host ]; then
     printf '(the marker certifies the committed Sources/SMBee subtree, not the dirty worktree).\n' >&2
     exit 1
   fi
+  # The filters and images come from the e2e-api rows of e2e.yml (below), so an uncommitted edit there would narrow
+  # what the marker certifies without showing in it.
+  if [ -n "$(git status --porcelain -- .github/workflows/e2e.yml)" ]; then
+    printf 'ERROR: .github/workflows/e2e.yml has uncommitted changes; commit them before running smoke-all\n' >&2
+    printf '(smoke-all reads the test filters and Samba images of its profiles from that file).\n' >&2
+    exit 1
+  fi
   # Snapshot the subtree identity up front: the marker must describe the code that the
   # profiles below actually exercised, so a mid-run commit invalidates the run (issues/079).
   tree="$(git rev-parse HEAD:Sources/SMBee)"
@@ -110,8 +117,8 @@ mkdir -p tmp
 # The run is only valid if the subtree the profiles exercised is still what HEAD points
 # at (and still clean); otherwise refuse to certify it.
 if [ "$(git rev-parse HEAD:Sources/SMBee)" != "${tree}" ] ||
-   [ -n "$(git status --porcelain --untracked-files=all -- Sources/SMBee)" ]; then
-  printf 'ERROR: Sources/SMBee changed while smoke-all was running; not writing a marker.\n' >&2
+   [ -n "$(git status --porcelain --untracked-files=all -- Sources/SMBee .github/workflows/e2e.yml)" ]; then
+  printf 'ERROR: Sources/SMBee or .github/workflows/e2e.yml changed while smoke-all was running; not writing a marker.\n' >&2
   exit 1
 fi
 # Key the marker to the Sources/SMBee subtree hash: docs-only commits keep it valid,
@@ -125,5 +132,7 @@ fi
   printf 'head_commit=%s\n' "$(git rev-parse HEAD)"
   printf 'sources_tree=%s\n' "${tree}"
   printf 'profiles=%s\n' "$(IFS=,; printf '%s' "${profiles[*]}")"
+  printf 'filters=%s,SMBeeE2ETests,%s\n' "${smb302_filter}" "${smb422_filter}"
+  printf 'images=%s,%s,%s\n' "${smb302_image}" "${smb311_image}" "${smb422_image}"
 } > "./tmp/e2e-verified-tree-${tree}"
 printf '\nE2E smoke verified Sources/SMBee tree: %s\n' "${tree}"

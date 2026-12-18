@@ -638,13 +638,16 @@ test_ci_profile_value_reads_the_row_as_ci_does() {
     '        exclude:' '          - profile: excluded-only' '            test_filter: ExcludedTests' \
     '        test_filter: [AxisTests]' \
     '    env:' "      SAMBA_BASE_IMAGE: \${{ matrix.samba_base_image || 'fallback:1' }}" \
+    "      # was: \${{ matrix.samba_base_image || 'commented:1' }}" "      EMPTY: \${{ matrix.scope || '' }}" \
     '    steps:' '      - with:' '          include:' '            - profile: in-a-step' '              test_filter: StepTests' \
-    '  e2e-cli:' '    env:' '      X: y' > "${root}/.github/workflows/e2e.yml"
+    '  e2e-cli:' '    env:' "      IMAGE: \${{ matrix.samba_base_image || 'other-job:1' }}" > "${root}/.github/workflows/e2e.yml"
   value="$("${root}/bin/e2e/ci-profile-value" fixture test_filter)" || fail 'the single-quoted row did not read'
   expect_eq "${value}" 'FixtureTests|FixtureMoreTests' 'a single-quoted value loses its quotes, and no matrix axis after include is merged in'
   expect_eq "$("${root}/bin/e2e/ci-profile-value" fixture samba_base_image)" 'fallback:1' 'samba_base_image: null takes the fallback of the job'
   rc=0; "${root}/bin/e2e/ci-profile-value" fixture scope >/dev/null || rc=$?
-  expect_eq "${rc}" 4 'a key with neither a value nor a fallback'
+  expect_eq "${rc}" 4 'a key with neither a value nor a fallback (an empty fallback gives none)'
+  rc=0; "${root}/bin/e2e/ci-profile-value" fixture 'samba_base_image|x' >/dev/null 2>&1 || rc=$?
+  expect_eq "${rc}" 2 'a key that is not a plain name'
   for value in excluded-only in-a-step; do
     rc=0; "${root}/bin/e2e/ci-profile-value" "${value}" test_filter >/dev/null || rc=$?
     expect_eq "${rc}" 3 "${value} is not an include row"
@@ -655,6 +658,10 @@ test_ci_profile_value_reads_the_row_as_ci_does() {
     '          - profile: fixture' '            test_filter: "Fixture\\Tests"' '    env:' '      X: y' > "${root}/.github/workflows/e2e.yml"
   rc=0; "${root}/bin/e2e/ci-profile-value" fixture test_filter >/dev/null 2>&1 || rc=$?
   expect_eq "${rc}" 1 'a value with a YAML escape is not read'
+  printf '%s\n' 'jobs:' '  e2e-api:' '    strategy:' '      matrix:' '        include:' '          - profile: fixture' '            test_filter: F' \
+    '    env:' "      A: \${{ matrix.samba_base_image || 'a:1' }}" "      B: \${{ matrix.samba_base_image || 'b:1' }}" > "${root}/.github/workflows/e2e.yml"
+  rc=0; "${root}/bin/e2e/ci-profile-value" fixture samba_base_image >/dev/null 2>&1 || rc=$?
+  expect_eq "${rc}" 1 'two different fallbacks in the job'
 }
 
 test_local_launcher_profile_without_an_e2e_api_row() {
@@ -762,6 +769,8 @@ test_smoke_all_pins_the_knobs() {
     'smb311-signing-required filter=SMBeeE2ETests extra=0 cli=0 required=0 list=profile image=ubuntu:24.04 client=host' \
     'smb422-reparse filter=SMBReparsePointE2ETests extra=1 cli=1 required=0 list=profile image=debian:13-slim client=host')" 'knobs per profile'
   grep -qFx 'profiles=smb302-encrypted-required,smb311-signing-required,smb422-reparse' "${root}"/tmp/e2e-verified-tree-*
+  grep -qFx 'filters=SMBeeE2ETests,SMBeeE2ETests,SMBReparsePointE2ETests' "${root}"/tmp/e2e-verified-tree-*
+  grep -qFx 'images=ubuntu:24.04,ubuntu:24.04,debian:13-slim' "${root}"/tmp/e2e-verified-tree-*
 }
 
 # The Linux-container client (bin/linux-test smoke) runs the same profiles but certifies nothing: the marker is for the
@@ -811,6 +820,17 @@ test_smoke_all_refuses_a_profile_without_an_e2e_api_row() {
   expect_eq "${status}" 1 'no row'
   grep -qF 'ERROR: cannot read test_filter of profile smb422-reparse from the e2e-api matrix' "${root}/log/err" || fail "no reason given: $(cat "${root}/log/err")"
   [[ ! -f "${root}/log/knobs" ]] || fail 'a profile ran before the missing row was found'
+}
+
+# An uncommitted e2e.yml would narrow the gate without showing in the marker.
+test_smoke_all_refuses_an_uncommitted_e2e_yml() {
+  local root status=0
+  root="$(new_smoke_repo)"
+  printf '# local edit\n' >> "${root}/.github/workflows/e2e.yml"
+  run_smoke_all "${root}" || status=$?
+  expect_eq "${status}" 1 'uncommitted e2e.yml'
+  grep -qF 'ERROR: .github/workflows/e2e.yml has uncommitted changes' "${root}/log/err" || fail "no reason given: $(cat "${root}/log/err")"
+  [[ ! -f "${root}/log/knobs" ]] || fail 'a profile ran with an uncommitted e2e.yml'
 }
 
 test_smoke_all_refuses_a_profile_without_a_list() {
@@ -1043,6 +1063,7 @@ run_scenario test_ci_profile_value_reads_every_e2e_api_row
 run_scenario test_smoke_all_pins_the_knobs
 run_scenario test_smoke_all_refuses_a_profile_without_a_list
 run_scenario test_smoke_all_takes_the_e2e_api_rows
+run_scenario test_smoke_all_refuses_an_uncommitted_e2e_yml
 run_scenario test_smoke_all_refuses_a_profile_without_an_e2e_api_row
 run_scenario test_smoke_all_linux_client_writes_no_marker
 run_scenario test_smoke_all_rejects_an_unknown_client
@@ -1057,7 +1078,7 @@ run_scenario test_pre_push_checks_every_ref
 run_scenario test_pre_push_passes_a_change_outside_the_wire_code
 
 # Pin the count so a scenario deleted from the list above cannot pass silently.
-expected_scenarios=66
+expected_scenarios=67
 if [[ "${scenario_count}" -ne "${expected_scenarios}" ]]; then
   printf 'expected %s scenarios, ran %s\n' "${expected_scenarios}" "${scenario_count}" >&2
   exit 1

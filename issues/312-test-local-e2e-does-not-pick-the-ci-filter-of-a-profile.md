@@ -107,3 +107,17 @@ P1 なし (smoke-all の外から、marker が保証する範囲を新しく狭�
   container-samba.sh も同じなので、行を足すときに読み方を決める
 - 反証できなかった観点: 呼び出し元の環境変数と cwd (smoke-all は REPO_ROOT に cd し、値を行の中で渡す)・実行中の e2e.yml の編集 (値は最初に 1 回読む)・
   `set -e` の下の失敗 (bash 3.2 でも、読めなければどの container も起こさずに ERROR を出して止まる)・テストの空振り (どのシナリオも値を見分けている)
+
+## CI と smoke の確認
+
+- `bin/linux-test smoke` (smoke-all を Linux の client で、2026-12-19): rc=0。smb302 は matrix から読んだ `SMBeeE2ETests` で 31 本・必須 21 本 passed once、
+  smb311-signing-required は smoke-all に残した `SMBeeE2ETests` で 31 本・必須 4 本、smb422-reparse は matrix の `SMBReparsePointE2ETests` と debian:13-slim で 2 本・必須 1 本。どれも前と同じテスト
+- `bin/ci/verify-agent-push 92a9a3d` rc=0: Test https://github.com/jiikko/swift-smbee/actions/runs/50332340534 (3 回目で success)・
+  E2E https://github.com/jiikko/swift-smbee/actions/runs/50332340494 ・Performance https://github.com/jiikko/swift-smbee/actions/runs/50332340452 ・
+  Issues https://github.com/jiikko/swift-smbee/actions/runs/50332340545 。Test の job `build-test` は 1 回目と 2 回目が、GitHub の macOS arm64 の runner が
+  割り当てられず 15 分で取り消された (注記「The job was not acquired by Runner of type hosted even after multiple attempts」)。コードとは関係が無い
+
+## 残したもの
+
+- `SAMBA_CONFIG` だけを渡す `container-samba.sh` の例 (CLAUDE.md・docs) は profile が smb302-encrypted-required のままになる (前からある食い違い。上の反証レビューの節)。
+  profile を config の名前から取るかは、この issue の範囲の外として残す

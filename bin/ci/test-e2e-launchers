@@ -643,6 +643,13 @@ test_local_launcher_stops_on_a_row_it_cannot_read() {
     fail 'a folded test_filter was read as a filter'
   fi
   [[ -z "$(run_line container "${root}")" ]] || fail 'Samba started although the row could not be read'
+  # A trailing comment would otherwise become part of the filter.
+  root="$(new_repo "${valid_init}")"
+  write_e2e_api_matrix "${root}" $'          - profile: fixture\n            test_filter: FixtureTests # the fast case\n'
+  if run_local_launcher "${root}" test/e2e/smb/fixture.conf; then
+    fail 'a test_filter with a trailing comment was read as a filter'
+  fi
+  grep -qF 'test_filter of profile fixture is not a one-line value' "${root}/log/err" || fail "no reason given: $(cat "${root}/log/err")"
 }
 
 # Every e2e-api row of the real workflow reads as one test filter, and two rows read as CI writes them.

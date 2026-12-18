@@ -375,38 +375,91 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         XCTAssertEqual(remaining, 0)
     }
 
+    /// The three tree-scoped entries a reservation can take (issue 295 A).
+    private enum ScopedReservationEntry: CaseIterable {
+        case reserve
+        case reserveUpTo
+        case reserveUpToWithBalance
+
+        func reserve(
+            _ window: SMB2CreditWindow,
+            charge: UInt16,
+            tree: SMBTreeIdentity,
+            request: SMBRequestIdentity,
+            token: SMBTreeCreditCancellationToken
+        ) async throws -> UInt16 {
+            switch self {
+            case .reserve:
+                _ = try await window.reserve(charge: charge, treeIdentity: tree, requestIdentity: request, cancellationToken: token)
+                return charge
+            case .reserveUpTo:
+                return try await window.reserveUpTo(
+                    maximumCharge: charge, treeIdentity: tree, requestIdentity: request, cancellationToken: token
+                )
+            case .reserveUpToWithBalance:
+                return try await window.reserveUpToWithBalance(
+                    maximumCharge: charge, waitIfUnavailable: true, treeIdentity: tree, requestIdentity: request,
+                    cancellationToken: token
+                ).charge
+            }
+        }
+    }
+
     func testCancelAfterGrantBeforeAcknowledgementRefundsExactlyOnce() async throws {
+        for entry in ScopedReservationEntry.allCases {
+            try await assertCancelAfterGrantBeforeAcknowledgementRefundsExactlyOnce(entry)
+        }
+    }
+
+    /// A charge of zero claims nothing, so every entry returns without accepting or refunding.
+    func testAZeroChargeReservationReturnsWithoutClaimingInEveryEntry() async throws {
+        for entry in ScopedReservationEntry.allCases {
+            let tree = treeIdentity(id: 10, incarnation: 1)
+            let request = requestIdentity(sequence: 42)
+            let token = SMBTreeCreditCancellationToken(tree: tree, request: request)
+            let window = SMB2CreditWindow(initialCredits: 1, diagnosticSessionId: "prep-zero-charge")
+            let charge = try await entry.reserve(window, charge: 0, tree: tree, request: request, token: token)
+            XCTAssertEqual(charge, 0, "\(entry)")
+            let balance = await window.balance
+            XCTAssertEqual(balance, 1, "\(entry)")
+            XCTAssertNil(token.cancel(), "\(entry): nothing was claimed, so cancelling refunds nothing")
+        }
+    }
+
+    private func assertCancelAfterGrantBeforeAcknowledgementRefundsExactlyOnce(_ entry: ScopedReservationEntry) async throws {
         let tree = treeIdentity(id: 9, incarnation: 5)
         let request = requestIdentity(sequence: 41)
-        let token = SMBTreeCreditCancellationToken(tree: tree, request: request)
-        let window = SMB2CreditWindow(initialCredits: 1, diagnosticSessionId: "prep-late-grant")
         let events = SMBPreparationTestEvents()
         let hookGate = SMBPreparationTestGate(events: events, enteredName: "reservation-hook")
-        await window.setReservationAcquiredHookForTesting { _ in await hookGate.pause() }
+        // Pauses between the claim and the acceptance, the window tree quarantine can still cancel in.
+        let token = SMBTreeCreditCancellationToken(
+            tree: tree,
+            request: request,
+            grantClaimedBeforeAcceptForTesting: { _ in Task { await hookGate.pause() } }
+        )
+        let window = SMB2CreditWindow(initialCredits: 1, diagnosticSessionId: "prep-late-grant")
 
         let reservationTask = Task {
-            try await window.reserveUpTo(
-                maximumCharge: 1,
-                treeIdentity: tree,
-                requestIdentity: request,
-                cancellationToken: token
-            )
+            try await entry.reserve(window, charge: 1, tree: tree, request: request, token: token)
         }
-        await events.waitFor("reservation-hook")
+        // Hang guard: an entry that skips the acceptance never reaches the hook.
+        try await smbIssue102AwaitWithTimeout("\(entry) reaches the claim before its acceptance") {
+            await events.waitFor("reservation-hook")
+        }
 
         let cancelledWaiters = await window.cancelWaiters(
             treeIdentity: tree,
             requestIdentities: [request],
             error: CancellationError()
         )
-        XCTAssertEqual(cancelledWaiters, 0, "the grant already left the waiter queue")
+        XCTAssertEqual(cancelledWaiters, 0, "\(entry): the grant already left the waiter queue")
         let refundedBalance = await window.balance
-        XCTAssertEqual(refundedBalance, 1, "the in-flight grant was refunded once")
+        XCTAssertEqual(refundedBalance, 1, "\(entry): the in-flight grant was refunded once")
 
         await hookGate.open()
         do {
             _ = try await reservationTask.value
-            XCTFail("the cancelled grant cannot be delivered to the caller")
+            XCTFail("\(entry): the cancelled grant cannot be delivered to the caller")
         } catch is CancellationError {
         }
         _ = await window.cancelWaiters(
@@ -415,7 +468,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
             error: CancellationError()
         )
         let finalBalance = await window.balance
-        XCTAssertEqual(finalBalance, 1, "a duplicate cancel cannot refund the same reservation twice")
+        XCTAssertEqual(finalBalance, 1, "\(entry): a duplicate cancel cannot refund the same reservation twice")
     }
 
     func testCancellationTokenHandlesCancelBeforeLateGrantOnce() {

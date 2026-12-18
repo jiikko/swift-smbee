@@ -311,14 +311,7 @@ actor SMB2CreditWindow {
                 requestIdentity: requestIdentity,
                 cancellationToken: cancellationToken
             )
-            // Optional-chained so an unset hook adds no suspension between claim and accept.
-            await cancellationToken.refundInterleavingHookForTesting?(
-                .grantClaimedBeforeAccept(charge: reservation.charge)
-            )
-            guard cancellationToken.acceptGrant() else {
-                throw CancellationError()
-            }
-            await reservationAcquiredHookForTesting?(reservation.charge)
+            try await acceptScopedGrant(reservation, cancellationToken: cancellationToken)
             return reservation.remainingBalance
         }
     }
@@ -346,7 +339,7 @@ actor SMB2CreditWindow {
                 requestIdentity: requestIdentity,
                 cancellationToken: cancellationToken
             )
-            guard cancellationToken.acceptGrant() else { throw CancellationError() }
+            try await acceptScopedGrant(reservation, cancellationToken: cancellationToken)
             return reservation.charge
         }
     }
@@ -409,12 +402,7 @@ actor SMB2CreditWindow {
                 requestIdentity: requestIdentity,
                 cancellationToken: cancellationToken
             )
-            if let grantGate = cancellationToken.grantClaimedBeforeAcceptForTesting?(reservation.charge) {
-                await grantGate.value
-            }
-            if reservation.charge > 0, !cancellationToken.acceptGrant() {
-                throw CancellationError()
-            }
+            try await acceptScopedGrant(reservation, cancellationToken: cancellationToken)
             return (reservation.charge, reservation.remainingBalance)
         }
     }
@@ -438,6 +426,24 @@ actor SMB2CreditWindow {
         return try await body()
     }
 
+    /// Takes a claimed grant for its caller. Until then tree quarantine can cancel the token and refund the grant once, so a
+    /// cancellation that wins throws here. A charge of zero claimed nothing (`reserveCredits`), so there is nothing to accept.
+    /// The token's hooks run between the claim and the acceptance; `reservationAcquiredHookForTesting` runs after it, while
+    /// the caller owns the credits.
+    private func acceptScopedGrant(
+        _ reservation: SMB2CreditWindowFastState.Reservation,
+        cancellationToken: SMBTreeCreditCancellationToken
+    ) async throws {
+        // Optional-chained so an unset hook adds no suspension between claim and accept.
+        await cancellationToken.refundInterleavingHookForTesting?(.grantClaimedBeforeAccept(charge: reservation.charge))
+        if let grantGate = cancellationToken.grantClaimedBeforeAcceptForTesting?(reservation.charge) {
+            await grantGate.value
+        }
+        guard reservation.charge > 0 else { return }
+        guard cancellationToken.acceptGrant() else { throw CancellationError() }
+        await reservationAcquiredHookForTesting?(reservation.charge)
+    }
+
     private func reserveUpToResult(
         maximumCharge: UInt16,
         waitIfUnavailable: Bool,
@@ -458,7 +464,7 @@ actor SMB2CreditWindow {
             requestIdentity: requestIdentity,
             cancellationToken: cancellationToken
         )
-        if waitIfUnavailable || reservation.charge > 0 {
+        if cancellationToken == nil, waitIfUnavailable || reservation.charge > 0 {
             await reservationAcquiredHookForTesting?(reservation.charge)
         }
         return reservation

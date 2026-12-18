@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Usage: require-xctest-executed <swift-test-log> <minimum>
-# Fails unless the XCTest summary in the log reports at least <minimum> executed tests. A filter or skip that stops
+# Fails unless the XCTest summary in the log reports at least <minimum> non-skipped tests. A filter or skip that stops
 # matching (a rename) makes `swift test` exit 0 with nothing run (issue 200 記録 3).
 
 if [ "$#" -ne 2 ] || [[ ! "$2" =~ ^[0123456789]{1,6}$ ]]; then
@@ -16,10 +16,39 @@ if [ ! -f "${log}" ]; then
   exit 2
 fi
 
-# The suite lines each print "Executed N tests"; the largest one is the 'All tests' total.
-executed="$({ grep -oE 'Executed [0123456789]+ tests?' "${log}" || true; } | awk '{ if ($2 + 0 > max) max = $2 + 0 } END { print max + 0 }')"
-if [ "${executed}" -lt "${minimum}" ]; then
-  echo "${log}: executed ${executed} tests, expected at least ${minimum}" >&2
-  exit 1
-fi
-echo "executed ${executed} tests (at least ${minimum})"
+# XCTest repeats the total for nested suites. Read the top-level result, not a sum
+# of nested lines. Also accept a single standalone summary for checking saved excerpts.
+LC_ALL=C awk -v minimum="${minimum}" '
+  /^Test Suite / {
+    saw_suite = 1
+    top = ($0 ~ /^Test Suite \047(All tests|Selected tests)\047 (passed|failed)( |\.)/)
+    if ($0 ~ /^Test Suite \047(All tests|Selected tests)\047 started( |\.)/) {
+      if (open_top || finished) invalid = 1
+      open_top = $3 " " $4
+    } else if (top) {
+      if ((open_top && open_top != $3 " " $4) || finished++) invalid = 1
+      open_top = ""
+    }
+    next
+  }
+  /^[[:space:]]*Executed[[:space:]]/ {
+    if ($0 !~ /^[[:space:]]*Executed [0-9]+ tests?, with ([0-9]+ tests? skipped and )?[0-9]+ failures?( \([0-9]+ unexpected\))?( in [0-9]+(\.[0-9]+)?( \([0-9]+(\.[0-9]+)?\))? seconds?)?[[:space:]]*$/) {
+      invalid = 1; next
+    }
+    skips = ($0 ~ / tests? skipped and /) ? $5 : 0
+    if (length($2) > 9 || length(skips) > 9 || skips + 0 > $2 + 0) { invalid = 1; next }
+    if (!saw_suite) standalone++
+    if (top) top_summaries++
+    if (!saw_suite || top) count = $2 - skips
+  }
+  { top = 0 }
+  END {
+    if (invalid || (saw_suite ? (standalone || top_summaries != 1 || open_top) : standalone != 1)) {
+      print "missing, ambiguous or malformed XCTest total" > "/dev/stderr"; exit 1
+    }
+    if (count < minimum + 0) {
+      printf "executed %d non-skipped tests, expected at least %d\n", count, minimum > "/dev/stderr"; exit 1
+    }
+    printf "executed %d non-skipped tests (at least %d)\n", count, minimum
+  }
+' "${log}"

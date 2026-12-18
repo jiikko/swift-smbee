@@ -457,22 +457,37 @@ test_local_launcher_rejects_an_unknown_client() {
   if [[ -f "${root}/log/calls" ]] && grep -q '^container ' "${root}/log/calls"; then fail 'called container'; fi
 }
 
-# require-xctest-executed (issue 200 記録 3): the largest "Executed N tests" must reach the minimum.
+# Issue 285: use the non-skipped total without double counting nested suite lines.
 test_xctest_executed_counts() {
-  local dir status
+  local dir
   dir="$(mktemp -d "${temporary}/executed.XXXXXX")"
-  printf "Test Suite 'A' passed.\\n\\t Executed 3 tests, with 0 failures\\nTest Suite 'All tests' passed.\\n\\t Executed 103 tests, with 2 tests skipped and 0 failures (0 unexpected)\\n" > "${dir}/full"
-  "${SCRIPT_DIR}/require-xctest-executed" "${dir}/full" 100 >/dev/null
-  status=0; "${SCRIPT_DIR}/require-xctest-executed" "${dir}/full" 104 >/dev/null 2>&1 || status=$?
-  expect_eq "${status}" 1 'below the minimum'
-  printf "\\t Executed 0 tests, with 0 failures (0 unexpected)\\n" > "${dir}/none"
-  status=0; "${SCRIPT_DIR}/require-xctest-executed" "${dir}/none" 1 >/dev/null 2>&1 || status=$?
-  expect_eq "${status}" 1 'nothing executed'
-  printf 'no summary\\n' > "${dir}/nosummary"
-  status=0; "${SCRIPT_DIR}/require-xctest-executed" "${dir}/nosummary" 1 >/dev/null 2>&1 || status=$?
-  expect_eq "${status}" 1 'no summary line'
-  status=0; "${SCRIPT_DIR}/require-xctest-executed" "${dir}/full" '１００' >/dev/null 2>&1 || status=$?
-  expect_eq "${status}" 2 'a minimum that is not ASCII digits'
+  check_count() {
+    local want="$1" minimum="$2" log="$3" actual=0
+    printf '%b\n' "${log}" > "${dir}/log"
+    "${SCRIPT_DIR}/require-xctest-executed" "${dir}/log" "${minimum}" >/dev/null 2>&1 || actual=$?
+    expect_eq "${actual}" "${want}" "minimum ${minimum} for ${log}"
+  }
+  check_count 1 100 'Executed 100 tests, with 100 tests skipped and 0 failures'
+  check_count 1 100 'Executed 103 tests, with 4 tests skipped and 0 failures'
+  check_count 0 100 'Executed 103 tests, with 2 tests skipped and 0 failures (0 unexpected)'
+  check_count 0 100 'Executed 100 tests, with 0 failures'
+  check_count 0 1 'Executed 2 tests, with 1 test skipped and 0 failures'
+  check_count 0 1 'Executed 1 test, with 0 failures'
+  check_count 1 1 'Executed 0 tests, with 0 failures'
+  check_count 1 0 'no summary'
+  check_count 1 0 'Executed 100 tests, with 101 tests skipped and 0 failures'
+  check_count 1 0 'Executed 100 tests, with -1 tests skipped and 0 failures'
+  check_count 1 0 'Executed 100 tests, with not-a-count tests skipped and 0 failures'
+  check_count 1 0 'Executed 100 tests, with 0 failures and trailing junk'
+  check_count 2 '１００' 'Executed 100 tests, with 0 failures'
+  local suites="Test Suite 'A' passed.\n\t Executed 60 tests, with 0 failures\nTest Suite 'B' passed.\n\t Executed 43 tests, with 4 tests skipped and 0 failures"
+  check_count 1 90 "${suites}"
+  check_count 1 100 "Executed 101 tests, with 0 failures\nTest Suite 'Selected tests' started at 12:00.\n${suites}"
+  check_count 1 100 "Test Suite 'Selected tests' passed.\nExecuted 101 tests, with 0 failures\nTest Suite 'Selected tests' started at 12:00."
+  check_count 1 100 "Test Suite 'All tests' started at 12:00.\nTest Suite 'Selected tests' passed.\nExecuted 101 tests, with 0 failures"
+  check_count 1 100 "${suites}\nTest Suite 'Selected tests' passed at 2026-12-17 23:32:06.\n\t Executed 103 tests, with 4 tests skipped and 0 failures (0 unexpected) in 2.821 (2.848) seconds"
+  check_count 0 99 "${suites}\nTest Suite 'All tests' passed.\n\t Executed 103 tests, with 4 tests skipped and 0 failures"
+  check_count 1 0 "${suites}\nTest Suite 'Selected tests' passed.\n\t Executed 103 tests"
 }
 
 test_xctest_rejects_a_name_that_is_not_an_identifier() {

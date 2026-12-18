@@ -33,7 +33,7 @@ jobs:
     runs-on: macos-26
     # analyze の step の上限 (40 分) が先に効くよう、前の step (checkout・resolve の再試行) の分を足す。
     timeout-minutes: 48
-    # クリーン build を 1 回だけ行い、規則と組 (bin/ci/analyzer-rules --units) を枠 (下の SMBEE_LINT_ANALYZE_JOBS) で順に回す。swiftlint
+    # クリーン build を 1 回だけ行い、規則と組 (bin/ci/analyzer-rules --units) を CPU の数の枠で順に回す。swiftlint
     # analyze は 1 コアしか使わないので、組を job に分けると build と runner の割り当てを組の数だけ繰り返す (分けていた
     # 2026-12 の run で、1 run の macOS の runner の時間約 55 分のうち約 36 分がこの 3 job だった。issue 278)。
     # unused_declaration は全部のファイルからの参照を見るので組に分けない (分けると偽の違反と偽の緑が出る。issue 235)。
@@ -50,9 +50,6 @@ jobs:
         # (組の出力は、全部の組が終わってから log に出る。issue 278)。
         # 3 組を同時に起こした最初の run で 22.5 分 (issue 278)。止まったときの上限なので、その倍近くを取る。
         timeout-minutes: 40
-        # 枠は 3 CPU の runner で 2 にする。3 本を同時に回すと 1 本ずつが遅くなり、6 組で 20.7〜21.8 分だった。2 本で縮むかを測る (issue 278)
-        env:
-          SMBEE_LINT_ANALYZE_JOBS: "2"
         run: bin/ci/lint-analyze
       - name: Upload each analyze run's output
         # 診断のための写しなので、upload の失敗では job を落とさない。

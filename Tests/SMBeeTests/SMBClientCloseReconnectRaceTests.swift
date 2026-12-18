@@ -3337,6 +3337,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         )
         let client = makeClientSession(
             session: oldSession,
+            reconnectBackoffSleeper: { _ in },
             credentialProvider: { .anonymous },
             makeTransport: { transports.makeTransport() }
         )
@@ -3716,6 +3717,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
 
     private func makeClientSession(
         session: SMBSession? = nil,
+        reconnectBackoffSleeper: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         credentialProvider: @escaping SMBCredentialProvider,
         makeTransport: @escaping @Sendable () -> SMBTransport
     ) -> SMBClientSession {
@@ -3736,7 +3738,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             securityPolicy: SMBSecurityPolicy(),
             warningHandler: nil
         )
-        return SMBClientSession(session: oldSession, treeId: 0x3344, reconnectInfo: reconnectInfo)
+        return SMBClientSession(session: oldSession, treeId: 0x3344, reconnectInfo: reconnectInfo, reconnectBackoffSleeper: reconnectBackoffSleeper)
     }
 
     private func assertDoesNotComplete(

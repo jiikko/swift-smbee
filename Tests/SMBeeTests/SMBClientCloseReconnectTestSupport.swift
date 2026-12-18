@@ -1060,8 +1060,17 @@ class SMBContinuationWatchTransport: SMBContinuationScriptTransport, @unchecked 
 
 /// Drives the repeated watch reconnect path with a scripted reconnectable receive failure.
 /// The loopback test covers the actual POSIX `SO_RCVTIMEO` behavior.
-final class SMBIssue108WatchFaultTransport: SMBContinuationScriptTransport, @unchecked Sendable {
-    override init(inbound: [UInt8]) {
+final class SMBIssue108WatchFaultTransport: SMBContinuationScriptTransport, SMBeeTestHelpers, @unchecked Sendable {
+    enum Interruption {
+        case duringCreate, shareLostDuringCreate, beforeNotifyAcceptance, afterPending, afterDirectFinal
+    }
+
+    private let interruption: Interruption
+    private let stateLock = NSLock()
+    private var returnedDirectFinal = false
+
+    init(inbound: [UInt8], interruption: Interruption = .beforeNotifyAcceptance) {
+        self.interruption = interruption
         super.init(inbound: inbound)
     }
 
@@ -1075,6 +1084,14 @@ final class SMBIssue108WatchFaultTransport: SMBContinuationScriptTransport, @unc
 
         switch header.command {
         case SMB2Commands.create:
+            if interruption == .duringCreate {
+                failConnection(with: SMBTransportError.timedOut)
+                return
+            }
+            if interruption == .shareLostDuringCreate {
+                try enqueue(smb2StatusResponse(status: SMB2Status.networkNameDeleted, command: header.command, messageId: header.messageId, treeId: header.treeId))
+                return
+            }
             var response = try SMB2Header(
                 command: SMB2Commands.create,
                 credits: 1,
@@ -1089,8 +1106,21 @@ final class SMBIssue108WatchFaultTransport: SMBContinuationScriptTransport, @unc
         case SMB2Commands.changeNotify:
             // Inject `.timedOut` so this repeated overflow path is deterministic and does
             // not wait on the kernel clock. The loopback test covers SO_RCVTIMEO itself.
-            failConnection(with: SMBTransportError.timedOut)
-        case SMB2Commands.treeDisconnect, SMB2Commands.logoff:
+            if interruption == .afterPending {
+                // Quiet watch: no final event was delivered before this subscription was lost.
+                try enqueue(smb2AsyncPendingResponse(command: header.command, messageId: header.messageId, asyncId: 7, sessionId: header.sessionId))
+                var final = try SMB2Header.asyncHeader(status: SMB2Status.networkNameDeleted, command: header.command, messageId: header.messageId, asyncId: 7, sessionId: header.sessionId).encode()
+                final.append(contentsOf: [9, 0, 0, 0, 0, 0, 0, 0])
+                try enqueue(final)
+            } else if interruption == .afterDirectFinal, stateLock.withLock({ () -> Bool in
+                defer { returnedDirectFinal = true }
+                return !returnedDirectFinal
+            }) {
+                try enqueue(smb2StatusResponse(status: SMB2Status.notifyEnumDir, command: header.command, messageId: header.messageId, treeId: header.treeId))
+            } else {
+                failConnection(with: SMBTransportError.timedOut)
+            }
+        case SMB2Commands.close, SMB2Commands.treeDisconnect, SMB2Commands.logoff:
             var response = try SMB2Header(
                 command: header.command,
                 credits: 1,

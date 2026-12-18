@@ -203,7 +203,7 @@ will then fail to delete, as for any other failed child. `smbcli mget` stops bef
 directory. A change notification that holds one is delivered as an overflow, so a watcher rescans. The warning gives
 the count, not the names.
 
-A watch with `autoReconnect` reports `watch_reconnect_failed` for each reconnect that fails, with the attempt count and
+A watch with `autoReconnect` reports `watch_reconnect_failed` for each failed reconnect, or retryable loss before the new subscription is accepted, with the attempt count and
 whether it is tried again; the last one is followed by the error the watch throws.
 
 `smbcli` prints each warning to stderr as a `Warning:` line.

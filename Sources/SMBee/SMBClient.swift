@@ -434,6 +434,8 @@ actor SMBSession {
     private var maxWriteSize: UInt32 { negotiateResponseResult?.maxWriteSize ?? UInt32.max }
     private var maxTransactSize: UInt32 { negotiateResponseResult?.maxTransactSize ?? UInt32.max }
     private let creditWindow: SMB2CreditWindow
+    // Only the first CHANGE_NOTIFY on each recovered watch awaits acceptance. The identity includes the session and generation.
+    private var watchAwaitingAcceptance: [SMBRequestIdentity: SMBWatchSubscriptionAcceptance] = [:]
     private var pendingResponses: [UInt64: SMBPendingResponse] = [:]
     private var readTransfers: [UInt64: SMBSessionReadTransfer] = [:]
     private var writeTransfers: [UInt64: SMBSessionWriteTransfer] = [:]
@@ -1094,13 +1096,18 @@ actor SMBSession {
         fileId: [UInt8],
         filter: SMBChangeNotifyFilter,
         watchTree: Bool,
+        acceptance: SMBWatchSubscriptionAcceptance? = nil,
         shouldContinue: @escaping @Sendable () async -> Bool = { true },
         onChange: @escaping @Sendable (SMBChangeNotifyEvent) async throws -> Void
     ) async throws {
+        var firstAcceptance = acceptance
         while true {
             guard await shouldContinue() else { return }
             try Task.checkCancellation()
-            let event = try await changeNotifyOnce(treeId: treeId, fileId: fileId, filter: filter, watchTree: watchTree)
+            let event = try await changeNotifyOnce(treeId: treeId, fileId: fileId, filter: filter, watchTree: watchTree, acceptance: firstAcceptance)
+            // A decoded, direct completion (including a rescan) proves acceptance without an interim response.
+            firstAcceptance?.markAccepted()
+            firstAcceptance = nil
             try Task.checkCancellation()
             try await invokeAsyncUserCallback(label: "changeNotify.onChange") {
                 try await onChange(event)
@@ -1112,7 +1119,8 @@ actor SMBSession {
         treeId: UInt32,
         fileId: [UInt8],
         filter: SMBChangeNotifyFilter,
-        watchTree: Bool
+        watchTree: Bool,
+        acceptance: SMBWatchSubscriptionAcceptance?
     ) async throws -> SMBChangeNotifyEvent {
         let packet = try SMB2ChangeNotify.encodeRequest(
             messageId: nextMessageId(),
@@ -1124,7 +1132,7 @@ actor SMBSession {
             outputBufferLength: transactOutputLength(SMB2ChangeNotify.defaultOutputBufferLength)
         )
         debugDump("CHANGE_NOTIFY request", packet)
-        let response = try await signedLongPollWireTransaction(packet: packet, responseLabel: "CHANGE_NOTIFY response")
+        let response = try await signedLongPollWireTransaction(packet: packet, responseLabel: "CHANGE_NOTIFY response", acceptance: acceptance)
         let header = try SMB2Header.decode(response)
         if header.status == SMB2Status.notifyEnumDir {
             return .overflow
@@ -3500,12 +3508,14 @@ actor SMBSession {
         try await validateNegotiateWireTransaction(packet: packet, encrypt: encrypt).bytes
     }
 
-    private func signedLongPollWireTransaction(packet: [UInt8], responseLabel: String) async throws -> [UInt8] {
+    private func signedLongPollWireTransaction(packet: [UInt8], responseLabel: String, acceptance: SMBWatchSubscriptionAcceptance?) async throws -> [UInt8] {
         let requestHeader = try SMB2Header.decode(packet)
         guard let generation = readerLifecycle.activeGeneration else {
             throw wireFailure ?? SMBTransportError.connectionClosed
         }
         let requestIdentity = try requireRequestIdentity(generation: generation)
+        if let acceptance { watchAwaitingAcceptance[requestIdentity] = acceptance }
+        defer { if acceptance != nil { watchAwaitingAcceptance[requestIdentity] = nil } }
         let response: SMBReceivedFrame
         do {
             response = try await longPollDemuxedWireTransaction(
@@ -6828,6 +6838,7 @@ actor SMBSession {
         case .interim(let asyncId, let pendingCount):
             guard var pending = pendingResponses[effect.messageId],
                   pending.requestIdentity == identity else { return }
+            if pending.longPoll { watchAwaitingAcceptance.removeValue(forKey: identity)?.markAccepted() }
             pending.asyncId = asyncId
             pending.pendingCount = pendingCount
             pendingResponses[effect.messageId] = pending

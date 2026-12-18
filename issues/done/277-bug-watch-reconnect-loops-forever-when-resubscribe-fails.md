@@ -49,7 +49,7 @@ PR #15 (issue 275) のレビューで見つかった (2026-12-17)。275 はこ�
 ## 関連
 
 - 275 (PR #15): overflow と再購読の順を文書にした
-- [267](done/267-bug-watch-reconnect-retries-credential-provider-transport-error.md): 再接続の失敗の分類 (`isReconnectFailureRetryable`)
+- [267](267-bug-watch-reconnect-retries-credential-provider-transport-error.md): 再接続の失敗の分類 (`isReconnectFailureRetryable`)
 
 ## 進捗
 
@@ -62,7 +62,13 @@ PR #15 (issue 275) のレビューで見つかった (2026-12-17)。275 はこ�
   ほかに止めるもの (世代の検査・`performReconnect`・`reconnectInfo`) は無い、ACCESS_DENIED は throw する、smbcli の `watch --reconnect` が通り一回きりの watch は
   再接続しない (`retry: .never`)、同じ記録の issue は無い。採った指摘: 再接続できる status でも起きる・「最初の応答」の案は静かな watch を壊す・今の形を期待する既存のテスト・
   smbcli の help・`--operation-timeout` の上限
-- [ ] 判定の位置を決める
-- [ ] 赤のテストを書く
-- [ ] 直す・文書を合わせる
+- [x] 判定の位置を決める
+- [x] 赤のテストを書く
+- [x] 直す・文書を合わせる
 - 2026-12-18: 275 (文書) と 291 (判定を SMBWatchReconnectPolicy に移した) を done にした。この issue の挙動の修正は継続
+
+## 対応と確認 (2026-12-18)
+
+- 接続や CREATE の成功だけでは回数を戻さず、その watch の最初の CHANGE_NOTIFY に相関する STATUS_PENDING を reader が受理したとき、または最終応答から通知・overflow を取り出せたときだけ失敗を数え直す。他の watch は別の要求 ID と状態を持つ。再接続後、再購読前に呼ぶ gap の overflow は成功の合図にしない。
+- 再接続と再購読は同じ連続失敗回数を使う。初回は待ちなし、上限前に 2 秒から最大 30 秒の待ちを入れ、上限では最後の失敗を返す。close、取消、利用者の callback の失敗の扱いは変えない。
+- 公開 API を使う合成テストで CREATE の切断、接続を保ったままの NETWORK_NAME_DELETED、CHANGE_NOTIFY 受理前の切断を比較した。修正前は 3 回の上限を超え、どの場合も待ちが 0 回だった。修正後は接続 3 回、仮想待ち 2 秒・4 秒で最後の失敗を返した。STATUS_PENDING 後に通知のない場合と、pending を経ずに最終応答を得た場合を混ぜても、各受理後に 2 秒から数え直す。実サーバで障害が起きたとする記録ではない。

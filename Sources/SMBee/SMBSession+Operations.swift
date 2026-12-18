@@ -228,13 +228,15 @@ extension SMBSession {
         path: String,
         filter: SMBChangeNotifyFilter,
         watchTree: Bool,
+        acceptance: SMBWatchSubscriptionAcceptance? = nil,
         shouldContinue: @escaping @Sendable () async -> Bool = { true },
         onChange: SMBDelivery<SMBChangeNotifyEvent>
     ) async throws {
         let onChange = onChange.callable
         try await withOpenedHandle(on: self, treeId: treeId, request: .changeNotify(path: path)) { opened in
             try await changeNotify(
-                treeId: treeId, fileId: opened.fileId, filter: filter, watchTree: watchTree, shouldContinue: shouldContinue, onChange: onChange
+                treeId: treeId, fileId: opened.fileId, filter: filter, watchTree: watchTree, acceptance: acceptance,
+                shouldContinue: shouldContinue, onChange: onChange
             )
         }
     }

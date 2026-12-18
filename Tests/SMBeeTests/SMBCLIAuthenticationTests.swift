@@ -91,6 +91,40 @@ final class SMBCLIAuthenticationTests: SMBeeTestCase {
         )
     }
 
+    // A password piped to --password-stdin is read to EOF and used: the command goes on to the server instead of reporting
+    // the missing password. Only the loopback server is contacted.
+    func testSharesReadsAPipedPasswordAndGoesOnToTheServer() async throws {
+        let requests = LockedCounter()
+        let server = try POSIXLoopbackServer(mode: .serveFrames { _ in
+            requests.increment()
+            return []
+        })
+        server.start()
+        defer { server.close() }
+
+        let process = Process()
+        process.executableURL = try smbcliExecutable()
+        process.arguments = ["shares", "smb://test@127.0.0.1:\(server.port)", "--password-stdin", "--json"]
+        var environment = ProcessInfo.processInfo.environment
+        environment.removeValue(forKey: "SMB_PASSWORD")
+        environment.removeValue(forKey: "SMB_NT_HASH")
+        process.environment = environment
+        let stdin = Pipe()
+        process.standardInput = stdin
+        process.standardError = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        try process.run()
+        defer { if process.isRunning { process.terminate() } }
+        stdin.fileHandleForWriting.write(Data("pass\r\n".utf8))
+        try stdin.fileHandleForWriting.close()
+
+        // Hang guard: the server answers nothing, so the command stays at NEGOTIATE once it has the password.
+        for _ in 0..<500 where requests.value == 0 && process.isRunning {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertGreaterThan(requests.value, 0, "the piped password was not used: the command never reached the server")
+    }
+
     // Keep the pipe open and never contact any real account/server. The real CLI must validate the malformed hash
     // before considering the conflict with --password-stdin or waiting for that pipe's EOF.
     func testSharesRejectsMalformedHashBeforeWaitingForStdin() async throws {

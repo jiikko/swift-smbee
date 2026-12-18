@@ -411,7 +411,8 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         }
     }
 
-    /// A charge of zero claims nothing, so every entry returns without accepting or refunding.
+    /// A charge of zero claims nothing, so every entry returns without accepting or refunding. Production never asks for zero
+    /// (`max(1, …)` before every tree-scoped entry); this pins the entries' common contract.
     func testAZeroChargeReservationReturnsWithoutClaimingInEveryEntry() async throws {
         for entry in ScopedReservationEntry.allCases {
             let tree = treeIdentity(id: 10, incarnation: 1)

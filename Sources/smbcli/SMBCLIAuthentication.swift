@@ -128,7 +128,7 @@ private func readPassword(from input: PasswordInput) throws -> String? {
     }
 }
 
-/// The trailing line break a shell's `echo` or a file adds is not part of the password; other whitespace is.
+/// Line breaks at either end (the one a shell's `echo` or a file adds) are not part of the password; other whitespace is.
 func standardInputPassword(_ data: Data) throws -> String {
     guard let password = String(data: data, encoding: .utf8) else {
         throw ValidationError("Password from stdin must be valid UTF-8")

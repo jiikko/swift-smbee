@@ -43,3 +43,11 @@ P1・P2 なし。パスワードを探す順 (URL > `--password-stdin` > `SMB_PA
 - SMBCLI.swift の照合の節に「転送の照合はこのファイルに残る。次に触るとき分ける (issue 136)」のコメントを戻した (資格情報の側は 292 で移した、と添えた)。
 - doc comment 「Selection alone never checks...」を `selectCredential` に付け替えた。
 - 変異で red を確認: stdin と `SMB_PASSWORD` の順を入れ替える・除去を `.whitespacesAndNewlines` にする・端末でなくてもプロンプトを出す (3 本)。
+
+## 上の対応の反証レビュー (2026-12-18、opus 1 体、読み取りだけ)
+
+P1 なし。直した P2: `--password-stdin` に pipe で渡したパスワードを読んで使う経路にテストが無く、`makeCredential` が読み先を無視して端末を見る退行が緑だった。
+`testSharesReadsAPipedPasswordAndGoesOnToTheServer` (実の `smbcli shares` に `pass\r\n` を流し、サーバへ request が届くことを見る) を足した (その変異で red)。
+直した P3: `standardInputPassword` のコメントを「両端の改行」に直した (先頭の CR/LF も落とす。挙動は前から同じ)。
+記録だけ: 読んだパスワードを `standardInputPassword` で整形しない退行 (改行つきのパスワードで NTLM を組む) は、実の経路のテストからは見えない (サーバが NTLM の中身を確かめないため)。整形そのものは unit のテストが見る。
+subprocess のテストの上限は 10 秒で、遅い runner では偽の赤になりうる (偽の緑にはならない)。

@@ -50,8 +50,13 @@ final class SMBIoctlCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(Array(request[72..<88]), fileId)
         XCTAssertEqual(readUInt32LE(request, at: 88), 120)
         XCTAssertEqual(readUInt32LE(request, at: 92), UInt32(input.count))
+        XCTAssertEqual(readUInt32LE(request, at: 96), 0, "MaxInputResponse")
+        // Only VALIDATE_NEGOTIATE points OutputOffset at its input (issue 295 F).
+        XCTAssertEqual(readUInt32LE(request, at: 100), 0, "OutputOffset")
+        XCTAssertEqual(readUInt32LE(request, at: 104), 0, "OutputCount")
         XCTAssertEqual(readUInt32LE(request, at: 108), 65_536)
         XCTAssertEqual(readUInt32LE(request, at: 112), 1)
+        XCTAssertEqual(readUInt32LE(request, at: 116), 0, "Reserved2")
         XCTAssertEqual(Array(request[120..<123]), input)
     }
 

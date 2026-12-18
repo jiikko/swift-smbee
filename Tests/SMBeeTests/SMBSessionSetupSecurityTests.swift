@@ -190,6 +190,7 @@ final class SMBSessionSetupSecurityTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(readUInt32LE(message, at: 60) & NTLM.negotiateKeyExchange, 0)
         XCTAssertEqual(readUInt32LE(message, at: 60) & NTLM.negotiateSign, 0)
         XCTAssertEqual(readUInt32LE(message, at: 60) & NTLM.negotiateSeal, 0)
+        XCTAssertEqual(Array(message[64..<72]), [0x06, 0x01, 0xb1, 0x1d, 0x00, 0x00, 0x00, 0x0f], "VERSION")
         XCTAssertEqual(message.count, 73)
         XCTAssertEqual(authenticate.sessionBaseKey, [])
         XCTAssertEqual(authenticate.exportedSessionKey, [])

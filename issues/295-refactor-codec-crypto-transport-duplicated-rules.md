@@ -67,11 +67,16 @@
   connect と公開の `encodeRequest(clientGuid:…)` の両方が使う。テスト `testProbeNegotiateRequestOffersWhatAConnectOffers` (変異で red: probe の能力だけを 0 にする)
 - [x] F の定数: commit「refactor: QUERY_INFO と SET_INFO の security の定数を 1 か所に寄せる (issue 295)」。`SMB2SecurityInformation` (infoType・owner・group・dacl) に寄せ、
   `SMB2QueryInfo` と `SMB2SetInfo` の写しを消した。値は変わらない置き換えなので、新しいテストは足していない (既存の codec のテストが送る bytes を見る)
-- [ ] F の encoder: OutputOffset の違いが VALIDATE_NEGOTIATE に要るかを実サーバで確かめてから寄せる (この Mac では smoke が回らない)
+- [x] F の encoder (2026-12-18): commit「refactor: VALIDATE_NEGOTIATE の IOCTL の request を汎用の IOCTL の encoder で組む (issue 295 F)」。
+  違いは OutputOffset だけだったので、`SMB2Ioctl.encodeRequest` に `outputOffset` を足し、VALIDATE_NEGOTIATE は 120 を渡す (送る bytes は同じなので実サーバの確認は要らない)。
+  0 に揃えるかは smoke と Windows で確かめてから (宣言の直近のコメント)。変異で red: outputOffset を 0 にする
 - [x] A の前段: commit「refactor: tree スコープの credit の予約の前段を 1 つの関数に寄せる (issue 295)」。token の照合・登録と defer での削除・取り消しの検査を
   `withScopedReservation` に寄せ、3 つの入口がそれを通る。前段は既存のテストで守られていなかった (二重登録の断り・defer・取り消しの検査を外す変異が 3 本とも緑) ので、
   テストを 2 本足した。前段の取り消しの検査だけを外す変異は緑のまま: `reserveCredits` が suspension を挟まずに同じ検査をするため (違いは window が失敗済みのときにどちらの error が先に出るかだけ)
-- [ ] A の後段: hook の順 (`reservationAcquiredHookForTesting` が accept の前か後か) と charge 0 の結果 (CancellationError か `(0, balance)` か) を揃える。振る舞いを変えるので、どれに揃えるかを決めてから
+- [x] A の後段 (2026-12-18): commit「refactor: tree スコープの credit の予約の受け取りを 3 つの入口で揃える (issue 295 A)」。`acceptScopedGrant` に寄せ、
+  token の hook (claim と accept の間) → accept → `reservationAcquiredHookForTesting` の順にした。hook を accept の後に揃えたのは、session のテスト
+  `testCleanupSoftRetirementKeepsRecordUntilCreditReservationSettles` が accept の後の保持を見ているため (前に揃えると落ちた)。charge 0 は何も claim しないので、どの入口も accept せずに返す。
+  変異で red: accept を飛ばす・charge 0 の guard を外す・hook を accept の前に戻す
 - [x] H (2026-12-18。ユーザー指示で fable に判断を聞いて決めた): 両方 `socketFailure` にした。POSIX の `socketError` は EAGAIN / EWOULDBLOCK だけを `timedOut` にし、
   確立した接続の ETIMEDOUT は `socketFailure("… errno 60")`。148 の決定 (接続を持ったままの send / receive の失敗は `socketFailure`) と api-stability の Error contract に揃えた。
   connect の ETIMEDOUT (`SMBConnectFailure.Reason.timedOut`) と EINTR の後の時間切れ (195) は変えない。commit「fix: POSIX の確立した接続の ETIMEDOUT を socketFailure にする (issue 295 H)」。
@@ -80,4 +85,17 @@
   hop 0 (利用者の path) は "DFS path must be in \\server\share[\path] form" で、referral を聞く前に断る。"DFS referral target must be…" はサーバが返した path (hop 1 以降) だけで、
   文は `SMBDfsReferralTarget.referralTargetForm` 1 つ。`SMBClient.dfsTarget` / `dfsRelativePath` は消した (`dfsReferral` の `dfsShare` は残す)。
   commit「fix: DFS の hop の path を 1 回だけ解析し、利用者の path の誤りを利用者の誤りとして返す (issue 295 I)」。テストは直す前に red。文言だけの変更なので Breaking changes の行は足さない。
-- [ ] D (寄せ。147 D1 と一緒に)
+- [x] D (2026-12-18): commit「refactor: NTLM の AUTHENTICATE の配置と VERSION の bytes を 1 つの builder と定数に寄せる (issue 295 D)」。
+  送る bytes は変えず、匿名かどうかの差 (flags・中身) は呼び出し元に残した。147 D1 (資格情報の種別) と 181 の項 4 (KEY_EXCH) は扱っていない (flags を決める側の話で、配置とは独立)。
+  変異で red: MIC を予約するときの payload の始まりを 72 にする・VERSION の bytes を変える
+
+## D・F・A の後段の反証レビュー (2026-12-18、opus 2 体、読み取りだけ)
+
+- 観点 1 (A の後段の状態遷移): P1・P2 なし。hook が nil の production では claim と accept の間の中断点は前と同じ。charge 0 は production から届かない
+  (`max(1, …)`、`reserveTransferCredit` は待たないとき token を作らない)。返金の二重・漏れも作れなかった。
+- 観点 2 (D・F の bytes の同値と 292): bytes と投げる error の順は前と同じで、P1 なし。直した P2 が 2 つ:
+  - AUTHENTICATE の VERSION の bytes を固定するテストが無かった (Type1 だけ)。匿名の Type3 のテストに 64..<72 を足した (変異: builder の VERSION だけを変えると red)。
+  - 汎用の IOCTL の OutputOffset (と 0 の欄) を固定するテストが無く、引数の初期値を 120 にしても緑だった。`testSMB2IoctlPipeTransceiveRequestEncodesInputBuffer` に足した (その変異で red)。
+- 記録だけの P3:
+  - `testCancelAfterGrantBeforeAcknowledgementRefundsExactlyOnce` は fast path の claim だけを通る (`initialCredits: 1`)。waiter が resume されて claim する経路で `acceptScopedGrant` を飛ばす退行は見えない。この commit はその経路を変えていない。
+  - `encodeAuthenticate` の 6 つの欄は `precondition` で守る (呼び出し元は 2 つとも配列のリテラル)。

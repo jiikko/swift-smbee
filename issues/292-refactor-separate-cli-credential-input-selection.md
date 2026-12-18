@@ -31,3 +31,15 @@ P1・P2 なし。パスワードを探す順 (URL > `--password-stdin` > `SMB_PA
 - `testURLPasswordWinsOverStdinAndTheEnvironment` には待ちの上限が無い。順が stdin 先に退行すると、CI では空の stdin で赤になるが、開発者の端末ではテストの runner の stdin を読んで止まる (推論。未確認)。
 - SMBCLI.swift から「資格情報と転送の照合が同じファイルにある。次に触るとき分ける (issue 136)」のコメントが消えた。照合の半分は今も当てはまる。
 - doc comment 「Selection alone never checks...」が `selectCredential` ではなく `private enum CredentialSelection` に付いている。
+
+## PR #25 の反証レビューの P3 の対応 (2026-12-18)
+
+- 優先順をテストで固定: `selectCredential` と `PasswordInput` を internal にし、テストが選択だけを呼ぶ (読み取りを伴わない)。
+  `testStdinWinsOverTheEnvironmentPasswordAndTheEnvironmentOverTheTerminal` が stdin > `SMB_PASSWORD` > 端末を見る。
+  `testURLPasswordWinsOverStdinAndTheEnvironment` も選択を見る形にしたので、順が退行しても runner の stdin を読んで止まらない。
+- stdin の CR/LF の除去: 整形を `standardInputPassword(_:)` に切り出し、`testAPasswordFromStdinLosesOnlyItsLineBreaks` が改行だけを落とし空白を残すことと、UTF-8 でない入力の断りを見る。
+- 端末でないときの案内: `testSharesWithoutATerminalOrAPasswordSaysWhereToPutThePassword` が実の `smbcli shares` に pipe の stdin を渡し、
+  usage の終了コードと「Set SMB_PASSWORD...」の文、サーバへ request が届かないことを見る。
+- SMBCLI.swift の照合の節に「転送の照合はこのファイルに残る。次に触るとき分ける (issue 136)」のコメントを戻した (資格情報の側は 292 で移した、と添えた)。
+- doc comment 「Selection alone never checks...」を `selectCredential` に付け替えた。
+- 変異で red を確認: stdin と `SMB_PASSWORD` の順を入れ替える・除去を `.whitespacesAndNewlines` にする・端末でなくてもプロンプトを出す (3 本)。

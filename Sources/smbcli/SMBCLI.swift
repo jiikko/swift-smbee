@@ -1709,6 +1709,8 @@ struct TransportOptions: ParsableArguments {
     }
 }
 
+// Transfer verification shares this file with the commands. Split it out when it is next changed (issue 136; the
+// credential side moved to SMBCLIAuthentication.swift with issue 292).
 // `verifyTransfer` and `verifyRemoteCopyPair` each switch over the mode (no `default`, so a new mode stops the compile).
 // A per-endpoint fingerprint on the mode would merge them, but it changes which error comes first on a size mismatch
 // (download stats the remote first, upload the local file) and must not run the two hashes in parallel (one more

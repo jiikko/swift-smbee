@@ -60,20 +60,20 @@ func makeCredential(
     }
 }
 
-/// Selection alone never checks whether stdin is a terminal, prints a notice, or reads a password. Keep the order
-/// from issues 161 and 228: validate the hash before checking its conflicts, and use URL password > stdin > env > tty.
-private enum CredentialSelection {
+enum CredentialSelection {
     case ready(SMBCredential)
     case implicitAnonymous
     case readPassword(username: String, input: PasswordInput)
 }
 
-private enum PasswordInput {
+enum PasswordInput: Equatable {
     case standardInput
     case terminalIfAvailable
 }
 
-private func selectCredential(
+/// Selection alone never checks whether stdin is a terminal, prints a notice, or reads a password. Keep the order
+/// from issues 161 and 228: validate the hash before checking its conflicts, and use URL password > stdin > env > tty.
+func selectCredential(
     username: String?,
     urlPassword: String?,
     auth: AuthOptions,
@@ -121,14 +121,19 @@ private func readPassword(from input: PasswordInput) throws -> String? {
         if isatty(STDIN_FILENO) != 0 {
             writeWaitingNotice("Reading the password from stdin; finish with Ctrl-D.")
         }
-        guard let password = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) else {
-            throw ValidationError("Password from stdin must be valid UTF-8")
-        }
-        return password.trimmingCharacters(in: CharacterSet(charactersIn: "\r\n"))
+        return try standardInputPassword(FileHandle.standardInput.readDataToEndOfFile())
     case .terminalIfAvailable:
         // A piped command without an explicit input source still reports the missing password instead of prompting.
         return isatty(STDIN_FILENO) != 0 ? try promptPasswordInteractively() : nil
     }
+}
+
+/// The trailing line break a shell's `echo` or a file adds is not part of the password; other whitespace is.
+func standardInputPassword(_ data: Data) throws -> String {
+    guard let password = String(data: data, encoding: .utf8) else {
+        throw ValidationError("Password from stdin must be valid UTF-8")
+    }
+    return password.trimmingCharacters(in: CharacterSet(charactersIn: "\r\n"))
 }
 
 private func promptPasswordInteractively() throws -> String {

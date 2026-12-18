@@ -4,14 +4,39 @@ import SMBee
 import XCTest
 
 final class SMBCLIAuthenticationTests: SMBeeTestCase {
+    // Selection never reads stdin, so these orders cannot block on the test runner's stdin when they regress.
     func testURLPasswordWinsOverStdinAndTheEnvironment() throws {
-        let credential = try makeCredential(
-            username: "test", password: "from-url", auth: AuthOptions.parse(["--password-stdin", "--domain", "TEST"]),
+        let selection = try selectCredential(
+            username: "test", urlPassword: "from-url", auth: AuthOptions.parse(["--password-stdin", "--domain", "TEST"]),
             environment: ["SMB_PASSWORD": "from-env"]
         )
+        guard case let .ready(credential) = selection else { return XCTFail("\(selection)") }
         XCTAssertEqual(credential.username, "test")
         XCTAssertEqual(credential.domain, "TEST")
         XCTAssertEqual(credential.password, "from-url")
+    }
+
+    func testStdinWinsOverTheEnvironmentPasswordAndTheEnvironmentOverTheTerminal() throws {
+        let stdin = try selectCredential(
+            username: "test", urlPassword: nil, auth: AuthOptions.parse(["--password-stdin"]),
+            environment: ["SMB_PASSWORD": "from-env"]
+        )
+        guard case .readPassword("test", .standardInput) = stdin else { return XCTFail("\(stdin)") }
+
+        let environment = try selectCredential(
+            username: "test", urlPassword: nil, auth: AuthOptions.parse([]), environment: ["SMB_PASSWORD": "from-env"]
+        )
+        guard case let .ready(credential) = environment else { return XCTFail("\(environment)") }
+        XCTAssertEqual(credential.password, "from-env")
+
+        let terminal = try selectCredential(username: "test", urlPassword: nil, auth: AuthOptions.parse([]), environment: [:])
+        guard case .readPassword("test", .terminalIfAvailable) = terminal else { return XCTFail("\(terminal)") }
+    }
+
+    func testAPasswordFromStdinLosesOnlyItsLineBreaks() throws {
+        XCTAssertEqual(try standardInputPassword(Data(" pass word \r\n".utf8)), " pass word ")
+        XCTAssertEqual(try standardInputPassword(Data("pass\n".utf8)), "pass")
+        XCTAssertThrowsError(try standardInputPassword(Data([0xff, 0xfe])))
     }
 
     func testAnExplicitHashWinsOverTheHashEnvironmentAndAnEnvironmentPasswordIsNotTrimmed() throws {
@@ -24,6 +49,46 @@ final class SMBCLIAuthenticationTests: SMBeeTestCase {
             username: "test", password: nil, auth: AuthOptions.parse([]), environment: ["SMB_PASSWORD": "\r\nfrom-env\r\n"]
         )
         XCTAssertEqual(environmentCredential.password, "\r\nfrom-env\r\n")
+    }
+
+    // Without a terminal, a missing password is reported instead of prompted for, and no request reaches the server.
+    func testSharesWithoutATerminalOrAPasswordSaysWhereToPutThePassword() async throws {
+        let requests = LockedCounter()
+        let server = try POSIXLoopbackServer(mode: .serveFrames { _ in
+            requests.increment()
+            return []
+        })
+        server.start()
+        defer { server.close() }
+
+        let process = Process()
+        process.executableURL = try smbcliExecutable()
+        process.arguments = ["shares", "smb://test@127.0.0.1:\(server.port)", "--json"]
+        var environment = ProcessInfo.processInfo.environment
+        environment.removeValue(forKey: "SMB_PASSWORD")
+        environment.removeValue(forKey: "SMB_NT_HASH")
+        process.environment = environment
+        let stdin = Pipe()
+        let stderr = Pipe()
+        process.standardInput = stdin
+        process.standardError = stderr
+        process.standardOutput = FileHandle.nullDevice
+        try process.run()
+        defer { if process.isRunning { process.terminate() } }
+        // Hang guard only: a pipe is not a terminal, so nothing is read from it.
+        for _ in 0..<500 where process.isRunning {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        guard !process.isRunning else { return XCTFail("the missing password waited for input or the loopback server") }
+
+        XCTAssertEqual(process.terminationStatus, SMBCLIExitCode.usage)
+        XCTAssertEqual(requests.value, 0)
+        let output = stderr.fileHandleForReading.readDataToEndOfFile()
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: output) as? [String: Any])
+        XCTAssertEqual(
+            json["error"] as? String,
+            "Set SMB_PASSWORD, SMB_NT_HASH, pass --password-stdin/--nt-hash, or include a password in the SMB URL"
+        )
     }
 
     // Keep the pipe open and never contact any real account/server. The real CLI must validate the malformed hash

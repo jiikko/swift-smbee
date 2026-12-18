@@ -82,7 +82,8 @@ wire logを端末へ全量表示したい場合だけ`make smoke-verbose`を使�
 `SMBEE_SKIP_E2E_GATE=1 git push` は緊急時の明示的なスキップに使える。
 マーカーは `Sources/SMBee` の subtree hash に紐づくため、docs / test だけの後続 commit では
 無効化されない。ただし smoke は committed tree を証明するので **wire 変更は commit してから
-smoke を回す**（`Sources/SMBee` が dirty だと smoke-all が拒否する）。
+smoke を回す**（`Sources/SMBee` が dirty だと smoke-all が拒否する。profile の filter と Samba のイメージを読む
+`.github/workflows/e2e.yml` が dirty のときも拒否する。issue 312）。
 
 `bin/e2e/container-samba.sh` は container 起動 → `smbcli probe` → `swift test --filter SMBeeE2ETests`
 → `smbcli` smoke → 後始末までを 1 発で回す。主な env（既定は SMB 3.0.2 encrypted-required profile）:

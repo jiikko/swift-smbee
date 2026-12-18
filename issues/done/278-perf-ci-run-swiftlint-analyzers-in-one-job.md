@@ -2,7 +2,15 @@
 
 起票日: 2026-12-17
 
-## 概要
+## 完了の根拠（2026-12-18）
+
+master の `2aa6777` で macOS の analyzer を 1 job / 1 clean build にまとめ、`3e0f26e` で実行枠を設け、`fe491fa` で全 6 組（宣言 1・import 5）にした。
+[75abe5b の job](https://github.com/jiikko/swift-smbee/actions/runs/50167964725/job/154708459290) は 21 分 45 秒、
+[475cc10 の job](https://github.com/jiikko/swift-smbee/actions/runs/50182716119/job/154759532934) は 20 分 43 秒で成功した。
+これは runner を取得した後の job の所要で、push からの待ち時間ではない。20 分未満は予測で、どちらの実測でも達していない。
+別の分割や差分解析は将来の候補で、完了した構成の条件には含めない。
+
+## 起票時の状況
 
 Test workflow の SwiftLint analyzer は、規則と組ごとに 3 本の macOS の job (unused_declaration 1/1・unused_import 1/2・2/2) に分かれ、
 どの job もクリーン build を繰り返している (issue 235 の決定)。PR が重なると macOS の runner が足りず、job が 1 時間以上待たされたうえ、
@@ -108,8 +116,8 @@ unused_import の 2 組は 31 ファイルずつ通り、unused_declaration は�
 
 ## 関連
 
-- [235](done/235-ci-swiftlint-analyze-job-duration-approaching-timeout.md): 規則と組で job を分けた決定 (この issue が置き換える)
-- [083](done/083-ci-swiftlint-analyzer-unused-declaration.md): analyzer を CI に入れた
+- [235](235-ci-swiftlint-analyze-job-duration-approaching-timeout.md): 規則と組で job を分けた決定 (この issue が置き換える)
+- [083](083-ci-swiftlint-analyzer-unused-declaration.md): analyzer を CI に入れた
 
 ## 枠で順に回す (2026-12-17、ユーザー決定「analyzer を枠で順に回す案で進めて」)
 

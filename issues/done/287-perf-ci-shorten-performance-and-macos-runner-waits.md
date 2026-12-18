@@ -2,7 +2,16 @@
 
 起票日: 2026-12-17
 
-## 概要
+## 完了の根拠（2026-12-18）
+
+`3e3a08a`・`f7f94d8` で計測用 image と基準 build の再利用を、`50ba5ee` で strict lint の `build-test` への移設を反映した。
+[475cc10 の Performance job](https://github.com/jiikko/swift-smbee/actions/runs/50182716319/job/154761161319) は 19 分 24 秒。
+ログの `prebuilt=true` と `Build complete!` 1 回で基準 build の省略を確認し、性能の回帰ゲートも成功した。
+[同じ SHA の build-test](https://github.com/jiikko/swift-smbee/actions/runs/50182716119/job/154759532530) は 7 分 52 秒。
+strict lint は 11 秒、custom rule の fixture 検査は 10 秒で、どちらも成功した。
+この結果は runner 割り当て前の待ち時間や将来の所要を保証しない。実際に後続の `e41ec58` では macOS runner を取得できなかった（下記）。
+
+## 起票時の状況
 
 push 1 回の CI は、Performance の `resource-performance` (18〜28 分) と Test の `SwiftLint analyzer rules` (約 22 分) の長い方で決まる。
 性能の job の正味の計測は 40 回 × 11.6 秒 = 7.7 分で、残りは計測ごとのコンテナの準備と前の master の Release build だった。
@@ -39,7 +48,7 @@ runner を得られず 1 時間 12〜18 分後に取り消された (「not acqu
 
 - 1 回ごとの起動の内訳 (69d6417a の pair 2): `Measuring pair` から `debconf` の行まで 5.7 秒 (コンテナの起動と apt-get)、`Planning build` まで 2.1 秒
 - 前の master の build は、キャッシュの `.build` を写した (`PERF_REFERENCE_BUILD_SEED seeded=true`) 上の差分 build でも、SMBee と SMBeeTests を全部
-  compile し直していた (今の commit の build と同じ秒数)。checkout で全部の source の timestamp が変わるため ([234](done/234-ci-performance-reference-build-ignores-restored-cache.md) と同じ理由)
+  compile し直していた (今の commit の build と同じ秒数)。checkout で全部の source の timestamp が変わるため ([234](234-ci-performance-reference-build-ignores-restored-cache.md) と同じ理由)
 
 ## 変更
 
@@ -99,14 +108,14 @@ runner を得られず 1 時間 12〜18 分後に取り消された (「not acqu
   hash を定数にしても緑 / `resource-performance-image` が hash の外) と P3 の 3 件を直した (commit「ci: build の印の hash に計測の image の script も入れ…」)。
   実装をわざと壊して確かめた: hash を定数にすると赤、image の script を hash から外すと赤。
   受け入れた P3: 4 つの script のどこか 1 バイトでも (コメントでも) 変わると、次の run は前の master を build し直す (時間がかかる側に倒れるだけ)
-- [ ] push の後の CI で、`resource-performance` の step の所要と内訳を前と比べる (見込み: 速かった回の形で 17.7 → 約 10 分、遅かった回の形で 27.5 → 約 14 分。未実測)
-- [ ] 同じ run で、gate の結果と、前の master の pair 1 に build が無いことを確かめる
-- [ ] build-test の job の所要と、lint の 2 つの step が走ったことを確かめる
+- [x] push の後の CI で、`resource-performance` の step の所要と内訳を前と比べる (見込み: 速かった回の形で 17.7 → 約 10 分、遅かった回の形で 27.5 → 約 14 分。実測は下記の 13.8 分・19.4 分)
+- [x] 同じ run で、gate の結果と、前の master の pair 1 に build が無いことを確かめる
+- [x] build-test の job の所要と、lint の 2 つの step が走ったことを確かめる
 
 ## 関連
 
 - [278](278-perf-ci-run-swiftlint-analyzers-in-one-job.md): analyzer の job (この issue の 3 点のうちの 1 つ。測定はそちらに書く)
-- [234](done/234-ci-performance-reference-build-ignores-restored-cache.md): 前の master の build にキャッシュを写す (この issue が `--skip-build` に進める)
+- [234](234-ci-performance-reference-build-ignores-restored-cache.md): 前の master の build にキャッシュを写す (この issue が `--skip-build` に進める)
 - `docs/agent-performance-verification.md`: 20 ペアの規則 (変えていない)
 
 ## push の後の 1 回目の run (2026-12-17、commit e7305ed、Performance run 50069613900・job 154361924559)
@@ -146,4 +155,4 @@ runner を得られず 1 時間 12〜18 分後に取り消された (「not acqu
 - 採番の道具が 4 桁の `0287` を出し、repo の検査 `bin/ci/test-issue-conventions` (3 桁だけを通す。`issues/README.md` も 3 桁) が Issues の workflow で落ちた。
   ユーザー決定 (2026-12-17): 287 に改名する。検査と README は 3 桁のまま
 - コード・docs・workflow のコメントと commit message には「issue 0287」が残っている。走っている verify の run を取り消さないよう、
-  `issues/` の外は書き換えていない。次にそのファイルを触る commit で「issue 287」に直す
+  `issues/` の外は書き換えていない。その後、コメントと docs の表記は `61aabd2` で「issue 287」に直した

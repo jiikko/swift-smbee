@@ -87,3 +87,10 @@ PR #14 の反証レビュー (opus の read-only、2026-12-17) が、付与を�
   - P3 (記録): 待っている間に cancel・session の close をするテストは無い。今の待ちは `stopWriteTransfer` の signal と `removeWriteTransfer` で起きる
     (レビューが経路を読んで確かめた。実行はしていない)。
   - 反証できなかった: 待ちに入る前の取りこぼし (数の確認から待ちに並ぶまで await が無い)、終了の経路、`onParked` の隔離。
+- 2026-12-18 検証の記録 (275040d): `bin/ci/verify-agent-push` rc=0。Test https://github.com/jiikko/swift-smbee/actions/runs/50209985110 、
+  E2E https://github.com/jiikko/swift-smbee/actions/runs/50209985541 、Performance https://github.com/jiikko/swift-smbee/actions/runs/50209985106 、
+  Issues https://github.com/jiikko/swift-smbee/actions/runs/50209985566 。すべて success。smoke の代わりに Linux の E2E を 2 profile (302・311) で rc=0。
+  Performance の regression gate は PASS (20 ペア)。`write_stream` の throughput は -2.10% (95% CI -3.60%〜-0.52%、Holm p=0.13) で、gate は「within noise」と判定した。
+  user CPU は +3.38% (95% CI +1.43%〜+5.40%、Holm p=0.03) で、CI が 0 をまたがない。原因は切り分けていない。
+  候補は、待つ経路の付与のたびに走る無条件の signal (付与 1 本につき write の起こし直しが 1 回増える)。
+  再提起するなら、その signal を `totalCredits == 0` のときだけにした場合の同じ測定と並べて。

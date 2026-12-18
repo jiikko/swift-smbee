@@ -17,7 +17,7 @@ smb311-signing-optional) の `SMBeeE2ETests.testProbeNegotiatesExpectedProfile` 
 
 ## 決めること
 
-1. **SMBee が SMB 3.1.1 の NEGOTIATE で GMAC を提案し続けてよいか** (`SMBNegotiateConstants.offeredSigningAlgorithms` は `[.aesGMAC, .aesCMAC]`)。
+1. **SMBee が SMB 3.1.1 の NEGOTIATE で GMAC を提案し続けてよいか** (起票の時点の `SMB311CryptoNegotiation.offeredSigningAlgorithms` は `[.aesGMAC, .aesCMAC]`)。→ 下の「決定」で CMAC だけにした
    - SMBee の送る側: GMAC の nonce は MessageId と送り手・CANCEL の flag (`SMBSessionCrypto.gmacNonce`)。CANCEL は元の MessageId を使い
      (`SMB2Cancel` の doc)、Samba が直した「async の CANCEL を MessageId 0 で送る」形は持たない。要求の MessageId は 1 回しか使わないので、
      送る側の nonce は重ならない (コードを読んだ範囲。重ならないことを確かめるテストがあるかは未確認)
@@ -69,6 +69,26 @@ smb311-signing-optional) の `SMBeeE2ETests.testProbeNegotiatesExpectedProfile` 
 
 - E2E の期待値を、smb311 の profile で AES-CMAC に変えた (CMAC の署名は前から `smb311-cmac-signing` で通している)。docs/testing.md の GMAC の記述も直した
 
+## 決定 (2026-12-18、ユーザー決定)
+
+- 1 は「GMAC を提示から外し、CMAC だけにする」。理由: 修正前の Samba の NAS に署名だけでつないだときの偽造の危険を、
+  クライアントの側で消せる手段がこれしか無い。失うのは署名だけの session の署名の速さ (上の 4)
+- 2 は 1 の結果、GMAC は交渉で使わなくなったので、実サーバの profile は作らない。GMAC の実装は残し、NIST の test vector
+  (`SMBCryptoPrimitiveTests`) と session に直に注入するテスト (`SMBSessionSetupSecurityTests.testSessionReadChunkUsesGMACSigningWithoutEncryption`) で守る
+
+## 実装 (commit「feat(negotiate): SMB 3.1.1 の署名は AES-CMAC だけを提示する…」)
+
+- `SMB311CryptoNegotiation.offeredSigningAlgorithms` を `[.aesCMAC]` にした。connect と `SMBProbe` は同じ encoder を通る。
+  サーバが GMAC を選んだ応答は `resolve` が「did not offer」で断る
+- テスト: `SMBNegotiateCodecTests` の request の署名の context (2 本。golden bytes を含む) を CMAC 1 件に直した。
+  `SMBNegotiateValidationTests` で、サーバが GMAC を選ぶ場面を `resolve` と connect の両方で断ることを確かめる。
+  性能のテスト (`SMBeePerformanceRegressionTests`) の 3 本は CMAC で交渉する形にした (コマンド数とバイト数を数えるテストで、時間の予算は持たない)
+- docs (smb-protocol・architecture)・README・todo2・コメント (`SMB2Cancel`・`smb311-cmac-signing.conf` ほか) を直した
+- 反証レビュー (opus、1 体、壊す・素通り・回帰の観点): P1 は `SMBNegotiateCodecTests` の期待値の直し漏れで、直した。
+  接続を壊す経路と素通りは崩せなかった。P3 (古い記述・`SMBTestWire.negotiateResponse` の 3.1.1 の固定値が GMAC を選ぶ) は直した。
+  残した P3: `bin/ci/network-performance-study-rtt-probe.py` は GMAC だけを提示する (この変更の前から新しい Samba とずれている。
+  性能の調査の道具で、CI の gate ではない)。`docs/performance-resource-baseline.md` の GMAC の行は過去の測定の記録として残す
+
 ## 関連
 
 - 116: CMAC・CCM の経路を実サーバで通す profile を足した
@@ -76,3 +96,4 @@ smb311-signing-optional) の `SMBeeE2ETests.testProbeNegotiatesExpectedProfile` 
 ## 進捗
 
 - 2026-12-18: 起票。E2E の期待値の変更と同じ commit
+- 2026-12-18: 確かめたこと (CVE・Windows・速さ) を書いた。ユーザーの決定で GMAC を提示から外した

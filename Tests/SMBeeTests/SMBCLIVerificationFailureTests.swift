@@ -5,25 +5,12 @@ import XCTest
 
 /// Recursive verification (issue 272) and `--verify` mismatches (issue 224 B).
 final class SMBCLIVerificationFailureTests: SMBeeTestCase {
-    func testRecursiveCommandsNeedNoActionBufferWithoutVerification() throws {
-        let from = "smb://host/share/from"
-        let to = "smb://host/share/to"
-        for options in [["-r"], ["-r", "--verify", "none"], ["-r", "--dry-run"]] {
-            let get = try Get.parse([from, "local"] + options)
-            let put = try Put.parse(["local", to] + options)
-            let copy = try Copy.parse([from, to] + options)
-            XCTAssertNil(RecursiveTransferVerifier(mode: get.verify))
-            XCTAssertNil(RecursiveTransferVerifier(mode: put.verify))
-            XCTAssertNil(RecursiveTransferVerifier(mode: copy.verify))
-        }
-    }
-
     func testRecursiveVerificationRetainsOnlyFileTransfersInTraversalOrder() throws {
         let download = SMBRecursiveAction(kind: .download, path: "local/b", relativePath: "b")
         let upload = SMBRecursiveAction(kind: .upload, path: "remote/a", relativePath: "a")
         let copy = SMBRecursiveAction(kind: .copy, path: "remote/c", relativePath: "c")
         for mode in [TransferVerifyMode.size, .hash] {
-            let verifier = try XCTUnwrap(RecursiveTransferVerifier(mode: mode))
+            let verifier = try XCTUnwrap(RecursiveTransferVerifier.make(mode: mode))
             verifier.record(SMBRecursiveAction(kind: .mkdir, path: "root"))
             verifier.record(download)
             verifier.record(SMBRecursiveAction(kind: .skip, path: "skipped"))

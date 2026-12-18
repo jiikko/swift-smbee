@@ -93,6 +93,7 @@ private actor RemoteVerifyConnection {
     }
 
     // As for one-shot reads, only lost transport or transport timeout is retried, and only once (issue 203).
+    // For example, hashing a large local file can outlast the server's idle timeout between remote checks.
     private func run<T: Sendable>(_ body: @Sendable (SMBClientSession) async throws -> T) async throws -> T {
         do {
             return try await body(session)

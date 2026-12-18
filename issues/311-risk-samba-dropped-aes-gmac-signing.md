@@ -22,7 +22,7 @@ smb311-signing-optional) の `SMBeeE2ETests.testProbeNegotiatesExpectedProfile` 
      (`SMB2Cancel` の doc)、Samba が直した「async の CANCEL を MessageId 0 で送る」形は持たない。要求の MessageId は 1 回しか使わないので、
      送る側の nonce は重ならない (コードを読んだ範囲。重ならないことを確かめるテストがあるかは未確認)
    - 受ける側: 同じ署名の鍵は両方向で使う。サーバが同じ MessageId の interim (STATUS_PENDING) と final を GMAC で署名すると、サーバ側で nonce が重なる。
-     GMAC は nonce が重なると認証の鍵 (H) が漏れ、同じ鍵で署名する要求も偽造できる。CVE が「nonce reuse」と言うのがこの形かは、CVE の本文を読んでいないので未確認
+     GMAC は nonce が重なると認証の鍵 (H) が漏れ、同じ鍵で署名する要求も偽造できる。advisory はこの形を挙げていない (下の「確かめたこと」の 1)
    - Samba の判断 (GMAC を外す) に揃えるなら、提案を `[.aesCMAC]` にする。Windows のサーバでの交渉と性能 (CMAC は GMAC より遅い) への影響を測ってから決める
 2. **実サーバでの GMAC の検証をどうするか**。新しい Samba は GMAC を交渉しないので、E2E で GMAC の経路を通す profile が無くなった
    (docs/testing.md は「3.1.1 の GMAC signing-only path を通す」と書いていた)。GMAC を残すなら、古い samba を固定した profile を作るか、

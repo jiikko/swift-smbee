@@ -8,7 +8,7 @@
 
 `SMBCLI.swift` の `makeCredential` と `readPassword` は、どの資格情報を採るかと、stdin の EOF を待つ・端末で入力を促すといった副作用を同じ経路で決めている。たとえば URL にパスワードがあれば `--password-stdin` があっても読み取らず、NT hash の形式不正と入力の競合が同時にあれば、既存の順では形式不正を先に返す。入力源を触る際に、この順序まで変わっていないかを個別に検査しづらい。現在の認証が誤るという報告ではない。
 
-[136](done/136-chore-responsibility-audit-low-findings-and-rejections.md) の CLI の資格情報を切り出す提案を扱う。[063](pending/063-api-credential-password-deprecation.md) の公開資格情報の型・秘密の寿命は扱わない。
+[136](136-chore-responsibility-audit-low-findings-and-rejections.md) の CLI の資格情報を切り出す提案を扱う。[063](../pending/063-api-credential-password-deprecation.md) の公開資格情報の型・秘密の寿命は扱わない。
 
 ## 修正案
 

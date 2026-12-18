@@ -5,8 +5,8 @@
 # the tests and the Samba image CI picks for it (issue 312). The matrix stays the only place that names them.
 #
 # It reads the block-style rows of `include:` (`- key: value` and `key: value` lines); a quoted value loses its quotes.
-# A value it cannot read as one line (empty, `>-`, `|`, a trailing `# comment`) fails instead of printing part of it.
-# E2E_WORKFLOW replaces the workflow file for bin/ci/test-e2e-launchers.
+# A value it cannot read as one line fails instead of printing part of it: an empty one, a trailing `# comment`, and a
+# block value (`>-`, `|`), whose next line has no key.
 # rc: 0 printed, 3 <profile> has no row, 4 the row has no <key>, 1 the workflow is missing or not readable, 2 usage.
 unset CDPATH
 set -euo pipefail
@@ -20,7 +20,7 @@ profile="$1"
 key="$2"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-workflow="${E2E_WORKFLOW:-${REPO_ROOT}/.github/workflows/e2e.yml}"
+workflow="${REPO_ROOT}/.github/workflows/e2e.yml"
 if [[ ! -f "${workflow}" ]]; then
   printf 'ci-profile-value: %s not found\n' "${workflow}" >&2
   exit 1
@@ -50,7 +50,7 @@ awk -v want_profile="${profile}" -v want_key="${key}" '
     k = line; sub(/:.*/, "", k)
     v = line; sub(/^[A-Za-z_]+:[[:space:]]*/, "", v); sub(/[[:space:]]+$/, "", v)
     if (v ~ /^".*"$/) { v = substr(v, 2, length(v) - 2) }
-    if (v == "" || v ~ /^[>|]/ || v ~ /[[:space:]]#/) { unreadable[k] = 1 }
+    if (v == "" || v ~ /[[:space:]]#/) { unreadable[k] = 1 }
     row[k] = v
     if (k == "profile") { row_profile = v }
   }

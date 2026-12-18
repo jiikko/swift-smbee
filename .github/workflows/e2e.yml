@@ -36,7 +36,8 @@ jobs:
             test_filter: SMBeeE2ETests
           # Keep full 3.1.1 coverage in samba-compat.yml, but gate PR/push on an
           # authenticated read/write smoke for both 3.1.1 signing-only and
-          # encrypted profiles. This catches GMAC/GCM regressions without making
+          # encrypted profiles. This catches 3.1.1 signing/GCM regressions (CI's Samba no longer
+          # negotiates GMAC signing, issue 311) without making
           # the main feedback loop run the entire compatibility matrix.
           # Issue 179: output buffers of QUERY_DIRECTORY / QUERY_INFO / CHANGE_NOTIFY fit a 32 KiB MaxTransactSize.
           - swift_version: "6.2"

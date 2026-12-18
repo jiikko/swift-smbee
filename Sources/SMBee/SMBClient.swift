@@ -9185,6 +9185,9 @@ extension SMBSession {
         finishing: SMBWriteTransferDriverFinish?
     ) async -> SMBWriteTransferDriverAction {
         var creditWaitRevision: UInt64?
+        // Waiting on grants in flight happens at most once per step: a contended grant first serves the window's
+        // queued waiters, so a supplier that parked on every grant could lose to steady traffic indefinitely.
+        var waitedForGrantInFlight = false
         var committedBytesFromBuffer = 0
         var bufferCursor = sourceCursor
         switch finishing {
@@ -9436,11 +9439,12 @@ extension SMBSession {
                         // A grant still in flight has not moved the revision yet (issue 279).
                         if state.window.committedSlotCount == 0,
                            state.creditRevision == revisionBeforeBalance,
-                           creditGrantsInFlight == 0 {
+                           creditGrantsInFlight == 0 || waitedForGrantInFlight {
                             supplierLength = min(candidateLength, SMB2Credit.unitSize)
                         } else {
                             _ = transitionTransferRequest(handle.identifier, .revokePreparing(slotIndex: slotIndex, at: nil))
-                            if creditGrantsInFlight > 0 {
+                            if creditGrantsInFlight > 0, !waitedForGrantInFlight {
+                                waitedForGrantInFlight = true
                                 // The wait at the top of the loop parks only while a slot is committed, and none is:
                                 // park here until the decrement in applyCreditGrants signals this transfer.
                                 var parked = false

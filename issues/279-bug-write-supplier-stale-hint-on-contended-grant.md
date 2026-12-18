@@ -77,3 +77,13 @@ PR #14 の反証レビュー (opus の read-only、2026-12-17) が、付与を�
   - P3 (受容): 待つ経路の付与の後は、付与の credit が 1 以上でも signal が 2 回走る (無条件の分と `totalCredits > 0` の分)。revision を進めて読み直すだけで、
     判断は変わらない。
   - 反証できなかった: 数の増減の対 (`grant` は throw も取り消しもしない)、READ 側の同じ縮め方 (`SMB2Credit.unitSize` に縮めるのは WRITE だけ)。
+- 2026-12-18 敵対的レビュー 2 周目 (opus。commit `fix: 付与を待つ WRITE の supplier を空回りさせず event で待たせる (issue 279)` まで):
+  - P2 (対応、未実測): 付与が待つ経路に入るのは credit の待ちが既に並んでいるときで、付与はまずその待ちに配られる。起きた supplier が 0 を読み直し、
+    次の応答の付与が既に数を上げていれば待ち直すので、他の通信が続く間、前の挙動 (縮めて待ちの行列に並ぶ) より不利になりうる。
+    `stepWriteTransfer` の 1 回の処理で付与を待つのは 1 回までにした (`waitedForGrantInFlight`)。2 回目からは前の挙動に戻る。
+    テストは置いていない: 付与は受信のループで 1 本ずつ当たるので、数が 2 以上になるのは、起きた supplier と次の frame の付与の順が入れ替わるときだけで、
+    その順をテストから決めて作れない。再提起するなら、READ と WRITE を同じ session で流して WRITE の supplier の所要が前より伸びる実測を添えて。
+  - P3 (受容): 付与 2 本が待つ間に 1 本目で revision が進んでも、2 本目まで待つ。1 回までの上限があるので延びは付与 1 本分。
+  - P3 (記録): 待っている間に cancel・session の close をするテストは無い。今の待ちは `stopWriteTransfer` の signal と `removeWriteTransfer` で起きる
+    (レビューが経路を読んで確かめた。実行はしていない)。
+  - 反証できなかった: 待ちに入る前の取りこぼし (数の確認から待ちに並ぶまで await が無い)、終了の経路、`onParked` の隔離。

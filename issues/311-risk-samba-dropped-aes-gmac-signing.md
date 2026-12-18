@@ -28,6 +28,43 @@ smb311-signing-optional) の `SMBeeE2ETests.testProbeNegotiatesExpectedProfile` 
    (docs/testing.md は「3.1.1 の GMAC signing-only path を通す」と書いていた)。GMAC を残すなら、古い samba を固定した profile を作るか、
    unit の検証 (NIST の test vector) だけにするかを決める
 
+## 確かめたこと (2026-12-18)
+
+### 1. CVE-2026-126983 の中身 (Samba の advisory: https://www.samba.org/samba/security/CVE-2026-126983.html 。要の文は curl で取って確かめた)
+
+- GMAC の nonce は MessageId から作る。MessageId が一意なのは connection の中だけ。nonce が重なると GHASH の鍵が漏れ、
+  MITM の攻撃者がそのセッションの要求も応答も偽造できる (Samba の CVSS 8.1)。CMAC・HMAC-SHA256 は nonce を使わないので漏れない
+- 経路 1 (プロトコルの問題): session の bind (multichannel・切断の後の bind) で、新しい connection の MessageId が小さい値からやり直し、
+  同じ鍵で nonce が重なる。advisory は「プロトコルの問題で、Windows を含む他の実装も影響を受ける。Microsoft に報告した」と書く
+- 経路 2 (Samba のサーバの問題): 署名の不正な SESSION_SETUP に返すエラーの応答を、要求が名指ししたセッションの鍵で署名していた。
+  MessageId は攻撃者が決めるので、multichannel が無くても nonce を重ねられる
+- Samba upstream は 4.25.3・4.24.10・4.23.14 で、GMAC をクライアントとサーバの両方から外した (影響は 4.15.0 以降の全部)。Ubuntu は USN-9885-1
+- 調べた範囲 (opus の調査。一次の出典に当たれた部分だけ): async の CANCEL・interim と final・compound・lease break は advisory に出てこない
+
+### 2. SMBee が当たる経路
+
+- SMBee は session の bind も multichannel も使わない (`Sources/SMBee` に binding の flag が無い。再接続は新しい session を張る)。経路 1 には当たらない
+- 経路 2 には当たる: 修正していない Samba 4.15 以降 (NAS の多くは Samba) に GMAC で繋ぐと、ネットワーク上の攻撃者がそのセッションの GHASH の鍵を取れる。
+  修正済みの Samba は GMAC を選ばないので、当たるのは修正前のサーバだけ。署名だけの session が対象 (暗号化した session の中身は GCM の transform が守る)
+
+### 3. Windows の今の扱い
+
+- Microsoft の advisory・KB・MS-SMB2 の errata は見つからなかった (MSRC のページは JS で描くので読めなかった)。Learn の SMB security (2025-07-22) は
+  「Windows Server 2022 と Windows 11 は GMAC を自動で交渉する」のまま。2026 年に変えたかは未確認
+
+### 4. 速さ (`tmp/gmac-bench-2026-12-18` の使い捨ての package で、公開の `AESCMAC.authenticationCode` と `SMBCrypto.aesGMAC` を交互に 9 回、中央値)
+
+| packet | macOS (M3 Max) CMAC / GMAC | Linux aarch64 (container、swift 6.2) CMAC / GMAC |
+|---|---|---|
+| 4 KiB | 1.6 / 3.3 GB/s | 0.9 / 2.9 GB/s |
+| 64 KiB | 1.9 / 12.6 GB/s | 1.0 / 7.7 GB/s |
+| 1 MiB | 2.0 / 15.2 GB/s (7.6 倍) | 1.0 / 8.7 GB/s (8.7 倍) |
+| 128 B | 0.26 / 0.13 GB/s (CMAC が速い) | 0.20 / 0.14 GB/s |
+
+- 1 GbE (125 MB/s) なら CMAC でも 1 コアの 6〜13%。10 GbE (1.25 GB/s) では Linux の CMAC (1.0 GB/s) が先に詰まる見込み (見積もり。実転送では測っていない)
+- `SMBeePerformanceRegressionTests` は GMAC で署名する transport (`algorithm: .aesGMAC`) と GMAC を選ぶ NEGOTIATE の応答で測っている。
+  提案から GMAC を外すと、この性能のテストも書き換えになり、性能の CI の比較 (前の master は GMAC) で遅くなった側に出る
+
 ## 今回の対応
 
 - E2E の期待値を、smb311 の profile で AES-CMAC に変えた (CMAC の署名は前から `smb311-cmac-signing` で通している)。docs/testing.md の GMAC の記述も直した

@@ -482,6 +482,9 @@ test_xctest_executed_counts() {
   check_count 2 '１００' 'Executed 100 tests, with 0 failures'
   local suites="Test Suite 'A' passed.\n\t Executed 60 tests, with 0 failures\nTest Suite 'B' passed.\n\t Executed 43 tests, with 4 tests skipped and 0 failures"
   check_count 1 90 "${suites}"
+  check_count 1 100 "Executed 101 tests, with 0 failures\nTest Suite 'Selected tests' started at 12:00.\n${suites}"
+  check_count 1 100 "Test Suite 'Selected tests' passed.\nExecuted 101 tests, with 0 failures\nTest Suite 'Selected tests' started at 12:00."
+  check_count 1 100 "Test Suite 'All tests' started at 12:00.\nTest Suite 'Selected tests' passed.\nExecuted 101 tests, with 0 failures"
   check_count 1 100 "${suites}\nTest Suite 'Selected tests' passed at 2026-12-17 23:32:06.\n\t Executed 103 tests, with 4 tests skipped and 0 failures (0 unexpected) in 2.821 (2.848) seconds"
   check_count 0 99 "${suites}\nTest Suite 'All tests' passed.\n\t Executed 103 tests, with 4 tests skipped and 0 failures"
   check_count 1 0 "${suites}\nTest Suite 'Selected tests' passed.\n\t Executed 103 tests"

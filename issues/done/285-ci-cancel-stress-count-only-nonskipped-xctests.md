@@ -27,4 +27,4 @@
 ## 対応と検証
 
 - stress の filter・20 回・timeout・下限 100 は変更しない。XCTest の最上位集計から skip を引き、壊れた集計や部分ログで成功にしない。個別テストの成功や swift test の終了判定はこの件数ゲートとは別。
-- 変更前の[macOS の実行ログ](https://github.com/jiikko/swift-smbee/actions/runs/50182716119/job/154759532530)の stress 最終回は選択 124・skip 2・実行 122。新しい CI run が成功したという記録ではない。
+- 変更前の[macOS の実行ログ](https://github.com/jiikko/swift-smbee/actions/runs/50182716119/job/154759532530)から stress 20 回を再判定し、全 20 回とも選択 124・skip 2・実行 122 を確認。旧判定は全 100 skip と 103 件中 4 skip の両方で 0（成功）、修正後は両方 1（拒否）。新しい CI run が成功したという記録ではない。

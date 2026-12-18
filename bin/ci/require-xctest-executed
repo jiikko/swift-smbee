@@ -22,6 +22,13 @@ LC_ALL=C awk -v minimum="${minimum}" '
   /^Test Suite / {
     saw_suite = 1
     top = ($0 ~ /^Test Suite \047(All tests|Selected tests)\047 (passed|failed)( |\.)/)
+    if ($0 ~ /^Test Suite \047(All tests|Selected tests)\047 started( |\.)/) {
+      if (open_top || finished) invalid = 1
+      open_top = $3 " " $4
+    } else if (top) {
+      if ((open_top && open_top != $3 " " $4) || finished++) invalid = 1
+      open_top = ""
+    }
     next
   }
   /^[[:space:]]*Executed[[:space:]]/ {
@@ -30,15 +37,13 @@ LC_ALL=C awk -v minimum="${minimum}" '
     }
     skips = ($0 ~ / tests? skipped and /) ? $5 : 0
     if (length($2) > 9 || length(skips) > 9 || skips + 0 > $2 + 0) { invalid = 1; next }
-    summaries++
-    if (!saw_suite || top) {
-      totals++
-      count = $2 - skips
-    }
+    if (!saw_suite) standalone++
+    if (top) top_summaries++
+    if (!saw_suite || top) count = $2 - skips
   }
   { top = 0 }
   END {
-    if (invalid || totals != 1 || (!saw_suite && summaries != 1)) {
+    if (invalid || (saw_suite ? (standalone || top_summaries != 1 || open_top) : standalone != 1)) {
       print "missing, ambiguous or malformed XCTest total" > "/dev/stderr"; exit 1
     }
     if (count < minimum + 0) {

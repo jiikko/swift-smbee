@@ -126,7 +126,7 @@ SMBee を薄くラップする）。
 - macOS 26.5.1 の SMBX では negotiated dialect に **0x0302 (SMB 3.0.2)** を観測した。
   他のサーバのバージョンでの確認状況は [互換性表](compatibility-matrix.md) を参照。
 - Samba 等の 3.1.1 対応サーバでは **0x0311 (SMB 3.1.1)** も対象。
-- 3.1.1 は交渉で決まった署名（AES-GMAC / AES-CMAC）と暗号（AES-128 / AES-256 の GCM / CCM）を使う（issue 116・117）。
+- 3.1.1 は署名に AES-CMAC（AES-GMAC は提示しない。issue 311）、暗号は交渉で決まったもの（AES-128 / AES-256 の GCM / CCM）を使う（issue 116・117）。
   GMAC / GCM はswift-cryptoで扱う。AES-CMACはCommonCrypto（Apple）と
   swift-crypto CryptoExtras（Linux）を使い、同一RFC 4493 vectorで結果を照合する。pure-Swift CMACは
   differential test用に残す。CCMはCommonCrypto（Apple）/ CryptoExtras（Linux）で扱う。

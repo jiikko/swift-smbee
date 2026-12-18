@@ -116,10 +116,9 @@ enum SMB2Cancel {
     /// MS-SMB2 §3.2.4.24: a request that has been seen going async (STATUS_PENDING carrying
     /// an AsyncId) must be cancelled with an ASYNC-form header carrying that AsyncId; before
     /// any interim was processed the sync form is used. Both keep the original MessageId —
-    /// the spec allows reuse (CANCEL consumes no sequence number), and reusing it keeps the
-    /// SMB 3.1.1 AES-GMAC signing nonce (MessageId + CANCEL flag) unique per request, which
-    /// a fixed MessageId of 0 would not (nonce reuse across distinct cancelled requests on
-    /// signing-only sessions).
+    /// the spec allows reuse (CANCEL consumes no sequence number). With AES-GMAC signing, which
+    /// SMBee no longer offers (issue 311), it also kept the nonce (MessageId + CANCEL flag) unique
+    /// per request, which a fixed MessageId of 0 would not.
     enum Target: Sendable, Equatable {
         case sync(messageId: UInt64)
         case async(messageId: UInt64, asyncId: UInt64)

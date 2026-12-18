@@ -103,8 +103,14 @@ public enum SMBNegotiateConstants {
 /// `resolve(_:)` read the same offered lists, so accepting a value we never offered (or rejecting one
 /// we did) cannot drift apart.
 enum SMB311CryptoNegotiation {
-    /// GMAC first: the server picks from this list, CMAC keeps servers without GMAC on 3.1.1.
-    static let offeredSigningAlgorithms: [SMBSessionSigningAlgorithm] = [.aesGMAC, .aesCMAC]
+    /// CMAC only (issue 311). AES-128-GMAC derives its nonce from the MessageId, and CVE-2026-126983 showed
+    /// servers that sign with a nonce an attacker chooses (Samba 4.15+ before 4.23.14 / 4.24.10 / 4.25.3 signs
+    /// SESSION_SETUP errors with the key of the session the request names), which leaks the GHASH key and lets a
+    /// man-in-the-middle forge any signed message of that session. The client cannot prevent that, only avoid
+    /// GMAC; Samba removed GMAC from both its client and server for the same reason. Every SMB 3.x server
+    /// supports CMAC, so no server is lost; the cost is signing speed (GMAC is 7-9x faster on 1 MiB packets).
+    /// Offering GMAC again needs a reason that outweighs that, e.g. Microsoft changing the nonce construction.
+    static let offeredSigningAlgorithms: [SMBSessionSigningAlgorithm] = [.aesCMAC]
     /// Same order as the Windows client (AES-128 first): a server that also accepts AES-128 is not
     /// pushed to the larger key, and one that allows only AES-256 still finds a common cipher (issue 117).
     static let offeredCiphers: [SMBSessionEncryptionAlgorithm] = [.aes128GCM, .aes128CCM, .aes256GCM, .aes256CCM]

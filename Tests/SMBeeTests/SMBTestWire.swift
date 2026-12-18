@@ -60,7 +60,7 @@ enum SMBTestWire {
             writeUInt32LE(136, to: &response, at: 124)
             response.append(contentsOf: Array(repeating: 0, count: 7))
             appendContext(type: SMBNegotiateConstants.preauthContext, data: [1, 0, 0, 0, 1, 0], to: &response)
-            appendContext(type: SMBNegotiateConstants.signingContext, data: [1, 0, 2, 0], padTo8: false, to: &response)
+            appendContext(type: SMBNegotiateConstants.signingContext, data: [1, 0, 1, 0], padTo8: false, to: &response)
         }
         return response
     }

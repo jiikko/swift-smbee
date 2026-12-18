@@ -182,7 +182,7 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
                 ]
         )
         let transport = PerformanceInMemoryTransport(inbound: inbound)
-        let signingTransport = SMBSessionSetupSigningTransport(transport, credential: credential, algorithm: .aesGMAC)
+        let signingTransport = SMBSessionSetupSigningTransport(transport, credential: credential, algorithm: .aesCMAC)
         let source = try TemporaryCountingFile(byteCount: fileSize)
         defer { source.remove() }
 
@@ -224,7 +224,7 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 12, treeId: treeId)
         ])
         let transport = PerformanceInMemoryTransport(inbound: inbound)
-        let signingTransport = SMBSessionSetupSigningTransport(transport, credential: credential, algorithm: .aesGMAC)
+        let signingTransport = SMBSessionSetupSigningTransport(transport, credential: credential, algorithm: .aesCMAC)
         let session = try await SMBClient.connect(
             host: "server",
             share: "share",
@@ -254,7 +254,7 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
             try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 5, treeId: treeId)
         ])
         let transport = PerformanceInMemoryTransport(inbound: inbound)
-        let signingTransport = SMBSessionSetupSigningTransport(transport, credential: credential, algorithm: .aesGMAC)
+        let signingTransport = SMBSessionSetupSigningTransport(transport, credential: credential, algorithm: .aesCMAC)
         let session = try await SMBClient.connect(
             host: "server",
             share: "share",
@@ -1078,7 +1078,7 @@ private func smb2StatusResponse(
     ).encode()
 }
 
-/// SMB 3.1.1 + AES-GMAC with MaxWriteSize 65_536: not `SMBTestWire.negotiateResponse`, whose MaxWriteSize is 1 MiB.
+/// SMB 3.1.1 + AES-CMAC with MaxWriteSize 65_536: not `SMBTestWire.negotiateResponse`, whose MaxWriteSize is 1 MiB.
 private func performanceNegotiateResponse(messageId: UInt64) throws -> [UInt8] {
     var response = try SMB2Header(command: SMBNegotiateConstants.commandNegotiate, messageId: messageId).encode()
     response.append(contentsOf: Array(repeating: UInt8(0), count: 65))
@@ -1103,7 +1103,7 @@ private func performanceNegotiateResponse(messageId: UInt64) throws -> [UInt8] {
     ))
     response.append(contentsOf: negotiateContext(
         type: SMBNegotiateConstants.signingContext,
-        data: [0x01, 0x00, UInt8(SMBNegotiateConstants.aesGMAC), 0x00],
+        data: [0x01, 0x00, UInt8(SMBNegotiateConstants.aesCMAC), 0x00],
         padTo8: false
     ))
     return response

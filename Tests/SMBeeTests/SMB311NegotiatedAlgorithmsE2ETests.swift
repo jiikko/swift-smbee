@@ -1,7 +1,7 @@
 import XCTest
 @testable import SMBee
 
-/// Issue 116: SMB 3.1.1 servers that pick the AES-CMAC or AES-128-CCM we offer after GMAC / GCM must
+/// Issue 116: SMB 3.1.1 servers that pick the AES-CMAC (the only signing we offer, issue 311) or the AES-128-CCM we offer after GCM must
 /// still connect, and the selected algorithm must carry real traffic. A server that omits
 /// SMB2_SIGNING_CAPABILITIES is covered only by unit tests: Samba 4.19 with no common signing
 /// algorithm rejects the NEGOTIATE (INVALID_PARAMETER) instead of omitting the context.

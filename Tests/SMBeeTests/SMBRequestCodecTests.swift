@@ -143,8 +143,8 @@ final class SMBRequestCodecTests: SMBeeTestCase, SMBeeTestHelpers {
 
         let header = try SMB2Header.decode(request)
         XCTAssertEqual(header.command, SMB2Commands.cancel)
-        // Original MessageId is reused (MS-SMB2 §3.2.4.24 SHOULD; also keeps the SMB 3.1.1
-        // AES-GMAC nonce unique per cancelled request, unlike a fixed MessageId of 0).
+        // Original MessageId is reused (MS-SMB2 §3.2.4.24 SHOULD; with AES-GMAC signing, which SMBee no longer
+        // offers (issue 311), it also kept the nonce unique per cancelled request, unlike a fixed MessageId of 0).
         XCTAssertEqual(header.messageId, 22)
         XCTAssertTrue(header.isAsync)
         XCTAssertEqual(header.asyncId, 0x8899_aabb_ccdd_eeff)

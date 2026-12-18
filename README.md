@@ -25,8 +25,8 @@ CommonCrypto（Apple platform）、[swift-crypto](https://github.com/apple/swift
   （サーバとの NEGOTIATE 結果に従う。probe は SMB 2.0.2 / 2.1 も表示できるが、SMB 2.1 以下への
   authenticated fallback は非対応。macOS 26.5.1 の SMBX では 3.0.2 を観測し、Samba では 3.1.1 profile も検証。
   Windows SMB Server は実機 smoke 未追加）
-- signing / encryption: SMB 3.0.x は AES-CMAC / AES-128-CCM。SMB 3.1.1 は交渉結果に応じて
-  AES-GMAC または AES-CMAC で署名し、AES-128 / AES-256 の GCM または CCM で暗号化する。
+- signing / encryption: SMB 3.0.x は AES-CMAC / AES-128-CCM。SMB 3.1.1 は
+  AES-CMAC で署名し (AES-GMAC は CVE-2026-126983 を受けて提示しない)、交渉結果に応じて AES-128 / AES-256 の GCM または CCM で暗号化する。
   検証した組み合わせは [互換性表](docs/compatibility-matrix.md) を参照。
 - 認証: **NTLMv2**（Kerberos は対象外）
 - CLI (`smbcli`) と、Obaket のような GUI アプリから使うライブラリ (`SMBee`) は同じパッケージの別 product。

@@ -44,7 +44,7 @@ Specifications**。周辺の暗号・交渉メカニズムの一部だけが IET
   （macOS 26.5.1 でも 0x0302 が上限）、Windows SMB Server / Samba 等は negotiated dialect に従う。
 - **auth**: **NTLMv2**（SPNEGO 包装）。**Kerberos は対象外**。
 - **signing / encryption**: negotiated dialect 依存。
-  - **3.1.1**: signing は AES-GMAC か AES-CMAC、encryption は AES-128 / AES-256 の GCM か CCM を提示し、サーバが選ぶ
+  - **3.1.1**: signing は AES-CMAC だけ（AES-GMAC は提示しない。issue 311）、encryption は AES-128 / AES-256 の GCM か CCM を提示し、サーバが選ぶ
     （`SMB311CryptoNegotiation`。下の「NEGOTIATE（3.1.1）の negotiate contexts」）。
   - **3.0 / 3.0.2**: AES-CMAC / AES-128-CCM。どちらも CommonCrypto（Apple）/ CryptoExtras（Linux）で扱う。Linux ビルド維持が条件。
 - **対象サーバ**: **SMB 3.x サーバ**（macOS SMBX / Windows SMB Server / Samba）。Samba は E2E / 互換確認対象、Windows 実機 smoke は未追加。
@@ -90,7 +90,7 @@ UTF-16LE encode する。macOS SMBX / Samba での NFC/NFD 実測は compatibili
 
 - **SMB2_PREAUTH_INTEGRITY_CAPABILITIES**: hash algorithm = **SHA-512**、salt
 - **SMB2_ENCRYPTION_CAPABILITIES**: ciphers（**AES-128-GCM** / AES-128-CCM / AES-256-GCM / AES-256-CCM の順。Windows のクライアントと同じ順）
-- **SMB2_SIGNING_CAPABILITIES**: signing algorithms（**AES-GMAC** / AES-CMAC の順）
+- **SMB2_SIGNING_CAPABILITIES**: signing algorithms（**AES-CMAC** だけ。AES-GMAC は nonce が MessageId から決まり、CVE-2026-126983 のようにサーバが攻撃者の選ぶ nonce で署名すると鍵が漏れるので提示しない。issue 311）
 
 提示する候補の正本は `SMB311CryptoNegotiation`（`Sources/SMBee/SMBNegotiate.swift`）で、応答の検査も同じ候補を読む。
 応答で server が選んだ hash / cipher / signing algo を読み、3.1.1 では次のように扱う（issue 116）:
@@ -177,8 +177,8 @@ lease break 通知、終わった要求や知らない MessageId への応答）
 - **key derivation（SP 800-108 counter mode, HMAC-SHA256）**: 3.1.1 の label / context ⓥ
   （MS-SMB2 で確認。代表値: label `"SMBSigningKey"` / `"SMBC2SCipherKey"` / `"SMBS2CCipherKey"` /
   `"SMBAppKey"`、context = preauth integrity hash）。3.0/3.0.2 とは label が違う。
-- **signing = AES-128-GMAC（サーバが CMAC を選べば CMAC）**: メッセージに対する GMAC。swift-crypto の AES-GCM を
-  「平文 0・AAD=メッセージ」で使う（`SMBCrypto`）。
+- **signing = AES-128-CMAC**: SIGNING_CAPABILITIES が無い応答も CMAC（MS-SMB2 3.1.4.1）。AES-128-GMAC の実装（swift-crypto の AES-GCM を
+  「平文 0・AAD=メッセージ」で使う `SMBCrypto.aesGMAC`）は残してあるが、提示しないので交渉では選ばれない（issue 311）。
 - **encryption = TRANSFORM_HEADER + AES-GCM / AES-CCM（AES-128 / AES-256）**: transform header（nonce / original message size /
   flags / signature(tag)）の後に GCM 暗号文。nonce 長・AAD 範囲・tag の置き場は SMB 固有 ⓥ。
 

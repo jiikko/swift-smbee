@@ -53,7 +53,7 @@
 | anonymous / guest auth | implemented | `SMBCredential.anonymous`、CLI `--anonymous` / `--guest`。 |
 | SPNEGO NTLM wrapping | implemented | NTLM OID 前提。Kerberos mech は未実装。 |
 | SMB 3.0.2 signing/encryption | implemented | AES-CMAC / AES-128-CCM。Samba encrypted-required E2E + macOS SMBX smoke 記録あり。 |
-| SMB 3.1.1 signing/encryption | implemented-but-underverified | AES-GMAC / AES-128-GCM。Samba 3.1.1 signing/encrypted profile は green。Windows/NAS 実サーバ smoke は未実施。 |
+| SMB 3.1.1 signing/encryption | implemented-but-underverified | AES-CMAC / AES-128-GCM (GMAC は提示しない。issue 311)。Samba 3.1.1 signing/encrypted profile は green。Windows/NAS 実サーバ smoke は未実施。 |
 | 基本 SMB operations | implemented | NEGOTIATE / SESSION_SETUP / TREE_CONNECT / CREATE / CLOSE / FLUSH / READ / WRITE / QUERY_DIRECTORY / QUERY_INFO / SET_INFO / IOCTL / CHANGE_NOTIFY / TREE_DISCONNECT / LOGOFF。 |
 | ls / stat / cat / range read / streaming read | implemented | `SMBee.list` / `stat` / `read` / `withReadStream`、`smbcli ls/stat/cat`。 |
 | put / get / mkdir / mv / rm / cp | implemented | `SMBee.upload` / `download` / `makeDirectory` / `rename` / `delete` / `copy`、CLI サブコマンド。 |
@@ -471,7 +471,7 @@ file browser / backup / macOS metadata preservation を本格的にやるなら�
 
 下記は古い未実装記述が残りやすいので、現在の扱いを固定する。
 
-- SMB 3.1.1 GMAC/GCM: 実装済み。Samba E2E green。残件は Windows/NAS smoke。
+- SMB 3.1.1 CMAC/GCM: 実装済み (GMAC の署名は実装を残して提示しない。issue 311)。Samba E2E green。残件は Windows/NAS smoke。
 - CHANGE_NOTIFY reconnect: 実装済み。残件は実サーバ互換 matrix。
 - SID lookup: LSARPC lookup 実装済み。残件は AD / Samba AD 実測と issue 更新。
 - owner/group write: 実装済み。SACL は scope 外。

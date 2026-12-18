@@ -39,7 +39,7 @@ final class SMBNegotiateCodecTests: SMBeeTestCase, SMBeeTestHelpers {
             "24000500010000004000000033221100554477668899aabbccddeeff70000000" +
             "030000000202100200030203110300000100260000000000010020000100aaaaaaaaaaaaaaaaaaaa" +
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa00000200" + "0a0000000000" + "04000200010004000300" + "000000000000" +
-            "080006000000000002000200" + "0100"
+            "080004000000000001000100"
         XCTAssertEqual(hex(request), expectedHex)
 
         let header = try SMB2Header.decode(request)
@@ -136,8 +136,9 @@ final class SMBNegotiateCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         ])
         // AES-128 GCM / CCM first, then AES-256 GCM / CCM, as the Windows client orders them (issue 117).
         XCTAssertEqual(encryptionData, [0x04, 0x00, 0x02, 0x00, 0x01, 0x00, 0x04, 0x00, 0x03, 0x00])
-        // GMAC first, then CMAC so servers without GMAC can still pick 3.1.1 (issue 116).
-        XCTAssertEqual(signingData, [0x02, 0x00, 0x02, 0x00, 0x01, 0x00])
+        // AES-CMAC only: AES-128-GMAC leaks its GHASH key when a server signs with a nonce an attacker picks
+        // (CVE-2026-126983, issue 311).
+        XCTAssertEqual(signingData, [0x01, 0x00, 0x01, 0x00])
         XCTAssertEqual(offset, request.count)
     }
 

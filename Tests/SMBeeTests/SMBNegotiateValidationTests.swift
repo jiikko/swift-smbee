@@ -257,7 +257,6 @@ final class SMBNegotiateValidationTests: SMBeeTestCase, SMBeeTestHelpers {
     // Issue 116: servers that predate SMB2_SIGNING_CAPABILITIES (Windows 10 / Server 2019, Samba < 4.15)
     // omit the signing context, and a server may pick the AES-128-CCM we offer. Both must connect.
     func testSMB311CryptoSelectionAcceptsEveryOfferedAlgorithmAndDefaultsSigningToCMAC() throws {
-        let gmac = SMBNegotiateConstants.aesGMAC
         let cmac = SMBNegotiateConstants.aesCMAC
         let gcm = SMBNegotiateConstants.aes128GCM
         let ccm = SMBNegotiateConstants.aes128CCM
@@ -266,10 +265,10 @@ final class SMBNegotiateValidationTests: SMBeeTestCase, SMBeeTestHelpers {
             (nil, nil, .init(signing: .aesCMAC, encryption: nil)),
             (nil, gcm, .init(signing: .aesCMAC, encryption: .aes128GCM)),
             (cmac, ccm, .init(signing: .aesCMAC, encryption: .aes128CCM)),
-            (gmac, gcm, .init(signing: .aesGMAC, encryption: .aes128GCM)),
-            (gmac, none, .init(signing: .aesGMAC, encryption: nil)),
+            (cmac, gcm, .init(signing: .aesCMAC, encryption: .aes128GCM)),
+            (cmac, none, .init(signing: .aesCMAC, encryption: nil)),
             (cmac, SMBNegotiateConstants.aes256GCM, .init(signing: .aesCMAC, encryption: .aes256GCM)),
-            (gmac, SMBNegotiateConstants.aes256CCM, .init(signing: .aesGMAC, encryption: .aes256CCM))
+            (cmac, SMBNegotiateConstants.aes256CCM, .init(signing: .aesCMAC, encryption: .aes256CCM))
         ]
         for testCase in cases {
             var result = try serverResult(dialect: SMBNegotiateConstants.dialect311)
@@ -283,6 +282,10 @@ final class SMBNegotiateValidationTests: SMBeeTestCase, SMBeeTestHelpers {
         var hmac = try serverResult(dialect: SMBNegotiateConstants.dialect311)
         hmac.signingAlgorithm = 0x0000
         XCTAssertThrowsError(try SMB311CryptoNegotiation.resolve(hmac))
+
+        var gmac = try serverResult(dialect: SMBNegotiateConstants.dialect311)
+        gmac.signingAlgorithm = SMBNegotiateConstants.aesGMAC
+        XCTAssertThrowsError(try SMB311CryptoNegotiation.resolve(gmac), "issue 311: AES-GMAC is no longer offered")
 
         var unknownCipher = try serverResult(dialect: SMBNegotiateConstants.dialect311)
         unknownCipher.cipher = 0x0005
@@ -331,7 +334,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase, SMBeeTestHelpers {
         let cases: [(contexts: [NegotiateContextFixture], signing: SMBSessionSigningAlgorithm, encryption: SMBSessionEncryptionAlgorithm?)] = [
             ([.sha512Preauth], .aesCMAC, nil),
             ([.sha512Preauth, .ciphers(SMBNegotiateConstants.aes128CCM), .signing(cmac)], .aesCMAC, .aes128CCM),
-            ([.sha512Preauth, .ciphers(SMBNegotiateConstants.aes128GCM), .signing(SMBNegotiateConstants.aesGMAC)], .aesGMAC, .aes128GCM),
+            ([.sha512Preauth, .ciphers(SMBNegotiateConstants.aes128GCM), .signing(cmac)], .aesCMAC, .aes128GCM),
             ([.sha512Preauth, .ciphers(SMBNegotiateConstants.noCommonCipher), .signing(cmac)], .aesCMAC, nil),
             ([.sha512Preauth, .ciphers(SMBNegotiateConstants.aes256GCM), .signing(cmac)], .aesCMAC, .aes256GCM),
             ([.sha512Preauth, .ciphers(SMBNegotiateConstants.aes256CCM), .signing(cmac)], .aesCMAC, .aes256CCM)
@@ -351,12 +354,14 @@ final class SMBNegotiateValidationTests: SMBeeTestCase, SMBeeTestHelpers {
     }
 
     func testSMB311ConnectRejectsASigningAlgorithmWeDidNotOffer() async throws {
-        do {
-            let session = try await connectSMB311(contexts: [.sha512Preauth, .signing(0x0000)])
-            await session.closeTransport(cause: "unit_test")
-            XCTFail("expected HMAC-SHA256 (not offered) to be rejected")
-        } catch SMBCodecError.invalidValue(let message) {
-            XCTAssertTrue(message.contains("did not offer"), message)
+        for (label, value) in [("HMAC-SHA256", UInt16(0x0000)), ("AES-GMAC (issue 311)", SMBNegotiateConstants.aesGMAC)] {
+            do {
+                let session = try await connectSMB311(contexts: [.sha512Preauth, .signing(value)])
+                await session.closeTransport(cause: "unit_test")
+                XCTFail("expected \(label) (not offered) to be rejected")
+            } catch SMBCodecError.invalidValue(let message) {
+                XCTAssertTrue(message.contains("did not offer"), "\(label): \(message)")
+            }
         }
     }
 
@@ -364,20 +369,20 @@ final class SMBNegotiateValidationTests: SMBeeTestCase, SMBeeTestHelpers {
     // under requireEncryption, before TREE_CONNECT is sent.
     func testRequireEncryptionRejectsEveryPlaintextOutcome() async throws {
         let gcm = NegotiateContextFixture.ciphers(SMBNegotiateConstants.aes128GCM)
-        let gmac = NegotiateContextFixture.signing(SMBNegotiateConstants.aesGMAC)
+        let cmac = NegotiateContextFixture.signing(SMBNegotiateConstants.aesCMAC)
         let user = SMBCredential(username: "user", password: "pass")
         let cases: [(label: String, dialect: UInt16, capabilities: UInt32, contexts: [NegotiateContextFixture],
                      credential: SMBCredential, flags: UInt16)] = [
             ("3.1.1 without a cipher", SMBNegotiateConstants.dialect311, SMBNegotiateConstants.globalCapEncryption,
-             [.sha512Preauth, gmac], user, 0),
+             [.sha512Preauth, cmac], user, 0),
             ("3.1.1 with no common cipher", SMBNegotiateConstants.dialect311, SMBNegotiateConstants.globalCapEncryption,
-             [.sha512Preauth, .ciphers(SMBNegotiateConstants.noCommonCipher), gmac], user, 0),
+             [.sha512Preauth, .ciphers(SMBNegotiateConstants.noCommonCipher), cmac], user, 0),
             ("3.1.1 guest", SMBNegotiateConstants.dialect311, SMBNegotiateConstants.globalCapEncryption,
-             [.sha512Preauth, gcm, gmac], user, SMB2SessionSetup.sessionFlagIsGuest),
+             [.sha512Preauth, gcm, cmac], user, SMB2SessionSetup.sessionFlagIsGuest),
             ("3.1.1 null", SMBNegotiateConstants.dialect311, SMBNegotiateConstants.globalCapEncryption,
-             [.sha512Preauth, gcm, gmac], user, SMB2SessionSetup.sessionFlagIsNull),
+             [.sha512Preauth, gcm, cmac], user, SMB2SessionSetup.sessionFlagIsNull),
             ("3.1.1 anonymous", SMBNegotiateConstants.dialect311, SMBNegotiateConstants.globalCapEncryption,
-             [.sha512Preauth, gcm, gmac], .anonymous, 0),
+             [.sha512Preauth, gcm, cmac], .anonymous, 0),
             ("3.0.2 without CAP_ENCRYPTION", SMBNegotiateConstants.dialect302, 0, [], user, 0),
             ("3.0.2 guest", SMBNegotiateConstants.dialect302, SMBNegotiateConstants.globalCapEncryption, [], user,
              SMB2SessionSetup.sessionFlagIsGuest),
@@ -418,7 +423,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase, SMBeeTestHelpers {
 
     func testRequireEncryptionAcceptsAnEncryptedSessionAndReportsIt() async throws {
         let session = try await connectSMB311(
-            contexts: [.sha512Preauth, .ciphers(SMBNegotiateConstants.aes128GCM), .signing(SMBNegotiateConstants.aesGMAC)],
+            contexts: [.sha512Preauth, .ciphers(SMBNegotiateConstants.aes128GCM), .signing(SMBNegotiateConstants.aesCMAC)],
             securityPolicy: SMBSecurityPolicy(requireEncryption: true)
         )
         let security = await session.negotiatedSecurity()
@@ -426,7 +431,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase, SMBeeTestHelpers {
         let afterClose = await session.negotiatedSecurity()
         XCTAssertNil(afterClose, "a closed connection must not be reported as the current one")
         XCTAssertEqual(security, SMBNegotiatedSecurity(
-            dialect: .smb311, signing: .aesGMAC, encryption: .aes128GCM, isGuest: false, isNull: false, isAnonymous: false
+            dialect: .smb311, signing: .aesCMAC, encryption: .aes128GCM, isGuest: false, isNull: false, isAnonymous: false
         ))
         XCTAssertEqual(security?.isEncrypted, true)
         XCTAssertEqual(security?.isSigned, false, "an encrypted session sends no signatures")
@@ -1136,7 +1141,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase, SMBeeTestHelpers {
         dialect: UInt16,
         securityMode: UInt16,
         capabilities: UInt32 = SMBNegotiateConstants.globalCapEncryption,
-        smb311Contexts: [NegotiateContextFixture] = [.sha512Preauth, .signing(SMBNegotiateConstants.aesGMAC)]
+        smb311Contexts: [NegotiateContextFixture] = [.sha512Preauth, .signing(SMBNegotiateConstants.aesCMAC)]
     ) throws -> [UInt8] {
         let contexts = dialect == SMBNegotiateConstants.dialect311 ? smb311Contexts : []
         var packet = try SMB2Header(command: SMBNegotiateConstants.commandNegotiate, messageId: 0).encode()

@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# usage: bin/e2e/ci-profile-value <profile> <key>
+# Prints the value of <key> (test_filter, samba_base_image, scope, ...) in the row of <profile> in the matrix of the CI job
+# e2e-api (.github/workflows/e2e.yml), so a local run of one profile (bin/e2e/container-samba.sh, bin/linux-test e2e) picks
+# the tests and the Samba image CI picks for it (issue 312). The matrix stays the only place that names them.
+#
+# It reads the block-style rows of `include:` (`- key: value` and `key: value` lines); a quoted value loses its quotes.
+# A value it cannot read as one line (empty, `>-`, `|`, a trailing `# comment`) fails instead of printing part of it.
+# E2E_WORKFLOW replaces the workflow file for bin/ci/test-e2e-launchers.
+# rc: 0 printed, 3 <profile> has no row, 4 the row has no <key>, 1 the workflow is missing or not readable, 2 usage.
+unset CDPATH
+set -euo pipefail
+
+if [[ $# -ne 2 || "$1" == -h || "$1" == --help ]]; then
+  sed -n '2,10s/^# \{0,1\}//p' "$0"
+  [[ $# -eq 1 && ( "$1" == -h || "$1" == --help ) ]] && exit 0
+  exit 2
+fi
+profile="$1"
+key="$2"
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+workflow="${E2E_WORKFLOW:-${REPO_ROOT}/.github/workflows/e2e.yml}"
+if [[ ! -f "${workflow}" ]]; then
+  printf 'ci-profile-value: %s not found\n' "${workflow}" >&2
+  exit 1
+fi
+
+rc=0
+awk -v want_profile="${profile}" -v want_key="${key}" '
+  function flush() {
+    if (row_profile == want_profile) {
+      rows++
+      if (want_key in row) { value = row[want_key]; found_key = 1 } else { found_key = 0 }
+    }
+    delete row
+    row_profile = ""
+  }
+  /^  e2e-api:[[:space:]]*$/ { in_job = 1; next }
+  in_job && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { in_job = 0 }
+  !in_job { next }
+  /^ +include:[[:space:]]*$/ { in_matrix = 1; next }
+  in_matrix && /^    [A-Za-z_]+:/ { flush(); in_matrix = 0 }
+  !in_matrix { next }
+  /^[[:space:]]*(#|$)/ { next }
+  {
+    line = $0
+    if (line ~ /^ +- /) { flush(); sub(/^ +- /, "", line) } else { sub(/^ +/, "", line) }
+    if (line !~ /^[A-Za-z_]+:/) { printf "ci-profile-value: cannot read matrix line: %s\n", $0 > "/dev/stderr"; bad = 1; next }
+    k = line; sub(/:.*/, "", k)
+    v = line; sub(/^[A-Za-z_]+:[[:space:]]*/, "", v); sub(/[[:space:]]+$/, "", v)
+    if (v ~ /^".*"$/) { v = substr(v, 2, length(v) - 2) }
+    if (v == "" || v ~ /^[>|]/ || v ~ /[[:space:]]#/) { unreadable[k] = 1 }
+    row[k] = v
+    if (k == "profile") { row_profile = v }
+  }
+  END {
+    if (in_matrix) { flush() }
+    if (bad) { exit 1 }
+    if (rows == 0) { exit 3 }
+    if (rows > 1) { printf "ci-profile-value: profile %s has %d rows in the e2e-api matrix\n", want_profile, rows > "/dev/stderr"; exit 1 }
+    if (!found_key) { exit 4 }
+    if (want_key in unreadable) { printf "ci-profile-value: %s of profile %s is not a one-line value: %s\n", want_key, want_profile, value > "/dev/stderr"; exit 1 }
+    print value
+  }
+' "${workflow}" || rc=$?
+exit "${rc}"

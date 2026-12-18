@@ -56,7 +56,10 @@ new_repo() {
   local root
   root="$(mktemp -d "${temporary}/repo.XXXXXX")"
   mkdir -p "${root}/bin/e2e" "${root}/bin/ci" "${root}/test/e2e/smb" "${root}/fakebin" "${root}/log"
-  cp "${REPO_ROOT}/bin/e2e/container-samba.sh" "${REPO_ROOT}/bin/e2e/client-steps.sh" "${root}/bin/e2e/"
+  cp "${REPO_ROOT}/bin/e2e/container-samba.sh" "${REPO_ROOT}/bin/e2e/client-steps.sh" "${REPO_ROOT}/bin/e2e/ci-profile-value" "${root}/bin/e2e/"
+  # The real matrix: the fixture profile has no row there, so the launcher keeps SMBeeE2ETests and ubuntu:24.04 (issue 312).
+  mkdir -p "${root}/.github/workflows"
+  cp "${REPO_ROOT}/.github/workflows/e2e.yml" "${root}/.github/workflows/"
   cp "${REPO_ROOT}/bin/ci/docker-pull-retry" "${REPO_ROOT}/bin/ci/require-xctest-passed" "${root}/bin/ci/"
   mkdir -p "${root}/test/e2e/required-tests"
   cp "${REPO_ROOT}/test/e2e/required-tests/supplemental.txt" "${root}/test/e2e/required-tests/"
@@ -597,6 +600,69 @@ test_client_steps_fail_on_a_missing_named_list() {
   grep -qF 'SMBEE_E2E_REQUIRED_TESTS_LIST names test/e2e/required-tests/missing.txt, which does not exist' "${root}/log/err"
 }
 
+# --- the e2e-api row of a profile (issue 312) ------------------------------------------
+
+# write_e2e_api_matrix <repo> <row lines>: an e2e.yml whose e2e-api matrix has the given rows (block style, 10 spaces).
+write_e2e_api_matrix() {
+  local root="$1" rows="$2"
+  printf 'jobs:\n  e2e-api:\n    strategy:\n      matrix:\n        include:\n%s    env:\n      X: y\n  e2e-cli:\n    env:\n      test_filter: NotARow\n' \
+    "${rows}" > "${root}/.github/workflows/e2e.yml"
+}
+
+test_local_launcher_takes_the_filter_and_image_of_the_e2e_api_row() {
+  local root
+  root="$(new_repo "${valid_init}")"
+  write_e2e_api_matrix "${root}" $'          - swift_version: "6.2"\n            profile: other\n            test_filter: OtherE2ETests\n          - swift_version: "6.2"\n            samba_base_image: debian:13-slim\n            profile: fixture\n            # a comment line inside the row\n            test_filter: FixtureTests.testRan|FixtureMoreTests\n'
+  run_local_launcher "${root}" test/e2e/smb/fixture.conf
+  grep -qxF 'swift [test] [--filter] [FixtureTests.testRan|FixtureMoreTests]' "${root}/log/calls" || fail "the run did not take the row's filter: $(cat "${root}/log/calls")"
+  expect_run_arg container "${root}" '[debian:13-slim]'
+}
+
+test_local_launcher_profile_without_an_e2e_api_row() {
+  local root
+  root="$(new_repo "${valid_init}")"
+  run_local_launcher "${root}" test/e2e/smb/fixture.conf
+  grep -qxF 'swift [test] [--filter] [SMBeeE2ETests]' "${root}/log/calls" || fail "a profile without a row did not run SMBeeE2ETests: $(cat "${root}/log/calls")"
+  expect_run_arg container "${root}" '[ubuntu:24.04]'
+}
+
+test_local_launcher_keeps_a_filter_and_image_it_is_given() {
+  local root
+  root="$(new_repo "${valid_init}")"
+  write_e2e_api_matrix "${root}" $'          - profile: fixture\n            samba_base_image: debian:13-slim\n            test_filter: FixtureMoreTests\n'
+  run_local_launcher "${root}" test/e2e/smb/fixture.conf SMBEE_E2E_TEST_FILTER=FixtureTests SAMBA_BASE_IMAGE=other:1
+  grep -qxF 'swift [test] [--filter] [FixtureTests]' "${root}/log/calls" || fail "the given filter was replaced: $(cat "${root}/log/calls")"
+  expect_run_arg container "${root}" '[other:1]'
+}
+
+test_local_launcher_stops_on_a_row_it_cannot_read() {
+  local root
+  root="$(new_repo "${valid_init}")"
+  write_e2e_api_matrix "${root}" $'          - profile: fixture\n            test_filter: >-\n              FixtureTests\n'
+  if run_local_launcher "${root}" test/e2e/smb/fixture.conf; then
+    fail 'a folded test_filter was read as a filter'
+  fi
+  [[ -z "$(run_line container "${root}")" ]] || fail 'Samba started although the row could not be read'
+}
+
+# Every e2e-api row of the real workflow reads as one test filter, and two rows read as CI writes them.
+test_ci_profile_value_reads_every_e2e_api_row() {
+  local job profile count=0 filter
+  job="$(sed -n '/^  e2e-api:/,/^  [a-z0-9-]*:$/p' "${REPO_ROOT}/.github/workflows/e2e.yml")"
+  while IFS= read -r profile; do
+    count=$((count + 1))
+    filter="$("${REPO_ROOT}/bin/e2e/ci-profile-value" "${profile}" test_filter)" || fail "no test_filter read for ${profile}"
+    [[ -n "${filter}" ]] || fail "empty test_filter for ${profile}"
+  done < <(sed -n 's/^ *\(- \)\{0,1\}profile: *\([A-Za-z0-9_.-]*\) *$/\2/p' <<< "${job}")
+  [[ "${count}" -ge 10 ]] || fail "read ${count} e2e-api profiles"
+  expect_eq "$("${REPO_ROOT}/bin/e2e/ci-profile-value" smb311-encrypted-required test_filter)" \
+    'SMB311EncryptedLargeIOE2ETests.testSMB311EncryptedLargeReadWrite' 'smb311-encrypted-required filter'
+  expect_eq "$("${REPO_ROOT}/bin/e2e/ci-profile-value" smb422-reparse samba_base_image)" 'debian:13-slim' 'smb422-reparse image'
+  local rc=0
+  "${REPO_ROOT}/bin/e2e/ci-profile-value" no-such-profile test_filter >/dev/null || rc=$?
+  expect_eq "${rc}" 3 'a profile without a row'
+}
+
 # --- smoke-all (issue 198) -----------------------------------------------------------
 
 # A git repo holding smoke-all, a committed Sources/SMBee and a container-samba.sh fake that records the knobs.
@@ -890,6 +956,11 @@ run_scenario test_every_samba_compat_row_names_an_existing_list
 run_scenario test_ci_e2e_jobs_set_no_skip_switch
 run_scenario test_client_steps_fail_on_a_missing_named_list
 run_scenario test_every_e2e_api_profile_has_a_required_test_list
+run_scenario test_local_launcher_takes_the_filter_and_image_of_the_e2e_api_row
+run_scenario test_local_launcher_profile_without_an_e2e_api_row
+run_scenario test_local_launcher_keeps_a_filter_and_image_it_is_given
+run_scenario test_local_launcher_stops_on_a_row_it_cannot_read
+run_scenario test_ci_profile_value_reads_every_e2e_api_row
 run_scenario test_smoke_all_pins_the_knobs
 run_scenario test_smoke_all_refuses_a_profile_without_a_list
 run_scenario test_smoke_all_linux_client_writes_no_marker
@@ -905,7 +976,7 @@ run_scenario test_pre_push_checks_every_ref
 run_scenario test_pre_push_passes_a_change_outside_the_wire_code
 
 # Pin the count so a scenario deleted from the list above cannot pass silently.
-expected_scenarios=57
+expected_scenarios=62
 if [[ "${scenario_count}" -ne "${expected_scenarios}" ]]; then
   printf 'expected %s scenarios, ran %s\n' "${expected_scenarios}" "${scenario_count}" >&2
   exit 1

@@ -6,7 +6,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 CONTAINER_NAME="${SMBEE_E2E_CONTAINER_NAME:-smbee-samba-container-e2e}"
-SAMBA_BASE_IMAGE="${SAMBA_BASE_IMAGE:-ubuntu:24.04}"
 SAMBA_CONFIG="${SAMBA_CONFIG:-test/e2e/smb/smb302-encrypted-required.conf}"
 SMBEE_E2E_HOST="${SMBEE_E2E_HOST:-127.0.0.1}"
 SMBEE_E2E_PORT="${SMBEE_E2E_PORT:-1445}"
@@ -15,7 +14,25 @@ SMBEE_E2E_USERNAME="${SMBEE_E2E_USERNAME:-smbee}"
 SMBEE_E2E_PASSWORD="${SMBEE_E2E_PASSWORD:-smbee}"
 SMBEE_E2E_SHARE="${SMBEE_E2E_SHARE:-public}"
 SMBEE_E2E_KEEP_CONTAINER="${SMBEE_E2E_KEEP_CONTAINER:-0}"
-SMBEE_E2E_TEST_FILTER="${SMBEE_E2E_TEST_FILTER:-SMBeeE2ETests}"
+# Unset, the test filter and the Samba image are those of the profile's row in the CI job e2e-api, so a run of one
+# profile checks the cases CI runs there (issue 312; its required-tests list names them). A profile with no row there
+# runs SMBeeE2ETests on ubuntu:24.04. bin/e2e/smoke-all sets both itself.
+ci_profile_value() {
+  local value rc=0
+  value="$("${REPO_ROOT}/bin/e2e/ci-profile-value" "${SMBEE_E2E_PROFILE}" "$1")" || rc=$?
+  case "${rc}" in
+    0) printf '%s\n' "${value}" ;;
+    3|4) printf '%s\n' "$2" ;;
+    *) exit 1 ;;
+  esac
+}
+if [ -z "${SMBEE_E2E_TEST_FILTER+set}" ]; then
+  SMBEE_E2E_TEST_FILTER="$(ci_profile_value test_filter SMBeeE2ETests)"
+  printf 'SMBEE_E2E_TEST_FILTER (from the e2e-api row of %s, or SMBeeE2ETests without one): %s\n' "${SMBEE_E2E_PROFILE}" "${SMBEE_E2E_TEST_FILTER}"
+fi
+if [ -z "${SAMBA_BASE_IMAGE+set}" ]; then
+  SAMBA_BASE_IMAGE="$(ci_profile_value samba_base_image ubuntu:24.04)"
+fi
 SMBEE_E2E_SKIP_EXTRA_API_TESTS="${SMBEE_E2E_SKIP_EXTRA_API_TESTS:-0}"
 SMBEE_E2E_SKIP_CLI_SMOKE="${SMBEE_E2E_SKIP_CLI_SMOKE:-0}"
 # 1 skips the check that the profile's named tests ran (test/e2e/required-tests/). For a hand-run narrowed with

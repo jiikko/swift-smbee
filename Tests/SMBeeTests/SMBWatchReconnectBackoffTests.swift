@@ -32,6 +32,68 @@ final class SMBWatchReconnectBackoffTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(warnings.warnings.filter { $0.message.contains(watchReconnectWatchedPath) }.map(\.message), [])
     }
 
+    func testResubscriptionsFailingBeforeAcceptanceShareTheReconnectBudget() async throws {
+        for fault in [SMBIssue108WatchFaultTransport.Interruption.duringCreate, .shareLostDuringCreate, .beforeNotifyAcceptance] {
+            try await assertRecovery(
+                [fault, fault, fault], limit: 3,
+                last: fault == .shareLostDuringCreate ? .shareUnavailable : .transportTimedOut,
+                waits: [.seconds(2), .seconds(4)]
+            )
+        }
+    }
+
+    func testPendingOrDirectFinalRefreshesTheBudgetButAnOpenedDirectoryDoesNot() async throws {
+        try await assertRecovery(
+            [.duringCreate, .afterPending, .beforeNotifyAcceptance, .afterDirectFinal, .duringCreate, .shareLostDuringCreate],
+            limit: 2, last: .shareUnavailable, waits: [.seconds(2), .seconds(2), .seconds(2)]
+        )
+    }
+
+    func testFailedConnectAndFailedResubscribeUseOneBudget() async throws {
+        let frames = try SMBTestWire.framed(SMBIssue102WireFixtures.anonymousSessionResponses())
+        let transports = SMBContinuationTransportFactory(transports: [
+            SMBConnectRefusingTransport(SMBTransportError.timedOut),
+            SMBIssue108WatchFaultTransport(inbound: frames, interruption: .shareLostDuringCreate),
+            SMBConnectRefusingTransport(SMBError.accessDenied(status: SMB2Status.accessDenied, operation: "unexpected reconnect"))
+        ])
+        let sleeps = SMBRecordedSleeps()
+        let warnings = WarningRecorder()
+        let watch = try await startWatch(transports: transports, sleeper: sleeps.sleep, warnings: warnings, maxReconnectAttempts: 2)
+        do {
+            try await smbIssue102AwaitWithTimeout("mixed failures use one budget") { try await watch.task.value }
+            XCTFail("second failure must terminate")
+        } catch {
+            XCTAssertEqual(SMBFailureKind(error), .shareUnavailable)
+        }
+        XCTAssertEqual(transports.makeCount, 2)
+        XCTAssertEqual(sleeps.durations, [.seconds(2)])
+        XCTAssertEqual(warnings.warnings.map(\.reason), ["watch_reconnect_failed", "watch_reconnect_failed"])
+        XCTAssertTrue(warnings.warnings.last?.message.contains("attempt=2 max=2") == true)
+        await watch.client.close()
+    }
+
+    private func assertRecovery(
+        _ faults: [SMBIssue108WatchFaultTransport.Interruption],
+        limit: Int, last: SMBFailureKind, waits: [Duration],
+        file: StaticString = #filePath, line: UInt = #line
+    ) async throws {
+        let frames = try SMBTestWire.framed(SMBIssue102WireFixtures.anonymousSessionResponses())
+        // The final nonretryable refusal bounds the old implementation without relying on a clock or exhausting the fake factory.
+        let sentinel = SMBConnectRefusingTransport(SMBError.accessDenied(status: SMB2Status.accessDenied, operation: "unexpected reconnect"))
+        let transports = SMBContinuationTransportFactory(transports: faults.map { SMBIssue108WatchFaultTransport(inbound: frames, interruption: $0) } + [sentinel])
+        let sleeps = SMBRecordedSleeps()
+        let watch = try await startWatch(transports: transports, sleeper: sleeps.sleep, warnings: WarningRecorder(), maxReconnectAttempts: limit)
+        do {
+            try await smbIssue102AwaitWithTimeout("bounded watch recovery") { try await watch.task.value }
+            XCTFail("the last resubscribe failure must reach the caller", file: file, line: line)
+        } catch {
+            XCTAssertEqual(SMBFailureKind(error), last, file: file, line: line)
+        }
+        XCTAssertEqual(transports.makeCount, faults.count, file: file, line: line)
+        XCTAssertEqual(sleeps.durations, waits, file: file, line: line)
+        await watch.client.close()
+    }
+
     func testARejectedLogonOnReconnectIsTriedOnce() async throws {
         let rejections = try (0..<5).map { _ in
             SMBValidateNegotiateScriptTransport(

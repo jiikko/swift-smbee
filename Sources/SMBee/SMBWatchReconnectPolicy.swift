@@ -1,3 +1,20 @@
+import Foundation
+
+/// One watch on one generation. The wire reader marks it synchronously before it can deliver a later disconnect;
+/// the facade reads it only after that watch returns. Concurrent watches never share this state.
+final class SMBWatchSubscriptionAcceptance: @unchecked Sendable {
+    private let lock = NSLock()
+    private var accepted = false
+
+    func markAccepted() {
+        lock.withLock { accepted = true }
+    }
+
+    var wasAccepted: Bool {
+        lock.withLock { accepted }
+    }
+}
+
 // The two failure stages intentionally have different dispositions. This policy owns neither a session nor a Task.
 enum SMBWatchReconnectPolicy {
     /// Whether a failed reconnect is tried again after a backoff, or its error propagates at once (issue 189). Kept apart

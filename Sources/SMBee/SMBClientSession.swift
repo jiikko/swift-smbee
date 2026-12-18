@@ -795,8 +795,9 @@ public actor SMBClientSession {
     ///   If `close()` has ended the watch when an ordinary notification's callback error is handled, the watch returns
     ///   normally; otherwise it throws that error as thrown. A throw from the separate reconnect `.overflow` callback
     ///   propagates. Task cancellation observed while the watch is open throws `CancellationError`.
-    /// - Parameter maxReconnectAttempts: consecutive reconnect failures tolerated before the
-    ///   last error propagates. Reset to zero on successful reconnect, before trying to resubscribe.
+    /// - Parameter maxReconnectAttempts: consecutive failed reconnects or resubscriptions before the last error propagates.
+    ///   A new session or open directory alone does not reset this count. An accepted CHANGE_NOTIFY (an interim
+    ///   STATUS_PENDING or a successful notification, including overflow) does, even on a quiet directory.
     ///   The first reconnect starts at once; after
     ///   each failed one the watch waits 2s, 4s, 8s and so on, at most 30s, so the 5 attempts it makes when this is not
     ///   given span about 30s. A reconnect that fails for a reason other than the connection (a rejected logon or
@@ -813,6 +814,7 @@ public actor SMBClientSession {
     ) async throws {
         try ensureOpen()
         var reconnectAttempts = 0
+        var recovery: SMBWatchSubscriptionAcceptance?
         while true {
             guard !isClosed else { return }
             try Task.checkCancellation()
@@ -825,6 +827,7 @@ public actor SMBClientSession {
                     path: path,
                     filter: filter,
                     watchTree: watchTree,
+                    acceptance: recovery,
                     shouldContinue: { await self.isWatchingOpen() },
                     onChange: .caller(onChange)
                 )
@@ -840,36 +843,35 @@ public actor SMBClientSession {
                 guard autoReconnect, reconnectInfo != nil, SMBWatchReconnectPolicy.isSubscriptionFailureReconnectable(error) else {
                     throw error
                 }
-                try Task.checkCancellation()
-                do {
-                    try await reconnect(expectedGeneration: watchedGeneration)
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch {
-                    guard !isClosed else { return }
-                    reconnectAttempts += 1
-                    // A credential provider's error (marked by `performReconnect`) is classified `.unclassified`, so it is
-                    // not retried; the caller gets it, and the warning names it, as the provider threw it.
-                    let failure = SMBCallerCallbackError.callerError(in: error) ?? error
-                    let retryable = SMBWatchReconnectPolicy.isReconnectFailureRetryable(error)
-                    liveSession.warn(
-                        .watchReconnectFailed,
-                        "attempt=\(reconnectAttempts) max=\(maxReconnectAttempts) retryable=\(retryable)",
-                        error: failure
-                    )
-                    if !retryable || reconnectAttempts >= maxReconnectAttempts {
-                        throw failure
+                // The initial loss starts recovery immediately. A rebuilt connection does not reset the
+                // budget until this watch (not another watch on the same session) has actually been accepted.
+                if let recovery {
+                    if recovery.wasAccepted {
+                        reconnectAttempts = 0
+                    } else {
+                        reconnectAttempts += 1
+                        guard try await waitAfterWatchFailure(error, attempt: reconnectAttempts, limit: maxReconnectAttempts, retryable: true) else { return }
                     }
+                }
+                while true {
+                    guard !isClosed else { return }
+                    try Task.checkCancellation()
                     do {
-                        try await waitBeforeReconnect(SMBWatchReconnectPolicy.backoff(afterFailures: reconnectAttempts))
+                        try await reconnect(expectedGeneration: watchedGeneration)
+                        break
+                    } catch is CancellationError {
+                        throw CancellationError()
                     } catch {
                         guard !isClosed else { return }
-                        throw error
+                        reconnectAttempts += 1
+                        // Classify before unwrapping: a caller's credential error is not a connection failure.
+                        let retryable = SMBWatchReconnectPolicy.isReconnectFailureRetryable(error)
+                        let failure = SMBCallerCallbackError.callerError(in: error) ?? error
+                        guard try await waitAfterWatchFailure(failure, attempt: reconnectAttempts, limit: maxReconnectAttempts, retryable: retryable) else { return }
                     }
-                    continue
                 }
                 guard !isClosed else { return }
-                reconnectAttempts = 0
+                recovery = SMBWatchSubscriptionAcceptance()
                 // The subscription lapsed during the reconnect; signal a full rescan before
                 // resubscribing so the caller can reconcile any changes missed in the gap.
                 try await liveSession.invokeAsyncUserCallback(label: "watch.onChange.overflow") {
@@ -877,6 +879,20 @@ public actor SMBClientSession {
                 }
             }
         }
+    }
+
+    /// Returns false when close ends a backoff. Task cancellation and the last failure still reach the caller.
+    private func waitAfterWatchFailure(_ error: Error, attempt: Int, limit: Int, retryable: Bool) async throws -> Bool {
+        try Task.checkCancellation()
+        liveSession.warn(.watchReconnectFailed, "attempt=\(attempt) max=\(limit) retryable=\(retryable)", error: error)
+        guard retryable, attempt < limit else { throw error }
+        do {
+            try await waitBeforeReconnect(SMBWatchReconnectPolicy.backoff(afterFailures: attempt))
+        } catch {
+            guard !isClosed else { return false }
+            throw error
+        }
+        return !isClosed
     }
 
     private func waitBeforeReconnect(_ delay: Duration) async throws {

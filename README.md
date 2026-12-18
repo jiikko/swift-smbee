@@ -44,14 +44,17 @@ CommonCrypto（Apple platform）、[swift-crypto](https://github.com/apple/swift
 (
   set -eu
   consumer="$(mktemp -d)"
+  trap 'rm -rf "$consumer"' EXIT
   cp -R Examples/PinnedConsumer/Package.swift Examples/PinnedConsumer/Sources "$consumer/"
   cd "$consumer"
   swift package resolve
-  swift run Consumer   # 標準出力: Encryption required
+  result="$(swift run Consumer)"
+  test "$result" = "Encryption required"
+  printf '%s\n' "$result"
 )
 ```
 
-推移依存は **consumer 側** の `Package.resolved` で決まる。上の作業ディレクトリにできる lockfile を保管・コミットすれば、そのアプリで同じ解決結果を使い続けられる。検証した Swift・OS・依存の組み合わせは [検証記録](issues/done/286-docs-pin-and-smoke-an-external-swiftpm-consumer.md) を参照。
+推移依存は **consumer 側** の `Package.resolved` で決まる。この smoke は一時ディレクトリごと削除する。自分のアプリに組み込む場合は、アプリの lockfile を保管・コミットする。検証した Swift・OS・依存の組み合わせは [検証記録](issues/done/286-docs-pin-and-smoke-an-external-swiftpm-consumer.md) を参照。
 
 ## 構成
 

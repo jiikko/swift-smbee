@@ -72,3 +72,12 @@ PR #15 (issue 275) のレビューで見つかった (2026-12-17)。275 はこ�
 - 接続や CREATE の成功だけでは回数を戻さず、その watch の最初の CHANGE_NOTIFY に相関する STATUS_PENDING を reader が受理したとき、または最終応答から通知・overflow を取り出せたときだけ失敗を数え直す。他の watch は別の要求 ID と状態を持つ。再接続後、再購読前に呼ぶ gap の overflow は成功の合図にしない。
 - 再接続と再購読は同じ連続失敗回数を使う。初回は待ちなし、上限前に 2 秒から最大 30 秒の待ちを入れ、上限では最後の失敗を返す。close、取消、利用者の callback の失敗の扱いは変えない。
 - 公開 API を使う合成テストで CREATE の切断、接続を保ったままの NETWORK_NAME_DELETED、CHANGE_NOTIFY 受理前の切断を比較した。修正前は 3 回の上限を超え、どの場合も待ちが 0 回だった。修正後は接続 3 回、仮想待ち 2 秒・4 秒で最後の失敗を返した。STATUS_PENDING 後に通知のない場合と、pending を経ずに最終応答を得た場合を混ぜても、各受理後に 2 秒から数え直す。実サーバで障害が起きたとする記録ではない。
+
+## merge の前の反証レビュー (2026-12-18、opus、PR #31)
+
+- P2: 受理された直後に毎回切れるサーバでは、回数が 0 に戻り、待たずに再接続が繰り返される。前の master も同じ挙動で、この PR の退行ではない → 310 に切り出した
+- P3 (受け入れた): `waitAfterWatchFailure` の先頭の取り消しの検査が warn より前にあり、取り消しと重なった失敗は warning を出さない。
+  再購読の失敗の後の backoff の間の close・取り消しのテストが無い。`docs/api-stability.md` の行は「directory を開く間の切断」と書くが、
+  数えるのは `isSubscriptionFailureReconnectable` の全部 (CREATE の NETWORK_NAME_DELETED を含む)。上限に達した最後の回も `retryable=true` と出る
+- 素通りの確認: 再接続の直後に回数を 0 に戻す形に戻すと、足した 3 本のテストはどれも赤になる (レビューが assert を辿った。実行はしていない)
+- squash で merge (cc1e4ed)

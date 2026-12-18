@@ -54,3 +54,14 @@ macOS の `SMBCLIAtomicReplaceTests` で12件が通過。合成の3ファイル�
 - 負対照は一つずつ戻す: 無効時に recorder を生成して捨てる、cp で source の代わりに destination を読む、
   get の照合対象を取り落とす、get の空集合でも照合用接続を開く。それぞれ対象の入口試験が失敗することを確認。
   公開 NAS や実ファイルは使用していない。ここで示したのは照合契約であり、実転送の性能改善を主張しない。
+
+## merge の前の反証レビューと CI の修正 (2026-12-18、opus、PR #32)
+
+- CI の test-registration-coverage が落ちていた: ソースを読む検査 (`scripts/check-test-discovery.sh` の `TEST_CLASS_BASES`) が、新しい中間の基底
+  `SMBCLIScriptedTransferTestCase` を知らなかった (Linux の `--list-tests` には 21 件とも出ていた)。基底を一覧に足し、自己テストにその基底のクラスが
+  一覧から消えたら落ちる場面を足した (commit「ci: test discovery の検査が SMBCLIScriptedTransferTestCase のクラスも…」)。基底を外すとその場面が落ちることを確かめた
+- 移したコードの前後の差: 壊せなかった (照合の順・文言・exit code・`--verify none` / `--dry-run` の経路が同じ)。失ったカバレッジは無い
+- P3 (受け入れた): `TransferVerification.swift` の先頭のコメントは `verifyTransfer` と `verifyRemoteCopyPair` を分けたままにすると結論を変えたが、
+  その判断はこの issue に無い。`--dry-run` に固有の recorder の退行を見る assert は無い (今は `--dry-run` が必ず mode `.none` になる)。
+  `didCreate` は verifier を作ったことだけを見て、別の配列に action を溜める形は見ない
+- squash で merge (e0f773c)

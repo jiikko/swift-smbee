@@ -28,3 +28,11 @@
 
 - stress の filter・20 回・timeout・下限 100 は変更しない。XCTest の最上位集計から skip を引き、壊れた集計や部分ログで成功にしない。個別テストの成功や swift test の終了判定はこの件数ゲートとは別。
 - 変更前の[macOS の実行ログ](https://github.com/jiikko/swift-smbee/actions/runs/50182716119/job/154759532530)から stress 20 回を再判定し、全 20 回とも選択 124・skip 2・実行 122 を確認。旧判定は全 100 skip と 103 件中 4 skip の両方で 0（成功）、修正後は両方 1（拒否）。新しい CI run が成功したという記録ではない。
+
+## merge の前の反証レビュー (2026-12-18、opus、PR #29)
+
+- P1・P2 なし。skip を引く処理を戻すと自己テストが赤になる (レビューが辿った)
+- P3: 自己テストは Linux (mawk) で、本番の検査は macOS (BSD awk) で走る → macOS で `bin/ci/test-e2e-launchers` を回し、57 件が通った (2026-12-18)
+- P3 (受け入れた): `SMBEE_DEBUG` の行が suite の行と `Executed` の行の間に挟まると、緑になる向きではなく赤になる向きで落ちうる (未再現)。
+  1 回の run は 124 選んで 2 skip、上限まで 22 件の余裕
+- squash で merge (a5340b0)

@@ -34,3 +34,10 @@
 | swift-asn1 | 1.8.1 | `298eca20ac3bff311aea140d21ee221f1cc04460` |
 | swift-crypto | 5.4.0 | `df01f95c89b1e93435419ed15ffd51c9d98293db` |
 | SwiftLintPlugins | 0.65.1 | `ef7d692fc6706e8f5628e26bcafaefa445c58a97` |
+
+## merge の前の反証レビュー (2026-12-18、opus、PR #30)
+
+- P2 (受け入れた): CI は `Examples/PinnedConsumer` をビルドしない。公開 API が変わっても README の例は緑のまま古くなる。完了条件は手での再現の記録
+  (macOS と Linux) なので満たしている。CI で回すなら別の issue にする
+- P3 (受け入れた): 固定した revision (049edc0) は master が進んでも古いことを誰も知らせない。Swift 6.2 の macOS と macOS 15 は試していない (本文のとおり)
+- squash で merge (a269fbb)

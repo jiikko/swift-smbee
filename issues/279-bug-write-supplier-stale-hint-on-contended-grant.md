@@ -56,3 +56,11 @@ PR #14 の反証レビュー (opus の read-only、2026-12-17) が、付与を�
   P2 (本番での到達の前提・影響の範囲)・P3 (nil を返す条件) を反映した。1〜4 の順・1 と 4 の間で creditRevision を進める経路が無いこと・
   参照は反証されなかった
 - 2026-12-18: 276 を done にした (待たない経路の修正。この issue が待つ経路を継続する)
+- 2026-12-18: 案 A で直した。`SMBClient` に `creditGrantsInFlight` を持ち、`applyCreditGrants` の待つ経路 (`await creditWindow.grant`) の前後で増減する。
+  減らした後は付与の credit が 0 でも `signalWriteTransfersForCreditAvailability` で write の待ちを起こす。supplier は残高 0・slot 0・revision 不変でも、
+  付与が当たっていない (`creditGrantsInFlight > 0`) 間は 1 credit に縮めずに待つ。slot を外す処理と付与の間に await は無い (`commitReceivedFrame` は
+  `commitResponseEffects` の後すぐ `recordCreditGrants` に入り、待つ経路の前に数を増やす) ので、supplier が数 0 で古い 0 を読む窓は残らない。
+  本番で 3 が付与より先に読まれうるか (優先度によるジョブの入れ替わり) は確かめていない。スケジューリングの順に頼らない形で塞いだので、確かめる必要は無くなった。
+  テスト `testSupplierWaitsForAGrantStillInFlightInsteadOfShrinkingToOneCredit` (最後の WRITE の付与を `setCreditGrantActorHookForTesting` で止め、
+  supplier が待ちに入ることと、付与の後に 3 credit 分 (196,608 B) を求めることを見る)。変異で red: 縮める条件から `creditGrantsInFlight == 0` を外す。
+  3 回続けて緑。付与が 0 credit のときの起こし直し (減らした後の signal) を外す変異はこのテストでは見えない (付与が 3 credit で、後の signal が起こす)。

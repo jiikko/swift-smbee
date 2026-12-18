@@ -898,6 +898,70 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "write_credit_revision_test_complete")
     }
 
+    /// The last WRITE's response retires its slot before its credit grant lands. While that grant waits on the credit
+    /// window, the supplier reads a zero balance with no slot left: it waits for the grant instead of asking for one
+    /// credit's worth (issue 279).
+    func testSupplierWaitsForAGrantStillInFlightInsteadOfShrinkingToOneCredit() async throws {
+        let transport = SMBWritePipelineCreateCreditTransport()
+        let session = makeSession(transport: transport, credits: 1)
+        let supplier = SMBWritePipelineChunkSource(data: patternedBytes(count: 393_216))
+        let grantGate = SMBContinuationAsyncGate()
+        let grantEntered = SMBContinuationCountBarrier()
+        defer {
+            grantGate.release()
+            transport.failConnection()
+        }
+
+        let writeCreate = Task {
+            try await session.create(
+                treeId: 1,
+                request: .read(path: "write-target.bin", directory: false)
+            )
+        }
+        try await waitForCommand(transport, SMB2Commands.create, occurrence: 1)
+        let writeCreateHeader = try XCTUnwrap(transport.createRequest(path: "write-target.bin"))
+        try transport.respondToCreate(writeCreateHeader, credits: 3)
+        let fileId = try await smbIssue102AwaitWithTimeout("in-flight grant WRITE CREATE") { try await writeCreate.value }
+
+        let write = Task {
+            try await session.write(
+                treeId: 1,
+                fileId: fileId,
+                offset: 0,
+                nextChunk: { maxLength in supplier.nextChunk(maxLength: maxLength) }
+            )
+        }
+        let first = try await waitForWrite(transport, offset: 0)
+        XCTAssertEqual(first.length, 196_608)
+        try await waitForActiveSendTasks(session, label: "in-flight grant first WRITE send owner")
+        await session.setCreditGrantActorHookForTesting {
+            grantEntered.signal()
+            try? await grantGate.suspend(
+                timeout: .seconds(60),
+                sleeper: { try await Task.sleep(for: $0) }
+            )
+        }
+
+        try transport.respond(to: first, credits: 3)
+        try await smbIssue102AwaitWithTimeout("the WRITE's grant reached its gate") {
+            try await grantEntered.waitForCount(1)
+        }
+        try await smbIssue102AwaitWithTimeout("the supplier waits for the grant in flight") {
+            await session.waitForWriteSupplierCreditGrantWaitCountForTesting(atLeast: 1)
+        }
+        await session.setCreditGrantActorHookForTesting(nil)
+        grantGate.release()
+
+        let second = try await waitForWrite(transport, offset: 196_608)
+        XCTAssertEqual(second.length, 196_608)
+        try transport.respond(to: second, credits: 3)
+        try await smbIssue102AwaitWithTimeout("in-flight grant WRITE completion") {
+            try await write.value
+        }
+        XCTAssertEqual(supplier.requestedSizes.prefix(2), [196_608, 196_608])
+        await session.closeTransportAndWait(cause: "write_in_flight_grant_test_complete")
+    }
+
     func testSupplierWaitDoesNotKeepACompletedWriteOnTheWire() async throws {
         let transport = SMBWritePipelineScriptTransport()
         let virtualTime = SMBWritePipelineVirtualClock()

@@ -355,6 +355,7 @@ private enum SMBTestingCountWaitKind: Equatable {
     case wireDrainTerminalizations
     case requestReclaimWaiters
     case cleanupFullSendCompletions
+    case writeSuppliersWaitingForCreditGrants
 }
 
 private struct SMBCancelledRequestDrainWaiter {
@@ -527,6 +528,9 @@ actor SMBSession {
     private var validateNegotiateSuccessCountForTestingStorage = 0
     private var requestTimeoutCompletionCountForTestingStorage = 0
     private var receivedPacketDispatchCountForTestingStorage = 0
+    /// Credit grants handed to `creditWindow.grant` whose balance has not come back yet (issue 279).
+    private var creditGrantsInFlight = 0
+    private var writeSupplierCreditGrantWaitCountForTestingStorage = 0
     private var lastFinalAcceptanceForTestingStorage: ContinuousClock.Instant?
     private var wireFailure: Error?
     /// Set once the session warned that it ended its wire (`session_closed_on_fault`, `cleanup_ledger_limit`), so a
@@ -3185,6 +3189,10 @@ actor SMBSession {
         await waitForTestingCount(.receivedPacketDispatches, atLeast: target)
     }
 
+    func waitForWriteSupplierCreditGrantWaitCountForTesting(atLeast target: Int) async {
+        await waitForTestingCount(.writeSuppliersWaitingForCreditGrants, atLeast: target)
+    }
+
     func dispatchReceivedPacketForTesting(_ packet: [UInt8]) async throws {
         try await dispatchReceivedPacketForTesting(packet, generation: Self.initialWireGeneration)
     }
@@ -3287,6 +3295,8 @@ actor SMBSession {
             value = requestReclaimWaiters.values.reduce(0) { $0 + $1.count }
         case .cleanupFullSendCompletions:
             value = cleanupFullSendCompletionCountForTestingStorage
+        case .writeSuppliersWaitingForCreditGrants:
+            value = writeSupplierCreditGrantWaitCountForTestingStorage
         }
         return isAtLeast ? value >= target : value == target
     }
@@ -8159,7 +8169,12 @@ actor SMBSession {
         ) {
             balance = immediateBalance
         } else {
+            // A WRITE whose response retired its last slot reads a zero balance until this grant lands, and the
+            // actor is free while it is awaited: the supplier waits for it instead of shrinking to one credit.
+            creditGrantsInFlight += 1
             balance = await creditWindow.grant(totalCredits: totalCredits, receiptCount: receiptCount)
+            creditGrantsInFlight -= 1
+            signalWriteTransfersForCreditAvailability()
         }
         if let hook = creditGrantAfterAwaitHookForTesting { await hook() }
         guard isGenerationActive(generation) else { return nil }
@@ -9416,9 +9431,16 @@ extension SMBSession {
                         // The final WRITE can retire and replenish the window while the balance read
                         // is suspended. Do not combine the old zero with the new empty slot set:
                         // the changed revision makes the next iteration recheck instead of waiting.
-                        if state.window.committedSlotCount == 0, state.creditRevision == revisionBeforeBalance {
+                        // A grant still in flight has not moved the revision yet (issue 279).
+                        if state.window.committedSlotCount == 0,
+                           state.creditRevision == revisionBeforeBalance,
+                           creditGrantsInFlight == 0 {
                             supplierLength = min(candidateLength, SMB2Credit.unitSize)
                         } else {
+                            if creditGrantsInFlight > 0 {
+                                writeSupplierCreditGrantWaitCountForTestingStorage += 1
+                                resumeSatisfiedTestingCountWaiters()
+                            }
                             _ = transitionTransferRequest(handle.identifier, .revokePreparing(slotIndex: slotIndex, at: nil))
                             creditWaitRevision = revisionBeforeBalance
                             continue

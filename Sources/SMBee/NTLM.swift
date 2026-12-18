@@ -94,7 +94,7 @@ enum NTLM {
         let workstationOffset = domainOffset + UInt32(domainBytes.count)
         try writeSecurityBuffer(&writer, length: domainBytes.count, offset: domainOffset)
         try writeSecurityBuffer(&writer, length: workstationBytes.count, offset: workstationOffset)
-        writer.writeBytes([0x06, 0x01, 0xb1, 0x1d, 0, 0, 0, 0x0f])
+        writer.writeBytes(version)
         writer.writeBytes(domainBytes)
         writer.writeBytes(workstationBytes)
         return writer.bytes
@@ -178,54 +178,52 @@ enum NTLM {
         let sessionBaseKey = SMBCrypto.hmacMD5(key: ntowfv2, message: proof)
         let encryptedRandomSessionKey = RC4.crypt(key: sessionBaseKey, message: exportedSessionKey)
         let flags = ((negotiateFlags & challenge.flags) | negotiateKeyExchange) & ~negotiateSeal
-        let fixedSize = includeMIC ? 88 : 72
-        var payloadOffset = UInt32(fixedSize)
-        var payload: [UInt8] = []
-        func appendPayload(_ bytes: [UInt8]) -> (Int, UInt32) {
-            let result = (bytes.count, payloadOffset)
-            payload += bytes
-            payloadOffset += UInt32(bytes.count)
-            return result
+        var message = try encodeAuthenticate(
+            fields: [lmChallengeResponse, ntChallengeResponse, domainBytes, userBytes, workstationBytes, encryptedRandomSessionKey],
+            flags: flags,
+            reservesMIC: includeMIC
+        )
+        if includeMIC, let negotiateMessage, let challengeMessage {
+            let mic = SMBCrypto.hmacMD5(key: exportedSessionKey, message: negotiateMessage + challengeMessage + message)
+            message.replaceSubrange(micRange, with: mic)
         }
-        let lm = appendPayload(lmChallengeResponse)
-        let nt = appendPayload(ntChallengeResponse)
-        let domain = appendPayload(domainBytes)
-        let user = appendPayload(userBytes)
-        let workstation = appendPayload(workstationBytes)
-        let sessionKey = appendPayload(encryptedRandomSessionKey)
+        return (message, sessionBaseKey, exportedSessionKey)
+    }
 
+    /// The VERSION field (MS-NLMP 2.2.2.10) both the NEGOTIATE and the AUTHENTICATE messages send: Windows 6.1 build 7601,
+    /// NTLM revision 15.
+    private static let version: [UInt8] = [0x06, 0x01, 0xb1, 0x1d, 0, 0, 0, 0x0f]
+
+    /// Where the MIC sits in an AUTHENTICATE message that reserves it: after the six security buffers, the flags and the version.
+    private static let micRange = 72..<88
+
+    /// An AUTHENTICATE message (MS-NLMP 2.2.1.3): the security buffers of `fields` in their order (LmChallengeResponse,
+    /// NtChallengeResponse, DomainName, UserName, Workstation, EncryptedRandomSessionKey), then the payload in the same order.
+    /// With `reservesMIC` the MIC is left zero for the caller to fill.
+    private static func encodeAuthenticate(fields: [[UInt8]], flags: UInt32, reservesMIC: Bool) throws -> [UInt8] {
+        precondition(fields.count == 6, "an AUTHENTICATE message has six security buffers")
         var writer = SMBByteWriter()
         writer.writeBytes(signature)
         writer.writeUInt32LE(3)
-        try writeSecurityBuffer(&writer, length: lm.0, offset: lm.1)
-        try writeSecurityBuffer(&writer, length: nt.0, offset: nt.1)
-        try writeSecurityBuffer(&writer, length: domain.0, offset: domain.1)
-        try writeSecurityBuffer(&writer, length: user.0, offset: user.1)
-        try writeSecurityBuffer(&writer, length: workstation.0, offset: workstation.1)
-        try writeSecurityBuffer(&writer, length: sessionKey.0, offset: sessionKey.1)
+        var offset = UInt32(reservesMIC ? micRange.upperBound : micRange.lowerBound)
+        for field in fields {
+            try writeSecurityBuffer(&writer, length: field.count, offset: offset)
+            offset += UInt32(field.count)
+        }
         writer.writeUInt32LE(flags)
-        writer.writeBytes([0x06, 0x01, 0xb1, 0x1d, 0, 0, 0, 0x0f])
-        if includeMIC {
-            writer.writeBytes(Array(repeating: 0, count: 16))
+        writer.writeBytes(version)
+        if reservesMIC {
+            writer.writeBytes(Array(repeating: 0, count: micRange.count))
         }
-        writer.writeBytes(payload)
-        var message = writer.bytes
-        if includeMIC, let negotiateMessage, let challengeMessage {
-            let mic = SMBCrypto.hmacMD5(key: exportedSessionKey, message: negotiateMessage + challengeMessage + message)
-            message.replaceSubrange(72..<88, with: mic)
+        for field in fields {
+            writer.writeBytes(field)
         }
-        return (message, sessionBaseKey, exportedSessionKey)
+        return writer.bytes
     }
 
     private static func makeAnonymousType3(
         challenge: NTLMChallenge
     ) throws -> (message: [UInt8], sessionBaseKey: [UInt8], exportedSessionKey: [UInt8]) {
-        let lmChallengeResponse: [UInt8] = [0x00]
-        let ntChallengeResponse: [UInt8] = []
-        let domainBytes: [UInt8] = []
-        let userBytes: [UInt8] = []
-        let workstationBytes: [UInt8] = []
-        let sessionKey: [UInt8] = []
         // ⓥ MS-NLMP anonymous authenticate has no session key material. Keep sign/seal/key-exchange
         // off even if the server challenge advertises them; real Samba guest E2E should confirm
         // whether any server expects extra negotiated bits preserved here.
@@ -234,36 +232,9 @@ enum NTLM {
             & ~negotiateSeal
             & ~negotiateKeyExchange
             & ~negotiateAlwaysSign
-
-        let fixedSize = 72
-        var payloadOffset = UInt32(fixedSize)
-        var payload: [UInt8] = []
-        func appendPayload(_ bytes: [UInt8]) -> (Int, UInt32) {
-            let result = (bytes.count, payloadOffset)
-            payload += bytes
-            payloadOffset += UInt32(bytes.count)
-            return result
-        }
-        let lm = appendPayload(lmChallengeResponse)
-        let nt = appendPayload(ntChallengeResponse)
-        let domain = appendPayload(domainBytes)
-        let user = appendPayload(userBytes)
-        let workstation = appendPayload(workstationBytes)
-        let key = appendPayload(sessionKey)
-
-        var writer = SMBByteWriter()
-        writer.writeBytes(signature)
-        writer.writeUInt32LE(3)
-        try writeSecurityBuffer(&writer, length: lm.0, offset: lm.1)
-        try writeSecurityBuffer(&writer, length: nt.0, offset: nt.1)
-        try writeSecurityBuffer(&writer, length: domain.0, offset: domain.1)
-        try writeSecurityBuffer(&writer, length: user.0, offset: user.1)
-        try writeSecurityBuffer(&writer, length: workstation.0, offset: workstation.1)
-        try writeSecurityBuffer(&writer, length: key.0, offset: key.1)
-        writer.writeUInt32LE(flags)
-        writer.writeBytes([0x06, 0x01, 0xb1, 0x1d, 0, 0, 0, 0x0f])
-        writer.writeBytes(payload)
-        return (writer.bytes, [], [])
+        // The LmChallengeResponse is one zero byte (MS-NLMP 3.1.5.1.2, anonymous); every other field is empty.
+        let message = try encodeAuthenticate(fields: [[0x00], [], [], [], [], []], flags: flags, reservesMIC: false)
+        return (message, [], [])
     }
 
     static func ntowfv2(password: String, username: String, domain: String) -> [UInt8] {

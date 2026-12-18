@@ -27,6 +27,7 @@ push 1 回 (commit 83016794、Test・E2E・Performance が全部成功した run
 
 混んでいた run (390f6131) では macos-tsan が 23 分、macos-15 が 19 分待った。PR #9 の run では SwiftLint (strict)・build-test・analyzer が
 runner を得られず 1 時間 12〜18 分後に取り消された (「not acquired by Runner … capacity constraints」)。
+2026-12-18 の e41ec58 でも job `macos-15` が runner を得られず打ち切られ、verify-agent-push が rc=1 になった (job だけ再実行して緑。Test run 50201522697 の attempt 2)。macOS の job を減らした後も、残る macOS の job で同じ止まりが起きる。
 
 `resource-performance` の step `Alternating paired Release resource metrics` の内訳 (run の log の時刻から):
 

@@ -252,7 +252,7 @@ unit と E2E は `bin/linux-test` で Linux の swift の container (`bin/ci/swi
 ```sh
 bin/linux-test unit                                   # --skip SMBeeE2ETests (make test は scanner の自己テストも外す)
 bin/linux-test unit --filter SMBWatchReconnectBackoffTests
-bin/linux-test e2e smb311-signing-required            # container-samba.sh の工程を Linux の client で
+bin/linux-test e2e smb311-signing-required            # container-samba.sh の工程を Linux の client で (filter は e2e-api の行の fast smoke)
 bin/linux-test smoke                                  # smoke-all の 3 profile を Linux の client で (マーカーは書かない)
 ```
 

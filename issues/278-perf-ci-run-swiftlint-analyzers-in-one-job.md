@@ -146,3 +146,4 @@ unused_import の 2 組は 31 ファイルずつ通り、unused_declaration は�
   受け入れた P3: 組を取る仕組み (mkdir の印) を壊す変異 (`|| continue` → `|| true`) は、同じ組を 2 枠が同じ出力へ回しても緑になりうるが、
   自己テストは build をしないので検査できない (CI の所要と組ごとの行で見る) / 手元の Mac では枠が CPU の数 (最大 8) になり、メモリは最大で約 6 GB /
   `make lint-analyze` を 2 本同時に回すと scratch を消し合う (前からある形。失敗に数えられ、緑にはならない)
+- 2026-12-18: 287 を done にした (性能の job と strict lint の移設)。analyzer の job の短縮はこの issue で継続

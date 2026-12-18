@@ -922,9 +922,7 @@ enum SMB2ValidateNegotiateInfo {
     static let ctlCode: UInt32 = 0x0014_0204
     static let fileId = Array(repeating: UInt8(0xff), count: 16)
     static let responseSize = 24
-    private static let requestBufferOffset = SMB2Header.encodedSize + 56
     private static let responseBufferOffset = SMB2Header.encodedSize + 48
-    private static let isFsctl: UInt32 = 0x0000_0001
 
     static func encodeInput(snapshot: SMBNegotiateRequestSnapshot) throws -> [UInt8] {
         var writer = SMBByteWriter()
@@ -944,29 +942,19 @@ enum SMB2ValidateNegotiateInfo {
         treeId: UInt32,
         snapshot: SMBNegotiateRequestSnapshot
     ) throws -> [UInt8] {
-        let input = try encodeInput(snapshot: snapshot)
-        let header = try SMB2Header(
-            command: SMB2Commands.ioctl,
+        // OutputOffset points at the input buffer, as Windows sends it; the generic IOCTL sends 0. Whether servers need
+        // it is unmeasured (this Mac runs no smoke): send 0 here only after a container Samba smoke and a Windows check
+        // (issue 295 F).
+        try SMB2Ioctl.encodeRequest(
             messageId: messageId,
+            sessionId: sessionId,
             treeId: treeId,
-            sessionId: sessionId
-        ).encode()
-        var writer = SMBByteWriter()
-        writer.writeBytes(header)
-        writer.writeUInt16LE(57)
-        writer.writeUInt16LE(0)
-        writer.writeUInt32LE(ctlCode)
-        writer.writeBytes(fileId)
-        writer.writeUInt32LE(UInt32(requestBufferOffset))
-        writer.writeUInt32LE(UInt32(input.count))
-        writer.writeUInt32LE(0)
-        writer.writeUInt32LE(UInt32(requestBufferOffset))
-        writer.writeUInt32LE(0)
-        writer.writeUInt32LE(UInt32(responseSize))
-        writer.writeUInt32LE(isFsctl)
-        writer.writeUInt32LE(0)
-        writer.writeBytes(input)
-        return writer.bytes
+            fileId: fileId,
+            ctlCode: ctlCode,
+            input: encodeInput(snapshot: snapshot),
+            maxOutputResponse: UInt32(responseSize),
+            outputOffset: UInt32(SMB2Ioctl.requestBufferOffset)
+        )
     }
 
     static func decodeResponse(_ bytes: [UInt8]) throws -> SMB2ValidateNegotiateInfoResponse {
@@ -1024,7 +1012,7 @@ enum SMB2Ioctl {
     static let fsctlQueryAllocatedRanges: UInt32 = 0x0009_40cf
 
     private static let fixedPartSize = 56
-    private static let bufferOffset = SMB2Header.encodedSize + fixedPartSize
+    static let requestBufferOffset = SMB2Header.encodedSize + fixedPartSize
     private static let isFsctl: UInt32 = 0x0000_0001
 
     static func encodeRequest(
@@ -1034,7 +1022,8 @@ enum SMB2Ioctl {
         fileId: [UInt8],
         ctlCode: UInt32,
         input: [UInt8],
-        maxOutputResponse: UInt32
+        maxOutputResponse: UInt32,
+        outputOffset: UInt32 = 0
     ) throws -> [UInt8] {
         guard fileId.count == 16 else { throw SMBCodecError.invalidValue("SMB FileId must be 16 bytes") }
         let header = try SMB2Header(command: SMB2Commands.ioctl, messageId: messageId, treeId: treeId, sessionId: sessionId).encode()
@@ -1044,10 +1033,10 @@ enum SMB2Ioctl {
         writer.writeUInt16LE(0)
         writer.writeUInt32LE(ctlCode)
         writer.writeBytes(fileId)
-        writer.writeUInt32LE(UInt32(bufferOffset))
+        writer.writeUInt32LE(UInt32(requestBufferOffset))
         writer.writeUInt32LE(UInt32(input.count))
         writer.writeUInt32LE(0)
-        writer.writeUInt32LE(0)
+        writer.writeUInt32LE(outputOffset)
         writer.writeUInt32LE(0)
         writer.writeUInt32LE(maxOutputResponse)
         writer.writeUInt32LE(isFsctl)

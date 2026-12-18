@@ -40,13 +40,32 @@ for profile in "${profiles[@]}"; do
   fi
 done
 
+# The test filter and the Samba image of each profile come from its row in the CI job e2e-api (.github/workflows/e2e.yml,
+# read by bin/e2e/ci-profile-value), so the gate runs what CI runs there (issue 312). One exception: smb311-signing-required
+# runs the whole SMBeeE2ETests, wider than its CI row (a fast smoke), so the gate covers 3.1.1 signing in full; CI does that
+# in samba-compat.yml. A profile without a row stops the gate before any run.
+read_ci_value() {
+  local value rc=0
+  value="$(bin/e2e/ci-profile-value "$1" "$2")" || rc=$?
+  if [ "${rc}" -ne 0 ]; then
+    printf 'ERROR: cannot read %s of profile %s from the e2e-api matrix of .github/workflows/e2e.yml (ci-profile-value rc=%s)\n' "$2" "$1" "${rc}" >&2
+    return 1
+  fi
+  printf '%s\n' "${value}"
+}
+smb302_filter="$(read_ci_value smb302-encrypted-required test_filter)"
+smb302_image="$(read_ci_value smb302-encrypted-required samba_base_image)"
+smb311_image="$(read_ci_value smb311-signing-required samba_base_image)"
+smb422_filter="$(read_ci_value smb422-reparse test_filter)"
+smb422_image="$(read_ci_value smb422-reparse samba_base_image)"
+
 # The knobs that choose what runs (profile, config, image, filter, the three skips, the required-tests list, the smbcli binary, the client) are set here, so values left in the
 # calling shell cannot narrow what the marker certifies (issue 198). The rest (host, port, credentials, container name,
 # the tests' own variables) can only make a run fail, and a skipped named test fails the required-tests check.
 printf '== E2E smoke: smb302-encrypted-required ==\n'
 SMBEE_E2E_PROFILE=smb302-encrypted-required \
-SAMBA_BASE_IMAGE=ubuntu:24.04 \
-SMBEE_E2E_TEST_FILTER=SMBeeE2ETests \
+SAMBA_BASE_IMAGE="${smb302_image}" \
+SMBEE_E2E_TEST_FILTER="${smb302_filter}" \
 SMBEE_E2E_SKIP_EXTRA_API_TESTS=0 \
 SMBEE_E2E_SKIP_CLI_SMOKE=0 \
 SMBEE_E2E_SKIP_REQUIRED_TESTS=0 \
@@ -58,7 +77,7 @@ SAMBA_CONFIG=test/e2e/smb/smb302-encrypted-required.conf \
 
 printf '\n== E2E smoke: smb311-signing-required ==\n'
 SMBEE_E2E_PROFILE=smb311-signing-required \
-SAMBA_BASE_IMAGE=ubuntu:24.04 \
+SAMBA_BASE_IMAGE="${smb311_image}" \
 SMBEE_E2E_TEST_FILTER=SMBeeE2ETests \
 SMBEE_E2E_SKIP_EXTRA_API_TESTS=0 \
 SMBEE_E2E_SKIP_CLI_SMOKE=0 \
@@ -70,9 +89,9 @@ SAMBA_CONFIG=test/e2e/smb/smb311-signing-required.conf \
   bin/e2e/container-samba.sh
 
 printf '\n== E2E smoke: smb422-reparse ==\n'
-SAMBA_BASE_IMAGE=debian:13-slim \
 SMBEE_E2E_PROFILE=smb422-reparse \
-SMBEE_E2E_TEST_FILTER=SMBReparsePointE2ETests \
+SAMBA_BASE_IMAGE="${smb422_image}" \
+SMBEE_E2E_TEST_FILTER="${smb422_filter}" \
 SMBEE_E2E_SKIP_EXTRA_API_TESTS=1 \
 SMBEE_E2E_SKIP_CLI_SMOKE=1 \
 SMBEE_E2E_SKIP_REQUIRED_TESTS=0 \

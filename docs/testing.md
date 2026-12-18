@@ -129,7 +129,8 @@ E2E ハーネスの流れ（XCTest から driver 経由 ⓥ）:
   `smb311-signing-optional` は issue 164・165 の署名を必須にしないサーバーとの session を通す。手元で 1 つの profile を回す
   `bin/e2e/container-samba.sh`・`bin/linux-test e2e <profile>` は、`SMBEE_E2E_TEST_FILTER`・`SAMBA_BASE_IMAGE` を渡さなければ、この matrix の
   その profile の行の `test_filter`・`samba_base_image` を使う（`bin/e2e/ci-profile-value` が読む。matrix に行の無い profile は `SMBeeE2ETests` と
-  `ubuntu:24.04`。issue 312）。`bin/e2e/smoke-all` は profile ごとの値を自分で渡す。profile が必ず通すテストは、どの profile も
+  `ubuntu:24.04`。issue 312）。`bin/e2e/smoke-all` も同じ行から読んで明示的に渡す（シェルに残った値は marker に届かない）。ただし `smb311-signing-required` だけは
+  行の fast smoke より広い `SMBeeE2ETests` の全体を回す。profile が必ず通すテストは、どの profile も
   `test/e2e/required-tests/<profile>.txt` に書き、どれも 1 回 passed で skip されていないことを `bin/ci/require-xctest-passed` で確かめる。
   CI の job `e2e-api` とローカルの `bin/e2e/container-samba.sh` は同じ `bin/e2e/client-steps.sh` で probe・各 profile の suite・この確認を回す
   （CI は一覧の無い profile を失敗にする `SMBEE_E2E_REQUIRE_PROFILE_LIST=1` を渡し、smbcli の smoke は job `e2e-cli` に任せる）。

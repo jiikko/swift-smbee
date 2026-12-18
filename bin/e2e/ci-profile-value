@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
 # usage: bin/e2e/ci-profile-value <profile> <key>
 # Prints the value of <key> (test_filter, samba_base_image, scope, ...) in the row of <profile> in the matrix of the CI job
-# e2e-api (.github/workflows/e2e.yml), so a local run of one profile (bin/e2e/container-samba.sh, bin/linux-test e2e) picks
+# e2e-api (.github/workflows/e2e.yml), so a local run of one profile (bin/e2e/container-samba.sh, bin/linux-test e2e, bin/e2e/smoke-all) picks
 # the tests and the Samba image CI picks for it (issue 312). The matrix stays the only place that names them.
 #
 # It reads the block-style rows of `include:` (`- key: value` and `key: value` lines); a quoted value loses its quotes, and
 # `null` / `~` leave the key unset.
 # A value it cannot read as one line fails instead of printing part of it: an empty one, a trailing `# comment`, and a
 # block value (`>-`, `|`), whose next line has no key, and a value with a backslash (YAML escapes are not processed).
-# rc: 0 printed, 3 <profile> has no row, 4 the row has no <key>, 1 the workflow is missing or not readable, 2 usage.
+# A row without <key> takes the job's fallback, `${{ matrix.<key> || '<value>' }}` (samba_base_image: ubuntu:24.04), as CI does.
+# rc: 0 printed, 3 <profile> has no row, 4 neither the row nor such a fallback gives <key>, 1 the workflow is missing or not
+# readable, 2 usage.
 unset CDPATH
 set -euo pipefail
 
 if [[ $# -ne 2 || "$1" == -h || "$1" == --help ]]; then
-  sed -n '2,12s/^# \{0,1\}//p' "$0"
+  sed -n '2,15s/^# \{0,1\}//p' "$0"
   [[ $# -eq 1 && ( "$1" == -h || "$1" == --help ) ]] && exit 0
   exit 2
 fi
@@ -44,6 +46,13 @@ awk -v want_profile="${profile}" -v want_key="${key}" -v quote="'" '
   /^  e2e-api:[[:space:]]*(#.*)?$/ { in_job = 1; next }
   in_job && /^  [A-Za-z0-9_-]+:[[:space:]]*(#.*)?$/ { in_job = 0 }
   !in_job { next }
+  # The fallback the job gives for a key a row leaves out (matrix.<key> or a quoted value, in an env expression).
+  match($0, "matrix\\." want_key "[[:space:]]*[|][|][[:space:]]*" quote "[^" quote "]*" quote) {
+    job_default = substr($0, RSTART, RLENGTH)
+    sub("^[^" quote "]*" quote, "", job_default)
+    sub(quote "$", "", job_default)
+    has_job_default = 1
+  }
   # Only the first `include:` of the job is the matrix (one in a later step is not).
   !matrix_seen && /^ +include:[[:space:]]*(#.*)?$/ { in_matrix = 1; matrix_seen = 1; include_indent = indent($0); next }
   !in_matrix { next }
@@ -69,7 +78,7 @@ awk -v want_profile="${profile}" -v want_key="${key}" -v quote="'" '
     if (bad) { exit 1 }
     if (rows == 0) { exit 3 }
     if (rows > 1) { printf "ci-profile-value: profile %s has %d rows in the e2e-api matrix\n", want_profile, rows > "/dev/stderr"; exit 1 }
-    if (!found_key) { exit 4 }
+    if (!found_key) { if (has_job_default) { print job_default; exit 0 } exit 4 }
     if (value_unreadable) { printf "ci-profile-value: %s of profile %s is not a one-line value: %s\n", want_key, want_profile, value > "/dev/stderr"; exit 1 }
     print value
   }

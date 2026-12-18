@@ -637,12 +637,14 @@ test_ci_profile_value_reads_the_row_as_ci_does() {
     '          - profile: commented' '            test_filter: CommentedTests # a note' \
     '        exclude:' '          - profile: excluded-only' '            test_filter: ExcludedTests' \
     '        test_filter: [AxisTests]' \
+    '    env:' "      SAMBA_BASE_IMAGE: \${{ matrix.samba_base_image || 'fallback:1' }}" \
     '    steps:' '      - with:' '          include:' '            - profile: in-a-step' '              test_filter: StepTests' \
     '  e2e-cli:' '    env:' '      X: y' > "${root}/.github/workflows/e2e.yml"
   value="$("${root}/bin/e2e/ci-profile-value" fixture test_filter)" || fail 'the single-quoted row did not read'
   expect_eq "${value}" 'FixtureTests|FixtureMoreTests' 'a single-quoted value loses its quotes, and no matrix axis after include is merged in'
-  rc=0; "${root}/bin/e2e/ci-profile-value" fixture samba_base_image >/dev/null || rc=$?
-  expect_eq "${rc}" 4 'samba_base_image: null is unset'
+  expect_eq "$("${root}/bin/e2e/ci-profile-value" fixture samba_base_image)" 'fallback:1' 'samba_base_image: null takes the fallback of the job'
+  rc=0; "${root}/bin/e2e/ci-profile-value" fixture scope >/dev/null || rc=$?
+  expect_eq "${rc}" 4 'a key with neither a value nor a fallback'
   for value in excluded-only in-a-step; do
     rc=0; "${root}/bin/e2e/ci-profile-value" "${value}" test_filter >/dev/null || rc=$?
     expect_eq "${rc}" 3 "${value} is not an include row"
@@ -714,7 +716,9 @@ new_smoke_repo() {
   local root
   root="$(mktemp -d "${temporary}/smoke.XXXXXX")"
   mkdir -p "${root}/bin/e2e" "${root}/Sources/SMBee" "${root}/test/e2e/required-tests" "${root}/log"
-  cp "${REPO_ROOT}/bin/e2e/smoke-all" "${root}/bin/e2e/"
+  cp "${REPO_ROOT}/bin/e2e/smoke-all" "${REPO_ROOT}/bin/e2e/ci-profile-value" "${root}/bin/e2e/"
+  mkdir -p "${root}/.github/workflows"
+  cp "${REPO_ROOT}/.github/workflows/e2e.yml" "${root}/.github/workflows/"
   cat > "${root}/bin/e2e/container-samba.sh" <<'FAKE'
 #!/usr/bin/env bash
 printf '%s filter=%s extra=%s cli=%s required=%s list=%s image=%s client=%s\n' "${SMBEE_E2E_PROFILE:-}" "${SMBEE_E2E_TEST_FILTER:-unset}" \
@@ -778,6 +782,35 @@ test_smoke_all_rejects_an_unknown_client() {
   run_smoke_all "${root}" SMBEE_E2E_CLIENT=docker || status=$?
   expect_eq "${status}" 2 'unknown client'
   [[ ! -f "${root}/log/knobs" ]] || fail 'a profile ran with an unknown client'
+}
+
+# The filters and images come from the e2e-api rows (issue 312); smb311-signing-required keeps the whole SMBeeE2ETests.
+test_smoke_all_takes_the_e2e_api_rows() {
+  local root
+  root="$(new_smoke_repo)"
+  printf '%s\n' 'jobs:' '  e2e-api:' '    strategy:' '      matrix:' '        include:' \
+    '          - profile: smb302-encrypted-required' '            test_filter: A302Tests' \
+    '          - profile: smb311-signing-required' '            test_filter: B311Tests.testFast' '            samba_base_image: b:1' \
+    '          - profile: smb422-reparse' '            test_filter: C422Tests' '            samba_base_image: c:1' \
+    '    env:' "      SAMBA_BASE_IMAGE: \${{ matrix.samba_base_image || 'd:1' }}" > "${root}/.github/workflows/e2e.yml"
+  smoke_git "${root}" -c user.name=t -c user.email=t@example.invalid commit -qam rows
+  run_smoke_all "${root}"
+  expect_eq "$(cat "${root}/log/knobs")" "$(printf '%s\n' \
+    'smb302-encrypted-required filter=A302Tests extra=0 cli=0 required=0 list=profile image=d:1 client=host' \
+    'smb311-signing-required filter=SMBeeE2ETests extra=0 cli=0 required=0 list=profile image=b:1 client=host' \
+    'smb422-reparse filter=C422Tests extra=1 cli=1 required=0 list=profile image=c:1 client=host')" 'knobs from the rows'
+}
+
+test_smoke_all_refuses_a_profile_without_an_e2e_api_row() {
+  local root status=0
+  root="$(new_smoke_repo)"
+  sed -i.bak 's/profile: smb422-reparse/profile: smb422-renamed/' "${root}/.github/workflows/e2e.yml"
+  rm "${root}/.github/workflows/e2e.yml.bak"
+  smoke_git "${root}" -c user.name=t -c user.email=t@example.invalid commit -qam renamed
+  run_smoke_all "${root}" || status=$?
+  expect_eq "${status}" 1 'no row'
+  grep -qF 'ERROR: cannot read test_filter of profile smb422-reparse from the e2e-api matrix' "${root}/log/err" || fail "no reason given: $(cat "${root}/log/err")"
+  [[ ! -f "${root}/log/knobs" ]] || fail 'a profile ran before the missing row was found'
 }
 
 test_smoke_all_refuses_a_profile_without_a_list() {
@@ -1009,6 +1042,8 @@ run_scenario test_local_launcher_stops_on_a_row_it_cannot_read
 run_scenario test_ci_profile_value_reads_every_e2e_api_row
 run_scenario test_smoke_all_pins_the_knobs
 run_scenario test_smoke_all_refuses_a_profile_without_a_list
+run_scenario test_smoke_all_takes_the_e2e_api_rows
+run_scenario test_smoke_all_refuses_a_profile_without_an_e2e_api_row
 run_scenario test_smoke_all_linux_client_writes_no_marker
 run_scenario test_smoke_all_rejects_an_unknown_client
 run_scenario test_linux_client_reaches_samba_on_its_container_ip
@@ -1022,7 +1057,7 @@ run_scenario test_pre_push_checks_every_ref
 run_scenario test_pre_push_passes_a_change_outside_the_wire_code
 
 # Pin the count so a scenario deleted from the list above cannot pass silently.
-expected_scenarios=64
+expected_scenarios=66
 if [[ "${scenario_count}" -ne "${expected_scenarios}" ]]; then
   printf 'expected %s scenarios, ran %s\n' "${expected_scenarios}" "${scenario_count}" >&2
   exit 1

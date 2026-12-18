@@ -29,7 +29,32 @@ CommonCrypto（Apple platform）、[swift-crypto](https://github.com/apple/swift
   AES-GMAC または AES-CMAC で署名し、AES-128 / AES-256 の GCM または CCM で暗号化する。
   検証した組み合わせは [互換性表](docs/compatibility-matrix.md) を参照。
 - 認証: **NTLMv2**（Kerberos は対象外）
-- まず CLI (`smbcli`) で動かし、後段で GUI から利用する
+- CLI (`smbcli`) と、Obaket のような GUI アプリから使うライブラリ (`SMBee`) は同じパッケージの別 product。
+
+## SwiftPM からライブラリを使う
+
+[外部アプリの最小 Package.swift](Examples/PinnedConsumer/Package.swift) は依存を検証済みの完全な Git revision で固定し、
+`.product(name: "SMBee", package: "swift-smbee")` を実行可能ターゲットに追加する。
+[main.swift](Examples/PinnedConsumer/Sources/Consumer/main.swift) では `import SMBee` して公開 API を呼ぶ。CLI のインストールも SMB サーバーへの接続も不要。
+「0.1」は [API の契約名](docs/api-stability.md) であり、この例は `from: "0.1.0"` や開発ブランチの先頭を使わない。
+
+リポジトリのルートで次を実行すると、別のディレクトリにある新規 consumer として確認できる。SwiftPM が GitHub から依存と SwiftLint の artifact を取得するので、初回はネットワーク接続が必要。
+
+```sh
+(
+  set -eu
+  consumer="$(mktemp -d)"
+  trap 'rm -rf "$consumer"' EXIT
+  cp -R Examples/PinnedConsumer/Package.swift Examples/PinnedConsumer/Sources "$consumer/"
+  cd "$consumer"
+  swift package resolve
+  result="$(swift run Consumer)"
+  test "$result" = "Encryption required"
+  printf '%s\n' "$result"
+)
+```
+
+推移依存は **consumer 側** の `Package.resolved` で決まる。この smoke は一時ディレクトリごと削除する。自分のアプリに組み込む場合は、アプリの lockfile を保管・コミットする。検証した Swift・OS・依存の組み合わせは [検証記録](issues/done/286-docs-pin-and-smoke-an-external-swiftpm-consumer.md) を参照。
 
 ## 構成
 

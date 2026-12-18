@@ -20,7 +20,7 @@
 
 - `Put.parse(...).run()` を進捗あり・なしで回し、合成ファイルの bytes、親の作成、操作回数、verify の成功・失敗と終了値が等しい。確認するのは表示の差だけ。resume / atomic / エラー / 取消を既存テストと必要な入口テストで保つ。
 - `--json` は進捗を stdout に混入させず、照合不一致では成功を出さない。callback を渡し忘れるか、照合より後に進捗を閉じる負対照を、実際の出力・イベントを見て落とせること。
-- まず単一ファイルの対照テストから着手し、再帰の無表示経路は挙動と計測を確認した後に別コミット／別 PR で扱える。[283](../283-refactor-isolate-cli-recursive-readback-verification.md) の read-back の設計変更は混ぜない。
+- まず単一ファイルの対照テストから着手し、再帰の無表示経路は挙動と計測を確認した後に別コミット／別 PR で扱える。[283](283-refactor-isolate-cli-recursive-readback-verification.md) の read-back の設計変更は混ぜない。
 
 ## 対応
 

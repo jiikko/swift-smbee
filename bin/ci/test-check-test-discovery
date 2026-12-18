@@ -103,7 +103,22 @@ SMBeeTests.AlphaTests/testTwo
 SMBeeTests.BetaTests/testThree
 SMBeeTests.GammaTests/testFour
 LIST
-expect unknown-base 1 "files with test methods but no class inheriting XCTestCase|SMBeeTestCase:"
+expect unknown-base 1 "files with test methods but no class inheriting XCTestCase|SMBeeTestCase|SMBCLIScriptedTransferTestCase:"
+
+# A class on the scripted CLI base (issue 283) is a test class: its absence from the list is caught.
+base_tree scripted-base
+source_file scripted-base EpsilonTests.swift <<'SWIFT'
+final class EpsilonTests: SMBCLIScriptedTransferTestCase {
+    func testFive() {}
+}
+SWIFT
+list scripted-base <<'LIST'
+SMBeeTests.AlphaTests/testOne
+SMBeeTests.AlphaTests/testTwo
+SMBeeTests.BetaTests/testThree
+SMBeeTests.BetaTests/testExtra
+LIST
+expect scripted-base 1 "missing test classes in --list-tests: EpsilonTests"
 
 base_tree empty-list
 list empty-list < /dev/null
@@ -143,6 +158,6 @@ mkdir -p "${temporary}/no-test-files/Tests"
 list no-test-files <<'LIST'
 SMBeeTests.AlphaTests/testOne
 LIST
-expect no-test-files 1 "no test class (base XCTestCase|SMBeeTestCase) found under"
+expect no-test-files 1 "no test class (base XCTestCase|SMBeeTestCase|SMBCLIScriptedTransferTestCase) found under"
 
 echo "test-check-test-discovery: ${scenarios} scenarios passed"

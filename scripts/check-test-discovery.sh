@@ -52,7 +52,7 @@ discovered_count=$(grep -cE '(^|[[:space:]])SMBeeTests[./][A-Za-z0-9_]+[./][A-Za
 # split over lines, a class whose base is another test class, and a file holding only an extension.
 # Classes inside `#if` stay outside the class check (issue 197 kept that loss: the user chose the
 # small fix). Tests no longer use `#if DEBUG` (SwiftLint no_debug_only_tests, issue 255).
-TEST_CLASS_BASES='XCTestCase|SMBeeTestCase'
+TEST_CLASS_BASES='XCTestCase|SMBeeTestCase|SMBCLIScriptedTransferTestCase'
 mapfile -t source_scan < <(
   find "$TEST_ROOT" -name '*Tests.swift' -print0 \
     | xargs -0 -n1 awk -v bases="$TEST_CLASS_BASES" '

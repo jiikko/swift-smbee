@@ -61,3 +61,14 @@ revision も進んでいないので 1 credit (65,536 B) に縮める。
       `fastState.refund` を直に呼び、`resumeReadyWaiters` を呼ばない。待ちがあると先頭の待ちが起きず、`servicingWaiters` が次の配りまで true のまま残る。
       条件は `isCancelled` の確認と tree の quarantine の cancel が競合したときだけ (推論。未再現)。今回の変更はこの旗が立っている間の返金を actor に回すので、悪化はしない。
   - 本文の主張はこの 3 本のレビューの結論で、issue 本文を対象にした反証レビューは別に回していない。
+- 2026-12-19 検証の記録 (35fa0fd。e4bb55a は issues だけの差): `bin/ci/verify-agent-push e4bb55a` rc=0。
+  Test https://github.com/jiikko/swift-smbee/actions/runs/50452345027 、E2E https://github.com/jiikko/swift-smbee/actions/runs/50452345055 、
+  Performance https://github.com/jiikko/swift-smbee/actions/runs/50452345028 、Issues https://github.com/jiikko/swift-smbee/actions/runs/50452357426 。すべて success。
+  Performance の regression gate は PASS (20 ペア、比べる相手は 1 つ前の master)。ただし次の値は 95% CI が 0 をまたがない:
+  - `read_stream` throughput -2.71% (-3.77%〜-1.75%、Holm p=0.0002)、user CPU +3.37% (+2.34%〜+4.54%、p<0.0001)
+  - `write_stream` throughput -2.04% (-2.93%〜-1.13%、p=0.0027)、system CPU +3.01% (+1.57%〜+4.44%、p=0.0051)。write の user CPU は +1.36% (p=0.32)
+  - 対照: Sources が親と同じ 92a9a3d (CLAUDE.md だけの変更) の run https://github.com/jiikko/swift-smbee/actions/runs/50332340452 では、
+    read / write の throughput と user CPU の差は ±1% 以内で、どれも CI が 0 をまたぐ。build の偏りだけでは説明しにくい。
+    ただし runner が違う (read の throughput の中央値が 540 MiB/s と 836 MiB/s) ので、runner ごとの揺れの違いは除けていない。
+  - 原因は切り分けていない。候補: 返金を同期で当てるようにして、actor を手放さずに続けて signal を出す (起こし直しの順が変わる)、
+    返金も数えるので WRITE の supplier が待つ回数が増える。READ には supplier の待ちが無いので、read の悪化は前者の候補の方が説明しやすい (推論)。

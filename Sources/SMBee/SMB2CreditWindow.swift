@@ -64,7 +64,7 @@ private final class SMB2CreditWindowFastState: @unchecked Sendable {
 
     func grantSynchronously(totalCredits: UInt64, receiptCount: Int) -> UInt32? {
         lock.withLock {
-            guard !failed, !waitersPending, !servicingWaiters, !grantHookInstalled else { return nil }
+            guard isUncontended, !grantHookInstalled else { return nil }
             return applyGrant(totalCredits: totalCredits, receiptCount: receiptCount)
         }
     }
@@ -74,6 +74,14 @@ private final class SMB2CreditWindowFastState: @unchecked Sendable {
             guard !failed else { return available }
             servicingWaiters = waitersPending
             return applyGrant(totalCredits: totalCredits, receiptCount: receiptCount)
+        }
+    }
+
+    func refundSynchronously(_ charge: UInt16) -> UInt32? {
+        lock.withLock {
+            guard isUncontended, charge > 0 else { return nil }
+            available = SMB2Credit.balanceAfterReceiving(current: available, granted: charge)
+            return available
         }
     }
 
@@ -103,6 +111,11 @@ private final class SMB2CreditWindowFastState: @unchecked Sendable {
 
     func markFailed() {
         lock.withLock { failed = true }
+    }
+
+    /// Read under `lock`: no waiter is queued or being served, so credits can land without the actor's drain.
+    private var isUncontended: Bool {
+        !failed && !waitersPending && !servicingWaiters
     }
 
     private func applyGrant(totalCredits: UInt64, receiptCount: Int) -> UInt32 {
@@ -237,6 +250,12 @@ actor SMB2CreditWindow {
 
     nonisolated func grantIfUncontended(totalCredits: UInt64, receiptCount: Int) -> UInt32? {
         fastState.grantSynchronously(totalCredits: totalCredits, receiptCount: receiptCount)
+    }
+
+    /// With no waiter queued or being served there is nobody for `refund` to resume, so the refund lands in the
+    /// caller's actor turn. A waiter enqueued just after this rechecks the balance (`resumeReadyWaiters` after append).
+    nonisolated func refundIfUncontended(charge: UInt16) -> UInt32? {
+        fastState.refundSynchronously(charge)
     }
 
     var pendingWaiterCount: Int {

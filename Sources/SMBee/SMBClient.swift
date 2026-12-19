@@ -355,7 +355,7 @@ private enum SMBTestingCountWaitKind: Equatable {
     case wireDrainTerminalizations
     case requestReclaimWaiters
     case cleanupFullSendCompletions
-    case writeSuppliersWaitingForCreditGrants
+    case writeSuppliersWaitingForCreditArrivals
 }
 
 private struct SMBCancelledRequestDrainWaiter {
@@ -530,15 +530,17 @@ actor SMBSession {
     private var validateNegotiateSuccessCountForTestingStorage = 0
     private var requestTimeoutCompletionCountForTestingStorage = 0
     private var receivedPacketDispatchCountForTestingStorage = 0
-    /// Credit grants handed to `creditWindow.grant` whose balance has not come back yet (issue 279).
-    private var creditGrantsInFlight = 0
-    private var writeSuppliersParkedForCreditGrantsForTestingStorage = 0
+    /// Credit grants handed to `creditWindow.grant` and refunds handed to `creditWindow.refund` whose balance has not
+    /// come back yet (issues 279 and 313).
+    private var creditArrivalsInFlight = 0
+    private var writeSuppliersParkedForCreditArrivalsForTestingStorage = 0
     private var lastFinalAcceptanceForTestingStorage: ContinuousClock.Instant?
     private var wireFailure: Error?
     /// Set once the session warned that it ended its wire (`session_closed_on_fault`, `cleanup_ledger_limit`), so a
     /// keepalive ECHO that failed on that end, or a one-shot call that lost the connection to it, does not warn again.
     private var wireEndReported = false
     private var creditGrantAfterAwaitHookForTesting: (@Sendable () async -> Void)?
+    private var creditRefundBeforeApplyHookForTesting: (@Sendable () async -> Void)?
     private let cleanupTimeout: Duration
     private let requestTimeout: Duration?
     private let wireDrainGrace: Duration
@@ -2603,6 +2605,10 @@ actor SMBSession {
         creditGrantAfterAwaitHookForTesting = hook
     }
 
+    func setCreditRefundBeforeApplyHookForTesting(_ hook: (@Sendable () async -> Void)?) {
+        creditRefundBeforeApplyHookForTesting = hook
+    }
+
     func setFinalCreditGrantAcknowledgedHookForTesting(_ hook: (@Sendable () -> Void)?) {
         finalCreditGrantAcknowledgedHookForTesting = hook
     }
@@ -3197,8 +3203,8 @@ actor SMBSession {
         await waitForTestingCount(.receivedPacketDispatches, atLeast: target)
     }
 
-    func waitForWriteSuppliersParkedForCreditGrantsForTesting(atLeast target: Int) async {
-        await waitForTestingCount(.writeSuppliersWaitingForCreditGrants, atLeast: target)
+    func waitForWriteSuppliersParkedForCreditArrivalsForTesting(atLeast target: Int) async {
+        await waitForTestingCount(.writeSuppliersWaitingForCreditArrivals, atLeast: target)
     }
 
     func dispatchReceivedPacketForTesting(_ packet: [UInt8]) async throws {
@@ -3303,8 +3309,8 @@ actor SMBSession {
             value = requestReclaimWaiters.values.reduce(0) { $0 + $1.count }
         case .cleanupFullSendCompletions:
             value = cleanupFullSendCompletionCountForTestingStorage
-        case .writeSuppliersWaitingForCreditGrants:
-            value = writeSuppliersParkedForCreditGrantsForTestingStorage
+        case .writeSuppliersWaitingForCreditArrivals:
+            value = writeSuppliersParkedForCreditArrivalsForTestingStorage
         }
         return isAtLeast ? value >= target : value == target
     }
@@ -8112,12 +8118,34 @@ actor SMBSession {
     }
 
     private func refundCredit(charge: UInt16) async {
-        let balance = await creditWindow.refund(charge: charge)
-        debugLine("SMB credit refund=\(charge) balance=\(balance)")
-        if charge > 0 {
-            signalReadTransfersForCreditAvailability()
-            signalWriteTransfersForCreditAvailability()
+        guard charge > 0 else {
+            let balance = await creditWindow.refund(charge: charge)
+            debugLine("SMB credit refund=\(charge) balance=\(balance)")
+            return
         }
+        let balance: UInt32
+        if creditRefundBeforeApplyHookForTesting == nil,
+           let immediateBalance = creditWindow.refundIfUncontended(charge: charge) {
+            balance = immediateBalance
+        } else {
+            balance = await awaitCreditArrival {
+                if let hook = creditRefundBeforeApplyHookForTesting { await hook() }
+                return await creditWindow.refund(charge: charge)
+            }
+        }
+        debugLine("SMB credit refund=\(charge) balance=\(balance)")
+        signalReadTransfersForCreditAvailability()
+        signalWriteTransfersForCreditAvailability()
+    }
+
+    /// The actor is free while credits are on their way to the window, and a WRITE whose last slot retired reads a
+    /// zero balance until they land: counting them lets its supplier wait instead of shrinking to one credit (issues
+    /// 279 and 313). The caller signals write transfers afterwards, so a supplier parked on the count wakes.
+    private func awaitCreditArrival(_ apply: () async -> UInt32) async -> UInt32 {
+        creditArrivalsInFlight += 1
+        let balance = await apply()
+        creditArrivalsInFlight -= 1
+        return balance
     }
 
     private func recordCreditGrants(_ effects: [SMBValidatedResponseEffect], generation: UInt64) async {
@@ -8180,11 +8208,9 @@ actor SMBSession {
         ) {
             balance = immediateBalance
         } else {
-            // A WRITE whose response retired its last slot reads a zero balance until this grant lands, and the
-            // actor is free while it is awaited: the supplier waits for it instead of shrinking to one credit.
-            creditGrantsInFlight += 1
-            balance = await creditWindow.grant(totalCredits: totalCredits, receiptCount: receiptCount)
-            creditGrantsInFlight -= 1
+            balance = await awaitCreditArrival {
+                await creditWindow.grant(totalCredits: totalCredits, receiptCount: receiptCount)
+            }
             // A supplier parked on this grant must wake even when it carries no credits. A transfer's own final grant
             // also wakes it through signalTransferWindowOwnerChange; a grant from another response does not.
             signalWriteTransfersForCreditAvailability()
@@ -9196,9 +9222,9 @@ extension SMBSession {
         finishing: SMBWriteTransferDriverFinish?
     ) async -> SMBWriteTransferDriverAction {
         var creditWaitRevision: UInt64?
-        // Waiting on grants in flight happens at most once per step: a contended grant first serves the window's
+        // Waiting on grants and refunds in flight happens at most once per step: a contended grant first serves the window's
         // queued waiters, so a supplier that parked on every grant could lose to steady traffic indefinitely.
-        var waitedForGrantInFlight = false
+        var waitedForCreditArrival = false
         var committedBytesFromBuffer = 0
         var bufferCursor = sourceCursor
         switch finishing {
@@ -9447,24 +9473,24 @@ extension SMBSession {
                         // The final WRITE can retire and replenish the window while the balance read
                         // is suspended. Do not combine the old zero with the new empty slot set:
                         // the changed revision makes the next iteration recheck instead of waiting.
-                        // A grant still in flight has not moved the revision yet (issue 279).
+                        // A grant or refund still in flight has not moved the revision yet (issues 279 and 313).
                         if state.window.committedSlotCount == 0,
                            state.creditRevision == revisionBeforeBalance,
-                           creditGrantsInFlight == 0 || waitedForGrantInFlight {
+                           creditArrivalsInFlight == 0 || waitedForCreditArrival {
                             supplierLength = min(candidateLength, SMB2Credit.unitSize)
                         } else {
                             _ = transitionTransferRequest(handle.identifier, .revokePreparing(slotIndex: slotIndex, at: nil))
-                            if creditGrantsInFlight > 0, !waitedForGrantInFlight {
-                                waitedForGrantInFlight = true
+                            if creditArrivalsInFlight > 0, !waitedForCreditArrival {
+                                waitedForCreditArrival = true
                                 // The wait at the top of the loop parks only while a slot is committed, and none is:
-                                // park here until the decrement in applyCreditGrants signals this transfer.
+                                // park here until the decrement in applyCreditGrants or refundCredit signals this transfer.
                                 var parked = false
                                 await waitForWriteTransferEvent(handle, after: state.revision) {
                                     parked = true
-                                    writeSuppliersParkedForCreditGrantsForTestingStorage += 1
+                                    writeSuppliersParkedForCreditArrivalsForTestingStorage += 1
                                     resumeSatisfiedTestingCountWaiters()
                                 }
-                                if parked { writeSuppliersParkedForCreditGrantsForTestingStorage -= 1 }
+                                if parked { writeSuppliersParkedForCreditArrivalsForTestingStorage -= 1 }
                                 continue
                             }
                             creditWaitRevision = revisionBeforeBalance

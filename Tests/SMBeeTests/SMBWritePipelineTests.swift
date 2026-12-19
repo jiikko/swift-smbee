@@ -947,7 +947,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
             try await grantEntered.waitForCount(1)
         }
         try await smbIssue102AwaitWithTimeout("the supplier parks until the grant in flight lands") {
-            await session.waitForWriteSuppliersParkedForCreditGrantsForTesting(atLeast: 1)
+            await session.waitForWriteSuppliersParkedForCreditArrivalsForTesting(atLeast: 1)
         }
         await session.setCreditGrantActorHookForTesting(nil)
         grantGate.release()
@@ -1009,7 +1009,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
             try await grantEntered.waitForCount(1)
         }
         try await smbIssue102AwaitWithTimeout("the supplier parks on the zero grant") {
-            await session.waitForWriteSuppliersParkedForCreditGrantsForTesting(atLeast: 1)
+            await session.waitForWriteSuppliersParkedForCreditArrivalsForTesting(atLeast: 1)
         }
         await session.setCreditGrantActorHookForTesting(nil)
         grantGate.release()
@@ -1019,6 +1019,72 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         write.cancel()
         _ = try? await smbIssue102AwaitWithTimeout("zero-grant WRITE ends after cancel") { try await write.value }
         await session.closeTransportAndWait(cause: "write_zero_grant_test_complete")
+    }
+
+    /// Another request's refund is still on its way to the credit window when the last WRITE retires its slot without
+    /// credits: the supplier reads a zero balance with no slot left and waits for that refund instead of asking for one
+    /// credit's worth (issue 313).
+    func testSupplierWaitsForARefundStillInFlightInsteadOfShrinkingToOneCredit() async throws {
+        let transport = SMBWritePipelineCreateCreditTransport()
+        let session = makeSession(transport: transport, credits: 1)
+        let supplier = SMBWritePipelineChunkSource(data: patternedBytes(count: 393_216))
+        let refundGate = SMBContinuationAsyncGate()
+        let refundEntered = SMBContinuationCountBarrier()
+        defer {
+            refundGate.release()
+            transport.failConnection()
+        }
+
+        let writeCreate = Task {
+            try await session.create(
+                treeId: 1,
+                request: .read(path: "write-target.bin", directory: false)
+            )
+        }
+        try await waitForCommand(transport, SMB2Commands.create, occurrence: 1)
+        let writeCreateHeader = try XCTUnwrap(transport.createRequest(path: "write-target.bin"))
+        try transport.respondToCreate(writeCreateHeader, credits: 3)
+        let fileId = try await smbIssue102AwaitWithTimeout("in-flight refund WRITE CREATE") { try await writeCreate.value }
+
+        let write = Task {
+            try await session.write(
+                treeId: 1,
+                fileId: fileId,
+                offset: 0,
+                nextChunk: { maxLength in supplier.nextChunk(maxLength: maxLength) }
+            )
+        }
+        let first = try await waitForWrite(transport, offset: 0)
+        XCTAssertEqual(first.length, 196_608)
+        try await waitForActiveSendTasks(session, label: "in-flight refund first WRITE send owner")
+        await session.setCreditRefundBeforeApplyHookForTesting {
+            refundEntered.signal()
+            try? await refundGate.suspend(
+                timeout: .seconds(60),
+                sleeper: { try await Task.sleep(for: $0) }
+            )
+        }
+        let refund = Task { await session.refundCreditsForTesting(3) }
+        try await smbIssue102AwaitWithTimeout("the other request's refund reached its gate") {
+            try await refundEntered.waitForCount(1)
+        }
+
+        try transport.respond(to: first, credits: 0)
+        try await smbIssue102AwaitWithTimeout("the supplier parks until the refund in flight lands") {
+            await session.waitForWriteSuppliersParkedForCreditArrivalsForTesting(atLeast: 1)
+        }
+        await session.setCreditRefundBeforeApplyHookForTesting(nil)
+        refundGate.release()
+        await refund.value
+
+        let second = try await waitForWrite(transport, offset: 196_608)
+        XCTAssertEqual(second.length, 196_608)
+        try transport.respond(to: second, credits: 3)
+        try await smbIssue102AwaitWithTimeout("in-flight refund WRITE completion") {
+            try await write.value
+        }
+        XCTAssertEqual(supplier.requestedSizes.prefix(2), [196_608, 196_608])
+        await session.closeTransportAndWait(cause: "write_in_flight_refund_test_complete")
     }
 
     func testSupplierWaitDoesNotKeepACompletedWriteOnTheWire() async throws {

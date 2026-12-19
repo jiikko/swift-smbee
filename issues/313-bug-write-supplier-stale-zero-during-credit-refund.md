@@ -1,0 +1,63 @@
+# 313 (bug): credit の返金を待つ間に、WRITE の supplier が古い残高 0 を読んで 1 credit に縮める
+
+起票日: 2026-12-19
+
+## 概要
+
+279 で付与について塞いだ窓が、返金 (`SMBClient.refundCredit` の `await creditWindow.refund`) には残っていた。
+ほかの操作の返金が `creditWindow` の actor へ渡っている間に、slot の無い WRITE の supplier が残高 0 を読むと、
+revision も進んでいないので 1 credit (65,536 B) に縮める。
+
+## 詳細
+
+- 279 の修正 (`creditGrantsInFlight`) は、付与が `await creditWindow.grant` の途中にある間だけを数えていた。返金は数えていなかった。
+- 返金は charge が 1 以上なら必ず `await creditWindow.refund` で SMBClient の actor を手放す。付与と違って同期の速い経路が無い。
+  そのため、送信のたびに起きる使わなかった charge の返金 (`claimOrReserveCredit` の `unusedCharge`) でも窓が開く。
+- 窓が開く本番の経路 (反証レビューで挙がったもの。どれも `refundCredit` を通る):
+  - `claimOrReserveCredit` の `unusedCharge`
+  - `reserveVariableCredit` の世代切れ・tree の退役のときの返金
+  - `enqueuePostAuthRequest`・`cancelPostAuthRequest`・`sendFramedPacket` の未送信分の返金
+  - `admitReadTransferRequest` の返金
+  - ほかの transfer の retirement の返金 (`runTransferRetirementRefundEffect`)
+- 同じ transfer の自分の slot を retirement で返金する経路では、窓は開かない。返金の ack まで slot が `.retiringUnsent` のままで、
+  `SMBTransferWindow.ownsCommittedTicket` が committed として数え続けるので、`committedSlotCount` は 0 にならない。
+- 本番で supplier が返金より先に残高を読む順に、優先度の入れ替わりが要らない可能性がある (レビューの推論。未実測)。
+  supplier が `await creditWindow.balance` を積んだ後に返金する側が `refund` を積むと、FIFO の actor では balance が先に 0 を読む。
+  279 の本文は「優先度の入れ替わりが要る」と書いているが、同じ理由でこれも誤りの可能性がある。
+- 影響は 279 と同じで、次の WRITE が 1 credit の大きさになり、供給と要求が 1 回増える。データは壊れない。
+
+## 対応
+
+- 279 の数を付与と返金の両方に使い、名前を `creditArrivalsInFlight` に変えた (テストが待つ関数も `waitForWriteSuppliersParkedForCreditArrivalsForTesting` に変えた)。
+  増減は `SMBClient.awaitCreditArrival` の 1 か所で行い、`applyCreditGrants` と `refundCredit` の待つ経路がそこを通る。
+- 待っている操作がいないときの返金は、付与の `grantIfUncontended` と同じく同期で当てる
+  (`SMB2CreditWindow.refundIfUncontended` / `SMB2CreditWindowFastState.refundSynchronously`)。ふだんの返金では窓そのものが開かない。
+  待っている操作がいるかの判定 (`isUncontended`) は付与と返金で共有する。待ちに並ぶ処理は `setWaitersPending(true)` → append →
+  `resumeReadyWaiters` の順で残高を見直すので、同期の返金と交差しても取りこぼさない。
+- 窓が開くのは、待っている操作がいて返金が actor を通るときだけになった。
+
+## 進捗
+
+- 2026-12-19: 起票 (279 の敵対的レビューで記録した P3 から。ユーザーの指示で issue にして直す)。
+- 2026-12-19: commit `fix: 返金を待つ間も WRITE の supplier を待たせ、待ちの無い返金は同期で当てる (issue 313)` で直した。
+  - テスト `SMBWritePipelineTests.testSupplierWaitsForARefundStillInFlightInsteadOfShrinkingToOneCredit`: ほかの操作の返金を
+    `setCreditRefundBeforeApplyHookForTesting` で止め、最後の WRITE の応答を credit 0 で返す。supplier が待ちに入り、返金の後に 196,608 B を求めることを見る。
+  - 変異で赤: `awaitCreditArrival` の増減を外す (このテストと 279 の 2 本)、`refundCredit` の後の `signalWriteTransfersForCreditAvailability` を外す (このテスト)。
+    修正前の不具合は probe で確かめた (増減を外して待ちの確認を除くと、2 回目の大きさが 65,536)。
+  - 同期の返金の経路を外す変異は緑のまま。actor への hop を省くだけで、待つかどうかの判断は変えないので、テストからは見えない。
+  - 確認: 新しいテストを含む `SMBWritePipelineTests` が 3 回続けて緑。Linux の unit は 1416 本で失敗 0。Linux の E2E (302・311) は rc=0。macOS の swift build と make lint は rc=0。
+- 2026-12-19 反証レビュー (opus の read-only、3 本):
+  - 1 本目 (止まる・回帰): 壊せなかった。P3 として、返金には同期の速い経路が無く、送信のたびの返金でも数が増え、supplier が待つ回数が増えうる → 同期の経路を足して対応。
+  - 2 本目 (素通り・本番で起きるか): 窓が開く本番の経路 (詳細の一覧) と、優先度の入れ替わりが要らないかもしれない点 (詳細) を反映した。
+    P3: テストの緑だけでは修正前に縮めていたことを示さない → probe で確かめた (上)。
+    P3: 1 回だけの待ちを slot が残る時点で使い切りうる → slot 0 のときに限る条件を一度入れたが、3 本目のレビューで効果が無いと分かり戻した (下)。
+  - 3 本目 (同期の返金と、待つ条件を狭めた変更): 壊せなかった。待ちに並ぶ処理と同期の返金が交差しても取りこぼさないこと (`waitersPending`・`servicingWaiters`・`available` は同じ lock の中で読み書きされ、
+    待ちの登録は append の後に `resumeReadyWaiters` で残高を読み直す) は反証できなかった。
+    - P3 (対応): 待つ条件を slot 0 に狭めても挙動は変わらない。slot が空く `.finishDelivery` は `stepWriteTransfer` の入口 (`finishing` の `.retired`) でだけ走り、
+      そのたびに新しい step で `waitedForCreditArrival` が false に戻る。同じ step の中で slot が 0 に減るのは stop だけで、stop の後は準備の段に来ない。効果の無い変更として戻した。
+      再提起するなら、同じ step の中で stop 以外に slot が空く経路を示して。
+    - P3 (記録): 待っている操作がいて返金が途中にある、という本番で残る組み合わせのテストは無い。今のテストは hook で actor の経路に入れている。
+    - P3 (記録、以前から): nonisolated の `SMB2CreditWindow.reserveIfAvailable(charge:treeIdentity:requestIdentity:cancellationToken:)` は、claim が `.refundOnce` / `.rejected` のとき
+      `fastState.refund` を直に呼び、`resumeReadyWaiters` を呼ばない。待ちがあると先頭の待ちが起きず、`servicingWaiters` が次の配りまで true のまま残る。
+      条件は `isCancelled` の確認と tree の quarantine の cancel が競合したときだけ (推論。未再現)。今回の変更はこの旗が立っている間の返金を actor に回すので、悪化はしない。
+  - 本文の主張はこの 3 本のレビューの結論で、issue 本文を対象にした反証レビューは別に回していない。

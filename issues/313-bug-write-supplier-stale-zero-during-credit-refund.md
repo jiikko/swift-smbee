@@ -72,3 +72,11 @@ revision も進んでいないので 1 credit (65,536 B) に縮める。
     ただし runner が違う (read の throughput の中央値が 540 MiB/s と 836 MiB/s) ので、runner ごとの揺れの違いは除けていない。
   - 原因は切り分けていない。候補: 返金を同期で当てるようにして、actor を手放さずに続けて signal を出す (起こし直しの順が変わる)、
     返金も数えるので WRITE の supplier が待つ回数が増える。READ には supplier の待ちが無いので、read の悪化は前者の候補の方が説明しやすい (推論)。
+- 2026-12-22 測り直し (手で起こした Performance、run https://github.com/jiikko/swift-smbee/actions/runs/50921455707 。今の master 0ca2194 (Sources は 35fa0fd) と
+  修正の前の 375c202 を同じ runner で 20 ペア。`bin/ci/compare-resource-performance` で artifact から集計し直した値):
+  - `read_stream` throughput +0.48% (-0.70%〜+1.63%、Holm p=1.0)、user CPU -0.84% (-2.06%〜+0.41%、p=1.0)
+  - `write_stream` throughput -0.10% (-1.20%〜+1.02%、p=1.0)、system CPU +1.42% (-0.87%〜+3.78%、p=1.0)
+  - push のときの run の悪化は再現しなかった。2 本で結論が割れたので、決着の決め方を先に書いてから 3 本目を回す:
+    同じ組み合わせの run をもう 1 本回し、read / write の throughput と CPU の 95% CI が 0 をまたぐか改善側なら、push のときの悪化は
+    runner の揺れとして閉じる。3 本目で悪化 (CI が 0 をまたがない) が再現したら、同期の返金の経路 (`SMBSession.refundCredit` の
+    `refundIfUncontended` の if 節) を外した版と今の master の A/B に進む。

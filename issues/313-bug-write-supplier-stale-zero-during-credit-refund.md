@@ -80,3 +80,9 @@ revision も進んでいないので 1 credit (65,536 B) に縮める。
     同じ組み合わせの run をもう 1 本回し、read / write の throughput と CPU の 95% CI が 0 をまたぐか改善側なら、push のときの悪化は
     runner の揺れとして閉じる。3 本目で悪化 (CI が 0 をまたがない) が再現したら、同期の返金の経路 (`SMBSession.refundCredit` の
     `refundIfUncontended` の if 節) を外した版と今の master の A/B に進む。
+- 2026-12-22 3 本目 (run https://github.com/jiikko/swift-smbee/actions/runs/50926230293 。同じ組み合わせで 20 ペア):
+  - `read_stream` throughput -1.76% (-3.26%〜-0.27%、Holm p=0.31)、user CPU +1.36% (-0.12%〜+2.84%、p=0.66)、system CPU +3.65% (-1.42%〜+8.95%)
+  - `write_stream` throughput -1.66% (-3.95%〜+0.37%、p=0.96)、user CPU +1.56% (-0.51%〜+3.67%)、system CPU +1.62% (-1.64%〜+5.83%)
+  - read の throughput の CI が 0 をまたがないので、上で決めた条件では閉じない (Holm で補正した p は 0.31 で有意ではない)。
+    3 本の read の throughput は -2.71% / +0.48% / -1.76% で、write は -2.04% / -0.10% / -1.66%。小さい悪化がある可能性を除けない。
+    次は同期の返金の経路を外した版と今の master の A/B (実験用の branch の承認待ち)。

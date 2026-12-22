@@ -196,7 +196,7 @@ rc=0
 "$repo/bin/ci/lint-analyze" --only-rule unused_import --shard 1/5 --list-files --changed-since HEAD > /dev/null 2>&1 || rc=$?
 check "--changed-since with --only-rule is refused" "$rc" "2"
 check "every rule split in shards is judged per file" \
-  "$(while IFS= read -r rule; do if [ "$(bin/ci/analyzer-rules --shards "$rule")" -gt 1 ] && ! bin/ci/analyzer-rules --per-file | grep -qxF -- "$rule"; then echo "$rule"; fi; done < <(bin/ci/analyzer-rules))" ""
+  "$(while IFS= read -r rule; do if [ "$(bin/ci/analyzer-rules --shards "$rule")" -gt 1 ] && ! bin/ci/analyzer-rules --per-file | grep -xF -- "$rule" > /dev/null; then echo "$rule"; fi; done < <(bin/ci/analyzer-rules))" ""
 
 echo "test-lint-analyze-shards: $checks checks, $failures failed"
 [ "$failures" -eq 0 ]

@@ -178,5 +178,15 @@ commit が 6 本以上あり、CI が拾っている) と「今のまま」。�
   採った P3: test.yml を共通の入力に足す (analyze の job を止めた run が成功に数えられると、その間の変更を見ないまま起点が進む) / summary の行が
   sha を 2 回出していた / 自己テストの一時の repo の git から GIT_DIR・GIT_WORK_TREE・GIT_INDEX_FILE を外す。
   記録した P3: runner の image (Xcode・SDK) が変わっても全部のファイルには回らない (毎日の run が拾う) / 手元の Mac で大文字小文字だけを変えた rename は rc=1 になりうる (未確認。緑にはならない)
-- [ ] push の後の CI で: log の `N Swift file(s) changed since …` の行、job の所要 (見込み約 10〜11 分: build 3 分 + unused_declaration 7 分)
+- [x] push の後の CI で: log の `N Swift file(s) changed since …` の行、job の所要 (見込み約 10〜11 分: build 3 分 + unused_declaration 7 分) (2026-12-22)
+  - 変わったファイルが 0 件の run (workflow_dispatch・changed-since=866202c、run 50984143497): unused_import の 5 組は全部「not analyzed」、
+    unused_declaration 1/1 が 267 秒、job の所要 8 分 19 秒 (見込みより短い)
+  - 検査そのものを変えた push (b3e8363、run 50985695833): 共通の入力 (workflow・analyzer-rules・lint-analyze) が変わったので全部のファイル (6 組、3 slot)。
+    job の所要 18 分 25 秒、unused_declaration 346 秒・unused_import の各組 441〜495 秒
+- 不具合 (2026-12-22): 自己テスト (job analyzer-rules、ubuntu) が `--changed-since` の最初の場面で何も出さずに rc=1。
+  変わったファイルが 0 件のとき、`shard_files` の `grep -Fxf <空のファイル>` は GNU grep だと入力を読まずに終わり、前段が SIGPIPE で落ちて
+  pipefail の rc 141 を lint-analyze が返していた (macOS の BSD grep は入力を読み切るので手元では緑。CI でも 866202c の run は取り消され、
+  b3e8363 が最初に最後まで走った run)。本番の push でも、変わった Swift のファイルが 0 件の push で同じく落ちていた。
+  直し方: 絞り込みを入力を読み切る awk にし、パイプの後段の `grep -q` (lint-analyze・analyzer-rules・自己テストの 4 か所) も `grep … > /dev/null` にした。
+  確認: 直す前の木を Linux の swift の container (bin/ci/swift-image) で回して rc=141 を再現、直した木で 57 checks 0 failed (Linux・macOS の bash 5・bash 3.2)
 - [ ] 毎日の schedule の run が全部のファイルで回ったこと

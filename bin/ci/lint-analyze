@@ -44,7 +44,7 @@ analyze_args=()
 for argument in "$@"; do
   case "$previous" in
     --only-rule)
-      if ! bin/ci/analyzer-rules | grep -qxF -- "$argument"; then
+      if ! bin/ci/analyzer-rules | grep -xF -- "$argument" > /dev/null; then
         echo "lint-analyze: --only-rule $argument is not in analyzer_rules of .swiftlint.yml" >&2
         exit 1
       fi
@@ -125,12 +125,14 @@ if grep -Eq "^[\"']?excluded[\"']?[[:space:]]*:" "$config"; then
   exit 1
 fi
 # 2 つ目の引数にファイルの一覧 (絶対パス) を渡すと、その中のファイルだけを配る。
+# 一覧での絞り込みは、入力を読み切る awk で行う。GNU grep は空の -f では入力を読まずに終わり、前段が SIGPIPE で落ちて
+# pipefail の rc 141 になる (変わったファイルが 0 件の push で、Linux でだけ落ちた。issue 278)。grep -q を後段に置かないのも同じ理由。
 shard_files() {
   local index="${1%%/*}" count="${1#*/}" only="${2:-}"
   while IFS= read -r dir; do
     find "$PWD/$dir" -type f -name '*.swift'
   done <<< "$included" \
-    | if [ -n "$only" ]; then grep -Fxf "$only" || true; else cat; fi \
+    | if [ -n "$only" ]; then awk -v list="$only" 'BEGIN { while ((getline line < list) > 0) keep[line] = 1 } $0 in keep'; else cat; fi \
     | while IFS= read -r file; do printf '%s\t%s\n' "$(wc -c < "$file" | tr -d ' ')" "$file"; done \
     | LC_ALL=C sort -t "$(printf '\t')" -k1,1nr -k2,2 \
     | awk -F '\t' -v k="$index" -v n="$count" '(NR - 1) % n == k - 1 { print $2 }'
@@ -155,7 +157,7 @@ if [ "$changed_given" -eq 1 ]; then
   shared=$(git diff --name-only "$changed_since" -- Package.swift Package.resolved .swift-version .swiftlint.yml \
     bin/ci/lint-analyze bin/ci/analyzer-rules .github/workflows/swiftlint-analyze.yml .github/workflows/test.yml)
   if [ -n "$shared" ]; then
-    echo "lint-analyze: changed since $changed_since: $(printf '%s' "$shared" | tr '\n' ' ')-> analyzing every file" >&2
+    echo "lint-analyze: changed since $changed_since: $(printf '%s' "$shared" | tr '\n' ' ') -> analyzing every file" >&2
   else
     changed_list=$(mktemp)
     trap 'rm -f "$changed_list"' EXIT
@@ -233,7 +235,7 @@ kept_shards=()
 unit_counts=()
 for i in "${!unit_rules[@]}"; do
   only=""
-  if [ -n "$changed_list" ] && printf '%s\n' "$per_file_rules" | grep -qxF -- "${unit_rules[$i]}"; then
+  if [ -n "$changed_list" ] && printf '%s\n' "$per_file_rules" | grep -xF -- "${unit_rules[$i]}" > /dev/null; then
     only="$changed_list"
   fi
   list="$scratch/files-${#kept_rules[@]}.txt"

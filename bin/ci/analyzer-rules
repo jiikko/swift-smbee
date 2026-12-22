@@ -3,15 +3,17 @@
 #   bin/ci/analyzer-rules                1 行に 1 つ
 #   bin/ci/analyzer-rules --units        analyze の組を 1 行に 1 つ (「規則 K/N」)
 #   bin/ci/analyzer-rules --shards RULE  その規則を何組のファイルに分けて回すか (一覧に無い規則なら rc=1)
+#   bin/ci/analyzer-rules --per-file     1 ファイルの中だけで判定する規則を 1 行に 1 つ (lint-analyze --changed-since が変わったファイルだけに当てる)
 # SMBEE_SWIFTLINT_CONFIG で読む設定のファイルを替えられる (検査の確かめ用)。
 # 一覧が空なら rc=1 (組が無いと analyze が 1 本も走らないまま緑になる)。
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 mode="list"
 case "${1:-}" in
-  -h|--help) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   "") ;;
   --units) mode="units" ;;
+  --per-file) mode="per-file" ;;
   --shards)
     mode="shards"
     if [ $# -ne 2 ]; then
@@ -45,10 +47,23 @@ shards_of() {
     *) echo 1 ;;
   esac
 }
+# 1 ファイルの中の参照だけで判定する規則。組に分けてよいのも、変わったファイルだけに当ててよいのもこれだけ
+# (自己テストが、2 組以上に分ける規則がここに在ることを確かめる)。
+is_per_file() {
+  case "$1" in
+    unused_import) return 0 ;;
+    *) return 1 ;;
+  esac
+}
 
 case "$mode" in
   list)
     printf '%s\n' "$rules"
+    ;;
+  per-file)
+    while IFS= read -r rule; do
+      if is_per_file "$rule"; then echo "$rule"; fi
+    done <<< "$rules"
     ;;
   shards)
     if ! printf '%s\n' "$rules" | grep -qxF -- "$2"; then

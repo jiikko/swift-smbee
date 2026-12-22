@@ -107,5 +107,95 @@ awk '/^included:/ { inside = 1 } inside && !/^included:/ && !/^  - / { print "  
 check "the missing path is the last included entry" "$(awk '/^included:/ { inside = 1; next } inside && /^  - / { last = $0; next } inside { exit } END { print last }' "$config")" "  - DoesNotExist"
 SMBEE_SWIFTLINT_CONFIG="$config" rejects "an included path that does not exist"
 
+# --changed-since (issue 278): 一時の git repo に写して、変わったファイルだけが 1 ファイルの規則の組に入ることを確かめる。
+# 人の git の設定 (excludesfile・hook) を読まないよう、global と system の設定を外す。git の hook から起こされても
+# 本物の repo を触らないよう、repo を指す環境変数も外す。
+repo=$(mktemp -d)
+trap 'rm -f "$config"; rm -rf "$repo"' EXIT
+mkdir -p "$repo/bin/ci"
+cp bin/ci/lint-analyze bin/ci/analyzer-rules "$repo/bin/ci/"
+cp -R .swiftlint.yml Package.swift Package.resolved Sources Tests "$repo/"
+git_in_repo() {
+  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$repo" -c user.name=t -c user.email=t@example.invalid "$@"
+}
+git_in_repo init -q
+git_in_repo add -A
+git_in_repo commit -q -m base
+base=$(git_in_repo rev-parse HEAD)
+changed_units() {
+  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$repo/bin/ci/lint-analyze" --list-units --changed-since "$@" 2> /dev/null
+}
+per_file_paths() {
+  awk -v r="$1" '$1 == r { print $3 }' | sed "s|^$repo/||" | LC_ALL=C sort | tr '\n' ' '
+}
+repo_all=$(cd "$repo" && find Sources Tests -type f -name '*.swift' | LC_ALL=C sort | tr '\n' ' ')
+units=$(changed_units "$base")
+check "nothing changed: unused_import has no unit" "$(printf '%s\n' "$units" | per_file_paths unused_import)" ""
+check "nothing changed: unused_declaration still sees every file" "$(printf '%s\n' "$units" | per_file_paths unused_declaration)" "$repo_all"
+
+printf '\n// changed\n' >> "$repo/Sources/SMBee/SMBClient.swift"
+printf 'import Foundation\n' > "$repo/Tests/SMBeeTests/ChangedSinceNewFile.swift"
+printf 'x\n' >> "$repo/Sources/smbcli/not-swift.txt"
+git_in_repo rm -q Tests/SMBeeTests/SMBTransferWindowTests.swift
+git_in_repo mv Tests/SMBeeTests/SMBDirectoryTransferTests.swift Tests/SMBeeTests/SMBDirectoryTransferTestsMoved.swift
+expected_changed="Sources/SMBee/SMBClient.swift Tests/SMBeeTests/ChangedSinceNewFile.swift Tests/SMBeeTests/SMBDirectoryTransferTestsMoved.swift "
+check "the working tree's changed, new and renamed Swift files are the unused_import files" \
+  "$(changed_units "$base" | per_file_paths unused_import)" "$expected_changed"
+git_in_repo add -A
+git_in_repo commit -q -m change
+check "a commit's changed Swift files are the unused_import files" \
+  "$(changed_units "$base" | per_file_paths unused_import)" "$expected_changed"
+check "the changed files are spread over the shards of analyzer-rules" \
+  "$(changed_units "$base" | awk '$1 == "unused_import" { print $2 }' | LC_ALL=C sort -u | tr '\n' ' ')" "1/5 2/5 3/5 "
+check "nothing changed since HEAD" "$(changed_units HEAD | per_file_paths unused_import)" ""
+
+# 非 ASCII の名前 (git は core.quotePath で引用して出す。CI の git はこれが true)。
+git_in_repo config core.quotePath true
+printf 'import Foundation\n' > "$repo/Tests/SMBeeTests/テスト.swift"
+check "a file with a non-ASCII name goes to unused_import" \
+  "$(changed_units HEAD | per_file_paths unused_import)" "Tests/SMBeeTests/テスト.swift "
+git_in_repo add -A
+git_in_repo commit -q -m non-ascii
+
+# 全部のファイルの判定を変えうる入力は、1 つずつ変えても全部のファイルを unused_import へ送る。
+repo_all=$(cd "$repo" && find Sources Tests -type f -name '*.swift' | LC_ALL=C sort | tr '\n' ' ')
+mkdir -p "$repo/.github/workflows"
+for shared in Package.swift Package.resolved .swift-version .swiftlint.yml bin/ci/lint-analyze bin/ci/analyzer-rules \
+  .github/workflows/swiftlint-analyze.yml .github/workflows/test.yml; do
+  existed=0
+  if [ -e "$repo/$shared" ]; then existed=1; fi
+  printf '\n' >> "$repo/$shared"
+  # 新しいファイルは untracked では git diff に出ないので、index に載せる。
+  git_in_repo add -N -- "$shared"
+  check "a changed $shared sends every file to unused_import" \
+    "$(changed_units HEAD | per_file_paths unused_import)" "$repo_all"
+  if [ "$existed" -eq 1 ]; then
+    git_in_repo checkout -q -- "$shared"
+  else
+    git_in_repo rm -q --cached -- "$shared"
+    rm -f "$repo/$shared"
+  fi
+done
+
+# 変わったファイルが組に入らない形 (included を ./Sources と書くと find のパスが食い違う) は、緑にせず断る。
+sed 's|^  - Sources$|  - ./Sources|' "$repo/.swiftlint.yml" > "$repo/.swiftlint.yml.new"
+mv "$repo/.swiftlint.yml.new" "$repo/.swiftlint.yml"
+git_in_repo commit -q -am dot-sources
+printf '\n// changed again\n' >> "$repo/Sources/SMBee/SMBClient.swift"
+rc=0
+env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE GIT_CONFIG_GLOBAL=/dev/null "$repo/bin/ci/lint-analyze" --list-units --changed-since HEAD > /dev/null 2>&1 || rc=$?
+check "a changed file that reaches no unused_import unit is refused" "$rc" "1"
+
+for bad in "no-such-commit" ""; do
+  rc=0
+  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE GIT_CONFIG_GLOBAL=/dev/null "$repo/bin/ci/lint-analyze" --list-units --changed-since "$bad" > /dev/null 2>&1 || rc=$?
+  check "--changed-since [$bad] is refused" "$rc" "2"
+done
+rc=0
+"$repo/bin/ci/lint-analyze" --only-rule unused_import --shard 1/5 --list-files --changed-since HEAD > /dev/null 2>&1 || rc=$?
+check "--changed-since with --only-rule is refused" "$rc" "2"
+check "every rule split in shards is judged per file" \
+  "$(while IFS= read -r rule; do if [ "$(bin/ci/analyzer-rules --shards "$rule")" -gt 1 ] && ! bin/ci/analyzer-rules --per-file | grep -qxF -- "$rule"; then echo "$rule"; fi; done < <(bin/ci/analyzer-rules))" ""
+
 echo "test-lint-analyze-shards: $checks checks, $failures failed"
 [ "$failures" -eq 0 ]

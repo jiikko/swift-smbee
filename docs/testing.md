@@ -160,6 +160,9 @@ E2E ハーネスの流れ（XCTest から driver 経由 ⓥ）:
 - SwiftLint は、`test.yml` の job `build-test` の step「Verify SwiftLint has no warnings…」が `make lint` で warning まで落とし、job
   `swiftlint-analyze`（SwiftLint analyzer rules）が `bin/ci/lint-analyze` で analyzer の規則を回す（クリーン build 1 回の後、規則と
   ファイルの組を `SMBEE_LINT_ANALYZE_JOBS` の枠で順に回す。issue 278。組の分け方の自己テストは `bin/ci/test-lint-analyze-shards`）。
+  job の中身は `swiftlint-analyze.yml` にあり、`--changed-since` で unused_import を変わったファイルだけに当てる（pull request は base から、
+  master への push は Test が最後に成功した push の commit から。unused_declaration は全部のファイル）。ほかのファイルの変更で使われなくなった import は、同じ workflow の毎日の schedule の run が全部のファイルで拾う。
+  `bin/ci/verify-agent-push` は schedule の run を待たないので、落ちたら `gh run list --workflow swiftlint-analyze.yml --event schedule` で見る。
 - CI の docker image は最初の `docker run` の前に `bin/ci/docker-pull-retry` で取得する（registry の一時的な
   通信失敗を再試行する。既に在る image は取得しない）。新しく image を使う job / script を足したら同じ形で取得する。
 - SwiftPM の依存（GitHub の release から取る SwiftLintBinary など）は、各 job / container の最初の swift コマンドの前に

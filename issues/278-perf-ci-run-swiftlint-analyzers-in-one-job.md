@@ -150,3 +150,33 @@ unused_import の 2 組は 31 ファイルずつ通り、unused_declaration は�
   自己テストは build をしないので検査できない (CI の所要と組ごとの行で見る) / 手元の Mac では枠が CPU の数 (最大 8) になり、メモリは最大で約 6 GB /
   `make lint-analyze` を 2 本同時に回すと scratch を消し合う (前からある形。失敗に数えられ、緑にはならない)
 - 2026-12-18: 287 を done にした (性能の job と strict lint の移設)。analyzer の job の短縮はこの issue で継続
+
+## 変わったファイルだけに unused_import を当てる (2026-12-22、ユーザー決定)
+
+ユーザー決定 (2026-12-22): 「変わったファイルだけ」を選んだ。比べた案は「unused_import から Tests を外す」(直近 6 か月で Tests の import を外した
+commit が 6 本以上あり、CI が拾っている) と「今のまま」。受け入れた損失: ほかのファイルの変更で使われなくなった import は、毎日の全部のファイルの run で見つかる。
+
+- 根拠の数: 組の所要の和 約 45〜52 分のうち unused_import が 38〜45 分 (unused_declaration は 7 分)。unused_import は 1 ファイルの中の参照だけで判定し、
+  Tests が全体のバイト数の 2/3 (3.4 MB 対 Sources 1.7 MB)
+- `bin/ci/lint-analyze --changed-since <commit>`: 1 ファイルの規則 (`bin/ci/analyzer-rules --per-file`) を、その commit から作業ツリーまでに変わった・足した Swift の
+  ファイル (rename の新しいパス・untracked を含む。`-z` で読む) だけに当てる。ほかの規則は全部のファイル。全部のファイルの判定を変えうる入力 (Package.swift・
+  Package.resolved・.swift-version・.swiftlint.yml・lint-analyze・analyzer-rules・swiftlint-analyze.yml・test.yml) が変わったら全部のファイル。変わったファイルが 1 ファイルの規則の組に
+  全部入ったことを数で突き合わせ、違えば rc=1 (パスの形が find と食い違うと、見ないまま緑になるため)
+- CI: job の中身を `.github/workflows/swiftlint-analyze.yml` (workflow_call・毎日の schedule・workflow_dispatch) に移し、test.yml の job はそれを呼ぶ。
+  pull request は base から、master への push は Test が最後に成功した master の push の commit から比べる。比べる commit を決められない・取れないときは全部のファイル
+- 自己テスト (`bin/ci/test-lint-analyze-shards`、57 件。bash 5 と /bin/bash 3.2 で緑): 一時の git repo に写し、変わっていない・作業ツリーの変更・rename・削除・untracked・
+  commit 済み・非 ASCII の名前 (core.quotePath=true)・共通の入力 8 つ・`./Sources` の形 (rc=1)・不正な commit を確かめる。
+  変異で赤を確かめた: 絞り込みを外す (5 件赤)・Package の 2 つを共通の入力から外す (1 件赤)・rename を落とす (3 件赤)・`-z` で読まない (4 件赤)・突き合わせを外す (1 件赤)
+- 反証レビュー 1 周目 (opus の read-only 1 体): P1 なし。採った P2: (1) push の起点を `github.event.before` にすると、赤で終わった・取り消された run の commit の
+  ファイルを次の push が見ないまま緑にする → 最後に成功した Test の commit を起点にした (2) git の引用した名前・included の `./Sources` の形で、変わったファイルが組に
+  入らないまま緑になる → `-z` と数の突き合わせ。採った P3: 共通の入力に workflow を足し、自己テストで 7 つを 1 つずつ変える。記録した P3: CI 側 (式・fetch の step・
+  shallow の diff) は自己テストに無く、push の後の log で確かめる / `swiftpm-resolve-then` が Package.resolved を書き換えると毎回全部のファイルになる (未確認。log の
+  `-> analyzing every file` で見る) / check の名前が `SwiftLint analyzer rules / SwiftLint analyzer rules` になる (verify-agent-push は workflow の名前で照合する。
+  master に branch protection は無い) / pull request の base が古いと base 側の変更も入る (多く見る向き)
+- 反証レビュー 2 周目 (直した差分、opus の read-only 1 体): P1・P2 なし。起点の決め方は「成功した run の commit の木と HEAD の木の diff」で成り立つので、
+  rerun・run の順と commit の順のずれ・force push・今走っている run・gh の失敗のどれでも崩れなかった。突き合わせの検査も偽の緑を作れなかった。
+  採った P3: test.yml を共通の入力に足す (analyze の job を止めた run が成功に数えられると、その間の変更を見ないまま起点が進む) / summary の行が
+  sha を 2 回出していた / 自己テストの一時の repo の git から GIT_DIR・GIT_WORK_TREE・GIT_INDEX_FILE を外す。
+  記録した P3: runner の image (Xcode・SDK) が変わっても全部のファイルには回らない (毎日の run が拾う) / 手元の Mac で大文字小文字だけを変えた rename は rc=1 になりうる (未確認。緑にはならない)
+- [ ] push の後の CI で: log の `N Swift file(s) changed since …` の行、job の所要 (見込み約 10〜11 分: build 3 分 + unused_declaration 7 分)
+- [ ] 毎日の schedule の run が全部のファイルで回ったこと

@@ -5,13 +5,15 @@
 # コンパイラログを渡す `swiftlint analyze` でしか走らない (issues/083)。
 # .swiftlint.yml の analyzer_rules がここ以外から評価される経路は無い。
 #
-# 入口: `make lint-analyze` と CI の `swiftlint-analyze` job (test.yml) は引数なしで呼ぶ。クリーン build を 1 回だけ行い、
+# 入口: `make lint-analyze` と CI の job (swiftlint-analyze.yml。push と pull request は --changed-since を付ける) が呼ぶ。クリーン build を 1 回だけ行い、
 # `bin/ci/analyzer-rules --units` の規則と組を、CPU の数 (SMBEE_LINT_ANALYZE_JOBS で替えられる) の枠で順に回す (issue 278)。
 # `--only-rule <規則> [--shard K/N]` を渡すと、その 1 本だけを回す。`--shard` 以外の引数はそのまま analyze へ渡る。
 # `--shard K/N` は analyze するファイルを大きさの順に N 組へ配った K 組目に絞る。N は analyzer-rules --shards の値と
 # 同じでなければ拒否する (ファイルをまたいで判定する規則を分けると、偽の違反と偽の緑が出る)。
 # `--list-files` は build も analyze もせず、analyze するファイルを 1 行に 1 つ出して終える (自己テスト用)。
 # `--list-units` は引数なしの run が枠で回す組と、組ごとのファイルを「規則 K/N パス」で 1 行に 1 つ出して終える (自己テスト用)。
+# `--changed-since <commit>` は、1 ファイルの中だけで判定する規則 (unused_import) を <commit> から作業ツリーまでに変わった
+# Swift のファイルだけに当てる (ほかの規則は全部のファイル)。CI の push と pull request はこれで回す (issue 278)。
 #
 # 使い捨ての scratch path でクリーン build するのは、増分 build の verbose ログには
 # 再コンパイルされた module の swiftc 引数しか出ないため。引数の無いファイルは analyze が
@@ -33,6 +35,8 @@ cd "$(dirname "$0")/../.."
 previous=""
 shard="1/1"
 shard_given=0
+changed_since=""
+changed_given=0
 list_only=0
 list_units=0
 only_rules=()
@@ -47,9 +51,10 @@ for argument in "$@"; do
       only_rules+=("$argument")
       ;;
     --shard) shard="$argument"; shard_given=1; previous=""; continue ;;
+    --changed-since) changed_since="$argument"; changed_given=1; previous=""; continue ;;
   esac
   case "$argument" in
-    --shard) previous="$argument"; continue ;;
+    --shard|--changed-since) previous="$argument"; continue ;;
     --list-files) list_only=1; previous=""; continue ;;
     --list-units) list_only=1; list_units=1; previous=""; continue ;;
   esac
@@ -58,6 +63,10 @@ for argument in "$@"; do
 done
 if [ "$previous" = "--shard" ]; then
   echo "lint-analyze: --shard needs K/N" >&2
+  exit 2
+fi
+if [ "$previous" = "--changed-since" ] || { [ "$changed_given" -eq 1 ] && [ -z "$changed_since" ]; }; then
+  echo "lint-analyze: --changed-since needs a commit" >&2
   exit 2
 fi
 
@@ -115,11 +124,13 @@ if grep -Eq "^[\"']?excluded[\"']?[[:space:]]*:" "$config"; then
   echo "lint-analyze: top-level excluded in $config is not applied to the file list; apply it here first" >&2
   exit 1
 fi
+# 2 つ目の引数にファイルの一覧 (絶対パス) を渡すと、その中のファイルだけを配る。
 shard_files() {
-  local index="${1%%/*}" count="${1#*/}"
+  local index="${1%%/*}" count="${1#*/}" only="${2:-}"
   while IFS= read -r dir; do
     find "$PWD/$dir" -type f -name '*.swift'
   done <<< "$included" \
+    | if [ -n "$only" ]; then grep -Fxf "$only" || true; else cat; fi \
     | while IFS= read -r file; do printf '%s\t%s\n' "$(wc -c < "$file" | tr -d ' ')" "$file"; done \
     | LC_ALL=C sort -t "$(printf '\t')" -k1,1nr -k2,2 \
     | awk -F '\t' -v k="$index" -v n="$count" '(NR - 1) % n == k - 1 { print $2 }'
@@ -127,6 +138,41 @@ shard_files() {
 
 # 回す組。--only-rule を渡したらその 1 本 (規則は analyze_args に入っている)、無ければ analyzer-rules の全部の組。
 # --only-rule の無い --list-files は、analyze する全部のファイルを 1 回ずつ出す (自己テストが組の和と比べる)。
+# --changed-since: 1 ファイルの中だけで判定する規則 (analyzer-rules --per-file) は、<commit> から作業ツリーまでに変わった・
+# 足した Swift のファイルだけに当てる。ほかの規則は全部のファイルに当てる。全部のファイルの判定を変えうる入力
+# (依存・Swift のバージョン・設定・この検査と、それを呼ぶ workflow) が変わったら、全部のファイルに当てる。ほかのファイルの変更で使われなくなった
+# import は見逃すので、CI は毎日 1 回、全部のファイルで回す (swiftlint-analyze.yml の schedule。issue 278)。
+changed_list=""
+if [ "$changed_given" -eq 1 ]; then
+  if [ "${#only_rules[@]}" -gt 0 ] || { [ "$list_only" -eq 1 ] && [ "$list_units" -eq 0 ]; }; then
+    echo "lint-analyze: --changed-since works on the units of a run without --only-rule (use --list-units to see them)" >&2
+    exit 2
+  fi
+  if ! git rev-parse --verify --quiet "$changed_since^{commit}" > /dev/null; then
+    echo "lint-analyze: --changed-since $changed_since is not a commit in this checkout" >&2
+    exit 2
+  fi
+  shared=$(git diff --name-only "$changed_since" -- Package.swift Package.resolved .swift-version .swiftlint.yml \
+    bin/ci/lint-analyze bin/ci/analyzer-rules .github/workflows/swiftlint-analyze.yml .github/workflows/test.yml)
+  if [ -n "$shared" ]; then
+    echo "lint-analyze: changed since $changed_since: $(printf '%s' "$shared" | tr '\n' ' ')-> analyzing every file" >&2
+  else
+    changed_list=$(mktemp)
+    trap 'rm -f "$changed_list"' EXIT
+    dirs=()
+    while IFS= read -r dir; do dirs+=("$dir"); done <<< "$included"
+    # -z で読む (git は非 ASCII の名前を core.quotePath で引用して出し、引用した名前はファイルと照合されない)。
+    { git diff --name-only -z --diff-filter=d "$changed_since" -- "${dirs[@]}"
+      git ls-files -z --others --exclude-standard -- "${dirs[@]}"
+    } | while IFS= read -r -d '' file; do
+      case "$file" in *.swift) echo "$PWD/$file" ;; esac
+    done > "$changed_list"
+    echo "lint-analyze: $(wc -l < "$changed_list" | tr -d ' ') Swift file(s) changed since $changed_since" \
+      "-> $(bin/ci/analyzer-rules --per-file | tr '\n' ' ')on those files only" >&2
+  fi
+fi
+per_file_rules=$(bin/ci/analyzer-rules --per-file)
+
 unit_rules=()
 unit_shards=()
 if [ "$list_units" -eq 1 ] && [ "${#only_rules[@]}" -gt 0 ]; then
@@ -181,13 +227,25 @@ if [ "$list_only" -eq 0 ]; then
   rm -rf "$scratch"
   mkdir -p "$scratch"
 fi
+# 回す組とファイル。--changed-since で変わったファイルの無くなった組は回さない (残りの組の添字は詰める)。
+kept_rules=()
+kept_shards=()
 unit_counts=()
 for i in "${!unit_rules[@]}"; do
-  list="$scratch/files-$i.txt"
+  only=""
+  if [ -n "$changed_list" ] && printf '%s\n' "$per_file_rules" | grep -qxF -- "${unit_rules[$i]}"; then
+    only="$changed_list"
+  fi
+  list="$scratch/files-${#kept_rules[@]}.txt"
   if [ "$list_only" -eq 1 ]; then list=$(mktemp); fi
-  shard_files "${unit_shards[$i]}" > "$list"
+  shard_files "${unit_shards[$i]}" "$only" > "$list"
   count=$(wc -l < "$list" | tr -d ' ')
   if [ "$count" -eq 0 ]; then
+    if [ -n "$only" ]; then
+      echo "lint-analyze: ${unit_rules[$i]} ${unit_shards[$i]}: no file changed since $changed_since; not analyzed" >&2
+      rm -f "$list"
+      continue
+    fi
     echo "lint-analyze: no Swift file in shard ${unit_shards[$i]}; refusing to report a vacuous pass" >&2
     exit 1
   fi
@@ -198,8 +256,33 @@ for i in "${!unit_rules[@]}"; do
     cat "$list"
     rm -f "$list"
   fi
+  kept_rules+=("${unit_rules[$i]}")
+  kept_shards+=("${unit_shards[$i]}")
   unit_counts+=("$count")
 done
+# 変わったファイルは、1 ファイルの規則ごとに全部どれかの組に入ったはず。入らなかったら (パスの書き方が find の出力と
+# 食い違う等) 見ないまま緑になるので断る。
+if [ -n "$changed_list" ]; then
+  changed_count=$(wc -l < "$changed_list" | tr -d ' ')
+  while IFS= read -r rule; do
+    [ -n "$rule" ] || continue
+    given=0
+    for i in ${kept_rules[@]+"${!kept_rules[@]}"}; do
+      if [ "${kept_rules[$i]}" = "$rule" ]; then given=$((given + unit_counts[i])); fi
+    done
+    if [ "$given" -ne "$changed_count" ]; then
+      echo "lint-analyze: $changed_count Swift file(s) changed since $changed_since, but $given went to $rule; refusing to report a vacuous pass" >&2
+      exit 1
+    fi
+  done <<< "$per_file_rules"
+fi
+if [ "${#kept_rules[@]}" -eq 0 ]; then
+  # 全部の規則が 1 ファイルの中だけで判定する規則で、どれも変わっていないときだけ来る (ほかの規則の組は空なら上で断る)。
+  echo "lint-analyze: no file changed since $changed_since; nothing to analyze"
+  exit 0
+fi
+unit_rules=("${kept_rules[@]}")
+unit_shards=("${kept_shards[@]}")
 if [ "$list_only" -eq 1 ]; then
   exit 0
 fi

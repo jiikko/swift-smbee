@@ -2569,11 +2569,16 @@ extension SMBeeTestHelpers {
         treeId: UInt32 = 0x3344,
         credential: SMBCredential = SMBCredential(username: "user", password: "pass"),
         maxTransactSize: UInt32 = 1_048_576,
+        maxReadSize: UInt32 = 1_048_576,
         maxWriteSize: UInt32 = 1_048_576
     ) throws -> [[UInt8]] {
         var responses = [
             try SMBTestWire.negotiateResponse(
-                messageId: 0, dialect: SMBNegotiateConstants.dialect302, maxTransactSize: maxTransactSize, maxWriteSize: maxWriteSize
+                messageId: 0,
+                dialect: SMBNegotiateConstants.dialect302,
+                maxTransactSize: maxTransactSize,
+                maxReadSize: maxReadSize,
+                maxWriteSize: maxWriteSize
             ),
             try SMBTestWire.sessionSetupChallengeResponse(messageId: 1, sessionId: 0x1122_3344_5566_7788),
             try SMBTestWire.sessionSetupSuccessResponse(messageId: 2),

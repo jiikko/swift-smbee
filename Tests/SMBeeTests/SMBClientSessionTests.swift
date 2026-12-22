@@ -153,6 +153,29 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         ])
     }
 
+    func testClientSessionAsksForNoMoreThanTheNegotiatedMaxReadSizePerRead() async throws {
+        let content = (0..<65_537).map { UInt8(truncatingIfNeeded: $0 &* 7) }
+        let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(
+            authenticatedTreeResponses(credential: .anonymous, maxReadSize: 65_536) + [
+                // Credits for one READ of the whole file, so that only the negotiated size can split it.
+                try smb2CreateResponse(fileId: hexBytes("00112233445566778899aabbccddeeff"), messageId: 4, treeId: 0x3344, credits: 3),
+                try smb2ReadResponse(Array(content.prefix(65_536)), messageId: 5, treeId: 0x3344),
+                try smb2ReadResponse(Array(content.suffix(1)), messageId: 6, treeId: 0x3344),
+                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344)
+            ]
+        ), credential: .anonymous)
+        let clientSession = try await SMBClient.connect(
+            host: "server", share: "share", credential: .anonymous, makeTransport: { transport }
+        )
+
+        let data = try await clientSession.readPrefix(path: "file.bin", maxLength: 65_537)
+
+        XCTAssertEqual(data, content)
+        let reads = try unframed(transport.outbound).filter { try SMB2Header.decode($0).command == SMB2Commands.read }
+        XCTAssertEqual(reads.map { readUInt32LE($0, at: 68) }, [65_536, 1])
+        XCTAssertEqual(reads.map { readUInt64LE($0, at: 72) }, [0, 65_536])
+    }
+
     func testClientSessionReadPrefixStopsAfterShortSuccessWhenMaxLengthExceedsFile() async throws {
         let fileId = hexBytes("00112233445566778899aabbccddeeff")
         let inbound = try framed([

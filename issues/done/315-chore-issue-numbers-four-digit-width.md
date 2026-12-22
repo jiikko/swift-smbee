@@ -40,3 +40,6 @@ dotfiles の道具を repo ごとの桁の指定に従わせる (共通の決ま
 - [x] CI: 先端 d38cafe (この issue の 2 commit を含み、Sources は 03f8162 と同じ) で `bin/ci/verify-agent-push` rc=0。
   Test https://github.com/jiikko/swift-smbee/actions/runs/50956097152 (3 回目の試行で success。1・2 回目と eb88ab8 の run の build-test は
   macOS arm64 の runner の不足 "The job was not acquired by Runner of type hosted" で取り消し) / E2E 50956097320 / Performance 50956097135 (gate PASS、全指標が雑音の範囲) / Issues 50956158780
+- [x] 2026-12-22 追記: 上で「直さない」とした自己テストは、ユーザーの依頼で足した — commit「test(issues): issue の番号と命名の検査に fixture の自己テストを足す (issue 315)」と
+  「test(issues): 自己テストに期限・日付・リンク・件数の場面を足し、CI でも ja_JP で回す (issue 315)」。`bin/ci/test-issue-conventions-fixtures` (18 場面) を
+  Issues の workflow で回す。検査の 5 項目と 2 つの canary を外す変異、数値化を外す変異、番号を `[[:digit:]]` で受ける変異が、どれも狙った場面で赤 (opus の反証レビュー 1 周の指摘を反映)

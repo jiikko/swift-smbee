@@ -47,7 +47,9 @@
 - [x] 検証: `check-e2e-class-runners`・`test-check-e2e-class-runners` (20 シナリオ)・`test-agent-verifiers`・`test-issue-conventions-fixtures`・`check-swift-version-pins`・`test-performance-scripts` (31 シナリオ)・`select-xcode-for-swift-version` (変える必要の無い経路) が rc 0
 - [x] 実装をわざと元に戻して確かめた: `is_e2e_file` を元の `grep -vqE` に戻すと `long-file` が `rc=0, want 1` で落ち、`LongE2ETests` が検査から消える (「1 E2E classes in 1 files」)
 - [x] 反証レビュー (opus): 置き換えの前後で、SIGPIPE 以外の場合 (当たる・当たらない・空・読み手の rc 2・`if` / `!`・`set -e`) の判定は同じ。見落としの箇所は無し。採った指摘 2 件: `! … | grep -Fq` の行の誤り方を逆に書いていた (false red が正しい。macOS で再現)、`cmp` の扱いを書いていなかった。`long-file` は約 320KB で Linux のパイプのバッファ (64KB) を大きく超える (Linux では未実行。推論)
-- [ ] push の後の CI (verify-agent-push)
+- [x] push の後の CI: `6243113` (`f9281e4` を含む) で `bin/ci/verify-agent-push` が rc 0 (2026-12-22)。Test は run 51031053452 の attempt 3。
+  attempt 1・2 は GitHub の macOS runner の不足で `build-test` などが始まらずに取り消され、その job だけを回し直した。
+  `f9281e4` 単独の Test は最後まで回していない
 - 未検証: `container-samba.sh` と `smoke-real-server.sh` は実行していない (この Mac では smoke を回せない。置き換えた式が同じ判定を返すことは上の表で測った)
 
 ## 再発防止 (2026-12-22 実装。ユーザーの依頼)

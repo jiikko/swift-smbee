@@ -28,3 +28,6 @@ jobs:
       - name: Check issue conventions
         timeout-minutes: 5
         run: bin/ci/test-issue-conventions
+      - name: Check the issue convention check against fixtures
+        timeout-minutes: 5
+        run: bin/ci/test-issue-conventions-fixtures

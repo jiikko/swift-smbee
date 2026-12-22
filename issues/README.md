@@ -60,6 +60,8 @@ git fetch origin
 
 **検査しないもの**: 本文の正しさ・重要度・カテゴリ語彙の妥当性。これらは人とレビューの責務。
 
+番号と命名の検査を変えたら `bin/ci/test-issue-conventions-fixtures`（同じ job で実行）を回し、検査が落とすべき名前の場面を足す。
+
 ### 衝突してしまったときの寄せ方
 
 **参照の少ない側を空き番号へ寄せる**。tracked 参照（`git grep`）と commit message 参照

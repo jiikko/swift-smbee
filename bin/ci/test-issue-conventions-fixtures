@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Regression tests for bin/ci/test-issue-conventions (issue 315). Each scenario copies the check into a
+# synthetic repo (60 numbered issues linking to each other, so the check's own canaries pass), adds the
+# scenario's files, runs the check and checks the rc and a stderr fragment.
+set -euo pipefail
+unset CDPATH
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CHECK="${SCRIPT_DIR}/test-issue-conventions"
+
+temporary="$(mktemp -d)"
+trap 'rm -rf "${temporary}"' EXIT
+scenarios=0
+
+# expect <name> <rc> <stderr fragment or empty> [<file to add under issues/>...]
+expect() {
+  local name="$1" want_rc="$2" fragment="$3" rc=0 i
+  shift 3
+  local root="${temporary}/${name}"
+  scenarios=$((scenarios + 1))
+  mkdir -p "${root}/bin/ci" "${root}/issues/done"
+  cp "${CHECK}" "${root}/bin/ci/test-issue-conventions"
+  : >"${root}/issues/README.md"
+  for i in $(seq 1 60); do
+    printf '# %03d\n\n[next](%03d-chore-x.md)\n' "${i}" "$((i % 60 + 1))" >"${root}/issues/$(printf '%03d' "${i}")-chore-x.md"
+  done
+  for f in "$@"; do
+    printf '# x\n' >"${root}/issues/${f}"
+  done
+  # 開発機の locale (ja_JP) でも、番号に全角数字を受けないかを見る。検査はこのテストを起こした bash で回す
+  # (macOS の /bin/bash 3.2 で起こせば 3.2 の挙動を見る。素の bash は PATH の別の bash を拾う)
+  LANG=ja_JP.UTF-8 "${BASH}" "${root}/bin/ci/test-issue-conventions" >"${root}/out" 2>"${root}/err" || rc=$?
+  if [[ "${rc}" != "${want_rc}" ]]; then
+    echo "FAILED ${name}: rc=${rc}, want ${want_rc}" >&2
+    cat "${root}/out" "${root}/err" >&2
+    exit 1
+  fi
+  if [[ -n "${fragment}" ]] && ! grep -Fq -- "${fragment}" "${root}/err"; then
+    echo "FAILED ${name}: stderr lacks ${fragment}" >&2
+    cat "${root}/err" >&2
+    exit 1
+  fi
+}
+
+expect baseline 0 ""
+expect four-digit-number 0 "" 0061-chore-new.md
+expect done-four-digit-number 0 "" done/1000-bug-old.md
+expect padded-and-unpadded-are-one-number 1 "番号 7 が重複している" 0007-chore-dup.md
+expect duplicate-across-done 1 "番号 1000 が重複している" 1000-bug-a.md done/1000-chore-b.md
+expect two-digits 1 "命名が規約外: issues/61-chore-a.md" 61-chore-a.md
+expect fullwidth-digits 1 "命名が規約外: issues/０６１-chore-a.md" ０６１-chore-a.md
+expect no-category 1 "命名が規約外: issues/0061-x.md" 0061-x.md
+expect category-starts-with-digit 1 "命名が規約外: issues/0061-9x-y.md" 0061-9x-y.md
+expect date-prefixed-record 1 "命名が規約外: issues/2026-02-20-x.md" 2026-02-20-x.md
+# 19 桁以上は 10# の算術が 64 bit で折り返し、別の番号 (ここでは 310) との重複に化ける
+expect number-too-long 1 "命名が規約外: issues/18446744073709551926-bug-x.md" 18446744073709551926-bug-x.md
+# 番号とパスを 1 行に書く形は、名前の改行で行が割れて偽の重複を出した
+expect newline-in-names 0 "" "0061-bug-a
+x.md" "0062-bug-b
+x.md"
+
+echo "test-issue-conventions fixtures: ${scenarios} scenarios passed"

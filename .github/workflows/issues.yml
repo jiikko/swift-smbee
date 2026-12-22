@@ -28,6 +28,10 @@ jobs:
       - name: Check issue conventions
         timeout-minutes: 5
         run: bin/ci/test-issue-conventions
+      # The fixtures run the check under ja_JP.UTF-8, where [[:digit:]] would also take full-width digits; the image has no ja_JP.
+      - name: Generate the ja_JP.UTF-8 locale
+        timeout-minutes: 5
+        run: sudo locale-gen ja_JP.UTF-8
       - name: Check the issue convention check against fixtures
         timeout-minutes: 5
         run: bin/ci/test-issue-conventions-fixtures

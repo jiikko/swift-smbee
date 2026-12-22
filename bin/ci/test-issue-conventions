@@ -67,8 +67,8 @@ named=0
 while IFS= read -r -d '' f; do
   base="${f##*/}"
   is_grandfathered "$f" && continue
-  # 番号は 3 桁以上 (既存は 3 桁、dotfiles の採番の道具が出す新しい番号は最低 4 桁。issue 315)。
-  # 種別は英字で始める: dotfiles の採番 (scripts/lib/issue_numbers.sh の issue_max_number) が数える形と揃え、
+  # 番号は 3〜18 桁 (既存は 3 桁、dotfiles の採番の道具が出す新しい番号は最低 4 桁。issue 315)。
+  # カテゴリは英字で始める: dotfiles の採番 (scripts/lib/issue_numbers.sh の issue_max_number) が数える形と揃え、
   # 採番の道具に見えない番号 (日付で始まる名前など) を作らせない。18 桁までにするのは 10# の算術が 64 bit で折り返すため。
   if issue_number "${base}" > /dev/null; then
     named=$((named + 1))

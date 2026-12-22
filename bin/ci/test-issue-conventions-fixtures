@@ -8,11 +8,17 @@ unset CDPATH
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CHECK="${SCRIPT_DIR}/test-issue-conventions"
 
+# ja_JP が無いと LANG は黙って C に落ち、fullwidth-digits の場面が locale の退行を見ない (CI の runner は workflow で作る)
+locales="$(locale -a)"   # grep -q へ直に流すと、早く閉じた pipe の SIGPIPE を pipefail が失敗と数える
+grep -Eiq '^ja_JP\.utf-?8$' <<<"${locales}" || { echo "FAILED: the ja_JP.UTF-8 locale is not installed (locale -a)" >&2; exit 1; }
+
 temporary="$(mktemp -d)"
 trap 'rm -rf "${temporary}"' EXIT
 scenarios=0
 
-# expect <name> <rc> <stderr fragment or empty> [<file to add under issues/>...]
+# expect <name> <rc> <fragment of stdout or stderr, or empty> [<file to add under issues/>...]
+# A file given as NAME=BODY gets BODY instead of a heading. The tree starts with FIXTURE_ISSUES (default 60) issues; the first
+# FIXTURE_LINKS (default all) of them link to each other in a ring. issues/README.md is counted as a file too.
 expect() {
   local name="$1" want_rc="$2" fragment="$3" rc=0 i
   shift 3
@@ -21,30 +27,39 @@ expect() {
   mkdir -p "${root}/bin/ci" "${root}/issues/done"
   cp "${CHECK}" "${root}/bin/ci/test-issue-conventions"
   : >"${root}/issues/README.md"
-  for i in $(seq 1 60); do
-    printf '# %03d\n\n[next](%03d-chore-x.md)\n' "${i}" "$((i % 60 + 1))" >"${root}/issues/$(printf '%03d' "${i}")-chore-x.md"
+  local count="${FIXTURE_ISSUES:-60}"
+  local links="${FIXTURE_LINKS:-${count}}"
+  for i in $(seq 1 "${count}"); do
+    if [ "${i}" -le "${links}" ]; then
+      printf '# %03d\n\n[next](%03d-chore-x.md)\n' "${i}" "$((i % links + 1))"
+    else
+      printf '# %03d\n' "${i}"
+    fi >"${root}/issues/$(printf '%03d' "${i}")-chore-x.md"
   done
   for f in "$@"; do
-    printf '# x\n' >"${root}/issues/${f}"
+    case "${f}" in
+      *=*) printf '%s\n' "${f#*=}" >"${root}/issues/${f%%=*}" ;;
+      *) printf '# x\n' >"${root}/issues/${f}" ;;
+    esac
   done
-  # 開発機の locale (ja_JP) でも、番号に全角数字を受けないかを見る。検査はこのテストを起こした bash で回す
-  # (macOS の /bin/bash 3.2 で起こせば 3.2 の挙動を見る。素の bash は PATH の別の bash を拾う)
+  # 開発機の locale (ja_JP) で、番号に全角数字を受けないかを見る ([[:digit:]] は ja_JP で全角数字も受ける)。
+  # 検査はこのテストを起こした bash で回す (macOS の /bin/bash 3.2 で起こせば 3.2 の挙動を見る。素の bash は PATH の別の bash を拾う)
   LANG=ja_JP.UTF-8 "${BASH}" "${root}/bin/ci/test-issue-conventions" >"${root}/out" 2>"${root}/err" || rc=$?
   if [[ "${rc}" != "${want_rc}" ]]; then
     echo "FAILED ${name}: rc=${rc}, want ${want_rc}" >&2
     cat "${root}/out" "${root}/err" >&2
     exit 1
   fi
-  if [[ -n "${fragment}" ]] && ! grep -Fq -- "${fragment}" "${root}/err"; then
-    echo "FAILED ${name}: stderr lacks ${fragment}" >&2
-    cat "${root}/err" >&2
+  if [[ -n "${fragment}" ]] && ! cat "${root}/out" "${root}/err" | grep -Fq -- "${fragment}"; then
+    echo "FAILED ${name}: output lacks ${fragment}" >&2
+    cat "${root}/out" "${root}/err" >&2
     exit 1
   fi
 }
 
-expect baseline 0 ""
-expect four-digit-number 0 "" 0061-chore-new.md
-expect done-four-digit-number 0 "" done/1000-bug-old.md
+expect baseline 0 "命名 OK: 60 件"
+expect four-digit-number 0 "命名 OK: 61 件" 0061-chore-new.md
+expect done-four-digit-number 0 "命名 OK: 61 件" done/1000-bug-old.md
 expect padded-and-unpadded-are-one-number 1 "番号 7 が重複している" 0007-chore-dup.md
 expect duplicate-across-done 1 "番号 1000 が重複している" 1000-bug-a.md done/1000-chore-b.md
 expect two-digits 1 "命名が規約外: issues/61-chore-a.md" 61-chore-a.md
@@ -52,11 +67,17 @@ expect fullwidth-digits 1 "命名が規約外: issues/０６１-chore-a.md" ０�
 expect no-category 1 "命名が規約外: issues/0061-x.md" 0061-x.md
 expect category-starts-with-digit 1 "命名が規約外: issues/0061-9x-y.md" 0061-9x-y.md
 expect date-prefixed-record 1 "命名が規約外: issues/2026-02-20-x.md" 2026-02-20-x.md
-# 19 桁以上は 10# の算術が 64 bit で折り返し、別の番号 (ここでは 310) との重複に化ける
+# 19 桁以上は 10# の算術が 64 bit で折り返し、既にある別の番号との重複に化けうる
 expect number-too-long 1 "命名が規約外: issues/18446744073709551926-bug-x.md" 18446744073709551926-bug-x.md
 # 番号とパスを 1 行に書く形は、名前の改行で行が割れて偽の重複を出した
-expect newline-in-names 0 "" "0061-bug-a
+expect newline-in-names 0 "命名 OK: 62 件" "0061-bug-a
 x.md" "0062-bug-b
 x.md"
+expect human-without-due-date 1 "human issue に '期限: YYYY-MM-DD' が無い" 0061-human-check-x.md
+expect human-with-due-date 0 "human issue: 1 件" "0061-human-check-x.md=期限: 2026-12-31"
+expect retro-without-date 1 "retro のファイル名に -YYYY-MM-DD が無い" 0061-retro-x.md
+expect broken-relative-link 1 "相対リンクが解決しない: issues/0061-chore-x.md -> 0999-chore-gone.md" "0061-chore-x.md=[gone](0999-chore-gone.md)"
+FIXTURE_ISSUES=48 expect too-few-files 1 "収集したファイルが 49 件しかない"
+FIXTURE_LINKS=19 expect too-few-links 1 "抽出した相対リンクが 19 件しかない"
 
 echo "test-issue-conventions fixtures: ${scenarios} scenarios passed"

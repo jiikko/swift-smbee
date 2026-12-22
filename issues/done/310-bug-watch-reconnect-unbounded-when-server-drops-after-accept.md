@@ -76,3 +76,10 @@ NOTIFY_ENUM_DIR を返してから落ちるサーバも同じ経路に入る。#
       「受理済みなら読まない」に変えると、挙動は正しいままテストが赤になる。
   - テストを 3 本足したことで、Linux の `swift test --skip` がテスト名の引数の上限を超えた。0316 で直した。
 
+- 2026-12-22: push 後の CI (b3e8363 と、それを含む 49cbe0a) で確かめた。
+  - b3e8363 (`bin/ci/verify-agent-push`) の結果:
+    - 緑: E2E (run 50985695698)、Performance (run 50985695505。回帰の gate を通過)、Issues。
+    - Test (run 50985695833) は Linux・macOS-15・tsan の job が緑。
+    - build-test は 2 回 cancelled (macOS の runner を取れなかったのと、後続の push の concurrency)。
+    - analyzer-rules は 278 の commit 866202c から入った赤で、この変更と無関係 (278 の側で c00bd61 で直った)。
+  - 49cbe0a の Test (run 50992696161) では build-test が緑。macOS の unit は 1445 本で failure 0、`SMBWatchReconnectBackoffTests` の 17 本が passed (job の log で数えた)。

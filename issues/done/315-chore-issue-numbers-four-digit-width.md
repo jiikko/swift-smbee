@@ -37,3 +37,6 @@ dotfiles の道具を repo ごとの桁の指定に従わせる (共通の決ま
   - 受けた: 新しい 3 桁の番号 (`316-…`) も検査は通す (既にあるファイルと見分けられない。採番の道具が 4 桁で出すことで守る)。
     空の種別 (`001--x.md`) は今回から落ちる (今あるファイルには無い)
 - [x] 本 issue 自体は 3 桁の名前で起票した (骨組みの push の時点では、検査がまだ 4 桁を落とすため)
+- [x] CI: 先端 d38cafe (この issue の 2 commit を含み、Sources は 03f8162 と同じ) で `bin/ci/verify-agent-push` rc=0。
+  Test https://github.com/jiikko/swift-smbee/actions/runs/50956097152 (3 回目の試行で success。1・2 回目と eb88ab8 の run の build-test は
+  macOS arm64 の runner の不足 "The job was not acquired by Runner of type hosted" で取り消し) / E2E 50956097320 / Performance 50956097135 (gate PASS、全指標が雑音の範囲) / Issues 50956158780

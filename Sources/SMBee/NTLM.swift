@@ -1,8 +1,8 @@
 import Foundation
 
 // The kind of credential (anonymous, NT hash, password) is `isAnonymous` and `ntHash` read in that order at each use
-// (`NTLM.makeType3`, `ntowfv2(credential:)`, SMBClient's init / connect / validateNegotiateAfterTreeConnect /
-// negotiatedSecurity, `SMBDfsReferralCache.Key`). A new kind would fall into "otherwise password" in each. An internal `Kind`
+// (`NTLM.makeType3`, `ntowfv2(credential:)`, `SMBSession.connect`, `SMBDfsReferralCache.Key`).
+// A new kind would fall into "otherwise password" in each. An internal `Kind`
 // is left for the replacement credential type of issue 063 (step 2), which changes connect and SESSION_SETUP anyway (issue 147).
 /// The account an SMB session logs on with (NTLMv2), or ``anonymous``.
 public struct SMBCredential: Sendable {

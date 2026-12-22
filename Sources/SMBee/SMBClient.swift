@@ -421,18 +421,15 @@ actor SMBSession {
     // The source credential is needed only while SESSION_SETUP is being built. Derived session
     // keys are sufficient afterwards; reconnect obtains a fresh value from its provider.
     private var authenticationCredential: SMBCredential?
-    private var credentialWasAnonymous = false
     private let securityPolicy: SMBSecurityPolicy
     private let transport: SMBTransport
     private var messageId: UInt64 = 0
     private var sessionId: UInt64 = 0
     private var security = SMBSessionSecurityContext()
-    private var sessionFlags: UInt16 = 0
-    private var negotiateRequestSnapshot: SMBNegotiateRequestSnapshot?
-    private var negotiateResponseResult: SMBProbeResult?
-    private var maxReadSize: UInt32 { negotiateResponseResult?.maxReadSize ?? UInt32.max }
-    private var maxWriteSize: UInt32 { negotiateResponseResult?.maxWriteSize ?? UInt32.max }
-    private var maxTransactSize: UInt32 { negotiateResponseResult?.maxTransactSize ?? UInt32.max }
+    private var negotiated: SMBNegotiatedSession?
+    private var maxReadSize: UInt32 { negotiated?.answer.maxReadSize ?? UInt32.max }
+    private var maxWriteSize: UInt32 { negotiated?.answer.maxWriteSize ?? UInt32.max }
+    private var maxTransactSize: UInt32 { negotiated?.answer.maxTransactSize ?? UInt32.max }
     private let creditWindow: SMB2CreditWindow
     // Only the first CHANGE_NOTIFY on each recovered watch awaits acceptance. The identity includes the session and generation.
     private var watchAwaitingAcceptance: [SMBRequestIdentity: SMBWatchSubscriptionAcceptance] = [:]
@@ -585,7 +582,6 @@ actor SMBSession {
         self.port = port
         self.diagnosticSessionId = diagnosticSessionId
         self.authenticationCredential = credential
-        self.credentialWasAnonymous = credential.isAnonymous
         self.securityPolicy = securityPolicy
         self.transport = transport
         security = SMBSessionSecurityContext(
@@ -682,7 +678,6 @@ actor SMBSession {
                 SMBDialect(wireValue: $0).map { $0 >= securityPolicy.minimumDialect } ?? false
             }
         )
-        negotiateRequestSnapshot = requestSnapshot
         let negotiate = try SMBNegotiateCodec.encodeRequest(
             snapshot: requestSnapshot,
             messageId: nextMessageId(),
@@ -706,7 +701,6 @@ actor SMBSession {
                 "the server supports no dialect at or above the required minimum \(securityPolicy.minimumDialect.displayName)"
             )
         }
-        negotiateResponseResult = result
         security.signingRequired = result.signingRequired
         guard SMBNegotiateCodec.supportsAuthenticatedConnection(dialect: result.dialect) else {
             throw SMBError.protocolError(SMBNegotiateCodec.authenticatedUnsupportedMessage)
@@ -776,7 +770,7 @@ actor SMBSession {
         let authHeader = try SMB2Header.decode(authResponse)
         try SMBErrorMapper.throwIfFailure(status: authHeader.status, operation: "SESSION_SETUP")
         sessionId = authHeader.sessionId
-        sessionFlags = try SMB2SessionSetup.decodeSessionFlags(authResponse)
+        let sessionFlags = try SMB2SessionSetup.decodeSessionFlags(authResponse)
         let outcome = SMBSessionSetupOutcome(credentialIsAnonymous: credential.isAnonymous, sessionFlags: sessionFlags)
         // Swift cannot guarantee zeroization of copied String/Array backing storage. Releasing the
         // session's owning reference as soon as authentication is over still bounds the plaintext credential
@@ -812,6 +806,13 @@ actor SMBSession {
             try security.prepareSigningContext()
             try verifyFinalSessionSetupResponse(authResponse, header: authHeader, dialect: result.dialect)
         }
+        negotiated = SMBNegotiatedSession(
+            offer: requestSnapshot,
+            answer: result,
+            sessionFlags: sessionFlags,
+            credentialIsAnonymous: credential.isAnonymous,
+            policy: securityPolicy
+        )
         postAuthActive = true
     }
 
@@ -821,24 +822,12 @@ actor SMBSession {
 
     /// nil until SESSION_SETUP has completed, and again once the transport has closed.
     func negotiatedSecurity() -> SMBNegotiatedSecurity? {
-        guard postAuthActive,
-              !readerLifecycle.isTerminal,
-              let result = negotiateResponseResult,
-              let dialect = SMBDialect(wireValue: result.dialect) else {
-            return nil
-        }
-        return SMBNegotiatedSecurity(
-            dialect: dialect,
-            signing: security.hasSigningKey ? security.signingAlgorithm : nil,
-            encryption: security.hasEncryptionKey ? security.encryptionAlgorithm : nil,
-            isGuest: (sessionFlags & SMB2SessionSetup.sessionFlagIsGuest) != 0,
-            isNull: (sessionFlags & SMB2SessionSetup.sessionFlagIsNull) != 0,
-            isAnonymous: credentialWasAnonymous
-        )
+        guard postAuthActive, !readerLifecycle.isTerminal else { return nil }
+        return negotiated?.security(with: security)
     }
 
     func sessionFlagsForTesting() -> UInt16 {
-        sessionFlags
+        negotiated?.sessionFlags ?? 0
     }
 
     func hasSigningKeyForTesting() -> Bool {
@@ -874,10 +863,14 @@ actor SMBSession {
         encryptionKey: [UInt8]? = nil,
         decryptionKey: [UInt8]? = nil
     ) {
-        negotiateRequestSnapshot = snapshot
-        negotiateResponseResult = serverResult
+        negotiated = SMBNegotiatedSession(
+            offer: snapshot,
+            answer: serverResult,
+            sessionFlags: sessionFlags,
+            credentialIsAnonymous: authenticationCredential?.isAnonymous ?? false,
+            policy: securityPolicy
+        )
         self.sessionId = sessionId
-        self.sessionFlags = sessionFlags
         security.setEncryptionKeysForTesting(encryption: encryptionKey, decryption: decryptionKey)
     }
 
@@ -945,17 +938,8 @@ actor SMBSession {
     }
 
     private func validateNegotiateAfterTreeConnect(treeId: UInt32, shareEncryptionRequired: Bool) async throws {
-        // SMBee policy exception: anonymous credentials skip this check and receive no downgrade detection.
-        guard let negotiated = negotiateResponseResult,
-              negotiated.dialect == SMBNegotiateConstants.dialect300 || negotiated.dialect == SMBNegotiateConstants.dialect302,
-              !credentialWasAnonymous
-        else {
-            return
-        }
+        guard let negotiated, negotiated.requiresNegotiateValidation else { return }
         do {
-            guard let requestSnapshot = negotiateRequestSnapshot else {
-                throw SMBCodecError.invalidValue("missing NEGOTIATE request snapshot")
-            }
             guard security.hasSigningKey else {
                 throw SMBCodecError.invalidValue("VALIDATE_NEGOTIATE_INFO requires a signing key")
             }
@@ -963,20 +947,12 @@ actor SMBSession {
                 messageId: nextMessageId(),
                 sessionId: sessionId,
                 treeId: treeId,
-                snapshot: requestSnapshot
+                snapshot: negotiated.offer
             )
             debugDump("FSCTL_VALIDATE_NEGOTIATE_INFO request", request)
-            let encrypt = securityPolicy.requireEncryption || shareEncryptionRequired ||
-                (sessionFlags & SMB2SessionSetup.sessionFlagEncryptData) != 0
+            let encrypt = negotiated.sealsNegotiateValidation(shareEncryptionRequired: shareEncryptionRequired)
             let frame = try await validateNegotiateWireTransaction(packet: request, encrypt: encrypt)
-            let response = try SMB2ValidateNegotiateInfo.decodeResponse(frame.bytes)
-            guard response.capabilities == negotiated.capabilities,
-                  response.serverGuid == negotiated.serverGuid,
-                  response.securityMode == negotiated.rawSecurityMode,
-                  response.dialect == negotiated.dialect
-            else {
-                throw SMBCodecError.invalidValue("VALIDATE_NEGOTIATE_INFO response does not match NEGOTIATE")
-            }
+            try negotiated.checkNegotiateValidation(SMB2ValidateNegotiateInfo.decodeResponse(frame.bytes))
             validateNegotiateSuccessCountForTestingStorage += 1
         } catch {
             // Fail closed because a 3.0.x tree is not usable until the negotiated parameters are authenticated.
@@ -2624,7 +2600,7 @@ actor SMBSession {
 
     func installPerformanceSigningStateForTesting(key: [UInt8]) throws {
         guard postAuthActive,
-              negotiateResponseResult?.dialect == SMBNegotiateConstants.dialect302,
+              negotiated?.answer.dialect == SMBNegotiateConstants.dialect302,
               key.count == 16 else {
             throw SMBCodecError.invalidValue("performance signing override requires an authenticated SMB 3.0.2 session and a 16-byte key")
         }
@@ -2639,7 +2615,7 @@ actor SMBSession {
         case .aesCMAC: algorithm = "AES-CMAC"
         case .aesGMAC: algorithm = "AES-GMAC"
         }
-        return (negotiateResponseResult?.dialect, algorithm, security.signingKeyForTesting)
+        return (negotiated?.answer.dialect, algorithm, security.signingKeyForTesting)
     }
 
     func parkPendingForTesting(

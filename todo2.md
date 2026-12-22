@@ -30,7 +30,7 @@
 | 優先度 | 項目 | 現在の残作業 |
 |---|---|---|
 | P0 | compatibility matrix | Windows SMB Server、NAS、macOS SMBXのrepresentative smokeを記録する。 |
-| P1 | offload copychunk | offload-capable serverで実経路を確認する。 |
+| P1 | offload copychunk | Samba 4.19 では E2E で確認済み (issue 320)。macOS SMBX / Windows / NAS で実経路を確認する。 |
 | P1 | prefix read の往復削減 続き（issue 067 B/C/D） | B: CREATE+READ+CLOSE の compound（3→1 往復の本命）、C: READ パイプライン、D: 同時 open handle 上限。実測レイテンシと consumer 実害を見てから着手判断。 |
 | P1 | Kerberos / GSS | 0.1では非対応。将来実装する場合はauth backend、SPNEGO、session key、実サーバ検証が必要。 |
 | P1 | durable / persistent handle | 現在は非対応。実装する場合は切断・復旧state machineと実サーバE2Eが必要。 |
@@ -173,7 +173,7 @@ Windows SMB Server 対応: **pending**（実サーバ smoke 環境待ち）。�
 
 継続検証:
 
-- offload-capable server では copychunk 実経路を compatibility matrix に記録する。非対応サーバでの read/write fallback は unit と Samba E2E でカバー済み。
+- Samba 以外の server で copychunk 実経路を compatibility matrix に記録する。Samba の実経路は E2E、非対応サーバでの read/write fallback は unit だけでカバーしている (issue 320)。
 - throughput regression は command count / byte count / chunk countに加え、pushごとにcurrentと直前の
   successful masterを同一runner上で実行順AB/BAを交互に20ペア測定する。中央値とspreadに加えて、paired geometric
   effect、bootstrap 95% CI、sign-flip permutation testのHolm補正p値を照合する。read/write throughput

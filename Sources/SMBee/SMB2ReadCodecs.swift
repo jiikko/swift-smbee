@@ -1273,8 +1273,10 @@ enum SMB2CopyChunk {
     static let resumeKeyResponseMaxSize: UInt32 = 1024
     static let defaultMaxChunks: UInt32 = 256
     static let defaultMaxChunkSize: UInt32 = 1_048_576
-    static let defaultMaxTotalSize: UInt32 = 16_777_216
-    /// Limit responses in a row without a successful COPYCHUNK before the copy fails: one is the expected first contact with
+    /// The server answers only when it has copied all of it, and a request timeout or a cancellation waits that long. A
+    /// server's own limit is usually 16 MiB (MS-SMB2 3.3.3).
+    static let defaultMaxTotalSize: UInt32 = 4_194_304
+    /// Limit responses in a row without a successful COPYCHUNK before READ and WRITE take over: one is the expected first contact with
     /// a server whose limits are below the defaults, the second covers a server that lowers them once more.
     static let limitRetriesWithoutProgress = 2
 

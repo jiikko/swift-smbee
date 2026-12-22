@@ -193,6 +193,12 @@ warning names the status so that the set of statuses that mean "not DFS" can be 
 that says the session is gone, the account is refused or the share name is unknown, and `STATUS_BUFFER_OVERFLOW` (more
 referrals than the 64 KiB asked for), is not read as "not DFS": the operation throws the referral's error.
 
+A copy reports `server_side_copy_refused` when a server that has a server-side copy refuses it or answers it in a way that
+does not let the copy go on. SMBee then copies the file again from the start with READ and WRITE, and the copy returns the
+result of that. A server that answers `STATUS_NOT_SUPPORTED` or `STATUS_INVALID_DEVICE_REQUEST` has no server-side copy, and
+SMBee does the same without the warning. The warning comes once per session, also when a recursive copy meets the refusal
+for every file. A full disk or quota, a lost session or a lost share is not retried: the copy throws it.
+
 A listing reports `entry_name_undecodable` when the server returns names that cannot be decoded as UTF-16: an unpaired
 surrogate (NTFS allows them) or an odd length. Such a name has no `String` that round-trips (an unpaired surrogate would
 read as U+FFFD, an odd length would lose its last byte), so a delete or rename by it could reach another entry. Those

@@ -38,6 +38,7 @@ enum SMB2Status {
     static let lockNotGranted: UInt32 = 0xc000_0055
     static let rangeNotLocked: UInt32 = 0xc000_007e
     static let logonFailure: UInt32 = 0xc000_006d
+    static let quotaExceeded: UInt32 = 0xc000_0044
     static let diskFull: UInt32 = 0xc000_007f
     static let fileIsADirectory: UInt32 = 0xc000_00ba
     static let notSupported: UInt32 = 0xc000_00bb
@@ -92,6 +93,7 @@ enum SMB2Status {
         lockNotGranted: "STATUS_LOCK_NOT_GRANTED",
         rangeNotLocked: "STATUS_RANGE_NOT_LOCKED",
         logonFailure: "STATUS_LOGON_FAILURE",
+        quotaExceeded: "STATUS_QUOTA_EXCEEDED",
         diskFull: "STATUS_DISK_FULL",
         fileIsADirectory: "STATUS_FILE_IS_A_DIRECTORY",
         notSupported: "STATUS_NOT_SUPPORTED",

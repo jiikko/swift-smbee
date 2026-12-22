@@ -1457,6 +1457,13 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         }
         let heldByTheCancelSend = await session.pendingFinalSeenForTesting(messageId: firstMessageId)
         XCTAssertTrue(heldByTheCancelSend, "the request is still pending although its final arrived")
+        // A reader still in a receive here is cancelled when the CANCEL has been sent, and the transport closes.
+        try await awaitWithTimeout("the reader stops: no response is awaited") {
+            while await session.receiveLoopRunningForTesting() {
+                try Task.checkCancellation()
+                await Task.yield()
+            }
+        }
         transport.releaseBlockedSend()
         try await awaitWithTimeout("CANCEL is on the wire") {
             try await transport.waitForOutboundFrameCount(
@@ -1499,6 +1506,28 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
             XCTAssertTrue(message.contains("SMB2_FLAGS_SERVER_TO_REDIR"), message)
         }
         await session.closeTransportAndWait(cause: "test_reflected_request")
+    }
+
+    /// The answer to no request is discarded (MS-SMB2 3.2.5.1.2) before its flags are looked at.
+    func testASignedMessageForNoRequestIsIgnoredWithoutTheResponseFlag() async throws {
+        let transport = ControlledReceiveTransport()
+        let session = SMBSession(
+            host: "server", port: 445, credential: SMBCredential(username: "user", password: "pass"),
+            transport: transport, signingKey: testSessionSigningKey
+        )
+        let echo = Task { try await session.echo() }
+        try await awaitWithTimeout("ECHO full-send") {
+            await session.waitForRequestSentCountForTesting(atLeast: 1)
+        }
+        let request = try XCTUnwrap(try unframed(transport.outbound).first)
+        let messageId = try SMB2Header.decode(request).messageId
+        let unknown = try signedTestPacket(
+            smb2EchoResponse(messageId: messageId + 100), algorithm: .aesCMAC, key: testSessionSigningKey, sender: .client
+        )
+        XCTAssertEqual(try SMB2Header.decode(unknown).flags & SMB2Flags.serverToRedir, 0)
+        transport.enqueueInbound(try framed([unknown, serverSignedTestMessage(smb2EchoResponse(messageId: messageId))]))
+        try await awaitWithTimeout("ECHO succeeds") { try await echo.value }
+        await session.closeTransportAndWait(cause: "test_unknown_message_id")
     }
 
     func testOrdinaryCancellationTombstonesCloseOnTheSixtyFifth() async throws {

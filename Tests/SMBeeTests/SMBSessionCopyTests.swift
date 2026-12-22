@@ -137,6 +137,9 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
     }
 
     private func assertCopyFallsBackAfterErrorFormatResponse(status: UInt32) async throws {
+        // Only a refusal by a server that has the server-side copy leads to a check of the size at the end.
+        let checksSize = status == SMB2Status.invalidParameter
+        let afterSize: UInt64 = checksSize ? 9 : 8
         let sourceFileId = hexBytes("00112233445566778899aabbccddeeff")
         let destinationFileId = hexBytes("ffeeddccbbaa99887766554433221100")
         let resumeKey = Array(0x30...0x47).map(UInt8.init)
@@ -148,10 +151,11 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             try smb2ReadResponse(Array("hel".utf8), messageId: 4, treeId: 0x3344),
             try smb2WriteResponse(count: 3, messageId: 5, treeId: 0x3344),
             try smb2ReadResponse(Array("lo".utf8), messageId: 6, treeId: 0x3344),
-            try smb2WriteResponse(count: 2, messageId: 7, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 8, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 9, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 10, treeId: 0x3344)
+            try smb2WriteResponse(count: 2, messageId: 7, treeId: 0x3344)
+        ] + (checksSize ? [try smb2QueryInfoResponse(size: 5, messageId: 8, treeId: 0x3344)] : []) + [
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: afterSize, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: afterSize + 1, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: afterSize + 2, treeId: 0x3344)
         ])
         let transport = InMemoryTransport(inbound: inbound)
         let session = SMBSession(
@@ -173,7 +177,8 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             SMB2Commands.read,
             SMB2Commands.write,
             SMB2Commands.read,
-            SMB2Commands.write,
+            SMB2Commands.write
+        ] + (checksSize ? [SMB2Commands.queryInfo] : []) + [
             SMB2Commands.flush,
             SMB2Commands.close,
             SMB2Commands.close
@@ -284,102 +289,198 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(readUInt32LE(requests[5], at: 168), 2)
     }
 
-    /// The server's limits size the array of chunks, so they only lower the client's own (issue 320). The second limit
-    /// response ends the copy: the capped request is the same as the one before it.
+    /// The server's limits size the array of chunks, so they only lower the client's own (issue 320). A full disk then ends
+    /// the copy, which READ and WRITE could not get past.
     func testSessionCopyFileCapsTheCopyChunkLimitsTheServerReturns() async throws {
-        let sourceFileId = hexBytes("00112233445566778899aabbccddeeff")
-        let destinationFileId = hexBytes("ffeeddccbbaa99887766554433221100")
-        let resumeKey = Array(0x30...0x47).map(UInt8.init)
-        var limits: [UInt8] = []
-        appendUInt32LE(.max, to: &limits)
-        appendUInt32LE(1, to: &limits)
-        appendUInt32LE(.max, to: &limits)
-        let transport = InMemoryTransport(inbound: try framed([
-            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344, size: 1_000),
-            try smb2CreateResponse(fileId: destinationFileId, messageId: 1, treeId: 0x3344),
-            try smb2IoctlResponse(output: resumeKey, status: SMB2Status.success, messageId: 2, treeId: 0x3344, fileId: sourceFileId, ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey),
-            try smb2IoctlResponse(output: limits, status: SMB2Status.invalidParameter, messageId: 3, treeId: 0x3344, fileId: destinationFileId, ctlCode: SMB2Ioctl.fsctlSrvCopychunkWrite),
-            try smb2IoctlResponse(output: limits, status: SMB2Status.invalidParameter, messageId: 4, treeId: 0x3344, fileId: destinationFileId, ctlCode: SMB2Ioctl.fsctlSrvCopychunkWrite),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 5, treeId: 0x3344),
-            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344)
-        ]), mode: .eofWhenDrained)
+        let cases: [(name: String, size: UInt64, limits: [UInt32], chunks: UInt32, length: UInt32)] = [
+            ("chunk count", 1_000, [.max, 1, .max], 256, 1),
+            ("chunk size", 5 * 1_048_576, [3, .max, .max], 3, 1_048_576),
+            ("total size", 5 * 1_048_576, [.max, 524_288, .max], 8, 524_288)
+        ]
+        for testCase in cases {
+            let copy = try await runCopy(size: testCase.size, copyChunkAnswers: [
+                .ioctl(testCase.limits, SMB2Status.invalidParameter), .error(SMB2Status.diskFull)
+            ])
+            XCTAssertEqual(copy.error as? SMBError, .diskFull(status: SMB2Status.diskFull, operation: "IOCTL"), testCase.name)
+            XCTAssertEqual(copy.copyChunks.count, 2, testCase.name)
+            let retried = try XCTUnwrap(copy.copyChunks.last)
+            XCTAssertEqual(readUInt32LE(retried, at: 144), testCase.chunks, "\(testCase.name): chunks in the retried request")
+            XCTAssertEqual(readUInt32LE(retried, at: 168), testCase.length, "\(testCase.name): length of a chunk")
+            XCTAssertTrue(copy.reads.isEmpty, testCase.name)
+            XCTAssertEqual(copy.warnings, [], testCase.name)
+        }
+    }
+
+    /// The server copies the first 4 of 10 bytes and then does not go on. READ and WRITE copy the file from its start, and the
+    /// caller is warned (issue 320). Limits that do not shrink the request, or that keep shrinking without a successful
+    /// COPYCHUNK, are not retried for ever (issue 178).
+    func testSessionCopyFileStartsAgainWithReadAndWriteWhenTheServerStopsCopying() async throws {
+        let refused = SMB2Status.invalidParameter
+        let cases: [(name: String, answers: [CopyChunkAnswer])] = [
+            ("resume key not found", [.error(SMB2Status.objectNameNotFound)]),
+            ("access denied", [.error(SMB2Status.accessDenied)]),
+            ("a status with no case of its own", [.error(0xC000_0001)]),
+            ("no limits", [.error(refused)]),
+            ("cut limits", [.ioctl([1, 4], refused)]),
+            ("limits of zero", [.ioctl([0, 0, 0], refused)]),
+            ("unchanged limits", [.ioctl([1, 4, 4], refused)]),
+            ("limits lowered on every response", [.ioctl([1, 3, 3], refused), .ioctl([1, 2, 2], refused), .ioctl([1, 1, 1], refused)]),
+            ("nothing written", [.ioctl([0, 0, 0], SMB2Status.success)]),
+            ("more written than asked", [.ioctl([1, 0, 5], SMB2Status.success)]),
+            ("cut success", [.ioctl([1, 0], SMB2Status.success)]),
+            ("not supported after a part was copied", [.error(SMB2Status.notSupported)])
+        ]
+        let content = Array("0123456789".utf8)
+        for testCase in cases {
+            let progress: [CopyChunkAnswer] = [.ioctl([1, 4, 4], refused), .ioctl([1, 0, 4], SMB2Status.success)]
+            let copy = try await runCopy(size: 10, copyChunkAnswers: progress + testCase.answers, fallbackContent: content)
+            XCTAssertNil(copy.error, testCase.name)
+            XCTAssertEqual(copy.copyChunks.count, progress.count + testCase.answers.count, testCase.name)
+            XCTAssertEqual(copy.reads.map { readUInt64LE($0, at: 72) }, [0], "\(testCase.name): READ from the start")
+            XCTAssertEqual(copy.writes.map { readUInt64LE($0, at: 72) }, [0], "\(testCase.name): WRITE from the start")
+            XCTAssertEqual(copy.writes.map { Array($0[112...]) }, [content], testCase.name)
+            XCTAssertEqual(copy.warnings, ["server_side_copy_refused"], testCase.name)
+            XCTAssertEqual(Set(copy.closedFileIds), [Self.sourceFileId, Self.destinationFileId], testCase.name)
+        }
+    }
+
+    /// The server says it wrote everything, but the destination has another size. READ and WRITE do not shorten a file, so a
+    /// destination that is still too long after them fails the copy.
+    func testSessionCopyFileChecksTheSizeOfTheDestination() async throws {
+        let content = Array("0123456789".utf8)
+        for (sizeAfterFallback, succeeds) in [(UInt64(10), true), (12, false)] {
+            let copy = try await runCopy(
+                size: 10, copyChunkAnswers: [.ioctl([1, 0, 10], SMB2Status.success), .destinationSize(12)],
+                fallbackContent: content, sizeAfterFallback: sizeAfterFallback
+            )
+            XCTAssertEqual(copy.error == nil, succeeds, "\(sizeAfterFallback): \(String(describing: copy.error))")
+            XCTAssertEqual(copy.writes.map { Array($0[112...]) }, [content])
+            // The script has no answer for the removal of the destination, so the failed copy also loses its connection.
+            XCTAssertEqual(copy.warnings.first, "server_side_copy_refused")
+        }
+    }
+
+    func testSessionWarnsOnceWhenTheServerRefusesTheCopyOfEveryFile() async throws {
+        let copy = try await runCopy(
+            size: 4, copyChunkAnswers: [.error(SMB2Status.accessDenied)], fallbackContent: Array("abcd".utf8), copies: 2
+        )
+        XCTAssertNil(copy.error)
+        XCTAssertEqual(copy.writes.count, 2)
+        XCTAssertEqual(copy.warnings, ["server_side_copy_refused"])
+    }
+
+    /// READ and WRITE cannot get past these, so the copy ends with the server's status.
+    func testSessionCopyFileDoesNotStartAgainWhenReadAndWriteWouldFailToo() async throws {
+        for status in [
+            SMB2Status.diskFull, SMB2Status.quotaExceeded, SMB2Status.networkNameDeleted, SMB2Status.userSessionDeleted,
+            SMB2Status.networkSessionExpired
+        ] {
+            let copy = try await runCopy(size: 7, copyChunkAnswers: [.error(status)])
+            XCTAssertEqual(copy.error as? SMBError, SMBErrorMapper.map(status: status, operation: "IOCTL"), SMB2Status.text(status))
+            XCTAssertTrue(copy.reads.isEmpty, SMB2Status.text(status))
+            XCTAssertEqual(copy.warnings, [], SMB2Status.text(status))
+        }
+    }
+
+    private static let sourceFileId = Array(UInt8(0x10)..<0x20)
+    private static let destinationFileId = Array(UInt8(0x20)..<0x30)
+
+    private enum CopyChunkAnswer {
+        case ioctl([UInt32], UInt32)
+        case error(UInt32)
+        case destinationSize(UInt64)
+    }
+
+    private struct CopyRun {
+        var error: Error?
+        var copyChunks: [[UInt8]]
+        var reads: [[UInt8]]
+        var writes: [[UInt8]]
+        var closedFileIds: [[UInt8]]
+        var warnings: [String]
+    }
+
+    /// Copies a file of `size` bytes against a server that gives a resume key and then `copyChunkAnswers`. The answers to a
+    /// copy with READ and WRITE follow when `fallbackContent` is given.
+    private func runCopy(
+        size: UInt64, copyChunkAnswers: [CopyChunkAnswer], fallbackContent: [UInt8]? = nil,
+        sizeAfterFallback: UInt64? = nil, copies: Int = 1
+    ) async throws -> CopyRun {
+        let treeId: UInt32 = 0x3344
+        var responses: [[UInt8]] = []
+        for _ in 0..<copies {
+            let first = UInt64(responses.count)
+            responses += [
+                try smb2CreateResponse(fileId: Self.sourceFileId, messageId: first, treeId: treeId, size: size),
+                try smb2CreateResponse(fileId: Self.destinationFileId, messageId: first + 1, treeId: treeId),
+                try smb2IoctlResponse(
+                    output: Array(0x30...0x47), status: SMB2Status.success, messageId: first + 2, treeId: treeId,
+                    fileId: Self.sourceFileId, ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey
+                )
+            ]
+            for answer in copyChunkAnswers {
+                switch answer {
+                case let .ioctl(values, status):
+                    var output: [UInt8] = []
+                    for value in values { appendUInt32LE(value, to: &output) }
+                    responses.append(try smb2IoctlResponse(
+                        output: output, status: status, messageId: UInt64(responses.count), treeId: treeId,
+                        fileId: Self.destinationFileId, ctlCode: SMB2Ioctl.fsctlSrvCopychunkWrite
+                    ))
+                case let .error(status):
+                    responses.append(try smb2ErrorResponse(
+                        status: status, command: SMB2Commands.ioctl, messageId: UInt64(responses.count), treeId: treeId
+                    ))
+                case let .destinationSize(size):
+                    responses.append(try smb2QueryInfoResponse(size: size, messageId: UInt64(responses.count), treeId: treeId))
+                }
+            }
+            if let fallbackContent {
+                responses.append(try smb2ReadResponse(fallbackContent, messageId: UInt64(responses.count), treeId: treeId))
+                responses.append(try smb2WriteResponse(count: fallbackContent.count, messageId: UInt64(responses.count), treeId: treeId))
+                responses.append(try smb2QueryInfoResponse(
+                    size: sizeAfterFallback ?? size, messageId: UInt64(responses.count), treeId: treeId
+                ))
+                responses.append(try smb2StatusResponse(
+                    status: SMB2Status.success, command: SMB2Commands.flush, messageId: UInt64(responses.count), treeId: treeId
+                ))
+            }
+            for _ in 0..<2 {
+                responses.append(try smb2StatusResponse(
+                    status: SMB2Status.success, command: SMB2Commands.close, messageId: UInt64(responses.count), treeId: treeId
+                ))
+            }
+        }
+        let transport = InMemoryTransport(inbound: try framed(responses), mode: .eofWhenDrained)
+        let warnings = WarningRecorder()
         let session = SMBSession(
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
             transport: SMBResponseSigningTransport(transport),
-            signingKey: testSessionSigningKey
+            signingKey: testSessionSigningKey,
+            warningHandler: { warnings.record($0) }
         )
-
+        var copyError: Error?
         do {
-            try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: false, atomicReplace: false)
-            XCTFail("the copy unexpectedly succeeded")
+            for _ in 0..<copies {
+                try await session.copyFile(treeId: treeId, fromPath: "source.txt", toPath: "copy.txt", overwrite: false, atomicReplace: false)
+            }
         } catch {
-            XCTAssertEqual(error as? SMBCodecError, .invalidValue("SMB copychunk server limits did not let the copy make progress"), "\(error)")
+            copyError = error
         }
-        let retried = try unframed(transport.outbound)[4]
-        XCTAssertEqual(readUInt32LE(retried, at: 144), 256, "chunks in the retried request")
-        XCTAssertEqual(readUInt32LE(retried, at: 168), 1, "length of a chunk")
-    }
-
-    /// A limit response that does not shrink the request, or limit responses that keep coming without a successful COPYCHUNK,
-    /// fail the copy instead of retrying without moving the offset (issue 178). The script ends after the expected CLOSEs, so
-    /// a copy that keeps retrying reads a CLOSE response for its next IOCTL and fails with another error.
-    func testSessionCopyFileStopsWhenCopyChunkLimitsDoNotLetItProgress() async throws {
-        let sourceFileId = hexBytes("00112233445566778899aabbccddeeff")
-        let destinationFileId = hexBytes("ffeeddccbbaa99887766554433221100")
-        let resumeKey = Array(0x30...0x47).map(UInt8.init)
-        func limits(chunks: UInt32, chunkSize: UInt32, total: UInt32) -> [UInt8] {
-            var output: [UInt8] = []
-            appendUInt32LE(chunks, to: &output)
-            appendUInt32LE(chunkSize, to: &output)
-            appendUInt32LE(total, to: &output)
-            return output
+        let requests = try unframed(transport.outbound)
+        func sent(_ command: UInt16) throws -> [[UInt8]] {
+            try requests.filter { try SMB2Header.decode($0).command == command }
         }
-        let unchanged = limits(chunks: SMB2CopyChunk.defaultMaxChunks, chunkSize: SMB2CopyChunk.defaultMaxChunkSize, total: SMB2CopyChunk.defaultMaxTotalSize)
-        let shrinking = [limits(chunks: 1, chunkSize: 4, total: 4), limits(chunks: 1, chunkSize: 3, total: 3), limits(chunks: 1, chunkSize: 2, total: 2)]
-        for (name, limitResponses) in [("unchanged limits", [unchanged]), ("limits lowered on every response", shrinking)] {
-            var responses = [
-                try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344, size: 7),
-                try smb2CreateResponse(fileId: destinationFileId, messageId: 1, treeId: 0x3344),
-                try smb2IoctlResponse(output: resumeKey, status: SMB2Status.success, messageId: 2, treeId: 0x3344, fileId: sourceFileId, ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey)
-            ]
-            for (index, output) in limitResponses.enumerated() {
-                responses.append(try smb2IoctlResponse(
-                    output: output, status: SMB2Status.invalidParameter, messageId: UInt64(3 + index), treeId: 0x3344,
-                    fileId: destinationFileId, ctlCode: SMB2Ioctl.fsctlSrvCopychunkWrite
-                ))
-            }
-            let closeId = UInt64(3 + limitResponses.count)
-            responses.append(try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: closeId, treeId: 0x3344))
-            responses.append(try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: closeId + 1, treeId: 0x3344))
-            let transport = InMemoryTransport(inbound: try framed(responses), mode: .eofWhenDrained)
-            let session = SMBSession(
-                host: "server",
-                port: 445,
-                credential: SMBCredential(username: "user", password: "pass"),
-                transport: SMBResponseSigningTransport(transport),
-                signingKey: testSessionSigningKey
-            )
-
-            do {
-                try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: false, atomicReplace: false)
-                XCTFail("\(name): the copy unexpectedly succeeded")
-            } catch {
-                XCTAssertEqual(
-                    error as? SMBCodecError, .invalidValue("SMB copychunk server limits did not let the copy make progress"), "\(name): \(error)"
-                )
-            }
-            let copyChunkRequests = try unframed(transport.outbound).filter {
-                (try? SMB2Header.decode($0))?.command == SMB2Commands.ioctl && readUInt32LE($0, at: 68) == SMB2Ioctl.fsctlSrvCopychunkWrite
-            }
-            XCTAssertEqual(copyChunkRequests.count, limitResponses.count, name)
-            let closedFileIds = try unframed(transport.outbound)
-                .filter { (try? SMB2Header.decode($0))?.command == SMB2Commands.close }
-                .map { Array($0[72..<88]) }
-            XCTAssertEqual(closedFileIds.count, 2, name)
-            XCTAssertEqual(Set(closedFileIds), [sourceFileId, destinationFileId], "\(name): the source and the destination are closed")
-        }
+        return CopyRun(
+            error: copyError,
+            copyChunks: try sent(SMB2Commands.ioctl).filter { readUInt32LE($0, at: 68) == SMB2Ioctl.fsctlSrvCopychunkWrite },
+            reads: try sent(SMB2Commands.read),
+            writes: try sent(SMB2Commands.write),
+            closedFileIds: try sent(SMB2Commands.close).map { Array($0[72..<88]) },
+            warnings: warnings.warnings.map(\.reason)
+        )
     }
 
     /// A server may lower or change its limits again later in a long copy. Each successful COPYCHUNK starts the count of limit

@@ -405,12 +405,12 @@ actor SMBSession {
     // Carries the error's free text. SMBee's own errors hold no path, but a caller's transport or credential provider can throw
     // text with a path or a secret, which then reaches warnings and debug logs. Limit `error=` to the type and fixed values
     // (status) when the warning formatter next changes or such a leak is reported (issue 195).
-    private static func diagnosticError(_ error: Error) -> String {
+    static func diagnosticError(_ error: Error) -> String {
         let description = String(describing: error).replacingOccurrences(of: "\n", with: " ")
         return "\(String(reflecting: type(of: error))): \(description)"
     }
 
-    private static func fileIdPrefix(_ fileId: [UInt8]) -> String {
+    static func fileIdPrefix(_ fileId: [UInt8]) -> String {
         fileId.prefix(4).map { String(format: "%02x", $0) }.joined()
     }
 
@@ -460,6 +460,7 @@ actor SMBSession {
     private var postAuthActive = false
     private var nextRequestSequence: UInt64 = 0
     private var retirementLedger = SMBResourceRetirementLedger()
+    var serverSideCopyRefusalReported = false
     private var treeCleanupIntents: [SMBTreeIdentity: SMBTreeCleanupIntent] = [:]
     /// A Tree whose cleanup intent is being prepared: quarantine has begun but the intent is stored only after the
     /// request barriers, which await. A second preparation for the same Tree waits here for the first one's intent
@@ -6602,15 +6603,6 @@ actor SMBSession {
         let protection: SMBVerifiedResponseProtection = isInterim && !frame.decryptedFromTransform
             ? .unprotected
             : try security.verify(frame.bytes, header: header, decryptedFromTransform: frame.decryptedFromTransform)
-        // The CMAC of a message does not depend on its direction, so a request sent back to the client verifies.
-        // Its ECHO, LOGOFF and TREE_DISCONNECT also decode as successful responses (issue 322). Unsigned frames are not
-        // checked: whoever can send one back can also set the flag.
-        if protection == .signature, (header.flags & SMB2Flags.serverToRedir) == 0 {
-            throw SMBCodecError.invalidValue(
-                "signed SMB message without SMB2_FLAGS_SERVER_TO_REDIR received as a response, MessageId \(header.messageId) " +
-                    "command=\(header.command)"
-            )
-        }
         guard let pending = pendingAtArrival,
               pending.generation == frame.generation,
               pending.sendPhase != .registered else {
@@ -6624,6 +6616,16 @@ actor SMBSession {
             )
         }
 
+        // The CMAC of a message does not depend on its direction, so a request sent back to the client verifies, and its
+        // status field reads as success. FLUSH, SET_INFO (rename, delete) and CLOSE look at nothing else, and the bodies of
+        // ECHO, LOGOFF and TREE_DISCONNECT are the same both ways (issue 322). Unsigned frames are not checked: whoever can
+        // send one back can also set the flag.
+        if protection == .signature, (header.flags & SMB2Flags.serverToRedir) == 0 {
+            throw SMBCodecError.invalidValue(
+                "signed SMB message without SMB2_FLAGS_SERVER_TO_REDIR received as a response, MessageId \(header.messageId) " +
+                    "command=\(header.command)"
+            )
+        }
         let identity = pending.requestIdentity
         var state: SMBResponseCorrelationState
         if tracksWireOrderState, let stagedState = stagedStates[identity] {
@@ -7716,10 +7718,9 @@ actor SMBSession {
             // wire failure must not resume it a second time.
             if waiter.continuationResumed { continue }
             waiter.continuationResumed = true
-            // failAllPendingResponses is only reached after the receive side has
-            // declared the shared wire dead. Cancelling a send that already started
-            // is therefore safe: the transport/socket is being torn down as a unit,
-            // and it prevents a blocked send task from surviving session failure.
+            // Every `failWire` caller also closes the transport, so cancelling a send that
+            // already started is safe, and it keeps a blocked send task from surviving the
+            // session failure.
             resolvePendingCompletion(waiter.completionTarget, with: .failure(error))
         }
         // Credit waiters are only ever resumed by grants from received responses; once the

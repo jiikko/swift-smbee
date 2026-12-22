@@ -258,8 +258,16 @@ extension SMBSession {
                 if stat.size > 0 {
                     do {
                         try await copyFileServerSide(treeId: treeId, sourceFileId: sourceFileId, destinationFileId: destinationFileId, size: stat.size)
-                    } catch is SMBServerSideCopyFallback {
+                    } catch let fallback as SMBServerSideCopyFallback {
+                        reportServerSideCopyRefusal(fallback, destinationFileId: destinationFileId)
                         try await copyFileClientSide(treeId: treeId, sourceFileId: sourceFileId, destinationFileId: destinationFileId, size: stat.size)
+                        if fallback.unexpectedRefusal != nil {
+                            // The server may have written past the end, which the WRITEs do not cut off.
+                            let copied = try await queryInfo(treeId: treeId, fileId: destinationFileId).size
+                            guard copied == stat.size else {
+                                throw SMBCodecError.invalidValue("SMB copy size mismatch: expected \(stat.size), got \(copied)")
+                            }
+                        }
                     }
                 }
                 try await flush(treeId: treeId, fileId: destinationFileId)
@@ -271,11 +279,24 @@ extension SMBSession {
         }
     }
 
+    /// Once per session: a recursive copy from a server that refuses would otherwise warn for every file.
+    private func reportServerSideCopyRefusal(_ fallback: SMBServerSideCopyFallback, destinationFileId: [UInt8]) {
+        guard let refusal = fallback.unexpectedRefusal else { return }
+        let detail = "file=\(Self.fileIdPrefix(destinationFileId)) reason=\(refusal)"
+        guard !serverSideCopyRefusalReported else {
+            debugLine("server-side copy refused again: \(detail) error=\(fallback.error.map(Self.diagnosticError) ?? "none")")
+            return
+        }
+        serverSideCopyRefusalReported = true
+        warn(.serverSideCopyRefused, detail, error: fallback.error)
+    }
+
     // One READ and one WRITE at a time, unlike the read and upload windows. Not moved onto them (issue 204): this runs
-    // only when the server refuses the server-side copy (`SMBServerSideCopyFallback.allowedStatuses`), and a READ window
-    // and a WRITE window would compete for the same credits, which has to be shown not to stall at one credit first.
-    // The Samba of the E2E (4.19 on Ubuntu 24.04, in a container) refuses COPYCHUNK_WRITE and takes this path (issue 259,
-    // measured 2026-12-17): reconsider with a measured transfer rate of a copy that matters on such a server.
+    // only when the server refuses the server-side copy (`SMBServerSideCopyFallback`), and a READ window and a WRITE
+    // window would compete for the same credits, which has to be shown not to stall at one credit first. No server that
+    // takes this path is known (the Samba of the E2E copies by itself, issue 320): reconsider with the name of one and a
+    // measured transfer rate of a copy that matters on it.
+    // It always starts at offset 0, so what a server-side copy that stopped halfway wrote is written again.
     private func copyFileClientSide(treeId: UInt32, sourceFileId: [UInt8], destinationFileId: [UInt8], size: UInt64) async throws {
         var offset: UInt64 = 0
         var remaining = size
@@ -307,14 +328,12 @@ extension SMBSession {
             let chunks = try makeCopyChunks(offset: offset, remaining: size - offset, limits: limits)
             do {
                 let written = try await writeCopyChunks(treeId: treeId, destinationFileId: destinationFileId, resumeKey: resumeKey, chunks: chunks)
-                guard written > 0 else {
-                    throw SMBCodecError.invalidValue("SMB copychunk made no progress")
+                // More than was asked would move `offset` over bytes that nothing wrote.
+                let requested = chunks.reduce(UInt64(0)) { $0 + UInt64($1.length) }
+                guard written > 0, written <= requested else {
+                    throw SMBServerSideCopyFallback(unexpectedRefusal: "bytes_written written=\(written) requested=\(requested)")
                 }
-                let next = offset.addingReportingOverflow(written)
-                guard !next.overflow else {
-                    throw SMBCodecError.invalidValue("SMB copychunk offset overflow")
-                }
-                offset = next.partialValue
+                offset += written
                 limitResponsesWithoutProgress = 0
             } catch let limitError as SMBCopyChunkLimitError {
                 // The limit status asks to retry within the server's limits. A server that answers it again for a request
@@ -322,29 +341,34 @@ extension SMBSession {
                 limitResponsesWithoutProgress += 1
                 let retried = try makeCopyChunks(offset: offset, remaining: size - offset, limits: limitError.limits)
                 guard retried != chunks, limitResponsesWithoutProgress <= SMB2CopyChunk.limitRetriesWithoutProgress else {
-                    throw SMBCodecError.invalidValue("SMB copychunk server limits did not let the copy make progress")
+                    throw SMBServerSideCopyFallback(unexpectedRefusal: "limits_without_progress")
                 }
                 limits = limitError.limits
+            } catch let fallback as SMBServerSideCopyFallback where fallback.unexpectedRefusal == nil && offset > 0 {
+                // The server did copy a part, so it does have a server-side copy.
+                throw SMBServerSideCopyFallback(unexpectedRefusal: "stopped_after_progress")
             }
         }
 
-        let destinationStat = try await queryInfo(treeId: treeId, fileId: destinationFileId)
-        guard destinationStat.size == size else {
-            throw SMBCodecError.invalidValue("server-side SMB copy size mismatch: expected \(size), got \(destinationStat.size)")
+        let copied = try await queryInfo(treeId: treeId, fileId: destinationFileId).size
+        guard copied == size else {
+            throw SMBServerSideCopyFallback(unexpectedRefusal: "size_mismatch expected=\(size) got=\(copied)")
         }
     }
 
     private func requestResumeKey(treeId: UInt32, sourceFileId: [UInt8]) async throws -> [UInt8] {
-        let response = try await ioctl(
+        let response = try await serverSideCopyIoctl(
             treeId: treeId,
             fileId: sourceFileId,
             ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey,
             input: [],
-            maxOutputResponse: SMB2CopyChunk.resumeKeyResponseMaxSize,
-            allowedStatuses: SMBServerSideCopyFallback.allowedStatuses
+            maxOutputResponse: SMB2CopyChunk.resumeKeyResponseMaxSize
         )
-        guard response.status == SMB2Status.success else { throw SMBServerSideCopyFallback() }
-        return try SMB2CopyChunk.decodeResumeKeyResponse(response.output)
+        do {
+            return try SMB2CopyChunk.decodeResumeKeyResponse(response.output)
+        } catch {
+            throw SMBServerSideCopyFallback(unexpectedRefusal: "malformed_response", error: error)
+        }
     }
 
     private func writeCopyChunks(
@@ -355,21 +379,50 @@ extension SMBSession {
     ) async throws -> UInt64 {
         let input = try SMB2CopyChunk.encodeCopyChunkRequest(resumeKey: resumeKey, chunks: chunks)
         // Destination upload handles request FILE_WRITE_DATA without FILE_READ_DATA, so use COPYCHUNK_WRITE.
-        let response = try await ioctl(
+        let response = try await serverSideCopyIoctl(
             treeId: treeId,
             fileId: destinationFileId,
             ctlCode: SMB2Ioctl.fsctlSrvCopychunkWrite,
             input: input,
             maxOutputResponse: 12,
-            allowedStatuses: SMBServerSideCopyFallback.allowedStatuses.union([SMB2Status.invalidParameter])
+            allowedStatuses: [SMB2Status.invalidParameter]
         )
         if response.status == SMB2Status.invalidParameter {
             // The limits come in the output. An error response without them (StructureSize 9) says nothing to retry with.
-            guard !response.output.isEmpty else { throw SMBServerSideCopyFallback() }
-            throw SMBCopyChunkLimitError(limits: try SMB2CopyChunkLimits.decode(response.output))
+            guard let limits = SMB2CopyChunkLimits(output: response.output) else {
+                throw SMBServerSideCopyFallback(unexpectedRefusal: "no_usable_limits")
+            }
+            throw SMBCopyChunkLimitError(limits: limits)
         }
-        guard response.status == SMB2Status.success else { throw SMBServerSideCopyFallback() }
-        return UInt64(try SMB2CopyChunk.decodeCopyChunkResponse(response.output).totalBytesWritten)
+        do {
+            return UInt64(try SMB2CopyChunk.decodeCopyChunkResponse(response.output).totalBytesWritten)
+        } catch {
+            throw SMBServerSideCopyFallback(unexpectedRefusal: "malformed_response", error: error)
+        }
+    }
+
+    /// An IOCTL of the server-side copy. A refusal that READ and WRITE may get past throws `SMBServerSideCopyFallback`.
+    private func serverSideCopyIoctl(
+        treeId: UInt32,
+        fileId: [UInt8],
+        ctlCode: UInt32,
+        input: [UInt8],
+        maxOutputResponse: UInt32,
+        allowedStatuses: Set<UInt32> = []
+    ) async throws -> SMB2IoctlResponse {
+        let response: SMB2IoctlResponse
+        do {
+            response = try await ioctl(
+                treeId: treeId, fileId: fileId, ctlCode: ctlCode, input: input, maxOutputResponse: maxOutputResponse,
+                allowedStatuses: allowedStatuses.union(SMBServerSideCopyFallback.notImplementedStatuses)
+            )
+        } catch let error as SMBError where SMBServerSideCopyFallback.mayGetPast(error) {
+            throw SMBServerSideCopyFallback(unexpectedRefusal: "status", error: error)
+        }
+        guard !SMBServerSideCopyFallback.notImplementedStatuses.contains(response.status) else {
+            throw SMBServerSideCopyFallback(unexpectedRefusal: nil)
+        }
+        return response
     }
 
     func setSparse(treeId: UInt32, fileId: [UInt8], sparse: Bool) async throws {
@@ -458,14 +511,11 @@ extension SMBSession {
     static let maxAllocatedRangeQueries = 65_536
 
     private func makeCopyChunks(offset: UInt64, remaining: UInt64, limits: SMB2CopyChunkLimits) throws -> [SMB2CopyChunkRange] {
-        let maxChunks = max(1, limits.maxChunks)
-        let maxChunkSize = max(1, limits.maxChunkSize)
-        let maxTotalSize = max(1, limits.maxTotalSize)
         var chunks: [SMB2CopyChunkRange] = []
         var chunkOffset = offset
-        var requestRemaining = min(remaining, UInt64(maxTotalSize))
-        while requestRemaining > 0 && chunks.count < Int(maxChunks) {
-            let length64 = min(requestRemaining, UInt64(maxChunkSize), UInt64(UInt32.max))
+        var requestRemaining = min(remaining, UInt64(limits.maxTotalSize))
+        while requestRemaining > 0 && chunks.count < Int(limits.maxChunks) {
+            let length64 = min(requestRemaining, UInt64(limits.maxChunkSize), UInt64(UInt32.max))
             guard length64 > 0 else { break }
             let length = UInt32(length64)
             chunks.append(SMB2CopyChunkRange(sourceOffset: chunkOffset, targetOffset: chunkOffset, length: length))
@@ -856,11 +906,27 @@ extension SMBSession {
     }
 }
 
+/// The server did not do the copy, and READ and WRITE may (issue 320).
 private struct SMBServerSideCopyFallback: Error {
-    static let allowedStatuses: Set<UInt32> = [
+    /// The answers of a server without a server-side copy.
+    static let notImplementedStatuses: Set<UInt32> = [
         SMB2Status.notSupported,
         SMB2Status.invalidDeviceRequest
     ]
+
+    /// What a server that has the server-side copy did instead, for the warning; nil for `notImplementedStatuses`.
+    var unexpectedRefusal: String?
+    var error: Error?
+
+    /// NOT_FOUND is about the resume key and not the file (MS-SMB2 3.3.5.15.6), and a server may ask for more access than
+    /// the WRITE_DATA the destination is opened with. A full disk or quota, a session or a share that is gone fail a WRITE too.
+    static func mayGetPast(_ error: SMBError) -> Bool {
+        switch error {
+        case .notFound, .accessDenied, .sharingViolation, .lockConflict, .endOfFile: true
+        case let .unsupported(status, _): status != SMB2Status.quotaExceeded && SMBFailureKind(error) == .operationFailed
+        default: false
+        }
+    }
 }
 
 private struct SMBCopyChunkLimitError: Error {
@@ -872,15 +938,17 @@ private struct SMB2CopyChunkLimits {
     var maxChunkSize: UInt32 = SMB2CopyChunk.defaultMaxChunkSize
     var maxTotalSize: UInt32 = SMB2CopyChunk.defaultMaxTotalSize
 
+    init() {}
+
     /// Capped at the defaults: the server's numbers size the chunk array, and 0xffffffff one-byte chunks would allocate it
     /// until the process dies (issue 320).
-    static func decode(_ output: [UInt8]) throws -> SMB2CopyChunkLimits {
-        let response = try SMB2CopyChunk.decodeCopyChunkResponse(output)
-        return SMB2CopyChunkLimits(
-            maxChunks: min(response.chunksWritten, SMB2CopyChunk.defaultMaxChunks),
-            maxChunkSize: min(response.chunkBytesWritten, SMB2CopyChunk.defaultMaxChunkSize),
-            maxTotalSize: min(response.totalBytesWritten, SMB2CopyChunk.defaultMaxTotalSize)
-        )
+    init?(output: [UInt8]) {
+        guard let response = try? SMB2CopyChunk.decodeCopyChunkResponse(output),
+              response.chunksWritten > 0, response.chunkBytesWritten > 0, response.totalBytesWritten > 0
+        else { return nil }
+        maxChunks = min(response.chunksWritten, SMB2CopyChunk.defaultMaxChunks)
+        maxChunkSize = min(response.chunkBytesWritten, SMB2CopyChunk.defaultMaxChunkSize)
+        maxTotalSize = min(response.totalBytesWritten, SMB2CopyChunk.defaultMaxTotalSize)
     }
 }
 

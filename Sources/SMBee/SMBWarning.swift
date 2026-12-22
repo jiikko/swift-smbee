@@ -37,6 +37,7 @@ enum SMBWarningReason: String, CaseIterable, Sendable {
     case dfsFallbackUnexpectedStatus = "dfs_fallback_unexpected_status"
     case watchReconnectFailed = "watch_reconnect_failed"
     case entryNameUndecodable = "entry_name_undecodable"
+    case serverSideCopyRefused = "server_side_copy_refused"
 }
 
 /// Receives ``SMBWarning`` values. SMBee calls it synchronously from whatever thread the failure is noticed on, possibly

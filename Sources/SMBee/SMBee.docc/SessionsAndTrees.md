@@ -77,6 +77,7 @@ answering, an operation that retries once after a lost connection fails after ab
 that, plus the time to connect. A connect that fails is not retried
 (``SMBTransportError/connectFailed(_:)``). A request whose single response takes longer, such as the
 FLUSH that `upload` and `copy` send after the data when the server writes it to slow disks,
+or the request with which `copy` has the server copy up to 4 MiB by itself,
 fails with the operation even though the data may have been written; the failure then
 deletes a destination the transfer created, and an `atomicReplace` transfer leaves the
 destination as it was (``SMBee``, "Existing destinations"). A send that cannot

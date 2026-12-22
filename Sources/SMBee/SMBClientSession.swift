@@ -575,8 +575,8 @@ public actor SMBClientSession {
 
     /// Connects `share` on this session's authentication, runs `operation` with it, and disconnects it.
     ///
-    /// The tree session lists, stats, reads links, lists shares and asks for DFS referrals. It does not read or write
-    /// files: connect a session to that share for that.
+    /// The tree session lists, stats, reads links, lists shares, resolves SIDs and asks for DFS referrals. It does not
+    /// read or write files: connect a session to that share for that.
     public func withTree<T: Sendable>(
         share: String,
         operation: @Sendable (SMBClientTreeSession) async throws -> T

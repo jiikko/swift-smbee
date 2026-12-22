@@ -37,4 +37,7 @@ Linux では `--skip` を付けずに全部を回す。E2E のテストはどれ
   直した後に repo 全体を `git grep -e '--skip SMBeeE2ETests'` で数え直し、残りはどれも macOS の job (`macos15-probe.yml`・`test.yml` の build-test の keepalive の段と tsan・`Makefile`・`bin/ci/macos-unit-tests`)。
   `bin/e2e`・`e2e.yml` などは `--filter` で数十本を選ぶだけ。件数で判定する検査 (`bin/linux-test` の集計・`test-registration-coverage`・`check-e2e-class-runners`) は誤らないことも見てもらった。
 - 残る制約: macOS (`make test`・`bin/ci/macos-unit-tests`) も一覧を 1 つの引数で渡す。macOS には 1 引数の上限が無く、上限は引数と環境を合わせた 1 MiB なので、テストが今の約 8 倍に増えるまでは当たらない (概算。未実測)。
-- [ ] push の後、CI の `linux-asan`・`linux-build-test`・`code-coverage` が全部を回して緑になることを確かめる。
+- [x] push の後、CI の `linux-asan`・`linux-build-test`・`code-coverage` が全部を回して緑になることを確かめる (2026-12-22)。
+  b3e8363 (aa3e006 を含む) の Test の run 50985695833 で、3 job とも success。どの job も `--skip` を渡さずに `Executed 1452 tests, with 65 tests skipped and 0 failures`、
+  `SMBeeE2ETests` の 31 本は全部 skipped、`posix_spawn` / `Argument list too long` は 0 件 (job の log で数えた)。
+  run 全体の conclusion は cancelled (build-test は runner を取れず・後の push で取り消し、analyzer-rules は issue 278 の自己テストの赤で、どちらもこの変更とは別)。

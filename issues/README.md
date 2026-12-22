@@ -12,18 +12,17 @@
 issues/NNN-<カテゴリ>-<スラッグ>.md
 ```
 
-- **NNN**: 3 桁ゼロ埋めの連番。**`issues/` 配下の全体**（直下・`done/`・将来の `pending/` / `waiting/`）で
+- **NNN**: 連番。新しい番号は最低 4 桁にゼロ埋めする（`0315`）。既にある 3 桁のファイル名はそのまま使う。重複は数値で比べる（`0315` と `315` は同じ番号）。**`issues/` 配下の全体**（直下・`done/`・将来の `pending/` / `waiting/`）で
   最大番号 + 1 を採番する。**番号は再利用しない**。状態ディレクトリへ移動してもファイル名は変えないため、
   コードコメント・commit message から「issue 010」で安定して参照できる
 - **カテゴリ**: 下表から選ぶ
 - **スラッグ**: kebab-case の短い説明。`retro` は末尾に `-YYYY-MM-DD` を**必須**で付ける
 
-次番号の確認（`ls` でなく `find` を使う。深さを切らないため）:
+次の番号は dotfiles の採番の道具で出す（作業ツリーと origin の両方を数え、最低 4 桁で出す）:
 
 ```sh
 git fetch origin
-find issues -type f -name '[0-9][0-9][0-9]-*.md' | sed 's|.*/||' |
-  grep -oE '^[0-9]{3}' | sort -n | tail -1
+~/dotfiles/scripts/issue_next_number.sh
 ```
 
 ### カテゴリ

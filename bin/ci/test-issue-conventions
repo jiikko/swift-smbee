@@ -60,23 +60,22 @@ named=0
 while IFS= read -r -d '' f; do
   base="${f##*/}"
   is_grandfathered "$f" && continue
-  case "${base}" in
-    [0123456789][0123456789][0123456789]-*-*.md)
-      named=$((named + 1))
-      printf '%s\n' "${base%%-*}" >> "${numbers_file}"
-      ;;
-    *)
-      fail "命名が規約外: ${f} (期待: NNN-<category>-<slug>.md)"
-      ;;
-  esac
+  # 番号は 3 桁以上 (既存は 3 桁、dotfiles の採番の道具が出す新しい番号は最低 4 桁。issue 315)。
+  if [[ "${base}" =~ ^([0123456789]{3,})-[^-]+-.+\.md$ ]]; then
+    named=$((named + 1))
+    # 重複は数値で比べる (0315 と 315 は同じ番号)。10# は先頭の 0 を 8 進と読ませない
+    printf '%s\t%s\n' "$((10#${BASH_REMATCH[1]}))" "$f" >> "${numbers_file}"
+  else
+    fail "命名が規約外: ${f} (期待: NNN-<category>-<slug>.md。NNN は 3 桁以上の数字)"
+  fi
 done < "${list_file}"
 printf '  命名 OK: %s 件\n' "${named}"
 
 while IFS= read -r n; do
   [ -n "$n" ] || continue
   fail "番号 ${n} が重複している:"
-  find issues \( -type f -o -type l \) -name "${n}-*.md" | sed 's|^|    |' >&2
-done < <(sort "${numbers_file}" | uniq -d)
+  awk -F '\t' -v n="$n" '$1 == n { print "    " $2 }' "${numbers_file}" >&2
+done < <(cut -f1 "${numbers_file}" | sort -n | uniq -d)
 rm -f "${numbers_file}"
 
 # 3. human は「期限:」必須

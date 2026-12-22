@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# usage: bin/ci/check-no-leaked-continuation <swift-test-log>
+#
+# Fails when a finished XCTest run leaked a CheckedContinuation (issue 094). The task waiting on it never resumes, but the
+# test that leaked it can still pass: the Swift runtime only prints a line on stderr. The log must hold both streams.
+#
+# Before it reads the log, it compiles and runs a program that leaks one continuation and requires the same search to
+# find it, so a Swift version that words the line differently fails here instead of finding nothing from then on.
+#
+# Does not detect: UnsafeContinuation, a continuation still stored somewhere when the process ends, a leak in a run whose
+# stderr is not in the log. bin/ci/macos-unit-tests runs it last.
+# rc: 0 none; 1 a leaked continuation, or the program's leak was not found; 2 usage, or a log without executed tests.
+set -euo pipefail
+unset CDPATH
+
+if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
+  sed -n '2,12s/^# \{0,1\}//p' "$0"
+  exit 0
+fi
+if [[ $# -ne 1 || ! -f "$1" ]]; then
+  sed -n '2s/^# //p' "$0" >&2
+  exit 2
+fi
+
+# grep's rc 1 is "none"; any other failure stops the script.
+leaked_continuations() {
+  local rc=0
+  LC_ALL=C grep -a 'leaked its continuation' "$1" || rc=$?
+  [[ "${rc}" -le 1 ]]
+}
+
+if ! LC_ALL=C grep -a -E '^[[:space:]]*Executed [1-9][0-9]* tests?, with' "$1" >/dev/null; then
+  echo "leaked continuation check: no executed XCTest run in $1" >&2
+  exit 2
+fi
+
+work="$(mktemp -d)"
+trap 'rm -rf "${work}"' EXIT
+cat > "${work}/leak.swift" <<'SWIFT'
+@main struct Leak {
+    static func main() async throws {
+        let waiting = Task { await withCheckedContinuation { (_: CheckedContinuation<Void, Never>) in } }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        waiting.cancel()
+    }
+}
+SWIFT
+swiftc -parse-as-library -o "${work}/leak" "${work}/leak.swift"
+"${work}/leak" > "${work}/leak.log" 2>&1
+if [[ -z "$(leaked_continuations "${work}/leak.log")" ]]; then
+  echo "leaked continuation check: the search does not find the line this Swift runtime prints for a leaked continuation:" >&2
+  cat "${work}/leak.log" >&2
+  exit 1
+fi
+
+found="$(leaked_continuations "$1")"
+if [[ -n "${found}" ]]; then
+  printf '%s\n' "${found}"
+  echo "::error::a test leaked a continuation without resuming it (issue 094); the lines above name the function that created it"
+  exit 1
+fi
+echo "leaked continuation check: none in $1"

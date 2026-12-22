@@ -2,7 +2,6 @@
 
 > **旧番号 004**: 本 issue は元は `004-ci-resource-lifecycle-regression.md` だった。`004` が 3 ファイルで衝突していたため 094 へ寄せた (2026-09-08)。過去のメモで「issue 004」が resource lifecycle の話ならこの issue。
 
-状態: **open**
 起票: 2026-06-30
 関連: `.github/workflows/ci.yml` / `Tests/SMBeeTests` / `Sources/SMBee/POSIXSocketTransport.swift` / `Sources/SMBee/SMBClient.swift`
 GitHub Issue: https://github.com/jiikko/swift-smbee/issues/1
@@ -174,17 +173,21 @@ thread-sanitizer-smoke:
 
 ### Phase 2 完了条件
 
-- [ ] `.semgrep/resource-lifecycle.yml` を追加する。
-- [ ] `FileHandle` / `socket` / `CheckedContinuation` / `Task.detached` の custom rule を追加する。
-- [ ] CI に `semgrep-resource-lint` job を advisory として追加する。
-- [ ] 誤検知を整理し、required job 化するか判断する。
+Semgrep は採らず、SwiftLint の規則 1 本と実行時の検査に置き換えた（2026-12-23。理由は末尾の節）。
+
+- [x] ~~`.semgrep/resource-lifecycle.yml` を追加する。~~ 不採用: `SMBClientAPI.swift` を読めないまま rc=0 で終わる
+- [x] `FileHandle`: SwiftLint `file_handle_closed_by_defer`（必須。fixture つき）
+- [x] ~~`socket` の規則~~ 作る所が 1 か所なので実行時のテストで見る。接続に失敗した socket を閉じることの assert を足した
+- [x] ~~`CheckedContinuation` の規則~~ `bin/ci/check-no-leaked-continuation`（必須）。field に残ったままの continuation は見えない
+- [x] ~~`Task.detached` と、`connect` の戻り値を閉じない形の規則~~ 解放のテストで見る（`SMBeeResourceLifecycleTests`）
+- [x] ~~CI に `semgrep-resource-lint` job を advisory として追加する。~~ 上の検査は既存の必須の job で走る
 
 ### Phase 3 完了条件
 
-- [ ] `sanitizer-smoke` job を追加する。
-- [ ] `ASAN_OPTIONS=detect_leaks=1` で実行する。
-- [ ] SwiftPM / runner / dependency の都合で安定しない場合は `workflow_dispatch` に落とす。
-- [ ] TSan は手動/定期実行にするか判断する。
+- [x] `sanitizer-smoke` job を追加する。（`e2e.yml` の `e2e-cli-leaks`。advisory）
+- [x] `ASAN_OPTIONS=detect_leaks=1` で実行する。（unit ではなく `smbcli` の smoke）
+- [x] SwiftPM / runner / dependency の都合で安定しない場合は `workflow_dispatch` に落とす。（手元の 5 回は報告 0 件。CI での安定は 0327 で見る）
+- [x] TSan は手動/定期実行にするか判断する。（足さない。`test.yml` の `macos-tsan` が既に必須で走っている）
 
 ## やらないこと
 
@@ -208,3 +211,40 @@ thread-sanitizer-smoke:
   - 今ある sanitizer: `test.yml` の `linux-asan`（`detect_leaks=0`。LeakSanitizer は XCTest / Swift の runtime 側の leak を拾うため）と `macos-tsan`（通常の Test workflow の中）
   - Phase 3 の `detect_leaks=1` を進めるなら、harness 側の leak の切り分けと、ASan を手動・advisory・必須のどれで回すかを決める
   - Phase 2 を進めるなら、rule の対象と正例・負例の fixture、誤検知の整理、advisory の期間の後に必須にするかを決める
+
+## 2026-12-23: Phase 2・3 の決着
+
+ユーザー許可 (2026-12-06) により、案を opus の反証レビューに通した上で推奨を採った。反証で骨格は崩れず、下の「レビューで直した点」を反映した。
+
+### Semgrep を採らない理由（実測）
+
+- Semgrep 1.190.0 で Sources の 67 ファイルを走査すると、`SMBClientAPI.swift` を構文解析の失敗で丸ごと読み飛ばし、ほかに 4 ファイルを一部だけ読めない。それでも rc=0
+- `FileHandle` を開く 4 か所のうち 2 か所がそのファイルにあり、直すべき 1 か所（`resumePrefixMatches`）もそこにあった
+- 再検討の条件: Semgrep の Swift parser が、1 つの関数の中の `catch … where` と `if …, try await !f()` の組を読めるようになること
+
+### LeakSanitizer を unit で回さない理由（実測、Linux の container、Swift 6.2）
+
+- unit 全体で 15,432 件・約 2.3 MB。session を使わないテスト 1 本でも 505 block 出る
+- 残った `SMBSession` 27 個のうち `SMBUnsentRequestActivationTests` と `SMBWireDiagnosticsTests` の分は、`addTeardownBlock` が session を捕まえるテストとほぼ一致する
+  （XCTest が block を離さないためと見ている。同じ形の対照 1 クラスでは再現せず、原因は確定していない）。
+  `SMBSessionOperationTests` の数本は、テストの hook が session を捕まえる形と見ている（未確認）
+- 本体の `SMBSession` は、close・解放だけ・受信待ちのままの close のどれでも解放された
+
+### 入れたもの
+
+- `SMBeeResourceLifecycleTests` に 4 本: 公開の `connect` から作った session と transport が、close・close なしの解放・取り消した操作の後の close・`connect` の失敗の後に解放される。
+  `connect` で自分を捕まえる closure を持たせる変異で 4 本とも赤
+- `file_handle_closed_by_defer` と、`resumePrefixMatches` の読み取りを `defer` で閉じる変更。`FileHandle` は解放時にも閉じる見込みなので、fd のリークの修正とは言わない（閉じる時点を決めた）
+- `check-no-leaked-continuation`: 起動のたびに、わざと漏らすプログラムで runtime の文言を較正する
+- `smbcli-leak-smoke.sh` と `e2e-cli-leaks`。漏れを報告するプログラムで LeakSanitizer が働くことと、`smbcli` に ASan が入っていることを先に確かめる
+
+### 残る限界
+
+- LeakSanitizer の検知力は弱い。全部の session に循環を作る変異でも、smoke の `smbcli` の起動のうち報告が出たのは 2 回だけ。同じ変異は既存の `SMBTransportWarningTests` が必ず赤にする
+- `watch` は signal で終わるので、終了時の検査を通らない
+
+### レビューで直した点
+
+- 漏れの終了コードを 99 にした（ASan が指定なしで使う 1 は、smoke の `rm --directory` が期待する 1 と区別できず、漏れても緑になる）
+- advisory は job ではなく漏れの判定だけに付けた（`continue-on-error` だとビルドや較正の失敗も隠れる）
+- continuation の検査を、取り消しを最も多く回す stress の step にも入れた

@@ -56,6 +56,18 @@ func unusedTryOptionalFixtures(_ handle: FileHandle) throws {
     _ = (kept, text)
 }
 
+func fileHandleFixtures(_ url: URL) throws {
+    let closedLater = try FileHandle(forReadingFrom: url) // expect: file_handle_closed_by_defer
+    _ = try closedLater.read(upToCount: 1)
+    try closedLater.close()
+    let writing = try FileHandle(forWritingTo: url) // expect: file_handle_closed_by_defer
+
+    defer { smbCloseLater(writing) }
+    let reading = try FileHandle(forReadingFrom: url) // clean: file_handle_closed_by_defer
+    defer { smbCloseIgnoringFailure(reading) }
+    // FileHandle(forReadingFrom: url) is only named in this comment.
+}
+
 func emptyCatchFixtures() {
     do { try work() } catch {} // expect: empty_catch_all
     do { try work() } catch let failure {} // expect: empty_catch_all

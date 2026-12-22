@@ -12,8 +12,8 @@
 # SMBReadPipelineTests.testEarlyShortFinalStopsReadAdmissionBeforeSendReturns, builds 1 MiB payloads and took
 # 2.049s and 2.322s on macos-26 (runs 47673953389, 47679465032) and 2.205s on macos-15 (run 47679464819).
 #
-# Exit status: swift test's status, 1 when it is still running after 480s or a case exceeds the limit,
-# 2 on usage errors or when check-xctest-durations finds no test case in the log.
+# Exit status: swift test's status, 1 when it is still running after 480s, a case exceeds the limit or a continuation
+# was leaked, 2 on usage errors or when check-xctest-durations finds no test case in the log.
 set -euo pipefail
 unset CDPATH
 
@@ -22,7 +22,8 @@ usage() {
 usage: bin/ci/macos-unit-tests [--case-limit SECONDS] [--help]
 
 Runs `swift test --skip SMBeeE2ETests` from the repository root, streams its log, samples and kills it after 480s,
-then fails when any test case took longer than SECONDS (4 unless given; bin/ci/check-xctest-durations).
+then fails when any test case took longer than SECONDS (4 unless given; bin/ci/check-xctest-durations) or leaked a
+continuation (bin/ci/check-no-leaked-continuation).
 Used by test.yml's macOS jobs.
 USAGE
 }
@@ -76,3 +77,4 @@ if [ "$test_status" -ne 0 ]; then
   exit "$test_status"
 fi
 "$script_dir/check-xctest-durations" "$test_log" "$case_limit"
+"$script_dir/check-no-leaked-continuation" "$test_log"

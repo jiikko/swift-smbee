@@ -1134,6 +1134,8 @@ public enum SMBClient {
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         if resume, fileManager.fileExists(atPath: destination.path) {
             let existingSize = try localFileSize(at: destination, fileManager: fileManager)
+            // Closed below, not by defer: the download succeeds only if the close after the last write does.
+            // swiftlint:disable:next file_handle_closed_by_defer
             let handle = try FileHandle(forWritingTo: destination)
             let progress = SMBReadStreamProgress()
             do {
@@ -1348,15 +1350,19 @@ public enum SMBClient {
             throw error
         }
         await prefixProgress.finishProgressNotifications()
-        let localHandle = try FileHandle(forReadingFrom: destination)
-        let localPrefix = try localHandle.read(upToCount: Int(overlap)) ?? Data()
-        try localHandle.close()
+        let localPrefix = try readLocalPrefix(of: destination, length: Int(overlap))
         try await SMBDownloadTestSeams.beforeResumePrefixComparison?()
         try Task.checkCancellation()
         let prefixMatches = Data(remotePrefix) == localPrefix
         try await SMBDownloadTestSeams.afterResumePrefixComparison?()
         try Task.checkCancellation()
         return prefixMatches
+    }
+
+    private static func readLocalPrefix(of url: URL, length: Int) throws -> Data {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { smbCloseIgnoringFailure(handle) }
+        return try handle.read(upToCount: length) ?? Data()
     }
 
     private static func localFileSize(at url: URL, fileManager: FileManager) throws -> UInt64 {

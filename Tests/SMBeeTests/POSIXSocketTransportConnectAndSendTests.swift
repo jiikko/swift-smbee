@@ -477,6 +477,7 @@ final class POSIXSocketTransportConnectAndSendTests: SMBeeTestCase, SMBeeTestHel
                 )
             }
             XCTAssertEqual(fake.getSocketErrorCount, 1, testCase.name)
+            XCTAssertEqual(fake.events.events.filter { $0 == .close }.count, 1, testCase.name)
         }
     }
 

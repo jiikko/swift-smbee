@@ -258,6 +258,22 @@ custom_rules:
     message: "Use smbReplaceItem: FileManager.replaceItemAt does not replace reliably on Linux (issues/034)"
     severity: error
 
+  file_handle_closed_by_defer:
+    name: "Close an opened local file with defer on the next line"
+    # A close written after the work is skipped when the work throws (issue 094: the read of a resume's prefix).
+    # Detects `FileHandle(for…` whose next line is not `defer { smbCloseIgnoringFailure(`. Does not detect a defer that
+    # closes another handle, `FileHandle(fileDescriptor:)`, an initializer call split over lines before `for…`, or
+    # `FileHandle.init(`.
+    included: '(^|/)Sources/.*\.swift$'
+    # The next line is read by a lookahead: a match that reached a trailing comment would be dropped by excluded_match_kinds.
+    regex: '\bFileHandle\(for(?=[A-Z][^\n]*\n)(?![^\n]*\n\s*defer \{ smbCloseIgnoringFailure\()'
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - string
+    message: "Close the handle with `defer { smbCloseIgnoringFailure(handle) }` on the next line, so a throw does not skip the close (issue 094)"
+    severity: error
+
   unused_try_optional:
     name: "No discarded try? in production code"
     # A `try?` whose result is not used drops the error unseen (issue 187). Report an SMB-side failure with

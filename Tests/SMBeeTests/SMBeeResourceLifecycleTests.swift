@@ -119,6 +119,95 @@ final class SMBeeResourceLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(packets.suffix(2).first.map { try? SMB2Header.decode($0).treeId }, treeId)
     }
 
+    /// The session owns its transport and the client session keeps the transport factory, so a cycle through any of them keeps
+    /// the transport alive after its last user is gone (issue 094).
+    func testClosedClientSessionReleasesItsSessionAndTransport() async throws {
+        let references = try await connectAndRelease(responses: SMBIssue102WireFixtures.anonymousReconnectResponsesWithCleanup()) { session, _ in
+            await session.close()
+        }
+        try await assertReleased(references)
+    }
+
+    func testClientSessionDroppedWithoutCloseReleasesItsSessionAndTransport() async throws {
+        let references = try await connectAndRelease(responses: SMBIssue102WireFixtures.anonymousSessionResponses()) { _, _ in }
+        try await assertReleased(references)
+    }
+
+    func testClientSessionClosedAfterACancelledOperationReleasesItsSessionAndTransport() async throws {
+        let unanswered = SMBWireRequestIdentity(messageId: 4, command: SMB2Commands.create)
+        let references = try await connectAndRelease(
+            responses: SMBIssue102WireFixtures.anonymousSessionResponses() + [
+                try statusResponse(command: SMB2Commands.treeDisconnect, messageId: 5, treeId: treeId),
+                try statusResponse(command: SMB2Commands.logoff, messageId: 6, treeId: 0)
+            ],
+            unansweredRequests: [unanswered]
+        ) { session, transport in
+            let operation = Task { try await session.stat(path: "never-answered.txt") }
+            try await smbIssue102AwaitWithTimeout("the CREATE is on the wire") {
+                while try !SMBTestWire.commands(transport.outbound).contains(SMB2Commands.create) {
+                    try await Task.sleep(for: .milliseconds(5))
+                }
+            }
+            operation.cancel()
+            do {
+                _ = try await operation.value
+                XCTFail("the cancelled stat unexpectedly succeeded")
+            } catch is CancellationError {
+            }
+            await session.close()
+        }
+        try await assertReleased(references)
+    }
+
+    func testFailedConnectReleasesItsSessionAndTransport() async throws {
+        try await assertReleased(failToConnect())
+    }
+
+    private func failToConnect() async throws -> LifecycleReferences {
+        let transport = SMBValidateNegotiateScriptTransport(
+            inbound: try SMBTestWire.framed(SMBIssue102WireFixtures.anonymousReconnectCancelledAtSessionSetupResponses()),
+            credential: .anonymous
+        )
+        do {
+            _ = try await SMBClient.connect(host: "server", share: "share", credential: .anonymous, makeTransport: { transport })
+            XCTFail("connect unexpectedly succeeded")
+        } catch {
+            XCTAssertEqual(try SMBTestWire.commands(transport.outbound).last, SMB2Commands.sessionSetup, "connect failed elsewhere: \(error)")
+        }
+        return LifecycleReferences(session: nil, transport: transport)
+    }
+
+    /// Connects over a scripted transport, runs `body`, and returns with no strong reference of its own left.
+    private func connectAndRelease(
+        responses: [[UInt8]],
+        unansweredRequests: Set<SMBWireRequestIdentity> = [],
+        _ body: (SMBClientSession, SMBValidateNegotiateScriptTransport) async throws -> Void
+    ) async throws -> LifecycleReferences {
+        let transport = SMBValidateNegotiateScriptTransport(
+            inbound: try SMBTestWire.framed(responses),
+            credential: .anonymous,
+            unansweredRequests: unansweredRequests,
+            answersCancelOfUnansweredRequests: true
+        )
+        let session = try await SMBClient.connect(
+            host: "server",
+            share: "share",
+            credential: .anonymous,
+            makeTransport: { transport }
+        )
+        try await body(session, transport)
+        return LifecycleReferences(session: session, transport: transport)
+    }
+
+    /// Polls because tasks that outlive the last call (a reader ending, a deadline being cancelled) may still hold the session.
+    private func assertReleased(_ references: LifecycleReferences, file: StaticString = #filePath, line: UInt = #line) async throws {
+        for _ in 0..<1_000 where references.session != nil || references.transport != nil {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertNil(references.session, "the client session is still retained", file: file, line: line)
+        XCTAssertNil(references.transport, "the session or its transport is still retained", file: file, line: line)
+    }
+
     private func statusResponse(command: UInt16, messageId: UInt64, treeId: UInt32, status: UInt32 = SMB2Status.success) throws -> [UInt8] {
         var response = try SMB2Header(
             status: status,
@@ -129,5 +218,15 @@ final class SMBeeResourceLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         ).encode()
         response.append(contentsOf: status == SMB2Status.success ? [4, 0, 0, 0] : [9, 0, 0, 0, 0, 0, 0, 0, 0])
         return response
+    }
+}
+
+private final class LifecycleReferences {
+    weak var session: SMBClientSession?
+    weak var transport: SMBValidateNegotiateScriptTransport?
+
+    init(session: SMBClientSession?, transport: SMBValidateNegotiateScriptTransport) {
+        self.session = session
+        self.transport = transport
     }
 }

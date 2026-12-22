@@ -95,6 +95,7 @@ final class SMBConnectFailureTests: SMBeeTestCase {
             ])
         }
         XCTAssertEqual(fake.connectCount, 2)
+        XCTAssertEqual(fake.events.events.filter { $0 == .close }.count, 2, "each address's socket is closed")
         XCTAssertEqual(addresses.freedCount, 2)
     }
 

@@ -199,6 +199,16 @@ E2E ハーネスの流れ（XCTest から driver 経由 ⓥ）:
   この job は `--same-minor` で `.swift-version` と同じ major.minor の Swift を選ぶ（image に新しい Xcode が入っても 6.2 系で build し続ける）。
   macOS 15 で落ちたテストを調べるときは `macos15-probe.yml` を dispatch する。`test_filter` で suite を絞り、`lldb_test` で 1 本を lldb の下で走らせてスタックを出す
   （`gh workflow run macos15-probe.yml --ref master -f lldb_test=SMBeeTests.<Class>/<test>`）。
+- 資源の寿命（issue 094）は 4 つで見る。
+  - 公開 API の `connect` から作った session と transport が、close・close なしの解放・取り消し・connect の失敗の後に解放されること:
+    `SMBeeResourceLifecycleTests`（unit）。session や transport を捕まえる Task・closure を足したら、まずここを見る。
+  - resume されずに捨てられた continuation: `bin/ci/check-no-leaked-continuation <swift test の log>`。テストは通ったまま runtime の警告が
+    1 行出るだけなので、`bin/ci/macos-unit-tests` の最後と、`build-test` の取り消しの stress の各回でログを調べる。
+  - 開いた `FileHandle` を次の行の `defer` で閉じること: SwiftLint `file_handle_closed_by_defer`。
+  - `smbcli` の漏れ: `bin/e2e/smbcli-leak-smoke.sh`（Linux だけ）。ASan 付きの `smbcli` で `smbcli-smoke.sh` を流し、終了時の LeakSanitizer の
+    報告を集める。CI では `e2e.yml` の `e2e-cli-leaks` job が `--advisory` で回し、漏れは run の warning の注記になる（job は緑のまま）。
+    報告は漏れの一部しか拾わないので、報告が無いことを漏れが無い根拠にしない。unit を LeakSanitizer で回さないのは、
+    Linux の XCTest 自身が残す分に埋もれるため。
 - テストクラスを新しい基底クラスに載せる（`SMBeeTestCase` を継承しない中間の基底を足す）なら、`scripts/check-test-discovery.sh` の
   `TEST_CLASS_BASES` に足す。足さないと、そのクラスのファイルは「テストメソッドがあるのにテストクラスが無い」で
   `test.yml` の `test-registration-coverage` job が落ちる（issue 197）。スクリプトを変えたら `bin/ci/test-check-test-discovery`

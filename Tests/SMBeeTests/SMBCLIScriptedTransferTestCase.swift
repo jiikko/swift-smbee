@@ -21,12 +21,6 @@ class SMBCLIScriptedTransferTestCase: SMBeeTestCase, SMBeeTestHelpers {
     static let twoFilesWithSkippedLink: UInt16 = 0xFFF8
     static let endOfDirectory: UInt16 = 0xFFF7
 
-    func requireURLCredential() throws {
-        guard ProcessInfo.processInfo.environment["SMB_PASSWORD"] == nil, ProcessInfo.processInfo.environment["SMB_NT_HASH"] == nil else {
-            throw XCTSkip("SMB_PASSWORD / SMB_NT_HASH would supply a credential other than the URL's")
-        }
-    }
-
     func makeLocalDirectory() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-cli-atomic-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -81,5 +75,12 @@ class SMBCLIScriptedTransferTestCase: SMBeeTestCase, SMBeeTestHelpers {
             }
         }
         return SMBValidateNegotiateScriptTransport(inbound: try framed(responses), credential: SMBCredential(username: "user", password: "pass"))
+    }
+}
+
+/// Skips a test whose URL credential a password or an NT hash in the environment would replace.
+func requireURLCredential() throws {
+    guard ProcessInfo.processInfo.environment["SMB_PASSWORD"] == nil, ProcessInfo.processInfo.environment["SMB_NT_HASH"] == nil else {
+        throw XCTSkip("SMB_PASSWORD / SMB_NT_HASH would supply a credential other than the URL's")
     }
 }

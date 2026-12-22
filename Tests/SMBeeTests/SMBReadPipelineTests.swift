@@ -1046,7 +1046,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         }
         let sessionExecutorContext = await session.executionContextForTesting()
         let client = SMBClientSession(session: session, treeId: 1)
-        let progress = SMBReadPipelineProgressCollector()
+        let progress = TransferProgressCollector()
         defer { transport.failConnection() }
 
         let operation = Task {
@@ -1148,7 +1148,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         let transport = SMBReadPipelineScriptTransport()
         let session = makeSession(transport: transport, credits: 1)
         let client = SMBClientSession(session: session, treeId: 1)
-        let progress = SMBReadPipelineProgressCollector()
+        let progress = TransferProgressCollector()
         defer { transport.failConnection() }
 
         let operation = Task {
@@ -3109,19 +3109,6 @@ private final class SMBReadTransferOwnershipSnapshotRecorder: @unchecked Sendabl
             }
             try await snapshotBarrier.waitForCount(nextSnapshotCount)
         }
-    }
-}
-
-private final class SMBReadPipelineProgressCollector: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storage: [SMBTransferProgress] = []
-
-    func append(_ progress: SMBTransferProgress) {
-        lock.withLock { storage.append(progress) }
-    }
-
-    var snapshots: [SMBTransferProgress] {
-        lock.withLock { storage }
     }
 }
 

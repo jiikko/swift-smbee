@@ -521,7 +521,7 @@ final class SMBUploadTargetTests: SMBeeTestCase, SMBeeTestHelpers {
         defer { upload.cancel() }
 
         try await awaitWithTimeout("the cleanup's QUERY_INFO goes out") {
-            while !Self.hasSent(SMB2Commands.queryInfo, in: transport.outbound) {
+            while try !SMBTestWire.commands(transport.outbound).contains(SMB2Commands.queryInfo) {
                 try await Task.sleep(for: .milliseconds(1))
             }
         }
@@ -540,7 +540,7 @@ final class SMBUploadTargetTests: SMBeeTestCase, SMBeeTestHelpers {
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertFalse(cleanupLog.contains { $0.contains("step=deadline") }, "the upload waits for the request it sent")
         XCTAssertEqual(transport.closeCount, 0, "the connection outlives the cleanup deadline")
-        XCTAssertFalse(Self.hasSent(SMB2Commands.close, in: transport.outbound), "the CLOSE waits behind the QUERY_INFO")
+        XCTAssertFalse(try SMBTestWire.commands(transport.outbound).contains(SMB2Commands.close), "the CLOSE waits behind the QUERY_INFO")
 
         clock.advance(by: .seconds(3600), resumeDueSleeps: true)
         try await awaitWithTimeout("upload returns once the wire drain ends") {
@@ -669,18 +669,5 @@ final class SMBUploadTargetTests: SMBeeTestCase, SMBeeTestHelpers {
     private func makeClientSession(_ responses: [[UInt8]]) throws -> (InMemoryTransport, SMBClientSession) {
         let transport = InMemoryTransport(inbound: try framed(responses))
         return (transport, SMBClientSession(session: makeSession(transport), treeId: treeId))
-    }
-
-    /// Static so a `@Sendable` sleeper can call it without capturing the test case.
-    private static func hasSent(_ command: UInt16, in outbound: [UInt8]) -> Bool {
-        var cursor = 0
-        while cursor + 4 <= outbound.count {
-            guard let length = try? DirectTCPFraming.length(from: Array(outbound[cursor..<cursor + 4])) else { return false }
-            let start = cursor + 4
-            guard start + length <= outbound.count else { return false }
-            if (try? SMB2Header.decode(Array(outbound[start..<start + length])).command) == command { return true }
-            cursor = start + length
-        }
-        return false
     }
 }

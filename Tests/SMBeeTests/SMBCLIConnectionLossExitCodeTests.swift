@@ -60,9 +60,7 @@ final class SMBCLIConnectionLossExitCodeTests: SMBeeTestCase {
     private func assertEveryCommandReportsAConnectionFailure(
         _ makeTransport: @escaping @Sendable () -> SMBTransport
     ) async throws {
-        guard ProcessInfo.processInfo.environment["SMB_PASSWORD"] == nil, ProcessInfo.processInfo.environment["SMB_NT_HASH"] == nil else {
-            throw XCTSkip("SMB_PASSWORD / SMB_NT_HASH would replace the URL credential")
-        }
+        try requireURLCredential()
         // With a terminal on stdin a command that missed the URL password would prompt and wait.
         guard isatty(STDIN_FILENO) == 0 else {
             throw XCTSkip("stdin is a terminal")
@@ -114,32 +112,6 @@ final class SMBCLIConnectionLossExitCodeTests: SMBeeTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
         try Data("x".utf8).write(to: directory.appendingPathComponent("a.log"))
         return directory
-    }
-
-    private func runSmbcli(_ arguments: [String]) async throws -> (status: Int32, stderr: String) {
-        let process = Process()
-        process.executableURL = try smbcliExecutable()
-        process.arguments = arguments
-        var environment = ProcessInfo.processInfo.environment
-        environment["SMB_PASSWORD"] = nil
-        environment["SMB_NT_HASH"] = nil
-        process.environment = environment
-        let stderr = Pipe()
-        process.standardError = stderr
-        process.standardOutput = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
-        try process.run()
-        defer { if process.isRunning { process.terminate() } }
-        // A hang guard: against a server that closes every connection the command ends within a second.
-        for _ in 0..<1_500 where process.isRunning {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        guard !process.isRunning else {
-            XCTFail("smbcli \(arguments[0]) did not exit")
-            throw CancellationError()
-        }
-        let output = String(bytes: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "<stderr is not UTF-8>"
-        return (process.terminationStatus, output)
     }
 }
 

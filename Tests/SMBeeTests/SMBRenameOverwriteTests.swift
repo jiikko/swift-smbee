@@ -76,9 +76,7 @@ final class SMBRenameOverwriteTests: SMBeeTestCase, SMBeeTestHelpers {
 
     /// `smbcli mv` fails on an existing destination unless `--replace` is given.
     func testSmbcliMvSendsTheReplaceChoice() async throws {
-        guard ProcessInfo.processInfo.environment["SMB_PASSWORD"] == nil, ProcessInfo.processInfo.environment["SMB_NT_HASH"] == nil else {
-            throw XCTSkip("SMB_PASSWORD / SMB_NT_HASH would supply a credential other than the URL's")
-        }
+        try requireURLCredential()
         let cases: [([String], UInt8)] = [([], 0), (["--replace"], 1), (["--no-replace"], 0)]
         for (options, expected) in cases {
             let transport = try renameTransport(credential: SMBCredential(username: "user", password: "pass"))

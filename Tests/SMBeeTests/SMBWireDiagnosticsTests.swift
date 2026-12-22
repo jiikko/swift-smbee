@@ -985,7 +985,6 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
         let deadlineCountWhileWaitingForCredit = await session.activePostAuthRequestDeadlineCountForTesting()
         XCTAssertEqual(deadlineCountWhileWaitingForCredit, 0, "the cleanup intent owns the deadline before credit reservation")
         try await clock.waitUntilCallCount(atLeast: 1)
-        XCTAssertTrue(clock.callCount > 0, "the intent timer is active while CLOSE waits for credit")
 
         XCTAssertTrue(clock.fireNext(), "the CLOSE deadline sleeper must be fireable")
         await closeTask.value
@@ -1024,7 +1023,6 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
         XCTAssertEqual(deadlineCountWhileQueued, 0, "queued cleanup shares the intent-owned deadline")
 
         try await clock.waitUntilCallCount(atLeast: 1)
-        XCTAssertTrue(clock.callCount > 0, "the intent timer is active while CLOSE waits in the sender queue")
 
         XCTAssertTrue(clock.fireNext())
         await closeTask.value

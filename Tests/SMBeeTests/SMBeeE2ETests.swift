@@ -1185,7 +1185,7 @@ final class SMBeeE2ETests: SMBeeTestCase {
     }
 
     /// The server copies the data itself: neither direction of the connection carries it (issue 320). The size takes more
-    /// than one COPYCHUNK request (16 MiB each) and ends in a partial chunk.
+    /// than one COPYCHUNK request (4 MiB each) and ends in a partial chunk.
     func testCopyRunsOnTheServer() async throws {
         let target = try requireE2EProfile("smb302-encrypted-required")
         let counter = TransportCounter()

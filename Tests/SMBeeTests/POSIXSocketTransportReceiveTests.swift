@@ -12,7 +12,6 @@ final class POSIXSocketTransportReceiveTests: SMBeeTestCase {
         let received = try await transport.receive(maxLength: 8)
 
         XCTAssertEqual(received, payload)
-        XCTAssertEqual(received.count, payload.count)
         XCTAssertEqual(reader.maxLengths, [8])
         assertCloseRunsOnce(transport, lifecycle: lifecycle)
     }
@@ -26,7 +25,6 @@ final class POSIXSocketTransportReceiveTests: SMBeeTestCase {
         let received = try await transport.receive(maxLength: payload.count)
 
         XCTAssertEqual(received, payload)
-        XCTAssertEqual(received.count, payload.count)
         XCTAssertEqual(reader.maxLengths, [payload.count])
         assertCloseRunsOnce(transport, lifecycle: lifecycle)
     }

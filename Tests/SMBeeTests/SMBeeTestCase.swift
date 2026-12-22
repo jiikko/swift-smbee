@@ -52,6 +52,37 @@ class SMBeeTestCase: XCTestCase {
         }
         return executable
     }
+
+    /// Runs smbcli to its end, without the credential variables of the environment and without a terminal. The output is read
+    /// after the exit, so a command that writes more than a pipe holds does not end.
+    func runSmbcli(_ arguments: [String]) async throws -> (status: Int32, stdout: String, stderr: String) {
+        let process = Process()
+        process.executableURL = try smbcliExecutable()
+        process.arguments = arguments
+        var environment = ProcessInfo.processInfo.environment
+        environment["SMB_PASSWORD"] = nil
+        environment["SMB_NT_HASH"] = nil
+        process.environment = environment
+        let stderr = Pipe()
+        process.standardError = stderr
+        let stdout = Pipe()
+        process.standardOutput = stdout
+        process.standardInput = FileHandle.nullDevice
+        try process.run()
+        defer { if process.isRunning { process.terminate() } }
+        // A hang guard: the commands run here end within a second.
+        for _ in 0..<1_500 where process.isRunning {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        guard !process.isRunning else {
+            XCTFail("smbcli \(arguments[0]) did not exit")
+            throw CancellationError()
+        }
+        func text(_ pipe: Pipe) -> String {
+            String(bytes: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? "<not UTF-8>"
+        }
+        return (process.terminationStatus, text(stdout), text(stderr))
+    }
 }
 
 /// Runs `onExpire` on a background queue unless cancelled within `limit`. The main thread of a hung test is

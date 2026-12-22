@@ -280,8 +280,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
                 maxLength: SMBClientSession.maxPrefixReadLength + 1
             )
             XCTFail("expected prefix accumulation limit to fail")
-        } catch {
-            // Expected.
+        } catch SMBCodecError.invalidValue {
         }
         XCTAssertTrue(transport.outbound.isEmpty)
     }
@@ -1183,6 +1182,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
 
     func testClientSessionKeepAliveSendsPeriodicEchoUntilClose() async throws {
         let transport = ControlledReceiveTransport()
+        let clock = SMBActivationTestClock()
         let session = SMBSession(
             host: "server",
             port: 445,
@@ -1190,46 +1190,36 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
             transport: SMBResponseSigningTransport(transport),
             signingKey: testSessionSigningKey
         )
-        let clientSession = SMBClientSession(session: session, treeId: 0x3344)
+        let clientSession = SMBClientSession(
+            session: session, treeId: 0x3344, keepAliveSleeper: { try await clock.source.sleep($0) }
+        )
+        func answerRequest(_ number: Int) async throws -> UInt16 {
+            try await waitForOutboundFrameCount(number, transport: transport)
+            let header = try SMB2Header.decode(try unframed(transport.outbound)[number - 1])
+            let response = header.command == SMB2Commands.echo
+                ? try smb2EchoResponse(messageId: header.messageId)
+                : try smb2StatusResponse(
+                    status: SMB2Status.success, command: header.command, messageId: header.messageId, treeId: header.treeId
+                )
+            transport.enqueueInbound(try framed([response]))
+            return header.command
+        }
 
-        try await clientSession.startKeepAlive(interval: .milliseconds(50))
-        try await waitForOutboundFrameCount(1, transport: transport)
-        var observed = try unframed(transport.outbound)
-        let firstEcho = try SMB2Header.decode(observed[0])
-        transport.enqueueInbound(try framed([try smb2EchoResponse(messageId: firstEcho.messageId)]))
+        try await clientSession.startKeepAlive(interval: .seconds(60))
+        for tick in 1...3 {
+            try await awaitWithTimeout("the keepalive sleeps before ECHO \(tick)") { await clock.waitForSleepCount(atLeast: tick) }
+            XCTAssertEqual(try unframed(transport.outbound).count, tick - 1, "no ECHO before the interval ends")
+            clock.advance(by: .seconds(60), resumeDueSleeps: true)
+            let command = try await answerRequest(tick)
+            XCTAssertEqual(command, SMB2Commands.echo)
+        }
+        try await awaitWithTimeout("the keepalive sleeps after the last ECHO") { await clock.waitForSleepCount(atLeast: 4) }
 
         let closeTask = Task { await clientSession.close() }
-        var responded = Set<UInt64>([firstEcho.messageId])
-        for _ in 0..<500 {
-            let requests = try unframed(transport.outbound)
-            if requests.count > observed.count {
-                for request in requests.dropFirst(observed.count) {
-                    let header = try SMB2Header.decode(request)
-                    guard responded.insert(header.messageId).inserted else { continue }
-                    switch header.command {
-                    case SMB2Commands.echo:
-                        transport.enqueueInbound(try framed([try smb2EchoResponse(messageId: header.messageId)]))
-                    case SMB2Commands.treeDisconnect:
-                        transport.enqueueInbound(try framed([try smb2StatusResponse(status: SMB2Status.success, command: header.command, messageId: header.messageId, treeId: header.treeId)]))
-                    case SMB2Commands.logoff:
-                        transport.enqueueInbound(try framed([try smb2StatusResponse(status: SMB2Status.success, command: header.command, messageId: header.messageId, treeId: header.treeId)]))
-                    default: break
-                    }
-                }
-                observed = requests
-            }
-            let commands = try observed.map { try SMB2Header.decode($0).command }.filter { $0 != SMB2Commands.cancel }
-            if commands.count >= 3,
-               commands.dropFirst().suffix(2).elementsEqual([SMB2Commands.treeDisconnect, SMB2Commands.logoff]) {
-                break
-            }
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
+        let closing = [try await answerRequest(4), try await answerRequest(5)]
+        XCTAssertEqual(closing, [SMB2Commands.treeDisconnect, SMB2Commands.logoff])
         _ = await closeTask.value
-        let commands = try observed.map { try SMB2Header.decode($0).command }.filter { $0 != SMB2Commands.cancel }
-        XCTAssertGreaterThanOrEqual(commands.count, 3)
-        XCTAssertEqual(Array(commands.suffix(2)), [SMB2Commands.treeDisconnect, SMB2Commands.logoff])
-        XCTAssertTrue(commands.dropLast(2).allSatisfy { $0 == SMB2Commands.echo })
+        XCTAssertEqual(try unframed(transport.outbound).count, 5)
     }
 
     func testClientSessionReleasedWithoutCloseStopsHoldingItsConnection() async throws {

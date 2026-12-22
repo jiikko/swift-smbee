@@ -236,10 +236,9 @@ final class SMBCLIHelperTests: SMBeeTestCase {
     // MARK: - parseNTHash
 
     func testParseNTHashAcceptsValid32Hex() throws {
-        let bytes = try parseNTHash("00112233445566778899aabbccddeeff")
-        XCTAssertEqual(bytes.count, 16)
-        XCTAssertEqual(bytes.first, 0x00)
-        XCTAssertEqual(bytes.last, 0xff)
+        XCTAssertEqual(try parseNTHash("0123456789abcdefFEDCBA9876543210"), [
+            0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54, 0x32, 0x10
+        ])
     }
 
     func testParseNTHashRejectsWrongLengthOrNonHex() {
@@ -286,13 +285,6 @@ final class SMBCLIHelperTests: SMBeeTestCase {
 
     // MARK: - makeCredential (排他ルール)
 
-    func testMakeCredentialAnonymousRejectsUsername() throws {
-        let auth = try AuthOptions.parse(["--anonymous"])
-        XCTAssertThrowsError(
-            try makeCredential(username: "user", password: "pass", auth: auth)
-        )
-    }
-
     /// (user in the URL × --anonymous × where a secret comes from), with the environment given (issue 228).
     func testMakeCredentialOverUserAnonymousAndSecretSources() throws {
         enum Expected: Equatable {
@@ -335,18 +327,13 @@ final class SMBCLIHelperTests: SMBeeTestCase {
                     warn: { warnings.append($0) }
                 )
                 actual = credential.isAnonymous ? .anonymous(warned: !warnings.isEmpty) : .user
+                if actual == .user { XCTAssertEqual(credential.username, item.user, label) }
             } catch {
                 actual = .refused(cliErrorMessage(error))
             }
             XCTAssertEqual(actual, item.expected, label)
             XCTAssertLessThanOrEqual(warnings.count, 1, label)
         }
-    }
-
-    func testMakeCredentialPasswordProducesCredential() throws {
-        let auth = try AuthOptions.parse([])
-        let credential = try makeCredential(username: "user", password: "pass", auth: auth)
-        XCTAssertEqual(credential.username, "user")
     }
 
     func testMakeCredentialRejectsBothNTHashAndPassword() throws {
@@ -378,9 +365,7 @@ final class SMBCLIHelperTests: SMBeeTestCase {
     /// `smbcli shares` itself takes the credential from the URL: without the password it stops at the missing-password
     /// ValidationError before connecting (the guards below rule out the other password sources), with it the run reaches the transport.
     func testSharesCommandUsesTheURLPassword() async throws {
-        guard ProcessInfo.processInfo.environment["SMB_PASSWORD"] == nil, ProcessInfo.processInfo.environment["SMB_NT_HASH"] == nil else {
-            throw XCTSkip("SMB_PASSWORD / SMB_NT_HASH would supply the credential without the URL")
-        }
+        try requireURLCredential()
         // With a terminal on stdin a regression would prompt for the password and wait instead of failing.
         guard isatty(STDIN_FILENO) == 0 else {
             throw XCTSkip("stdin is a terminal")

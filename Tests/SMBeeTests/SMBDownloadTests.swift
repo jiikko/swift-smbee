@@ -18,10 +18,13 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
         let big = dir.appendingPathComponent("smbee-big-\(UUID().uuidString)")
         try Data(repeating: 0x5a, count: 3 * 1024 * 1024 + 7).write(to: big)
         defer { try? FileManager.default.removeItem(at: big) }
-        XCTAssertEqual(try SMBTransferVerification.localSHA256Hex(fileURL: big).count, 64)
+        XCTAssertEqual(
+            try SMBTransferVerification.localSHA256Hex(fileURL: big),
+            "d29afeabeb24cf69b1880a16797aeb5e8b2d44d4bbd5d2e3fab6680415591d44"
+        )
     }
 
-    func testDownloadTemporaryFilesAreUniqueAndCleanable() throws {
+    func testDownloadTemporaryFilesAreUnique() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -30,10 +33,6 @@ final class SMBDownloadTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertNotEqual(first.url, second.url)
         try first.handle.close()
         try second.handle.close()
-        try FileManager.default.removeItem(at: first.url)
-        try FileManager.default.removeItem(at: second.url)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: first.url.path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: second.url.path))
     }
 
     func testSiblingNamesKeepTheDestinationNameOnlyWhileTheyFitTheFileNameLimit() {

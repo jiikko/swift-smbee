@@ -979,20 +979,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase, SMBeeTestHelpers {
                     SMBWireRequestIdentity(messageId: 1, command: SMB2Commands.ioctl)
                 ],
                 allowedUnansweredRequests: [],
-                requestDecoder: { packet in
-                    guard packet.starts(with: SMB3TransformHeader.protocolId) else {
-                        return try SMBWireRequestDescriptor(packet: packet)
-                    }
-                    let transform = try SMB3TransformHeader.decode(packet)
-                    let plaintext = try AESCCM.open(
-                        key: requestEncryptionKey,
-                        nonce: Array(transform.nonce.prefix(11)),
-                        ciphertext: Array(packet.dropFirst(SMB3TransformHeader.encodedSize)),
-                        authenticatedData: transform.authenticatedData(),
-                        tag: transform.signature
-                    )
-                    return try SMBWireRequestDescriptor(packet: plaintext)
-                }
+                requestDecoder: smbEncryptedRequestDecoder(key: requestEncryptionKey)
             )
             let session = SMBSession(
                 host: "server",
@@ -1159,7 +1146,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase, SMBeeTestHelpers {
             writeUInt32LE(136, to: &packet, at: 124)
             packet += Array(repeating: 0, count: 7)
             for (index, context) in contexts.enumerated() {
-                appendNegotiateContext(type: context.type, data: context.data, padTo8: index < contexts.count - 1, to: &packet)
+                SMBTestWire.appendContext(type: context.type, data: context.data, padTo8: index < contexts.count - 1, to: &packet)
             }
         }
         return packet
@@ -1176,16 +1163,6 @@ final class SMBNegotiateValidationTests: SMBeeTestCase, SMBeeTestHelpers {
         ).encode()
         packet += [9, 0, UInt8(flags & 0xff), UInt8(flags >> 8), 72, 0, 0, 0]
         return packet
-    }
-
-    private func appendNegotiateContext(type: UInt16, data: [UInt8], padTo8: Bool, to packet: inout [UInt8]) {
-        appendUInt16LE(type, to: &packet)
-        appendUInt16LE(UInt16(data.count), to: &packet)
-        appendUInt32LE(0, to: &packet)
-        packet += data
-        if padTo8 {
-            while packet.count % 8 != 0 { packet.append(0) }
-        }
     }
 
     private func treeConnectResponse(

@@ -34,25 +34,6 @@ final class SMBeeOperationTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
         }
     }
 
-    func testOperationDeadlineCancelsTimedOutOperation() async throws {
-        let operation = Task {
-            try await SMBOperationDeadline.run(timeout: .milliseconds(10)) {
-                while true {
-                    try await Task.sleep(for: .seconds(5))
-                }
-                return 1
-            }
-        }
-
-        do {
-            _ = try await operation.value
-            XCTFail("operation unexpectedly completed")
-        } catch SMBTransportError.timedOut {
-        } catch {
-            XCTFail("unexpected deadline error: \(error)")
-        }
-    }
-
     func testBestEffortCloseTimeoutKeepsTransportOpenWithCleanupTombstone() async throws {
         // This previously asserted that the cleanup deadline itself invalidates the shared
         // transport. Issue 069 keeps the CLOSE correlated and leaves teardown to wire faults/bounds.

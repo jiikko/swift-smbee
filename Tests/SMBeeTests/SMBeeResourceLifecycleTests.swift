@@ -34,7 +34,7 @@ final class SMBeeResourceLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
 
         XCTAssertEqual(transport.closeCount, 1, "a successful one-shot operation closes its transport")
         XCTAssertEqual(
-            try outboundCommands(transport.outbound).suffix(3),
+            try SMBTestWire.commands(transport.outbound).suffix(3),
             [SMB2Commands.echo, SMB2Commands.treeDisconnect, SMB2Commands.logoff]
         )
     }
@@ -111,7 +111,7 @@ final class SMBeeResourceLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
                 await Task.yield()
             }
         }
-        let packets = try outboundPackets(transport.outbound)
+        let packets = try SMBTestWire.unframed(transport.outbound)
         XCTAssertEqual(packets.suffix(4).map { try? SMB2Header.decode($0).command }, [
             SMB2Commands.ioctl, SMB2Commands.treeDisconnect, SMB2Commands.treeDisconnect, SMB2Commands.logoff
         ])
@@ -129,23 +129,5 @@ final class SMBeeResourceLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         ).encode()
         response.append(contentsOf: status == SMB2Status.success ? [4, 0, 0, 0] : [9, 0, 0, 0, 0, 0, 0, 0, 0])
         return response
-    }
-
-    private func outboundPackets(_ bytes: [UInt8]) throws -> [[UInt8]] {
-        var packets: [[UInt8]] = []
-        var offset = 0
-        while offset < bytes.count {
-            let frameLength = try DirectTCPFraming.length(from: Array(bytes[offset..<(offset + 4)]))
-            let packetStart = offset + 4
-            let packetEnd = packetStart + frameLength
-            guard packetEnd <= bytes.count else { throw SMBCodecError.truncated }
-            packets.append(Array(bytes[packetStart..<packetEnd]))
-            offset = packetEnd
-        }
-        return packets
-    }
-
-    private func outboundCommands(_ bytes: [UInt8]) throws -> [UInt16] {
-        try outboundPackets(bytes).map { try SMB2Header.decode($0).command }
     }
 }

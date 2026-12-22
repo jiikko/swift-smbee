@@ -34,7 +34,7 @@ final class SMBOperationalCoverageE2ETests: SMBeeTestCase {
     /// issue 505 (obaket): case-insensitive (case-preserving) share で、要求 leaf の
     /// case が実体と違っても server 側の canonical name を回収できることを実サーバで
     /// 実証する。in-memory transport の wire テストは「自分が組んだ応答」しか見ないので、
-    /// server が本当に pattern を case-insensitive にマッチさせるかはここでしか分からない。
+    /// server の列挙が保存されたままの名前を返すかはここでしか分からない。
     func testDirectoryEntryMatchingRecoversCanonicalCaseOnRealServer() async throws {
         let details = try requireE2E()
         if ProcessInfo.processInfo.environment["SMBEE_E2E_PROFILE"] == "guest" {

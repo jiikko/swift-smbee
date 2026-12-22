@@ -5,7 +5,7 @@ import XCTest
 /// Persistent-session load used to observe first-fault diagnostics around concurrent reads and
 /// share enumeration. Connection loss is deliberately observational; other failures are real
 /// test failures because they usually indicate a broken harness or an unrelated regression.
-final class SMBeeWireStressE2ETests: SMBeeTestCase {
+final class SMBeeWireStressE2ETests: SMBeeTestCase, SMBeeTestHelpers {
     override static var hangWatchdogLimit: Duration { serverBackedHangWatchdogLimit }
 
     func testCreditWaitCaptureParsesAndJoinsSyntheticWireTimeline() throws {
@@ -61,6 +61,30 @@ final class SMBeeWireStressE2ETests: SMBeeTestCase {
         XCTAssertEqual(nearestRankPercentile([9, 3, 6, 12], 0.50), 6)
         XCTAssertEqual(nearestRankPercentile([9, 3, 6, 12], 0.95), 12)
         XCTAssertEqual(nearestRankPercentile([], 0.95), 0)
+    }
+
+    func testCreditWaitCaptureReadsTheTimelineARealSessionLogs() async throws {
+        let capture = CreditWaitCapture()
+        SMBPerfLog.enabledOverride = true
+        SMBPerfLog.testSink = { capture.append($0) }
+        defer {
+            SMBPerfLog.testSink = nil
+            SMBPerfLog.enabledOverride = nil
+        }
+        let transport = InMemoryTransport(inbound: try framed([
+            try smb2ReadResponse(Array("hello".utf8), messageId: 0, treeId: 0x3344)
+        ]))
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
+        )
+
+        _ = try await session.readChunk(treeId: 0x3344, fileId: [UInt8](repeating: 7, count: 16), offset: 0, length: 5)
+
+        XCTAssertNotNil(capture.readTiming(from: 0, to: capture.endIndex).timing)
     }
 
     func testPersistentSessionReadPrefixAndListStress() async throws {

@@ -192,7 +192,7 @@ final class SMBOperationDeadlineTests: SMBeeTestCase {
         ])
         let session = SMBSession(host: "server", port: 445, credential: .anonymous, transport: transport)
         let client = SMBClientSession(session: session, treeId: deadlineTreeId)
-        let progress = SMBDeadlineProgressCollector()
+        let progress = TransferProgressCollector()
 
         try await client.download(
             path: "file.bin",
@@ -937,17 +937,6 @@ private final class SMBDeadlineCounter: @unchecked Sendable {
 
     func increment() {
         lock.withLock { storage += 1 }
-    }
-}
-
-private final class SMBDeadlineProgressCollector: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storage: [SMBTransferProgress] = []
-
-    var snapshots: [SMBTransferProgress] { lock.withLock { storage } }
-
-    func append(_ progress: SMBTransferProgress) {
-        lock.withLock { storage.append(progress) }
     }
 }
 

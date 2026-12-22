@@ -44,7 +44,7 @@ final class SMBCLIAuthenticationTests: SMBeeTestCase {
             username: "test", password: nil, auth: AuthOptions.parse(["--nt-hash", "00112233445566778899aabbccddeeff"]),
             environment: ["SMB_NT_HASH": "not a hash"]
         )
-        XCTAssertEqual(credential.ntHash, try parseNTHash("00112233445566778899aabbccddeeff"))
+        XCTAssertEqual(credential.ntHash, (0...15).map { UInt8($0 * 0x11) })
         let environmentCredential = try makeCredential(
             username: "test", password: nil, auth: AuthOptions.parse([]), environment: ["SMB_PASSWORD": "\r\nfrom-env\r\n"]
         )

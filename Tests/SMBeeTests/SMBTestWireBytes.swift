@@ -95,6 +95,7 @@ func signedTestPacket(
     sender: SMBSessionSigningSender
 ) throws -> [UInt8] {
     var signed = testPacketSignatureInput(packet)
+    if sender == .server { signed[16] |= UInt8(SMB2Flags.serverToRedir) } // scripts are written without it
     let signature = try SMBSessionSigning.signature(
         algorithm: algorithm,
         key: key,

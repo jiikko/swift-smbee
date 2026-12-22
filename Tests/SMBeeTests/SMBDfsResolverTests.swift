@@ -9,13 +9,6 @@ final class SMBDfsResolverTests: SMBeeTestCase, SMBeeTestHelpers {
         var hops: [SMBDfsHop] { lock.withLock { storage } }
     }
 
-    private final class WarningLog: @unchecked Sendable {
-        private let lock = NSLock()
-        private var storage: [SMBWarning] = []
-        func append(_ warning: SMBWarning) { lock.withLock { storage.append(warning) } }
-        var warnings: [SMBWarning] { lock.withLock { storage } }
-    }
-
     private static func referral(to networkAddress: String, consumed path: String, ttl: UInt32 = 300) -> SMBDfsReferralResult {
         // PathConsumed counts UTF-16 bytes from the first server-name character (one leading separator dropped).
         let consumedBytes = (path.utf16.count - 1) * 2
@@ -33,12 +26,12 @@ final class SMBDfsResolverTests: SMBeeTestCase, SMBeeTestHelpers {
     private func makeResolver(
         cache: SMBDfsReferralCache = SMBDfsReferralCache(),
         log: FetchLog,
-        warnings: WarningLog? = nil,
+        warnings: WarningRecorder? = nil,
         answer: @escaping @Sendable (SMBDfsHop) throws -> SMBDfsReferralResult
     ) -> SMBDfsResolver {
         var warningHandler: SMBWarningHandler?
         if let warnings {
-            warningHandler = { warnings.append($0) }
+            warningHandler = { warnings.record($0) }
         }
         return SMBDfsResolver(
             cache: cache,
@@ -200,7 +193,7 @@ final class SMBDfsResolverTests: SMBeeTestCase, SMBeeTestHelpers {
 
     func testAFallbackOnAStatusOutsideTheNonDFSSetIsReported() async throws {
         let log = FetchLog()
-        let warnings = WarningLog()
+        let warnings = WarningRecorder()
         let resolver = makeResolver(log: log, warnings: warnings) { _ in throw Self.notDFS(status: 0xC000_009A) }
 
         _ = try await resolver.resolve(host: "192.0.2.10", path: "\\\\server\\share\\file-7c2e", maxHops: 8)
@@ -238,7 +231,7 @@ final class SMBDfsResolverTests: SMBeeTestCase, SMBeeTestHelpers {
             0xC000_00CC  // STATUS_BAD_NETWORK_NAME
         ]
         for status in statuses {
-            let warnings = WarningLog()
+            let warnings = WarningRecorder()
             let resolver = makeResolver(log: FetchLog(), warnings: warnings) { _ in throw Self.notDFS(status: status) }
             do {
                 _ = try await resolver.resolve(host: "server", path: "\\\\server\\share\\file", maxHops: 8)
@@ -251,7 +244,7 @@ final class SMBDfsResolverTests: SMBeeTestCase, SMBeeTestHelpers {
     }
 
     func testAFallbackOnAKnownNonDFSStatusIsNotReported() async throws {
-        let warnings = WarningLog()
+        let warnings = WarningRecorder()
         // Written out, not read from the set under test: dropping a status from the set must turn this red.
         for status: UInt32 in [0xC000_0225, 0xC000_019C] {
             let resolver = makeResolver(log: FetchLog(), warnings: warnings) { _ in throw Self.notDFS(status: status) }

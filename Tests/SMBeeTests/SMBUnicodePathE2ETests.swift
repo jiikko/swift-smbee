@@ -18,21 +18,24 @@ final class SMBUnicodePathE2ETests: SMBeeTestCase {
             username: target.username,
             password: target.password
         )
-        let path = "smbee-unicode-e\u{301}-\(UUID().uuidString).txt"
         let payload = Array("unicode path\n".utf8)
 
-        do {
-            try await SMBee.upload(host: host, port: port, credential: credential, share: share, path: path, data: payload)
-            let entries = try await SMBee.list(host: host, port: port, credential: credential, share: share)
-            XCTAssertTrue(entries.contains { $0.name == path })
-            let stat = try await SMBee.stat(host: host, port: port, credential: credential, share: share, path: path)
-            XCTAssertEqual(stat.size, UInt64(payload.count))
-            let received = try await SMBee.read(host: host, port: port, credential: credential, share: share, path: path)
-            XCTAssertEqual(received, payload)
-        } catch {
-            try? await SMBee.delete(host: host, port: port, credential: credential, share: share, path: path)
-            throw error
+        // String == treats the two spellings as equal, so the listing is compared by its UTF-16 code units.
+        for spelling in ["\u{e9}", "e\u{301}"] {
+            let path = "smbee-unicode-\(spelling)-\(UUID().uuidString).txt"
+            do {
+                try await SMBee.upload(host: host, port: port, credential: credential, share: share, path: path, data: payload)
+                let entries = try await SMBee.list(host: host, port: port, credential: credential, share: share)
+                XCTAssertTrue(entries.contains { Array($0.name.utf16) == Array(path.utf16) }, "the server keeps the spelling of \(path)")
+                let stat = try await SMBee.stat(host: host, port: port, credential: credential, share: share, path: path)
+                XCTAssertEqual(stat.size, UInt64(payload.count))
+                let received = try await SMBee.read(host: host, port: port, credential: credential, share: share, path: path)
+                XCTAssertEqual(received, payload)
+            } catch {
+                try? await SMBee.delete(host: host, port: port, credential: credential, share: share, path: path)
+                throw error
+            }
+            try await SMBee.delete(host: host, port: port, credential: credential, share: share, path: path)
         }
-        try await SMBee.delete(host: host, port: port, credential: credential, share: share, path: path)
     }
 }

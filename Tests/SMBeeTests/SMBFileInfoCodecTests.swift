@@ -751,13 +751,6 @@ final class SMBFileInfoCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(readUInt32LE(request, at: 128), SMBFileAttributes.hidden | SMBFileAttributes.archive)
     }
 
-    func testSetInfoBasicRequestRejectsDatesOutsideFILETIME() throws {
-        XCTAssertThrowsError(try SMB2SetInfo.encodeBasicInfoRequest(
-            messageId: 1, sessionId: 2, treeId: 3, fileId: Array(repeating: 0, count: 16),
-            update: SMBFileMetadataUpdate(creationTime: Date(timeIntervalSince1970: -20_000_000_000), lastAccessTime: nil, modifiedTime: nil, changeTime: nil)
-        ))
-    }
-
     func testSetInfoRejectsOutOfRangeFiletimeWithoutTrapping() {
         let fileId = Array(repeating: UInt8(0), count: 16)
         XCTAssertThrowsError(try SMB2SetInfo.encodeBasicInfoRequest(

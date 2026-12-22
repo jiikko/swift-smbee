@@ -253,7 +253,8 @@ final class SMBCLIBatchTests: SMBeeTestCase, SMBeeTestHelpers {
         do {
             _ = try await libraryDryRunUploads(of: root)
             XCTFail("put -r skipped the unreadable directory")
-        } catch {
+        } catch let error as CocoaError {
+            XCTAssertEqual(error.code, .fileReadNoPermission, "\(error)")
         }
         XCTAssertEqual(
             try localRecursiveBatchGlobEntries(directory: root.path, include: "*", exclude: ["locked"]).map(\.name),
@@ -367,22 +368,14 @@ final class SMBCLIBatchTests: SMBeeTestCase, SMBeeTestHelpers {
 
     /// Issue 129: mget and mput take --skip-existing, the name get -r and put -r use, and keep --no-overwrite as its older name.
     /// docs/smbcli-json.md: the summary ends the output also when nothing matched (issue 229).
-    func testMPutThatMatchesNothingStillPrintsTheSummary() throws {
+    func testMPutThatMatchesNothingStillPrintsTheSummary() async throws {
         let directory = try makeScratchDirectory()
         for json in [true, false] {
-            let process = Process()
-            process.executableURL = try smbcliExecutable()
-            process.arguments = ["mput", directory.path, "*.none", "smb://user@127.0.0.1:1/share/dir"] + (json ? ["--json"] : [])
-            let stdout = Pipe()
-            let stderr = Pipe()
-            process.standardOutput = stdout
-            process.standardError = stderr
-            try process.run()
-            let output = try XCTUnwrap(String(bytes: stdout.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8))
-            let diagnostics = try XCTUnwrap(String(bytes: stderr.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8))
-            process.waitUntilExit()
+            let (status, output, diagnostics) = try await runSmbcli(
+                ["mput", directory.path, "*.none", "smb://user@127.0.0.1:1/share/dir"] + (json ? ["--json"] : [])
+            )
 
-            XCTAssertEqual(process.terminationStatus, 0, diagnostics)
+            XCTAssertEqual(status, 0, diagnostics)
             XCTAssertTrue(diagnostics.contains("Warning: no files matched *.none"), diagnostics)
             if json {
                 let object = try XCTUnwrap(

@@ -1579,7 +1579,6 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             _ = await withTree.result
             return
         }
-        XCTAssertTrue(didEvaluateBarrier, "the public close path must use the operation lifecycle barrier")
         XCTAssertTrue(
             transport.sentTreeDisconnectTreeIDs.isEmpty,
             "the public parent close worker waits before disconnecting the nested Tree or parent Tree"

@@ -14,6 +14,27 @@ final class SMBIoctlCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(SMB2Ioctl.fsctlSetSparse, 0x0009_00C4)
         XCTAssertEqual(SMB2Ioctl.fsctlSetZeroData, 0x0009_80C8)
         XCTAssertEqual(SMB2Ioctl.fsctlQueryAllocatedRanges, 0x0009_40CF)
+        XCTAssertEqual(SMB2ValidateNegotiateInfo.ctlCode, 0x0014_0204)
+    }
+
+    /// The other wire values that the tests otherwise compare only with the constant itself. The sources are MS-SMB2
+    /// 2.2.10, 2.2.14 and 2.2.26.1, MS-FSCC 2.1.2.1 and 2.6, MS-ERREF 2.3.1, MS-LSAD 2.2.1.1.2 and C706 12.6.4.
+    func testWireConstantsMatchTheSpecification() {
+        XCTAssertEqual(SMBTreeConnectConstants.shareFlagEncryptData, 0x0000_8000)
+        XCTAssertEqual(SMBTreeConnectConstants.shareCapDFS, 0x0000_0008)
+        XCTAssertEqual(SMB2Create.createActionCreated, 2)
+        XCTAssertEqual(SMB2LockElement.sharedLock, 0x0000_0001)
+        XCTAssertEqual(SMB2LockElement.exclusiveLock, 0x0000_0002)
+        XCTAssertEqual(SMB2LockElement.unlock, 0x0000_0004)
+        XCTAssertEqual(SMB2LockElement.failImmediately, 0x0000_0010)
+        XCTAssertEqual(SMBFileAttributes.reparsePoint, 0x0000_0400)
+        XCTAssertEqual(SMBReparseTags.dfs, 0x8000_000A)
+        XCTAssertEqual(SMBReparseTags.lxSymlink, 0xA000_001D)
+        XCTAssertEqual(SMB2Status.notifyEnumDir, 0x0000_010C)
+        XCTAssertEqual(LSARPC.policyLookupNames, 0x0000_0800)
+        XCTAssertEqual(LSARPC.statusSomeNotMapped, 0x0000_0107)
+        XCTAssertEqual(LSARPC.statusNoneMapped, 0xC000_0073)
+        XCTAssertEqual(DCERPC.pduTypeBind, 11)
     }
 
     func testSparseFileFsctlCodecs() throws {

@@ -52,11 +52,8 @@ final class SMBAsyncResponseTests: SMBeeTestCase, SMBeeTestHelpers {
         do {
             _ = try await awaitWithTimeout("mismatched async final") { try await task.value }
             XCTFail("mismatched AsyncId final unexpectedly completed")
-        } catch is CancellationError {
-            XCTFail("expected a correlation failure, got cancellation")
-        } catch is SMBIssue102WaitTimeout {
-            XCTFail("expected a correlation failure, got a timeout (possible hang)")
-        } catch {
+        } catch SMBCodecError.invalidValue(let message) {
+            XCTAssertTrue(message.hasPrefix("SMB2 async final AsyncId mismatch 8/7"), message)
         }
     }
 
@@ -79,11 +76,8 @@ final class SMBAsyncResponseTests: SMBeeTestCase, SMBeeTestHelpers {
         do {
             _ = try await awaitWithTimeout("async final without interim") { try await task.value }
             XCTFail("async final without interim unexpectedly completed")
-        } catch is CancellationError {
-            XCTFail("expected a correlation failure, got cancellation")
-        } catch is SMBIssue102WaitTimeout {
-            XCTFail("expected a correlation failure, got a timeout (possible hang)")
-        } catch {
+        } catch SMBCodecError.invalidValue(let message) {
+            XCTAssertTrue(message.hasPrefix("SMB2 async final AsyncId mismatch 9/no interim"), message)
         }
     }
 
@@ -110,11 +104,8 @@ final class SMBAsyncResponseTests: SMBeeTestCase, SMBeeTestHelpers {
         do {
             _ = try await awaitWithTimeout("second interim mismatch") { try await task.value }
             XCTFail("AsyncId change across interims unexpectedly completed")
-        } catch is CancellationError {
-            XCTFail("expected a correlation failure, got cancellation")
-        } catch is SMBIssue102WaitTimeout {
-            XCTFail("expected a correlation failure, got a timeout (possible hang)")
-        } catch {
+        } catch SMBCodecError.invalidValue(let message) {
+            XCTAssertTrue(message.hasPrefix("SMB2 interim AsyncId mismatch 8/7"), message)
         }
     }
 
@@ -141,11 +132,8 @@ final class SMBAsyncResponseTests: SMBeeTestCase, SMBeeTestHelpers {
         do {
             _ = try await awaitWithTimeout("sync final after interim") { try await task.value }
             XCTFail("sync final after async interim unexpectedly completed")
-        } catch is CancellationError {
-            XCTFail("expected a correlation failure, got cancellation")
-        } catch is SMBIssue102WaitTimeout {
-            XCTFail("expected a correlation failure, got a timeout (possible hang)")
-        } catch {
+        } catch SMBCodecError.invalidValue(let message) {
+            XCTAssertTrue(message.hasPrefix("SMB2 sync final response after async interim"), message)
         }
     }
 

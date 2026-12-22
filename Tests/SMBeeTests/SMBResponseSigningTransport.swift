@@ -257,8 +257,7 @@ func serverSignedTestMessage(
         }
         let next = Int(readUInt32LE(packet, at: offset + 20))
         let end = next == 0 || offset + next > packet.count ? packet.count : offset + next
-        var message = Array(packet[offset..<end])
-        message[16] |= UInt8(SMB2Flags.serverToRedir) // scripts are written without the flag every server sets
+        let message = Array(packet[offset..<end])
         if readUInt32LE(message, at: 8) == SMB2Status.pending || message[24..<32].allSatisfy({ $0 == 0xFF }) {
             result.append(contentsOf: message)
         } else {

@@ -458,7 +458,7 @@ final class SMBConnectFailureTests: SMBeeTestCase {
             reason: .refused, attempts: [SMBConnectFailure.Attempt(operation: "connect", code: ECONNREFUSED)]
         ))
         let transports = LockedCounter()
-        let recorder = ConnectWarningRecorder()
+        let recorder = WarningRecorder()
         do {
             _ = try await SMBClient.withWarningHandler(recorder.record) {
                 try await SMBClient.list(
@@ -479,7 +479,7 @@ final class SMBConnectFailureTests: SMBeeTestCase {
 
     /// A one-shot copy of a directory names its call, so it is told apart from a copy of one file.
     func testOneShotCopyDirectoryNamesItsCallWhenTheConnectionIsLost() async throws {
-        let recorder = ConnectWarningRecorder()
+        let recorder = WarningRecorder()
         do {
             try await SMBClient.withWarningHandler(recorder.record) {
                 try await SMBClient.copyDirectory(
@@ -499,7 +499,7 @@ final class SMBConnectFailureTests: SMBeeTestCase {
     /// cause, which `connectionLost` drops.
     func testOneShotCallReportsTheCauseOfEachConnectionLoss() async throws {
         let transports = LockedCounter()
-        let recorder = ConnectWarningRecorder()
+        let recorder = WarningRecorder()
         do {
             _ = try await SMBClient.withWarningHandler(recorder.record) {
                 try await SMBClient.stat(
@@ -526,7 +526,7 @@ final class SMBConnectFailureTests: SMBeeTestCase {
     /// report the same loss again.
     func testOneShotCallDoesNotRepeatALossTheSessionAlreadyReported() async throws {
         let transports = LockedCounter()
-        let recorder = ConnectWarningRecorder()
+        let recorder = WarningRecorder()
         do {
             _ = try await SMBClient.withWarningHandler(recorder.record) {
                 try await SMBClient.stat(
@@ -666,18 +666,5 @@ private final class SendFailingTransport: SMBTransport, @unchecked Sendable {
 
     func close() {
         base.close()
-    }
-}
-
-private final class ConnectWarningRecorder: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storage: [SMBWarning] = []
-
-    var warnings: [SMBWarning] {
-        lock.withLock { storage }
-    }
-
-    func record(_ warning: SMBWarning) {
-        lock.withLock { storage.append(warning) }
     }
 }

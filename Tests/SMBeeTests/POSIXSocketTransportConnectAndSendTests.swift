@@ -835,7 +835,15 @@ final class POSIXSocketTransportConnectAndSendTests: SMBeeTestCase, SMBeeTestHel
         server.start()
         defer { server.close() }
 
-        let transport = POSIXSocketTransport()
+        let probe = LivePOSIXSyscallProbe()
+        let transport = POSIXSocketTransport(
+            timeout: nil,
+            syscalls: .live,
+            writer: probe.write,
+            reader: probe.read,
+            shutdown: probe.shutdown,
+            close: probe.close
+        )
         defer { transport.close() }
         try await awaitWithTimeout("connect POSIXSocketTransport to silent server") {
             try await transport.connect(host: "127.0.0.1", port: server.port)
@@ -844,7 +852,7 @@ final class POSIXSocketTransportConnectAndSendTests: SMBeeTestCase, SMBeeTestHel
         let receiveTask = Task {
             try await transport.receive(maxLength: 1)
         }
-        try await Task.sleep(nanoseconds: 50_000_000)
+        try await waitUntilBlockedInLiveSyscall(probe, "live recv blocked on a silent peer")
         receiveTask.cancel()
 
         do {
@@ -854,6 +862,8 @@ final class POSIXSocketTransportConnectAndSendTests: SMBeeTestCase, SMBeeTestHel
             XCTFail("receive unexpectedly succeeded after cancellation")
         } catch is CancellationError {
         }
+        XCTAssertEqual(probe.insideAtShutdown, [true], "the cancellation shuts the socket down to wake the recv")
+        XCTAssertEqual(probe.insideAtClose, [false], "the socket is closed once the recv has returned")
     }
 
     func testPOSIXSocketTransportActiveReceiveCancellationDefersCloseUntilReaderReturns() async throws {

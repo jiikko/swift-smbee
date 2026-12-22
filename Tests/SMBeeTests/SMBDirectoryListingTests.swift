@@ -2,41 +2,6 @@ import XCTest
 @testable import SMBee
 
 final class SMBDirectoryListingTests: SMBeeTestCase, SMBeeTestHelpers {
-    func testDirectoryEntryMatchingUsesLeafPatternAndReturnsCanonicalName() async throws {
-        let directoryFileId = Array(UInt8(32)..<UInt8(48))
-        let treeId: UInt32 = 0x3344
-        let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(
-            authenticatedTreeResponses(treeId: treeId) + [
-                try smb2CreateResponse(fileId: directoryFileId, messageId: 4, treeId: treeId),
-                try smb2QueryDirectoryResponse(
-                    entries: [SMBTestWire.makeDirectoryEntry(name: "Report.txt", isDirectory: false, fileSize: 3, nextOffset: 0)],
-                    messageId: 5,
-                    treeId: treeId
-                ),
-                try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 6, treeId: treeId),
-                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: treeId)
-            ]
-        ))
-        let session = try await SMBClient.connect(
-            host: "server",
-            share: "share",
-            credential: SMBCredential(username: "user", password: "pass"),
-            makeTransport: { transport }
-        )
-
-        // case 違いの要求 leaf に対し、server 応答の canonical (case-preserved) name が返る
-        let entry = try await session.directoryEntry(matching: "docs/report.txt")
-        XCTAssertEqual(entry?.name, "Report.txt")
-        XCTAssertEqual(entry?.fileSize, 3)
-
-        // outbound の QUERY_DIRECTORY request が leaf を search pattern として運んでいる
-        // ("*" の全列挙ではない)
-        // 注: 本ファイルの wire fixture は SMB 3.x 暗号化を有効にするため outbound が
-        // 平文にならない。「pattern が実際に wire へ出る」ことの検証は平文 transport
-        // fixture を持つ SMBeePerformanceRegressionTests 側に置いている
-        // (testQueryDirectoryRequestCarriesLeafPatternOnTheWire)。
-    }
-
     func testListReturnsEmptyWhenServerReportsNoSuchFile() async throws {
         // noSuchFile の写像は queryDirectoryPage (共有 low-level) に入れたので、
         // 既定の "*" を使う list(path:) にも効く。空 directory に NO_SUCH_FILE を
@@ -284,19 +249,6 @@ final class SMBDirectoryListingTests: SMBeeTestCase, SMBeeTestHelpers {
             SMBDirectoryPageFingerprint.make(SMB2DirectoryPage(entries: [entry("a.txt")], undecodableNames: [])),
             SMBDirectoryPageFingerprint.make(SMB2DirectoryPage(entries: [entry("a.txt")], undecodableNames: []))
         )
-    }
-
-    func testQueryDirectoryContinuationRequestClearsRestartScanFlag() throws {
-        let fileId = (0..<16).map(UInt8.init)
-        let request = try SMB2QueryDirectory.encodeRequest(
-            messageId: 11,
-            sessionId: 0x1122_3344,
-            treeId: 0x5566_7788,
-            fileId: fileId,
-            restartScan: false
-        )
-
-        XCTAssertEqual(request[67], 0x00)
     }
 
     func testSessionQueryDirectoryStreamsPagesUntilNoMoreFiles() async throws {

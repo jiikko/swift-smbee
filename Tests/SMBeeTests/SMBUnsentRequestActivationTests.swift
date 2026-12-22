@@ -1046,10 +1046,10 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         try await withHangGuard("timeout request is fully sent") {
             await session.waitForRequestSentCountForTesting(atLeast: 1)
         }
-        await clock.waitForSleepCount(atLeast: 1)
+        try await withHangGuard("the terminalizer join sleeps") { await clock.waitForSleepCount(atLeast: 1) }
 
         clock.advance(by: .seconds(5), resumeDueSleeps: true)
-        await transport.waitForCloseCount(atLeast: 1)
+        try await withHangGuard("the transport closes") { await transport.waitForCloseCount(atLeast: 1) }
         do {
             try await withHangGuard("timed out caller receives its result") { try await caller.value }
             XCTFail("request unexpectedly succeeded without a response")
@@ -1089,7 +1089,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         }
 
         let caller = Task { try await session.echoThroughSenderLoopForTesting() }
-        await transport.waitForCloseCount(atLeast: 1)
+        try await withHangGuard("the transport closes") { await transport.waitForCloseCount(atLeast: 1) }
         do {
             try await withHangGuard("post-auth frame build failure reaches caller") { try await caller.value }
             XCTFail("post-auth frame build failure unexpectedly succeeded")
@@ -2488,7 +2488,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         try await withHangGuard("deadline-test request is fully sent") {
             await session.waitForRequestSentCountForTesting(atLeast: 1)
         }
-        await clock.waitForSleepCount(atLeast: 1)
+        try await withHangGuard("the compound deadline sleeps") { await clock.waitForSleepCount(atLeast: 1) }
 
         await session.setResponseSliceValidatedHookForTesting { sliceIndex in
             if sliceIndex == 0 {
@@ -3459,7 +3459,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         }
 
         XCTAssertTrue(timeoutSleeper.fireNext(), "the timeout task is now waiting to deliver its callback")
-        await timeoutWakeEntered.wait()
+        try await withHangGuard("the timeout wakes") { await timeoutWakeEntered.wait() }
         try transport.enqueueResponse(try statusResponse(
             command: SMB2Commands.close,
             messageId: header.messageId,
@@ -3467,7 +3467,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             treeId: header.treeId,
             credits: 1
         ))
-        await creditGrantEntered.wait()
+        try await withHangGuard("the credit grant starts") { await creditGrantEntered.wait() }
         try await withHangGuard("accepted CLOSE final completes before credit acknowledgement") { await close.value }
 
         let recordWhileAcknowledgementIsHeld = await session.postAuthRequestRecordSnapshotForTesting(messageId: header.messageId)
@@ -3478,7 +3478,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         // The detached timeout job already woke, but its actor callback has not been
         // delivered. Final acceptance invalidates the identity before this callback resumes.
         await releaseTimeoutWake.signal()
-        let timeoutWasStillCurrent = await timeoutIdentityCheck.wait()
+        let timeoutWasStillCurrent = try await withHangGuard("the timeout checks its identity") { await timeoutIdentityCheck.wait() }
         XCTAssertFalse(timeoutWasStillCurrent)
         let recordAfterLateTimeoutDelivery = await session.postAuthRequestRecordSnapshotForTesting(messageId: header.messageId)
         XCTAssertEqual(recordAfterLateTimeoutDelivery?.send, .fullySent)
@@ -3487,7 +3487,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         XCTAssertFalse(closedAfterLateTimeoutDelivery)
 
         await releaseCreditGrant.signal()
-        await recordReaped.wait()
+        try await withHangGuard("the record is reaped") { await recordReaped.wait() }
         let remainingRecords = await session.activePostAuthRequestRecordCountForTesting()
         let remainingLedger = await session.cleanupAttemptStateForTesting(fileId: fileId)
         XCTAssertEqual(remainingRecords, 0)
@@ -3536,7 +3536,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             }
 
             clock.advance(by: .seconds(5), resumeDueSleeps: true)
-            await catchEntered.wait()
+            try await withHangGuard("File CLOSE \(iteration) is caught") { await catchEntered.wait() }
             let dispatchBase = await session.receivedPacketDispatchCountForTesting()
             try transport.enqueueResponse(try statusResponse(
                 command: SMB2Commands.close,
@@ -3600,7 +3600,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
 
         clock.advance(by: .seconds(5), resumeDueSleeps: false)
         XCTAssertTrue(timeoutSleeper.fireNext())
-        await catchEntered.wait()
+        try await withHangGuard("the late CLOSE is caught") { await catchEntered.wait() }
         let dispatchBase = await session.receivedPacketDispatchCountForTesting()
         try transport.enqueueResponse(try statusResponse(
             command: SMB2Commands.close,
@@ -3645,7 +3645,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             treeId: headerB.treeId,
             credits: 0
         ))
-        try await closeB.value
+        try await withHangGuard("the newer CLOSE finishes") { try await closeB.value }
         await session.setCleanupFileCloseCatchHookForTesting(nil)
         await session.closeTransportAndWait(cause: "late_file_close_catch_owner_guard")
     }
@@ -3691,7 +3691,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             treeId: 0xA,
             credits: 0
         ))
-        await session.waitForReceivedPacketDispatchCountForTesting(atLeast: dispatchBase + 1)
+        try await withHangGuard("the final is dispatched") { await session.waitForReceivedPacketDispatchCountForTesting(atLeast: dispatchBase + 1) }
         let closed = await session.isTransportClosedForTesting()
         let pending = await session.wirePendingRecordCountForTesting()
         XCTAssertTrue(closed)

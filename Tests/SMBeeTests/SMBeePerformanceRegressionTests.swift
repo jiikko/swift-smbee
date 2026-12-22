@@ -15,6 +15,7 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
     private let treeId: UInt32 = 0x3344
 
     func testReadStreamingUsesExpectedReadCommandChunkAndByteCounts() async throws {
+        XCTAssertEqual(SMBSession.localReadChunkLimit, 1024 * 1024)
         let fileSize = 64 * 1024 * 2 + 123
         let effectiveReadChunkSize = SMBTransferLimits.negotiatedChunkSize(
             localLimit: SMBSession.localReadChunkLimit,

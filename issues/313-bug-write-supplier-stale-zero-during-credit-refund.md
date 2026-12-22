@@ -113,3 +113,5 @@ revision も進んでいないので 1 credit (65,536 B) に縮める。
   - cmac_scaling 8 MiB -0.07% (正 8/20)、read throughput +0.05% (-0.46%〜+0.57%)、write throughput -0.22% (-0.85%〜+0.41%)。
   - ただしこの run の runner は CPU `0xd84` (read 約 830 MiB/s) で、CMAC の -3% が出た 3 本はどれも `0xd49` だった。CPU が違うので、配置の差の見立ては確かめても崩してもいない。
     runner の CPU は選べない (`ubuntu-24.04-arm` に当たったもの)。続けるなら、同じ組み合わせを `0xd49` に当たるまで回し、当たった run だけを読む。
+- 2026-12-22 決着 (ユーザー指示で done へ): 修正のロジックの中に read / write を遅くする経路は見つからなかった。修正の通らない CMAC も修正の前後で同じだけ遅いので、
+  ビルドの配置の差の可能性が高い (未確定)。修正は正しく、push の regression gate も PASS。配置の差かを確かめる続きは issue 314。

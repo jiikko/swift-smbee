@@ -92,7 +92,9 @@ smoke を回す**（`Sources/SMBee` が dirty だと smoke-all が拒否する�
 ```sh
 SMBEE_E2E_PORT=1446 bin/e2e/container-samba.sh
 SMBEE_E2E_KEEP_CONTAINER=1 bin/e2e/container-samba.sh                 # 失敗調査用に残す
-SAMBA_CONFIG=test/e2e/smb/smb311-encrypted-required.conf bin/e2e/container-samba.sh
+# profile を替えるときは 2 つとも渡す（SMBEE_E2E_PROFILE が期待値・test filter・必須テストの一覧を決める）
+SAMBA_CONFIG=test/e2e/smb/smb311-encrypted-required.conf \
+  SMBEE_E2E_PROFILE=smb311-encrypted-required bin/e2e/container-samba.sh
 ```
 
 profile の使い分け・SMB 3.1.1 だけ確認する起動例・wire trace は [docs/testing.md](docs/testing.md)

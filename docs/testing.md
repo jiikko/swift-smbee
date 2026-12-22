@@ -221,7 +221,8 @@ bin/e2e/container-samba.sh
 ```sh
 SMBEE_E2E_PORT=1446 bin/e2e/container-samba.sh
 SMBEE_E2E_KEEP_CONTAINER=1 bin/e2e/container-samba.sh
-SAMBA_CONFIG=test/e2e/smb/smb311-encrypted-required.conf bin/e2e/container-samba.sh
+SAMBA_CONFIG=test/e2e/smb/smb311-encrypted-required.conf \
+  SMBEE_E2E_PROFILE=smb311-encrypted-required bin/e2e/container-samba.sh
 ```
 
 SMB 3.1.1 の NEGOTIATE だけをローカルで確認する場合:

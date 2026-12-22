@@ -9,5 +9,7 @@ Two of its rules are repeated here because breaking them wastes a CI run:
 
 - After pushing, run `bin/ci/verify-agent-push <full-commit-sha>` and do not report completion
   until it exits 0.
-- If you push several commits in a row, run it once, on the last tip. Each push cancels the
-  runs of the previous one (`cancel-in-progress`), so a verify of an intermediate commit fails.
+- If you push several commits in a row, run it once, on the last tip. A push that changes
+  anything outside `issues/` cancels the unfinished Test, E2E and Performance runs of the
+  previous one (`cancel-in-progress`), and any push cancels its unfinished Issues run, so a
+  verify of an intermediate commit can fail.

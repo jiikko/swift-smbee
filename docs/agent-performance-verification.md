@@ -41,4 +41,5 @@ performance-sensitiveに含むもの:
 - performance benchmark、集計script、threshold、Performance workflow
 - CPU、memory、allocation、copy回数、I/O command数に影響し得る最適化
 
-Performanceの詳細検証は全pushで実行されるため、agentが変更種別を判断して省略しない。
+Performanceの詳細検証は、`issues/`だけを変えたpushを除く全pushで実行される。agentが変更種別を
+判断して省略しない。

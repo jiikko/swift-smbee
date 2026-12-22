@@ -4,16 +4,26 @@
 
 ## 概要
 
-audit skill の品質 10 タイプ (security・resource-leaks・broken-code・dead-code・comment-cleanup・error-handling・false-green・performance・concurrency・operation-lifecycle) を `Sources` 全体に、テスト 2 タイプ (test-cleanup・test-helpers) を `Tests` にかけた記録。テストのコードは変えず、候補を issue に書くだけにする (ユーザー決定 2026-12-22)。
+audit skill の品質 10 タイプ (security・resource-leaks・broken-code・dead-code・comment-cleanup・error-handling・false-green・performance・concurrency・operation-lifecycle) を `Sources` 全体に、テスト 2 タイプ (test-cleanup・test-helpers) を `Tests` にかけた記録。見つかったものは、テストも含めて直す (ユーザー指示 2026-12-22)。
 
 - 起点: 6243113
 - 母集合: `git ls-files Sources` の 73 本 (Swift 67 本と DocC 6 本、合わせて 39,137 行) と、`git ls-files Tests` の Swift 130 本
-- 検出は fable の読み取り専用のサブエージェントを 1 体ずつ直列で起こす。採否は main が実コードで確かめて決める。codex は使わない
+- 検出は fable の読み取り専用のサブエージェント (Sources は 6 本の担当をほぼ 1 体ずつ、最後の 1 体と Tests の 4 体は並べて)。採否は main が実コードで確かめて決める。codex は使わない
 - 前回の監査: 288 (2026-12-17〜18)。comment-cleanup と operation-lifecycle はこの repo で初めて回す
 
 ## タイプごとの結果
 
-(まとまりを終えるごとに追記する)
+| タイプ | 発見 | 行き先 |
+|---|---|---|
+| operation-lifecycle | medium 1 (A1) | [0319](0319-bug-cancel-send-late-final-lets-reader-cancel-close-the-connection.md) |
+| broken-code | medium 1 (A43) | [0320](0320-bug-server-side-copy-uses-wrong-copychunk-write-code-and-trusts-server-limits.md) |
+| security | medium 2 (B21・B8) | [0320](0320-bug-server-side-copy-uses-wrong-copychunk-write-code-and-trusts-server-limits.md)・[0322](0322-risk-response-without-server-to-redir-flag-is-accepted.md) |
+| comment-cleanup | medium 2 (B22・B23)・low 9 (B1〜B5・B24・B25・B41・B43) と、直す間に見つけた low 1 (B9) | [0321](0321-cleanup-comments-that-contradict-the-code-and-unreachable-branch.md) |
+| dead-code | low 3 (B6・B7・B42) | [0321](0321-cleanup-comments-that-contradict-the-code-and-unreachable-branch.md) |
+| resource-leaks・error-handling・concurrency・performance・false-green | 0 件 | — |
+| test-cleanup・test-helpers | medium 2 (C22・C41)・low 44 | [0323](0323-test-assertions-that-pass-when-broken-and-duplicated-helpers.md) |
+
+high は無い。
 
 ### operation-lifecycle / concurrency / resource-leaks / error-handling / broken-code
 
@@ -25,7 +35,7 @@ audit skill の品質 10 タイプ (security・resource-leaks・broken-code・de
 
 - **A1** (operation-lifecycle O3、medium): 取り消した request の CANCEL を送っている間に元の request の final が届くと、`hasReaderEligibleResponseOutstanding` が
   `.sent` で `finalSeen` の pending を数えるので、reader が応答待ちの無いまま `transport.receive` に入る。CANCEL の送信が終わった turn の `makeReaderDormantIfIdle` がその reader を cancel し、
-  transport の `onCancel` が接続を閉じる。session は `.dormant` のままで、次の request が `connectionClosed` で落ちる。main がコードで成立を確かめた (実行しての再現は未実施)。
+  transport の `onCancel` が接続を閉じる。session は `.dormant` のままで、次の request が `connectionClosed` で落ちる。main がコードで成立を確かめ、テストで再現した。
   148 の「再提起するなら、receive で待っている reader を止める経路を先に示す」に当たる
 
 未確認 (発火条件を示せていない。どれも low):
@@ -53,12 +63,12 @@ audit skill の品質 10 タイプ (security・resource-leaks・broken-code・de
 
 発見 1 件。
 
-- **A43** (broken-code、medium): `SMB2Ioctl.fsctlSrvCopychunkWrite` の値が `0x001440f4` で、正しい `0x001480F2` と違う (f502d96 から)。サーバは知らない FSCTL として断り、
-  `SMBServerSideCopyFallback` が手元を経由する copy に落とすので、copy は成功し、server-side copy は一度も使われない。warn も出ない。
+- **A43** (broken-code、medium): `SMB2Ioctl.fsctlSrvCopychunkWrite` の値が `0x001440f4` で、正しい `0x001480F2` と違う (f502d96 から)。server-side copy は一度も使われない。
+  NOT_SUPPORTED などで断るサーバでは `SMBServerSideCopyFallback` が手元を経由する copy に落とすので、copy は成功し、warn も出ない。
   main が Linux カーネルの `fs/smb/common/smbfsctl.h` (`FSCTL_SRV_COPYCHUNK` = `0x001440F2`、`FSCTL_SRV_COPYCHUNK_WRITE` = `0x001480F2`) と照合して確かめた (2026-12-22)。同じヘッダに在るほかの FSCTL 8 個
   (pipe transceive・DFS referral・reparse の get / set・resume key・sparse・zero data・allocated ranges) と `0x00140204` は一致した。
   `SMBSessionCopyTests` は定数を自分自身と比べるので落ちない。259 が「Samba 4.19 が COPYCHUNK_WRITE を断る」と読んだ実測は、誤った値を送った結果。
-  直した後に Samba が受けるかは未確認
+  直した後は Samba 4.19 が受けることを E2E で確かめた (0320)
 
 未確認 (どれも low):
 
@@ -75,3 +85,47 @@ audit skill の品質 10 タイプ (security・resource-leaks・broken-code・de
 - `reserveCredits` の cancel が waiter の登録より先に来る: continuation の中の `Task.isCancelled` で即 resume する
 - `formatTransferProgress` の `UInt64(Double)` の trap: 実際の転送の速さでは届かない
 - `RemoteVerifyConnection.run` の再接続の後に古い session が残る: deadline は構造化されていて操作の終了を待つ
+
+### security / dead-code / comment-cleanup / false-green / performance (Sources の 73 本を全部読んだ。未読なし)
+
+脅威モデル (main が決めた):
+
+- 入れる: SMB サーバが返す全バイト (乗っ取られたサーバを含む)・経路上の攻撃者 (署名と暗号の確立の前後)・同じマシンの別の uid・他人から受け取った `smb://` URL
+- 入れない: ライブラリを呼ぶアプリの引数と設定 (同じ信頼の境界の中)・同じ uid の別プロセス (その uid のファイルと認証情報を既に読める)・テストと CI だけで使う鍵
+
+発見は上の表のとおり。未確認 (どれも low):
+
+- `validateFileIdAdmission` と、`requireEncryptionKeyIfDemanded` を呼ぶ順を、壊したら落ちるテストがあるか
+- DocC の ``Callbacks`` という参照が、記事 `Callbacks.md` へのリンクになるか (docs の build を回していない)
+- `SMBRequestIdentity` の doc の「legacy transaction path … yet」が今も成り立つか
+- session の close の期限切れでも、tree の切断と読める文になるか
+- `POSIXSocketTransport.sendBlocking` が、書き込みの戻り値 0 のときに前の `errno` を読んで `timedOut` に分類しうるか (0 が返る条件を示せていない)
+
+却下 (防いでいる仕組み。過去の issue で決めたものの再掲を除く):
+
+- 最後の SESSION_SETUP の応答で、署名を要求しない session と AES-256 のとき署名の照合を飛ばす: 201 と 117 で決めた。再評価の条件はコードのコメントにある
+- `runSenderLoop` の「Synchronous on purpose」と直後の await: await の後に caller と send をもう一度検査する
+- `ordinaryCancellationTombstoneCount` などの全走査: N は同時に出している request の数で、転送 1 本あたり 4 まで
+- false-green: `Sources` に合否を返す検査の経路は無い。常に同じ値を返すテスト用の口は B6 の 1 つだけだった
+
+### test-cleanup / test-helpers (Swift 130 本を全部読んだ。`SMBRequestTimeoutTests`〜`SMBWarningTests` の 33 本は、長い行の末尾を省いて読んだ)
+
+発見と、直さないものの理由は [0323](0323-test-assertions-that-pass-when-broken-and-duplicated-helpers.md)。未確認 (どれも low):
+
+- `testNWConnectionTransportConnectCancellationDoesNotCrash` が、NWConnection の state handler まで進んでから取り消しているか
+- `testCancellingBlockedSendDoesNotCancelSharedSessionSendTask` の上限 0.1 秒の待ちが、負荷の高いマシンで先に抜けるか
+- `SMBCreditWindowTests` の上限の無い yield の待ち 4 か所 (013 の決定の範囲)
+- `testLocalRecursiveBatchGlobEntriesPreservesRelativePaths` が cwd の `tmp/` に作るものを、全部の経路で消すか
+- `SMBeeFacadeTests` の 3 本 (送った frame の数だけを見る) が、別の command を送る退行を落とすか
+- `SMBDownloadTests`・`SMBDirectoryTransferTests`・`SMBeeE2ETests` にある似た準備と後始末の、行ごとの差
+- wire ログの行を読めないとき、wire-stress の E2E が赤にするか、0 件として通すか
+- `testSMB302EncryptionKeyDerivationLabels` の最後の assert と、`testTimerCleanupAndTerminalizerTasksUseSessionExecutor` の最後の loop が、ほかの assert と重なるだけか
+
+却下: 214・217・220 で「残す」「寄せない」と決めた群 (ハーネスの自己検査・`makeSession` の写し・仮想の時計・待ち手の型・一時ディレクトリの 3 行・echo の応答)、ソースの形を読むテスト (214)、入口が違うだけの対のテスト。
+
+## 担当の外で気づいたこと (未着手)
+
+- 単一ファイルの `smbcli get` / `put` が `--skip-existing`・`--continue-on-error` を受け取って使わない
+- `cliFailureReport` の JSON の fallback に `exitCode` と `category` が無い
+- `SMBReadPipelineTests` の 1 本が cwd に `tmp/c3` を残す・`SMBReparsePointE2ETests` の 1 本は失敗したときの後始末が無い
+- `SMBDirectoryTransferTests` に、今の fixture に合わないコメント (「An upload would need a second connection …」) が残る

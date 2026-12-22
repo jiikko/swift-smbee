@@ -45,3 +45,28 @@
   - ±1% の中 → field は関係しない。修正の前後の CMAC の差は、field 以外のコードの大きさ・inline の差によるもので、ロジックの実行ではない、として閉じる
     (それ以上の切り分けは、変えたコードを 1 か所ずつ戻す二分探索になり、得るものに比べて費用が大きい)。
   - その間 → 判定不能として記録して閉じる。
+- 2026-12-22 実験 2 (今の master 96680f9 から `creditRefundBeforeApplyHookForTesting` の field を消した版 c7b9e7d と 96680f9。一時の branch 3 本、gate を外して push、測った後に消した)。3 本とも CPU 0xd49:
+  - run https://github.com/jiikko/swift-smbee/actions/runs/50950916072 : cmac 8 MiB -0.11% (正 8/20)、read +0.86%、write +0.38%
+  - run https://github.com/jiikko/swift-smbee/actions/runs/50950920174 : cmac 8 MiB -0.23% (正 8/20)、read +1.20%、write +0.97%
+  - run https://github.com/jiikko/swift-smbee/actions/runs/50950924449 : cmac 8 MiB +0.28% (正 11/20)、read +1.31% (+0.33%〜+2.37%、Holm p=0.15)、write +0.30%
+  - 決めた読み方で「±1% の中」。field は cmac_scaling の差に関係しない。
+- 2026-12-22 反証レビュー (opus の read-only、結論の案を対象) と、それを受けた結論の書き直し:
+  - P1 (採用・手元で確かめた): 同じ `SMBSessionSigning.signatureForNormalizedPacket` を同じ 8 MiB で測る write profile の `signing_only` は、修正の前後で差が無い
+    (push の run -0.21%、run 50921455707 +0.20%、run 50926230293 -0.19%。絶対値はどの腕も約 1470〜1500 MiB/s)。cmac_scaling だけが、修正の前の系 (375c202・a0cffad) で
+    1555〜1610 MiB/s、後の系で 1466〜1563 MiB/s と違う。遅くなったのは CMAC の関数ではなく、cmac_scaling という計測の中だけ (修正の前の系の cmac_scaling だけが速かったとも読める)。
+  - P1 (採用): cmac の差と read / write の差は run ごとに連動しない。cmac 8 MiB は 3 本とも約 -3% なのに、read は -2.71% / +0.48% / -1.76%、write profile の
+    `full_synthetic` は -3.09% / +0.67% / -2.00%。「read の約 4 割が CMAC なので read の差を説明できる」(本文の詳細の見積もり) は撤回する。
+  - P1 (採用): 「Sources のコードの大きさ・inline の差」と言う直接の証拠 (逆アセンブル・hot loop の alignment) は無い。375c202 と 35fa0fd の間では
+    `Tests/SMBeeTests/SMBWritePipelineTests.swift` も変わっていて、cmac_scaling の hot loop (`signPackets`・`testSyntheticCMACScalingProfile`) はテストの target 側にある。
+    差が計測の側か製品の側かも決まっていない。
+  - P2 (記録): 時期・runner の差 (image の digest・kernel・Swift は全 run で同じ) とビルドの揺れ (0xd49 で同じ系どうしの 7 本は ±0.5% の中) はほぼ除けている。
+    同じ commit を 0xd49 で 2 回ビルドした対照は無い。
+  - P3 (記録): 実験 2 は修正後どうしなので、単体では修正の前後の差が今も出るかを示さない。ただし 96680f9 と 0ca2194 は Sources・Tests・Package が同じで、
+    0ca2194 と 375c202 は同じ日に 0xd49 で 2 本 -3% を出しているので、「今はもう出ない」の可能性は低い。
+  - 実験 1・2 の値と CPU、「±1% の中」の判定は反証できなかった。
+- 2026-12-22 決着 (done へ。ユーザーの指示「残りを issue にして今対応して」の範囲): cmac_scaling の約 3% の差は、この計測に固有の差で、同じ関数の `signing_only` には出ない。
+  313 の修正で増えた field は関係しない (実験 1・2)。read / write の差は run ごとに符号まで変わり、cmac とは連動しない。製品の経路 (signing_only・read・write) に
+  一貫した悪化は見えない。原因 (配置かどうか、計測の側か製品の側か) は分けていない。
+  - 再提起するなら: master への push の Performance で read / write の悪化が続けて出たとき。安い切り分けの候補は、(a) Linux の container で 375c202 と 35fa0fd の
+    release のテストバイナリを作り、`testSyntheticCMACScalingProfile` の内側のループの開始アドレスの alignment を objdump で比べる、
+    (b) 375c202 の Sources に 35fa0fd の Tests だけを載せた版を 0xd49 で測る (差がテスト側から来るかを分ける)。

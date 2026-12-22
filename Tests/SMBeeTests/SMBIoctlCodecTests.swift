@@ -2,6 +2,20 @@ import XCTest
 @testable import SMBee
 
 final class SMBIoctlCodecTests: SMBeeTestCase, SMBeeTestHelpers {
+    /// The values of MS-FSCC 2.3 and MS-SMB2 2.2.31. A wrong one is refused by the server and can look like a server
+    /// without the feature: COPYCHUNK_WRITE was wrong and every copy fell back to READ and WRITE (issue 320).
+    func testFsctlCodesMatchTheSpecification() {
+        XCTAssertEqual(SMB2Ioctl.fsctlPipeTransceive, 0x0011_C017)
+        XCTAssertEqual(SMB2Ioctl.fsctlDfsGetReferrals, 0x0006_0194)
+        XCTAssertEqual(SMB2Ioctl.fsctlGetReparsePoint, 0x0009_00A8)
+        XCTAssertEqual(SMB2Ioctl.fsctlSetReparsePoint, 0x0009_00A4)
+        XCTAssertEqual(SMB2Ioctl.fsctlSrvRequestResumeKey, 0x0014_0078)
+        XCTAssertEqual(SMB2Ioctl.fsctlSrvCopychunkWrite, 0x0014_80F2)
+        XCTAssertEqual(SMB2Ioctl.fsctlSetSparse, 0x0009_00C4)
+        XCTAssertEqual(SMB2Ioctl.fsctlSetZeroData, 0x0009_80C8)
+        XCTAssertEqual(SMB2Ioctl.fsctlQueryAllocatedRanges, 0x0009_40CF)
+    }
+
     func testSparseFileFsctlCodecs() throws {
         XCTAssertEqual(SMB2SparseFile.encodeSetSparseInput(true), [1])
         XCTAssertEqual(SMB2SparseFile.encodeSetSparseInput(false), [0])

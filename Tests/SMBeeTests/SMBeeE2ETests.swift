@@ -1184,6 +1184,32 @@ final class SMBeeE2ETests: SMBeeTestCase {
         await session.close()
     }
 
+    /// The server copies the data itself: neither direction of the connection carries it (issue 320). The size takes more
+    /// than one COPYCHUNK request (16 MiB each) and ends in a partial chunk.
+    func testCopyRunsOnTheServer() async throws {
+        let target = try requireE2EProfile("smb302-encrypted-required")
+        let counter = TransportCounter()
+        let session = try await SMBClient.connect(
+            host: target.host, port: target.port, share: target.share, credential: target.credential,
+            makeTransport: { CountingTransport(inner: POSIXSocketTransport(), counter: counter) }
+        )
+        let root = "smbee-e2e-copy-server-side-\(UUID().uuidString)"
+        try await session.makeDirectory(path: root)
+        let payload = (0..<(17 * 1_048_576 + 5)).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ ($0 >> 12)) }
+        try await session.upload(path: "\(root)\\source.bin", data: payload)
+
+        let before = counter.snapshot()
+        try await session.copy(fromPath: "\(root)\\source.bin", toPath: "\(root)\\copy.bin")
+        let after = counter.snapshot()
+        XCTAssertLessThan(after.sentBytes - before.sentBytes, 1_048_576, "bytes sent during the copy")
+        XCTAssertLessThan(after.receivedBytes - before.receivedBytes, 1_048_576, "bytes received during the copy")
+        let copied = try await session.read(path: "\(root)\\copy.bin")
+        XCTAssertTrue(copied == payload, "the copy has the source's \(payload.count) bytes (got \(copied.count))")
+
+        try await session.delete(path: root, directory: true, recursive: true)
+        await session.close()
+    }
+
     /// Before issue 159 an overwriting copy onto the same file (or onto a name that Samba matches case-insensitively)
     /// truncated the source to zero length and then failed with "short SMB copy".
     func testOverwritingCopyOntoTheSourceIsRefusedAndKeepsTheSource() async throws {

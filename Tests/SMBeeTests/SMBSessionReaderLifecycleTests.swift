@@ -1433,6 +1433,61 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(wireRecordCount, 0)
     }
 
+    /// The final of a cancelled request arrives while its CANCEL is still being sent. When the CANCEL ends, the session must
+    /// not cancel a receive in progress: the socket transports close the connection then, and the next request failed with
+    /// `connectionClosed` (issue 319).
+    func testFinalDuringTheCancelSendKeepsTheConnectionForTheNextRequest() async throws {
+        let transport = ControlledReceiveTransport(closesOnReceiveCancel: true)
+        let session = SMBSession(host: "test", port: 445, credential: .anonymous, transport: transport, initialCredits: 4)
+        // Only a session past authentication sends through the sender loop, where the CANCEL holds the request.
+        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 300)
+        let clock = ManualSMBSleeper()
+        let cancelled = Task { try await session.echo() }
+        try await awaitWithTimeout("first ECHO full-send") {
+            await session.waitForRequestSentCountForTesting(atLeast: 1)
+        }
+        let firstRequest = try XCTUnwrap(try unframed(transport.outbound).first)
+        let firstMessageId = try SMB2Header.decode(firstRequest).messageId
+        transport.blockNextSend()
+        cancelled.cancel()
+        do {
+            try await awaitWithTimeout("cancelled ECHO caller") { try await cancelled.value }
+            XCTFail("cancelled ECHO should throw CancellationError")
+        } catch is CancellationError {
+        }
+        try await awaitWithTimeout("CANCEL send blocks") {
+            try await transport.waitForBlockedSendCount(
+                atLeast: 1, timeout: .seconds(1), sleeper: { try await clock.sleep(for: $0) }
+            )
+        }
+        transport.enqueueInbound(try framed([smb2EchoResponse(messageId: firstMessageId)]))
+        try await awaitWithTimeout("the final arrives during the CANCEL send") {
+            await session.waitForReceivedPacketDispatchCountForTesting(atLeast: 1)
+        }
+        let heldByTheCancelSend = await session.pendingFinalSeenForTesting(messageId: firstMessageId)
+        XCTAssertTrue(heldByTheCancelSend, "the request is still pending although its final arrived")
+        transport.releaseBlockedSend()
+        try await awaitWithTimeout("CANCEL is on the wire") {
+            try await transport.waitForOutboundFrameCount(
+                atLeast: 2, timeout: .seconds(1), sleeper: { try await clock.sleep(for: $0) }
+            )
+        }
+
+        let next = Task { try await session.echo() }
+        try await awaitWithTimeout("next ECHO full-send") {
+            try await transport.waitForOutboundFrameCount(
+                atLeast: 3, timeout: .seconds(1), sleeper: { try await clock.sleep(for: $0) }
+            )
+        }
+        let nextRequest = try XCTUnwrap(try unframed(transport.outbound).last)
+        let nextHeader = try SMB2Header.decode(nextRequest)
+        XCTAssertEqual(nextHeader.command, SMB2Commands.echo)
+        transport.enqueueInbound(try framed([smb2EchoResponse(messageId: nextHeader.messageId)]))
+        try await awaitWithTimeout("next ECHO succeeds") { try await next.value }
+        XCTAssertEqual(transport.closeCount, 0, "the connection stays open")
+        await session.closeTransportAndWait(cause: "test_final_during_cancel_send")
+    }
+
     func testOrdinaryCancellationTombstonesCloseOnTheSixtyFifth() async throws {
         let transport = ControlledReceiveTransport()
         let session = SMBSession(

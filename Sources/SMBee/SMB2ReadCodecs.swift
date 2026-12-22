@@ -1005,7 +1005,7 @@ enum SMB2Ioctl {
     static let fsctlGetReparsePoint: UInt32 = 0x0009_00a8
     static let fsctlSetReparsePoint: UInt32 = 0x0009_00a4
     static let fsctlSrvRequestResumeKey: UInt32 = 0x0014_0078
-    static let fsctlSrvCopychunkWrite: UInt32 = 0x0014_40f4
+    static let fsctlSrvCopychunkWrite: UInt32 = 0x0014_80f2
     static let fsctlSetSparse: UInt32 = 0x0009_00c4
     static let fsctlSetZeroData: UInt32 = 0x0009_80c8
     static let fsctlQueryAllocatedRanges: UInt32 = 0x0009_40cf

@@ -364,6 +364,8 @@ extension SMBSession {
             allowedStatuses: SMBServerSideCopyFallback.allowedStatuses.union([SMB2Status.invalidParameter])
         )
         if response.status == SMB2Status.invalidParameter {
+            // The limits come in the output. An error response without them (StructureSize 9) says nothing to retry with.
+            guard !response.output.isEmpty else { throw SMBServerSideCopyFallback() }
             throw SMBCopyChunkLimitError(limits: try SMB2CopyChunkLimits.decode(response.output))
         }
         guard response.status == SMB2Status.success else { throw SMBServerSideCopyFallback() }
@@ -870,12 +872,14 @@ private struct SMB2CopyChunkLimits {
     var maxChunkSize: UInt32 = SMB2CopyChunk.defaultMaxChunkSize
     var maxTotalSize: UInt32 = SMB2CopyChunk.defaultMaxTotalSize
 
+    /// Capped at the defaults: the server's numbers size the chunk array, and 0xffffffff one-byte chunks would allocate it
+    /// until the process dies (issue 320).
     static func decode(_ output: [UInt8]) throws -> SMB2CopyChunkLimits {
         let response = try SMB2CopyChunk.decodeCopyChunkResponse(output)
         return SMB2CopyChunkLimits(
-            maxChunks: response.chunksWritten,
-            maxChunkSize: response.chunkBytesWritten,
-            maxTotalSize: response.totalBytesWritten
+            maxChunks: min(response.chunksWritten, SMB2CopyChunk.defaultMaxChunks),
+            maxChunkSize: min(response.chunkBytesWritten, SMB2CopyChunk.defaultMaxChunkSize),
+            maxTotalSize: min(response.totalBytesWritten, SMB2CopyChunk.defaultMaxTotalSize)
         )
     }
 }

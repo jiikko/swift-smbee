@@ -1103,6 +1103,9 @@ final class ControlledReceiveTransport: SMBTransport, @unchecked Sendable {
         case receiveBlocked
     }
 
+    /// `POSIXSocketTransport` and `NWConnectionTransport` close the connection when a receive is cancelled. With this set the
+    /// fake does the same; without it a cancelled receive only throws.
+    private let closesOnReceiveCancel: Bool
     private let lock = NSLock()
     private var inbound: [UInt8] = []
     private var pending: PendingReceive?
@@ -1122,6 +1125,10 @@ final class ControlledReceiveTransport: SMBTransport, @unchecked Sendable {
     private var blockNextSendCount = 0
     private var isInputFinished = false
     private var isClosed = false
+
+    init(closesOnReceiveCancel: Bool = false) {
+        self.closesOnReceiveCancel = closesOnReceiveCancel
+    }
 
     var outbound: [UInt8] {
         lock.lock()
@@ -1335,6 +1342,7 @@ final class ControlledReceiveTransport: SMBTransport, @unchecked Sendable {
                 }
             }
         } onCancel: {
+            if self.closesOnReceiveCancel { self.close() }
             self.cancelPendingReceive(id: receiveID)
         }
     }

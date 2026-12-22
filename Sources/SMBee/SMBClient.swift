@@ -6426,9 +6426,12 @@ actor SMBSession {
     /// but stop reading before the next frame so a later response cannot be consumed before
     /// its request is committed. A cancelled request remains eligible as a tombstone until
     /// its final arrives, and STATUS_PENDING remains eligible until a final is accepted.
+    /// A request whose final arrived can stay pending while its CANCEL is still being sent. It must not keep the reader
+    /// in a receive: the CANCEL's completion would then cancel that receive, and the socket transports answer a cancelled
+    /// receive by closing the connection (issue 319).
     private var hasReaderEligibleResponseOutstanding: Bool {
         pendingResponses.values.contains {
-            $0.sendPhase == .sent || ($0.usesSenderLoop && $0.sendPhase == .sending && !$0.finalSeen)
+            !$0.finalSeen && ($0.sendPhase == .sent || ($0.usesSenderLoop && $0.sendPhase == .sending))
         }
     }
 

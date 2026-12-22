@@ -128,9 +128,15 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
     }
 
     func testSessionCopyFileFallsBackWhenCopyChunkReturnsErrorFormatResponse() async throws {
-        // Real Samba (on filesystems without copy offload) replies to FSCTL_SRV_COPYCHUNK_WRITE
-        // with a StructureSize-9 SMB2 ERROR response carrying STATUS_INVALID_DEVICE_REQUEST,
-        // not an IOCTL response. The client must treat it as "unsupported" and fall back.
+        // A server without server-side copy can answer FSCTL_SRV_COPYCHUNK_WRITE with a StructureSize-9 SMB2 ERROR
+        // response, not an IOCTL response. The client must treat it as "unsupported" and fall back. INVALID_PARAMETER
+        // normally carries the server's limits; without them there is nothing to retry with.
+        for status in [SMB2Status.invalidDeviceRequest, SMB2Status.notSupported, SMB2Status.invalidParameter] {
+            try await assertCopyFallsBackAfterErrorFormatResponse(status: status)
+        }
+    }
+
+    private func assertCopyFallsBackAfterErrorFormatResponse(status: UInt32) async throws {
         let sourceFileId = hexBytes("00112233445566778899aabbccddeeff")
         let destinationFileId = hexBytes("ffeeddccbbaa99887766554433221100")
         let resumeKey = Array(0x30...0x47).map(UInt8.init)
@@ -138,7 +144,7 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
             try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344, size: 5),
             try smb2CreateResponse(fileId: destinationFileId, messageId: 1, treeId: 0x3344),
             try smb2IoctlResponse(output: resumeKey, status: SMB2Status.success, messageId: 2, treeId: 0x3344, fileId: sourceFileId, ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey),
-            try smb2ErrorResponse(status: SMB2Status.invalidDeviceRequest, command: SMB2Commands.ioctl, messageId: 3, treeId: 0x3344),
+            try smb2ErrorResponse(status: status, command: SMB2Commands.ioctl, messageId: 3, treeId: 0x3344),
             try smb2ReadResponse(Array("hel".utf8), messageId: 4, treeId: 0x3344),
             try smb2WriteResponse(count: 3, messageId: 5, treeId: 0x3344),
             try smb2ReadResponse(Array("lo".utf8), messageId: 6, treeId: 0x3344),
@@ -276,6 +282,44 @@ final class SMBSessionCopyTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(readUInt64LE(requests[5], at: 152), 5)
         XCTAssertEqual(readUInt64LE(requests[5], at: 160), 5)
         XCTAssertEqual(readUInt32LE(requests[5], at: 168), 2)
+    }
+
+    /// The server's limits size the array of chunks, so they only lower the client's own (issue 320). The second limit
+    /// response ends the copy: the capped request is the same as the one before it.
+    func testSessionCopyFileCapsTheCopyChunkLimitsTheServerReturns() async throws {
+        let sourceFileId = hexBytes("00112233445566778899aabbccddeeff")
+        let destinationFileId = hexBytes("ffeeddccbbaa99887766554433221100")
+        let resumeKey = Array(0x30...0x47).map(UInt8.init)
+        var limits: [UInt8] = []
+        appendUInt32LE(.max, to: &limits)
+        appendUInt32LE(1, to: &limits)
+        appendUInt32LE(.max, to: &limits)
+        let transport = InMemoryTransport(inbound: try framed([
+            try smb2CreateResponse(fileId: sourceFileId, messageId: 0, treeId: 0x3344, size: 1_000),
+            try smb2CreateResponse(fileId: destinationFileId, messageId: 1, treeId: 0x3344),
+            try smb2IoctlResponse(output: resumeKey, status: SMB2Status.success, messageId: 2, treeId: 0x3344, fileId: sourceFileId, ctlCode: SMB2Ioctl.fsctlSrvRequestResumeKey),
+            try smb2IoctlResponse(output: limits, status: SMB2Status.invalidParameter, messageId: 3, treeId: 0x3344, fileId: destinationFileId, ctlCode: SMB2Ioctl.fsctlSrvCopychunkWrite),
+            try smb2IoctlResponse(output: limits, status: SMB2Status.invalidParameter, messageId: 4, treeId: 0x3344, fileId: destinationFileId, ctlCode: SMB2Ioctl.fsctlSrvCopychunkWrite),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 5, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 6, treeId: 0x3344)
+        ]), mode: .eofWhenDrained)
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: SMBResponseSigningTransport(transport),
+            signingKey: testSessionSigningKey
+        )
+
+        do {
+            try await session.copyFile(treeId: 0x3344, fromPath: "source.txt", toPath: "copy.txt", overwrite: false, atomicReplace: false)
+            XCTFail("the copy unexpectedly succeeded")
+        } catch {
+            XCTAssertEqual(error as? SMBCodecError, .invalidValue("SMB copychunk server limits did not let the copy make progress"), "\(error)")
+        }
+        let retried = try unframed(transport.outbound)[4]
+        XCTAssertEqual(readUInt32LE(retried, at: 144), 256, "chunks in the retried request")
+        XCTAssertEqual(readUInt32LE(retried, at: 168), 1, "length of a chunk")
     }
 
     /// A limit response that does not shrink the request, or limit responses that keep coming without a successful COPYCHUNK,

@@ -28,15 +28,16 @@ fi
 
 mkdir -p "$(dirname "$COVERAGE_JSON")"
 
-# Keep E2E/Samba-backed tests in their dedicated workflows. Coverage should measure
-# deterministic unit/vector coverage for the package code.
-echo "CODE_COVERAGE_INFO command=swift test --enable-code-coverage --skip SMBeeE2ETests"
+# E2E/Samba-backed tests run in their dedicated workflows; here they skip themselves without SMBEE_E2E. Not --skip:
+# SwiftPM on Linux then passes every other test's name in one argument, over the 128 KiB a Linux argument may take
+# (issue 316).
+echo "CODE_COVERAGE_INFO command=swift test --enable-code-coverage"
 # stdbuf keeps per-test output line-buffered so an intermittent hang (issues/013)
 # shows the last started test in CI logs instead of an empty buffer.
 if command -v stdbuf >/dev/null 2>&1; then
-  stdbuf -oL -eL swift test --enable-code-coverage --skip SMBeeE2ETests
+  stdbuf -oL -eL swift test --enable-code-coverage
 else
-  swift test --enable-code-coverage --skip SMBeeE2ETests
+  swift test --enable-code-coverage
 fi
 
 profdata=""

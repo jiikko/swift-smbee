@@ -6,8 +6,9 @@
 #
 # Runs the tests in the Linux swift container (Apple `container`, image bin/ci/swift-image), for a Mac without Xcode,
 # where the test target does not build on the host (issue 270).
-#   unit   swift build --build-tests, then swift test. With no args it skips SMBeeE2ETests (what `make test` runs).
-#          Args replace that, e.g. `bin/linux-test unit --filter SMBWatchReconnectBackoffTests`.
+#   unit   swift build --build-tests, then swift test. With no args it runs every test; the E2E tests skip themselves
+#          without SMBEE_E2E. Args are passed to swift test, e.g. `bin/linux-test unit --filter SMBWatchReconnectBackoffTests`;
+#          a --skip, or a --filter that selects most tests, fails before any test runs (issue 316).
 #   e2e    bin/e2e/container-samba.sh with its client steps in this container; <profile> names test/e2e/smb/<profile>.conf.
 #          Unset, the test filter and the Samba image are those of the profile's row in the CI job e2e-api (issue 312).
 #          The other knobs (SAMBA_BASE_IMAGE, SMBEE_E2E_TEST_FILTER, SMBEE_E2E_SKIP_*) are read from the environment as
@@ -126,9 +127,8 @@ case "${command}" in
     usage
     ;;
   unit)
-    if [[ $# -eq 0 ]]; then
-      set -- --skip SMBeeE2ETests
-    fi
+    # No --skip by default (issue 316): SwiftPM on Linux passes every selected test's name in one argument, and past
+    # 128 KiB, the most a Linux argument may take, no test runs.
     # A separate process, not a function: `logged` runs its command in a pipeline, where a function's errexit is off,
     # so a failed host resolve inside run_in_container would go on to start the container.
     # shellcheck disable=SC2016  # expanded inside the container.

@@ -255,7 +255,7 @@ Xcode が無い (Command Line Tools だけの) Mac では、test の target を 
 unit と E2E は `bin/linux-test` で Linux の swift の container (`bin/ci/swift-image`) に回させる (issue 270)。使い方は `bin/linux-test --help`。
 
 ```sh
-bin/linux-test unit                                   # --skip SMBeeE2ETests (make test は scanner の自己テストも外す)
+bin/linux-test unit                                   # 全部 (E2E は SMBEE_E2E が無いと自分で skip。--skip は付けない: issue 316)
 bin/linux-test unit --filter SMBWatchReconnectBackoffTests
 bin/linux-test e2e smb311-signing-required            # container-samba.sh の工程を Linux の client で (filter は e2e-api の行の fast smoke)
 bin/linux-test smoke                                  # smoke-all の 3 profile を Linux の client で (マーカーは書かない)

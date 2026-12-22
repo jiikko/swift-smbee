@@ -86,3 +86,13 @@ revision も進んでいないので 1 credit (65,536 B) に縮める。
   - read の throughput の CI が 0 をまたがないので、上で決めた条件では閉じない (Holm で補正した p は 0.31 で有意ではない)。
     3 本の read の throughput は -2.71% / +0.48% / -1.76% で、write は -2.04% / -0.10% / -1.66%。小さい悪化がある可能性を除けない。
     次は同期の返金の経路を外した版と今の master の A/B (実験用の branch の承認待ち)。
+- 2026-12-22 A/B (候補 1): 待ちの無い返金を同期で当てる if 節を `SMBSession.refundCredit` から外した版 (実験の commit 4ad990b。master には入れていない) を、
+  一時の branch `perf/313-no-sync-refund` で今の master d64445b と 20 ペア比べた (run https://github.com/jiikko/swift-smbee/actions/runs/50934875458 。
+  branch は E2E の pre-push gate を外して push した (ユーザー承認)。測った後に branch も worktree も消した):
+  - `read_stream` throughput +0.13% (-1.21%〜+1.34%、p=1.0)、user CPU -0.19% (-1.46%〜+1.34%)
+  - `write_stream` throughput +0.55% (-0.66%〜+1.67%、p=1.0)、system CPU -0.84% (-3.29%〜+1.67%)
+  - 外しても差が出ないので、同期の返金の経路は悪化の原因ではない。
+  - 候補 2 (返金も数えるので WRITE の supplier が待つ回数が増える) は、READ には supplier の待ちが無いので read の悪化を説明しない。
+    候補 2 を外すのは修正そのものを戻すことになり、313 の不具合を戻す。
+  - まとめ: 修正の前後の比較 3 本は read が -2.71% / +0.48% / -1.76%、write が -2.04% / -0.10% / -1.66% で、Holm で補正すると有意なのは 1 本目だけ。
+    変えたコードの中に read を遅くする経路は見つからなかった。

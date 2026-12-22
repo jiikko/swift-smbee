@@ -1,0 +1,748 @@
+#!/usr/bin/env python3
+"""Fail when a pipe feeds a reader that stops before the end of its input.
+
+usage: check-pipefail-early-exit [file ...]
+  no argument: every shell script git tracks (a `.sh` / `.bash` / `.zsh` name or a shell
+  shebang) and every `run:` of the tracked `.github/**/*.yml` / `*.yaml`, from the current
+  directory's repository
+  with arguments: a `.yml` / `.yaml` file is read as a workflow, any other file as shell
+
+Under `set -o pipefail`, `producer | grep -q x` and `producer | head -n 1` end with rc 141
+when the reader exits while the producer is still writing: the producer dies of SIGPIPE.
+It only happens once the output outgrows the pipe buffer (64 KiB on Linux), so the script
+stays green until the day the output is large. bin/ci/check-e2e-class-runners read that 141
+as "not an E2E file" and dropped the class from its check without an error (issue 0317).
+
+Reported (file:line of the reader): the command after `|` / `|&`, or the first command of
+`>(...)`, is
+  - `head`
+  - `grep` / `egrep` / `fgrep` with `-q`, `--quiet`, `--silent`, `-m N`, `--max-count`,
+    also inside a bundle of short flags (`-vqE`, `-Fqx`, `-m1`)
+The reader may follow on the next line (`|` or `\\` at the end of the line), sit inside
+`$(...)`, backquotes or `<(...)`, also within double quotes, and come after `VAR=value` or
+`command`, `builtin`, `exec`, `env`, `sudo`, `stdbuf`, `nice`, `nohup`, `time`, `timeout`
+with their options (`env -u X`, `sudo -u root`, `nice -n 5`, `stdbuf -o L`, `timeout -k 1 5`).
+Not followed: a value flag inside a bundle (`sudo -nu root head`) and a long flag whose value
+is the next word (`env --unset X`, `timeout --signal KILL 5`); the reader after them is missed.
+
+How to fix: let the reader consume everything.
+  cmd | grep -q x     ->  cmd | grep x >/dev/null
+  cmd | head -n 1     ->  cmd | sed -n 1p             (N lines: sed -n '1,Np')
+These two give the same answer with and without pipefail. `sed -n 1p` does not end a writer
+that never stops (`yes`, `tr … </dev/urandom`); bound such a writer at its source instead
+(`head -c 64 /dev/urandom | …`, where head reads a file, not a pipe).
+When the input is a variable, a here-string removes the pipe:
+  printf '%s' "$v" | grep -q x  ->  grep -q x <<<"$v"
+It is bash, not `#!/bin/sh`, and it appends a newline: with an empty `$v` grep sees one empty
+line where the pipe gave it none, so `-qv x`, `-q '^$'` and `-q ''` answer the opposite.
+
+Every shell script and every `run:` is checked, with or without pipefail of its own. Whether
+pipefail is on is decided elsewhere: a sourced file (test/e2e/launcher-common.sh) runs under
+its caller's `set -o pipefail`; a `run:` gets it from the step's `shell: bash`, the job's or
+workflow's `defaults.run.shell`, or a `set -o pipefail` in the script, and
+bin/ci/check-workflow-tee-status tells people to add `shell: bash` to steps that exist.
+There is no marker to allow a single line: no line in the tree needed one when the check
+was written. `list | grep -q x file` is reported although grep reads the file there.
+
+Workflows: `${{ ... }}` is read like `${...}`, with the `'...'` in it as quotes. A step whose own `shell:` is not bash or sh
+(python, pwsh, an expression, also `/usr/bin/env bash`) is not read, and neither is a `run:` whose value is not a
+block scalar (`|`, `>`) or a plain / quoted scalar on one line: a value on the next line,
+a plain or quoted scalar over several lines, `run: &anchor |`. Each is printed as
+`not read` with its line and counted. `"run":`, `run :` and flow-style YAML (`{ run: ... }`)
+are not seen at all, and a non-shell `defaults.run.shell` is not looked at. Every line of a
+folded scalar (`>`) is joined to the next one, also the more indented lines that YAML keeps
+apart, so a reader on such a line is reported although it starts a command of its own.
+
+What it does not detect:
+  - other readers that stop early: `sed q`, `awk '... exit'`, `read`, `cmp`, `grep -l`, `rg -q`
+  - a reader inside a group, function or compound command: `| { head -n 1; }`, `| first_line`,
+    `| if grep -q x; then`, `| while read ...; do break; done`, `x=${ list | head -n 1; }`
+  - a reader named through a variable, `xargs` or `sh -c '...'`
+  - GNU's abbreviated long options (`--quie`, `--max=1`)
+  - `((list | head -n 1); ...)` and `$((list | head -n 1); ...)`: `((` is read as arithmetic
+  - text inside a heredoc body (scripts written by tests, and `$(...)` in an unquoted heredoc)
+    and inside single or double quotes other than `$(...)` / backquotes
+  - Makefile recipes (make runs them with `sh -c`, no pipefail)
+`head -n -N`, which reads to the end, is reported like any other `head`.
+
+Shell this cannot read (rc 2, the file and the line are printed): `<<` used as a shift
+outside `((...))` (`a[1<<2]=3`, `$[1<<2]`), a comment inside backquotes (``x=`ls # c` ``),
+and `case` / `in` / `esac` or `[[` used in ways bash accepts but that are not the usual
+layout (`case` after a word other than if/while/until/then/else/elif/do/!/time/{).
+`"${v:-'a"b'}"`, where bash pairs the `'` and sh does not, is read the sh way.
+
+rc 0: no such reader. rc 1: at least one (printed as file:line). rc 2: usage, git or a file
+could not be read, a script's quotes or parentheses do not balance (the readers found in the
+other files, and in that file up to the unbalanced place, are still printed), or nothing was
+checked (without arguments: no shell script, no `run:`, or no pipe at all).
+Tested by bin/ci/test-check-pipefail-early-exit.
+"""
+
+import bisect
+import pathlib
+import re
+import subprocess
+import sys
+
+SHELL_SUFFIXES = {".sh", ".bash", ".zsh"}
+SHELL_SHEBANG = re.compile(rb"^#!.*?\b(?:ba|z|da|k)?sh\b")
+YAML_SUFFIXES = {".yml", ".yaml"}
+GREP_NAMES = {"grep", "egrep", "fgrep"}
+GREP_LONG_FLAGS = {"--quiet", "--silent", "--max-count"}
+# Short grep options that take a value: the rest of the bundle, or the next word, is that value.
+GREP_VALUE_FLAGS = set("efABCdD")
+# Commands that run the command named after their own options: (short options whose value is the next word,
+# words to skip after the options).
+WRAPPERS = {
+    "command": ("", 0),
+    "builtin": ("", 0),
+    "exec": ("a", 0),
+    "env": ("uCS", 0),
+    "sudo": ("ugpCDhRTUrt", 0),
+    "stdbuf": ("ioe", 0),
+    "nice": ("n", 0),
+    "nohup": ("", 0),
+    "time": ("fo", 0),
+    "timeout": ("ks", 1),
+}
+# Words that leave the next word at the start of a command.
+COMMAND_PREFIXES = {"if", "while", "until", "then", "else", "elif", "do", "!", "time", "{"}
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
+# The parameter of `${...}` up to its operator: `v`, `#v`, `!v`, `1`, `@`; a subscript may follow.
+PARAMETER_NAME = re.compile(r"[!#]?(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!-])")
+RUN_KEY = re.compile(r"^(\s*)(-\s+)?run:(?:\s+(.*))?$")
+BLOCK_SCALAR = re.compile(r"^[|>][+-]?\d*[+-]?\s*(?:#.*)?$")
+STEP_SHELLS = {"bash", "sh"}
+OPAQUE = "\x00"
+
+
+class Unbalanced(Exception):
+    pass
+
+
+def after_wrapper(words, index):
+    """Index of the command a wrapper at words[index] runs."""
+    value_flags, positionals = WRAPPERS[words[index].rsplit("/", 1)[-1]]
+    index += 1
+    while index < len(words):
+        text = words[index]
+        if text.startswith("-"):
+            index += 2 if len(text) == 2 and text[1] in value_flags else 1
+        elif ASSIGNMENT.match(text):
+            index += 1
+        else:
+            break
+    return index + positionals
+
+
+def early_exit_reader(words):
+    """Name of the reader when the words of a pipe stage are a `head` or a quiet / counted grep."""
+    index = 0
+    while index < len(words):
+        text = words[index]
+        if ASSIGNMENT.match(text):
+            index += 1
+        elif text.rsplit("/", 1)[-1] in WRAPPERS:
+            index = after_wrapper(words, index)
+        else:
+            break
+    if index >= len(words):
+        return None
+    name = words[index].rsplit("/", 1)[-1]
+    if name == "head":
+        return "head"
+    if name not in GREP_NAMES:
+        return None
+    arguments = words[index + 1:]
+    position = 0
+    while position < len(arguments):
+        argument = arguments[position]
+        position += 1
+        if argument == "--":
+            break
+        if argument.startswith("--"):
+            if argument.split("=", 1)[0] in GREP_LONG_FLAGS:
+                return f"{name} {argument.split('=', 1)[0]}"
+        elif argument.startswith("-"):
+            for offset, flag in enumerate(argument[1:], start=1):
+                if flag in "qm":
+                    return f"{name} -{flag}"
+                if flag in GREP_VALUE_FLAGS:
+                    if offset == len(argument) - 1:
+                        position += 1
+                    break
+    return None
+
+
+class ShellScan:
+    """Walks shell text once and records the pipe stages that are early-exit readers."""
+
+    def __init__(self, text, first_line):
+        self.text = text
+        self.first_line = first_line
+        self.newlines = [index for index, char in enumerate(text) if char == "\n"]
+        self.position = 0
+        self.heredocs = []
+        self.pipes = 0
+        self.findings = []
+
+    def line_at(self, offset):
+        return self.first_line + bisect.bisect_left(self.newlines, offset)
+
+    def peek(self, ahead=0):
+        index = self.position + ahead
+        return self.text[index] if index < len(self.text) else ""
+
+    def fail(self, what, start):
+        raise Unbalanced(f"{what} opened on line {self.line_at(start)} is not closed")
+
+    def run(self):
+        self.code(None)
+
+    def skip_parentheses(self, depth, start):
+        """Moves past the `)` that brings depth to zero: arithmetic or a glob, where only `$(...)` holds commands."""
+        while self.position < len(self.text):
+            char = self.text[self.position]
+            if char == "\\":
+                self.position += 2
+            elif char == "'":
+                self.single_quoted(escapes=False)
+            elif char == '"':
+                self.double_quoted()
+            elif char == "$" and self.peek(1) in "({":
+                self.dollar()
+            elif char == "`":
+                self.position += 1
+                self.code("`")
+            else:
+                self.position += 1
+                if char == "(":
+                    depth += 1
+                elif char == ")":
+                    depth -= 1
+                    if depth == 0:
+                        return
+        self.fail("(", start)
+
+    def single_quoted(self, escapes):
+        start = self.position
+        self.position += 1
+        while self.position < len(self.text):
+            char = self.text[self.position]
+            if escapes and char == "\\":
+                self.position += 2
+            elif char == "'":
+                self.position += 1
+                return
+            else:
+                self.position += 1
+        self.fail("'", start)
+
+    def double_quoted(self):
+        start = self.position
+        self.position += 1
+        while self.position < len(self.text):
+            char = self.text[self.position]
+            if char == "\\":
+                self.position += 2
+            elif char == '"':
+                self.position += 1
+                return
+            elif char == "$" and self.peek(1) in "({":
+                self.dollar(in_double_quotes=True)
+            elif char == "`":
+                self.position += 1
+                self.code("`")
+            else:
+                self.position += 1
+        self.fail('"', start)
+
+    def dollar(self, in_double_quotes=False):
+        """At `$(`, `$((` or `${`: scans a command substitution as code and skips the other two."""
+        start = self.position
+        if self.text.startswith("$((", self.position):
+            self.position += 3
+            self.skip_parentheses(2, start)
+        elif self.peek(1) == "(":
+            self.position += 2
+            self.code(")")
+        else:
+            self.parameter(in_double_quotes)
+
+    def subscript(self):
+        """At the `[` of `${name[...]`: moves past the matching `]`."""
+        start = self.position
+        depth = 0
+        while self.position < len(self.text):
+            char = self.text[self.position]
+            if char == "\\":
+                self.position += 2
+            elif char == '"':
+                self.double_quoted()
+            elif char == "'":
+                self.single_quoted(escapes=False)
+            elif char == "$" and self.peek(1) in "({":
+                self.dollar()
+            else:
+                self.position += 1
+                depth += {"[": 1, "]": -1}.get(char, 0)
+                if depth == 0:
+                    return
+        self.fail("[", start)
+
+    def parameter(self, in_double_quotes):
+        """At `${`: moves past its `}`. Each nested `${` is read by its own call, with its own operator."""
+        start = self.position
+        self.position += 2
+        name = PARAMETER_NAME.match(self.text, self.position)
+        if name:
+            self.position = name.end()
+            if self.peek() == "[":
+                self.subscript()
+        # No name: `${{ ... }}` of a workflow, where '...' are the strings of the expression.
+        # Within double quotes, `'` quotes in the pattern of # % / ^ , in bash and in sh. After :- - := + ? it is
+        # an ordinary character in sh (`"${v:-it's}"`); bash 5.3 and 3.2 pair it there too, which this does not
+        # follow: a bash script that pairs `'` around `"`, `}`, `$(` or a backquote after one of those is misread.
+        single_quotes = not in_double_quotes or not name or self.peek() in "#%/^,"
+        while self.position < len(self.text):
+            char = self.text[self.position]
+            if char == "\\":
+                self.position += 2
+            elif char == "}":
+                self.position += 1
+                return
+            elif char == '"':
+                self.double_quoted()
+            elif char == "'" and single_quotes:
+                self.single_quoted(escapes=False)
+            elif char == "$" and self.peek(1) == "'":
+                self.position += 1
+                self.single_quoted(escapes=True)
+            elif char == "$" and self.peek(1) in "({":
+                self.dollar(in_double_quotes)
+            elif char == "`":
+                self.position += 1
+                self.code("`")
+            else:
+                self.position += 1
+        self.fail("${", start)
+
+    def heredoc_operator(self):
+        """At `<<` (not `<<<`): remembers the delimiter; the body starts after the next newline."""
+        self.position += 2
+        strip_tabs = self.peek() == "-"
+        if strip_tabs:
+            self.position += 1
+        while self.peek() in (" ", "\t"):
+            self.position += 1
+        delimiter = []
+        while self.position < len(self.text):
+            char = self.text[self.position]
+            if char in "'\"":
+                end = self.text.find(char, self.position + 1)
+                if end < 0:
+                    self.fail(char, self.position)
+                delimiter.append(self.text[self.position + 1:end])
+                self.position = end + 1
+            elif char == "\\":
+                delimiter.append(self.peek(1))
+                self.position += 2
+            elif char in " \t\n;|&<>()":
+                break
+            else:
+                delimiter.append(char)
+                self.position += 1
+        self.heredocs.append(("".join(delimiter), strip_tabs, self.position))
+
+    def heredoc_bodies(self):
+        """At the first character after a newline: moves past the body of every pending heredoc."""
+        for delimiter, strip_tabs, start in self.heredocs:
+            while True:
+                if self.position >= len(self.text):
+                    self.fail(f"heredoc {delimiter}", start)
+                end = self.text.find("\n", self.position)
+                end = len(self.text) if end < 0 else end
+                line = self.text[self.position:end]
+                self.position = min(end + 1, len(self.text))
+                if (line.lstrip("\t") if strip_tabs else line) == delimiter:
+                    break
+        self.heredocs = []
+
+    def code(self, closer, reads_a_pipe=False, keywords=True):
+        """Scans commands up to `closer` (`)`, a backquote, or None for the end of the text).
+
+        reads_a_pipe: the first command reads what another command writes (`>(...)`).
+        keywords: False for the words of an array, where `case` and `[[` are plain words.
+        """
+        opened = self.position
+        words = []
+        word = None
+        word_line = 0
+        stage_line = 0
+        after_pipe = reads_a_pipe
+        drop_next_word = False
+        case_word_seen = False
+        # True where a case pattern is expected: after `case WORD in` and after `;;`, until the `)` that ends it.
+        in_pattern = False
+        in_test = False
+
+        def end_word():
+            nonlocal word, drop_next_word, case_word_seen, in_pattern, in_test
+            if word is None:
+                return
+            text = "".join(word)
+            word = None
+            if drop_next_word:
+                drop_next_word = False
+                return
+            starts_command = keywords and all(earlier in COMMAND_PREFIXES for earlier in words)
+            if text == "case" and starts_command and not in_pattern:
+                case_word_seen = True
+            elif text == "in" and case_word_seen:
+                case_word_seen = False
+                in_pattern = True
+            elif text == "esac" and starts_command:
+                in_pattern = False
+            if text == "[[" and starts_command:
+                in_test = True
+            elif text == "]]":
+                in_test = False
+            if not words:
+                nonlocal stage_line
+                stage_line = word_line
+            words.append(text)
+
+        def end_command(judge=True):
+            nonlocal words, after_pipe
+            end_word()
+            if judge and after_pipe and words:
+                reader = early_exit_reader(words)
+                if reader:
+                    self.findings.append((stage_line, reader))
+            words = []
+            after_pipe = False
+
+        def add(text):
+            nonlocal word, word_line
+            if word is None:
+                word = []
+                word_line = self.line_at(self.position)
+            word.append(text)
+
+        while self.position < len(self.text):
+            char = self.text[self.position]
+            if char == "\\":
+                if self.peek(1) != "\n":
+                    # `\grep` runs grep; any other escaped character keeps the word from reading as a flag or a name.
+                    add(self.peek(1) if self.peek(1).isalpha() else OPAQUE)
+                self.position += 2
+            elif char == "\n":
+                end_word()
+                self.position += 1
+                if self.heredocs:
+                    self.heredoc_bodies()
+                # A newline right after `|` does not end the pipeline.
+                if words or not after_pipe:
+                    end_command()
+            elif char in " \t":
+                end_word()
+                self.position += 1
+            elif char == "#" and word is None:
+                end = self.text.find("\n", self.position)
+                self.position = len(self.text) if end < 0 else end
+            elif char == "'":
+                add(OPAQUE)
+                self.single_quoted(escapes=False)
+            elif char == '"':
+                start = self.position
+                self.double_quoted()
+                inner = self.text[start + 1:self.position - 1]
+                add(inner if re.fullmatch(r"[A-Za-z0-9_./=-]*", inner) else OPAQUE)
+            elif char == "$" and self.peek(1) == "'":
+                add(OPAQUE)
+                self.position += 1
+                self.single_quoted(escapes=True)
+            elif char == "$" and self.peek(1) in "({":
+                add(OPAQUE)
+                self.dollar()
+            elif char == "`":
+                if closer == "`":
+                    end_command()
+                    self.position += 1
+                    return
+                add(OPAQUE)
+                self.position += 1
+                self.code("`")
+            elif in_test and char in "|&()<>" and word == ["]", "]"]:
+                # `]]||exit`, `]]&&`, `]])`: the test ends here and the character is the shell's again.
+                end_word()
+            elif in_test and char in "|&()<>":
+                # Inside [[ ... ]] the characters | & ( ) < > are operators of the test, not of the shell.
+                add(char)
+                self.position += 1
+            elif char == "(":
+                start = self.position
+                if in_pattern and word is None and not words:
+                    self.position += 1
+                elif word == ["!"] and keywords and not in_pattern and all(earlier in COMMAND_PREFIXES for earlier in words):
+                    # `if !(list | head -n 1)`: a negated subshell, not the extglob `!(a|b)` of an argument.
+                    end_word()
+                elif word is not None and word[-1] in ("?", "*", "+", "@", "!"):
+                    self.position += 1
+                    self.skip_parentheses(1, start)
+                    add(OPAQUE)
+                elif word is not None and word[-1] == "=":
+                    self.position += 1
+                    self.code(")", keywords=False)
+                    add(OPAQUE)
+                elif word is None and self.peek(1) == "(":
+                    self.position += 2
+                    self.skip_parentheses(2, start)
+                    add(OPAQUE)
+                elif re.match(r"\(\s*\)", self.text[self.position:]):
+                    self.position = self.text.index(")", self.position) + 1
+                    end_command(judge=False)
+                else:
+                    end_word()
+                    self.position += 1
+                    self.code(")")
+                    add(OPAQUE)
+                    end_word()
+            elif char == ")":
+                self.position += 1
+                end_word()
+                if in_pattern:
+                    # `a|b)` is a list of patterns, not a pipeline.
+                    end_command(judge=False)
+                    in_pattern = False
+                elif closer == ")":
+                    end_command()
+                    return
+                else:
+                    self.fail("the ( of a )", self.position - 1)
+            elif char == "|":
+                if self.peek(1) == "|":
+                    end_command()
+                    self.position += 2
+                else:
+                    end_command()
+                    after_pipe = True
+                    self.pipes += 1
+                    self.position += 2 if self.peek(1) == "&" else 1
+            elif char in ";&":
+                if char == "&" and self.peek(1) == ">":
+                    end_word()
+                    self.position += 1
+                else:
+                    end_command()
+                    for terminator in (";;&", ";;", ";&"):
+                        if self.text.startswith(terminator, self.position):
+                            self.position += len(terminator) - 1
+                            in_pattern = True
+                            break
+                    self.position += 1
+            elif char in "<>":
+                if word is not None and "".join(word).isdigit():
+                    word = None
+                end_word()
+                if self.text.startswith("<<<", self.position):
+                    self.position += 3
+                    drop_next_word = True
+                elif self.text.startswith("<<", self.position):
+                    self.heredoc_operator()
+                elif self.peek(1) == "(":
+                    self.position += 2
+                    self.code(")", reads_a_pipe=char == ">")
+                    add(OPAQUE)
+                else:
+                    while self.peek() and self.peek() in "<>&|":
+                        self.position += 1
+                    drop_next_word = True
+            else:
+                add(char)
+                self.position += 1
+        end_command()
+        if closer is not None:
+            self.fail("$( or (" if closer == ")" else "`", opened)
+        if self.heredocs:
+            self.fail(f"heredoc {self.heredocs[0][0]}", self.heredocs[0][2])
+
+
+def indent_of(line):
+    return len(line) - len(line.lstrip(" "))
+
+
+def is_content(line):
+    return bool(line.strip()) and not line.lstrip().startswith("#")
+
+
+def step_shell(lines, run_index, key_column):
+    """Value of the `shell:` key of the step whose `run:` is lines[run_index], or "" when it has none."""
+    def key_of(line):
+        stripped = line.lstrip(" ")
+        dash = re.match(r"-\s+", stripped)
+        offset = dash.end() if dash else 0
+        return indent_of(line) + offset, stripped[offset:], bool(dash)
+
+    for direction in (-1, 1):
+        if direction == -1 and key_of(lines[run_index])[2]:
+            continue
+        index = run_index + direction
+        while 0 <= index < len(lines):
+            if is_content(lines[index]):
+                column, text, first_key = key_of(lines[index])
+                if column < key_column or (column == key_column and first_key and direction == 1):
+                    break
+                shell = re.match(r"shell:\s*(.*)$", text) if column == key_column else None
+                if shell:
+                    return re.sub(r"\s+#.*$", "", shell.group(1)).strip().strip("'\"")
+                if column == key_column and first_key:
+                    break
+            index += direction
+    return ""
+
+
+def inline_scalar(value):
+    """Text of a plain, '...' or "..." scalar that ends on its line; None for any other form."""
+    if value[0] == '"':
+        quoted = re.fullmatch(r'"((?:[^"\\]|\\.)*)"\s*(?:#.*)?', value)
+        escapes = {"n": "\n", "t": "\t"}
+        return re.sub(r"\\(.)", lambda escape: escapes.get(escape.group(1), escape.group(1)), quoted.group(1)) if quoted else None
+    if value[0] == "'":
+        quoted = re.fullmatch(r"'((?:[^']|'')*)'\s*(?:#.*)?", value)
+        return quoted.group(1).replace("''", "'") if quoted else None
+    return re.sub(r"\s+#.*$", "", value)
+
+
+def run_scripts(lines):
+    """(first line number, script text) for each `run:` of block-style YAML; the text is None when it is not read.
+
+    Not read: a step whose `shell:` is not bash or sh, and a value that is not a block scalar or a scalar on one line.
+    """
+    index = 0
+    while index < len(lines):
+        match = RUN_KEY.match(lines[index])
+        index += 1
+        if not match:
+            continue
+        run_index = index - 1
+        key_column = len(match.group(1)) + len(match.group(2) or "")
+        value = (match.group(3) or "").strip()
+        following = next((line for line in lines[index:] if is_content(line)), "")
+        continues = indent_of(following) > key_column
+        if BLOCK_SCALAR.match(value):
+            body = []
+            while index < len(lines) and not (lines[index].strip() and indent_of(lines[index]) <= key_column):
+                body.append(lines[index])
+                index += 1
+            indents = [indent_of(line) for line in body if line.strip()]
+            if not indents:
+                continue
+            body = [line[min(indents):] for line in body]
+            if value[0] == ">":
+                # A folded scalar joins its lines with a space; `\\` at the end of a line does the same and keeps the line numbers.
+                body = [line + " \\" if line.strip() and later.strip() else line for line, later in zip(body, body[1:] + [""])]
+            first_line, text = run_index + 2, "\n".join(body)
+        elif not value:
+            # `defaults: run: shell:` is a mapping, not a script.
+            if continues and not re.match(r"\s*[\w-]+:(\s|$)", following):
+                yield run_index + 1, None
+            continue
+        else:
+            first_line, text = run_index + 1, None if continues else inline_scalar(value)
+        shell = step_shell(lines, run_index, key_column)
+        if text is None or (shell and shell.split()[0].rsplit("/", 1)[-1] not in STEP_SHELLS):
+            yield run_index + 1, None
+        else:
+            yield first_line, text
+
+
+def tracked_files():
+    result = subprocess.run(["git", "ls-files", "-z"], capture_output=True, check=False)
+    if result.returncode != 0:
+        raise OSError(f"git ls-files failed: {result.stderr.decode(errors='replace').strip()}")
+    return [pathlib.Path(name) for name in result.stdout.decode().split("\0") if name]
+
+
+def is_shell_script(path):
+    if path.suffix in SHELL_SUFFIXES:
+        return True
+    with path.open("rb") as handle:
+        return bool(SHELL_SHEBANG.match(handle.readline(200)))
+
+
+def main(argv):
+    if argv and argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    if any(argument.startswith("-") for argument in argv):
+        print(__doc__.strip().split("\n\n")[1], file=sys.stderr)
+        return 2
+    explicit = bool(argv)
+    try:
+        if explicit:
+            candidates = [pathlib.Path(argument) for argument in argv]
+            shell_files = [path for path in candidates if path.suffix not in YAML_SUFFIXES]
+        else:
+            candidates = [path for path in tracked_files() if path.is_file()]
+            shell_files = [path for path in candidates if is_shell_script(path)]
+        yaml_files = [
+            path for path in candidates
+            if path.suffix in YAML_SUFFIXES and (explicit or path.parts[0] == ".github")
+        ]
+        scripts = []
+        for path in shell_files:
+            scripts.append((path, 1, path.read_text(encoding="utf-8")))
+        run_count = 0
+        not_read = []
+        for path in yaml_files:
+            for first_line, text in run_scripts(path.read_text(encoding="utf-8").splitlines()):
+                if text is None:
+                    not_read.append(f"{path}:{first_line}")
+                else:
+                    run_count += 1
+                    scripts.append((path, first_line, text))
+    except (OSError, UnicodeDecodeError) as error:
+        print(f"check-pipefail-early-exit: {error}", file=sys.stderr)
+        return 2
+    pipes = 0
+    findings = []
+    unreadable = []
+    for path, first_line, text in scripts:
+        scan = ShellScan(text, first_line)
+        try:
+            scan.run()
+        except Unbalanced as error:
+            unreadable.append(f"check-pipefail-early-exit: {path}: {error}; the script could not be read")
+        pipes += scan.pipes
+        findings.extend(f"{path}:{line}: `| {reader}` stops reading before the end of its input" for line, reader in scan.findings)
+    print(
+        f"checked {len(shell_files)} shell scripts and {run_count} run scripts in {len(yaml_files)} workflow files, "
+        f"{pipes} pipes; {len(not_read)} run scripts not read"
+    )
+    for place in not_read:
+        print(f"not read (another shell, or a form of `run:` this does not parse): {place}")
+    for finding in findings:
+        print(finding, file=sys.stderr)
+    if findings:
+        print(
+            "Under pipefail the writer dies of SIGPIPE and the pipe returns 141 (issue 0317). Let the reader consume everything: "
+            "`grep x >/dev/null`, `sed -n 1p`; when the input is a variable, `grep -q x <<<\"$v\"` "
+            "(bash only, and it adds a newline: see bin/ci/check-pipefail-early-exit --help).",
+            file=sys.stderr,
+        )
+    for message in unreadable:
+        print(message, file=sys.stderr)
+    if unreadable:
+        return 2
+    if not scripts and not not_read:
+        print("check-pipefail-early-exit: nothing to check", file=sys.stderr)
+        return 2
+    if not explicit and not (shell_files and run_count and pipes):
+        print("check-pipefail-early-exit: no shell script, no run script or no pipe was found; the patterns no longer match", file=sys.stderr)
+        return 2
+    return 1 if findings else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

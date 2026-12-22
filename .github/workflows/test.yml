@@ -246,6 +246,20 @@ jobs:
         timeout-minutes: 5
         run: bin/ci/check-swift-version-pins
 
+  pipefail-early-exit:
+    name: Pipe readers that stop early
+    # シェルスクリプトと workflow の run で、パイプの後段が入力を読み切らずに終わる形 (`| grep -q`・`| head`) が無いこと。
+    # pipefail の下では前段が SIGPIPE で死んで rc 141 になり、出力が大きい日にだけ判定を誤る (issues/0317)。
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test the pipe reader check
+        timeout-minutes: 5
+        run: bin/ci/test-check-pipefail-early-exit
+      - name: Check shell scripts and workflows
+        timeout-minutes: 5
+        run: bin/ci/check-pipefail-early-exit
+
   test-registration-coverage:
     name: test-registration-coverage / .swift-version
     # `swift test --list-tests` が新規 XCTest ファイル / class / method を拾えているかを確認する。

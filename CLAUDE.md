@@ -66,7 +66,9 @@ Swift のファイルを変えたら push の前に `make lint` も回す（CI �
 `TOOLCHAIN_DIR=/Library/Developer/CommandLineTools make lint`）。`make lint` は続けて `bin/ci/check-e2e-class-runners`（E2E のクラスが
 どこかの runner の filter に名前を書かれているか）と `bin/ci/check-swift-version-pins`（workflow に直に書いた Swift のバージョンが
 `.swift-version` と同じか）も回すので、test filter を持つ runner（`.github/workflows`・`bin/e2e`・`Makefile`）だけを変えた push と、
-`.swift-version` を変える push の前にも回す。custom rule を足す・regex や included / excluded を変えたら、
+`.swift-version` を変える push の前にも回す。最後に `bin/ci/check-pipefail-early-exit`（シェルスクリプトと workflow の `run` で、パイプの後段に
+`grep -q` / `grep -m` / `head` を置いていないか。issue 0317）も回す。シェルスクリプトか workflow の `run` だけを変えたときは、これを単独で回せば足りる
+（1 秒かからない。新しいスクリプトは `git add` してから。直し方は `--help`）。custom rule を足す・regex や included / excluded を変えたら、
 `test/swiftlint-custom-rules/` の fixture も直して `make test-lint-rules` を回す（lint の設定の自己テスト。`make lint` には入れず、CI の
 job `build-test` が毎回回す）。`make lint-analyze` は別の検査で、片方では代えられない。
 

@@ -173,6 +173,16 @@ E2E ハーネスの流れ（XCTest から driver 経由 ⓥ）:
   `bash -e` で起こすので、`swift test` の失敗が `tee` の終了コード 0 で消える）。`set +e` と `${PIPESTATUS[0]}` で取り出す step にも書く
   （`${PIPESTATUS[0]}` は直前の pipe しか守らず、後ろの `if ! grep … | tee -a …` は pipefail が無いと常に成功する）。
   `bin/ci/check-workflow-tee-status` が `test.yml` の `workflow-tee-status` job で落とす（issue 196。fixture のテストは `bin/ci/test-workflow-tee-status`）。
+- シェルスクリプトと workflow の `run` では、パイプの後段に入力を読み切らずに終わるコマンド（`grep -q` / `--quiet` / `-m N`、`head`）を
+  置かない。`set -o pipefail` の下では、前段が書いている途中なら SIGPIPE で死んでパイプ全体が rc 141 になり、出力がパイプのバッファを
+  超えた日にだけ判定を誤る。`grep … >/dev/null`・`sed -n 1p` に置き換える。変数を流しているなら here-string（`grep -q … <<<"$v"`）で
+  パイプを無くせるが、bash だけの構文で、末尾に改行を足す（変数が空のとき `-qv`・`-q '^$'` の判定が逆になる）。
+  `bin/ci/check-pipefail-early-exit` が `make lint` と `test.yml` の `pipefail-early-exit` job で落とす（issue 0317。fixture のテストは
+  `bin/ci/test-check-pipefail-early-exit`）。読むのは git が追跡するファイルで、pipefail の有無は問わない（source される lib と、後から
+  `shell: bash` が付く step があるため）。シェルスクリプトか `run` を足す・変えるときに、`git add` してから単独で回せる。
+  heredoc の本文（テストが書き出す fake のスクリプト）、`| { head -n 1; }` のような group・関数の中の後段、`sed q`・`awk … exit`・`read` は
+  検出しない。workflow では、`shell:` が bash / sh でない step と、block scalar でも 1 行でもない `run:` を読まず、その行と件数を
+  `not read` として出力する（一覧は `--help`）。
 - Linux の Swift のバージョンは 2 通りで決まる。unit・ASan・coverage の job は `.swift-version` を読み、E2E・samba-compat・wire-stress・
   network の性能の job は workflow に `swift_version: "6.2"` / `SWIFT_VERSION: '6.2'` と直に書く。**`.swift-version` を上げるときは、直書きも
   同じ commit で上げる**。食い違うと `bin/ci/check-swift-version-pins` が `make lint` と `test.yml` の `workflow-swift-version` job で落とす

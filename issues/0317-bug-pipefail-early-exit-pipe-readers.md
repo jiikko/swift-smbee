@@ -50,6 +50,27 @@
 - [ ] push の後の CI (verify-agent-push)
 - 未検証: `container-samba.sh` と `smoke-real-server.sh` は実行していない (この Mac では smoke を回せない。置き換えた式が同じ判定を返すことは上の表で測った)
 
-## 再発防止の案 (未着手。ユーザーの判断待ち)
+## 再発防止 (2026-12-22 実装。ユーザーの依頼)
 
-`make lint` に、pipefail のスクリプトの中の `| grep …-q` / `| head` を落とす字句の検査を足せる。字句なので、行をまたぐ形・関数の中の後段は拾えない。
+`bin/ci/check-pipefail-early-exit` を足した。シェルスクリプトと workflow の `run:` で、パイプの後段の `grep -q` / `-m` / `--quiet` / `--silent` /
+`--max-count` と `head` を `file:line` つきで落とす。`make lint` と `test.yml` の job `pipefail-early-exit` (自己テスト → 本走査) で走る。
+行をまたぐ形と、二重引用符の中の `$(...)` も拾う。検出しない形・読めない形・直し方は `--help` が正本。
+
+- pipefail の有無は問わない。source される lib は呼び出し元の pipefail を引き継ぎ、step には後から `shell: bash` が付くため
+- 例外の印は作っていない (今の木に要る行が無い)
+- 今の木: シェルスクリプト 57 本・`run:` 81 個・パイプ 205 本で該当 0 件、読まなかった `run:` 0 個
+- 直す前の `a86df95` に当てると、`f9281e4` で直した 12 行のうち 11 行を報告する。残り 1 行は `test-agent-verifiers` の fake の `gh` で、
+  heredoc の本文なので読まない (fixture の文字列と区別できない)
+- 自己テスト 47 シナリオ。検査をわざと壊した 86 通りは、どれも自己テストが落ちた
+
+反証レビュー (opus) は 2 周した。
+
+- 1 周目で直したもの: `[[ … ]]||` の後ろの違反がエラーを出さずに見えなくなる / `${…}` の中の引用符で rc 2 か見逃しになる /
+  `${{ … }}` の中の引用符と `shell: python` の step で rc 2 / `case` の `;&` で rc 2 / 読めないファイルが 1 本あると他の違反を表示しない /
+  値を取る wrapper の flag (`env -u X`) / 直し方の説明 (here-string は末尾に改行を足すので、変数が空だと `-qv` などの判定が逆になる)
+- 2 周目で直したもの: 1 周目の修正の退行 (`"${v#'"'}"` で rc 2。`$'\''` と並ぶと間の違反を見逃す) / `case` のパターンの `case)` と `!(`
+- 最後の修正の後は 3 周目を頼まず、2 周目の入力を回し直した: 引用符の組み合わせ 211,608 通りで見逃し 0、
+  この Mac にある他のスクリプト 830 本で 1 周目の実装からの退行 0
+- 直さないと決めたもの (どれも今の木に無く、対応すると検査が複雑になる。再提起するなら、この repo で書かれた実例を添える):
+  1 行に詰めた `function f { case …`・`for ((…)) do case …` (rc 2)、`list | grep -q x file` と folded (`run: >`) の字下げの深い行 (誤検出)、
+  `sudo -nu root head`・`env --unset X head`・`timeout --signal KILL 5 head`、`shell: /usr/bin/env bash` の step (見逃し。step は `not read` と表示する)

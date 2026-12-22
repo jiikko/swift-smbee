@@ -1,0 +1,557 @@
+#!/usr/bin/env bash
+# Regression tests for bin/ci/check-pipefail-early-exit (issue 0317). Each scenario writes one fixture and checks
+# the rc and the exact set of reported lines; the last ones run the check without arguments in a git repository.
+set -euo pipefail
+unset CDPATH
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CHECK="${SCRIPT_DIR}/check-pipefail-early-exit"
+
+temporary="$(mktemp -d)"
+trap 'rm -rf "${temporary}"' EXIT
+scenarios=0
+
+fail() {
+  echo "FAILED $1: $2" >&2
+  cat "${temporary}/out" "${temporary}/err" >&2
+  exit 1
+}
+
+# expect <name> <file name> <rc> <reported line numbers, space separated>; the fixture is read from stdin.
+expect() {
+  local name="$1" file="$2" want_rc="$3" want_lines="$4" rc=0 lines
+  local root="${temporary}/${name}"
+  scenarios=$((scenarios + 1))
+  mkdir -p "${root}"
+  cat >"${root}/${file}"
+  (cd "${root}" && "${CHECK}" "${file}") >"${temporary}/out" 2>"${temporary}/err" || rc=$?
+  [[ "${rc}" == "${want_rc}" ]] || fail "${name}" "rc=${rc}, want ${want_rc}"
+  lines="$(sed -n "s/^${file}:\([0-9]*\): .*/\1/p" "${temporary}/err" | tr '\n' ' ')"
+  [[ "${lines% }" == "${want_lines}" ]] || fail "${name}" "reported lines '${lines% }', want '${want_lines}'"
+}
+
+expect_shell() { expect "$1" script "$2" "$3"; }
+expect_workflow() { expect "$1" ci.yml "$2" "$3"; }
+
+# --- reported ------------------------------------------------------------------------
+
+expect_shell grep-quiet-short 1 "2" <<'FIXTURE'
+set -euo pipefail
+container logs samba | grep -q 'waiting for connections'
+FIXTURE
+
+expect_shell grep-bundled-flags 1 "1 2 3 4" <<'FIXTURE'
+grep -E 'requireE2E' "$1" | grep -vqE 'environment:'
+cat out err | grep -Fqx -- "${fragment}"
+list | egrep -q x
+list | fgrep -iq x
+FIXTURE
+
+expect_shell grep-long-flags 1 "1 2 3 4" <<'FIXTURE'
+list | grep --quiet x
+list | grep --silent x
+list | grep --max-count=1 x
+list | grep x --max-count 2
+FIXTURE
+
+expect_shell grep-max-count-short 1 "1 2 3" <<'FIXTURE'
+list | grep -m 1 x
+list | grep -m1 x
+list | grep -Fm1 x
+FIXTURE
+
+expect_shell head-forms 1 "1 2 3 4" <<'FIXTURE'
+swift --version 2>/dev/null | head -n 1
+sort -V versions | head -1 >"${out}"
+build 2>&1 |& head -c 100
+sort list | head -n 3 | tr a b
+FIXTURE
+
+expect_shell substitution-in-double-quotes 1 "1 2 3" <<'FIXTURE'
+version="$(swift --version | head -n 1 || true)"
+echo "lowest: $(printf '%s\n' "$a" "$b" | sort -V | head -n 1)"
+echo "found: `list | grep -q x`"
+FIXTURE
+
+expect_shell substitution-elsewhere 1 "1 2 3 4" <<'FIXTURE'
+first=`list | head -n 1`
+diff <(list | head -n 2) expected
+names=($(list | head -n 3))
+count=$(( $(list | head -n 1) + 1 ))
+FIXTURE
+
+expect_shell reader-on-the-next-line 1 "2 4 7 8" <<'FIXTURE'
+container inspect "${name}" |
+  head -n 1
+awk '/^run/ { print }' "$file" \
+  | grep -Fq 'append_guarded_sample'
+list |
+  # the first one is enough
+  head -n 1
+list | grep \
+  -F \
+  -q x
+FIXTURE
+
+expect_shell wrapped-reader 1 "1 2 3 4 5" <<'FIXTURE'
+list | command grep -q x
+list | LC_ALL=C grep -q x
+list | /usr/bin/head -n 1
+list | env LC_ALL=C stdbuf -oL head -n 1
+list | \grep -q x
+FIXTURE
+
+expect_shell wrapper-options-with-a-value 1 "1 2 3 4 5 6 7" <<'FIXTURE'
+list | env -u X grep -q x
+list | sudo -u root head -n 1
+list | nice -n 5 grep -q x
+list | stdbuf -o L grep -q x
+list | timeout 5 grep -q x
+list | timeout -k 1 5 head -n 1
+list | env -- head -n 1
+FIXTURE
+
+expect_shell process-substitution-reader 1 "1 2" <<'FIXTURE'
+list | tee >(head -n 1) >/dev/null
+list > >(grep -q x)
+diff <(head -n 1 "$1") <(head -n 1 "$2")
+FIXTURE
+
+# A test written tight against the next operator must not hide what follows it.
+expect_shell after-a-test 1 "2 4 6 7 9" <<'FIXTURE'
+[[ -n "$a" ]]||exit 1
+list | head -n 1
+[[ -n "$a" ]]&& echo x
+list | head -n 1
+grep -n [[ "$file"
+list | head -n 1
+if ([[ -n "$a" ]]); then list | head -n 1; fi
+x=$([[ -n "$a" ]] && echo y)
+if ! [[ "$a" =~ x|y ]]|| list | grep -q x; then :; fi
+FIXTURE
+
+# Quotes inside ${...} must not swallow or unbalance the lines after them.
+expect_shell after-a-parameter-expansion 1 "2 4 6 8 10 12 14" <<'FIXTURE'
+v="${v%"}"}"
+list | head -n 1
+v=${v%"}"}
+list | head -n 1
+w=${w%"}"}
+list | head -n 1
+v=${v:-"{}"}
+list | head -n 1
+v=${v:-'{}'}
+list | head -n 1
+v=${v//'$('/x}
+list | head -n 1
+v="${v//\'/x}${v:-'}"
+list | head -n 1
+FIXTURE
+
+# Within double quotes: ' quotes in a pattern (# % /), and is an ordinary character after :- (the sh reading).
+expect_shell quotes-in-a-quoted-parameter-expansion 1 "3 5 9 11 13" <<'FIXTURE'
+f() {
+v=${v//$'\''/x}
+list | head -n 1
+v="${v#'"'}"
+list | head -n 1
+v="${v//'"'/x}"
+v="${v//'`'/x}"
+v="${v//'$('/x}"
+list | head -n 1
+echo "${v:-it's}" "${a[0]:-it's}" "${a[1]#'}'}" "${a[$((i + 1))]%'"'}"
+list | head -n 1
+echo "${#v}" "${!v:-it's}" "${v:-${w#'}'}}" "${v#${w:-it's}}" "${v:-$'\''}" "${!v#'"'}"
+list | head -n 1
+}
+FIXTURE
+
+expect_shell case-patterns-named-like-keywords 1 "5" <<'FIXTURE'
+case $a in
+  case) echo ;;
+  !(tail|head)) echo ;;
+esac
+for x in a b; do :; done; (list | head -n 1)
+FIXTURE
+
+expect_shell array-with-a-comment 1 "5" <<'FIXTURE'
+names=(
+  # it's the first (
+  first
+)
+list | head -n 1
+FIXTURE
+
+expect_shell case-forms 1 "4 9 13 14 15" <<'FIXTURE'
+case $a in
+  a) echo 1 ;&
+  b|head) echo 2 ;;&
+  c) list | head -n 1 ;;
+esac
+case $a
+in
+  a|head) echo ;;
+  *) list | head -n 1 ;;
+esac
+words=(if case x in)
+for x in case y in; do echo; done
+echo case x in; (list | head -n 1)
+x=$(echo use case y in); list | head -n 1
+if !(list | head -n 1); then :; fi
+FIXTURE
+
+expect_workflow workflow-expressions-and-quoted-scalars 1 "5 6 7 8 9 12 14" <<'FIXTURE'
+jobs:
+  test:
+    steps:
+      - run: echo ${{ format('{0}', matrix.x) }}
+      - run: echo ${{ a || 'b' }} | head -n 1
+      - run: "list | grep -q \"it's\""
+      - run: "echo ' #1' | head -n 1"
+      - run: 'grep "x #y" f | head -n 1'
+      - run: 'list | grep -q ''x y'''
+      - run: |
+          echo ${{ fromJSON('{"a":1}').a }}
+          list | head -n 1
+      - run: "echo \"it's\" | cat" # list | head -n 1
+      - run: echo "${{ format('a"b{0}', matrix.x) }}" | head -n 1
+FIXTURE
+
+expect_workflow workflow-folded-run 1 "6 7" <<'FIXTURE'
+jobs:
+  test:
+    steps:
+      - run: >-
+          list |
+          head -n 1
+          | grep
+          -q x
+FIXTURE
+
+expect_shell inside-compound-commands 1 "1 4 7 9 11 14 15" <<'FIXTURE'
+if ! cat "${root}/out" "${root}/err" | grep -Fq -- "${fragment}"; then
+  exit 1
+fi
+samba_ready() { container logs "${name}" | grep -q ready; }
+case "${mode}" in
+  -q|--quiet)
+    list | head -n 1 ;;
+esac
+( cd "${root}" && list | head -n 1 )
+while read -r line; do
+  printf '%s\n' "${line}" | grep -q x && break
+done
+case "${mode}" in
+  a) (list | head -n 1) ;;
+  b) echo "$(list | head -n 1)" ;;
+esac
+FIXTURE
+
+expect_shell after-a-heredoc 1 "5" <<'FIXTURE'
+cat >"${root}/fake" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@" | grep -q -- --log-failed
+EOF
+list | grep -q x
+FIXTURE
+
+expect_workflow workflow-run 1 "8 12 14" <<'FIXTURE'
+jobs:
+  test:
+    steps:
+      - name: with shell
+        shell: bash
+        run: |
+          swift --version
+          swift test 2>&1 | grep -q passed
+      - name: without shell
+        run: |
+          set -euo pipefail
+          docker ps | head -n 1
+      - name: one line
+        run: docker ps | head -n 1 # first container
+FIXTURE
+
+# --- not reported --------------------------------------------------------------------
+
+expect_shell or-is-not-a-pipe 0 "" <<'FIXTURE'
+list | cat
+test -f "$1" || grep -q x "$2"
+test -f "$1" || head -n 1 "$2"
+test -f "$1" && grep -q x "$2"
+list | cat && command grep -q x "$2"
+list | cat; head -n 1 "$2"
+list | cat & grep -q x "$2"
+FIXTURE
+
+# The line has `||` / `&&`, and the reader still sits after a pipe.
+expect_shell pipe-after-and-or 1 "1 2 3" <<'FIXTURE'
+test -f "$1" && list | grep -q x
+test -f "$1" || list | head -n 1
+grep -q x "$2" || list | grep -q y || exit 1
+FIXTURE
+
+expect_shell comments 0 "" <<'FIXTURE'
+list | cat
+# A here-string, not `printf | grep -q`: grep -q exits at the first match.
+list | cat # was: list | head -n 1
+FIXTURE
+
+expect_shell quoted-text 0 "" <<'FIXTURE'
+list | cat
+echo 'run: swift --version | head -n 1'
+echo "do not write cmd | grep -q x"
+printf '%s\n' 'it'"'"'s | head -n 1'
+x=$'a\'b | head -n 1'
+FIXTURE
+
+expect_shell heredoc-bodies 0 "" <<'FIXTURE'
+list | cat
+cat >"${root}/ci.yml" <<'YAML'
+      - run: swift --version | head -n 1
+YAML
+cat <<EOF
+usage: list | grep -q x
+EOF
+	cat <<-EOF
+	list | head -n 1
+	EOF
+FIXTURE
+
+expect_shell readers-that-read-everything 0 "" <<'FIXTURE'
+list | grep 'waiting for connections' >/dev/null
+list | grep -c x
+list | grep -vE 'x|head'
+list | sed -n 1p
+list | tail -n 1
+list | header
+grep -q x <<<"${list}"
+grep -q x "${file}"
+head -n 1 "${file}" | tr a b
+grep -m 1 x "${file}" | cat
+FIXTURE
+
+expect_shell flag-lookalikes 0 "" <<'FIXTURE'
+list | grep -e -q
+list | grep -- -q
+list | grep -A1 -e -m
+list | grep -f patterns
+list | grep -e--quiet
+list | grep "${flags[@]}" x
+list | grep 'well-quoted'
+list | grep x-q
+list | grep -c "$1" file-m
+list | grep x; echo -q
+list | grep x && echo -m 1
+FIXTURE
+
+expect_shell pipe-characters-that-are-not-pipes 0 "" <<'FIXTURE'
+list | cat
+case "$1" in
+  grep|head) shift ;;
+  -q|--quiet) quiet=1 ;;
+  (grep|head) shift ;;
+esac
+kind="$(case "$1" in grep|head) echo reader ;; *) echo other ;; esac)"
+if true; then case "$1" in tail|head) shift ;; esac; fi
+[[ "$1" =~ ^(tail|head)$ ]] || [[ "$1" =~ grep|head ]]
+(( flags = mask | head ))
+echo "${1//|head/}"
+shopt -s extglob; [ -e @(tail|head) ]
+FIXTURE
+
+expect_workflow workflow-text-outside-run 0 "" <<'FIXTURE'
+jobs:
+  test:
+    steps:
+      - name: list | head -n 1
+        # run: list | grep -q x
+        env:
+          COMMAND: list | head -n 1
+        run: |
+          list | sed -n 1p
+      - run: 'echo ''list | head -n 1'''
+FIXTURE
+
+# --- workflow steps that are not read ------------------------------------------------
+
+# expect_not_read <name> <line numbers printed as not read>; the workflow is read from stdin and reports nothing.
+expect_not_read() {
+  local lines
+  expect_workflow "$1" 0 ""
+  lines="$(sed -n 's/^not read .*: ci.yml:\([0-9]*\)$/\1/p' "${temporary}/out" | tr '\n' ' ')"
+  [[ "${lines% }" == "$2" ]] || fail "$1" "not read '${lines% }', want '$2'"
+  grep -Eq "; $(wc -w <<<"$2" | tr -d ' ') run scripts not read\$" "${temporary}/out" || fail "$1" "the count of not read is wrong"
+}
+
+expect_not_read workflow-only-another-shell "4" <<'FIXTURE'
+jobs:
+  test:
+    steps:
+      - run: print("it's")
+        shell: python
+FIXTURE
+
+expect_not_read workflow-other-shells "4 10 12 20" <<'FIXTURE'
+jobs:
+  test:
+    steps:
+      - run: |
+          # don't
+          print('a', "it's") | head
+        shell: python
+      - name: powershell
+        shell: pwsh # not bash
+        run: Write-Host "a`"b" | head -n 1
+      - shell: ${{ matrix.shell }}
+        run: |
+          list | head -n 1
+      - name: a shell string that is bash
+        shell: /bin/bash -eo pipefail {0}
+        run: list | sed -n 1p
+      - name: the shell of the next step does not reach this one
+        run: list | sed -n 1p
+      - shell: python
+        run: print("it's")
+      - name: nor the shell of the step before
+        run: list | sed -n 1p
+FIXTURE
+
+expect_not_read workflow-forms-not-read "7 9 11 15" <<'FIXTURE'
+jobs:
+  test:
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: list |
+          head -n 1
+      - run:
+          list | head -n 1
+      - run: "echo a
+          it's"
+      - run: list | sed -n 1p
+      - name: anchor
+        run: &anchor |
+          list | head -n 1
+FIXTURE
+
+# --- rc 2 ----------------------------------------------------------------------------
+
+expect_shell unbalanced-quote 2 "" <<'FIXTURE'
+echo "never closed
+list | head -n 1
+FIXTURE
+
+expect_shell unclosed-heredoc 2 "" <<'FIXTURE'
+cat <<EOF
+list | head -n 1
+FIXTURE
+
+rc=0
+scenarios=$((scenarios + 1))
+(cd "${temporary}" && "${CHECK}" missing-file) >"${temporary}/out" 2>"${temporary}/err" || rc=$?
+[[ "${rc}" == 2 ]] || fail missing-file "rc=${rc}, want 2"
+
+# One script that cannot be read must not hide the readers found in the others.
+rc=0
+scenarios=$((scenarios + 1))
+printf 'echo "never closed\nlist | head -n 1\n' >"${temporary}/unreadable"
+printf 'list | head -n 1\n' >"${temporary}/readable"
+(cd "${temporary}" && "${CHECK}" unreadable readable) >"${temporary}/out" 2>"${temporary}/err" || rc=$?
+[[ "${rc}" == 2 ]] || fail unreadable-with-others "rc=${rc}, want 2"
+grep -Fq 'readable:1: ' "${temporary}/err" || fail unreadable-with-others "the reader in the other file is not printed"
+grep -Fq 'unreadable: " opened on line 1 is not closed' "${temporary}/err" || fail unreadable-with-others "the unreadable file is not named"
+
+rc=0
+scenarios=$((scenarios + 1))
+"${CHECK}" --unknown >"${temporary}/out" 2>"${temporary}/err" || rc=$?
+[[ "${rc}" == 2 ]] || fail unknown-option "rc=${rc}, want 2"
+
+rc=0
+scenarios=$((scenarios + 1))
+"${CHECK}" --help >"${temporary}/out" 2>"${temporary}/err" || rc=$?
+[[ "${rc}" == 0 ]] || fail help "rc=${rc}, want 0"
+grep -Fq 'usage: check-pipefail-early-exit [file ...]' "${temporary}/out" || fail help "no usage line"
+grep -Fq 'How to fix' "${temporary}/out" || fail help "no fix"
+grep -Fq 'What it does not detect' "${temporary}/out" || fail help "no list of what is not detected"
+
+# --- without arguments: the files git tracks -----------------------------------------
+
+# A hook exports GIT_DIR; with it `git init` in the fixture would act on the caller's repository.
+git_clean=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX)
+
+# in_repository <name> <rc> <stdout line or empty> <stderr line or empty>; files are staged by the caller's function.
+in_repository() {
+  local name="$1" want_rc="$2" want_out="$3" want_err="$4" rc=0
+  local root="${temporary}/${name}"
+  scenarios=$((scenarios + 1))
+  mkdir -p "${root}/.github/workflows" "${root}/bin"
+  "${git_clean[@]}" git -C "${root}" init -q
+  (cd "${root}" && "stage_${name//-/_}")
+  (cd "${root}" && "${git_clean[@]}" "${CHECK}") >"${temporary}/out" 2>"${temporary}/err" || rc=$?
+  [[ "${rc}" == "${want_rc}" ]] || fail "${name}" "rc=${rc}, want ${want_rc}"
+  [[ -z "${want_out}" ]] || grep -Fqx -- "${want_out}" "${temporary}/out" || fail "${name}" "stdout lacks: ${want_out}"
+  [[ -z "${want_err}" ]] || grep -Fq -- "${want_err}" "${temporary}/err" || fail "${name}" "stderr lacks: ${want_err}"
+}
+
+write_workflow() {
+  printf 'jobs:\n  a:\n    steps:\n      - run: %s\n' "$1" >.github/workflows/ci.yml
+}
+
+stage_tracked_files() {
+  printf '#!/usr/bin/env bash\nlist | head -n 1\n' >bin/by-shebang
+  printf 'list | grep -q x\n' >bin/sourced.sh
+  printf '#!/usr/bin/env python3\n# list | head -n 1\n' >bin/python-tool
+  printf 'list | head -n 1\n' >notes.txt
+  printf '#!/usr/bin/env bash\nlist | head -n 1\n' >bin/untracked
+  write_workflow 'list | grep -q x'
+  printf 'steps:\n  - run: list | head -n 1\n' >outside-github.yml
+  "${git_clean[@]}" git add bin/by-shebang bin/sourced.sh bin/python-tool notes.txt .github/workflows/ci.yml outside-github.yml
+}
+in_repository tracked-files 1 "checked 2 shell scripts and 1 run scripts in 1 workflow files, 3 pipes; 0 run scripts not read" "bin/by-shebang:2: "
+grep -Fq 'bin/sourced.sh:1: ' "${temporary}/err" || fail tracked-files "bin/sourced.sh was not reported"
+grep -Fq '.github/workflows/ci.yml:4: ' "${temporary}/err" || fail tracked-files "the workflow was not reported"
+[[ "$(grep -c ': `| ' "${temporary}/err")" == 3 ]] || fail tracked-files "want exactly 3 reports"
+
+stage_clean_tree() {
+  printf '#!/bin/sh\nlist | sed -n 1p\n' >bin/tool
+  write_workflow 'list | sed -n 1p'
+  "${git_clean[@]}" git add bin/tool .github/workflows/ci.yml
+}
+in_repository clean-tree 0 "checked 1 shell scripts and 1 run scripts in 1 workflow files, 2 pipes; 0 run scripts not read" ""
+
+stage_no_shell_script() {
+  printf '#!/usr/bin/env python3\n' >bin/python-tool
+  write_workflow 'list | sed -n 1p'
+  "${git_clean[@]}" git add bin/python-tool .github/workflows/ci.yml
+}
+in_repository no-shell-script 2 "" "no shell script, no run script or no pipe was found"
+
+stage_no_run_script() {
+  printf '#!/usr/bin/env bash\nlist | sed -n 1p\n' >bin/tool
+  "${git_clean[@]}" git add bin/tool
+}
+in_repository no-run-script 2 "" "no shell script, no run script or no pipe was found"
+
+stage_no_pipe() {
+  printf '#!/usr/bin/env bash\necho ok || exit 1\n' >bin/tool
+  write_workflow 'echo ok'
+  "${git_clean[@]}" git add bin/tool .github/workflows/ci.yml
+}
+in_repository no-pipe 2 "" "no shell script, no run script or no pipe was found"
+
+rc=0
+scenarios=$((scenarios + 1))
+mkdir "${temporary}/not-a-repository"
+(cd "${temporary}/not-a-repository" && GIT_CEILING_DIRECTORIES="${temporary}" "${git_clean[@]}" "${CHECK}") \
+  >"${temporary}/out" 2>"${temporary}/err" || rc=$?
+[[ "${rc}" == 2 ]] || fail not-a-repository "rc=${rc}, want 2"
+grep -Fq 'git ls-files failed' "${temporary}/err" || fail not-a-repository "stderr does not name git"
+
+expect_shell unmatched-parenthesis 2 "" <<'FIXTURE'
+list | cat
+echo done )
+FIXTURE
+
+echo "test-check-pipefail-early-exit: ${scenarios} scenarios passed"

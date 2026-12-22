@@ -36,10 +36,13 @@ setup-hooks:
 # 258 でこの検査まで広げた (CI でしか走らず、落ちる形のテストを push した)。TEST_ROOT / RUNNER_PATHS は fixture のテスト用の
 # 差し替え口なので、親のシェルや make の引数から届かないよう外す。check-swift-version-pins (issue 232) も同じく数秒で、
 # workflow に直に書いた Swift のバージョンが .swift-version と食い違うと落ちる。SWIFT_VERSION_PINS_ROOT も fixture 用の口。
+# check-pipefail-early-exit (issue 0317) は git が追跡するシェルスクリプトと workflow の run を読み、パイプの後段の
+# `grep -q` / `head` を落とす。追跡していない新しいスクリプトは読まないので、git add してから回す。
 lint:
 	swift package plugin --allow-writing-to-package-directory swiftlint -- lint --strict --no-cache
 	env -u TEST_ROOT -u RUNNER_PATHS bin/ci/check-e2e-class-runners
 	env -u SWIFT_VERSION_PINS_ROOT bin/ci/check-swift-version-pins
+	bin/ci/check-pipefail-early-exit
 
 # .swiftlint.yml の custom rule の自己テスト (fixture に当てる。issue 239)。push の前の make lint には入れず、
 # CI の job build-test の step が毎回回す。custom rule を足す・regex や included / excluded を変えたら回す。

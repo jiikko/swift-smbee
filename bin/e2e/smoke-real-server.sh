@@ -165,9 +165,9 @@ cmp "${tmpdir}/upload.txt" "${tmpdir}/resumed.txt"
 
 smoke_step="df / acl"
 echo "== df / acl"
-"${SMBCLI}" df --json "${TARGET}" | grep -Fq '"filesystemName":'
+"${SMBCLI}" df --json "${TARGET}" | grep -F '"filesystemName":' > /dev/null
 "${SMBCLI}" acl --resolve-sids --json \
-  "${TARGET}/${SMBEE_SMOKE_ROOT}/upload.txt" | grep -Fq '"dacl":'
+  "${TARGET}/${SMBEE_SMOKE_ROOT}/upload.txt" | grep -F '"dacl":' > /dev/null
 
 smoke_step="Unicode normalization"
 echo "== Unicode normalization"

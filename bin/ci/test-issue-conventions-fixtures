@@ -50,7 +50,7 @@ expect() {
     cat "${root}/out" "${root}/err" >&2
     exit 1
   fi
-  if [[ -n "${fragment}" ]] && ! cat "${root}/out" "${root}/err" | grep -Fq -- "${fragment}"; then
+  if [[ -n "${fragment}" ]] && ! cat "${root}/out" "${root}/err" | grep -F -- "${fragment}" > /dev/null; then
     echo "FAILED ${name}: output lacks ${fragment}" >&2
     cat "${root}/out" "${root}/err" >&2
     exit 1

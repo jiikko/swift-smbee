@@ -114,7 +114,7 @@ if [ "${SMBEE_E2E_CLIENT}" = linux-container ]; then
     bash -lc "${CONTAINER_INIT}" >/dev/null
   # The address is the container's, not SMBEE_E2E_HOST; 445 inside the container network.
   SMBEE_E2E_HOST="$(container inspect "${CONTAINER_NAME}" |
-    sed -n 's/.*"ipv4Address" *: *"\([0-9.]*\)\/[0-9]*".*/\1/p' | head -n 1)"
+    sed -n 's/.*"ipv4Address" *: *"\([0-9.]*\)\/[0-9]*".*/\1/p' | sed -n 1p)"
   SMBEE_E2E_PORT=445
   if [ -z "${SMBEE_E2E_HOST}" ]; then
     printf 'Could not read the IPv4 address of container %s from container inspect\n' "${CONTAINER_NAME}" >&2
@@ -133,7 +133,7 @@ fi
 # shellcheck disable=SC2329  # invoked indirectly by smbee_e2e_wait_until_ready.
 samba_ready() {
   nc -z "${SMBEE_E2E_HOST}" "${SMBEE_E2E_PORT}" >/dev/null 2>&1 &&
-    container logs "${CONTAINER_NAME}" 2>/dev/null | grep -q 'waiting for connections'
+    container logs "${CONTAINER_NAME}" 2>/dev/null | grep 'waiting for connections' > /dev/null
 }
 print_progress_dot() { printf '.'; }
 

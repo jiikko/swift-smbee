@@ -784,7 +784,7 @@ test_network_performance_study_rtt_shaping() (
   fi
   if ! awk '/^run_invocation/ { inside=1 } inside { print } /^}$/ && inside { exit }' \
     "$SCRIPT_DIR/network-performance-study-run" \
-    | grep -Fq 'append_guarded_sample "${rtt_target}"'; then
+    | grep -F 'append_guarded_sample "${rtt_target}"' > /dev/null; then
     echo 'network study does not route arm sample adoption through the guarded append helper' >&2
     return 1
   fi

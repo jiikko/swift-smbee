@@ -199,6 +199,22 @@ swift test --filter OtherE2ETests
 EOF
 expect split-call 1 "SplitE2ETests is named by no runner"
 
+# A file whose requireE2E… lines outgrow the pipe buffer after the first E2E call: the file must still be read as an
+# E2E file (issue 0317: the reader stopped at that call, the writer died of SIGPIPE, and pipefail dropped the class).
+e2e_class long-file FooE2ETests
+{
+  echo 'final class LongE2ETests: SMBeeTestCase {'
+  echo '    func testRoundTrip() throws { _ = try requireE2E() }'
+  for _ in $(seq 1 3000); do
+    echo '    func testHelper() { XCTAssertThrowsError(try requireE2E(environment: ["SMBEE_E2E": "1"])) }'
+  done
+  echo '}'
+} | test_file long-file LongE2ETests.swift
+runner long-file run.sh <<'EOF'
+swift test --filter FooE2ETests
+EOF
+expect long-file 1 "LongE2ETests is named by no runner"
+
 test_file no-e2e UnitTests.swift <<'EOF'
 final class UnitTests: SMBeeTestCase {
     func testPlain() {}

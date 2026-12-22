@@ -98,7 +98,7 @@ if [ "${1:-}" = run ] && [ "${2:-}" = list ]; then
 fi
 
 if [ "${1:-}" = run ] && [ "${2:-}" = view ]; then
-  if printf '%s\n' "$@" | grep -q -- --log-failed; then
+  if printf '%s\n' "$@" | grep -- --log-failed > /dev/null; then
     echo "/work/Test.swift:42: error: XCTAssertTrue failed"
   else
     echo "  failure: failing E2E job (https://example.test/job/202)"

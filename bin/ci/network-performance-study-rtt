@@ -652,7 +652,7 @@ cleanup_command() {
     return 0
   else
     rc=$?
-    if printf '%s' "$output" | grep -Eqi 'cannot find qdisc|cannot find device|no such (file|device|process)|does not exist|specified priority/protocol not found'; then
+    if grep -Eqi 'cannot find qdisc|cannot find device|no such (file|device|process)|does not exist|specified priority/protocol not found' <<< "$output"; then
       return 0
     fi
     printf 'RTT cleanup command failed (exit %s): %s\n%s\n' "$rc" "$*" "$output" >&2

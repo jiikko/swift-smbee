@@ -59,12 +59,12 @@ required_line="$(printf '%s\n' "$required" | cut -d. -f1-2)"
 
 # macOS prints "Apple Swift version 6.3.2 ..." and Linux "Swift version 6.2 ...", so the match is unanchored.
 swift_version_of() {
-  sed -n 's/.*Swift version \([0-9][0-9.]*\).*/\1/p' | head -n 1
+  sed -n 's/.*Swift version \([0-9][0-9.]*\).*/\1/p' | sed -n 1p
 }
 
 accepts() {
   local lowest
-  lowest="$(printf '%s\n%s\n' "$required" "$1" | sort -V | head -n 1)"
+  lowest="$(printf '%s\n%s\n' "$required" "$1" | sort -V | sed -n 1p)"
   [[ "$lowest" == "$required" ]] || return 1
   if $same_minor; then
     [[ "$1" == "$required_line" || "$1" == "$required_line".* ]] || return 1

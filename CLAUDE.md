@@ -7,7 +7,8 @@ pure-Swift SMB2/3 client。プロトコル正本は [docs/smb-protocol.md](docs/
 ## 「issue」= `issues/` 配下の Markdown（GitHub Issues ではない）
 
 このリポジトリで **issue と言えば `issues/*.md`** を指す。番号（例: 「005」「issue 003」）も
-`issues/005-*.md` のファイル名先頭の連番のこと。GitHub Issues は運用していないので、
+`issues/005-*.md` のファイル名先頭の連番のこと。315 より後の番号はファイル名が 4 桁なので、「issue 316」は
+`issues/0316-*.md` を探す。GitHub Issues は運用していないので、
 `gh issue` / GitHub MCP の issue 系ツールで探さない（0 件しか返らない）。
 
 - 一覧・検索: `ls issues/`、`grep -ril "<keyword>" issues/`

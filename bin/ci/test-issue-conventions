@@ -25,6 +25,13 @@ fail() {
   failures=$((failures + 1))
 }
 
+# issue_number <ファイル名>: 規約どおりの名前なら番号を 10 進 (先頭の 0 を外した形) で出す。外れていれば rc=1。
+# 10# は先頭の 0 を 8 進と読ませない。
+issue_number() {
+  [[ "$1" =~ ^([0123456789]{3,18})-[A-Za-z][^-]*-.+\.md$ ]] || return 1
+  printf '%s\n' "$((10#${BASH_REMATCH[1]}))"
+}
+
 # 規約導入前から在るファイル。命名・番号検査の対象外 (改名すると番号での参照が切れる)。
 is_grandfathered() {
   case "$1" in
@@ -61,21 +68,27 @@ while IFS= read -r -d '' f; do
   base="${f##*/}"
   is_grandfathered "$f" && continue
   # 番号は 3 桁以上 (既存は 3 桁、dotfiles の採番の道具が出す新しい番号は最低 4 桁。issue 315)。
-  if [[ "${base}" =~ ^([0123456789]{3,})-[^-]+-.+\.md$ ]]; then
+  # 種別は英字で始める: dotfiles の採番 (scripts/lib/issue_numbers.sh の issue_max_number) が数える形と揃え、
+  # 採番の道具に見えない番号 (日付で始まる名前など) を作らせない。18 桁までにするのは 10# の算術が 64 bit で折り返すため。
+  if issue_number "${base}" > /dev/null; then
     named=$((named + 1))
-    # 重複は数値で比べる (0315 と 315 は同じ番号)。10# は先頭の 0 を 8 進と読ませない
-    printf '%s\t%s\n' "$((10#${BASH_REMATCH[1]}))" "$f" >> "${numbers_file}"
+    issue_number "${base}" >> "${numbers_file}"
   else
-    fail "命名が規約外: ${f} (期待: NNN-<category>-<slug>.md。NNN は 3 桁以上の数字)"
+    fail "命名が規約外: ${f} (期待: NNN-<category>-<slug>.md。NNN は 3〜18 桁の数字、category は英字で始める)"
   fi
 done < "${list_file}"
 printf '  命名 OK: %s 件\n' "${named}"
 
+# 重複は数値で比べる (0315 と 315 は同じ番号)。ファイルの一覧は重複が出たときだけ引き直す
+# (番号とパスを 1 行に並べて書くと、改行を含むファイル名で行が割れて偽の重複が出る)
 while IFS= read -r n; do
   [ -n "$n" ] || continue
   fail "番号 ${n} が重複している:"
-  awk -F '\t' -v n="$n" '$1 == n { print "    " $2 }' "${numbers_file}" >&2
-done < <(cut -f1 "${numbers_file}" | sort -n | uniq -d)
+  while IFS= read -r -d '' f; do
+    is_grandfathered "$f" && continue
+    [ "$(issue_number "${f##*/}" || true)" = "$n" ] && printf '    %s\n' "$f" >&2
+  done < "${list_file}"
+done < <(sort -n "${numbers_file}" | uniq -d)
 rm -f "${numbers_file}"
 
 # 3. human は「期限:」必須

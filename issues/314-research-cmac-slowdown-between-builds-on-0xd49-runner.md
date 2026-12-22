@@ -34,3 +34,14 @@
 ## 進捗
 
 - 2026-12-22: 起票 (313 の残り。ユーザーの指示で起票してすぐ着手)。本文の反証レビューは、実験の結果を書いた後に回す。
+- 2026-12-22 実験 1 (a0cffad と 375c202、一時の branch 3 本を同時に、gate を外して push。測った後に branch を消した)。3 本とも CPU 0xd49 に当たった:
+  - run https://github.com/jiikko/swift-smbee/actions/runs/50946171157 : cmac 8 MiB +0.46% (正 15/20)、read throughput +1.36% (-0.08%〜+2.85%)、write +0.04%
+  - run https://github.com/jiikko/swift-smbee/actions/runs/50946174986 : cmac 8 MiB +0.01% (正 11/20)、read +0.35%、write +0.32%
+  - run https://github.com/jiikko/swift-smbee/actions/runs/50946179503 : cmac 8 MiB -0.01% (正 10/20)、read +0.19%、write +0.20%
+  - 決めた読み方で「±1% の中」。使わない field を 1 つ足すだけでは CMAC は遅くならない。「actor の大きさ」の仮説は外れ。
+- 次 (実験 2、測る前に決めた読み方): 今の master から hook の field (`creditRefundBeforeApplyHookForTesting`) を消した版と今の master を、同じく 3 本で比べる
+  (setter は空にし、`refundCredit` は hook を見ない。release の挙動は同じ)。0xd49 の run で
+  - 消した版の cmac 8 MiB が +2% より速く、正が 17/20 以上 → 修正のコードと field の組み合わせで配置が変わっている。
+  - ±1% の中 → field は関係しない。修正の前後の CMAC の差は、field 以外のコードの大きさ・inline の差によるもので、ロジックの実行ではない、として閉じる
+    (それ以上の切り分けは、変えたコードを 1 か所ずつ戻す二分探索になり、得るものに比べて費用が大きい)。
+  - その間 → 判定不能として記録して閉じる。

@@ -96,6 +96,7 @@ high は無い。
 発見は上の表のとおり。未確認 (どれも low):
 
 - `validateFileIdAdmission` と、`requireEncryptionKeyIfDemanded` を呼ぶ順を、壊したら落ちるテストがあるか
+  - 後者は 0326 で確かめた (2026-12-23): guest の断りの後か、署名の検査の後へ動かすと、`testRequireEncryptionRejectsEveryPlaintextOutcome` と `testReconnectIsHeldToTheSecurityPolicy` が落ちる。前者は未確認のまま
 - DocC の ``Callbacks`` という参照が、記事 `Callbacks.md` へのリンクになるか (docs の build を回していない)
 - `SMBRequestIdentity` の doc の「legacy transaction path … yet」が今も成り立つか
 - session の close の期限切れでも、tree の切断と読める文になるか

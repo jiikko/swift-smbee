@@ -4,4 +4,383 @@
 
 ## 概要
 
-大きな型 (`SMBSession`・`SMBClient`・`SMBClientSession`) から抽出できるドメインの候補と順位を書く。本文は反証レビューの後に入れる。
+`Sources` で 900 行を超える型は 6 つあり、変わる理由の違うまとまりが混ざっているのは `actor SMBSession`・`enum SMBClient`・`actor SMBClientSession` の 3 つ。
+いちばん大きい `SMBSession` には、接続の確立・転送の状態遷移・応答の検証・要求の記録・診断などが入っている。
+この issue には型として外へ出せるまとまりと出す順を書く。
+
+| 候補 | 元の型 | 出す型 | READ / WRITE の経路 | 危険 | 着手の条件 |
+|---|---|---|---|---|---|
+| 1. 接続の確立 | `SMBSession` | `SMBNegotiatedSession`・`SMBSessionHandshake` | 大きさの上限を読む所だけ | 中 | 足りないテスト 2 本を先に足す |
+| 2. ディレクトリの再帰転送 | `SMBClient` | `SMBDirectoryTransfer` | 通らない | 低 | なし |
+| 3. ファイル 1 つの upload | `SMBClientSession` | `SMBLocalFileUpload` と、関数 `withUploadTarget` | WRITE の chunk を読む closure だけ | 低〜中 | なし |
+| 4. 応答の検証 | `SMBSession` | `SMBResponseValidator` | 受信の frame ごと | 中 | 121 の候補 3 と一緒に行う |
+| 5. tree の受け入れ判定 | `SMBSession` | 既にある `SMBResourceRetirementLedger` | 要求ごと | 低 | なし |
+| 6. 診断 | `SMBSession` | `SMBSessionDiagnostics` | chunk ごと (log が無効でも判定が走る) | 低 | なし |
+| 7. 転送 1 本の共通の状態 | `SMBSession` | `SMBSessionTransfer` | chunk ごと | 中 | 判断 1 |
+| 8. 転送の要求の所有権の遷移 | `SMBSession` | 候補 7 の型 | chunk ごとに 16 回 | 高 | 候補 7 と、121 の候補 3 (判断 2) |
+| 9. 送信待ちの列 | `SMBSession` | 未定 | 要求ごと | 中 | 121 が送信の経路を 1 本にした後 |
+| 10. SMB コマンドの層 | `SMBSession` | 型は出さず、別のファイルへ移す | 通らない (READ / WRITE の 1 chunk は残す) | 低 | 判断 3 |
+
+推奨する順は 1 → 2 → 3。5 と 6 は小さいので、間に挟むか省いてよい。その後は「判断が要ること」の答えで決まる。
+
+### 3 つの型がどれだけ薄くなるか (見積もり)
+
+- `SMBSession`: 今すぐ出せる候補 1・5・6 で actor から出るのは、多くても 340 行ほどで、製品のメソッド 8,965 行の 4% にあたる (候補 5 は、判定を含む関数 3 つを丸ごと数えた)。4・7・8 まで出しても 15% ほど
+- `SMBSession` を大きく薄くするには、121 (pending) の候補 3 が先に要る。残りの大半では状態の更新と await が交互に並ぶか、1 つの要求の状態を 2 つの型が分けて持っている
+- `SMBClient`: 候補 2 で 265 行。3,048 行のうち 1,600 行ほどは、引数を渡し直すだけの公開の関数とその説明で、ドメインを出しても減らない
+- `SMBClientSession`: 候補 3 で 110 行ほど
+
+## 計測 (2026-12-23、`4c9b3dd`)
+
+### 型の大きさ
+
+行数は宣言と extension の範囲の合計。関数の数に、入れ子の型の関数と `init` / `deinit` は入れていない。
+
+| 型 | 行数 | stored | 関数 (instance / static) | 中身 |
+|---|---|---|---|---|
+| `SMBSession` (actor) | 11,818 | 114 (製品 68・テスト用 46) | 486 / 11 | 次の節 |
+| `SMBClient` (enum) | 3,048 | 0 | 0 / 97 | 65 は引数を渡し直すだけ。残りは download・READ の stream・ディレクトリの再帰など |
+| `SMBee` (enum) | 1,744 | 0 | 0 / 73 | 全部が引数を渡し直すだけ |
+| `SMBClientSession` (actor) | 1,700 | 26 | 72 / 1 | 再接続・watch・keepalive・close の順序と、公開の操作 |
+| `POSIXSocketTransport` | 964 | 17 | 43 / 2 | socket 1 本の状態機械 |
+| `SMBTransferWindow` | 914 | 19 | 44 / 4 | 転送 1 本の window の状態機械 |
+
+`Sources/smbcli` の最大は `Put` の 181 行。テストの最大は `SMBUnsentRequestActivationTests` の 4,440 行・テスト 62 本で、状態を持たないテストの集まりなので対象にしない。
+
+### `SMBSession` に入っているまとまり
+
+`SMBClient.swift` にある製品のメソッドは、計算 property と `init` を含めて 312 個・8,965 行。このうち 298 個・8,791 行を役割で分けた。
+残りの 14 個・174 行は、message id と要求の番号の採番・取り消した要求の待ち合わせ・復号などの小さい補助。
+`SMBSession+Operations.swift` の高レベルの操作 (905 行) は数えていない。その中の候補は「見て、候補にしなかったもの」に書く。
+
+「単独」は、その commit が変えた製品のメソッドが全部その領域に入るもの。「12-04 以降」は、119 がファイルを分けた 2026-12-04 からの 96 commit (分けた commit も含む) で、製品のメソッドを変えたのはそのうち 75。
+
+| 領域 | stored | メソッド | 行数 | 12-04 以降の commit (単独) | 全期間の commit (単独) | 行き先 |
+|---|---|---|---|---|---|---|
+| 転送 (READ / WRITE の pipelining) | 3 | 64 | 2,504 | 18 (4) | 30 (7) | 候補 7・8。残りは 121 の後 |
+| 後片付けの intent | 3 | 17 | 882 | 13 (1) | 21 (2) | 121 の後 |
+| SMB コマンド | 1 | 43 | 743 | 24 (13) | 84 (41) | 候補 10 |
+| sender loop と送信待ちの列 | 7 | 6 | 615 | 10 (2) | 18 (2) | 候補 9 (列だけ) |
+| 要求の記録 | 8 | 17 | 541 | 4 (0) | 34 (1) | 121 の候補 3 |
+| credit | 4 | 15 | 456 | 7 (1) | 30 (2) | 121 の後 |
+| 接続・交渉・認証 | 8 | 18 | 406 | 21 (12) | 61 (25) | 候補 1 |
+| 応答の適用 | 0 | 10 | 405 | 7 (0) | 18 (0) | actor に残す |
+| 要求を送って待つ入口 | 3 | 9 | 345 | 15 (0) | 53 (4) | actor に残す |
+| 応答の検証 | 0 | 7 | 321 | 5 (0) | 8 (0) | 候補 4 |
+| close と終端 | 5 | 13 | 243 | 3 (0) | 37 (3) | actor に残す |
+| frame の送信 | 0 | 9 | 240 | 5 (1) | 33 (4) | actor に残す |
+| 取り消し | 0 | 9 | 232 | 2 (1) | 15 (1) | actor に残す |
+| 受け入れ判定 | 0 | 17 | 217 | 9 (0) | 21 (0) | 候補 5 (tree の判定だけ) |
+| operation の barrier | 3 | 8 | 162 | 4 (0) | 8 (0) | 121 の後 |
+| reader | 3 | 10 | 144 | 2 (1) | 15 (1) | 121 の候補 4 |
+| wire drain | 0 | 5 | 138 | 2 (0) | 6 (0) | 293 の D |
+| 診断 | 3 | 15 | 107 | 9 (0) | 18 (1) | 候補 6 |
+| 返金の待ち行列 | 5 | 6 | 90 | 0 (0) | 4 (0) | actor に残す |
+
+stored の残り 12 個は host・port・timeout などの設定。
+
+履歴は、commit の前後のファイルを解析し、変わった行を含むメソッドの領域で数えた。空行とコメントだけの変更・merge・テスト用の関数・stored property は除いた。`init` は別の領域として数えたので、`init` と一緒に変えた commit は単独に入らない。
+名前の変わったメソッドは今の領域に割り当たらないので、全期間の数は実際より少ない。
+
+12-04 以降に接続・交渉・認証を変えた 21 commit のうち、12 はこの領域だけを変えた。変わる理由がほかの領域から独立している。
+
+### 候補を同じ物差しで比べる
+
+分けた後に良くなるかを、次の 3 つで見た。○ は良くなる、△ は一部だけ、× は良くならない。
+
+| 候補 | 変わる理由が分かれる | 変更箇所を探す範囲が狭くなる | 1 つの変更で読む範囲が型に収まる |
+|---|---|---|---|
+| 1. 接続の確立 | ○ (単独 12 / 21) | ○ (交渉の規則が 5 つの関数に分かれている) | ○ |
+| 2. ディレクトリの再帰転送 | △ | ○ | ○ |
+| 3. ファイル 1 つの upload | ○ (単独 9 / 15) | ○ (同じ順が 4 か所にある) | ○ |
+| 4. 応答の検証 | × | × (既に 1 か所にある) | △ |
+| 5. tree の受け入れ判定 | × | △ | ○ |
+| 6. 診断 | × | △ | △ |
+| 7. 転送 1 本の共通の状態 | × | ○ (read と write の 2 か所が 1 か所になる) | ○ |
+| 8. 所有権の遷移 | × | △ | △ (record の書き込みは外に残る) |
+| 10. SMB コマンドの層 | ○ (単独 13 / 24) | ○ | ○ |
+
+## 今すぐ出せる候補
+
+### 1. 接続の確立 (`SMBSession` → `SMBNegotiatedSession`・`SMBSessionHandshake`)
+
+いまの形: `connect()` が、NEGOTIATE と SESSION_SETUP 2 回の送受信・dialect と policy の判定・NTLM / SPNEGO の組み立て・鍵の導入・最終の応答の検証を 1 つの関数で行う。
+交渉の規則は、`connect()` のほか `requireEncryptionKeyIfDemanded`・`verifyFinalSessionSetupResponse`・`negotiatedSecurity`・`validateNegotiateAfterTreeConnect` にもある。
+交渉の条件と結果は stored property 4 つ (`negotiateRequestSnapshot`・`negotiateResponseResult`・`sessionFlags`・`credentialWasAnonymous`) に分かれている。製品のコードでこの 4 つを読むのは、この領域のメソッドだけ。
+
+出すと、交渉と認証の規則を transport と actor なしでテストできる。この 4 つの持ち主は 1 つの値になる。
+
+- 出すもの (値の型): `SMBNegotiatedSession`。交渉の結果と、そこから決まる規則を持つ。`negotiatedSecurity`・VALIDATE_NEGOTIATE の要否と応答の比較・暗号で送るかの判定がこれに当たる。`connect()` の最後に 1 回だけ作るので、途中までしか埋まっていない状態は無くなる
+- 出すもの (手順の型): `SMBSessionHandshake`。I/O をしない同期の struct で、NEGOTIATE・SESSION_SETUP の 1 回目・2 回目・鍵の導入を、段ごとに別の型にする。各段は送る `packet` を持ち、その応答を受けて次の段を返す。段を飛ばす・順を替える誤りは、コンパイルが通らない
+- actor に残すもの: transport の connect と送受信、message id の採番、途中の log、`connectAttempted`・`connectInFlight` と待ち手、`sessionId` と `postAuthActive` の代入、credential の保持と解放、失敗したときに transport を閉じる処理、接続の入力の `securityPolicy`、`security`。署名と暗号の方式の設定 (NEGOTIATE の応答の後) と鍵の導入は、`security` を `inout` で渡してその場で変える (写しを書き戻すと transform の nonce が重なりうる)
+- 保つこと (hash): request は preauth の hash に入れた bytes をそのまま送り、最終の SESSION_SETUP の応答は hash に入れない (MS-SMB2 §3.2.5.3.1)
+- 保つこと (順): 鍵の導入 → 暗号の policy による断り → guest / null session の断り → 署名の準備 (`prepareSigningContext`) → 最終の応答の署名の検証
+- 保つこと (署名の準備): `prepareSigningContext` を呼び忘れても署名の値は同じで、Linux の署名だけが packet ごとに鍵の展開からやり直す形になる
+- 保つこと (credential): SESSION_SETUP が成功して結果の種類 (鍵あり・anonymous・guest / null) が決まった直後に手放す。guest / null を断るときも手放す (201)
+- 危険: 中。認証と暗号に触る
+- 121 との関係: 121 が `requireEncryptionKeyIfDemanded` を「actor に残す」と決めたのは、`SMBSessionSecurityContext` へは入れないという意味。この候補も入れずに、交渉の型へ移す
+- 179 との違い: 179 は READ / WRITE / TRANSACT の上限だけをまとめる値の型を、「1 か所から読む形で足りる」として採らなかった。この候補がまとめるのは交渉の結果の全部で、上限は今までどおり 1 か所から読む
+- commit: 足りないテスト (production の挙動は変えない) → `SMBNegotiatedSession` → `SMBSessionHandshake`。それぞれ単独で build とテストが通る形にする
+
+既存のテストが `connect()` の何を固定しているかは、わざと壊して確かめた (2026-12-23、Linux の全 unit 1,461 本)。
+
+| 壊した所 | 結果 |
+|---|---|
+| 暗号の policy の断りを、guest の断りの後か、署名の検査の後へ移す | 落ちる。0318 が、壊したら落ちるテストがあるか未確認としていた順 |
+| 最終の応答を hash に入れる・SESSION_SETUP#1 の応答を hash に入れない | 落ちる |
+| 交渉の結果を保存しない・最終の応答の SessionId を使わない | 多数が落ち、実行が途中で終わる |
+| 断りの後まで credential を持ち続ける | 緑のまま。テストを足す |
+| `prepareSigningContext` を呼ばない | 緑のまま。テストを足す |
+
+### 2. ディレクトリの再帰転送 (`SMBClient` → `SMBDirectoryTransfer`)
+
+いまの形: `downloadDirectoryRecursive` (引数 18) と `uploadDirectoryRecursive` (引数 17) が、下のディレクトリへ入るたびに overwrite・continueOnError・skipExisting・resume・dryRun・include・exclude・進捗・失敗の集計を渡し直す。
+呼び出しは `SMBClient.downloadDirectory` → `SMBClientSession.downloadDirectory` → `SMBClient.downloadDirectoryRecursive` と、2 つの型の間を往復する (upload も同じ)。
+12-04 以降に `SMBClient` のディレクトリの操作を変えた commit は 22 (うち単独 10) あり、この型の中でいちばん多い。このうち再帰の 2 関数と補助を変えたのは 16 (単独 6)。
+
+出すと、選択肢を 1 つ足すときに、再帰の引数と再帰の呼び出しを直さなくて済む。`SMBClientSession` から `SMBClient` へ戻る呼び出しも、再帰の分は無くなる。
+`if let actionReporter { await actionReporter.report(onAction, action: …) }` の組も、知らせる関数 1 つにまとまる。
+
+- 出すもの: 選択肢をまとめた値の型と、ディレクトリをたどる型。再帰専用の `remoteResumeTarget`・`existingLocalFileSize`・`createDirectoryIfNeeded` も移す。`localFileSize` は `downloadCore` の resume も使うので、共通の補助として残す
+- 保つこと (download の判定の順): 名前の検査 → reparse point (skip を知らせる) → exclude → resume の大きさの比較 → skipExisting → include
+- 保つこと (upload の判定の順): 名前と symlink の検査 (列挙の `smbLocalDirectoryChildren` の中) → exclude → include → resume の照合 → 転送の後の同名の失敗による skipExisting。ディレクトリの skipExisting は、再帰の先頭で見る
+- 先に足すテスト: exclude に当たる reparse point と、include に当たらない既存のファイルについて、download が skip を知らせること。include / exclude を渡す今のテストは dry run だけで、この順を変えても落ちない
+- 順の統一は、146 が「この 3 つの判定のどれかを次に変えるとき」と決めているので、この抽出に混ぜない
+- 保つこと (include): include はファイルにだけ当て、ディレクトリには当てずに入る
+- 保つこと (executor): `onAction` は、転送では専用の直列の executor、copy と delete では session の executor で呼ぶ。再帰の本体は actor の外で走らせ、手元のファイルの読み書きで actor を止めない
+- 入れないもの: 再帰の `copyDirectory` (引数 14) と `deleteRecursively` (引数 9)。引数の渡し直しは同じ形だが、actor の中で再帰し、順と executor が転送と違う。選択肢の型を共有できるかは、実装のときに決める
+- 危険: 低
+- 126 との違い: 126 は再帰の本体を `SMBSession+Operations.swift` へ移す案を「移しても呼ぶ側が変わるだけで、責務は減らない」として採らなかった。この候補は選択肢と再帰の状態を持つ型を新しく作る
+- 一緒に直すコメント: `Sources/smbcli/BatchCommands.swift` が `downloadDirectoryRecursive` を名指ししている
+- 299 (pending) の再開の条件は「照合・stat を次に変える変更」。挙動を変えない抽出は当たらない
+
+### 3. ファイル 1 つの upload (`SMBClientSession` → `withUploadTarget`・`SMBLocalFileUpload`)
+
+いまの形: `upload` の 3 つの overload (data・chunk を供給する closure・ローカルのファイル) と `SMBSession.copyFile` が、「宛先を開く → 書く → flush → 確定、失敗したら捨てる」の順をそれぞれ書いている。
+この順を守る義務は `SMBUploadTarget` の doc comment にだけある。新しい呼び出し元が捨て忘れても、コンパイラと lint は止めない (`no_unscoped_smb_create` のコメントが、見つけない形として挙げている)。
+過去には同じ直しを複数の overload に書いた commit が 4 本ある。192 の `7189c69` と 132 の `845924e`・`183ac5d` は 3 つ、174 の `31a2d6f` は 2 つを直した。12-04 以降に upload を変えた 15 commit のうち、9 は upload だけを変えている。
+
+出すと、「失敗したら必ず捨てる」を 1 か所で守れる。進捗を届け終えてから投げる規則は、進捗を作る場所が入口ごとに違うので、body の側に残る。
+
+- 出すもの (順を閉じる関数): body が返れば確定し、body か確定が投げれば捨てる `withUploadTarget`。CREATE と CLOSE を閉じた `withOpenedHandle` (170) と同じ形にする。開き方と捨て方は引数で受ける (resume は `openForUploadResume` で開く。`SMBClientSession` は、再接続の後だけ別の接続で一時ファイルを消す)
+- 出すもの (型): ローカルのファイルの upload の本体。元のファイルの snapshot・resume の照合・書いている間に元のファイルが変わったかの検査を持つ。ファイルの handle の位置を `initialOffset` に揃える義務 (155 が `SMBLocalUploadSource` の直前のコメントに書いた) も、この型の中で果たす
+- actor に残すもの: `ensureOpen`、`liveSession` と `treeId` を最初に 1 回だけ控えること (132)、再接続した後に一時ファイルをどちらの接続で消すかの選択 (`abandonUpload`)
+- 動かさないもの: `SMBLocalTransferHelpers.swift` にある snapshot・resume・読み取りの型。136 がそれぞれの振る舞いを変えるときまで動かさないと決めている。今の型をそのまま使う
+- 保つこと (CREATE の前): 手元のファイルを開いて大きさを読むのは、宛先の CREATE より前。body の中で開くと、手元のパスを間違えた upload が remote の既存のファイルを 0 byte にしてから失敗する
+- 先に足すテスト: 存在しない手元のファイルを渡した upload が何も送らないこと。今のテストには無い
+- 保つこと (flush の後): ローカルのファイルの upload は、flush の後で確定の前に、元のファイルが変わっていないかをもう一度見る。このため flush は body の側に残す
+- 保つこと (resume): remote の方が大きいときは、開いた宛先を `bestEffortClose` で閉じて error を投げる。「捨てる」処理は呼ばない (呼ぶと後片付けの期限が付き、間に合わないときに warning が出る)。この検査は `withUploadTarget` へ渡す開き方の中に置く
+- 危険: 低〜中。失敗の経路の順 (進捗・後片付け・error) が変わらないことを、既存の `SMBUploadTargetTests`・`SMBClientSessionUploadReconnectTests` と、`SMBClientSessionTests` の `…UploadFailureWaitsForThePendingProgressCallbackBeforeThrowing` の 3 本で確かめる
+- download を候補にしない理由: 本体は 125・173・290 で外へ出ていて、残る差は 125 が残すと決めた
+
+### 5. tree の受け入れ判定 (`SMBSession` → `SMBResourceRetirementLedger` のメソッド)
+
+いまの形: 「この tree に新しい要求を出してよいか」を、`validateTreeAdmission` が `retirementLedger.treeLifecycle` の中身を直接読んで決める。
+FileId の側は 293 の A で `SMBResourceRetirementLedger.hasUnresolvedClose` に移してある。
+
+出すと、隔離した tree の規則も、その状態を持つ型の中で読める。
+
+- 出すもの: tree の identity と、後片付けの持ち主を受けて、出してよいかを答える ledger のメソッド。書き換えを伴わない
+- actor に残すもの: TreeId から identity を引くこと (`connectedTreeIdentity` は、テスト用の設定のときだけ ledger に登録する)、packet の中の FileId の位置、error の組み立て、断った後の処理
+- 保つこと: tree を名指ししない command は、TreeId から identity を引く前に通す。転送の FileId が 16 byte かどうかの検査は、tree の検査より先
+- 危険: 低。要求ごとに走る
+
+### 6. 診断 (`SMBSession` → `SMBSessionDiagnostics`)
+
+いまの形: `diagnosticSessionId`・`debugLogger`・`warningHandler` の 3 つを、`init` と `warn` が組で `emitWarning` に渡す。`diagnosticSessionId` は log の行が、`warningHandler` は `noteUploadCleanup` が、単独でも読む。
+
+出すと、stored が 3 つから 1 つになる。得るものは小さいので、優先は最後。
+
+- 出すもの: 3 つを持つ値の型と、`warn`・`emitWarning`・`debugLine`。`warn` は `SMBClientSession` から同期で呼ばれるので、actor は `nonisolated let` で持つ
+- `debugDump` は `security` に暗号の鍵があるかも読むので、引数で渡す
+- 動かさないもの: 利用者の callback を呼ぶ関数。136 が callback の契約を変えるときに契約の側へ移すと決めている
+- 保つこと: `[wire]` で始まる性能の log と、warning の書式。195 は、`emitWarning` を次に変えるときか、利用者の error の文が warning に出て困るという報告が来たときに、`error=` に載せるものを絞ると決めている (`diagnosticError` の直前のコメント)。書式を変えない抽出は、この条件に当たらないと読んだ
+- 書式のテストだけが目的なら、`emitWarning` を internal にすれば足りる
+- 危険: 低。ただし `debugDump` は READ / WRITE の chunk ごとと受信の frame ごとに呼ばれ、log が無効でも判定が走る。前に `52729c0` が、packet ごとに環境変数を読む logger で read が 4 割遅くなったのを直している
+
+## 判断が要る候補
+
+### 7. 転送 1 本の共通の状態 (判断 1)
+
+121 は 2026-12-18 に、read と write の写しを 1 つにする作業を「機能を足すときに行い、先回りしない」と決めた。
+
+いまの形: `SMBSessionReadTransfer` と `SMBSessionWriteTransfer` はどちらも class で、同じ名前の stored property を 13 個ずつ持つ。`handle` だけは型が違う。
+actor には名前の Read と Write だけが違う関数が 20 組ある。名前を置き換えて空白と改行を無視すると、本文が一致するのは 8 組。3 組は 1 行だけ、6 組は一部が違う。残りの 3 組 (step・応答の完了・早い最終応答) は中身が違う。
+減る行は 80〜100 行ほど。主に得るのは、規則の置き場が 1 か所になること。
+
+出すと、止め方・drain・終端の規則を 1 か所で直せる。候補 8 の遷移を置く型もできる。
+
+- 出すもの: `handle` を除く 12 個を持つ `SMBSessionTransfer`。read と write の型はそれを持ち、固有の値だけを足す (read は `endOffset`・`pendingReadDecodes`、write は `retireSuccessfulWritesInline`・`sourceEOF`・`drainTimerDeadline`)。この型のメソッドにするのは、待ち手の登録と起床、drain のタイマーの property の差し替えと identity の照合まで
+- `handle` を共通にしない理由: 型を 1 つにすると、read の handle を write の関数へ渡す誤りをコンパイラが止めなくなる
+- actor に残すもの: 起床を待つ async の関数と、drain のタイマーの Task を作る・終わりを待つ処理 (Task は actor を捕まえる)。Sendable でない型の async メソッドにすると、actor の外で走ることになる
+- `drainTimerDeadline` を持つのは write だけだが、タイマーの共通の操作が書き込む。どちらに置くかは実装のときに決める
+- 保つこと: 写しの間の差。drain のタイマーの張り直し・`discardCompleted…Slots` の signal・`failTransferRequest` の 3 つは 121 に記録がある。ほかに、read だけが `pendingReadDecodes` を空にする所などの小さい差がある。差をなくすかは別の commit で決める
+- 採らない形: protocol や継承で read と write を切り替える形 (288 の決定)
+- 危険: 中。転送の chunk ごとに走る関数を含む
+
+### 10. SMB コマンドの層 (判断 3)
+
+いまの形: QUERY_INFO・SET_INFO・CREATE などを encode し、送り、decode する 43 メソッド 743 行が `SMBClient.swift` にある。このうち 21 個が `sessionId` と `nextMessageId()` を直接使う。
+119 はこの 2 つに触るメソッドを `SMBSession+Operations.swift` へ移さずに残した。
+
+messageId と sessionId を渡して encode させ、送受信までする internal の関数を 1 つ足せば、39 メソッド 562 行を別のファイルへ移せる。
+残りの 4 つ (181 行) は、この関数 1 つでは移せないので残す。READ と WRITE の 1 chunk (`readChunkReportingRequestedLength`・`writeChunk`) は credit の予約と reader の状態に触る。`changeNotifyOnce` は送受信の入口が違い、`runDetachedCleanup` は後片付けの期限を読む。
+
+得るものは 2 つある。コマンドのコードが wire の private な状態に触れないことをコンパイラが守る。コマンドを探す範囲も狭くなる。
+
+- 条件: stored property を internal へ広げない。広げる形は 102・119・121 が採らないと決めている
+- 型は薄くならない。extension なので、`SMBSession` のメソッドの数と行数は変わらない
+- 別の型にする形は採らない。コマンドは actor の中の操作から呼ばれるので、外の型にすると呼ぶたびに actor をまたぐ
+- 288 が却下したのは「encode → 送受信 → decode の繰り返しを 1 つに寄せる」案で、層を分ける案は扱っていない
+- 危険: 低。READ / WRITE の経路は動かさない
+
+## 121 の候補 3 が先に要るもの (判断 2)
+
+| まとまり | 今は出せない理由 | 先に要ること |
+|---|---|---|
+| 要求の記録 (`pendingResponses`・`activePostAuthRequestRecords`・`pendingMessageIdByIdentity`) | 1 つの要求の状態を `SMBPendingResponse` (property 40 個) と `SMBSessionActiveRequestRecord` (36 個) が分けて持ち、組で書いている。`pendingResponses` に触る製品のメソッドは 37 個 | 121 の候補 3 そのもの。293 の B・C・D も一緒に寄せる |
+| 候補 4: 応答の検証 (`validateResponseSlice` など 7 メソッド) | 同期で、actor の状態を書き換えない。ただし 121 は、応答の照合を候補 3 の範囲に入れ、`validateResponseSlice` の 2 段の確定を表せる API を候補 3 の難所に挙げている。先に境界を決めると作り直しになりうる | 121 の候補 3 と同じ設計の中で境界を決める。`logReceivedResponseHeader` と、テスト用の `responseSliceValidatedHookForTesting` の行き先もそこで決める。要求を引けない応答も、署名を検証してから捨てる (検証に落ちれば接続を切る)。先に捨てる形にしても、今のテストは緑のまま通る見込み |
+| 候補 8: 転送の要求の所有権の遷移 (`transitionTransferRequest` と補助、589 行) | 次の節 | 候補 7 と、121 の候補 3 |
+| 転送の step (`stepWriteTransfer`・`commitWriteTransferRequest`・`admitReadTransferRequest`・`stepReadTransfer`) | 状態の更新と await が交互に並ぶ | 候補 8。その後で、step を「同期の決定」と「await する処理」に分ける |
+| 候補 9: 送信待ちの列 (`queuedPostAuthRequests`・`queuedControlSends`・`cancelledBeforeEnqueue`) と sender loop | 送信の経路が 2 本あり (`usesSenderLoop` の分岐)、列の要素が要求の記録を指す。tree を隔離する処理は、列をたどる途中で要求を失敗させ、その処理が同じ列から要求を外しに戻る | 121 が送信の経路を 1 本にした後 |
+| 後片付けの intent | cleanup のタイマーの task と identity を、record・pending・tree の intent の 3 か所が持つ | 121 の候補 3 で持ち主を 1 つにする |
+| operation の barrier | 状態機械は `SMBOperationLease.swift` に出してある。actor に残る判定は record と `pendingResponses` を読む | 121 の候補 3 |
+| wire drain | 期限と Task を record が持つ | 293 の D |
+| reader の世代 | 終わり方の判定が `pendingResponses` を読む | 121 の候補 4 (121 の候補 3 の後) |
+| credit | 予約の途中に await が何度も入り、その間に要求の状態が変わる | 要求の記録の後に見直す |
+
+要求の記録・後片付けの intent・operation の barrier・wire drain だけで 1,723 行あり、製品のメソッドの 19% にあたる。このうち実際に actor から出せる量は見積もっていない。
+
+### 候補 8 を先に出せない理由
+
+`transitionTransferRequest` と補助 5 つは、要求の record・owner (`SMBTransferRequestOwner`)・window (`SMBTransferWindow`) を組で書き換える。全部が同期で、await が無い。
+owner の property を書くのは、このうち 4 つの関数だけ。この規則はソースの字面を読むテスト (`testSourceShapeTransferOwnershipWritesStayInsideCanonicalTransition`) で確かめている。
+型へ移せば、owner の側はコンパイラが守れる。record の側は守れない。遷移が書く record の property 13 個のうち 12 個を、遷移の外の関数も書いているため。record の持ち主を変えるのは 121 の候補 3。
+
+- 決まっていること: 106 の設計 (2026-10-12 にユーザーが承認) は、所有の変更を `transitionTransferRequest` に集めると決めている。型へ移しても、遷移の入口は 1 つのまま保つ
+- 遷移の後に actor が行うこと: 待ち手を起こす・送信待ちの列から外す・返金を積む・record の回収を試みる
+- 遷移が読む actor の値: 断りの遷移 (`.admissionRefusal`・`.admissionRefusalPreparation`) は `cleanupTimeout` を読む。テスト用の hook は遷移の途中の状態を 18 か所で写す
+- 遷移の途中で actor の状態に触ること: 始めの遷移 (`.beginPreparing`) は `sessionId` と `security` を読み、record を `activePostAuthRequestRecords` に登録する。終端の遷移 (`.terminalJoin`) は `normalizeActiveRequestRecordAtTerminalJoin` を呼び、`wireFailure` を読んで `treeCreditPreparations` から消す。この正規化の結果を、直後の `closeTransferRetirementReceiptIfReady` が読むので、遷移の後へは回せない。正規化の関数は、transport を閉じる処理からも転送でない要求に対して呼ばれる
+- 性能: 106 の計測 (2026-10-14) では、READ の 1 chunk がこの遷移を 16 回通る。その後の変更の後は数え直していない。この関数を入れた commit (`2d3923c`) で、read の throughput は 8.5% 下がり、user CPU は 12.0% 増えた。106 は原因を、遷移ごとの排他アクセスの検査・ARC・enum の payload と読んでいる
+- 未計測: 結果を戻り値で返す形は、この費用を増やしうる。遷移ごとのメソッドに分ければ enum の payload の分は減る可能性があるが、入口を 1 つにする 106 の決定を変えることになる
+
+## 見て、候補にしなかったもの
+
+- サーバ側コピーの進み方 (`SMBSession+Operations.swift` の `copyFileServerSide`・`writeCopyChunks`・`makeCopyChunks`): 上限の交渉・進まないときの打ち切り・断りの分類は copy だけの規則で、178 と 320 で変わった。291 の `SMBWatchReconnectPolicy` と同じ同期の struct に出せる。ただし既に 1 か所にまとまっていて、得るものが小さい。再提起の条件: この規則を次に変えるとき
+- `SMBClientSession` の再接続・watch・close・keepalive: 136 の「125 で操作が抜けた後に見直す」に従って見直した。watch の判定は 291 が外へ出し、回数の比較・世代・待ちの Task は actor に残すと決めている。再接続が `liveSession`・`treeId`・世代を差し替え、watch はその世代を控えて再接続を頼む。keepalive は毎回 `liveSession` を引き直し、close は途中の再接続の候補・待ち手・backoff の Task まで止める。別の型に分けると、この状態を 2 つの型が分けて持つ。再提起の条件: 再接続の規則 (いつ作り直すか・誰が待つか) を変える issue が起きたとき
+- `SMBee` と、`SMBClient` の引数を渡し直すだけの 65 関数: 判断と状態のどちらも持たない。分けると、探す場所が増える
+- `POSIXSocketTransport`・`SMBTransferWindow`・`SMB2ReadCodecs.swift`: 136 が分けないと決めた。再提起の条件も 136 にある
+- 返金の待ち行列 (`transferRetirementRefundWorklist` と起床の revision・continuation): 12-04 以降 1 度も変わっていない
+- 行数だけを理由に `SMBSession` を extension のファイルへ分ける: stored property を internal へ広げる必要があり、状態の共有は減らない (102・119・121)
+- テスト用の stored property (46 個) と関数 (151 個・943 行) を 1 つの型に束ねる: 使う所は減らない (121)。hook を動かすのは、その hook が見ている状態を外へ出すとき
+- 待ち手の列 5 種類 (`connectCompletionWaiters`・`cancelledRequestDrainWaiters`・`requestReclaimWaiters`・`treeCleanupIntentPreparationWaiters`・`eventWaiters`) を 1 つの型に寄せる: 起こす条件が全部違い、共通なのは continuation の配列を持つことだけ
+- 出した型を actor にする・protocol を挟む: frame ごとに actor をまたぐか、existential を通ることになる (121)
+
+## 進め方
+
+- 1 つの候補は、挙動を変えない commit で入れる。判定の順の統一や差の解消は混ぜない
+- 出す型は、同期で閉じ、actor のほかの状態を読まずに自分の不変条件を守れるものに限る (121 と同じ基準)。候補 2 と、候補 3 の `withUploadTarget` は I/O をするので、この基準の外
+- 各 commit で、unit (`make test`。Xcode の無い Mac では `bin/linux-test unit`)・container Samba の E2E (`bin/e2e/smoke-all`。Xcode の無い Mac では `bin/linux-test e2e <profile>`)・`make lint` を回す。宣言を消したら `make lint-analyze`、`#if DEBUG` に触れたら `swift build -c release` も回す
+- push の後に `bin/ci/verify-agent-push <full-sha>` を回す。候補 2・3・10 のほかは、READ / WRITE の要求や chunk ごとに走る所を変えるので、ほかの変更と混ぜずに push し、20 ペアの性能の測定の値をこの issue に書く
+- 一緒に直す文書は、`docs/architecture.md`「レイヤリング」の表と、`docs/coverage.md` の Implementation の列
+- `scripts/check-code-coverage.sh` の `SMBClient.swift` の床は 65% で、今の値は 91.33% (`3fc0e7c` の Test の run)。抽出で下回る心配は小さい。出した先のファイルに床を置くかは、候補ごとに決める
+
+### 同じ commit で直す検査
+
+次の検査はソースを文字列で読む。関数を移すと、落ちるか、何も見ないまま緑になる。読む先を直し、検査が守っている形をわざと崩して落ちることを確かめる。
+
+| 候補 | 検査 | 読んでいるもの |
+|---|---|---|
+| 1 | `testSourceShapeSenderHotPathHasNoNestedTasksOrGlobalExecutorHops` | `requireEncryptionKeyIfDemanded` を関数の区切りに使う |
+| 3 | `SMBClientSessionIncarnationShapeTests`・SwiftLint の `no_unscoped_smb_create` | `SMBClientSession.swift` の `liveSession` を読む回数。宛先を開く所の例外の書き方 |
+| 5 | `testSourceShapeCleanupLedgerIsMutatedOnlyThroughTransitionFunction`・`testSourceShapeTreeCleanupStatesStayInsideOwnerTransitions` | ledger への書き込み。判定が読むだけなら変更は要らない見込み |
+| 7 | `SMBWritePipelineTests.testTransferRefundPumpUsesOneStructuredTaskGroupCoordinator` | `beginWriteTransfer` を区切りに使い、返金の処理の本文を読む |
+| 8 | `testSourceShapeTransferOwnershipWritesStayInsideCanonicalTransition`・`testSourceShapeTransferNoTicketCloseUsesCanonicalSynchronousTransition`・`testSourceShapeTreeAdapterAndUnsentReceiptShareTheCanonicalTransition`・`SMBTransferM4Tests.testNoTicketCloseDoesNotCreateReceiptOrStartRetirementPump`・`testActiveRecordRemovalUsesReclaimerAndTerminalJoinNormalization`・`testSourceShapeOnlyJoiningTerminalizersEndTheSessionWithoutJoin` | 遷移の関数と、終端の正規化の関数の名前と本文 |
+| 9 | `testSourceShapeTreeAdapterAndUnsentReceiptShareTheCanonicalTransition`・`testSourceShapeSenderHotPathHasNoNestedTasksOrGlobalExecutorHops` | `queuedPostAuthRequests` から外す式。`enqueuePostAuthRequest`・`runSenderLoop`・`sendQueuedControl` の本文 |
+
+候補 2・4・6 が移す名前を文字列で読む検査は見つからなかった。`Tests`・`bin`・`scripts`・`.swiftlint.yml`・`test`・`.github`・`docs` を、移す関数の名前で探した。
+
+## 受け入れ条件
+
+どの候補にも次の 3 つを当てる。
+
+- 既存のテストが上の表の読む先を除いて変更なしで緑になる
+- 出した型だけを使うテストがあり、規則を 1 つ壊すと落ちる
+- `verify-agent-push` の Test / E2E / Performance が緑になる
+
+候補ごとの条件は次のとおり。
+
+- [ ] 候補 1: 断った接続が credential を手放すことと、署名の準備が済むことを、抽出の前の commit で固定してある。交渉の結果の持ち主が 1 つで、`SMBSessionHandshake` は送受信と await をしない
+- [ ] 候補 2: 選択肢を 1 つ足すときに、再帰の引数と再帰の呼び出しを直さない。download が skip を知らせる 2 つの場合のテストを、抽出の前の commit で足してある
+- [ ] 候補 3: 宛先を確定するか捨てるかを選ぶのが `withUploadTarget` だけになる (捨てる手段は引数で渡す)
+- [ ] 候補 5: `SMBSession` が `retirementLedger.treeLifecycle` の中身を、受け入れの判定のために直接読まない
+- [ ] 候補 6: 3 つの値を組で渡す呼び出しが無い
+- [ ] 候補 7・8: 着手の前に、許す性能の低下の幅をここに数字で書き、着手前の master と比べて収まっている。CI の gate (throughput −15%・user CPU +25%) は広く、`2d3923c` の低下も通したので、この判定には使わない
+- [ ] 候補 8: owner の property を、製品のコードではファイルの外から書けない。`SMBTransferWindowTests.testTransferRetirementReceiptWaitsForSlotReleaseOwnersAndTheReleasedSlot` は property を直接書いて組み合わせを作るので、作り方だけを直す
+- [ ] 候補 10: stored property を internal へ広げていない
+
+## 反証レビュー (2026-12-23)
+
+この本文を、観点を分けた 3 本 (opus、読み取りのみ) に「誤りがある前提で」攻めさせた。指摘は 55 件 (P1 2・P2 17・P3 36) で、重なりを含む。採る前に、どれも実コードか履歴で確かめた。
+
+| 観点 | P1 | P2 | P3 | 大きかった指摘 |
+|---|---|---|---|---|
+| 順位・既存の決定・見落とし | 1 | 6 | 0 | 薄くなる量の見積もりが大きすぎた (2 割 → 4%)。SMB コマンドの層を比べていなかった |
+| 事実と数 | 0 | 4 | 26 | 行数・commit 数・関数の数の数え方 |
+| 抽出の実現性と、守る不変条件 | 1 | 7 | 10 | 候補 1 の `prepareSigningContext`、候補 3 の CREATE より前に開く順、候補 8 と両立しないテスト |
+
+3 本目は、候補 1〜9 の全部を「条件つきで成り立つ」とした。条件は各候補の「保つこと」に書いた。
+
+採らなかったのは 2 件、一部だけ採ったのは 2 件。
+
+- 「`sessionId` と `nextMessageId()` を直接使うコマンドは 21 個でなく 22 個」: 22 個目の `treeDisconnect` は、「SMB コマンド」として数えた 43 個に入っていない
+- 「診断だけを変えた commit は 0 でない」: `init` を別の領域に数える規則では 0 のまま。規則は表の前に書いた
+- 「候補 10 を 1 の次に置く」(一部だけ採用): 比較と判断には入れた。`SMBSession` の型が薄くならないので、順は判断 3 に回した
+- 「候補 7・8 で許す性能の低下の幅を、今決めて書く」(一部だけ採用): 着手の前に数字で書くことを、受け入れ条件に入れた
+
+次の 3 つは確かめていない。
+
+- 候補 3 と 7 の形がコンパイルを通るか
+- 候補 4 の「先に捨てても、今のテストは緑のまま通る」という見込み
+- 候補 9 で、sender loop を抜けた後の列に転送の要素が残りうるか
+
+## 判断が要ること
+
+どれも候補 1〜3 の後でよい。
+
+1. 候補 7 (read と write の写しを 1 つにする) を、転送に機能を足すのを待たずに進めるか
+   - 進める (推奨): 止め方・drain・終端の規則が 1 か所になる。121 の 2026-12-18 の決定を変える。chunk ごとに走る処理を変えるので、性能を測り、遅くなったら戻す
+   - 進めない: この規則を直すときは、今までどおり read と write の 2 か所を直す
+2. 121 の候補 3 (1 つの要求の状態を 1 つの型に持たせる) を、機能を足すのを待たずに始めるか
+   - 始める: `SMBSession` を大きく薄くする道が開く。候補 4・8・9、293 の B〜D、後片付けの intent が続けられる。受信と送信のすべての要求が通る経路の作り替えで、この issue のどの候補よりも危険が大きい
+   - 待つ (推奨): `SMBSession` から出るのは、今すぐ出せる候補の 4% ほどと候補 7 の分に留まる。候補 1〜3 と 7 を終え、性能の測り方が固まってから決め直す
+3. 候補 10 (SMB コマンドを別のファイルへ移す) を行うか
+   - 行う (推奨): READ / WRITE と CHANGE_NOTIFY のほかは、コマンドを足す・直す変更が `SMBClient.swift` を開かずに済む。`SMBSession` の行数は変わらない。送受信までする internal の関数が 1 つ増える
+   - 行わない: コマンドの変更は今までどおり `SMBClient.swift` で行う
+
+## 関連
+
+- [121](pending/121-refactor-smbsession-state-collaborators.md): `SMBSession` の状態を struct へ出す計画。121 の候補 1・2 は済み、3・4 と転送の engine は保留
+- [293](pending/293-refactor-smbsession-send-cleanup-duplicated-rules.md): 送信と後片付けの経路の写し。残りの B・C・D は 121 の候補 3 と一緒に寄せる
+- [299](pending/299-perf-upload-directory-resume-stats-each-file.md): 再帰の upload の照合を速くする案。候補 2 と同じ関数を触る
+- [288](done/288-design-audit-smbee-sources-2026-12-17.md)・[136](done/136-chore-responsibility-audit-low-findings-and-rejections.md)・[146](done/146-chore-duplication-audit-low-findings-and-rejections.md): 却下した案と、再提起の条件
+- [291](done/291-refactor-extract-watch-reconnect-policy.md)・[134](done/134-refactor-dfs-resolution-embedded-in-one-shot-client.md)・[290](done/290-refactor-isolate-local-download-installation.md): 規則だけを外へ出した前例
+- [192](done/192-design-overwrite-upload-truncates-destination-before-transfer-succeeds.md): `SMBUploadTarget` を作った issue
+- [126](done/126-perf-library-recursive-transfer-reconnects-per-file.md): 再帰の本体を移さなかった決定
+- [106](done/106-feat-unsent-request-retirement-primitive.md): 転送の遷移の性能の記録
+- [102](done/102-task-architecture-review-2026-10-01.md)・[119](done/119-refactor-split-smbclient-and-test-monoliths.md): ファイルを分けるだけの分割の結論
+
+## 関連ファイル
+
+- `Sources/SMBee/SMBClient.swift` (`actor SMBSession` と転送の `extension SMBSession`)
+- `Sources/SMBee/SMBTransferSessionState.swift` (転送の状態・record・owner)
+- `Sources/SMBee/SMBResourceRetirementLedger.swift`・`Sources/SMBee/SMBSessionCrypto.swift` (出した型の前例)
+- `Sources/SMBee/SMBClientAPI.swift`・`Sources/SMBee/SMBClientSession.swift`・`Sources/SMBee/SMBLocalTransferHelpers.swift` (再帰転送)
+- `Sources/SMBee/SMBUploadTarget.swift`・`Sources/SMBee/SMBSession+Operations.swift` (upload と copy)
+
+## 進捗
+
+- [x] 候補を探し、順位を付けた。反証レビュー 3 本の指摘を反映した (2026-12-23)
+- [ ] 候補 1
+- [ ] 候補 2・3 (5・6 は間に挟むか省く)
+- [ ] 判断 1〜3 の答えを受けて、候補 7・10 と 121 の候補 3

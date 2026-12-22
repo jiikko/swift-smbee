@@ -152,6 +152,11 @@ struct SMBSessionSecurityContext {
     // and context into one enum is not planned before a third signing algorithm.
 #if canImport(CryptoExtras) && !canImport(CommonCrypto)
     private var signingCMACContext: AESCMAC.Context?
+    /// Without the context `sign` returns the same signature but expands the key for every packet.
+    var hasPreparedSigningContextForTesting: Bool { signingCMACContext != nil }
+#else
+    /// There is no context to prepare here.
+    var hasPreparedSigningContextForTesting: Bool { true }
 #endif
     var signingRequired = false
     var signingAlgorithm: SMBSessionSigningAlgorithm = .aesCMAC

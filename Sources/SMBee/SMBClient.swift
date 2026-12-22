@@ -845,6 +845,10 @@ actor SMBSession {
         security.hasSigningKey
     }
 
+    func hasPreparedSigningContextForTesting() -> Bool {
+        security.hasPreparedSigningContextForTesting
+    }
+
     /// `encryptionKeyLength` is nil unless both the encryption and decryption keys exist and have the same size.
     func negotiatedCryptoForTesting() -> (
         signing: SMBSessionSigningAlgorithm,

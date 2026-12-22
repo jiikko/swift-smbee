@@ -694,6 +694,37 @@ final class SMBNegotiateValidationTests: SMBeeTestCase, SMBeeTestHelpers {
         }
     }
 
+    func testSMB311ConnectRefusedAfterAuthenticationReleasesTheCredential() async throws {
+        let refusals: [(label: String, flags: UInt16, policy: SMBSecurityPolicy, finalResponse: FinalSessionSetupSigning)] = [
+            ("no cipher under requireEncryption", 0, SMBSecurityPolicy(requireEncryption: true), .flagOnly),
+            ("mapped to guest", SMB2SessionSetup.sessionFlagIsGuest, SMBSecurityPolicy(), .flagOnly),
+            ("unsigned final response", 0, SMBSecurityPolicy(), .unsigned)
+        ]
+        for refusal in refusals {
+            let session = try smb311Session(
+                contexts: [.sha512Preauth],
+                sessionFlags: refusal.flags,
+                securityPolicy: refusal.policy,
+                finalResponse: refusal.finalResponse
+            )
+            do {
+                try await session.connect()
+                XCTFail("\(refusal.label): expected the connect to be refused")
+            } catch is SMBError {
+                let retainsCredential = await session.retainsAuthenticationCredentialForTesting()
+                XCTAssertFalse(retainsCredential, refusal.label)
+            }
+            await session.closeTransport(cause: "unit_test")
+        }
+    }
+
+    func testSMB311ConnectPreparesTheSigningContext() async throws {
+        let session = try await connectSMB311(contexts: [.sha512Preauth])
+        let isPrepared = await session.hasPreparedSigningContextForTesting()
+        XCTAssertTrue(isPrepared)
+        await session.closeTransport(cause: "unit_test")
+    }
+
     // §3.2.5.1.3: the signature is verified only when Session.SigningRequired.
     func testSMB311FinalSessionSetupSignatureIsVerifiedOnlyWhenSigningIsRequired() async throws {
         let user = SMBCredential(username: "user", password: "pass")
@@ -783,6 +814,32 @@ final class SMBNegotiateValidationTests: SMBeeTestCase, SMBeeTestHelpers {
         signingRequired: Bool = false,
         finalResponse: FinalSessionSetupSigning = .flagOnly
     ) async throws -> SMBSession {
+        let session = try smb311Session(
+            contexts: contexts,
+            credential: credential,
+            sessionFlags: sessionFlags,
+            securityPolicy: securityPolicy,
+            signingRequired: signingRequired,
+            finalResponse: finalResponse
+        )
+        do {
+            try await session.connect()
+        } catch {
+            await session.closeTransport(cause: "unit_test")
+            throw error
+        }
+        return session
+    }
+
+    /// Not connected yet; the scripted server answers one SMB 3.1.1 handshake.
+    private func smb311Session(
+        contexts: [NegotiateContextFixture],
+        credential: SMBCredential = SMBCredential(username: "user", password: "pass"),
+        sessionFlags: UInt16 = 0,
+        securityPolicy: SMBSecurityPolicy = SMBSecurityPolicy(),
+        signingRequired: Bool = false,
+        finalResponse: FinalSessionSetupSigning = .flagOnly
+    ) throws -> SMBSession {
         let inner = InMemoryTransport(inbound: try frame([
             negotiateResponse(
                 dialect: SMBNegotiateConstants.dialect311,
@@ -799,20 +856,13 @@ final class SMBNegotiateValidationTests: SMBeeTestCase, SMBeeTestHelpers {
         case .unsigned, .flagOnly: transport = inner
         case .signed(let signer): transport = SMBSessionSetupSigningTransport(inner, credential: signer, algorithm: .aesCMAC)
         }
-        let session = SMBSession(
+        return SMBSession(
             host: "server",
             port: 445,
             credential: credential,
             transport: transport,
             securityPolicy: securityPolicy
         )
-        do {
-            try await session.connect()
-        } catch {
-            await session.closeTransport(cause: "unit_test")
-            throw error
-        }
-        return session
     }
 
     func testValidateNegotiateRequestIsSignedBeforeSessionEncryption() async throws {

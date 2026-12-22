@@ -58,6 +58,8 @@ public actor SMBClientSession {
     private let closeSetupDeadlineSleeper: @Sendable (Duration) async throws -> Void
     private let keepAliveSleeper: @Sendable (Duration) async throws -> Void
     private let reconnectBackoffSleeper: @Sendable (Duration) async throws -> Void
+    /// Ages a watch's accepted resubscription (issue 310). Tests pass a clock they move.
+    private let watchClock: @Sendable () -> ContinuousClock.Instant
     /// The waits between a watch's failed reconnects, one per watch. `close()` cancels them so a closed session does not
     /// keep a watch task alive for the rest of a backoff.
     private var reconnectBackoffTasks: [UUID: Task<Void, Error>] = [:]
@@ -79,7 +81,8 @@ public actor SMBClientSession {
         },
         reconnectBackoffSleeper: @escaping @Sendable (Duration) async throws -> Void = {
             try await Task.sleep(for: $0)
-        }
+        },
+        watchClock: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
     ) {
         self.liveSession = session
         self.treeId = treeId
@@ -87,6 +90,7 @@ public actor SMBClientSession {
         self.closeSetupDeadlineSleeper = closeSetupDeadlineSleeper
         self.keepAliveSleeper = keepAliveSleeper
         self.reconnectBackoffSleeper = reconnectBackoffSleeper
+        self.watchClock = watchClock
     }
 
     func retainsAuthenticationCredentialForTesting() async -> Bool {
@@ -797,8 +801,10 @@ public actor SMBClientSession {
     ///   propagates. Task cancellation observed while the watch is open throws `CancellationError`.
     /// - Parameter maxReconnectAttempts: consecutive failed reconnects or resubscriptions before the last error propagates.
     ///   A new session or open directory alone does not reset this count. An accepted CHANGE_NOTIFY (an interim
-    ///   STATUS_PENDING or a successful notification, including overflow) does, even on a quiet directory.
-    ///   The first reconnect starts at once; after
+    ///   STATUS_PENDING or a successful notification, including overflow) does, even on a quiet directory. A
+    ///   resubscription lost within 10s of being accepted is counted separately, against the same limit and with the same
+    ///   waits, and only one that lasts 10s resets that count: a quiet watch on a session whose receive timeout is under
+    ///   10s therefore ends after this many timeouts. The first reconnect starts at once; after
     ///   each failed one the watch waits 2s, 4s, 8s and so on, at most 30s, so the 5 attempts it makes when this is not
     ///   given span about 30s. A reconnect that fails for a reason other than the connection (a rejected logon or
     ///   share, a credential provider that throws) propagates at once, and each failed reconnect is reported as an
@@ -814,6 +820,7 @@ public actor SMBClientSession {
     ) async throws {
         try ensureOpen()
         var reconnectAttempts = 0
+        var shortSubscriptions = 0
         var recovery: SMBWatchSubscriptionAcceptance?
         while true {
             guard !isClosed else { return }
@@ -846,11 +853,22 @@ public actor SMBClientSession {
                 // The initial loss starts recovery immediately. A rebuilt connection does not reset the
                 // budget until this watch (not another watch on the same session) has actually been accepted.
                 if let recovery {
-                    if recovery.wasAccepted {
+                    if let acceptedAt = recovery.acceptedAt {
                         reconnectAttempts = 0
+                        if SMBWatchReconnectPolicy.isShortLived(acceptedAt: acceptedAt, lostAt: watchClock()) {
+                            // Accepted and lost at once (issue 310): wait and count, or such a server is reconnected forever.
+                            shortSubscriptions += 1
+                            guard try await waitAfterWatchFailure(
+                                error, attempt: shortSubscriptions, limit: maxReconnectAttempts, retryable: true, stage: "short_subscription"
+                            ) else { return }
+                        } else {
+                            shortSubscriptions = 0
+                        }
                     } else {
                         reconnectAttempts += 1
-                        guard try await waitAfterWatchFailure(error, attempt: reconnectAttempts, limit: maxReconnectAttempts, retryable: true) else { return }
+                        guard try await waitAfterWatchFailure(
+                            error, attempt: reconnectAttempts, limit: maxReconnectAttempts, retryable: true, stage: "resubscribe"
+                        ) else { return }
                     }
                 }
                 while true {
@@ -867,11 +885,13 @@ public actor SMBClientSession {
                         // Classify before unwrapping: a caller's credential error is not a connection failure.
                         let retryable = SMBWatchReconnectPolicy.isReconnectFailureRetryable(error)
                         let failure = SMBCallerCallbackError.callerError(in: error) ?? error
-                        guard try await waitAfterWatchFailure(failure, attempt: reconnectAttempts, limit: maxReconnectAttempts, retryable: retryable) else { return }
+                        guard try await waitAfterWatchFailure(
+                            failure, attempt: reconnectAttempts, limit: maxReconnectAttempts, retryable: retryable, stage: "reconnect"
+                        ) else { return }
                     }
                 }
                 guard !isClosed else { return }
-                recovery = SMBWatchSubscriptionAcceptance()
+                recovery = SMBWatchSubscriptionAcceptance(now: watchClock)
                 // The subscription lapsed during the reconnect; signal a full rescan before
                 // resubscribing so the caller can reconcile any changes missed in the gap.
                 try await liveSession.invokeAsyncUserCallback(label: "watch.onChange.overflow") {
@@ -882,9 +902,9 @@ public actor SMBClientSession {
     }
 
     /// Returns false when close ends a backoff. Task cancellation and the last failure still reach the caller.
-    private func waitAfterWatchFailure(_ error: Error, attempt: Int, limit: Int, retryable: Bool) async throws -> Bool {
+    private func waitAfterWatchFailure(_ error: Error, attempt: Int, limit: Int, retryable: Bool, stage: String) async throws -> Bool {
         try Task.checkCancellation()
-        liveSession.warn(.watchReconnectFailed, "attempt=\(attempt) max=\(limit) retryable=\(retryable)", error: error)
+        liveSession.warn(.watchReconnectFailed, "stage=\(stage) attempt=\(attempt) max=\(limit) retryable=\(retryable)", error: error)
         guard retryable, attempt < limit else { throw error }
         do {
             try await waitBeforeReconnect(SMBWatchReconnectPolicy.backoff(afterFailures: attempt))

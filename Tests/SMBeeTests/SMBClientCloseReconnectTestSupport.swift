@@ -1063,6 +1063,8 @@ class SMBContinuationWatchTransport: SMBContinuationScriptTransport, @unchecked 
 final class SMBIssue108WatchFaultTransport: SMBContinuationScriptTransport, SMBeeTestHelpers, @unchecked Sendable {
     enum Interruption {
         case duringCreate, shareLostDuringCreate, beforeNotifyAcceptance, afterPending, afterDirectFinal
+        /// An interim response, then a change, then the connection is lost on the next CHANGE_NOTIFY.
+        case afterPendingAndChange
     }
 
     private let interruption: Interruption
@@ -1111,6 +1113,19 @@ final class SMBIssue108WatchFaultTransport: SMBContinuationScriptTransport, SMBe
                 try enqueue(smb2AsyncPendingResponse(command: header.command, messageId: header.messageId, asyncId: 7, sessionId: header.sessionId))
                 var final = try SMB2Header.asyncHeader(status: SMB2Status.networkNameDeleted, command: header.command, messageId: header.messageId, asyncId: 7, sessionId: header.sessionId).encode()
                 final.append(contentsOf: [9, 0, 0, 0, 0, 0, 0, 0])
+                try enqueue(final)
+            } else if interruption == .afterPendingAndChange, stateLock.withLock({ () -> Bool in
+                defer { returnedDirectFinal = true }
+                return !returnedDirectFinal
+            }) {
+                try enqueue(smb2AsyncPendingResponse(command: header.command, messageId: header.messageId, asyncId: 7, sessionId: header.sessionId))
+                let entry = makeFileNotifyEntry(action: 1, name: "a.txt", nextOffset: 0)
+                var final = try SMB2Header.asyncHeader(command: header.command, messageId: header.messageId, asyncId: 7, sessionId: header.sessionId).encode()
+                final.append(contentsOf: Array(repeating: UInt8(0), count: 8))
+                writeUInt16LE(9, to: &final, at: 64)
+                writeUInt16LE(72, to: &final, at: 66)
+                writeUInt32LE(UInt32(entry.count), to: &final, at: 68)
+                final.append(contentsOf: entry)
                 try enqueue(final)
             } else if interruption == .afterDirectFinal, stateLock.withLock({ () -> Bool in
                 defer { returnedDirectFinal = true }

@@ -4,13 +4,20 @@ import Foundation
 /// the facade reads it only after that watch returns. Concurrent watches never share this state.
 final class SMBWatchSubscriptionAcceptance: @unchecked Sendable {
     private let lock = NSLock()
-    private var accepted = false
+    private let now: @Sendable () -> ContinuousClock.Instant
+    private var accepted: ContinuousClock.Instant?
 
-    func markAccepted() {
-        lock.withLock { accepted = true }
+    init(now: @escaping @Sendable () -> ContinuousClock.Instant) {
+        self.now = now
     }
 
-    var wasAccepted: Bool {
+    /// Keeps the first acceptance: a subscription's age runs from when the server first took it.
+    func markAccepted() {
+        let instant = now()
+        lock.withLock { if accepted == nil { accepted = instant } }
+    }
+
+    var acceptedAt: ContinuousClock.Instant? {
         lock.withLock { accepted }
     }
 }
@@ -50,6 +57,17 @@ enum SMBWatchReconnectPolicy {
              .operationFailed, .cancellation, .unclassified:
             return false
         }
+    }
+
+    /// How long an accepted resubscription must last before its loss starts a fresh budget (issue 310). A shorter one counts
+    /// as a failure, so a server that accepts CHANGE_NOTIFY and drops at once cannot keep the watch reconnecting without a
+    /// wait or a limit. It is short (user decision 2026-12-22) because a quiet watch on a session whose receive timeout is
+    /// below it is lost at every timeout and now ends after `maxReconnectAttempts` of them; ContinuousClock counts a
+    /// system sleep, so a watch accepted before a sleep is not short after the wake.
+    static let shortestStableSubscription: Duration = .seconds(10)
+
+    static func isShortLived(acceptedAt: ContinuousClock.Instant, lostAt: ContinuousClock.Instant) -> Bool {
+        lostAt - acceptedAt < shortestStableSubscription
     }
 
     /// The wait after the `failures`-th consecutive failed reconnect of a watch: 2s doubled each time, at most 30s.

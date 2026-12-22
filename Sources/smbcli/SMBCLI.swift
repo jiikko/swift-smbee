@@ -318,7 +318,7 @@ struct Watch: AsyncParsableCommand, SMBCLIStopsOnInterrupt {
     @Flag(help: "Print newline-delimited JSON events")
     var json = false
 
-    @Flag(help: "Reconnect and resubscribe if the connection drops (emits an overflow after each reconnect). A failed reconnect or resubscription is tried again after 2s, 4s, 8s and 16s; only an accepted watch resets the count; a rejected logon or share ends the watch at once")
+    @Flag(help: "Reconnect and resubscribe if the connection drops (emits an overflow after each reconnect). A failed reconnect or resubscription is tried again after 2s, 4s, 8s and 16s; only an accepted watch resets the count, and one lost within 10s of being accepted counts too (so with --timeout under 10 a quiet directory ends the watch after a few timeouts); a rejected logon or share ends the watch at once")
     var reconnect = false
 
     func run() async throws {

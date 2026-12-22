@@ -96,6 +96,15 @@ revision も進んでいないので 1 credit (65,536 B) に縮める。
     候補 2 を外すのは修正そのものを戻すことになり、313 の不具合を戻す。
   - まとめ: 修正の前後の比較 3 本は read が -2.71% / +0.48% / -1.76%、write が -2.04% / -0.10% / -1.66% で、Holm で補正すると有意なのは 1 本目だけ。
     変えたコードの中に read を遅くする経路は見つからなかった。
-- 2026-12-22 決着 (ユーザー指示で done へ): 修正の中に性能を落とす経路は見つからず、悪化は runner の揺れと区別できなかった。測定はここで止める。
-  再提起するなら、master への push の Performance で read / write の悪化が続けて出たときに、修正の前 375c202 と今の commit を手で起こした
-  Performance (`reference_sha`) で 3 本以上比べ、Holm で補正して有意な悪化が再現してから。issue 279 に「313 で解消」を足した。
+- 2026-12-22 Fable の調査 (ユーザー指示。read-only):
+  - 修正が 1 行も通らない CMAC のベンチマーク (`testSyntheticCMACScalingProfile`。`SMBSessionSigning.signatureForNormalizedPacket` を呼ぶだけ) が、
+    修正の前後の比較では毎回約 -3% になる。8 MiB のペアの対数比の中央値: push の run -3.25% (正 0/20)、
+    run 50921455707 -2.91% (正 0/20)、run 50926230293 -2.92% (正 1/20)。両方の腕に修正の入った A/B (run 50934875458) は -0.08%、
+    Sources が同じ対照 (run 50332340452) は -0.12%。手元で 3 本を再計算して同じ値を得た。
+  - 375c202 から 0ca2194 の Sources の差は `SMB2CreditWindow.swift` と `SMBClient.swift` だけで、`Package.resolved` は同じ。
+    変えていない CMAC が遅くなるので、read / write の 1〜2% の差は、変えたロジックの実行ではなく、ビルドごとの配置 (コードかヒープ) の差で説明できる可能性が高い (推論)。
+    read の経路で中断・actor の hop・起こし直しの回数を増やす変更は差分の中に見つからなかった。
+  - 弱い点: write profile の `signing_only` (同じ関数) では差が出ないので、read の中の CMAC が遅い側に入るかは確かめていない。
+  - 確かめる実験の候補: 375c202 の `SMBSession` に使わない optional の closure の stored property を 1 つ足しただけの版と 375c202 を比べる
+    (cmac_scaling と read が下がれば、actor の大きさによる配置の差)。どの A/B でも cmac_scaling 8 MiB の差を先に読み、0 でない組は read / write の差をロジックの差として読まない。
+  - ログと集計: Fable の置いたスクリプトと artifact は `tmp/313-perf-2026-12-22/fable/` (gitignore。消えても `gh run download` で取り直せる)。

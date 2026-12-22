@@ -8,9 +8,9 @@
 
 - **A43**: `SMB2Ioctl.fsctlSrvCopychunkWrite` が `0x001440F4` で、仕様の値 `0x001480F2` (MS-SMB2 2.2.31) と違った (f502d96 から)。サーバ側のコピーは一度も成立していなかった。
   NOT_SUPPORTED などで断るサーバでは、READ / WRITE の代替に落ちてコピーは成功し、警告も出ないので気づけない。ほかの status で断るサーバでは `copy` が失敗した。Samba 4.19 が返した status は未確認。
-  [259](done/259-chore-client-side-copy-fallback-path-unverified.md) が「Samba 4.19 が COPYCHUNK_WRITE を断る」と読んだ実測は、誤った値を送った結果
+  [259](259-chore-client-side-copy-fallback-path-unverified.md) が「Samba 4.19 が COPYCHUNK_WRITE を断る」と読んだ実測は、誤った値を送った結果
 - **B21**: サーバが INVALID_PARAMETER と一緒に返す上限 (chunk の数・大きさ・合計) をそのまま使っていた。`(0xFFFFFFFF, 1, 0xFFFFFFFF)` のような応答で、
-  1 byte ずつの chunk の配列をメモリが尽きるまで確保する。[178](done/178-bug-server-side-copy-retries-chunk-limits-without-progress-check.md) に記録だけが在った
+  1 byte ずつの chunk の配列をメモリが尽きるまで確保する。[178](178-bug-server-side-copy-retries-chunk-limits-without-progress-check.md) に記録だけが在った
 
 ## 対応 (2026-12-22)
 
@@ -34,6 +34,7 @@
 - 実装をわざと壊した 12 本が、すべて `SMBSessionCopyTests` の狙ったテストで赤 (1 本ずつ): 書いた量の上限・やり直す status・session の喪失・quota・0 の上限・chunk の大きさの上限・合計の上限・上限を下げる回数・代替の後の大きさ・サーバ側コピーの後の大きさ・警告の 1 回だけ・途中の NOT_SUPPORTED
 - 実サーバ (container の Samba): `SMBeeE2ETests.testCopyRunsOnTheServer` (`smb302-encrypted-required` だけで走る) が、17 MiB と 5 byte のコピーの間に送った量と受けた量がどちらも 1 MiB 未満で、読み戻した中身が元と同じことを見る。`bin/linux-test e2e` の `smb302-encrypted-required` と `smb311-signing-required` が rc=0
 - macOS の release ビルドが rc=0
+- CI (3fc0e7c) の [Test](https://github.com/jiikko/swift-smbee/actions/runs/51112673884) と [E2E](https://github.com/jiikko/swift-smbee/actions/runs/51112673617) が成功
 - `make smoke` はこの Mac で動かないので、macOS の暗号の経路は実サーバに当てていない
 
 ## 残り

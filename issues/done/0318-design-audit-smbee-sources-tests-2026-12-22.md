@@ -123,9 +123,15 @@ high は無い。
 
 却下: 214・217・220 で「残す」「寄せない」と決めた群 (ハーネスの自己検査・`makeSession` の写し・仮想の時計・待ち手の型・一時ディレクトリの 3 行・echo の応答)、ソースの形を読むテスト (214)、入口が違うだけの対のテスト。
 
-## 担当の外で気づいたこと (未着手)
+## CI の結果 (2026-12-23、3fc0e7c)
 
-- 単一ファイルの `smbcli get` / `put` が `--skip-existing`・`--continue-on-error` を受け取って使わない
-- `cliFailureReport` の JSON の fallback に `exitCode` と `category` が無い
-- `SMBReadPipelineTests` の 1 本が cwd に `tmp/c3` を残す・`SMBReparsePointE2ETests` の 1 本は失敗したときの後始末が無い
-- `SMBDirectoryTransferTests` に、今の fixture に合わないコメント (「An upload would need a second connection …」) が残る
+- [Test](https://github.com/jiikko/swift-smbee/actions/runs/51112673884)・[E2E](https://github.com/jiikko/swift-smbee/actions/runs/51112673617)・[Performance](https://github.com/jiikko/swift-smbee/actions/runs/51112673996)・[Issues](https://github.com/jiikko/swift-smbee/actions/runs/51112673585) がすべて成功。`macos-15` の unit は 1,449 本 (skip 34)、失敗 0
+- Test は macOS の runner が割り当てられず (step 0 のまま cancelled)、割り当てられなかった job の再実行を重ねて 6 回目の attempt で全部通った。テストの失敗ではない
+- 1 つ前の e7d6b36 の Test は SwiftLint analyzer の unused_import 1 件で赤になり、3fc0e7c で直した (0323)
+- 修正をまとめて push した e7d6b36 の [Performance](https://github.com/jiikko/swift-smbee/actions/runs/51085914313) は、20 ペアの比較で regression gate PASS。throughput は read_stream +0.51% (95% CI −0.52〜+1.47%、Holm p=1.0)、write_stream −0.09% (−1.47〜+1.26%、p=1.0)。user CPU・system CPU・RSS も揺れの範囲。`copy` は測定に含まれない
+
+## 担当の外で気づいたこと
+
+- 単一ファイルの `smbcli get` / `put` が `--skip-existing`・`--continue-on-error` を受け取って使わない → [0324](../0324-ux-single-file-get-put-ignore-skip-existing-and-overwrite.md)
+- 却下: `cliFailureReport` の JSON の fallback に `exitCode` と `category` が無い。String と Int だけの構造の encode は失敗しないので、この分岐には届かない (195 で決めた)
+- テストの後始末とコメントの 3 件 → [0323](0323-test-assertions-that-pass-when-broken-and-duplicated-helpers.md) の「直さないもの」

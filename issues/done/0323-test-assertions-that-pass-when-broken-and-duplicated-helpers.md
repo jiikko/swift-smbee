@@ -49,6 +49,7 @@ C41 は「定数を自分自身と比べる」テストで、[0320](0320-bug-ser
 - 直した・残したテストに対して実装をわざと壊し、赤になることを見たもの: C1・C3 (2 通り)・C4・C7・C21・C22・C23・C25・C26・C63・C69。ほかの行は壊して確かめていない
 - C3 は、消した直後は「URL の password のとき username を空にする」壊し方で緑だった。`username` を見る assert を残した側に足して赤になった
 - C47 の E2E を含む実サーバの E2E: `bin/linux-test e2e` の `smb302-encrypted-required` と `smb311-signing-required` が rc=0
+- CI (3fc0e7c) の [Test](https://github.com/jiikko/swift-smbee/actions/runs/51112673884) が成功。`macos-15` の unit 1,449 本 (skip 34)、失敗 0。SwiftLint analyzer も成功
 
 ## 直さないもの
 
@@ -72,3 +73,6 @@ C41 は「定数を自分自身と比べる」テストで、[0320](0320-bug-ser
 | C42 | `smb2StatusResponse` は body の無い header だけを返す。実物の error 応答は 9 byte の body を持つ。その形を通すテストは一部だけ |
 | C44 | 発火しない timeout を手で渡す待ち (数十か所)。fixture の自己検査の 4 か所は hang guard の外で待つ |
 | C48・C49 | `SMBTransferM4Tests` の `waitForRecovery` の後の必ず真になる assert・fake だけを動かす時間の軸 |
+| 0318 から | `SMBReadPipelineTests` の 1 本が cwd に空の `tmp/c3` を残す |
+| 0318 から | `SMBReparsePointE2ETests.testCreateResponseOfAReparsePointReportsTheSameStatAsQueryInfo` は、途中で落ちるとサーバのファイルと session を片付けない |
+| 0318 から | `SMBDirectoryTransferTests` のコメント「An upload would need a second connection …」が今の fixture に合わない |

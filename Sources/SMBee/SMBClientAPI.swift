@@ -1269,7 +1269,7 @@ public enum SMBClient {
     /// - Parameter resume: When true and `atomic` is false, skips files whose local destination size already
     ///   matches the source size and downloads the missing ones. A file of another size is replaced when
     ///   `overwrite` is true, even with `skipExisting` (`resume` takes precedence). With `overwrite: false` it is
-    ///   skipped with `skipExisting` or fails with ``SMBCodecError/invalidValue(_:)``; pass `continueOnError` to
+    ///   skipped with `skipExisting` or fails with ``SMBCodecError/localDestination(_:)``; pass `continueOnError` to
     ///   collect those failures. Existing directories are entered either way. This is size-based skip only, not
     ///   byte-level partial-file resume.
     /// - Parameter timeout: Socket-level timeout for connect and each recv/send I/O. This is not an overall operation deadline.
@@ -1516,7 +1516,7 @@ public enum SMBClient {
     /// - Parameter resume: When true and `atomic` is false, skips files whose local destination size already
     ///   matches the source size and downloads the missing ones. A file of another size is replaced when
     ///   `overwrite` is true, even with `skipExisting` (`resume` takes precedence). With `overwrite: false` it is
-    ///   skipped with `skipExisting` or fails with ``SMBCodecError/invalidValue(_:)``; pass `continueOnError` to
+    ///   skipped with `skipExisting` or fails with ``SMBCodecError/localDestination(_:)``; pass `continueOnError` to
     ///   collect those failures. Existing directories are entered either way. This is size-based skip only, not
     ///   byte-level partial-file resume.
     /// - Parameter onAction: Runs on this transfer's serial callback executor, separate from the wire session.
@@ -1571,7 +1571,7 @@ public enum SMBClient {
     /// - Parameter resume: When true and `atomic` is false, skips files whose local destination size already
     ///   matches the source size and downloads the missing ones. A file of another size is replaced when
     ///   `overwrite` is true, even with `skipExisting` (`resume` takes precedence). With `overwrite: false` it is
-    ///   skipped with `skipExisting` or fails with ``SMBCodecError/invalidValue(_:)``; pass `continueOnError` to
+    ///   skipped with `skipExisting` or fails with ``SMBCodecError/localDestination(_:)``; pass `continueOnError` to
     ///   collect those failures. Existing directories are entered either way. This is size-based skip only, not
     ///   byte-level partial-file resume.
     /// - Parameter onAction: Runs on this transfer's serial callback executor, separate from the wire session.

@@ -113,6 +113,7 @@ enum SMB2Status {
 }
 
 enum SMB2Flags {
+    static let serverToRedir: UInt32 = 0x0000_0001
     static let asyncCommand: UInt32 = 0x0000_0002
     static let signed: UInt32 = 0x0000_0008
 }

@@ -556,9 +556,7 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
             await session.waitForCleanupLedgerCountForTesting(0)
         }
         let finalWirePendingCount = await session.wirePendingRecordCountForTesting()
-        let orphanCount = await session.orphanResponseCountForTesting()
         XCTAssertEqual(finalWirePendingCount, 0)
-        XCTAssertEqual(orphanCount, 0)
         XCTAssertEqual(transport.commandCount(SMB2Commands.close), 1)
         XCTAssertEqual(transport.commandCount(SMB2Commands.cancel), 0)
         XCTAssertEqual(transport.closeCallCount, 0)
@@ -1433,9 +1431,7 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
             await session.waitForCleanupLedgerCountForTesting(0)
         }
         let tombstonesAfterFinal = await session.cleanupTombstoneCountForTesting()
-        let orphanCountAfterFinal = await session.orphanResponseCountForTesting()
         XCTAssertEqual(tombstonesAfterFinal, 0)
-        XCTAssertEqual(orphanCountAfterFinal, 0)
         XCTAssertEqual(transport.commandCount(SMB2Commands.cancel), 0)
         XCTAssertEqual(transport.closeCallCount, 0)
     }
@@ -1800,8 +1796,6 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
         try await awaitWithTimeout("cleanup ledger cleared after late response") {
             await session.waitForCleanupLedgerCountForTesting(0)
         }
-        let orphanCountAfterLateResponse = await session.orphanResponseCountForTesting()
-        XCTAssertEqual(orphanCountAfterLateResponse, 0)
         XCTAssertEqual(transport.commandCount(SMB2Commands.cancel), 0)
         XCTAssertEqual(transport.closeCallCount, 0)
     }
@@ -2468,7 +2462,6 @@ final class SMBRequestRetirementPrimitiveTests: SMBeeTestCase {
         )
         assertAwaitedEqual(await session.creditBalanceForTesting(), 0)
         assertAwaitedEqual(await session.creditGrantReceiptCountForTesting(), 0)
-        assertAwaitedEqual(await session.orphanResponseCountForTesting(), 0)
 
         let registered = SMBRetirementEvent()
         let caller = Task {
@@ -2492,7 +2485,6 @@ final class SMBRequestRetirementPrimitiveTests: SMBeeTestCase {
         assertAwaitedEqual(await session.requestIdentityForTesting(messageId: messageId), nil)
         assertAwaitedEqual(await session.creditBalanceForTesting(), 1)
         assertAwaitedEqual(await session.creditGrantReceiptCountForTesting(), 1)
-        assertAwaitedEqual(await session.orphanResponseCountForTesting(), 0)
         XCTAssertNotNil(newIdentity)
         await session.closeTransportAndWait(cause: "test_unknown_mid_no_replay")
     }

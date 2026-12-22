@@ -1777,7 +1777,7 @@ actor SMBSession {
     }
 
     /// A failed upload's cleanup did not end as planned. With `leftBehind`, a temporary file or a partly written destination
-    /// may remain on the server. The library has no warning channel of its own, so this goes to both diagnostic logs.
+    /// may remain on the server. Goes to the caller's warning handler and to both diagnostic logs.
     /// The file is named by its FileId prefix and a temporary file by its `.smbee-<UUID>.tmp` name, never by its path:
     /// no other diagnostic line logs a remote path, and the perf log is what gets attached to bug reports.
     func noteUploadCleanup(step: String, fileId: [UInt8], temporaryPath: String?, error: Error?, leftBehind: Bool = true) {
@@ -2973,10 +2973,6 @@ actor SMBSession {
         case .retiredUnknown:
             "retiredUnknown"
         }
-    }
-
-    func orphanResponseCountForTesting() -> Int {
-        0
     }
 
     func requestDidTimeOutForTesting(messageId: UInt64, command: UInt16) {
@@ -5506,12 +5502,6 @@ actor SMBSession {
         }
     }
 
-    /// FileIds are never returned by the public API (SMBDirectoryEntry.fileId is a file
-    /// index). Open/read/write/list/stat/watch/ACL/reparse/rename/copy paths keep each wire
-    /// FileId in a local operation scope and await all work using it before either CLOSE
-    /// helper runs. This admission check is a backstop for any later internal path: once a
-    /// CLOSE attempt starts, no new handle operation may use that 16-byte identity until a
-    /// successful CLOSE response resolves it. A failed or unknown identity stays retired.
     private func treeIdentityForRequest(treeId: UInt32, command: UInt16) -> SMBTreeIdentity? {
         guard Self.commandAddressesATree(command) else { return nil }
         return connectedTreeIdentity(treeId: treeId)
@@ -5585,6 +5575,12 @@ actor SMBSession {
         }
     }
 
+    /// FileIds are never returned by the public API (SMBDirectoryEntry.fileId is a file
+    /// index). Open/read/write/list/stat/watch/ACL/reparse/rename/copy paths keep each wire
+    /// FileId in a local operation scope and await all work using it before either CLOSE
+    /// helper runs. This admission check is a backstop for any later internal path: once a
+    /// CLOSE attempt starts, no new handle operation may use that 16-byte identity until a
+    /// successful CLOSE response resolves it. A failed or unknown identity stays retired.
     private func validateFileIdAdmission(
         packet: [UInt8],
         command: UInt16,
@@ -6035,9 +6031,6 @@ actor SMBSession {
         )
     }
 
-    /// MS-SMB2 §3.2.5.3.1: a session whose SESSION_SETUP response sets SMB2_SESSION_FLAG_ENCRYPT_DATA must
-    /// not send plaintext. Without an encryption key (anonymous session, or a server that did not advertise
-    /// encryption support) fail closed instead of letting sendSigned fall back to signed/unsigned plaintext.
     /// Runs after the guest / null refusal (issue 164), so a credentialed connect mapped to guest keeps that
     /// error. Anonymous sessions do not reach it: they have no key to sign with.
     private func verifyFinalSessionSetupResponse(_ response: [UInt8], header: SMB2Header, dialect: UInt16) throws {
@@ -6061,6 +6054,9 @@ actor SMBSession {
         _ = try security.verify(response, header: header, decryptedFromTransform: false)
     }
 
+    /// MS-SMB2 §3.2.5.3.1: a session whose SESSION_SETUP response sets SMB2_SESSION_FLAG_ENCRYPT_DATA must
+    /// not send plaintext. Without an encryption key (anonymous session, or a server that did not advertise
+    /// encryption support) fail closed instead of letting sendSigned fall back to signed/unsigned plaintext.
     private func requireEncryptionKeyIfDemanded(_ sessionFlags: UInt16) throws {
         // The caller's policy is checked first so every refusal under it reports securityPolicyNotMet.
         if securityPolicy.requireEncryption, !security.hasEncryptionKey {
@@ -6310,7 +6306,7 @@ actor SMBSession {
 
     /// Receive suspension leaves the session actor available to senders. Framing, decrypt,
     /// credit grant ordering and dispatch then run on that same actor without a frame-level
-    /// actor handoff. Like the master receiveLoop, this task reads only while a sent request
+    /// actor handoff. This task reads only while a sent request
     /// still owes a wire response (including a cancelled request's final-response tombstone).
     private func runActorRawReader(generation: UInt64, handle: UUID) async -> Error? {
         sessionExecutor.recordExecutionContextForTesting(.readerLoop)
@@ -6606,6 +6602,15 @@ actor SMBSession {
         let protection: SMBVerifiedResponseProtection = isInterim && !frame.decryptedFromTransform
             ? .unprotected
             : try security.verify(frame.bytes, header: header, decryptedFromTransform: frame.decryptedFromTransform)
+        // The CMAC of a message does not depend on its direction, so a request sent back to the client verifies.
+        // Its ECHO, LOGOFF and TREE_DISCONNECT also decode as successful responses (issue 322). Unsigned frames are not
+        // checked: whoever can send one back can also set the flag.
+        if protection == .signature, (header.flags & SMB2Flags.serverToRedir) == 0 {
+            throw SMBCodecError.invalidValue(
+                "signed SMB message without SMB2_FLAGS_SERVER_TO_REDIR received as a response, MessageId \(header.messageId) " +
+                    "command=\(header.command)"
+            )
+        }
         guard let pending = pendingAtArrival,
               pending.generation == frame.generation,
               pending.sendPhase != .registered else {
@@ -7347,13 +7352,6 @@ actor SMBSession {
         }
         let target = reconcileSuccessfulSend(messageId: messageId, generation: generation)
         guard let target else { return }
-        if let pending = pendingResponses[messageId], pending.usesSenderLoop {
-            completeOrdinaryDrainIfReady(
-                messageId: messageId,
-                conditionCompletedAt: sessionTime.now()
-            )
-            return
-        }
         do {
             _ = try await sendCancelWithoutGate(target: target, generation: generation)
         } catch {
@@ -8253,13 +8251,11 @@ actor SMBSession {
         return selected
     }
 
-    // READ 1 リクエストの local 上限。READ は「投げて応答を待つ」直列往復なので、
-    // チャンクが小さいとスループット上限が RTT × チャンクで決まる (64 KiB × ~19ms
-    // RTT = 実測 3.3 MB/s、obaket issue 389)。1 MiB に上げると往復回数が 1/16 に
-    // なる。実際のリクエスト長は negotiate の maxRead と credit 残高
-    // (1 MiB = 16 credits) で常に clamp されるため、サーバ制約は破らない。
-    // write 側 (`localWriteChunkLimit` / `creditAwareWriteChunkSize`) は別途計測して
-    // から判断する (読みだけが preview 律速のため先行)。
+    // READ 1 リクエストの local 上限。同時に出す READ の数には上限があるので、
+    // チャンクが小さいとスループット上限が RTT × チャンクで決まる (1 本ずつ送っていた
+    // ときの実測: 64 KiB × ~19ms RTT で 3.3 MB/s、obaket issue 389)。実際のリクエスト長は
+    // negotiate の maxRead と credit 残高 (1 MiB = 16 credits) で常に clamp されるため、
+    // サーバ制約は破らない。
     // internal: SMBeePerformanceRegressionTests が期待チャンク数の導出に参照する。
     static let localReadChunkLimit = 1024 * 1024
     // Keep writes comparable to reads; credit/negotiated limits still clamp this.

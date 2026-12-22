@@ -110,7 +110,7 @@ enum NTLM {
         let target = try readSecurityBuffer(message, at: 12)
         let flags = readUInt32LE(message, at: 20)
         let challenge = Array(message[24..<32])
-        let targetInfo = message.count >= 48 ? (try readSecurityBuffer(message, at: 40)) : []
+        let targetInfo = try readSecurityBuffer(message, at: 40)
         return NTLMChallenge(targetName: target, flags: flags, serverChallenge: challenge, targetInfo: targetInfo)
     }
 

@@ -42,7 +42,8 @@ import Foundation
 /// The cleanup after a failure is best effort. At the session's cleanup timeout it stops sending requests, and the
 /// failed call returns once the request already sent gets its response, or after 60 seconds, when SMBee gives up on that
 /// response and ends the connection. When the cleanup does not finish, a `.smbee-<UUID>.tmp` or a partly written new
-/// file can remain, and only the debug and perf logs report it (`[upload] cleanup_incomplete`). A cancellation while the opening CREATE waits
+/// file can remain, and the connection's warning handler (`upload_cleanup_incomplete`) and the
+/// debug and perf logs (`[upload] cleanup_incomplete`) report it. A cancellation while the opening CREATE waits
 /// for its response can also leave an empty new file or temporary file, with no log line. When the rename's response is
 /// lost, the call can fail after the destination already holds the complete new contents.
 ///
@@ -817,7 +818,7 @@ public enum SMBee {
     /// - Parameter resume: When true and `atomic` is false, skips files whose local destination size already
     ///   matches the source size and downloads the missing ones. A file of another size is replaced when
     ///   `overwrite` is true, even with `skipExisting` (`resume` takes precedence). With `overwrite: false` it is
-    ///   skipped with `skipExisting` or fails with ``SMBCodecError/invalidValue(_:)``; pass `continueOnError` to
+    ///   skipped with `skipExisting` or fails with ``SMBCodecError/localDestination(_:)``; pass `continueOnError` to
     ///   collect those failures. Existing directories are entered either way. This is size-based skip only, not
     ///   byte-level partial-file resume.
     /// - Parameter onAction: Runs on this transfer's serial callback executor, separate from the wire session.
@@ -874,7 +875,7 @@ public enum SMBee {
     /// - Parameter resume: When true and `atomic` is false, skips files whose local destination size already
     ///   matches the source size and downloads the missing ones. A file of another size is replaced when
     ///   `overwrite` is true, even with `skipExisting` (`resume` takes precedence). With `overwrite: false` it is
-    ///   skipped with `skipExisting` or fails with ``SMBCodecError/invalidValue(_:)``; pass `continueOnError` to
+    ///   skipped with `skipExisting` or fails with ``SMBCodecError/localDestination(_:)``; pass `continueOnError` to
     ///   collect those failures. Existing directories are entered either way. This is size-based skip only, not
     ///   byte-level partial-file resume.
     /// - Parameter onAction: Runs on this transfer's serial callback executor, separate from the wire session.

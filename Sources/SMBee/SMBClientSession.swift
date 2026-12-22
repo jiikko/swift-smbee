@@ -175,7 +175,6 @@ public actor SMBClientSession {
         })
     }
 
-    /// Test entry point keeps deterministic concurrency tests on the same reconnect path.
     func setClosePreparationHookForTesting(_ hook: (@Sendable () async -> Void)?) {
         closePreparationHookForTesting = hook
     }
@@ -185,6 +184,7 @@ public actor SMBClientSession {
         withTreeBeforeLeaseHookForTesting = hook
     }
 
+    /// Test entry point keeps deterministic concurrency tests on the same reconnect path.
     func reconnectForTesting(onRequest: @escaping @Sendable () -> Void) async throws {
         try await reconnect(expectedGeneration: sessionGeneration, onRequest: onRequest)
     }
@@ -1708,8 +1708,8 @@ public actor SMBClientSession {
     }
 }
 
-/// `directoryEntry(matching:)` の結果選択 (pure)。server の pattern match が
-/// wildcard で over-match した場合に備え、leaf との一致で絞り込む。
+/// `directoryEntry(matching:)` の結果選択 (pure)。親を全部列挙した項目から、
+/// leaf に一致する 1 件を選ぶ (server の pattern は使わない。理由は `directoryEntry(matching:)` の doc)。
 ///
 /// 一致は 4 段で、前の段ほど強い:
 /// 1. UTF-8 のバイト一致

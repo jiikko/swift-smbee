@@ -5,7 +5,7 @@ Reuse authentication while keeping each share scoped and independently closed.
 An ``SMBClientSession`` owns the authenticated SMB session and its primary tree.
 Its ``SMBClientSession/withTree(share:operation:)`` method temporarily connects
 another share on the same authentication session. The child tree lists, stats,
-reads links, lists shares and asks for DFS referrals; to read or write files on
+reads links, lists shares, resolves SIDs and asks for DFS referrals; to read or write files on
 another share, connect a session to it. The child tree is disconnected
 when the closure returns or throws, and closing the parent disconnects any tracked
 child trees before logging off.

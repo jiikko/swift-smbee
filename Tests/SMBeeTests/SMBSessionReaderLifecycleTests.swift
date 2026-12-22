@@ -516,8 +516,6 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
             await session.waitForPendingCountForTesting(atLeast: 2)
         }
         try await session.dispatchReceivedPacketForTesting(smb2EchoResponse(messageId: 0xB0))
-        let orphanCountBeforeSend = await session.orphanResponseCountForTesting()
-        XCTAssertEqual(orphanCountBeforeSend, 0, "a response for a registered but unsent request is discarded")
 
         let taskCountAfterBootstrap = await session.sendDidSucceedInOrderForTesting([0xB0, 0xC0])
         XCTAssertEqual(taskCountAfterBootstrap, 1, "both sent requests share one reader")
@@ -601,11 +599,9 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(pendingAfterStaleSend, 1, "a stale send completion cannot remove a terminal-generation record")
 
         let pending = await session.wirePendingRecordCountForTesting()
-        let orphanCount = await session.orphanResponseCountForTesting()
         let readerRunning = await session.receiveLoopRunningForTesting()
         let readerTask = await session.readerTaskForTesting()
         XCTAssertEqual(pending, 1)
-        XCTAssertEqual(orphanCount, 0)
         XCTAssertFalse(readerRunning)
         XCTAssertNil(readerTask)
         XCTAssertEqual(transport.receiveCount, 0)
@@ -811,9 +807,7 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         await session.closeTransportAndWait(cause: "test_reader_generation_join")
         XCTAssertEqual(hookCount.value, 2, "the third frame must not start credit processing")
         let dispatchCountAfterClose = await session.receivedPacketDispatchCountForTesting()
-        let orphanCountAfterClose = await session.orphanResponseCountForTesting()
         XCTAssertEqual(dispatchCountAfterClose, 2)
-        XCTAssertEqual(orphanCountAfterClose, 0)
         XCTAssertEqual(transport.closeCount, 1)
         await session.setCreditGrantAfterAwaitHookForTesting(nil)
         grantGate.reset()
@@ -848,7 +842,6 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
 
         let creditBefore = await session.creditBalanceForTesting()
         let dispatchBefore = await session.receivedPacketDispatchCountForTesting()
-        let orphanBefore = await session.orphanResponseCountForTesting()
         let staleFrame = try smb2EchoResponse(messageId: 0x240, credits: 7)
         let shouldContinue = try await session.processRawFrameForTesting(
             staleFrame,
@@ -859,10 +852,8 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
 
         let creditAfter = await session.creditBalanceForTesting()
         let dispatchAfter = await session.receivedPacketDispatchCountForTesting()
-        let orphanAfter = await session.orphanResponseCountForTesting()
         XCTAssertEqual(creditAfter, creditBefore, "stale frame credits must not change the window")
         XCTAssertEqual(dispatchAfter, dispatchBefore, "stale frame must not reach response dispatch")
-        XCTAssertEqual(orphanAfter, orphanBefore, "stale frame must not become an orphan response")
 
         await session.closeTransportAndWait(cause: "test_stale_frame_generation_join")
         do {
@@ -1488,6 +1479,28 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         await session.closeTransportAndWait(cause: "test_final_during_cancel_send")
     }
 
+    /// Someone on the path sends the client's own signed ECHO back. Its signature verifies and its body has the size of an
+    /// ECHO response, so only the missing SMB2_FLAGS_SERVER_TO_REDIR tells it from the server's answer (issue 322).
+    func testASignedRequestSentBackToTheClientIsNotAResponse() async throws {
+        let transport = ControlledReceiveTransport()
+        let session = SMBSession(
+            host: "server", port: 445, credential: SMBCredential(username: "user", password: "pass"),
+            transport: transport, signingKey: testSessionSigningKey
+        )
+        let echo = Task { try await session.echo() }
+        try await awaitWithTimeout("ECHO full-send") {
+            await session.waitForRequestSentCountForTesting(atLeast: 1)
+        }
+        transport.enqueueInbound(transport.outbound)
+        do {
+            try await awaitWithTimeout("ECHO ends") { try await echo.value }
+            XCTFail("the ECHO succeeded although the server never answered")
+        } catch SMBCodecError.invalidValue(let message) {
+            XCTAssertTrue(message.contains("SMB2_FLAGS_SERVER_TO_REDIR"), message)
+        }
+        await session.closeTransportAndWait(cause: "test_reflected_request")
+    }
+
     func testOrdinaryCancellationTombstonesCloseOnTheSixtyFifth() async throws {
         let transport = ControlledReceiveTransport()
         let session = SMBSession(
@@ -1616,18 +1629,14 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
             identity: timeoutIdentity
         )
         let pendingAfterStaleTimeout = await session.wirePendingRecordCountForTesting()
-        let orphanAfterStaleTimeout = await session.orphanResponseCountForTesting()
         XCTAssertEqual(pendingAfterStaleTimeout, 1, "queued stale timeout must preserve correlation")
-        XCTAssertEqual(orphanAfterStaleTimeout, 0)
 
         transport.enqueueInbound(try framed([smb2EchoResponse(messageId: header.messageId)]))
         try await awaitWithTimeout("late final drains cancellation tombstone") {
             await session.waitForReceivedPacketDispatchCountForTesting(atLeast: 1)
         }
         let pendingAfterFinal = await session.wirePendingRecordCountForTesting()
-        let orphanAfterFinal = await session.orphanResponseCountForTesting()
         XCTAssertEqual(pendingAfterFinal, 0)
-        XCTAssertEqual(orphanAfterFinal, 0)
         await session.closeTransportAndWait(cause: "test_stale_request_timeout_join")
     }
 

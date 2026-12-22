@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   analyzer-rules:
-    # bin/ci/analyzer-rules の組と lint-analyze の --shard の自己テスト。build が要らないので ubuntu で回し、
+    # bin/ci/analyzer-rules の組と lint-analyze の --shard・--changed-since の自己テスト。build が要らないので ubuntu で回し、
     # analyze の job とは並べて走らせる (待たせると macOS の job の開始が遅れる。issue 278)。
     runs-on: ubuntu-latest
     timeout-minutes: 5

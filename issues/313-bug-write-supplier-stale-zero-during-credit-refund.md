@@ -108,3 +108,8 @@ revision も進んでいないので 1 credit (65,536 B) に縮める。
   - 確かめる実験の候補: 375c202 の `SMBSession` に使わない optional の closure の stored property を 1 つ足しただけの版と 375c202 を比べる
     (cmac_scaling と read が下がれば、actor の大きさによる配置の差)。どの A/B でも cmac_scaling 8 MiB の差を先に読み、0 でない組は read / write の差をロジックの差として読まない。
   - ログと集計: Fable の置いたスクリプトと artifact は `tmp/313-perf-2026-12-22/fable/` (gitignore。消えても `gh run download` で取り直せる)。
+- 2026-12-22 配置の A/B (Fable の提案 1): 375c202 の `SMBSession` に使わない optional の closure の stored property を 1 つ (35fa0fd で hook の field が入った位置に) 足した版 a0cffad を、
+  一時の branch `perf/313-layout-probe` で 375c202 と 20 ペア比べた (run https://github.com/jiikko/swift-smbee/actions/runs/50942194545 。E2E の pre-push gate は外して push した (ユーザー承認)。測った後に branch と worktree を消した):
+  - cmac_scaling 8 MiB -0.07% (正 8/20)、read throughput +0.05% (-0.46%〜+0.57%)、write throughput -0.22% (-0.85%〜+0.41%)。
+  - ただしこの run の runner は CPU `0xd84` (read 約 830 MiB/s) で、CMAC の -3% が出た 3 本はどれも `0xd49` だった。CPU が違うので、配置の差の見立ては確かめても崩してもいない。
+    runner の CPU は選べない (`ubuntu-24.04-arm` に当たったもの)。続けるなら、同じ組み合わせを `0xd49` に当たるまで回し、当たった run だけを読む。

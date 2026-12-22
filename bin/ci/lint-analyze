@@ -389,7 +389,7 @@ for i in "${!unit_rules[@]}"; do
   if [ "$rc" != "0" ]; then
     echo "lint-analyze: $label: swiftlint exited with ${rc:-no status}" >&2
     failures=$((failures + 1))
-  elif ! printf '%s\n' "$done_line" | grep -qE " in ${unit_counts[$i]} files?\.$"; then
+  elif ! printf '%s\n' "$done_line" | grep -E " in ${unit_counts[$i]} files?\.$" > /dev/null; then
     echo "lint-analyze: $label: expected SwiftLint to analyze ${unit_counts[$i]} files, got: ${done_line:-no 'Done analyzing!' line}" >&2
     failures=$((failures + 1))
   else

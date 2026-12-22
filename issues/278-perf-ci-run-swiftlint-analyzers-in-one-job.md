@@ -186,7 +186,9 @@ commit が 6 本以上あり、CI が拾っている) と「今のまま」。�
 - 不具合 (2026-12-22): 自己テスト (job analyzer-rules、ubuntu) が `--changed-since` の最初の場面で何も出さずに rc=1。
   変わったファイルが 0 件のとき、`shard_files` の `grep -Fxf <空のファイル>` は GNU grep だと入力を読まずに終わり、前段が SIGPIPE で落ちて
   pipefail の rc 141 を lint-analyze が返していた (macOS の BSD grep は入力を読み切るので手元では緑。CI でも 866202c の run は取り消され、
-  b3e8363 が最初に最後まで走った run)。本番の push でも、変わった Swift のファイルが 0 件の push で同じく落ちていた。
+  b3e8363 が最初に最後まで走った run)。本番の analyze の job は macos-26 (BSD grep) で回るので、落ちるのは ubuntu の自己テストだけ (本番は未実測。commit 0a48e44 の message の「本番の push でも落ちる」は誤り)。
   直し方: 絞り込みを入力を読み切る awk にし、パイプの後段の `grep -q` (lint-analyze・analyzer-rules・自己テストの 4 か所) も `grep … > /dev/null` にした。
+  自己テストは、lint-analyze が落ちたら rc と stderr を出してから止まるようにした (今回は何も出さずに止まった)。
+  macOS では直す前のコードも緑なので、この退行は手元の変異では見えない。手元で確かめるなら bin/ci/swift-image の container で自己テストを回す。
   確認: 直す前の木を Linux の swift の container (bin/ci/swift-image) で回して rc=141 を再現、直した木で 57 checks 0 failed (Linux・macOS の bash 5・bash 3.2)
 - [ ] 毎日の schedule の run が全部のファイルで回ったこと

@@ -123,8 +123,17 @@ git_in_repo init -q
 git_in_repo add -A
 git_in_repo commit -q -m base
 base=$(git_in_repo rev-parse HEAD)
+# lint-analyze が落ちたら、rc と stderr を出してから止める (set -e の代入で止まると何も出さない)。
 changed_units() {
-  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$repo/bin/ci/lint-analyze" --list-units --changed-since "$@" 2> /dev/null
+  local err rc=0
+  err=$(mktemp)
+  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$repo/bin/ci/lint-analyze" --list-units --changed-since "$@" 2> "$err" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "FAIL: lint-analyze --list-units --changed-since $* exited $rc" >&2
+    cat "$err" >&2
+  fi
+  rm -f "$err"
+  return "$rc"
 }
 per_file_paths() {
   awk -v r="$1" '$1 == r { print $3 }' | sed "s|^$repo/||" | LC_ALL=C sort | tr '\n' ' '

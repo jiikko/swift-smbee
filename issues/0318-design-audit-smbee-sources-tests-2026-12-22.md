@@ -48,3 +48,30 @@ audit skill の品質 10 タイプ (security・resource-leaks・broken-code・de
 - atomicReplace の upload で応答を失うと失敗で返る・`SMBOperationDeadline.run` が成功の後に `timedOut` を返しうる: どちらも doc comment に書いた決めた仕様
 - resume download の再試行で同じバイトを 2 回追記する: `progress.markYielding()` が引き渡しの前に呼ばれ、引き渡し後は再試行しない
 - upload の `defer` の close が読み取り中の handle を閉じる: `write` は supplier が戻ってから返る
+
+#### G3 の結果 (2026-12-22。60 本を全部読んだ。`SMBCLI.swift` は `@OptionGroup` の行を、長い行は末尾を省いて読んだ)
+
+発見 1 件。
+
+- **A43** (broken-code、medium): `SMB2Ioctl.fsctlSrvCopychunkWrite` の値が `0x001440f4` で、正しい `0x001480F2` と違う (f502d96 から)。サーバは知らない FSCTL として断り、
+  `SMBServerSideCopyFallback` が手元を経由する copy に落とすので、copy は成功し、server-side copy は一度も使われない。warn も出ない。
+  main が Linux カーネルの `fs/smb/common/smbfsctl.h` (`FSCTL_SRV_COPYCHUNK` = `0x001440F2`、`FSCTL_SRV_COPYCHUNK_WRITE` = `0x001480F2`) と照合して確かめた (2026-12-22)。同じヘッダに在るほかの FSCTL 8 個
+  (pipe transceive・DFS referral・reparse の get / set・resume key・sparse・zero data・allocated ranges) と `0x00140204` は一致した。
+  `SMBSessionCopyTests` は定数を自分自身と比べるので落ちない。259 が「Samba 4.19 が COPYCHUNK_WRITE を断る」と読んだ実測は、誤った値を送った結果。
+  直した後に Samba が受けるかは未確認
+
+未確認 (どれも low):
+
+- smbcli の stdout / stderr への `FileHandle.write(_:)` が ENOSPC / EPIPE で落ち、終了コードの規約を通らない懸念 (`smbcli ls … > /dev/full` で確かめる)
+- パスワードの入力待ちは Ctrl-C の cancel で戻らず 5 秒後の強制終了になる。Linux で端末の echo が戻らない可能性 (pty での実行が要る)
+- `DCERPC.decodeResponseStub` が alloc_hint = 0 (C706 では未指定) の応答で stub を空にする (そう返すサーバは示せていない)
+- `LSARPC.decodeLookupSidsResponse` が domain の SID の referent が NULL でも SID を読み飛ばす (そう返すサーバは示せていない)
+
+却下 (検出役の判断。過去の issue で決めたものの再掲を除く):
+
+- POSIX の descriptor の二重 close・番号の再利用: `DescriptorLeaseRecord` の `closeClaimed` と `claimCloseIfEligible` が、lease が 0 になるまで close を止める
+- NW の `NWConnectionSendGate` が cancel で取り残される: `Task.checkCancellation()` の catch 節が release する
+- `SMB2CreditWindow.resumeReadyWaiters` が queue から外した waiter を resume せずに抜ける: 直前の残高の検査と同じ actor の手の中なので `reserveForWaiter` は nil を返さない
+- `reserveCredits` の cancel が waiter の登録より先に来る: continuation の中の `Task.isCancelled` で即 resume する
+- `formatTransferProgress` の `UInt64(Double)` の trap: 実際の転送の速さでは届かない
+- `RemoteVerifyConnection.run` の再接続の後に古い session が残る: deadline は構造化されていて操作の終了を待つ

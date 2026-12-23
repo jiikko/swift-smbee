@@ -405,7 +405,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
             throw error
         }
         let selectedA = try XCTUnwrap(ownershipSnapshots.first {
-            $0.command == SMB2Commands.write && $0.packetOwned && $0.reservedCharge == 1
+            $0.command == SMB2Commands.write && $0.selectedPrecommitOwned && $0.reservedCharge == 1
         }, "the sender's selected packet owner is observable before retirement")
         let queuedB = try XCTUnwrap(ownershipSnapshots.first {
             $0.command == SMB2Commands.write
@@ -423,7 +423,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         let retiredA = try XCTUnwrap(ownershipSnapshots.latest(for: selectedA.identity) {
             !$0.retirementReceiptComplete
         })
-        XCTAssertTrue(retiredA.packetOwned, "queue removal and refund dispatch do not return the selected packet")
+        XCTAssertTrue(retiredA.selectedPrecommitOwned, "queue removal and refund dispatch do not return the selected packet")
         XCTAssertGreaterThan(retiredA.retirementRefundsPending, 0)
         let duplicateA = try await smbIssue102AwaitWithTimeout("duplicate Tree/cancellation retirement reuses A's receipt") {
             try await ownershipSnapshots.waitForSnapshot(for: selectedA.identity) {
@@ -431,7 +431,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
             }
         }
         XCTAssertEqual(duplicateA.retirementReceiptIdentifier, retiredA.retirementReceiptIdentifier)
-        XCTAssertTrue(duplicateA.packetOwned)
+        XCTAssertTrue(duplicateA.selectedPrecommitOwned)
         XCTAssertFalse(duplicateA.retirementReceiptComplete)
         let queueAfterRetirement = await session.senderLoopStatisticsForTesting().queuedRequests
         XCTAssertEqual(queueAfterRetirement, 0, "retirement removes queued B before the sender gate opens")
@@ -480,7 +480,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         XCTAssertTrue(
             refundAcknowledgedB.retirementReceiptComplete,
             "B's receipt should close after refund ack: slotReleased=\(refundAcknowledgedB.slotReleased), "
-                + "slotVacant=\(refundAcknowledgedB.slotVacant), packetOwned=\(refundAcknowledgedB.packetOwned), "
+                + "slotVacant=\(refundAcknowledgedB.slotVacant), "
                 + "selectedPrecommitOwned=\(refundAcknowledgedB.selectedPrecommitOwned), "
                 + "supplierOwned=\(refundAcknowledgedB.supplierOwned), deliveryOwned=\(refundAcknowledgedB.deliveryOwned), "
                 + "outstandingGrantAcks=\(refundAcknowledgedB.outstandingCreditGrantAcknowledgements)"
@@ -506,7 +506,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
                 $0.retirementRefundsPending == 0
             }
         }
-        XCTAssertTrue(refundAcknowledgedWhilePacketOwned.packetOwned)
+        XCTAssertTrue(refundAcknowledgedWhilePacketOwned.selectedPrecommitOwned)
         XCTAssertFalse(
             refundAcknowledgedWhilePacketOwned.retirementReceiptComplete,
             "refund acknowledgement alone cannot close the receipt while the sender owns the packet"
@@ -522,7 +522,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         }
         let packetReturnedA = try await smbIssue102AwaitWithTimeout("selected packet owner returns to the transition") {
             try await ownershipSnapshots.waitForSnapshot(for: selectedA.identity) {
-                !$0.packetOwned
+                !$0.selectedPrecommitOwned
             }
         }
         XCTAssertTrue(packetReturnedA.retirementReceiptComplete)

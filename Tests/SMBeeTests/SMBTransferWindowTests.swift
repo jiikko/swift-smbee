@@ -937,9 +937,7 @@ final class SMBTransferWindowTests: SMBeeTestCase {
         let ticket = try makeTicket(window, sequence: 1, length: 4)
         func owner(_ change: (SMBTransferRequestOwner) -> Void = { _ in }) -> SMBTransferRequestOwner {
             let owner = SMBTransferRequestOwner(handle: ticket.requestHandle, window: window, supplierOwned: false)
-            owner.retirementReceipt = SMBRetirementReceipt(identity: ticket.requestHandle.key.requestIdentity, completion: SMBRetirementReceiptCompletion())
-            owner.retirementQueueRemovalAcknowledged = true
-            owner.retirementRefundAcknowledged = true
+            owner.handle.receiptSlot = SMBRetirementReceipt(identity: ticket.requestHandle.key.requestIdentity, completion: SMBRetirementReceiptCompletion())
             owner.slotReleased = true
             change(owner)
             return owner
@@ -950,12 +948,10 @@ final class SMBTransferWindowTests: SMBeeTestCase {
         let ownerChanges: [(String, (SMBTransferRequestOwner) -> Void)] = [
             ("supplier", { $0.supplierOwned = true }),
             ("decode", { $0.decodeOwned = true }),
-            ("delivery", { $0.deliveryOwned = true }),
+            ("delivery", { $0.deliveryState = .active }),
             ("sender selection", { $0.selectedPrecommitOwned = true }),
-            ("packet", { $0.packetOwned = true }),
             ("reservation", { $0.reservationPending = true }),
-            ("refund", { $0.retirementRefundsPending = 1 }),
-            ("timer", { $0.retirementTimerAcknowledged = false })
+            ("refund", { $0.retirementRefundsPending = 1 })
         ]
         for (name, change) in ownerChanges {
             let unsettled = owner(change)
@@ -965,21 +961,17 @@ final class SMBTransferWindowTests: SMBeeTestCase {
     }
 
     func testUnsentSlotReleaseWaitsForRefundAcknowledgementAfterOtherOwnersSettle() {
-        func isReady(refundAcknowledged: Bool, refundsPending: Int) -> Bool {
+        func isReady(refundsPending: Int) -> Bool {
             SMBTransferRetiringSlotRelease.isReady(
                 hasReceipt: true,
-                queueRemovalAcknowledged: true,
-                refundAcknowledged: refundAcknowledged,
                 refundsPending: refundsPending,
-                timerAcknowledged: true,
                 reservationPending: false,
-                hasExternalOwner: false,
-                packetOwned: false
+                hasExternalOwner: false
             )
         }
 
-        XCTAssertFalse(isReady(refundAcknowledged: false, refundsPending: 1), "refund ack is the sole unsettled slot-release owner")
-        XCTAssertTrue(isReady(refundAcknowledged: true, refundsPending: 0))
+        XCTAssertFalse(isReady(refundsPending: 1), "refund ack is the sole unsettled slot-release owner")
+        XCTAssertTrue(isReady(refundsPending: 0))
     }
 
     func testUnsentRetirementKeepsSlotUntilRefundAcknowledgementAndRecordReclaim() throws {

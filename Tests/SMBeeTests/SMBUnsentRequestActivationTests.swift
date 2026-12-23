@@ -2326,9 +2326,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let noTicketHelper = try XCTUnwrap(normalized.range(of: "privatefunccloseNoTicketTransferRequest("))
         let noTicketHelperEnd = try XCTUnwrap(normalized.range(of: "privatefunccloseTransferRetirementReceiptIfReady(", range: noTicketHelper.upperBound..<normalized.endIndex))
         let noTicketBody = normalized[noTicketHelper.lowerBound..<noTicketHelperEnd.lowerBound]
-        XCTAssertTrue(noTicketBody.contains("record.caller=.noWireWork"))
-        XCTAssertTrue(noTicketBody.contains("record.send=.neverSubmitted"))
-        XCTAssertTrue(noTicketBody.contains("record.wire=.notApplicable"))
+        XCTAssertTrue(noTicketBody.contains("record.endWithoutWireWork()"))
         XCTAssertTrue(noTicketBody.contains("record.credit=.notApplicable"))
         XCTAssertTrue(noTicketBody.contains("owner.slotReleased=true"))
         XCTAssertFalse(noTicketBody.contains("SMBRetirementReceipt("), "no-ticket close has no external effect to acknowledge")
@@ -2458,18 +2456,17 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let receiptCreation = try XCTUnwrap(retirement.range(of: "SMBRetirementReceipt("))
         XCTAssertLessThan(existingReceipt.lowerBound, receiptCreation.lowerBound, "duplicate retirement must return the record's receipt")
         XCTAssertTrue(retirement.contains("queuedPostAuthRequests.remove(at:queuedIndex)"), "retirement removes a queued item before the sender can select it")
-        XCTAssertTrue(retirement.contains("record.send=.neverSubmitted"))
-        XCTAssertTrue(retirement.contains("record.wire=.notApplicable"))
+        XCTAssertTrue(retirement.contains("record.endWithoutWireWork()"))
 
         let precommitStart = try XCTUnwrap(normalized.range(of: "case.selectedPrecommit(letticket):", range: transitionStart.lowerBound..<normalized.endIndex))
         let precommitEnd = try XCTUnwrap(normalized.range(of: "case.precommitRejected(", range: precommitStart.upperBound..<normalized.endIndex))
         let precommit = normalized[precommitStart.lowerBound..<precommitEnd.lowerBound]
-        XCTAssertTrue(precommit.contains("record.transferOwner?.packetOwned=true"))
+        XCTAssertTrue(precommit.contains("record.transferOwner?.selectedPrecommitOwned=true"))
 
         let selectedReturnStart = try XCTUnwrap(normalized.range(of: "case.selectedPrecommitReturned(letticket,", range: transitionStart.lowerBound..<normalized.endIndex))
         let selectedReturnEnd = try XCTUnwrap(normalized.range(of: "case.wireCommitted(", range: selectedReturnStart.upperBound..<normalized.endIndex))
         let selectedReturn = normalized[selectedReturnStart.lowerBound..<selectedReturnEnd.lowerBound]
-        XCTAssertTrue(selectedReturn.contains("record.transferOwner?.packetOwned=false"))
+        XCTAssertTrue(selectedReturn.contains("record.transferOwner?.selectedPrecommitOwned=false"))
         XCTAssertTrue(selectedReturn.contains("reportTransferRequestOwnershipForTesting(record)"))
 
         let receiptCloseStart = try XCTUnwrap(normalized.range(of: "varcanCloseRetirementReceipt:Bool{"))

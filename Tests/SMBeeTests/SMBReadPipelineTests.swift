@@ -364,7 +364,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         let ownerB = try XCTUnwrap(ownershipSnapshots.first {
             $0.command == SMB2Commands.read
                 && $0.offset == UInt64(testChunkSize * 4)
-                && $0.packetOwned
+                && $0.selectedPrecommitOwned
         }, "the reused slot has a new canonical request identity")
         XCTAssertNotEqual(ownerB.identity, ownerA.identity)
         XCTAssertEqual(ownerB.transferIdentifier, ownerA.transferIdentifier)

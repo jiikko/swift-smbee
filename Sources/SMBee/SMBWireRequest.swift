@@ -64,7 +64,7 @@ final class SMBWireRequest {
     private(set) var finalAcceptedAt: ContinuousClock.Instant?
     var outstandingCreditGrantAcknowledgements = 0
     var admissionRefusal: SMBTransferAdmissionRefusal?
-    var transferOwner: SMBTransferRequestOwner?
+    let transferOwner: SMBTransferRequestOwner?
 
     /// Gives up the continuation, so that a caller is answered once.
     func takeContinuation() -> CheckedContinuation<SMBReceivedFrame, Error>? {
@@ -211,6 +211,12 @@ final class SMBWireRequest {
         queuedRequestOwned = false
     }
 
+    /// A transfer takes back a request that was not sent. The caller of the transfer hears of it from the window.
+    func endWithoutWireWork() {
+        endUnsent(caller: .noWireWork)
+        wire = .notApplicable
+    }
+
     /// The request has its MessageId and its credits, and the sender loop owns its send from here.
     func commit(messageId: UInt64, charge: UInt16) {
         self.messageId = messageId
@@ -284,7 +290,8 @@ final class SMBWireRequest {
         longPoll: Bool,
         requestTimeoutPolicy: SMBRequestTimeoutPolicy,
         responseProtectionPolicy: SMBResponseProtectionPolicy,
-        operationDeadline: ContinuousClock.Instant?
+        operationDeadline: ContinuousClock.Instant?,
+        transferOwner: SMBTransferRequestOwner? = nil
     ) {
         self.identity = identity
         self.command = command
@@ -302,6 +309,7 @@ final class SMBWireRequest {
         self.requestTimeoutPolicy = requestTimeoutPolicy
         self.responseProtectionPolicy = responseProtectionPolicy
         self.operationDeadline = operationDeadline
+        self.transferOwner = transferOwner
     }
 }
 

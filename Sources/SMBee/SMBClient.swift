@@ -1165,7 +1165,7 @@ actor SMBSession {
                 if matchingRefunds.isEmpty {
                     _ = transitionTransferRequest(
                         transferOwner.handle.key.transferIdentifier,
-                        .preparationRetirementAcknowledged(requestIdentity, at: sessionTime.now())
+                        .preparationRetirementAcknowledged(requestIdentity)
                     )
                 } else {
                     for refund in matchingRefunds {
@@ -2960,8 +2960,6 @@ actor SMBSession {
                 // have been abandoned and the request committed afterwards; from then on the
                 // existing drain / terminal policy (and the caller's own error) applies.
                 propagatedError = refusal.callerError
-            } else if let refusal = activeRecordForError?.transferOwner?.admissionRefusal {
-                propagatedError = refusal.callerError
             } else if isTreeUnavailable(error) || refusedByCreditCancellation(identity),
                       let tree = activeRecordForError?.treeIdentity,
                       activeRecordForError?.cleanupTreeIdentity == nil,
@@ -3230,7 +3228,7 @@ actor SMBSession {
             }
             _ = transitionTransferRequest(
                 transferIdentifier,
-                .preparationRetirementAcknowledged(requestIdentity, at: sessionTime.now())
+                .preparationRetirementAcknowledged(requestIdentity)
             )
         }
         for refund in transferPreparationRefunds {
@@ -5919,7 +5917,7 @@ actor SMBSession {
                     await hook(requestIdentity)
                 }
                 await settleAbandonedCreditPreparation(for: requestIdentity)
-                if let refusal = wireRequests[requestIdentity]?.transferOwner?.admissionRefusal {
+                if let refusal = wireRequests[requestIdentity]?.admissionRefusal {
                     throw refusal.callerError
                 }
                 throw SMBError.treeUnavailable(treeId: treeId, operation: operation)
@@ -5927,7 +5925,7 @@ actor SMBSession {
             await settleAbandonedCreditPreparation(for: requestIdentity)
             throw error
         }
-        if let refusal = wireRequests[requestIdentity]?.transferOwner?.admissionRefusal {
+        if let refusal = wireRequests[requestIdentity]?.admissionRefusal {
             if reservation.charge > 0 { await refundCredit(charge: reservation.charge) }
             await settleAbandonedCreditPreparation(for: requestIdentity)
             throw refusal.callerError
@@ -6254,12 +6252,8 @@ extension SMBSession {
                 longPoll: false,
                 requestTimeoutPolicy: .eligible,
                 responseProtectionPolicy: security.responseProtectionPolicy,
-                operationDeadline: transfer.operationDeadline
-            )
-            record.transferOwner = SMBTransferRequestOwner(
-                handle: requestHandle,
-                window: window,
-                supplierOwned: supplierOwned
+                operationDeadline: transfer.operationDeadline,
+                transferOwner: SMBTransferRequestOwner(handle: requestHandle, window: window, supplierOwned: supplierOwned)
             )
             window.registerEpochOwner()
             wireRequests.insert(record)
@@ -6324,10 +6318,7 @@ extension SMBSession {
                 record.transferOwner?.supplierOwned = false
                 if record.transferOwner?.retirementReceipt != nil {
                     record.transferOwner?.slotReleased = true
-                    if record.transferOwner?.retirementRefundsPending == 0 {
-                        record.transferOwner?.retirementRefundAcknowledged = true
-                        record.creditRefundPending = false
-                    }
+                    if record.transferOwner?.retirementRefundsPending == 0 { record.creditRefundPending = false }
                 } else {
                     closeNoTicketTransferRequest(record, refunded: (record.transferOwner?.reservedCharge ?? 0) > 0)
                 }
@@ -6360,9 +6351,7 @@ extension SMBSession {
         case .selectedPrecommit(let ticket):
             guard let record = transferRecord(for: ticket),
                   window.setExternalOwner(true, for: ticket) else { return .none }
-            record.queuedRequestOwned = false
             record.transferOwner?.selectedPrecommitOwned = true
-            record.transferOwner?.packetOwned = true
             reportTransferRequestOwnershipForTesting(record)
             return .none
 
@@ -6370,13 +6359,11 @@ extension SMBSession {
             guard let record = transferRecord(for: ticket) else { return .none }
             if record.caller == .pending { record.caller = caller }
             if case .notStarted = record.send { record.send = .neverSubmitted }
-            record.queuedRequestOwned = false
             return .none
 
         case .selectedPrecommitReturned(let ticket, let time):
             guard let record = transferRecord(for: ticket) else { return .none }
             record.transferOwner?.selectedPrecommitOwned = false
-            record.transferOwner?.packetOwned = false
             _ = window.setExternalOwner(false, for: ticket)
             finishUnsentRetirementSlotIfReady(record, ticket: ticket, window: window, at: time)
             closeTransferRetirementReceiptIfReady(record)
@@ -6387,7 +6374,6 @@ extension SMBSession {
         case .wireCommitted(let ticket, let messageId, let charge):
             guard let record = transferRecord(for: ticket) else { return .none }
             record.transferOwner?.selectedPrecommitOwned = false
-            record.transferOwner?.packetOwned = false
             _ = window.setExternalOwner(false, for: ticket)
             record.commit(messageId: messageId, charge: charge)
             return .none
@@ -6421,9 +6407,7 @@ extension SMBSession {
             guard let record = transferRecord(for: ticket) else { return .none }
             if let pendingRefunds = record.transferOwner?.retirementRefundsPending, pendingRefunds > 0 {
                 record.transferOwner?.retirementRefundsPending = pendingRefunds - 1
-                let refundsComplete = pendingRefunds == 1
-                record.transferOwner?.retirementRefundAcknowledged = refundsComplete
-                if refundsComplete {
+                if pendingRefunds == 1 {
                     record.credit = .refunded
                     record.creditRefundPending = false
                 }
@@ -6438,12 +6422,11 @@ extension SMBSession {
             signalTransferWindowOwnerChange(transferIdentifier)
             return .none
 
-        case .preparationRetirementAcknowledged(let identity, _):
+        case .preparationRetirementAcknowledged(let identity):
             guard let record = wireRequests[identity],
                   let pendingRefunds = record.transferOwner?.retirementRefundsPending,
                   pendingRefunds > 0 else { return .none }
             record.transferOwner?.retirementRefundsPending = pendingRefunds - 1
-            record.transferOwner?.retirementRefundAcknowledged = pendingRefunds == 1
             if pendingRefunds == 1 { record.creditRefundPending = false }
             closeTransferRetirementReceiptIfReady(record)
             reportTransferRequestOwnershipForTesting(record)
@@ -6468,7 +6451,6 @@ extension SMBSession {
                 return retireUnsentTransferRequestInTransition(ticket, window: window, at: time)
             }
             record.admissionRefusal = refusal
-            owner.admissionRefusal = refusal
             let reason = SMBTransferStopReason.offsetFailure(offset: ticket.offset, error: refusal.callerError)
             owner.window.stop(
                 for: reason,
@@ -6483,7 +6465,6 @@ extension SMBSession {
                   let owner = record.transferOwner,
                   refusal.scope.matches(treeIdentity: record.treeIdentity, fileId: record.fileId) else { return .none }
             record.admissionRefusal = refusal
-            owner.admissionRefusal = refusal
             let reason = SMBTransferStopReason.offsetFailure(
                 offset: owner.window.requestFrontier,
                 error: refusal.callerError
@@ -6494,19 +6475,14 @@ extension SMBSession {
                 cleanupTimeout: cleanupTimeout,
                 operationDeadline: record.operationDeadline
             )
-            record.caller = .noWireWork
-            record.send = .neverSubmitted
-            record.wire = .notApplicable
+            record.endWithoutWireWork()
             record.transferOwner?.deliveryState = .notApplicable
             if owner.reservationPending, record.transferOwner?.retirementReceipt == nil {
                 let receipt = SMBRetirementReceipt(
                     identity: identity,
                     completion: SMBRetirementReceiptCompletion()
                 )
-                record.transferOwner?.retirementReceipt = receipt
                 owner.handle.receiptSlot = receipt
-                record.transferOwner?.retirementQueueRemovalAcknowledged = true
-                record.transferOwner?.retirementRefundAcknowledged = false
                 record.transferOwner?.retirementRefundsPending = 1
                 record.creditRefundPending = true
             }
@@ -6593,7 +6569,6 @@ extension SMBSession {
                   let record = transferRecord(for: retirement.ticket) else {
                 return .retirement(nil)
             }
-            record.transferOwner?.deliveryOwned = true
             record.transferOwner?.deliveryState = .active
             _ = window.setExternalOwner(true, for: retirement.ticket)
             reportTransferRequestOwnershipForTesting(record)
@@ -6609,7 +6584,6 @@ extension SMBSession {
                     && window.releaseRetiredSlot(ticket)
             }
             guard finished else { return .bool(false) }
-            record.transferOwner?.deliveryOwned = false
             record.transferOwner?.deliveryState = window.terminallyClosed ? .discarded : outcome
             record.transferOwner?.slotReleased = window.isSlotVacant(ticket.slotIndex)
             if !window.terminallyClosed {
@@ -6635,7 +6609,6 @@ extension SMBSession {
             guard discarded, let record = transferRecord(for: ticket) else { return .bool(false) }
             _ = window.releaseRetiredSlot(ticket)
             record.transferOwner?.deliveryState = .discarded
-            record.transferOwner?.deliveryOwned = false
             record.transferOwner?.slotReleased = true
             reportTransferRequestOwnershipForTesting(record)
             reclaimActivePostAuthRequestRecordIfEligible(ticket.requestIdentity)
@@ -6657,10 +6630,7 @@ extension SMBSession {
                 guard let owner = record.transferOwner else { continue }
                 owner.reservationPending = false
                 owner.selectedPrecommitOwned = false
-                owner.packetOwned = false
                 owner.retirementRefundsPending = 0
-                owner.retirementRefundAcknowledged = true
-                owner.retirementTimerAcknowledged = true
                 if owner.ticket == nil {
                     owner.deliveryState = owner.hasExternalOwner ? owner.deliveryState : .notApplicable
                 } else if !owner.hasExternalOwner, owner.deliveryState == .pending {
@@ -6702,9 +6672,7 @@ extension SMBSession {
         owner.supplierOwned = false
         owner.reservationPending = false
         if !terminallyClosed {
-            record.caller = .noWireWork
-            record.send = .neverSubmitted
-            record.wire = .notApplicable
+            record.endWithoutWireWork()
             if owner.reservedCharge == 0 {
                 record.credit = .notApplicable
             } else if refunded {
@@ -6756,24 +6724,17 @@ extension SMBSession {
             identity: ticket.requestIdentity,
             completion: SMBRetirementReceiptCompletion()
         )
-        record.transferOwner?.retirementReceipt = receipt
         ticket.requestHandle.receiptSlot = receipt
         if let queuedIndex = queuedPostAuthRequests.firstIndex(where: { $0.record === record }) {
             _ = queuedPostAuthRequests.remove(at: queuedIndex)
         }
-        record.queuedRequestOwned = false
         record.transferOwner?.deliveryState = .notApplicable
-        record.transferOwner?.retirementQueueRemovalAcknowledged = true
-        record.transferOwner?.retirementRefundAcknowledged = false
-        record.caller = .noWireWork
-        record.send = .neverSubmitted
-        record.wire = .notApplicable
+        record.endWithoutWireWork()
         record.transferOwner?.supplierOwned = false
         let lateGrant = record.creditCancellationToken?.cancel() ?? 0
         let reservedCharge = record.transferOwner?.reservedCharge ?? 0
         let refunds = [reservedCharge, lateGrant].filter { $0 > 0 }
         record.transferOwner?.retirementRefundsPending = refunds.count
-        record.transferOwner?.retirementRefundAcknowledged = refunds.isEmpty
         let shouldStartPump = !refunds.isEmpty
         reportTransferRequestOwnershipForTesting(record)
         if shouldStartPump {
@@ -6814,7 +6775,6 @@ extension SMBSession {
             send: record.send,
             wire: record.wire,
             credit: record.credit,
-            packetOwned: owner.packetOwned,
             selectedPrecommitOwned: owner.selectedPrecommitOwned,
             slotReleased: owner.slotReleased,
             slotVacant: owner.window.isSlotVacant(key.slotIndex),
@@ -6958,7 +6918,7 @@ extension SMBSession {
         } else {
             _ = transitionTransferRequest(
                 work.transferIdentifier,
-                .preparationRetirementAcknowledged(work.requestIdentity, at: sessionTime.now())
+                .preparationRetirementAcknowledged(work.requestIdentity)
             )
         }
         await completeReadyOperationBarriers()
@@ -8177,7 +8137,7 @@ extension SMBSession {
                 .reservationSettled(slotIndex: slotIndex, charge: 0, cancellationToken: nil)
             )
             _ = transitionTransferRequest(transfer.identifier, .revokePreparing(slotIndex: slotIndex, at: failureTime))
-            if let refusal = wireRequests[requestIdentity]?.transferOwner?.admissionRefusal {
+            if let refusal = wireRequests[requestIdentity]?.admissionRefusal {
                 stopTransfer(transfer, for: .offsetFailure(offset: offset, error: refusal.callerError), at: failureTime)
             } else if Task.isCancelled {
                 stopTransferForOwnerCancellation(transfer, at: failureTime)
@@ -8243,7 +8203,7 @@ extension SMBSession {
             )
             return true
         } catch {
-            if let refusal = wireRequests[record.identity]?.transferOwner?.admissionRefusal {
+            if let refusal = wireRequests[record.identity]?.admissionRefusal {
                 refuseTransferRequestForAdmission(ticket, refusal: refusal)
             } else if isTreeUnavailable(error) {
                 refuseTransferRequestForTree(ticket, error: error)

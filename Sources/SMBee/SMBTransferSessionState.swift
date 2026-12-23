@@ -53,22 +53,14 @@ enum SMBTransferRecordReclamation {
 enum SMBTransferRetiringSlotRelease {
     static func isReady(
         hasReceipt: Bool,
-        queueRemovalAcknowledged: Bool,
-        refundAcknowledged: Bool,
         refundsPending: Int,
-        timerAcknowledged: Bool,
         reservationPending: Bool,
-        hasExternalOwner: Bool,
-        packetOwned: Bool
+        hasExternalOwner: Bool
     ) -> Bool {
         hasReceipt
-            && queueRemovalAcknowledged
-            && refundAcknowledged
             && refundsPending == 0
-            && timerAcknowledged
             && !reservationPending
             && !hasExternalOwner
-            && !packetOwned
     }
 }
 
@@ -82,7 +74,6 @@ struct SMBTransferRequestOwnershipSnapshot: Equatable, Sendable {
     let send: SMBRequestSendState
     let wire: SMBRequestWireState
     let credit: SMBRequestCreditState
-    let packetOwned: Bool
     let selectedPrecommitOwned: Bool
     let slotReleased: Bool
     let slotVacant: Bool
@@ -107,25 +98,22 @@ final class SMBTransferRequestOwner {
     var ticket: SMBTransferTicket?
     var supplierOwned: Bool
     var decodeOwned = false
-    var deliveryOwned = false
     var selectedPrecommitOwned = false
-    var packetOwned = false
     var reservationPending = false
     var slotReleased = false
     var deliveryState: SMBTransferDeliveryState = .pending
     var reservedCharge: UInt16 = 0
-    var retirementReceipt: SMBRetirementReceipt?
-    var retirementQueueRemovalAcknowledged = false
-    var retirementRefundAcknowledged = false
     var retirementRefundsPending = 0
-    var retirementTimerAcknowledged = true
-    var admissionRefusal: SMBTransferAdmissionRefusal?
 
     init(handle: SMBTransferRequestHandle, window: SMBTransferWindow, supplierOwned: Bool) {
         self.handle = handle
         self.window = window
         self.supplierOwned = supplierOwned
     }
+
+    var retirementReceipt: SMBRetirementReceipt? { handle.receiptSlot }
+
+    var deliveryOwned: Bool { deliveryState == .active }
 
     var hasExternalOwner: Bool {
         supplierOwned || decodeOwned || deliveryOwned || selectedPrecommitOwned
@@ -157,13 +145,9 @@ final class SMBTransferRequestOwner {
     var canReleaseRetiringSlot: Bool {
         SMBTransferRetiringSlotRelease.isReady(
             hasReceipt: retirementReceipt != nil,
-            queueRemovalAcknowledged: retirementQueueRemovalAcknowledged,
-            refundAcknowledged: retirementRefundAcknowledged,
             refundsPending: retirementRefundsPending,
-            timerAcknowledged: retirementTimerAcknowledged,
             reservationPending: reservationPending,
-            hasExternalOwner: hasExternalOwner,
-            packetOwned: packetOwned
+            hasExternalOwner: hasExternalOwner
         )
     }
 }
@@ -193,7 +177,7 @@ enum SMBTransferRequestTransition {
     case finalCreditGrantAcknowledged(SMBTransferTicket)
     case callerTerminal(SMBTransferTicket, state: SMBRequestCallerState, wire: SMBRequestWireState?)
     case retirementRefundAcknowledged(SMBTransferTicket, at: ContinuousClock.Instant)
-    case preparationRetirementAcknowledged(SMBRequestIdentity, at: ContinuousClock.Instant)
+    case preparationRetirementAcknowledged(SMBRequestIdentity)
     case admissionRefusal(SMBTransferTicket, SMBTransferAdmissionRefusal, at: ContinuousClock.Instant)
     case admissionRefusalPreparation(SMBRequestIdentity, SMBTransferAdmissionRefusal, at: ContinuousClock.Instant)
     case revokePreparing(slotIndex: Int, at: ContinuousClock.Instant?)

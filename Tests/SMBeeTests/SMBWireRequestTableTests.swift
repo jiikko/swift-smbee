@@ -206,8 +206,8 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
     }
 
     /// A request that got its answer from a server, or one that never left the queue.
-    private func makeSettledRequest(sent: Bool) -> SMBWireRequest {
-        let request = makeRequest(1)
+    private func makeSettledRequest(sent: Bool, transferOwner: SMBTransferRequestOwner? = nil) -> SMBWireRequest {
+        let request = makeRequest(1, transferOwner: transferOwner)
         if sent {
             request.commit(messageId: 40, charge: 1)
             request.finishSend()
@@ -337,12 +337,11 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
 
     func testTheRequestOfATransferStaysUntilTheTransferHasLetItGo() {
         let window = SMBTransferWindow(transferIdentifier: 9, direction: .read)
-        let request = makeSettledRequest(sent: true)
         let handle = SMBTransferRequestHandle(key: SMBTransferRequestKey(
-            requestIdentity: request.identity, transferIdentifier: 9, epoch: 0, slotIndex: 0, slotSequence: 1
+            requestIdentity: makeRequest(1).identity, transferIdentifier: 9, epoch: 0, slotIndex: 0, slotSequence: 1
         ))
         let owner = SMBTransferRequestOwner(handle: handle, window: window, supplierOwned: false)
-        request.transferOwner = owner
+        let request = makeSettledRequest(sent: true, transferOwner: owner)
         XCTAssertFalse(request.isReclaimable, "its slot is not released and its data is not delivered")
         owner.slotReleased = true
         XCTAssertFalse(request.isReclaimable)
@@ -354,7 +353,7 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
         request.outstandingCreditGrantAcknowledgements = 0
 
         let completion = SMBRetirementReceiptCompletion()
-        owner.retirementReceipt = SMBRetirementReceipt(identity: request.identity, completion: completion)
+        owner.handle.receiptSlot = SMBRetirementReceipt(identity: request.identity, completion: completion)
         XCTAssertFalse(request.isReclaimable || request.isWireWorkComplete)
         completion.complete()
         XCTAssertTrue(request.isReclaimable && request.isWireWorkComplete)
@@ -390,7 +389,7 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
         var table = SMBWireRequestTable()
     }
 
-    private func makeRequest(_ sequence: UInt64) -> SMBWireRequest {
+    private func makeRequest(_ sequence: UInt64, transferOwner: SMBTransferRequestOwner? = nil) -> SMBWireRequest {
         SMBWireRequest(
             identity: SMBRequestIdentity(sessionInstance: session, generation: 1, requestSequence: sequence),
             command: SMB2Commands.echo,
@@ -407,7 +406,8 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
             longPoll: false,
             requestTimeoutPolicy: .eligible,
             responseProtectionPolicy: .sessionDefault,
-            operationDeadline: nil
+            operationDeadline: nil,
+            transferOwner: transferOwner
         )
     }
 }

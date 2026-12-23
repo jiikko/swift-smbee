@@ -7,7 +7,6 @@
 # SMBEE_SWIFTLINT_CONFIG で読む設定のファイルを替えられる (検査の確かめ用)。
 # 一覧が空なら rc=1 (組が無いと analyze が 1 本も走らないまま緑になる)。
 set -euo pipefail
-cd "$(dirname "$0")/../.."
 mode="list"
 case "${1:-}" in
   -h|--help) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -23,6 +22,8 @@ case "${1:-}" in
     ;;
   *) echo "analyzer-rules: unknown argument: $1 (see --help)" >&2; exit 2 ;;
 esac
+# --help reads "$0" first, and the path may be relative to the caller's directory.
+cd "$(dirname "$0")/../.."
 rules=$(awk '
   /^analyzer_rules:/ { inside = 1; next }
   inside && /^  - / { sub(/^  - /, ""); sub(/[[:space:]]*(#.*)?$/, ""); print; next }

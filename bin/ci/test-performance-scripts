@@ -2270,15 +2270,105 @@ EOF
   expect_contains "${output}" '| inside ±2.97% (1 runs) |'
 }
 
+# linux_test_repo <repo>: bin/linux-test, with stubs of what it starts on the host.
+linux_test_repo() {
+  mkdir -p "$1/bin/ci"
+  cp "${REPO_ROOT}/bin/linux-test" "$1/bin/"
+  cat >"$1/bin/ci/swiftpm-resolve-then" <<'EOF'
+#!/usr/bin/env bash
+exit "${FAKE_RESOLVE_RC:-0}"
+EOF
+  printf '#!/usr/bin/env bash\necho swift:test\n' >"$1/bin/ci/swift-image"
+  chmod +x "$1/bin/ci/"*
+}
+
+test_linux_test_modes() {
+  local scenario_dir
+  scenario_dir="$(new_scenario_dir)"
+  local repo="${scenario_dir}/repo" output="${scenario_dir}/output" stubs="${scenario_dir}/stubs"
+  linux_test_repo "${repo}"
+  mkdir -p "${repo}/bin/e2e" "${repo}/test/e2e/smb" "${stubs}"
+  : >"${repo}/test/e2e/smb/one-profile.conf"
+  cat >"${repo}/bin/e2e/container-samba.sh" <<'EOF'
+#!/usr/bin/env bash
+printf 'samba client=%s profile=%s config=%s\n' "${SMBEE_E2E_CLIENT}" "${SMBEE_E2E_PROFILE}" "${SAMBA_CONFIG}"
+exit "${FAKE_E2E_RC:-0}"
+EOF
+  cat >"${repo}/bin/e2e/smoke-all" <<'EOF'
+#!/usr/bin/env bash
+printf 'smoke client=%s\n' "${SMBEE_E2E_CLIENT}"
+exit "${FAKE_E2E_RC:-0}"
+EOF
+  # Runs the command that follows the image, as the container does.
+  cat >"${stubs}/container" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = run ] || exit 0
+variables=()
+while [ "$#" -gt 0 ] && [ "$1" != swift:test ]; do
+  [ "$1" != -e ] || variables+=("$2")
+  shift
+done
+[ "$#" -gt 1 ] || { echo 'container run without the image or a command' >&2; exit 125; }
+env ${variables[@]+"${variables[@]}"} "${@:2}"
+EOF
+  cat >"${stubs}/swift" <<'EOF'
+#!/usr/bin/env bash
+printf 'swift'
+printf ' [%s]' "$@"
+echo
+case "$1" in
+  build) exit "${FAKE_BUILD_RC:-0}" ;;
+  test) exit "${FAKE_TEST_RC:-0}" ;;
+esac
+EOF
+  chmod +x "${repo}/bin/e2e/"* "${stubs}/"*
+  # linux_test <expected rc> <args...>: by a relative path, because the script changes the directory first.
+  linux_test() {
+    local expected="$1" status=0
+    shift
+    (cd "${repo}/bin/ci" && PATH="${stubs}:${PATH}" ../linux-test "$@" >"${output}" 2>&1) || status=$?
+    if [ "${status}" -ne "${expected}" ]; then
+      printf 'bin/linux-test %s gave rc=%s, not %s:\n' "$*" "${status}" "${expected}" >&2
+      cat "${output}" >&2
+      return 1
+    fi
+  }
+
+  linux_test 0 e2e one-profile
+  expect_contains "${output}" 'rc=0' \
+    'samba client=linux-container profile=one-profile config=test/e2e/smb/one-profile.conf'
+  linux_test 0 smoke
+  expect_contains "${output}" 'rc=0' 'smoke client=linux-container'
+  (export FAKE_E2E_RC=3; linux_test 3 e2e one-profile; linux_test 3 smoke)
+  linux_test 2 e2e no-profile
+  expect_contains "${output}" 'No Samba config test/e2e/smb/no-profile.conf'
+
+  linux_test 0 unit --filter 'one test'
+  expect_contains "${output}" 'rc=0' 'swift [build] [--scratch-path] [/root/lb] [--build-tests]' \
+    'swift [test] [--scratch-path] [/root/lb] [--skip-build] [--filter] [one test]'
+  (export FAKE_TEST_RC=3; linux_test 3 unit)
+  (export FAKE_BUILD_RC=3; linux_test 3 unit)
+  if grep '^swift \[test\]' "${output}"; then
+    echo 'ran the tests after a build that failed' >&2
+    return 1
+  fi
+  (export FAKE_RESOLVE_RC=3; linux_test 3 unit)
+  if grep '^swift' "${output}"; then
+    echo 'started the container after a resolve that failed' >&2
+    return 1
+  fi
+
+  linux_test 0 --help
+  expect_contains "${output}" 'usage: bin/linux-test unit'
+}
+
 # The container sees the repo at /workspace. This one reads the two trees that it is given from the repo root.
 test_linux_test_instructions() {
   local scenario_dir
   scenario_dir="$(new_scenario_dir)"
   local repo="${scenario_dir}/repo" output="${scenario_dir}/output" stubs="${scenario_dir}/stubs"
-  mkdir -p "${repo}/bin/ci" "${stubs}"
-  cp "${REPO_ROOT}/bin/linux-test" "${repo}/bin/"
-  printf '#!/usr/bin/env bash\n' >"${repo}/bin/ci/swiftpm-resolve-then"
-  printf '#!/usr/bin/env bash\necho swift:test\n' >"${repo}/bin/ci/swift-image"
+  linux_test_repo "${repo}"
+  mkdir -p "${stubs}"
   # Every run starts in the same second.
   printf '#!/usr/bin/env bash\necho 20260101-000000\n' >"${stubs}/date"
   cat >"${stubs}/container" <<'EOF'
@@ -2288,7 +2378,7 @@ printf 'container %s\n' "$*"
 printf 'counts the %s tree against the %s tree\n' "$(cat "${*: -3:1}/Package.swift")" "$(cat "${*: -2:1}/Package.swift")"
 exit "${FAKE_CONTAINER_RC:-0}"
 EOF
-  chmod +x "${repo}/bin/ci/"* "${stubs}/container"
+  chmod +x "${stubs}/container"
   git init -q "${repo}"
   test_git() {
     git -C "${repo}" -c user.name=test -c user.email=test@example.test "$@"
@@ -2354,14 +2444,8 @@ EOF
   expect_contains "${output}" 'No commit no-such-commit'
 
   # By a relative path: the script changes the directory before it starts itself again.
-  local arguments
-  for arguments in 'instructions HEAD' unit; do
-    # shellcheck disable=SC2086  # the arguments of one mode.
-    (cd "${repo}/bin/ci" && PATH="${stubs}:${PATH}" ../linux-test ${arguments} >"${output}" 2>&1)
-    expect_contains "${output}" 'container run ' 'rc=0'
-  done
-  (cd "${repo}/bin/ci" && ../linux-test --help >"${output}")
-  expect_contains "${output}" 'usage: bin/linux-test unit'
+  (cd "${repo}/bin/ci" && PATH="${stubs}:${PATH}" ../linux-test instructions HEAD >"${output}" 2>&1)
+  expect_contains "${output}" 'container run ' 'rc=0'
 }
 
 test_compare_stream_instructions() {
@@ -2910,6 +2994,7 @@ run_scenario test_same_code_column
 run_scenario test_gate_with_enough_pairs
 run_scenario test_record_same_code_performance
 run_scenario test_compare_stream_instructions
+run_scenario test_linux_test_modes
 run_scenario test_linux_test_instructions
 run_scenario test_parser_rejects_malformed
 run_scenario test_summary_edge_cases
@@ -2925,7 +3010,7 @@ run_scenario test_resource_performance_container_prewarm_branch
 run_scenario test_prewarm_has_no_array_expansions
 run_scenario test_cpu_model
 
-expected_scenario_count=36
+expected_scenario_count=37
 printf 'ran %s scenarios\n' "${scenario_count}"
 if [ "${scenario_count}" -ne "${expected_scenario_count}" ]; then
   printf 'expected %s scenarios, ran %s\n' \

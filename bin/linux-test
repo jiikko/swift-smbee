@@ -38,6 +38,7 @@
 unset CDPATH
 set -euo pipefail
 
+# A symlink to this script in another directory is not supported: BASH_SOURCE names the link, and so the wrong repo root.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 # Not $0, which may be relative to the directory that the next line leaves.

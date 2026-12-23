@@ -193,7 +193,6 @@ final class SMBCancellationCorrelationTests: SMBeeTestCase, SMBeeTestHelpers {
         let sendClock = ManualSMBSleeper()
         try await awaitWithTimeout("encrypted X send is held") {
             try await transport.waitForBlockedSendCount(
-                // The attempt counter is signalled before the blocked bytes are stored.
                 atLeast: 1,
                 timeout: .seconds(1),
                 sleeper: { try await sendClock.sleep(for: $0) }

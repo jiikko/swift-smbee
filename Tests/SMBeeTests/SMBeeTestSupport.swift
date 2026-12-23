@@ -281,16 +281,16 @@ final class BlockingSendTransport: SMBTransport, @unchecked Sendable {
 
     func send(_ bytes: [UInt8]) async throws {
         let shouldBlock = lock.withLock { () -> Bool in
-            sendStarted = true
-            if firstSend {
-                firstSend = false
-                return true
-            }
-            return false
+            defer { firstSend = false }
+            return firstSend
         }
         if shouldBlock {
             try await withCheckedThrowingContinuation { continuation in
-                lock.withLock { sendContinuation = continuation }
+                lock.withLock {
+                    sendContinuation = continuation
+                    // A test that saw the start may release the send at once.
+                    sendStarted = true
+                }
             }
             if Task.isCancelled {
                 lock.withLock { sendCancellationObserved = true }
@@ -1182,23 +1182,25 @@ final class ControlledReceiveTransport: SMBTransport, @unchecked Sendable {
         let sendID = UUID()
         let shouldBlock = try lock.withLock { () throws -> Bool in
             guard !isClosed else { throw SMBTransportError.connectionClosed }
-            sendAttemptCountStorage += 1
-            if blockNextSendCount > 0 {
-                blockNextSendCount -= 1
-                return true
+            guard blockNextSendCount > 0 else {
+                sendAttemptCountStorage += 1
+                return false
             }
-            return false
+            blockNextSendCount -= 1
+            return true
         }
-        signalSatisfiedSendAttemptWaiters()
         if shouldBlock {
             try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { continuation in
                     let failure: Error? = lock.withLock {
+                        // A test that saw the attempt may release the send at once, so both are recorded together.
+                        sendAttemptCountStorage += 1
                         if Task.isCancelled { return CancellationError() }
                         if isClosed { return SMBTransportError.connectionClosed }
                         blockedSends.append(PendingSend(id: sendID, bytes: bytes, continuation: continuation))
                         return nil
                     }
+                    signalSatisfiedSendAttemptWaiters()
                     if let failure {
                         continuation.resume(throwing: failure)
                     } else {
@@ -1209,6 +1211,8 @@ final class ControlledReceiveTransport: SMBTransport, @unchecked Sendable {
                 self.cancelBlockedSend(id: sendID)
             }
             try Task.checkCancellation()
+        } else {
+            signalSatisfiedSendAttemptWaiters()
         }
         try lock.withLock {
             guard !isClosed else { throw SMBTransportError.connectionClosed }
@@ -1255,7 +1259,7 @@ final class ControlledReceiveTransport: SMBTransport, @unchecked Sendable {
         )
     }
 
-    /// Unlike the attempt counter, this event fires only after `blockedSends` owns the send continuation.
+    /// Counts the sends that are held now; the attempt counter also counts the ones that went through or failed.
     func waitForBlockedSendCount(
         atLeast target: Int,
         timeout: Duration,

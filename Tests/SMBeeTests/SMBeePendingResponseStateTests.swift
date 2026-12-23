@@ -113,7 +113,6 @@ private final class M2BlockingSendTransport: SMBTransport, @unchecked Sendable {
     func send(_ bytes: [UInt8]) async throws {
         try Task.checkCancellation()
         let shouldBlock = lock.withLock { () -> Bool in
-            sendStartedStorage = true
             let isFirstSend = firstSend
             firstSend = false
             return isFirstSend
@@ -123,6 +122,8 @@ private final class M2BlockingSendTransport: SMBTransport, @unchecked Sendable {
             try await withCheckedThrowingContinuation { continuation in
                 lock.withLock {
                     blockedSendContinuation = continuation
+                    // A test that saw the start may release the send at once.
+                    sendStartedStorage = true
                 }
             }
             if Task.isCancelled {

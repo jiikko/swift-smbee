@@ -1266,8 +1266,6 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         let second = Task { try await session.echo() }
         try await awaitWithTimeout("second ECHO send blocks") {
             try await transport.waitForBlockedSendCount(
-                // The attempt counter is signalled before the blocked bytes are stored; wait for the
-                // blocked send itself so firstBlockedSendBytes is set.
                 atLeast: 1,
                 timeout: .seconds(1),
                 sleeper: { try await clock.sleep(for: $0) }
@@ -1339,8 +1337,6 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         defer { blockedEcho.cancel() }
         try await awaitWithTimeout("second ECHO is blocked before send completion") {
             try await transport.waitForBlockedSendCount(
-                // The attempt counter is signalled before the blocked bytes are stored; wait for the
-                // blocked send itself so firstBlockedSendBytes is set.
                 atLeast: 1,
                 timeout: .seconds(1),
                 sleeper: { try await clock.sleep(for: $0) }

@@ -38,6 +38,8 @@ throw する待ちは `CancellationError` を投げ、throw しない待ちは�
 手本はこのテストが呼ぶ待ち。lock の外の `Task.checkCancellation()` だけでは、検査と登録の間に届いた取り消しを取りこぼす。
 `SMBActivationEvent.wait` はこの形にしていない。取り消し済みの task から呼ぶと取り消しでは戻らず `signal()` を待つ。credit grant のフックの中でその挙動に頼るテストがある（変えると 18 件が落ちた）。
 新しい待ちの手本にしない。取り消しを無視して止めておくゲートが要るなら `SMBActivationUncancelledGate` を使う。
+送信などを止めておき、テストが `releaseBlockedSend()` のような関数で放す部品では、「止まった」という合図を、放すものを登録するのと同じ lock の中で出す。
+先に合図すると、放す関数が登録より先に呼ばれて何も放さず、送信が止まったままになる（issue 013）。
 
 テストのクラスは `SMBeeTestCase` を継承する（lint `no_direct_xctestcase_subclass`）。上限は単体 120 秒、Samba を使うクラスは 600 秒。
 1 本のテストが上限を超えたら、`invokeTest()` の見張りが process を終わらせる。

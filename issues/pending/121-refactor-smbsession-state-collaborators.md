@@ -224,6 +224,7 @@ file の遷移だけが `.treeDisconnected` と `.terminal` を先に扱う・`c
 - 288 から継続 (2026-12-18): 候補 3 と transfer の engine に、288 の監査 (設計系) の 2 件を含める。同じ trigger で行い、先回りしない
   - タイマーの状態の持ち主が 2〜3 ある。wire drain の deadline・task・identity は record と `SMBPendingResponse` の両方に、cleanup のタイマーの task・identity は record・pending・tree の intent の 3 か所にあり、組で書かれている (片方だけを更新すると cancel が古いタイマーを見る)。候補 3 で持ち主を 1 つにする
   - read と write の transfer engine は、名前の X を Read / Write に変えると同じになる関数が 19 組ある (`extension SMBSession` の転送の部分を `func` の名前で数えた。名前の違う写しは数えていない)。写しの間の差は 3 つで、どれも差を分ける理由は commit にも本文にも無い: drain タイマーを write は同じか早い deadline なら張り直さない (read は毎回張り直す。274 は製品のタイマーを変えないと決めている) / `discardCompleted…Slots` は read だけが変化を signal する / `failTransferRequest` は read を関数に任せ write は inline。共通の状態と手順を 1 つにする
+    - 2026-12-23: この写しを 1 つにする作業だけは、機能を足すのを待たずに進める。[0326](../0326-refactor-extract-domains-from-large-types.md) の候補 7 で行う。候補 3・4 を待つ条件は変えない
   - 送信と cleanup の経路のほかの写し (FileId の拒否の規則・cleanup のタイマーの選び方・caller state の分類・wire drain の終端のブロック・ledger と lifecycle の組の遷移・request identity を作る手順・関数の中の局所の写し・cleanup の hard grace の固定、の 8 種) は 293 に書いた。候補 3 と一緒に寄せる
 - 0326 を起票 (2026-12-23): `SMBSession` など大きい型から出せる候補を並べた。候補 3 を待たずに出せるのは、接続の確立・tree の受け入れ判定・診断の 3 つで、`SMBSession` の製品のメソッドの 4% ほど。応答の検証・転送の所有権の遷移・送信待ちの列は、ここの候補 3 を待つ。[0326](../0326-refactor-extract-domains-from-large-types.md)
   - 接続の確立は出した (2026-12-23)。上の記録にある `negotiateRequestSnapshot`・`negotiateResponseResult` は `SMBNegotiatedSession` の `offer`・`answer` になった。`SMBSessionSetupOutcome` と `requireEncryptionKeyIfDemanded` は `SMBSessionHandshake.swift` にある

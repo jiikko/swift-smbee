@@ -259,6 +259,19 @@ final class SMBSessionActiveRequestRecord {
     var admissionRefusal: SMBTransferAdmissionRefusal?
     var transferOwner: SMBTransferRequestOwner?
 
+    /// The request has its MessageId, so its bytes may be on the wire.
+    var sendHasStarted: Bool {
+        switch send {
+        case .committed, .fullySent: true
+        case .notStarted, .neverSubmitted, .failed: false
+        }
+    }
+
+    var isFullySent: Bool {
+        if case .fullySent = send { return true }
+        return false
+    }
+
     /// The request still holds a queued item, an unselected control, the original send or a selected cancel, so its record
     /// is not reclaimed and its tree is not released yet.
     var ownsSendWork: Bool {

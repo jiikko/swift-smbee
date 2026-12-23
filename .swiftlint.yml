@@ -242,6 +242,24 @@ custom_rules:
     message: "Open the handle with withOpenedHandle so it is closed when the body returns or throws (issue 170)"
     severity: error
 
+  no_command_transaction_outside_commands:
+    name: "Send a command through its function"
+    # commandTransaction sends any packet, so a CREATE or a CLOSE sent with it passes no_unscoped_smb_create and
+    # no_cancellable_cleanup_close, which look for the names of the functions that send them (issue 0326). Left out are the
+    # file of those functions (SMBSession+Commands.swift) and the one with commandTransaction itself and TREE_CONNECT
+    # (SMBClient.swift); such a CREATE or CLOSE inside the two is not detected, nor one sent through a function there that
+    # only passes a packet on. Detects a call, bare or after `name.`, except a `func` declaration. Does not detect a space
+    # before the parenthesis or a call through a closure value.
+    included: '(^|/)Sources/SMBee/.*\.swift$'
+    excluded: '(^|/)Sources/SMBee/(SMBSession\+Commands|SMBClient)\.swift$'
+    regex: '(?<!func )\bcommandTransaction\('
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - string
+    message: "Give the command a function in SMBSession+Commands.swift and call that, so the rules on CREATE and CLOSE see it (issue 0326)"
+    severity: error
+
   no_direct_replace_item_at:
     name: "Replace local items through smbReplaceItem"
     # FileManager.replaceItemAt is unreliable in swift-corelibs-foundation: on Linux it either throws or returns without

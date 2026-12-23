@@ -1,5 +1,6 @@
 // SMBSession の高レベル操作のうち、private な stored property に触らず、create / ioctl / close などの
-// 下位の操作を組み合わせるだけのもの (issue 119 Phase 2b)。stored property に触る操作は SMBClient.swift に置く。
+// 下位の操作 (SMBSession+Commands.swift) を組み合わせるだけのもの (issue 119 Phase 2b)。
+// private な stored property に触る操作は SMBClient.swift に置く。
 extension SMBSession {
     /// stat / metadata 取得用に handle を開く。まず file を想定して
     /// `directory: false` で CREATE し、対象が directory で

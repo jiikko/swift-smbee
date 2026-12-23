@@ -102,3 +102,12 @@ func unscopedCreateFixtures(_ session: SMBSession, treeId: UInt32) async throws 
 }
 
 func create(treeId: UInt32, path: String, directory: Bool) async throws -> [UInt8] { [] } // clean: no_unscoped_smb_create
+
+func commandTransactionFixtures(_ session: SMBSession) async throws {
+    _ = try await session.commandTransaction("CLOSE") { _, _ in [] } // expect: no_command_transaction_outside_commands
+    _ = try await commandTransaction("CREATE", cleanupFileId: nil) { _, _ in [] } // expect: no_command_transaction_outside_commands
+    _ = "commandTransaction(" // clean: no_command_transaction_outside_commands
+    // session.commandTransaction("CLOSE") is only named in this comment.
+}
+
+func commandTransaction(_ name: String) {} // clean: no_command_transaction_outside_commands

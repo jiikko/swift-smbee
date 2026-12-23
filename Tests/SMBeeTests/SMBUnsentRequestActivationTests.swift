@@ -2094,6 +2094,22 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         }
     }
 
+    /// The source scans of this class read SMBClient.swift, and SMBTransferSessionState.swift for some, though functions of
+    /// SMBSession are in other files too (issue 0326). What the scans count is reached only through these declarations and
+    /// `retirementLedger`, whose own scan checks that it is private.
+    func testSourceShapeWhatTheScansCountIsPrivateToTheFileTheyRead() throws {
+        let lines = try sessionSourceLines().map(\.text)
+        for declaration in [
+            "private func terminateTransportWithoutJoin(",
+            "private let creditWindow: ",
+            "private var activePostAuthRequestRecords: ",
+            "private var readTransfers: ",
+            "private var writeTransfers: "
+        ] {
+            XCTAssertEqual(lines.filter { $0.contains(declaration) }.count, 1, "expected one \(declaration)")
+        }
+    }
+
     func testSourceShapeTreeAdapterAndUnsentReceiptShareTheCanonicalTransition() throws {
         let projectRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

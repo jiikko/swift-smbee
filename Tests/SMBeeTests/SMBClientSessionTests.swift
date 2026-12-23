@@ -824,11 +824,11 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
     /// An upload that fails must not throw while a progress callback is still to run: the caller would see progress after the error
     /// (issue 174). Download already waits for its callbacks on the error path.
     func testClientSessionUploadFailureWaitsForThePendingProgressCallbackBeforeThrowing() async throws {
-        let supplier = AsyncChunkSupplierRecorder(chunks: [[0x41]])
         try await assertUploadWaitsForPendingProgress(
             beforeItEndsWith: .failure,
             inbound: [try smb2WriteResponse(count: 1, messageId: 1, treeId: 0x3344)]
         ) { clientSession, onProgress in
+            let supplier = AsyncChunkSupplierRecorder(chunks: [[0x41]])
             try await clientSession.upload(
                 path: "failed.bin",
                 totalBytes: 2,
@@ -880,8 +880,8 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         try await assertUploadWaitsForPendingProgress(beforeItEndsWith: .success, inbound: inbound) { clientSession, onProgress in
             try await clientSession.upload(path: "done.bin", fileURL: source, onProgress: onProgress)
         }
-        let supplier = AsyncChunkSupplierRecorder(chunks: [[0x41]])
         try await assertUploadWaitsForPendingProgress(beforeItEndsWith: .success, inbound: inbound) { clientSession, onProgress in
+            let supplier = AsyncChunkSupplierRecorder(chunks: [[0x41]])
             try await clientSession.upload(
                 path: "done.bin",
                 totalBytes: 1,
@@ -900,39 +900,42 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
     ) async throws {
         let fileId = hexBytes("00112233445566778899aabbccddeeff")
         let closeMessageId = UInt64(responsesAfterCreate.count + 1)
-        let transport = InMemoryTransport(inbound: try framed(
+        let inbound = try framed(
             [try smb2CreateResponse(fileId: fileId, messageId: 0, treeId: 0x3344)]
                 + responsesAfterCreate
                 + [try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: closeMessageId, treeId: 0x3344)]
-        ))
-        let session = SMBSession(
-            host: "server",
-            port: 445,
-            credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport,
-            initialCredits: 1
         )
-        let clientSession = SMBClientSession(session: session, treeId: 0x3344)
-        let callbackGate = SMBBlockingCallbackGate()
-        let events = UploadProgressEvents()
-
-        let running = Task {
+        @Sendable func runUpload(recordingTo events: UploadProgressEvents, inCallback: @escaping @Sendable () -> Void) async {
+            let session = SMBSession(
+                host: "server",
+                port: 445,
+                credential: SMBCredential(username: "user", password: "pass"),
+                transport: InMemoryTransport(inbound: inbound),
+                initialCredits: 1
+            )
             do {
-                try await upload(clientSession) { _ in
+                try await upload(SMBClientSession(session: session, treeId: 0x3344)) { _ in
                     events.record(.progressEntered)
-                    callbackGate.block()
+                    inCallback()
                 }
                 events.record(.success)
             } catch {
                 events.record(.failure)
             }
         }
+        let callbackGate = SMBBlockingCallbackGate()
+        let events = UploadProgressEvents()
+
+        let running = Task { await runUpload(recordingTo: events) { callbackGate.block() } }
         for _ in 0..<400 where !events.snapshot.contains(.progressEntered) {
             try await Task.sleep(for: .milliseconds(25))
         }
-        // sleep-ok: negative: the upload must not finish while the callback is blocked, so there is no event to wait for.
-        for _ in 0..<20 where !events.snapshot.contains(outcome) {
-            try await Task.sleep(for: .milliseconds(50))
+        // Nothing signals that the blocked upload did not end. The same upload, run from its start to its end meanwhile, gives
+        // one that does not wait more time than it needs to end, however slow the machine is.
+        for _ in 0..<5 {
+            let unblocked = UploadProgressEvents()
+            await runUpload(recordingTo: unblocked) {}
+            XCTAssertEqual(unblocked.snapshot, [.progressEntered, outcome], file: file, line: line)
         }
         events.record(.callbackReleased)
         callbackGate.release()

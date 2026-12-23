@@ -60,7 +60,7 @@
   - `ErrorsAndCancellation.md` の "the timed-out request alone" は、どの要求のことか読み取れなかったので書き直した
   - 残りにも `timedOut` を返すなら、session を閉じる前に、soft の期限を過ぎた後片付けの要求を全部 `softExpiredCleanupOwners` に入れる。変える前に、`connectionClosed` では困る呼び出し側があるかを確かめる
 - 期限と別の原因 (接続・送信・受信の失敗、session の close) で接続が先に終わると、期限を過ぎた要求もその失敗を受け取る。tree を使う処理の終わりを待っている TREE_DISCONNECT だけは、期限の失敗を返す
-- 上の 2 つには例外がある。接続が終わった後、要求の catch より先にその要求の期限のタイマーが届くと、`connectionClosed` でなく `timedOut` になる。この差は 121 の S2 で無くす
+- 上の 2 つには例外がある。接続が終わった後、要求の catch より先にその要求の期限のタイマーが届くと、`connectionClosed` でなく `timedOut` になる。この差は 121 の S2 で無くした (2026-12-24)
 - tree が閉じ始めると、credit か送信の順番を待っている CLOSE は、自分の期限より前でも `timedOut` で失敗する (`prepareTreeCleanupIntent` の `.retireUnsentForDeadline`)
 - 期限切れの情報源 (時計と `softExpiredCleanupOwners`) は 1 つにまとめない。credit を頼んでから送信の列に入るまでの間に期限のタイマーが届いた要求は、`CancellationError` か `treeUnavailable` を受け取ることがある。それを `timedOut` に変える手がかりは、TREE_DISCONNECT では集合だけ (CLOSE には台帳の `.retiredUnknown` もある)
 - `performTreeCleanup` の catch は集合だけを見るので、この経路では `failedAfterSoft` が false になる。台帳と tree の状態の値は true のときと違う。session が終わった後なので、呼び出し側から見える違いは無い

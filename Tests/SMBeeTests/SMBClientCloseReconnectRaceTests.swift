@@ -665,6 +665,8 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             XCTAssertTrue(error is SMBTransportError, "the connection loss is kept: \(error)")
         }
         _ = await disconnect.value
+        let timers = await session.cleanupSoftTimerCountForTesting()
+        XCTAssertEqual(timers, 0)
         await session.setTreeCleanupQuarantineBegunHookForTesting(nil)
     }
 
@@ -996,6 +998,8 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         XCTAssertEqual(closeCommands, 0, "the waiting CLOSE was never committed or sent")
         try transport.completeTreeDisconnect()
         await treeClose.value
+        let timers = await session.cleanupSoftTimerCountForTesting()
+        XCTAssertEqual(timers, 0)
         await session.setTreeCleanupIntentPreparedHookForTesting(nil)
         let closed = await session.isTransportClosedForTesting()
         XCTAssertFalse(closed, "retiring a pre-existing CLOSE is Tree-local")
@@ -2020,6 +2024,84 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         _ = await creditActorBlocker.result
     }
 
+    func testTheDeadlineOfACloseThatItsTreeRefusedDoesNothingWhileTheCreditIsRefunded() async throws {
+        let clock = ManualSMBSleeper()
+        let timers = SMBContinuationSleeperGate()
+        let transport = SMBContinuationWatchTransport()
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: .anonymous,
+            transport: transport,
+            initialCredits: 4,
+            cleanupTimeout: .seconds(5),
+            sessionTime: clock.sessionTime,
+            cleanupTimeoutSleeper: { try await timers.sleep(for: $0) }
+        )
+        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        let treeAId: UInt32 = 0x00a
+        let treeBId: UInt32 = 0x00b
+        let maybeTreeAIdentity = await session.ensureTreeIdentity(treeId: treeAId)
+        let treeAIdentity = try XCTUnwrap(maybeTreeAIdentity)
+        _ = await session.ensureTreeIdentity(treeId: treeBId)
+        let treeA = await SMBClientTreeSession.make(session: session, treeId: treeAId, treeIdentity: treeAIdentity)
+        let senderHeld = SMBContinuationCountBarrier()
+        let releaseSender = SMBAsyncCallbackSuspensionGate()
+        let refundHeld = SMBContinuationCountBarrier()
+        let releaseRefund = SMBAsyncCallbackSuspensionGate()
+        let timerIsCurrent = SMBContinuationBooleanLatch()
+        defer {
+            releaseSender.release()
+            releaseRefund.release()
+            timers.reset()
+        }
+        await session.setSenderPrecommitAdmissionHookForTesting { command in
+            guard command == SMB2Commands.flush else { return }
+            senderHeld.signal()
+            await releaseSender.suspend()
+        }
+        await session.setCleanupCreditRefundInterleavingHookForTesting { point in
+            guard case .refundPending = point else { return }
+            refundHeld.signal()
+            await releaseRefund.suspend()
+        }
+        await session.setCleanupTimeoutDeliveryHooksForTesting(onWake: nil, onCheck: timerIsCurrent.signal)
+
+        let otherTree = Task {
+            try await session.flushThroughSenderLoopForTesting(treeId: treeBId, fileId: [UInt8](repeating: 0xB1, count: 16))
+        }
+        try await smbIssue102AwaitWithTimeout("the other tree's FLUSH holds the sender") { try await senderHeld.waitForCount(1) }
+        let close = Task {
+            try await session.closeCreatedHandle(treeId: treeAId, fileId: [UInt8](repeating: 0xA1, count: 16))
+        }
+        await session.waitForQueuedPostAuthRequestCountForTesting(atLeast: 1)
+        try await smbIssue102AwaitWithTimeout("the CLOSE's timer sleeps") { try await timers.waitForCallCount(1) }
+
+        clock.advance(by: .seconds(2))
+        let treeClose = Task { await treeA.close() }
+        try await smbIssue102AwaitWithTimeout("the CLOSE's credit is about to be refunded") { try await refundHeld.waitForCount(1) }
+        let refused = try await smbIssue102AwaitWithTimeout("the refused CLOSE returns") { await close.result }
+        XCTAssertThrowsError(try refused.get())
+        clock.advance(by: .seconds(3))
+        timers.fireNext()
+        let deadlineApplied = try await smbIssue102AwaitWithTimeout("the CLOSE's deadline passes") { await timerIsCurrent.wait() }
+        XCTAssertFalse(deadlineApplied)
+
+        releaseRefund.release()
+        releaseSender.release()
+        try await smbIssue102AwaitWithTimeout("TREE_DISCONNECT is sent") {
+            try await transport.waitForCommand(SMB2Commands.treeDisconnect)
+        }
+        try transport.completeTreeDisconnect()
+        await treeClose.value
+        let expiredOwners = await session.softExpiredCleanupOwnerCountForTesting()
+        let timersLeft = await session.cleanupSoftTimerCountForTesting()
+        XCTAssertEqual(expiredOwners, 0)
+        XCTAssertEqual(timersLeft, 0)
+        await session.closeTransportAndWait(cause: "close_refused_before_its_deadline_test_complete")
+        _ = await otherTree.result
+    }
+
     func testCleanupSoftRetirementKeepsRecordUntilCreditReservationSettles() async throws {
         let cleanupClock = ManualSMBSleeper()
         let transport = SMBContinuationWatchTransport()
@@ -2869,6 +2951,18 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
     }
 
     func testDetachedTreeCloseAwaitedInsideItsLeaseWaitsForTheSoftDeadlineAndSendsNoDisconnect() async throws {
+        try await assertADetachedTreeCloseInsideItsLeaseEndsAtTheSoftDeadline()
+    }
+
+    func testTheEndOfTheConnectionKeepsTheSoftDeadlineOfATreeCloseThatWaitsForItsLease() async throws {
+        try await assertADetachedTreeCloseInsideItsLeaseEndsAtTheSoftDeadline { session in
+            await session.closeTransportAndWait(cause: "connection_ended_before_the_tree_deadline")
+        }
+    }
+
+    private func assertADetachedTreeCloseInsideItsLeaseEndsAtTheSoftDeadline(
+        whileItWaits: (SMBSession) async throws -> Void = { _ in }
+    ) async throws {
         let cleanupClock = ManualSMBSleeper()
         let transport = SMBContinuationWatchTransport()
         defer {
@@ -2903,6 +2997,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             try await cleanupClock.waitUntilCallCount(atLeast: 1)
         }
         XCTAssertEqual(cleanupClock.requestedDurations.first, .seconds(5))
+        try await whileItWaits(session)
         XCTAssertTrue(cleanupClock.fireNext())
         do {
             try await smbIssue102AwaitWithTimeout("withTree returns when the cleanup times out") { try await setup.value }

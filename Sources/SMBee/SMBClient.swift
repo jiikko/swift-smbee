@@ -197,8 +197,6 @@ struct SMBTreeCleanupIntent: Sendable {
     let owner: SMBRequestIdentity
     let facadeOwner: SMBFacadeOwner
     let deadlines: SMBCleanupDeadlines
-    var timeoutIdentity: UUID?
-    var timeoutTask: Task<Void, Never>?
 }
 
 private enum SMBPendingResponseCompletionTarget {
@@ -238,9 +236,7 @@ private struct SMBPendingResponse {
     var cleanupTreeIdentity: SMBTreeIdentity?
     var cleanupDeadlines: SMBCleanupDeadlines?
     var cleanupTombstone = false
-    var cleanupTimeoutTask: Task<Void, Never>?
     var cleanupDrainTask: Task<Void, Never>?
-    var cleanupTimeoutIdentity: UUID?
     var cleanupDrainIdentity: UUID?
     var cancelQueued = false
     var cancelSendOwned = false
@@ -414,6 +410,11 @@ actor SMBSession {
     /// instead of reading the quarantine as a refusal (issue 210).
     private var treeCleanupIntentPreparationWaiters: [SMBTreeIdentity: [CheckedContinuation<SMBTreeCleanupIntent?, Never>]] = [:]
     private var treeCreditPreparations: [SMBRequestIdentity: SMBTreeCreditPreparation] = [:]
+    /// What waits for the soft deadline of a CLOSE or a TREE_DISCONNECT. A tree's starts with its intent, before the request
+    /// exists; a CLOSE's starts before the CLOSE waits for credit. An entry leaves when its request stops waiting for a
+    /// response, when nothing of its request is left to settle, when the cleanup of its tree ends, or when the deadline of a
+    /// tree passes before its request exists.
+    private var cleanupSoftTimers: [SMBRequestIdentity: Task<Void, Never>] = [:]
     private var softExpiredCleanupOwners: Set<SMBRequestIdentity> = []
     private let operationLifecycle = SMBOperationLifecycle()
     private var operationBarrierByRequest: [SMBRequestIdentity: SMBOperationBarrierReceipt] = [:]
@@ -450,7 +451,7 @@ actor SMBSession {
     private var cleanupCloseCreditWaitCatchHookForTesting: (@Sendable () -> Void)?
     private var cleanupFileCloseCatchHookForTesting: (@Sendable (SMBRequestIdentity) async -> Void)?
     private var cleanupTimeoutWakeHookForTesting: (@Sendable (SMBRequestIdentity) async -> Void)?
-    private var cleanupTimeoutIdentityCheckHookForTesting: (@Sendable (Bool) -> Void)?
+    private var cleanupTimeoutCheckHookForTesting: (@Sendable (Bool) -> Void)?
     private var transferDrainTimerScheduledHookForTesting: (@Sendable () -> Void)?
     private var treeCleanupIntentPreparedHookForTesting: (@Sendable (SMBTreeIdentity) async -> Void)?
     private var treeCleanupQuarantineBegunHookForTesting: (@Sendable (SMBTreeIdentity) async -> Void)?
@@ -1212,25 +1213,8 @@ actor SMBSession {
             )
         }
 
-        let timeoutIdentity = UUID()
-        let delay = max(.zero, sessionTime.now().duration(to: deadlines.softAt))
-        let sleeper = cleanupTimeoutSleeper
-        let executor = sessionExecutor
-        let timeoutTask = Task.detached(executorPreference: executor) { [weak self] in
-            do { try await sleeper(delay) } catch { return }
-            await self?.cleanupIntentSoftDeadlineDidFire(
-                identity: owner,
-                timerIdentity: timeoutIdentity,
-                deadlines: deadlines
-            )
-        }
-        var intent = SMBTreeCleanupIntent(
-            owner: owner,
-            facadeOwner: facadeOwner,
-            deadlines: deadlines,
-            timeoutIdentity: timeoutIdentity,
-            timeoutTask: timeoutTask
-        )
+        startCleanupSoftTimer(for: owner, deadlines: deadlines)
+        let intent = SMBTreeCleanupIntent(owner: owner, facadeOwner: facadeOwner, deadlines: deadlines)
         treeCleanupIntents[identity] = intent
 
         var selected = Set<SMBRequestIdentity>()
@@ -1269,9 +1253,6 @@ actor SMBSession {
                 $0.caller = .localRefusal
                 $0.send = .neverSubmitted
                 $0.queuedRequestOwned = false
-                $0.cleanupTimeoutTask?.cancel()
-                $0.cleanupTimeoutTask = nil
-                $0.cleanupTimeoutIdentity = nil
             }
             failQueuedPostAuthRequest(item, error: refusal)
         }
@@ -1286,9 +1267,6 @@ actor SMBSession {
                 }
                 record.caller = .localRefusal
                 record.send = .neverSubmitted
-                record.cleanupTimeoutTask?.cancel()
-                record.cleanupTimeoutTask = nil
-                record.cleanupTimeoutIdentity = nil
                 if let cleanupKey = record.cleanupKey {
                     transitionCleanupLedger(cleanupKey, owner: record.identity, .retireUnsentForDeadline)
                 }
@@ -1339,9 +1317,7 @@ actor SMBSession {
             reclaimActivePostAuthRequestRecordIfEligible(requestIdentity)
         }
         await completeReadyOperationBarriers()
-        intent = treeCleanupIntents[identity] ?? intent
-        let preparedIntent = intent
-        treeCleanupIntentPreparationWaiters.removeValue(forKey: identity)?.forEach { $0.resume(returning: preparedIntent) }
+        treeCleanupIntentPreparationWaiters.removeValue(forKey: identity)?.forEach { $0.resume(returning: intent) }
         if let hook = treeCleanupIntentPreparedHookForTesting { await hook(identity) }
         return intent
     }
@@ -1356,14 +1332,7 @@ actor SMBSession {
                 diagnostic: String(describing: SMBTransportError.timedOut),
                 isExpected: false
             )
-            guard let timerIdentity = intent.timeoutIdentity else {
-                return .failed(timedOut)
-            }
-            await cleanupIntentSoftDeadlineDidFire(
-                identity: intent.owner,
-                timerIdentity: timerIdentity,
-                deadlines: intent.deadlines
-            )
+            await cleanupSoftDeadlineDidFire(identity: intent.owner, deadlines: intent.deadlines)
             return .failed(timedOut)
         }
         let wireWasLive = isWireLive
@@ -1406,8 +1375,8 @@ actor SMBSession {
         owner: SMBRequestIdentity,
         forgetRetired: Bool
     ) {
-        guard let intent = treeCleanupIntents[identity], intent.owner == owner else { return }
-        intent.timeoutTask?.cancel()
+        guard treeCleanupIntents[identity]?.owner == owner else { return }
+        dropCleanupSoftTimer(for: owner)
         treeCleanupIntents.removeValue(forKey: identity)
         if forgetRetired {
             _ = retirementLedger.transitionTreeLifecycle(identity, owner: owner, event: .forgetRetired)
@@ -1587,7 +1556,7 @@ actor SMBSession {
         sessionExecutor.recordExecutionContextForTesting(.closeJoin)
         terminateTransportWithoutJoin(cause: cause, diagnosticError: diagnosticError, onFault: onFault)
         let requestTimerTasks = Array(activePostAuthRequestRecords.values).flatMap { record in
-            [record.cleanupTimeoutTask, record.wireDrainTask].compactMap { $0 }
+            [cleanupSoftTimers[record.identity], record.wireDrainTask].compactMap { $0 }
         }
         for task in requestTimerTasks { task.cancel() }
         for task in requestTimerTasks { await task.value }
@@ -1787,10 +1756,10 @@ actor SMBSession {
 
     func setCleanupTimeoutDeliveryHooksForTesting(
         onWake: (@Sendable (SMBRequestIdentity) async -> Void)?,
-        onIdentityCheck: (@Sendable (Bool) -> Void)?
+        onCheck: (@Sendable (Bool) -> Void)?
     ) {
         cleanupTimeoutWakeHookForTesting = onWake
-        cleanupTimeoutIdentityCheckHookForTesting = onIdentityCheck
+        cleanupTimeoutCheckHookForTesting = onCheck
     }
 
     func setTransferDrainTimerScheduledHookForTesting(_ hook: (@Sendable () -> Void)?) {
@@ -2114,7 +2083,6 @@ actor SMBSession {
             softBudget: cleanupTimeout,
             requestTimeout: requestTimeout
         )
-        let timerIdentity = UUID()
         transitionCleanupLedger(fileKey, owner: requestIdentity, .beginAttempt)
         _ = try await withCheckedThrowingContinuation { continuation in
             pendingResponses[messageId] = SMBPendingResponse(
@@ -2135,14 +2103,9 @@ actor SMBSession {
                 cancellationRequested: false,
                 continuationResumed: false,
                 cleanupFileId: fileKey,
-                cleanupDeadlines: deadlines,
-                cleanupTimeoutTask: startCleanupIntentTimeout(
-                    identity: requestIdentity,
-                    timerIdentity: timerIdentity,
-                    deadlines: deadlines
-                ),
-                cleanupTimeoutIdentity: timerIdentity
+                cleanupDeadlines: deadlines
             )
+            startCleanupSoftTimer(for: requestIdentity, deadlines: deadlines)
             onRegistered()
         }
     }
@@ -2173,6 +2136,10 @@ actor SMBSession {
 
     func softExpiredCleanupOwnerCountForTesting() -> Int {
         softExpiredCleanupOwners.count
+    }
+
+    func cleanupSoftTimerCountForTesting() -> Int {
+        cleanupSoftTimers.count
     }
 
     func waitForCleanupLedgerCountForTesting(_ target: Int) async {
@@ -2980,20 +2947,7 @@ actor SMBSession {
     ) {
         let generation = generation ?? readerLifecycle.activeGeneration ?? Self.initialWireGeneration
         let identity = requestIdentity
-        let cleanupTimer: (identity: UUID, task: Task<Void, Never>)?
-        if let cleanupTreeIdentity, let intent = treeCleanupIntents[cleanupTreeIdentity], intent.owner == identity,
-           let timerIdentity = intent.timeoutIdentity,
-           let task = intent.timeoutTask {
-            cleanupTimer = (timerIdentity, task)
-        } else if let cleanupDeadlines {
-            let timerIdentity = UUID()
-            cleanupTimer = (
-                timerIdentity,
-                startCleanupIntentTimeout(identity: identity, timerIdentity: timerIdentity, deadlines: cleanupDeadlines)
-            )
-        } else {
-            cleanupTimer = nil
-        }
+        if let cleanupDeadlines, cleanupTreeIdentity == nil { startCleanupSoftTimer(for: identity, deadlines: cleanupDeadlines) }
         pendingResponses[requestHeader.messageId] = SMBPendingResponse(
             requestIdentity: identity,
             generation: generation,
@@ -3013,9 +2967,7 @@ actor SMBSession {
             continuationResumed: false,
             cleanupFileId: cleanupFileId,
             cleanupTreeIdentity: cleanupTreeIdentity,
-            cleanupDeadlines: cleanupDeadlines,
-            cleanupTimeoutTask: cleanupTimer?.task,
-            cleanupTimeoutIdentity: cleanupTimer?.identity
+            cleanupDeadlines: cleanupDeadlines
         )
         diagnostics.wire(
             "pending",
@@ -3067,23 +3019,7 @@ actor SMBSession {
         }
         let maximumCreditCharge = creditReservation?.charge ?? max(1, header.creditCharge)
         let creditCancellationToken = creditReservation?.cancellationToken
-        let cleanupTimeoutIdentity: UUID?
-        let cleanupTimeoutTask: Task<Void, Never>?
-        if let cleanupTreeIdentity, let intent = treeCleanupIntents[cleanupTreeIdentity], intent.owner == identity {
-            cleanupTimeoutIdentity = intent.timeoutIdentity
-            cleanupTimeoutTask = intent.timeoutTask
-        } else if let cleanupDeadlines {
-            let timerIdentity = UUID()
-            cleanupTimeoutIdentity = timerIdentity
-            cleanupTimeoutTask = startCleanupIntentTimeout(
-                identity: identity,
-                timerIdentity: timerIdentity,
-                deadlines: cleanupDeadlines
-            )
-        } else {
-            cleanupTimeoutIdentity = nil
-            cleanupTimeoutTask = nil
-        }
+        if let cleanupDeadlines, cleanupTreeIdentity == nil { startCleanupSoftTimer(for: identity, deadlines: cleanupDeadlines) }
         let requestFileId: SMBFileIdLedgerKey?
         if let offset = Self.fileIdOffsetInRequest(command: header.command), offset + 16 <= packet.count {
             if let treeIdentity {
@@ -3106,8 +3042,6 @@ actor SMBSession {
                 cleanupTreeIdentity: cleanupTreeIdentity,
                 cleanupDeadlines: cleanupDeadlines,
                 creditCancellationToken: creditCancellationToken,
-                cleanupTimeoutTask: cleanupTimeoutTask,
-                cleanupTimeoutIdentity: cleanupTimeoutIdentity,
                 maximumCreditCharge: maximumCreditCharge,
                 longPoll: longPoll,
                 requestTimeoutPolicy: requestTimeoutPolicy,
@@ -3169,9 +3103,6 @@ actor SMBSession {
                     $0.caller = cleanupRetiredForDeadline ? .timedOut : .cancelled
                     $0.send = .neverSubmitted
                     $0.credit = .refunded
-                    $0.cleanupTimeoutTask?.cancel()
-                    $0.cleanupTimeoutTask = nil
-                    $0.cleanupTimeoutIdentity = nil
                 }
                 reclaimActivePostAuthRequestRecordIfEligible(identity)
                 await completeReadyOperationBarriers()
@@ -3286,9 +3217,6 @@ actor SMBSession {
                         }
                     }
                     if case .notStarted = $0.send { $0.send = .neverSubmitted }
-                    $0.cleanupTimeoutTask?.cancel()
-                    $0.cleanupTimeoutTask = nil
-                    $0.cleanupTimeoutIdentity = nil
                     if reservedCharge == 0 {
                         if wireFailure != nil {
                             $0.credit = .discardedOnTerminal
@@ -3741,8 +3669,6 @@ actor SMBSession {
                     cleanupFileId: activeRecord.cleanupKey,
                     cleanupTreeIdentity: activeRecord.cleanupTreeIdentity,
                     cleanupDeadlines: activeRecord.cleanupDeadlines,
-                    cleanupTimeoutTask: activeRecord.cleanupTimeoutTask,
-                    cleanupTimeoutIdentity: activeRecord.cleanupTimeoutIdentity,
                     usesSenderLoop: true
                 )
                 pendingResponses[selectedMessageId] = pending
@@ -3811,9 +3737,6 @@ actor SMBSession {
                         $0.caller = precommitCaller
                         $0.send = .neverSubmitted
                         $0.queuedRequestOwned = false
-                        $0.cleanupTimeoutTask?.cancel()
-                        $0.cleanupTimeoutTask = nil
-                        $0.cleanupTimeoutIdentity = nil
                     }
                 }
                 await returnSelectedRequestBeforeCommit(&item)
@@ -4408,8 +4331,6 @@ actor SMBSession {
         record.originalSendOwned = false
         record.selectedCancelOwned = false
         record.outstandingCreditGrantAcknowledgements = 0
-        record.cleanupTimeoutTask = nil
-        record.cleanupTimeoutIdentity = nil
         record.wireDrainDeadline = nil
         record.wireDrainTask = nil
         record.wireDrainTimerIdentity = nil
@@ -4420,6 +4341,8 @@ actor SMBSession {
     @discardableResult
     private func removePendingResponse(messageId: UInt64) -> SMBPendingResponse? {
         guard let pending = pendingResponses.removeValue(forKey: messageId) else { return nil }
+        // Without this, the timer of a request sent before authentication would stay: it has no record to take it along.
+        if pending.cleanupDeadlines != nil { dropCleanupSoftTimer(for: pending.requestIdentity) }
         queuedControlSends.removeAll { $0.requestIdentity == pending.requestIdentity }
         reclaimActivePostAuthRequestRecordIfEligible(pending.requestIdentity)
         resumeCancelledRequestDrainWaiters()
@@ -4432,8 +4355,6 @@ actor SMBSession {
               record.caller != .pending,
               !record.creditRefundPending,
               !record.ownsSendWork,
-              record.cleanupTimeoutTask == nil,
-              record.cleanupTimeoutIdentity == nil,
               record.wireDrainDeadline == nil,
               record.wireDrainTask == nil,
               record.wireDrainTimerIdentity == nil,
@@ -4500,6 +4421,7 @@ actor SMBSession {
         completeOperationBarrierIfWireWorkIsComplete(for: identity)
         guard operationBarrierByRequest[identity] == nil else { return }
         guard activePostAuthRequestRecords.removeValue(forKey: identity) != nil else { return }
+        if record.cleanupDeadlines != nil { dropCleanupSoftTimer(for: identity) }
         if !requestReclaimWaiters.isEmpty, let waiters = requestReclaimWaiters.removeValue(forKey: identity) {
             for waiter in waiters { waiter.resume() }
         }
@@ -4801,9 +4723,6 @@ actor SMBSession {
         record.caller = .timedOut
         record.send = .neverSubmitted
         record.queuedRequestOwned = false
-        record.cleanupTimeoutTask?.cancel()
-        record.cleanupTimeoutTask = nil
-        record.cleanupTimeoutIdentity = nil
         _ = record.creditCancellationToken?.cancel()
         if let cleanupKey = record.cleanupKey {
             transitionCleanupLedger(cleanupKey, owner: identity, .retireUnsentForDeadline)
@@ -4813,85 +4732,42 @@ actor SMBSession {
         }
     }
 
-    private func startCleanupIntentTimeout(
-        identity: SMBRequestIdentity,
-        timerIdentity: UUID,
-        deadlines: SMBCleanupDeadlines
-    ) -> Task<Void, Never> {
+    private func startCleanupSoftTimer(for identity: SMBRequestIdentity, deadlines: SMBCleanupDeadlines) {
         let now = sessionTime.now()
         let delay = now < deadlines.softAt ? now.duration(to: deadlines.softAt) : .zero
         let sleeper = cleanupTimeoutSleeper
         let executor = sessionExecutor
         let wakeHook = cleanupTimeoutWakeHookForTesting
-        return Task.detached(executorPreference: executor) { [weak self] in
+        cleanupSoftTimers[identity] = Task.detached(executorPreference: executor) { [weak self] in
             do { try await sleeper(delay) } catch { return }
             executor.recordExecutionContextForTesting(.cleanupTimeoutWake)
             if let wakeHook { await wakeHook(identity) }
-            await self?.cleanupIntentSoftDeadlineDidFire(
-                identity: identity,
-                timerIdentity: timerIdentity,
-                deadlines: deadlines
-            )
+            await self?.cleanupSoftDeadlineDidFire(identity: identity, deadlines: deadlines)
         }
     }
 
-    private func cleanupIntentSoftDeadlineDidFire(
-        identity: SMBRequestIdentity,
-        timerIdentity: UUID,
-        deadlines: SMBCleanupDeadlines
-    ) async {
-        let record = activePostAuthRequestRecords[identity]
-        let treeEntry = treeCleanupIntents.first { $0.value.owner == identity }
-        let treeIntent = treeEntry?.value
-        let pendingEntry = pendingResponses.first { $0.value.requestIdentity == identity }
-        let pendingAtStart = pendingEntry?.value
-        let timerIsCurrent: Bool
-        if let currentIdentity = record?.cleanupTimeoutIdentity, currentIdentity == timerIdentity {
-            timerIsCurrent = true
-        } else if let treeIntent, treeIntent.timeoutIdentity == timerIdentity {
-            timerIsCurrent = true
-        } else if pendingAtStart?.cleanupTimeoutIdentity == timerIdentity {
-            timerIsCurrent = true
-        } else {
-            timerIsCurrent = false
-        }
-        cleanupTimeoutIdentityCheckHookForTesting?(timerIsCurrent)
+    private func dropCleanupSoftTimer(for identity: SMBRequestIdentity) {
+        cleanupSoftTimers.removeValue(forKey: identity)?.cancel()
+    }
+
+    private func cleanupSoftDeadlineDidFire(identity: SMBRequestIdentity, deadlines: SMBCleanupDeadlines) async {
+        // A request that has its answer may keep its record, and so its timer, until its credits are settled.
+        let isAnswered = activePostAuthRequestRecords[identity].map { $0.caller != .pending } ?? false
+        let timerIsCurrent = cleanupSoftTimers[identity] != nil && !isAnswered
+        cleanupTimeoutCheckHookForTesting?(timerIsCurrent)
         guard timerIsCurrent else { return }
         let now = sessionTime.now()
         if now < deadlines.softAt {
-            let replacement = startCleanupIntentTimeout(
-                identity: identity,
-                timerIdentity: timerIdentity,
-                deadlines: deadlines
-            )
-            if let record { record.cleanupTimeoutTask = replacement }
-            if let tree = record?.cleanupTreeIdentity ?? treeEntry?.key,
-               var intent = treeCleanupIntents[tree], intent.owner == identity {
-                intent.timeoutTask = replacement
-                treeCleanupIntents[tree] = intent
-            }
-            if let messageId = record?.messageId,
-               var pending = pendingResponses[messageId], pending.requestIdentity == identity {
-                pending.cleanupTimeoutTask = replacement
-                pendingResponses[messageId] = pending
-            }
-            if let pendingEntry,
-               var pending = pendingResponses[pendingEntry.key],
-               pending.requestIdentity == identity {
-                pending.cleanupTimeoutTask = replacement
-                pendingResponses[pendingEntry.key] = pending
-            }
+            startCleanupSoftTimer(for: identity, deadlines: deadlines)
             return
         }
         softExpiredCleanupOwners.insert(identity)
 
-        guard let record else {
-            if let pendingEntry,
-               var pending = pendingResponses[pendingEntry.key],
-               pending.requestIdentity == identity {
+        let treeEntry = treeCleanupIntents.first { $0.value.owner == identity }
+        guard let record = activePostAuthRequestRecords[identity] else {
+            if let pendingEntry = pendingResponses.first(where: { $0.value.requestIdentity == identity }) {
                 let messageId = pendingEntry.key
-                pending.cleanupTimeoutTask = nil
-                pending.cleanupTimeoutIdentity = nil
+                var pending = pendingEntry.value
                 switch pending.sendPhase {
                 case .registered:
                     removePendingResponse(messageId: messageId)
@@ -4917,26 +4793,20 @@ actor SMBSession {
                         record: nil
                     )
                 }
-                if let treeIntent, let tree = treeEntry?.key {
-                    _ = retirementLedger.transitionTreeLifecycle(tree, owner: treeIntent.owner, event: .retireUnknown)
-                    await operationLifecycle.expireClose(treeIntent.facadeOwner)
+                if let treeEntry {
+                    _ = retirementLedger.transitionTreeLifecycle(treeEntry.key, owner: identity, event: .retireUnknown)
+                    await operationLifecycle.expireClose(treeEntry.value.facadeOwner)
                 }
                 return
             }
-            if let treeIntent, let tree = treeEntry?.key {
-                softExpiredCleanupOwners.insert(identity)
-                retirementLedger.retireTreeCleanupUnsentForDeadline(tree, owner: treeIntent.owner)
-                var updatedIntent = treeIntent
-                updatedIntent.timeoutTask = nil
-                updatedIntent.timeoutIdentity = nil
-                treeCleanupIntents[tree] = updatedIntent
-                await operationLifecycle.expireClose(treeIntent.facadeOwner)
+            if let treeEntry {
+                dropCleanupSoftTimer(for: identity)
+                retirementLedger.retireTreeCleanupUnsentForDeadline(treeEntry.key, owner: identity)
+                await operationLifecycle.expireClose(treeEntry.value.facadeOwner)
             }
             cleanupSoftDeadlineAppliedHookForTesting?()
             return
         }
-        record.cleanupTimeoutTask = nil
-        record.cleanupTimeoutIdentity = nil
 
         if let messageId = record.messageId,
            var pending = pendingResponses[messageId],
@@ -6095,10 +5965,8 @@ actor SMBSession {
             sendOwnerRecoveredAt: sendOwnerRecoveredAt
         )
         switch disposition {
-        case .beforeSoft:
+        case .beforeSoft, .completedBeforeSoft:
             break
-        case .completedBeforeSoft:
-            clearCleanupSoftDeadline(messageId: messageId, pending: &pending, record: record)
         case .draining, .completedAfterSoft:
             enterCleanupDrain(messageId: messageId, pending: &pending, record: record, deadlines: deadlines)
         case .terminal:
@@ -6115,29 +5983,6 @@ actor SMBSession {
         return disposition
     }
 
-    private func clearCleanupSoftDeadline(
-        messageId: UInt64,
-        pending: inout SMBPendingResponse,
-        record: SMBSessionActiveRequestRecord?
-    ) {
-        record?.cleanupTimeoutTask?.cancel()
-        if let record {
-            record.cleanupTimeoutTask = nil
-            record.cleanupTimeoutIdentity = nil
-        }
-        pending.cleanupTimeoutTask?.cancel()
-        pending.cleanupTimeoutTask = nil
-        pending.cleanupTimeoutIdentity = nil
-        if let tree = pending.cleanupTreeIdentity,
-           var intent = treeCleanupIntents[tree], intent.owner == pending.requestIdentity {
-            intent.timeoutTask?.cancel()
-            intent.timeoutTask = nil
-            intent.timeoutIdentity = nil
-            treeCleanupIntents[tree] = intent
-        }
-        pendingResponses[messageId] = pending
-    }
-
     private func enterCleanupDrain(
         messageId: UInt64,
         pending: inout SMBPendingResponse,
@@ -6145,7 +5990,6 @@ actor SMBSession {
         deadlines: SMBCleanupDeadlines
     ) {
         let owner = pending.requestIdentity
-        clearCleanupSoftDeadline(messageId: messageId, pending: &pending, record: record)
         pending.cleanupTombstone = true
         timeOutCallerOfCleanupRequest(&pending, record: record)
         if let fileId = pending.cleanupFileId {
@@ -6337,7 +6181,6 @@ actor SMBSession {
         }
         guard var pending = removePendingResponse(messageId: messageId) else { return }
         pending.timeoutTask?.cancel()
-        pending.cleanupTimeoutTask?.cancel()
         pending.cleanupDrainTask?.cancel()
         if let cleanupFileId = pending.cleanupFileId {
             transitionCleanupLedger(
@@ -6752,8 +6595,11 @@ actor SMBSession {
             failQueuedPostAuthRequest(item, error: error)
         }
         for var waiter in pending.values {
+            // Nothing of a request sent before authentication is left after this, so its timer leaves here. The timers of the
+            // other requests leave with their records or with the cleanup of their tree, or the close of the session cancels
+            // them and waits for them.
+            if !waiter.usesSenderLoop { dropCleanupSoftTimer(for: waiter.requestIdentity) }
             waiter.timeoutTask?.cancel()
-            waiter.cleanupTimeoutTask?.cancel()
             waiter.cleanupDrainTask?.cancel()
             // A cancelled tombstone may still own a blocked send task. It must be cancelled
             // even though its continuation has already been resumed.

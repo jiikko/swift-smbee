@@ -1401,6 +1401,8 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
         try await awaitWithTimeout("receive loop blocked") { await transport.waitUntilReceiveIsBlocked() }
         transport.releaseNextResponse(command: SMB2Commands.close)
         try await awaitWithTimeout("best-effort CLOSE returns on failed status") { await closeTask.value }
+        let timers = await session.cleanupSoftTimerCountForTesting()
+        XCTAssertEqual(timers, 0)
         let state = await session.cleanupAttemptStateForTesting(fileId: fileId)
         XCTAssertEqual(state, "retiredUnknown")
         try await awaitWithTimeout("ECHO after best-effort status failure") { try await session.echo() }

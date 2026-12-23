@@ -234,8 +234,6 @@ final class SMBSessionActiveRequestRecord {
     let cleanupTreeIdentity: SMBTreeIdentity?
     let cleanupDeadlines: SMBCleanupDeadlines?
     var creditCancellationToken: SMBTreeCreditCancellationToken?
-    var cleanupTimeoutTask: Task<Void, Never>?
-    var cleanupTimeoutIdentity: UUID?
     var messageId: UInt64?
     let maximumCreditCharge: UInt16
     let longPoll: Bool
@@ -294,8 +292,6 @@ final class SMBSessionActiveRequestRecord {
         cleanupTreeIdentity: SMBTreeIdentity?,
         cleanupDeadlines: SMBCleanupDeadlines?,
         creditCancellationToken: SMBTreeCreditCancellationToken?,
-        cleanupTimeoutTask: Task<Void, Never>? = nil,
-        cleanupTimeoutIdentity: UUID? = nil,
         maximumCreditCharge: UInt16,
         longPoll: Bool,
         requestTimeoutPolicy: SMBRequestTimeoutPolicy,
@@ -312,8 +308,6 @@ final class SMBSessionActiveRequestRecord {
         self.cleanupTreeIdentity = cleanupTreeIdentity
         self.cleanupDeadlines = cleanupDeadlines
         self.creditCancellationToken = creditCancellationToken
-        self.cleanupTimeoutTask = cleanupTimeoutTask
-        self.cleanupTimeoutIdentity = cleanupTimeoutIdentity
         self.maximumCreditCharge = maximumCreditCharge
         self.longPoll = longPoll
         self.requestTimeoutPolicy = requestTimeoutPolicy

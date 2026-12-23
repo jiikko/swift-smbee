@@ -2,7 +2,7 @@
 
 起票日: 2026-12-04
 
-> **再開 (2026-12-24)**: 候補 3 (`SMBWireRequestTable`) を、機能を足すのを待たずに行う。S0 と S1 は済んだ。次は S2。
+> **再開 (2026-12-24)**: 候補 3 (`SMBWireRequestTable`) を、機能を足すのを待たずに行う。S0〜S2 は済んだ。次は S4。
 > 設計・段階・記録は「候補 3 の設計」にある。
 > 2026-12-16 から保留にしていた。reader と送信の hot path の作り替えなので、送信の経路・応答の照合・transfer の engine のどれかに機能を足すまで行わない、という決定だった。
 > 変えたきっかけは、[0326](0326-refactor-extract-domains-from-large-types.md) の子 issue を処理していくという 2026-12-24 のユーザー指示。子のうち 3 つに、候補 3 が先に要る。
@@ -193,7 +193,7 @@ opus のサブエージェントに `02b612a` を読ませて設計させ、別�
 | S1a (済み) | `pendingMessageIdByIdentity` を消す。`pendingResponses` と必ず一緒に動く写し | 無し | 表 1 つ |
 | S1b (済み) | `cancelledBeforeEnqueue` を消し、record の `caller` から導く | 再現テストを同じ commit に入れる | 集合 1 つ |
 | S1c (済み) | wire drain のタイマーを record だけに持たせる | 無し | 集合 1 つ・pending の 5 個・組の更新 8 か所・[293](293-refactor-smbsession-send-cleanup-duplicated-rules.md) の D |
-| S2 | cleanup の soft のタイマーを、identity で引く辞書 1 つにする | S0 の 3 本目 | 2 個・組の更新 2 か所・293 の B |
+| S2 (済み) | cleanup の soft のタイマーを、identity で引く辞書 1 つにする | S0 の 3 本目 | 2 個・組の更新 2 か所・293 の B |
 | S4a〜d | pending を record へ移し、pending の型を消す | S1c・S2。S4c の前に、`transitionTransferRequest` の `.acceptFinal` を直す (下の注意) | 16 個 (record と同じ値 11・record も持つ事実 5)・組の更新 17 か所 |
 | S5 | 索引 2 つを `SMBWireRequestTable` に入れる | S0 の 2 本目・S4d | 表を直に書く口・293 の C |
 | S6 | 応答の検証を外へ出す | S0 の 1 本目・S5 | actor の 4 関数・276 行 |
@@ -293,9 +293,69 @@ P3 のうち 4 件は、コメント・message・この記録の文の誤りで�
 - S1b のコメントの「driver が列から外す」: 外す処理は driver の step か `onCancel` から呼ばれる。言い方が緩いだけ
 - S1a を検査した木が commit と違う: 違いはコメントと、テストの偽の transport の直しだけ
 
+### S2 の記録 (2026-12-24)
+
+CLOSE と TREE_DISCONNECT の soft の期限を待つタイマーを、要求の identity で引く辞書 1 つ (`cleanupSoftTimers`) に集めた。
+前は同じタイマーの Task と identity を、record・pending・tree の intent の 3 か所に書いていた。
+
+- 起こす関数は `startCleanupSoftTimer(for:deadlines:)` の 1 つ。tree のタイマーは、intent を作るときに 1 度だけ起こす。要求を登録する 2 つの関数は、tree の要求ではタイマーに触らない。
+  [293](293-refactor-smbsession-send-cleanup-duplicated-rules.md) の B の写し (intent のタイマーを使うか、新しく起こすかの選び方) は消えた
+- 外す所は 5 つ。record の回収・tree の後片付けの終わり・要求の無いまま期限を過ぎた tree・pending を外すとき・接続の失敗。最後の 1 つで外すのは、認証の前に送った要求だけ
+- 期限が来ても、答えが決まった要求と、辞書に無いタイマーでは何もしない。前は、タイマーの identity を 3 か所と比べていた
+- 応答ごとに辞書を引かないように、引くのは `cleanupDeadlines` のある要求だけにした
+
+動きが変わったのは、soft の期限が、接続の失敗か tree の断りと重なる順だけ。
+
+| 順 | 前 | 今 |
+|---|---|---|
+| 接続の失敗が決まった後、呼び出し元が受け取る前に期限が来た | タイマーが先に走ると、CLOSE と TREE_DISCONNECT の失敗は `timedOut` に変わる | 接続の失敗のまま返す |
+| tree の要求が送る前に断られるか失敗した後で、タイマーが届いた | 期限切れとして扱い、`timedOut` を返す | 何もしない。元の失敗を返す |
+| 接続が失敗した後に、tree の後片付けが終わった | `closeTransportAndWait` は、取り消したタイマーの終わりを待つ | 待たない |
+
+期限が来た後も、要求がある間は辞書の項目を残す。接続の失敗ではタイマーを取り消さない。取り消して終わりを待つのは session を閉じる処理だけで、待つのは record が残っている要求のタイマーだけ。
+
+前の形にあった不具合も 2 つ無くなった。どちらも利用者には見えない。
+
+- 接続の失敗の後に、起きていたタイマーが届くと、送った要求の record の `send` が `.neverSubmitted` に変わった。その record は、session を閉じる処理でも回収されなかった
+- タイマーが CLOSE の catch より後に届くと、`softExpiredCleanupOwners` に identity が残った
+
+検査:
+
+| 検査 | 結果 |
+|---|---|
+| Linux の全部のテスト (container) | 1,593 本 (skip 66) を 3 回。どれも成功 |
+| container Samba の E2E (`smb302-encrypted-required`・`smb311-signing-required`) | 2 本とも通った |
+| macOS | `make lint` 0 件、lint の規則の自己テスト、debug と release の build |
+| `unused_declaration` | 0 件 |
+| 命令の数 (0335 の後との差、READ / WRITE) | macOS −0.704% / −0.661%、Linux −0.414% / −0.413%。要求が無い tree のタイマーを外す 1 行を足す前に数えた |
+| CI の 20 組 | push の後に書く |
+
+わざと 18 通りに壊すと、どれもテストが落ちるか、止まった。壊した所は、外す 5 か所・答えが決まった要求の判定・早く起きたタイマーの待ち直し・session を閉じるときの待ち・タイマーを起こす 3 か所など。
+次の 4 つは、壊してもテストが落ちない。テストは足していない。
+
+- 期限を扱った後に、タイマーが自分を取り消す: 終わりかけの Task を取り消すだけで、動きは同じ
+- 送った CLOSE のタイマーを、session を閉じた後も辞書に残す: 残るのは終わった Task だけ
+- TREE_DISCONNECT で、上の表の 1 行目と 3 行目を前の動きに戻す: 見える違いは `cleanupFailed` の理由の文だけ。CLOSE の側はテストが見ている
+- `performTreeCleanup` が、期限を過ぎたときに `cleanupSoftDeadlineDidFire` を呼ばない: 後から届くタイマーが同じ処理をする
+
+記録を持たない要求 (認証の前に送ったもの) のための枝が 1 つある。`failAllPendingResponses` の `usesSenderLoop` の判定で、製品の後片付けの要求は通らない。S7 で一緒に消す。
+
+反証は opus のサブエージェントに 5 回頼んだ。P1 と P2 は 0 件で、P3 はどれも直した。最後の 1 回は S4 と一緒に頼み、直したのはコメントと commit message だけ。
+途中で、期限切れで session を終わらせた要求が `connectionClosed` を受け取る不具合が見つかった。前からあるもので、先に [0340](done/0340-bug-cleanup-request-past-its-deadline-gets-connection-closed.md) で直した。
+
+取り下げられた疑い:
+
+- session を閉じる処理が、答えの決まった CLOSE のタイマーも待つようになって止まる: 製品のタイマーは、取り消すと戻る。タイマーが自分を待つ順も無い
+- 期限の前に終わった要求で、期限が働く: 最後の応答を扱う処理が、同じ turn で pending を外す
+- 同じ要求に 2 つ目のタイマーが起きる: 起こすのは、CLOSE の登録と tree の intent の 1 回ずつ
+- credit を待つ CLOSE が tree に断られると、record とタイマーが残る: 断られた要求は grant を受け取らない。`credit` が `.refunded` になり、一緒に外れる
+- 接続の失敗の後は、CLOSE のタイマーも待たなくなる: 送った CLOSE の record は、session を閉じる処理がタイマーを待った後に回収する
+- error が接続の失敗に変わると、削除や作成が 2 回走る: 再試行の判定は、`timedOut` と接続の失敗を分けない。`makeDirectory` と `delete` は再試行しない
+- 取り消した CLOSE で期限が働かない: `onCancel` は、後片付けの要求では何もせずに戻る
+- 答えの決まった tree の要求で `expireClose` を呼ばず、close が止まる: 要求の record があるのは barrier を過ぎた後で、待つ相手がいない
+
 ### 実装するときの注意
 
-- S2: 応答ごとに辞書を引かない。soft のタイマーを引くのは、`cleanupDeadlines` のある要求のときだけにする。record がまだ無い intent のタイマーも `closeTransportAndWait` が待つようになるので、自分を待つ形にならないかを確かめる
 - S4b: `markRequestSent` は、転送の `sendPhase` を `.sent` にしてから barrier を確かめ、その後で `send` を `.fullySent` にする。1 つの事実にまとめても、この順の意味が変わらないようにする
 - S4c: `.acceptFinal` は、結果が失敗でも `wire` に `.finalAccepted` を書く。`failTransferRequest` は、応答の来ていない要求にもこれを使う。`finalSeen` を `wire` から導くと、来ていない応答を来たと答える。
   応答の無い失敗 (`isSessionFatal: true`。渡すのは `failTransferRequest` だけ) には `.finalAccepted` を書かないようにする。代わりに何を書くかは、record を回収できる条件 (`reclaimActivePostAuthRequestRecordIfEligible`) と一緒に決める
@@ -438,8 +498,9 @@ P3 のうち 4 件は、コメント・message・この記録の文の誤りで�
 - 195 から継続 (2026-12-24): `SMBSessionSecurityContext` の `init` は、署名の準備の失敗を握り潰す (195 の記録 5)。本番では鍵が nil なので、握り潰す失敗は無い。鍵を渡すのはテストだけ。`SMBSession` の鍵つきの `init` を次に変えるときに直すとしていた。S3 がその `init` を使うテストを移すので、そこで直す
 - 146 から継続 (2026-12-24): READ の応答を受け入れる規則が、`SMBSession` の 4 か所に写されている (`readChunkReportingRequestedLength`・`stopReadTransferForEarlyFinal`・`completeReadTransferRequest`・転送の driver の `.decode`)。
   146 は、この issue の着手の条件まで待つとしていた。候補 3 では扱わず、transfer の step を分ける作業と一緒に待つ
-- 288 から継続 (2026-12-18): 候補 3 と transfer の engine に、288 の監査 (設計系) の 2 件を含める。同じ trigger で行い、先回りしないとしていた。1 つ目は候補 3 の S1c と S2 で行う。2 つ目は済んだ
+- 288 から継続 (2026-12-18): 候補 3 と transfer の engine に、288 の監査 (設計系) の 2 件を含める。同じ trigger で行い、先回りしないとしていた。2 つとも済んだ (2026-12-24)
   - タイマーの状態の持ち主が 2〜3 ある。wire drain の deadline・task・identity は record と `SMBPendingResponse` の両方に、cleanup のタイマーの task・identity は record・pending・tree の intent の 3 か所にあり、組で書かれている (片方だけを更新すると cancel が古いタイマーを見る)。候補 3 で持ち主を 1 つにする
+    - → した (2026-12-24)。wire drain のものは record だけが持ち (S1c)、cleanup の soft のタイマーは辞書 1 つが持つ (S2)
   - read と write の transfer engine は、名前の X を Read / Write に変えると同じになる関数が 19 組ある (`extension SMBSession` の転送の部分を `func` の名前で数えた。名前の違う写しは数えていない)。写しの間の差は 3 つで、どれも差を分ける理由は commit にも本文にも無い: drain タイマーを write は同じか早い deadline なら張り直さない (read は毎回張り直す。274 は、テストを直す範囲として製品のタイマーを変えないと決めている) / `discardCompleted…Slots` は read だけが変化を signal する / `failTransferRequest` は read を関数に任せ write は inline。共通の状態と手順を 1 つにする
     - 2026-12-23: この写しを 1 つにする作業だけは、機能を足すのを待たずに進める。[0326](0326-refactor-extract-domains-from-large-types.md) の候補 7 で行う。候補 3・4 を待つ条件は変えない
     - → 0326 の候補 7 で解消 (2026-12-23)。共通の状態は `SMBSessionTransfer` が持つ。写しの間の差のうち `failTransferRequest` は無くなり、残りの 2 つ (drain のタイマーの張り直し・捨てた slot の後の signal) も、後の commit で WRITE の書き方に揃えた

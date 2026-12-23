@@ -1977,7 +1977,109 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "drain_timer_woke_early_test")
     }
 
+    func testACloseTimerThatWakesEarlySleepsAgainUntilTheDeadline() async throws {
+        let transport = SMBActivationEventTransport()
+        let clock = SMBActivationTestClock()
+        let session = makeSession(transport: transport, initialCredits: 1, clock: clock, cleanupTimeout: .seconds(5))
+        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 300)
+        let close = try await sendCloseAndWaitForItsTimer(session, transport: transport, clock: clock)
+
+        clock.advance(by: .seconds(4), resumeDueSleeps: false)
+        clock.wakeSleepers()
+        try await withHangGuard("the CLOSE's timer sleeps again") { await clock.waitForSleepCount(atLeast: 2) }
+        let record = await session.postAuthRequestRecordSnapshotForTesting(messageId: 300)
+        XCTAssertEqual(record?.caller, .pending)
+
+        clock.advance(by: .seconds(1), resumeDueSleeps: true)
+        let result = try await withHangGuard("the CLOSE fails at its deadline") { await close.result }
+        XCTAssertThrowsError(try result.get()) { XCTAssertEqual($0 as? SMBTransportError, .timedOut) }
+        await session.closeTransportAndWait(cause: "close_timer_woke_early_test")
+    }
+
+    func testACloseKeepsTheErrorOfItsLostConnectionWhenItsTimerArrivesSecond() async throws {
+        let transport = SMBActivationEventTransport()
+        let clock = SMBActivationTestClock()
+        let session = makeSession(transport: transport, initialCredits: 1, clock: clock, cleanupTimeout: .seconds(5))
+        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 300)
+        let timerWoke = SMBActivationEvent()
+        let releaseTimer = SMBActivationUncancelledGate()
+        let timerIsCurrent = SMBContinuationBooleanLatch()
+        await session.setCleanupTimeoutDeliveryHooksForTesting(
+            onWake: { _ in
+                timerWoke.signal()
+                await releaseTimer.wait()
+            },
+            onCheck: timerIsCurrent.signal
+        )
+        let closeFailed = SMBActivationEvent()
+        let releaseClose = SMBActivationUncancelledGate()
+        await session.setCleanupFileCloseCatchHookForTesting { _ in
+            closeFailed.signal()
+            await releaseClose.wait()
+        }
+        let close = try await sendCloseAndWaitForItsTimer(session, transport: transport, clock: clock)
+
+        clock.advance(by: .seconds(5), resumeDueSleeps: true)
+        try await withHangGuard("the CLOSE's timer wakes") { await timerWoke.wait() }
+        await session.failWireForTesting(error: SMBTransportError.connectionClosed)
+        try await withHangGuard("the CLOSE fails with its connection") { await closeFailed.wait() }
+        await releaseTimer.signal()
+        let timerActed = try await withHangGuard("the CLOSE's timer arrives") { await timerIsCurrent.wait() }
+        XCTAssertFalse(timerActed)
+        await releaseClose.signal()
+
+        let result = try await withHangGuard("the CLOSE returns") { await close.result }
+        XCTAssertThrowsError(try result.get()) { XCTAssertEqual($0 as? SMBTransportError, .connectionClosed) }
+        await session.closeTransportAndWait(cause: "close_lost_its_connection_before_its_timer_arrived_test")
+    }
+
+    func testTheTimerOfACloseSentBeforeAuthenticationLeavesWithItsConnection() async throws {
+        let session = makeSession(
+            transport: SMBActivationEventTransport(),
+            initialCredits: 1,
+            clock: SMBActivationTestClock(),
+            cleanupTimeout: .seconds(5)
+        )
+        let parked = SMBActivationEvent()
+        let close = Task {
+            try await session.parkCleanupPendingForTesting(
+                messageId: 10,
+                sessionId: 1,
+                treeId: 1,
+                fileId: [UInt8](repeating: 0x10, count: 16),
+                onRegistered: parked.signal
+            )
+        }
+        try await withHangGuard("the CLOSE is parked") { await parked.wait() }
+        let timersOfTheWaitingClose = await session.cleanupSoftTimerCountForTesting()
+        XCTAssertEqual(timersOfTheWaitingClose, 1)
+
+        await session.failWireForTesting(error: SMBTransportError.connectionClosed)
+
+        let result = try await withHangGuard("the CLOSE fails with its connection") { await close.result }
+        XCTAssertThrowsError(try result.get()) { XCTAssertEqual($0 as? SMBTransportError, .connectionClosed) }
+        let timersLeft = await session.cleanupSoftTimerCountForTesting()
+        XCTAssertEqual(timersLeft, 0)
+        await session.closeTransportAndWait(cause: "close_before_authentication_lost_its_connection_test")
+    }
+
     func testTheEndOfTheSessionWaitsForADrainTimerThatOutlastsItsCancellation() async throws {
+        try await assertTheEndOfTheSessionWaitsForATimer { session, transport, clock in
+            let caller = Task { try await session.echoThroughSenderLoopForTesting() }
+            try await self.withHangGuard("the request's send starts") { try await transport.waitForSendCount(1) }
+            try await self.cancelAndWaitForTheDrainTimer(caller, clock: clock)
+        }
+    }
+
+    func testTheEndOfTheSessionWaitsForACloseTimerThatOutlastsItsCancellation() async throws {
+        try await assertTheEndOfTheSessionWaitsForATimer { session, transport, clock in
+            _ = try await self.sendCloseAndWaitForItsTimer(session, transport: transport, clock: clock)
+        }
+    }
+
+    private func assertTheEndOfTheSessionWaitsForATimer(
+        startedBy startTimer: (SMBSession, SMBActivationEventTransport, SMBActivationTestClock) async throws -> Void
+    ) async throws {
         let transport = SMBActivationEventTransport()
         let clock = SMBActivationTestClock()
         let endedTimers = LockedCounter()
@@ -2003,15 +2105,13 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             )
         )
         await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 300)
-        let caller = Task { try await session.echoThroughSenderLoopForTesting() }
-        try await withHangGuard("the request's send starts") { try await transport.waitForSendCount(1) }
-        try await cancelAndWaitForTheDrainTimer(caller, clock: clock)
+        try await startTimer(session, transport, clock)
 
         let joinsThatDidNotWait = LockedCounter()
         await session.setReaderTaskJoinSnapshotHookForTesting { _ in
             if endedTimers.value == 0 { joinsThatDidNotWait.increment() }
         }
-        await session.closeTransportAndWait(cause: "drain_timer_join_test")
+        await session.closeTransportAndWait(cause: "timer_join_test")
         XCTAssertEqual(joinsThatDidNotWait.value, 0)
         XCTAssertEqual(endedTimers.value, 1)
     }
@@ -3495,6 +3595,8 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             isExpected: false
         )))
         XCTAssertTrue(transport.sentPackets.isEmpty, "TREE_DISCONNECT is not sent")
+        let timers = await session.cleanupSoftTimerCountForTesting()
+        XCTAssertEqual(timers, 0)
         let closed = await session.isTransportClosedForTesting()
         XCTAssertFalse(closed)
         await session.closeTransportAndWait(cause: "tree_disconnect_deadline_before_send_test_complete")
@@ -3736,8 +3838,6 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         XCTAssertTrue(terminalBody.contains("record.credit=.discardedOnTerminal"))
         XCTAssertTrue(terminalBody.contains("record.outstandingCreditGrantAcknowledgements=0"))
         XCTAssertTrue(terminalBody.contains("record.originalSendOwned=false"))
-        XCTAssertTrue(terminalBody.contains("record.cleanupTimeoutTask=nil"))
-        XCTAssertTrue(terminalBody.contains("record.cleanupTimeoutIdentity=nil"))
         XCTAssertTrue(terminalBody.contains("record.wireDrainTask=nil"))
         XCTAssertTrue(terminalBody.contains("record.wireDrainTimerIdentity=nil"))
     }
@@ -3770,6 +3870,12 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
     }
 
     func testFinalBeforeSoftInvalidatesAnAlreadyWokenCleanupTimeout() async throws {
+        for recordIsGone in [false, true] {
+            try await assertAnAnsweredCloseIgnoresItsWokenTimeout(recordIsGone: recordIsGone)
+        }
+    }
+
+    private func assertAnAnsweredCloseIgnoresItsWokenTimeout(recordIsGone: Bool) async throws {
         let transport = SMBActivationEventTransport()
         let time = SMBActivationTestClock()
         let timeoutSleeper = ManualSMBSleeper()
@@ -3787,7 +3893,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
 
         let timeoutWakeEntered = SMBActivationEvent()
         let releaseTimeoutWake = SMBActivationUncancelledGate()
-        let timeoutIdentityCheck = SMBContinuationBooleanLatch()
+        let timeoutCheck = SMBContinuationBooleanLatch()
         let creditGrantEntered = SMBActivationEvent()
         let releaseCreditGrant = SMBActivationUncancelledGate()
         let recordReaped = SMBActivationEvent()
@@ -3796,7 +3902,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
                 timeoutWakeEntered.signal()
                 await releaseTimeoutWake.wait()
             },
-            onIdentityCheck: { isCurrent in timeoutIdentityCheck.signal(isCurrent) }
+            onCheck: { isCurrent in timeoutCheck.signal(isCurrent) }
         )
         await session.setCreditGrantAfterAwaitHookForTesting {
             creditGrantEntered.signal()
@@ -3835,14 +3941,19 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         XCTAssertEqual(recordWhileAcknowledgementIsHeld?.wire, .finalAccepted)
         XCTAssertEqual(recordWhileAcknowledgementIsHeld?.outstandingAcknowledgements, 1)
 
-        // The detached timeout job already woke, but its actor callback has not been
-        // delivered. Final acceptance invalidates the identity before this callback resumes.
+        if recordIsGone {
+            await releaseCreditGrant.signal()
+            try await withHangGuard("the record is reaped") { await recordReaped.wait() }
+        }
+        // The detached timeout job already woke, but its actor callback has not been delivered.
         await releaseTimeoutWake.signal()
-        let timeoutWasStillCurrent = try await withHangGuard("the timeout checks its identity") { await timeoutIdentityCheck.wait() }
-        XCTAssertFalse(timeoutWasStillCurrent)
+        let timeoutWasStillCurrent = try await withHangGuard("the timeout checks whether it still applies") { await timeoutCheck.wait() }
+        XCTAssertFalse(timeoutWasStillCurrent, "recordIsGone=\(recordIsGone)")
         let recordAfterLateTimeoutDelivery = await session.postAuthRequestRecordSnapshotForTesting(messageId: header.messageId)
-        XCTAssertEqual(recordAfterLateTimeoutDelivery?.send, .fullySent)
-        XCTAssertEqual(recordAfterLateTimeoutDelivery?.wire, .finalAccepted)
+        XCTAssertEqual(recordAfterLateTimeoutDelivery?.send, recordIsGone ? nil : .fullySent)
+        XCTAssertEqual(recordAfterLateTimeoutDelivery?.wire, recordIsGone ? nil : .finalAccepted)
+        let expiredOwners = await session.softExpiredCleanupOwnerCountForTesting()
+        XCTAssertEqual(expiredOwners, 0, "recordIsGone=\(recordIsGone)")
         let closedAfterLateTimeoutDelivery = await session.isTransportClosedForTesting()
         XCTAssertFalse(closedAfterLateTimeoutDelivery)
 
@@ -3852,7 +3963,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let remainingLedger = await session.cleanupAttemptStateForTesting(fileId: fileId)
         XCTAssertEqual(remainingRecords, 0)
         XCTAssertNil(remainingLedger)
-        await session.setCleanupTimeoutDeliveryHooksForTesting(onWake: nil, onIdentityCheck: nil)
+        await session.setCleanupTimeoutDeliveryHooksForTesting(onWake: nil, onCheck: nil)
         await session.setCreditGrantAfterAwaitHookForTesting(nil)
         await session.setActivePostAuthRequestRecordReapedHookForTesting(nil)
         await session.closeTransportAndWait(cause: "final_invalidates_cleanup_timeout")
@@ -4254,6 +4365,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         transport: SMBActivationEventTransport,
         initialCredits: UInt32,
         clock: SMBActivationTestClock? = nil,
+        cleanupTimeout: Duration = .seconds(5),
         requestTimeout: Duration? = nil,
         wireDrainGrace: Duration = .seconds(10),
         signingKey: [UInt8]? = nil,
@@ -4267,6 +4379,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             transport: transport,
             signingKey: signingKey,
             initialCredits: initialCredits,
+            cleanupTimeout: cleanupTimeout,
             requestTimeout: requestTimeout,
             wireDrainGrace: wireDrainGrace,
             sessionTime: clock?.source ?? .production(),
@@ -4828,6 +4941,19 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         } catch is CancellationError {
         }
         try await withHangGuard("the drain timer sleeps") { await clock.waitForSleepCount(atLeast: 1) }
+    }
+
+    private func sendCloseAndWaitForItsTimer(
+        _ session: SMBSession,
+        transport: SMBActivationEventTransport,
+        clock: SMBActivationTestClock
+    ) async throws -> Task<Void, Error> {
+        let close = Task { try await session.closeCreatedHandle(treeId: 0xA, fileId: [UInt8](repeating: 0xC1, count: 16)) }
+        try await withHangGuard("the CLOSE's send starts") { try await transport.waitForSendCount(1) }
+        transport.releaseNextSend(command: SMB2Commands.close)
+        try await withHangGuard("the CLOSE is sent") { await session.waitForRequestSentCountForTesting(atLeast: 1) }
+        try await withHangGuard("the CLOSE's timer sleeps") { await clock.waitForSleepCount(atLeast: 1) }
+        return close
     }
 
     private func withHangGuard<T: Sendable>(

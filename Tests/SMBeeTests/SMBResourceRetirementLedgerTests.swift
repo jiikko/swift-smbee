@@ -136,6 +136,20 @@ final class SMBResourceRetirementLedgerTests: SMBeeTestCase {
         XCTAssertEqual(ledger.cleanupAttemptCount, 0)
     }
 
+    func testATreeCleanupGivenUpAtItsDeadlineStaysUnresolvedAndEndsTheQuarantine() {
+        var ledger = SMBResourceRetirementLedger()
+        let tree = ledger.registerTreeIdentity(treeId: 3, sessionInstance: sessionInstance, generation: 1)
+        let owner = requestIdentity(41)
+        ledger.beginTreeCleanup(tree, owner: owner)
+
+        ledger.retireTreeCleanupUnsentForDeadline(tree, owner: owner)
+
+        XCTAssertEqual(ledger.treeCleanupLedger[tree]?.state, .retiredUnknown,
+                       "the server may still hold the tree, so the cleanup keeps counting toward the limit that closes the connection")
+        XCTAssertEqual(ledger.treeLifecycle[tree]?.state, .retiredUnknown,
+                       "a tree still in quarantine would admit the TREE_DISCONNECT that was given up")
+    }
+
     private func fileKey(ledger: inout SMBResourceRetirementLedger, treeId: UInt32) -> SMBFileIdLedgerKey {
         let tree = ledger.registerTreeIdentity(treeId: treeId, sessionInstance: sessionInstance, generation: 1)
         return SMBFileIdLedgerKey(bytes: Array(repeating: UInt8(truncatingIfNeeded: treeId), count: 16), treeIdentity: tree)

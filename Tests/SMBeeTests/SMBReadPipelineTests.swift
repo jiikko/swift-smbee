@@ -2495,6 +2495,9 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         try await waitForSleeperCall(clock, count: 1, label: "the short READ starts a drain timer")
         try transport.respond(to: requests[1], payload: Array(repeating: 0x20, count: testChunkSize))
         try await smbIssue102AwaitWithTimeout("the READ gives up its timer") { try await timerGivenUp.waitForCount(1) }
+        let other = Task { try await session.echo() }
+        try await waitForCommand(transport, SMB2Commands.echo, label: "a request sent while the timer ends")
+        XCTAssertEqual(transport.readRequests.count, 2, "the READ does not go on before its timer has ended")
 
         await session.closeTransport(cause: "test_connection_ends_during_a_rebase")
         timerMayEnd.release()
@@ -2503,6 +2506,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
             XCTFail("a READ over a closed connection succeeded")
         } catch SMBError.connectionLost(operation: "READ") {
         }
+        _ = try await smbIssue102AwaitWithTimeout("the other request returns") { await other.result }
     }
 
     func testEarlyShortFinalStopsReadAdmissionBeforeSendReturns() async throws {

@@ -1801,6 +1801,55 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "ordinary_credit_wait_tree_close_test_complete")
     }
 
+    /// A file transfer cannot stand in for the listing: the close stops waiting for a transfer through other code.
+    func testTreeCloseDisconnectsBeforeItsDeadlineWhileAShareListingWaitsForCredit() async throws {
+        let cleanupClock = ManualSMBSleeper()
+        let transport = SMBWritePipelineScriptTransport()
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: .anonymous,
+            transport: transport,
+            initialCredits: 1,
+            sessionTime: cleanupClock.sessionTime,
+            cleanupTimeoutSleeper: { try await cleanupClock.sleep(for: $0) }
+        )
+        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        let treeId: UInt32 = 0x00a
+        let maybeTreeIdentity = await session.ensureTreeIdentity(treeId: treeId)
+        let treeIdentity = try XCTUnwrap(maybeTreeIdentity)
+        let tree = await SMBClientTreeSession.make(session: session, treeId: treeId, treeIdentity: treeIdentity)
+
+        let listing = Task { try await tree.listShares() }
+        try await smbIssue102AwaitWithTimeout("the READ of the pipe's answer waits for credit") {
+            try await transport.waitForCommand(SMB2Commands.create)
+            try transport.completeCreate(credits: 1)
+            let bind = try await transport.waitForWrite(atOffset: 0)
+            try transport.respond(to: bind, credits: 0)
+            await session.waitForCreditWaiterCountForTesting(atLeast: 1)
+        }
+        let treeClose = Task { await tree.closeReporting() }
+        let listingResult = try await smbIssue102AwaitWithTimeout("the tree close ends the listing") { await listing.result }
+
+        await session.grantCreditsForTesting(1)
+        do {
+            try await smbIssue102AwaitWithTimeout("TREE_DISCONNECT is sent") {
+                try await transport.waitForCommand(SMB2Commands.treeDisconnect)
+            }
+            try transport.completeTreeDisconnect()
+        } catch {
+            // Reaches the deadline of a close that still waits for the READ, so that the assert below shows what its caller gets.
+            cleanupClock.fireNext()
+        }
+        let closeOutcome = try await smbIssue102AwaitWithTimeout("the tree close returns") { await treeClose.value }
+        await session.closeTransportAndWait(cause: "share_listing_credit_wait_test_complete")
+
+        XCTAssertEqual(closeOutcome, .success)
+        guard case .failure(let error) = listingResult, case SMBError.treeUnavailable(treeId, "READ") = error else {
+            return XCTFail("the close refuses the listing in its READ, not \(listingResult)")
+        }
+    }
+
     func testTreeQuarantineCatchKeepsRecordUntilCreditRefundAcknowledgement() async throws {
         let cleanupClock = ManualSMBSleeper()
         let transport = SMBContinuationWatchTransport()

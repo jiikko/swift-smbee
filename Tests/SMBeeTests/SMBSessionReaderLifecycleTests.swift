@@ -1559,7 +1559,54 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         await session.closeTransportAndWait(cause: "test_second_answer_wrong_signature")
     }
 
-    private func sendSignedEcho(initialCredits: UInt32 = 1) async throws -> (
+    func testASecondAnswerToACancelledRequestIsDiscardedBeforeItsSignatureIsChecked() async throws {
+        let (transport, session, cancelled, messageId) = try await sendSignedEcho(initialCredits: 4, pastAuthentication: true)
+        let other = Task { try await session.echo() }
+        try await awaitWithTimeout("other ECHO full-send") {
+            await session.waitForRequestSentCountForTesting(atLeast: 2)
+        }
+        let otherRequest = try XCTUnwrap(try unframed(transport.outbound).last)
+        let otherMessageId = try SMB2Header.decode(otherRequest).messageId
+        transport.blockNextSend()
+        cancelled.cancel()
+        let clock = ManualSMBSleeper()
+        try await awaitWithTimeout("CANCEL send blocks") {
+            try await transport.waitForBlockedSendCount(
+                atLeast: 1, timeout: .seconds(1), sleeper: { try await clock.sleep(for: $0) }
+            )
+        }
+        let answer = try serverSignedTestMessage(smb2EchoResponse(messageId: messageId))
+        var secondAnswer = answer
+        secondAnswer[48] ^= 1
+        transport.enqueueInbound(try framed([
+            answer, secondAnswer, serverSignedTestMessage(smb2EchoResponse(messageId: otherMessageId))
+        ]))
+        try await awaitWithTimeout("other ECHO succeeds") { try await other.value }
+        XCTAssertEqual(transport.closeCount, 0)
+
+        transport.releaseBlockedSend()
+        await session.closeTransportAndWait(cause: "test_second_answer_to_cancelled_request")
+    }
+
+    func testAMessageForTheReservedMessageIdOrAnOplockBreakIsDiscardedBeforeItsSignatureIsChecked() async throws {
+        let (transport, session, echo, messageId) = try await sendSignedEcho()
+        var reservedMessageId = try signedTestPacket(
+            smb2EchoResponse(messageId: .max), algorithm: .aesCMAC, key: testSessionSigningKey, sender: .server
+        )
+        reservedMessageId[48] ^= 1
+        var oplockBreak = try serverSignedTestMessage(
+            SMB2Header(command: SMB2Commands.oplockBreak, messageId: messageId).encode() + [4, 0, 0, 0]
+        )
+        oplockBreak[48] ^= 1
+        transport.enqueueInbound(try framed([
+            reservedMessageId, oplockBreak, serverSignedTestMessage(smb2EchoResponse(messageId: messageId))
+        ]))
+        try await awaitWithTimeout("ECHO succeeds") { try await echo.value }
+        XCTAssertEqual(transport.closeCount, 0)
+        await session.closeTransportAndWait(cause: "test_notification_wrong_signature")
+    }
+
+    private func sendSignedEcho(initialCredits: UInt32 = 1, pastAuthentication: Bool = false) async throws -> (
         transport: ControlledReceiveTransport, session: SMBSession, echo: Task<Void, any Error>, messageId: UInt64
     ) {
         let transport = ControlledReceiveTransport()
@@ -1567,6 +1614,9 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server", port: 445, credential: SMBCredential(username: "user", password: "pass"),
             transport: transport, signingKey: testSessionSigningKey, initialCredits: initialCredits
         )
+        if pastAuthentication {
+            await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 300)
+        }
         let echo = Task { try await session.echo() }
         try await awaitWithTimeout("ECHO full-send") {
             await session.waitForRequestSentCountForTesting(atLeast: 1)

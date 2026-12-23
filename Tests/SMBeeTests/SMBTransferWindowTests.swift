@@ -1074,6 +1074,13 @@ final class SMBTransferWindowTests: SMBeeTestCase {
         XCTAssertEqual(window.selectedError() as? SMBTransferWindowTestError, .earlierOffset)
 
         window.stop(
+            for: .offsetFailure(offset: 8, error: SMBTransferWindowTestError.laterOffset),
+            at: start.advanced(by: .milliseconds(2)),
+            cleanupTimeout: .seconds(5)
+        )
+        XCTAssertEqual(window.selectedError() as? SMBTransferWindowTestError, .earlierOffset)
+
+        window.stop(
             for: .sessionFailure(SMBTransferWindowTestError.sessionFailure),
             at: start.advanced(by: .milliseconds(2)),
             cleanupTimeout: .seconds(5)

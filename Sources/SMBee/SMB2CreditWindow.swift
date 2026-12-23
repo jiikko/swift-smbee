@@ -564,9 +564,10 @@ actor SMB2CreditWindow {
                     continuation: continuation
                 ))
                 resumeWaiterCountWaiters()
-                SMBPerfLog.line(
-                    "[wire] credit_wait session=\(diagnosticSessionId) " +
-                        "\(Self.identityFields(messageId: messageId, command: command))" +
+                SMBPerfLog.wire(
+                    "credit_wait",
+                    session: diagnosticSessionId,
+                    "\(Self.identityFields(messageId: messageId, command: command))" +
                         "charge=\(requestedCharge) available=\(balance) waiters=\(waiters.count) " +
                         "ts_ns=\(SMBPerfLog.timestampNanoseconds())"
                 )
@@ -581,7 +582,7 @@ actor SMB2CreditWindow {
     /// leak when the session dies while credits are exhausted (issues/010 §B — grant only
     /// arrives from received responses, which stop on transport failure).
     func failAllWaiters(_ error: Error) {
-        SMBPerfLog.line("[wire] victim_credit_waiters session=\(diagnosticSessionId) count=\(waiters.count)")
+        SMBPerfLog.wire("victim_credit_waiters", session: diagnosticSessionId, "count=\(waiters.count)")
         fastState.markFailed()
         state = .failed(error)
         let parked = waiters
@@ -700,9 +701,10 @@ actor SMB2CreditWindow {
                 }
             }
             if let enqueuedAt = waiter.enqueuedAt {
-                SMBPerfLog.line(
-                    "[wire] credit_granted session=\(diagnosticSessionId) " +
-                        "\(Self.identityFields(messageId: waiter.messageId, command: waiter.command))" +
+                SMBPerfLog.wire(
+                    "credit_granted",
+                    session: diagnosticSessionId,
+                    "\(Self.identityFields(messageId: waiter.messageId, command: waiter.command))" +
                         "charge=\(reservation.charge) " +
                         "waited_ms=\(SMBPerfLog.milliseconds(ContinuousClock.now - enqueuedAt)) " +
                         "ts_ns=\(SMBPerfLog.timestampNanoseconds())"

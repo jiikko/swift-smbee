@@ -349,6 +349,38 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
         })
     }
 
+    /// A sent request is `sent` before the session is authenticated and `sender_frame` after it.
+    func testARequestThatCouldNotBeSentIsNotReportedAsSent() async {
+        for authenticated in [false, true] {
+            let perfLog = capturePerfLog()
+            let session = SMBSession(
+                host: "test",
+                port: 445,
+                credential: .anonymous,
+                transport: FailingSendTransport(failure: SMBTransportError.timedOut),
+                initialCredits: 1
+            )
+            if authenticated {
+                await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 10)
+            }
+
+            do {
+                try await session.echo()
+                XCTFail("the ECHO was answered, authenticated: \(authenticated)")
+            } catch {}
+            await session.closeTransportAndWait(cause: "test_send_failed")
+
+            let events = perfLog.messages(ofSession: session.diagnostics.sessionId)
+                .filter { $0.hasPrefix("[wire] ") }
+                .map { $0.split(separator: " ")[1] }
+            XCTAssertEqual(
+                events.filter { ["sent", "sender_frame", "send_failed"].contains($0) },
+                ["send_failed"],
+                "authenticated: \(authenticated)"
+            )
+        }
+    }
+
     func testRequestAfterWireFailureTearsDownTransportBeforeThrowing() async throws {
         let capture = SMBWireLogCapture()
         SMBPerfLog.enabledOverride = true

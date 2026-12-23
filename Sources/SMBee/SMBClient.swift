@@ -370,7 +370,6 @@ actor SMBSession {
     private let host: String
     private let port: UInt16
     nonisolated let diagnostics: SMBSessionDiagnostics
-    private nonisolated var diagnosticSessionId: String { diagnostics.sessionId }
     private let sessionInstanceIdentity = UUID()
     // The source credential is needed only while SESSION_SETUP is being built. Derived session
     // keys are sufficient afterwards; reconnect obtains a fresh value from its provider.
@@ -1548,10 +1547,7 @@ actor SMBSession {
         // Read before the `failWire` below records `connectionClosed`: with no earlier fault the waiters get that,
         // not the cause.
         let waitersGetTheCause = wireFailure != nil
-        if SMBPerfLog.effectiveIsEnabled {
-            let diagnostic = diagnosticError.map(SMBSessionDiagnostics.describe) ?? "none"
-            SMBPerfLog.line("[wire] close_transport session=\(diagnosticSessionId) cause=\(cause) error=\(diagnostic)")
-        }
+        diagnostics.wire("close_transport", "cause=\(cause) error=\(diagnosticError.map(SMBSessionDiagnostics.describe) ?? "none")")
         let generation = readerLifecycle.activeGeneration ?? Self.initialWireGeneration
         if let readerHandle {
             readerLifecycle = .stopping(generation: generation, handle: readerHandle, reason: cause)
@@ -3021,12 +3017,12 @@ actor SMBSession {
             cleanupTimeoutTask: cleanupTimer?.task,
             cleanupTimeoutIdentity: cleanupTimer?.identity
         )
-        SMBPerfLog.line(
-            "[wire] pending session=\(diagnosticSessionId) message_id=\(requestHeader.messageId) " +
-                "command=\(requestHeader.command) label=\(label) ts_ns=\(SMBPerfLog.timestampNanoseconds())"
+        diagnostics.wire(
+            "pending",
+            "message_id=\(requestHeader.messageId) command=\(requestHeader.command) label=\(label) " +
+                "ts_ns=\(SMBPerfLog.timestampNanoseconds())"
         )
         let sendOperationID = UUID()
-        let diagnosticID = diagnosticSessionId
         let transferTicket: SMBTransferTicket?
         if case .transfer(let ticket) = completionTarget {
             transferTicket = ticket
@@ -3042,7 +3038,6 @@ actor SMBSession {
                 packet: packet,
                 messageId: requestHeader.messageId,
                 generation: generation,
-                diagnosticSessionId: diagnosticID,
                 send: send
             )
             await self.finishSendTask(sendOperationID: sendOperationID, transferTicket: transferTicket)
@@ -3212,10 +3207,7 @@ actor SMBSession {
                     sendKind: sendKind
                 ))
                 resumeSatisfiedTestingCountWaiters()
-                SMBPerfLog.line(
-                    "[wire] queued session=\(diagnosticSessionId) request=\(identity.requestSequence) " +
-                        "command=\(header.command) label=\(responseLabel)"
-                )
+                diagnostics.wire("queued", "request=\(identity.requestSequence) command=\(header.command) label=\(responseLabel)")
                 startSenderLoopIfNeeded(generation: generation)
                 return nil
             }
@@ -3240,10 +3232,7 @@ actor SMBSession {
                     sendKind: sendKind
                 ))
                 resumeSatisfiedTestingCountWaiters()
-                SMBPerfLog.line(
-                    "[wire] queued session=\(diagnosticSessionId) request=\(identity.requestSequence) " +
-                        "command=\(header.command) label=\(responseLabel)"
-                )
+                diagnostics.wire("queued", "request=\(identity.requestSequence) command=\(header.command) label=\(responseLabel)")
                 startSenderLoopIfNeeded(generation: generation)
             }
         } catch {
@@ -3333,10 +3322,7 @@ actor SMBSession {
         senderLoopTaskID = taskID
         senderWakeCountForTestingStorage += 1
         senderLoopStartCountForTestingStorage += 1
-        SMBPerfLog.line(
-            "[wire] sender_wake session=\(diagnosticSessionId) wakes=\(senderWakeCountForTestingStorage) " +
-                "starts=\(senderLoopStartCountForTestingStorage)"
-        )
+        diagnostics.wire("sender_wake", "wakes=\(senderWakeCountForTestingStorage) starts=\(senderLoopStartCountForTestingStorage)")
         let task = Task(executorPreference: sessionExecutor) { [self] in
             sessionExecutor.recordExecutionContextForTesting(.senderTask)
             await runSenderLoop(taskID: taskID, generation: generation)
@@ -3760,9 +3746,9 @@ actor SMBSession {
                     usesSenderLoop: true
                 )
                 pendingResponses[selectedMessageId] = pending
-                SMBPerfLog.line(
-                    "[wire] commit session=\(diagnosticSessionId) request=\(item.identity.requestSequence) " +
-                        "message_id=\(selectedMessageId) charge=\(item.reservedCharge) " +
+                diagnostics.wire(
+                    "commit",
+                    "request=\(item.identity.requestSequence) message_id=\(selectedMessageId) charge=\(item.reservedCharge) " +
                         "command=\(item.command) label=\(item.responseLabel)"
                 )
                 startReaderIfNeeded(generation: generation)
@@ -3791,10 +3777,7 @@ actor SMBSession {
                     )
                 }
                 senderFrameCountForTestingStorage += 1
-                SMBPerfLog.line(
-                    "[wire] sender_frame session=\(diagnosticSessionId) " +
-                        "frames=\(senderFrameCountForTestingStorage) message_id=\(selectedMessageId)"
-                )
+                diagnostics.wire("sender_frame", "frames=\(senderFrameCountForTestingStorage) message_id=\(selectedMessageId)")
                 await sendDidSucceed(messageId: selectedMessageId, generation: generation)
                 await completeReadyOperationBarriers()
                 if case .transfer(let ticket) = item.completionTarget {
@@ -3803,10 +3786,7 @@ actor SMBSession {
                 resumeSatisfiedTestingCountWaiters()
             } catch {
                 if let messageId = committedMessageId {
-                    SMBPerfLog.line(
-                        "[wire] send_failed session=\(diagnosticSessionId) message_id=\(messageId) " +
-                            "error=\(SMBSessionDiagnostics.describe(error))"
-                    )
+                    diagnostics.wire("send_failed", "message_id=\(messageId) error=\(SMBSessionDiagnostics.describe(error))")
                     failWire(error: error)
                     beginSessionFaultTerminalization(cause: "post_auth_send_failure", error: error)
                     break
@@ -3870,9 +3850,7 @@ actor SMBSession {
             senderLoopTask = nil
             senderLoopTaskID = nil
             senderLoopExitCountForTestingStorage += 1
-            SMBPerfLog.line(
-                "[wire] sender_exit session=\(diagnosticSessionId) exits=\(senderLoopExitCountForTestingStorage)"
-            )
+            diagnostics.wire("sender_exit", "exits=\(senderLoopExitCountForTestingStorage)")
             activeSendTasks.removeValue(forKey: taskID)
             resumeSatisfiedTestingCountWaiters()
             // A terminal transition or an enqueue racing with the idle edge can leave new
@@ -3932,10 +3910,7 @@ actor SMBSession {
         guard isGenerationActive(control.generation) else { return }
         let cancelOwnerRecoveredAt = sessionTime.now()
         senderFrameCountForTestingStorage += 1
-        SMBPerfLog.line(
-            "[wire] sender_frame session=\(diagnosticSessionId) " +
-                "frames=\(senderFrameCountForTestingStorage) cancel_target=\(messageId)"
-        )
+        diagnostics.wire("sender_frame", "frames=\(senderFrameCountForTestingStorage) cancel_target=\(messageId)")
         guard isGenerationActive(control.generation),
               var current = pendingResponses[messageId],
               current.requestIdentity == control.requestIdentity,
@@ -4632,21 +4607,19 @@ actor SMBSession {
         packet: [UInt8],
         messageId: UInt64,
         generation: UInt64,
-        diagnosticSessionId: String,
         send: @escaping SMBWireSendClosure
     ) async {
         do {
-            try await Self.sendAndLog(
+            try await sendAndLog(
                 packet: packet,
                 messageId: messageId,
-                diagnosticSessionId: diagnosticSessionId,
                 send: { packet, messageId in
                     try await send(packet, messageId, nil)
                 }
             )
             await sendDidSucceed(messageId: messageId, generation: generation)
         } catch {
-            SMBPerfLog.line("[wire] send_failed session=\(diagnosticSessionId) message_id=\(messageId) error=\(SMBSessionDiagnostics.describe(error))")
+            diagnostics.wire("send_failed", "message_id=\(messageId) error=\(SMBSessionDiagnostics.describe(error))")
             let isCancellation = error is CancellationError
             let isTransferSend = pendingResponses[messageId].map { pending in
                 if case .transfer = pending.completionTarget { return true }
@@ -5152,19 +5125,14 @@ actor SMBSession {
         return result.state
     }
 
-    nonisolated private static func sendAndLog(
+    nonisolated private func sendAndLog(
         packet: [UInt8],
         messageId: UInt64,
-        diagnosticSessionId: String,
         send: @Sendable ([UInt8], UInt64) async throws -> Void
     ) async throws {
         try await send(packet, messageId)
-        guard SMBPerfLog.effectiveIsEnabled else { return }
         // Scheduling may still invert sent/recv; causality needs transport observation, so consumers reject inversions as invalid.
-        let timestamp = SMBPerfLog.timestampNanoseconds()
-        SMBPerfLog.line(
-            "[wire] sent session=\(diagnosticSessionId) message_id=\(messageId) ts_ns=\(timestamp)"
-        )
+        diagnostics.wire("sent", "message_id=\(messageId) ts_ns=\(SMBPerfLog.timestampNanoseconds())")
     }
 
     private func sendUnsigned(
@@ -5621,8 +5589,9 @@ actor SMBSession {
     }
 
     private func logReceivedResponseHeader(_ header: SMB2Header) {
-        SMBPerfLog.line(
-            "[wire] recv session=\(diagnosticSessionId) message_id=\(header.messageId) command=\(header.command) " +
+        diagnostics.wire(
+            "recv",
+            "message_id=\(header.messageId) command=\(header.command) " +
                 "status=0x\(String(format: "%08x", header.status))\(header.status == SMB2Status.pending ? " STATUS_PENDING" : "") " +
                 "ts_ns=\(SMBPerfLog.timestampNanoseconds())"
         )
@@ -6649,10 +6618,7 @@ actor SMBSession {
         pending.timeoutTask = nil
         pending.timeoutIdentity = nil
         pending.continuationResumed = true
-        SMBPerfLog.line(
-            "[wire] request_timeout session=\(diagnosticSessionId) message_id=\(messageId) " +
-                "command=\(command) send_started=\(pending.sendPhase == .registered ? 0 : 1)"
-        )
+        diagnostics.wire("request_timeout", "message_id=\(messageId) command=\(command) send_started=\(pending.sendPhase == .registered ? 0 : 1)")
         resolvePendingCompletion(
             pending.completionTarget,
             with: .failure(SMBTransportError.timedOut)
@@ -6759,7 +6725,7 @@ actor SMBSession {
             // late-frame correlation). Losing that number makes a post-mortem unable to tell
             // "no victims" from "all victims were already cancelled".
             let resumed = pending.count - livePending.count
-            SMBPerfLog.line("[wire] victim session=\(diagnosticSessionId) count=\(pending.count) resumed=\(resumed) pending=\(livePending.count) detail=\(detail)")
+            diagnostics.wire("victim", "count=\(pending.count) resumed=\(resumed) pending=\(livePending.count) detail=\(detail)")
         }
         pendingResponses.removeAll()
         resumeCancelledRequestDrainWaiters()
@@ -6814,7 +6780,7 @@ actor SMBSession {
         let failure = wireFailure ?? error
         wireFailure = failure
         if firstFault, recordFirstFault {
-            SMBPerfLog.line("[wire] first_fault session=\(diagnosticSessionId) error=\(SMBSessionDiagnostics.describe(error))")
+            diagnostics.wire("first_fault", "error=\(SMBSessionDiagnostics.describe(error))")
         }
         resumeAllTestingCountWaiters()
         failAllPendingResponses(error: failure)

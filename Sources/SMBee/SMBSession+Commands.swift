@@ -452,9 +452,7 @@ extension SMBSession {
             try SMB2Close.encodeRequest(messageId: messageId, sessionId: sessionId, treeId: treeId, fileId: fileId)
         }
         let header = try SMB2Header.decode(response)
-        if SMBPerfLog.effectiveIsEnabled {
-            diagnostics.wire("close_status", "file=\(SMBSessionDiagnostics.fileIdPrefix(fileId)) status=0x\(String(format: "%08x", header.status))")
-        }
+        diagnostics.wire("close_status", "file=\(SMBSessionDiagnostics.fileIdPrefix(fileId)) status=0x\(String(format: "%08x", header.status))")
         try SMBErrorMapper.throwIfFailure(status: header.status, operation: "CLOSE")
     }
 

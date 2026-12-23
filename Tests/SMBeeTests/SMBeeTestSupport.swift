@@ -35,6 +35,11 @@ final class SMBTraceLogCapture: @unchecked Sendable {
         lock.withLock { storage }
     }
 
+    /// Without the lines of other sessions: one that an earlier test let go of can still be writing its last.
+    func messages(ofSession sessionId: String) -> [String] {
+        messages.filter { $0.split(separator: " ").contains("session=\(sessionId)") }
+    }
+
     func append(_ message: String) {
         lock.withLock { storage.append(message) }
     }

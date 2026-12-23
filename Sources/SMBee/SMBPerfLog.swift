@@ -55,14 +55,19 @@ enum SMBPerfLog {
         #endif
     }
 
+    /// A line about one connection. `session` tells the connections apart in a process that has several.
+    static func wire(_ event: String, session: String, _ detail: @autoclosure () -> String) {
+        line("[wire] \(event) session=\(session) \(detail())")
+    }
+
     static func milliseconds(_ duration: Duration) -> String {
         let ms = Double(duration.components.seconds) * 1000
             + Double(duration.components.attoseconds) / 1e15
         return String(format: "%.1f", ms)
     }
 
-    /// Monotonic nanoseconds relative to this process's first perf timestamp. Call only
-    /// from `line`'s autoclosure so disabled diagnostics never read `ContinuousClock.now`.
+    /// Monotonic nanoseconds relative to this process's first perf timestamp. Call only from
+    /// the autoclosure of `line` or `wire`, so disabled diagnostics never read `ContinuousClock.now`.
     static func timestampNanoseconds() -> UInt64 {
         let origin = timestampOrigin
         let components = (ContinuousClock.now - origin).components

@@ -94,10 +94,7 @@ private struct Reports {
     let perfLog: SMBTraceLogCapture
     let diagnostics: SMBSessionDiagnostics
 
-    /// Without the lines of other sessions: one that an earlier test let go of can still be writing its last.
-    var perfLines: [String] {
-        perfLog.messages.filter { $0.split(separator: " ").contains("session=\(diagnostics.sessionId)") }
-    }
+    var perfLines: [String] { perfLog.messages(ofSession: diagnostics.sessionId) }
 
     init(perfLog: SMBTraceLogCapture) {
         self.perfLog = perfLog

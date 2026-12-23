@@ -36,9 +36,8 @@ struct SMBSessionDiagnostics: Sendable {
         fileId.prefix(4).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// A `[wire]` line of the perf log.
     func wire(_ event: String, _ detail: @autoclosure () -> String) {
-        SMBPerfLog.line("[wire] \(event) session=\(sessionId) \(detail())")
+        SMBPerfLog.wire(event, session: sessionId, detail())
     }
 
     /// Reports a failure that the session absorbed (issue 187). `detail` is `key=value` pairs; this adds the session ID
@@ -65,8 +64,6 @@ struct SMBSessionDiagnostics: Sendable {
     private func send(_ reason: SMBWarningReason, message: String, logLine: String) {
         warningHandler?(SMBWarning(reason: reason.rawValue, message: message))
         debugLogger.line(logLine)
-        if SMBPerfLog.effectiveIsEnabled {
-            SMBPerfLog.line(logLine)
-        }
+        SMBPerfLog.line(logLine)
     }
 }

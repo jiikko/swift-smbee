@@ -9,7 +9,8 @@ The log contract (version 1) is deliberately fail-closed:
 * ``PERF_RESOURCE_SAMPLE`` and ``PERF_RESOURCE`` are required rows.  Every
   baseline run must contain both ``read_stream`` and ``write_stream``; each
   operation's sample count must equal its ``PERF_RESOURCE ... runs=`` value.
-  All five resource metrics are required for each operation.
+  All five resource metrics are required for each operation, and the values
+  that the gate judges (throughput, user CPU, max RSS) must be positive.
 * Each operation must end with exactly one
   ``PERF_RUN_COMPLETE operation=<operation>`` after its samples and summaries.
 * ``PERF_ENV``, ``PERF_BUILD_CACHE``, ``PERF_METRIC``, ``PERF_WRITE_PROFILE``,
@@ -435,6 +436,10 @@ def parse_log(path: Path) -> list[dict[str, Any]]:
             for field_name in ("runs", "iterations"):
                 numeric(data[field_name], line_number, field_name, integer=True)
                 positive(data, field_name, line_number, kind)
+            # The gate reads a zero as an improvement: in the user CPU or max RSS of the current run, or in the throughput of the
+            # reference.
+            if metric in {"throughput_mib_s", "user_cpu_ms", "max_rss_kb"}:
+                positive_decimal(data, "value", line_number, kind)
             row = {"type": "summary", "baseline_run": current["run"], "name": name}
             row.update({name: data[name] for name in ("value", "size_mib", "runs", "iterations", "throughput_floor_mib_s")})
             current["summaries"][operation].append(row)

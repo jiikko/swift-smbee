@@ -149,7 +149,7 @@ done
 comparison="$("${SCRIPT_DIR}/compare-resource-performance" \
   "${artifact_dir}/resource-performance.jsonl" \
   "${artifact_dir}/resource-performance-reference.jsonl" \
-  --fail-on-regression)"
+  --fail-on-regression)" || true  # Printed first; the check below fails on it.
 printf '%s\n' "${comparison}"
 if ! grep -Fq '**Performance regression gate: PASS**' <<<"${comparison}"; then
   echo "Reproduced comparison did not pass" >&2

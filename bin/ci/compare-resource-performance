@@ -198,7 +198,8 @@ def percent_change(current: Decimal, reference: Decimal, metric: str) -> tuple[s
     if reference == 0:
         if current == 0:
             return "±0.0%", "unchanged"
-        raise ComparableError(f"reference {metric} median is zero")
+        # Not a ComparableError, which would leave the other rows unjudged, too.
+        return "from zero", "improved" if metric == "throughput_mib_s" else "regressed"
     change = (current - reference) / reference * Decimal(100)
     if not change:
         return "±0.0%", "unchanged"
@@ -211,8 +212,10 @@ def percent_change(current: Decimal, reference: Decimal, metric: str) -> tuple[s
 
 
 def regression_percent(current: Decimal, reference: Decimal, metric: str) -> Decimal | None:
-    if reference == 0 or metric not in REGRESSION_LIMITS:
+    if metric not in REGRESSION_LIMITS:
         return None
+    if reference == 0:
+        return None if current == 0 or metric == "throughput_mib_s" else Decimal("Infinity")
     change = (current - reference) / reference * Decimal(100)
     return -change if metric == "throughput_mib_s" else change
 
@@ -412,10 +415,11 @@ def compare(current_path: Path, reference_path: Path, fail_on_regression: bool) 
             evidence = (
                 f"Holm p={adjusted_p:.4f}"
                 if statistically_confirmed
-                else f"{'no paired effect' if inference is None else f'only {pairs} pairs'}; practical-limit safeguard"
+                else f"{f'only {pairs} pairs' if pairs < 10 else 'no paired effect'}; practical-limit safeguard"
             )
+            size = "from zero" if regression.is_infinite() else f"{regression:.1f}%"
             regressions.append(
-                f"{operation}.{metric} regressed {regression:.1f}% "
+                f"{operation}.{metric} regressed {size} "
                 f"(limit {limit:.0f}%, {evidence})"
             )
     if fail_on_regression:

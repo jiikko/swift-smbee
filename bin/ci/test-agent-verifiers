@@ -272,6 +272,62 @@ expect_out move-out-of-sources 'Test=missing' out
 
 # verify-agent-performance takes the newest run: it must not pick a workflow_dispatch Performance run.
 grep -Fq -- '--event push' "${SCRIPT_DIR}/verify-agent-performance" || fail "verify-agent-performance does not restrict to push runs"
+# It computes the gate again from the artifacts. A comparison that fails there is printed before the verifier fails.
+performance_repo="${temporary}/performance"
+mkdir -p "${performance_repo}/bin/ci" "${temporary}/performance-stubs"
+cp "${SCRIPT_DIR}/verify-agent-performance" "${SCRIPT_DIR}/gh-retry" "${performance_repo}/bin/ci/"
+cat >"${performance_repo}/bin/ci/compare-resource-performance" <<'COMPARE'
+#!/usr/bin/env bash
+printf '%s\n' '**Performance regression gate: FAIL**' '- read_stream.throughput_mib_s regressed 20.0%'
+exit 1
+COMPARE
+cat >"${temporary}/performance-stubs/gh" <<'GH'
+#!/usr/bin/env python3
+import json, os, sys
+
+arguments = sys.argv[1:]
+if arguments[:2] == ["run", "list"]:
+    print(json.dumps({"databaseId": 7, "status": "completed", "conclusion": "success", "url": "https://example.test/7",
+                      "headSha": os.environ["FAKE_SHA"]}))
+elif arguments[:2] == ["run", "view"] and "--log" in arguments:
+    for pair in range(1, 21):
+        print(f"Z Measuring pair {pair}/20:", "current then reference" if pair % 2 else "reference then current")
+    print("Z PERF_ENV cpu_model test\nZ PERF_ENV cpu_model test")
+elif arguments[:2] == ["run", "view"]:
+    print(json.dumps({"databaseId": 8, "steps": [{"name": name, "conclusion": "success"} for name in (
+        "Alternating paired Release resource metrics", "Build resource metrics artifact",
+        "Publish resource metrics to job summary", "Enforce performance regression gate against previous master",
+        "Upload resource metrics artifact")]}))
+elif arguments[:2] == ["run", "download"]:
+    for name in ("", "-reference"):
+        for suffix in ("log", "jsonl"):
+            with open(f"{arguments[arguments.index('--dir') + 1]}/resource-performance{name}.{suffix}", "w") as file:
+                file.write("measured\n")
+else:
+    sys.exit(f"unexpected gh {arguments}")
+GH
+chmod +x "${performance_repo}/bin/ci/compare-resource-performance" "${temporary}/performance-stubs/gh"
+git -C "${performance_repo}" init -q
+git -C "${performance_repo}" -c user.name=test -c user.email=test@example.test commit -q --allow-empty -m measured
+# verify_performance: leaves the rc in ${performance_status}, and what it prints in ${temporary}/performance.{out,err}.
+verify_performance() {
+  performance_status=0
+  FAKE_SHA="$(git -C "${performance_repo}" rev-parse HEAD)" PATH="${temporary}/performance-stubs:${PATH}" GH_RETRY_ATTEMPTS=1 \
+    "${performance_repo}/bin/ci/verify-agent-performance" >"${temporary}/performance.out" 2>"${temporary}/performance.err" \
+    || performance_status=$?
+}
+verify_performance
+[ "${performance_status}" = 1 ] || fail "a comparison that fails gave rc=${performance_status}"
+grep -Fqx -- '- read_stream.throughput_mib_s regressed 20.0%' "${temporary}/performance.out" \
+  && grep -Fqx 'Reproduced comparison did not pass' "${temporary}/performance.err" \
+  || fail "a comparison that fails is not printed: $(cat "${temporary}/performance.err")"
+# Nor may one pass that judged nothing: a skip, or a comparison that did not start.
+for comparison in 'echo "Regression gate skipped."' 'exit 127'; do
+  printf '#!/usr/bin/env bash\n%s\n' "${comparison}" >"${performance_repo}/bin/ci/compare-resource-performance"
+  verify_performance
+  [ "${performance_status}" = 1 ] && grep -Fqx 'Reproduced comparison did not pass' "${temporary}/performance.err" \
+    || fail "a comparison that judged nothing (${comparison}) is not refused as one that did not pass: rc=${performance_status}"
+done
 # A network test that fails its asserts or XCTSkips still prints the summary lines; only the passed line proves it ran (issue 196).
 grep -Eq 'require-xctest-passed" "\$\{network_log\}"' "${SCRIPT_DIR}/verify-agent-performance" \
   && grep -Fq 'SMBeeNetworkPerformanceE2ETests.testPersistentSessionReadWriteLatencyAndThroughput' "${SCRIPT_DIR}/verify-agent-performance" \

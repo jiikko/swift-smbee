@@ -2095,6 +2095,61 @@ test_gate_with_enough_pairs() {
   expect_contains "${output}" '- read_stream.throughput_mib_s regressed 20.0% (limit 15%, no paired effect; practical-limit safeguard)'
   compare_ten_pairs 90 90 90 90 90 90 90 90 90 90 90
   expect_contains "${output}" '**Performance regression gate: PASS**' '| unavailable (a zero, or too few or unequal pairs) | no record |'
+  # The same holds for every other row that has a limit, for a zero, and for a reference that has one measurement more.
+  # WRITE's user CPU is twice the READ throughput here.
+  # expect_failure <what the gate accepted if it passes> <the reasons, one per line> <the current throughputs...>
+  expect_failure() {
+    local what="$1" reasons="$2"
+    shift 2
+    if compare_ten_pairs "$@"; then
+      printf 'the gate accepted %s\n' "${what}" >&2
+      return 1
+    fi
+    diff <(sed -n 's/^- //p' "${output}") - <<<"${reasons}"
+  }
+  local safeguard='no paired effect; practical-limit safeguard'
+  expect_failure 'a WRITE that takes 30% more user CPU' \
+    "write_stream.user_cpu_ms regressed 30.0% (limit 25%, ${safeguard})" 130 130 130 130 130 130 130 130 130 130 130
+  PEAK_KB=1250 expect_failure '25% more memory' \
+    "read_stream.max_rss_kb regressed 25.0% (limit 20%, ${safeguard})
+write_stream.max_rss_kb regressed 25.0% (limit 20%, ${safeguard})" 100 100 100 100 100 100 100 100 100 100 100
+  expect_failure 'a READ that is 20% slower because one measurement is zero' \
+    "read_stream.throughput_mib_s regressed 20.0% (limit 15%, ${safeguard})" 0 80 80 80 80 80 80 80 80 80
+  write_paired_jsonl "${reference}" reference 100 100 100 100 100 100 100 100 100 100 100
+  expect_failure 'a READ that is 20% slower because the reference has one measurement more' \
+    "read_stream.throughput_mib_s regressed 20.0% (limit 15%, ${safeguard})" 80 80 80 80 80 80 80 80 80 80
+  write_paired_jsonl "${reference}" reference 100 100 100 100 100 100 100 100 100
+  expect_failure 'a READ that is 20% slower because 9 pairs cannot confirm it' \
+    'read_stream.throughput_mib_s regressed 20.0% (limit 15%, only 9 pairs; practical-limit safeguard)' 80 80 80 80 80 80 80 110 110
+  write_paired_jsonl "${reference}" reference 100
+  expect_failure 'a READ that is 20% slower in the only pair' \
+    'read_stream.throughput_mib_s regressed 20.0% (limit 15%, only 1 pairs; practical-limit safeguard)' 80
+  # A zero in the reference is judged by itself, and leaves the other rows judged.
+  # zero_reference <metric>
+  zero_reference() {
+    write_paired_jsonl "${reference}" reference 100 100 100 100 100 100 100 100 100 100
+    sed "s/\(\"name\":\"[a-z]*_stream.$1\",\"value\":\)[0-9.]*/\10/" "${reference}" >"${scenario_dir}/zero.jsonl"
+    mv "${scenario_dir}/zero.jsonl" "${reference}"
+  }
+  zero_reference system_cpu_ms
+  expect_failure 'a READ that is 20% slower because the reference took no system CPU' \
+    'read_stream.throughput_mib_s regressed 20.0% (limit 15%, Holm p=0.0117)' 80 80 80 80 80 80 80 80 80 80
+  # shellcheck disable=SC2016  # Markdown.
+  expect_contains "${output}" '| `read_stream` | `system_cpu_ms` | 70.000 ms | 0.000 ms | regressed (from zero) |'
+  compare_ten_pairs 100 100 100 100 100 100 100 100 100 100
+  expect_contains "${output}" '**Performance regression gate: PASS**'
+  zero_reference user_cpu_ms
+  expect_failure 'user CPU where the reference took none' "read_stream.user_cpu_ms regressed from zero (limit 25%, ${safeguard})
+write_stream.user_cpu_ms regressed from zero (limit 25%, ${safeguard})" 100 100 100 100 100 100 100 100 100 100
+  cp "${reference}" "${scenario_dir}/no-user-cpu.jsonl"
+  "${SCRIPT_DIR}/compare-resource-performance" "${scenario_dir}/no-user-cpu.jsonl" "${reference}" --fail-on-regression >"${output}"
+  expect_contains "${output}" '**Performance regression gate: PASS**' '| 0.000 ms | 0.000 ms | unchanged (±0.0%) |'
+  zero_reference max_rss_kb
+  expect_failure 'memory where the reference took none' "read_stream.max_rss_kb regressed from zero (limit 20%, ${safeguard})
+write_stream.max_rss_kb regressed from zero (limit 20%, ${safeguard})" 100 100 100 100 100 100 100 100 100 100
+  zero_reference throughput_mib_s
+  compare_ten_pairs 100 100 100 100 100 100 100 100 100 100
+  expect_contains "${output}" '**Performance regression gate: PASS**' '| 100.000 MiB/s | 0.000 MiB/s | improved (from zero) |'
 }
 
 test_record_same_code_performance() {
@@ -2643,6 +2698,15 @@ test_parser_rejects_malformed() {
   expect_parser_failure "${scenario_dir}" missing-field "${scenario_dir}/missing-field.log"
   sed 's/elapsed_ms=245.000/elapsed_ms=not-a-number/' "${log_file}" > "${scenario_dir}/invalid-number.log"
   expect_parser_failure "${scenario_dir}" invalid-number "${scenario_dir}/invalid-number.log"
+  # The gate can read a zero as an improvement. The system CPU, which has been measured as zero, is not judged.
+  local metric
+  for metric in read_stream.throughput_mib_s write_stream.user_cpu_ms read_stream.max_rss_kb; do
+    sed "s/^\(PERF_RESOURCE ${metric} value=\)[0-9.]*/\10/" "${log_file}" >"${scenario_dir}/zero-value.log"
+    expect_parser_failure "${scenario_dir}" zero-value "${scenario_dir}/zero-value.log"
+    expect_contains "${scenario_dir}/zero-value.err" "PERF_RESOURCE field 'value' must be positive"
+  done
+  sed 's/^\(PERF_RESOURCE write_stream.system_cpu_ms value=\)[0-9.]*/\10/' "${log_file}" >"${scenario_dir}/zero-system-cpu.log"
+  "${SCRIPT_DIR}/parse-resource-performance" "${scenario_dir}/zero-system-cpu.log" >/dev/null
   sed 's/PERF_METRIC deterministic_command_count actual=12 expected=12/PERF_METRIC deterministic_command_count actual=12/' "${log_file}" > "${scenario_dir}/malformed-metric.log"
   expect_parser_failure "${scenario_dir}" malformed-metric "${scenario_dir}/malformed-metric.log"
   sed 's/PERF_METRIC deterministic_command_count actual=12 expected=12/PERF_METRIC deterministic_command_count actual=-1.25e+2 expected=2.5E2/' "${log_file}" > "${scenario_dir}/numeric-metric.log"

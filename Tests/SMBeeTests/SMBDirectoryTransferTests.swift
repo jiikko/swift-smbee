@@ -534,6 +534,48 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
         ])
     }
 
+    // `exclude` and `include` leave an entry out without reporting it, so which check comes first shows in the actions.
+    func testDownloadDirectoryReportsALinkBeforeExcludeAndAKeptFileBeforeInclude() async throws {
+        let destination = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: destination) }
+        for name in ["excluded.tmp", "kept.txt"] {
+            try Data("old".utf8).write(to: destination.appendingPathComponent(name))
+        }
+
+        for resume in [false, true] {
+            let (transport, factory) = try oneSession([listingResponses([
+                SMBTestWire.makeDirectoryEntry(
+                    name: "link.tmp", isDirectory: false, nextOffset: 128, attributes: SMBFileAttributes.reparsePoint
+                ),
+                SMBTestWire.makeDirectoryEntry(name: "excluded.tmp", isDirectory: false, fileSize: 3, nextOffset: 128),
+                SMBTestWire.makeDirectoryEntry(name: "kept.txt", isDirectory: false, fileSize: 3, nextOffset: 128),
+                SMBTestWire.makeDirectoryEntry(name: "new.txt", isDirectory: false, fileSize: 3, nextOffset: 0)
+            ])])
+            let recorder = RecursiveActionRecorder()
+
+            try await SMBClient.downloadDirectory(
+                host: "server",
+                share: "share",
+                path: "remote",
+                localDirectory: destination,
+                skipExisting: !resume,
+                resume: resume,
+                include: ["*.log"],
+                exclude: ["*.tmp"],
+                credential: SMBCredential(username: "user", password: "pass"),
+                makeTransport: factory.make
+            ) { recorder.append($0) }
+
+            XCTAssertEqual(recorder.actions, [
+                SMBRecursiveAction(kind: .mkdir, path: destination.path, relativePath: ""),
+                SMBRecursiveAction(kind: .skip, path: destination.appendingPathComponent("link.tmp").path, relativePath: "link.tmp"),
+                SMBRecursiveAction(kind: .skip, path: destination.appendingPathComponent("kept.txt").path, relativePath: "kept.txt")
+            ], resume ? "resume" : "skipExisting")
+            XCTAssertFalse(try outboundFrames(transport, containCommand: SMB2Commands.read))
+        }
+    }
+
     func testDownloadDirectoryResumeSkipsMatchingSizeAndDownloadsMismatchedFile() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
         let destination = root.appendingPathComponent("downloaded")
@@ -1111,15 +1153,18 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
     }
 
     private func resumeListResponses(entries: [(name: String, size: UInt64)]) throws -> [[UInt8]] {
-        let directoryEntries = entries.enumerated().map { index, entry in
+        try listingResponses(entries.enumerated().map { index, entry in
             SMBTestWire.makeDirectoryEntry(
                 name: entry.name,
                 isDirectory: false,
                 fileSize: entry.size,
                 nextOffset: index == entries.count - 1 ? 0 : 128
             )
-        }
-        return try authenticatedTreeResponses() + [
+        })
+    }
+
+    private func listingResponses(_ directoryEntries: [[UInt8]]) throws -> [[UInt8]] {
+        try authenticatedTreeResponses() + [
             smb2CreateResponse(fileId: hexBytes("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), messageId: 4, treeId: 0x3344),
             smb2QueryDirectoryResponse(entries: directoryEntries, messageId: 5, treeId: 0x3344),
             smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 6, treeId: 0x3344),
@@ -1177,6 +1222,33 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
             SMBRecursiveAction(kind: .mkdir, path: "remote\\nested", relativePath: "nested"),
             SMBRecursiveAction(kind: .upload, path: "remote\\nested\\child.log", relativePath: "nested\\child.log")
         ])
+    }
+
+    func testUploadDirectoryResumeAsksTheServerOnlyAboutFilesThatPassTheFilters() async throws {
+        let localDirectory = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: localDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: localDirectory) }
+        for name in ["excluded.log", "other.txt"] {
+            try Data("new".utf8).write(to: localDirectory.appendingPathComponent(name))
+        }
+        let transport = SMBValidateNegotiateScriptTransport(inbound: try idleSessionScript())
+        let recorder = RecursiveActionRecorder()
+
+        try await SMBClient.uploadDirectory(
+            host: "server",
+            share: "share",
+            path: "",
+            localDirectory: localDirectory,
+            resume: true,
+            include: ["*.log"],
+            exclude: ["excluded*"],
+            credential: SMBCredential(username: "user", password: "pass"),
+            makeTransport: { transport },
+            onAction: { recorder.append($0) }
+        )
+
+        XCTAssertEqual(recorder.actions, [])
+        XCTAssertFalse(try outboundFrames(transport, containCommand: SMB2Commands.create))
     }
 
     private func atomicStagingDirectories(in directory: URL, destinationName: String) throws -> [String] {

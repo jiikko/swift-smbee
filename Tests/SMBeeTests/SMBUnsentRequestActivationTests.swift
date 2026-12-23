@@ -2323,14 +2323,6 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         XCTAssertFalse(sourceEOF.contains("NSLock("))
         XCTAssertFalse(sourceEOF.contains("Task("), "effect-free EOF must not create a Task")
 
-        let updateHelper = try XCTUnwrap(normalized.range(of: "privatefuncupdateActivePostAuthRecord("))
-        let updateHelperEnd = try XCTUnwrap(normalized.range(
-            of: "privatefuncnormalizeActiveRequestRecordAtTerminalJoin(",
-            range: updateHelper.upperBound..<normalized.endIndex
-        ))
-        let updateBody = normalized[updateHelper.lowerBound..<updateHelperEnd.lowerBound]
-        XCTAssertTrue(updateBody.contains("record.transferOwner==nil"), "generic record writes must leave transfer ownership to the transition")
-
         let noTicketHelper = try XCTUnwrap(normalized.range(of: "privatefunccloseNoTicketTransferRequest("))
         let noTicketHelperEnd = try XCTUnwrap(normalized.range(of: "privatefunccloseTransferRetirementReceiptIfReady(", range: noTicketHelper.upperBound..<normalized.endIndex))
         let noTicketBody = normalized[noTicketHelper.lowerBound..<noTicketHelperEnd.lowerBound]
@@ -2375,7 +2367,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             XCTAssertTrue(body.contains("scheduleTerminalJoin("), "\(name) must schedule the terminal join")
         }
         let closeAndWait = try XCTUnwrap(bodies["closeTransportAndWait"])
-        XCTAssertTrue(closeAndWait.contains("normalizeActiveRequestRecordAtTerminalJoin("), "closeTransportAndWait is the join")
+        XCTAssertTrue(closeAndWait.contains("settleRequestAfterTerminalJoin("), "closeTransportAndWait is the join")
     }
 
     /// Nothing signals a transfer that left its table, so the function that takes it out must also end its waits.
@@ -3826,7 +3818,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         XCTAssertEqual(
             normalized.components(separatedBy: "wireRequests=").count - 1,
             1,
-            "terminal join must normalize records and reclaim them individually, so only the declaration may assign the table"
+            "terminal join must settle records and reclaim them individually, so only the declaration may assign the table"
         )
         XCTAssertNil(
             normalized.range(of: "[(:,]&wireRequests", options: .regularExpression),
@@ -3835,34 +3827,10 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let terminalJoinFunction = try XCTUnwrap(normalized.range(of: "funccloseTransportAndWait("))
         let terminalJoin = try XCTUnwrap(normalized.range(of: "progress:.terminalJoinCompleted"))
         let terminalNormalization = try XCTUnwrap(
-            normalized.range(of: "normalizeActiveRequestRecordAtTerminalJoin(record)", range: terminalJoin.lowerBound..<normalized.endIndex)
+            normalized.range(of: "settleRequestAfterTerminalJoin(record)", range: terminalJoin.lowerBound..<normalized.endIndex)
         )
         XCTAssertLessThan(terminalJoinFunction.lowerBound, terminalJoin.lowerBound)
         XCTAssertLessThan(terminalJoin.lowerBound, terminalNormalization.lowerBound)
-        let terminalHelper = try XCTUnwrap(normalized.range(of: "privatefuncnormalizeActiveRequestRecordAtTerminalJoin("))
-        let terminalHelperOpenBrace = try XCTUnwrap(normalized[terminalHelper.upperBound...].firstIndex(of: "{"))
-        var terminalCursor = terminalHelperOpenBrace
-        var terminalDepth = 0
-        var terminalHelperEnd: String.Index?
-        while terminalCursor < normalized.endIndex {
-            switch normalized[terminalCursor] {
-            case "{": terminalDepth += 1
-            case "}":
-                terminalDepth -= 1
-                if terminalDepth == 0 { terminalHelperEnd = terminalCursor }
-            default: break
-            }
-            if terminalHelperEnd != nil { break }
-            normalized.formIndex(after: &terminalCursor)
-        }
-        let terminalEnd = try XCTUnwrap(terminalHelperEnd)
-        let terminalBody = normalized[terminalHelper.lowerBound..<terminalEnd]
-        XCTAssertTrue(terminalBody.contains("record.send=.failed"))
-        XCTAssertTrue(terminalBody.contains("record.wire=.sessionTerminal"))
-        XCTAssertTrue(terminalBody.contains("record.credit=.discardedOnTerminal"))
-        XCTAssertTrue(terminalBody.contains("record.outstandingCreditGrantAcknowledgements=0"))
-        XCTAssertTrue(terminalBody.contains("record.originalSendOwned=false"))
-        XCTAssertTrue(terminalBody.contains("record.wireDrainTimer=nil"))
     }
 
     /// SMBSession (SMBClient.swift) and the transfer state types it drives (SMBTransferSessionState.swift).

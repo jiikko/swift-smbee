@@ -89,6 +89,116 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
         XCTAssertEqual(box.table.removalWaiterCount, 0)
     }
 
+    func testARequestIsBeingSentFromItsMessageIdUntilItsSendEnds() {
+        let request = makeRequest(1)
+        request.credit = .prepared(maximumCharge: 4, actualCharge: 3)
+        request.queuedRequestOwned = true
+        XCTAssertFalse(request.sendHasStarted)
+
+        request.commit(messageId: 40, charge: 3)
+        XCTAssertEqual(request.messageId, 40)
+        XCTAssertEqual(request.send, .committed(messageId: 40, charge: 3))
+        XCTAssertEqual(request.credit, .committed(actualCharge: 3))
+        XCTAssertEqual(request.wire, .waiting)
+        XCTAssertFalse(request.queuedRequestOwned)
+        XCTAssertTrue(request.originalSendOwned)
+        XCTAssertTrue(request.sendHasStarted && !request.isFullySent && request.ownsSendWork)
+
+        request.finishSend()
+        XCTAssertTrue(request.isFullySent && !request.ownsSendWork)
+        XCTAssertEqual(request.wire, .waiting, "the end of the send says nothing of the response")
+    }
+
+    func testAFinalResponseWithCreditsKeepsTheRequestUntilTheWindowHasThem() {
+        let time = ContinuousClock.now
+        for hasGrant in [true, false] {
+            let request = makeRequest(1)
+            request.commit(messageId: 40, charge: 1)
+            request.wire = .statusPending(asyncId: 7)
+            request.acceptFinal(at: time, hasGrant: hasGrant)
+            XCTAssertTrue(request.hasFinalResponse)
+            XCTAssertNil(request.asyncId)
+            XCTAssertEqual(request.finalAcceptedAt, time)
+            XCTAssertEqual(request.outstandingCreditGrantAcknowledgements, hasGrant ? 1 : 0)
+        }
+    }
+
+    func testARequestThatNeverLeftTheQueueOwnsNoSend() {
+        let request = makeRequest(1)
+        request.queuedRequestOwned = true
+        request.endUnsent(caller: .localRefusal)
+        XCTAssertEqual(request.caller, .localRefusal)
+        XCTAssertEqual(request.send, .neverSubmitted)
+        XCTAssertFalse(request.ownsSendWork)
+    }
+
+    func testTheEndOfTheSessionKeepsTheAnswerOfACallerAndTheSendThatIsStillGoingOn() {
+        let waiting = makeRequest(1)
+        waiting.queuedRequestOwned = true
+        waiting.unselectedControlOwned = true
+        waiting.endWithSession(SMBTransportError.connectionClosed)
+        XCTAssertEqual(waiting.caller, .transportError)
+        XCTAssertEqual(waiting.send, .neverSubmitted)
+        XCTAssertEqual(waiting.wire, .sessionTerminal)
+        XCTAssertEqual(waiting.credit, .discardedOnTerminal)
+        XCTAssertFalse(waiting.ownsSendWork)
+
+        let cancelled = makeRequest(2)
+        cancelled.endWithSession(CancellationError())
+        XCTAssertEqual(cancelled.caller, .cancelled)
+
+        let answered = makeRequest(3)
+        answered.commit(messageId: 40, charge: 1)
+        answered.caller = .timedOut
+        answered.selectedCancelOwned = true
+        answered.outstandingCreditGrantAcknowledgements = 1
+        answered.endWithSession(SMBTransportError.connectionClosed)
+        XCTAssertEqual(answered.caller, .timedOut)
+        XCTAssertEqual(answered.send, .committed(messageId: 40, charge: 1))
+        XCTAssertTrue(answered.originalSendOwned && answered.selectedCancelOwned)
+        XCTAssertEqual(answered.outstandingCreditGrantAcknowledgements, 1)
+    }
+
+    func testTheTerminalJoinSettlesTheWireWorkOfARequest() {
+        let sending = makeRequest(1)
+        sending.commit(messageId: 40, charge: 1)
+        sending.selectedCancelOwned = true
+        sending.creditRefundPending = true
+        sending.outstandingCreditGrantAcknowledgements = 1
+        sending.wireDrainTimer = SMBDeadlineTimer(identity: UUID(), deadline: .now, task: Task {})
+        let tree = SMBTreeIdentity(sessionInstance: session, generation: 1, treeId: 5, incarnationSequence: 1)
+        sending.creditCancellationToken = SMBTreeCreditCancellationToken(tree: tree, request: sending.identity)
+        sending.settleAfterTerminalJoin(nil)
+        XCTAssertEqual(sending.caller, .transportError)
+        XCTAssertEqual(sending.send, .failed)
+        XCTAssertEqual(sending.wire, .sessionTerminal)
+        XCTAssertEqual(sending.credit, .discardedOnTerminal)
+        XCTAssertFalse(sending.ownsSendWork || sending.creditRefundPending)
+        XCTAssertEqual(sending.outstandingCreditGrantAcknowledgements, 0)
+        XCTAssertNil(sending.wireDrainTimer)
+        XCTAssertNil(sending.creditCancellationToken)
+
+        let sent = makeRequest(2)
+        sent.commit(messageId: 41, charge: 1)
+        sent.finishSend()
+        sent.settleAfterTerminalJoin(nil)
+        XCTAssertEqual(sent.send, .fullySent)
+    }
+
+    func testAStoppedTimerIsCancelledAndForgotten() {
+        let request = makeRequest(1)
+        let response = Task { _ = try? await Task.sleep(for: .seconds(3600)) }
+        let hard = Task { _ = try? await Task.sleep(for: .seconds(3600)) }
+        request.responseTimer = SMBDeadlineTimer(identity: UUID(), deadline: .now, task: response)
+        request.cleanupHardTimer = SMBDeadlineTimer(identity: UUID(), deadline: .now, task: hard)
+        request.stopResponseTimer()
+        XCTAssertNil(request.responseTimer)
+        XCTAssertTrue(response.isCancelled && !hard.isCancelled)
+        request.stopCleanupHardTimer()
+        XCTAssertNil(request.cleanupHardTimer)
+        XCTAssertTrue(hard.isCancelled)
+    }
+
     private final class TableBox {
         var table = SMBWireRequestTable()
     }

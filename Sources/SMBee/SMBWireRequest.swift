@@ -123,6 +123,70 @@ final class SMBWireRequest {
         }
     }
 
+    /// The request leaves without having been sent.
+    func endUnsent(caller: SMBRequestCallerState) {
+        self.caller = caller
+        send = .neverSubmitted
+        queuedRequestOwned = false
+    }
+
+    /// The request has its MessageId and its credits, and the sender loop owns its send from here.
+    func commit(messageId: UInt64, charge: UInt16) {
+        self.messageId = messageId
+        send = .committed(messageId: messageId, charge: charge)
+        credit = .committed(actualCharge: charge)
+        wire = .waiting
+        queuedRequestOwned = false
+        originalSendOwned = true
+    }
+
+    func finishSend() {
+        send = .fullySent
+        originalSendOwned = false
+    }
+
+    /// `hasGrant`: the response carries credits, and the record stays until the credit window has taken them.
+    func acceptFinal(at time: ContinuousClock.Instant, hasGrant: Bool) {
+        wire = .finalAccepted
+        finalAcceptedAt = time
+        if hasGrant { outstandingCreditGrantAcknowledgements += 1 }
+    }
+
+    /// Leaves what a task may still be doing for the request to `settleAfterTerminalJoin`.
+    func endWithSession(_ failure: Error?) {
+        if caller == .pending { caller = failure is CancellationError ? .cancelled : .transportError }
+        if case .notStarted = send { send = .neverSubmitted }
+        wire = .sessionTerminal
+        credit = .discardedOnTerminal
+        queuedRequestOwned = false
+        unselectedControlOwned = false
+    }
+
+    /// The connection is closed, and no task will report on the wire work of the request any more. The driver of a transfer may
+    /// still be in a callback of its caller: that is for the transfer's own state to keep.
+    func settleAfterTerminalJoin(_ failure: Error?) {
+        endWithSession(failure)
+        if case .committed = send { send = .failed }
+        creditRefundPending = false
+        originalSendOwned = false
+        selectedCancelOwned = false
+        outstandingCreditGrantAcknowledgements = 0
+        wireDrainTimer = nil
+        creditCancellationToken = nil
+    }
+
+    func stopResponseTimer() {
+        guard let timer = responseTimer else { return }
+        timer.task.cancel()
+        responseTimer = nil
+    }
+
+    func stopCleanupHardTimer() {
+        guard let timer = cleanupHardTimer else { return }
+        timer.task.cancel()
+        cleanupHardTimer = nil
+    }
+
     init(
         identity: SMBRequestIdentity,
         command: UInt16,

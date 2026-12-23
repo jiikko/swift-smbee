@@ -20,11 +20,10 @@ struct SMBLocalFileUpload {
         if target.resumedSize > 0 {
             try await compareResumedPart(of: target)
         }
-        try handle.seek(toOffset: target.resumedSize)
         // Made after the resume's prefix check, so the rate counts from the first WRITE as a read's counts from its
         // first READ (issue 308).
         let progress = SMBTransferProgressEmitter(totalBytes: size - target.resumedSize, onProgress: onProgress)
-        let source = SMBLocalUploadSource(
+        let source = try SMBLocalUploadSource(
             handle: handle,
             totalBytes: size,
             initialOffset: target.resumedSize,

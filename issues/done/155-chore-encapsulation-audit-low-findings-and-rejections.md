@@ -32,6 +32,7 @@
 - **`SMBLocalUploadSource` は、FileHandle の位置と `initialOffset` の一致を自分で守らない** (E2)。今の呼び出しは 1 か所 (`SMBClientSession` の upload) で、作った後、最初の `nextChunk` より前に必ず seek するので発火しない。
   条件: 呼び出しを足すとき。handle を private にするか、最初の `nextChunk` の中で位置を決める。init で seek する案は使えない
   (同じ handle を使う resume の比較が init の後に offset 0 へ seek し、その後で呼び出し側が remoteSize へ seek する。2026-12-12 に codex のレビューで直した)
+  → 2026-12-23: 0326 で解消。308 が比較を init の前へ移したので、init で seek し、`handle` を private にした
 - **prefix read の上限 (64 MiB) を呼び出し側 2 か所が確かめ、共有の `SMBClient.prefixRead` は確かめない** (E2)。エラーの文が 2 か所で違う。
   条件: prefix read の入口 (`readPrefix`・`withPrefixReadStream`) を 1 つにするとき、guard を `prefixRead` の先頭へ移す。125 が寄せたのは通常の read で、prefix の入口は含まない (2026-12-12)。
   guard は CREATE を送る前に置く (今の 2 か所は要求を送る前に断る。CREATE の後へ移すと、断る前に open が 1 回走る)

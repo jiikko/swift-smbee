@@ -143,24 +143,22 @@ final class SMBUploadResumePrefixComparer: @unchecked Sendable {
     }
 }
 
-// The handle's position must equal `initialOffset` before the first `nextChunk`, and this type does not enforce it: the one
-// caller (`SMBLocalFileUpload`) seeks first. When a second caller is added, seek in the first `nextChunk` or make
-// `handle` private. Seeking in init does not work: the resume comparison reads the same handle from offset 0 after init,
-// and the caller then seeks to the remote size (issue 155).
 /// Serialized file-backed WRITE source. The transfer owner invokes `nextChunk` one at a time.
 final class SMBLocalUploadSource: @unchecked Sendable {
-    let handle: FileHandle
-    let totalBytes: UInt64
-    let progress: SMBTransferProgressEmitter
+    private let handle: FileHandle
+    private let totalBytes: UInt64
+    private let progress: SMBTransferProgressEmitter
     private let initialOffset: UInt64
     private(set) var bytesTransferred: UInt64
 
-    init(handle: FileHandle, totalBytes: UInt64, initialOffset: UInt64, progress: SMBTransferProgressEmitter) {
+    /// - Parameter handle: Read from `initialOffset` on, so nothing else may read it before the last `nextChunk`.
+    init(handle: FileHandle, totalBytes: UInt64, initialOffset: UInt64, progress: SMBTransferProgressEmitter) throws {
         self.handle = handle
         self.totalBytes = totalBytes
         self.initialOffset = initialOffset
         self.bytesTransferred = initialOffset
         self.progress = progress
+        try handle.seek(toOffset: initialOffset)
     }
 
     func nextChunk(maximumLength: Int) async throws -> [UInt8] {

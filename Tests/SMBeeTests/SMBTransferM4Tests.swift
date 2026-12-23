@@ -667,6 +667,44 @@ final class SMBTransferM4Tests: SMBeeTestCase {
         XCTAssertEqual(transport.closeCount, 0)
     }
 
+    func testALostConnectionIsNotRecordedAsTheAnswerOfAReadThatWasWaiting() async throws {
+        let transport = SMBReadPipelineScriptTransport()
+        let testChunkSize = chunkSize
+        let session = makeReadSession(transport: transport, credits: 81)
+        let client = SMBClientSession(session: session, treeId: 1)
+        let callbackEntered = SMBContinuationCountBarrier()
+        let callbackGate = SMBAsyncCallbackSuspensionGate()
+        defer {
+            callbackGate.release()
+            transport.failConnection()
+        }
+
+        let operation = Task {
+            try await client.withReadStream(path: "lost-connection.bin", knownSize: UInt64(testChunkSize * 2)) { _ in
+                callbackEntered.signal()
+                await callbackGate.suspend()
+            }
+        }
+        try await bounded("the CREATE of the READs") { try await transport.waitForCommand(SMB2Commands.create) }
+        try transport.completeCreate(credits: 81)
+        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 1)
+        try await bounded("both READs are sent") { try await transport.waitForReadCount(2) }
+        let answered = try XCTUnwrap(transport.readRequests.first { $0.offset == 0 })
+        let waiting = try XCTUnwrap(transport.readRequests.first { $0.offset != 0 })
+        try transport.respond(to: answered, payload: Array(repeating: 0x81, count: testChunkSize), credits: 1)
+        try await bounded("the first block is being delivered") { try await callbackEntered.waitForCount(1) }
+
+        await session.failWireForTesting(error: SMBTransportError.connectionClosed)
+
+        let record = await session.postAuthRequestRecordSnapshotForTesting(messageId: waiting.header.messageId)
+        XCTAssertEqual(record?.caller, .transportError)
+        XCTAssertEqual(record?.wire, .sessionTerminal)
+        callbackGate.release()
+        let result = try await bounded("the READs end with the connection") { await operation.result }
+        XCTAssertThrowsError(try result.get())
+        await session.closeTransportAndWait(cause: "lost_connection_read_test_complete")
+    }
+
     func testDuplicateGrantAcknowledgementDoesNotReclaimTheLastLiveRecordTwice() async throws {
         let transport = SMBReadPipelineScriptTransport()
         let testChunkSize = chunkSize

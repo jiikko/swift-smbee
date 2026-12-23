@@ -7490,6 +7490,8 @@ extension SMBSession {
             if record.messageId == nil {
                 if case .notStarted = record.send { record.send = .neverSubmitted }
                 record.wire = .notApplicable
+            } else if case .failure(_, isSessionFatal: true) = result {
+                record.wire = .sessionTerminal
             } else {
                 record.wire = .finalAccepted
             }

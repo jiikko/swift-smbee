@@ -200,17 +200,7 @@ private enum SMBPostAuthSendKind {
 
 private struct SMBQueuedPostAuthRequest {
     let record: SMBSessionActiveRequestRecord
-    let identity: SMBRequestIdentity
     var packet: [UInt8]?
-    let command: UInt16
-    let sessionId: UInt64
-    let treeId: UInt32
-    let generation: UInt64
-    let cleanupKey: SMBFileIdLedgerKey?
-    let treeIdentity: SMBTreeIdentity?
-    let cleanupTreeIdentity: SMBTreeIdentity?
-    let cleanupDeadlines: SMBCleanupDeadlines?
-    let creditCancellationToken: SMBTreeCreditCancellationToken?
     let reservedCharge: UInt16
     let sendKind: SMBPostAuthSendKind
 }
@@ -1169,26 +1159,26 @@ actor SMBSession {
         var retained: [SMBQueuedPostAuthRequest] = []
         retained.reserveCapacity(queuedPostAuthRequests.count)
         for item in queuedPostAuthRequests {
-            guard item.treeIdentity == identity,
-                  item.cleanupTreeIdentity == nil,
-                  let record = activePostAuthRequestRecords[item.identity],
+            let record = item.record
+            guard record.treeIdentity == identity,
+                  record.cleanupTreeIdentity == nil,
                   case .notStarted = record.send else {
                 retained.append(item)
                 continue
             }
-            selected.insert(item.identity)
-            retiredByTreePreparation.insert(item.identity)
-            if let token = item.creditCancellationToken, let charge = token.cancel() { lateGrantRefunds.append(charge) }
+            selected.insert(record.identity)
+            retiredByTreePreparation.insert(record.identity)
+            if let token = record.creditCancellationToken, let charge = token.cancel() { lateGrantRefunds.append(charge) }
             refunds.append(item.reservedCharge)
-            if let cleanupKey = item.cleanupKey {
-                transitionCleanupLedger(cleanupKey, owner: item.identity, .retireUnsentForDeadline)
+            if let cleanupKey = record.cleanupKey {
+                transitionCleanupLedger(cleanupKey, owner: record.identity, .retireUnsentForDeadline)
             }
-            updateActivePostAuthRecord(item.identity) {
+            updateActivePostAuthRecord(record.identity) {
                 $0.caller = .localRefusal
                 $0.send = .neverSubmitted
                 $0.queuedRequestOwned = false
             }
-            failCaller(of: item.record, error: refusal)
+            failCaller(of: record, error: refusal)
         }
         queuedPostAuthRequests = retained
         for record in activePostAuthRequestRecords.values where record.treeIdentity == identity
@@ -1908,7 +1898,7 @@ actor SMBSession {
     }
 
     func queuedTransferRequestCountForTesting(command: UInt16) -> Int {
-        queuedPostAuthRequests.filter { $0.command == command && $0.record.transferOwner != nil }.count
+        queuedPostAuthRequests.filter { $0.record.command == command && $0.record.transferOwner != nil }.count
     }
 
     func senderTaskCountForTesting() -> Int {
@@ -2917,7 +2907,6 @@ actor SMBSession {
         let cleanupKey = record.cleanupKey
         let treeIdentity = record.treeIdentity
         let cleanupTreeIdentity = record.cleanupTreeIdentity
-        let cleanupDeadlines = record.cleanupDeadlines
         let transferTicket = record.transferOwner?.ticket
         if let cleanupKey {
             try await beginCleanupAttempt(cleanupKey, owner: identity, command: header.command)
@@ -2940,7 +2929,6 @@ actor SMBSession {
                 requestIdentity: identity,
                 cancellationToken: creditCancellationToken
             )
-            let settledCancellationToken = activePostAuthRequestRecords[identity]?.creditCancellationToken
             updateActivePostAuthRecord(identity) {
                 $0.credit = .reserved(maximumCharge: maximumCreditCharge)
             }
@@ -2994,17 +2982,7 @@ actor SMBSession {
             }
             queuedPostAuthRequests.append(SMBQueuedPostAuthRequest(
                 record: record,
-                identity: identity,
                 packet: preparedPacket,
-                command: header.command,
-                sessionId: header.sessionId,
-                treeId: header.treeId,
-                generation: generation,
-                cleanupKey: cleanupKey,
-                treeIdentity: treeIdentity,
-                cleanupTreeIdentity: cleanupTreeIdentity,
-                cleanupDeadlines: cleanupDeadlines,
-                creditCancellationToken: settledCancellationToken,
                 reservedCharge: reservedCharge,
                 sendKind: sendKind
             ))
@@ -3384,35 +3362,35 @@ actor SMBSession {
             }
             guard !queuedPostAuthRequests.isEmpty else { break }
             var item = queuedPostAuthRequests.removeFirst()
+            let record = item.record
             resumeSatisfiedTestingCountWaiters()
-            guard item.generation == generation,
-                  let activeRecord = activePostAuthRequestRecords[item.identity],
-                  activeRecord.caller == .pending,
-                  case .notStarted = activeRecord.send else {
+            guard record.identity.generation == generation,
+                  record.caller == .pending,
+                  case .notStarted = record.send else {
                 continue
             }
-            let transferTicket = item.record.transferOwner?.ticket
+            let transferTicket = record.transferOwner?.ticket
             if let transferTicket {
                 _ = transitionTransferRequest(transferTicket.transferIdentifier, .selectedPrecommit(transferTicket))
             }
 
             // Synchronous on purpose: the stop check, MID allocation and send ownership stay in one
             // actor turn. Only the retired path suspends (credit refund), and it never commits.
-            if retireStoppedTransferRequestBeforeCommit(item) {
+            if retireStoppedTransferRequestBeforeCommit(record) {
                 await returnSelectedRequestBeforeCommit(&item)
                 continue
             }
 
             if let hook = senderPrecommitAdmissionHookForTesting {
-                await hook(item.command)
+                await hook(record.command)
             }
 
-            if retireStoppedTransferRequestBeforeCommit(item) {
+            if retireStoppedTransferRequestBeforeCommit(record) {
                 await returnSelectedRequestBeforeCommit(&item)
                 continue
             }
-            guard activeRecord.caller == .pending,
-                  case .notStarted = activeRecord.send,
+            guard record.caller == .pending,
+                  case .notStarted = record.send,
                   var packet = item.packet else {
                 await returnSelectedRequestBeforeCommit(&item)
                 continue
@@ -3422,52 +3400,47 @@ actor SMBSession {
             do {
 #if DEBUG
                 if let hook = postAuthPacketMutationHookForTesting {
-                    packet = hook(item.command, packet)
+                    packet = hook(record.command, packet)
                 }
 #endif
                 // Scope and generation admission are repeated at the final actor turn before
                 // MID allocation. A local refusal therefore cannot leave a sequence hole.
-                guard item.command == activeRecord.command,
-                      item.sessionId == activeRecord.sessionId,
-                      item.treeId == activeRecord.treeId else {
-                    throw SMBCodecError.invalidValue("post-auth request descriptor scope changed before commit")
-                }
-                if let registeredFileId = activeRecord.fileId {
-                    guard let offset = Self.fileIdOffsetInRequest(command: activeRecord.command),
+                if let registeredFileId = record.fileId {
+                    guard let offset = Self.fileIdOffsetInRequest(command: record.command),
                           offset + 16 <= packet.count,
-                          let treeIdentity = activeRecord.treeIdentity,
+                          let treeIdentity = record.treeIdentity,
                           SMBFileIdLedgerKey(packet: packet, offset: offset, treeIdentity: treeIdentity) == registeredFileId else {
                         throw SMBCodecError.invalidValue("post-auth request FileId changed before commit")
                     }
                 }
-                if let deadlines = item.cleanupDeadlines, sessionTime.now() >= deadlines.softAt {
-                    retireCleanupBeforeCommit(identity: item.identity, record: activeRecord)
+                if let deadlines = record.cleanupDeadlines, sessionTime.now() >= deadlines.softAt {
+                    retireCleanupBeforeCommit(record)
                     throw SMBTransportError.timedOut
                 }
                 let isTransferAdmission = transferTicket != nil
-                let admissionOperation = admissionOperationName(for: activeRecord)
+                let admissionOperation = admissionOperationName(for: record)
                 try validateTreeAdmission(
-                    treeId: item.treeId,
-                    command: item.command,
+                    treeId: record.treeId,
+                    command: record.command,
                     operation: admissionOperation,
-                    owner: item.identity,
-                    cleanupTreeIdentity: item.cleanupTreeIdentity,
-                    admittedTreeIdentity: activeRecord.treeIdentity,
+                    owner: record.identity,
+                    cleanupTreeIdentity: record.cleanupTreeIdentity,
+                    admittedTreeIdentity: record.treeIdentity,
                     typedTransferRefusal: isTransferAdmission
                 )
                 try validateFileIdAdmission(
                     packet: packet,
-                    command: activeRecord.command,
-                    cleanupKey: activeRecord.cleanupKey,
-                    treeIdentity: activeRecord.treeIdentity,
+                    command: record.command,
+                    cleanupKey: record.cleanupKey,
+                    treeIdentity: record.treeIdentity,
                     operation: admissionOperation,
                     typedTransferRefusal: isTransferAdmission
                 )
                 guard isGenerationActive(generation) else {
                     throw wireFailure ?? SMBTransportError.connectionClosed
                 }
-                guard activeRecord.caller == .pending,
-                      case .notStarted = activeRecord.send else {
+                guard record.caller == .pending,
+                      case .notStarted = record.send else {
                     throw CancellationError()
                 }
                 let selectedMessageId = commitNextMessageId(charge: item.reservedCharge)
@@ -3479,23 +3452,21 @@ actor SMBSession {
                         .wireCommitted(transferTicket, messageId: selectedMessageId, charge: item.reservedCharge)
                     )
                 } else {
-                    updateActivePostAuthRecord(item.identity) {
-                        $0.send = .committed(messageId: selectedMessageId, charge: item.reservedCharge)
-                        $0.credit = .committed(actualCharge: item.reservedCharge)
-                        $0.wire = .waiting
-                        $0.queuedRequestOwned = false
-                        $0.originalSendOwned = true
-                    }
-                    activeRecord.messageId = selectedMessageId
+                    record.messageId = selectedMessageId
+                    record.send = .committed(messageId: selectedMessageId, charge: item.reservedCharge)
+                    record.credit = .committed(actualCharge: item.reservedCharge)
+                    record.wire = .waiting
+                    record.queuedRequestOwned = false
+                    record.originalSendOwned = true
                 }
                 Self.patchMessageId(&packet, to: selectedMessageId)
                 item.packet = nil
-                activeRecord.usesSenderLoop = true
-                pendingResponses[selectedMessageId] = activeRecord
+                record.usesSenderLoop = true
+                pendingResponses[selectedMessageId] = record
                 diagnostics.wire(
                     "commit",
-                    "request=\(item.identity.requestSequence) message_id=\(selectedMessageId) charge=\(item.reservedCharge) " +
-                        "command=\(item.command) label=\(activeRecord.label)"
+                    "request=\(record.identity.requestSequence) message_id=\(selectedMessageId) charge=\(item.reservedCharge) " +
+                        "command=\(record.command) label=\(record.label)"
                 )
                 startReaderIfNeeded(generation: generation)
                 if failNextPostAuthFrameBuildForTestingStorage {
@@ -3551,15 +3522,13 @@ actor SMBSession {
                         .precommitRejected(transferTicket, caller: precommitCaller)
                     )
                 } else {
-                    updateActivePostAuthRecord(item.identity) {
-                        $0.caller = precommitCaller
-                        $0.send = .neverSubmitted
-                        $0.queuedRequestOwned = false
-                    }
+                    record.caller = precommitCaller
+                    record.send = .neverSubmitted
+                    record.queuedRequestOwned = false
                 }
                 await returnSelectedRequestBeforeCommit(&item)
-                if let cleanupKey = item.cleanupKey {
-                    transitionCleanupLedger(cleanupKey, owner: item.identity, .abandonUnsent)
+                if let cleanupKey = record.cleanupKey {
+                    transitionCleanupLedger(cleanupKey, owner: record.identity, .abandonUnsent)
                 }
                 if let transferTicket {
                     if let transferAdmissionRefusal {
@@ -3572,10 +3541,10 @@ actor SMBSession {
                     }
                 } else {
                     await refundCredit(charge: item.reservedCharge)
-                    updateActivePostAuthRecord(item.identity) { $0.credit = .refunded }
-                    failCaller(of: item.record, error: error)
+                    record.credit = .refunded
+                    failCaller(of: record, error: error)
                 }
-                reclaimActivePostAuthRequestRecordIfEligible(item.identity)
+                reclaimActivePostAuthRequestRecordIfEligible(record.identity)
                 await completeReadyOperationBarriers()
                 resumeSatisfiedTestingCountWaiters()
             }
@@ -3600,8 +3569,8 @@ actor SMBSession {
 
     /// The transfer driver can stop while the sender loop is suspended in an earlier send.
     /// Recheck that actor-owned stop state at the final turn before allocating a MID.
-    private func retireStoppedTransferRequestBeforeCommit(_ item: SMBQueuedPostAuthRequest) -> Bool {
-        guard let ticket = item.record.transferOwner?.ticket,
+    private func retireStoppedTransferRequestBeforeCommit(_ record: SMBSessionActiveRequestRecord) -> Bool {
+        guard let ticket = record.transferOwner?.ticket,
               let transfer = liveTransfer(ticket.transferIdentifier),
               transfer.window.isStopped else { return false }
         switch retireUnsentTransferRequest(ticket) {
@@ -3663,20 +3632,18 @@ actor SMBSession {
         guard record.transferOwner == nil else {
             preconditionFailure("cancelPostAuthRequest is for transactions; transfer requests are cancelled by their window")
         }
-        if let index = queuedPostAuthRequests.firstIndex(where: { $0.identity == identity }) {
+        if let index = queuedPostAuthRequests.firstIndex(where: { $0.record === record }) {
             let item = queuedPostAuthRequests.remove(at: index)
             resumeSatisfiedTestingCountWaiters()
-            updateActivePostAuthRecord(identity) {
-                $0.caller = .cancelled
-                $0.send = .neverSubmitted
-                $0.queuedRequestOwned = false
-            }
+            record.caller = .cancelled
+            record.send = .neverSubmitted
+            record.queuedRequestOwned = false
             failCaller(of: record, error: CancellationError())
-            if let cleanupKey = item.cleanupKey {
-                transitionCleanupLedger(cleanupKey, owner: item.identity, .abandonUnsent)
+            if let cleanupKey = record.cleanupKey {
+                transitionCleanupLedger(cleanupKey, owner: identity, .abandonUnsent)
             }
             await refundCredit(charge: item.reservedCharge)
-            updateActivePostAuthRecord(identity) { $0.credit = .refunded }
+            record.credit = .refunded
             reclaimActivePostAuthRequestRecordIfEligible(identity)
             await completeReadyOperationBarriers()
             return
@@ -4470,10 +4437,8 @@ actor SMBSession {
         }
     }
 
-    private func retireCleanupBeforeCommit(
-        identity: SMBRequestIdentity,
-        record: SMBSessionActiveRequestRecord
-    ) {
+    private func retireCleanupBeforeCommit(_ record: SMBSessionActiveRequestRecord) {
+        let identity = record.identity
         softExpiredCleanupOwners.insert(identity)
         record.caller = .timedOut
         record.send = .neverSubmitted
@@ -4578,10 +4543,9 @@ actor SMBSession {
         record.send = .neverSubmitted
         record.queuedRequestOwned = false
         var queuedRefund: UInt16?
-        if let index = queuedPostAuthRequests.firstIndex(where: { $0.identity == identity }) {
-            let item = queuedPostAuthRequests.remove(at: index)
-            queuedRefund = item.reservedCharge
-            failCaller(of: item.record, error: refusalError)
+        if let index = queuedPostAuthRequests.firstIndex(where: { $0.record === record }) {
+            queuedRefund = queuedPostAuthRequests.remove(at: index).reservedCharge
+            failCaller(of: record, error: refusalError)
             resumeSatisfiedTestingCountWaiters()
         }
         let creditCancellationToken = record.creditCancellationToken
@@ -7319,7 +7283,7 @@ extension SMBSession {
         )
         record.transferOwner?.retirementReceipt = receipt
         ticket.requestHandle.receiptSlot = receipt
-        if let queuedIndex = queuedPostAuthRequests.firstIndex(where: { $0.identity == ticket.requestIdentity }) {
+        if let queuedIndex = queuedPostAuthRequests.firstIndex(where: { $0.record === record }) {
             _ = queuedPostAuthRequests.remove(at: queuedIndex)
         }
         record.queuedRequestOwned = false

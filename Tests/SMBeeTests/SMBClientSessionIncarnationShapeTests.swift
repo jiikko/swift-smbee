@@ -5,8 +5,9 @@ import XCTest
 /// connection. The reads are counted by name, so the property is called `liveSession` and nothing else in the file is.
 ///
 /// A lexical count, so it does not see: a `treeId` read apart from the session after an await, a read reached through
-/// another member (each member is counted on its own), or where in the body the one read is. It stops the shape issue 132
-/// found (one body reading the property again after an await); the review of 6d4cac8 listed these gaps.
+/// another member (each member is counted on its own; only a call of `performUpload` counts as the read it makes), or where
+/// in the body the one read is. It stops the shape issue 132 found (one body reading the property again after an await); the
+/// review of 6d4cac8 listed these gaps.
 final class SMBClientSessionIncarnationShapeTests: SMBeeTestCase {
     /// Members that read it more than once on purpose.
     /// - `performReconnect`: reads the old session to close it and stores the new one.
@@ -25,7 +26,8 @@ final class SMBClientSessionIncarnationShapeTests: SMBeeTestCase {
             pattern: #"^    (?:@\w+(?:\(.*?\))? )*(?:(?:public|private|internal|package|fileprivate|nonisolated|nonisolated\(unsafe\)|static|final|override|convenience|private\(set\)) )*(?:func (\w+)|(init)\b|(deinit)\b|var (\w+)|(subscript)\b)"#
         )
         let stringLiteral = try NSRegularExpression(pattern: #""(?:[^"\\]|\\.)*""#)
-        let read = try NSRegularExpression(pattern: #"\bliveSession\b"#)
+        // An `upload` writes in a closure that `performUpload` gives the connection to, and that could still name the property.
+        let read = try NSRegularExpression(pattern: #"\bliveSession\b|(?<!func )\bperformUpload\("#)
         // Keyed by the declaration's line: overloads (`upload`) are separate members.
         var counts: [Int: (name: String, reads: Int)] = [:]
         var current: (line: Int, name: String)?
@@ -51,6 +53,7 @@ final class SMBClientSessionIncarnationShapeTests: SMBeeTestCase {
         }
         XCTAssertGreaterThan(counted, 20, "the scan found the reads (it counts by the property's name)")
         XCTAssertEqual(counts.values.filter { $0.name == "liveSession" }.map(\.reads), [1], "the declaration itself")
+        XCTAssertEqual(counts.values.filter { $0.name == "upload" }.map(\.reads), [1, 1, 1], "each upload calls `performUpload`")
         let offenders = counts.filter { $0.value.reads > 1 && !Self.readsMoreThanOnce.contains($0.value.name) }
             .map { "\($0.value.name) (line \($0.key))" }.sorted()
         XCTAssertEqual(offenders, [], "read `liveSession` once into a local (with `treeId`), as `delete` does")

@@ -23,9 +23,9 @@ struct SMBUploadTarget: Sendable {
     fileprivate let createdDestination: Bool
 }
 
-/// Opens the destination at `path`, runs `body` with it in the caller's isolation, and ends it: commits it when `body`
-/// returned, and abandons it when `body` or the commit threw (issue 192). `body` flushes what it wrote, so that it can check
-/// its source once more between the flush and the commit.
+/// Opens the destination at `path`, runs `body` with it, and ends it: commits it when `body` returned, and abandons it when
+/// `body` or the commit threw (issue 192). `body` flushes what it wrote, so that it can check its source once more between the
+/// flush and the commit.
 ///
 /// - Parameter reconnected: The connection that has replaced `session` for the caller, asked for only after a failure. The
 ///   CLOSE goes to `session` even so, but that connection is closed by then, and the temporary file of an atomic upload is

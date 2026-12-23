@@ -2087,6 +2087,14 @@ test_gate_with_enough_pairs() {
   compare_ten_pairs 80 80 80 80 80 80 80 80 110 110
   expect_contains "${output}" '**Performance regression gate: PASS**' \
     '| 80.000 MiB/s | 100.000 MiB/s | regressed (-20.0%) | -14.74% (-20.00% to -6.19%; p=0.0625) |'
+  # A side that is one measurement short has no pairs to compare, only medians.
+  if compare_ten_pairs 80 80 80 80 80 80 80 80 80 80 80; then
+    echo 'the gate accepted a READ that is 20% slower because the sides have different numbers of measurements' >&2
+    return 1
+  fi
+  expect_contains "${output}" '- read_stream.throughput_mib_s regressed 20.0% (limit 15%, no paired effect; practical-limit safeguard)'
+  compare_ten_pairs 90 90 90 90 90 90 90 90 90 90 90
+  expect_contains "${output}" '**Performance regression gate: PASS**' '| unavailable (a zero, or too few or unequal pairs) | no record |'
 }
 
 test_record_same_code_performance() {
@@ -2289,6 +2297,16 @@ EOF
     return 1
   fi
   expect_contains "${output}" 'No commit no-such-commit'
+
+  # By a relative path: the script changes the directory before it starts itself again.
+  local arguments
+  for arguments in 'instructions HEAD' unit; do
+    # shellcheck disable=SC2086  # the arguments of one mode.
+    (cd "${repo}/bin/ci" && PATH="${stubs}:${PATH}" ../linux-test ${arguments} >"${output}" 2>&1)
+    expect_contains "${output}" 'container run ' 'rc=0'
+  done
+  (cd "${repo}/bin/ci" && ../linux-test --help >"${output}")
+  expect_contains "${output}" 'usage: bin/linux-test unit'
 }
 
 test_compare_stream_instructions() {

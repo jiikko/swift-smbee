@@ -40,10 +40,12 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+# Not $0, which may be relative to the directory that the next line leaves.
+SELF="${SCRIPT_DIR}/${BASH_SOURCE[0]##*/}"
 cd "${REPO_ROOT}"
 
 usage() {
-  sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"
+  sed -n '2,/^[^#]/s/^# \{0,1\}//p' "${SELF}"
 }
 
 if [[ $# -eq 0 ]]; then
@@ -110,6 +112,8 @@ run_in_container() {
 }
 
 # logged <mode> <command> [args...]: tees the output to tmp/linux-test/ and prints the totals, rc and log path last.
+# A signal to this process alone, unlike one to its group (Ctrl-C), leaves <command> and tee running: the container is
+# removed only when what runs in it ends.
 logged() {
   local mode="$1"
   shift
@@ -144,7 +148,7 @@ case "${command}" in
     # A separate process, not a function: `logged` runs its command in a pipeline, where a function's errexit is off,
     # so a failed host resolve inside run_in_container would go on to start the container.
     # shellcheck disable=SC2016  # expanded inside the container.
-    logged unit "$0" run -- bash -euo pipefail -c '
+    logged unit "${SELF}" run -- bash -euo pipefail -c '
       swift build --scratch-path "${SMBEE_SWIFT_SCRATCH_PATH}" --build-tests
       swift test --scratch-path "${SMBEE_SWIFT_SCRATCH_PATH}" --skip-build "$@"
     ' linux-test-unit "$@"
@@ -194,7 +198,7 @@ case "${command}" in
         changes=' and the uncommitted changes'
       fi
       printf 'current: %s%s\n' "$(git log -1 --format='%h %s')" "${changes}"
-      "$0" run -- bin/ci/compare-stream-instructions . "${output}/reference" "${output}"
+      "${SELF}" run -- bin/ci/compare-stream-instructions . "${output}/reference" "${output}"
     }
     export SMBEE_LINUX_TEST_MEMORY="${SMBEE_LINUX_TEST_MEMORY:-16g}"
     logged instructions count_against_reference

@@ -381,7 +381,8 @@ permutation testのHolm補正p値をjob summaryへ出す。これによりhosted
 - system CPU: hosted-runnerでの揺れが大きいためobserve-only
 
 gateは実用上の閾値を超え、かつ10ペア以上でHolm補正後 `p < 0.05` の退行をfailureにする。10ペア未満の
-manual runでは統計的検出力が不足するため、従来の実用閾値だけを使うsafeguardへfallbackする。有意差だけで
+manual runでは統計的検出力が不足するため、従来の実用閾値だけを使うsafeguardへfallbackする。測った回数が両側で違うか、
+値に0があってペアごとの効果を計算できないときも、同じsafeguardを使う。有意差だけで
 改善と判断せず、effect sizeと95% CIを必ず併記する。
 
 p 値を読む前に、表の右端の `Same code` を見る。測るコードが両側で同じだった過去の run の、効果の大きさの最大を出している。
@@ -394,7 +395,8 @@ p 値は 1 つの run の中の揺れから計算する。コードが同じで�
   3 回に 1 回ほど出る。速さと user CPU は、命令の数で比べる。system CPU の差は命令の数に出ないので、
   `reference_sha` を渡した dispatch で測り直す。メモリの差は、転送のメモリの差とは限らない（下の段落）
 - `no record`: 比べられる記録が無い。workload か組の数を変えたなら、`bin/ci/record-same-code-performance` で run を記録し直す
-  （使い方は `--help`）。変えていないなら、値に 0 があるか、記録のファイルを読めていない（読めない理由は stderr に出る）
+  （使い方は `--help`）。変えていないなら、値に 0 があるか、測った回数が両側で違うか、記録のファイルを読めていない
+  （読めない理由は stderr に出る）
 
 `max_rss_kb` の行からは、転送のメモリが増えたかどうかは分からない（issue 0331）。値は、`swift test` が計測のプロセスを起こした時点までの
 `swift test` の最大値（約 130 MiB）から始まり、計測のプロセスがそれを超えるまで変わらない。2026-12-23 に container で 6 回測ると、

@@ -372,7 +372,7 @@ def compare(current_path: Path, reference_path: Path, fail_on_regression: bool) 
         inference = result["inference"]
         same_code_text = "no record"
         if inference is None:
-            inference_text = "unavailable (zero or insufficient pairs)"
+            inference_text = "unavailable (a zero, or too few or unequal pairs)"
         else:
             effect, lower, upper, _ = inference
             inference_text = (
@@ -400,8 +400,9 @@ def compare(current_path: Path, reference_path: Path, fail_on_regression: bool) 
         adjusted_p = adjusted_by_index.get(index, 1.0)
         inference = result["inference"]
         pairs = len(current_summaries[f"{operation}.{metric}"])
-        statistically_confirmed = inference is not None and pairs >= 10 and adjusted_p < 0.05
-        insufficient_for_inference = pairs < 10
+        # Without an effect there is no p-value to ask, however many pairs were measured.
+        insufficient_for_inference = inference is None or pairs < 10
+        statistically_confirmed = not insufficient_for_inference and adjusted_p < 0.05
         if (
             regression is not None
             and limit is not None
@@ -411,7 +412,7 @@ def compare(current_path: Path, reference_path: Path, fail_on_regression: bool) 
             evidence = (
                 f"Holm p={adjusted_p:.4f}"
                 if statistically_confirmed
-                else f"only {pairs} pairs; practical-limit safeguard"
+                else f"{'no paired effect' if inference is None else f'only {pairs} pairs'}; practical-limit safeguard"
             )
             regressions.append(
                 f"{operation}.{metric} regressed {regression:.1f}% "

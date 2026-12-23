@@ -534,6 +534,26 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
         ])
     }
 
+    func testResumeTakesPrecedenceOverSkipExisting() {
+        func kept(skipExisting: Bool, resume: Bool, overwrite: Bool) -> [String] {
+            let options = SMBDirectoryTransfer.Options(
+                overwrite: overwrite, continueOnError: false, skipExisting: skipExisting, resume: resume, dryRun: false,
+                include: [], exclude: [], perFileTimeout: nil
+            )
+            return (options.skipsExistingFiles ? ["files"] : []) + (options.skipsExistingDirectories ? ["directories"] : [])
+        }
+
+        XCTAssertEqual(kept(skipExisting: true, resume: false, overwrite: false), ["files", "directories"])
+        XCTAssertEqual(kept(skipExisting: true, resume: false, overwrite: true), ["files", "directories"])
+        XCTAssertEqual(kept(skipExisting: true, resume: true, overwrite: false), ["files"], "a directory is entered to resume its files")
+        XCTAssertEqual(kept(skipExisting: true, resume: true, overwrite: true), [], "a file of another size is replaced")
+        for resume in [false, true] {
+            for overwrite in [false, true] {
+                XCTAssertEqual(kept(skipExisting: false, resume: resume, overwrite: overwrite), [])
+            }
+        }
+    }
+
     // `exclude` and `include` leave an entry out without reporting it, so which check comes first shows in the actions.
     func testDownloadDirectoryReportsALinkBeforeExcludeAndAKeptFileBeforeInclude() async throws {
         let destination = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")

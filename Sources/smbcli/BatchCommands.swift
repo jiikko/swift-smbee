@@ -521,7 +521,7 @@ private func appendRemoteBatchGlobEntries(
     recursive: Bool,
     listing: inout RemoteBatchListing
 ) async throws {
-    // The same walk rules as the library's `get -r` (`SMBClient.downloadDirectoryRecursive`): a depth limit, and reparse
+    // The same walk rules as the library's `get -r` (`SMBDirectoryTransfer.download`): a depth limit, and reparse
     // points are neither entered nor downloaded, so a server that shows a link to a parent cannot make the walk endless
     // (issue 129). Unlike `get -r`, which reports every reparse point, mget reports only the ones it would have picked.
     try SMBPath.validateRecursionDepth(depth)

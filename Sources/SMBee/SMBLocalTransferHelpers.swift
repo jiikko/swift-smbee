@@ -52,6 +52,14 @@ package func smbFileSizeValue(from attributes: [FileAttributeKey: Any]) -> UInt6
     return nil
 }
 
+func smbLocalFileSize(at url: URL) throws -> UInt64 {
+    let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+    guard let size = smbFileSizeValue(from: attributes) else {
+        throw SMBCodecError.invalidValue("local file size unavailable")
+    }
+    return size
+}
+
 /// Best-effort detection of changes to an opened upload source. Writes that restore mtime (`utimes`,
 /// `touch -r`, or `rsync -t --inplace`), `MAP_SHARED` writes whose timestamp update is deferred, and
 /// filesystems with coarse mtime granularity (such as exFAT/FAT) can pass undetected. Comparing
@@ -643,21 +651,20 @@ enum SMBWriteTransferProgressDelivery: Sendable {
 /// Recursive download and upload serialize action callbacks on one operation-owned executor for the full walk,
 /// separate from the wire session. The one-shot variants use a single wire session for that tree.
 final class SMBRecursiveActionReporter: @unchecked Sendable {
+    private let callback: @Sendable (SMBRecursiveAction) -> Void
     private let executor: SMBSessionExecutor
     private let logger: SMBSessionDebugLogger
     private let sessionID: String
 
-    init(label: String) {
+    init(label: String, callback: @escaping @Sendable (SMBRecursiveAction) -> Void) {
+        self.callback = callback
         self.executor = SMBSessionExecutor(label: label)
         self.logger = .environment
         self.sessionID = label
     }
 
-    func report(
-        _ callback: (@Sendable (SMBRecursiveAction) -> Void)?,
-        action: SMBRecursiveAction
-    ) async {
-        guard let callback else { return }
+    func report(_ action: SMBRecursiveAction) async {
+        let callback = self.callback
         let executor = self.executor
         let logger = self.logger
         let sessionID = self.sessionID

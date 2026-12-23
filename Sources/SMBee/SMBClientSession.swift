@@ -1563,29 +1563,24 @@ public actor SMBClientSession {
                 smbSiblingItemName(of: targetDirectory.lastPathComponent, generated: "smbee-\(UUID().uuidString).tmp")
             )
         }
-        let failures = SMBRecursiveFailureCollector()
-        let actionReporter = onAction.map { _ in SMBRecursiveActionReporter(label: "SMBee.session.download-directory") }
-        do {
-            try await SMBClient.downloadDirectoryRecursive(
-                client: self,
-                path: path,
-                localDirectory: stagingDirectory ?? targetDirectory,
-                actionDirectory: stagingDirectory == nil ? nil : targetDirectory,
+        let transfer = SMBDirectoryTransfer(
+            session: self,
+            label: "SMBee.session.download-directory",
+            options: SMBDirectoryTransfer.Options(
                 overwrite: overwrite,
                 continueOnError: continueOnError,
-                skipExisting: atomic ? false : skipExisting,
-                resume: atomic ? false : resume,
+                skipExisting: skipExisting && !atomic,
+                resume: resume && !atomic,
                 dryRun: dryRun,
                 include: include,
                 exclude: exclude,
-                perFileTimeout: perFileTimeout,
-                failures: failures,
-                actionReporter: actionReporter,
-                onAction: onAction,
-                onProgress: onProgress,
-                depth: 0
-            )
-            try failures.throwIfNeeded()
+                perFileTimeout: perFileTimeout
+            ),
+            onAction: onAction,
+            onProgress: onProgress
+        )
+        do {
+            try await transfer.download(path: path, to: stagingDirectory ?? targetDirectory, reportedAs: targetDirectory)
             if let stagingDirectory {
                 // The final action callback can cancel after the last traversal check.
                 // Once installation starts, let it complete without rolling it back: the local I/O run does not
@@ -1633,26 +1628,23 @@ public actor SMBClientSession {
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
         try ensureOpen()
-        let failures = SMBRecursiveFailureCollector()
-        try await SMBClient.uploadDirectoryRecursive(
-            client: self,
-            path: path,
-            localDirectory: localDirectory,
-            overwrite: overwrite,
-            continueOnError: continueOnError,
-            skipExisting: skipExisting,
-            resume: resume,
-            dryRun: dryRun,
-            include: include,
-            exclude: exclude,
-            perFileTimeout: perFileTimeout,
-            failures: failures,
-            actionReporter: onAction.map { _ in SMBRecursiveActionReporter(label: "SMBee.session.upload-directory") },
+        let transfer = SMBDirectoryTransfer(
+            session: self,
+            label: "SMBee.session.upload-directory",
+            options: SMBDirectoryTransfer.Options(
+                overwrite: overwrite,
+                continueOnError: continueOnError,
+                skipExisting: skipExisting,
+                resume: resume,
+                dryRun: dryRun,
+                include: include,
+                exclude: exclude,
+                perFileTimeout: perFileTimeout
+            ),
             onAction: onAction,
-            onProgress: onProgress,
-            depth: 0
+            onProgress: onProgress
         )
-        try failures.throwIfNeeded()
+        try await transfer.upload(localDirectory, to: path)
     }
 
     /// - Parameter overwrite: Replace an existing file at `toPath`. When false, an existing `toPath` fails the call. A

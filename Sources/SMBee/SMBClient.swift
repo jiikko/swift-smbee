@@ -774,13 +774,9 @@ actor SMBSession {
         // After a `connect()` that threw, VALIDATE_NEGOTIATE_INFO would be left out, and a session the server mapped to guest
         // has no key to sign with. The callers close such a session instead of coming here.
         guard negotiated != nil || !connectAttempted else { throw SMBTransportError.connectionClosed }
-        let packet = try SMB2TreeConnect.encodeRequest(
-            messageId: nextMessageId(),
-            sessionId: sessionId,
-            path: "\\\\\(host)\\\(share)"
-        )
-        debugDump("TREE_CONNECT request", packet)
-        let response = try await signedWireTransaction(packet: packet, responseLabel: "TREE_CONNECT response")
+        let response = try await commandTransaction("TREE_CONNECT") { messageId, sessionId in
+            try SMB2TreeConnect.encodeRequest(messageId: messageId, sessionId: sessionId, path: "\\\\\(host)\\\(share)")
+        }
         let result = try SMB2TreeConnect.decodeResponse(response)
         // Registered before VALIDATE_NEGOTIATE_INFO, which is sent on the new tree and is admitted only for a known TreeId
         // (issue 153). The validation stays ahead of the encryption check: on a downgrade it closes the transport.
@@ -835,14 +831,14 @@ actor SMBSession {
         treeId: UInt32,
         request: SMB2CreateRequest
     ) async throws -> (fileId: [UInt8], createAction: UInt32, stat: SMBFileStat) {
-        let packet = try SMB2Create.encodeRequest(
-            messageId: nextMessageId(),
-            sessionId: sessionId,
-            treeId: treeId,
-            request: request
-        )
-        debugDump("CREATE request", packet)
-        let response = try await signedWireTransaction(packet: packet, responseLabel: "CREATE response")
+        let response = try await commandTransaction("CREATE") { messageId, sessionId in
+            try SMB2Create.encodeRequest(
+                messageId: messageId,
+                sessionId: sessionId,
+                treeId: treeId,
+                request: request
+            )
+        }
         let opened = try SMB2Create.decodeOpenedFile(response)
         debugLine("CREATE response FileId: \(SMBDebug.hex(opened.fileId)) CreateAction: \(opened.createAction)")
         return opened
@@ -903,17 +899,17 @@ actor SMBSession {
         // or deadlock waiting for grants that never come. A smaller buffer just pages more.
         // MaxTransactSize caps it first: Samba refuses a larger buffer with INVALID_PARAMETER (issue 179).
         let outputBufferLength = await creditCappedLength(transactOutputLength(SMB2QueryDirectory.outputBufferSize))
-        let packet = try SMB2QueryDirectory.encodeRequest(
-            messageId: nextMessageId(charge: SMB2Credit.charge(forPayloadLength: UInt64(outputBufferLength))),
-            sessionId: sessionId,
-            treeId: treeId,
-            fileId: fileId,
-            restartScan: restartScan,
-            outputBufferLength: outputBufferLength,
-            searchPattern: searchPattern
-        )
-        debugDump("QUERY_DIRECTORY request", packet)
-        let response = try await signedWireTransaction(packet: packet, responseLabel: "QUERY_DIRECTORY response")
+        let response = try await commandTransaction("QUERY_DIRECTORY") { messageId, sessionId in
+            try SMB2QueryDirectory.encodeRequest(
+                messageId: messageId,
+                sessionId: sessionId,
+                treeId: treeId,
+                fileId: fileId,
+                restartScan: restartScan,
+                outputBufferLength: outputBufferLength,
+                searchPattern: searchPattern
+            )
+        }
         let header = try SMB2Header.decode(response)
         if header.status == SMB2Status.noMoreFiles || header.status == SMB2Status.noSuchFile {
             // noSuchFile は search pattern が 1 件もマッチしなかったときの標準応答
@@ -1001,15 +997,15 @@ actor SMBSession {
     }
 
     func queryInfo(treeId: UInt32, fileId: [UInt8]) async throws -> SMBFileStat {
-        let packet = try SMB2QueryInfo.encodeRequest(
-            messageId: nextMessageId(),
-            sessionId: sessionId,
-            treeId: treeId,
-            fileId: fileId,
-            outputBufferLength: transactOutputLength(SMB2QueryInfo.defaultOutputBufferLength)
-        )
-        debugDump("QUERY_INFO request", packet)
-        let response = try await signedWireTransaction(packet: packet, responseLabel: "QUERY_INFO response")
+        let response = try await commandTransaction("QUERY_INFO") { messageId, sessionId in
+            try SMB2QueryInfo.encodeRequest(
+                messageId: messageId,
+                sessionId: sessionId,
+                treeId: treeId,
+                fileId: fileId,
+                outputBufferLength: transactOutputLength(SMB2QueryInfo.defaultOutputBufferLength)
+            )
+        }
         let header = try SMB2Header.decode(response)
         try SMBErrorMapper.throwIfFailure(status: header.status, operation: "QUERY_INFO")
         return try await completedStat(
@@ -1027,50 +1023,50 @@ actor SMBSession {
     }
 
     private func queryAttributeTagInfo(treeId: UInt32, fileId: [UInt8]) async throws -> (attributes: UInt32, reparseTag: UInt32) {
-        let packet = try SMB2QueryInfo.encodeRequest(
-            messageId: nextMessageId(),
-            sessionId: sessionId,
-            treeId: treeId,
-            fileId: fileId,
-            fileInfoClass: SMB2QueryInfo.fileAttributeTagInformation,
-            outputBufferLength: 8
-        )
-        debugDump("QUERY_INFO attribute tag request", packet)
-        let response = try await signedWireTransaction(packet: packet, responseLabel: "QUERY_INFO attribute tag response")
+        let response = try await commandTransaction("QUERY_INFO attribute tag") { messageId, sessionId in
+            try SMB2QueryInfo.encodeRequest(
+                messageId: messageId,
+                sessionId: sessionId,
+                treeId: treeId,
+                fileId: fileId,
+                fileInfoClass: SMB2QueryInfo.fileAttributeTagInformation,
+                outputBufferLength: 8
+            )
+        }
         let header = try SMB2Header.decode(response)
         try SMBErrorMapper.throwIfFailure(status: header.status, operation: "QUERY_INFO")
         return try SMB2QueryInfo.decodeAttributeTagInformation(response)
     }
 
     func queryInternalIndexNumber(treeId: UInt32, fileId: [UInt8]) async throws -> UInt64 {
-        let packet = try SMB2QueryInfo.encodeRequest(
-            messageId: nextMessageId(),
-            sessionId: sessionId,
-            treeId: treeId,
-            fileId: fileId,
-            fileInfoClass: SMB2QueryInfo.fileInternalInformation,
-            outputBufferLength: 8
-        )
-        debugDump("QUERY_INFO internal request", packet)
-        let response = try await signedWireTransaction(packet: packet, responseLabel: "QUERY_INFO internal response")
+        let response = try await commandTransaction("QUERY_INFO internal") { messageId, sessionId in
+            try SMB2QueryInfo.encodeRequest(
+                messageId: messageId,
+                sessionId: sessionId,
+                treeId: treeId,
+                fileId: fileId,
+                fileInfoClass: SMB2QueryInfo.fileInternalInformation,
+                outputBufferLength: 8
+            )
+        }
         let header = try SMB2Header.decode(response)
         try SMBErrorMapper.throwIfFailure(status: header.status, operation: "QUERY_INFO")
         return try SMB2QueryInfo.decodeInternalInformation(response)
     }
 
     func querySecurityInfo(treeId: UInt32, fileId: [UInt8]) async throws -> SMBSecurityInfo {
-        let packet = try SMB2QueryInfo.encodeRequest(
-            messageId: nextMessageId(),
-            sessionId: sessionId,
-            treeId: treeId,
-            fileId: fileId,
-            infoType: SMB2SecurityInformation.infoType,
-            fileInfoClass: 0,
-            outputBufferLength: transactOutputLength(SMB2QueryInfo.defaultOutputBufferLength),
-            additionalInformation: SMB2SecurityInformation.owner | SMB2SecurityInformation.group | SMB2SecurityInformation.dacl
-        )
-        debugDump("QUERY_INFO security request", packet)
-        let response = try await signedWireTransaction(packet: packet, responseLabel: "QUERY_INFO security response")
+        let response = try await commandTransaction("QUERY_INFO security") { messageId, sessionId in
+            try SMB2QueryInfo.encodeRequest(
+                messageId: messageId,
+                sessionId: sessionId,
+                treeId: treeId,
+                fileId: fileId,
+                infoType: SMB2SecurityInformation.infoType,
+                fileInfoClass: 0,
+                outputBufferLength: transactOutputLength(SMB2QueryInfo.defaultOutputBufferLength),
+                additionalInformation: SMB2SecurityInformation.owner | SMB2SecurityInformation.group | SMB2SecurityInformation.dacl
+            )
+        }
         let header = try SMB2Header.decode(response)
         try SMBErrorMapper.throwIfFailure(status: header.status, operation: "QUERY_INFO")
         return try SMB2QueryInfo.decodeSecurityInfo(response)
@@ -1107,17 +1103,17 @@ actor SMBSession {
     }
 
     private func queryFilesystemInfo(treeId: UInt32, fileId: [UInt8], fileInfoClass: UInt8) async throws -> [UInt8] {
-        let packet = try SMB2QueryInfo.encodeRequest(
-            messageId: nextMessageId(),
-            sessionId: sessionId,
-            treeId: treeId,
-            fileId: fileId,
-            infoType: SMB2QueryInfo.infoTypeFilesystem,
-            fileInfoClass: fileInfoClass,
-            outputBufferLength: transactOutputLength(SMB2QueryInfo.defaultOutputBufferLength)
-        )
-        debugDump("QUERY_INFO request", packet)
-        let response = try await signedWireTransaction(packet: packet, responseLabel: "QUERY_INFO response")
+        let response = try await commandTransaction("QUERY_INFO") { messageId, sessionId in
+            try SMB2QueryInfo.encodeRequest(
+                messageId: messageId,
+                sessionId: sessionId,
+                treeId: treeId,
+                fileId: fileId,
+                infoType: SMB2QueryInfo.infoTypeFilesystem,
+                fileInfoClass: fileInfoClass,
+                outputBufferLength: transactOutputLength(SMB2QueryInfo.defaultOutputBufferLength)
+            )
+        }
         let header = try SMB2Header.decode(response)
         try SMBErrorMapper.throwIfFailure(status: header.status, operation: "QUERY_INFO")
         return response
@@ -1281,17 +1277,17 @@ actor SMBSession {
         maxOutputResponse: UInt32,
         allowedStatuses: Set<UInt32>
     ) async throws -> SMB2IoctlResponse {
-        let packet = try SMB2Ioctl.encodeRequest(
-            messageId: nextMessageId(),
-            sessionId: sessionId,
-            treeId: treeId,
-            fileId: fileId,
-            ctlCode: ctlCode,
-            input: input,
-            maxOutputResponse: maxOutputResponse
-        )
-        debugDump("IOCTL request", packet)
-        let response = try await signedWireTransaction(packet: packet, responseLabel: "IOCTL response")
+        let response = try await commandTransaction("IOCTL") { messageId, sessionId in
+            try SMB2Ioctl.encodeRequest(
+                messageId: messageId,
+                sessionId: sessionId,
+                treeId: treeId,
+                fileId: fileId,
+                ctlCode: ctlCode,
+                input: input,
+                maxOutputResponse: maxOutputResponse
+            )
+        }
         return try SMB2Ioctl.decodeResponseWithStatus(response, allowedStatuses: allowedStatuses.union([SMB2Status.success]))
     }
 
@@ -1367,20 +1363,17 @@ actor SMBSession {
         // The response fragments are matched to this call id; an input without a DCE/RPC header is a caller bug, not
         // a reason to skip the check (issue 195 記録 8).
         let expectedCallId = try DCERPC.callId(input)
-        let packet = try SMB2Ioctl.encodeRequest(
-            messageId: nextMessageId(),
-            sessionId: sessionId,
-            treeId: treeId,
-            fileId: fileId,
-            ctlCode: SMB2Ioctl.fsctlPipeTransceive,
-            input: input,
-            maxOutputResponse: maxOutputResponse
-        )
-        debugDump("IOCTL FSCTL_PIPE_TRANSCEIVE request", packet)
-        let response = try await signedWireTransaction(
-            packet: packet,
-            responseLabel: "IOCTL FSCTL_PIPE_TRANSCEIVE response"
-        )
+        let response = try await commandTransaction("IOCTL FSCTL_PIPE_TRANSCEIVE") { messageId, sessionId in
+            try SMB2Ioctl.encodeRequest(
+                messageId: messageId,
+                sessionId: sessionId,
+                treeId: treeId,
+                fileId: fileId,
+                ctlCode: SMB2Ioctl.fsctlPipeTransceive,
+                input: input,
+                maxOutputResponse: maxOutputResponse
+            )
+        }
         let decoded = try SMB2Ioctl.decodeResponseWithStatus(
             response,
             allowedStatuses: [SMB2Status.success, SMB2Status.bufferOverflow]
@@ -1410,14 +1403,6 @@ actor SMBSession {
     }
 
     func lock(treeId: UInt32, fileId: [UInt8], elements: [SMB2LockElement]) async throws {
-        let packet = try SMB2Lock.encodeRequest(
-            messageId: nextMessageId(),
-            sessionId: sessionId,
-            treeId: treeId,
-            fileId: fileId,
-            elements: elements
-        )
-        debugDump("LOCK request", packet)
         let waitsForConflictingLock = elements.contains { element in
             (element.flags & SMB2LockElement.unlock) == 0 &&
                 (element.flags & SMB2LockElement.failImmediately) == 0
@@ -1425,11 +1410,15 @@ actor SMBSession {
         let timeoutPolicy: SMBRequestTimeoutPolicy = waitsForConflictingLock
             ? .excluded(.blockingLock)
             : .eligible
-        let response = try await signedWireTransaction(
-            packet: packet,
-            responseLabel: "LOCK response",
-            requestTimeoutPolicy: timeoutPolicy
-        )
+        let response = try await commandTransaction("LOCK", requestTimeoutPolicy: timeoutPolicy) { messageId, sessionId in
+            try SMB2Lock.encodeRequest(
+                messageId: messageId,
+                sessionId: sessionId,
+                treeId: treeId,
+                fileId: fileId,
+                elements: elements
+            )
+        }
         try SMB2Lock.decodeResponse(response)
     }
 
@@ -1462,51 +1451,51 @@ actor SMBSession {
     }
 
     func flush(treeId: UInt32, fileId: [UInt8]) async throws {
-        let packet = try SMB2Flush.encodeRequest(messageId: nextMessageId(), sessionId: sessionId, treeId: treeId, fileId: fileId)
-        debugDump("FLUSH request", packet)
-        let response = try await signedWireTransaction(packet: packet, responseLabel: "FLUSH response")
+        let response = try await commandTransaction("FLUSH") { messageId, sessionId in
+            try SMB2Flush.encodeRequest(messageId: messageId, sessionId: sessionId, treeId: treeId, fileId: fileId)
+        }
         let header = try SMB2Header.decode(response)
         try SMBErrorMapper.throwIfFailure(status: header.status, operation: "FLUSH")
     }
 
     func rename(treeId: UInt32, fileId: [UInt8], newPath: String, replaceIfExists: Bool) async throws {
-        let packet = try SMB2SetInfo.encodeRenameRequest(
-            messageId: nextMessageId(),
-            sessionId: sessionId,
-            treeId: treeId,
-            fileId: fileId,
-            newPath: newPath,
-            replaceIfExists: replaceIfExists
-        )
-        debugDump("SET_INFO rename request", packet)
-        let response = try await signedWireTransaction(packet: packet, responseLabel: "SET_INFO rename response")
+        let response = try await commandTransaction("SET_INFO rename") { messageId, sessionId in
+            try SMB2SetInfo.encodeRenameRequest(
+                messageId: messageId,
+                sessionId: sessionId,
+                treeId: treeId,
+                fileId: fileId,
+                newPath: newPath,
+                replaceIfExists: replaceIfExists
+            )
+        }
         let header = try SMB2Header.decode(response)
         try SMBErrorMapper.throwIfFailure(status: header.status, operation: "SET_INFO rename")
     }
 
     func setDeletePending(treeId: UInt32, fileId: [UInt8]) async throws {
-        let packet = try SMB2SetInfo.encodeDeletePendingRequest(
-            messageId: nextMessageId(),
-            sessionId: sessionId,
-            treeId: treeId,
-            fileId: fileId
-        )
-        debugDump("SET_INFO disposition request", packet)
-        let response = try await signedWireTransaction(packet: packet, responseLabel: "SET_INFO disposition response")
+        let response = try await commandTransaction("SET_INFO disposition") { messageId, sessionId in
+            try SMB2SetInfo.encodeDeletePendingRequest(
+                messageId: messageId,
+                sessionId: sessionId,
+                treeId: treeId,
+                fileId: fileId
+            )
+        }
         let header = try SMB2Header.decode(response)
         try SMBErrorMapper.throwIfFailure(status: header.status, operation: "SET_INFO disposition")
     }
 
     func setBasicInfo(treeId: UInt32, fileId: [UInt8], update: SMBFileMetadataUpdate) async throws {
-        let packet = try SMB2SetInfo.encodeBasicInfoRequest(
-            messageId: nextMessageId(),
-            sessionId: sessionId,
-            treeId: treeId,
-            fileId: fileId,
-            update: update
-        )
-        debugDump("SET_INFO basic request", packet)
-        let response = try await signedWireTransaction(packet: packet, responseLabel: "SET_INFO basic response")
+        let response = try await commandTransaction("SET_INFO basic") { messageId, sessionId in
+            try SMB2SetInfo.encodeBasicInfoRequest(
+                messageId: messageId,
+                sessionId: sessionId,
+                treeId: treeId,
+                fileId: fileId,
+                update: update
+            )
+        }
         let header = try SMB2Header.decode(response)
         try SMBErrorMapper.throwIfFailure(status: header.status, operation: "SET_INFO basic")
     }
@@ -1519,33 +1508,29 @@ actor SMBSession {
         dacl: [SMBAccessControlEntry]?,
         force: Bool
     ) async throws {
-        let packet = try SMB2SetInfo.encodeSecurityDescriptorRequest(
-            messageId: nextMessageId(),
-            sessionId: sessionId,
-            treeId: treeId,
-            fileId: fileId,
-            ownerSID: ownerSID,
-            groupSID: groupSID,
-            dacl: dacl,
-            force: force
-        )
-        debugDump("SET_INFO security request", packet)
-        let response = try await signedWireTransaction(packet: packet, responseLabel: "SET_INFO security response")
+        let response = try await commandTransaction("SET_INFO security") { messageId, sessionId in
+            try SMB2SetInfo.encodeSecurityDescriptorRequest(
+                messageId: messageId,
+                sessionId: sessionId,
+                treeId: treeId,
+                fileId: fileId,
+                ownerSID: ownerSID,
+                groupSID: groupSID,
+                dacl: dacl,
+                force: force
+            )
+        }
         let header = try SMB2Header.decode(response)
         try SMBErrorMapper.throwIfFailure(status: header.status, operation: "SET_INFO security")
     }
 
     func close(treeId: UInt32, fileId: [UInt8]) async throws {
-        let packet = try SMB2Close.encodeRequest(messageId: nextMessageId(), sessionId: sessionId, treeId: treeId, fileId: fileId)
-        debugDump("CLOSE request", packet)
-        let response = try await signedWireTransaction(
-            packet: packet,
-            responseLabel: "CLOSE response",
-            cleanupFileId: fileId
-        )
+        let response = try await commandTransaction("CLOSE", cleanupFileId: fileId) { messageId, sessionId in
+            try SMB2Close.encodeRequest(messageId: messageId, sessionId: sessionId, treeId: treeId, fileId: fileId)
+        }
         let header = try SMB2Header.decode(response)
         if SMBPerfLog.effectiveIsEnabled {
-            SMBPerfLog.line("[wire] close_status session=\(diagnosticSessionId) file=\(Self.fileIdPrefix(fileId)) status=0x\(String(format: "%08x", header.status))")
+            wirePerfLine("close_status", "file=\(Self.fileIdPrefix(fileId)) status=0x\(String(format: "%08x", header.status))")
         }
         try SMBErrorMapper.throwIfFailure(status: header.status, operation: "CLOSE")
     }
@@ -1567,7 +1552,7 @@ actor SMBSession {
                 if let started {
                     let elapsed = SMBPerfLog.milliseconds(ContinuousClock.now - started)
                     let timedOut = error is SMBTransportError && (error as? SMBTransportError) == .timedOut
-                    SMBPerfLog.line("[wire] cleanup_close_failed session=\(diagnosticSessionId) file=\(Self.fileIdPrefix(fileId)) elapsed_ms=\(elapsed) error=\(Self.diagnosticError(error)) timeout=\(timedOut)")
+                    wirePerfLine("cleanup_close_failed", "file=\(Self.fileIdPrefix(fileId)) elapsed_ms=\(elapsed) error=\(Self.diagnosticError(error)) timeout=\(timedOut)")
                 }
             }
         }
@@ -1631,9 +1616,9 @@ actor SMBSession {
     }
 
     func treeDisconnect(treeId: UInt32) async throws {
-        let packet = try SMB2TreeDisconnect.encodeRequest(messageId: nextMessageId(), sessionId: sessionId, treeId: treeId)
-        debugDump("TREE_DISCONNECT request", packet)
-        let response = try await signedWireTransaction(packet: packet, responseLabel: "TREE_DISCONNECT response")
+        let response = try await commandTransaction("TREE_DISCONNECT") { messageId, sessionId in
+            try SMB2TreeDisconnect.encodeRequest(messageId: messageId, sessionId: sessionId, treeId: treeId)
+        }
         let header = try SMB2Header.decode(response)
         try SMBErrorMapper.throwIfFailure(status: header.status, operation: "TREE_DISCONNECT")
     }
@@ -1978,17 +1963,17 @@ actor SMBSession {
     }
 
     func logoff() async throws {
-        let packet = try SMB2Logoff.encodeRequest(messageId: nextMessageId(), sessionId: sessionId)
-        debugDump("LOGOFF request", packet)
-        let response = try await signedWireTransaction(packet: packet, responseLabel: "LOGOFF response")
+        let response = try await commandTransaction("LOGOFF") { messageId, sessionId in
+            try SMB2Logoff.encodeRequest(messageId: messageId, sessionId: sessionId)
+        }
         let header = try SMB2Header.decode(response)
         try SMBErrorMapper.throwIfFailure(status: header.status, operation: "LOGOFF")
     }
 
     func echo() async throws {
-        let packet = try SMB2Echo.encodeRequest(messageId: nextMessageId(), sessionId: sessionId)
-        debugDump("ECHO request", packet)
-        let response = try await signedWireTransaction(packet: packet, responseLabel: "ECHO response")
+        let response = try await commandTransaction("ECHO") { messageId, sessionId in
+            try SMB2Echo.encodeRequest(messageId: messageId, sessionId: sessionId)
+        }
         try SMB2Echo.decodeResponse(response)
     }
 
@@ -3188,6 +3173,32 @@ actor SMBSession {
                 )
             }
         ).bytes
+    }
+
+    /// Runs one request/response command. `encode` receives the message id and the session id, so a command needs neither the
+    /// counter nor the stored id, which stay private to this file (issue 0326).
+    ///
+    /// `name` is not only a log label: a request refused for its tree carries it as the `operation` of
+    /// ``SMBError/treeUnavailable(treeId:operation:)``.
+    ///
+    /// Inlined because a task without an executor preference goes back to the queue of the session for every async call, also
+    /// between two functions of the actor: without it an ECHO on a connected session took 12 turns of the queue instead of 11
+    /// (release build, macOS, Swift 6.4).
+    @inline(__always)
+    func commandTransaction(
+        _ name: String,
+        requestTimeoutPolicy: SMBRequestTimeoutPolicy = .eligible,
+        cleanupFileId: [UInt8]? = nil,
+        encode: (_ messageId: UInt64, _ sessionId: UInt64) throws -> [UInt8]
+    ) async throws -> [UInt8] {
+        let packet = try encode(nextMessageId(), sessionId)
+        debugDump("\(name) request", packet)
+        return try await signedWireTransaction(
+            packet: packet,
+            responseLabel: "\(name) response",
+            requestTimeoutPolicy: requestTimeoutPolicy,
+            cleanupFileId: cleanupFileId
+        )
     }
 
     private func signedWireTransaction(
@@ -8042,6 +8053,11 @@ actor SMBSession {
 
     func debugLine(_ message: String) {
         debugLogger.line(message)
+    }
+
+    /// A `[wire]` line of the perf log, for a command that cannot read the diagnostic session id the line carries.
+    nonisolated func wirePerfLine(_ event: String, _ detail: @autoclosure () -> String) {
+        SMBPerfLog.line("[wire] \(event) session=\(diagnosticSessionId) \(detail())")
     }
 
     /// Reports a failure that the session absorbed (issue 187). `detail` is `key=value` pairs; this adds the session ID

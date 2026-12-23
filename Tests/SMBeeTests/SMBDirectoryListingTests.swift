@@ -411,8 +411,8 @@ final class SMBDirectoryListingTests: SMBeeTestCase, SMBeeTestHelpers {
     }
 
     /// Samba refuses QUERY_DIRECTORY, QUERY_INFO and CHANGE_NOTIFY output buffers larger than the negotiated
-    /// MaxTransactSize with INVALID_PARAMETER (issue 179). Drives list, stat, securityInfo and a change watch through
-    /// a server that negotiates 32 KiB and checks every such request on the wire.
+    /// MaxTransactSize with INVALID_PARAMETER (issue 179). Drives a listing, the queries of a file and of its volume, and a
+    /// change watch through a server that negotiates 32 KiB and checks every such request on the wire.
     func testOutputBuffersStayWithinNegotiatedMaxTransactSize() async throws {
         let maxTransactSize: UInt32 = 32 * 1024
         let fileId = Array(UInt8(32)..<UInt8(48))
@@ -432,7 +432,10 @@ final class SMBDirectoryListingTests: SMBeeTestCase, SMBeeTestHelpers {
                 try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 14, treeId: treeId),
                 try smb2CreateResponse(fileId: fileId, messageId: 15, treeId: treeId),
                 try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.queryInfo, messageId: 16, treeId: treeId),
-                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 17, treeId: treeId)
+                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 17, treeId: treeId),
+                try smb2CreateResponse(fileId: fileId, messageId: 18, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.queryInfo, messageId: 19, treeId: treeId),
+                try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 20, treeId: treeId)
             ]
         ))
         let session = try await SMBClient.connect(
@@ -456,10 +459,15 @@ final class SMBDirectoryListingTests: SMBeeTestCase, SMBeeTestHelpers {
             _ = try await session.volumeInfo()
             XCTFail("expected the scripted ACCESS_DENIED for QUERY_INFO filesystem")
         } catch SMBError.accessDenied {}
+        do {
+            _ = try await session.createAndQueryInfoStatsForTesting(path: "file.txt", directory: false)
+            XCTFail("expected the scripted ACCESS_DENIED for QUERY_INFO of the size")
+        } catch SMBError.accessDenied {}
 
         let lengths = try outputBufferLengths(in: transport.outbound)
         XCTAssertEqual(lengths.map(\.command), [
-            SMB2Commands.queryDirectory, SMB2Commands.queryInfo, SMB2Commands.changeNotify, SMB2Commands.queryInfo
+            SMB2Commands.queryDirectory, SMB2Commands.queryInfo, SMB2Commands.changeNotify, SMB2Commands.queryInfo,
+            SMB2Commands.queryInfo
         ])
         for (command, length) in lengths {
             XCTAssertLessThanOrEqual(length, maxTransactSize, "command 0x\(String(command, radix: 16))")

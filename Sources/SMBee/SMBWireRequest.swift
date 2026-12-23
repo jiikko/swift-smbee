@@ -1,0 +1,215 @@
+import Foundation
+
+/// `identity` tells the wake of this timer from the wake of one that had already fired when it was cancelled or replaced.
+struct SMBDeadlineTimer {
+    let identity: UUID
+    let deadline: ContinuousClock.Instant
+    var task: Task<Void, Never>
+}
+
+/// A final response that waits until the send and the CANCEL of its request have ended.
+struct SMBHeldFinalResponse {
+    let frame: SMBReceivedFrame
+    let status: UInt32
+    /// What the transfer took from a final that came while its request was still being sent.
+    var readPayloadLength: UInt32?
+    var writeResult: SMBTransferFinalResult?
+}
+
+/// What the session knows of one request.
+final class SMBWireRequest {
+    let identity: SMBRequestIdentity
+    let command: UInt16
+    /// Names the request in the logs. The caller of an ordinary request that is refused for its tree gets the name of its
+    /// operation from this too.
+    let label: String
+    let sessionId: UInt64
+    let treeId: UInt32
+    let fileId: SMBFileIdLedgerKey?
+    let cleanupKey: SMBFileIdLedgerKey?
+    let treeIdentity: SMBTreeIdentity?
+    let cleanupTreeIdentity: SMBTreeIdentity?
+    let cleanupDeadlines: SMBCleanupDeadlines?
+    var creditCancellationToken: SMBTreeCreditCancellationToken?
+    var messageId: UInt64?
+    let maximumCreditCharge: UInt16
+    let longPoll: Bool
+    let requestTimeoutPolicy: SMBRequestTimeoutPolicy
+    let responseProtectionPolicy: SMBResponseProtectionPolicy
+    let operationDeadline: ContinuousClock.Instant?
+    /// The caller that waits for the response. A transfer's request has none: its window takes the response.
+    var continuation: CheckedContinuation<SMBReceivedFrame, Error>?
+    var caller: SMBRequestCallerState = .pending
+    var send: SMBRequestSendState = .notStarted
+    var wire: SMBRequestWireState = .notApplicable
+    var credit: SMBRequestCreditState = .waiting
+    var creditRefundPending = false
+    var queuedRequestOwned = false
+    var unselectedControlOwned = false
+    var originalSendOwned = false
+    var selectedCancelOwned = false
+    /// The task that sends a request before authentication. The sender loop sends every later request.
+    var sendTask: Task<Void, Never>?
+    var usesSenderLoop = false
+    var fullSendCompletedAt: ContinuousClock.Instant?
+    var originalSendOwnerRecoveredAt: ContinuousClock.Instant?
+    /// How long the session waits for the response to a request it has sent.
+    var responseTimer: SMBDeadlineTimer?
+    /// How long the session waits for the response to a cancelled request.
+    var wireDrainTimer: SMBDeadlineTimer?
+    /// How long the session waits for the response to a CLOSE or TREE_DISCONNECT whose caller was let go at the soft deadline.
+    var cleanupHardTimer: SMBDeadlineTimer?
+    var interimCount = 0
+    var heldFinal: SMBHeldFinalResponse?
+    var finalAcceptedAt: ContinuousClock.Instant?
+    var outstandingCreditGrantAcknowledgements = 0
+    var admissionRefusal: SMBTransferAdmissionRefusal?
+    var transferOwner: SMBTransferRequestOwner?
+
+    /// Gives up the continuation, so that a caller is answered once.
+    func takeContinuation() -> CheckedContinuation<SMBReceivedFrame, Error>? {
+        defer { continuation = nil }
+        return continuation
+    }
+
+    /// For a request that has been sent. A request whose caller has gone stays until its final response, but a transfer's
+    /// request leaves with its answer.
+    var isUnanswered: Bool { transferOwner != nil || continuation != nil }
+
+    /// For a request that has been sent: its caller has gone, and it stays until its final response.
+    var isCancelledTombstone: Bool { caller == .cancelled }
+
+    /// The request has its MessageId, so its bytes may be on the wire.
+    var sendHasStarted: Bool {
+        switch send {
+        case .committed, .fullySent: true
+        case .notStarted, .neverSubmitted, .failed: false
+        }
+    }
+
+    var isFullySent: Bool {
+        if case .fullySent = send { return true }
+        return false
+    }
+
+    /// AsyncId observed on the first STATUS_PENDING interim (MS-SMB2 §3.2.5.1.5 requires storing it); nil until the request is
+    /// seen going async, and after its final response.
+    var asyncId: UInt64? {
+        if case .statusPending(let asyncId) = wire { return asyncId }
+        return nil
+    }
+
+    var hasFinalResponse: Bool { wire == .finalAccepted }
+
+    /// The request still holds a queued item, an unselected control, the original send or a selected cancel, so its record
+    /// is not reclaimed and its tree is not released yet.
+    var ownsSendWork: Bool {
+        queuedRequestOwned || unselectedControlOwned || originalSendOwned || selectedCancelOwned
+    }
+
+    /// The request of a tree still has work the tree's cleanup waits for: it has not been sent, it was never submitted but
+    /// its credit is unsettled or it owns send work, or it was sent and credit grants are still to be acknowledged.
+    var holdsTreeWork: Bool {
+        switch send {
+        case .notStarted:
+            return true
+        case .neverSubmitted:
+            let creditSettled = credit == .refunded || credit == .discardedOnTerminal
+            return !creditSettled || ownsSendWork
+        case .committed, .fullySent:
+            return outstandingCreditGrantAcknowledgements > 0
+        case .failed:
+            return false
+        }
+    }
+
+    init(
+        identity: SMBRequestIdentity,
+        command: UInt16,
+        label: String,
+        sessionId: UInt64,
+        treeId: UInt32,
+        fileId: SMBFileIdLedgerKey?,
+        cleanupKey: SMBFileIdLedgerKey?,
+        treeIdentity: SMBTreeIdentity?,
+        cleanupTreeIdentity: SMBTreeIdentity?,
+        cleanupDeadlines: SMBCleanupDeadlines?,
+        creditCancellationToken: SMBTreeCreditCancellationToken?,
+        maximumCreditCharge: UInt16,
+        longPoll: Bool,
+        requestTimeoutPolicy: SMBRequestTimeoutPolicy,
+        responseProtectionPolicy: SMBResponseProtectionPolicy,
+        operationDeadline: ContinuousClock.Instant?
+    ) {
+        self.identity = identity
+        self.command = command
+        self.label = label
+        self.sessionId = sessionId
+        self.treeId = treeId
+        self.fileId = fileId
+        self.cleanupKey = cleanupKey
+        self.treeIdentity = treeIdentity
+        self.cleanupTreeIdentity = cleanupTreeIdentity
+        self.cleanupDeadlines = cleanupDeadlines
+        self.creditCancellationToken = creditCancellationToken
+        self.maximumCreditCharge = maximumCreditCharge
+        self.longPoll = longPoll
+        self.requestTimeoutPolicy = requestTimeoutPolicy
+        self.responseProtectionPolicy = responseProtectionPolicy
+        self.operationDeadline = operationDeadline
+    }
+}
+
+/// The requests of one session. A request joins when the session starts to prepare it, and leaves when nothing of it is left to
+/// settle. While its final response is still to come or to be finished, it is also found by its MessageId.
+///
+/// A request sent before authentication is found by its MessageId only.
+struct SMBWireRequestTable {
+    private var byIdentity: [SMBRequestIdentity: SMBWireRequest] = [:]
+    private var byMessageId: [UInt64: SMBWireRequest] = [:]
+    private var removalWaiters: [SMBRequestIdentity: [CheckedContinuation<Void, Never>]] = [:]
+
+    var all: Dictionary<SMBRequestIdentity, SMBWireRequest>.Values { byIdentity.values }
+
+    var awaitingResponse: Dictionary<UInt64, SMBWireRequest>.Values { byMessageId.values }
+
+    var removalWaiterCount: Int { removalWaiters.values.reduce(0) { $0 + $1.count } }
+
+    subscript(identity: SMBRequestIdentity) -> SMBWireRequest? { byIdentity[identity] }
+
+    subscript(awaitingResponse messageId: UInt64) -> SMBWireRequest? { byMessageId[messageId] }
+
+    mutating func insert(_ request: SMBWireRequest) {
+        byIdentity[request.identity] = request
+    }
+
+    mutating func awaitResponse(to request: SMBWireRequest, messageId: UInt64) {
+        request.messageId = messageId
+        byMessageId[messageId] = request
+    }
+
+    /// Lets go of the frame of a final response too: the request may stay until its transfer has delivered the data.
+    mutating func stopAwaitingResponse(messageId: UInt64) -> SMBWireRequest? {
+        guard let request = byMessageId.removeValue(forKey: messageId) else { return nil }
+        request.heldFinal = nil
+        return request
+    }
+
+    mutating func stopAwaitingResponses() -> [UInt64: SMBWireRequest] {
+        defer { byMessageId.removeAll() }
+        for request in byMessageId.values { request.heldFinal = nil }
+        return byMessageId
+    }
+
+    /// `false` when the request has left already; the continuation is not kept then.
+    mutating func waitForRemoval(of identity: SMBRequestIdentity, _ continuation: CheckedContinuation<Void, Never>) -> Bool {
+        guard byIdentity[identity] != nil else { return false }
+        removalWaiters[identity, default: []].append(continuation)
+        return true
+    }
+
+    mutating func remove(_ request: SMBWireRequest) {
+        guard byIdentity.removeValue(forKey: request.identity) != nil, !removalWaiters.isEmpty else { return }
+        for waiter in removalWaiters.removeValue(forKey: request.identity) ?? [] { waiter.resume() }
+    }
+}

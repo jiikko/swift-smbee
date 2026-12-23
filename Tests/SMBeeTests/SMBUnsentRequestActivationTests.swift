@@ -2414,7 +2414,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         for declaration in [
             "private func terminateTransportWithoutJoin(",
             "private let creditWindow: ",
-            "private var activePostAuthRequestRecords: ",
+            "private var wireRequests = SMBWireRequestTable()",
             "private var readTransfers: ",
             "private var writeTransfers: "
         ] {
@@ -2490,17 +2490,12 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             1,
             "an owner acknowledgement can decrement the epoch count only through the common reclaimer"
         )
-        let receiptArchivePattern = try NSRegularExpression(
-            pattern: #"[A-Za-z_][A-Za-z0-9_]*:\[SMBRequestIdentity:SMBRetirementReceipt\]"#
-        )
-        XCTAssertEqual(
-            receiptArchivePattern.numberOfMatches(
-                in: normalized,
-                range: NSRange(location: 0, length: (normalized as NSString).length)
-            ),
-            0,
-            "receipt values stay on request handles instead of a session identity archive"
-        )
+        let receiptArchive = #"\[\s*SMBRequestIdentity\s*:\s*SMBRetirementReceipt\s*\]"#
+        XCTAssertNotNil("var receipts: [SMBRequestIdentity: SMBRetirementReceipt]".range(of: receiptArchive, options: .regularExpression))
+        let filesWithReceiptArchive = try SMBeeModuleSources.all(projectRoot: projectRoot)
+            .filter { $0.text.range(of: receiptArchive, options: .regularExpression) != nil }
+            .map(\.file)
+        XCTAssertEqual(filesWithReceiptArchive, [], "receipt values stay on request handles instead of a session identity archive")
 
         let preparationAckStart = try XCTUnwrap(normalized.range(of: "case.preparationRetirementAcknowledged("))
         let preparationAckEnd = try XCTUnwrap(
@@ -3781,16 +3776,12 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
         let normalized = Self.normalizedSource(try Self.sessionAndTransferStateSource(projectRoot: root))
-        let activeRecordRemovalToken = "activePostAuthRequestRecords.removeValue(forKey:"
+        let activeRecordRemovalToken = "wireRequests.remove("
         let removal = try XCTUnwrap(normalized.range(of: activeRecordRemovalToken))
         XCTAssertEqual(
             normalized.components(separatedBy: activeRecordRemovalToken).count - 1,
             1,
             "only the guarded reclamation function may remove an individual active record"
-        )
-        XCTAssertNil(
-            normalized.range(of: #"activePostAuthRequestRecords\[[^\]]+\]=nil"#, options: .regularExpression),
-            "active records may not be deleted through a nil subscript assignment"
         )
         XCTAssertFalse(normalized.contains("markOperationBarrierComplete"))
 
@@ -3815,7 +3806,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let helperEnd = try XCTUnwrap(helperCloseBrace)
         XCTAssertTrue(
             helperStart.lowerBound <= removal.lowerBound && removal.lowerBound < helperEnd,
-            "the sole removeValue must be inside the guarded reclamation function"
+            "the sole removal must be inside the guarded reclamation function"
         )
         let helperBody = normalized[helperStart.lowerBound..<helperEnd]
         let receiptCheck = try XCTUnwrap(helperBody.range(of: "completeOperationBarrierIfWireWorkIsComplete(for:identity)"))
@@ -3832,11 +3823,14 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let reclamationPolicy = normalized[reclamationPolicyStart.lowerBound..<reclamationPolicyEnd.lowerBound]
         XCTAssertTrue(reclamationPolicy.contains("outstandingCreditGrantAcknowledgements==0"))
 
-        let removeAllToken = "activePostAuthRequestRecords.removeAll()"
         XCTAssertEqual(
-            normalized.components(separatedBy: removeAllToken).count - 1,
-            0,
-            "terminal join must normalize records and reclaim them individually"
+            normalized.components(separatedBy: "wireRequests=").count - 1,
+            1,
+            "terminal join must normalize records and reclaim them individually, so only the declaration may assign the table"
+        )
+        XCTAssertNil(
+            normalized.range(of: "[(:,]&wireRequests", options: .regularExpression),
+            "the table may not be handed out to be emptied elsewhere"
         )
         let terminalJoinFunction = try XCTUnwrap(normalized.range(of: "funccloseTransportAndWait("))
         let terminalJoin = try XCTUnwrap(normalized.range(of: "progress:.terminalJoinCompleted"))
@@ -3889,7 +3883,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         var normalized = compact
         while true {
             let withoutReceiverParens = normalized.replacingOccurrences(
-                of: #"\((activePostAuthRequestRecords|creditWindow)\)"#,
+                of: #"\((wireRequests|creditWindow)\)"#,
                 with: "$1",
                 options: .regularExpression
             )

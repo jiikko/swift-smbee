@@ -199,7 +199,7 @@ private enum SMBPostAuthSendKind {
 }
 
 private struct SMBQueuedPostAuthRequest {
-    let record: SMBSessionActiveRequestRecord
+    let record: SMBWireRequest
     var packet: [UInt8]?
     let reservedCharge: UInt16
     let sendKind: SMBPostAuthSendKind
@@ -305,13 +305,10 @@ actor SMBSession {
     private let creditWindow: SMB2CreditWindow
     // Only the first CHANGE_NOTIFY on each recovered watch awaits acceptance. The identity includes the session and generation.
     private var watchAwaitingAcceptance: [SMBRequestIdentity: SMBWatchSubscriptionAcceptance] = [:]
-    /// The requests that wait for their final response, by MessageId. A record is also in `activePostAuthRequestRecords`,
-    /// except for the record of a request sent before authentication.
-    private var pendingResponses: [UInt64: SMBSessionActiveRequestRecord] = [:]
+    private var wireRequests = SMBWireRequestTable()
     private var readTransfers: [UInt64: SMBSessionReadTransfer] = [:]
     private var writeTransfers: [UInt64: SMBSessionWriteTransfer] = [:]
     private var nextTransferIdentifier: UInt64 = 0
-    private var activePostAuthRequestRecords: [SMBRequestIdentity: SMBSessionActiveRequestRecord] = [:]
     private var transferRetirementRefundWorklist: [SMBTransferRetirementRefundWork] = []
     private var transferRetirementEffectPumpTask: Task<Void, Never>?
     private var transferRetirementEffectPumpWakeContinuation: CheckedContinuation<Void, Never>?
@@ -345,7 +342,6 @@ actor SMBSession {
     private var operationBarrierByRequest: [SMBRequestIdentity: SMBOperationBarrierReceipt] = [:]
     private var completedOperationBarriers: [SMBOperationBarrierReceipt] = []
     private var cancelledRequestDrainWaiters: [SMBCancelledRequestDrainWaiter] = []
-    private var requestReclaimWaiters: [SMBRequestIdentity: [CheckedContinuation<Void, Never>]] = [:]
     private var testingCountWaiters: [SMBTestingCountWaiter] = []
     private var nextTestingCountWaiterId: UInt64 = 0
     private var requestSentWaiterRegistrationCountForTestingStorage = 0
@@ -1059,7 +1055,7 @@ actor SMBSession {
         let refusalTime = sessionTime.now()
         var shouldStartTransferRetirementPump = false
         var treeTransferPreparationRetirementIDs = Set<SMBRequestIdentity>()
-        let transferRecords = Array(activePostAuthRequestRecords.values.filter {
+        let transferRecords = Array(wireRequests.all.filter {
             $0.treeIdentity == identity && $0.cleanupTreeIdentity == nil && $0.transferOwner != nil
         })
         for record in transferRecords {
@@ -1095,8 +1091,8 @@ actor SMBSession {
             transfer.signal()
         }
 
-        let committedRequestIdentities = pendingResponses.values.compactMap { record -> SMBRequestIdentity? in
-            guard activePostAuthRequestRecords[record.identity] != nil,
+        let committedRequestIdentities = wireRequests.awaitingResponse.compactMap { record -> SMBRequestIdentity? in
+            guard wireRequests[record.identity] != nil,
                   record.treeIdentity == identity,
                   record.cleanupTreeIdentity == nil else { return nil }
             return record.identity
@@ -1110,7 +1106,7 @@ actor SMBSession {
                 requiresPendingResponse: true
             )
         }
-        let uncommittedRequestIdentities = activePostAuthRequestRecords.values.compactMap { record -> SMBRequestIdentity? in
+        let uncommittedRequestIdentities = wireRequests.all.compactMap { record -> SMBRequestIdentity? in
             guard record.treeIdentity == identity,
                   record.cleanupTreeIdentity == nil else { return nil }
             return record.holdsTreeWork ? record.identity : nil
@@ -1149,7 +1145,7 @@ actor SMBSession {
         for (requestIdentity, preparation) in treeCreditPreparations where preparation.treeIdentity == identity {
             selected.insert(requestIdentity)
             if let charge = preparation.cancellationToken.cancel() {
-                if activePostAuthRequestRecords[requestIdentity]?.transferOwner != nil {
+                if wireRequests[requestIdentity]?.transferOwner != nil {
                     transferLateGrantRefunds.append((requestIdentity, charge))
                 } else {
                     lateGrantRefunds.append(charge)
@@ -1181,7 +1177,7 @@ actor SMBSession {
             failCaller(of: record, error: refusal)
         }
         queuedPostAuthRequests = retained
-        for record in activePostAuthRequestRecords.values where record.treeIdentity == identity
+        for record in wireRequests.all where record.treeIdentity == identity
             && record.cleanupTreeIdentity == nil {
             if record.transferOwner != nil { continue }
             if case .notStarted = record.send {
@@ -1205,7 +1201,7 @@ actor SMBSession {
         }
         for requestIdentity in treeTransferPreparationRetirementIDs {
             let matchingRefunds = transferLateGrantRefunds.filter { $0.identity == requestIdentity }
-            if let record = activePostAuthRequestRecords[requestIdentity],
+            if let record = wireRequests[requestIdentity],
                let transferOwner = record.transferOwner {
                 if matchingRefunds.isEmpty {
                     _ = transitionTransferRequest(
@@ -1479,7 +1475,7 @@ actor SMBSession {
     func closeTransportAndWait(cause: String = "unspecified", diagnosticError: Error? = nil, onFault: Bool = false) async {
         sessionExecutor.recordExecutionContextForTesting(.closeJoin)
         terminateTransportWithoutJoin(cause: cause, diagnosticError: diagnosticError, onFault: onFault)
-        let requestTimerTasks = Array(activePostAuthRequestRecords.values).flatMap { record in
+        let requestTimerTasks = Array(wireRequests.all).flatMap { record in
             [cleanupSoftTimers[record.identity], record.wireDrainTimer?.task].compactMap { $0 }
         }
         for task in requestTimerTasks { task.cancel() }
@@ -1514,7 +1510,7 @@ actor SMBSession {
                 progress: .terminalJoinCompleted
             )
         }
-        for record in Array(activePostAuthRequestRecords.values) where record.transferOwner == nil {
+        for record in Array(wireRequests.all) where record.transferOwner == nil {
             normalizeActiveRequestRecordAtTerminalJoin(record)
             completeOperationBarrierIfWireWorkIsComplete(
                 for: record.identity,
@@ -1792,7 +1788,7 @@ actor SMBSession {
         }
         _ = try await withCheckedThrowingContinuation { continuation in
             record.continuation = continuation
-            pendingResponses[messageId] = record
+            wireRequests.awaitResponse(to: record, messageId: messageId)
             onRegistered()
             resumeSatisfiedTestingCountWaiters()
         }
@@ -1807,8 +1803,8 @@ actor SMBSession {
         cleanupKey: SMBFileIdLedgerKey? = nil,
         cleanupDeadlines: SMBCleanupDeadlines? = nil,
         responseProtectionPolicy: SMBResponseProtectionPolicy = .sessionDefault
-    ) -> SMBSessionActiveRequestRecord {
-        SMBSessionActiveRequestRecord(
+    ) -> SMBWireRequest {
+        SMBWireRequest(
             identity: identity,
             command: command,
             label: "testing",
@@ -1829,12 +1825,12 @@ actor SMBSession {
     }
 
     func activeRequestIdentityCountForTesting() -> Int {
-        activePostAuthRequestRecords.values.filter { $0.wire != .sessionTerminal }.count
-            + pendingResponses.values.filter { !$0.usesSenderLoop }.count
+        wireRequests.all.filter { $0.wire != .sessionTerminal }.count
+            + wireRequests.awaitingResponse.filter { !$0.usesSenderLoop }.count
     }
 
     func activePostAuthRequestRecordCountForTesting() -> Int {
-        activePostAuthRequestRecords.count
+        wireRequests.all.count
     }
 
     func transferLifecycleCountsForTesting() -> (
@@ -1848,7 +1844,7 @@ actor SMBSession {
         slotLeases: Int,
         wireOperationBarriers: Int
     ) {
-        let owners = activePostAuthRequestRecords.values.compactMap(\.transferOwner)
+        let owners = wireRequests.all.compactMap(\.transferOwner)
         return (
             readTransfers.count,
             writeTransfers.count,
@@ -1872,7 +1868,7 @@ actor SMBSession {
 
     @discardableResult
     func dispatchDuplicateTransferGrantAcknowledgementForTesting(messageId: UInt64) -> Bool {
-        guard let record = activePostAuthRequestRecords.values.first(where: { $0.messageId == messageId }),
+        guard let record = wireRequests.all.first(where: { $0.messageId == messageId }),
               let owner = record.transferOwner,
               let ticket = owner.ticket,
               record.outstandingCreditGrantAcknowledgements == 1 else {
@@ -1906,11 +1902,11 @@ actor SMBSession {
     }
 
     func activePostAuthRequestDeadlineCountForTesting() -> Int {
-        activePostAuthRequestRecords.values.filter { $0.operationDeadline != nil }.count
+        wireRequests.all.filter { $0.operationDeadline != nil }.count
     }
 
     func postAuthRequestRecordSnapshotForTesting(messageId: UInt64) -> SMBRequestRecordSnapshot? {
-        guard let record = activePostAuthRequestRecords.values.first(where: { $0.messageId == messageId }) else { return nil }
+        guard let record = wireRequests.all.first(where: { $0.messageId == messageId }) else { return nil }
         return SMBRequestRecordSnapshot(
             identity: record.identity,
             caller: record.caller,
@@ -1922,7 +1918,7 @@ actor SMBSession {
     }
 
     func requestIdentityForTesting(messageId: UInt64) -> SMBRequestIdentity? {
-        pendingResponses[messageId]?.identity
+        wireRequests[awaitingResponse: messageId]?.identity
     }
 
     func parkCreditWaiterForTesting(charge: UInt16) async throws {
@@ -1982,19 +1978,19 @@ actor SMBSession {
     }
 
     func pendingAsyncIdForTesting(messageId: UInt64) -> UInt64? {
-        pendingResponses[messageId]?.asyncId
+        wireRequests[awaitingResponse: messageId]?.asyncId
     }
 
     func pendingInterimCountForTesting(messageId: UInt64) -> Int {
-        pendingResponses[messageId]?.interimCount ?? 0
+        wireRequests[awaitingResponse: messageId]?.interimCount ?? 0
     }
 
     func pendingFinalSeenForTesting(messageId: UInt64) -> Bool {
-        pendingResponses[messageId]?.hasFinalResponse ?? false
+        wireRequests[awaitingResponse: messageId]?.hasFinalResponse ?? false
     }
 
     func pendingContinuationResumedForTesting(messageId: UInt64) -> Bool {
-        pendingResponses[messageId].map { !$0.isUnanswered } ?? false
+        wireRequests[awaitingResponse: messageId].map { !$0.isUnanswered } ?? false
     }
 
     func lastFinalAcceptanceForTesting() -> ContinuousClock.Instant? {
@@ -2031,18 +2027,18 @@ actor SMBSession {
                 cleanupDeadlines: deadlines
             )
             record.continuation = continuation
-            pendingResponses[messageId] = record
+            wireRequests.awaitResponse(to: record, messageId: messageId)
             startCleanupSoftTimer(for: requestIdentity, deadlines: deadlines)
             onRegistered()
         }
     }
 
     func pendingCountForTesting() -> Int {
-        pendingResponses.values.filter(\.isUnanswered).count
+        wireRequests.awaitingResponse.filter(\.isUnanswered).count
     }
 
     func wirePendingRecordCountForTesting() -> Int {
-        pendingResponses.count
+        wireRequests.awaitingResponse.count
     }
 
     func waitForCancelledResponseDrainWaiterCountForTesting(atLeast count: Int) async {
@@ -2050,7 +2046,7 @@ actor SMBSession {
     }
 
     func cleanupTombstoneCountForTesting() -> Int {
-        pendingResponses.values.filter { $0.cleanupHardTimer != nil }.count
+        wireRequests.awaitingResponse.filter { $0.cleanupHardTimer != nil }.count
     }
 
     func ordinaryCancellationTombstoneCountForTesting() -> Int {
@@ -2074,7 +2070,7 @@ actor SMBSession {
     }
 
     func fireCleanupDrainTimeoutForTesting(messageId: UInt64, generation: UInt64, identity: UUID) {
-        guard let record = pendingResponses[messageId],
+        guard let record = wireRequests[awaitingResponse: messageId],
               let deadlines = record.cleanupDeadlines else { return }
         cleanupHardDeadlineDidFire(
             messageId: messageId,
@@ -2114,7 +2110,7 @@ actor SMBSession {
     }
 
     func requestDidTimeOutForTesting(messageId: UInt64, command: UInt16) {
-        guard let record = pendingResponses[messageId], let identity = record.responseTimer?.identity else { return }
+        guard let record = wireRequests[awaitingResponse: messageId], let identity = record.responseTimer?.identity else { return }
         requestDidTimeOut(
             messageId: messageId,
             command: command,
@@ -2124,12 +2120,12 @@ actor SMBSession {
     }
 
     func requestTimeoutIdentityForTesting(messageId: UInt64) -> UUID? {
-        pendingResponses[messageId]?.responseTimer?.identity
+        wireRequests[awaitingResponse: messageId]?.responseTimer?.identity
     }
 
     /// Gives a request a response timer whose deadline has come, and that never wakes by itself.
     func setRequestTimeoutIdentityForTesting(messageId: UInt64, identity: UUID) {
-        guard let record = pendingResponses[messageId] else { return }
+        guard let record = wireRequests[awaitingResponse: messageId] else { return }
         stopResponseTimer(of: record)
         record.responseTimer = SMBDeadlineTimer(identity: identity, deadline: sessionTime.now(), task: Task {})
     }
@@ -2149,11 +2145,11 @@ actor SMBSession {
     }
 
     func sentPendingResponseCountForTesting() -> Int {
-        pendingResponses.values.filter { $0.isUnanswered && $0.isFullySent }.count
+        wireRequests.awaitingResponse.filter { $0.isUnanswered && $0.isFullySent }.count
     }
 
     func requestTimeoutTaskCountForTesting() -> Int {
-        pendingResponses.values.filter { $0.isUnanswered && $0.responseTimer != nil }.count
+        wireRequests.awaitingResponse.filter { $0.isUnanswered && $0.responseTimer != nil }.count
     }
 
     func requestTimeoutDurationForTesting() -> Duration? {
@@ -2217,11 +2213,11 @@ actor SMBSession {
     }
 
     func admissionRefusedOrdinaryRecordCountForTesting() -> Int {
-        activePostAuthRequestRecords.values.filter { $0.transferOwner == nil && $0.admissionRefusal != nil }.count
+        wireRequests.all.filter { $0.transferOwner == nil && $0.admissionRefusal != nil }.count
     }
 
     func requestReclaimWaiterCountForTesting() -> Int {
-        requestReclaimWaiters.values.reduce(0) { $0 + $1.count }
+        wireRequests.removalWaiterCount
     }
 
     func installSenderLoopStateForTesting(sessionId: UInt64 = 1, firstMessageId: UInt64 = 0) {
@@ -2306,11 +2302,11 @@ actor SMBSession {
     }
 
     func wireDrainDeadlineForTesting(messageId: UInt64) -> ContinuousClock.Instant? {
-        activePostAuthRequestRecords.values.first(where: { $0.messageId == messageId })?.wireDrainTimer?.deadline
+        wireRequests.all.first(where: { $0.messageId == messageId })?.wireDrainTimer?.deadline
     }
 
     func wireDrainTimerIdentityForTesting(messageId: UInt64) -> UUID? {
-        activePostAuthRequestRecords.values.first(where: { $0.messageId == messageId })?.wireDrainTimer?.identity
+        wireRequests.all.first(where: { $0.messageId == messageId })?.wireDrainTimer?.identity
     }
 
     func requestTimeoutCompletionCountForTesting() -> Int {
@@ -2411,7 +2407,7 @@ actor SMBSession {
         let value: Int
         switch kind {
         case .pendingResponses:
-            value = pendingResponses.values.filter(\.isUnanswered).count
+            value = wireRequests.awaitingResponse.filter(\.isUnanswered).count
         case .cancelledResponseDrainWaiters:
             value = cancelledRequestDrainWaiters.count
         case .requestSent:
@@ -2433,7 +2429,7 @@ actor SMBSession {
         case .wireDrainTerminalizations:
             value = wireDrainTerminalizationCountForTestingStorage
         case .requestReclaimWaiters:
-            value = requestReclaimWaiters.values.reduce(0) { $0 + $1.count }
+            value = wireRequests.removalWaiterCount
         case .cleanupFullSendCompletions:
             value = cleanupFullSendCompletionCountForTestingStorage
         case .writeSuppliersWaitingForCreditArrivals:
@@ -2716,14 +2712,13 @@ actor SMBSession {
         guard command != SMB2Commands.close,
               Self.fileIdOffsetInRequest(command: command) != nil,
               Self.isAbandonedCallerError(error),
-              activePostAuthRequestRecords[identity]?.transferOwner == nil,
-              activePostAuthRequestRecords[identity] != nil else { return }
+              let record = wireRequests[identity],
+              record.transferOwner == nil else { return }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            if activePostAuthRequestRecords[identity] == nil {
-                continuation.resume()
-            } else {
-                requestReclaimWaiters[identity, default: []].append(continuation)
+            if wireRequests.waitForRemoval(of: identity, continuation) {
                 resumeSatisfiedTestingCountWaiters()
+            } else {
+                continuation.resume()
             }
         }
     }
@@ -2812,7 +2807,7 @@ actor SMBSession {
         } else {
             requestFileId = nil
         }
-        let record = SMBSessionActiveRequestRecord(
+        let record = SMBWireRequest(
             identity: requestIdentity,
             command: requestHeader.command,
             label: responseLabel,
@@ -2863,11 +2858,11 @@ actor SMBSession {
     private func registerPendingResponse(
         packet: [UInt8],
         messageId: UInt64,
-        record: SMBSessionActiveRequestRecord,
+        record: SMBWireRequest,
         send: @escaping SMBWireSendClosure
     ) {
         startCleanupSoftTimerIfNeeded(for: record)
-        pendingResponses[messageId] = record
+        wireRequests.awaitResponse(to: record, messageId: messageId)
         diagnostics.wire(
             "pending",
             "message_id=\(messageId) command=\(record.command) label=\(record.label) ts_ns=\(SMBPerfLog.timestampNanoseconds())"
@@ -2895,7 +2890,7 @@ actor SMBSession {
     /// Returns nil for a transfer's request, whose response goes to the transfer's window. Its record is in the session already
     /// (`transitionTransferRequest(.beginPreparing)`). The record of any other request joins here.
     private func enqueuePostAuthRequest(
-        _ record: SMBSessionActiveRequestRecord,
+        _ record: SMBWireRequest,
         packet: [UInt8],
         header: SMB2Header,
         generation: UInt64,
@@ -2915,7 +2910,7 @@ actor SMBSession {
         let creditCancellationToken = creditReservation?.cancellationToken
         if transferTicket == nil {
             startCleanupSoftTimerIfNeeded(for: record)
-            activePostAuthRequestRecords[identity] = record
+            wireRequests.insert(record)
         }
 
         var reservedCharge: UInt16 = 0
@@ -2958,7 +2953,7 @@ actor SMBSession {
             }
             // A transfer is left to its driver, which takes a stopped transfer's requests back out of the queue: an error from
             // here would end the connection.
-            let timedOut = activePostAuthRequestRecords[identity]?.caller == .timedOut
+            let timedOut = wireRequests[identity]?.caller == .timedOut
             if transferTicket == nil, timedOut || Task.isCancelled {
                 await refundCredit(charge: reservedCharge)
                 let cleanupRetiredForDeadline = retireCleanupFileIdForDeadlineIfNeeded(cleanupKey, owner: identity)
@@ -2993,7 +2988,7 @@ actor SMBSession {
                 return nil
             }
             return try await withCheckedThrowingContinuation { continuation in
-                activePostAuthRequestRecords[identity]?.continuation = continuation
+                wireRequests[identity]?.continuation = continuation
                 startSenderLoopIfNeeded(generation: generation)
             }
         } catch {
@@ -3001,7 +2996,7 @@ actor SMBSession {
                 await hook(identity)
             }
             let cleanupRetiredForDeadline = retireCleanupFileIdForDeadlineIfNeeded(cleanupKey, owner: identity)
-            let activeRecordForError = activePostAuthRequestRecords[identity]
+            let activeRecordForError = wireRequests[identity]
             let propagatedError: Error
             if softExpiredCleanupOwners.contains(identity) || cleanupRetiredForDeadline {
                 propagatedError = SMBTransportError.timedOut
@@ -3026,8 +3021,8 @@ actor SMBSession {
             } else {
                 propagatedError = error
             }
-            if activePostAuthRequestRecords[identity]?.messageId == nil {
-                let activeRecord = activePostAuthRequestRecords[identity]
+            if wireRequests[identity]?.messageId == nil {
+                let activeRecord = wireRequests[identity]
                 let isAwaitingLocalRetirementAck = activeRecord?.caller == .cancelled
                     && reservedCharge > 0
                     && activeRecord?.credit != .refunded
@@ -3051,7 +3046,7 @@ actor SMBSession {
                         }
                     }
                 }
-                let hasOwnedWork = activePostAuthRequestRecords[identity]?.ownsSendWork ?? false
+                let hasOwnedWork = wireRequests[identity]?.ownsSendWork ?? false
                 if !isAwaitingLocalRetirementAck, !hasOwnedWork {
                     reclaimActivePostAuthRequestRecordIfEligible(identity)
                 }
@@ -3086,7 +3081,7 @@ actor SMBSession {
     }
 
     /// A transfer's request has no caller of its own: the transfer takes the failure.
-    private func failCaller(of record: SMBSessionActiveRequestRecord, error: Error) {
+    private func failCaller(of record: SMBWireRequest, error: Error) {
         guard let ticket = record.transferOwner?.ticket else {
             record.takeContinuation()?.resume(throwing: error)
             return
@@ -3103,7 +3098,7 @@ actor SMBSession {
     /// The request had no MessageId and its credit token was cancelled: the credit window refused it for a retirement
     /// (tree quarantine, file or cleanup retirement), not for the caller's own cancellation.
     private func refusedByCreditCancellation(_ identity: SMBRequestIdentity) -> Bool {
-        guard let record = activePostAuthRequestRecords[identity], record.messageId == nil else { return false }
+        guard let record = wireRequests[identity], record.messageId == nil else { return false }
         return record.creditCancellationToken?.isCancelled == true
     }
 
@@ -3128,7 +3123,7 @@ actor SMBSession {
 
     /// The `operation` a tree admission check reports: a transfer is named by its command, as every other refusal of a
     /// transfer names it, and an ordinary request by its log label.
-    private func admissionOperationName(for record: SMBSessionActiveRequestRecord) -> String {
+    private func admissionOperationName(for record: SMBWireRequest) -> String {
         record.transferOwner == nil
             ? Self.treeOperationName(responseLabel: record.label)
             : transferOperationName(for: record.command)
@@ -3186,18 +3181,18 @@ actor SMBSession {
         }
     }
 
-    /// Runs once per CLOSE (never per READ/WRITE chunk) and scans the active records and Tree
+    /// Runs once per CLOSE (never per READ/WRITE chunk) and scans the wire requests and Tree
     /// credit preparations. Both are bounded by in-flight requests (the credit window), so a
     /// FileId index was not added: it would be one more structure to keep in step with every
-    /// record insert/reclaim on the chunk path. Revisit if CLOSE becomes frequent while many
+    /// request insert/reclaim on the chunk path. Revisit if CLOSE becomes frequent while many
     /// requests are in flight (e.g. a profile shows this scan in a directory-walk workload).
     private func beginFileCleanupIntent(
         _ fileKey: SMBFileIdLedgerKey,
         owner closingRequest: SMBRequestIdentity
     ) async {
         let callerError = Self.fileIdUnresolvedAfterClose
-        var refusalRecords: [SMBSessionActiveRequestRecord] = []
-        for record in activePostAuthRequestRecords.values {
+        var refusalRecords: [SMBWireRequest] = []
+        for record in wireRequests.all {
             if record.identity == closingRequest { continue }
             if record.fileId != fileKey { continue }
             refusalRecords.append(record)
@@ -3260,7 +3255,7 @@ actor SMBSession {
 
         for (requestIdentity, preparation) in treeCreditPreparations {
             if preparation.treeIdentity != fileKey.treeIdentity { continue }
-            guard let record = activePostAuthRequestRecords[requestIdentity],
+            guard let record = wireRequests[requestIdentity],
                   record.fileId == fileKey else { continue }
             reservationWaiterIdentities.insert(requestIdentity)
             transferPreparationIdentities.insert(requestIdentity)
@@ -3284,7 +3279,7 @@ actor SMBSession {
         let transferRefundIdentitySet = Set(transferPreparationRefunds.map(\.identity))
         for requestIdentity in transferPreparationIdentities
         where !transferRefundIdentitySet.contains(requestIdentity) {
-            guard let transferIdentifier = activePostAuthRequestRecords[requestIdentity]?.transferOwner?.handle.key.transferIdentifier else {
+            guard let transferIdentifier = wireRequests[requestIdentity]?.transferOwner?.handle.key.transferIdentifier else {
                 continue
             }
             _ = transitionTransferRequest(
@@ -3306,7 +3301,7 @@ actor SMBSession {
 
         for refund in lateGrantRefunds {
             await refundCredit(charge: refund.charge)
-            if let record = activePostAuthRequestRecords[refund.identity], record.transferOwner == nil {
+            if let record = wireRequests[refund.identity], record.transferOwner == nil {
                 record.credit = .refunded
                 record.creditRefundPending = false
                 reclaimActivePostAuthRequestRecordIfEligible(refund.identity)
@@ -3462,7 +3457,7 @@ actor SMBSession {
                 Self.patchMessageId(&packet, to: selectedMessageId)
                 item.packet = nil
                 record.usesSenderLoop = true
-                pendingResponses[selectedMessageId] = record
+                wireRequests.awaitResponse(to: record, messageId: selectedMessageId)
                 diagnostics.wire(
                     "commit",
                     "request=\(record.identity.requestSequence) message_id=\(selectedMessageId) charge=\(item.reservedCharge) " +
@@ -3569,7 +3564,7 @@ actor SMBSession {
 
     /// The transfer driver can stop while the sender loop is suspended in an earlier send.
     /// Recheck that actor-owned stop state at the final turn before allocating a MID.
-    private func retireStoppedTransferRequestBeforeCommit(_ record: SMBSessionActiveRequestRecord) -> Bool {
+    private func retireStoppedTransferRequestBeforeCommit(_ record: SMBWireRequest) -> Bool {
         guard let ticket = record.transferOwner?.ticket,
               let transfer = liveTransfer(ticket.transferIdentifier),
               transfer.window.isStopped else { return false }
@@ -3583,9 +3578,9 @@ actor SMBSession {
 
     private func sendQueuedControl(_ control: SMBQueuedControlSend) async throws {
         guard control.generation == control.requestIdentity.generation,
-              let activeRecord = activePostAuthRequestRecords[control.requestIdentity],
+              let activeRecord = wireRequests[control.requestIdentity],
               let messageId = activeRecord.messageId,
-              pendingResponses[messageId]?.identity.generation == control.generation else {
+              wireRequests[awaitingResponse: messageId]?.identity.generation == control.generation else {
             return
         }
         guard !activeRecord.hasFinalResponse else {
@@ -3609,8 +3604,8 @@ actor SMBSession {
         senderFrameCountForTestingStorage += 1
         diagnostics.wire("sender_frame", "frames=\(senderFrameCountForTestingStorage) cancel_target=\(messageId)")
         guard isGenerationActive(control.generation),
-              pendingResponses[messageId]?.identity == control.requestIdentity,
-              let currentRecord = activePostAuthRequestRecords[control.requestIdentity] else {
+              wireRequests[awaitingResponse: messageId]?.identity == control.requestIdentity,
+              let currentRecord = wireRequests[control.requestIdentity] else {
             return
         }
         if let deadline = currentRecord.wireDrainTimer?.deadline, cancelOwnerRecoveredAt >= deadline {
@@ -3623,7 +3618,7 @@ actor SMBSession {
     }
 
     private func cancelPostAuthRequest(identity: SMBRequestIdentity) async {
-        guard let record = activePostAuthRequestRecords[identity] else { return }
+        guard let record = wireRequests[identity] else { return }
         // A READ / WRITE transfer request is cancelled by its window (`stopRead/WriteTransferForCancellation`), and the
         // sender loop retires its unsent tickets without touching the wire or the session. Only the transactions'
         // cancellation handlers (and `cancelPostAuthRequestForTesting` with a transaction) call this. Cancelling a
@@ -3648,7 +3643,7 @@ actor SMBSession {
             await completeReadyOperationBarriers()
             return
         }
-        guard let messageId = record.messageId, pendingResponses[messageId] != nil else {
+        guard let messageId = record.messageId, wireRequests[awaitingResponse: messageId] != nil else {
             // The request is not queued yet, and `enqueuePostAuthRequest` finds its own task cancelled; or `runSenderLoop` has
             // refused it and is about to answer its caller; or its caller has been answered. It is never between the queue and
             // its MessageId: `runSenderLoop` does both in one actor turn.
@@ -3729,7 +3724,7 @@ actor SMBSession {
         timerIdentity: UUID
     ) {
         guard isGenerationActive(generation),
-              let record = pendingResponses[messageId],
+              let record = wireRequests[awaitingResponse: messageId],
               record.identity == requestIdentity,
               let timer = record.wireDrainTimer,
               timer.identity == timerIdentity else {
@@ -3752,7 +3747,7 @@ actor SMBSession {
         messageId: UInt64,
         conditionCompletedAt: ContinuousClock.Instant
     ) {
-        guard let record = pendingResponses[messageId],
+        guard let record = wireRequests[awaitingResponse: messageId],
               record.usesSenderLoop,
               record.hasFinalResponse,
               record.isFullySent,
@@ -3901,10 +3896,10 @@ actor SMBSession {
         let receipt = await operationLifecycle.beginBarrier(owner: owner, kind: kind)
         let stillOwned: Bool
         if requiresPendingResponse {
-            if let record = activePostAuthRequestRecords[requestIdentity],
+            if let record = wireRequests[requestIdentity],
                let messageId = record.messageId {
                 stillOwned = record.treeIdentity == tree
-                    && pendingResponses[messageId]?.identity == requestIdentity
+                    && wireRequests[awaitingResponse: messageId]?.identity == requestIdentity
                     && record.cleanupTreeIdentity == nil
             } else {
                 stillOwned = false
@@ -3912,7 +3907,7 @@ actor SMBSession {
         } else if let preparation = treeCreditPreparations[requestIdentity],
                   preparation.treeIdentity == tree {
             stillOwned = true
-        } else if let record = activePostAuthRequestRecords[requestIdentity],
+        } else if let record = wireRequests[requestIdentity],
                   record.treeIdentity == tree,
                   record.cleanupTreeIdentity == nil {
             stillOwned = record.holdsTreeWork
@@ -3934,7 +3929,7 @@ actor SMBSession {
         let workIsComplete: Bool
         if case .terminalJoinCompleted = progress {
             workIsComplete = true
-        } else if let record = activePostAuthRequestRecords[requestIdentity] {
+        } else if let record = wireRequests[requestIdentity] {
             guard record.outstandingCreditGrantAcknowledgements == 0,
                   !record.creditRefundPending,
                   record.transferOwner?.retirementReceipt?.isComplete != false,
@@ -4042,14 +4037,14 @@ actor SMBSession {
 
     private func updateActivePostAuthRecord(
         _ identity: SMBRequestIdentity,
-        _ update: (inout SMBSessionActiveRequestRecord) -> Void
+        _ update: (inout SMBWireRequest) -> Void
     ) {
-        guard var record = activePostAuthRequestRecords[identity],
+        guard var record = wireRequests[identity],
               record.transferOwner == nil else { return }
         update(&record)
     }
 
-    private func normalizeActiveRequestRecordAtTerminalJoin(_ record: SMBSessionActiveRequestRecord) {
+    private func normalizeActiveRequestRecordAtTerminalJoin(_ record: SMBWireRequest) {
         if record.caller == .pending {
             record.caller = wireFailure is CancellationError ? .cancelled : .transportError
         }
@@ -4075,18 +4070,16 @@ actor SMBSession {
     }
 
     private func removePendingResponse(messageId: UInt64) {
-        guard let record = pendingResponses.removeValue(forKey: messageId) else { return }
+        guard let record = wireRequests.stopAwaitingResponse(messageId: messageId) else { return }
         // Nothing reclaims the record of a request sent before authentication, so without this its timer would stay.
         if record.cleanupDeadlines != nil { dropCleanupSoftTimer(for: record.identity) }
         queuedControlSends.removeAll { $0.requestIdentity == record.identity }
         reclaimActivePostAuthRequestRecordIfEligible(record.identity)
         resumeCancelledRequestDrainWaiters()
-        // The record may stay until its transfer has delivered the data. The frame of the response does not.
-        record.heldFinal = nil
     }
 
     private func reclaimActivePostAuthRequestRecordIfEligible(_ identity: SMBRequestIdentity) {
-        guard let record = activePostAuthRequestRecords[identity] else { return }
+        guard let record = wireRequests[identity] else { return }
         guard
               record.caller != .pending,
               !record.creditRefundPending,
@@ -4117,7 +4110,7 @@ actor SMBSession {
         }
 
         if let messageId = record.messageId,
-           pendingResponses[messageId]?.identity == identity {
+           wireRequests[awaitingResponse: messageId]?.identity == identity {
             return
         }
 
@@ -4154,11 +4147,8 @@ actor SMBSession {
 
         completeOperationBarrierIfWireWorkIsComplete(for: identity)
         guard operationBarrierByRequest[identity] == nil else { return }
-        guard activePostAuthRequestRecords.removeValue(forKey: identity) != nil else { return }
+        wireRequests.remove(record)
         if record.cleanupDeadlines != nil { dropCleanupSoftTimer(for: identity) }
-        if !requestReclaimWaiters.isEmpty, let waiters = requestReclaimWaiters.removeValue(forKey: identity) {
-            for waiter in waiters { waiter.resume() }
-        }
         if let owner = record.transferOwner {
             owner.window.reclaimEpochOwner()
             signalTransferWindowOwnerChange(owner.handle.key.transferIdentifier)
@@ -4172,7 +4162,7 @@ actor SMBSession {
         guard effect.credits != nil,
               case .final = effect.kind,
               let identity = effect.requestIdentity,
-              let record = activePostAuthRequestRecords[identity],
+              let record = wireRequests[identity],
               record.outstandingCreditGrantAcknowledgements > 0 else {
             return
         }
@@ -4190,7 +4180,7 @@ actor SMBSession {
     }
 
     private var hasCancelledPostAuthRequests: Bool {
-        pendingResponses.values.contains { $0.usesSenderLoop && $0.isCancelledTombstone }
+        wireRequests.awaitingResponse.contains { $0.usesSenderLoop && $0.isCancelledTombstone }
     }
 
     func drainCancelledRequestsBeforeDisconnect() async -> Bool {
@@ -4268,7 +4258,7 @@ actor SMBSession {
         } catch {
             diagnostics.wire("send_failed", "message_id=\(messageId) error=\(SMBSessionDiagnostics.describe(error))")
             let isCancellation = error is CancellationError
-            let isTransferSend = pendingResponses[messageId]?.transferOwner != nil
+            let isTransferSend = wireRequests[awaitingResponse: messageId]?.transferOwner != nil
             let responseError: Error = isCancellation
                 ? error
                 : (wireFailure ?? SMBTransportError.connectionClosed)
@@ -4437,7 +4427,7 @@ actor SMBSession {
         }
     }
 
-    private func retireCleanupBeforeCommit(_ record: SMBSessionActiveRequestRecord) {
+    private func retireCleanupBeforeCommit(_ record: SMBWireRequest) {
         let identity = record.identity
         softExpiredCleanupOwners.insert(identity)
         record.caller = .timedOut
@@ -4453,7 +4443,7 @@ actor SMBSession {
     }
 
     /// For a CLOSE. A TREE_DISCONNECT's timer has run since its intent (`prepareTreeCleanupIntent`).
-    private func startCleanupSoftTimerIfNeeded(for record: SMBSessionActiveRequestRecord) {
+    private func startCleanupSoftTimerIfNeeded(for record: SMBWireRequest) {
         guard record.cleanupTreeIdentity == nil, let deadlines = record.cleanupDeadlines else { return }
         startCleanupSoftTimer(for: record.identity, deadlines: deadlines)
     }
@@ -4478,7 +4468,7 @@ actor SMBSession {
 
     private func cleanupSoftDeadlineDidFire(identity: SMBRequestIdentity, deadlines: SMBCleanupDeadlines) async {
         // A request that has its answer may keep its record, and so its timer, until its credits are settled.
-        let isAnswered = activePostAuthRequestRecords[identity].map { $0.caller != .pending } ?? false
+        let isAnswered = wireRequests[identity].map { $0.caller != .pending } ?? false
         let timerIsCurrent = cleanupSoftTimers[identity] != nil && !isAnswered
         cleanupTimeoutCheckHookForTesting?(timerIsCurrent)
         guard timerIsCurrent else { return }
@@ -4490,8 +4480,8 @@ actor SMBSession {
         softExpiredCleanupOwners.insert(identity)
 
         let treeEntry = treeCleanupIntents.first { $0.value.owner == identity }
-        guard let record = activePostAuthRequestRecords[identity] else {
-            if let (messageId, record) = pendingResponses.first(where: { $0.value.identity == identity }) {
+        guard let record = wireRequests[identity] else {
+            if let record = wireRequests.awaitingResponse.first(where: { $0.identity == identity }), let messageId = record.messageId {
                 if record.sendHasStarted {
                     applyCleanupDeadlineEvent(.softTimeout, at: now, messageId: messageId, record: record)
                 } else {
@@ -4521,7 +4511,7 @@ actor SMBSession {
             return
         }
 
-        if let messageId = record.messageId, pendingResponses[messageId]?.identity == identity {
+        if let messageId = record.messageId, wireRequests[awaitingResponse: messageId]?.identity == identity {
             applyCleanupDeadlineEvent(.softTimeout, at: now, messageId: messageId, record: record)
             return
         }
@@ -4612,7 +4602,7 @@ actor SMBSession {
         timerIdentity: UUID,
         deadlines: SMBCleanupDeadlines
     ) {
-        guard let record = pendingResponses[messageId],
+        guard let record = wireRequests[awaitingResponse: messageId],
               record.identity == owner,
               record.cleanupHardTimer?.identity == timerIdentity else { return }
         let now = sessionTime.now()
@@ -4819,7 +4809,7 @@ actor SMBSession {
     private func recordCleanupFullSendCompletion(messageId: UInt64?, generation: UInt64) -> UInt64? {
         guard isGenerationActive(generation),
               let messageId,
-              let record = pendingResponses[messageId],
+              let record = wireRequests[awaitingResponse: messageId],
               record.usesSenderLoop,
               record.cleanupDeadlines != nil else {
             return nil
@@ -4919,7 +4909,7 @@ actor SMBSession {
 
     private func terminalizeSendFailureBeforeCreditRefund(messageId: UInt64?, error: Error) {
         let isCancellation = error is CancellationError
-        let isTransferSend = messageId.flatMap { pendingResponses[$0]?.transferOwner } != nil
+        let isTransferSend = messageId.flatMap { wireRequests[awaitingResponse: $0]?.transferOwner } != nil
         if isCancellation {
             if !isTransferSend { return }
         }
@@ -5076,7 +5066,7 @@ actor SMBSession {
     /// in a receive: the CANCEL's completion would then cancel that receive, and the socket transports answer a cancelled
     /// receive by closing the connection (issue 319).
     private var hasReaderEligibleResponseOutstanding: Bool {
-        pendingResponses.values.contains { !$0.hasFinalResponse && ($0.usesSenderLoop || $0.isFullySent) }
+        wireRequests.awaitingResponse.contains { !$0.hasFinalResponse && ($0.usesSenderLoop || $0.isFullySent) }
     }
 
     /// Once the last response-eligible record is gone, the reader stops before another
@@ -5096,7 +5086,7 @@ actor SMBSession {
     }
 
     private func terminateForReceiveFault(_ error: Error, cause: String) {
-        if pendingResponses.values.contains(where: { $0.cleanupKey != nil }) {
+        if wireRequests.awaitingResponse.contains(where: { $0.cleanupKey != nil }) {
             beginSessionFaultTerminalization(cause: "cleanup_close_receive_failure", error: error)
         } else {
             failWire(error: error)
@@ -5220,7 +5210,7 @@ actor SMBSession {
             )
         }
 
-        let recordAtArrival = pendingResponses[header.messageId]
+        let recordAtArrival = wireRequests[awaitingResponse: header.messageId]
         if recordAtArrival?.hasFinalResponse == true {
             // A final accepted in an earlier frame is no longer wire-outstanding, so drop this
             // frame before its protection checks, including the encrypted-request policy below:
@@ -5463,7 +5453,7 @@ actor SMBSession {
         generation: UInt64
     ) throws {
         guard let identity = effect.requestIdentity else { return }
-        guard let record = pendingResponses[effect.messageId],
+        guard let record = wireRequests[awaitingResponse: effect.messageId],
               record.identity == identity,
               record.identity.generation == generation,
               record.sendHasStarted else {
@@ -5478,7 +5468,7 @@ actor SMBSession {
             diagnostics.debugLogger.line("discarded SMB response for unknown MessageId \(effect.messageId)")
             return
         }
-        guard let record = pendingResponses[effect.messageId], record.identity == identity else { return }
+        guard let record = wireRequests[awaitingResponse: effect.messageId], record.identity == identity else { return }
         let transferTicket = record.transferOwner?.ticket
         switch effect.kind {
         case .ignored:
@@ -5555,7 +5545,7 @@ actor SMBSession {
         _ event: SMBCleanupDeadlineEvent,
         at eventTime: ContinuousClock.Instant,
         messageId: UInt64,
-        record: SMBSessionActiveRequestRecord
+        record: SMBWireRequest
     ) -> SMBCleanupDeadlineDisposition {
         guard let deadlines = record.cleanupDeadlines else { return .beforeSoft }
 
@@ -5600,7 +5590,7 @@ actor SMBSession {
 
     private func enterCleanupDrain(
         messageId: UInt64,
-        record: SMBSessionActiveRequestRecord,
+        record: SMBWireRequest,
         deadlines: SMBCleanupDeadlines
     ) {
         let owner = record.identity
@@ -5624,7 +5614,7 @@ actor SMBSession {
         cleanupSoftDeadlineAppliedHookForTesting?()
     }
 
-    private func timeOutCallerOfCleanupRequest(_ record: SMBSessionActiveRequestRecord) {
+    private func timeOutCallerOfCleanupRequest(_ record: SMBWireRequest) {
         guard record.isUnanswered else { return }
         record.caller = .timedOut
         failCaller(of: record, error: SMBTransportError.timedOut)
@@ -5632,7 +5622,7 @@ actor SMBSession {
 
     /// A final that arrives while the request is still being sent also stops the transfer it belongs to.
     private func recordAcceptedFinal(
-        of record: SMBSessionActiveRequestRecord,
+        of record: SMBWireRequest,
         pendingCount: Int,
         frame: SMBReceivedFrame,
         status: UInt32,
@@ -5701,7 +5691,7 @@ actor SMBSession {
 
     private func finishAcceptedFinal(_ final: SMBHeldFinalResponse, messageId: UInt64) {
         let status = final.status
-        guard let record = pendingResponses[messageId] else { return }
+        guard let record = wireRequests[awaitingResponse: messageId] else { return }
         if record.usesSenderLoop {
             guard record.isFullySent,
                   record.hasFinalResponse,
@@ -5780,7 +5770,7 @@ actor SMBSession {
 
     private func markSendStarted(messageId: UInt64, generation: UInt64) -> Bool {
         guard isGenerationActive(generation),
-              let record = pendingResponses[messageId],
+              let record = wireRequests[awaitingResponse: messageId],
               record.identity.generation == generation else {
             return false
         }
@@ -5793,7 +5783,7 @@ actor SMBSession {
     }
 
     private func sendDidSucceed(messageId: UInt64, generation: UInt64) async {
-        if pendingResponses[messageId]?.usesSenderLoop == true {
+        if wireRequests[awaitingResponse: messageId]?.usesSenderLoop == true {
             _ = markRequestSent(messageId: messageId, generation: generation)
             return
         }
@@ -5822,7 +5812,7 @@ actor SMBSession {
     @discardableResult
     private func markRequestSent(messageId: UInt64, generation: UInt64) -> SMB2Cancel.Target? {
         guard isGenerationActive(generation),
-              let record = pendingResponses[messageId],
+              let record = wireRequests[awaitingResponse: messageId],
               record.identity.generation == generation else { return nil }
         let transferTicket = record.transferOwner?.ticket
         var originalOwnerRecoveredAt: ContinuousClock.Instant?
@@ -5910,13 +5900,13 @@ actor SMBSession {
         return sessionTime.now()
     }
 
-    private func stopResponseTimer(of record: SMBSessionActiveRequestRecord) {
+    private func stopResponseTimer(of record: SMBWireRequest) {
         guard let timer = record.responseTimer else { return }
         timer.task.cancel()
         record.responseTimer = nil
     }
 
-    private func stopCleanupHardTimer(of record: SMBSessionActiveRequestRecord) {
+    private func stopCleanupHardTimer(of record: SMBWireRequest) {
         guard let timer = record.cleanupHardTimer else { return }
         timer.task.cancel()
         record.cleanupHardTimer = nil
@@ -5926,7 +5916,7 @@ actor SMBSession {
         // Check eligibility before removal: cancellation may invalidate a timer whose
         // callback is already queued for actor delivery.
         guard isGenerationActive(generation),
-              let record = pendingResponses[messageId],
+              let record = wireRequests[awaitingResponse: messageId],
               record.identity.generation == generation,
               let timer = record.responseTimer,
               timer.identity == identity else {
@@ -5963,7 +5953,7 @@ actor SMBSession {
     }
 
     private func failPendingResponse(messageId: UInt64, error: Error) {
-        guard let record = pendingResponses[messageId] else { return }
+        guard let record = wireRequests[awaitingResponse: messageId] else { return }
         let isCancellation = error is CancellationError
         let callerState: SMBRequestCallerState
         if isCancellation {
@@ -5999,19 +5989,19 @@ actor SMBSession {
     }
 
     private var ordinaryCancellationTombstoneCount: Int {
-        pendingResponses.values.filter { $0.cleanupKey == nil && $0.isCancelledTombstone }.count
+        wireRequests.awaitingResponse.filter { $0.cleanupKey == nil && $0.isCancelledTombstone }.count
     }
 
     /// Resolves the CANCEL form in the same actor turn that observes the cancellation:
     /// if an interim already stored an AsyncId the async form is required, otherwise sync.
-    /// The decision is atomic (no suspension between reading the pending state and
+    /// The decision is atomic (no suspension between reading the request's state and
     /// choosing the form) and at most one CANCEL is ever produced per request; however
     /// the actual send suspends afterwards, so an interim processed in that window can
     /// make an already-decided sync CANCEL stale on the wire. That is harmless: servers
     /// fall back to MessageId lookup for sync CANCEL (MS-SMB2 §3.3.5.16).
     private func cancelInFlightRequest(messageId: UInt64, generation: UInt64) -> SMB2Cancel.Target? {
         guard isGenerationActive(generation),
-              let record = pendingResponses[messageId],
+              let record = wireRequests[awaitingResponse: messageId],
               record.identity.generation == generation,
               !record.isCancelledTombstone else { return nil }
         let wasSent = record.isFullySent
@@ -6025,7 +6015,7 @@ actor SMBSession {
     }
 
     private func failAllPendingResponses(error: Error) {
-        let pending = pendingResponses
+        let pending = wireRequests.stopAwaitingResponses()
         let queued = queuedPostAuthRequests
         queuedPostAuthRequests.removeAll()
         queuedControlSends.removeAll()
@@ -6040,21 +6030,17 @@ actor SMBSession {
             let resumed = pending.count - livePending.count
             diagnostics.wire("victim", "count=\(pending.count) resumed=\(resumed) pending=\(livePending.count) detail=\(detail)")
         }
-        pendingResponses.removeAll()
         resumeCancelledRequestDrainWaiters()
-        for identity in Array(activePostAuthRequestRecords.keys) {
-            guard activePostAuthRequestRecords[identity]?.transferOwner == nil else { continue }
-            updateActivePostAuthRecord(identity) { record in
-                if record.caller == .pending {
-                    record.caller = error is CancellationError ? .cancelled : .transportError
-                }
-                if case .notStarted = record.send { record.send = .neverSubmitted }
-                record.wire = .sessionTerminal
-                record.credit = .discardedOnTerminal
-                record.queuedRequestOwned = false
-                record.unselectedControlOwned = false
+        for record in wireRequests.all where record.transferOwner == nil {
+            if record.caller == .pending {
+                record.caller = error is CancellationError ? .cancelled : .transportError
             }
-            completeOperationBarrierIfWireWorkIsComplete(for: identity)
+            if case .notStarted = record.send { record.send = .neverSubmitted }
+            record.wire = .sessionTerminal
+            record.credit = .discardedOnTerminal
+            record.queuedRequestOwned = false
+            record.unselectedControlOwned = false
+            completeOperationBarrierIfWireWorkIsComplete(for: record.identity)
         }
         for item in queued {
             failCaller(of: item.record, error: error)
@@ -6066,7 +6052,6 @@ actor SMBSession {
             if !record.usesSenderLoop { dropCleanupSoftTimer(for: record.identity) }
             stopResponseTimer(of: record)
             stopCleanupHardTimer(of: record)
-            record.heldFinal = nil
             // Every `failWire` caller also closes the transport, so cancelling a send that
             // already started is safe, and it keeps a blocked send task from surviving the
             // session failure. A cancelled tombstone may still own one.
@@ -6174,7 +6159,7 @@ actor SMBSession {
                     request: requestIdentity,
                     refundInterleavingHookForTesting: cleanupCreditRefundInterleavingHookForTesting
                 )
-                activePostAuthRequestRecords[requestIdentity]?.creditCancellationToken = scopedToken
+                wireRequests[requestIdentity]?.creditCancellationToken = scopedToken
             }
             balance = try await creditWindow.reserve(
                 charge: effectiveCharge,
@@ -6436,7 +6421,7 @@ actor SMBSession {
                     await hook(requestIdentity)
                 }
                 await settleAbandonedCreditPreparation(for: requestIdentity)
-                if let refusal = activePostAuthRequestRecords[requestIdentity]?.transferOwner?.admissionRefusal {
+                if let refusal = wireRequests[requestIdentity]?.transferOwner?.admissionRefusal {
                     throw refusal.callerError
                 }
                 throw SMBError.treeUnavailable(treeId: treeId, operation: operation)
@@ -6444,7 +6429,7 @@ actor SMBSession {
             await settleAbandonedCreditPreparation(for: requestIdentity)
             throw error
         }
-        if let refusal = activePostAuthRequestRecords[requestIdentity]?.transferOwner?.admissionRefusal {
+        if let refusal = wireRequests[requestIdentity]?.transferOwner?.admissionRefusal {
             if reservation.charge > 0 { await refundCredit(charge: reservation.charge) }
             await settleAbandonedCreditPreparation(for: requestIdentity)
             throw refusal.callerError
@@ -6741,7 +6726,7 @@ extension SMBSession {
 
         switch event {
         case .beginPreparing(let identity, let candidateLength, let countsTowardWireDrain, let supplierOwned):
-            guard activePostAuthRequestRecords[identity] == nil,
+            guard wireRequests[identity] == nil,
                   let slotIndex = window.beginPreparing(
                     candidateLength: candidateLength,
                     countsTowardWireDrain: countsTowardWireDrain,
@@ -6755,7 +6740,7 @@ extension SMBSession {
             // that names a later tree is refused by `reserveTransferCredit`, which stops the transfer (issue 153).
             let treeIdentity = transfer.treeIdentity
             let requestHandle = SMBTransferRequestHandle(key: key)
-            let record = SMBSessionActiveRequestRecord(
+            let record = SMBWireRequest(
                 identity: identity,
                 command: transfer.direction.command,
                 label: transfer.direction == .read ? "READ transfer response" : "WRITE transfer response",
@@ -6779,13 +6764,13 @@ extension SMBSession {
                 supplierOwned: supplierOwned
             )
             window.registerEpochOwner()
-            activePostAuthRequestRecords[identity] = record
+            wireRequests.insert(record)
             return .slot(slotIndex)
 
         case .reservationPending(let slotIndex):
             window.markPreparingReservationPending(slotIndex: slotIndex)
             if let key = window.preparingRequestKey(slotIndex: slotIndex),
-               let record = activePostAuthRequestRecords[key.requestIdentity],
+               let record = wireRequests[key.requestIdentity],
                record.transferOwner?.handle.key == key {
                 record.transferOwner?.reservationPending = true
                 record.credit = .waiting
@@ -6794,7 +6779,7 @@ extension SMBSession {
 
         case .reservationSettled(let slotIndex, let charge, let cancellationToken):
             guard let key = window.preparingRequestKey(slotIndex: slotIndex),
-                  let record = activePostAuthRequestRecords[key.requestIdentity],
+                  let record = wireRequests[key.requestIdentity],
                   record.transferOwner?.handle.key == key else { return .none }
             record.transferOwner?.reservationPending = false
             record.transferOwner?.reservedCharge = charge
@@ -6811,7 +6796,7 @@ extension SMBSession {
 
         case .supplierReturned(let slotIndex):
             guard let key = window.preparingRequestKey(slotIndex: slotIndex),
-                  let record = activePostAuthRequestRecords[key.requestIdentity],
+                  let record = wireRequests[key.requestIdentity],
                   record.transferOwner?.handle.key == key else {
                 return .none
             }
@@ -6821,7 +6806,7 @@ extension SMBSession {
 
         case .sourceEOF(let slotIndex, let time):
             guard let key = window.preparingRequestKey(slotIndex: slotIndex),
-                  let record = activePostAuthRequestRecords[key.requestIdentity],
+                  let record = wireRequests[key.requestIdentity],
                   record.transferOwner?.handle.key == key else {
                 _ = window.revokePreparingForSourceEOF(slotIndex: slotIndex, at: time)
                 return .none
@@ -6836,7 +6821,7 @@ extension SMBSession {
         case .revokePreparing(let slotIndex, let time):
             let key = window.preparingRequestKey(slotIndex: slotIndex)
             guard window.revokePreparing(slotIndex: slotIndex, at: time) else { return .bool(false) }
-            if let key, let record = activePostAuthRequestRecords[key.requestIdentity],
+            if let key, let record = wireRequests[key.requestIdentity],
                record.transferOwner?.handle.key == key {
                 record.transferOwner?.supplierOwned = false
                 if record.transferOwner?.retirementReceipt != nil {
@@ -6855,7 +6840,7 @@ extension SMBSession {
             return .bool(true)
 
         case .commit(let slotIndex, let identity, let messageID, let requestedLength, let time):
-            guard let record = activePostAuthRequestRecords[identity],
+            guard let record = wireRequests[identity],
                   let owner = record.transferOwner,
                   let ticket = window.commit(
                     slotIndex: slotIndex,
@@ -6963,7 +6948,7 @@ extension SMBSession {
             return .none
 
         case .preparationRetirementAcknowledged(let identity, _):
-            guard let record = activePostAuthRequestRecords[identity],
+            guard let record = wireRequests[identity],
                   let pendingRefunds = record.transferOwner?.retirementRefundsPending,
                   pendingRefunds > 0 else { return .none }
             record.transferOwner?.retirementRefundsPending = pendingRefunds - 1
@@ -7003,7 +6988,7 @@ extension SMBSession {
             return retireUnsentTransferRequestInTransition(ticket, window: window, at: time)
 
         case .admissionRefusalPreparation(let identity, let refusal, let time):
-            guard let record = activePostAuthRequestRecords[identity],
+            guard let record = wireRequests[identity],
                   let owner = record.transferOwner,
                   refusal.scope.matches(treeIdentity: record.treeIdentity, fileId: record.fileId) else { return .none }
             record.admissionRefusal = refusal
@@ -7176,7 +7161,7 @@ extension SMBSession {
 
         case .terminalJoin(let time):
             window.markTerminalSendOwnersJoined(at: time)
-            let ownedRecords = Array(activePostAuthRequestRecords.values.filter { $0.transferOwner?.window === window })
+            let ownedRecords = Array(wireRequests.all.filter { $0.transferOwner?.window === window })
             for record in ownedRecords {
                 normalizeActiveRequestRecordAtTerminalJoin(record)
                 guard let owner = record.transferOwner else { continue }
@@ -7213,13 +7198,13 @@ extension SMBSession {
         }
     }
 
-    private func transferRecord(for ticket: SMBTransferTicket) -> SMBSessionActiveRequestRecord? {
-        guard let record = activePostAuthRequestRecords[ticket.requestIdentity],
+    private func transferRecord(for ticket: SMBTransferTicket) -> SMBWireRequest? {
+        guard let record = wireRequests[ticket.requestIdentity],
               record.transferOwner?.handle.key == ticket.requestKey else { return nil }
         return record
     }
 
-    private func closeNoTicketTransferRequest(_ record: SMBSessionActiveRequestRecord, refunded: Bool) {
+    private func closeNoTicketTransferRequest(_ record: SMBWireRequest, refunded: Bool) {
         guard let owner = record.transferOwner else { return }
         let terminallyClosed = owner.window.terminallyClosed
         owner.deliveryState = .notApplicable
@@ -7238,7 +7223,7 @@ extension SMBSession {
         }
     }
 
-    private func closeTransferRetirementReceiptIfReady(_ record: SMBSessionActiveRequestRecord) {
+    private func closeTransferRetirementReceiptIfReady(_ record: SMBWireRequest) {
         guard let owner = record.transferOwner,
               owner.canCloseRetirementReceipt,
               record.outstandingCreditGrantAcknowledgements == 0,
@@ -7249,7 +7234,7 @@ extension SMBSession {
     }
 
     private func finishUnsentRetirementSlotIfReady(
-        _ record: SMBSessionActiveRequestRecord,
+        _ record: SMBWireRequest,
         ticket: SMBTransferTicket,
         window: SMBTransferWindow,
         at time: ContinuousClock.Instant
@@ -7323,7 +7308,7 @@ extension SMBSession {
     }
 
     private func reportTransferRequestOwnershipForTesting(
-        _ record: SMBSessionActiveRequestRecord,
+        _ record: SMBWireRequest,
         duplicateRetirementObserved: Bool = false
     ) {
         guard let hook = transferRequestOwnershipHookForTesting,
@@ -7364,7 +7349,7 @@ extension SMBSession {
     }
 
     private func retireStoppedTransferTickets(in window: SMBTransferWindow) {
-        let tickets = activePostAuthRequestRecords.values.compactMap { record -> SMBTransferTicket? in
+        let tickets = wireRequests.all.compactMap { record -> SMBTransferTicket? in
             guard record.transferOwner?.window === window,
                   let ticket = record.transferOwner?.ticket,
                   record.messageId == nil else { return nil }
@@ -7969,7 +7954,7 @@ extension SMBSession {
                 requestedLength: UInt32(requestLength),
                 at: nil
             )
-        ), let record = activePostAuthRequestRecords[requestIdentity] else {
+        ), let record = wireRequests[requestIdentity] else {
             await refundUnclaimedCredit(creditReservation)
             let now = sessionTime.now()
             _ = transitionTransferRequest(handle.identifier, .revokePreparing(slotIndex: slotIndex, at: now))
@@ -8308,7 +8293,7 @@ extension SMBSession {
                 requestedLength: requestLength,
                 at: nil
             )
-        ), let record = activePostAuthRequestRecords[preparationIdentity] else {
+        ), let record = wireRequests[preparationIdentity] else {
             await refundUnclaimedCredit(reservation)
             let time = transfer.window.isStopped ? sessionTime.now() : nil
             _ = transitionTransferRequest(handle.identifier, .revokePreparing(slotIndex: slotIndex, at: time))
@@ -8702,7 +8687,7 @@ extension SMBSession {
                 .reservationSettled(slotIndex: slotIndex, charge: 0, cancellationToken: nil)
             )
             _ = transitionTransferRequest(transfer.identifier, .revokePreparing(slotIndex: slotIndex, at: failureTime))
-            if let refusal = activePostAuthRequestRecords[requestIdentity]?.transferOwner?.admissionRefusal {
+            if let refusal = wireRequests[requestIdentity]?.transferOwner?.admissionRefusal {
                 stopTransfer(transfer, for: .offsetFailure(offset: offset, error: refusal.callerError), at: failureTime)
             } else if Task.isCancelled {
                 stopTransferForOwnerCancellation(transfer, at: failureTime)
@@ -8726,7 +8711,7 @@ extension SMBSession {
     private func sendTransferRequest(
         _ ticket: SMBTransferTicket,
         of transfer: SMBSessionTransfer,
-        record: SMBSessionActiveRequestRecord,
+        record: SMBWireRequest,
         packet: [UInt8],
         header: SMB2Header,
         credit: SMBPreReservedCredit
@@ -8768,7 +8753,7 @@ extension SMBSession {
             )
             return true
         } catch {
-            if let refusal = activePostAuthRequestRecords[record.identity]?.transferOwner?.admissionRefusal {
+            if let refusal = wireRequests[record.identity]?.transferOwner?.admissionRefusal {
                 refuseTransferRequestForAdmission(ticket, refusal: refusal)
             } else if isTreeUnavailable(error) {
                 refuseTransferRequestForTree(ticket, error: error)
@@ -8934,7 +8919,7 @@ extension SMBSession {
 
     /// Drain timer callbacks must not await the join they trigger. The transfer driver may
     /// still be suspended in a user callback, while this separate task joins the wire owners
-    /// and reclaims the session's active request records.
+    /// and reclaims the session's wire requests.
     private func beginTransferDrainTerminalization(cause: String, error: Error) {
         terminateTransportWithoutJoin(cause: cause, diagnosticError: error, onFault: true)
         scheduleTerminalJoin(cause: cause, diagnosticError: error)

@@ -9,8 +9,7 @@
 # Linux の job (test.yml の swiftlint-analyze。--cross-file-only)、unused_import は macOS の build-test の中 (--changed-since --per-file-only --compile-log)。
 # unused_import を Linux で回さないのは、Swift 6.2.4 の Linux の sourcekitd がいくつかのテストのファイルで毎回落ち (Segmentation
 # fault)、macOS では出ない違反も出すため。両方の規則を全部のファイルに macOS で当てる run は毎日 1 回 (swiftlint-analyze.yml)。
-# クリーン build を 1 回だけ行い、
-# `bin/ci/analyzer-rules --units` の規則と組を、CPU の数 (SMBEE_LINT_ANALYZE_JOBS で替えられる) の枠で順に回す (issue 278)。
+# クリーン build を 1 回だけ行い、`bin/ci/analyzer-rules --units` の規則と組を、CPU の数 (SMBEE_LINT_ANALYZE_JOBS で替えられる) の枠で順に回す (issue 278)。
 # `--only-rule <規則> [--shard K/N]` を渡すと、その 1 本だけを回す。`--shard` 以外の引数はそのまま analyze へ渡る。
 # `--shard K/N` は analyze するファイルを大きさの順に N 組へ配った K 組目に絞る。N は analyzer-rules --shards の値と
 # 同じでなければ拒否する (ファイルをまたいで判定する規則を分けると、偽の違反と偽の緑が出る)。

@@ -3,7 +3,7 @@
 #   bin/ci/analyzer-rules                1 行に 1 つ
 #   bin/ci/analyzer-rules --units        analyze の組を 1 行に 1 つ (「規則 K/N」)
 #   bin/ci/analyzer-rules --shards RULE  その規則を何組のファイルに分けて回すか (一覧に無い規則なら rc=1)
-#   bin/ci/analyzer-rules --per-file     1 ファイルの中だけで判定する規則を 1 行に 1 つ (lint-analyze --changed-since が変わったファイルだけに当てる)
+#   bin/ci/analyzer-rules --per-file     1 ファイルの中だけで判定する規則を 1 行に 1 つ (lint-analyze が --changed-since で変わったファイルだけに当て、--per-file-only・--cross-file-only で job に分ける)
 # SMBEE_SWIFTLINT_CONFIG で読む設定のファイルを替えられる (検査の確かめ用)。
 # 一覧が空なら rc=1 (組が無いと analyze が 1 本も走らないまま緑になる)。
 set -euo pipefail

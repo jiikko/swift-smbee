@@ -309,7 +309,7 @@ owner の property を書くのは、このうち 4 つの関数だけ。この�
 - 出した型だけを使うテストがあり、規則を 1 つ壊すと落ちる
 - `verify-agent-push` の Test / E2E / Performance が緑になる
 
-候補ごとの条件は次のとおり。
+候補 1〜3 は 3 つとも満たした (2026-12-23、`14f30bd`)。候補ごとの条件は次のとおり。
 
 - [x] 候補 1: 断った接続が credential を手放すことと、署名の準備が済むことを、抽出の前の commit で固定してある。交渉の結果の持ち主が 1 つで、`SMBSessionHandshake` は送受信と await をしない
 - [x] 候補 2: 選択肢を 1 つ足すときに、再帰の引数と再帰の呼び出しを直さない。download が skip を知らせる 2 つの場合のテストを、抽出の前の commit で足してある
@@ -359,12 +359,12 @@ owner の property を書くのは、このうち 4 つの関数だけ。この�
 
 断りの無いものは、Linux の container で回した。
 
-- unit: 全部で 1,521 本。失敗 0、skip 66。skip の内訳は、E2E 58 本、測定用の 7 本、root で動くと成り立たない 1 本
+- unit: 全部で 1,521 本。失敗 0、skip 66。skip の内訳は、E2E 58 本、測定用の 7 本、root で動くと成り立たない 1 本。macOS は CI の `build-test` と `macos-15` で 1,513 本を回し、失敗 0、skip 34
 - E2E: 12 のプロファイルのうち 11 を手元で回し、失敗は 0。`msdfs` は手元では回せない (リンクの行き先が `127.0.0.1`。180)。CI では 12 とも成功した。性能を直した後も、手元で 2 つ (`smb302-encrypted-required`・`smb311-signing-required`)、CI で 12 とも回し直して成功した
 - macOS の暗号と署名: macOS で build した `smbcli` を、8 つのプロファイルの Samba へつないだ。`bin/e2e/smbcli-smoke.sh` と 32 MiB の put / get が、どれも通った。つないだ設定は SMB 3.0.2 の暗号・署名と、SMB 3.1.1 の署名 2 つ・AES-128 / 256 の CCM / GCM
 - 行の coverage: 全体で 90.43%。出した型のファイルは、どれも 95% 以上
 - lint: `make lint` と `make test-lint-rules` で違反 0。SwiftLint の `unused_declaration` も、204 ファイル全部に当てて 0 件
-- 既存のテスト: 抽出の commit で変えたのは、`testSourceShapeSenderHotPathHasNoNestedTasksOrGlobalExecutorHops` が関数の区切りに使う名前の 1 行だけ。`SMBClientSessionIncarnationShapeTests` は、後から別の commit で数え方を直した (3 本目のレビュー)
+- 既存のテスト: 抽出の commit で変えたのは、`testSourceShapeSenderHotPathHasNoNestedTasksOrGlobalExecutorHops` が関数の区切りに使う名前の 1 行だけ。`SMBClientSessionIncarnationShapeTests` は、後から別の commit で数え方を直した (3 本目のレビュー)。upload が進捗を待つテストの補助の関数も、固定の時間を待たない形に直した ([0329](0329-retro-extract-domains-from-large-types-2026-12-23.md) の 6)
 
 macOS では、XCTest の E2E を回していない。この Mac には Xcode が無く、`make smoke` が動かない。
 

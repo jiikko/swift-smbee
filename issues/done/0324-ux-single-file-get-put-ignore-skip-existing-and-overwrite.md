@@ -2,7 +2,7 @@
 
 起票日: 2026-12-23
 
-出典: [0318](done/0318-design-audit-smbee-sources-tests-2026-12-22.md) の「担当の外で気づいたこと」
+出典: [0318](0318-design-audit-smbee-sources-tests-2026-12-22.md) の「担当の外で気づいたこと」
 
 ## 概要
 
@@ -33,6 +33,8 @@
 - 確かめた後に別の client が作ったファイルも残す。サーバへ「無ければ作る」(FILE_CREATE、`--atomic-replace` では置き換えない rename) と頼むので、上書きしない
 - `--resume` を一緒に付けたら、`-r` と同じく続きから転送する (225)
 - [x] 実装を 10 か所わざと壊すと、`SMBCLISkipExistingTests` のどれかが落ちた
+- [x] CI: `28906f7` で Test の `macos-tsan` 以外の全 job・E2E・Performance が通った (run 51279643801)。`macos-tsan` は runner の未割り当てで走らず、
+  この変更を含む `38e8c51` で通った (run 51300896218)
 
 ## 残っていること
 

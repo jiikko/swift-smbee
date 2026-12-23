@@ -133,6 +133,6 @@ high は無い。
 
 ## 担当の外で気づいたこと
 
-- 単一ファイルの `smbcli get` / `put` が `--skip-existing`・`--continue-on-error` を受け取って使わない → [0324](../0324-ux-single-file-get-put-ignore-skip-existing-and-overwrite.md)
+- 単一ファイルの `smbcli get` / `put` が `--skip-existing`・`--continue-on-error` を受け取って使わない → [0324](0324-ux-single-file-get-put-ignore-skip-existing-and-overwrite.md)
 - 却下: `cliFailureReport` の JSON の fallback に `exitCode` と `category` が無い。String と Int だけの構造の encode は失敗しないので、この分岐には届かない (195 で決めた)
 - テストの後始末とコメントの 3 件 → [0323](0323-test-assertions-that-pass-when-broken-and-duplicated-helpers.md) の「直さないもの」

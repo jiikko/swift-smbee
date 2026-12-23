@@ -200,17 +200,9 @@ private enum SMBPendingResponseCompletionTarget {
 private struct SMBPendingResponse {
     /// Also in `activePostAuthRequestRecords`, except for the record of a request sent before authentication.
     let record: SMBSessionActiveRequestRecord
-    let label: String
-    var pendingCount: Int = 0
-    var acceptedFinalFrame: SMBReceivedFrame?
-    var acceptedFinalStatus: UInt32?
-    var earlyReadPayloadLength: UInt32?
-    var earlyWriteResult: SMBTransferFinalResult?
     let completionTarget: SMBPendingResponseCompletionTarget
-    var sendTask: Task<Void, Never>?
     var cancellationRequested = false
     var continuationResumed = false
-    var usesSenderLoop = false
 }
 
 private typealias SMBWireSendClosure = @Sendable ([UInt8], UInt64, UInt16?) async throws -> Void
@@ -220,18 +212,6 @@ private enum SMBPostAuthSendKind {
     case validateNegotiate(encrypt: Bool)
 }
 
-/// What completes a post-auth request. A transfer's record is in the session already
-/// (`transitionTransferRequest(.beginPreparing)`), so only a request brings one here.
-private enum SMBPostAuthEnqueueTarget {
-    case request(SMBSessionActiveRequestRecord)
-    case transfer(SMBTransferTicket)
-
-    var isTransfer: Bool {
-        if case .transfer = self { return true }
-        return false
-    }
-}
-
 private struct SMBQueuedPostAuthRequest {
     let identity: SMBRequestIdentity
     var packet: [UInt8]?
@@ -239,7 +219,6 @@ private struct SMBQueuedPostAuthRequest {
     let sessionId: UInt64
     let treeId: UInt32
     let generation: UInt64
-    let responseLabel: String
     let cleanupKey: SMBFileIdLedgerKey?
     let treeIdentity: SMBTreeIdentity?
     let cleanupTreeIdentity: SMBTreeIdentity?
@@ -1835,7 +1814,7 @@ actor SMBSession {
             record.send = .committed(messageId: messageId, charge: record.maximumCreditCharge)
         }
         _ = try await withCheckedThrowingContinuation { continuation in
-            pendingResponses[messageId] = SMBPendingResponse(record: record, label: "testing", completionTarget: .transaction(continuation))
+            pendingResponses[messageId] = SMBPendingResponse(record: record, completionTarget: .transaction(continuation))
             onRegistered()
             resumeSatisfiedTestingCountWaiters()
         }
@@ -1854,6 +1833,7 @@ actor SMBSession {
         SMBSessionActiveRequestRecord(
             identity: identity,
             command: command,
+            label: "testing",
             sessionId: sessionId ?? self.sessionId,
             treeId: treeId,
             fileId: nil,
@@ -1872,7 +1852,7 @@ actor SMBSession {
 
     func activeRequestIdentityCountForTesting() -> Int {
         activePostAuthRequestRecords.values.filter { $0.wire != .sessionTerminal }.count
-            + pendingResponses.values.filter { !$0.usesSenderLoop }.count
+            + pendingResponses.values.filter { !$0.record.usesSenderLoop }.count
     }
 
     func activePostAuthRequestRecordCountForTesting() -> Int {
@@ -2035,7 +2015,7 @@ actor SMBSession {
     }
 
     func pendingInterimCountForTesting(messageId: UInt64) -> Int {
-        pendingResponses[messageId]?.pendingCount ?? 0
+        pendingResponses[messageId]?.record.interimCount ?? 0
     }
 
     func pendingFinalSeenForTesting(messageId: UInt64) -> Bool {
@@ -2080,7 +2060,6 @@ actor SMBSession {
                     cleanupKey: fileKey,
                     cleanupDeadlines: deadlines
                 ),
-                label: "testing cleanup",
                 completionTarget: .transaction(continuation)
             )
             startCleanupSoftTimer(for: requestIdentity, deadlines: deadlines)
@@ -2870,6 +2849,7 @@ actor SMBSession {
         let record = SMBSessionActiveRequestRecord(
             identity: requestIdentity,
             command: requestHeader.command,
+            label: responseLabel,
             sessionId: requestHeader.sessionId,
             treeId: requestHeader.treeId,
             fileId: requestFileId,
@@ -2889,16 +2869,10 @@ actor SMBSession {
                 throw SMBCodecError.invalidValue("post-auth request is missing its sender kind")
             }
             guard let response = try await enqueuePostAuthRequest(
-                identity: requestIdentity,
+                record,
                 packet: packet,
                 header: requestHeader,
                 generation: generation,
-                responseLabel: responseLabel,
-                target: .request(record),
-                cleanupKey: cleanupKey,
-                treeIdentity: requestTreeIdentity,
-                cleanupTreeIdentity: cleanupTreeIdentity,
-                cleanupDeadlines: cleanupDeadlines,
                 creditReservation: creditReservation,
                 sendKind: postAuthSendKind
             ) else {
@@ -2914,7 +2888,6 @@ actor SMBSession {
                 packet: packet,
                 messageId: requestHeader.messageId,
                 record: record,
-                label: responseLabel,
                 completionTarget: .transaction(continuation),
                 send: send
             )
@@ -2930,15 +2903,14 @@ actor SMBSession {
         packet: [UInt8],
         messageId: UInt64,
         record: SMBSessionActiveRequestRecord,
-        label: String,
         completionTarget: SMBPendingResponseCompletionTarget,
         send: @escaping SMBWireSendClosure
     ) {
         startCleanupSoftTimerIfNeeded(for: record)
-        pendingResponses[messageId] = SMBPendingResponse(record: record, label: label, completionTarget: completionTarget)
+        pendingResponses[messageId] = SMBPendingResponse(record: record, completionTarget: completionTarget)
         diagnostics.wire(
             "pending",
-            "message_id=\(messageId) command=\(record.command) label=\(label) ts_ns=\(SMBPerfLog.timestampNanoseconds())"
+            "message_id=\(messageId) command=\(record.command) label=\(record.label) ts_ns=\(SMBPerfLog.timestampNanoseconds())"
         )
         let sendOperationID = UUID()
         let transferTicket: SMBTransferTicket?
@@ -2962,29 +2934,32 @@ actor SMBSession {
             await self.finishSendTask(sendOperationID: sendOperationID, transferTicket: transferTicket)
         }
         activeSendTasks[sendOperationID] = sendTask
-        pendingResponses[messageId]?.sendTask = sendTask
+        record.sendTask = sendTask
     }
 
+    /// Returns nil for a transfer's request, whose response goes to the transfer's window. Its record is in the session already
+    /// (`transitionTransferRequest(.beginPreparing)`). The record of any other request joins here.
     private func enqueuePostAuthRequest(
-        identity: SMBRequestIdentity,
+        _ record: SMBSessionActiveRequestRecord,
         packet: [UInt8],
         header: SMB2Header,
         generation: UInt64,
-        responseLabel: String,
-        target: SMBPostAuthEnqueueTarget,
-        cleanupKey: SMBFileIdLedgerKey?,
-        treeIdentity: SMBTreeIdentity?,
-        cleanupTreeIdentity: SMBTreeIdentity?,
-        cleanupDeadlines: SMBCleanupDeadlines?,
         creditReservation: SMBPreReservedCredit?,
         sendKind: SMBPostAuthSendKind
     ) async throws -> SMBReceivedFrame? {
+        let identity = record.identity
+        let label = record.label
+        let cleanupKey = record.cleanupKey
+        let treeIdentity = record.treeIdentity
+        let cleanupTreeIdentity = record.cleanupTreeIdentity
+        let cleanupDeadlines = record.cleanupDeadlines
+        let transferTicket = record.transferOwner?.ticket
         if let cleanupKey {
             try await beginCleanupAttempt(cleanupKey, owner: identity, command: header.command)
         }
         let maximumCreditCharge = creditReservation?.charge ?? max(1, header.creditCharge)
         let creditCancellationToken = creditReservation?.cancellationToken
-        if case .request(let record) = target {
+        if transferTicket == nil {
             startCleanupSoftTimerIfNeeded(for: record)
             activePostAuthRequestRecords[identity] = record
         }
@@ -3019,11 +2994,7 @@ actor SMBSession {
                 try validateTreeAdmission(
                     treeId: header.treeId,
                     command: header.command,
-                    operation: admissionOperationName(
-                        isTransfer: target.isTransfer,
-                        command: header.command,
-                        responseLabel: responseLabel
-                    ),
+                    operation: admissionOperationName(for: record),
                     owner: identity,
                     cleanupTreeIdentity: cleanupTreeIdentity
                 )
@@ -3035,7 +3006,7 @@ actor SMBSession {
             // A transfer is left to its driver, which takes a stopped transfer's requests back out of the queue: an error from
             // here would end the connection.
             let timedOut = activePostAuthRequestRecords[identity]?.caller == .timedOut
-            if !target.isTransfer, timedOut || Task.isCancelled {
+            if transferTicket == nil, timedOut || Task.isCancelled {
                 await refundCredit(charge: reservedCharge)
                 let cleanupRetiredForDeadline = retireCleanupFileIdForDeadlineIfNeeded(cleanupKey, owner: identity)
                 updateActivePostAuthRecord(identity) {
@@ -3056,7 +3027,7 @@ actor SMBSession {
                 $0.credit = .prepared(maximumCharge: maximumCreditCharge, actualCharge: reservedCharge)
                 $0.queuedRequestOwned = true
             }
-            if case .transfer(let transferTicket) = target {
+            if let transferTicket {
                 queuedPostAuthRequests.append(SMBQueuedPostAuthRequest(
                     identity: identity,
                     packet: preparedPacket,
@@ -3064,7 +3035,6 @@ actor SMBSession {
                     sessionId: header.sessionId,
                     treeId: header.treeId,
                     generation: generation,
-                    responseLabel: responseLabel,
                     cleanupKey: cleanupKey,
                     treeIdentity: treeIdentity,
                     cleanupTreeIdentity: cleanupTreeIdentity,
@@ -3075,7 +3045,7 @@ actor SMBSession {
                     sendKind: sendKind
                 ))
                 resumeSatisfiedTestingCountWaiters()
-                diagnostics.wire("queued", "request=\(identity.requestSequence) command=\(header.command) label=\(responseLabel)")
+                diagnostics.wire("queued", "request=\(identity.requestSequence) command=\(header.command) label=\(label)")
                 startSenderLoopIfNeeded(generation: generation)
                 return nil
             }
@@ -3087,7 +3057,6 @@ actor SMBSession {
                     sessionId: header.sessionId,
                     treeId: header.treeId,
                     generation: generation,
-                    responseLabel: responseLabel,
                     cleanupKey: cleanupKey,
                     treeIdentity: treeIdentity,
                     cleanupTreeIdentity: cleanupTreeIdentity,
@@ -3098,7 +3067,7 @@ actor SMBSession {
                     sendKind: sendKind
                 ))
                 resumeSatisfiedTestingCountWaiters()
-                diagnostics.wire("queued", "request=\(identity.requestSequence) command=\(header.command) label=\(responseLabel)")
+                diagnostics.wire("queued", "request=\(identity.requestSequence) command=\(header.command) label=\(label)")
                 startSenderLoopIfNeeded(generation: generation)
             }
         } catch {
@@ -3127,12 +3096,7 @@ actor SMBSession {
                 // cancelled the request's credit token (a grant claimed but not yet accepted). This names the request's own
                 // operation. A failure after admission (a lost connection, a cancellation, a timeout) keeps its own error
                 // (issue 293 I).
-                let operation = admissionOperationName(
-                    isTransfer: target.isTransfer,
-                    command: header.command,
-                    responseLabel: responseLabel
-                )
-                propagatedError = SMBError.treeUnavailable(treeId: tree.treeId, operation: operation)
+                propagatedError = SMBError.treeUnavailable(treeId: tree.treeId, operation: admissionOperationName(for: record))
             } else {
                 propagatedError = error
             }
@@ -3238,8 +3202,10 @@ actor SMBSession {
 
     /// The `operation` a tree admission check reports: a transfer is named by its command, as every other refusal of a
     /// transfer names it, and an ordinary request by its log label.
-    private func admissionOperationName(isTransfer: Bool, command: UInt16, responseLabel: String) -> String {
-        isTransfer ? transferOperationName(for: command) : Self.treeOperationName(responseLabel: responseLabel)
+    private func admissionOperationName(for record: SMBSessionActiveRequestRecord) -> String {
+        record.transferOwner == nil
+            ? Self.treeOperationName(responseLabel: record.label)
+            : transferOperationName(for: record.command)
     }
 
     private func transferOperationName(for command: UInt16) -> String {
@@ -3535,11 +3501,7 @@ actor SMBSession {
                 } else {
                     isTransferAdmission = false
                 }
-                let admissionOperation = admissionOperationName(
-                    isTransfer: isTransferAdmission,
-                    command: activeRecord.command,
-                    responseLabel: item.responseLabel
-                )
+                let admissionOperation = admissionOperationName(for: activeRecord)
                 try validateTreeAdmission(
                     treeId: item.treeId,
                     command: item.command,
@@ -3584,16 +3546,12 @@ actor SMBSession {
                 }
                 Self.patchMessageId(&packet, to: selectedMessageId)
                 item.packet = nil
-                pendingResponses[selectedMessageId] = SMBPendingResponse(
-                    record: activeRecord,
-                    label: item.responseLabel,
-                    completionTarget: item.completionTarget,
-                    usesSenderLoop: true
-                )
+                activeRecord.usesSenderLoop = true
+                pendingResponses[selectedMessageId] = SMBPendingResponse(record: activeRecord, completionTarget: item.completionTarget)
                 diagnostics.wire(
                     "commit",
                     "request=\(item.identity.requestSequence) message_id=\(selectedMessageId) charge=\(item.reservedCharge) " +
-                        "command=\(item.command) label=\(item.responseLabel)"
+                        "command=\(item.command) label=\(activeRecord.label)"
                 )
                 startReaderIfNeeded(generation: generation)
                 if failNextPostAuthFrameBuildForTestingStorage {
@@ -3799,7 +3757,7 @@ actor SMBSession {
             // its MessageId: `runSenderLoop` does both in one actor turn.
             return
         }
-        guard pending.usesSenderLoop,
+        guard pending.record.usesSenderLoop,
               pending.record.identity.generation == identity.generation,
               let activeRecord = activePostAuthRequestRecords[identity] else { return }
         guard !pending.continuationResumed, activeRecord.caller == .pending else { return }
@@ -3909,7 +3867,7 @@ actor SMBSession {
         // response exists. Inspect that flag before copying the large pending value.
         guard pendingResponses[messageId]?.record.hasFinalResponse == true else { return }
         guard let pending = pendingResponses[messageId],
-              pending.usesSenderLoop,
+              pending.record.usesSenderLoop,
               let activeRecord = activePostAuthRequestRecords[pending.record.identity],
               activeRecord.hasFinalResponse,
               activeRecord.isFullySent,
@@ -3928,9 +3886,8 @@ actor SMBSession {
             timer.task.cancel()
             activeRecord.wireDrainTimer = nil
         }
-        if let frame = pending.acceptedFinalFrame,
-           let status = pending.acceptedFinalStatus {
-            finishAcceptedFinal(of: pending, messageId: messageId, frame: frame, status: status)
+        if let final = activeRecord.heldFinal {
+            finishAcceptedFinal(final, of: pending, messageId: messageId)
             if !hasReaderEligibleResponseOutstanding {
                 makeReaderDormantIfIdle(generation: pending.record.identity.generation)
             }
@@ -4242,6 +4199,8 @@ actor SMBSession {
         queuedControlSends.removeAll { $0.requestIdentity == pending.record.identity }
         reclaimActivePostAuthRequestRecordIfEligible(pending.record.identity)
         resumeCancelledRequestDrainWaiters()
+        // The record may stay until its transfer has delivered the data. The frame of the response does not.
+        pending.record.heldFinal = nil
         return pending
     }
 
@@ -4351,7 +4310,7 @@ actor SMBSession {
 
     func drainCancelledRequestsBeforeDisconnect() async -> Bool {
         let hasCancelledRequests = pendingResponses.values.contains(where: {
-            $0.usesSenderLoop && $0.cancellationRequested
+            $0.record.usesSenderLoop && $0.cancellationRequested
         })
         guard hasCancelledRequests else {
             guard readerLifecycle.isTerminal else { return true }
@@ -4379,7 +4338,7 @@ actor SMBSession {
                     continuation.resume(throwing: CancellationError())
                     return
                 }
-                guard pendingResponses.values.contains(where: { $0.usesSenderLoop && $0.cancellationRequested }) else {
+                guard pendingResponses.values.contains(where: { $0.record.usesSenderLoop && $0.cancellationRequested }) else {
                     continuation.resume()
                     return
                 }
@@ -4398,7 +4357,7 @@ actor SMBSession {
         var remaining: [SMBCancelledRequestDrainWaiter] = []
         var ready: [CheckedContinuation<Void, Error>] = []
         for waiter in cancelledRequestDrainWaiters {
-            let stillPending = pendingResponses.values.contains { $0.usesSenderLoop && $0.cancellationRequested }
+            let stillPending = pendingResponses.values.contains { $0.record.usesSenderLoop && $0.cancellationRequested }
             if stillPending {
                 remaining.append(waiter)
             } else {
@@ -4678,7 +4637,7 @@ actor SMBSession {
                     )
                 } else {
                     removePendingResponse(messageId: messageId)
-                    pending.sendTask?.cancel()
+                    pending.record.sendTask?.cancel()
                     if let fileId = pending.record.cleanupKey {
                         transitionCleanupLedger(fileId, owner: identity, .retireUnsentForDeadline)
                     }
@@ -5022,7 +4981,7 @@ actor SMBSession {
         guard isGenerationActive(generation),
               let messageId,
               let pending = pendingResponses[messageId],
-              pending.usesSenderLoop,
+              pending.record.usesSenderLoop,
               pending.record.cleanupDeadlines != nil,
               let record = activePostAuthRequestRecords[pending.record.identity] else {
             return nil
@@ -5285,7 +5244,7 @@ actor SMBSession {
     /// receive by closing the connection (issue 319).
     private var hasReaderEligibleResponseOutstanding: Bool {
         pendingResponses.values.contains {
-            !$0.record.hasFinalResponse && ($0.usesSenderLoop || $0.record.isFullySent)
+            !$0.record.hasFinalResponse && ($0.record.usesSenderLoop || $0.record.isFullySent)
         }
     }
 
@@ -5499,7 +5458,7 @@ actor SMBSession {
                 cleanupTreeIdentity: pending.record.cleanupTreeIdentity,
                 responseProtectionPolicy: pending.record.responseProtectionPolicy,
                 asyncId: pending.record.asyncId,
-                pendingCount: pending.pendingCount
+                pendingCount: pending.record.interimCount
             )
         }
         guard state.messageId == header.messageId else {
@@ -5707,11 +5666,10 @@ actor SMBSession {
         case .ignored:
             return
         case .interim(let asyncId, let pendingCount):
-            guard var pending = pendingResponses[effect.messageId],
+            guard let pending = pendingResponses[effect.messageId],
                   pending.record.identity == identity else { return }
             if pending.record.longPoll { watchAwaitingAcceptance.removeValue(forKey: identity)?.markAccepted() }
-            pending.pendingCount = pendingCount
-            pendingResponses[effect.messageId] = pending
+            pending.record.interimCount = pendingCount
             if case .transfer(let ticket) = pending.completionTarget {
                 _ = transitionTransferRequest(
                     ticket.transferIdentifier,
@@ -5720,7 +5678,7 @@ actor SMBSession {
             } else {
                 pending.record.wire = .statusPending(asyncId: asyncId)
             }
-            diagnostics.debugLogger.line("\(pending.label) accepted interim STATUS_PENDING AsyncId=\(asyncId)")
+            diagnostics.debugLogger.line("\(pending.record.label) accepted interim STATUS_PENDING AsyncId=\(asyncId)")
         case .final(let pendingCount, let frame, let status, let acceptedAt):
             guard advanceCleanupAtFinalAcceptance(messageId: effect.messageId, acceptedAt: acceptedAt) else {
                 return
@@ -5746,22 +5704,16 @@ actor SMBSession {
                     .wireFinalAccepted(ticket, at: acceptedAt, hasGrant: effect.credits != nil)
                 )
             }
-            if var pending = pendingResponses[effect.messageId],
+            if let pending = pendingResponses[effect.messageId],
                pending.record.identity == identity,
-               pending.usesSenderLoop {
+               pending.record.usesSenderLoop {
                 let activeRecord = activePostAuthRequestRecords[identity]
                 guard let activeRecord else { return }
                 if let deadline = activeRecord.wireDrainTimer?.deadline, acceptedAt >= deadline {
                     beginWireDrainTerminalization(cause: "wire_drain_final_at_or_after_deadline")
                     return
                 }
-                recordAcceptedFinal(
-                    &pending,
-                    pendingCount: pendingCount,
-                    frame: frame,
-                    status: status,
-                    at: acceptedAt
-                )
+                recordAcceptedFinal(of: pending, pendingCount: pendingCount, frame: frame, status: status, at: acceptedAt)
                 if case .transfer = pending.completionTarget {
                     // Transfer wire state is projected through transitionTransferRequest above.
                 } else {
@@ -5775,7 +5727,6 @@ actor SMBSession {
                     queuedControlSends.removeAll { $0.requestIdentity == identity }
                     activeRecord.unselectedControlOwned = false
                 }
-                pendingResponses[effect.messageId] = pending
                 completeOperationBarrierIfWireWorkIsComplete(for: identity)
                 completeOrdinaryDrainIfReady(
                     messageId: effect.messageId,
@@ -5783,26 +5734,18 @@ actor SMBSession {
                 )
                 return
             }
-            guard var pending = pendingResponses[effect.messageId],
+            guard let pending = pendingResponses[effect.messageId],
                   pending.record.identity == identity else { return }
             if pending.record.isFullySent {
                 finishAcceptedFinal(
+                    SMBHeldFinalResponse(frame: frame, status: status),
                     messageId: effect.messageId,
-                    frame: frame,
-                    status: status,
                     deferReadPayloadDecode: deferReadPayloadDecode
                 )
                 return
             }
-            recordAcceptedFinal(
-                &pending,
-                pendingCount: pendingCount,
-                frame: frame,
-                status: status,
-                at: acceptedAt
-            )
+            recordAcceptedFinal(of: pending, pendingCount: pendingCount, frame: frame, status: status, at: acceptedAt)
             if case .transaction = pending.completionTarget { pending.record.wire = .finalAccepted }
-            pendingResponses[effect.messageId] = pending
         }
     }
 
@@ -5912,28 +5855,29 @@ actor SMBSession {
 
     /// A final that arrives while the request is still being sent also stops the transfer it belongs to.
     private func recordAcceptedFinal(
-        _ pending: inout SMBPendingResponse,
+        of pending: SMBPendingResponse,
         pendingCount: Int,
         frame: SMBReceivedFrame,
         status: UInt32,
         at acceptedAt: ContinuousClock.Instant
     ) {
-        pending.pendingCount = pendingCount
-        pending.acceptedFinalFrame = frame
-        pending.acceptedFinalStatus = status
-        guard !pending.record.isFullySent else { return }
-        pending.earlyReadPayloadLength = stopReadTransferForEarlyFinal(
-            pending.completionTarget,
-            frame: frame,
-            status: status,
-            at: acceptedAt
-        )
-        pending.earlyWriteResult = stopWriteTransferForEarlyFinal(
-            pending.completionTarget,
-            frame: frame,
-            status: status,
-            at: acceptedAt
-        )
+        pending.record.interimCount = pendingCount
+        var held = SMBHeldFinalResponse(frame: frame, status: status)
+        if !pending.record.isFullySent {
+            held.readPayloadLength = stopReadTransferForEarlyFinal(
+                pending.completionTarget,
+                frame: frame,
+                status: status,
+                at: acceptedAt
+            )
+            held.writeResult = stopWriteTransferForEarlyFinal(
+                pending.completionTarget,
+                frame: frame,
+                status: status,
+                at: acceptedAt
+            )
+        }
+        pending.record.heldFinal = held
     }
 
     private func stopReadTransferForEarlyFinal(
@@ -6012,12 +5956,7 @@ actor SMBSession {
     }
 
     /// A READ of a live read transfer leaves its payload for the transfer's driver to decode.
-    private func finishAcceptedFinal(
-        of pending: SMBPendingResponse,
-        messageId: UInt64,
-        frame: SMBReceivedFrame,
-        status: UInt32
-    ) {
+    private func finishAcceptedFinal(_ final: SMBHeldFinalResponse, of pending: SMBPendingResponse, messageId: UInt64) {
         let deferReadPayloadDecode: Bool
         if case .transfer(let ticket) = pending.completionTarget,
            readTransfers[ticket.transferIdentifier] != nil {
@@ -6025,25 +5964,12 @@ actor SMBSession {
         } else {
             deferReadPayloadDecode = false
         }
-        finishAcceptedFinal(
-            messageId: messageId,
-            frame: frame,
-            status: status,
-            deferReadPayloadDecode: deferReadPayloadDecode,
-            prevalidatedReadPayloadLength: pending.earlyReadPayloadLength,
-            prevalidatedWriteResult: pending.earlyWriteResult
-        )
+        finishAcceptedFinal(final, messageId: messageId, deferReadPayloadDecode: deferReadPayloadDecode)
     }
 
-    private func finishAcceptedFinal(
-        messageId: UInt64,
-        frame: SMBReceivedFrame,
-        status: UInt32,
-        deferReadPayloadDecode: Bool = false,
-        prevalidatedReadPayloadLength: UInt32? = nil,
-        prevalidatedWriteResult: SMBTransferFinalResult? = nil
-    ) {
-        if let pending = pendingResponses[messageId], pending.usesSenderLoop {
+    private func finishAcceptedFinal(_ final: SMBHeldFinalResponse, messageId: UInt64, deferReadPayloadDecode: Bool) {
+        let status = final.status
+        if let pending = pendingResponses[messageId], pending.record.usesSenderLoop {
             guard let activeRecord = activePostAuthRequestRecords[pending.record.identity] else { return }
             guard
                   activeRecord.isFullySent,
@@ -6097,21 +6023,21 @@ actor SMBSession {
                 if writeTransfers[ticket.transferIdentifier] != nil {
                     completeWriteTransferRequest(
                         ticket,
-                        frame: frame,
+                        frame: final.frame,
                         status: status,
-                        prevalidatedResult: prevalidatedWriteResult ?? pending.earlyWriteResult
+                        prevalidatedResult: final.writeResult
                     )
                 } else {
                     completeReadTransferRequest(
                         ticket,
-                        frame: frame,
+                        frame: final.frame,
                         status: status,
                         deferPayloadDecode: deferReadPayloadDecode,
-                        prevalidatedPayloadLength: prevalidatedReadPayloadLength
+                        prevalidatedPayloadLength: final.readPayloadLength
                     )
                 }
             } else {
-                resolvePendingCompletion(pending.completionTarget, with: .success(frame))
+                resolvePendingCompletion(pending.completionTarget, with: .success(final.frame))
             }
         }
     }
@@ -6145,7 +6071,7 @@ actor SMBSession {
     }
 
     private func sendDidSucceed(messageId: UInt64, generation: UInt64) async {
-        if pendingResponses[messageId]?.usesSenderLoop == true {
+        if pendingResponses[messageId]?.record.usesSenderLoop == true {
             _ = markRequestSent(messageId: messageId, generation: generation)
             return
         }
@@ -6177,7 +6103,7 @@ actor SMBSession {
               var pending = pendingResponses[messageId],
               pending.record.identity.generation == generation else { return nil }
         var originalOwnerRecoveredAt: ContinuousClock.Instant?
-        if pending.usesSenderLoop,
+        if pending.record.usesSenderLoop,
            let activeRecord = activePostAuthRequestRecords[pending.record.identity] {
             let ownerRecoveredAt = sessionTime.now()
             originalOwnerRecoveredAt = ownerRecoveredAt
@@ -6219,16 +6145,15 @@ actor SMBSession {
             }
             transferFullySent(ticket, responseDeadline: responseDeadline, at: acceptedAt)
         }
-        if let frame = pending.acceptedFinalFrame,
-           let status = pending.acceptedFinalStatus {
-            if pending.usesSenderLoop {
+        if let final = pending.record.heldFinal {
+            if pending.record.usesSenderLoop {
                 completeOrdinaryDrainIfReady(
                     messageId: messageId,
                     conditionCompletedAt: ownerRecoveryDecisionTime(originalOwnerRecoveredAt)
                 )
                 return nil
             }
-            finishAcceptedFinal(of: pending, messageId: messageId, frame: frame, status: status)
+            finishAcceptedFinal(final, of: pending, messageId: messageId)
             return nil
         }
         if pending.record.cleanupKey != nil || pending.record.cleanupTreeIdentity != nil {
@@ -6250,7 +6175,7 @@ actor SMBSession {
             )
             pending.record.responseTimer = SMBDeadlineTimer(identity: identity, deadline: responseDeadline, task: task)
         }
-        if pending.usesSenderLoop {
+        if pending.record.usesSenderLoop {
             completeOrdinaryDrainIfReady(
                 messageId: messageId,
                 conditionCompletedAt: ownerRecoveryDecisionTime(originalOwnerRecoveredAt)
@@ -6360,7 +6285,7 @@ actor SMBSession {
             }
         } else {
             removePendingResponse(messageId: messageId)
-            pending.sendTask?.cancel()
+            pending.record.sendTask?.cancel()
         }
         // Cancellation releases the caller but the wire response is unfinished — retain the
         // same record until its final response so it can keep correlating late frames.
@@ -6448,12 +6373,13 @@ actor SMBSession {
             // Nothing of a request sent before authentication is left after this, so its timer leaves here. The timers of the
             // other requests leave with their records or with the cleanup of their tree, or the close of the session cancels
             // them and waits for them.
-            if !waiter.usesSenderLoop { dropCleanupSoftTimer(for: waiter.record.identity) }
+            if !waiter.record.usesSenderLoop { dropCleanupSoftTimer(for: waiter.record.identity) }
             stopResponseTimer(of: waiter.record)
             stopCleanupHardTimer(of: waiter.record)
+            waiter.record.heldFinal = nil
             // A cancelled tombstone may still own a blocked send task. It must be cancelled
             // even though its continuation has already been resumed.
-            waiter.sendTask?.cancel()
+            waiter.record.sendTask?.cancel()
             // A cancellation tombstone may have already resumed its continuation;
             // wire failure must not resume it a second time.
             if waiter.continuationResumed { continue }
@@ -7148,6 +7074,7 @@ extension SMBSession {
             let record = SMBSessionActiveRequestRecord(
                 identity: identity,
                 command: transfer.direction.command,
+                label: transfer.direction == .read ? "READ transfer response" : "WRITE transfer response",
                 sessionId: sessionId,
                 treeId: transfer.treeId,
                 fileId: SMBFileIdLedgerKey(bytes: transfer.fileId, treeIdentity: treeIdentity),
@@ -8358,7 +8285,7 @@ extension SMBSession {
                 requestedLength: UInt32(requestLength),
                 at: nil
             )
-        ) else {
+        ), let record = activePostAuthRequestRecords[requestIdentity] else {
             await refundUnclaimedCredit(creditReservation)
             let now = sessionTime.now()
             _ = transitionTransferRequest(handle.identifier, .revokePreparing(slotIndex: slotIndex, at: now))
@@ -8375,7 +8302,7 @@ extension SMBSession {
         guard await sendTransferRequest(
             ticket,
             of: transfer,
-            identity: requestIdentity,
+            record: record,
             packet: packet,
             header: requestHeader,
             credit: creditReservation
@@ -8697,7 +8624,7 @@ extension SMBSession {
                 requestedLength: requestLength,
                 at: nil
             )
-        ) else {
+        ), let record = activePostAuthRequestRecords[preparationIdentity] else {
             await refundUnclaimedCredit(reservation)
             let time = transfer.window.isStopped ? sessionTime.now() : nil
             _ = transitionTransferRequest(handle.identifier, .revokePreparing(slotIndex: slotIndex, at: time))
@@ -8708,7 +8635,7 @@ extension SMBSession {
         guard await sendTransferRequest(
             ticket,
             of: transfer,
-            identity: preparationIdentity,
+            record: record,
             packet: packet,
             header: requestHeader,
             credit: reservation
@@ -9140,26 +9067,23 @@ extension SMBSession {
     private func sendTransferRequest(
         _ ticket: SMBTransferTicket,
         of transfer: SMBSessionTransfer,
-        identity: SMBRequestIdentity,
+        record: SMBSessionActiveRequestRecord,
         packet: [UInt8],
         header: SMB2Header,
         credit: SMBPreReservedCredit
     ) async -> Bool {
         let generation = transfer.generation
         let isRead = transfer.direction == .read
-        let responseLabel = isRead ? "READ transfer response" : "WRITE transfer response"
         debugDump(isRead ? "READ request" : "WRITE request", packet)
         guard postAuthActive else {
             _ = transitionTransferRequest(
                 ticket.transferIdentifier,
                 .wireCommitted(ticket, messageId: header.messageId, charge: credit.charge)
             )
-            guard let record = activePostAuthRequestRecords[identity] else { return false }
             registerPendingResponse(
                 packet: packet,
                 messageId: header.messageId,
                 record: record,
-                label: responseLabel,
                 completionTarget: .transfer(ticket),
                 send: { [weak self] packet, messageId, preparedCreditCharge in
                     guard let self else { throw CancellationError() }
@@ -9177,22 +9101,16 @@ extension SMBSession {
         }
         do {
             _ = try await enqueuePostAuthRequest(
-                identity: identity,
+                record,
                 packet: packet,
                 header: header,
                 generation: generation,
-                responseLabel: responseLabel,
-                target: .transfer(ticket),
-                cleanupKey: nil,
-                treeIdentity: credit.treeIdentity,
-                cleanupTreeIdentity: nil,
-                cleanupDeadlines: nil,
                 creditReservation: credit,
                 sendKind: .signed
             )
             return true
         } catch {
-            if let refusal = activePostAuthRequestRecords[identity]?.transferOwner?.admissionRefusal {
+            if let refusal = activePostAuthRequestRecords[record.identity]?.transferOwner?.admissionRefusal {
                 refuseTransferRequestForAdmission(ticket, refusal: refusal)
             } else if isTreeUnavailable(error) {
                 refuseTransferRequestForTree(ticket, error: error)

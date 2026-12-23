@@ -227,12 +227,24 @@ struct SMBDeadlineTimer {
     var task: Task<Void, Never>
 }
 
+/// A final response that waits until the send and the CANCEL of its request have ended.
+struct SMBHeldFinalResponse {
+    let frame: SMBReceivedFrame
+    let status: UInt32
+    /// What the transfer took from a final that came while its request was still being sent.
+    var readPayloadLength: UInt32?
+    var writeResult: SMBTransferFinalResult?
+}
+
 /// The session actor's canonical state for a post-auth request. The pending-response
 /// dictionary remains the MessageId demux index; this actor-owned reference record keeps
 /// caller, send, wire, credit, deadline, and queue ownership without a per-request actor.
 final class SMBSessionActiveRequestRecord {
     let identity: SMBRequestIdentity
     let command: UInt16
+    /// Names the request in the logs. The caller of an ordinary request that is refused for its tree gets the name of its
+    /// operation from this too.
+    let label: String
     let sessionId: UInt64
     let treeId: UInt32
     let fileId: SMBFileIdLedgerKey?
@@ -256,6 +268,9 @@ final class SMBSessionActiveRequestRecord {
     var unselectedControlOwned = false
     var originalSendOwned = false
     var selectedCancelOwned = false
+    /// The task that sends a request before authentication. The sender loop sends every later request.
+    var sendTask: Task<Void, Never>?
+    var usesSenderLoop = false
     var fullSendCompletedAt: ContinuousClock.Instant?
     var originalSendOwnerRecoveredAt: ContinuousClock.Instant?
     /// How long the session waits for the response to a request it has sent.
@@ -264,6 +279,8 @@ final class SMBSessionActiveRequestRecord {
     var wireDrainTimer: SMBDeadlineTimer?
     /// How long the session waits for the response to a CLOSE or TREE_DISCONNECT whose caller was let go at the soft deadline.
     var cleanupHardTimer: SMBDeadlineTimer?
+    var interimCount = 0
+    var heldFinal: SMBHeldFinalResponse?
     var finalAcceptedAt: ContinuousClock.Instant?
     var outstandingCreditGrantAcknowledgements = 0
     var admissionRefusal: SMBTransferAdmissionRefusal?
@@ -316,6 +333,7 @@ final class SMBSessionActiveRequestRecord {
     init(
         identity: SMBRequestIdentity,
         command: UInt16,
+        label: String,
         sessionId: UInt64,
         treeId: UInt32,
         fileId: SMBFileIdLedgerKey?,
@@ -332,6 +350,7 @@ final class SMBSessionActiveRequestRecord {
     ) {
         self.identity = identity
         self.command = command
+        self.label = label
         self.sessionId = sessionId
         self.treeId = treeId
         self.fileId = fileId

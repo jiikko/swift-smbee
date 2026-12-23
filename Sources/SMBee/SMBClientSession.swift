@@ -1201,16 +1201,9 @@ public actor SMBClientSession {
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
         try ensureOpen()
-        // Kept for the whole upload: a reconnect must not move its later requests to the new connection (issue 132).
-        let (session, treeId) = (self.liveSession, self.treeId)
-        let target = try await session.openUploadTarget(treeId: treeId, path: path, overwrite: overwrite, atomicReplace: atomicReplace)
-        do {
-            try await session.write(treeId: treeId, fileId: target.fileId, data: data, onProgress: onProgress)
-            try await session.flush(treeId: treeId, fileId: target.fileId)
-            try await session.commitUploadTarget(treeId: treeId, target)
-        } catch {
-            await abandonUpload(target, openedOn: session, treeId: treeId)
-            throw error
+        try await performUpload(to: path, .whole(overwrite: overwrite, atomicReplace: atomicReplace)) { target in
+            try await target.session.write(treeId: target.treeId, fileId: target.fileId, data: data, onProgress: onProgress)
+            try await target.session.flush(treeId: target.treeId, fileId: target.fileId)
         }
     }
 
@@ -1233,43 +1226,49 @@ public actor SMBClientSession {
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
         try ensureOpen()
-        // Kept for the whole upload: a reconnect must not move its later requests to the new connection (issue 132).
-        let (session, treeId) = (self.liveSession, self.treeId)
-        let target = try await session.openUploadTarget(treeId: treeId, path: path, overwrite: overwrite, atomicReplace: atomicReplace)
-        let fileId = target.fileId
-        let progress = SMBTransferProgressEmitter(totalBytes: totalBytes, onProgress: onProgress)
-        let progressDelivery: SMBWriteTransferProgressDelivery?
-        if onProgress == nil {
-            progressDelivery = nil
-        } else {
-            progressDelivery = .transferEmitter(progress)
-        }
-        let supplied = SMBSuppliedByteCount()
-        let countedNextChunk: @Sendable (Int) async throws -> [UInt8] = { maximumLength in
-            let chunk = try await nextChunk(maximumLength)
-            supplied.add(chunk.count)
-            return chunk
-        }
-        do {
-            try await session.write(
-                treeId: treeId,
-                fileId: fileId,
-                offset: 0,
-                nextChunk: countedNextChunk,
-                progressDelivery: progressDelivery
-            )
-            await progress.finish()
+        try await performUpload(to: path, .whole(overwrite: overwrite, atomicReplace: atomicReplace)) { target in
+            let progress = SMBTransferProgressEmitter(totalBytes: totalBytes, onProgress: onProgress)
+            let supplied = SMBSuppliedByteCount()
+            try await progress.finish(after: {
+                try await target.session.write(
+                    treeId: target.treeId,
+                    fileId: target.fileId,
+                    offset: 0,
+                    nextChunk: { maximumLength in
+                        let chunk = try await nextChunk(maximumLength)
+                        supplied.add(chunk.count)
+                        return chunk
+                    },
+                    progressDelivery: onProgress == nil ? nil : .transferEmitter(progress)
+                )
+            })
             if supplied.value != totalBytes {
                 throw SMBCodecError.invalidValue("upload stream supplied \(supplied.value) of \(totalBytes) bytes")
             }
-            try await session.flush(treeId: treeId, fileId: fileId)
-            try await session.commitUploadTarget(treeId: treeId, target)
-        } catch {
-            // A callback still queued would reach the caller after the error (issue 174); the download waits the same way.
-            await progress.finish()
-            await abandonUpload(target, openedOn: session, treeId: treeId)
-            throw error
+            try await target.session.flush(treeId: target.treeId, fileId: target.fileId)
         }
+    }
+
+    private func performUpload(
+        to path: String,
+        _ opening: SMBUploadTargetOpening,
+        _ body: (SMBUploadTarget) async throws -> Void
+    ) async throws {
+        let session = liveSession
+        try await withUploadTarget(
+            on: session,
+            treeId: treeId,
+            path: path,
+            opening,
+            reconnected: { connection(after: session) },
+            body
+        )
+    }
+
+    private func connection(after session: SMBSession) -> (session: SMBSession, treeId: UInt32)? {
+        let current = self.liveSession
+        guard current !== session, !isClosed else { return nil }
+        return (current, treeId)
     }
 
     /// Download a file using this already-connected session.
@@ -1365,124 +1364,16 @@ public actor SMBClientSession {
         onProgress: (@Sendable (SMBTransferProgress) -> Void)? = nil
     ) async throws {
         try ensureOpen()
-        // Kept for the whole upload: a reconnect must not move its later requests to the new connection (issue 132).
-        let (session, treeId) = (self.liveSession, self.treeId)
         guard !(resume && atomicReplace) else {
             throw SMBCodecError.invalidValue("resume and atomicReplace cannot be combined")
         }
         let handle = try FileHandle(forReadingFrom: fileURL)
         defer { smbCloseIgnoringFailure(handle) }
-        let sourceSnapshot = try SMBLocalFileSnapshot(handle: handle)
-        let totalBytes = sourceSnapshot.size
-        let remoteSize: UInt64
-        let target: SMBUploadTarget
-        if resume {
-            let opened = try await Self.openForUploadResume(session: session, treeId: treeId, path: path)
-            remoteSize = opened.remoteSize
-            target = .resuming(fileId: opened.fileId, path: path)
-            guard remoteSize <= totalBytes else {
-                await session.bestEffortClose(treeId: treeId, fileId: target.fileId)
-                throw SMBCodecError.invalidValue("remote file is larger than local source")
-            }
-        } else {
-            remoteSize = 0
-            target = try await session.openUploadTarget(treeId: treeId, path: path, overwrite: overwrite, atomicReplace: atomicReplace)
-        }
-        let fileId = target.fileId
-        var progress: SMBTransferProgressEmitter?
-        do {
-            if remoteSize > 0 {
-                let comparer = try SMBUploadResumePrefixComparer(handle: handle)
-                let readProgress = SMBReadStreamProgress()
-                try await SMBClient.streamRead(
-                    session: session,
-                    treeId: treeId,
-                    fileId: fileId,
-                    offset: 0,
-                    length: remoteSize,
-                    progress: readProgress,
-                    allowsShortRead: true,
-                    onChunk: .library { remote in
-                        try await comparer.compare(remote)
-                    }
-                )
-                guard readProgress.received == remoteSize else {
-                    throw SMBUploadResumePrefixComparer.mismatch
-                }
-                let verifiedSize = try await session.queryInfo(treeId: treeId, fileId: fileId).size
-                guard verifiedSize == remoteSize else {
-                    throw SMBCodecError.invalidValue("remote file changed during upload resume validation")
-                }
-            }
-            try handle.seek(toOffset: remoteSize)
-            // Made after the resume's prefix check, so the rate counts from the first WRITE as a read's counts from its
-            // first READ (issue 308).
-            let transferProgress = SMBTransferProgressEmitter(totalBytes: totalBytes - remoteSize, onProgress: onProgress)
-            progress = transferProgress
-            let source = SMBLocalUploadSource(
-                handle: handle,
-                totalBytes: totalBytes,
-                initialOffset: remoteSize,
-                progress: transferProgress
-            )
-            try await session.write(
-                treeId: treeId,
-                fileId: fileId,
-                offset: remoteSize
-            ) { maxLength in
-                try await source.nextChunk(maximumLength: maxLength)
-            }
-            await transferProgress.finish()
-            guard source.bytesTransferred == totalBytes else {
-                throw SMBCodecError.invalidValue("local source file ended before its initial size")
-            }
-            guard try SMBLocalFileSnapshot(handle: handle) == sourceSnapshot else {
-                throw SMBCodecError.invalidValue("local source file changed during upload")
-            }
-            try await session.flush(treeId: treeId, fileId: fileId)
-            guard try SMBLocalFileSnapshot(handle: handle) == sourceSnapshot else {
-                throw SMBCodecError.invalidValue("local source file changed during upload")
-            }
-            try await session.commitUploadTarget(treeId: treeId, target)
-        } catch {
-            // A callback still queued would reach the caller after the error (issue 174); the download waits the same way.
-            await progress?.finish()
-            await abandonUpload(target, openedOn: session, treeId: treeId)
-            throw error
-        }
-    }
-
-    /// The handle belongs to the connection the upload opened it on, so its CLOSE goes there. After a reconnect that
-    /// connection is closed, and the temporary file of an atomic upload (deleted by path, and named uniquely) is deleted on
-    /// the current connection instead, as it was before the upload kept its connection (issue 132).
-    private func abandonUpload(_ target: SMBUploadTarget, openedOn session: SMBSession, treeId: UInt32) async {
-        let (current, currentTreeId) = (self.liveSession, self.treeId)
-        guard current !== session, target.temporaryPath != nil, !isClosed else {
-            await session.abandonUploadTarget(treeId: treeId, target)
-            return
-        }
-        await session.abandonUploadTarget(treeId: treeId, target, deletingTemporary: false)
-        await current.deleteAbandonedUploadTemporary(treeId: currentTreeId, target)
-    }
-
-    /// Opens the resume target and reads how much of it is already there, from the CREATE response (issue 202).
-    /// A missing file is created with FILE_CREATE: if another client creates it between the two CREATEs, the upload
-    /// fails with a name collision instead of truncating that file.
-    private static func openForUploadResume(
-        session: SMBSession,
-        treeId: UInt32,
-        path: String
-    ) async throws -> (fileId: [UInt8], remoteSize: UInt64) {
-        do {
-            // The resume target leaves open for the upload that follows.
-            // swiftlint:disable:next no_unscoped_smb_create
-            let opened = try await session.openHandle(treeId: treeId, request: .uploadResume(path: path))
-            return (opened.fileId, opened.stat.size)
-        } catch SMBError.notFound {
-            // The resume target leaves open for the upload that follows.
-            // swiftlint:disable:next no_unscoped_smb_create
-            return (try await session.create(treeId: treeId, request: .upload(path: path, overwrite: false)), 0)
-        }
+        let file = try SMBLocalFileUpload(handle: handle, onProgress: onProgress)
+        let opening: SMBUploadTargetOpening = resume
+            ? .resuming(sourceSize: file.size)
+            : .whole(overwrite: overwrite, atomicReplace: atomicReplace)
+        try await performUpload(to: path, opening) { try await file.write(to: $0) }
     }
 
     /// - Throws: ``SMBCodecError/invalidValue(_:)`` when `overwrite` is true and `toPath` names `fromPath` (compared ignoring case and Unicode normalization),

@@ -144,7 +144,7 @@ final class SMBUploadResumePrefixComparer: @unchecked Sendable {
 }
 
 // The handle's position must equal `initialOffset` before the first `nextChunk`, and this type does not enforce it: the one
-// caller (`SMBClientSession`'s upload) seeks first. When a second caller is added, seek in the first `nextChunk` or make
+// caller (`SMBLocalFileUpload`) seeks first. When a second caller is added, seek in the first `nextChunk` or make
 // `handle` private. Seeking in init does not work: the resume comparison reads the same handle from offset 0 after init,
 // and the caller then seeks to the remote size (issue 155).
 /// Serialized file-backed WRITE source. The transfer owner invokes `nextChunk` one at a time.
@@ -619,6 +619,18 @@ final class SMBTransferProgressEmitter: @unchecked Sendable {
         drainScheduled = true
         lock.unlock()
         queue.async { self.drain() }
+    }
+
+    /// Runs `transfer`, and returns or throws only after the callbacks it queued: one still queued would reach the caller
+    /// after the error (issue 174).
+    func finish(isolation: isolated (any Actor)? = #isolation, after transfer: () async throws -> Void) async throws {
+        do {
+            try await transfer()
+        } catch {
+            await finish()
+            throw error
+        }
+        await finish()
     }
 
     func finish() async {

@@ -252,9 +252,13 @@ extension SMBSession {
         try await withOpenedHandle(on: self, treeId: treeId, request: .read(path: fromPath, directory: false)) { source in
             let sourceFileId = source.fileId
             let stat = source.stat
-            let destination = try await openUploadTarget(treeId: treeId, path: toPath, overwrite: overwrite, atomicReplace: atomicReplace)
-            let destinationFileId = destination.fileId
-            do {
+            try await withUploadTarget(
+                on: self,
+                treeId: treeId,
+                path: toPath,
+                .whole(overwrite: overwrite, atomicReplace: atomicReplace)
+            ) { destination in
+                let destinationFileId = destination.fileId
                 if stat.size > 0 {
                     do {
                         try await copyFileServerSide(treeId: treeId, sourceFileId: sourceFileId, destinationFileId: destinationFileId, size: stat.size)
@@ -271,10 +275,6 @@ extension SMBSession {
                     }
                 }
                 try await flush(treeId: treeId, fileId: destinationFileId)
-                try await commitUploadTarget(treeId: treeId, destination)
-            } catch {
-                await abandonUploadTarget(treeId: treeId, destination)
-                throw error
             }
         }
     }

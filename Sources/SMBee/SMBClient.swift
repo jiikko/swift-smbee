@@ -1216,7 +1216,7 @@ actor SMBSession {
         } else {
             acknowledgementProgress = .transferEmitter(progress)
         }
-        do {
+        try await progress.finish(after: {
             try await smbWriteTransfer(
                 session: self,
                 treeId: treeId,
@@ -1230,12 +1230,7 @@ actor SMBSession {
                 ),
                 onAcknowledged: acknowledgementProgress
             )
-        } catch {
-            // A callback still queued would reach the caller after the error (issue 174).
-            await progress.finish()
-            throw error
-        }
-        await progress.finish()
+        })
     }
 
     func write(

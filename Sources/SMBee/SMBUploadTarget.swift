@@ -1,20 +1,56 @@
 import Foundation
 
-/// The open destination of an upload or a copy, and what ending the transfer does to it (issue 192).
-/// Callers write through `fileId`, then call ``SMBSession/commitUploadTarget(treeId:_:)`` after the flush, or
-/// ``SMBSession/abandonUploadTarget(treeId:_:deletingTemporary:)`` on any failure, including a failed commit. Each closes the handle once.
-struct SMBUploadTarget: Sendable {
-    let fileId: [UInt8]
-    let path: String
-    /// Set by `atomicReplace`: the data is written here and renamed over `path` only once it is complete.
-    let temporaryPath: String?
-    let replaceIfExists: Bool
-    /// The CREATE made a new file at `path`, so a failure deletes it again instead of leaving a partly written file.
-    let createdDestination: Bool
+/// How ``withUploadTarget(on:treeId:path:_:reconnected:isolation:_:)`` opens the destination.
+enum SMBUploadTargetOpening {
+    case whole(overwrite: Bool, atomicReplace: Bool)
+    /// Continues the file at the path, or creates it when there is none. One larger than `sourceSize` is refused.
+    case resuming(sourceSize: UInt64)
+}
 
-    /// The single-file resume keeps what a failure wrote: the next resume continues from it after comparing every byte.
-    static func resuming(fileId: [UInt8], path: String) -> SMBUploadTarget {
-        SMBUploadTarget(fileId: fileId, path: path, temporaryPath: nil, replaceIfExists: false, createdDestination: false)
+/// The open destination of an upload or a copy. It carries the connection that opened it, because the FileId may name another
+/// open on the one that follows a reconnect (issue 132).
+struct SMBUploadTarget: Sendable {
+    let session: SMBSession
+    let treeId: UInt32
+    let fileId: [UInt8]
+    /// What a resume found at the destination, and so where it goes on. 0 for the other uploads, also over an existing file.
+    let resumedSize: UInt64
+    fileprivate let path: String
+    /// Set by `atomicReplace`: the data is written here and renamed over `path` only once it is complete.
+    fileprivate let temporaryPath: String?
+    fileprivate let replaceIfExists: Bool
+    /// The CREATE made a new file at `path`, so a failure deletes it again instead of leaving a partly written file.
+    fileprivate let createdDestination: Bool
+}
+
+/// Opens the destination at `path`, runs `body` with it in the caller's isolation, and ends it: commits it when `body`
+/// returned, and abandons it when `body` or the commit threw (issue 192). `body` flushes what it wrote, so that it can check
+/// its source once more between the flush and the commit.
+///
+/// - Parameter reconnected: The connection that has replaced `session` for the caller, asked for only after a failure. The
+///   CLOSE goes to `session` even so, but that connection is closed by then, and the temporary file of an atomic upload is
+///   deleted on the new one.
+func withUploadTarget(
+    on session: SMBSession,
+    treeId: UInt32,
+    path: String,
+    _ opening: SMBUploadTargetOpening,
+    reconnected: () -> (session: SMBSession, treeId: UInt32)? = { nil },
+    isolation: isolated (any Actor)? = #isolation,
+    _ body: (SMBUploadTarget) async throws -> Void
+) async throws {
+    let target = try await session.openUploadTarget(treeId: treeId, path: path, opening)
+    do {
+        try await body(target)
+        try await session.commitUploadTarget(target)
+    } catch {
+        if target.temporaryPath != nil, let current = reconnected() {
+            await session.abandonUploadTarget(target, deletingTemporary: false)
+            await current.session.deleteAbandonedUploadTemporary(treeId: current.treeId, target)
+        } else {
+            await session.abandonUploadTarget(target)
+        }
+        throw error
     }
 }
 
@@ -34,7 +70,7 @@ final class SMBSuppliedByteCount: @unchecked Sendable {
 extension SMBSession {
     /// The temporary name does not include the destination's name: a long name would reach the server's length limit
     /// sooner, a `:` would name an alternate data stream, and a leading `_` would read as an AppleDouble `._` file.
-    static func uploadTemporaryPath(beside path: String) throws -> String {
+    private static func uploadTemporaryPath(beside path: String) throws -> String {
         let normalized = try SMBPath.normalize(path)
         guard !normalized.isEmpty else {
             throw SMBCodecError.invalidValue("upload destination must not be the share root")
@@ -45,47 +81,89 @@ extension SMBSession {
         return components.joined(separator: "\\")
     }
 
-    func openUploadTarget(treeId: UInt32, path: String, overwrite: Bool, atomicReplace: Bool) async throws -> SMBUploadTarget {
-        if atomicReplace {
+    fileprivate func openUploadTarget(treeId: UInt32, path: String, _ opening: SMBUploadTargetOpening) async throws -> SMBUploadTarget {
+        switch opening {
+        case .whole(let overwrite, atomicReplace: true):
             let temporaryPath = try Self.uploadTemporaryPath(beside: path)
-            // The upload target leaves open: the caller commits or abandons it.
+            // The upload target leaves open: withUploadTarget commits or abandons it.
             // swiftlint:disable:next no_unscoped_smb_create
             let fileId = try await create(treeId: treeId, request: .uploadTemporary(path: temporaryPath))
             return SMBUploadTarget(
+                session: self,
+                treeId: treeId,
                 fileId: fileId,
+                resumedSize: 0,
                 path: path,
                 temporaryPath: temporaryPath,
                 replaceIfExists: overwrite,
                 createdDestination: false
             )
+        case .whole(let overwrite, atomicReplace: false):
+            // The upload target leaves open: withUploadTarget commits or abandons it.
+            // swiftlint:disable:next no_unscoped_smb_create
+            let opened = try await createOpenedFile(treeId: treeId, request: .upload(path: path, overwrite: overwrite))
+            return SMBUploadTarget(
+                session: self,
+                treeId: treeId,
+                fileId: opened.fileId,
+                resumedSize: 0,
+                path: path,
+                temporaryPath: nil,
+                replaceIfExists: overwrite,
+                createdDestination: opened.createAction == SMB2Create.createActionCreated
+            )
+        case .resuming(let sourceSize):
+            let opened = try await openForUploadResume(treeId: treeId, path: path)
+            guard opened.size <= sourceSize else {
+                await bestEffortClose(treeId: treeId, fileId: opened.fileId)
+                throw SMBCodecError.invalidValue("remote file is larger than local source")
+            }
+            return SMBUploadTarget(
+                session: self,
+                treeId: treeId,
+                fileId: opened.fileId,
+                resumedSize: opened.size,
+                path: path,
+                temporaryPath: nil,
+                replaceIfExists: false,
+                // False also for a file this resume made: a failure keeps what it wrote, and the next resume continues from
+                // it after comparing every byte.
+                createdDestination: false
+            )
         }
-        // The upload target leaves open: the caller commits or abandons it.
-        // swiftlint:disable:next no_unscoped_smb_create
-        let opened = try await createOpenedFile(treeId: treeId, request: .upload(path: path, overwrite: overwrite))
-        return SMBUploadTarget(
-            fileId: opened.fileId,
-            path: path,
-            temporaryPath: nil,
-            replaceIfExists: overwrite,
-            createdDestination: opened.createAction == SMB2Create.createActionCreated
-        )
+    }
+
+    /// Opens the resume target and reads how much of it is already there, from the CREATE response (issue 202).
+    /// A missing file is created with FILE_CREATE: if another client creates it between the two CREATEs, the upload
+    /// fails with a name collision instead of truncating that file.
+    private func openForUploadResume(treeId: UInt32, path: String) async throws -> (fileId: [UInt8], size: UInt64) {
+        do {
+            // The upload target leaves open: withUploadTarget commits or abandons it.
+            // swiftlint:disable:next no_unscoped_smb_create
+            let opened = try await openHandle(treeId: treeId, request: .uploadResume(path: path))
+            return (opened.fileId, opened.stat.size)
+        } catch SMBError.notFound {
+            // The upload target leaves open: withUploadTarget commits or abandons it.
+            // swiftlint:disable:next no_unscoped_smb_create
+            return (try await create(treeId: treeId, request: .upload(path: path, overwrite: false)), 0)
+        }
     }
 
     /// Renames the temporary file over the destination through the handle that wrote it (opening it again by path would let
     /// another client swap the file in between). A rename error throws with the handle still open, for the caller to abandon.
     /// Nothing throws once the rename succeeded, so a failure after it never deletes the destination it just installed.
-    func commitUploadTarget(treeId: UInt32, _ target: SMBUploadTarget) async throws {
+    fileprivate func commitUploadTarget(_ target: SMBUploadTarget) async throws {
         if target.temporaryPath != nil {
-            try await rename(treeId: treeId, fileId: target.fileId, newPath: target.path, replaceIfExists: target.replaceIfExists)
+            try await rename(treeId: target.treeId, fileId: target.fileId, newPath: target.path, replaceIfExists: target.replaceIfExists)
         }
-        await bestEffortClose(treeId: treeId, fileId: target.fileId)
+        await bestEffortClose(treeId: target.treeId, fileId: target.fileId)
     }
 
     /// - Parameter deletingTemporary: false when the temporary file is deleted on another connection
     ///   (``deleteAbandonedUploadTemporary(treeId:_:)``), so this one only closes the handle.
-    func abandonUploadTarget(treeId: UInt32, _ target: SMBUploadTarget, deletingTemporary: Bool = true) async {
+    fileprivate func abandonUploadTarget(_ target: SMBUploadTarget, deletingTemporary: Bool = true) async {
         let deadlineError = await runDetachedCleanup { session in
-            await session.cleanUpAbandonedUploadTarget(treeId: treeId, target, deletingTemporary: deletingTemporary)
+            await session.cleanUpAbandonedUploadTarget(target, deletingTemporary: deletingTemporary)
         }
         if let deadlineError {
             // Only a created destination or a temporary file can be left behind; for the others only the CLOSE is late.
@@ -96,7 +174,7 @@ extension SMBSession {
 
     /// Deletes the temporary file of an upload whose handle was opened on an earlier connection of the same client session.
     /// The name is unique to that upload (`.smbee-<UUID>.tmp`), so deleting it by path cannot reach another open.
-    func deleteAbandonedUploadTemporary(treeId: UInt32, _ target: SMBUploadTarget) async {
+    fileprivate func deleteAbandonedUploadTemporary(treeId: UInt32, _ target: SMBUploadTarget) async {
         guard target.temporaryPath != nil else { return }
         let deadlineError = await runDetachedCleanup { session in
             await session.deleteAbandonedTemporary(treeId: treeId, target)
@@ -106,14 +184,14 @@ extension SMBSession {
         }
     }
 
-    private func cleanUpAbandonedUploadTarget(treeId: UInt32, _ target: SMBUploadTarget, deletingTemporary: Bool) async {
+    private func cleanUpAbandonedUploadTarget(_ target: SMBUploadTarget, deletingTemporary: Bool) async {
         if target.createdDestination {
-            await deleteCreatedDestinationIfUnchanged(treeId: treeId, target)
+            await deleteCreatedDestinationIfUnchanged(target)
             return
         }
-        await bestEffortClose(treeId: treeId, fileId: target.fileId)
+        await bestEffortClose(treeId: target.treeId, fileId: target.fileId)
         if deletingTemporary {
-            await deleteAbandonedTemporary(treeId: treeId, target)
+            await deleteAbandonedTemporary(treeId: target.treeId, target)
         }
     }
 
@@ -140,7 +218,8 @@ extension SMBSession {
     /// and wrote into it. Detecting that would need the upload's open to deny write sharing, which would stop every other
     /// client from writing the file during any upload; two clients writing one new path mix its contents either way.
     /// Revisit with an E2E that shows one client's late failure deleting the other's completed upload of the same new path.
-    private func deleteCreatedDestinationIfUnchanged(treeId: UInt32, _ target: SMBUploadTarget) async {
+    private func deleteCreatedDestinationIfUnchanged(_ target: SMBUploadTarget) async {
+        let treeId = target.treeId
         let created: UInt64
         do {
             created = try await queryInternalIndexNumber(treeId: treeId, fileId: target.fileId)

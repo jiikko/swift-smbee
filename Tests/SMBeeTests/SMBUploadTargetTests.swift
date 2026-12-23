@@ -649,6 +649,95 @@ final class SMBUploadTargetTests: SMBeeTestCase, SMBeeTestHelpers {
         try assertAtomicUpload(transport, renamesOver: "dir\\file.bin")
     }
 
+    // MARK: - The types on their own
+
+    private struct BodyFailure: Error {}
+
+    func testAnErrorOfTheBodyAbandonsTheTargetAndIsThrown() async throws {
+        let transport = InMemoryTransport(inbound: try framed([
+            try smb2CreateResponse(fileId: destinationId, messageId: 0, treeId: treeId, createAction: 2),
+            try ok(SMB2Commands.close, 1),
+            try smb2CreateResponse(fileId: reopenedId, messageId: 2, treeId: treeId),
+            try ok(SMB2Commands.close, 3)
+        ]))
+
+        do {
+            try await withUploadTarget(
+                on: makeSession(transport),
+                treeId: treeId,
+                path: "file.bin",
+                .whole(overwrite: true, atomicReplace: true)
+            ) { _ in throw BodyFailure() }
+            XCTFail("the body's error must be thrown")
+        } catch is BodyFailure {
+        }
+
+        XCTAssertEqual(requestCommands(try unframed(transport.outbound)), [
+            SMB2Commands.create, SMB2Commands.close, SMB2Commands.create, SMB2Commands.close
+        ])
+        XCTAssertEqual(cleanupLog, [])
+    }
+
+    func testTheTemporaryFileIsDeletedOnTheConnectionThatReplacedTheFirst() async throws {
+        let newTreeId: UInt32 = 0x5566
+        let first = InMemoryTransport(inbound: try framed([
+            try smb2CreateResponse(fileId: destinationId, messageId: 0, treeId: treeId, createAction: 2),
+            try ok(SMB2Commands.close, 1)
+        ]))
+        let second = InMemoryTransport(inbound: try framed([
+            try smb2CreateResponse(fileId: reopenedId, messageId: 0, treeId: newTreeId),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 1, treeId: newTreeId)
+        ]))
+        let current = makeSession(second)
+
+        do {
+            try await withUploadTarget(
+                on: makeSession(first),
+                treeId: treeId,
+                path: "file.bin",
+                .whole(overwrite: true, atomicReplace: true),
+                reconnected: { (current, newTreeId) },
+                { _ in throw BodyFailure() }
+            )
+            XCTFail("the body's error must be thrown")
+        } catch is BodyFailure {
+        }
+
+        let onTheFirst = try unframed(first.outbound)
+        let onTheSecond = try unframed(second.outbound)
+        XCTAssertEqual(requestCommands(onTheFirst), [SMB2Commands.create, SMB2Commands.close])
+        XCTAssertEqual(requestCommands(onTheSecond), [SMB2Commands.create, SMB2Commands.close])
+        XCTAssertEqual(onTheSecond.map { try? SMB2Header.decode($0).treeId }, [newTreeId, newTreeId])
+        XCTAssertEqual(try createRequestName(XCTUnwrap(onTheSecond.first)), try createRequestName(XCTUnwrap(onTheFirst.first)))
+        XCTAssertEqual(cleanupLog, [])
+    }
+
+    func testALocalFileIsSentFromItsStartWhereverItsHandleStands() async throws {
+        let transport = InMemoryTransport(inbound: try framed([
+            try smb2CreateResponse(fileId: destinationId, messageId: 0, treeId: treeId, createAction: 2),
+            try smb2WriteResponse(count: 5, messageId: 1, treeId: treeId),
+            try ok(SMB2Commands.flush, 2),
+            try ok(SMB2Commands.close, 3)
+        ]))
+        let fileURL = try writeTemporaryFile(bytes: Array("hello".utf8))
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+        _ = try handle.readToEnd()
+        let file = try SMBLocalFileUpload(handle: handle, onProgress: nil)
+
+        try await withUploadTarget(
+            on: makeSession(transport),
+            treeId: treeId,
+            path: "file.bin",
+            .whole(overwrite: true, atomicReplace: false)
+        ) { try await file.write(to: $0) }
+
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(requestCommands(requests), [SMB2Commands.create, SMB2Commands.write, SMB2Commands.flush, SMB2Commands.close])
+        XCTAssertEqual(try writePayload(from: XCTUnwrap(requests.dropFirst().first)), Array("hello".utf8))
+    }
+
     // MARK: - Helpers
 
     private func ok(_ command: UInt16, _ messageId: UInt64) throws -> [UInt8] {

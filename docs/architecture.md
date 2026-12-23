@@ -115,7 +115,7 @@ protocol SMBTransport            // TCP 445 上の双方向バイトストリー
 | auth | NTLMv2 / SPNEGO | `NTLM`・`MD4` |
 | crypto | preauth / KDF / signing / encryption。GMAC/GCM（AES-128 / AES-256）はswift-cryptoで扱う。CMACはCommonCrypto（Apple）/ CryptoExtras（Linux）、CCM（AES-128 / AES-256）はCommonCrypto（Apple）/ CryptoExtras（Linux）で扱い、どちらも無いときは pure Swift の `AESBlockCipher` に落ちる | `SMBCrypto`・`SMBSessionCrypto`・`AESCCM*`・`AESCMAC` |
 | session | `SMBSession`（actor）: 接続シーケンス・直列化・credit・後片付け・cancellation | `SMBClient`（`actor SMBSession`）・`SMBSession+Operations`・`SMBSessionHandshake`・`SMBNegotiatedSession`・`SMBSessionExecutor`・`SMBTransfer*`・`SMBOperationLease`・`SMBResourceRetirementLedger` ほか |
-| API | 公開 API（list/stat/read/write/mkdir/rename/delete）。型は path/offset/length/attrs。再接続は `SMBClientSession` が新しい `SMBSession` を作って行う（watch が再接続するか・待つ時間は `SMBWatchReconnectPolicy`） | `SMBClientAPI`（one-shot の `SMBClient`）・`SMBClientSession`・`SMBClientTreeSession`・`SMBWatchReconnectPolicy`・`SMBFilesystemModels`・`SMBError`・ディレクトリごとの download と upload は `SMBDirectoryTransfer`・ローカルのファイルへの確定は `SMBLocalDownloadInstallation` ほか |
+| API | 公開 API（list/stat/read/write/mkdir/rename/delete）。型は path/offset/length/attrs。再接続は `SMBClientSession` が新しい `SMBSession` を作って行う（watch が再接続するか・待つ時間は `SMBWatchReconnectPolicy`） | `SMBClientAPI`（one-shot の `SMBClient`）・`SMBClientSession`・`SMBClientTreeSession`・`SMBWatchReconnectPolicy`・`SMBFilesystemModels`・`SMBError`・ディレクトリごとの download と upload は `SMBDirectoryTransfer`・upload の宛先を開いてから確定か片付けまでは `SMBUploadTarget`・ローカルのファイル 1 つの送信は `SMBLocalFileUpload`・ローカルのファイルへの確定は `SMBLocalDownloadInstallation` ほか |
 | `smbcli` | CLI（probe/ls/stat/cat/put/...） | `Sources/smbcli` |
 
 GUI / `ObjectStorageProtocol` 適合などの consumer 側は **本 repo に置かない**（consumer 側で

@@ -219,7 +219,7 @@ final class SMBWireRequest {
 
     /// Leaves what a task may still be doing for the request to `settleAfterTerminalJoin`.
     func endWithSession(_ failure: Error?) {
-        if caller == .pending { caller = failure is CancellationError ? .cancelled : .transportError }
+        if caller == .pending { caller = failure.map(SMBRequestCallerState.init(failure:)) ?? .transportError }
         if case .notStarted = send { send = .neverSubmitted }
         wire = .sessionTerminal
         credit = .discardedOnTerminal

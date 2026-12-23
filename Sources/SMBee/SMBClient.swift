@@ -2925,11 +2925,12 @@ actor SMBSession {
             applyCreditRequest(to: &preparedPacket)
             guard isGenerationActive(generation) else {
                 await refundCredit(charge: reservedCharge)
+                let failure = wireFailure ?? SMBTransportError.connectionClosed
                 if transferTicket == nil {
-                    record.endUnsent(caller: .transportError)
+                    record.endUnsent(caller: SMBRequestCallerState(failure: failure))
                     record.credit = .refunded
                 }
-                throw wireFailure ?? SMBTransportError.connectionClosed
+                throw failure
             }
             do {
                 try validateTreeAdmission(
@@ -3017,15 +3018,7 @@ actor SMBSession {
                     && reservedCharge > 0
                     && activeRecord?.credit != .refunded
                 if transferTicket == nil {
-                    if record.caller == .pending {
-                        if propagatedError is CancellationError {
-                            record.caller = cleanupRetiredForDeadline ? .timedOut : .cancelled
-                        } else if propagatedError is SMBCodecError || propagatedError is SMBError {
-                            record.caller = .localRefusal
-                        } else {
-                            record.caller = .transportError
-                        }
-                    }
+                    if record.caller == .pending { record.caller = SMBRequestCallerState(failureBeforeCommit: propagatedError) }
                     if case .notStarted = record.send { record.send = .neverSubmitted }
                     if reservedCharge == 0 {
                         if wireFailure != nil {
@@ -3487,15 +3480,7 @@ actor SMBSession {
                     break
                 }
                 let transferAdmissionRefusal = error as? SMBTransferAdmissionRefusal
-                let callerError = transferAdmissionRefusal?.callerError ?? error
-                let precommitCaller: SMBRequestCallerState
-                if callerError is CancellationError {
-                    precommitCaller = .cancelled
-                } else if callerError is SMBCodecError || transferAdmissionRefusal != nil {
-                    precommitCaller = .localRefusal
-                } else {
-                    precommitCaller = .transportError
-                }
+                let precommitCaller = SMBRequestCallerState(failureBeforeCommit: transferAdmissionRefusal?.callerError ?? error)
                 if let transferTicket {
                     _ = transitionTransferRequest(
                         transferTicket.transferIdentifier,
@@ -5795,14 +5780,7 @@ actor SMBSession {
     private func failPendingResponse(messageId: UInt64, error: Error) {
         guard let record = wireRequests[awaitingResponse: messageId] else { return }
         let isCancellation = error is CancellationError
-        let callerState: SMBRequestCallerState
-        if isCancellation {
-            callerState = .cancelled
-        } else if let transportError = error as? SMBTransportError, transportError == .timedOut {
-            callerState = .timedOut
-        } else {
-            callerState = .transportError
-        }
+        let callerState = SMBRequestCallerState(failure: error)
         if let ticket = record.transferOwner?.ticket {
             _ = transitionTransferRequest(
                 ticket.transferIdentifier,
@@ -8635,17 +8613,9 @@ extension SMBSession {
     }
 
     private func failTransferRequest(_ ticket: SMBTransferTicket, error: Error) {
-        let callerState: SMBRequestCallerState
-        if error is CancellationError {
-            callerState = .cancelled
-        } else if let transportError = error as? SMBTransportError, transportError == .timedOut {
-            callerState = .timedOut
-        } else {
-            callerState = .transportError
-        }
         _ = transitionTransferRequest(
             ticket.transferIdentifier,
-            .callerTerminal(ticket, state: callerState, wire: nil)
+            .callerTerminal(ticket, state: SMBRequestCallerState(failure: error), wire: nil)
         )
         guard let transfer = liveTransfer(ticket.transferIdentifier),
               ticket.epoch == transfer.window.epoch else { return }

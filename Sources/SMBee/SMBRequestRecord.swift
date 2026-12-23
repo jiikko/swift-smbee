@@ -40,6 +40,20 @@ enum SMBRequestCallerState: Equatable, Sendable {
     case cancelled
     case timedOut
     case transportError
+
+    /// What a request records of the error that ended it.
+    init(failure: Error) {
+        switch failure {
+        case is CancellationError: self = .cancelled
+        case SMBTransportError.timedOut: self = .timedOut
+        default: self = .transportError
+        }
+    }
+
+    /// For a request that has no MessageId yet. Nothing was sent, so an error of the encoding or of the protocol is a refusal.
+    init(failureBeforeCommit failure: Error) {
+        self = failure is SMBCodecError || failure is SMBError ? .localRefusal : Self(failure: failure)
+    }
 }
 
 enum SMBRequestSendState: Equatable, Sendable {

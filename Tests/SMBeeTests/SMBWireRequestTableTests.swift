@@ -132,6 +132,26 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
         XCTAssertFalse(request.ownsSendWork)
     }
 
+    func testARequestRecordsTheErrorThatItsCallerGets() {
+        let sameEverywhere: [(Error, SMBRequestCallerState)] = [
+            (CancellationError(), .cancelled),
+            (SMBTransportError.timedOut, .timedOut),
+            (SMBTransportError.connectionClosed, .transportError)
+        ]
+        for (error, state) in sameEverywhere {
+            XCTAssertEqual(SMBRequestCallerState(failure: error), state)
+            XCTAssertEqual(SMBRequestCallerState(failureBeforeCommit: error), state)
+            let request = makeRequest(1)
+            request.endWithSession(error)
+            XCTAssertEqual(request.caller, state)
+        }
+        let refusals: [Error] = [SMBCodecError.truncated, SMBError.treeUnavailable(treeId: 1, operation: "READ")]
+        for error in refusals {
+            XCTAssertEqual(SMBRequestCallerState(failureBeforeCommit: error), .localRefusal)
+            XCTAssertEqual(SMBRequestCallerState(failure: error), .transportError, "the request was sent, or its session ended")
+        }
+    }
+
     func testTheEndOfTheSessionKeepsTheAnswerOfACallerAndTheSendThatIsStillGoingOn() {
         let waiting = makeRequest(1)
         waiting.queuedRequestOwned = true

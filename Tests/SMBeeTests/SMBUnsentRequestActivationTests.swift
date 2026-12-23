@@ -2276,7 +2276,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             ("private func runSenderLoop(", "private func sendQueuedControl("),
             ("private func sendQueuedControl(", "private func cancelPostAuthRequest("),
             ("private func sendCancelWithoutGate(", "private func handleCancelSendFailure("),
-            ("private func sendUnsigned(", "private func requireEncryptionKeyIfDemanded("),
+            ("private func sendUnsigned(", "private func sendSigned("),
             ("private func sendSigned(", "private func sendValidateNegotiateSigned("),
             ("private func sendValidateNegotiateSigned(", "private func recordCleanupFullSendCompletion("),
             ("private func sendPlaintext(", "private func sendEncrypted("),

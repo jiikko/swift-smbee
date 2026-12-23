@@ -1,5 +1,5 @@
-/// What one connection settled with its server, and the rules that follow from it (issue 0326). `SMBSession.connect` makes it
-/// once, after its last check, so a session holds all of it or none.
+/// What one connection settled with its server, and the rules that follow from it (issue 0326). `SMBSessionHandshake` returns
+/// it only after its last check, so a session holds all of it or none.
 struct SMBNegotiatedSession {
     let offer: SMBNegotiateRequestSnapshot
     let answer: SMBProbeResult

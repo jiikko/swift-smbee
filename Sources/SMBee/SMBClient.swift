@@ -259,26 +259,6 @@ private enum SMBPostAuthSendKind {
     case validateNegotiate(encrypt: Bool)
 }
 
-/// How SESSION_SETUP ended, decided once in `SMBSession.connect`.
-enum SMBSessionSetupOutcome: Equatable {
-    /// The caller asked for anonymous; no key.
-    case anonymous
-    /// Credentials were sent but the server answered IS_GUEST or IS_NULL (refused, issue 164).
-    case mappedToGuestOrNull
-    /// The session derives signing and, when offered, encryption keys.
-    case keyed
-
-    init(credentialIsAnonymous: Bool, sessionFlags: UInt16) {
-        if credentialIsAnonymous {
-            self = .anonymous
-        } else if (sessionFlags & (SMB2SessionSetup.sessionFlagIsGuest | SMB2SessionSetup.sessionFlagIsNull)) != 0 {
-            self = .mappedToGuestOrNull
-        } else {
-            self = .keyed
-        }
-    }
-}
-
 /// What completes a post-auth request. A transfer's record already holds its response policy
 /// (`transitionTransferRequest(.beginPreparing)`), so only a request carries one here.
 private enum SMBPostAuthEnqueueTarget {
@@ -639,13 +619,7 @@ actor SMBSession {
         guard let credential = authenticationCredential else {
             throw SMBCodecError.invalidValue("SMB session authentication credential is unavailable")
         }
-        // Issue 201 §3: `isAnonymous` is a public var, so a credential can carry a name or a secret and still log on
-        // anonymously (NTLM sends neither), which also skips issue 164's guest refusal. Refuse it before any traffic.
-        // A credential representation that cannot hold both is issue 063's work.
-        if credential.isAnonymous,
-           !credential.username.isEmpty || !credential.password.isEmpty || credential.ntHash != nil || !credential.domain.isEmpty {
-            throw SMBCodecError.invalidValue("an anonymous credential cannot carry a username, password, NT hash, or domain")
-        }
+        let handshake = try SMBSessionHandshake(host: host, credential: credential, policy: securityPolicy)
         connectAttempted = true
         connectInFlight = true
         defer { finishConnectAttempt() }
@@ -672,147 +646,28 @@ actor SMBSession {
             transport.close()
             throw SMBTransportError.connectionClosed
         }
-        let requestSnapshot = try SMBNegotiateRequestSnapshot.clientOffer(
-            clientGuid: UUID(),
-            dialects: SMBNegotiateCodec.authenticatedDialects.filter {
-                SMBDialect(wireValue: $0).map { $0 >= securityPolicy.minimumDialect } ?? false
-            }
-        )
-        let negotiate = try SMBNegotiateCodec.encodeRequest(
-            snapshot: requestSnapshot,
-            messageId: nextMessageId(),
-            salt: SMBNegotiateCodec.makePreauthSalt()
-        )
-        var preauthMessages: [[UInt8]] = []
-        debugDump("NEGOTIATE request", negotiate)
-        let negotiateResponse = try await sendPreauthRequest(
-            negotiate, responseLabel: "NEGOTIATE response",
-            preauthMessages: &preauthMessages, foldResponse: true)
-        let result: SMBProbeResult
-        do {
-            result = try SMBNegotiateCodec.decodeResponse(negotiateResponse)
-        } catch SMBError.unsupported(let status, "NEGOTIATE")
-                    where status == SMB2Status.notSupported && securityPolicy.minimumDialect > .smb300 {
-            // The server shares none of the offered dialects (MS-SMB2 3.3.5.4; Samba with `server max protocol = SMB3_02`
-            // answers an offer of 3.1.1 only this way). The offer starts at the policy's minimum, so a raised minimum is
-            // what it did not meet (issue 304). With the full 3.x offer the status stays as `unsupported`: `protocolError`
-            // would say the reply broke the protocol and drop the status.
-            throw SMBError.securityPolicyNotMet(
-                "the server supports no dialect at or above the required minimum \(securityPolicy.minimumDialect.displayName)"
-            )
-        }
-        security.signingRequired = result.signingRequired
-        guard SMBNegotiateCodec.supportsAuthenticatedConnection(dialect: result.dialect) else {
-            throw SMBError.protocolError(SMBNegotiateCodec.authenticatedUnsupportedMessage)
-        }
-        guard let negotiatedDialect = SMBDialect(wireValue: result.dialect),
-              negotiatedDialect >= securityPolicy.minimumDialect else {
-            let selected = SMBDialect(wireValue: result.dialect)?.displayName
-                ?? "dialect 0x" + String(format: "%04x", Int(result.dialect))
-            throw SMBError.securityPolicyNotMet(
-                "the server selected \(selected), below the required minimum \(securityPolicy.minimumDialect.displayName)"
-            )
-        }
-        if result.dialect == SMBNegotiateConstants.dialect311 {
-            let selection = try SMB311CryptoNegotiation.resolve(result)
-            security.signingAlgorithm = selection.signing
-            if let encryption = selection.encryption {
-                security.encryptionAlgorithm = encryption
-            }
-        }
-        await logNegotiatePerf(result)
+        let negotiate = try handshake.negotiate(messageId: nextMessageId())
+        debugDump("NEGOTIATE request", negotiate.packet)
+        let negotiateResponse = try await unsignedWireTransaction(
+            packet: negotiate.packet, responseLabel: "NEGOTIATE response")
+        let challenge = try negotiate.receive(negotiateResponse, nextMessageId: nextMessageId(), security: &security)
+        await logNegotiatePerf(challenge.answer)
 
-        let type1Message = try NTLM.makeType1(domain: credential.domain)
-        let type1 = SPNEGO.wrapNegTokenInit(type1Message)
-        let challengePacket = try SMB2SessionSetup.encodeRequest(
-            messageId: nextMessageId(),
-            sessionId: 0,
-            securityBlob: type1,
-            signed: false
-        )
-        debugLine("SESSION_SETUP#1 request length=\(challengePacket.count)")
-        let challengeResponse = try await sendPreauthRequest(
-            challengePacket, responseLabel: "SESSION_SETUP#1 response",
-            preauthMessages: &preauthMessages, foldResponse: true)
-        let challengeHeader = try SMB2Header.decode(challengeResponse)
-        if challengeHeader.status != SMB2Status.moreProcessingRequired {
-            try SMBErrorMapper.throwIfFailure(status: challengeHeader.status, operation: "SESSION_SETUP#1")
-            // Preserve the legacy mapping for unexpected successful SESSION_SETUP#1 replies.
-            throw SMBErrorMapper.map(status: challengeHeader.status, operation: "SESSION_SETUP#1")
-        }
-        sessionId = challengeHeader.sessionId
-        let challengeBlob = try SMB2SessionSetup.decodeResponse(challengeResponse)
-        let challengeMessage = try SPNEGO.unwrapNTLMToken(challengeBlob)
-        let challenge = try NTLM.parseChallenge(challengeMessage)
-        let authenticate = try NTLM.makeType3(
-            credential: credential,
-            challenge: challenge,
-            serverName: host,
-            negotiateMessage: type1Message,
-            challengeMessage: challengeMessage
-        )
-        let mechListMIC = credential.isAnonymous ? nil : NTLM.makeMechListMIC(exportedSessionKey: authenticate.exportedSessionKey)
-        let authBlob = SPNEGO.wrapNegTokenResp(authenticate.message, mechListMIC: mechListMIC)
-        let authPacket = try SMB2SessionSetup.encodeRequest(
-            messageId: nextMessageId(),
-            sessionId: sessionId,
-            securityBlob: authBlob,
-            signed: false
-        )
-        debugLine("SESSION_SETUP#2 request length=\(authPacket.count)")
-        // foldResponse: false — MS-SMB2 §3.2.5.3.1: the preauth integrity hash covers
-        // messages up to the final SESSION_SETUP *request*. Folding the terminal
-        // STATUS_SUCCESS response would derive a signing/encryption key that differs from
-        // the server's, so every signed/encrypted 3.1.1 op would fail verification.
-        let authResponse = try await sendPreauthRequest(
-            authPacket, responseLabel: "SESSION_SETUP#2 response",
-            preauthMessages: &preauthMessages, foldResponse: false)
-        let authHeader = try SMB2Header.decode(authResponse)
-        try SMBErrorMapper.throwIfFailure(status: authHeader.status, operation: "SESSION_SETUP")
-        sessionId = authHeader.sessionId
-        let sessionFlags = try SMB2SessionSetup.decodeSessionFlags(authResponse)
-        let outcome = SMBSessionSetupOutcome(credentialIsAnonymous: credential.isAnonymous, sessionFlags: sessionFlags)
+        debugLine("SESSION_SETUP#1 request length=\(challenge.packet.count)")
+        let challengeResponse = try await unsignedWireTransaction(
+            packet: challenge.packet, responseLabel: "SESSION_SETUP#1 response")
+        let authenticate = try challenge.receive(challengeResponse, nextMessageId: nextMessageId())
+
+        debugLine("SESSION_SETUP#2 request length=\(authenticate.packet.count)")
+        let authenticateResponse = try await unsignedWireTransaction(
+            packet: authenticate.packet, responseLabel: "SESSION_SETUP#2 response")
+        let authenticated = try authenticate.receive(authenticateResponse)
+        sessionId = authenticated.sessionId
         // Swift cannot guarantee zeroization of copied String/Array backing storage. Releasing the
         // session's owning reference as soon as authentication is over still bounds the plaintext credential
         // lifetime, on every outcome, instead of retaining it for the session's life.
         authenticationCredential = nil
-        if case .keyed = outcome {
-            security.installSessionKeys(
-                dialect: result.dialect,
-                sessionKey: authenticate.exportedSessionKey,
-                preauthMessages: preauthMessages,
-                serverSupportsEncryption: result.supportsEncryption
-            )
-        }
-        // After the keys, so its refusal (securityPolicyNotMet) comes before the guest / null one on every outcome.
-        try requireEncryptionKeyIfDemanded(sessionFlags)
-        switch outcome {
-        case .anonymous:
-            // ⓥ Anonymous NTLM does not provide session key material, so SMB signing/encryption keys
-            // cannot be derived here. If a server requires signing/encryption for guest access, the
-            // later signed or encrypted operation is expected to fail until guest E2E coverage defines
-            // a server-specific fallback.
-            break
-        case .mappedToGuestOrNull:
-            // issue 164: refused on every dialect. A guest/null session has no key, so every later
-            // request and response would be plaintext and unsigned. Its final response carries no
-            // signature, so 3.1.1's check (`verifyFinalSessionSetupResponse`) cannot run before this,
-            // and 3.0.x has no check, so a fake server or a MITM setting the flag would get that session.
-            // Callers that want guest access pass `.anonymous`.
-            throw SMBError.protocolError(
-                "credentials were mapped to a guest or null session (a server can map an unknown user or a wrong password to guest)"
-            )
-        case .keyed:
-            try security.prepareSigningContext()
-            try verifyFinalSessionSetupResponse(authResponse, header: authHeader, dialect: result.dialect)
-        }
-        negotiated = SMBNegotiatedSession(
-            offer: requestSnapshot,
-            answer: result,
-            sessionFlags: sessionFlags,
-            credentialIsAnonymous: credential.isAnonymous,
-            policy: securityPolicy
-        )
+        negotiated = try authenticated.establish(security: &security)
         postAuthActive = true
     }
 
@@ -3327,7 +3182,7 @@ actor SMBSession {
             responseLabel: responseLabel,
             longPoll: false,
             requestTimeoutPolicy: .eligible,
-            // NEGOTIATE and SESSION_SETUP: no key yet. connect checks the final SESSION_SETUP response itself
+            // NEGOTIATE and SESSION_SETUP: no key yet. `SMBSessionHandshake` checks the final SESSION_SETUP response
             // (`verifyFinalSessionSetupResponse`).
             responseProtectionPolicy: .sessionDefault,
             send: { [weak self] packet, messageId, preparedCreditCharge in
@@ -3341,35 +3196,6 @@ actor SMBSession {
                 )
             }
         ).bytes
-    }
-
-    /// Sends a NEGOTIATE / SESSION_SETUP request during connection setup, binding
-    /// "fold request into the preauth hash → send it → fold the response" into a single
-    /// path so the SMB 3.1.1 preauth-integrity hash always covers the exact bytes sent.
-    ///
-    /// This is a structural guard against the class of bug where a pre-send copy is
-    /// appended to `preauthMessages` while a *different* (e.g. credit-patched) byte string
-    /// goes on the wire: the derived signing/encryption keys then desync from the server's
-    /// and every signed op fails verification. Preauth requests go out via sendUnsigned,
-    /// which therefore must not mutate the packet (credit patching happens post-auth in
-    /// sendSigned). Do not append a request to `preauthMessages` separately from this call.
-    ///
-    /// `foldResponse` folds the response into the hash for all but the terminal
-    /// SESSION_SETUP#2: MS-SMB2 §3.2.5.3.1 covers messages up to the final SESSION_SETUP
-    /// *request*, so folding its STATUS_SUCCESS response would derive keys the server does
-    /// not use.
-    private func sendPreauthRequest(
-        _ packet: [UInt8],
-        responseLabel: String,
-        preauthMessages: inout [[UInt8]],
-        foldResponse: Bool
-    ) async throws -> [UInt8] {
-        preauthMessages.append(packet)
-        let response = try await unsignedWireTransaction(packet: packet, responseLabel: responseLabel)
-        if foldResponse {
-            preauthMessages.append(response)
-        }
-        return response
     }
 
     private func signedWireTransaction(
@@ -5998,7 +5824,7 @@ actor SMBSession {
     ) async throws {
         // Deliberately NOT patched here. sendUnsigned carries the NEGOTIATE / SESSION_SETUP
         // preauth messages (via unsignedWireTransaction), whose exact sent bytes must match
-        // the copies folded into the SMB 3.1.1 preauth-integrity hash (see setup path). A
+        // the copies folded into the SMB 3.1.1 preauth-integrity hash (`SMBSessionHandshake`). A
         // CreditRequest patch here would desync client/server key derivation and fail every
         // signed/encrypted op. Post-auth traffic is patched in sendSigned before it delegates
         // here for anonymous (unsigned) sessions.
@@ -6010,44 +5836,6 @@ actor SMBSession {
             creditReservation: creditReservation,
             preparedCreditCharge: preparedCreditCharge
         )
-    }
-
-    /// Runs after the guest / null refusal (issue 164), so a credentialed connect mapped to guest keeps that
-    /// error. Anonymous sessions do not reach it: they have no key to sign with.
-    private func verifyFinalSessionSetupResponse(_ response: [UInt8], header: SMB2Header, dialect: UInt16) throws {
-        // 3.0.x is not checked: the server signs this response only under signing, and what an attacker gains by
-        // changing its SessionFlags after issue 164 is a failed connect (IS_GUEST / IS_NULL), or, by clearing
-        // ENCRYPT_DATA, a VALIDATE_NEGOTIATE IOCTL sent signed but unencrypted (it carries only the NEGOTIATE values;
-        // other requests are sealed whenever the session has an encryption key). VALIDATE_NEGOTIATE does not cover
-        // SessionFlags, so it is not the reason. Revisit if a 3.0.x flag starts to lower protection (issue 201).
-        guard dialect == SMBNegotiateConstants.dialect311 else { return }
-        // MS-SMB2 §3.2.5.3.1: a 3.1.1 final SESSION_SETUP response without SMB2_FLAGS_SIGNED is an error.
-        guard (header.flags & SMB2Flags.signed) != 0 else {
-            throw SMBError.protocolError("the final SESSION_SETUP response of an SMB 3.1.1 session is not signed")
-        }
-        // §3.2.5.1.3 verifies the signature only when Session.SigningRequired.
-        guard security.signingRequired else { return }
-        // Under an AES-256 cipher the signing key is derived with L=128 (`installSessionKeys`), which matches Samba
-        // but is unverified against Windows (issue 117). Every later request is sealed, so this response is the only
-        // place the key would meet the wire; a wrong L would refuse every such connect. Verify here once Windows
-        // Server 2022+ is shown to agree.
-        if security.hasEncryptionKey, security.encryptionAlgorithm.keyLength == 32 { return }
-        _ = try security.verify(response, header: header, decryptedFromTransform: false)
-    }
-
-    /// MS-SMB2 §3.2.5.3.1: a session whose SESSION_SETUP response sets SMB2_SESSION_FLAG_ENCRYPT_DATA must
-    /// not send plaintext. Without an encryption key (anonymous session, or a server that did not advertise
-    /// encryption support) fail closed instead of letting sendSigned fall back to signed/unsigned plaintext.
-    private func requireEncryptionKeyIfDemanded(_ sessionFlags: UInt16) throws {
-        // The caller's policy is checked first so every refusal under it reports securityPolicyNotMet.
-        if securityPolicy.requireEncryption, !security.hasEncryptionKey {
-            throw SMBError.securityPolicyNotMet(
-                "encryption is required but the session has no SMB encryption key (server without encryption, guest, null or anonymous)"
-            )
-        }
-        if (sessionFlags & SMB2SessionSetup.sessionFlagEncryptData) != 0, !security.hasEncryptionKey {
-            throw SMBError.protocolError("SESSION_SETUP requires encryption but no SMB encryption key was negotiated")
-        }
     }
 
     private func sendSigned(

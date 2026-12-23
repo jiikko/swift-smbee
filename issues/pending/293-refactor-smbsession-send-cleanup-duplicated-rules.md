@@ -88,5 +88,5 @@
 
 ## 関連
 
-- 121 (pending): 候補 3 `SMBWireRequestTable`・transfer の engine。同じ監査の「タイマーの状態の持ち主が 2〜3 ある」と「read / write の transfer engine の 19 組の写し」はそちらに書き足した
+- 121 (pending): 候補 3 `SMBWireRequestTable`・transfer の engine。同じ監査の「タイマーの状態の持ち主が 2〜3 ある」と「read / write の transfer engine の 19 組の写し」はそちらに書き足した。写しの方は 0326 の候補 7 で解消した (2026-12-23)
 - 153 (waiting): treeId から tree の identity を引き直す件。今の木で引き直しているのは `validateTransferFileAdmission` で、`validateFileIdAdmission` は identity を引数で受ける (153 が `cleanupFileId` を消したと記録している)。A で bytes を受ける overload は消した (2026-12-18)

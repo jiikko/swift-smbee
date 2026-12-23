@@ -138,7 +138,7 @@ watch の autoReconnect が再接続せずに止まり、one-shot の経路の s
 
 ## 残り
 
-- テストが届いていない経路: transfer drain の締め切り (`beginTransferDrainTerminalization`・read / write_transfer_drain_timeout)、
+- テストが届いていない経路: transfer drain の締め切り (`beginTransferDrainTerminalization`・read / write_transfer_drain_timeout。→ 0326 の候補 7 で `SMBWarningTests` に 2 本を足した)、
   `performDemuxSend` で送信の前に失敗する場合 (`security.seal` / credit の予約が投げる。ECHO の送信の失敗は先に `terminalizeSendFailureBeforeCreditRefund` が閉じる)、
   取り消しを報告しないこと (`.transportClosed` だけを除く形に戻しても緑。取り消しで閉じる経路に本番から届くか未確認)、`cleanup_ledger_limit` の `wireEndReported = true` (切られた ECHO の `keepalive_failed` を止める)
 - `cancelPostAuthRequest` の `.transfer` の枝 (`post_auth_transfer_cancel_before_send`) は `failWire(CancellationError())` を先に呼ぶが、本番の経路から届かない

@@ -59,7 +59,7 @@
   - `reserveTransferCredit` の `treeUnavailable` はテストで守れない: READ・WRITE の呼び出し元は先に `validateFileIdAdmission` を通る。届くのは、begin と予約の間に tree が退役したときだけ
 - [x] 対応方針 3 (transfer の state に受け付けたときの identity を持たせる): 2026-12-11 に入れた
   (fix: 転送は受け付けた tree の identity を持ち、TreeId が後の tree を指したら止まる (issue 153))
-  - `SMBSessionReadTransfer` / `SMBSessionWriteTransfer` は `treeIdentity` を持つ。`treeId` はそこから読む
+  - `SMBSessionReadTransfer` / `SMBSessionWriteTransfer` は `treeIdentity` を持つ。`treeId` はそこから読む (0326 の候補 7 の後は、2 つが共に持つ `SMBSessionTransfer` にある)
   - TreeId が別の identity を指したら、次の 2 か所で `treeUnavailable` を返し、転送を止める:
     - `reserveTransferCredit` の頭
     - 送る直前の `validateTransferFileAdmission(admittedTreeIdentity:)`

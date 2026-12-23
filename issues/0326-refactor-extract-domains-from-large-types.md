@@ -22,7 +22,7 @@
 | 10. SMB コマンドの層 | `SMBSession` | 型は出さず、別のファイルへ移す | 通らない (READ / WRITE の 1 chunk は残す) | 低 | 判断 3 |
 
 推奨する順は 1 → 2 → 3。5 と 6 は小さいので、間に挟むか省いてよい。その後は「判断が要ること」の答えで決まる。
-1・2・3 は 2026-12-23 に済ませた。結果は「実装の記録」に書いた。候補 1〜3 の節の「いまの形」は、抽出の前のコードを指す。
+1・2・3・7 は 2026-12-23 に済ませた。結果は「実装の記録」に書いた。候補 1〜3・7 の節の「いまの形」は、抽出の前のコードを指す。
 
 ### 3 つの型がどれだけ薄くなるか (起票時の見積もり。1〜3 の後の実測は「実装の記録」)
 
@@ -214,7 +214,7 @@ actor には名前の Read と Write だけが違う関数が 20 組ある。名
 - 出すもの: `handle` を除く 12 個を持つ `SMBSessionTransfer`。read と write の型はそれを持ち、固有の値だけを足す (read は `endOffset`・`pendingReadDecodes`、write は `retireSuccessfulWritesInline`・`sourceEOF`・`drainTimerDeadline`)。この型のメソッドにするのは、待ち手の登録と起床、drain のタイマーの property の差し替えと identity の照合まで
 - `handle` を共通にしない理由: 型を 1 つにすると、read の handle を write の関数へ渡す誤りをコンパイラが止めなくなる
 - actor に残すもの: 起床を待つ async の関数と、drain のタイマーの Task を作る・終わりを待つ処理 (Task は actor を捕まえる)。Sendable でない型の async メソッドにすると、actor の外で走ることになる
-- `drainTimerDeadline` を持つのは write だけだが、タイマーの共通の操作が書き込む。どちらに置くかは実装のときに決める
+- `drainTimerDeadline` を持つのは write だけだが、タイマーの共通の操作が書き込む。共通の側に置いた (「実装の記録 (候補 7)」)
 - 保つこと: 写しの間の差。drain のタイマーの張り直し・`discardCompleted…Slots` の signal・`failTransferRequest` の 3 つは 121 に記録がある。ほかに、read だけが `pendingReadDecodes` を空にする所などの小さい差がある。差をなくすかは別の commit で決める
 - 採らない形: protocol や継承で read と write を切り替える形 (288 の決定)
 - 危険: 中。転送の chunk ごとに走る関数を含む
@@ -316,7 +316,7 @@ owner の property を書くのは、このうち 4 つの関数だけ。この�
 - [x] 候補 3: 宛先を確定するか捨てるかを選ぶのが `withUploadTarget` だけになる (捨てる手段は引数で渡す)
 - [ ] 候補 5: `SMBSession` が `retirementLedger.treeLifecycle` の中身を、受け入れの判定のために直接読まない
 - [ ] 候補 6: 3 つの値を組で渡す呼び出しが無い
-- [ ] 候補 7・8: 着手の前に、許す性能の低下の幅をここに数字で書き、着手前の master と比べて収まっている。CI の gate (throughput −15%・user CPU +25%) は広く、`2d3923c` の低下も通したので、この判定には使わない
+- [x] 候補 7 (候補 8 は未着手): 着手の前に、許す性能の低下の幅をここに数字で書き、着手前の master と比べて収まっている。CI の gate (throughput −15%・user CPU +25%) は広く、`2d3923c` の低下も通したので、この判定には使わない
   - 候補 7 の幅 (2026-12-23、着手の前に決めた): 64 KiB を 1 回送るあたりの命令の数が、着手前の master (`fe813c4`) より、READ と WRITE のどちらでも 0.1% を超えて増えない。Linux と macOS の両方で数える。CI の 20 組では、速さの低下が、コードが同じ run に出た幅 (読み取り 3.45%、書き込み 2.43%) に収まる
   - 0.1% にした理由: Linux で同じコードを 2 回 build した差は、READ が 0.002%、WRITE が 0.005% だった。候補 1 の後に見つけて直した低下は、macOS で +0.21% と +0.48% だったので、この幅なら見つかる
 - [ ] 候補 8: owner の property を、製品のコードではファイルの外から書けない。`SMBTransferWindowTests.testTransferRetirementReceiptWaitsForSlotReleaseOwnersAndTheReleasedSlot` は property を直接書いて組み合わせを作るので、作り方だけを直す
@@ -388,28 +388,32 @@ READ と WRITE の速さに、抽出の前からの低下は残っていない�
 | Linux の WRITE | 665,994 | 666,503 (+0.08%) | 666,175 (+0.03%) |
 
 macOS は Swift 6.4 で `proc_pid_rusage` の値 (5 回の中央値)、Linux は Swift 6.2.4 で `valgrind --tool=callgrind` の値 (3 回の中央値)。
+数えた範囲は違う。macOS は計測の区間だけ、Linux はプロセスの全部で、応答の準備も含む。
+Linux でも計測の区間だけを数え直すと、抽出の後は前より READ が +0.05%、WRITE が +0.06% だった (`bin/linux-test instructions`)。
 
 #### CI の測定
 
 CI の Performance で、2 つの commit を同じ runner で交互に 20 組測った。これを 3 回行った ([1 回目](https://github.com/jiikko/swift-smbee/actions/runs/51226104165)・[2 回目](https://github.com/jiikko/swift-smbee/actions/runs/51235625981)・[3 回目](https://github.com/jiikko/swift-smbee/actions/runs/51239039458))。
-値は組ごとの比の平均。かっこの中は 95% 信頼区間と、Holm で補正した p。右端は、製品のコードが前後で同じ過去の 18 本の run に出た差の幅。
+値は組ごとの比の平均。かっこの中は 95% 信頼区間と、Holm で補正した p。右端は、測るコードが前後で同じ過去の 16 本の run に出た差の幅。
+この表は 0329 で計算し直した。初めは、メモリの最大に、build をした側の 1 組目を入れていた。この組だけ値が大きく、3 回目は符号も逆に出ていた。
 
-| 測ったもの | 1 回目: 抽出の後と前 (`8e589ef` / `94ebcb0`) | 2 回目: 直した後と抽出の後 (`643a3a1` / `8e589ef`) | 3 回目: 直した後と抽出の前 (`643a3a1` / `94ebcb0`) | コードが同じ 18 本の幅 |
+| 測ったもの | 1 回目: 抽出の後と前 (`8e589ef` / `94ebcb0`) | 2 回目: 直した後と抽出の後 (`643a3a1` / `8e589ef`) | 3 回目: 直した後と抽出の前 (`643a3a1` / `94ebcb0`) | コードが同じ 16 本の幅 |
 |---|---|---|---|---|
 | 読み取りの速さ | −4.0% (−5.8〜−2.3、p=0.0011) | +1.7% (+0.4〜+3.1、p=0.15) | −0.5% (−2.0〜+0.9、p=1) | −3.5〜+2.4% |
 | 読み取りの user CPU | +3.7% (+1.7〜+5.7、p=0.0060) | −1.4% (−2.7〜−0.2、p=0.27) | +0.0% (−1.1〜+1.2、p=1) | −2.1〜+3.7% |
-| 読み取りの system CPU | +5.9% (+1.6〜+10.4、p=0.0331) | −2.4% (−7.7〜+2.6、p=1) | +7.0% (+1.2〜+13.2、p=0.27) | −4.9〜+5.1% |
-| 書き込みの速さ | −2.8% (−3.9〜−1.7、p=0.0011) | +1.6% (−0.5〜+3.8、p=0.86) | −0.2% (−2.0〜+1.5、p=1) | −2.4〜+1.0% |
-| 書き込みの user CPU | +1.9% (+0.1〜+3.8、p=0.0654) | −2.1% (−4.2〜+0.1、p=0.50) | +1.9% (−0.6〜+4.5、p=1) | −2.5〜+4.3% |
-| 書き込みの system CPU | +5.3% (+3.3〜+7.2、p=0.0007) | −1.2% (−4.6〜+2.1、p=1) | −2.7% (−6.2〜+0.9、p=1) | −2.8〜+4.0% |
-| メモリの最大 | +1.0% (+0.2〜+2.5、p=0.0001) | +0.7% (−0.1〜+2.3、p=1) | −0.5% (−2.0〜+0.3、p=1) | −0.4〜+0.9% |
+| 読み取りの system CPU | +5.9% (+1.6〜+10.4、p=0.0331) | −2.4% (−7.7〜+2.6、p=0.78) | +7.0% (+1.2〜+13.2、p=0.20) | −4.9〜+5.1% |
+| 書き込みの速さ | −2.8% (−3.9〜−1.7、p=0.0011) | +1.6% (−0.5〜+3.8、p=0.65) | −0.2% (−2.0〜+1.5、p=1) | −2.4〜+1.0% |
+| 書き込みの user CPU | +1.9% (+0.1〜+3.8、p=0.0654) | −2.1% (−4.2〜+0.1、p=0.50) | +1.9% (−0.6〜+4.5、p=0.83) | −2.5〜+4.3% |
+| 書き込みの system CPU | +5.3% (+3.3〜+7.2、p=0.0007) | −1.2% (−4.6〜+2.1、p=0.78) | −2.7% (−6.2〜+0.9、p=0.83) | −2.8〜+4.0% |
+| メモリの最大 | +0.21% (+0.15〜+0.26、p=0.0001) | −0.05% (−0.11〜+0.01、p=0.65) | +0.26% (+0.22〜+0.30、p=0.0000) | −0.05〜+0.08% |
 
 3 回目の速さの中央値は、読み取りが 592.7 → 586.1 MiB/s、書き込みが 340.6 → 335.7 MiB/s。
 
 - 3 回目は、判定の条件を決めてから測った。読み取りが −3.5%、書き込みが −2.4% より悪ければ、原因を調べ続ける。どちらもこれより良かったので、低下は残っていないと判断した。95% 信頼区間の下端は、どちらも −2.0%
 - 3 回目の読み取りの system CPU は、コードが同じ run の幅を超えて増えた。user と system の内訳は揺れやすく、system は 1 本の run の中でも 11% ばらつく。合計は 0.9% しかばらつかず、差は +0.5% (−1.1〜+2.1) だった
 - 1 回目の低下のうち、増えた命令で説明できるのは 0.5% まで。残りが何だったかは分かっていない。変えていない CMAC の計算も、この run では 1.3% 遅かった
-- p だけでは判断できない。コードが同じ 18 本でも、読み取りの速さは 4 本で p < 0.05 になった。20 組の p は、同じ 2 つの実行ファイルを測り直したときの揺れだけを表し、build ごとの差を含まない
+- メモリの最大の行からは、転送のメモリが増えたかどうかは分からない。この値は `swift test` 自身の最大値から始まり、転送のメモリがそれを超えるまで動かない ([0331](0331-ci-peak-memory-gate-reads-the-maximum-of-swift-test.md))
+- p だけでは判断できない。コードが同じ 16 本のうち 5 本で、どこかの行が p < 0.05 になった。コードが同じでも run ごとに片側へ偏り、p はその偏りも差に数える。偏りの原因は分かっていない
 
 push の前に手元の Linux の container で測った 20 組では、差が見えなかった (読み取りの速さ +4.1%、95% 信頼区間は −0.8〜+10.3%)。区間が広く、この大きさの差は見分けられない。
 
@@ -460,6 +464,108 @@ push の前に手元の Linux の container で測った 20 組では、差が�
 
 再接続の後に失敗した upload が宛先や一時ファイルを残しうることは、新旧で同じ。132 に記録がある。
 
+## 実装の記録 (候補 7、2026-12-23)
+
+READ と WRITE の転送が共に持つ状態を `SMBSessionTransfer` (`SMBTransferSessionState.swift`) に出し、`SMBSessionReadTransfer` と `SMBSessionWriteTransfer` がそれを 1 つずつ持つ形にした。
+名前の Read と Write だけが違う関数 20 組のうち、13 組が 1 つになった。待つ・止める・drain のタイマー・drain の後の確認・session の失敗の伝え方が入る。
+
+残りの 7 組は 2 つのまま。
+
+| 組 | 1 つにしなかった理由 |
+|---|---|
+| `begin…`・`signal…ForCreditAvailability`・`stop…ForCancellation` | 数行で、handle か表の型が違うだけ |
+| `finish…AfterDrain` | READ だけが、短く返った応答の続きを読み直す |
+| `step…`・`complete…Request`・`stop…ForEarlyFinal` | 中身が違う |
+
+`SMBClient.swift` は 824 行減り、485 行増えた。`SMBTransferSessionState.swift` は 47 行減り、120 行増えた。
+
+### 起票時の案から変えた所
+
+- `drainTimerDeadline` は、タイマーの task・identity と組の `DrainTimer` にして、共通の側に置いた。3 つを別々に書き換えられなくなった
+- 転送が session から外れたことを `isRemoved` で持つ。前は、待つたびに `readTransfers` か `writeTransfers` を引いていた。表から外すのは `removeTransfer` だけで、ほかの関数で外す行を足すと `testSourceShapeOnlyRemoveTransferTakesATransferOutOfItsTable` が落ちる
+- 121 が挙げた 3 つの差のうち、`failTransferRequest` の差 (READ は関数に、WRITE は呼び出し元に書いていた) は無くなった。残した差は 2 つ。drain のタイマーの張り直しと、捨てた slot の後の signal
+
+### わざと壊して確かめた結果
+
+移した規則を 1 つずつ、67 通りに壊した。49 通りでテストが落ちた。
+落ちなかった 18 通りは次のとおり。ほかの経路が同じ結果にするか、今の呼び方では差が出ない。(読) は、コードを読んで判断しただけのもの。
+
+| 壊した所 | テストが落ちない理由 |
+|---|---|
+| `discardCompletedTransferSlots` の signal を READ から消す・WRITE に足す | 呼ぶのは driver 自身。そのとき待っている driver は居ない |
+| `transferSendStarted` で driver を起こさない | 送信の開始では、driver が先へ進む条件は成り立たない |
+| `transferFullySent` で driver を起こさない (読) | すぐ後に `transferSendOwnerFinished` が起こす |
+| `markTransfersSessionFailure` で、止まっている転送の driver を起こさない | 続く終端の処理が、間に待ちを挟まずに起こす |
+| `failTransferRequest` で epoch の違う ticket を断らない | epoch が進むのは、前の epoch の要求を誰も持たなくなった後 |
+| `drainedTransferError` が、終端した session の error を返さない | 終端の前に必ず `.sessionFailure` が記録され、そちらが返る |
+| `stopTransfer` が、期限で止めたことを覚えない | 同じ理由でもう一度止めるだけ |
+| `stopTransferIfCancelledOrExpired` が取り消しを見ない | 取り消しの handler と、要求を受け入れる関数も同じ判断をする |
+| `removeTransfer`・`markTransfersTerminalJoinComplete` で、残った decode を捨てない (2 通り) | 表から外れたか終端した後は、誰も読まない |
+| `settleDrainedTransfer` が、終端した window の slot を回収しない (読) | `markTransfersTerminalJoinComplete` が同じ遷移を通す |
+| `failPendingResponse` が、時間切れの要求を transport の失敗と記録する | この値を読む所は、2 つを区別しない |
+| `cancelTransferDrainTimer` が、READ のタイマーだけを待つ | 待たない形にすると、READ のテストが落ちる。WRITE だけのテストは無い |
+| `prepareTreeCleanupIntent` が、READ だけを起こす・タイマーを張らない (2 通り、読) | driver は送信の終わりと予約の決着でも起きる。送信済みの要求は、tree の後片付けの期限も打ち切る |
+| `refuseTransferRequestForAdmission` が、タイマーを張らない・driver を起こさない (2 通り、読) | 同上 |
+
+### 検査
+
+- unit: Linux の container で 1,546 本。失敗 0、skip 66。macOS は CI の `build-test` で 1,538 本を回し、失敗 0、skip 34
+- E2E: 手元の 2 つのプロファイル (`smb302-encrypted-required`・`smb311-signing-required`) と、CI の 12 のプロファイルで、失敗 0。手元の分は、master に載せ替える前の同じ変更で回した
+- macOS の build は debug と release の両方が通った。`make lint` は違反 0、`unused_declaration` も 205 ファイルに当てて 0 件
+- 行の coverage は全体で 90.50%。`SMBTransferSessionState.swift` は 99.55%
+- 足したテストのうち、`SMBSessionTransfer` を直に使わないものは、抽出の前のコード (`02b612a`) でも通る
+
+### 性能
+
+性能は、着手の前に決めた幅を超えて悪くならなかった。命令の数は、どちらの OS でも減った。
+
+64 KiB を 1 回送るあたりの命令の数は次のとおり。候補 7 の前は `fe813c4`。
+
+| | 前 | 後 | 差 |
+|---|---|---|---|
+| Linux の READ | 641,259 | 638,689 | −0.40% |
+| Linux の WRITE | 622,927 | 620,397 | −0.41% |
+| macOS の READ | | | −0.82% (−0.85〜−0.78) |
+| macOS の WRITE | | | −0.55% (−0.59〜−0.50) |
+
+Linux は `bin/linux-test instructions` で、計測の区間だけを数えた。macOS は前後を交互に 20 回ずつ動かした比で、かっこの中は 95% 信頼区間。
+同じコードを build し直しただけの差は、macOS で READ +0.06%・WRITE +0.07% だった。
+
+CI の 20 組 ([run](https://github.com/jiikko/swift-smbee/actions/runs/51279643929)) は、今の commit `28906f7` と前の master `7e4df06` を交互に測った。この間に `Sources/SMBee` で変わったのは候補 7 だけ。
+値は組ごとの比の平均。かっこの中は 95% 信頼区間と、Holm で補正した p。右端は、測るコードが前後で同じ過去の 16 本の run に出た差の幅。
+
+| 測ったもの | 前の中央値 | 今の中央値 | 差 | コードが同じ 16 本の幅 |
+|---|---|---|---|---|
+| 読み取りの速さ | 575.5 MiB/s | 577.7 MiB/s | +0.68% (−0.63〜+1.91、p=1) | ±3.45% |
+| 読み取りの user CPU | 486.0 ms | 480.8 ms | −0.79% (−2.20〜+0.76、p=1) | ±3.74% |
+| 読み取りの system CPU | 69.5 ms | 68.7 ms | −0.74% (−4.96〜+3.49、p=1) | ±5.11% |
+| 書き込みの速さ | 329.2 MiB/s | 324.3 MiB/s | −1.33% (−3.22〜+0.49、p=0.97) | ±2.43% |
+| 書き込みの user CPU | 215.5 ms | 221.0 ms | +2.36% (+0.72〜+4.01、p=0.086) | ±4.29% |
+| 書き込みの system CPU | 124.0 ms | 122.2 ms | −1.06% (−5.36〜+3.42、p=1) | ±3.97% |
+
+- 差はどれも、コードが同じ run の幅の中。書き込みの速さは、95% 信頼区間の下端 (−3.22%) だけが幅の外にある
+- メモリの最大は載せていない。今の測り方では `swift test` 自身の最大値が出る ([0331](0331-ci-peak-memory-gate-reads-the-maximum-of-swift-test.md))
+
+### レビュー
+
+opus のサブエージェント 3 本に、読み取りだけで攻めさせた。観点は、旧実装との振る舞いの差・並行処理と寿命・テストの見落としと設計。
+呼び出し側に見える差は見つからなかった。P1 は 0 件。採った指摘は次のとおり。
+
+- drain の期限で終わった転送が `timedOut` を返すことを、READ と WRITE のどちらでも、どのテストも見ていなかった。記録する 2 行のどちらを消しても、テストは全部通った。呼び出し元には `connectionClosed` が届くようになる。`SMBWarningTests` に 2 本を足した
+- `settleDrainedTransfer` の後で待つ前の revision を読むと、間に起きた変化を見落としうる。決めたときの revision を戻り値で返す形にした
+- WRITE が drain のタイマーを張り直さないことを、固定するテストが無かった。2 本を足した
+- `retireWritePrefixWithoutCallback` は WRITE の転送だけを受け取る型に戻した。`recordTransferStop` と `stopTransfer` の違いを 1 行書いた
+- `scripts/check-code-coverage.sh` に `SMBTransferSessionState.swift` の下限を足した
+
+採らなかった指摘は 2 件。`isTransferAdmissionBlocked` を使うのは WRITE だけだが、中身は READ にも当てはまるので名前を戻さない。`direction` から command を決める式と、READ 専用・WRITE 専用のテスト用の hook を 1 つにするのは、この commit では行わない。
+
+### 残した差
+
+次の 2 つは、どちらかに揃えても困る場面が見つかっていない。揃えるなら、挙動を変える commit として分ける。
+
+- drain のタイマー: WRITE の規則 (期限が同じか早ければ張り直さない) に揃えられる。READ の 2 本のテストが、張り直すことを前提にしている (`testEarlyFinalDoesNotShortenAnotherReadDrainDeadline`・`testProductionReadDrainTimerUsesTheFixedDeadlineAfterALateFailure`)
+- 捨てた slot の signal: READ から消しても、WRITE に足しても、落ちるテストは無い
+
 ## 反証レビュー (2026-12-23)
 
 この本文を、観点を分けた 3 本 (opus、読み取りのみ) に「誤りがある前提で」攻めさせた。指摘は 55 件 (P1 2・P2 17・P3 36) で、重なりを含む。採る前に、どれも実コードか履歴で確かめた。
@@ -481,7 +587,7 @@ push の前に手元の Linux の container で測った 20 組では、差が�
 
 次の 3 つは確かめていない。
 
-- 候補 7 の形がコンパイルを通るか (候補 3 の形は通った)
+- 候補 7 の形がコンパイルを通るか (候補 3 の形は通った) → 通った
 - 候補 4 の「先に捨てても、今のテストは緑のまま通る」という見込み
 - 候補 9 で、sender loop を抜けた後の列に転送の要素が残りうるか
 
@@ -526,4 +632,5 @@ push の前に手元の Linux の container で測った 20 組では、差が�
 - [x] 候補を探し、順位を付けた。反証レビュー 3 本の指摘を反映した (2026-12-23)
 - [x] 候補 1・2・3 を出した (2026-12-23。「実装の記録」)
 - [ ] 候補 5・6: 1〜3 と一緒には行わなかった。どちらも得るものが小さい。5 は tree を閉じる間の要求の断り方を、6 は log や warning の出し方を、次に変えるときに行う
-- [ ] 候補 7、候補 10 の順に進める (判断 1 と 3 の答え)。121 の候補 3 は始めない
+- [x] 候補 7 を出した (2026-12-23。「実装の記録 (候補 7)」)
+- [ ] 候補 10 を行う (判断 3 の答え)。121 の候補 3 は始めない

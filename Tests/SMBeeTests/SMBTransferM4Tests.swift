@@ -449,10 +449,10 @@ final class SMBTransferM4Tests: SMBeeTestCase {
         let callbackReturned = SMBContinuationCountBarrier()
         let callbackCalls = SMBM4Counter()
         let timerCancellationGate = SMBM4TimerCancellationGate()
-        await session.setReadTransferDrainTimerWillJoinHookForTesting {
+        await session.setTransferDrainTimerWillJoinHookForTesting {
             timerCancellationGate.select($0)
         }
-        await session.setReadTransferDrainTimerCancellationHookForTesting {
+        await session.setTransferDrainTimerCancellationHookForTesting {
             await timerCancellationGate.holdIfSelected($0)
         }
         defer {
@@ -537,8 +537,8 @@ final class SMBTransferM4Tests: SMBeeTestCase {
             return true
         }
         await operationCompletion.value
-        await session.setReadTransferDrainTimerWillJoinHookForTesting(nil)
-        await session.setReadTransferDrainTimerCancellationHookForTesting(nil)
+        await session.setTransferDrainTimerWillJoinHookForTesting(nil)
+        await session.setTransferDrainTimerCancellationHookForTesting(nil)
         XCTAssertEqual(callbackCalls.value, 1)
         let recovered = try await waitForRecovery(session, label: "callback-first/cancel owner recovery")
         XCTAssertEqual(recovered.records, 0)
@@ -779,6 +779,8 @@ final class SMBTransferM4Tests: SMBeeTestCase {
         await session.setTerminalJoinCompletedHookForTesting {
             terminalJoinCompleted.signal()
         }
+        let drainTimersStarted = SMBM4Counter()
+        await session.setTransferDrainTimerScheduledHookForTesting { drainTimersStarted.increment() }
         defer { transport.failConnection() }
 
         let testChunkSize = chunkSize
@@ -797,8 +799,7 @@ final class SMBTransferM4Tests: SMBeeTestCase {
             try await transport.waitForReadCount(2)
         }
 
-        // A request seen by the transport may still be in the sender. A late send completion
-        // also rearms the timer; this test isolates the rearm caused by the late READ failure.
+        // A request seen by the transport may still be in the sender, and a send that ends after the stop asks for a timer too.
         try await bounded("join both READ send owners before cancellation") {
             await session.waitForActiveSendTasksForTesting()
         }
@@ -815,45 +816,21 @@ final class SMBTransferM4Tests: SMBeeTestCase {
             return true
         }
 
-        let beforeFailure = await session.receivedPacketDispatchCountForTesting()
+        let dispatched = await session.receivedPacketDispatchCountForTesting()
         virtualTime.advance(by: .seconds(1))
         try transport.respond(to: transport.readRequests[0], status: SMB2Status.accessDenied)
-        let fixedDeadlineTimerRearmed = try? await bounded("late failure keeps the original D") {
-            // A cancelled driver can stop again and replace a sleeper between observations.
-            // Check the live count in the wait, not in a separate sample after it returns.
-            while await session.receivedPacketDispatchCountForTesting() == beforeFailure ||
-                cleanupSleeper.activeSleepCount(for: .seconds(4)) != 1 {
-                try Task.checkCancellation()
-                await Task.yield()
-            }
-            return true
+        try await bounded("late READ failure") {
+            await session.waitForReceivedPacketDispatchCountForTesting(atLeast: dispatched + 1)
         }
-        XCTAssertEqual(fixedDeadlineTimerRearmed, true, "at t=1 the same absolute D has four seconds remaining")
-        guard fixedDeadlineTimerRearmed == true else {
-            transport.failConnection()
-            _ = try? await bounded("late-failure fixture operation cleanup") {
-                do { try await operation.value } catch { return true }
-                return true
-            }
-            return
-        }
-        XCTAssertEqual(cleanupSleeper.activeSleepCount(for: .seconds(5)), 0)
+        XCTAssertEqual(drainTimersStarted.value, 1, "the failure leaves the deadline, so the running timer stays")
+        XCTAssertEqual(cleanupSleeper.activeSleepCount(for: .seconds(5)), 1)
         XCTAssertEqual(transport.closeCount, 0)
 
         virtualTime.advance(by: .seconds(4))
-        let closedAtDeadline = try? await bounded("production timer terminalizes exactly at D") {
-            // Stay at D. A replacement computed at t=1 still requests four seconds, and
-            // one computed at D requests zero. Never fire an extended five-second timer.
-            while transport.closeCount == 0 {
-                try Task.checkCancellation()
-                cleanupSleeper.fire(for: .seconds(4))
-                cleanupSleeper.fire(for: .zero)
-                await Task.yield()
-            }
-            return true
+        cleanupSleeper.fire(for: .seconds(5))
+        try await bounded("the connection closes exactly at the first deadline") {
+            try await transport.waitForCloseCount(1)
         }
-        XCTAssertEqual(closedAtDeadline, true, "the real timer callback treats exact D as expired")
-        if closedAtDeadline != true { transport.failConnection() }
         try await bounded("production timer joins its terminal reader") {
             try await terminalJoinCompleted.waitForCount(1)
         }

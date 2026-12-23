@@ -1631,7 +1631,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
             credits: 81,
             cleanupTimeoutSleeper: { try await cleanupSleeper.sleep(for: $0) }
         )
-        await session.setWriteTransferDrainTimerScheduledHookForTesting {
+        await session.setTransferDrainTimerScheduledHookForTesting {
             ordering.record(.writeDrainTimerScheduled)
         }
         let executorEvents = SMBSessionExecutorObservationRecorder()
@@ -1721,7 +1721,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
             ),
             cleanupTimeoutSleeper: { try await drainSleeper.sleep(for: $0) }
         )
-        await session.setWriteTransferDrainTimerScheduledHookForTesting { _ = timersStarted.increment() }
+        await session.setTransferDrainTimerScheduledHookForTesting { _ = timersStarted.increment() }
         let client = SMBClientSession(session: session, treeId: 1)
         let data = patternedBytes(count: chunkSize * 2)
         defer { transport.failConnection() }

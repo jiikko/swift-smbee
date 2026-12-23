@@ -1977,12 +1977,8 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         try await waitForSleeperCall(cleanupSleeper, count: 1, label: "drain at operation deadline")
         XCTAssertFalse(cleanupSleeper.requestedDurations.isEmpty)
         XCTAssertTrue(cleanupSleeper.requestedDurations.allSatisfy { $0 == .zero })
-        try await driveReadDrainTimersUntilClose(
-            transport,
-            sleeper: cleanupSleeper,
-            closeCount: 1,
-            label: "unanswered READ closes at operation deadline"
-        )
+        cleanupSleeper.fireNext()
+        try await waitForTransportClose(transport, count: 1, label: "unanswered READ closes at operation deadline")
         XCTAssertTrue(cleanupSleeper.requestedDurations.allSatisfy { $0 == .zero })
         try await smbIssue102AwaitWithTimeout("absolute operation deadline terminal join") {
             try await operationJoined.waitForCount(1)
@@ -2316,6 +2312,8 @@ final class SMBReadPipelineTests: SMBeeTestCase {
             cleanupTimeoutSleeper: { try await cleanupSleeper.sleep(for: $0) }
         )
         let client = SMBClientSession(session: session, treeId: 1)
+        let drainTimersStarted = SMBContinuationCountBarrier()
+        await session.setTransferDrainTimerScheduledHookForTesting { drainTimersStarted.signal() }
         let firstSendGate = SMBContinuationAsyncGate()
         let laterSendGate = SMBContinuationAsyncGate()
         let sendGateClock = ManualSMBSleeper()
@@ -2384,26 +2382,21 @@ final class SMBReadPipelineTests: SMBeeTestCase {
 
         virtualTime.advance(by: .milliseconds(100))
         firstSendGate.release()
-        try await waitForSleeperCall(cleanupSleeper, count: 2, label: "R1 full-send updates the drain timer")
-        let rescheduledDrain = cleanupSleeper.requestedDurations[1]
-        XCTAssertGreaterThan(
-            rescheduledDrain,
-            .seconds(4),
+        try await smbIssue102AwaitWithTimeout("CREATE, R0 and R1 are fully sent") {
+            await session.waitForRequestSentCountForTesting(atLeast: 3)
+        }
+        XCTAssertEqual(
+            drainTimersStarted.currentCount,
+            1,
             "R1 already has a final, so its one-second response timeout must not shorten the five-second drain"
         )
 
-        virtualTime.advance(by: .seconds(1))
-        if rescheduledDrain <= .seconds(1) {
-            cleanupSleeper.fireNext()
-            try await waitForTransportClose(transport, count: 1, label: "incorrect early-final deadline closes the session")
-            XCTAssertEqual(transport.closeCount, 0, "an early final must not close R2/R3's still-draining session")
-            return
-        }
-        XCTAssertEqual(transport.closeCount, 0, "the original cleanup deadline has not elapsed")
-
-        virtualTime.advance(by: .milliseconds(900))
+        virtualTime.advance(by: .milliseconds(1_900))
         laterSendGate.release()
         await session.waitForActiveSendTasksForTesting()
+        XCTAssertEqual(drainTimersStarted.currentCount, 2, "R2 and R3 have no final, so their response timeout shortens the drain")
+        try await waitForSleeperCall(cleanupSleeper, count: 2, label: "one-second READ drain starts")
+        XCTAssertEqual(cleanupSleeper.requestedDurations, [.seconds(5), .seconds(1)])
         try transport.respond(to: requests[2], payload: Array(repeating: 0x30, count: testChunkSize))
         try transport.respond(to: requests[3], payload: Array(repeating: 0x40, count: testChunkSize))
         try await smbIssue102AwaitWithTimeout("R2 and R3 finals drain at virtual time two") {
@@ -2423,6 +2416,93 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         }
         XCTAssertEqual(transport.closeCount, 0)
         await session.closeTransportAndWait(cause: "read_pipeline_early_final_deadline_test_complete")
+    }
+
+    func testAReadThatStopsAgainAfterARebaseClosesAtItsOwnDrainDeadline() async throws {
+        let testChunkSize = chunkSize
+        let transport = SMBReadPipelineScriptTransport()
+        let clock = ManualSMBSleeper()
+        let session = makeSession(
+            transport: transport,
+            credits: 81,
+            cleanupTimeout: .seconds(5),
+            sessionTime: clock.sessionTime,
+            cleanupTimeoutSleeper: { try await clock.sleep(for: $0) }
+        )
+        let client = SMBClientSession(session: session, treeId: 1)
+        defer { transport.failConnection() }
+
+        let operation = Task {
+            try await client.withReadStream(path: "file.bin", knownSize: UInt64(testChunkSize * 2)) { _ in }
+        }
+        try await waitForCommand(transport, SMB2Commands.create, label: "CREATE of a READ that rebases")
+        try transport.completeCreate()
+        try await waitForReadCount(transport, 2)
+        let firstEpoch = transport.readRequests
+        try transport.respond(to: firstEpoch[0], payload: Array(repeating: 0x10, count: testChunkSize / 2))
+        try await waitForSleeperCall(clock, count: 1, label: "the short READ starts a drain timer")
+
+        clock.advance(by: .seconds(1))
+        try transport.respond(to: firstEpoch[1], payload: Array(repeating: 0x20, count: testChunkSize))
+        try await waitForReadCount(transport, 4)
+
+        clock.advance(by: .seconds(1))
+        try transport.respond(to: transport.readRequests[2], status: SMB2Status.accessDenied)
+        try await waitForSleeperCall(clock, count: 2, label: "the refused READ starts another drain timer")
+        XCTAssertEqual(clock.requestedDurations, [.seconds(5), .seconds(5)])
+        XCTAssertEqual(transport.closeCount, 0)
+
+        clock.fireNext()
+        try await waitForTransportClose(transport, count: 1, label: "the READ without an answer is given up")
+        do {
+            try await smbIssue102AwaitWithTimeout("the READ returns") { try await operation.value }
+            XCTFail("a READ without an answer succeeded")
+        } catch SMBError.connectionLost(operation: "READ") {
+        }
+    }
+
+    func testAConnectionThatEndsWhileAReadGivesUpItsDrainTimerIsReportedAsLost() async throws {
+        let testChunkSize = chunkSize
+        let transport = SMBReadPipelineScriptTransport()
+        let clock = ManualSMBSleeper()
+        let session = makeSession(
+            transport: transport,
+            credits: 81,
+            cleanupTimeout: .seconds(5),
+            sessionTime: clock.sessionTime,
+            cleanupTimeoutSleeper: { try await clock.sleep(for: $0) }
+        )
+        let client = SMBClientSession(session: session, treeId: 1)
+        let timerGivenUp = SMBContinuationCountBarrier()
+        let timerMayEnd = SMBAsyncCallbackSuspensionGate()
+        await session.setTransferDrainTimerCancellationHookForTesting { _ in
+            timerGivenUp.signal()
+            await timerMayEnd.suspend()
+        }
+        defer {
+            timerMayEnd.release()
+            transport.failConnection()
+        }
+
+        let operation = Task {
+            try await client.withReadStream(path: "file.bin", knownSize: UInt64(testChunkSize * 2)) { _ in }
+        }
+        try await waitForCommand(transport, SMB2Commands.create, label: "CREATE of a READ that rebases")
+        try transport.completeCreate()
+        try await waitForReadCount(transport, 2)
+        let requests = transport.readRequests
+        try transport.respond(to: requests[0], payload: Array(repeating: 0x10, count: testChunkSize / 2))
+        try await waitForSleeperCall(clock, count: 1, label: "the short READ starts a drain timer")
+        try transport.respond(to: requests[1], payload: Array(repeating: 0x20, count: testChunkSize))
+        try await smbIssue102AwaitWithTimeout("the READ gives up its timer") { try await timerGivenUp.waitForCount(1) }
+
+        await session.closeTransport(cause: "test_connection_ends_during_a_rebase")
+        timerMayEnd.release()
+        do {
+            try await smbIssue102AwaitWithTimeout("the READ returns") { try await operation.value }
+            XCTFail("a READ over a closed connection succeeded")
+        } catch SMBError.connectionLost(operation: "READ") {
+        }
     }
 
     func testEarlyShortFinalStopsReadAdmissionBeforeSendReturns() async throws {
@@ -2883,12 +2963,8 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         virtualTime.advance(by: .milliseconds(4_999))
         XCTAssertEqual(transport.closeCount, 0, "the session remains open before the cleanup deadline")
         virtualTime.advance(by: .milliseconds(1))
-        try await driveReadDrainTimersUntilClose(
-            transport,
-            sleeper: cleanupSleeper,
-            closeCount: 1,
-            label: "drain deadline closes READ transport"
-        )
+        cleanupSleeper.fireNext()
+        try await waitForTransportClose(transport, count: 1, label: "drain deadline closes READ transport")
         try await smbIssue102AwaitWithTimeout("READ drain timeout terminal join") {
             try await operationJoined.waitForCount(1)
         }
@@ -3218,53 +3294,6 @@ private final class SMBReadPipelineRequestTrace: @unchecked Sendable {
 
 private func patternedPayload(seed: Int, count: Int) -> [UInt8] {
     (0..<count).map { UInt8(truncatingIfNeeded: ($0 &* 31) + seed) }
-}
-
-private func driveReadDrainTimersUntilClose(
-    _ transport: SMBReadPipelineScriptTransport,
-    sleeper: ManualSMBSleeper,
-    closeCount: Int,
-    label: String
-) async throws {
-    var firedSleeperCalls = 0
-    while transport.closeCount < closeCount {
-        let requestedSleeperCalls = sleeper.requestedDurations.count
-        while firedSleeperCalls < requestedSleeperCalls {
-            sleeper.fireNext()
-            firedSleeperCalls += 1
-        }
-        guard transport.closeCount < closeCount else { return }
-
-        let nextSleeperCall = firedSleeperCalls + 1
-        let closeObserved = try await smbIssue102AwaitWithTimeout("\(label): close or timer reschedule") {
-            try await withThrowingTaskGroup(of: Bool.self) { group in
-                group.addTask {
-                    try await transport.waitForCloseCount(closeCount)
-                    return true
-                }
-                group.addTask {
-                    try await sleeper.waitUntilCallCount(
-                        atLeast: nextSleeperCall,
-                        timeout: .seconds(60),
-                        sleeper: { try await Task.sleep(for: $0) }
-                    )
-                    return false
-                }
-
-                guard let firstEvent = try await group.next() else {
-                    throw CancellationError()
-                }
-                group.cancelAll()
-                do {
-                    try await group.waitForAll()
-                } catch is CancellationError {
-                    // The losing event waiter is intentionally cancelled after the first event.
-                }
-                return firstEvent
-            }
-        }
-        if closeObserved { return }
-    }
 }
 
 private final class SMBReadFailAfterSendTransport: SMBReadPipelineScriptTransport, @unchecked Sendable {

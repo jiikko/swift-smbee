@@ -465,8 +465,8 @@ actor SMBSession {
     private var activePostAuthRequestRecordReapedHookForTesting: (@Sendable (UInt64) -> Void)?
     private var terminalJoinCompletedHookForTesting: (@Sendable () -> Void)?
 #if DEBUG
-    private var readTransferDrainTimerCancellationHookForTesting: (@Sendable (UUID) async -> Void)?
-    private var readTransferDrainTimerWillJoinHookForTesting: (@Sendable (UUID) -> Void)?
+    private var transferDrainTimerCancellationHookForTesting: (@Sendable (UUID) async -> Void)?
+    private var transferDrainTimerWillJoinHookForTesting: (@Sendable (UUID) -> Void)?
 #endif
     private var finalCreditGrantAcknowledgedHookForTesting: (@Sendable () -> Void)?
     private var transferRequestOwnershipHookForTesting:
@@ -481,7 +481,7 @@ actor SMBSession {
     private var cleanupFileCloseCatchHookForTesting: (@Sendable (SMBRequestIdentity) async -> Void)?
     private var cleanupTimeoutWakeHookForTesting: (@Sendable (SMBRequestIdentity) async -> Void)?
     private var cleanupTimeoutIdentityCheckHookForTesting: (@Sendable (Bool) -> Void)?
-    private var writeTransferDrainTimerScheduledHookForTesting: (@Sendable () -> Void)?
+    private var transferDrainTimerScheduledHookForTesting: (@Sendable () -> Void)?
     private var treeCleanupIntentPreparedHookForTesting: (@Sendable (SMBTreeIdentity) async -> Void)?
     private var treeCleanupQuarantineBegunHookForTesting: (@Sendable (SMBTreeIdentity) async -> Void)?
     private var transferCreditSnapshotHookForTesting: (@Sendable (SMBTreeIdentity, UInt32) async -> Void)?
@@ -1802,21 +1802,21 @@ actor SMBSession {
         terminalJoinCompletedHookForTesting = hook
     }
 
-    func setReadTransferDrainTimerCancellationHookForTesting(_ hook: (@Sendable (UUID) async -> Void)?) {
+    func setTransferDrainTimerCancellationHookForTesting(_ hook: (@Sendable (UUID) async -> Void)?) {
 #if DEBUG
-        readTransferDrainTimerCancellationHookForTesting = hook
+        transferDrainTimerCancellationHookForTesting = hook
 #else
         _ = hook
-        preconditionFailure("setReadTransferDrainTimerCancellationHookForTesting needs a debug build: only debug builds keep the hook")
+        preconditionFailure("setTransferDrainTimerCancellationHookForTesting needs a debug build: only debug builds keep the hook")
 #endif
     }
 
-    func setReadTransferDrainTimerWillJoinHookForTesting(_ hook: (@Sendable (UUID) -> Void)?) {
+    func setTransferDrainTimerWillJoinHookForTesting(_ hook: (@Sendable (UUID) -> Void)?) {
 #if DEBUG
-        readTransferDrainTimerWillJoinHookForTesting = hook
+        transferDrainTimerWillJoinHookForTesting = hook
 #else
         _ = hook
-        preconditionFailure("setReadTransferDrainTimerWillJoinHookForTesting needs a debug build: only debug builds keep the hook")
+        preconditionFailure("setTransferDrainTimerWillJoinHookForTesting needs a debug build: only debug builds keep the hook")
 #endif
     }
 
@@ -1864,8 +1864,8 @@ actor SMBSession {
         cleanupTimeoutIdentityCheckHookForTesting = onIdentityCheck
     }
 
-    func setWriteTransferDrainTimerScheduledHookForTesting(_ hook: (@Sendable () -> Void)?) {
-        writeTransferDrainTimerScheduledHookForTesting = hook
+    func setTransferDrainTimerScheduledHookForTesting(_ hook: (@Sendable () -> Void)?) {
+        transferDrainTimerScheduledHookForTesting = hook
     }
 
     func setTreeCleanupIntentPreparedHookForTesting(_ hook: (@Sendable (SMBTreeIdentity) async -> Void)?) {
@@ -9873,8 +9873,7 @@ extension SMBSession {
     private func scheduleTransferDrainTimer(_ transfer: SMBSessionTransfer) {
         guard transfer.window.isStopped, !transfer.window.wireDrained,
               let deadline = transfer.window.drainDeadline else { return }
-        // READ restarts the timer even when the running one fires early enough. Why the two kinds differ is not recorded (issue 121).
-        if transfer.direction == .write, let timer = transfer.drainTimer, timer.deadline <= deadline { return }
+        if let timer = transfer.drainTimer, timer.deadline <= deadline { return }
         let now = sessionTime.now()
         let duration = now < deadline ? now.duration(to: deadline) : .zero
         let sleeper = cleanupTimeoutSleeper
@@ -9882,7 +9881,7 @@ extension SMBSession {
         let executor = sessionExecutor
         let isRead = transfer.direction == .read
 #if DEBUG
-        let cancellationHook = isRead ? readTransferDrainTimerCancellationHookForTesting : nil
+        let cancellationHook = transferDrainTimerCancellationHookForTesting
 #endif
         transfer.replaceDrainTimer(deadline: deadline) { identity in
             Task.detached(executorPreference: executor) { [weak self] in
@@ -9898,7 +9897,7 @@ extension SMBSession {
                 await self?.transferDrainDeadlineDidFire(transferIdentifier, identity: identity)
             }
         }
-        if !isRead { writeTransferDrainTimerScheduledHookForTesting?() }
+        transferDrainTimerScheduledHookForTesting?()
     }
 
     private func transferDrainDeadlineDidFire(_ identifier: UInt64, identity: UUID) {
@@ -9923,24 +9922,16 @@ extension SMBSession {
     private func cancelTransferDrainTimer(_ transfer: SMBSessionTransfer) async {
         guard let timer = transfer.takeDrainTimer() else { return }
 #if DEBUG
-        if transfer.direction == .read { readTransferDrainTimerWillJoinHookForTesting?(timer.identity) }
+        transferDrainTimerWillJoinHookForTesting?(timer.identity)
 #endif
         timer.task.cancel()
         await timer.task.value
     }
 
     private func discardCompletedTransferSlots(_ transfer: SMBSessionTransfer) {
-        var discarded = false
         for ticket in transfer.window.completedTickets {
-            if case .bool(true) = transitionTransferRequest(
-                transfer.identifier,
-                .discardCompleted(ticket, forStop: true)
-            ) {
-                discarded = true
-            }
+            _ = transitionTransferRequest(transfer.identifier, .discardCompleted(ticket, forStop: true))
         }
-        // Why WRITE does not signal is not recorded (issue 121).
-        if discarded, transfer.direction == .read { transfer.signal() }
     }
 
     /// Returns nil once nothing holds the transfer. Otherwise returns the revision to wait after, read together with

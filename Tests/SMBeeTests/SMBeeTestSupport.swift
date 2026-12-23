@@ -40,6 +40,20 @@ final class SMBTraceLogCapture: @unchecked Sendable {
     }
 }
 
+extension SMBeeTestCase {
+    /// Turns the perf log on until the test ends.
+    func capturePerfLog() -> SMBTraceLogCapture {
+        let capture = SMBTraceLogCapture()
+        SMBPerfLog.testSink = { capture.append($0) }
+        SMBPerfLog.enabledOverride = true
+        addTeardownBlock {
+            SMBPerfLog.enabledOverride = nil
+            SMBPerfLog.testSink = nil
+        }
+        return capture
+    }
+}
+
 struct SMBTestEventWaitTimedOut: Error {}
 
 final class TransferProgressCollector: @unchecked Sendable {

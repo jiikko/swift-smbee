@@ -366,32 +366,11 @@ actor SMBSession {
     private static let maxCleanupAttempts = 64
     private static let maxCancellationTombstones = 64
     private static let initialWireGeneration: UInt64 = 1
-    private static let diagnosticSessionIdLock = NSLock()
-    nonisolated(unsafe) private static var nextDiagnosticSessionNumber: UInt64 = 1
-
-    private static func makeDiagnosticSessionId() -> String {
-        diagnosticSessionIdLock.withLock {
-            let number = nextDiagnosticSessionNumber
-            nextDiagnosticSessionNumber += 1
-            return String(number, radix: 36)
-        }
-    }
-
-    // Carries the error's free text. SMBee's own errors hold no path, but a caller's transport or credential provider can throw
-    // text with a path or a secret, which then reaches warnings and debug logs. Limit `error=` to the type and fixed values
-    // (status) when the warning formatter next changes or such a leak is reported (issue 195).
-    static func diagnosticError(_ error: Error) -> String {
-        let description = String(describing: error).replacingOccurrences(of: "\n", with: " ")
-        return "\(String(reflecting: type(of: error))): \(description)"
-    }
-
-    static func fileIdPrefix(_ fileId: [UInt8]) -> String {
-        fileId.prefix(4).map { String(format: "%02x", $0) }.joined()
-    }
 
     private let host: String
     private let port: UInt16
-    private nonisolated let diagnosticSessionId: String
+    nonisolated let diagnostics: SMBSessionDiagnostics
+    private nonisolated var diagnosticSessionId: String { diagnostics.sessionId }
     private let sessionInstanceIdentity = UUID()
     // The source credential is needed only while SESSION_SETUP is being built. Derived session
     // keys are sufficient afterwards; reconnect obtains a fresh value from its provider.
@@ -517,8 +496,6 @@ actor SMBSession {
     private let requestTimeoutSleeper: @Sendable (Duration) async throws -> Void
     private let cleanupTimeoutSleeper: @Sendable (Duration) async throws -> Void
     private let sessionTime: SMBSessionMonotonicTime
-    private nonisolated let debugLogger: SMBSessionDebugLogger
-    private nonisolated let warningHandler: SMBWarningHandler?
     private let unconnectedTreeIds: SMBUnconnectedTreeIds
 
     /// - Parameter requestTimeout: Per-request response timeout started only after the
@@ -547,12 +524,11 @@ actor SMBSession {
         unconnectedTreeIds: SMBUnconnectedTreeIds = .registerOnFirstUse
     ) {
         self.unconnectedTreeIds = unconnectedTreeIds
-        // A locked monotonic base-36 ID is short, non-secret, collision-free within a run, and reproducible.
-        let diagnosticSessionId = Self.makeDiagnosticSessionId()
-        self.sessionExecutor = SMBSessionExecutor(label: "SMBee.session.\(diagnosticSessionId)")
+        let diagnostics = SMBSessionDiagnostics(debugLogger: debugLogger, warningHandler: warningHandler)
+        self.diagnostics = diagnostics
+        self.sessionExecutor = SMBSessionExecutor(label: "SMBee.session.\(diagnostics.sessionId)")
         self.host = host
         self.port = port
-        self.diagnosticSessionId = diagnosticSessionId
         self.authenticationCredential = credential
         self.securityPolicy = securityPolicy
         self.transport = transport
@@ -563,7 +539,7 @@ actor SMBSession {
         )
         self.creditWindow = SMB2CreditWindow(
             initialCredits: initialCredits,
-            diagnosticSessionId: diagnosticSessionId
+            diagnosticSessionId: diagnostics.sessionId
         )
         self.cleanupTimeout = cleanupTimeout
         self.requestTimeout = requestTimeout
@@ -571,21 +547,10 @@ actor SMBSession {
         self.sessionTime = sessionTime
         self.requestTimeoutSleeper = requestTimeoutSleeper ?? sessionTime.sleep
         self.cleanupTimeoutSleeper = cleanupTimeoutSleeper ?? sessionTime.sleep
-        self.debugLogger = debugLogger
-        self.warningHandler = warningHandler
         // The transport is built before its session (`makeTransport`), so it learns where to report here. A wrapped transport
-        // or one of another type reports nothing (issue 253). The sink holds the session's values, not the session: the
-        // transport may close after the session is gone (its `deinit` closes it), and that close still reports.
-        (transport as? POSIXSocketTransport)?.installWarningSink { reason, detail in
-            Self.emitWarning(
-                reason,
-                detail,
-                error: nil,
-                sessionId: diagnosticSessionId,
-                handler: warningHandler,
-                logger: debugLogger
-            )
-        }
+        // or one of another type reports nothing (issue 253). The sink does not hold the session, which may be gone by the
+        // time the transport closes (its `deinit` closes it).
+        (transport as? POSIXSocketTransport)?.installWarningSink { diagnostics.warn($0, $1) }
     }
 
     deinit {
@@ -645,12 +610,12 @@ actor SMBSession {
         let challenge = try negotiate.receive(negotiateResponse, nextMessageId: nextMessageId(), security: &security)
         await logNegotiatePerf(challenge.answer)
 
-        debugLine("SESSION_SETUP#1 request length=\(challenge.packet.count)")
+        diagnostics.debugLogger.line("SESSION_SETUP#1 request length=\(challenge.packet.count)")
         let challengeResponse = try await unsignedWireTransaction(
             packet: challenge.packet, responseLabel: "SESSION_SETUP#1 response")
         let authenticate = try challenge.receive(challengeResponse, nextMessageId: nextMessageId())
 
-        debugLine("SESSION_SETUP#2 request length=\(authenticate.packet.count)")
+        diagnostics.debugLogger.line("SESSION_SETUP#2 request length=\(authenticate.packet.count)")
         let authenticateResponse = try await unsignedWireTransaction(
             packet: authenticate.packet, responseLabel: "SESSION_SETUP#2 response")
         let authenticated = try authenticate.receive(authenticateResponse)
@@ -1112,26 +1077,6 @@ actor SMBSession {
         return await task.value
     }
 
-    /// A failed upload's cleanup did not end as planned. With `leftBehind`, a temporary file or a partly written destination
-    /// may remain on the server. Goes to the caller's warning handler and to both diagnostic logs.
-    /// The file is named by its FileId prefix and a temporary file by its `.smbee-<UUID>.tmp` name, never by its path:
-    /// no other diagnostic line logs a remote path, and the perf log is what gets attached to bug reports.
-    func noteUploadCleanup(step: String, fileId: [UInt8], temporaryPath: String?, error: Error?, leftBehind: Bool = true) {
-        let reason: SMBWarningReason = leftBehind ? .uploadCleanupIncomplete : .uploadCleanupUnexpected
-        var line = "[upload] \(leftBehind ? "cleanup_incomplete" : "cleanup_unexpected") session=\(diagnosticSessionId)"
-        line += " step=\(step) file=\(Self.fileIdPrefix(fileId))"
-        if let temporaryPath, let name = SMBPathSeparator.split(temporaryPath, kind: .backslash).last {
-            line += " temporary=\(name)"
-        }
-        line += " error=\(error.map { Self.diagnosticError($0) } ?? "none")"
-        // Not `warn`: the `[upload]` line already goes to the debug and perf logs.
-        warningHandler?(SMBWarning(reason: reason.rawValue, message: line))
-        debugLine(line)
-        if SMBPerfLog.effectiveIsEnabled {
-            SMBPerfLog.line(line)
-        }
-    }
-
     /// Only tests reach this: production retires a tree through `SMBClientTreeSession.closeReporting` (issue 269).
     func bestEffortTreeDisconnectForTesting(treeId: UInt32) async -> SMBOperationCloseOutcome {
         guard let identity = retirementLedger.treeIdentityByTreeId[treeId] else {
@@ -1451,7 +1396,7 @@ actor SMBSession {
             finishTreeCleanupIntent(identity, owner: intent.owner, forgetRetired: false)
             return .failed(SMBCleanupFailure(
                 error: error,
-                diagnostic: Self.diagnosticError(error),
+                diagnostic: SMBSessionDiagnostics.describe(error),
                 isExpected: !wireWasLive || error.isExpectedDuringCleanup
             ))
         }
@@ -1483,7 +1428,7 @@ actor SMBSession {
         guard isGenerationActive(generation) else { return }
         failWire(error: error)
         beginSessionFaultTerminalization(cause: "cancel_send_failure", error: error)
-        debugLine("CANCEL request failed: \(error)")
+        diagnostics.debugLogger.line("CANCEL request failed: \(error)")
     }
 
     nonisolated private func startCallerCancellation(
@@ -1575,7 +1520,7 @@ actor SMBSession {
     /// The operations that end here see only `connectionClosed`, so the warning is the one place the cause shows.
     private func closeTransportAtCleanupLedgerLimit() {
         let error = SMBCodecError.invalidValue("SMB cleanup ledger limit exceeded")
-        warn(.cleanupLedgerLimit, "unresolved_closes=\(retirementLedger.cleanupAttemptCount)", error: error)
+        diagnostics.warn(.cleanupLedgerLimit, "unresolved_closes=\(retirementLedger.cleanupAttemptCount)", error: error)
         wireEndReported = true
         closeTransport(cause: "cleanup_ledger_limit", diagnosticError: error)
     }
@@ -1604,7 +1549,7 @@ actor SMBSession {
         // not the cause.
         let waitersGetTheCause = wireFailure != nil
         if SMBPerfLog.effectiveIsEnabled {
-            let diagnostic = diagnosticError.map(Self.diagnosticError) ?? "none"
+            let diagnostic = diagnosticError.map(SMBSessionDiagnostics.describe) ?? "none"
             SMBPerfLog.line("[wire] close_transport session=\(diagnosticSessionId) cause=\(cause) error=\(diagnostic)")
         }
         let generation = readerLifecycle.activeGeneration ?? Self.initialWireGeneration
@@ -1637,7 +1582,7 @@ actor SMBSession {
         // a custom transport reports as something else is reported.
         guard !error.isExpectedDuringCleanup else { return }
         wireEndReported = true
-        warn(.sessionClosedOnFault, "cause=\(cause)", error: error)
+        diagnostics.warn(.sessionClosedOnFault, "cause=\(cause)", error: error)
     }
 
     /// Explicit teardown observes the owned reader, send operations, CANCEL operations and
@@ -3860,7 +3805,7 @@ actor SMBSession {
                 if let messageId = committedMessageId {
                     SMBPerfLog.line(
                         "[wire] send_failed session=\(diagnosticSessionId) message_id=\(messageId) " +
-                            "error=\(Self.diagnosticError(error))"
+                            "error=\(SMBSessionDiagnostics.describe(error))"
                     )
                     failWire(error: error)
                     beginSessionFaultTerminalization(cause: "post_auth_send_failure", error: error)
@@ -4701,7 +4646,7 @@ actor SMBSession {
             )
             await sendDidSucceed(messageId: messageId, generation: generation)
         } catch {
-            SMBPerfLog.line("[wire] send_failed session=\(diagnosticSessionId) message_id=\(messageId) error=\(Self.diagnosticError(error))")
+            SMBPerfLog.line("[wire] send_failed session=\(diagnosticSessionId) message_id=\(messageId) error=\(SMBSessionDiagnostics.describe(error))")
             let isCancellation = error is CancellationError
             let isTransferSend = pendingResponses[messageId].map { pending in
                 if case .transfer = pending.completionTarget { return true }
@@ -5535,7 +5480,7 @@ actor SMBSession {
     private func processRawFrame(_ body: [UInt8], generation: UInt64, handle: UUID) async throws -> Bool {
         guard isGenerationActive(generation) else { return false }
         let decryptedFromTransform = body.starts(with: SMB3TransformHeader.protocolId)
-        if debugLogger.isEnabled {
+        if diagnostics.debugLogger.isEnabled {
             // Framing consumes the 4-byte header before this actor-isolated method sees the
             // body; re-create it here so the trace keeps issue 102 #19's metadata line.
             let label = "SMB response"
@@ -6021,7 +5966,7 @@ actor SMBSession {
         receivedPacketDispatchCountForTestingStorage += 1
         resumeSatisfiedTestingCountWaiters()
         guard let identity = effect.requestIdentity else {
-            debugLine("discarded SMB response for unknown MessageId \(effect.messageId)")
+            diagnostics.debugLogger.line("discarded SMB response for unknown MessageId \(effect.messageId)")
             return
         }
         switch effect.kind {
@@ -6042,7 +5987,7 @@ actor SMBSession {
             } else {
                 updateActivePostAuthRecord(identity) { $0.wire = .statusPending(asyncId: asyncId) }
             }
-            debugLine("\(pending.label) accepted interim STATUS_PENDING AsyncId=\(asyncId)")
+            diagnostics.debugLogger.line("\(pending.label) accepted interim STATUS_PENDING AsyncId=\(asyncId)")
         case .final(let asyncId, let pendingCount, let frame, let status, let sendPhase, let acceptedAt):
             guard advanceCleanupAtFinalAcceptance(messageId: effect.messageId, acceptedAt: acceptedAt) else {
                 return
@@ -6869,7 +6814,7 @@ actor SMBSession {
         let failure = wireFailure ?? error
         wireFailure = failure
         if firstFault, recordFirstFault {
-            SMBPerfLog.line("[wire] first_fault session=\(diagnosticSessionId) error=\(Self.diagnosticError(error))")
+            SMBPerfLog.line("[wire] first_fault session=\(diagnosticSessionId) error=\(SMBSessionDiagnostics.describe(error))")
         }
         resumeAllTestingCountWaiters()
         failAllPendingResponses(error: failure)
@@ -6938,7 +6883,7 @@ actor SMBSession {
         }
         if fastReservation != nil {
             sessionExecutor.recordExecutionContextForTesting(.creditReservationFastPath)
-            debugLine("SMB credit charge=\(effectiveCharge) balance=\(creditWindow.balanceSnapshot)")
+            diagnostics.debugLogger.line("SMB credit charge=\(effectiveCharge) balance=\(creditWindow.balanceSnapshot)")
             return effectiveCharge
         }
         let balance: UInt32
@@ -6970,7 +6915,7 @@ actor SMBSession {
         guard isGenerationActive(generation) else {
             throw wireFailure ?? SMBTransportError.connectionClosed
         }
-        debugLine("SMB credit charge=\(effectiveCharge) balance=\(balance)")
+        diagnostics.debugLogger.line("SMB credit charge=\(effectiveCharge) balance=\(balance)")
         return effectiveCharge
     }
 
@@ -7250,7 +7195,7 @@ actor SMBSession {
     private func refundCredit(charge: UInt16) async {
         guard charge > 0 else {
             let balance = await creditWindow.refund(charge: charge)
-            debugLine("SMB credit refund=\(charge) balance=\(balance)")
+            diagnostics.debugLogger.line("SMB credit refund=\(charge) balance=\(balance)")
             return
         }
         let balance: UInt32
@@ -7263,7 +7208,7 @@ actor SMBSession {
                 return await creditWindow.refund(charge: charge)
             }
         }
-        debugLine("SMB credit refund=\(charge) balance=\(balance)")
+        diagnostics.debugLogger.line("SMB credit refund=\(charge) balance=\(balance)")
         signalReadTransfersForCreditAvailability()
         signalWriteTransfersForCreditAvailability()
     }
@@ -7299,7 +7244,7 @@ actor SMBSession {
         guard let balance else { return }
         for effect in effects {
             if let credits = effect.credits {
-                debugLine("SMB response credit grant=\(credits) balance=\(balance)")
+                diagnostics.debugLogger.line("SMB response credit grant=\(credits) balance=\(balance)")
             }
         }
     }
@@ -7322,7 +7267,7 @@ actor SMBSession {
         )
         acknowledgeFinalCreditGrant(for: effect)
         guard let balance else { return }
-        debugLine("SMB response credit grant=\(credits) balance=\(balance)")
+        diagnostics.debugLogger.line("SMB response credit grant=\(credits) balance=\(balance)")
     }
 
     private func applyCreditGrants(
@@ -7420,52 +7365,12 @@ actor SMBSession {
     }
 
     private func debugDump(_ label: String, _ bytes: [UInt8], provenance: SMBWireDataProvenance) {
-        debugLogger.dump(
+        diagnostics.debugLogger.dump(
             label,
             bytes: bytes,
             provenance: provenance,
             encryptedSession: security.hasEncryptionKey
         )
-    }
-
-    func debugLine(_ message: String) {
-        debugLogger.line(message)
-    }
-
-    /// A `[wire]` line of the perf log, for a command that cannot read the diagnostic session id the line carries.
-    nonisolated func wirePerfLine(_ event: String, _ detail: @autoclosure () -> String) {
-        SMBPerfLog.line("[wire] \(event) session=\(diagnosticSessionId) \(detail())")
-    }
-
-    /// Reports a failure that the session absorbed (issue 187). `detail` is `key=value` pairs; this adds the session ID
-    /// and `error`. Also written to the debug and perf logs, so `SMBEE_DEBUG` / `SMBEE_PERF=1` show it without a handler.
-    nonisolated func warn(_ reason: SMBWarningReason, _ detail: String = "", error: Error? = nil) {
-        Self.emitWarning(
-            reason,
-            detail,
-            error: error,
-            sessionId: diagnosticSessionId,
-            handler: warningHandler,
-            logger: debugLogger
-        )
-    }
-
-    private static func emitWarning(
-        _ reason: SMBWarningReason,
-        _ detail: String,
-        error: Error?,
-        sessionId: String,
-        handler: SMBWarningHandler?,
-        logger: SMBSessionDebugLogger
-    ) {
-        var message = "\(reason.rawValue) session=\(sessionId)"
-        if !detail.isEmpty { message += " \(detail)" }
-        if let error { message += " error=\(diagnosticError(error))" }
-        handler?(SMBWarning(reason: reason.rawValue, message: message))
-        logger.line("[warn] \(message)")
-        if SMBPerfLog.effectiveIsEnabled {
-            SMBPerfLog.line("[warn] \(message)")
-        }
     }
 
     /// Read before a request whose failure the session absorbs (a cleanup, a keepalive ECHO), for
@@ -7485,7 +7390,7 @@ actor SMBSession {
     /// an UNLOCK).
     nonisolated func warnRequestFailure(_ reason: SMBWarningReason, _ detail: String = "", error: Error, wireWasLive: Bool) {
         guard wireWasLive, !error.isExpectedDuringCleanup else { return }
-        warn(reason, detail, error: error)
+        diagnostics.warn(reason, detail, error: error)
     }
 
     /// The warning for a `withTree` whose tree cleanup failed while it throws the body's error, a timeout or a
@@ -7493,7 +7398,7 @@ actor SMBSession {
     /// because the connection closed (a `SMBClientSession.close` during the body) is the close's own warning.
     func warnTreeCleanupFailure(_ outcome: SMBOperationCloseOutcome, treeId: UInt32) {
         guard case .failed(let failure) = outcome, !failure.isExpected, isWireLive else { return }
-        warn(.treeCleanupFailed, String(format: "tree=0x%08x", treeId) + " error=\(failure.description)")
+        diagnostics.warn(.treeCleanupFailed, String(format: "tree=0x%08x", treeId) + " error=\(failure.description)")
     }
 
     /// A warning about a failure that the end of the wire caused, unless the session already warned that it ended its wire
@@ -7501,14 +7406,14 @@ actor SMBSession {
     /// cleanup ledger limit cut it) and for a one-shot call that lost its connection (issue 191).
     func warnUnlessWireEndReported(_ reason: SMBWarningReason, _ detail: String = "", error: Error) {
         guard !wireEndReported else { return }
-        warn(reason, detail, error: error)
+        diagnostics.warn(reason, detail, error: error)
     }
 
     /// Runs the callback from this actor's executor and keeps debug timing out of release builds.
     func invokeSyncUserCallback(label: String, operation: @escaping @Sendable () -> Void) async {
         let executor = sessionExecutor
-        let logger = debugLogger
-        let sessionID = diagnosticSessionId
+        let logger = diagnostics.debugLogger
+        let sessionID = diagnostics.sessionId
         await withTaskExecutorPreference(executor, isolation: nil) {
             await runSMBUserSyncCallbackOnPreferredExecutor(
                 operation,
@@ -7535,8 +7440,8 @@ actor SMBSession {
         operation: @escaping @Sendable () async throws -> Result
     ) async throws -> Result {
         let executor = sessionExecutor
-        let logger = debugLogger
-        let sessionID = diagnosticSessionId
+        let logger = diagnostics.debugLogger
+        let sessionID = diagnostics.sessionId
         return try await withTaskExecutorPreference(executor, isolation: nil) {
             try await runSMBUserAsyncCallbackOnPreferredExecutor(
                 operation,

@@ -114,10 +114,8 @@ final class SMBTransportWarningTests: SMBeeTestCase {
         transport.close()
         await lifecycle.waitForClose()
 
-        XCTAssertEqual(first.warnings.map(\.reason), ["socket_close_failed"])
-        let message = first.warnings.first?.message ?? ""
-        XCTAssertTrue(message.hasPrefix("socket_close_failed session="), message)
-        XCTAssertTrue(message.hasSuffix(" call=shutdown errno=\(EBADF)"), message)
+        let message = "socket_close_failed session=\(firstSession.diagnostics.sessionId) call=shutdown errno=\(EBADF)"
+        XCTAssertEqual(first.warnings, [SMBWarning(reason: "socket_close_failed", message: message)])
         XCTAssertEqual(second.warnings, [])
         withExtendedLifetime((firstSession, secondSession)) {}
     }

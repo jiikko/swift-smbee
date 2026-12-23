@@ -254,15 +254,4 @@ final class SMBCommandTransactionTests: SMBeeTestCase, SMBeeTestHelpers {
     private func sentHeaders(_ transport: InMemoryTransport) throws -> [SMB2Header] {
         try unframed(transport.outbound).map { try SMB2Header.decode($0) }
     }
-
-    private func capturePerfLog() -> SMBTraceLogCapture {
-        let capture = SMBTraceLogCapture()
-        SMBPerfLog.testSink = { capture.append($0) }
-        SMBPerfLog.enabledOverride = true
-        addTeardownBlock {
-            SMBPerfLog.enabledOverride = nil
-            SMBPerfLog.testSink = nil
-        }
-        return capture
-    }
 }

@@ -295,7 +295,7 @@ custom_rules:
   unused_try_optional:
     name: "No discarded try? in production code"
     # A `try?` whose result is not used drops the error unseen (issue 187). Report an SMB-side failure with
-    # SMBSession.warn, remove a local item through SMBLocalCleanup, or close a handle through smbCloseIgnoringFailure
+    # SMBSessionDiagnostics.warn, remove a local item through SMBLocalCleanup, or close a handle through smbCloseIgnoringFailure
     # (SMBLocalTransferHelpers.swift). A deliberate drop takes `// swiftlint:disable:next unused_try_optional` and
     # a comment that says why.
     # Detects `try?` at the start of a statement (line start, after `{` or `;`) and `_ = try?`. Does not detect a
@@ -310,7 +310,7 @@ custom_rules:
       - comment
       - doccomment
       - string
-    message: "Discarded try? hides the failure: warn through SMBSession.warn, use the local cleanup helpers, or disable with a reason (issue 187)"
+    message: "Discarded try? hides the failure: warn through SMBSessionDiagnostics.warn, use the local cleanup helpers, or disable with a reason (issue 187)"
     severity: error
 
   empty_catch_all:

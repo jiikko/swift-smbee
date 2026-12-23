@@ -32,7 +32,7 @@ extension SMBSession {
             )
         }
         let opened = try SMB2Create.decodeOpenedFile(response)
-        debugLine("CREATE response FileId: \(SMBDebug.hex(opened.fileId)) CreateAction: \(opened.createAction)")
+        diagnostics.debugLogger.line("CREATE response FileId: \(SMBDebug.hex(opened.fileId)) CreateAction: \(opened.createAction)")
         return opened
     }
 
@@ -123,7 +123,7 @@ extension SMBSession {
     /// Gives the count only: warnings never carry a remote path (docs/api-stability.md).
     nonisolated func warnUndecodableNames(_ names: [[UInt8]], operation: String, outcome: String) {
         guard !names.isEmpty else { return }
-        warn(
+        diagnostics.warn(
             .entryNameUndecodable,
             "\(operation): \(SMBUndecodableNames.leftOutMessage(count: names.count)) (an unpaired surrogate or an odd length); \(outcome)"
         )
@@ -350,7 +350,7 @@ extension SMBSession {
     func bestEffortUnlock(treeId: UInt32, fileId: [UInt8], offset: UInt64, length: UInt64) async {
         let wireWasLive = isWireLive
         if let error = await unlockFailure(treeId: treeId, fileId: fileId, offset: offset, length: length) {
-            warnRequestFailure(.unlockFailed, "file=\(Self.fileIdPrefix(fileId))", error: error, wireWasLive: wireWasLive)
+            warnRequestFailure(.unlockFailed, "file=\(SMBSessionDiagnostics.fileIdPrefix(fileId))", error: error, wireWasLive: wireWasLive)
         }
     }
 
@@ -453,7 +453,7 @@ extension SMBSession {
         }
         let header = try SMB2Header.decode(response)
         if SMBPerfLog.effectiveIsEnabled {
-            wirePerfLine("close_status", "file=\(Self.fileIdPrefix(fileId)) status=0x\(String(format: "%08x", header.status))")
+            diagnostics.wire("close_status", "file=\(SMBSessionDiagnostics.fileIdPrefix(fileId)) status=0x\(String(format: "%08x", header.status))")
         }
         try SMBErrorMapper.throwIfFailure(status: header.status, operation: "CLOSE")
     }
@@ -471,11 +471,11 @@ extension SMBSession {
             do {
                 try await self.close(treeId: treeId, fileId: fileId)
             } catch {
-                warnRequestFailure(.cleanupCloseFailed, "file=\(Self.fileIdPrefix(fileId))", error: error, wireWasLive: wireWasLive)
+                warnRequestFailure(.cleanupCloseFailed, "file=\(SMBSessionDiagnostics.fileIdPrefix(fileId))", error: error, wireWasLive: wireWasLive)
                 if let started {
                     let elapsed = SMBPerfLog.milliseconds(ContinuousClock.now - started)
                     let timedOut = error is SMBTransportError && (error as? SMBTransportError) == .timedOut
-                    wirePerfLine("cleanup_close_failed", "file=\(Self.fileIdPrefix(fileId)) elapsed_ms=\(elapsed) error=\(Self.diagnosticError(error)) timeout=\(timedOut)")
+                    diagnostics.wire("cleanup_close_failed", "file=\(SMBSessionDiagnostics.fileIdPrefix(fileId)) elapsed_ms=\(elapsed) error=\(SMBSessionDiagnostics.describe(error)) timeout=\(timedOut)")
                 }
             }
         }

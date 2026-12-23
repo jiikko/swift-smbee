@@ -353,7 +353,8 @@ public final class POSIXSocketTransport: SMBTransport, @unchecked Sendable {
     }
 
     /// Where this transport reports the failures it absorbs (issue 253). `SMBSession.init` installs a sink that reports
-    /// like its `warn`; the first install wins, so a transport that two sessions receive reports to the first.
+    /// through `SMBSessionDiagnostics.warn`; the first install wins, so a transport that two sessions receive reports to the
+    /// first.
     func installWarningSink(_ sink: @escaping @Sendable (SMBWarningReason, String) -> Void) {
         connectionLock.withLock {
             if warningSink == nil { warningSink = sink }

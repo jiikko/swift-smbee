@@ -283,13 +283,13 @@ extension SMBSession {
     /// Once per session: a recursive copy from a server that refuses would otherwise warn for every file.
     private func reportServerSideCopyRefusal(_ fallback: SMBServerSideCopyFallback, destinationFileId: [UInt8]) {
         guard let refusal = fallback.unexpectedRefusal else { return }
-        let detail = "file=\(Self.fileIdPrefix(destinationFileId)) reason=\(refusal)"
+        let detail = "file=\(SMBSessionDiagnostics.fileIdPrefix(destinationFileId)) reason=\(refusal)"
         guard !serverSideCopyRefusalReported else {
-            debugLine("server-side copy refused again: \(detail) error=\(fallback.error.map(Self.diagnosticError) ?? "none")")
+            diagnostics.debugLogger.line("server-side copy refused again: \(detail) error=\(fallback.error.map(SMBSessionDiagnostics.describe) ?? "none")")
             return
         }
         serverSideCopyRefusalReported = true
-        warn(.serverSideCopyRefused, detail, error: fallback.error)
+        diagnostics.warn(.serverSideCopyRefused, detail, error: fallback.error)
     }
 
     // One READ and one WRITE at a time, unlike the read and upload windows. Not moved onto them (issue 204): this runs

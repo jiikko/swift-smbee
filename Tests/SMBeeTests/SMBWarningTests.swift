@@ -289,7 +289,7 @@ final class SMBWarningTests: SMBeeTestCase, SMBeeTestHelpers {
         let after = await client.wireSessionForTesting()
         XCTAssertFalse(before === after, "the reconnect built a new wire session")
 
-        after.warn(.keepaliveFailed)
+        after.diagnostics.warn(.keepaliveFailed)
         XCTAssertEqual(recorder.warnings.map(\.reason), ["keepalive_failed"])
         await after.closeTransport(cause: "test_cleanup")
     }
@@ -358,7 +358,7 @@ final class SMBWarningTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertFalse(before === after, "the reconnect built a new wire session")
         XCTAssertEqual(factory.makeCount, 2)
 
-        after.warn(.keepaliveFailed)
+        after.diagnostics.warn(.keepaliveFailed)
         XCTAssertEqual(recorder.warnings.map(\.reason), ["keepalive_failed"])
         await after.closeTransport(cause: "test_cleanup")
     }

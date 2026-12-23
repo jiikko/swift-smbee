@@ -304,18 +304,19 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
             transport: InMemoryTransport()
         )
 
-        await firstSession.failWireForTesting(error: SMBTransportError.timedOut)
-        await secondSession.failWireForTesting(error: SMBTransportError.timedOut)
-
-        let wireEvents = capture.messages.filter { $0.hasPrefix("[wire] ") }
-        XCTAssertFalse(wireEvents.isEmpty)
-        XCTAssertTrue(wireEvents.allSatisfy { event in
-            event.split(separator: " ").dropFirst(2).first?.hasPrefix("session=") == true
-        })
-        let sessionIds = wireEvents.compactMap { event in
-            event.split(separator: " ").first { $0.hasPrefix("session=") }
+        for session in [firstSession, secondSession] {
+            await session.failWireForTesting(error: SMBTransportError.timedOut)
+            await session.closeTransportAndWait(cause: "session_identifier_test")
         }
-        XCTAssertEqual(Set(sessionIds).count, 2)
+
+        let wireEvents = capture.messages.filter { $0.hasPrefix("[wire] ") }.map { $0.split(separator: " ") }
+        XCTAssertTrue(wireEvents.allSatisfy { $0.dropFirst(2).first?.hasPrefix("session=") == true })
+        XCTAssertNotEqual(firstSession.diagnostics.sessionId, secondSession.diagnostics.sessionId)
+        for session in [firstSession, secondSession] {
+            let events = wireEvents.filter { $0.contains("session=\(session.diagnostics.sessionId)") }.map { $0[1] }
+            XCTAssertTrue(events.contains("first_fault"), "from the session: \(events)")
+            XCTAssertTrue(events.contains("victim_credit_waiters"), "from its credit window: \(events)")
+        }
     }
 
     func testCloseCauseAndVictimSnapshotAreLogged() async throws {

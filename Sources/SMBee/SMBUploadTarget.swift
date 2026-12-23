@@ -259,6 +259,7 @@ extension SMBSession {
     }
 
     private func noteUploadCleanup(step: String, _ target: SMBUploadTarget, error: Error?, leftBehind: Bool = true) {
-        noteUploadCleanup(step: step, fileId: target.fileId, temporaryPath: target.temporaryPath, error: error, leftBehind: leftBehind)
+        diagnostics.warnUploadCleanup(
+            step: step, fileId: target.fileId, temporaryPath: target.temporaryPath, error: error, leftBehind: leftBehind)
     }
 }

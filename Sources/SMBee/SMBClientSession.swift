@@ -368,7 +368,7 @@ public actor SMBClientSession {
             if case .joined(.failed) = disposition {
                 // The graceful close (drain, TREE_DISCONNECT, LOGOFF) did not finish in time; dropping the connection
                 // leaves the server to time the session out.
-                closingSession.warn(.closeBarrierTimeout)
+                closingSession.diagnostics.warn(.closeBarrierTimeout)
                 await closingSession.closeTransportAndWait(
                     cause: "client_close_operation_barrier_timeout",
                     diagnosticError: SMBTransportError.timedOut
@@ -904,7 +904,7 @@ public actor SMBClientSession {
     /// Returns false when close ends a backoff. Task cancellation and the last failure still reach the caller.
     private func waitAfterWatchFailure(_ error: Error, attempt: Int, limit: Int, retryable: Bool, stage: String) async throws -> Bool {
         try Task.checkCancellation()
-        liveSession.warn(.watchReconnectFailed, "stage=\(stage) attempt=\(attempt) max=\(limit) retryable=\(retryable)", error: error)
+        liveSession.diagnostics.warn(.watchReconnectFailed, "stage=\(stage) attempt=\(attempt) max=\(limit) retryable=\(retryable)", error: error)
         guard retryable, attempt < limit else { throw error }
         do {
             try await waitBeforeReconnect(SMBWatchReconnectPolicy.backoff(afterFailures: attempt))
@@ -1322,7 +1322,7 @@ public actor SMBClientSession {
             throw SMBCodecError.localDestination(.alreadyExists)
         }
         let warningSession = liveSession
-        let cleanup = SMBLocalCleanup { warningSession.warn($0, $1) }
+        let cleanup = SMBLocalCleanup { warningSession.diagnostics.warn($0, $1) }
         let temporaryFile = try makeSMBDownloadTemporaryFile(in: localFile.deletingLastPathComponent())
         let progress = SMBReadStreamProgress()
         try await smbDownloadThroughTemporaryFile(
@@ -1444,7 +1444,7 @@ public actor SMBClientSession {
     ) async throws {
         try ensureOpen()
         let warningSession = liveSession
-        let cleanup = SMBLocalCleanup { warningSession.warn($0, $1) }
+        let cleanup = SMBLocalCleanup { warningSession.diagnostics.warn($0, $1) }
         let targetDirectory = localDirectory.standardizedFileURL
         var stagingDirectory: URL?
         if atomic && !dryRun {

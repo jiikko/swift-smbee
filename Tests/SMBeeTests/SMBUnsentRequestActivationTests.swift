@@ -1858,8 +1858,8 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             await transport.waitForCloseCount(atLeast: 1)
         }
         try await withHangGuard("terminalizer reaches reader join") { await readerExitEntered.wait() }
-        let fenceBeforeJoin = await session.terminalWireDrainTimerFenceForTesting(timerIdentity)
-        XCTAssertTrue(fenceBeforeJoin)
+        let timerWhileJoining = await session.wireDrainTimerIdentityForTesting(messageId: 600)
+        XCTAssertEqual(timerWhileJoining, timerIdentity, "the record keeps its timer until the reader and sender joins finish")
         transport.releaseNextSend(command: SMB2Commands.echo)
         releaseReaderExit.signal()
         await session.closeTransportAndWait(cause: "original_send_stall_test")
@@ -1910,6 +1910,110 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         )
         XCTAssertTrue(finalAtDeadline)
         XCTAssertTrue(finalAfterDeadline)
+    }
+
+    func testASendThatComesBackAtTheDrainDeadlineEndsTheWireWithoutTheTimerOrAFinal() async throws {
+        for command in [SMB2Commands.echo, SMB2Commands.cancel] {
+            let transport = SMBActivationEventTransport()
+            let clock = SMBActivationTestClock()
+            let warnings = WarningRecorder()
+            let session = makeSession(
+                transport: transport,
+                initialCredits: 1,
+                clock: clock,
+                wireDrainGrace: .seconds(10),
+                warningHandler: warnings.record
+            )
+            await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 300)
+
+            let caller = Task { try await session.echoThroughSenderLoopForTesting() }
+            try await withHangGuard("the request's send starts") { try await transport.waitForSendCount(1) }
+            if command == SMB2Commands.cancel {
+                transport.releaseNextSend(command: SMB2Commands.echo)
+                try await withHangGuard("the request is sent") {
+                    await session.waitForRequestSentCountForTesting(atLeast: 1)
+                }
+            }
+            try await cancelAndWaitForTheDrainTimer(caller, clock: clock)
+            if command == SMB2Commands.cancel {
+                try await withHangGuard("the CANCEL's send starts") { try await transport.waitForSendCount(2) }
+            }
+
+            clock.advance(by: .seconds(10), resumeDueSleeps: false)
+            transport.releaseNextSend(command: command)
+            try await withHangGuard("the send that came back closes the wire") {
+                await transport.waitForCloseCount(atLeast: 1)
+            }
+            await session.closeTransportAndWait(cause: "drain_deadline_owner_test")
+            try await withHangGuard("the wire's end is joined") {
+                await session.waitForWireDrainTerminalizationCountForTesting(atLeast: 1)
+            }
+            let records = await session.activePostAuthRequestRecordCountForTesting()
+            XCTAssertEqual(records, 0)
+            let owner = command == SMB2Commands.cancel ? "cancel" : "original"
+            assertTheWireEnded("wire_drain_\(owner)_owner_after_deadline", warnings)
+        }
+    }
+
+    func testADrainTimerThatWakesEarlySleepsAgainUntilTheDeadline() async throws {
+        let transport = SMBActivationEventTransport()
+        let clock = SMBActivationTestClock()
+        let session = makeSession(transport: transport, initialCredits: 1, clock: clock, wireDrainGrace: .seconds(10))
+        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 300)
+        let caller = Task { try await session.echoThroughSenderLoopForTesting() }
+        try await withHangGuard("the request's send starts") { try await transport.waitForSendCount(1) }
+        try await cancelAndWaitForTheDrainTimer(caller, clock: clock)
+
+        clock.advance(by: .seconds(4), resumeDueSleeps: false)
+        clock.wakeSleepers()
+        try await withHangGuard("the drain timer sleeps again") { await clock.waitForSleepCount(atLeast: 2) }
+        let closedEarly = await session.isTransportClosedForTesting()
+        XCTAssertFalse(closedEarly)
+
+        clock.advance(by: .seconds(6), resumeDueSleeps: true)
+        try await withHangGuard("the drain timer closes the wire at the deadline") {
+            await transport.waitForCloseCount(atLeast: 1)
+        }
+        await session.closeTransportAndWait(cause: "drain_timer_woke_early_test")
+    }
+
+    func testTheEndOfTheSessionWaitsForADrainTimerThatOutlastsItsCancellation() async throws {
+        let transport = SMBActivationEventTransport()
+        let clock = SMBActivationTestClock()
+        let endedTimers = LockedCounter()
+        let session = SMBSession(
+            host: "test",
+            port: 445,
+            credential: .anonymous,
+            transport: transport,
+            initialCredits: 1,
+            requestTimeout: nil,
+            wireDrainGrace: .seconds(10),
+            sessionTime: SMBSessionMonotonicTime(
+                now: { clock.source.now() },
+                sleep: { duration in
+                    defer { endedTimers.increment() }
+                    do {
+                        try await clock.source.sleep(duration)
+                    } catch {
+                        for _ in 0..<1_000 { await Task.yield() }
+                        throw error
+                    }
+                }
+            )
+        )
+        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 300)
+        let caller = Task { try await session.echoThroughSenderLoopForTesting() }
+        try await withHangGuard("the request's send starts") { try await transport.waitForSendCount(1) }
+        try await cancelAndWaitForTheDrainTimer(caller, clock: clock)
+
+        let joinsThatDidNotWait = LockedCounter()
+        await session.setReaderTaskJoinSnapshotHookForTesting { _ in
+            if endedTimers.value == 0 { joinsThatDidNotWait.increment() }
+        }
+        await session.closeTransportAndWait(cause: "drain_timer_join_test")
+        XCTAssertEqual(joinsThatDidNotWait.value, 0)
+        XCTAssertEqual(endedTimers.value, 1)
     }
 
     func testEveryPostCommitBuildSigningEncryptionAndSendFailureIsTerminalWithoutRefund() async throws {
@@ -2112,9 +2216,9 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
     }
 
     /// Every terminal transition must reach the terminal join: a session ended without it kept
-    /// records whose wire-drain timers were cancelled but never normalized (a reclaim waiter
-    /// never resumed). Only these functions may end the session without scheduling the join
-    /// themselves, because each of them joins or schedules the join right after.
+    /// records that were never normalized (a reclaim waiter never resumed). Only these functions
+    /// may end the session without scheduling the join themselves, because each of them joins or
+    /// schedules the join right after.
     func testSourceShapeOnlyJoiningTerminalizersEndTheSessionWithoutJoin() throws {
         let lines = try sessionSourceLines()
         let allowed: Set<String> = [
@@ -3976,8 +4080,8 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         try await withHangGuard("reader reaches the terminalizer join gate") {
             await readerExitEntered.wait()
         }
-        let fenceStillOwned = await session.terminalWireDrainTimerFenceForTesting(timerIdentity)
-        XCTAssertTrue(fenceStillOwned, "deadline identity stays live until reader and sender joins finish")
+        let timerWhileJoining = await session.wireDrainTimerIdentityForTesting(messageId: 300)
+        XCTAssertEqual(timerWhileJoining, timerIdentity, "the record keeps its timer until the reader and sender joins finish")
         releaseReaderExit.signal()
         await session.closeTransportAndWait(cause: "selected_cancel_owner_deadline_test")
         try await withHangGuard("deadline terminalizer finishes its join") {
@@ -4008,7 +4112,8 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         requestTimeout: Duration? = nil,
         wireDrainGrace: Duration = .seconds(10),
         signingKey: [UInt8]? = nil,
-        debugLogger: SMBSessionDebugLogger = .environment
+        debugLogger: SMBSessionDebugLogger = .environment,
+        warningHandler: SMBWarningHandler? = nil
     ) -> SMBSession {
         SMBSession(
             host: "test",
@@ -4020,8 +4125,20 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             requestTimeout: requestTimeout,
             wireDrainGrace: wireDrainGrace,
             sessionTime: clock?.source ?? .production(),
-            debugLogger: debugLogger
+            debugLogger: debugLogger,
+            warningHandler: warningHandler
         )
+    }
+
+    private func assertTheWireEnded(
+        _ cause: String,
+        _ warnings: WarningRecorder,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        XCTAssertEqual(warnings.warnings.map(\.reason), ["session_closed_on_fault"], file: file, line: line)
+        let message = warnings.warnings.first?.message ?? "no warning"
+        XCTAssertTrue(message.contains("cause=\(cause)"), message, file: file, line: line)
     }
 
     private enum M3FileTransferOperation: Sendable {
@@ -4335,11 +4452,13 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
     ) async throws -> Bool {
         let transport = SMBActivationEventTransport(holdBlockedSendsAfterClose: true)
         let clock = SMBActivationTestClock()
+        let warnings = WarningRecorder()
         let session = makeSession(
             transport: transport,
             initialCredits: 1,
             clock: clock,
-            wireDrainGrace: .seconds(10)
+            wireDrainGrace: .seconds(10),
+            warningHandler: warnings.record
         )
         let executorEvents = SMBSessionExecutorObservationRecorder()
         session.sessionExecutor.setExecutionObserverForTesting { executorEvents.append($0) }
@@ -4408,8 +4527,8 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
                 }
             }
 
-            let fenceWhileJoining = await session.terminalWireDrainTimerFenceForTesting(timerIdentity)
-            XCTAssertTrue(fenceWhileJoining, "deadline identity stays fenced through reader and sender joins")
+            let timerWhileJoining = await session.wireDrainTimerIdentityForTesting(messageId: 700)
+            XCTAssertEqual(timerWhileJoining, timerIdentity, "the record keeps its timer until the reader and sender joins finish")
             let recordStillOwned = await session.activePostAuthRequestRecordCountForTesting()
             XCTAssertEqual(recordStillOwned, 1, "terminal record remains until the joined owners return")
             transport.releaseNextSend(command: SMB2Commands.echo)
@@ -4420,11 +4539,20 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             }
             let closed = await session.isTransportClosedForTesting()
             let pending = await session.wirePendingRecordCountForTesting()
-            let timerFence = await session.terminalWireDrainTimerFenceForTesting(timerIdentity)
+            let timerAfterJoin = await session.wireDrainTimerIdentityForTesting(messageId: 700)
             XCTAssertTrue(closed)
             XCTAssertEqual(pending, 0)
-            XCTAssertFalse(timerFence)
+            XCTAssertNil(timerAfterJoin)
             let deadlineTimerFired = deadlineCallbackFirst && finalAt < .zero
+            let cause: String
+            if finalAt >= .zero {
+                cause = "wire_drain_final_at_or_after_deadline"
+            } else if deadlineTimerFired {
+                cause = "wire_drain_deadline"
+            } else {
+                cause = "wire_drain_original_owner_after_deadline"
+            }
+            assertTheWireEnded(cause, warnings)
             assertSessionExecutorPlacements(
                 executorEvents.allObservations,
                 on: session.sessionExecutor,
@@ -4443,6 +4571,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         XCTAssertEqual(pending, 0)
         XCTAssertFalse(closed)
         XCTAssertNil(deadlineCleared)
+        XCTAssertEqual(clock.sleeperCount, 0, "the drain cancels its timer")
         await session.closeTransportAndWait(cause: "wire_drain_before_deadline_test")
         assertSessionExecutorPlacements(executorEvents.allObservations, on: session.sessionExecutor, required: [.cancellationTask])
         return false
@@ -4544,6 +4673,16 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         ).encode()
         packet.append(contentsOf: [9, 0, 0, 0, 0, 0, 0, 0])
         return packet
+    }
+
+    private func cancelAndWaitForTheDrainTimer(_ caller: Task<Void, Error>, clock: SMBActivationTestClock) async throws {
+        caller.cancel()
+        do {
+            try await withHangGuard("the cancelled caller returns") { try await caller.value }
+            XCTFail("expected caller cancellation")
+        } catch is CancellationError {
+        }
+        try await withHangGuard("the drain timer sleeps") { await clock.waitForSleepCount(atLeast: 1) }
     }
 
     private func withHangGuard<T: Sendable>(
@@ -4725,6 +4864,7 @@ final class SMBActivationTestClock: @unchecked Sendable {
 
     var sleepCallCount: Int { lock.withLock { sleepCount } }
     var nowCallCount: Int { lock.withLock { nowCount } }
+    var sleeperCount: Int { lock.withLock { sleepers.count } }
 
     var source: SMBSessionMonotonicTime {
         SMBSessionMonotonicTime(
@@ -4771,6 +4911,15 @@ final class SMBActivationTestClock: @unchecked Sendable {
             return ready
         }
         ready.forEach { $0.resume() }
+    }
+
+    /// Ends every sleep before its time.
+    func wakeSleepers() {
+        let woken = lock.withLock { () -> [CheckedContinuation<Void, Error>] in
+            defer { sleepers.removeAll() }
+            return sleepers.map(\.continuation)
+        }
+        woken.forEach { $0.resume() }
     }
 
     private func sleep(for duration: Duration) async throws {

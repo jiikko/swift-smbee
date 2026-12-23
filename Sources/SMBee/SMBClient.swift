@@ -242,11 +242,6 @@ private struct SMBPendingResponse {
     var cleanupDrainTask: Task<Void, Never>?
     var cleanupTimeoutIdentity: UUID?
     var cleanupDrainIdentity: UUID?
-    var wireDrainDeadline: ContinuousClock.Instant?
-    var wireDrainTask: Task<Void, Never>?
-    var wireDrainIdentity: UUID?
-    var wireDrainExpired = false
-    var wireDrainCompleted = false
     var cancelQueued = false
     var cancelSendOwned = false
     var usesSenderLoop = false
@@ -428,7 +423,6 @@ actor SMBSession {
 #endif
     private var queuedPostAuthRequests: [SMBQueuedPostAuthRequest] = []
     private var queuedControlSends: [SMBQueuedControlSend] = []
-    private var terminalWireDrainTimerIdentities: Set<UUID> = []
     private var wireDrainTerminalizationCountForTestingStorage = 0
     private var senderLoopTask: Task<Void, Never>?
     private var senderLoopTaskID: UUID?
@@ -1571,8 +1565,8 @@ actor SMBSession {
 
     /// Every terminal transition also schedules the terminal join. A synchronous close used
     /// to end the session without it (cleanup ledger limit, send failure, validate-negotiate
-    /// failure, ...), leaving records whose wire-drain timers were cancelled but never
-    /// normalized; a caller waiting for such a record's reclaim never resumed.
+    /// failure, ...), leaving records that were never normalized; a caller waiting for such a
+    /// record's reclaim never resumed.
     func closeTransport(cause: String = "unspecified", diagnosticError: Error? = nil) {
         guard terminateTransportWithoutJoin(cause: cause, diagnosticError: diagnosticError) else { return }
         scheduleTerminalJoin(cause: cause, diagnosticError: diagnosticError)
@@ -1728,11 +1722,7 @@ actor SMBSession {
     }
 
     func beginWireDrainTerminalizationForTesting() {
-        beginWireDrainTerminalization(
-            timerIdentity: nil,
-            cause: "test_wire_drain_terminalization",
-            error: SMBTransportError.timedOut
-        )
+        beginWireDrainTerminalization(cause: "test_wire_drain_terminalization")
     }
 
     func failPendingResponseForTesting(messageId: UInt64, error: Error = CancellationError()) {
@@ -2482,17 +2472,11 @@ actor SMBSession {
     }
 
     func wireDrainDeadlineForTesting(messageId: UInt64) -> ContinuousClock.Instant? {
-        pendingResponses[messageId]?.wireDrainDeadline
-            ?? activePostAuthRequestRecords.values.first(where: { $0.messageId == messageId })?.wireDrainDeadline
+        activePostAuthRequestRecords.values.first(where: { $0.messageId == messageId })?.wireDrainDeadline
     }
 
     func wireDrainTimerIdentityForTesting(messageId: UInt64) -> UUID? {
-        pendingResponses[messageId]?.wireDrainIdentity
-            ?? activePostAuthRequestRecords.values.first(where: { $0.messageId == messageId })?.wireDrainTimerIdentity
-    }
-
-    func terminalWireDrainTimerFenceForTesting(_ identity: UUID) -> Bool {
-        terminalWireDrainTimerIdentities.contains(identity)
+        activePostAuthRequestRecords.values.first(where: { $0.messageId == messageId })?.wireDrainTimerIdentity
     }
 
     func requestTimeoutCompletionCountForTesting() -> Int {
@@ -4014,17 +3998,7 @@ actor SMBSession {
             return
         }
         if let deadline = currentRecord.wireDrainDeadline, cancelOwnerRecoveredAt >= deadline {
-            current.wireDrainExpired = true
-            currentRecord.wire = .sessionTerminal
-            if let timerIdentity = currentRecord.wireDrainTimerIdentity {
-                terminalWireDrainTimerIdentities.insert(timerIdentity)
-            }
-            pendingResponses[messageId] = current
-            beginWireDrainTerminalization(
-                timerIdentity: currentRecord.wireDrainTimerIdentity,
-                cause: "wire_drain_cancel_owner_after_deadline",
-                error: SMBTransportError.timedOut
-            )
+            beginWireDrainTerminalization(cause: "wire_drain_cancel_owner_after_deadline")
             return
         }
         current.cancelSendOwned = false
@@ -4093,19 +4067,15 @@ actor SMBSession {
                 deadline = graceDeadline
             }
             let timerIdentity = UUID()
-            pending.wireDrainDeadline = deadline
-            pending.wireDrainIdentity = timerIdentity
             activeRecord.wireDrainDeadline = deadline
             activeRecord.wireDrainTimerIdentity = timerIdentity
-            let timerTask = startWireDrainTimer(
+            activeRecord.wireDrainTask = startWireDrainTimer(
                 requestIdentity: identity,
                 messageId: messageId,
                 generation: identity.generation,
                 timerIdentity: timerIdentity,
                 deadline: deadline
             )
-            pending.wireDrainTask = timerTask
-            activeRecord.wireDrainTask = timerTask
         }
         pendingResponses[messageId] = pending
         if ordinaryCancellationTombstoneCount > Self.maxCancellationTombstones {
@@ -4162,7 +4132,7 @@ actor SMBSession {
         timerIdentity: UUID
     ) {
         guard isGenerationActive(generation),
-              var pending = pendingResponses[messageId],
+              let pending = pendingResponses[messageId],
               pending.requestIdentity == requestIdentity,
               pending.generation == generation,
               let activeRecord = activePostAuthRequestRecords[requestIdentity],
@@ -4170,29 +4140,17 @@ actor SMBSession {
               let deadline = activeRecord.wireDrainDeadline else {
             return
         }
-        let now = sessionTime.now()
-        if now < deadline {
-            let timerTask = startWireDrainTimer(
+        if sessionTime.now() < deadline {
+            activeRecord.wireDrainTask = startWireDrainTimer(
                 requestIdentity: requestIdentity,
                 messageId: messageId,
                 generation: generation,
                 timerIdentity: timerIdentity,
                 deadline: deadline
             )
-            pending.wireDrainTask = timerTask
-            activeRecord.wireDrainTask = timerTask
-            pendingResponses[messageId] = pending
             return
         }
-        pending.wireDrainExpired = true
-        activeRecord.wire = .sessionTerminal
-        terminalWireDrainTimerIdentities.insert(timerIdentity)
-        pendingResponses[messageId] = pending
-        beginWireDrainTerminalization(
-            timerIdentity: timerIdentity,
-            cause: "wire_drain_deadline",
-            error: SMBTransportError.timedOut
-        )
+        beginWireDrainTerminalization(cause: "wire_drain_deadline")
     }
 
     private func completeOrdinaryDrainIfReady(
@@ -4202,7 +4160,7 @@ actor SMBSession {
         // Most requests reach this check once after send completion, before their final
         // response exists. Inspect that flag before copying the large pending value.
         guard pendingResponses[messageId]?.finalSeen == true else { return }
-        guard var pending = pendingResponses[messageId],
+        guard let pending = pendingResponses[messageId],
               pending.usesSenderLoop,
               pending.finalSeen,
               pending.sendPhase == .sent,
@@ -4217,31 +4175,17 @@ actor SMBSession {
             return
         }
         if let deadline = activeRecord.wireDrainDeadline {
+            // No caller gets here at or after the deadline: most compare their time first, and the other two never find the
+            // request settled. This is for a new caller that does not compare.
             guard conditionCompletedAt < deadline else {
-                pending.wireDrainExpired = true
-                activeRecord.wire = .sessionTerminal
-                if let timerIdentity = activeRecord.wireDrainTimerIdentity {
-                    terminalWireDrainTimerIdentities.insert(timerIdentity)
-                }
-                pendingResponses[messageId] = pending
-                beginWireDrainTerminalization(
-                    timerIdentity: activeRecord.wireDrainTimerIdentity,
-                    cause: "wire_drain_owner_after_deadline",
-                    error: SMBTransportError.timedOut
-                )
+                beginWireDrainTerminalization(cause: "wire_drain_owner_after_deadline")
                 return
             }
-            pending.wireDrainCompleted = true
             activeRecord.wireDrainTask?.cancel()
             activeRecord.wireDrainTask = nil
             activeRecord.wireDrainTimerIdentity = nil
             activeRecord.wireDrainDeadline = nil
-            pending.wireDrainTask?.cancel()
-            pending.wireDrainTask = nil
-            pending.wireDrainIdentity = nil
-            pending.wireDrainDeadline = nil
         }
-        pendingResponses[messageId] = pending
         if let frame = pending.acceptedFinalFrame,
            let status = pending.acceptedFinalStatus {
             finishAcceptedFinal(of: pending, messageId: messageId, frame: frame, status: status)
@@ -4251,24 +4195,16 @@ actor SMBSession {
         }
     }
 
-    private func finishWireDrainTerminalization(timerTask: Task<Void, Never>?, timerIdentity: UUID?) {
-        timerTask?.cancel()
-        if let timerIdentity { terminalWireDrainTimerIdentities.remove(timerIdentity) }
+    private func finishWireDrainTerminalization() {
         wireDrainTerminalizationCountForTestingStorage += 1
         resumeSatisfiedTestingCountWaiters()
     }
 
-    private func beginWireDrainTerminalization(timerIdentity: UUID?, cause: String, error: Error) {
-        let timerTask = timerIdentity.flatMap { identity in
-            activePostAuthRequestRecords.values.first(where: { $0.wireDrainTimerIdentity == identity })?.wireDrainTask
-        }
-        if let timerIdentity,
-           let identity = activePostAuthRequestRecords.first(where: { $0.value.wireDrainTimerIdentity == timerIdentity })?.key {
-            updateActivePostAuthRecord(identity) { $0.wire = .sessionTerminal }
-        }
+    private func beginWireDrainTerminalization(cause: String) {
+        let error = SMBTransportError.timedOut
         terminateTransportWithoutJoin(cause: cause, diagnosticError: error, onFault: true)
         scheduleTerminalJoin(cause: cause, diagnosticError: error) { [self] in
-            await finishWireDrainTerminalization(timerTask: timerTask, timerIdentity: timerIdentity)
+            await finishWireDrainTerminalization()
         }
     }
 
@@ -6139,24 +6075,7 @@ actor SMBSession {
                 let activeRecord = activePostAuthRequestRecords[identity]
                 guard let activeRecord else { return }
                 if let deadline = activeRecord.wireDrainDeadline, acceptedAt >= deadline {
-                    pending.wireDrainExpired = true
-                    if case .transfer(let ticket) = pending.completionTarget {
-                        _ = transitionTransferRequest(
-                            ticket.transferIdentifier,
-                            .callerTerminal(ticket, state: .timedOut, wire: .sessionTerminal)
-                        )
-                    } else {
-                        updateActivePostAuthRecord(identity) { $0.wire = .sessionTerminal }
-                    }
-                    if let timerIdentity = activeRecord.wireDrainTimerIdentity {
-                        terminalWireDrainTimerIdentities.insert(timerIdentity)
-                    }
-                    pendingResponses[effect.messageId] = pending
-                    beginWireDrainTerminalization(
-                        timerIdentity: activeRecord.wireDrainTimerIdentity,
-                        cause: "wire_drain_final_at_or_after_deadline",
-                        error: SMBTransportError.timedOut
-                    )
+                    beginWireDrainTerminalization(cause: "wire_drain_final_at_or_after_deadline")
                     return
                 }
                 recordAcceptedFinal(
@@ -6479,12 +6398,6 @@ actor SMBSession {
     ) {
         if let pending = pendingResponses[messageId], pending.usesSenderLoop {
             guard let activeRecord = activePostAuthRequestRecords[pending.requestIdentity] else { return }
-            let wireDrainSatisfied: Bool
-            if activeRecord.wireDrainDeadline == nil {
-                wireDrainSatisfied = true
-            } else {
-                wireDrainSatisfied = pending.wireDrainCompleted
-            }
             guard
                   pending.sendPhase == .sent,
                   activeRecord.send == .fullySent,
@@ -6494,7 +6407,7 @@ actor SMBSession {
                   !activeRecord.unselectedControlOwned,
                   !activeRecord.originalSendOwned,
                   !activeRecord.selectedCancelOwned,
-                  wireDrainSatisfied else {
+                  activeRecord.wireDrainDeadline == nil else {
                 return
             }
         }
@@ -6507,7 +6420,6 @@ actor SMBSession {
         pending.timeoutTask?.cancel()
         pending.cleanupTimeoutTask?.cancel()
         pending.cleanupDrainTask?.cancel()
-        pending.wireDrainTask?.cancel()
         if let cleanupFileId = pending.cleanupFileId {
             transitionCleanupLedger(
                 cleanupFileId,
@@ -6636,17 +6548,7 @@ actor SMBSession {
             }
             activeRecord.originalSendOwnerRecoveredAt = ownerRecoveredAt
             if let deadline = activeRecord.wireDrainDeadline, ownerRecoveredAt >= deadline {
-                pending.wireDrainExpired = true
-                updateActivePostAuthRecord(pending.requestIdentity) { $0.wire = .sessionTerminal }
-                if let timerIdentity = activeRecord.wireDrainTimerIdentity {
-                    terminalWireDrainTimerIdentities.insert(timerIdentity)
-                }
-                pendingResponses[messageId] = pending
-                beginWireDrainTerminalization(
-                    timerIdentity: activeRecord.wireDrainTimerIdentity,
-                    cause: "wire_drain_original_owner_after_deadline",
-                    error: SMBTransportError.timedOut
-                )
+                beginWireDrainTerminalization(cause: "wire_drain_original_owner_after_deadline")
                 return nil
             }
         }
@@ -6937,11 +6839,6 @@ actor SMBSession {
             waiter.timeoutTask?.cancel()
             waiter.cleanupTimeoutTask?.cancel()
             waiter.cleanupDrainTask?.cancel()
-            if waiter.wireDrainExpired, let timerIdentity = waiter.wireDrainIdentity {
-                terminalWireDrainTimerIdentities.insert(timerIdentity)
-            } else {
-                waiter.wireDrainTask?.cancel()
-            }
             // A cancelled tombstone may still own a blocked send task. It must be cancelled
             // even though its continuation has already been resumed.
             waiter.sendTask?.cancel()

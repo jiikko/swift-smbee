@@ -2,6 +2,23 @@
 
 起票日: 2026-12-23
 
+## 子 issue
+
+候補ごとに issue を分けた (2026-12-24)。各候補の中身は、下の節から順に移す。
+
+| 候補 | issue | 着手の条件 |
+|---|---|---|
+| 1〜3. 接続の確立・ディレクトリの再帰転送・ファイル 1 つの upload | [0332](done/0332-refactor-extract-handshake-directory-transfer-and-upload.md) | 済み |
+| 4. 応答の検証 | [0333](pending/0333-refactor-extract-response-validator.md) | 121 の候補 3 の本体と一緒に行う |
+| 5. tree の受け入れ判定 | [0334](0334-refactor-tree-admission-in-retirement-ledger.md) | なし |
+| 6. 診断 | [0335](pending/0335-refactor-extract-session-diagnostics.md) | log か warning の出し方を次に変えるとき |
+| 7. 転送 1 本の共通の状態 | [0336](0336-refactor-share-transfer-state-between-read-and-write.md) | なし |
+| 8. 転送の要求の所有権の遷移 | [0337](pending/0337-refactor-extract-transfer-request-ownership.md) | 121 の候補 3 の本体の後 |
+| 9. 送信待ちの列 | [0338](pending/0338-refactor-extract-send-queue.md) | 121 の候補 3 の S7 の後 |
+| 10. SMB コマンドの層 | [0339](done/0339-refactor-move-smb-commands-to-their-own-file.md) | 済み |
+
+4・8・9 が待つ「要求の記録を 1 つの型に持たせる」作業は、[121](pending/121-refactor-smbsession-state-collaborators.md) の候補 3 にある。
+
 ## 概要
 
 `Sources` で 900 行を超える型は 6 つあり、変わる理由の違うまとまりが混ざっているのは `actor SMBSession`・`enum SMBClient`・`actor SMBClientSession` の 3 つ。

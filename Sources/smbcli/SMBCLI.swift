@@ -1471,7 +1471,8 @@ struct Put: AsyncParsableCommand {
             }
         } catch SMBError.accessDenied {
             // The stat asks for read access, which a file that can only be written refuses. The upload, which never
-            // replaces here, finds out whether the name is taken.
+            // replaces here, finds out whether the name is taken. mput --atomic-replace stops at this refusal instead:
+            // going on would send every such file whole before its rename fails.
             return false
         }
     }

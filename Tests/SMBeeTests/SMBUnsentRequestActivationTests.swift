@@ -2015,7 +2015,10 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         XCTAssertFalse(sourceEOF.contains("Task("), "effect-free EOF must not create a Task")
 
         let updateHelper = try XCTUnwrap(normalized.range(of: "privatefuncupdateActivePostAuthRecord("))
-        let updateHelperEnd = try XCTUnwrap(normalized.range(of: "privatefuncmessageId(for", range: updateHelper.upperBound..<normalized.endIndex))
+        let updateHelperEnd = try XCTUnwrap(normalized.range(
+            of: "privatefuncnormalizeActiveRequestRecordAtTerminalJoin(",
+            range: updateHelper.upperBound..<normalized.endIndex
+        ))
         let updateBody = normalized[updateHelper.lowerBound..<updateHelperEnd.lowerBound]
         XCTAssertTrue(updateBody.contains("record.transferOwner==nil"), "generic record writes must leave transfer ownership to the transition")
 

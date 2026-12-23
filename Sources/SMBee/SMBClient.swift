@@ -426,7 +426,6 @@ actor SMBSession {
 #if DEBUG
     private var transferRetirementEffectPumpStartCountForTestingStorage = 0
 #endif
-    private var pendingMessageIdByIdentity: [SMBRequestIdentity: UInt64] = [:]
     private var queuedPostAuthRequests: [SMBQueuedPostAuthRequest] = []
     private var queuedControlSends: [SMBQueuedControlSend] = []
     private var cancelledBeforeEnqueue: Set<SMBRequestIdentity> = []
@@ -1963,7 +1962,7 @@ actor SMBSession {
     ) async throws {
         let identity = try requireRequestIdentity(generation: Self.initialWireGeneration)
         _ = try await withCheckedThrowingContinuation { continuation in
-            storePendingResponse(messageId: messageId, pending: SMBPendingResponse(
+            pendingResponses[messageId] = SMBPendingResponse(
                 requestIdentity: identity,
                 generation: Self.initialWireGeneration,
                 label: "testing",
@@ -1980,7 +1979,7 @@ actor SMBSession {
                 sendPhase: sent ? .sent : (sending ? .sending : .registered),
                 cancellationRequested: false,
                 continuationResumed: false
-            ))
+            )
             onRegistered()
             resumeSatisfiedTestingCountWaiters()
         }
@@ -2188,7 +2187,7 @@ actor SMBSession {
         let timerIdentity = UUID()
         transitionCleanupLedger(fileKey, owner: requestIdentity, .beginAttempt)
         _ = try await withCheckedThrowingContinuation { continuation in
-            storePendingResponse(messageId: messageId, pending: SMBPendingResponse(
+            pendingResponses[messageId] = SMBPendingResponse(
                 requestIdentity: requestIdentity,
                 generation: Self.initialWireGeneration,
                 label: "testing cleanup",
@@ -2213,7 +2212,7 @@ actor SMBSession {
                     deadlines: deadlines
                 ),
                 cleanupTimeoutIdentity: timerIdentity
-            ))
+            )
             onRegistered()
         }
     }
@@ -3071,7 +3070,7 @@ actor SMBSession {
         } else {
             cleanupTimer = nil
         }
-        storePendingResponse(messageId: requestHeader.messageId, pending: SMBPendingResponse(
+        pendingResponses[requestHeader.messageId] = SMBPendingResponse(
             requestIdentity: identity,
             generation: generation,
             label: label,
@@ -3093,7 +3092,7 @@ actor SMBSession {
             cleanupDeadlines: cleanupDeadlines,
             cleanupTimeoutTask: cleanupTimer?.task,
             cleanupTimeoutIdentity: cleanupTimer?.identity
-        ))
+        )
         SMBPerfLog.line(
             "[wire] pending session=\(diagnosticSessionId) message_id=\(requestHeader.messageId) " +
                 "command=\(requestHeader.command) label=\(label) ts_ns=\(SMBPerfLog.timestampNanoseconds())"
@@ -3350,8 +3349,7 @@ actor SMBSession {
             } else {
                 propagatedError = error
             }
-            if activePostAuthRequestRecords[identity]?.messageId == nil,
-               pendingMessageIdByIdentity[identity] == nil {
+            if activePostAuthRequestRecords[identity]?.messageId == nil {
                 let activeRecord = activePostAuthRequestRecords[identity]
                 let isAwaitingLocalRetirementAck = activeRecord?.caller == .cancelled
                     && reservedCharge > 0
@@ -3973,10 +3971,10 @@ actor SMBSession {
 
     private func sendQueuedControl(_ control: SMBQueuedControlSend) async throws {
         guard control.generation == control.requestIdentity.generation,
-              let messageId = messageId(for: control.requestIdentity),
+              let activeRecord = activePostAuthRequestRecords[control.requestIdentity],
+              let messageId = activeRecord.messageId,
               var pending = pendingResponses[messageId],
-              pending.generation == control.generation,
-              let activeRecord = activePostAuthRequestRecords[control.requestIdentity] else {
+              pending.generation == control.generation else {
             return
         }
         guard activeRecord.wire != .finalAccepted, !pending.finalSeen else {
@@ -4066,7 +4064,7 @@ actor SMBSession {
             await completeReadyOperationBarriers()
             return
         }
-        guard let messageId = messageId(for: identity),
+        guard let messageId = activePostAuthRequestRecords[identity]?.messageId,
               var pending = pendingResponses[messageId] else {
             updateActivePostAuthRecord(identity) { $0.caller = .cancelled }
             cancelledBeforeEnqueue.insert(identity)
@@ -4381,17 +4379,13 @@ actor SMBSession {
         let receipt = await operationLifecycle.beginBarrier(owner: owner, kind: kind)
         let stillOwned: Bool
         if requiresPendingResponse {
-            let messageId = activePostAuthRequestRecords[requestIdentity]?.messageId
-                ?? pendingMessageIdByIdentity[requestIdentity]
-            if let messageId, let pending = pendingResponses[messageId] {
-                if let record = activePostAuthRequestRecords[requestIdentity] {
-                    stillOwned = record.treeIdentity == tree
-                        && pending.requestIdentity == requestIdentity
-                        && pending.expectedTreeId == tree.treeId
-                        && pending.cleanupTreeIdentity == nil
-                } else {
-                    stillOwned = false
-                }
+            if let record = activePostAuthRequestRecords[requestIdentity],
+               let messageId = record.messageId,
+               let pending = pendingResponses[messageId] {
+                stillOwned = record.treeIdentity == tree
+                    && pending.requestIdentity == requestIdentity
+                    && pending.expectedTreeId == tree.treeId
+                    && pending.cleanupTreeIdentity == nil
             } else {
                 stillOwned = false
             }
@@ -4425,8 +4419,7 @@ actor SMBSession {
                   !record.creditRefundPending,
                   record.transferOwner?.retirementReceipt?.isComplete != false,
                   !record.ownsSendWork,
-                  treeCreditPreparations[requestIdentity] == nil,
-                  pendingMessageIdByIdentity[requestIdentity] == nil else {
+                  treeCreditPreparations[requestIdentity] == nil else {
                 return
             }
             switch record.send {
@@ -4445,7 +4438,6 @@ actor SMBSession {
             }
         } else if case .precommitRetirementSettled = progress {
             workIsComplete = treeCreditPreparations[requestIdentity] == nil
-                && pendingMessageIdByIdentity[requestIdentity] == nil
         } else {
             workIsComplete = false
         }
@@ -4538,15 +4530,6 @@ actor SMBSession {
         update(&record)
     }
 
-    private func messageId(for identity: SMBRequestIdentity) -> UInt64? {
-        activePostAuthRequestRecords[identity]?.messageId ?? pendingMessageIdByIdentity[identity]
-    }
-
-    private func storePendingResponse(messageId: UInt64, pending: SMBPendingResponse) {
-        pendingMessageIdByIdentity[pending.requestIdentity] = messageId
-        pendingResponses[messageId] = pending
-    }
-
     private func normalizeActiveRequestRecordAtTerminalJoin(_ record: SMBSessionActiveRequestRecord) {
         if record.caller == .pending {
             record.caller = wireFailure is CancellationError ? .cancelled : .transportError
@@ -4579,7 +4562,6 @@ actor SMBSession {
     @discardableResult
     private func removePendingResponse(messageId: UInt64) -> SMBPendingResponse? {
         guard let pending = pendingResponses.removeValue(forKey: messageId) else { return nil }
-        pendingMessageIdByIdentity.removeValue(forKey: pending.requestIdentity)
         queuedControlSends.removeAll { $0.requestIdentity == pending.requestIdentity }
         reclaimActivePostAuthRequestRecordIfEligible(pending.requestIdentity)
         resumeCancelledRequestDrainWaiters()
@@ -4597,8 +4579,7 @@ actor SMBSession {
               record.wireDrainDeadline == nil,
               record.wireDrainTask == nil,
               record.wireDrainTimerIdentity == nil,
-              treeCreditPreparations[identity] == nil,
-              pendingMessageIdByIdentity[identity] == nil else {
+              treeCreditPreparations[identity] == nil else {
             return
         }
 
@@ -6933,7 +6914,6 @@ actor SMBSession {
             SMBPerfLog.line("[wire] victim session=\(diagnosticSessionId) count=\(pending.count) resumed=\(resumed) pending=\(livePending.count) detail=\(detail)")
         }
         pendingResponses.removeAll()
-        pendingMessageIdByIdentity.removeAll()
         resumeCancelledRequestDrainWaiters()
         cancelledBeforeEnqueue.removeAll()
         for identity in Array(activePostAuthRequestRecords.keys) {

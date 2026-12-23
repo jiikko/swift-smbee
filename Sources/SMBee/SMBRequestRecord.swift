@@ -1,8 +1,6 @@
 import Foundation
 
 /// Stable session-local identity for a request before it has a wire MessageId.
-/// The legacy transaction path attaches this identity to its existing pending record;
-/// it does not use the identity to allocate or send packets yet.
 struct SMBRequestIdentity: Hashable, Sendable {
     let sessionInstance: UUID
     let generation: UInt64

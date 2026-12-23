@@ -236,9 +236,8 @@ struct SMBHeldFinalResponse {
     var writeResult: SMBTransferFinalResult?
 }
 
-/// The session actor's canonical state for a post-auth request. The pending-response
-/// dictionary remains the MessageId demux index; this actor-owned reference record keeps
-/// caller, send, wire, credit, deadline, and queue ownership without a per-request actor.
+/// What the session knows of one request. The session finds it by its MessageId until its final response is finished, and by its
+/// identity until nothing of it is left to settle. A request sent before authentication has only the MessageId.
 final class SMBSessionActiveRequestRecord {
     let identity: SMBRequestIdentity
     let command: UInt16
@@ -259,6 +258,8 @@ final class SMBSessionActiveRequestRecord {
     let requestTimeoutPolicy: SMBRequestTimeoutPolicy
     let responseProtectionPolicy: SMBResponseProtectionPolicy
     let operationDeadline: ContinuousClock.Instant?
+    /// The caller that waits for the response. A transfer's request has none: its window takes the response.
+    var continuation: CheckedContinuation<SMBReceivedFrame, Error>?
     var caller: SMBRequestCallerState = .pending
     var send: SMBRequestSendState = .notStarted
     var wire: SMBRequestWireState = .notApplicable
@@ -285,6 +286,19 @@ final class SMBSessionActiveRequestRecord {
     var outstandingCreditGrantAcknowledgements = 0
     var admissionRefusal: SMBTransferAdmissionRefusal?
     var transferOwner: SMBTransferRequestOwner?
+
+    /// Gives up the continuation, so that a caller is answered once.
+    func takeContinuation() -> CheckedContinuation<SMBReceivedFrame, Error>? {
+        defer { continuation = nil }
+        return continuation
+    }
+
+    /// For a request that has been sent. A request whose caller has gone stays until its final response, but a transfer's
+    /// request leaves with its answer.
+    var isUnanswered: Bool { transferOwner != nil || continuation != nil }
+
+    /// For a request that has been sent: its caller has gone, and it stays until its final response.
+    var isCancelledTombstone: Bool { caller == .cancelled }
 
     /// The request has its MessageId, so its bytes may be on the wire.
     var sendHasStarted: Bool {

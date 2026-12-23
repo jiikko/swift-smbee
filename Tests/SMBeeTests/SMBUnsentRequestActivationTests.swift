@@ -1702,6 +1702,36 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "operation_deadline_drain_test_complete")
     }
 
+    /// The wake of a response timer can be on its way to the session when the caller is cancelled.
+    func testAResponseTimerThatFiredBeforeTheCancelDoesNotEndTheConnection() async throws {
+        let transport = SMBActivationEventTransport()
+        let clock = SMBActivationTestClock()
+        let session = makeSession(transport: transport, initialCredits: 1, clock: clock, requestTimeout: .seconds(5))
+        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 600)
+
+        let caller = Task { try await session.echoThroughSenderLoopForTesting() }
+        try await withHangGuard("the ECHO starts") { try await transport.waitForSendCount(1) }
+        transport.releaseNextSend()
+        try await withHangGuard("the ECHO is sent") { await session.waitForRequestSentCountForTesting(atLeast: 1) }
+        let armed = await session.requestTimeoutIdentityForTesting(messageId: 600)
+        let timer = try XCTUnwrap(armed)
+        clock.advance(by: .seconds(5), resumeDueSleeps: false)
+
+        caller.cancel()
+        do {
+            try await withHangGuard("the cancelled caller returns") { try await caller.value }
+            XCTFail("expected caller cancellation")
+        } catch is CancellationError {
+        }
+        await session.requestDidTimeOutForTesting(messageId: 600, command: SMB2Commands.echo, generation: 1, identity: timer)
+
+        let isClosed = await session.isTransportClosedForTesting()
+        let waitingForTheResponse = await session.wirePendingRecordCountForTesting()
+        XCTAssertFalse(isClosed)
+        XCTAssertEqual(waitingForTheResponse, 1)
+        await session.closeTransportAndWait(cause: "fired_timer_after_cancel_test")
+    }
+
     func testFinalQueuedBehindCurrentFrameDropsCancelBeforeSelection() async throws {
         let transport = SMBActivationEventTransport()
         let session = makeSession(transport: transport, initialCredits: 2)

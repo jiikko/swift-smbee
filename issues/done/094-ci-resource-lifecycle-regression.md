@@ -248,3 +248,8 @@ Semgrep は採らず、SwiftLint の規則 1 本と実行時の検査に置き�
 - 漏れの終了コードを 99 にした（ASan が指定なしで使う 1 は、smoke の `rm --directory` が期待する 1 と区別できず、漏れても緑になる）
 - advisory は job ではなく漏れの判定だけに付けた（`continue-on-error` だとビルドや較正の失敗も隠れる）
 - continuation の検査を、取り消しを最も多く回す stress の step にも入れた
+
+### CI (2026-12-23)
+
+`4c9b3dd` の Test・E2E・Performance・Issues が成功（Test は macOS の runner が割り当てられず、3 回目の attempt で成功）。
+continuation の検査は macos-26・macos-15 の unit と取り消しの stress 20 回で 0 件、`e2e-cli-leaks` は報告 0 件。

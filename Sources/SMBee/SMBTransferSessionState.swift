@@ -220,6 +220,13 @@ enum SMBTransferRequestTransitionResult {
     case none
 }
 
+/// `identity` tells the wake of this timer from the wake of one that had already fired when it was cancelled or replaced.
+struct SMBDeadlineTimer {
+    let identity: UUID
+    let deadline: ContinuousClock.Instant
+    var task: Task<Void, Never>
+}
+
 /// The session actor's canonical state for a post-auth request. The pending-response
 /// dictionary remains the MessageId demux index; this actor-owned reference record keeps
 /// caller, send, wire, credit, deadline, and queue ownership without a per-request actor.
@@ -251,9 +258,12 @@ final class SMBSessionActiveRequestRecord {
     var selectedCancelOwned = false
     var fullSendCompletedAt: ContinuousClock.Instant?
     var originalSendOwnerRecoveredAt: ContinuousClock.Instant?
-    var wireDrainDeadline: ContinuousClock.Instant?
-    var wireDrainTask: Task<Void, Never>?
-    var wireDrainTimerIdentity: UUID?
+    /// How long the session waits for the response to a request it has sent.
+    var responseTimer: SMBDeadlineTimer?
+    /// How long the session waits for the response to a cancelled request.
+    var wireDrainTimer: SMBDeadlineTimer?
+    /// How long the session waits for the response to a CLOSE or TREE_DISCONNECT whose caller was let go at the soft deadline.
+    var cleanupHardTimer: SMBDeadlineTimer?
     var finalAcceptedAt: ContinuousClock.Instant?
     var outstandingCreditGrantAcknowledgements = 0
     var admissionRefusal: SMBTransferAdmissionRefusal?
@@ -389,12 +399,6 @@ enum SMBWriteTransferDriverAction: Sendable {
 /// The state a READ and a WRITE transfer share: the file, the slots, the tasks waiting for a change, and the timer that bounds the
 /// drain. The two kinds hold one instead of conforming to a protocol, because the set is closed at these two (issue 288).
 final class SMBSessionTransfer {
-    struct DrainTimer {
-        let identity: UUID
-        let deadline: ContinuousClock.Instant
-        let task: Task<Void, Never>
-    }
-
     let generation: UInt64
     /// The tree the transfer was admitted on. A TreeId alone can name a later tree (issue 153).
     let treeIdentity: SMBTreeIdentity
@@ -404,7 +408,7 @@ final class SMBSessionTransfer {
     var operationDeadlineStopRecorded = false
     private(set) var revision: UInt64 = 0
     private(set) var creditRevision: UInt64 = 0
-    private(set) var drainTimer: DrainTimer?
+    private(set) var drainTimer: SMBDeadlineTimer?
     private var eventWaiters: [CheckedContinuation<Void, Never>] = []
     private var isRemoved = false
 
@@ -469,7 +473,7 @@ final class SMBSessionTransfer {
     func replaceDrainTimer(deadline: ContinuousClock.Instant, start: (UUID) -> Task<Void, Never>) {
         drainTimer?.task.cancel()
         let identity = UUID()
-        drainTimer = DrainTimer(identity: identity, deadline: deadline, task: start(identity))
+        drainTimer = SMBDeadlineTimer(identity: identity, deadline: deadline, task: start(identity))
     }
 
     /// Returns false for a timer that was replaced or removed while its wake was on the way.
@@ -479,7 +483,7 @@ final class SMBSessionTransfer {
         return true
     }
 
-    func takeDrainTimer() -> DrainTimer? {
+    func takeDrainTimer() -> SMBDeadlineTimer? {
         defer { drainTimer = nil }
         return drainTimer
     }

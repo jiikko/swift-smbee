@@ -3838,8 +3838,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         XCTAssertTrue(terminalBody.contains("record.credit=.discardedOnTerminal"))
         XCTAssertTrue(terminalBody.contains("record.outstandingCreditGrantAcknowledgements=0"))
         XCTAssertTrue(terminalBody.contains("record.originalSendOwned=false"))
-        XCTAssertTrue(terminalBody.contains("record.wireDrainTask=nil"))
-        XCTAssertTrue(terminalBody.contains("record.wireDrainTimerIdentity=nil"))
+        XCTAssertTrue(terminalBody.contains("record.wireDrainTimer=nil"))
     }
 
     /// SMBSession (SMBClient.swift) and the transfer state types it drives (SMBTransferSessionState.swift).

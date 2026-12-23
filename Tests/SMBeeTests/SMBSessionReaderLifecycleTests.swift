@@ -1731,6 +1731,7 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         try await awaitWithTimeout("normal timeout sleeper installed") {
             try await timerSleeper.waitUntilCallCount(atLeast: 1)
         }
+        await session.setRequestTimeoutIdentityForTesting(messageId: header.messageId, identity: timeoutIdentity)
 
         echo.cancel()
         do {
@@ -1740,7 +1741,6 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         }
         let tombstoneCount = await session.ordinaryCancellationTombstoneCountForTesting()
         XCTAssertEqual(tombstoneCount, 1)
-        await session.setRequestTimeoutIdentityForTesting(messageId: header.messageId, identity: timeoutIdentity)
 
         await session.requestDidTimeOutForTesting(
             messageId: header.messageId,

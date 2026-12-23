@@ -208,14 +208,8 @@ private struct SMBPendingResponse {
     var earlyWriteResult: SMBTransferFinalResult?
     let completionTarget: SMBPendingResponseCompletionTarget
     var sendTask: Task<Void, Never>?
-    var timeoutTask: Task<Void, Never>?
-    var timeoutIdentity: UUID?
-    var responseDeadline: ContinuousClock.Instant?
     var cancellationRequested = false
     var continuationResumed = false
-    var cleanupTombstone = false
-    var cleanupDrainTask: Task<Void, Never>?
-    var cleanupDrainIdentity: UUID?
     var usesSenderLoop = false
 }
 
@@ -1530,7 +1524,7 @@ actor SMBSession {
         sessionExecutor.recordExecutionContextForTesting(.closeJoin)
         terminateTransportWithoutJoin(cause: cause, diagnosticError: diagnosticError, onFault: onFault)
         let requestTimerTasks = Array(activePostAuthRequestRecords.values).flatMap { record in
-            [cleanupSoftTimers[record.identity], record.wireDrainTask].compactMap { $0 }
+            [cleanupSoftTimers[record.identity], record.wireDrainTimer?.task].compactMap { $0 }
         }
         for task in requestTimerTasks { task.cancel() }
         for task in requestTimerTasks { await task.value }
@@ -2107,7 +2101,7 @@ actor SMBSession {
     }
 
     func cleanupTombstoneCountForTesting() -> Int {
-        pendingResponses.values.filter(\.cleanupTombstone).count
+        pendingResponses.values.filter { $0.record.cleanupHardTimer != nil }.count
     }
 
     func ordinaryCancellationTombstoneCountForTesting() -> Int {
@@ -2171,7 +2165,7 @@ actor SMBSession {
     }
 
     func requestDidTimeOutForTesting(messageId: UInt64, command: UInt16) {
-        guard let pending = pendingResponses[messageId], let identity = pending.timeoutIdentity else { return }
+        guard let pending = pendingResponses[messageId], let identity = pending.record.responseTimer?.identity else { return }
         requestDidTimeOut(
             messageId: messageId,
             command: command,
@@ -2181,11 +2175,14 @@ actor SMBSession {
     }
 
     func requestTimeoutIdentityForTesting(messageId: UInt64) -> UUID? {
-        pendingResponses[messageId]?.timeoutIdentity
+        pendingResponses[messageId]?.record.responseTimer?.identity
     }
 
+    /// Gives a request a response timer whose deadline has come, and that never wakes by itself.
     func setRequestTimeoutIdentityForTesting(messageId: UInt64, identity: UUID) {
-        pendingResponses[messageId]?.timeoutIdentity = identity
+        guard let record = pendingResponses[messageId]?.record else { return }
+        stopResponseTimer(of: record)
+        record.responseTimer = SMBDeadlineTimer(identity: identity, deadline: sessionTime.now(), task: Task {})
     }
 
     func requestDidTimeOutForTesting(
@@ -2210,7 +2207,7 @@ actor SMBSession {
 
     func requestTimeoutTaskCountForTesting() -> Int {
         pendingResponses.values.filter {
-            !$0.continuationResumed && $0.timeoutTask != nil
+            !$0.continuationResumed && $0.record.responseTimer != nil
         }.count
     }
 
@@ -2364,11 +2361,11 @@ actor SMBSession {
     }
 
     func wireDrainDeadlineForTesting(messageId: UInt64) -> ContinuousClock.Instant? {
-        activePostAuthRequestRecords.values.first(where: { $0.messageId == messageId })?.wireDrainDeadline
+        activePostAuthRequestRecords.values.first(where: { $0.messageId == messageId })?.wireDrainTimer?.deadline
     }
 
     func wireDrainTimerIdentityForTesting(messageId: UInt64) -> UUID? {
-        activePostAuthRequestRecords.values.first(where: { $0.messageId == messageId })?.wireDrainTimerIdentity
+        activePostAuthRequestRecords.values.first(where: { $0.messageId == messageId })?.wireDrainTimer?.identity
     }
 
     func requestTimeoutCompletionCountForTesting() -> Int {
@@ -3755,7 +3752,7 @@ actor SMBSession {
               let currentRecord = activePostAuthRequestRecords[control.requestIdentity] else {
             return
         }
-        if let deadline = currentRecord.wireDrainDeadline, cancelOwnerRecoveredAt >= deadline {
+        if let deadline = currentRecord.wireDrainTimer?.deadline, cancelOwnerRecoveredAt >= deadline {
             beginWireDrainTerminalization(cause: "wire_drain_cancel_owner_after_deadline")
             return
         }
@@ -3808,13 +3805,11 @@ actor SMBSession {
         guard !pending.continuationResumed, activeRecord.caller == .pending else { return }
         pending.cancellationRequested = true
         activeRecord.caller = .cancelled
-        pending.timeoutTask?.cancel()
-        pending.timeoutTask = nil
-        pending.timeoutIdentity = nil
+        stopResponseTimer(of: activeRecord)
         pending.continuationResumed = true
         resolvePendingCompletion(pending.completionTarget, with: .failure(CancellationError()))
         let cancelAt = sessionTime.now()
-        if activeRecord.wireDrainDeadline == nil {
+        if activeRecord.wireDrainTimer == nil {
             let graceDeadline = cancelAt.advanced(by: wireDrainGrace)
             let deadline: ContinuousClock.Instant
             if let operationDeadline = activeRecord.operationDeadline {
@@ -3823,15 +3818,14 @@ actor SMBSession {
                 deadline = graceDeadline
             }
             let timerIdentity = UUID()
-            activeRecord.wireDrainDeadline = deadline
-            activeRecord.wireDrainTimerIdentity = timerIdentity
-            activeRecord.wireDrainTask = startWireDrainTimer(
+            let task = startWireDrainTimer(
                 requestIdentity: identity,
                 messageId: messageId,
                 generation: identity.generation,
                 timerIdentity: timerIdentity,
                 deadline: deadline
             )
+            activeRecord.wireDrainTimer = SMBDeadlineTimer(identity: timerIdentity, deadline: deadline, task: task)
         }
         pendingResponses[messageId] = pending
         if ordinaryCancellationTombstoneCount > Self.maxCancellationTombstones {
@@ -3890,17 +3884,17 @@ actor SMBSession {
               pending.record.identity == requestIdentity,
               pending.record.identity.generation == generation,
               let activeRecord = activePostAuthRequestRecords[requestIdentity],
-              activeRecord.wireDrainTimerIdentity == timerIdentity,
-              let deadline = activeRecord.wireDrainDeadline else {
+              let timer = activeRecord.wireDrainTimer,
+              timer.identity == timerIdentity else {
             return
         }
-        if sessionTime.now() < deadline {
-            activeRecord.wireDrainTask = startWireDrainTimer(
+        if sessionTime.now() < timer.deadline {
+            activeRecord.wireDrainTimer?.task = startWireDrainTimer(
                 requestIdentity: requestIdentity,
                 messageId: messageId,
                 generation: generation,
                 timerIdentity: timerIdentity,
-                deadline: deadline
+                deadline: timer.deadline
             )
             return
         }
@@ -3924,17 +3918,15 @@ actor SMBSession {
               !activeRecord.selectedCancelOwned else {
             return
         }
-        if let deadline = activeRecord.wireDrainDeadline {
+        if let timer = activeRecord.wireDrainTimer {
             // No caller gets here at or after the deadline: most compare their time first, and the other two never find the
             // request settled. This is for a new caller that does not compare.
-            guard conditionCompletedAt < deadline else {
+            guard conditionCompletedAt < timer.deadline else {
                 beginWireDrainTerminalization(cause: "wire_drain_owner_after_deadline")
                 return
             }
-            activeRecord.wireDrainTask?.cancel()
-            activeRecord.wireDrainTask = nil
-            activeRecord.wireDrainTimerIdentity = nil
-            activeRecord.wireDrainDeadline = nil
+            timer.task.cancel()
+            activeRecord.wireDrainTimer = nil
         }
         if let frame = pending.acceptedFinalFrame,
            let status = pending.acceptedFinalStatus {
@@ -4119,8 +4111,7 @@ actor SMBSession {
                 workIsComplete = record.wire == .finalAccepted
                     && record.originalSendOwnerRecoveredAt != nil
                     && (record.cleanupDeadlines == nil || record.fullSendCompletedAt != nil)
-                    && record.wireDrainDeadline == nil
-                    && record.wireDrainTimerIdentity == nil
+                    && record.wireDrainTimer == nil
             case .notStarted, .committed, .failed:
                 workIsComplete = false
             }
@@ -4238,9 +4229,7 @@ actor SMBSession {
         record.originalSendOwned = false
         record.selectedCancelOwned = false
         record.outstandingCreditGrantAcknowledgements = 0
-        record.wireDrainDeadline = nil
-        record.wireDrainTask = nil
-        record.wireDrainTimerIdentity = nil
+        record.wireDrainTimer = nil
         record.creditCancellationToken = nil
         treeCreditPreparations.removeValue(forKey: record.identity)
     }
@@ -4262,9 +4251,7 @@ actor SMBSession {
               record.caller != .pending,
               !record.creditRefundPending,
               !record.ownsSendWork,
-              record.wireDrainDeadline == nil,
-              record.wireDrainTask == nil,
-              record.wireDrainTimerIdentity == nil,
+              record.wireDrainTimer == nil,
               treeCreditPreparations[identity] == nil else {
             return
         }
@@ -4822,11 +4809,10 @@ actor SMBSession {
     ) {
         guard var pending = pendingResponses[messageId],
               pending.record.identity == owner,
-              pending.cleanupDrainIdentity == timerIdentity,
-              pending.cleanupTombstone else { return }
+              pending.record.cleanupHardTimer?.identity == timerIdentity else { return }
         let now = sessionTime.now()
         if now < deadlines.hardAt {
-            pendingResponses[messageId]?.cleanupDrainTask = startCleanupHardDeadline(
+            pending.record.cleanupHardTimer?.task = startCleanupHardDeadline(
                 messageId: messageId,
                 owner: owner,
                 timerIdentity: timerIdentity,
@@ -5741,14 +5727,13 @@ actor SMBSession {
             }
             if let pending = pendingResponses[effect.messageId],
                pending.record.identity == identity,
-               let timeoutIdentity = pending.timeoutIdentity,
-               let responseDeadline = pending.responseDeadline,
-               acceptedAt >= responseDeadline {
+               let timer = pending.record.responseTimer,
+               acceptedAt >= timer.deadline {
                 requestDidTimeOut(
                     messageId: effect.messageId,
                     command: pending.record.command,
                     generation: pending.record.identity.generation,
-                    identity: timeoutIdentity
+                    identity: timer.identity
                 )
                 return
             }
@@ -5766,7 +5751,7 @@ actor SMBSession {
                pending.usesSenderLoop {
                 let activeRecord = activePostAuthRequestRecords[identity]
                 guard let activeRecord else { return }
-                if let deadline = activeRecord.wireDrainDeadline, acceptedAt >= deadline {
+                if let deadline = activeRecord.wireDrainTimer?.deadline, acceptedAt >= deadline {
                     beginWireDrainTerminalization(cause: "wire_drain_final_at_or_after_deadline")
                     return
                 }
@@ -5894,7 +5879,6 @@ actor SMBSession {
         deadlines: SMBCleanupDeadlines
     ) {
         let owner = pending.record.identity
-        pending.cleanupTombstone = true
         timeOutCallerOfCleanupRequest(&pending, record: record)
         if let fileId = pending.record.cleanupKey {
             transitionCleanupLedger(fileId, owner: owner, .beginDrain(messageId: messageId))
@@ -5902,15 +5886,15 @@ actor SMBSession {
         if let tree = pending.record.cleanupTreeIdentity {
             _ = retirementLedger.transitionTreeCleanupLedger(tree, owner: owner, event: .beginDrain(messageId: messageId))
         }
-        if pending.cleanupDrainIdentity == nil {
+        if pending.record.cleanupHardTimer == nil {
             let timerIdentity = UUID()
-            pending.cleanupDrainIdentity = timerIdentity
-            pending.cleanupDrainTask = startCleanupHardDeadline(
+            let task = startCleanupHardDeadline(
                 messageId: messageId,
                 owner: owner,
                 timerIdentity: timerIdentity,
                 deadlines: deadlines
             )
+            pending.record.cleanupHardTimer = SMBDeadlineTimer(identity: timerIdentity, deadline: deadlines.hardAt, task: task)
         }
         pendingResponses[messageId] = pending
         cleanupSoftDeadlineAppliedHookForTesting?()
@@ -6067,7 +6051,7 @@ actor SMBSession {
                   !activeRecord.unselectedControlOwned,
                   !activeRecord.originalSendOwned,
                   !activeRecord.selectedCancelOwned,
-                  activeRecord.wireDrainDeadline == nil else {
+                  activeRecord.wireDrainTimer == nil else {
                 return
             }
         }
@@ -6077,8 +6061,8 @@ actor SMBSession {
             }
         }
         guard var pending = removePendingResponse(messageId: messageId) else { return }
-        pending.timeoutTask?.cancel()
-        pending.cleanupDrainTask?.cancel()
+        stopResponseTimer(of: pending.record)
+        stopCleanupHardTimer(of: pending.record)
         if let cleanupFileId = pending.record.cleanupKey {
             transitionCleanupLedger(
                 cleanupFileId,
@@ -6208,7 +6192,7 @@ actor SMBSession {
                 if disposition == .terminal { return nil }
             }
             activeRecord.originalSendOwnerRecoveredAt = ownerRecoveredAt
-            if let deadline = activeRecord.wireDrainDeadline, ownerRecoveredAt >= deadline {
+            if let deadline = activeRecord.wireDrainTimer?.deadline, ownerRecoveredAt >= deadline {
                 beginWireDrainTerminalization(cause: "wire_drain_original_owner_after_deadline")
                 return nil
             }
@@ -6257,16 +6241,14 @@ actor SMBSession {
             let command = pending.record.command
             let identity = UUID()
             let responseDeadline = sessionTime.now().advanced(by: requestTimeout)
-            pending.responseDeadline = responseDeadline
-            pending.timeoutIdentity = identity
-            pending.timeoutTask = startRequestTimeout(
+            let task = startRequestTimeout(
                 messageId: messageId,
                 command: command,
                 generation: generation,
                 identity: identity,
                 deadline: responseDeadline
             )
-            pendingResponses[messageId] = pending
+            pending.record.responseTimer = SMBDeadlineTimer(identity: identity, deadline: responseDeadline, task: task)
         }
         if pending.usesSenderLoop {
             completeOrdinaryDrainIfReady(
@@ -6289,31 +6271,38 @@ actor SMBSession {
         return sessionTime.now()
     }
 
+    private func stopResponseTimer(of record: SMBSessionActiveRequestRecord) {
+        guard let timer = record.responseTimer else { return }
+        timer.task.cancel()
+        record.responseTimer = nil
+    }
+
+    private func stopCleanupHardTimer(of record: SMBSessionActiveRequestRecord) {
+        guard let timer = record.cleanupHardTimer else { return }
+        timer.task.cancel()
+        record.cleanupHardTimer = nil
+    }
+
     private func requestDidTimeOut(messageId: UInt64, command: UInt16, generation: UInt64, identity: UUID) {
         // Check eligibility before removal: cancellation may invalidate a timer whose
         // callback is already queued for actor delivery.
         guard isGenerationActive(generation),
               let current = pendingResponses[messageId],
               current.record.identity.generation == generation,
-              current.timeoutIdentity == identity,
-              !current.continuationResumed,
-              !current.cleanupTombstone else {
+              let timer = current.record.responseTimer,
+              timer.identity == identity,
+              !current.continuationResumed else {
             return
         }
-        if let deadline = current.responseDeadline {
-            let now = sessionTime.now()
-            if now < deadline {
-                var pending = current
-                pending.timeoutTask = startRequestTimeout(
-                    messageId: messageId,
-                    command: command,
-                    generation: generation,
-                    identity: identity,
-                    deadline: deadline
-                )
-                pendingResponses[messageId] = pending
-                return
-            }
+        if sessionTime.now() < timer.deadline {
+            current.record.responseTimer?.task = startRequestTimeout(
+                messageId: messageId,
+                command: command,
+                generation: generation,
+                identity: identity,
+                deadline: timer.deadline
+            )
+            return
         }
         if case .transfer(let ticket) = current.completionTarget {
             _ = transitionTransferRequest(
@@ -6327,9 +6316,7 @@ actor SMBSession {
             }
         }
         guard var pending = removePendingResponse(messageId: messageId) else { return }
-        pending.timeoutTask?.cancel()
-        pending.timeoutTask = nil
-        pending.timeoutIdentity = nil
+        stopResponseTimer(of: pending.record)
         pending.continuationResumed = true
         diagnostics.wire("request_timeout", "message_id=\(messageId) command=\(command) send_started=\(pending.record.sendHasStarted ? 1 : 0)")
         resolvePendingCompletion(
@@ -6363,9 +6350,7 @@ actor SMBSession {
                 )
             )
         }
-        pending.timeoutTask?.cancel()
-        pending.timeoutTask = nil
-        pending.timeoutIdentity = nil
+        stopResponseTimer(of: pending.record)
         if pending.record.sendHasStarted {
             if error is CancellationError {
                 pending.cancellationRequested = true
@@ -6464,8 +6449,8 @@ actor SMBSession {
             // other requests leave with their records or with the cleanup of their tree, or the close of the session cancels
             // them and waits for them.
             if !waiter.usesSenderLoop { dropCleanupSoftTimer(for: waiter.record.identity) }
-            waiter.timeoutTask?.cancel()
-            waiter.cleanupDrainTask?.cancel()
+            stopResponseTimer(of: waiter.record)
+            stopCleanupHardTimer(of: waiter.record)
             // A cancelled tombstone may still own a blocked send task. It must be cancelled
             // even though its continuation has already been resumed.
             waiter.sendTask?.cancel()

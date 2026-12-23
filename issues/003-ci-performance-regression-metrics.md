@@ -213,4 +213,4 @@ PERF_INFO read_stream.wall_clock_ms value=42
 - Phase 1 はすべて済み（根拠: `Tests/SMBeeTests/SMBeePerformanceRegressionTests.swift`、`.github/workflows/performance.yml` の `resource-performance`、`docs/testing.md`）。
   専用の `performance-regression` job は、`resource-performance` が回帰テストも実行するので足さない
 - 残り（Phase 2）: directory streaming の `QUERY_DIRECTORY` の回数と `onEntry` の回数、recursive の download / upload / copy の O(n) の scaling の counter。
-  既存の facade のテストは entry の中身を見るが回数は固定していない。`downloadDirectoryRecursive` は今 `list()` を使うので、計測の fixture と走査の方針を決めてから着手する
+  既存の facade のテストは entry の中身を見るが回数は固定していない。再帰の download (`SMBDirectoryTransfer.download`) は今 `list()` を使うので、計測の fixture と走査の方針を決めてから着手する

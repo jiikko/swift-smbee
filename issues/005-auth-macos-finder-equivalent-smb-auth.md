@@ -95,8 +95,8 @@ Finder 相当認証の正体は複数あり得る。
 
 - `SMBCredential` は password / NT hash / domain / anonymous を表現する。
 - `SMBCredentialProvider` は lazy async closure として persistent `connect` と one-shot API 全体で利用できる。
-- `SMBSession.connect()` は現在も `NTLM.makeType1` → `SESSION_SETUP#1` → `NTLM.makeType3` →
-  `SESSION_SETUP#2` の NTLM 経路を直書きしている。
+- 認証の手順は `SMBSessionHandshake` が `NTLM.makeType1` → `SESSION_SETUP#1` → `NTLM.makeType3` →
+  `SESSION_SETUP#2` の NTLM の経路だけを組み立てる (0326 で `SMBSession.connect()` から移した)。送受信は `SMBSession` が行う。
 - `SPNEGO` は NTLM OID だけを広告している。Kerberos mech は未実装。
 - `smbcli` は `--domain` / `--nt-hash` / `--password-stdin` / `--anonymous` / `--guest` /
   `SMB_PASSWORD` / `SMB_NT_HASH` 前提である。

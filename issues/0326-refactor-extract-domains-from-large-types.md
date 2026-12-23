@@ -22,8 +22,9 @@
 | 10. SMB コマンドの層 | `SMBSession` | 型は出さず、別のファイルへ移す | 通らない (READ / WRITE の 1 chunk は残す) | 低 | 判断 3 |
 
 推奨する順は 1 → 2 → 3。5 と 6 は小さいので、間に挟むか省いてよい。その後は「判断が要ること」の答えで決まる。
+1・2・3 は 2026-12-23 に済ませた。結果は「実装の記録」に書いた。候補 1〜3 の節の「いまの形」は、抽出の前のコードを指す。
 
-### 3 つの型がどれだけ薄くなるか (見積もり)
+### 3 つの型がどれだけ薄くなるか (起票時の見積もり。1〜3 の後の実測は「実装の記録」)
 
 - `SMBSession`: 今すぐ出せる候補 1・5・6 で actor から出るのは、多くても 340 行ほどで、製品のメソッド 8,965 行の 4% にあたる (候補 5 は、判定を含む関数 3 つを丸ごと数えた)。4・7・8 まで出しても 15% ほど
 - `SMBSession` を大きく薄くするには、121 (pending) の候補 3 が先に要る。残りの大半では状態の更新と await が交互に並ぶか、1 つの要求の状態を 2 つの型が分けて持っている
@@ -148,7 +149,7 @@ stored の残り 12 個は host・port・timeout などの設定。
 - 順の統一は、146 が「この 3 つの判定のどれかを次に変えるとき」と決めているので、この抽出に混ぜない
 - 保つこと (include): include はファイルにだけ当て、ディレクトリには当てずに入る
 - 保つこと (executor): `onAction` は、転送では専用の直列の executor、copy と delete では session の executor で呼ぶ。再帰の本体は actor の外で走らせ、手元のファイルの読み書きで actor を止めない
-- 入れないもの: 再帰の `copyDirectory` (引数 14) と `deleteRecursively` (引数 9)。引数の渡し直しは同じ形だが、actor の中で再帰し、順と executor が転送と違う。選択肢の型を共有できるかは、実装のときに決める
+- 入れないもの: 再帰の `copyDirectory` (引数 14) と `deleteRecursively` (引数 9)。引数の渡し直しは同じ形だが、actor の中で再帰し、順と executor が転送と違う。選択肢の型も共有しない (理由は「実装の記録」)
 - 危険: 低
 - 126 との違い: 126 は再帰の本体を `SMBSession+Operations.swift` へ移す案を「移しても呼ぶ側が変わるだけで、責務は減らない」として採らなかった。この候補は選択肢と再帰の状態を持つ型を新しく作る
 - 一緒に直すコメント: `Sources/smbcli/BatchCommands.swift` が `downloadDirectoryRecursive` を名指ししている
@@ -160,7 +161,7 @@ stored の残り 12 個は host・port・timeout などの設定。
 この順を守る義務は `SMBUploadTarget` の doc comment にだけある。新しい呼び出し元が捨て忘れても、コンパイラと lint は止めない (`no_unscoped_smb_create` のコメントが、見つけない形として挙げている)。
 過去には同じ直しを複数の overload に書いた commit が 4 本ある。192 の `7189c69` と 132 の `845924e`・`183ac5d` は 3 つ、174 の `31a2d6f` は 2 つを直した。12-04 以降に upload を変えた 15 commit のうち、9 は upload だけを変えている。
 
-出すと、「失敗したら必ず捨てる」を 1 か所で守れる。進捗を届け終えてから投げる規則は、進捗を作る場所が入口ごとに違うので、body の側に残る。
+出すと、「失敗したら必ず捨てる」を 1 か所で守れる。進捗を届け終えてから投げる規則も、`SMBTransferProgressEmitter.finish(after:)` の 1 か所になった (起票時は body の側に残ると書いていた)。
 
 - 出すもの (順を閉じる関数): body が返れば確定し、body か確定が投げれば捨てる `withUploadTarget`。CREATE と CLOSE を閉じた `withOpenedHandle` (170) と同じ形にする。開き方と捨て方は引数で受ける (resume は `openForUploadResume` で開く。`SMBClientSession` は、再接続の後だけ別の接続で一時ファイルを消す)
 - 出すもの (型): ローカルのファイルの upload の本体。元のファイルの snapshot・resume の照合・書いている間に元のファイルが変わったかの検査を持つ。ファイルの handle の位置を `initialOffset` に揃える義務 (155 が `SMBLocalUploadSource` の直前のコメントに書いた) も、この型の中で果たす
@@ -310,14 +311,82 @@ owner の property を書くのは、このうち 4 つの関数だけ。この�
 
 候補ごとの条件は次のとおり。
 
-- [ ] 候補 1: 断った接続が credential を手放すことと、署名の準備が済むことを、抽出の前の commit で固定してある。交渉の結果の持ち主が 1 つで、`SMBSessionHandshake` は送受信と await をしない
-- [ ] 候補 2: 選択肢を 1 つ足すときに、再帰の引数と再帰の呼び出しを直さない。download が skip を知らせる 2 つの場合のテストを、抽出の前の commit で足してある
-- [ ] 候補 3: 宛先を確定するか捨てるかを選ぶのが `withUploadTarget` だけになる (捨てる手段は引数で渡す)
+- [x] 候補 1: 断った接続が credential を手放すことと、署名の準備が済むことを、抽出の前の commit で固定してある。交渉の結果の持ち主が 1 つで、`SMBSessionHandshake` は送受信と await をしない
+- [x] 候補 2: 選択肢を 1 つ足すときに、再帰の引数と再帰の呼び出しを直さない。download が skip を知らせる 2 つの場合のテストを、抽出の前の commit で足してある
+- [x] 候補 3: 宛先を確定するか捨てるかを選ぶのが `withUploadTarget` だけになる (捨てる手段は引数で渡す)
 - [ ] 候補 5: `SMBSession` が `retirementLedger.treeLifecycle` の中身を、受け入れの判定のために直接読まない
 - [ ] 候補 6: 3 つの値を組で渡す呼び出しが無い
 - [ ] 候補 7・8: 着手の前に、許す性能の低下の幅をここに数字で書き、着手前の master と比べて収まっている。CI の gate (throughput −15%・user CPU +25%) は広く、`2d3923c` の低下も通したので、この判定には使わない
 - [ ] 候補 8: owner の property を、製品のコードではファイルの外から書けない。`SMBTransferWindowTests.testTransferRetirementReceiptWaitsForSlotReleaseOwnersAndTheReleasedSlot` は property を直接書いて組み合わせを作るので、作り方だけを直す
 - [ ] 候補 10: stored property を internal へ広げていない
+
+## 実装の記録 (候補 1〜3、2026-12-23)
+
+テストの無い規則を先の commit で固定してから、挙動を変えない commit で移した。
+
+| 型 | 前の行数 (`4c9b3dd`) | 後の行数 |
+|---|---|---|
+| `SMBSession` | 11,818 | 11,647 |
+| `SMBClient` | 3,048 | 2,759 |
+| `SMBClientSession` | 1,700 | 1,583 |
+
+数え方は「型の大きさ」と同じ。出した型は `SMBSessionHandshake` 265 行・`SMBNegotiatedSession` 41 行・`SMBDirectoryTransfer` 211 行・`SMBLocalFileUpload` 71 行。
+
+### 起票時の案から変えた所
+
+- 候補 1: 1 回目の SESSION_SETUP の応答の SessionId を actor に入れる行は、読む処理が無いので消した
+- 候補 2: `copyDirectory` と `deleteRecursively` は選択肢の型を共有しない。copy には `resume` が無く、`skipExisting` が `overwrite` より優先される。delete はどちらも取らない
+- 候補 3: 開いた接続と TreeId も宛先の型 `SMBUploadTarget` が持つ。再接続した後の接続では、同じ FileId が別のファイルを指しうる (132)。宛先と一緒に渡すので、本体は接続を選ばない
+
+### わざと壊して確かめた結果
+
+移した処理を 1 か所ずつ壊し、関係するテストを Linux で回した。
+
+| 対象 | 壊した数 | 落ちるテストが無かった数 | テストを足した後に残った数 |
+|---|---|---|---|
+| 候補 1 | 39 | 4 | 0 |
+| 候補 2 | 69 | 26 | 2 |
+| 候補 3 の抽出の前のコード | 37 | 13 以上 | 6 |
+| 候補 3 | 34 | 1 | 0 |
+
+- 候補 2 に残った 2 通りは atomic の download に `skipExisting` か `resume` を渡す形。毎回新しい空のディレクトリへ書くので、差が出ない
+- 候補 3 の 6 通りの理由は commit「test: ファイル 1 つの upload が断る条件と、進捗を待つ順を固定する」に書いた
+- 候補 3 で 1 通り残ったのは、再接続した後の接続へ書く形。宛先の型に接続を持たせて、その形を書けなくした
+
+### レビュー
+
+抽出の後のコードを、opus のサブエージェントに読み取りだけで攻めさせた。採る前に、どの指摘も実コードで確かめた。
+
+#### 1 本目: 候補 1 と旧実装の差
+
+製品の経路に届く差は無かった。届かない差が 1 件あった。
+認証の後に断られた `SMBSession` で続けて `treeConnect` を呼ぶと、SMB 3.0 / 3.0.2 で VALIDATE_NEGOTIATE を省いて TreeId を返していた。
+製品の呼び出し元 3 か所は失敗した session を閉じる。どの dialect でも断る形に直した (commit「fix: connect が失敗した session では TREE_CONNECT を送らない」)。
+
+次の 3 つは新旧で同じで、直していない。
+
+- 最終の SESSION_SETUP が成功する前に失敗した接続は、`SMBSession` が解放されるまで credential を持つ。製品の呼び出し元は失敗した session を捨てる
+- 最終の応答の SessionId が 0 でも受け入れる
+- 最終の応答を受け取った後に transport が閉じても、`connect()` は成功を返しうる。次の要求は `connectionClosed` で失敗する
+
+#### 2 本目: 候補 1 の、壊しても落ちるテストの無い所
+
+壊し方 22 件と、型の誤用 3 件が挙がった。
+重い 6 件・中 6 件と、低 10 件のうち 4 件は、壊すとテストが落ちるようにした (commit「test: 接続の確立で、壊しても落ちるテストの無かった所を固定する」)。
+低の 1 件は coverage の下限の話で、`scripts/check-code-coverage.sh` に `SMBSessionHandshake.swift` と `SMBNegotiatedSession.swift` を足した。
+
+残る低の 5 件は採らなかった。
+
+- `NegotiateRequest.receive` で署名の方式を設定しない: 提案する方式が AES-CMAC だけなので、結果が変わらない (`SMB311CryptoNegotiation.offeredSigningAlgorithms`)。方式を足すときに、選ばれた方式で署名するテストを足す
+- `SPNEGO.unwrapNTLMToken` へ応答の全体を渡す: この関数は `NTLMSSP` の文字列を探し、そこから後ろを全部返す。security buffer は応答の末尾にあるので、結果が変わらない
+- 接続の途中の log の行を消す: log の行が出ることは約束していない
+- ClientGuid を固定する: 接続ごとに変えることは約束していない。SMB 3.1.1 の hash は salt も含み、salt は毎回変わる (168)
+- `SMBSessionSecurityContext.seal` で nonce の番号を進める位置を後ろへ動かす: 封じるのに失敗した要求は送られない。番号が進まなくても、同じ nonce は wire に出ない
+
+型の誤用 3 件も、コードは変えていない。
+
+- 手順の型を stored property に入れて credential を残す・同じ request を 2 回送る: 値の型では止められない。今は `connect` のローカル変数だけが持つ
+- 手順の型を文字列にすると、password か session key が出る: 元は `SMBCredential` に秘密を伏せる実装が無いこと。063 の受け入れ条件が扱う
 
 ## 反証レビュー (2026-12-23)
 
@@ -340,7 +409,7 @@ owner の property を書くのは、このうち 4 つの関数だけ。この�
 
 次の 3 つは確かめていない。
 
-- 候補 3 と 7 の形がコンパイルを通るか
+- 候補 7 の形がコンパイルを通るか (候補 3 の形は通った)
 - 候補 4 の「先に捨てても、今のテストは緑のまま通る」という見込み
 - 候補 9 で、sender loop を抜けた後の列に転送の要素が残りうるか
 
@@ -381,6 +450,6 @@ owner の property を書くのは、このうち 4 つの関数だけ。この�
 ## 進捗
 
 - [x] 候補を探し、順位を付けた。反証レビュー 3 本の指摘を反映した (2026-12-23)
-- [ ] 候補 1
-- [ ] 候補 2・3 (5・6 は間に挟むか省く)
+- [x] 候補 1・2・3 を出した (2026-12-23。「実装の記録」)
+- [ ] 候補 5・6 (省いてもよい)
 - [ ] 判断 1〜3 の答えを受けて、候補 7・10 と 121 の候補 3

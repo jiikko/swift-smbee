@@ -2,19 +2,19 @@
 
 起票日: 2026-12-18
 
-再開の trigger (pending): 利用者からの「resume の upload が遅い」という報告、または `SMBClient.uploadDirectoryRecursive` の照合・stat を次に変える変更。再開したら下の「判断」の案 b から始める。
+再開の trigger (pending): 利用者からの「resume の upload が遅い」という報告、または `SMBDirectoryTransfer` の upload の照合・stat を次に変える変更。再開したら下の「判断」の案 b から始める。
 
 ## 概要
 
-`uploadDirectory(..., resume: true)` は、ローカルのファイル 1 本ごとに `remoteResumeTarget(client:path:size:)` (SMBClientAPI.swift) を呼ぶ。
+`uploadDirectory(..., resume: true)` は、ローカルのファイル 1 本ごとに `SMBDirectoryTransfer.resumeTarget(at:size:)` を呼ぶ。
 これは `client.stat(path:)` で、wire では CREATE と CLOSE の往復になる。往復はファイルの数だけ増える (N+1)。
 転送しなくてよいファイル (宛先に同じ大きさで在る) にも、この往復が掛かる。
 288 の G5 (performance) で見つけた。
 
 ## 詳細
 
-- 場所: `SMBClient.uploadDirectoryRecursive` の `if resume { ... remoteResumeTarget(...) }`。入口は `SMBClientSession.uploadDirectory` と one-shot の `uploadDirectory`。
-- 対の `downloadDirectoryRecursive` はディレクトリごとに `client.list` を 1 回呼び、ファイルの照合はローカルで済ませる。
+- 場所: `SMBDirectoryTransfer.uploadFile` の resume の照合 (0326 で `SMBClient.uploadDirectoryRecursive` から移した。照合と往復の数は変えていない)。入口は `SMBClientSession.uploadDirectory` と one-shot の `uploadDirectory`。
+- 対の download (`SMBDirectoryTransfer.downloadDirectory`) はディレクトリごとに `client.list` を 1 回呼び、ファイルの照合はローカルで済ませる。
 - 見積もり (実測していない):
   - 1 回の stat の往復は宛先の状態で変わる (`openForMetadata`・`withOpenedHandle`): 無いなら 1 往復 (CREATE が失敗して CLOSE を打たない)、ファイルなら 2 往復 (CREATE + CLOSE)、
     ディレクトリか reparse point なら 3 往復。
@@ -47,13 +47,13 @@ done/140 (mput の事前の照合をやめた判断)・done/225 (resume の 3 �
 
 ## 判断 (2026-12-18、opus の反証レビューの上で)
 
-- **pending にする。再開の trigger**: 利用者からの「resume の upload が遅い」という報告、または `SMBClient.uploadDirectoryRecursive` の照合・stat を次に変える変更。
+- **pending にする。再開の trigger**: 利用者からの「resume の upload が遅い」という報告、または `SMBDirectoryTransfer` の upload の照合・stat を次に変える変更。
   理由: 直す価値は RTT のある回線での往復の数で決まるが、この Mac では実サーバの RTT を測れない (`perf-claims-need-measurement`)。CI の Performance の job は directory の resume を測っていない。
 - **最初の起票の根拠の訂正**: 「140・203 が列挙での照合を却下した」は不正確。203 は列挙で stat を省く案を「後に回す」としただけで、却下していない。
   140 は存在の照合を列挙でやることを却下したが、同じ issue で「skip するファイルごとに stat の往復が増え、量を測っていなかった」を P2 として直している (production の経路から stat を外した)。
   140 で ACCESS_DENIED・SHARING_VIOLATION が問題になったのは stat の側 (列挙は飛ばし、stat がバッチを止めた) で、列挙の側ではない。
 - **再開するときの第一候補は案 b**: 列挙で名前がちょうど 1 つに当たれば列挙の大きさを使い、当たらない・あいまいな名前だけ今の stat に落とす。
-  大文字小文字・正規化の差は「当たらない」になって stat に落ちるので、正しさは今と同じ。download の向きは既に列挙で resume を判定している (`downloadDirectoryRecursive` が `entry.fileSize` とローカルの大きさを比べる)。
+  大文字小文字・正規化の差は「当たらない」になって stat に落ちるので、正しさは今と同じ。download の向きは既に列挙で resume を判定している (`SMBDirectoryTransfer.keepsLocalItem(at:insteadOf:)` が `entry.fileSize` とローカルの大きさを比べる)。
   案 b で変わる意味は、列挙に当たったのに stat なら ACCESS_DENIED・SHARING_VIOLATION になるファイルが skip になること (140 の「SHARING_VIOLATION は在る」と同じ扱い)。実装の前にこの差を表にする。
 
 ## 進捗

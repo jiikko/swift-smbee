@@ -428,7 +428,6 @@ actor SMBSession {
 #endif
     private var queuedPostAuthRequests: [SMBQueuedPostAuthRequest] = []
     private var queuedControlSends: [SMBQueuedControlSend] = []
-    private var cancelledBeforeEnqueue: Set<SMBRequestIdentity> = []
     private var terminalWireDrainTimerIdentities: Set<UUID> = []
     private var wireDrainTerminalizationCountForTestingStorage = 0
     private var senderLoopTask: Task<Void, Never>?
@@ -3236,8 +3235,10 @@ actor SMBSession {
                 updateActivePostAuthRecord(identity) { $0.credit = .refunded }
                 throw error
             }
-            let cancelledBeforeRoute = cancelledBeforeEnqueue.remove(identity) != nil
-            if cancelledBeforeRoute || (!target.isTransfer && Task.isCancelled) {
+            // A transfer is left to its driver, which takes a stopped transfer's requests back out of the queue: an error from
+            // here would end the connection.
+            let timedOut = activePostAuthRequestRecords[identity]?.caller == .timedOut
+            if !target.isTransfer, timedOut || Task.isCancelled {
                 await refundCredit(charge: reservedCharge)
                 let cleanupRetiredForDeadline = retireCleanupFileIdForDeadlineIfNeeded(cleanupKey, owner: identity)
                 updateActivePostAuthRecord(identity) {
@@ -3255,6 +3256,8 @@ actor SMBSession {
                 }
                 throw CancellationError()
             }
+            // Nothing may suspend between the checks above and the queue. A close in between would leave the request in a
+            // queue that nobody reads, and its caller would never be answered.
             updateActivePostAuthRecord(identity) {
                 $0.credit = .prepared(maximumCharge: maximumCreditCharge, actualCharge: reservedCharge)
                 $0.queuedRequestOwned = true
@@ -3382,7 +3385,6 @@ actor SMBSession {
                     reclaimActivePostAuthRequestRecordIfEligible(identity)
                 }
             }
-            cancelledBeforeEnqueue.remove(identity)
             if let cleanupKey, retirementLedger.cleanupLedger[cleanupKey]?.state == .sending, !cleanupRetiredForDeadline {
                 transitionCleanupLedger(cleanupKey, owner: identity, .abandonUnsent)
             }
@@ -4048,7 +4050,6 @@ actor SMBSession {
                 preconditionFailure("a transaction's record queued a transfer request")
             }
             resumeSatisfiedTestingCountWaiters()
-            cancelledBeforeEnqueue.remove(identity)
             updateActivePostAuthRecord(identity) {
                 $0.caller = .cancelled
                 $0.send = .neverSubmitted
@@ -4064,10 +4065,11 @@ actor SMBSession {
             await completeReadyOperationBarriers()
             return
         }
-        guard let messageId = activePostAuthRequestRecords[identity]?.messageId,
+        guard let messageId = record.messageId,
               var pending = pendingResponses[messageId] else {
-            updateActivePostAuthRecord(identity) { $0.caller = .cancelled }
-            cancelledBeforeEnqueue.insert(identity)
+            // The request is not queued yet, and `enqueuePostAuthRequest` finds its own task cancelled; or `runSenderLoop` has
+            // refused it and is about to answer its caller; or its caller has been answered. It is never between the queue and
+            // its MessageId: `runSenderLoop` does both in one actor turn.
             return
         }
         guard pending.usesSenderLoop,
@@ -5111,7 +5113,6 @@ actor SMBSession {
         record.caller = .timedOut
         record.send = .neverSubmitted
         record.queuedRequestOwned = false
-        cancelledBeforeEnqueue.insert(identity)
         var queuedRefund: UInt16?
         if let index = queuedPostAuthRequests.firstIndex(where: { $0.identity == identity }) {
             let item = queuedPostAuthRequests.remove(at: index)
@@ -6915,7 +6916,6 @@ actor SMBSession {
         }
         pendingResponses.removeAll()
         resumeCancelledRequestDrainWaiters()
-        cancelledBeforeEnqueue.removeAll()
         for identity in Array(activePostAuthRequestRecords.keys) {
             guard activePostAuthRequestRecords[identity]?.transferOwner == nil else { continue }
             updateActivePostAuthRecord(identity) { record in

@@ -1395,6 +1395,81 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "credit_grant_ack_test_complete")
     }
 
+    func testACancellationThatComesAfterTheFinalResponseLeavesTheRequestSucceeded() async throws {
+        let transport = SMBActivationEventTransport()
+        let session = makeSession(transport: transport, initialCredits: 1)
+        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 500)
+        let grantEntered = SMBActivationEvent()
+        let releaseGrant = SMBActivationEvent()
+        await session.setCreditGrantActorHookForTesting {
+            grantEntered.signal()
+            await releaseGrant.wait()
+        }
+        defer { releaseGrant.signal() }
+        addTeardownBlock {
+            await session.closeTransportAndWait(cause: "cancellation_after_final_test_cleanup")
+        }
+        let echo = Task { try await session.echoThroughSenderLoopForTesting() }
+        try await withHangGuard("the request is sent") { try await transport.waitForSendCount(1) }
+        let messageId = try SMB2Header.decode(transport.sentPackets[0]).messageId
+        transport.releaseNextSend(command: SMB2Commands.echo)
+        try await withHangGuard("the request is fully sent") {
+            await session.waitForRequestSentCountForTesting(atLeast: 1)
+        }
+        let optionalIdentity = await session.requestIdentityForTesting(messageId: messageId)
+        let identity = try XCTUnwrap(optionalIdentity)
+        try transport.enqueueResponse(try echoResponse(messageId: messageId, sessionId: 1, credits: 1))
+        try await withHangGuard("the credits of the final response are being added") { await grantEntered.wait() }
+
+        await session.cancelPostAuthRequestForTesting(identity: identity)
+
+        let record = await session.postAuthRequestRecordSnapshotForTesting(messageId: messageId)
+        XCTAssertEqual(record?.caller, .success)
+        releaseGrant.signal()
+        try await withHangGuard("the caller gets the response") { try await echo.value }
+    }
+
+    func testATransferCancelledWhileItsRequestIsBuiltKeepsTheConnection() async throws {
+        for operation in [M3FileTransferOperation.read, .write] {
+            let transport = SMBActivationEventTransport()
+            let builtRequest = operation == .read ? "READ request" : "WRITE request"
+            let session = makeSession(transport: transport, initialCredits: 2, debugLogger: SMBSessionDebugLogger(
+                configuration: SMBSessionDebugConfiguration(enabled: true, traceWire: false, traceWireFull: false),
+                sink: { line in
+                    guard line.hasPrefix(builtRequest) else { return }
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
+            ))
+            await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 700)
+            let other = Task { try await session.echoThroughSenderLoopForTesting(treeId: 0xA) }
+            try await withHangGuard("another request keeps the sender busy") { try await transport.waitForSendCount(1) }
+
+            let transfer = Task {
+                let fileId = [UInt8](repeating: 0xA1, count: 16)
+                switch operation {
+                case .read:
+                    _ = try await session.readTransferThroughPipelineForTesting(treeId: 0xA, fileId: fileId, length: 1)
+                case .write:
+                    try await session.write(treeId: 0xA, fileId: fileId, data: [0x41])
+                }
+            }
+            do {
+                try await withHangGuard("the cancelled transfer returns") { try await transfer.value }
+                XCTFail("expected the \(operation) to be cancelled")
+            } catch is CancellationError {
+            }
+
+            transport.releaseNextSend(command: SMB2Commands.echo)
+            try await withHangGuard("the other request is sent") {
+                await session.waitForRequestSentCountForTesting(atLeast: 1)
+            }
+            try transport.enqueueResponse(try echoResponse(messageId: 700, sessionId: 1, credits: 1, treeId: 0xA))
+            try await withHangGuard("the other request is answered on the same connection") { try await other.value }
+            XCTAssertEqual(transport.sentPackets.count, 1, "the cancelled \(operation) is not sent")
+            await session.closeTransportAndWait(cause: "transfer_cancelled_while_built_test")
+        }
+    }
+
     func testCompoundFinalCreditGrantAcknowledgementsReapPostAuthRecords() async throws {
         let transport = SMBActivationEventTransport()
         let session = makeSession(transport: transport, initialCredits: 2)
@@ -3932,7 +4007,8 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         clock: SMBActivationTestClock? = nil,
         requestTimeout: Duration? = nil,
         wireDrainGrace: Duration = .seconds(10),
-        signingKey: [UInt8]? = nil
+        signingKey: [UInt8]? = nil,
+        debugLogger: SMBSessionDebugLogger = .environment
     ) -> SMBSession {
         SMBSession(
             host: "test",
@@ -3943,7 +4019,8 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             initialCredits: initialCredits,
             requestTimeout: requestTimeout,
             wireDrainGrace: wireDrainGrace,
-            sessionTime: clock?.source ?? .production()
+            sessionTime: clock?.source ?? .production(),
+            debugLogger: debugLogger
         )
     }
 

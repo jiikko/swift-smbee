@@ -58,9 +58,10 @@ File and scoped Tree cleanup use a five-second soft deadline and a finite hard d
 of at most sixty seconds, shortened by `requestTimeout` when configured. Uncommitted
 cleanup is retired without a MessageId at the soft deadline. A fully sent request reports
 the soft timeout while its response drains until the fixed hard deadline. Missing a
-response before the hard deadline does not by itself close the shared transport; an
-unfinished drain at the hard deadline makes the session terminal. Explicit session close
-still closes the transport.
+response before the hard deadline does not by itself close the shared transport. A
+request that is still being sent at the soft deadline makes the session terminal, and so
+does a drain that has not finished at the hard deadline. Explicit session close still
+closes the transport.
 
 When `close()` is called inside a callback holding an active operation lease, it starts
 cleanup and returns without waiting for completion. Calls from outside an active lease
@@ -145,8 +146,9 @@ already gone before the ECHO or the session reported the fault that ended it (be
 
 When the session closes its connection on a fault it found itself (a request that timed out, a send that failed, a
 drain or cleanup deadline that passed, a receive that failed while a CLOSE was pending) and the operations waiting on
-it get ``SMBTransportError/connectionClosed`` instead of the cause (the timed-out request alone gets
-``SMBTransportError/timedOut``), the cause is reported once as `session_closed_on_fault`, with the error. Nothing is
+it get ``SMBTransportError/connectionClosed`` instead of the cause (only the request whose deadline it was gets
+``SMBTransportError/timedOut``, unless it had already been cancelled), the cause is reported once as
+`session_closed_on_fault`, with the error. Nothing is
 reported when the waiters get the fault as their own error (an ordinary receive failure), or when the error is
 ``SMBTransportError/connectionClosed``, ``SMBTransportError/socketFailure(_:)`` or a cancellation. A keepalive ECHO
 that failed on that fault does not warn again. A cleanup request that timed out itself also warns, with its own reason

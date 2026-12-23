@@ -26,6 +26,7 @@
 
 - **`SMBCleanupDeadlines` の期限の判定を呼び出し側が取り出して比べる** (E1)。soft の期限が切れたかの情報源が、時計と `softExpiredCleanupOwners` の集合の 2 つあり、読み手ごとにどちらを見るかが違う (監査のエージェントの読み: 集合か時計・時計だけ・集合だけの 3 通り)。
   条件: cleanup の期限の扱い (`softExpiredCleanupOwners` か `SMBCleanupDeadlines`) を次に触るとき。121 の候補 2 は完了済みで、この集合を扱っていない。先に「状態 × 読み手」の表を作り、経路で `timedOut` の分類が変わるなら bug として起票し直す。判定を `SMBCleanupDeadlines` のメソッド (`isSoftExpired(at:)` など) に寄せるのは、挙動を変えない単独の commit
+  → 2026-12-24: 表を作って、分類が変わる形を見つけた。[0340](0340-bug-cleanup-request-past-its-deadline-gets-connection-closed.md) で直した。メソッドへは寄せない。期限切れの処理を発火させる副作用が隠れること (下の 2026-12-11 の記録) と、時計だけでは足りないこと (0340 の「変えなかったもの」) が理由。再提起するなら、credit を頼んでから送信の列に入るまでの TREE_DISCONNECT も、時計だけの判定で `timedOut` になる形を示す
 - **`SMBOperationContext` の時計と期限は対なのに、`SMBSession` は期限だけを取り出して自分の時計と比べる** (E1)。本番は両方 `ContinuousClock` で実害が無く、食い違うのはテストで時計を注入したときだけ。
   条件: 124・128 でこの周辺を触るとき。`SMBOperationContext` に `isExpired(at:)`・`remaining(at:)` を置く。時計が同じことを assert する案は退けた (下)
   → 2026-12-12: 124・128 はこの項を扱わずに done になった。条件を「`SMBSession` の期限の比較 (`SMBClient.swift` の deadline の判定) を次に変えるとき」に改める。本番は両方 `ContinuousClock` で実害が無く、期限の経路を触ると smoke が要るので、この項だけのためには動かさない
@@ -89,6 +90,7 @@ facade のテストの設計の補足: 「close の後に facade と lease が 0
     `isSoftExpired(at:)` に寄せると、時計で切れたときに処理を発火させる副作用が隠れるので採らない。再提起するなら、集合に入らずに時計だけで `timedOut` に分類される経路を示す
     → 2026-12-12 (codex のレビューで訂正): 時計と比べるのは `performTreeCleanup` だけではなく 3 経路ある。送る前の判定 (`SMBClient.swift` の `cleanupDeadlines` の `softAt` を見て `retireCleanupBeforeCommit` して `timedOut` を投げる所) と、
     timer の発火 (`now < deadlines.softAt` で張り直す所) も時計を見る。どちらも期限切れの owner を集合に入れる。経路で `timedOut` の分類が変わる形は今回も見つかっていない (読んだだけ)
+    → 2026-12-24: 見つかった ([0340](0340-bug-cleanup-request-past-its-deadline-gets-connection-closed.md))。送信の完了と応答は `SMBCleanupDeadlines.disposition` が時計だけを見て期限切れと判定し、期限切れの owner を集合に入れない
   - 残り: `SMBOperationContext` (124・128)、`SMBLocalUploadSource` (呼び出しを足すとき。今は resume の比較が同じ handle を先に読むので、init で seek する案は使えない。
     最初の `nextChunk` で seek する形が候補)、prefix read の上限 (125。`prefixRead` へ移すと CREATE の後の検査になり、`withPrefixReadStream` の「要求を送る前に断る」が変わる)、
     `ScopedTree` (132)、`rawValue` (144)

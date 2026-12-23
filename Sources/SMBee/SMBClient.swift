@@ -6102,6 +6102,9 @@ actor SMBSession {
         case .draining, .completedAfterSoft:
             enterCleanupDrain(messageId: messageId, pending: &pending, record: record, deadlines: deadlines)
         case .terminal:
+            // The end of the session gives `connectionClosed` to every other request that waits, even to a cleanup request
+            // whose deadline has passed too. Only the request that ends the session times out.
+            timeOutCallerOfCleanupRequest(&pending, record: record)
             if let record { record.wire = .sessionTerminal }
             pendingResponses[messageId] = pending
             beginSessionFaultTerminalization(
@@ -6144,9 +6147,7 @@ actor SMBSession {
         let owner = pending.requestIdentity
         clearCleanupSoftDeadline(messageId: messageId, pending: &pending, record: record)
         pending.cleanupTombstone = true
-        let shouldResumeCaller = !pending.continuationResumed
-        pending.continuationResumed = true
-        record?.caller = .timedOut
+        timeOutCallerOfCleanupRequest(&pending, record: record)
         if let fileId = pending.cleanupFileId {
             transitionCleanupLedger(fileId, owner: owner, .beginDrain(messageId: messageId))
         }
@@ -6164,13 +6165,17 @@ actor SMBSession {
             )
         }
         pendingResponses[messageId] = pending
-        if shouldResumeCaller {
-            resolvePendingCompletion(
-                pending.completionTarget,
-                with: .failure(SMBTransportError.timedOut)
-            )
-        }
         cleanupSoftDeadlineAppliedHookForTesting?()
+    }
+
+    private func timeOutCallerOfCleanupRequest(
+        _ pending: inout SMBPendingResponse,
+        record: SMBSessionActiveRequestRecord?
+    ) {
+        guard !pending.continuationResumed else { return }
+        pending.continuationResumed = true
+        record?.caller = .timedOut
+        resolvePendingCompletion(pending.completionTarget, with: .failure(SMBTransportError.timedOut))
     }
 
     /// A final that arrives while the request is still being sent also stops the transfer it belongs to.

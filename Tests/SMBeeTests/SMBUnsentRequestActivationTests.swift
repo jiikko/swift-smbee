@@ -3355,6 +3355,151 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "cleanup_hard_owner_recovery_test_complete")
     }
 
+    func testACloseWhoseSendEndsAfterItsDeadlineTimesOutBeforeItsTimerRuns() async throws {
+        try await assertACloseWhoseDeadlineEndsTheSessionTimesOut { transport, _ in
+            transport.releaseNextSend(command: SMB2Commands.close)
+        }
+    }
+
+    func testACloseAnsweredAfterItsDeadlineWhileItIsStillBeingSentTimesOutBeforeItsTimerRuns() async throws {
+        try await assertACloseWhoseDeadlineEndsTheSessionTimesOut(on: answerTheClose)
+    }
+
+    func testACloseAnsweredAfterItsHardDeadlineTimesOutBeforeItsTimerRuns() async throws {
+        try await assertACloseWhoseDeadlineEndsTheSessionTimesOut(
+            sentInTime: true,
+            deadline: .seconds(5) + SMBCleanupDeadlines.hardGrace,
+            on: answerTheClose
+        )
+    }
+
+    private func answerTheClose(_ transport: SMBActivationEventTransport, _ request: SMB2Header) throws {
+        try transport.enqueueResponse(try statusResponse(
+            command: SMB2Commands.close,
+            messageId: request.messageId,
+            sessionId: request.sessionId,
+            treeId: request.treeId,
+            credits: 0
+        ))
+    }
+
+    /// The deadline of a CLOSE passes, and `event` reaches the session before the timer does. The CLOSE has timed out itself;
+    /// the ECHO that waits beside it only loses its connection.
+    private func assertACloseWhoseDeadlineEndsTheSessionTimesOut(
+        sentInTime: Bool = false,
+        deadline: Duration = .seconds(5),
+        on event: (SMBActivationEventTransport, SMB2Header) throws -> Void
+    ) async throws {
+        let transport = SMBActivationEventTransport()
+        let clock = SMBActivationTestClock()
+        let recorder = WarningRecorder()
+        let session = makeSession(transport: transport, initialCredits: 2, clock: clock, warningHandler: recorder.record)
+        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 127)
+        let echo = Task { try await session.echoThroughSenderLoopForTesting(treeId: 0xA) }
+        try await withHangGuard("the ECHO reaches the transport") { try await transport.waitForSendCount(1) }
+        transport.releaseNextSend(command: SMB2Commands.echo)
+        let close = Task { await session.bestEffortClose(treeId: 0xA, fileId: [UInt8](repeating: 0xC8, count: 16)) }
+        try await withHangGuard("the CLOSE reaches the transport") { try await transport.waitForSendCount(2) }
+        try await withHangGuard("the timer of the CLOSE sleeps") { await clock.waitForSleepCount(atLeast: 1) }
+        if sentInTime {
+            transport.releaseNextSend(command: SMB2Commands.close)
+            try await withHangGuard("the CLOSE is sent") { await session.waitForRequestSentCountForTesting(atLeast: 2) }
+        }
+
+        clock.advance(by: deadline, resumeDueSleeps: false)
+        try event(transport, try SMB2Header.decode(try XCTUnwrap(transport.sentPackets.last)))
+
+        try await withHangGuard("the CLOSE ends") { await close.value }
+        do {
+            _ = try await withHangGuard("the ECHO ends") { try await echo.value }
+            XCTFail("the ECHO completed")
+        } catch {
+            XCTAssertEqual(error as? SMBTransportError, .connectionClosed)
+        }
+        XCTAssertEqual(recorder.warnings.map(\.reason), ["session_closed_on_fault", "cleanup_close_failed"])
+        let closeWarning = recorder.warnings.last?.message ?? ""
+        XCTAssertTrue(closeWarning.contains("SMBTransportError: timedOut"), closeWarning)
+        await session.closeTransportAndWait(cause: "cleanup_deadline_ends_session_test_complete")
+    }
+
+    func testATreeDisconnectWhoseSendEndsAfterItsDeadlineTimesOutBeforeItsTimerRuns() async throws {
+        let transport = SMBActivationEventTransport()
+        let clock = SMBActivationTestClock()
+        let session = makeSession(transport: transport, initialCredits: 1, clock: clock)
+        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 128)
+        let optionalTree = await session.ensureTreeIdentity(treeId: 0xA)
+        let tree = try XCTUnwrap(optionalTree)
+        let optionalIntent = await session.prepareTreeCleanupIntent(tree, facadeOwner: SMBFacadeOwnerAllocator.make())
+        let intent = try XCTUnwrap(optionalIntent)
+        let cleanup = Task { await session.performTreeCleanup(intent, identity: tree) }
+        try await withHangGuard("the TREE_DISCONNECT reaches the transport") { try await transport.waitForSendCount(1) }
+        try await withHangGuard("the timer of the tree sleeps") { await clock.waitForSleepCount(atLeast: 1) }
+
+        clock.advance(by: .seconds(5), resumeDueSleeps: false)
+        transport.releaseNextSend(command: SMB2Commands.treeDisconnect)
+
+        let outcome = try await withHangGuard("the tree's cleanup ends") { await cleanup.value }
+        XCTAssertEqual(outcome, .failed(SMBCleanupFailure(
+            error: SMBTransportError.timedOut,
+            diagnostic: SMBSessionDiagnostics.describe(SMBTransportError.timedOut),
+            isExpected: false
+        )))
+        await session.closeTransportAndWait(cause: "tree_cleanup_deadline_ends_session_test_complete")
+    }
+
+    func testAQueuedCloseWhoseDeadlineHasPassedTimesOutUnsentBeforeItsTimerRuns() async throws {
+        let transport = SMBActivationEventTransport()
+        let clock = SMBActivationTestClock()
+        let recorder = WarningRecorder()
+        let session = makeSession(transport: transport, initialCredits: 2, clock: clock, warningHandler: recorder.record)
+        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 129)
+        let echo = Task { try await session.echoThroughSenderLoopForTesting(treeId: 0xA) }
+        try await withHangGuard("the ECHO reaches the transport") { try await transport.waitForSendCount(1) }
+        let close = Task { await session.bestEffortClose(treeId: 0xA, fileId: [UInt8](repeating: 0xC8, count: 16)) }
+        try await withHangGuard("the CLOSE is queued") { await session.waitForQueuedPostAuthRequestCountForTesting(atLeast: 1) }
+        try await withHangGuard("the timer of the CLOSE sleeps") { await clock.waitForSleepCount(atLeast: 1) }
+
+        clock.advance(by: .seconds(5), resumeDueSleeps: false)
+        transport.releaseNextSend(command: SMB2Commands.echo)
+
+        try await withHangGuard("the CLOSE ends") { await close.value }
+        XCTAssertEqual(transport.sentPackets.count, 1, "the CLOSE is not sent")
+        XCTAssertEqual(recorder.warnings.map(\.reason), ["cleanup_close_failed"])
+        let closeWarning = recorder.warnings.last?.message ?? ""
+        XCTAssertTrue(closeWarning.contains("SMBTransportError: timedOut"), closeWarning)
+
+        try transport.enqueueResponse(try echoResponse(messageId: 129, sessionId: 1, credits: 0))
+        try await withHangGuard("the ECHO ends") { try await echo.value }
+        await session.closeTransportAndWait(cause: "queued_close_deadline_test_complete")
+    }
+
+    func testATreeDisconnectWhoseDeadlineHasPassedTimesOutUnsentBeforeItsTimerRuns() async throws {
+        let transport = SMBActivationEventTransport()
+        let clock = SMBActivationTestClock()
+        let session = makeSession(transport: transport, initialCredits: 0, clock: clock)
+        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 130)
+        let optionalTree = await session.ensureTreeIdentity(treeId: 0xA)
+        let tree = try XCTUnwrap(optionalTree)
+        let optionalIntent = await session.prepareTreeCleanupIntent(tree, facadeOwner: SMBFacadeOwnerAllocator.make())
+        let intent = try XCTUnwrap(optionalIntent)
+        try await withHangGuard("the timer of the tree sleeps") { await clock.waitForSleepCount(atLeast: 1) }
+
+        clock.advance(by: .seconds(5), resumeDueSleeps: false)
+        let outcome = try await withHangGuard("a tree past its deadline does not wait for a credit") {
+            await session.performTreeCleanup(intent, identity: tree)
+        }
+
+        XCTAssertEqual(outcome, .failed(SMBCleanupFailure(
+            error: SMBTransportError.timedOut,
+            diagnostic: String(describing: SMBTransportError.timedOut),
+            isExpected: false
+        )))
+        XCTAssertTrue(transport.sentPackets.isEmpty, "TREE_DISCONNECT is not sent")
+        let closed = await session.isTransportClosedForTesting()
+        XCTAssertFalse(closed)
+        await session.closeTransportAndWait(cause: "tree_disconnect_deadline_before_send_test_complete")
+    }
+
     func testEncryptedCleanupFullSendIsRecordedBeforeSoftExpiry() async throws {
         let transport = SMBActivationEventTransport()
         let clock = SMBActivationTestClock()

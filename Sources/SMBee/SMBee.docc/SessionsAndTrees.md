@@ -140,8 +140,9 @@ soft budget is five seconds; the hard grace is at most sixty seconds and is shor
 send slot at the soft deadline, SMBee retires it without allocating a MessageId. If the
 request was fully sent, the caller receives a timeout while SMBee drains its response
 until the fixed hard deadline. A missing response before that hard deadline does not by
-itself close the shared transport. Reaching the hard deadline with an unfinished wire
-drain does close the session. Explicit session close still performs terminal teardown.
+itself close the shared transport. A request that is still being sent at the soft
+deadline does close the session, and so does reaching the hard deadline with an unfinished
+wire drain. Explicit session close still performs terminal teardown.
 
 `withTree` reports a scoped cleanup failure when its body succeeded. When both the body
 and cleanup fail, it preserves the body error. A ``SMBError/treeUnavailable(treeId:operation:)``

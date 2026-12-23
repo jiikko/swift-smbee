@@ -98,9 +98,10 @@ duration. Work already appended to a resume destination is not rolled back.
   and a finite hard deadline at most 60 seconds later (shortened by `requestTimeout`). An
   uncommitted request is retired locally at the soft deadline without a MessageId. A fully
   sent request reports a soft timeout while its response drains until the fixed hard
-  deadline; only an unfinished drain at the hard deadline makes the session terminal.
-  Explicit session close remains terminal teardown. A scoped cleanup failure does not
-  invalidate other Trees on the same session.
+  deadline. A request that is still being sent at the soft deadline makes the session
+  terminal, and so does a drain that has not finished at the hard deadline. Explicit session
+  close remains terminal teardown. A scoped cleanup failure does not by itself invalidate
+  other Trees on the same session.
 - `withTree` throws a scoped cleanup error after a successful body, and preserves a body
   error when both body and cleanup fail; the cleanup failure then goes to the warning handler
   (`tree_cleanup_failed`). `treeUnavailable` is a local Tree admission error,

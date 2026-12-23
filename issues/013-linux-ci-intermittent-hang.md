@@ -165,6 +165,7 @@ c02a08e の CI で止まった `testWithTreeHasFiniteHardDeadlineWhenRequestTime
   上の待ちで止まった（60 秒の時間切れ）。CLOSE の同じ形のテスト（下）も 3 回とも赤になった
 - 呼び出し元に届く error は、自然な失敗では `connectionClosed`、50ms の確認では `timedOut` だった。
   session を終わらせる error は `timedOut` で、どちらが先に届くかは順序で変わると見ている（推測。順序は確かめていない）
+  → 2026-12-24: 順序で変わることを [0340](done/0340-bug-cleanup-request-past-its-deadline-gets-connection-closed.md) で確かめた。送信の完了が期限のタイマーより先に届くと `connectionClosed` になる不具合で、直した後はどちらの順でも `timedOut` になる
 - production の判定は意図どおりと見ている（推測）: soft deadline の時点で送信の完了を session が記録していなければ、
   wire の状態が分からないとして session を終わらせる。テストが「transport が受け取った」を「session が送信を記録した」の代わりに使っているのが問題
 - 同じ競合を持つテストがもう 1 本ある。`SMBClientCloseReconnectRaceTests.testTreeWireBarrierWaitsUntilFinalCreditGrantAcknowledgement` は、

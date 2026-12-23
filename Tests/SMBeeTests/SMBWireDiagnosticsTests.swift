@@ -2098,7 +2098,7 @@ final class SMBRequestRetirementPrimitiveTests: SMBeeTestCase {
         ).encode()
         _ = try await session.processRawFrameForTesting(interim + final, generation: 1)
 
-        assertAwaitedEqual(await session.pendingAsyncIdForTesting(messageId: messageId), asyncId)
+        assertAwaitedEqual(await session.pendingInterimCountForTesting(messageId: messageId), 1)
         assertAwaitedTrue(await session.pendingFinalSeenForTesting(messageId: messageId))
         assertAwaitedFalse(await session.pendingContinuationResumedForTesting(messageId: messageId))
         assertAwaitedEqual(await session.creditGrantReceiptCountForTesting(), 2)

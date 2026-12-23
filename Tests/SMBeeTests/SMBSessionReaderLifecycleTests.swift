@@ -1298,11 +1298,11 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
             try await first.value
         }
         let pendingBeforeSendCompletion = await session.pendingCountForTesting()
-        let asyncIdBeforeSendCompletion = await session.pendingAsyncIdForTesting(messageId: secondID)
+        let interimsBeforeSendCompletion = await session.pendingInterimCountForTesting(messageId: secondID)
         let finalSeenBeforeSendCompletion = await session.pendingFinalSeenForTesting(messageId: secondID)
         let callerResumedBeforeSendCompletion = await session.pendingContinuationResumedForTesting(messageId: secondID)
         XCTAssertEqual(pendingBeforeSendCompletion, 1, "response is gated until full-send completion")
-        XCTAssertEqual(asyncIdBeforeSendCompletion, asyncId, "STATUS_PENDING correlation is committed while sending")
+        XCTAssertEqual(interimsBeforeSendCompletion, 1, "STATUS_PENDING correlation is committed while sending")
         XCTAssertTrue(finalSeenBeforeSendCompletion, "the final is accepted while sending")
         XCTAssertFalse(callerResumedBeforeSendCompletion, "the caller gate stays closed until full-send completion")
 

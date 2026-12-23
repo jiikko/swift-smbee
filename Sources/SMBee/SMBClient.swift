@@ -91,7 +91,6 @@ private struct SMBValidatedResponseEffect {
         case ignored
         case interim(asyncId: UInt64, pendingCount: Int)
         case final(
-            asyncId: UInt64?,
             pendingCount: Int,
             frame: SMBReceivedFrame,
             status: UInt32,
@@ -121,7 +120,7 @@ private struct SMBResponseCorrelationState {
     let responseProtectionPolicy: SMBResponseProtectionPolicy
     var asyncId: UInt64?
     var pendingCount: Int
-    var finalSeen: Bool
+    var finalSeen = false
 }
 
 /// A handle and the stat its CREATE response carries (issue 202). The stat is as of the open: after a write through the
@@ -203,10 +202,6 @@ private struct SMBPendingResponse {
     let record: SMBSessionActiveRequestRecord
     let label: String
     var pendingCount: Int = 0
-    /// AsyncId observed on the first STATUS_PENDING interim (MS-SMB2 §3.2.5.1.5 requires
-    /// storing it); nil until the request is seen going async.
-    var asyncId: UInt64?
-    var finalSeen = false
     var acceptedFinalFrame: SMBReceivedFrame?
     var acceptedFinalStatus: UInt32?
     var earlyReadPayloadLength: UInt32?
@@ -2042,7 +2037,7 @@ actor SMBSession {
     }
 
     func pendingAsyncIdForTesting(messageId: UInt64) -> UInt64? {
-        pendingResponses[messageId]?.asyncId
+        pendingResponses[messageId]?.record.asyncId
     }
 
     func pendingInterimCountForTesting(messageId: UInt64) -> Int {
@@ -2050,7 +2045,7 @@ actor SMBSession {
     }
 
     func pendingFinalSeenForTesting(messageId: UInt64) -> Bool {
-        pendingResponses[messageId]?.finalSeen ?? false
+        pendingResponses[messageId]?.record.hasFinalResponse ?? false
     }
 
     func pendingContinuationResumedForTesting(messageId: UInt64) -> Bool {
@@ -3735,7 +3730,7 @@ actor SMBSession {
               pending.record.identity.generation == control.generation else {
             return
         }
-        guard activeRecord.wire != .finalAccepted, !pending.finalSeen else {
+        guard !activeRecord.hasFinalResponse else {
             let controlOwnerReleasedAt = sessionTime.now()
             activeRecord.unselectedControlOwned = false
             completeOperationBarrierIfWireWorkIsComplete(for: control.requestIdentity)
@@ -3745,7 +3740,7 @@ actor SMBSession {
         activeRecord.unselectedControlOwned = false
         activeRecord.selectedCancelOwned = true
         let target: SMB2Cancel.Target
-        if let asyncId = pending.asyncId {
+        if let asyncId = activeRecord.asyncId {
             target = .async(messageId: messageId, asyncId: asyncId)
         } else {
             target = .sync(messageId: messageId)
@@ -3846,7 +3841,7 @@ actor SMBSession {
             )
             return
         }
-        if activeRecord.wire != .finalAccepted, !pending.finalSeen, !activeRecord.unselectedControlOwned {
+        if !activeRecord.hasFinalResponse, !activeRecord.unselectedControlOwned {
             activeRecord.unselectedControlOwned = true
             queuedControlSends.append(SMBQueuedControlSend(
                 requestIdentity: identity,
@@ -3918,12 +3913,11 @@ actor SMBSession {
     ) {
         // Most requests reach this check once after send completion, before their final
         // response exists. Inspect that flag before copying the large pending value.
-        guard pendingResponses[messageId]?.finalSeen == true else { return }
+        guard pendingResponses[messageId]?.record.hasFinalResponse == true else { return }
         guard let pending = pendingResponses[messageId],
               pending.usesSenderLoop,
-              pending.finalSeen,
               let activeRecord = activePostAuthRequestRecords[pending.record.identity],
-              activeRecord.wire == .finalAccepted,
+              activeRecord.hasFinalResponse,
               activeRecord.isFullySent,
               !activeRecord.unselectedControlOwned,
               !activeRecord.originalSendOwned,
@@ -5305,7 +5299,7 @@ actor SMBSession {
     /// receive by closing the connection (issue 319).
     private var hasReaderEligibleResponseOutstanding: Bool {
         pendingResponses.values.contains {
-            !$0.finalSeen && ($0.usesSenderLoop || $0.record.isFullySent)
+            !$0.record.hasFinalResponse && ($0.usesSenderLoop || $0.record.isFullySent)
         }
     }
 
@@ -5451,7 +5445,7 @@ actor SMBSession {
         }
 
         let pendingAtArrival = pendingResponses[header.messageId]
-        if pendingAtArrival?.finalSeen == true {
+        if pendingAtArrival?.record.hasFinalResponse == true {
             // A final accepted in an earlier frame is no longer wire-outstanding, so drop this
             // frame before its protection checks, including the encrypted-request policy below:
             // a later plaintext frame for a finished request must not fail the shared session.
@@ -5518,9 +5512,8 @@ actor SMBSession {
                 cleanupFileId: pending.record.cleanupKey,
                 cleanupTreeIdentity: pending.record.cleanupTreeIdentity,
                 responseProtectionPolicy: pending.record.responseProtectionPolicy,
-                asyncId: pending.asyncId,
-                pendingCount: pending.pendingCount,
-                finalSeen: pending.finalSeen
+                asyncId: pending.record.asyncId,
+                pendingCount: pending.pendingCount
             )
         }
         guard state.messageId == header.messageId else {
@@ -5591,7 +5584,6 @@ actor SMBSession {
             requestIdentity: identity,
             credits: header.credits,
             kind: .final(
-                asyncId: state.asyncId,
                 pendingCount: state.pendingCount,
                 frame: frame,
                 status: header.status,
@@ -5732,7 +5724,6 @@ actor SMBSession {
             guard var pending = pendingResponses[effect.messageId],
                   pending.record.identity == identity else { return }
             if pending.record.longPoll { watchAwaitingAcceptance.removeValue(forKey: identity)?.markAccepted() }
-            pending.asyncId = asyncId
             pending.pendingCount = pendingCount
             pendingResponses[effect.messageId] = pending
             if case .transfer(let ticket) = pending.completionTarget {
@@ -5741,10 +5732,10 @@ actor SMBSession {
                     .wireStatusPending(ticket, asyncId: asyncId)
                 )
             } else {
-                updateActivePostAuthRecord(identity) { $0.wire = .statusPending(asyncId: asyncId) }
+                pending.record.wire = .statusPending(asyncId: asyncId)
             }
             diagnostics.debugLogger.line("\(pending.label) accepted interim STATUS_PENDING AsyncId=\(asyncId)")
-        case .final(let asyncId, let pendingCount, let frame, let status, let acceptedAt):
+        case .final(let pendingCount, let frame, let status, let acceptedAt):
             guard advanceCleanupAtFinalAcceptance(messageId: effect.messageId, acceptedAt: acceptedAt) else {
                 return
             }
@@ -5781,7 +5772,6 @@ actor SMBSession {
                 }
                 recordAcceptedFinal(
                     &pending,
-                    asyncId: asyncId,
                     pendingCount: pendingCount,
                     frame: frame,
                     status: status,
@@ -5821,12 +5811,12 @@ actor SMBSession {
             }
             recordAcceptedFinal(
                 &pending,
-                asyncId: asyncId,
                 pendingCount: pendingCount,
                 frame: frame,
                 status: status,
                 at: acceptedAt
             )
+            if case .transaction = pending.completionTarget { pending.record.wire = .finalAccepted }
             pendingResponses[effect.messageId] = pending
         }
     }
@@ -5939,15 +5929,12 @@ actor SMBSession {
     /// A final that arrives while the request is still being sent also stops the transfer it belongs to.
     private func recordAcceptedFinal(
         _ pending: inout SMBPendingResponse,
-        asyncId: UInt64?,
         pendingCount: Int,
         frame: SMBReceivedFrame,
         status: UInt32,
         at acceptedAt: ContinuousClock.Instant
     ) {
-        pending.asyncId = asyncId
         pending.pendingCount = pendingCount
-        pending.finalSeen = true
         pending.acceptedFinalFrame = frame
         pending.acceptedFinalStatus = status
         guard !pending.record.isFullySent else { return }
@@ -6076,7 +6063,7 @@ actor SMBSession {
             guard let activeRecord = activePostAuthRequestRecords[pending.record.identity] else { return }
             guard
                   activeRecord.isFullySent,
-                  activeRecord.wire == .finalAccepted,
+                  activeRecord.hasFinalResponse,
                   !activeRecord.unselectedControlOwned,
                   !activeRecord.originalSendOwned,
                   !activeRecord.selectedCancelOwned,
@@ -6243,13 +6230,12 @@ actor SMBSession {
                 acceptedAt = nil
             }
             let responseDeadline: ContinuousClock.Instant? = requestTimeout.flatMap { timeout in
-                guard !pending.finalSeen else { return nil }
+                guard !pending.record.hasFinalResponse else { return nil }
                 return acceptedAt.map { $0.advanced(by: timeout) }
             }
             transferFullySent(ticket, responseDeadline: responseDeadline, at: acceptedAt)
         }
-        if pending.finalSeen,
-           let frame = pending.acceptedFinalFrame,
+        if let frame = pending.acceptedFinalFrame,
            let status = pending.acceptedFinalStatus {
             if pending.usesSenderLoop {
                 completeOrdinaryDrainIfReady(
@@ -6292,7 +6278,7 @@ actor SMBSession {
         guard pendingResponses[messageId]?.cancellationRequested == true else {
             return nil
         }
-        if let asyncId = pendingResponses[messageId]?.asyncId {
+        if let asyncId = pending.record.asyncId {
             return .async(messageId: messageId, asyncId: asyncId)
         }
         return .sync(messageId: messageId)
@@ -6427,7 +6413,7 @@ actor SMBSession {
               pending.record.identity.generation == generation,
               !pending.cancellationRequested else { return nil }
         let wasSent = pending.record.isFullySent
-        let asyncId = pendingResponses[messageId]?.asyncId
+        let asyncId = pending.record.asyncId
         failPendingResponse(messageId: messageId, error: CancellationError())
         guard wasSent, isGenerationActive(generation) else { return nil }
         if let asyncId {

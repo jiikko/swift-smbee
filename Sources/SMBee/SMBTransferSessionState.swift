@@ -272,6 +272,15 @@ final class SMBSessionActiveRequestRecord {
         return false
     }
 
+    /// AsyncId observed on the first STATUS_PENDING interim (MS-SMB2 §3.2.5.1.5 requires storing it); nil until the request is
+    /// seen going async, and after its final response.
+    var asyncId: UInt64? {
+        if case .statusPending(let asyncId) = wire { return asyncId }
+        return nil
+    }
+
+    var hasFinalResponse: Bool { wire == .finalAccepted }
+
     /// The request still holds a queued item, an unselected control, the original send or a selected cancel, so its record
     /// is not reclaimed and its tree is not released yet.
     var ownsSendWork: Bool {

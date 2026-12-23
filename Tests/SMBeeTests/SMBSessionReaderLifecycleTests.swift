@@ -1493,15 +1493,7 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
     /// Someone on the path sends the client's own signed ECHO back. Its signature verifies and its body has the size of an
     /// ECHO response, so only the missing SMB2_FLAGS_SERVER_TO_REDIR tells it from the server's answer (issue 322).
     func testASignedRequestSentBackToTheClientIsNotAResponse() async throws {
-        let transport = ControlledReceiveTransport()
-        let session = SMBSession(
-            host: "server", port: 445, credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport, signingKey: testSessionSigningKey
-        )
-        let echo = Task { try await session.echo() }
-        try await awaitWithTimeout("ECHO full-send") {
-            await session.waitForRequestSentCountForTesting(atLeast: 1)
-        }
+        let (transport, session, echo, _) = try await sendSignedEcho()
         transport.enqueueInbound(transport.outbound)
         do {
             try await awaitWithTimeout("ECHO ends") { try await echo.value }
@@ -1512,19 +1504,9 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         await session.closeTransportAndWait(cause: "test_reflected_request")
     }
 
-    /// The answer to no request is discarded (MS-SMB2 3.2.5.1.2) before its flags are looked at.
+    /// The answer to no request is discarded (MS-SMB2 3.2.5.1.2) before SMB2_FLAGS_SERVER_TO_REDIR is looked at.
     func testASignedMessageForNoRequestIsIgnoredWithoutTheResponseFlag() async throws {
-        let transport = ControlledReceiveTransport()
-        let session = SMBSession(
-            host: "server", port: 445, credential: SMBCredential(username: "user", password: "pass"),
-            transport: transport, signingKey: testSessionSigningKey
-        )
-        let echo = Task { try await session.echo() }
-        try await awaitWithTimeout("ECHO full-send") {
-            await session.waitForRequestSentCountForTesting(atLeast: 1)
-        }
-        let request = try XCTUnwrap(try unframed(transport.outbound).first)
-        let messageId = try SMB2Header.decode(request).messageId
+        let (transport, session, echo, messageId) = try await sendSignedEcho()
         let unknown = try signedTestPacket(
             smb2EchoResponse(messageId: messageId + 100), algorithm: .aesCMAC, key: testSessionSigningKey, sender: .client
         )
@@ -1532,6 +1514,65 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         transport.enqueueInbound(try framed([unknown, serverSignedTestMessage(smb2EchoResponse(messageId: messageId))]))
         try await awaitWithTimeout("ECHO succeeds") { try await echo.value }
         await session.closeTransportAndWait(cause: "test_unknown_message_id")
+    }
+
+    /// Not the order of the specification, which discards the answer to no request (MS-SMB2 3.2.5.1.2) before its signature is
+    /// checked (3.2.5.1.3). The reason is in docs/smb-protocol.md, 「署名した要求への応答」.
+    func testAResponseForNoRequestWithAWrongSignatureEndsTheConnection() async throws {
+        let (transport, session, echo, messageId) = try await sendSignedEcho()
+        var unknown = try serverSignedTestMessage(smb2EchoResponse(messageId: messageId + 100))
+        unknown[48] ^= 1
+        transport.enqueueInbound(try framed([unknown, serverSignedTestMessage(smb2EchoResponse(messageId: messageId))]))
+        do {
+            try await awaitWithTimeout("ECHO ends") { try await echo.value }
+            XCTFail("the connection went on after a message whose signature does not verify")
+        } catch SMBCodecError.invalidValue(let message) {
+            XCTAssertTrue(message.contains("signature verification failed"), message)
+        }
+        let closed = await session.isTransportClosedForTesting()
+        XCTAssertTrue(closed)
+        await session.closeTransportAndWait(cause: "test_unknown_message_id_wrong_signature")
+    }
+
+    func testASecondAnswerIsDiscardedBeforeItsSignatureIsChecked() async throws {
+        let (transport, session, echo, messageId) = try await sendSignedEcho(initialCredits: 2)
+        transport.blockNextSend()
+        let answeredWhileSending = Task { try await session.echo() }
+        let clock = ManualSMBSleeper()
+        try await awaitWithTimeout("second ECHO send blocks") {
+            try await transport.waitForBlockedSendCount(
+                atLeast: 1, timeout: .seconds(1), sleeper: { try await clock.sleep(for: $0) }
+            )
+        }
+        let request = Array(try XCTUnwrap(transport.firstBlockedSendBytes).dropFirst(4))
+        let answer = try serverSignedTestMessage(smb2EchoResponse(messageId: SMB2Header.decode(request).messageId))
+        var secondAnswer = answer
+        secondAnswer[48] ^= 1
+        transport.enqueueInbound(try framed([
+            answer, secondAnswer, serverSignedTestMessage(smb2EchoResponse(messageId: messageId))
+        ]))
+        try await awaitWithTimeout("first ECHO succeeds") { try await echo.value }
+
+        transport.releaseBlockedSend()
+        try await awaitWithTimeout("second ECHO succeeds") { try await answeredWhileSending.value }
+        XCTAssertEqual(transport.closeCount, 0)
+        await session.closeTransportAndWait(cause: "test_second_answer_wrong_signature")
+    }
+
+    private func sendSignedEcho(initialCredits: UInt32 = 1) async throws -> (
+        transport: ControlledReceiveTransport, session: SMBSession, echo: Task<Void, any Error>, messageId: UInt64
+    ) {
+        let transport = ControlledReceiveTransport()
+        let session = SMBSession(
+            host: "server", port: 445, credential: SMBCredential(username: "user", password: "pass"),
+            transport: transport, signingKey: testSessionSigningKey, initialCredits: initialCredits
+        )
+        let echo = Task { try await session.echo() }
+        try await awaitWithTimeout("ECHO full-send") {
+            await session.waitForRequestSentCountForTesting(atLeast: 1)
+        }
+        let request = try XCTUnwrap(try unframed(transport.outbound).first)
+        return (transport, session, echo, try SMB2Header.decode(request).messageId)
     }
 
     func testOrdinaryCancellationTombstonesCloseOnTheSixtyFifth() async throws {

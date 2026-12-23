@@ -151,11 +151,37 @@ SESSION_SETUP の `IS_GUEST` bit を消す攻撃は個別には検知しない�
 
 署名の鍵があり暗号化の鍵が無い session では、認証の後の要求を全部署名する。その応答は、サーバーが NEGOTIATE で
 SIGNING_REQUIRED を宣言したかに関わらず、署名（または AEAD 検証済みの transform）を必須にする。サーバーは署名した要求への
-応答に署名する（MS-SMB2 §3.3.4.1.1 の定めと読んでいる。条文は未照合で、Samba 4.19.5 では E2E で確かめた）ので、署名の無い応答は中間者が差し替えたものとして扱い、接続を失敗させる（issue 165）。
-例外は STATUS_PENDING の中間応答で、最終応答には署名を求める。要求に対応しない frame（MessageId 0xFFFF…FF の oplock /
-lease break 通知、終わった要求や知らない MessageId への応答）は署名を確かめる前に捨てる。署名の無いエラー応答
+応答に署名する（MS-SMB2 §3.3.4.1.1 の SHOULD。中間応答は除く。Samba 4.19.5 では E2E で確かめた）ので、署名の無い応答は中間者が差し替えたものとして扱い、接続を失敗させる（issue 165）。
+例外は STATUS_PENDING の中間応答で、最終応答には署名を求める。署名の無いエラー応答
 （STATUS_USER_SESSION_DELETED など）にも例外を設けないので、その応答は接続を閉じる。サーバーが鍵を持つ session で署名の無い
 エラー応答を返すのを観測したら見直す（issue 165）。
+§3.3.4.1.1 の注 233 が挙げる、応答に署名しない Windows は、dialect が 2.0.2 / 2.1 のときと、client が SMB2_GLOBAL_CAP_ENCRYPTION を出さないときに限る。
+認証する接続では、SMBee は 3.x だけを申し出て、この capability を必ず出す。
+
+要求に対応しない frame は捨てる。署名を確かめるかは種類で違う。
+
+- 確かめずに捨てる: MessageId 0xFFFF…FF の通知、oplock / lease break（MessageId に関わらず）、最終応答を受けて後始末だけが残る要求への frame
+  （同じ compound の中の 2 つ目の最終応答では、接続を閉じる）
+- 確かめてから捨てる: 知らない MessageId への応答（後始末まで終わった要求と、まだ送っていない要求への応答を含む）。署名の鍵がある
+  session で、署名フラグの付いた平文の frame の署名が合わなければ、接続を閉じる。STATUS_PENDING の中間応答は確かめない
+
+次の frame は、対応する要求が無くても捨てずに接続を閉じる。
+
+- 読めないもの（長さ・header・NextCommand の不正と、復号の失敗）
+- 中の SessionId が transform の header と違うもの（通知も含む）
+- 知らない MessageId への STATUS_PENDING で、ASYNC フラグの無いもの
+
+知らない MessageId への応答の順は仕様と違う。仕様は先に要求を探し、見つからなければ捨てる（§3.2.5.1.2）。署名を確かめるのはその後
+（§3.2.5.1.3）。仕様の順に変えると、MessageId を書き換えられた応答も捨てることになり、本物の要求は期限まで待つ。
+今の順でも、次のように書き換えられた応答では接続を閉じない。本物の要求は、同じように期限まで待つ。
+
+- 知らない MessageId にして、署名フラグも消したもの
+- MessageId を 0xFFFF…FF にしたものと、command を OPLOCK_BREAK にしたもの（通知とみなして捨てる）
+- status を STATUS_PENDING にして ASYNC フラグを立て、AsyncId が 0 でないもの（中間応答として受け入れる）
+
+期限は、ソケットの `timeout`・`requestTimeout`・`SMBOperationDeadline` のうち、呼び出し元が渡したもの。どれも無い要求は待ち続ける。
+CHANGE_NOTIFY と、空くまで待つ LOCK には `requestTimeout` が当たらない。CLOSE・TREE_DISCONNECT・LOGOFF は、`requestTimeout` が
+`nil` でも、`cleanupTimeout` で呼び出し元へ戻る。
 
 ### NTLMv2（MS-NLMP）ⓥ
 

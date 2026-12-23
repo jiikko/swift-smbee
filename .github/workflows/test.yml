@@ -20,7 +20,7 @@ concurrency:
 jobs:
   analyzer-rules:
     # bin/ci/analyzer-rules の組と lint-analyze の --shard・--changed-since の自己テスト。build が要らないので ubuntu で回し、
-    # analyze の job とは並べて走らせる (待たせると macOS の job の開始が遅れる。issue 278)。
+    # analyze する job (swiftlint-analyze・build-test) とは並べて走らせる (待たせると macOS の job の開始が遅れる。issue 278)。
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -29,22 +29,30 @@ jobs:
         run: bin/ci/test-lint-analyze-shards
 
   swiftlint-analyze:
-    # 中身は swiftlint-analyze.yml (毎日の全部のファイルの run と同じ job)。unused_import を、pull request では base から、
-    # master への push では最後に成功した Test の commit から変わったファイルだけに当てる (比べる commit は呼ばれた側が決める)。
-    # workflow_dispatch は全部のファイル。全部のファイルで約 21 分、変わったファイルだけなら約 10 分の見込み (issue 278)。
-    name: SwiftLint analyzer rules
-    permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/swiftlint-analyze.yml
-    with:
-      changed-since: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+    # ファイルをまたいで判定する規則 (今は unused_declaration だけ) を Linux で全部のファイルに当てる。macOS の runner は割り当てを待つ時間が長い。unused_import は Linux では
+    # 回せず build-test が回し、macOS 専用のブランチの中は毎日の swiftlint-analyze.yml が見る (issue 328。理由は bin/ci/lint-analyze の冒頭)。
+    name: SwiftLint unused_declaration (Linux)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read Swift version
+        id: swift-version
+        run: echo "image=swift:$(tr -d '[:space:]' < .swift-version)" >> "$GITHUB_OUTPUT"
+      - name: Swift version
+        run: bin/ci/docker-pull-retry "${{ steps.swift-version.outputs.image }}" && docker run --rm "${{ steps.swift-version.outputs.image }}" swift --version
+      - name: Analyze against a clean verbose build
+        run: docker run --rm -v "$PWD:/workspace" -w /workspace "${{ steps.swift-version.outputs.image }}" bin/ci/swiftpm-resolve-then bin/ci/lint-analyze --cross-file-only
 
   build-test:
     # public repo なので macOS runner は無料 (.claude/rules gha-runner)。
     # Network.framework / CryptoKit-backed swift-crypto に依存するため macOS で回す。
     # macOS runner は内蔵Swiftを使うため、.swift-version は厳密pinではなく最低要求versionとして検証する。
     runs-on: macos-26
+    permissions:
+      contents: read
+      # unused_import を比べる commit を Test の run の一覧から引く。
+      actions: read
     steps:
       - uses: actions/checkout@v7
       - name: Select an Xcode whose Swift satisfies .swift-version
@@ -53,8 +61,16 @@ jobs:
         id: resolve
         run: bin/ci/swiftpm-resolve-then
       # swift build は SwiftLintBuildToolPlugin も実行する (lint は brew でなく plugin)。
+      # -v の stdout は、下の unused_import の step が使う compiler log になる。約 10 MB あるので、job の log には診断の行だけを出す。
       - name: Build
-        run: swift build
+        id: build
+        run: |
+          rc=0
+          swift build -v --build-tests > "$RUNNER_TEMP/compile.log" || rc=$?
+          grep -E '(^|[ :])(error|warning): ' "$RUNNER_TEMP/compile.log" | sort -u || true
+          if [ "$rc" -eq 0 ]; then lines=5; else lines=200; fi
+          tail -n "$lines" "$RUNNER_TEMP/compile.log" | cut -c1-400
+          exit "$rc"
       - name: Test
         timeout-minutes: 10
         # The hang guards (480s bound, sample, per-case limit) and why they exist are in the script.
@@ -113,6 +129,40 @@ jobs:
         # Self-test of .swiftlint.yml (issue 239): test/swiftlint-custom-rules marks the lines each custom rule must
         # and must not report. Kept out of make lint, the check run before a push.
         run: make test-lint-rules
+
+      - name: Find and fetch the commit to compare with
+        # pull request は base の commit と比べる。master への push は、Test の workflow が最後に成功した
+        # master の push の commit と比べる (1 つ前の先端と比べると、赤で終わった・取り消された run の commit のファイルを、
+        # 次の push が見ないまま緑にする。issue 278 の反証レビュー)。成功した run から先は、変わったファイルを全部見て緑だった。
+        # checkout は先端の 1 commit だけを取る。比べる commit を決められない・取れないときと workflow_dispatch は、全部のファイルで回す。
+        id: base
+        if: >-
+          ${{ !cancelled() && steps.build.outcome == 'success' &&
+          (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/master')) }}
+        env:
+          CHANGED_SINCE: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base="$CHANGED_SINCE"
+          if [ -z "$base" ]; then
+            base=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow test.yml --branch master --event push --status success \
+              --limit 1 --json headSha --jq '.[0].headSha // ""') || base=""
+          fi
+          if [ -z "$base" ]; then
+            echo "::warning::no commit to compare with; analyzing every file"
+          elif git fetch --no-tags --depth=1 origin "$base"; then
+            echo "commit=$base" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::could not fetch $base; analyzing every file"
+          fi
+      - name: Analyze unused_import in the changed files
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        # analyzer rules は上の `make lint` では評価されない (issue 83)。Build の step の compiler log を使い、build し直さない。この規則だけの
+        # ために macOS の runner をもう 1 台待たない (issue 328)。検査の道具や設定が変わった push は全部のファイルに当てる。
+        timeout-minutes: 40
+        env:
+          CHANGED_SINCE: ${{ steps.base.outputs.commit }}
+        run: bin/ci/lint-analyze --per-file-only --compile-log "$RUNNER_TEMP/compile.log" ${CHANGED_SINCE:+--changed-since "$CHANGED_SINCE"}
 
   macos15-build-test:
     # Package.swift declares macOS 15 as the minimum. Code built with the .swift-version Swift line runs on

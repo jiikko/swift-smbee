@@ -5,7 +5,11 @@
 # コンパイラログを渡す `swiftlint analyze` でしか走らない (issues/083)。
 # .swiftlint.yml の analyzer_rules がここ以外から評価される経路は無い。
 #
-# 入口: `make lint-analyze` と CI の job (swiftlint-analyze.yml。push と pull request は --changed-since を付ける) が呼ぶ。クリーン build を 1 回だけ行い、
+# 入口: `make lint-analyze` と CI が呼ぶ。CI の push と pull request は、規則ごとに別の job で回す (issue 328): unused_declaration は
+# Linux の job (test.yml の swiftlint-analyze。--cross-file-only)、unused_import は macOS の build-test の中 (--changed-since --per-file-only --compile-log)。
+# unused_import を Linux で回さないのは、Swift 6.2.4 の Linux の sourcekitd がいくつかのテストのファイルで毎回落ち (Segmentation
+# fault)、macOS では出ない違反も出すため。両方の規則を全部のファイルに macOS で当てる run は毎日 1 回 (swiftlint-analyze.yml)。
+# クリーン build を 1 回だけ行い、
 # `bin/ci/analyzer-rules --units` の規則と組を、CPU の数 (SMBEE_LINT_ANALYZE_JOBS で替えられる) の枠で順に回す (issue 278)。
 # `--only-rule <規則> [--shard K/N]` を渡すと、その 1 本だけを回す。`--shard` 以外の引数はそのまま analyze へ渡る。
 # `--shard K/N` は analyze するファイルを大きさの順に N 組へ配った K 組目に絞る。N は analyzer-rules --shards の値と
@@ -14,6 +18,10 @@
 # `--list-units` は引数なしの run が枠で回す組と、組ごとのファイルを「規則 K/N パス」で 1 行に 1 つ出して終える (自己テスト用)。
 # `--changed-since <commit>` は、1 ファイルの中だけで判定する規則 (unused_import) を <commit> から作業ツリーまでに変わった
 # Swift のファイルだけに当てる (ほかの規則は全部のファイル)。CI の push と pull request はこれで回す (issue 278)。
+# `--per-file-only` は 1 ファイルの中だけで判定する規則の組だけを、`--cross-file-only` は残りの規則の組だけを回す
+# (CI の 2 つの job が 1 つずつ使う。足した規則は必ずどちらかに入る)。
+# `--compile-log <file>` は build をせず、同じ checkout のクリーンな `swift build -v --build-tests` の stdout を使う
+# (scratch path は始めに消すので、その中の log は渡せない)。
 #
 # 使い捨ての scratch path でクリーン build するのは、増分 build の verbose ログには
 # 再コンパイルされた module の swiftc 引数しか出ないため。引数の無いファイルは analyze が
@@ -24,7 +32,7 @@
 # SourceKit が非活性の `#if os(Linux)` / `#if canImport(CryptoExtras)` ブランチも読みにいくため
 # (実測 2026-08-27、macOS 上で 50 行)。判定には影響しない (exit code と末尾の
 # `Done analyzing! Found N violations` 行で読む)。裏返しに、Linux 専用ブランチからしか参照されない
-# 宣言は macOS では「未使用」と誤検出されうる。そのときは理由付きの
+# 宣言は macOS では「未使用」と誤検出されうる (Linux で回す unused_declaration では、macOS 専用ブランチについて逆が起きうる)。そのときは理由付きの
 # `// swiftlint:disable:next unused_declaration` で逃がす (今は該当 0 件)。
 set -euo pipefail
 unset CDPATH
@@ -39,6 +47,9 @@ changed_since=""
 changed_given=0
 list_only=0
 list_units=0
+rule_scope=""
+compile_log=""
+compile_log_given=0
 only_rules=()
 analyze_args=()
 for argument in "$@"; do
@@ -52,9 +63,16 @@ for argument in "$@"; do
       ;;
     --shard) shard="$argument"; shard_given=1; previous=""; continue ;;
     --changed-since) changed_since="$argument"; changed_given=1; previous=""; continue ;;
+    --compile-log) compile_log="$argument"; compile_log_given=1; previous=""; continue ;;
   esac
   case "$argument" in
-    --shard|--changed-since) previous="$argument"; continue ;;
+    --shard|--changed-since|--compile-log) previous="$argument"; continue ;;
+    --per-file-only|--cross-file-only)
+      if [ -n "$rule_scope" ]; then
+        echo "lint-analyze: --per-file-only and --cross-file-only can be given once, not together" >&2
+        exit 2
+      fi
+      rule_scope="$argument"; previous=""; continue ;;
     --list-files) list_only=1; previous=""; continue ;;
     --list-units) list_only=1; list_units=1; previous=""; continue ;;
   esac
@@ -67,6 +85,15 @@ if [ "$previous" = "--shard" ]; then
 fi
 if [ "$previous" = "--changed-since" ] || { [ "$changed_given" -eq 1 ] && [ -z "$changed_since" ]; }; then
   echo "lint-analyze: --changed-since needs a commit" >&2
+  exit 2
+fi
+
+if [ "$previous" = "--compile-log" ] || { [ "$compile_log_given" -eq 1 ] && [ ! -s "$compile_log" ]; }; then
+  echo "lint-analyze: --compile-log needs a non-empty file (got ${compile_log:-nothing})" >&2
+  exit 2
+fi
+if [ -n "$rule_scope" ] && [ "${#only_rules[@]}" -gt 0 ]; then
+  echo "lint-analyze: $rule_scope works on the units of a run without --only-rule" >&2
   exit 2
 fi
 
@@ -203,6 +230,11 @@ else
   fi
   while read -r rule unit_shard; do
     check_shard "$unit_shard" 1 "$rule"
+    if [ -n "$rule_scope" ]; then
+      scope_of_rule="--cross-file-only"
+      if printf '%s\n' "$per_file_rules" | grep -xF -- "$rule" > /dev/null; then scope_of_rule="--per-file-only"; fi
+      if [ "$scope_of_rule" != "$rule_scope" ]; then continue; fi
+    fi
     unit_rules+=("$rule")
     unit_shards+=("$unit_shard")
   done < <(bin/ci/analyzer-rules --units)
@@ -213,7 +245,7 @@ else
 fi
 
 # 枠の数 (下の analyze)。build の前に値を確かめる。
-ncpu=$(sysctl -n hw.ncpu 2>/dev/null || echo 1)
+ncpu=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)
 jobs="${SMBEE_LINT_ANALYZE_JOBS:-$ncpu}"
 case "$jobs" in
   ""|*[!0123456789]*) echo "lint-analyze: SMBEE_LINT_ANALYZE_JOBS must be a positive integer (got $jobs)" >&2; exit 2 ;;
@@ -225,6 +257,14 @@ fi
 # 先頭の 0 を落とす (`08` を for (( )) が 8 進として読み、build の後に落ちる)。
 jobs=$((10#$jobs))
 scratch="${SMBEE_LINT_ANALYZE_SCRATCH:-./tmp/lint-analyze}"
+if [ "$compile_log_given" -eq 1 ]; then
+  case "$(cd "$(dirname "$compile_log")" && pwd -P)/" in
+    "$(mkdir -p "$scratch" && cd "$scratch" && pwd -P)/"*)
+      echo "lint-analyze: --compile-log $compile_log is inside $scratch, which this run deletes first" >&2
+      exit 2
+      ;;
+  esac
+fi
 if [ "$list_only" -eq 0 ]; then
   rm -rf "$scratch"
   mkdir -p "$scratch"
@@ -292,6 +332,12 @@ fi
 # swiftlint は SwiftLintPlugins の binary を直接起こす。`swift package plugin` 経由だと、起こすたびに package の .build の
 # lock を持つので、同時に起こしても 1 本ずつしか進まない (2026-12-17 に手元で測った: 30 ファイルを 3 本に分けて、
 # plugin 経由は 136 秒 → 117 秒、直接は 111 秒 → 68 秒。issue 278)。binary は Package.resolved のバージョンと照合してから使う。
+case "$(uname -s)/$(uname -m)" in
+  Darwin/*) swiftlint_platform="macos" ;;
+  Linux/aarch64|Linux/arm64) swiftlint_platform="linux/arm64" ;;
+  Linux/x86_64) swiftlint_platform="linux/amd64" ;;
+  *) echo "lint-analyze: no SwiftLint binary for $(uname -s)/$(uname -m)" >&2; exit 1 ;;
+esac
 swiftlint=""
 while IFS= read -r candidate; do
   if [ -n "$swiftlint" ]; then
@@ -299,7 +345,7 @@ while IFS= read -r candidate; do
     exit 1
   fi
   swiftlint="$PWD/$candidate"
-done < <(find .build/artifacts -type f -path '*/SwiftLintBinary.artifactbundle/macos/swiftlint' 2>/dev/null)
+done < <(find .build/artifacts -type f -path "*/SwiftLintBinary.artifactbundle/$swiftlint_platform/swiftlint" 2>/dev/null)
 pinned=$(awk '
   /"identity" *:/ { inside = ($0 ~ /"identity" *: *"swiftlintplugins"/) }
   inside && /"version" *:/ { gsub(/[",]/, ""); print $NF; exit }
@@ -314,9 +360,14 @@ if [ -z "$pinned" ] || [ "$actual" != "$pinned" ]; then
   exit 1
 fi
 
-log="$scratch/compile.log"
-echo "lint-analyze: clean verbose build -> $log"
-swift build -v --build-tests --scratch-path "$scratch/build" > "$log" 2> "$scratch/compile.err"
+if [ "$compile_log_given" -eq 1 ]; then
+  log="$compile_log"
+  echo "lint-analyze: compiler log of an earlier build: $log"
+else
+  log="$scratch/compile.log"
+  echo "lint-analyze: clean verbose build -> $log"
+  swift build -v --build-tests --scratch-path "$scratch/build" > "$log" 2> "$scratch/compile.err"
+fi
 
 for module in SMBee smbcli SMBeeTests; do
   if ! grep -q -- "-module-name $module " "$log"; then
@@ -337,7 +388,11 @@ echo "lint-analyze: removed -v from $(grep -cE -- ' -v( |$)' "$log" || true) com
 # 同時に起こしすぎると 1 本ずつが遅くなり (3 CPU の runner に 3 本で約 1.7 倍)、組が大きいと最後の組を待つ間に枠が空く。
 # 枠は組を一覧の順に取る (一覧の先頭の unused_declaration が一番長い)。出力は組ごとのファイルに取り、全部が終わってから順に出す。
 if [ "$jobs" -gt "${#unit_rules[@]}" ]; then jobs="${#unit_rules[@]}"; fi
-echo "lint-analyze: $ncpu CPU(s), $(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1048576 )) MiB of memory, ${#unit_rules[@]} unit(s) in $jobs slot(s)"
+echo "lint-analyze: $ncpu CPU(s), ${#unit_rules[@]} unit(s) in $jobs slot(s)"
+
+# 最大の常駐メモリを取る (枠の数を決める材料。issue 278)。time は swiftlint の rc をそのまま返す。Linux の swift の image には無い。
+measured=()
+if [ "$(uname -s)" = Darwin ]; then measured=(/usr/bin/time -l); fi
 
 run_unit() {
   local i="$1" label="$2" started rc file
@@ -346,8 +401,7 @@ run_unit() {
   while IFS= read -r file; do files+=("$file"); done < "$scratch/files-$i.txt"
   started=$SECONDS
   rc=0
-  # 最大の常駐メモリを取る (枠の数を決める材料。issue 278)。time は swiftlint の rc をそのまま返す。
-  /usr/bin/time -l "$swiftlint" analyze --strict --compiler-log-path "$analyze_log" ${rule_args[@]+"${rule_args[@]}"} \
+  ${measured[@]+"${measured[@]}"} "$swiftlint" analyze --strict --compiler-log-path "$analyze_log" ${rule_args[@]+"${rule_args[@]}"} \
     ${analyze_args[@]+"${analyze_args[@]}"} "${files[@]}" > "$scratch/unit-$i.out" 2>&1 || rc=$?
   echo "$rc $((SECONDS - started))" > "$scratch/unit-$i.rc"
   # 終わった組をその場で出す (時間切れで job ごと切られても、どこまで進んだかが log に残る)。

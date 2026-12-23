@@ -157,11 +157,15 @@ E2E ハーネスの流れ（XCTest から driver 経由 ⓥ）:
 - schedule で起動する `samba-compat.yml` と `wire-stress-e2e.yml` は、自分の workflow の file を変えた master への push でも走る
   (issue 236)。`samba-compat.yml` は、段の中身の `bin/e2e/client-steps.sh` と `test/e2e/required-tests/compat/` を変えた push でも走る。
   `bin/ci/verify-agent-push` はこの run を待たないので、これらを変えたら `gh run list --workflow <file> --event push` で結果を見る。
-- SwiftLint は、`test.yml` の job `build-test` の step「Verify SwiftLint has no warnings…」が `make lint` で warning まで落とし、job
-  `swiftlint-analyze`（SwiftLint analyzer rules）が `bin/ci/lint-analyze` で analyzer の規則を回す（クリーン build 1 回の後、規則と
-  ファイルの組を `SMBEE_LINT_ANALYZE_JOBS` の枠で順に回す。issue 278。組の分け方の自己テストは `bin/ci/test-lint-analyze-shards`）。
-  job の中身は `swiftlint-analyze.yml` にあり、`--changed-since` で unused_import を変わったファイルだけに当てる（pull request は base から、
-  master への push は Test が最後に成功した push の commit から。unused_declaration は全部のファイル）。ほかのファイルの変更で使われなくなった import は、同じ workflow の毎日の schedule の run が全部のファイルで拾う。
+- SwiftLint は、`test.yml` の job `build-test` の step「Verify SwiftLint has no warnings…」が `make lint` で warning まで落とす。
+  analyzer の規則は `bin/ci/lint-analyze` が回す（クリーン build 1 回の後、規則とファイルの組を `SMBEE_LINT_ANALYZE_JOBS` の枠で順に回す。
+  issue 278。組の分け方の自己テストは `bin/ci/test-lint-analyze-shards`）。push と pull request では規則ごとに job が違う（issue 328）。
+  - unused_declaration: `test.yml` の job `swiftlint-analyze`（Linux の container）が全部のファイルに当てる。
+  - unused_import: 同じ `build-test` の最後の step が、変わったファイルだけに当てる（pull request は base から、master への push は Test が最後に
+    成功した push の commit から）。Linux では回さない。Swift 6.2.4 の Linux の sourcekitd がいくつかのテストのファイルで毎回落ちるため。
+  - 毎日の schedule の `swiftlint-analyze.yml`（macOS）が、両方を全部のファイルに当てる。ほかのファイルの変更で使われなくなった import と、
+    `#if canImport(Network)` のような macOS 専用のブランチの中の未使用の宣言、`#if os(Linux)` の中からしか使わない宣言（macOS では未使用に見える）は、ここで初めて見つかる。
+    共有の宣言を macOS 専用のコードだけが使う形は、逆に Linux の job が未使用と報告する。
   `bin/ci/verify-agent-push` は schedule の run を待たないので、落ちたら `gh run list --workflow swiftlint-analyze.yml --event schedule` で見る。
 - CI の docker image は最初の `docker run` の前に `bin/ci/docker-pull-retry` で取得する（registry の一時的な
   通信失敗を再試行する。既に在る image は取得しない）。新しく image を使う job / script を足したら同じ形で取得する。

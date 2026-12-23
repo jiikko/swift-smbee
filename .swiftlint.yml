@@ -27,7 +27,7 @@ opt_in_rules:
 
 # analyzer rules は build tool plugin の `swiftlint lint` では評価されず、コンパイラログを渡す
 # `swiftlint analyze` でしか走らない。入口は bin/ci/lint-analyze (= make lint-analyze、CI の
-# swiftlint-analyze job) だけ。issues/083 で導入 (呼び出し元を失った関数が 6 週間残った再発防止)。
+# job swiftlint-analyze と build-test) だけ。issues/083 で導入 (呼び出し元を失った関数が 6 週間残った再発防止)。
 analyzer_rules:
   - unused_declaration
   - unused_import

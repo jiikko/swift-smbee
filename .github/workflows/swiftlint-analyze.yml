@@ -1,28 +1,20 @@
 name: SwiftLint analyzer rules
 
-# test.yml の job swiftlint-analyze が push と pull request ごとに呼び、変わったファイルだけに unused_import を当てる
-# (下の step「Find and fetch the commit to compare with」)。ほかのファイルの変更で使われなくなった import はそれでは見ないので、
-# 毎日 1 回、全部のファイルで回す (issue 278)。bin/ci/verify-agent-push はこの schedule の run を待たない。
+# analyzer rules を macOS で全部のファイルに当てる。push と pull request の Test は、unused_declaration を Linux で、unused_import を
+# 変わったファイルだけに当てる (test.yml の swiftlint-analyze と build-test。issue 328)。そこで見ないもの (macOS 専用のブランチの中の
+# 未使用の宣言・ほかのファイルの変更で使われなくなった import) をここで見る。bin/ci/verify-agent-push はこの run を待たない。
 on:
-  workflow_call:
-    inputs:
-      changed-since:
-        description: unused_import をこの commit から変わったファイルだけに当てる。空なら全部のファイル
-        type: string
-        default: ""
   schedule:
     - cron: "23 19 * * *"
   workflow_dispatch:
-    inputs:
-      changed-since:
-        description: unused_import をこの commit から変わったファイルだけに当てる。空なら全部のファイル
-        type: string
-        default: ""
+  # schedule だけだと、この file を変えた commit が次の schedule まで一度も走らない (issue 236 と同じ形)。
+  push:
+    branches: [master]
+    paths:
+      - ".github/workflows/swiftlint-analyze.yml"
 
 permissions:
   contents: read
-  # 比べる commit を Test の run の一覧から引く。
-  actions: read
 
 jobs:
   swiftlint-analyze:
@@ -33,34 +25,11 @@ jobs:
     # クリーン build を 1 回だけ行い、規則と組 (bin/ci/analyzer-rules --units) を CPU の数の枠で順に回す。swiftlint
     # analyze は 1 コアしか使わないので、組を job に分けると build と runner の割り当てを組の数だけ繰り返す (分けていた
     # 2026-12 の run で、1 run の macOS の runner の時間約 55 分のうち約 36 分がこの 3 job だった。issue 278)。
-    # unused_declaration は全部のファイルからの参照を見るので組に分けず、changed-since でも全部のファイルに当てる (issue 235)。
+    # unused_declaration は全部のファイルからの参照を見るので組に分けない (issue 235)。
     steps:
       - name: Note the start time
         run: echo "ANALYZE_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
-      - name: Find and fetch the commit to compare with
-        # pull request と workflow_dispatch は渡された commit と比べる。master への push は、Test の workflow が最後に成功した
-        # master の push の commit と比べる (1 つ前の先端と比べると、赤で終わった・取り消された run の commit のファイルを、
-        # 次の push が見ないまま緑にする。issue 278 の反証レビュー)。成功した run から先は、変わったファイルを全部見て緑だった。
-        # checkout は先端の 1 commit だけを取る。比べる commit を決められない・取れないときは、全部のファイルで回す。
-        id: base
-        if: inputs.changed-since != '' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
-        env:
-          CHANGED_SINCE: ${{ inputs.changed-since }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          base="$CHANGED_SINCE"
-          if [ -z "$base" ]; then
-            base=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow test.yml --branch master --event push --status success \
-              --limit 1 --json headSha --jq '.[0].headSha // ""') || base=""
-          fi
-          if [ -z "$base" ]; then
-            echo "::warning::no commit to compare with; analyzing every file"
-          elif git fetch --no-tags --depth=1 origin "$base"; then
-            echo "commit=$base" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::could not fetch $base; analyzing every file"
-          fi
       - name: Resolve packages (retry transient download failures)
         run: bin/ci/swiftpm-resolve-then
       - name: Analyze against a clean verbose build
@@ -70,9 +39,7 @@ jobs:
         # (組の出力は、全部の組が終わってから log に出る。issue 278)。
         # 全部のファイルを 3 枠で回した run で 17〜22.5 分 (issue 278)。止まったときの上限なので、その倍近くを取る。
         timeout-minutes: 40
-        env:
-          CHANGED_SINCE: ${{ steps.base.outputs.commit }}
-        run: bin/ci/lint-analyze ${CHANGED_SINCE:+--changed-since "$CHANGED_SINCE"}
+        run: bin/ci/lint-analyze
       - name: Upload each analyze run's output
         # 診断のための写しなので、upload の失敗では job を落とさない。
         if: always()
@@ -89,11 +56,6 @@ jobs:
         # 所要の伸びを毎 run で見えるようにする (issue 235)。閾値の warning は、分布を見てから決める。
         # 測るのは最初の step から (runner の割り当てと checkout の前は入らない)。組ごとの所要は analyze の step のログにある。
         if: always()
-        env:
-          CHANGED_SINCE: ${{ steps.base.outputs.commit }}
         run: |
           seconds=$(( $(date +%s) - ANALYZE_STARTED ))
-          # 比べた commit があっても、共通の入力が変わったときは全部のファイルを回している (analyze の step の log の行で分かる)。
-          scope="every file"
-          if [ -n "$CHANGED_SINCE" ]; then scope="compared with $CHANGED_SINCE; the analyze log says which files went to unused_import"; fi
-          echo "swiftlint-analyze: $((seconds / 60))m $((seconds % 60))s (from the first step, $scope)" >> "$GITHUB_STEP_SUMMARY"
+          echo "swiftlint-analyze: $((seconds / 60))m $((seconds % 60))s (from the first step)" >> "$GITHUB_STEP_SUMMARY"

@@ -76,7 +76,25 @@ for bad in 0 00 abc 1000 "３"; do
   check "SMBEE_LINT_ANALYZE_JOBS=$bad is refused before the build" "$rc" "2"
 done
 
+per_file_units=$(bin/ci/lint-analyze --per-file-only --list-units)
+check "--per-file-only lists every unit of the per-file rules and no other" \
+  "$(printf '%s\n' "$per_file_units" | awk '{ print $1 " " $2 }' | uniq | tr '\n' ';')" \
+  "$(bin/ci/analyzer-rules --units | awk '$1 == "unused_import"' | tr '\n' ';')"
+
 # 断る形。
+rejects "--per-file-only with --only-rule" --per-file-only --only-rule unused_import
+rejects "both rule scopes" --per-file-only --cross-file-only
+rejects "a compiler log that does not exist" --compile-log no-such-file
+rc=0
+bin/ci/lint-analyze --list-units --compile-log > /dev/null 2>&1 || rc=$?
+check "--compile-log without a value is refused" "$rc" "2"
+inside=$(mktemp -d)
+echo x > "$inside/compile.log"
+rc=0
+SMBEE_LINT_ANALYZE_SCRATCH="$inside" bin/ci/lint-analyze --compile-log "$inside/compile.log" > /dev/null 2>&1 || rc=$?
+check "a compiler log inside the scratch path is refused" "$rc" "2"
+check "the refused compiler log is still there" "$(cat "$inside/compile.log")" "x"
+rm -rf "$inside"
 rejects "splitting unused_declaration" --only-rule unused_declaration --shard 1/2
 rejects "a shard count other than shards_of" --only-rule unused_import --shard 1/3
 rejects "unused_import in one shard" --only-rule unused_import --shard 1/1
@@ -95,6 +113,14 @@ awk '{ print } /^  - unused_import$/ { print "  - capture_variable" }' .swiftlin
 check "a new analyzer rule joins the units unsplit" \
   "$(SMBEE_SWIFTLINT_CONFIG="$config" bin/ci/analyzer-rules --units | grep '^capture_variable ' || true)" \
   "capture_variable 1/1"
+# CI の 2 つの job は規則の範囲で分ける。設定に足した規則も、2 つを合わせた中に 1 回だけ入る (issue 328)。
+check "the two rule scopes of CI together hold every unit once" \
+  "$({ SMBEE_SWIFTLINT_CONFIG="$config" bin/ci/lint-analyze --per-file-only --list-units
+       SMBEE_SWIFTLINT_CONFIG="$config" bin/ci/lint-analyze --cross-file-only --list-units; } | awk '{ print $1 " " $2 }' | uniq | LC_ALL=C sort)" \
+  "$(SMBEE_SWIFTLINT_CONFIG="$config" bin/ci/analyzer-rules --units | LC_ALL=C sort)"
+check "test.yml runs both rule scopes" \
+  "$(grep -oE 'lint-analyze --(per|cross)-file-only' .github/workflows/test.yml | LC_ALL=C sort | tr '\n' ';')" \
+  "lint-analyze --cross-file-only;lint-analyze --per-file-only;"
 
 # トップレベルの excluded は一覧に効かないので、足されたら断る。
 printf 'excluded:\n  - Sources/SMBee/SMBClient.swift\n' | cat .swiftlint.yml - > "$config"
@@ -158,6 +184,10 @@ check "a commit's changed Swift files are the unused_import files" \
 check "the changed files are spread over the shards of analyzer-rules" \
   "$(changed_units "$base" | awk '$1 == "unused_import" { print $2 }' | LC_ALL=C sort -u | tr '\n' ' ')" "1/5 2/5 3/5 "
 check "nothing changed since HEAD" "$(changed_units HEAD | per_file_paths unused_import)" ""
+check "--per-file-only --changed-since lists the changed files and nothing else" \
+  "$(changed_units "$base" --per-file-only | awk '{ print $3 }' | sed "s|^$repo/||" | LC_ALL=C sort | tr '\n' ' ')" "$expected_changed"
+check "--per-file-only with nothing changed has nothing to analyze" "$(changed_units HEAD --per-file-only)" \
+  "lint-analyze: no file changed since HEAD; nothing to analyze"
 
 # 非 ASCII の名前 (git は core.quotePath で引用して出す。CI の git はこれが true)。
 git_in_repo config core.quotePath true

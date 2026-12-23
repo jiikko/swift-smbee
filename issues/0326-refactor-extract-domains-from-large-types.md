@@ -330,11 +330,12 @@ owner の property を書くのは、このうち 4 つの関数だけ。この�
 | `SMBClient` | 3,048 | 2,759 |
 | `SMBClientSession` | 1,700 | 1,583 |
 
-数え方は「型の大きさ」と同じ。出した型は `SMBSessionHandshake` 265 行・`SMBNegotiatedSession` 41 行・`SMBDirectoryTransfer` 211 行・`SMBLocalFileUpload` 70 行。
+数え方は「型の大きさ」と同じ。出した型は `SMBSessionHandshake` 265 行・`SMBNegotiatedSession` 55 行・`SMBDirectoryTransfer` 211 行・`SMBLocalFileUpload` 70 行。
 
 ### 起票時の案から変えた所
 
 - 候補 1: 1 回目の SESSION_SETUP の応答の SessionId を actor に入れる行は、読む処理が無いので消した
+- 候補 1: `SMBNegotiatedSession` は値の型にせず、class にした。READ と WRITE が 1 回送るたびに中の値を読むため (「性能」)
 - 候補 2: `copyDirectory` と `deleteRecursively` は選択肢の型を共有しない。copy には `resume` が無く、`skipExisting` が `overwrite` より優先される。delete はどちらも取らない
 - 候補 3: 開いた接続と TreeId も宛先の型 `SMBUploadTarget` が持つ。再接続した後の接続では、同じ FileId が別のファイルを指しうる (132)。宛先と一緒に渡すので、本体は接続を選ばない
 - 候補 3: 「動かさない」とした型のうち、`SMBLocalUploadSource` だけは変えた。読み始める位置を init で決める。155 は「init で seek する案は使えない」と書いたが、308 で resume の照合が init の前へ移ったので使えるようになっていた
@@ -356,34 +357,59 @@ owner の property を書くのは、このうち 4 つの関数だけ。この�
 
 ### 検査
 
-最後の commit の木で、Linux の container を使って回した。
+断りの無いものは、Linux の container で回した。
 
-- unit: 全部で 1,520 本。失敗 0、skip 66。skip の内訳は、E2E 58 本、測定用の 7 本、root で動くと成り立たない 1 本
-- E2E: Samba へ 2 つのプロファイルでつなぎ、失敗は 0。本数は `smb302-encrypted-required` が 44 本 (skip 4)、`smb311-signing-required` が 7 本 (skip 1)
+- unit: 全部で 1,521 本。失敗 0、skip 66。skip の内訳は、E2E 58 本、測定用の 7 本、root で動くと成り立たない 1 本
+- E2E: 12 のプロファイルのうち 11 を手元で回し、失敗は 0。`msdfs` は手元では回せない (リンクの行き先が `127.0.0.1`。180)。CI では 12 とも成功した。性能を直した後も、手元で 2 つ (`smb302-encrypted-required`・`smb311-signing-required`)、CI で 12 とも回し直して成功した
+- macOS の暗号と署名: macOS で build した `smbcli` を、8 つのプロファイルの Samba へつないだ。`bin/e2e/smbcli-smoke.sh` と 32 MiB の put / get が、どれも通った。つないだ設定は SMB 3.0.2 の暗号・署名と、SMB 3.1.1 の署名 2 つ・AES-128 / 256 の CCM / GCM
 - 行の coverage: 全体で 90.43%。出した型のファイルは、どれも 95% 以上
 - lint: `make lint` と `make test-lint-rules` で違反 0。SwiftLint の `unused_declaration` も、204 ファイル全部に当てて 0 件
 - 既存のテスト: 抽出の commit で変えたのは、`testSourceShapeSenderHotPathHasNoNestedTasksOrGlobalExecutorHops` が関数の区切りに使う名前の 1 行だけ。`SMBClientSessionIncarnationShapeTests` は、後から別の commit で数え方を直した (3 本目のレビュー)
 
-次のことは確かめていない。
-
-- macOS の暗号の経路を、実サーバとつないで照合していない。この Mac には Xcode が無く、`make smoke` が動かない。暗号のファイルで変えたのは `SMBSessionCrypto.swift` だけで、テスト用の読み出しを 1 つ足した
-- E2E の残りのプロファイルは、push の後に CI が回す
+macOS では、XCTest の E2E を回していない。この Mac には Xcode が無く、`make smoke` が動かない。
 
 ### 性能
 
-push の前に、手元の Linux の container (arm64、4 CPU) で `94ebcb0` と比べた。
-CI の Performance と同じ release のテストを、前と後で交互に 20 組回した。書き込みは `SMBClientSession.upload(path:data:)`、読み取りは `withReadStream(path:)` を通る。
-速さと CPU 時間の差はどれも揺れの範囲で、遅くなった兆しは無い。
+READ と WRITE の速さに、抽出の前からの低下は残っていない。この測定で否定できるのは、2% を超える低下まで。
+抽出の直後は、実行する命令が少し増えていた。原因を直し、抽出の前とほぼ同じ数に戻した (commit「perf: 交渉の結果を class にして、転送の 1 回ごとの写しを無くす」)。
 
-| 測ったもの | 前の中央値 | 後の中央値 | 組ごとの比の平均 (95% 信頼区間、Holm で補正した p) |
+- 原因: 接続の確立を出したときに、大きさの上限 (`maxReadSize`・`maxWriteSize`) を `SMBNegotiatedSession` の中へ移した。READ と WRITE は 1 回送るたびに上限を読む。`SMBNegotiatedSession` は配列を含む struct だったので、整数を 1 つ読むだけでも全体が写されていた
+- 直し方: `SMBNegotiatedSession` を `final class` にした。写すのは参照 1 つだけになる。struct に戻すと `testReadingASizeLimitForEachChunkOfATransferCopiesOnlyAReference` が落ちる
+
+64 KiB を 1 回送るあたりの命令の数は次のとおり。CI の Performance と同じ読み書きのループで数えた。
+
+| | 抽出の前 (`94ebcb0`) | 抽出の後 (`8e589ef`) | 直した後 |
 |---|---|---|---|
-| 読み取りの速さ | 635.9 MiB/s | 629.5 MiB/s | +4.1% (−0.8%〜+10.3%、p=0.98) |
-| 読み取りの user CPU | 487.6 ms | 497.4 ms | −2.3% (−6.7%〜+1.6%、p=1.00) |
-| 書き込みの速さ | 533.0 MiB/s | 546.3 MiB/s | +4.8% (−3.0%〜+13.4%、p=1.00) |
-| 書き込みの user CPU | 168.9 ms | 170.2 ms | −5.6% (−11.3%〜+0.1%、p=0.54) |
-| メモリの最大 | 133,106 KiB | 133,380 KiB | +0.2% (+0.1%〜+0.3%、p=0.0001) |
+| macOS の READ | 715,353 | 716,841 (+0.21%) | 715,023 (−0.05%) |
+| macOS の WRITE | 724,841 | 728,320 (+0.48%) | 724,899 (+0.01%) |
+| Linux の READ | 1,080,072 | 1,080,428 (+0.03%) | 1,080,071 (±0.00%) |
+| Linux の WRITE | 665,994 | 666,503 (+0.08%) | 666,175 (+0.03%) |
 
-メモリは 274 KiB 増えた。テストを足した実行ファイルどうしの比較なので、製品のコードによる分かは分からない。
+macOS は Swift 6.4 で `proc_pid_rusage` の値 (5 回の中央値)、Linux は Swift 6.2.4 で `valgrind --tool=callgrind` の値 (3 回の中央値)。
+
+#### CI の測定
+
+CI の Performance で、2 つの commit を同じ runner で交互に 20 組測った。これを 3 回行った ([1 回目](https://github.com/jiikko/swift-smbee/actions/runs/51226104165)・[2 回目](https://github.com/jiikko/swift-smbee/actions/runs/51235625981)・[3 回目](https://github.com/jiikko/swift-smbee/actions/runs/51239039458))。
+値は組ごとの比の平均。かっこの中は 95% 信頼区間と、Holm で補正した p。右端は、製品のコードが前後で同じ過去の 18 本の run に出た差の幅。
+
+| 測ったもの | 1 回目: 抽出の後と前 (`8e589ef` / `94ebcb0`) | 2 回目: 直した後と抽出の後 (`643a3a1` / `8e589ef`) | 3 回目: 直した後と抽出の前 (`643a3a1` / `94ebcb0`) | コードが同じ 18 本の幅 |
+|---|---|---|---|---|
+| 読み取りの速さ | −4.0% (−5.8〜−2.3、p=0.0011) | +1.7% (+0.4〜+3.1、p=0.15) | −0.5% (−2.0〜+0.9、p=1) | −3.5〜+2.4% |
+| 読み取りの user CPU | +3.7% (+1.7〜+5.7、p=0.0060) | −1.4% (−2.7〜−0.2、p=0.27) | +0.0% (−1.1〜+1.2、p=1) | −2.1〜+3.7% |
+| 読み取りの system CPU | +5.9% (+1.6〜+10.4、p=0.0331) | −2.4% (−7.7〜+2.6、p=1) | +7.0% (+1.2〜+13.2、p=0.27) | −4.9〜+5.1% |
+| 書き込みの速さ | −2.8% (−3.9〜−1.7、p=0.0011) | +1.6% (−0.5〜+3.8、p=0.86) | −0.2% (−2.0〜+1.5、p=1) | −2.4〜+1.0% |
+| 書き込みの user CPU | +1.9% (+0.1〜+3.8、p=0.0654) | −2.1% (−4.2〜+0.1、p=0.50) | +1.9% (−0.6〜+4.5、p=1) | −2.5〜+4.3% |
+| 書き込みの system CPU | +5.3% (+3.3〜+7.2、p=0.0007) | −1.2% (−4.6〜+2.1、p=1) | −2.7% (−6.2〜+0.9、p=1) | −2.8〜+4.0% |
+| メモリの最大 | +1.0% (+0.2〜+2.5、p=0.0001) | +0.7% (−0.1〜+2.3、p=1) | −0.5% (−2.0〜+0.3、p=1) | −0.4〜+0.9% |
+
+3 回目の速さの中央値は、読み取りが 592.7 → 586.1 MiB/s、書き込みが 340.6 → 335.7 MiB/s。
+
+- 3 回目は、判定の条件を決めてから測った。読み取りが −3.5%、書き込みが −2.4% より悪ければ、原因を調べ続ける。どちらもこれより良かったので、低下は残っていないと判断した。95% 信頼区間の下端は、どちらも −2.0%
+- 3 回目の読み取りの system CPU は、コードが同じ run の幅を超えて増えた。user と system の内訳は揺れやすく、system は 1 本の run の中でも 11% ばらつく。合計は 0.9% しかばらつかず、差は +0.5% (−1.1〜+2.1) だった
+- 1 回目の低下のうち、増えた命令で説明できるのは 0.5% まで。残りが何だったかは分かっていない。変えていない CMAC の計算も、この run では 1.3% 遅かった
+- p だけでは判断できない。コードが同じ 18 本でも、読み取りの速さは 4 本で p < 0.05 になった。20 組の p は、同じ 2 つの実行ファイルを測り直したときの揺れだけを表し、build ごとの差を含まない
+
+push の前に手元の Linux の container で測った 20 組では、差が見えなかった (読み取りの速さ +4.1%、95% 信頼区間は −0.8〜+10.3%)。区間が広く、この大きさの差は見分けられない。
 
 ### レビュー
 

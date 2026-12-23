@@ -103,6 +103,9 @@ max RSSはprocess lifetime high-waterとして区別する。いずれもObserve
 
 最初のinvocationだけcompilerを含むため、XCTest process RSSの通常範囲やoperation間比較には使わない。
 同様に`ru_maxrss`はprocess peakであり、read/write固有allocationの差分ではない。
+Linuxでは、`posix_spawn`で起こしたprocessの`ru_maxrss`が、起こした時点までの親のpeakから始まる。XCTestのprocessの値も、`swift test`が
+それを起こした時点までのpeakから始まり、XCTestがそれを超えるまで変わらない（2026-12-23にcontainerで確かめた。300 MBに触れてから解放した親が
+`posix_spawn`で起こすと、何もしない子の値も300 MBになった。`fork`と`exec`で起こすと、起こした時点の親の大きさから始まる。issue 0331）。
 
 process の値は`/usr/bin/time -v`で採る。swift のimageにtimeは入っていないので、`bin/ci/resource-performance-image`が
 jobの中で1回だけtimeを入れたimageを作り（`docker run`+`docker commit`。tagはbaseのimageの名前から決める）、
@@ -220,7 +223,8 @@ paired runのreferenceは別のworktreeでbuildするため、prefix restoreし�
 `--skip-build`にする（issue 287。`bin/ci/performance-build-marker`）。scriptが変わったcommitでは、両側を同じbuildの設定で
 測るために写した上で差分buildする。写していないときは通常buildする。
 pair 1のprocessの値（`/usr/bin/time -v`のelapsed・max_rss）はbuildを含む側と含まない側で違うが、gateは
-`type == "summary"`の行だけを読む。summaryの`max_rss_kb`にもbuildのpeakが入るので、ペアの効果はpair 1を除いて計算する（issue 0329）。
+`type == "summary"`の行だけを読む。summaryの`max_rss_kb`も、buildを含む側のpair 1だけ大きい（buildをした`swift test`のpeakから始まるため）。
+そのため、ペアの効果はpair 1を除いて計算する（issue 0329）。
 
 ## Issue 060: AES-CMAC profile and optimization
 
@@ -297,6 +301,8 @@ after 10-runは各sampleの総処理量を512 MiBに揃えた。payloadが増え
 | 4 MiB | 128 | 570.869 / 0.806 ms | 896.878 MiB/s | 570.719 ms | 32.689→32.689 MiB | 120.145 MiB |
 | 8 MiB | 64 | 576.349 / 1.562 ms | 888.351 MiB/s | 576.255 ms | 36.822→36.822 MiB | 120.145 MiB |
 | 16 MiB | 32 | 581.282 / 0.786 ms | 880.812 MiB/s | 581.224 ms | 44.967→44.967 MiB | 120.145 MiB |
+
+`Process peak`は3行とも同じで、payloadの大きさの比較には使えない。`swift test`のpeakから始まる値だからだと考えられる（上の「Process RSS」。issue 0331）。
 
 afterのwarm `swift test` process RSS medianは120.9 MiB（120.5–130.2 MiB）で、beforeの127.0 MiB
 （123.6–128.8 MiB）から悪化していない。

@@ -6,7 +6,8 @@
 # each effect of a new run (issue 0329). Skips a run that is already recorded, and one whose sides differ in a file that
 # decides what is measured.
 #
-# When to run it: the table's "Same code" column says "no record" because the workload changed, or the record is old:
+# When to run it: the table's "Same code" column says "no record" because the workload changed, or the record is old. When
+# compare-resource-performance computes an effect in another way, empty the record first: a recorded run is skipped.
 #   git fetch && gh run list --workflow performance.yml --branch master --status success --limit 100 \
 #     --json databaseId,createdAt --jq '.[] | select(.createdAt > (now - 29 * 86400 | todate)).databaseId' |
 #     xargs bin/ci/record-same-code-performance
@@ -24,7 +25,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 record="${SAME_CODE_PERFORMANCE:-${SCRIPT_DIR}/same-code-performance.jsonl}"
 
 usage() {
-  sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"
 }
 
 if [ "${1:-}" = -h ] || [ "${1:-}" = --help ]; then

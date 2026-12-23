@@ -1937,10 +1937,11 @@ test_artifact_jsonl() {
 }
 
 # write_paired_jsonl <file> <measured commit> <READ throughput of each run>...: an artifact of one side of a pair. The peak
-# memory of the first run is that of the build, and differs between sides whose throughputs do.
+# memory is ${PEAK_KB:-1000}, except in the first run, where it is larger and differs between sides whose throughputs do.
 write_paired_jsonl() {
   python3 - "$@" <<'PY'
 import json
+import os
 import sys
 
 path, commit, *throughputs = sys.argv[1:]
@@ -1953,7 +1954,7 @@ workloads = {
     "write_stream": {"size_mib": 112, "runs": 5, "iterations": 14},
 }
 for index, throughput in enumerate(map(float, throughputs)):
-    peak = 1000 if index else 7000 * throughput
+    peak = int(os.environ.get("PEAK_KB", "1000")) if index else 7000 * throughput
     for operation, metric, value in (
         ("read_stream", "throughput_mib_s", throughput), ("read_stream", "user_cpu_ms", 500),
         ("read_stream", "system_cpu_ms", 70), ("read_stream", "max_rss_kb", peak),
@@ -1979,14 +1980,25 @@ test_same_code_column() {
   write_paired_jsonl "${current}" "${current_sha}" 97 97 91
   write_paired_jsonl "${reference}" "${reference_sha}" 100 100 100
   # The paired effect is -5.04%, and the change of the median -3.0%. The largest effect of the record is neither in its first
-  # row nor in its last. Runs of another workload or number of pairs do not count, and a run on another CPU does.
+  # row nor in its last. A run that differs in the number of pairs or in one value of the operation's workload does not count, and
+  # a run on another CPU does.
   local read='size_mib=320 runs=5 iterations=40' write='size_mib=112 runs=5 iterations=14'
   {
     printf '{"run_id":1,"cpu_model":"test cpu","pairs":3,"workloads":{"read_stream":"%s","write_stream":"%s"},' "${read}" "${write}"
     printf '"effects":{"read_stream.throughput_mib_s":-2.5,"read_stream.max_rss_kb":0.0,"write_stream.user_cpu_ms":5.04}}\n'
     printf '{"run_id":2,"cpu_model":"another cpu","pairs":3,"workloads":{"read_stream":"%s"},"effects":{"read_stream.throughput_mib_s":-5.03}}\n' "${read}"
-    printf '{"run_id":3,"cpu_model":"test cpu","pairs":3,"workloads":{"read_stream":"size_mib=160 runs=5 iterations=20"},"effects":{"read_stream.throughput_mib_s":9}}\n'
-    printf '{"run_id":4,"cpu_model":"test cpu","pairs":2,"workloads":{"read_stream":"%s"},"effects":{"read_stream.throughput_mib_s":9}}\n' "${read}"
+    local pairs workload
+    while read -r pairs workload; do
+      printf '{"run_id":3,"cpu_model":"test cpu","pairs":%s,"workloads":{"read_stream":"%s"},"effects":{"read_stream.throughput_mib_s":9}}\n' "${pairs}" "${workload}"
+    done <<EOF
+2 ${read}
+4 ${read}
+3 size_mib=160 runs=5 iterations=40
+3 size_mib=320 runs=4 iterations=40
+3 size_mib=320 runs=5 iterations=20
+EOF
+    printf '{"run_id":4,"cpu_model":"test cpu","pairs":3,"workloads":{"read_stream":"%s","write_stream":"size_mib=56 runs=5 iterations=14"},' "${read}"
+    printf '"effects":{"write_stream.user_cpu_ms":9}}\n'
     printf '{"run_id":5,"cpu_model":"test cpu","pairs":3,"workloads":{"read_stream":"%s"},"effects":{"read_stream.throughput_mib_s":1}}\n' "${read}"
   } >"${record}"
   compare_with_record "${record}"
@@ -1994,6 +2006,7 @@ test_same_code_column() {
   # shellcheck disable=SC2016
   expect_contains "${output}" \
     "Measured commits: current \`${current_sha}\`, reference \`${reference_sha}\`." \
+    'The paired effect on max_rss_kb leaves out the first pair' \
     '| `read_stream` | `throughput_mib_s` | 97.000 MiB/s | 100.000 MiB/s | below 10% (-3.0%) | -5.04% ' \
     '| `write_stream` | `throughput_mib_s` | 300.000 MiB/s | 300.000 MiB/s | unchanged (±0.0%) | +0.00% (+0.00% to +0.00%; p=1.0000) | no record |' \
     '| `read_stream` | `max_rss_kb` | 1000.0 KiB | 1000.0 KiB | unchanged (±0.0%) | +0.00% (+0.00% to +0.00%; p=1.0000) | inside ±0.00% (1 runs) |'
@@ -2024,12 +2037,56 @@ test_same_code_column() {
     return 1
   fi
 
-  write_paired_jsonl "${current}" unknown 97 97 91
-  compare_with_record "${record}"
-  if grep '^Measured commits' "${output}"; then
-    echo 'named the measured commits although the artifact does not know one' >&2
+  PEAK_KB=1250 write_paired_jsonl "${current}" "${current_sha}" 100 100 100
+  if compare_with_record "${record}"; then
+    echo 'the gate accepted 25% more memory' >&2
     return 1
   fi
+  expect_contains "${output}" '- read_stream.max_rss_kb regressed 25.0% (limit 20%, only 3 pairs; practical-limit safeguard)' \
+    '- write_stream.max_rss_kb regressed 25.0% (limit 20%, only 3 pairs; practical-limit safeguard)'
+
+  local unknown_side
+  for unknown_side in "${current}" "${reference}"; do
+    write_paired_jsonl "${current}" "${current_sha}" 97 97 91
+    write_paired_jsonl "${reference}" "${reference_sha}" 100 100 100
+    write_paired_jsonl "${unknown_side}" unknown 100 100 100
+    compare_with_record "${record}"
+    if grep '^Measured commits' "${output}"; then
+      echo 'named the measured commits although an artifact does not know its own' >&2
+      return 1
+    fi
+    # The artifacts of before 2026-12-23 do not have the key.
+    sed 's/"measured_commit_sha":"unknown",//' "${unknown_side}" >"${scenario_dir}/no-key.jsonl"
+    mv "${scenario_dir}/no-key.jsonl" "${unknown_side}"
+    compare_with_record "${record}"
+    if grep '^Measured commits' "${output}"; then
+      echo 'named the measured commits although an artifact does not have the key' >&2
+      return 1
+    fi
+  done
+}
+
+# The gate decides by the p-value only with 10 pairs or more, as the push runs have.
+test_gate_with_enough_pairs() {
+  local scenario_dir
+  scenario_dir="$(new_scenario_dir)"
+  local current="${scenario_dir}/current.jsonl" reference="${scenario_dir}/reference.jsonl" output="${scenario_dir}/output.md"
+  compare_ten_pairs() {
+    write_paired_jsonl "${current}" current "$@"
+    "${SCRIPT_DIR}/compare-resource-performance" "${current}" "${reference}" --fail-on-regression >"${output}"
+  }
+  write_paired_jsonl "${reference}" reference 100 100 100 100 100 100 100 100 100 100
+  # 2 of the 1,024 ways to choose the signs are as far from zero, times the 8 rows.
+  if compare_ten_pairs 80 80 80 80 80 80 80 80 80 80; then
+    echo 'the gate accepted a READ that is 20% slower in every pair' >&2
+    return 1
+  fi
+  expect_contains "${output}" '**Performance regression gate: FAIL**' \
+    '- read_stream.throughput_mib_s regressed 20.0% (limit 15%, Holm p=0.0156)'
+  # The same medians, but 8 ways. The interval ends where a resample of the 10 pairs has 5 faster ones.
+  compare_ten_pairs 80 80 80 80 80 80 80 80 110 110
+  expect_contains "${output}" '**Performance regression gate: PASS**' \
+    '| 80.000 MiB/s | 100.000 MiB/s | regressed (-20.0%) | -14.74% (-20.00% to -6.19%; p=0.0625) |'
 }
 
 test_record_same_code_performance() {
@@ -2060,7 +2117,7 @@ test_record_same_code_performance() {
   # write_artifact <run id> <current commit> <reference commit>
   write_artifact() {
     mkdir -p "${artifacts}/$1"
-    write_paired_jsonl "${artifacts}/$1/resource-performance.jsonl" "$2" 97 97 97
+    write_paired_jsonl "${artifacts}/$1/resource-performance.jsonl" "$2" 97.03 97.03 97.03
     write_paired_jsonl "${artifacts}/$1/resource-performance-reference.jsonl" "$3" 100 100 100
   }
   local unknown=3333333333333333333333333333333333333333 current="${head}" reference="${parent}"
@@ -2073,18 +2130,27 @@ test_record_same_code_performance() {
   write_artifact 17 "${current}" "${unknown}"
   write_artifact 18 "${current}" "${reference}"
   sed 's/test cpu/another cpu/' "${artifacts}/11/resource-performance.jsonl" >"${artifacts}/18/resource-performance.jsonl"
+  mkdir "${artifacts}/12"
+  write_paired_jsonl "${artifacts}/12/resource-performance.jsonl" "${current}" 97 97
+  write_paired_jsonl "${artifacts}/12/resource-performance-reference.jsonl" "${reference}" 100 100
   cat >"${scenario_dir}/stubs/gh" <<EOF
 #!/usr/bin/env bash
+# Knows no run 1, and has lost the artifact of run 14. The first try of a command fails for every run.
 case "\$1 \$2" in
-  'run view') echo 'headsha 2026-12-23' ;;
-  'run download')
-    [ "\$5" = resource-performance-headsha ] && [ -d "${artifacts}/\$3" ] || exit 1
-    cp -R "${artifacts}/\$3" "\$7" ;;
+  'run view') [ "\${*:4}" = '--json headSha,createdAt --jq "\(.headSha) \(.createdAt[0:10])"' ] && [ "\$3" != 1 ] || exit 1 ;;
+  'run download') [ "\$4 \$5 \$6" = "--name resource-performance-head-of-\$3 --dir" ] && [ -d "${artifacts}/\$3" ] || exit 1 ;;
+  *) exit 1 ;;
+esac
+if mkdir "${scenario_dir}/tried-\$2-\$3" 2>/dev/null; then echo 'error connecting to api.github.com' >&2; exit 1; fi
+case "\$2" in
+  view) echo "head-of-\$3 2026-12-23" ;;
+  download) cp -R "${artifacts}/\$3" "\$7" ;;
 esac
 EOF
   chmod +x "${scenario_dir}/stubs/gh"
   record_runs() {
-    PATH="${scenario_dir}/stubs:${PATH}" GH_RETRY_ATTEMPTS=1 "${repo}/bin/ci/record-same-code-performance" "$@" >"${output}" 2>&1
+    PATH="${scenario_dir}/stubs:${PATH}" GH_RETRY_ATTEMPTS=2 GH_RETRY_INITIAL_DELAY=0 \
+      "${repo}/bin/ci/record-same-code-performance" "$@" >"${output}" 2>&1
   }
   record_runs 13 15 16 11
   expect_contains "${output}" '11: recorded' '13: skipped, its artifact does not name both measured commits' \
@@ -2116,21 +2182,29 @@ EOF
     fi
     expect_contains "${output}" "${run}: ${reason}" '11: already recorded'
   done <<EOF
+1 could not download its artifact
+12 its two sides cannot be compared
 14 could not download its artifact
 17 ${current} or ${unknown} is not in this clone
 18 its two sides cannot be compared
 19 cannot tell whether its sides measured the same code, there is no ${parent}:Tests/SMBeeTests/SMBTestWire.swift
 EOF
+  # Its two pairs leave one for the memory.
+  if record_runs 12; then
+    echo 'a run without an effect on the memory did not fail the recording' >&2
+    return 1
+  fi
+  expect_contains "${output}" 'no paired effect for read_stream.max_rss_kb, write_stream.max_rss_kb'
 
   printf '%s\n' "{\"run_id\":11,\"created_at\":\"2026-12-23\",\"commit\":\"${current}\",\"reference\":\"${reference}\",$(
     printf '%s' '"cpu_model":"test cpu","pairs":3,'
     printf '%s' '"workloads":{"read_stream":"size_mib=320 runs=5 iterations=40","write_stream":"size_mib=112 runs=5 iterations=14"},'
-    printf '%s' '"effects":{"read_stream.throughput_mib_s":-3.0,"read_stream.user_cpu_ms":0.0,"read_stream.system_cpu_ms":0.0,"read_stream.max_rss_kb":0.0,'
-    printf '%s' '"write_stream.throughput_mib_s":0.0,"write_stream.user_cpu_ms":-3.0,"write_stream.system_cpu_ms":0.0,"write_stream.max_rss_kb":0.0}}'
+    printf '%s' '"effects":{"read_stream.throughput_mib_s":-2.97,"read_stream.user_cpu_ms":0.0,"read_stream.system_cpu_ms":0.0,"read_stream.max_rss_kb":0.0,'
+    printf '%s' '"write_stream.throughput_mib_s":0.0,"write_stream.user_cpu_ms":-2.97,"write_stream.system_cpu_ms":0.0,"write_stream.max_rss_kb":0.0}}'
   )" | diff - "${repo}/bin/ci/same-code-performance.jsonl"
   "${repo}/bin/ci/compare-resource-performance" \
     "${artifacts}/11/resource-performance.jsonl" "${artifacts}/11/resource-performance-reference.jsonl" >"${output}"
-  expect_contains "${output}" '| inside ±3.00% (1 runs) |'
+  expect_contains "${output}" '| inside ±2.97% (1 runs) |'
 }
 
 # The container sees the repo at /workspace. This one reads the two trees that it is given from the repo root.
@@ -2142,6 +2216,8 @@ test_linux_test_instructions() {
   cp "${REPO_ROOT}/bin/linux-test" "${repo}/bin/"
   printf '#!/usr/bin/env bash\n' >"${repo}/bin/ci/swiftpm-resolve-then"
   printf '#!/usr/bin/env bash\necho swift:test\n' >"${repo}/bin/ci/swift-image"
+  # Every run starts in the same second.
+  printf '#!/usr/bin/env bash\necho 20260101-000000\n' >"${stubs}/date"
   cat >"${stubs}/container" <<'EOF'
 #!/usr/bin/env bash
 [ "$1" = run ] || exit 0
@@ -2184,6 +2260,11 @@ EOF
   (export SMBEE_LINUX_TEST_MEMORY=4g; linux_test_instructions "${unrelated}")
   expect_contains "${output}" ' -m 4g ' 'note: it is not an ancestor of HEAD'
   grep -Fx "current: $(test_git log -1 --format='%h %s' HEAD) and the uncommitted changes" "${output}"
+  rm "${repo}/New.swift"
+  echo edited >"${repo}/Package.swift"
+  linux_test_instructions HEAD
+  expect_contains "${output}" 'counts the edited tree against the second tree'
+  grep -Fx "current: $(test_git log -1 --format='%h %s' HEAD) and the uncommitted changes" "${output}"
 
   local status=0
   (export FAKE_CONTAINER_RC=1; linux_test_instructions HEAD) || status=$?
@@ -2193,6 +2274,11 @@ EOF
   fi
   if compgen -G "${repo}/tmp/linux-test/*-instructions/reference" >/dev/null; then
     echo 'left the reference tree behind' >&2
+    return 1
+  fi
+  local kept=("${repo}/tmp/linux-test/"*-instructions.log)
+  if [ "${#kept[@]}" -ne 4 ]; then
+    printf '4 runs left %s logs\n' "${#kept[@]}" >&2
     return 1
   fi
 
@@ -2244,9 +2330,11 @@ def fake(name):
 option = dict(argument.split("=", 1) for argument in options)
 if option["--dump-before"] != "getrusage" or os.environ.get("SMBEE_TEST_HANG_WATCHDOG") != "off":
     sys.exit("killed by the watchdog")
+if option.get("--combine-dumps") != "yes":
+    sys.exit("wrote a file for every part")
 side = open(binary, encoding="utf-8").read().strip()
-operation, part_total = ("write", 2_000_000_000) if "Write" in test else ("read", 8_000_000_000)
-size = 160 if fake("SMALLER_LOOP") else 320
+operation, part_total, size = ("write", 2_000_000_000, 112) if "Write" in test else ("read", 8_000_000_000, 320)
+size //= 1 + fake("SMALLER_LOOP")
 print("PERF_FORMAT version=1")
 for run in (1, 2):
     print(f"PERF_RESOURCE_SAMPLE operation={operation}_stream run={run} elapsed_ms=1.0 total_size_mib={size} iterations=2")
@@ -2273,23 +2361,27 @@ def name(function):
 
 with open(option["--callgrind-out-file"], "w", encoding="utf-8") as out:
     out.write("# callgrind format\nversion: 1\n")
-    for part in range(1, 12 + fake("EXTRA_PART")):
+    for part in range(1, 12 + fake("EXTRA_PART") - fake("MISSING_PART")):
         if part % 2 or part == 2:
             # Before, between and after the measurements, and in the warm-up.
             costs = {"prepareResponses": 123_456_789 if side == "current" else 987_654_321}
         else:
-            # Only the current tree's copy() recurses, code without a symbol moved, and the thunks got other numbers: none of the
-            # three is a difference in what ran.
+            # Only the current tree's copy() recurses, code without a symbol moved, and the thunks got other numbers. Each of the
+            # three has to be added up before the sides are compared: their differences are 5, 4 and 3 in a part.
             costs = {
                 "current": {
-                    "swift::copy(a::B)": 2_500_000, "swift::copy(a::B)'2": 1_500_000, "0x0001": 4_000_000,
-                    "$s5SMBee1TA": 1_000_000, "$s5SMBee3TA": 2_000_000, "onlyCurrent": 2_000_000,
+                    "unchanged": 1_000_000, "smallest": 1_000_001, "small": 1_000_002,
+                    "swift::copy(a::B)": 2_500_005, "swift::copy(a::B)'2": 1_500_000, "0x0001": 4_000_004,
+                    "$s5SMBee1TA": 1_000_003, "$s5SMBee3TA": 2_000_000, "onlyCurrent": 2_000_000,
                 },
                 "reference": {
-                    "swift::copy(a::B)": 4_000_000, "0x0002": 4_000_000, "$s5SMBee2TA": 3_000_000, "onlyReference": 2_000_000,
+                    "unchanged": 1_000_000, "smallest": 1_000_000, "small": 1_000_000,
+                    "swift::copy(a::B)": 4_000_000, "0x0002": 4_000_000, "$s5SMBee2TA": 3_000_000, "onlyReference": 1_500_000,
                 },
             }[side]
-            costs["$s5SMBee4sealyyF"] = part_total - 13_000_000 + (16_000_000 if side == "current" else 0)
+            if operation == "write" and side == "current":
+                costs["onlyInWrite"] = 3_000_000
+            costs["$s5SMBee4sealyyF"] = part_total + (16_000_000 if side == "current" else 0) - sum(costs.values())
         out.write(f"part: {part}\n\ndesc: Trigger: --dump-before=getrusage\n\npositions: line\nevents: Ir\nsummary: {sum(costs.values())}\n\n")
         for function, cost in costs.items():
             # The function's own instructions are on two lines around a call, whose line counts for the called function.
@@ -2308,18 +2400,33 @@ EOF
     expect_contains "${output}" "note: ${file}.swift differs between the trees"
     cp "${scenario_dir}/"{reference,current}"/Tests/SMBeeTests/${file}.swift"
   done
-  # 64,000,000 more in 2 x 320 MiB of 64 KiB chunks is 6,250 a chunk.
+  # 64,000,000 more is 6,250 for each 64 KiB in 2 x 320 MiB, and 17,857 in 2 x 112 MiB.
   expect_contains "${output}" \
     'READ      32,000,000,000    32,064,000,000     +64,000,000   +0.200%      +6,250' \
-    'WRITE      8,000,000,000     8,064,000,000     +64,000,000   +0.800%      +6,250' \
-    '     +64,000,000  SMBee.seal()' \
-    '      +8,000,000  onlyCurrent' \
-    '      -8,000,000  onlyReference' \
-    '              +0  swift::copy(a::B)' \
-    '              +0  (code without a symbol)' \
-    '              +0  thunk'
-  expect_contains "${logs}/functions-current-Read.txt" '    32,012,000,000  SMBee.seal()'
-  expect_contains "${logs}/functions-reference-Read.txt" '    31,948,000,000  SMBee.seal()'
+    'WRITE      8,000,000,000     8,064,000,000     +64,000,000   +0.800%     +17,857'
+  diff <(sed -n '/^READ: /,$p' "${output}") - <<'EOF'
+READ: the functions whose own instructions differ most
+     +61,999,940  SMBee.seal()
+      +8,000,000  onlyCurrent
+      -6,000,000  onlyReference
+             +20  swift::copy(a::B)
+             +16  (code without a symbol)
+             +12  thunk
+              +8  small
+              +4  smallest
+
+WRITE: the functions whose own instructions differ most
+     +49,999,940  SMBee.seal()
+     +12,000,000  onlyInWrite
+      +8,000,000  onlyCurrent
+      -6,000,000  onlyReference
+             +20  swift::copy(a::B)
+             +16  (code without a symbol)
+             +12  thunk
+              +8  small
+EOF
+  expect_contains "${logs}/functions-current-Read.txt" '    31,999,999,940  SMBee.seal()'
+  expect_contains "${logs}/functions-reference-Read.txt" '    31,938,000,000  SMBee.seal()'
   if grep prepareResponses "${output}" "${logs}/"*; then
     echo 'counted what is not measured' >&2
     return 1
@@ -2332,7 +2439,7 @@ EOF
 
   local reason
   for reason in BUILD_FAILS_FOR=reference CRASH_FOR=current KILL_FOR=reference FAILURE_FOR=current \
-    EXTRA_PART_FOR=current SMALLER_LOOP_FOR=current TRUNCATED_FOR=reference; do
+    EXTRA_PART_FOR=current MISSING_PART_FOR=reference SMALLER_LOOP_FOR=current TRUNCATED_FOR=reference; do
     if (export "FAKE_${reason}"; compare_instructions); then
       echo "printed a comparison in spite of ${reason}" >&2
       return 1
@@ -2349,8 +2456,9 @@ EOF
     'Read of the reference tree did not finish: the log has no complete run' \
     'Read of the current tree did not finish: /x/T.swift:2: error: T.t : XCTAssertEqual failed' \
     'Read of the current tree has 12 parts, not 11' \
+    'Read of the reference tree has 10 parts, not 11' \
     'Read transfers 640 MiB in the reference tree and 320 MiB in the current one' \
-    'Read.callgrind: 31999999980 is not its total 32000000000'
+    'Read.callgrind: 31999999968 is not its total 32000000000'
 }
 
 test_compare_history() {
@@ -2717,6 +2825,7 @@ run_scenario test_summary_happy_path
 run_scenario test_artifact_jsonl
 run_scenario test_compare_history
 run_scenario test_same_code_column
+run_scenario test_gate_with_enough_pairs
 run_scenario test_record_same_code_performance
 run_scenario test_compare_stream_instructions
 run_scenario test_linux_test_instructions
@@ -2734,7 +2843,7 @@ run_scenario test_resource_performance_container_prewarm_branch
 run_scenario test_prewarm_has_no_array_expansions
 run_scenario test_cpu_model
 
-expected_scenario_count=35
+expected_scenario_count=36
 printf 'ran %s scenarios\n' "${scenario_count}"
 if [ "${scenario_count}" -ne "${expected_scenario_count}" ]; then
   printf 'expected %s scenarios, ran %s\n' \

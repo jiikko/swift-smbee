@@ -248,6 +248,8 @@ def pair_count(summaries: dict[str, list[dict[str, object]]]) -> int:
     return len(summaries["read_stream.throughput_mib_s"])
 
 
+# same-code-performance.jsonl keeps the effects that this computes. After a change to what an effect is, record its runs anew
+# (record-same-code-performance --help): the limits of the old effects say nothing about the new ones.
 def paired_results(
     current_path: Path, reference_path: Path
 ) -> tuple[
@@ -276,8 +278,8 @@ def paired_results(
             current_median = median(current_values)
             reference_median = median(reference_values)
             change, direction = percent_change(current_median, reference_median, metric)
-            # The first pair also builds the tests, and its peak is that of the build (docs/performance-resource-baseline.md,
-            # Process RSS).
+            # The value starts at the peak that `swift test` had reached when it started the process. In the first pair that is
+            # larger on a side that builds the tests (docs/performance-resource-baseline.md, Process RSS).
             compared = slice(1, None) if metric == "max_rss_kb" else slice(None)
             results.append({
                 "operation": operation,
@@ -297,6 +299,10 @@ def print_effects(current_path: Path, reference_path: Path) -> int:
     except ComparableError as error:
         print(f"compare-resource-performance: {error}", file=sys.stderr)
         return 1
+    missing = [f"{result['operation']}.{result['metric']}" for result in results if result["log_ratios"] is None]
+    if missing:
+        print(f"compare-resource-performance: no paired effect for {', '.join(missing)}", file=sys.stderr)
+        return 1
     print(json.dumps({
         "cpu_model": metadata["cpu_model"],
         "pairs": pair_count(summaries),
@@ -304,7 +310,6 @@ def print_effects(current_path: Path, reference_path: Path) -> int:
         "effects": {
             f"{result['operation']}.{result['metric']}": round(paired_effect(result["log_ratios"]), 2)  # type: ignore[arg-type]
             for result in results
-            if result["log_ratios"] is not None
         },
     }, separators=(",", ":")))
     return 0
@@ -339,7 +344,7 @@ def compare(current_path: Path, reference_path: Path, fail_on_regression: bool) 
     print(
         "Holm-adjusted p-values control the family-wise error rate across the reported metrics. "
         "Statistical significance does not imply a practically important change. "
-        "The paired effect on max_rss_kb leaves out the first pair, whose peak is that of the build."
+        "The paired effect on max_rss_kb leaves out the first pair, whose value is larger on a side that builds the tests."
     )
     print(
         "Same code: the largest paired effect in recorded runs that measured the same code on both sides. "

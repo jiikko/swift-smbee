@@ -8,10 +8,9 @@
 # Counts what those tests time: transfers in a signed SMB 3.0.2 session (AES-CMAC) without encryption, over a transport in
 # memory. It cannot tell what a change costs in code that only an encrypted transfer, a socket or a local file runs.
 #
-# The counts of two builds of the same code differed by 0.003% (READ) and 0.002% (WRITE) when that was tried once
-# (2026-12-23), while their times differ by several percent. So this shows an added cost that the times of the Performance
-# job hide. It does not say how much slower a transfer is, and fewer instructions are no proof of a faster one: take both
-# from the times of that job.
+# The counts of three builds of the same code differed by up to 0.003% (READ) and 0.007% (WRITE) (2026-12-23), while the
+# times differ by several percent. So this shows an added cost that the times of the Performance job hide. It does not say
+# how much slower a transfer is, and fewer instructions are no proof of a faster one: take both from the times of that job.
 #
 # <output dir> keeps the build logs, the test logs and the instructions of every function (functions-<side>-<operation>.txt).
 # rc: 0 = printed, 1 = a build or a count did not finish, 2 = usage error.
@@ -19,7 +18,7 @@ set -euo pipefail
 unset CDPATH
 
 usage() {
-  sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"
 }
 
 if [ "${1:-}" = -h ] || [ "${1:-}" = --help ]; then
@@ -66,7 +65,7 @@ build_tests() {
 # report below decides from the log whether the loop finished.
 count_instructions() {
   SMBEE_TEST_HANG_WATCHDOG=off valgrind --tool=callgrind "--callgrind-out-file=${work}/$1-$2.callgrind" \
-    --dump-before=getrusage --combine-dumps=yes --dump-line=no \
+    --dump-before=getrusage --combine-dumps=yes \
     "${work}/$1/.build/release/SMBeePackageTests.xctest" \
     "SMBeeTests.SMBeeResourcePerformanceTests/testSynthetic$2StreamResourceUsage" || true
 }

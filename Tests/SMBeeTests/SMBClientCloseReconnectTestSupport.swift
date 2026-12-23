@@ -1557,9 +1557,8 @@ struct SMBScriptedTransfer: Sendable {
     }
 
     func waitForRequests(_ count: Int) async throws {
-        let command = direction == .read ? SMB2Commands.read : SMB2Commands.write
         try await smbIssue102AwaitWithTimeout("\(count) requests of the \(direction)") {
-            try await transport.waitForCommand(command, occurrence: count)
+            try await transport.waitForCommand(direction.command, occurrence: count)
             await session.waitForActiveSendTasksForTesting()
         }
     }

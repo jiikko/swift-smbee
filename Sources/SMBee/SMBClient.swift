@@ -7753,7 +7753,7 @@ actor SMBSession {
         )
 
         let shouldRegisterRetirementToken = waitIfUnavailable
-        if waitIfUnavailable, let hook = transferCreditSnapshotHookForTesting {
+        if let hook = transferCreditSnapshotHookForTesting {
             let observedBalance = creditWindow.balanceSnapshot
             await hook(treeIdentity, observedBalance)
         }
@@ -8182,7 +8182,7 @@ extension SMBSession {
             let requestHandle = SMBTransferRequestHandle(key: key)
             let record = SMBSessionActiveRequestRecord(
                 identity: identity,
-                command: transfer.direction == .read ? SMB2Commands.read : SMB2Commands.write,
+                command: transfer.direction.command,
                 sessionId: sessionId,
                 treeId: transfer.treeId,
                 fileId: SMBFileIdLedgerKey(bytes: transfer.fileId, treeIdentity: treeIdentity),
@@ -9009,7 +9009,7 @@ extension SMBSession {
                 creditWaitRevision = balance == 0 ? reservationCreditRevision : nil
                 committedBytesFromBuffer += Int(length)
                 bufferCursor += Int(length)
-            case .wait(_, let reservationCreditRevision):
+            case .wait(let reservationCreditRevision):
                 creditWaitRevision = reservationCreditRevision
             case .stopped:
                 break
@@ -9153,7 +9153,7 @@ extension SMBSession {
                             return .committed(length: committedBytesFromBuffer)
                         }
                         continue
-                    case .wait(_, let reservationCreditRevision):
+                    case .wait(let reservationCreditRevision):
                         if committedBytesFromBuffer > 0,
                            bufferCursor >= sourceBuffer.count {
                             return .committed(length: committedBytesFromBuffer)
@@ -9255,7 +9255,7 @@ extension SMBSession {
     ) async -> SMBWriteTransferCommitResult {
         guard let transfer = writeTransfers[handle.identifier]?.transfer else { return .complete }
         guard let preparationKey = transfer.window.preparingRequestKey(slotIndex: slotIndex) else {
-            return .stopped(revision: transfer.revision)
+            return .stopped
         }
         let requestIdentity = preparationKey.requestIdentity
         guard let preparation = transfer.window.preparingOffsetAndLength(slotIndex: slotIndex),
@@ -9269,7 +9269,7 @@ extension SMBSession {
             _ = transitionTransferRequest(handle.identifier, .revokePreparing(slotIndex: slotIndex, at: now))
             let error = SMBCodecError.invalidValue("invalid SMB WRITE transfer preparation")
             stopTransfer(transfer, for: .offsetFailure(offset: offset, error: error), at: now)
-            return .stopped(revision: transfer.revision)
+            return .stopped
         }
         let admissionCheckTime = sessionTime.now()
         let deadlineReachedBeforeReservation = transfer.operationDeadline.map { admissionCheckTime >= $0 } ?? false
@@ -9291,78 +9291,18 @@ extension SMBSession {
                     at: admissionCheckTime
                 )
             }
-            return .stopped(revision: transfer.revision)
-        }
-        guard let generation = readerLifecycle.activeGeneration,
-              generation == transfer.generation else {
-            let now = sessionTime.now()
-            _ = transitionTransferRequest(handle.identifier, .revokePreparing(slotIndex: slotIndex, at: now))
-            stopTransfer(
-                transfer,
-                for: .sessionFailure(wireFailure ?? SMBTransportError.connectionClosed),
-                at: now
-            )
-            return .stopped(revision: transfer.revision)
+            return .stopped
         }
 
-        let maximumCharge = SMB2Credit.charge(forPayloadLength: UInt64(maximumLength))
-        let waitIfUnavailable = transfer.window.committedSlotCount == 0
-        let revisionBeforeReservation = transfer.revision
-        let creditRevisionBeforeReservation = transfer.creditRevision
-        _ = transitionTransferRequest(handle.identifier, .reservationPending(slotIndex: slotIndex))
-        let preparationCredit: SMBTransferCreditPreparation
-        do {
-            preparationCredit = try await reserveTransferCredit(
-                maximumCharge: maximumCharge,
-                waitIfUnavailable: waitIfUnavailable,
-                command: SMB2Commands.write,
-                treeIdentity: transfer.treeIdentity,
-                generation: generation,
-                requestIdentity: requestIdentity
-            )
-        } catch {
-            let failureTime = sessionTime.now()
-            _ = transitionTransferRequest(
-                handle.identifier,
-                .reservationSettled(slotIndex: slotIndex, charge: 0, cancellationToken: nil)
-            )
-            _ = transitionTransferRequest(
-                handle.identifier,
-                .revokePreparing(slotIndex: slotIndex, at: failureTime)
-            )
-            if let refusal = activePostAuthRequestRecords[requestIdentity]?.transferOwner?.admissionRefusal {
-                stopTransfer(
-                    transfer,
-                    for: .offsetFailure(offset: offset, error: refusal.callerError),
-                    at: failureTime
-                )
-            } else if Task.isCancelled {
-                stopTransferForOwnerCancellation(transfer, at: failureTime)
-            } else if isTreeUnavailable(error) {
-                stopTransfer(
-                    transfer,
-                    for: .offsetFailure(offset: offset, error: error),
-                    at: failureTime
-                )
-            } else {
-                stopTransfer(
-                    transfer,
-                    for: .sessionFailure(wireFailure ?? error),
-                    at: failureTime
-                )
-            }
-            await completeReadyOperationBarriers()
-            return .stopped(revision: transfer.revision)
+        guard let (reserved, creditRevisionBeforeReservation) = await reserveTransferRequestCredit(
+            for: transfer,
+            slotIndex: slotIndex,
+            offset: offset,
+            maximumLength: UInt64(maximumLength),
+            requestIdentity: requestIdentity
+        ) else {
+            return .stopped
         }
-        _ = transitionTransferRequest(
-            handle.identifier,
-            .reservationSettled(
-                slotIndex: slotIndex,
-                charge: preparationCredit.charge,
-                cancellationToken: preparationCredit.cancellationToken
-            )
-        )
-        let reserved = (charge: preparationCredit.charge, balance: preparationCredit.balance)
 
         let afterReservationTime = sessionTime.now()
         let operationDeadlineReached = transfer.operationDeadline.map { afterReservationTime >= $0 } ?? false
@@ -9387,15 +9327,12 @@ extension SMBSession {
                     at: afterReservationTime
                 )
             }
-            return .stopped(revision: transfer.revision)
+            return .stopped
         }
 
         guard reserved.charge > 0 else {
             _ = transitionTransferRequest(handle.identifier, .revokePreparing(slotIndex: slotIndex, at: nil))
-            return .wait(
-                revision: revisionBeforeReservation,
-                creditRevision: creditRevisionBeforeReservation
-            )
+            return .wait(creditRevision: creditRevisionBeforeReservation)
         }
 
         let requestLength = min(
@@ -9405,9 +9342,9 @@ extension SMBSession {
         let requestData = Array(sourceBuffer[sourceIndex..<(sourceIndex + requestLength)])
         let creditReservation = SMBPreReservedCredit(
             charge: reserved.charge,
-            treeIdentity: preparationCredit.treeIdentity,
-            requestIdentity: preparationCredit.requestIdentity,
-            cancellationToken: preparationCredit.cancellationToken
+            treeIdentity: reserved.treeIdentity,
+            requestIdentity: reserved.requestIdentity,
+            cancellationToken: reserved.cancellationToken
         )
         let requestMessageID = nextMessageId(
             charge: SMB2Credit.charge(forPayloadLength: UInt64(requestLength))
@@ -9442,7 +9379,7 @@ extension SMBSession {
                 for: .offsetFailure(offset: offset, error: error),
                 at: failureTime
             )
-            return .stopped(revision: transfer.revision)
+            return .stopped
         }
 
         guard case .ticket(let ticket?) = transitionTransferRequest(
@@ -9465,66 +9402,18 @@ extension SMBSession {
                     at: now
                 )
             }
-            return .stopped(revision: transfer.revision)
+            return .stopped
         }
 
-        debugDump("WRITE request", packet)
-        if postAuthActive {
-            do {
-                _ = try await enqueuePostAuthRequest(
-                    identity: requestIdentity,
-                    packet: packet,
-                    header: requestHeader,
-                    generation: generation,
-                    responseLabel: "WRITE transfer response",
-                    longPoll: false,
-                    requestTimeoutPolicy: .eligible,
-                    target: .transfer(ticket),
-                    cleanupKey: nil,
-                    treeIdentity: preparationCredit.treeIdentity,
-                    cleanupTreeIdentity: nil,
-                    cleanupDeadlines: nil,
-                    creditReservation: creditReservation,
-                    sendKind: .signed
-                )
-            } catch {
-                if let refusal = activePostAuthRequestRecords[requestIdentity]?.transferOwner?.admissionRefusal {
-                    refuseTransferRequestForAdmission(ticket, refusal: refusal)
-                } else if isTreeUnavailable(error) {
-                    refuseTransferRequestForTree(ticket, error: error)
-                } else {
-                    terminateTransferAdmissionFailure(ticket, error: error)
-                    await creditFailureTask?.value
-                }
-                await refundUnclaimedCredit(creditReservation)
-                return .stopped(revision: transfer.revision)
-            }
-        } else {
-            _ = transitionTransferRequest(
-                ticket.transferIdentifier,
-                .wireCommitted(ticket, messageId: requestHeader.messageId, charge: reserved.charge)
-            )
-            registerPendingResponse(
-                packet: packet,
-                requestHeader: requestHeader,
-                requestIdentity: requestIdentity,
-                generation: generation,
-                label: "WRITE transfer response",
-                requestTimeoutPolicy: .eligible,
-                responseProtectionPolicy: security.responseProtectionPolicy,
-                completionTarget: .transfer(ticket),
-                send: { [weak self] packet, messageId, preparedCreditCharge in
-                    guard let self else { throw CancellationError() }
-                    try await self.sendSigned(
-                        packet,
-                        messageId: messageId,
-                        generation: generation,
-                        creditReservation: preparedCreditCharge == nil ? creditReservation : nil,
-                        preparedCreditCharge: preparedCreditCharge,
-                        creditRequestAlreadyApplied: preparedCreditCharge != nil
-                    )
-                }
-            )
+        guard await sendTransferRequest(
+            ticket,
+            of: transfer,
+            identity: requestIdentity,
+            packet: packet,
+            header: requestHeader,
+            credit: creditReservation
+        ) else {
+            return .stopped
         }
         transfer.signal()
         return .committed(
@@ -9705,61 +9594,16 @@ extension SMBSession {
             return .wait(revision: transfer.revision, creditRevision: nil)
         }
 
-        let maximumCharge = SMB2Credit.charge(forPayloadLength: UInt64(candidateLength))
-        let waitIfUnavailable = transfer.window.committedSlotCount == 0
         let revisionBeforeReservation = transfer.revision
-        let creditRevisionBeforeReservation = transfer.creditRevision
-        _ = transitionTransferRequest(handle.identifier, .reservationPending(slotIndex: slotIndex))
-        let preparationCredit: SMBTransferCreditPreparation
-        do {
-            preparationCredit = try await reserveTransferCredit(
-                maximumCharge: maximumCharge,
-                waitIfUnavailable: waitIfUnavailable,
-                command: SMB2Commands.read,
-                treeIdentity: transfer.treeIdentity,
-                generation: transfer.generation,
-                requestIdentity: preparationIdentity
-            )
-        } catch {
-            let failureTime = sessionTime.now()
-            _ = transitionTransferRequest(
-                handle.identifier,
-                .reservationSettled(slotIndex: slotIndex, charge: 0, cancellationToken: nil)
-            )
-            _ = transitionTransferRequest(
-                handle.identifier,
-                .revokePreparing(slotIndex: slotIndex, at: failureTime)
-            )
-            if let refusal = activePostAuthRequestRecords[preparationIdentity]?.transferOwner?.admissionRefusal {
-                stopTransfer(
-                    transfer,
-                    for: .offsetFailure(offset: requestFrontier, error: refusal.callerError),
-                    at: failureTime
-                )
-            } else if Task.isCancelled {
-                stopTransferForOwnerCancellation(transfer, at: failureTime)
-            } else if isTreeUnavailable(error) {
-                stopTransfer(
-                    transfer,
-                    for: .offsetFailure(offset: requestFrontier, error: error),
-                    at: failureTime
-                )
-            } else {
-                stopTransfer(transfer, for: .sessionFailure(wireFailure ?? error), at: failureTime)
-            }
-            transfer.signal()
-            await completeReadyOperationBarriers()
+        guard let (reserved, creditRevisionBeforeReservation) = await reserveTransferRequestCredit(
+            for: transfer,
+            slotIndex: slotIndex,
+            offset: requestFrontier,
+            maximumLength: UInt64(candidateLength),
+            requestIdentity: preparationIdentity
+        ) else {
             return .stopped(revision: transfer.revision)
         }
-        _ = transitionTransferRequest(
-            handle.identifier,
-            .reservationSettled(
-                slotIndex: slotIndex,
-                charge: preparationCredit.charge,
-                cancellationToken: preparationCredit.cancellationToken
-            )
-        )
-        let reserved = (charge: preparationCredit.charge, balance: preparationCredit.balance)
 
         let afterReservationTime: ContinuousClock.Instant?
         let operationDeadlineReached: Bool
@@ -9809,9 +9653,9 @@ extension SMBSession {
 
         let reservation = SMBPreReservedCredit(
             charge: reserved.charge,
-            treeIdentity: preparationCredit.treeIdentity,
-            requestIdentity: preparationCredit.requestIdentity,
-            cancellationToken: preparationCredit.cancellationToken
+            treeIdentity: reserved.treeIdentity,
+            requestIdentity: reserved.requestIdentity,
+            cancellationToken: reserved.cancellationToken
         )
         let deadlineReachedBeforeSend: Bool
         if let deadline = transfer.operationDeadline {
@@ -9877,13 +9721,11 @@ extension SMBSession {
             return .stopped(revision: transfer.revision)
         }
 
-        let generation = transfer.generation
-        let requestIdentity = preparationIdentity
         guard case .ticket(let ticket?) = transitionTransferRequest(
             handle.identifier,
             .commit(
                 slotIndex: slotIndex,
-                identity: requestIdentity,
+                identity: preparationIdentity,
                 messageID: requestMessageID,
                 requestedLength: requestLength,
                 at: nil
@@ -9896,63 +9738,15 @@ extension SMBSession {
             return .stopped(revision: transfer.revision)
         }
 
-        debugDump("READ request", packet)
-        if postAuthActive {
-            do {
-                _ = try await enqueuePostAuthRequest(
-                    identity: requestIdentity,
-                    packet: packet,
-                    header: requestHeader,
-                    generation: generation,
-                    responseLabel: "READ transfer response",
-                    longPoll: false,
-                    requestTimeoutPolicy: .eligible,
-                    target: .transfer(ticket),
-                    cleanupKey: nil,
-                    treeIdentity: preparationCredit.treeIdentity,
-                    cleanupTreeIdentity: nil,
-                    cleanupDeadlines: nil,
-                    creditReservation: reservation,
-                    sendKind: .signed
-                )
-            } catch {
-                if let refusal = activePostAuthRequestRecords[requestIdentity]?.transferOwner?.admissionRefusal {
-                    refuseTransferRequestForAdmission(ticket, refusal: refusal)
-                } else if isTreeUnavailable(error) {
-                    refuseTransferRequestForTree(ticket, error: error)
-                } else {
-                    terminateTransferAdmissionFailure(ticket, error: error)
-                    await creditFailureTask?.value
-                }
-                await refundUnclaimedCredit(reservation)
-                return .stopped(revision: transfer.revision)
-            }
-        } else {
-            _ = transitionTransferRequest(
-                ticket.transferIdentifier,
-                .wireCommitted(ticket, messageId: requestHeader.messageId, charge: reservation.charge)
-            )
-            registerPendingResponse(
-                packet: packet,
-                requestHeader: requestHeader,
-                requestIdentity: requestIdentity,
-                generation: generation,
-                label: "READ transfer response",
-                requestTimeoutPolicy: .eligible,
-                responseProtectionPolicy: security.responseProtectionPolicy,
-                completionTarget: .transfer(ticket),
-                send: { [weak self] packet, messageId, preparedCreditCharge in
-                    guard let self else { throw CancellationError() }
-                    try await self.sendSigned(
-                        packet,
-                        messageId: messageId,
-                        generation: generation,
-                        creditReservation: preparedCreditCharge == nil ? reservation : nil,
-                        preparedCreditCharge: preparedCreditCharge,
-                        creditRequestAlreadyApplied: preparedCreditCharge != nil
-                    )
-                }
-            )
+        guard await sendTransferRequest(
+            ticket,
+            of: transfer,
+            identity: preparationIdentity,
+            packet: packet,
+            header: requestHeader,
+            credit: reservation
+        ) else {
+            return .stopped(revision: transfer.revision)
         }
         return .committed(creditBalance: reserved.balance, creditRevision: creditRevisionBeforeReservation)
     }
@@ -10300,8 +10094,8 @@ extension SMBSession {
     }
 }
 
-// How a READ and a WRITE transfer wait, stop, drain, and end. Where the two kinds differ, the rule checks `direction`. Only the
-// decodes a READ still holds are reached through `readTransfers`.
+// How a READ and a WRITE transfer send a request, wait, stop, drain, and end. Where the two kinds differ, the rule checks
+// `direction`. Only the decodes a READ still holds are reached through `readTransfers`.
 extension SMBSession {
     private func liveTransfer(_ identifier: UInt64) -> SMBSessionTransfer? {
         readTransfers[identifier]?.transfer ?? writeTransfers[identifier]?.transfer
@@ -10319,6 +10113,132 @@ extension SMBSession {
         guard transfer.hasNoEvent(since: revision) else { return }
         await withCheckedContinuation { continuation in
             if transfer.park(continuation, after: revision) { onParked() }
+        }
+    }
+
+    /// Returns nil after stopping the transfer. A charge of 0 means that nothing was reserved: the call waits for credit only
+    /// while the transfer has no committed slot. `creditRevisionBefore` is read before the call suspends, so credit that comes
+    /// meanwhile counts as new.
+    ///
+    /// Inlined, like `sendTransferRequest`: as calls of their own the two add 0.2 to 0.3% to the instructions of a 64 KiB chunk.
+    @inline(__always)
+    private func reserveTransferRequestCredit(
+        for transfer: SMBSessionTransfer,
+        slotIndex: Int,
+        offset: UInt64,
+        maximumLength: UInt64,
+        requestIdentity: SMBRequestIdentity
+    ) async -> (credit: SMBTransferCreditPreparation, creditRevisionBefore: UInt64)? {
+        let creditRevisionBefore = transfer.creditRevision
+        let waitIfUnavailable = transfer.window.committedSlotCount == 0
+        _ = transitionTransferRequest(transfer.identifier, .reservationPending(slotIndex: slotIndex))
+        let credit: SMBTransferCreditPreparation
+        do {
+            credit = try await reserveTransferCredit(
+                maximumCharge: SMB2Credit.charge(forPayloadLength: maximumLength),
+                waitIfUnavailable: waitIfUnavailable,
+                command: transfer.direction.command,
+                treeIdentity: transfer.treeIdentity,
+                generation: transfer.generation,
+                requestIdentity: requestIdentity
+            )
+        } catch {
+            let failureTime = sessionTime.now()
+            _ = transitionTransferRequest(
+                transfer.identifier,
+                .reservationSettled(slotIndex: slotIndex, charge: 0, cancellationToken: nil)
+            )
+            _ = transitionTransferRequest(transfer.identifier, .revokePreparing(slotIndex: slotIndex, at: failureTime))
+            if let refusal = activePostAuthRequestRecords[requestIdentity]?.transferOwner?.admissionRefusal {
+                stopTransfer(transfer, for: .offsetFailure(offset: offset, error: refusal.callerError), at: failureTime)
+            } else if Task.isCancelled {
+                stopTransferForOwnerCancellation(transfer, at: failureTime)
+            } else if isTreeUnavailable(error) {
+                stopTransfer(transfer, for: .offsetFailure(offset: offset, error: error), at: failureTime)
+            } else {
+                stopTransfer(transfer, for: .sessionFailure(wireFailure ?? error), at: failureTime)
+            }
+            await completeReadyOperationBarriers()
+            return nil
+        }
+        _ = transitionTransferRequest(
+            transfer.identifier,
+            .reservationSettled(slotIndex: slotIndex, charge: credit.charge, cancellationToken: credit.cancellationToken)
+        )
+        return (credit, creditRevisionBefore)
+    }
+
+    /// Returns false when the request was refused before it was queued. The transfer is stopped by then.
+    @inline(__always)
+    private func sendTransferRequest(
+        _ ticket: SMBTransferTicket,
+        of transfer: SMBSessionTransfer,
+        identity: SMBRequestIdentity,
+        packet: [UInt8],
+        header: SMB2Header,
+        credit: SMBPreReservedCredit
+    ) async -> Bool {
+        let generation = transfer.generation
+        let isRead = transfer.direction == .read
+        let responseLabel = isRead ? "READ transfer response" : "WRITE transfer response"
+        debugDump(isRead ? "READ request" : "WRITE request", packet)
+        guard postAuthActive else {
+            _ = transitionTransferRequest(
+                ticket.transferIdentifier,
+                .wireCommitted(ticket, messageId: header.messageId, charge: credit.charge)
+            )
+            registerPendingResponse(
+                packet: packet,
+                requestHeader: header,
+                requestIdentity: identity,
+                generation: generation,
+                label: responseLabel,
+                requestTimeoutPolicy: .eligible,
+                responseProtectionPolicy: security.responseProtectionPolicy,
+                completionTarget: .transfer(ticket),
+                send: { [weak self] packet, messageId, preparedCreditCharge in
+                    guard let self else { throw CancellationError() }
+                    try await self.sendSigned(
+                        packet,
+                        messageId: messageId,
+                        generation: generation,
+                        creditReservation: preparedCreditCharge == nil ? credit : nil,
+                        preparedCreditCharge: preparedCreditCharge,
+                        creditRequestAlreadyApplied: preparedCreditCharge != nil
+                    )
+                }
+            )
+            return true
+        }
+        do {
+            _ = try await enqueuePostAuthRequest(
+                identity: identity,
+                packet: packet,
+                header: header,
+                generation: generation,
+                responseLabel: responseLabel,
+                longPoll: false,
+                requestTimeoutPolicy: .eligible,
+                target: .transfer(ticket),
+                cleanupKey: nil,
+                treeIdentity: credit.treeIdentity,
+                cleanupTreeIdentity: nil,
+                cleanupDeadlines: nil,
+                creditReservation: credit,
+                sendKind: .signed
+            )
+            return true
+        } catch {
+            if let refusal = activePostAuthRequestRecords[identity]?.transferOwner?.admissionRefusal {
+                refuseTransferRequestForAdmission(ticket, refusal: refusal)
+            } else if isTreeUnavailable(error) {
+                refuseTransferRequestForTree(ticket, error: error)
+            } else {
+                terminateTransferAdmissionFailure(ticket, error: error)
+                await creditFailureTask?.value
+            }
+            await refundUnclaimedCredit(credit)
+            return false
         }
     }
 

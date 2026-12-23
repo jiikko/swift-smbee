@@ -2794,6 +2794,51 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "read_pipeline_single_credit_test_complete")
     }
 
+    func testAReadDeliversTheResponseThatComesWhileItAsksForCredit() async throws {
+        let testChunkSize = chunkSize
+        let transport = SMBReadPipelineScriptTransport()
+        // The CREATE and the first READ leave one credit, so the second READ asks for it without waiting.
+        let session = makeSession(transport: transport, credits: 18)
+        let client = SMBClientSession(session: session, treeId: 1)
+        let asksForTheLastCredit = SMBContinuationCountBarrier()
+        let releaseReservation = SMBAsyncCallbackSuspensionGate()
+        await session.setTransferCreditSnapshotHookForTesting { _, balance in
+            guard balance == 1 else { return }
+            asksForTheLastCredit.signal()
+            await releaseReservation.suspend()
+        }
+        let delivered = SMBContinuationCountBarrier()
+        defer {
+            releaseReservation.release()
+            transport.failConnection()
+        }
+
+        let operation = Task {
+            try await client.withReadStream(path: "file.bin", knownSize: UInt64(testChunkSize * 2)) { _ in delivered.signal() }
+        }
+        try await waitForCommand(transport, SMB2Commands.create, label: "CREATE of a READ short of credit")
+        try transport.completeCreate(credits: 0)
+        try await waitForReadCount(transport, 1)
+        try await smbIssue102AwaitWithTimeout("the second READ asks for credit") {
+            try await asksForTheLastCredit.waitForCount(1)
+        }
+
+        try await session.parkCreditWaiterForTesting(charge: 1)
+        try transport.respond(
+            to: transport.readRequests[0], payload: Array(repeating: 0x10, count: testChunkSize), credits: 0
+        )
+        try await smbIssue102AwaitWithTimeout("the first READ is answered") {
+            await session.waitForReceivedPacketDispatchCountForTesting(atLeast: 2)
+        }
+        releaseReservation.release()
+        try await smbIssue102AwaitWithTimeout("the first chunk is delivered") {
+            try await delivered.waitForCount(1)
+        }
+
+        await session.closeTransportAndWait(cause: "read_answered_while_it_asks_for_credit_test_complete")
+        _ = await operation.result
+    }
+
     func testDrainDeadlineClosesTransportAndReclaimsPendingReads() async throws {
         let testChunkSize = chunkSize
         let transport = SMBReadPipelineScriptTransport()

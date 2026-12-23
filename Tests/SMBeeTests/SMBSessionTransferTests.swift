@@ -131,6 +131,62 @@ final class SMBSessionTransferTests: SMBeeTestCase {
         }
     }
 
+    func testATransferThatLosesItsTreeFailsWithTheErrorOfAnEarlierChunk() async throws {
+        for direction in [SMBTransferDirection.read, .write] {
+            let transport = SMBWritePipelineScriptTransport()
+            defer { transport.failConnection() }
+            let transfer = try await startThreeChunksWithCreditForTwo(direction, transport: transport)
+
+            await transfer.session.reassignTreeIdForTesting(SMBScriptedTransfer.treeId)
+            try transfer.respond(to: 0)
+            try await transfer.waitUntilStopped()
+            try transfer.respond(to: 1, status: SMB2Status.accessDenied)
+
+            do {
+                try await transfer.waitForEnd()
+                XCTFail("the \(direction) went on in a later tree")
+            } catch {
+                let operation = direction == .read ? "READ" : "WRITE"
+                XCTAssertEqual(
+                    error as? SMBError,
+                    .accessDenied(status: SMB2Status.accessDenied, operation: operation),
+                    "\(direction): \(error)"
+                )
+            }
+            XCTAssertEqual(transfer.deliveredChunkCount, 1, "\(direction)")
+        }
+    }
+
+    func testATransferAsksAgainWhenCreditCameWhileItWasRefused() async throws {
+        for direction in [SMBTransferDirection.read, .write] {
+            let transport = SMBWritePipelineScriptTransport()
+            defer { transport.failConnection() }
+            // One credit stays after the CREATE and two chunks: a transfer that took the last one does not ask for more.
+            let session = SMBSession(
+                host: "server", port: 445, credential: .anonymous, transport: transport, initialCredits: 34
+            )
+            let asksForTheThirdChunk = SMBContinuationCountBarrier()
+            await session.setTransferCreditSnapshotHookForTesting { [weak session] _, balance in
+                guard balance < 16, let session else { return }
+                await session.refundCreditsForTesting(16)
+                if asksForTheThirdChunk.currentCount == 0 {
+                    // Another request takes all the credit before the transfer gets any.
+                    try? await session.parkCreditWaiterForTesting(charge: UInt16(balance) + 16)
+                }
+                asksForTheThirdChunk.signal()
+            }
+            let transfer = SMBScriptedTransfer(direction, chunks: 3, session: session, transport: transport)
+            try await transfer.completeCreate(credits: 0)
+
+            try await transfer.waitForRequests(3)
+
+            XCTAssertEqual(asksForTheThirdChunk.currentCount, 2, "\(direction)")
+            for index in 0..<3 { try transfer.respond(to: index) }
+            try await transfer.waitForEnd()
+            XCTAssertEqual(transfer.deliveredChunkCount, 3, "\(direction)")
+        }
+    }
+
     func testACancelledTransferDoesNotReportTheChunksAnsweredAfterTheCancellation() async throws {
         for direction in [SMBTransferDirection.read, .write] {
             let transport = SMBWritePipelineScriptTransport()

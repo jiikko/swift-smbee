@@ -1,6 +1,13 @@
 enum SMBTransferDirection: Equatable, Sendable {
     case read
     case write
+
+    var command: UInt16 {
+        switch self {
+        case .read: SMB2Commands.read
+        case .write: SMB2Commands.write
+        }
+    }
 }
 
 enum SMBTransferSendPhase: Equatable, Sendable {

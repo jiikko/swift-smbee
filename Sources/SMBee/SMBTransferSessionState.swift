@@ -349,8 +349,8 @@ struct SMBWriteTransferPreparation: Sendable {
 
 enum SMBWriteTransferCommitResult: Sendable {
     case committed(length: UInt32, creditBalance: UInt32, creditRevision: UInt64)
-    case wait(revision: UInt64, creditRevision: UInt64)
-    case stopped(revision: UInt64)
+    case wait(creditRevision: UInt64)
+    case stopped
     case complete
 }
 

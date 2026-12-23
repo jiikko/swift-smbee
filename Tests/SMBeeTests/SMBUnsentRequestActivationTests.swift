@@ -2298,7 +2298,10 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             ("private func sendFramedPacket(", "private func terminalizeSendFailureBeforeCreditRefund("),
             ("private func reserveCredit(", "private func claimOrReserveCredit("),
             ("private func claimOrReserveCredit(", "private func reserveVariableCredit("),
-            ("private func reserveVariableCredit(", "private func refundUnclaimedCredit(")
+            ("private func reserveVariableCredit(", "private func refundUnclaimedCredit("),
+            ("private func reserveTransferCredit(", "private func applyCreditRequest("),
+            ("private func reserveTransferRequestCredit(", "private func sendTransferRequest("),
+            ("private func sendTransferRequest(", "private func transferSendStarted(")
         ]
         // The senders sign and seal through SMBSessionSecurityContext (issue 121).
         let cryptoSource = try String(
@@ -3257,7 +3260,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let normalizedBody = Self.normalizedSource(String(body))
         let normalizedSource = Self.normalizedSource(source)
         let hook = try XCTUnwrap(
-            normalizedBody.range(of: "ifwaitIfUnavailable,lethook=transferCreditSnapshotHookForTesting")
+            normalizedBody.range(of: "iflethook=transferCreditSnapshotHookForTesting")
         )
         let snapshot = try XCTUnwrap(normalizedBody.range(of: "creditWindow.balanceSnapshot"))
         XCTAssertLessThan(hook.lowerBound, snapshot.lowerBound, "the lock-taking snapshot is inside the optional hook")

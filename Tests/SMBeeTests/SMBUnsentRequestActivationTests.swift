@@ -2038,12 +2038,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
     /// never resumed). Only these functions may end the session without scheduling the join
     /// themselves, because each of them joins or schedules the join right after.
     func testSourceShapeOnlyJoiningTerminalizersEndTheSessionWithoutJoin() throws {
-        let projectRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let sourceURL = projectRoot.appendingPathComponent("Sources/SMBee/SMBClient.swift")
-        let lines = try String(contentsOf: sourceURL, encoding: .utf8).components(separatedBy: "\n")
+        let lines = try sessionSourceLines()
         let allowed: Set<String> = [
             "closeTransport",
             "closeTransportAndWait",
@@ -2051,20 +2046,11 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             "beginWireDrainTerminalization",
             "beginTransferDrainTerminalization"
         ]
-        var enclosingFunction: String?
-        var callers: [String] = []
-        var bodies: [String: String] = [:]
-        for line in lines {
-            if let range = line.range(of: "func "),
-               let open = line[range.upperBound...].firstIndex(where: { $0 == "(" || $0 == "<" }) {
-                enclosingFunction = String(line[range.upperBound..<open])
-            }
-            if let name = enclosingFunction {
-                bodies[name, default: ""] += line.filter { !$0.isWhitespace }
-            }
-            guard line.contains("terminateTransportWithoutJoin("), !line.contains("func ") else { continue }
-            callers.append(enclosingFunction ?? "<top level>")
-        }
+        let callers = lines
+            .filter { $0.text.contains("terminateTransportWithoutJoin(") && !$0.text.contains("func ") }
+            .map { $0.function }
+        let bodies = Dictionary(grouping: lines) { $0.function }
+            .mapValues { $0.map { $0.text.filter { !$0.isWhitespace } }.joined() }
         XCTAssertFalse(callers.isEmpty, "the scan must find the terminal entry's callers")
         XCTAssertEqual(
             Set(callers).subtracting(allowed),
@@ -2078,6 +2064,34 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         }
         let closeAndWait = try XCTUnwrap(bodies["closeTransportAndWait"])
         XCTAssertTrue(closeAndWait.contains("normalizeActiveRequestRecordAtTerminalJoin("), "closeTransportAndWait is the join")
+    }
+
+    /// Nothing signals a transfer that left its table, so the function that takes it out must also end its waits.
+    func testSourceShapeOnlyRemoveTransferTakesATransferOutOfItsTable() throws {
+        let lines = try sessionSourceLines()
+        let removal = #"\b(read|write)Transfers(\.(remove|popFirst)|\[[^\]]*\]\s*=\s*nil\b|\s*=(?!=))"#
+        let removers = lines
+            .filter { $0.text.range(of: removal, options: .regularExpression) != nil }
+            .map { $0.function }
+        XCTAssertEqual(removers, ["removeTransfer", "removeTransfer"])
+        XCTAssertTrue(lines.contains { $0.function == "removeTransfer" && $0.text.contains("markRemoved()") })
+    }
+
+    /// Every line of SMBClient.swift with the name of the function it is in.
+    private func sessionSourceLines() throws -> [(function: String, text: String)] {
+        let projectRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let source = try String(contentsOf: projectRoot.appendingPathComponent("Sources/SMBee/SMBClient.swift"), encoding: .utf8)
+        var function = "<top level>"
+        return source.components(separatedBy: "\n").map { line in
+            if let range = line.range(of: "func "),
+               let open = line[range.upperBound...].firstIndex(where: { $0 == "(" || $0 == "<" }) {
+                function = String(line[range.upperBound..<open])
+            }
+            return (function, line)
+        }
     }
 
     func testSourceShapeTreeAdapterAndUnsentReceiptShareTheCanonicalTransition() throws {

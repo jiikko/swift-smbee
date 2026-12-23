@@ -370,49 +370,137 @@ enum SMBWriteTransferDriverAction: Sendable {
     case failed(Error)
 }
 
-/// WRITE protocol state lives on the session actor; the API task owns source callbacks,
-/// ordered ACK retirement, drain, and any terminal join.
-final class SMBSessionWriteTransfer {
-    let handle: SMBWriteTransferHandle
+/// The state a READ and a WRITE transfer share: the file, the slots, the tasks waiting for a change, and the timer that bounds the
+/// drain. The two kinds hold one instead of conforming to a protocol, because the set is closed at these two (issue 288).
+final class SMBSessionTransfer {
+    struct DrainTimer {
+        let identity: UUID
+        let deadline: ContinuousClock.Instant
+        let task: Task<Void, Never>
+    }
+
     let generation: UInt64
     /// The tree the transfer was admitted on. A TreeId alone can name a later tree (issue 153).
     let treeIdentity: SMBTreeIdentity
-    var treeId: UInt32 { treeIdentity.treeId }
     let fileId: [UInt8]
-    let startingOffset: UInt64
     let operationDeadline: ContinuousClock.Instant?
     let window: SMBTransferWindow
+    var operationDeadlineStopRecorded = false
+    private(set) var revision: UInt64 = 0
+    private(set) var creditRevision: UInt64 = 0
+    private(set) var drainTimer: DrainTimer?
+    private var eventWaiters: [CheckedContinuation<Void, Never>] = []
+    private var isRemoved = false
+
+    var identifier: UInt64 { window.transferIdentifier }
+    var direction: SMBTransferDirection { window.direction }
+    var treeId: UInt32 { treeIdentity.treeId }
+    var drainTimeoutCause: String {
+        direction == .read ? "read_transfer_drain_timeout" : "write_transfer_drain_timeout"
+    }
+
+    init(
+        identifier: UInt64,
+        direction: SMBTransferDirection,
+        generation: UInt64,
+        treeIdentity: SMBTreeIdentity,
+        fileId: [UInt8],
+        startingOffset: UInt64,
+        operationDeadline: ContinuousClock.Instant?
+    ) {
+        self.generation = generation
+        self.treeIdentity = treeIdentity
+        self.fileId = fileId
+        self.operationDeadline = operationDeadline
+        self.window = SMBTransferWindow(
+            transferIdentifier: identifier,
+            direction: direction,
+            startingOffset: startingOffset
+        )
+    }
+
+    func signal() {
+        revision &+= 1
+        resumeWaiters()
+    }
+
+    func signalCreditAvailability() {
+        creditRevision &+= 1
+        signal()
+    }
+
+    /// Nothing signals a transfer the session no longer holds, so a wait that starts after this must not park.
+    func markRemoved() {
+        isRemoved = true
+        resumeWaiters()
+    }
+
+    func hasNoEvent(since observedRevision: UInt64) -> Bool {
+        !isRemoved && revision == observedRevision
+    }
+
+    /// Returns false, with `continuation` already resumed, when there is nothing left to wait for.
+    func park(_ continuation: CheckedContinuation<Void, Never>, after observedRevision: UInt64) -> Bool {
+        guard hasNoEvent(since: observedRevision) else {
+            continuation.resume()
+            return false
+        }
+        eventWaiters.append(continuation)
+        return true
+    }
+
+    /// Cancels the running timer before `start` makes the next one.
+    func replaceDrainTimer(deadline: ContinuousClock.Instant, start: (UUID) -> Task<Void, Never>) {
+        drainTimer?.task.cancel()
+        let identity = UUID()
+        drainTimer = DrainTimer(identity: identity, deadline: deadline, task: start(identity))
+    }
+
+    /// Returns false for a timer that was replaced or removed while its wake was on the way.
+    func consumeDrainTimer(_ identity: UUID) -> Bool {
+        guard drainTimer?.identity == identity else { return false }
+        drainTimer = nil
+        return true
+    }
+
+    func takeDrainTimer() -> DrainTimer? {
+        defer { drainTimer = nil }
+        return drainTimer
+    }
+
+    private func resumeWaiters() {
+        guard !eventWaiters.isEmpty else { return }
+        let waiters = eventWaiters
+        eventWaiters = []
+        waiters.forEach { $0.resume() }
+    }
+}
+
+/// WRITE protocol state lives on the session actor; the API task owns source callbacks,
+/// ordered ACK retirement, drain, and any terminal join.
+final class SMBSessionWriteTransfer {
+    let transfer: SMBSessionTransfer
     let retireSuccessfulWritesInline: Bool
     var sourceEOF = false
-    var operationDeadlineStopRecorded = false
-    var revision: UInt64 = 0
-    var creditRevision: UInt64 = 0
-    var eventWaiters: [CheckedContinuation<Void, Never>] = []
-    var drainTimerIdentity: UUID?
-    var drainTimerDeadline: ContinuousClock.Instant?
-    var drainTimer: Task<Void, Never>?
 
     init(
         handle: SMBWriteTransferHandle,
-        generation: UInt64,
         treeIdentity: SMBTreeIdentity,
         fileId: [UInt8],
         startingOffset: UInt64,
         operationDeadline: ContinuousClock.Instant?,
         retireSuccessfulWritesInline: Bool
     ) {
-        self.handle = handle
-        self.generation = generation
-        self.treeIdentity = treeIdentity
-        self.fileId = fileId
-        self.startingOffset = startingOffset
-        self.operationDeadline = operationDeadline
-        self.retireSuccessfulWritesInline = retireSuccessfulWritesInline
-        self.window = SMBTransferWindow(
-            transferIdentifier: handle.identifier,
+        self.transfer = SMBSessionTransfer(
+            identifier: handle.identifier,
             direction: .write,
-            startingOffset: startingOffset
+            generation: handle.generation,
+            treeIdentity: treeIdentity,
+            fileId: fileId,
+            startingOffset: startingOffset,
+            operationDeadline: operationDeadline
         )
+        self.retireSuccessfulWritesInline = retireSuccessfulWritesInline
     }
 }
 
@@ -454,44 +542,29 @@ enum SMBWriteTransferDrainResult: Sendable {
 /// The session owns transfer protocol state. The caller's task owns this record's driver,
 /// callback execution, ordered retirement, draining, and any terminal join.
 final class SMBSessionReadTransfer {
-    let handle: SMBReadTransferHandle
-    let generation: UInt64
-    /// The tree the transfer was admitted on. A TreeId alone can name a later tree (issue 153).
-    let treeIdentity: SMBTreeIdentity
-    var treeId: UInt32 { treeIdentity.treeId }
-    let fileId: [UInt8]
+    let transfer: SMBSessionTransfer
     let startingOffset: UInt64
     let endOffset: UInt64
-    let operationDeadline: ContinuousClock.Instant?
-    let window: SMBTransferWindow
-    var operationDeadlineStopRecorded = false
-    var revision: UInt64 = 0
-    var creditRevision: UInt64 = 0
-    var eventWaiters: [CheckedContinuation<Void, Never>] = []
     var pendingReadDecodes: [SMBTransferTicket: SMBReceivedFrame] = [:]
-    var drainTimerIdentity: UUID?
-    var drainTimer: Task<Void, Never>?
 
     init(
         handle: SMBReadTransferHandle,
-        generation: UInt64,
         treeIdentity: SMBTreeIdentity,
         fileId: [UInt8],
         startingOffset: UInt64,
         endOffset: UInt64,
         operationDeadline: ContinuousClock.Instant?
     ) {
-        self.handle = handle
-        self.generation = generation
-        self.treeIdentity = treeIdentity
-        self.fileId = fileId
+        self.transfer = SMBSessionTransfer(
+            identifier: handle.identifier,
+            direction: .read,
+            generation: handle.generation,
+            treeIdentity: treeIdentity,
+            fileId: fileId,
+            startingOffset: startingOffset,
+            operationDeadline: operationDeadline
+        )
         self.startingOffset = startingOffset
         self.endOffset = endOffset
-        self.operationDeadline = operationDeadline
-        self.window = SMBTransferWindow(
-            transferIdentifier: handle.identifier,
-            direction: .read,
-            startingOffset: startingOffset
-        )
     }
 }

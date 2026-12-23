@@ -477,6 +477,65 @@ final class SMBWarningTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertTrue(message.contains("cause=test_wire_drain_terminalization"), message)
     }
 
+    func testATransferWhoseDrainTimerFiresThrowsTheTimeoutAndReportsIt() async throws {
+        for direction in [SMBTransferDirection.read, .write] {
+            try await assertDrainDeadlineEndsARefusedTransfer(direction) { _, drainSleeper in
+                drainSleeper.fire(for: .seconds(30))
+            }
+        }
+    }
+
+    func testATransferWhoseLastAnswerComesAtTheDrainDeadlineThrowsTheTimeoutAndReportsIt() async throws {
+        for direction in [SMBTransferDirection.read, .write] {
+            try await assertDrainDeadlineEndsARefusedTransfer(direction) { transfer, _ in try transfer.respond(to: 1) }
+        }
+    }
+
+    /// Of a transfer's two requests the first is refused, and the second is still unanswered when the clock reaches the
+    /// drain deadline. The caller gets the timeout, not the refusal, because the session closed the wire.
+    private func assertDrainDeadlineEndsARefusedTransfer(
+        _ direction: SMBTransferDirection,
+        atTheDeadline: (SMBScriptedTransfer, SMBKeyedManualSleeper) throws -> Void
+    ) async throws {
+        let recorder = WarningRecorder()
+        let transport = SMBWritePipelineScriptTransport()
+        let clock = SMBActivationTestClock()
+        let drainSleeper = SMBKeyedManualSleeper()
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: .anonymous,
+            transport: transport,
+            initialCredits: 81,
+            cleanupTimeout: .seconds(30),
+            sessionTime: clock.source,
+            cleanupTimeoutSleeper: { try await drainSleeper.sleep(for: $0) },
+            warningHandler: recorder.record
+        )
+        defer { transport.failConnection() }
+        let transfer = SMBScriptedTransfer(direction, chunks: 2, session: session, transport: transport)
+        try await transfer.completeCreate()
+        try await transfer.waitForRequests(2)
+        try transfer.respond(to: 0, status: SMB2Status.accessDenied)
+        try await awaitWithTimeout("\(direction) drain timer") { await drainSleeper.waitUntilSleeping(for: .seconds(30)) }
+
+        clock.advance(by: .seconds(30), resumeDueSleeps: false)
+        try atTheDeadline(transfer, drainSleeper)
+        do {
+            try await transfer.waitForEnd()
+            XCTFail("the \(direction) completed")
+        } catch {
+            XCTAssertEqual(error as? SMBTransportError, .timedOut, "\(direction): \(error)")
+        }
+        XCTAssertEqual(transport.closeCount, 1, "\(direction)")
+        await session.closeTransportAndWait(cause: "test_close")
+
+        XCTAssertEqual(recorder.warnings.map(\.reason), ["session_closed_on_fault"], "\(direction)")
+        let message = try XCTUnwrap(recorder.warnings.first?.message)
+        XCTAssertTrue(message.contains("cause=\(direction)_transfer_drain_timeout"), message)
+        XCTAssertTrue(message.contains("SMBTransportError: timedOut"), message)
+    }
+
     /// A send that fails with something other than a lost connection ends the wire with a cause the other requests do
     /// not get; it warns once, and the keepalive does not warn again.
     func testKeepaliveEchoSendTimeoutReportsOnlyThatTheSessionClosedTheWire() async throws {

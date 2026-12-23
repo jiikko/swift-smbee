@@ -1707,6 +1707,107 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         )
     }
 
+    func testWriteDrainTimerKeepsRunningWhenALateFailureLeavesTheDeadline() async throws {
+        let transport = SMBWritePipelineScriptTransport()
+        let virtualTime = SMBWritePipelineVirtualClock()
+        let drainSleeper = SMBKeyedManualSleeper()
+        let timersStarted = SMBWritePipelineCounter()
+        let session = makeSession(
+            transport: transport,
+            credits: 81,
+            sessionTime: SMBSessionMonotonicTime(
+                now: { virtualTime.now() },
+                sleep: { try await drainSleeper.sleep(for: $0) }
+            ),
+            cleanupTimeoutSleeper: { try await drainSleeper.sleep(for: $0) }
+        )
+        await session.setWriteTransferDrainTimerScheduledHookForTesting { _ = timersStarted.increment() }
+        let client = SMBClientSession(session: session, treeId: 1)
+        let data = patternedBytes(count: chunkSize * 2)
+        defer { transport.failConnection() }
+
+        let operation = Task { try await client.upload(path: "late-failure.bin", data: data) }
+        try await waitForCommand(transport, SMB2Commands.create, occurrence: 1)
+        try transport.completeCreate()
+        try await waitForWrites(transport, offsets: [0, UInt64(chunkSize)])
+        // A send that completes after the stop would ask for a timer too.
+        try await waitForActiveSendTasks(session, label: "late-failure WRITE send owners")
+        operation.cancel()
+        try await smbIssue102AwaitWithTimeout("cancelled WRITE drain timer") {
+            await drainSleeper.waitUntilSleeping(for: .seconds(30))
+        }
+
+        let dispatched = await session.receivedPacketDispatchCountForTesting()
+        virtualTime.advance(by: .seconds(1))
+        try transport.respond(to: request(at: 0, in: transport), status: SMB2Status.accessDenied)
+        await session.waitForReceivedPacketDispatchCountForTesting(atLeast: dispatched + 1)
+        XCTAssertEqual(timersStarted.value, 1)
+        XCTAssertEqual(drainSleeper.activeSleepCount(for: .seconds(30)), 1)
+
+        try transport.respond(to: request(at: UInt64(chunkSize), in: transport))
+        do {
+            try await smbIssue102AwaitWithTimeout("cancelled WRITE completion") { try await operation.value }
+            XCTFail("cancelled WRITE unexpectedly succeeded")
+        } catch is CancellationError {
+            // The stop came before the failure.
+        }
+        XCTAssertEqual(drainSleeper.activeSleepCount(for: .seconds(30)), 0)
+        await session.closeTransportAndWait(cause: "write_late_failure_test_complete")
+    }
+
+    func testWriteDrainTimerMovesToTheResponseDeadlineOfASendThatEndsAfterTheStop() async throws {
+        let transport = SMBWritePipelineGatedSendTransport(gatedOffset: UInt64(chunkSize))
+        let virtualTime = SMBWritePipelineVirtualClock()
+        let drainSleeper = SMBKeyedManualSleeper()
+        let requestSleeper = SMBKeyedManualSleeper()
+        let session = makeSession(
+            transport: transport,
+            credits: 81,
+            requestTimeout: .seconds(10),
+            sessionTime: SMBSessionMonotonicTime(
+                now: { virtualTime.now() },
+                sleep: { try await drainSleeper.sleep(for: $0) }
+            ),
+            requestTimeoutSleeper: { try await requestSleeper.sleep(for: $0) },
+            cleanupTimeoutSleeper: { try await drainSleeper.sleep(for: $0) }
+        )
+        let client = SMBClientSession(session: session, treeId: 1)
+        let data = patternedBytes(count: chunkSize * 2)
+        defer {
+            transport.releaseGatedSend()
+            transport.failConnection()
+        }
+
+        let operation = Task { try await client.upload(path: "late-send.bin", data: data) }
+        try await waitForCommand(transport, SMB2Commands.create, occurrence: 1)
+        try transport.completeCreate()
+        try await waitForWrites(transport, offsets: [0, UInt64(chunkSize)])
+        try await smbIssue102AwaitWithTimeout("the second WRITE is still sending") {
+            try await transport.waitUntilGatedSend()
+        }
+        try transport.respond(to: request(at: 0, in: transport), status: SMB2Status.accessDenied)
+        try await smbIssue102AwaitWithTimeout("drain timer of the failed WRITE") {
+            await drainSleeper.waitUntilSleeping(for: .seconds(30))
+        }
+
+        virtualTime.advance(by: .seconds(1))
+        transport.releaseGatedSend()
+        try await smbIssue102AwaitWithTimeout("drain timer at the response deadline of the late send") {
+            await drainSleeper.waitUntilSleeping(for: .seconds(10))
+        }
+        XCTAssertFalse(drainSleeper.isSleeping(for: .seconds(30)))
+
+        try transport.respond(to: request(at: UInt64(chunkSize), in: transport))
+        do {
+            try await smbIssue102AwaitWithTimeout("failed WRITE completion") { try await operation.value }
+            XCTFail("failed WRITE unexpectedly succeeded")
+        } catch SMBError.accessDenied(status: SMB2Status.accessDenied, operation: "WRITE") {
+            // The late send itself succeeded.
+        }
+        XCTAssertEqual(transport.closeCount, 0)
+        await session.closeTransportAndWait(cause: "write_late_send_test_complete")
+    }
+
     func testOperationDeadlineClosesWhenCommittedWritesCannotDrain() async throws {
         let transport = SMBWritePipelineScriptTransport()
         let virtualTime = SMBWritePipelineVirtualClock()
@@ -1991,7 +2092,9 @@ final class SMBWritePipelineTests: SMBeeTestCase {
     private func makeSession(
         transport: SMBWritePipelineScriptTransport,
         credits: UInt32,
+        requestTimeout: Duration? = nil,
         sessionTime: SMBSessionMonotonicTime = .production(),
+        requestTimeoutSleeper: (@Sendable (Duration) async throws -> Void)? = nil,
         cleanupTimeoutSleeper: (@Sendable (Duration) async throws -> Void)? = nil
     ) -> SMBSession {
         SMBSession(
@@ -2001,8 +2104,9 @@ final class SMBWritePipelineTests: SMBeeTestCase {
             transport: transport,
             initialCredits: credits,
             cleanupTimeout: .seconds(30),
-            requestTimeout: nil,
+            requestTimeout: requestTimeout,
             sessionTime: sessionTime,
+            requestTimeoutSleeper: requestTimeoutSleeper,
             cleanupTimeoutSleeper: cleanupTimeoutSleeper,
             debugLogger: .environment
         )

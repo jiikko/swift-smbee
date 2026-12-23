@@ -1835,6 +1835,52 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         }
     }
 
+    func testConnectionLossWhileTheCallerHoldsAChunkOutranksTheRefusalOfTheNextChunk() async throws {
+        let testChunkSize = chunkSize
+        let transport = SMBReadPipelineScriptTransport()
+        let session = makeSession(transport: transport, credits: 81)
+        let client = SMBClientSession(session: session, treeId: 1)
+        let callbackEntered = SMBContinuationCountBarrier()
+        let callbackGate = SMBContinuationAsyncGate()
+        let callbackGateClock = ManualSMBSleeper()
+        defer {
+            callbackGate.release()
+            transport.failConnection()
+        }
+
+        let operation = Task {
+            try await client.withReadStream(path: "file.bin", knownSize: UInt64(testChunkSize * 2)) { _ in
+                callbackEntered.signal()
+                try await callbackGate.suspend(
+                    timeout: .seconds(30),
+                    sleeper: { try await callbackGateClock.sleep(for: $0) }
+                )
+            }
+        }
+        try await waitForCommand(transport, SMB2Commands.create, label: "held-chunk READ CREATE")
+        try transport.completeCreate()
+        try await waitForReadCount(transport, 2)
+        try transport.respond(to: transport.readRequests[0], payload: Array(repeating: 0x10, count: testChunkSize))
+        try await smbIssue102AwaitWithTimeout("the caller holds the first chunk") {
+            try await callbackEntered.waitForCount(1)
+        }
+        try transport.respond(to: transport.readRequests[1], status: SMB2Status.accessDenied)
+        try await smbIssue102AwaitWithTimeout("the refused chunk stops the READ") {
+            await session.waitForReadTransfersStoppedForTesting()
+        }
+        await session.closeTransportAndWait(cause: "held_chunk_connection_loss")
+        callbackGate.release()
+
+        do {
+            try await smbIssue102AwaitWithTimeout("READ fails after the caller returns the chunk") {
+                try await operation.value
+            }
+            XCTFail("the read completed")
+        } catch SMBError.connectionLost(let operation) {
+            XCTAssertEqual(operation, "READ")
+        }
+    }
+
     func testOperationDeadlineDrainsCommittedReadsWithoutCancelPackets() async throws {
         let testChunkSize = chunkSize
         let transport = SMBReadPipelineScriptTransport()

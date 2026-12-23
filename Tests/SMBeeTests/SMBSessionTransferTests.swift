@@ -1,0 +1,238 @@
+import Foundation
+import XCTest
+@testable import SMBee
+
+final class SMBSessionTransferTests: SMBeeTestCase {
+    func testSignalResumesEveryParkedWaitAndAWaitForAnOlderRevisionDoesNotPark() async throws {
+        let host = SMBSessionTransferHost()
+        let parked = SMBContinuationCountBarrier()
+        let waits = (0..<2).map { _ in
+            Task { await host.wait(after: 0) { parked.signal() } }
+        }
+        try await parked.waitForCount(2)
+
+        await host.signal()
+
+        for wait in waits {
+            let didPark = try await smbIssue102AwaitWithTimeout("a parked wait resumes") { await wait.value }
+            XCTAssertTrue(didPark)
+        }
+        let parksForOlderRevision = try await smbIssue102AwaitWithTimeout("a wait for an older revision returns") {
+            await host.wait(after: 0)
+        }
+        XCTAssertFalse(parksForOlderRevision)
+    }
+
+    func testRemovalResumesAParkedWaitAndNoLaterWaitParks() async throws {
+        let host = SMBSessionTransferHost()
+        let parked = SMBContinuationCountBarrier()
+        let wait = Task { await host.wait(after: 0) { parked.signal() } }
+        try await parked.waitForCount(1)
+
+        await host.markRemoved()
+
+        let didPark = try await smbIssue102AwaitWithTimeout("the parked wait resumes at removal") { await wait.value }
+        XCTAssertTrue(didPark)
+        let parksAfterRemoval = try await smbIssue102AwaitWithTimeout("a wait after removal returns") {
+            await host.wait(after: host.revision)
+        }
+        XCTAssertFalse(parksAfterRemoval)
+    }
+
+    func testOnlyACreditSignalAdvancesTheCreditRevision() {
+        let transfer = makeTransfer()
+
+        transfer.signal()
+        XCTAssertEqual(transfer.revision, 1)
+        XCTAssertEqual(transfer.creditRevision, 0)
+
+        transfer.signalCreditAvailability()
+        XCTAssertEqual(transfer.revision, 2)
+        XCTAssertEqual(transfer.creditRevision, 1)
+    }
+
+    func testOnlyTheRunningDrainTimerIsConsumedAndOnlyOnce() throws {
+        let transfer = makeTransfer()
+        let deadline = ContinuousClock.now
+        let runUntilCancelled: (UUID) -> Task<Void, Never> = { _ in Task { try? await Task.sleep(for: .seconds(60)) } }
+        transfer.replaceDrainTimer(deadline: deadline, start: runUntilCancelled)
+        let replaced = try XCTUnwrap(transfer.drainTimer)
+        transfer.replaceDrainTimer(deadline: deadline, start: runUntilCancelled)
+        let running = try XCTUnwrap(transfer.drainTimer)
+        defer { running.task.cancel() }
+
+        XCTAssertTrue(replaced.task.isCancelled)
+        XCTAssertFalse(running.task.isCancelled)
+        XCTAssertFalse(transfer.consumeDrainTimer(replaced.identity))
+        XCTAssertEqual(transfer.drainTimer?.identity, running.identity)
+        XCTAssertTrue(transfer.consumeDrainTimer(running.identity))
+        XCTAssertFalse(transfer.consumeDrainTimer(running.identity))
+    }
+
+    func testATakenDrainTimerIsNoLongerConsumed() throws {
+        let transfer = makeTransfer()
+        transfer.replaceDrainTimer(deadline: .now) { _ in Task {} }
+
+        let taken = try XCTUnwrap(transfer.takeDrainTimer())
+
+        XCTAssertFalse(transfer.consumeDrainTimer(taken.identity))
+        XCTAssertNil(transfer.takeDrainTimer())
+    }
+
+    func testADrainTimeoutIsReportedUnderTheDirectionOfTheTransfer() {
+        XCTAssertEqual(makeTransfer(direction: .read).drainTimeoutCause, "read_transfer_drain_timeout")
+        XCTAssertEqual(makeTransfer(direction: .write).drainTimeoutCause, "write_transfer_drain_timeout")
+    }
+
+    func testAnAnsweredChunkReachesTheCallerWhileTheTransferHasNoCreditForTheNextRequest() async throws {
+        for direction in [SMBTransferDirection.read, .write] {
+            let transport = SMBWritePipelineScriptTransport()
+            defer { transport.failConnection() }
+            let transfer = try await startThreeChunksWithCreditForTwo(direction, transport: transport)
+
+            for index in 0..<2 {
+                try transfer.respond(to: index, credits: 0)
+                try await transfer.waitForDeliveredChunks(index + 1)
+            }
+            XCTAssertEqual(transfer.requestCount, 2, "\(direction)")
+
+            await transfer.session.grantCreditsForTesting(17)
+            try await transfer.waitForRequests(3)
+            try transfer.respond(to: 2)
+            try await transfer.waitForEnd()
+            XCTAssertEqual(transfer.deliveredChunkCount, 3, "\(direction)")
+        }
+    }
+
+    func testATransferThatLosesItsTreeDeliversTheChunksOnTheWireBeforeItFails() async throws {
+        for direction in [SMBTransferDirection.read, .write] {
+            let transport = SMBWritePipelineScriptTransport()
+            defer { transport.failConnection() }
+            let transfer = try await startThreeChunksWithCreditForTwo(direction, transport: transport)
+
+            await transfer.session.reassignTreeIdForTesting(SMBScriptedTransfer.treeId)
+            try transfer.respond(to: 0)
+            try await transfer.waitUntilStopped()
+            try transfer.respond(to: 1)
+
+            do {
+                try await transfer.waitForEnd()
+                XCTFail("the \(direction) went on in a later tree")
+            } catch {
+                let operation = direction == .read ? "READ" : "WRITE"
+                XCTAssertEqual(
+                    error as? SMBError,
+                    .treeUnavailable(treeId: SMBScriptedTransfer.treeId, operation: operation),
+                    "\(direction): \(error)"
+                )
+            }
+            XCTAssertEqual(transfer.deliveredChunkCount, 2, "\(direction)")
+            XCTAssertEqual(transfer.requestCount, 2, "\(direction)")
+        }
+    }
+
+    func testACancelledTransferDoesNotReportTheChunksAnsweredAfterTheCancellation() async throws {
+        for direction in [SMBTransferDirection.read, .write] {
+            let transport = SMBWritePipelineScriptTransport()
+            defer { transport.failConnection() }
+            let transfer = try await startThreeChunksWithCreditForTwo(direction, transport: transport)
+
+            transfer.cancel()
+            try await transfer.waitUntilStopped()
+            try transfer.respond(to: 0)
+            try transfer.respond(to: 1)
+
+            do {
+                try await transfer.waitForEnd()
+                XCTFail("the cancelled \(direction) completed")
+            } catch {
+                XCTAssertTrue(error is CancellationError, "\(direction): \(error)")
+            }
+            XCTAssertEqual(transfer.deliveredChunkCount, 0, "\(direction)")
+        }
+    }
+
+    func testATransferWhoseRequestTimesOutThrowsTheTimeout() async throws {
+        for direction in [SMBTransferDirection.read, .write] {
+            let transport = SMBWritePipelineScriptTransport()
+            defer { transport.failConnection() }
+            let clock = SMBActivationTestClock()
+            let requestSleeper = SMBKeyedManualSleeper()
+            let session = SMBSession(
+                host: "server",
+                port: 445,
+                credential: .anonymous,
+                transport: transport,
+                initialCredits: 33,
+                requestTimeout: .seconds(5),
+                sessionTime: clock.source,
+                requestTimeoutSleeper: { try await requestSleeper.sleep(for: $0) }
+            )
+            let transfer = SMBScriptedTransfer(direction, chunks: 2, session: session, transport: transport)
+            try await transfer.completeCreate()
+            try await transfer.waitForRequests(2)
+            try await smbIssue102AwaitWithTimeout("the \(direction) requests have a timer") {
+                await requestSleeper.waitUntilSleeping(for: .seconds(5))
+            }
+
+            clock.advance(by: .seconds(5), resumeDueSleeps: false)
+            requestSleeper.fire(for: .seconds(5))
+
+            do {
+                try await transfer.waitForEnd()
+                XCTFail("the \(direction) completed")
+            } catch {
+                XCTAssertEqual(error as? SMBTransportError, .timedOut, "\(direction): \(error)")
+            }
+        }
+    }
+
+    /// CREATE takes one credit and each 1 MiB request 16.
+    private func startThreeChunksWithCreditForTwo(
+        _ direction: SMBTransferDirection,
+        transport: SMBWritePipelineScriptTransport
+    ) async throws -> SMBScriptedTransfer {
+        let session = SMBSession(host: "server", port: 445, credential: .anonymous, transport: transport, initialCredits: 33)
+        let transfer = SMBScriptedTransfer(direction, chunks: 3, session: session, transport: transport)
+        try await transfer.completeCreate(credits: 0)
+        try await transfer.waitForRequests(2)
+        return transfer
+    }
+}
+
+private func makeTransfer(direction: SMBTransferDirection = .read) -> SMBSessionTransfer {
+    SMBSessionTransfer(
+        identifier: 1,
+        direction: direction,
+        generation: 1,
+        treeIdentity: SMBTreeIdentity(sessionInstance: UUID(), generation: 1, treeId: 7, incarnationSequence: 1),
+        fileId: [],
+        startingOffset: 0,
+        operationDeadline: nil
+    )
+}
+
+/// Runs every call on one actor, as the session does.
+private actor SMBSessionTransferHost {
+    private let transfer = makeTransfer()
+
+    var revision: UInt64 { transfer.revision }
+
+    /// Returns whether the wait parked.
+    func wait(after revision: UInt64, onParked: () -> Void = {}) async -> Bool {
+        var didPark = false
+        await withCheckedContinuation { continuation in
+            didPark = transfer.park(continuation, after: revision)
+            if didPark { onParked() }
+        }
+        return didPark
+    }
+
+    func signal() {
+        transfer.signal()
+    }
+
+    func markRemoved() {
+        transfer.markRemoved()
+    }
+}

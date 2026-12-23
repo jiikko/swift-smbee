@@ -1726,13 +1726,9 @@ actor SMBSession {
             }
         }
         if shouldStartTransferRetirementPump { startTransferRetirementEffectPumpIfNeeded() }
-        for state in readTransfers.values where state.treeIdentity == identity {
-            scheduleReadTransferDrainTimer(state)
-            signalReadTransfer(state)
-        }
-        for state in writeTransfers.values where state.treeIdentity == identity {
-            scheduleWriteTransferDrainTimer(state)
-            signalWriteTransfer(state)
+        for transfer in liveTransfers where transfer.treeIdentity == identity {
+            scheduleTransferDrainTimer(transfer)
+            transfer.signal()
         }
 
         let committedRequestIdentities = pendingResponses.values.compactMap { pending -> SMBRequestIdentity? in
@@ -2147,8 +2143,8 @@ actor SMBSession {
         // reconnect and smbcli's exit code 5. The cause goes to `session_closed_on_fault` below.
         failWire(error: SMBTransportError.connectionClosed, recordFirstFault: false)
         let terminalError = wireFailure ?? SMBTransportError.connectionClosed
-        markReadTransfersTerminalClose(terminalError)
-        markWriteTransfersTerminalClose(terminalError)
+        markTransfersTerminalClose(readTransfers.values.map(\.transfer), error: terminalError)
+        markTransfersTerminalClose(writeTransfers.values.map(\.transfer), error: terminalError)
         transitionCleanupLedger(nil, .terminal)
         if onFault, !waitersGetTheCause, let diagnosticError {
             reportFaultClose(cause: cause, error: diagnosticError)
@@ -2198,8 +2194,7 @@ actor SMBSession {
             }
             await retirementPump.value
         }
-        markReadTransfersTerminalJoinComplete()
-        markWriteTransfersTerminalJoinComplete()
+        markTransfersTerminalJoinComplete()
         for identity in Array(operationBarrierByRequest.keys) {
             completeOperationBarrierIfWireWorkIsComplete(
                 for: identity,
@@ -2529,8 +2524,8 @@ actor SMBSession {
             readTransfers.count,
             writeTransfers.count,
             readTransfers.values.reduce(into: 0) { $0 += $1.pendingReadDecodes.count },
-            readTransfers.values.filter { $0.drainTimer != nil || $0.drainTimerIdentity != nil }.count,
-            writeTransfers.values.filter { $0.drainTimer != nil || $0.drainTimerIdentity != nil }.count,
+            readTransfers.values.filter { $0.transfer.drainTimer != nil }.count,
+            writeTransfers.values.filter { $0.transfer.drainTimer != nil }.count,
             owners.filter(\.supplierOwned).count,
             owners.filter { $0.deliveryOwned || $0.decodeOwned }.count,
             owners.filter { !$0.slotReleased }.count,
@@ -2570,8 +2565,7 @@ actor SMBSession {
         transferIdentifier: UInt64,
         slotIndex: Int
     ) -> SMBTransferWindowSlotSnapshotForTesting? {
-        readTransfers[transferIdentifier]?.window.slotSnapshotForTesting(slotIndex)
-            ?? writeTransfers[transferIdentifier]?.window.slotSnapshotForTesting(slotIndex)
+        liveTransfer(transferIdentifier)?.window.slotSnapshotForTesting(slotIndex)
     }
 
     func queuedTransferRequestCountForTesting(command: UInt16) -> Int {
@@ -4003,12 +3997,9 @@ actor SMBSession {
             startTransferRetirementEffectPumpIfNeeded()
         }
         resumeSatisfiedTestingCountWaiters()
-        if let state = readTransfers[ticket.transferIdentifier] {
-            scheduleReadTransferDrainTimer(state)
-            signalReadTransfer(state)
-        } else if let state = writeTransfers[ticket.transferIdentifier] {
-            scheduleWriteTransferDrainTimer(state)
-            signalWriteTransfer(state)
+        if let transfer = liveTransfer(ticket.transferIdentifier) {
+            scheduleTransferDrainTimer(transfer)
+            transfer.signal()
         }
     }
 
@@ -4142,8 +4133,7 @@ actor SMBSession {
             startTransferRetirementEffectPumpIfNeeded()
         }
         for transferIdentifier in affectedTransferIdentifiers {
-            if let state = readTransfers[transferIdentifier] { signalReadTransfer(state) }
-            if let state = writeTransfers[transferIdentifier] { signalWriteTransfer(state) }
+            liveTransfer(transferIdentifier)?.signal()
         }
         await completeReadyOperationBarriers()
     }
@@ -4457,18 +4447,9 @@ actor SMBSession {
     /// The transfer driver can stop while the sender loop is suspended in an earlier send.
     /// Recheck that actor-owned stop state at the final turn before allocating a MID.
     private func retireStoppedTransferRequestBeforeCommit(_ item: SMBQueuedPostAuthRequest) -> Bool {
-        guard case .transfer(let ticket) = item.completionTarget else { return false }
-        let readState = readTransfers[ticket.transferIdentifier]
-        let writeState = writeTransfers[ticket.transferIdentifier]
-        let isStopped: Bool
-        if let readState {
-            isStopped = readState.window.isStopped
-        } else if let writeState {
-            isStopped = writeState.window.isStopped
-        } else {
-            return false
-        }
-        guard isStopped else { return false }
+        guard case .transfer(let ticket) = item.completionTarget,
+              let transfer = liveTransfer(ticket.transferIdentifier),
+              transfer.window.isStopped else { return false }
         switch retireUnsentTransferRequest(ticket) {
         case .retiredLocally, .alreadyRetired:
             return true
@@ -6903,14 +6884,14 @@ actor SMBSession {
         at acceptedAt: ContinuousClock.Instant
     ) -> UInt32? {
         guard case .transfer(let ticket) = target,
-              let state = readTransfers[ticket.transferIdentifier],
-              ticket.epoch == state.window.epoch else {
+              let transfer = readTransfers[ticket.transferIdentifier]?.transfer,
+              ticket.epoch == transfer.window.epoch else {
             return nil
         }
 
         if status == SMB2Status.endOfFile {
-            stopReadTransfer(
-                state,
+            stopTransfer(
+                transfer,
                 for: .readBoundary(
                     offset: ticket.offset,
                     requestedLength: ticket.requestedLength,
@@ -6922,7 +6903,7 @@ actor SMBSession {
         }
         guard status == SMB2Status.success else {
             let error = SMBErrorMapper.failure(status: status, operation: "READ")
-            stopReadTransfer(state, for: .offsetFailure(offset: ticket.offset, error: error), at: acceptedAt)
+            stopTransfer(transfer, for: .offsetFailure(offset: ticket.offset, error: error), at: acceptedAt)
             return nil
         }
 
@@ -6932,8 +6913,8 @@ actor SMBSession {
                 throw SMBCodecError.invalidValue("SMB read returned more data than requested")
             }
             if payloadLength < Int(ticket.requestedLength) {
-                stopReadTransfer(
-                    state,
+                stopTransfer(
+                    transfer,
                     for: .readBoundary(
                         offset: ticket.offset,
                         requestedLength: ticket.requestedLength,
@@ -6944,7 +6925,7 @@ actor SMBSession {
             }
             return UInt32(payloadLength)
         } catch {
-            stopReadTransfer(state, for: .offsetFailure(offset: ticket.offset, error: error), at: acceptedAt)
+            stopTransfer(transfer, for: .offsetFailure(offset: ticket.offset, error: error), at: acceptedAt)
             return nil
         }
     }
@@ -7218,14 +7199,7 @@ actor SMBSession {
         completeOperationBarrierIfWireWorkIsComplete(for: pending.requestIdentity)
         resumeSatisfiedTestingCountWaiters()
         if case .transfer(let ticket) = pending.completionTarget {
-            let transferStopped: Bool
-            if let readState = readTransfers[ticket.transferIdentifier] {
-                transferStopped = readState.window.isStopped
-            } else if let writeState = writeTransfers[ticket.transferIdentifier] {
-                transferStopped = writeState.window.isStopped
-            } else {
-                transferStopped = false
-            }
+            let transferStopped = liveTransfer(ticket.transferIdentifier)?.window.isStopped ?? false
             let acceptedAt: ContinuousClock.Instant?
             if requestTimeout != nil || transferStopped == true {
                 acceptedAt = sessionTime.now()
@@ -7511,19 +7485,19 @@ actor SMBSession {
         }
         resumeAllTestingCountWaiters()
         failAllPendingResponses(error: failure)
-        markReadTransfersSessionFailure(failure)
-        markWriteTransfersSessionFailure(failure)
+        markTransfersSessionFailure(readTransfers.values.map(\.transfer), error: failure)
+        markTransfersSessionFailure(writeTransfers.values.map(\.transfer), error: failure)
     }
 
-    /// Reads the non-Sendable write transfer state outside `||`: its autoclosures would capture
-    /// `state`, which the Linux Swift 6.2 compiler rejects (SendingRisksDataRace).
-    private func isWriteTransferAdmissionBlocked(
-        _ state: SMBSessionWriteTransfer,
+    /// Reads the non-Sendable transfer outside `||`: its autoclosures would capture
+    /// `transfer`, which the Linux Swift 6.2 compiler rejects (SendingRisksDataRace).
+    private func isTransferAdmissionBlocked(
+        _ transfer: SMBSessionTransfer,
         at now: ContinuousClock.Instant
     ) -> Bool {
-        if state.window.isStopped { return true }
-        if let deadline = state.operationDeadline, now >= deadline { return true }
-        return !isGenerationActive(state.generation)
+        if transfer.window.isStopped { return true }
+        if let deadline = transfer.operationDeadline, now >= deadline { return true }
+        return !isGenerationActive(transfer.generation)
     }
 
     private func isGenerationActive(_ generation: UInt64) -> Bool {
@@ -8187,9 +8161,8 @@ extension SMBSession {
         _ transferIdentifier: UInt64,
         _ event: SMBTransferRequestTransition
     ) -> SMBTransferRequestTransitionResult {
-        let readState = readTransfers[transferIdentifier]
-        let writeState = writeTransfers[transferIdentifier]
-        guard let window = readState?.window ?? writeState?.window else { return .none }
+        guard let transfer = liveTransfer(transferIdentifier) else { return .none }
+        let window = transfer.window
 
         switch event {
         case .beginPreparing(let identity, let candidateLength, let countsTowardWireDrain, let supplierOwned):
@@ -8205,21 +8178,14 @@ extension SMBSession {
             }
             // Not compared with the TreeId's current identity here: `.slot(nil)` only makes the transfer wait, and a TreeId
             // that names a later tree is refused by `reserveTransferCredit`, which stops the transfer (issue 153).
-            guard let treeIdentity = readState?.treeIdentity ?? writeState?.treeIdentity else {
-                _ = window.revokePreparing(slotIndex: slotIndex, at: nil)
-                return .slot(nil)
-            }
-            let treeId = treeIdentity.treeId
-            let fileId = readState?.fileId ?? writeState?.fileId ?? []
-            let command = readState == nil ? SMB2Commands.write : SMB2Commands.read
-            let deadline = readState?.operationDeadline ?? writeState?.operationDeadline
+            let treeIdentity = transfer.treeIdentity
             let requestHandle = SMBTransferRequestHandle(key: key)
             let record = SMBSessionActiveRequestRecord(
                 identity: identity,
-                command: command,
+                command: transfer.direction == .read ? SMB2Commands.read : SMB2Commands.write,
                 sessionId: sessionId,
-                treeId: treeId,
-                fileId: SMBFileIdLedgerKey(bytes: fileId, treeIdentity: treeIdentity),
+                treeId: transfer.treeId,
+                fileId: SMBFileIdLedgerKey(bytes: transfer.fileId, treeIdentity: treeIdentity),
                 cleanupKey: nil,
                 treeIdentity: treeIdentity,
                 cleanupTreeIdentity: nil,
@@ -8229,7 +8195,7 @@ extension SMBSession {
                 longPoll: false,
                 requestTimeoutPolicy: .eligible,
                 responseProtectionPolicy: security.responseProtectionPolicy,
-                operationDeadline: deadline
+                operationDeadline: transfer.operationDeadline
             )
             record.transferOwner = SMBTransferRequestOwner(
                 handle: requestHandle,
@@ -8816,11 +8782,7 @@ extension SMBSession {
     }
 
     private func signalTransferWindowOwnerChange(_ transferIdentifier: UInt64) {
-        if let state = readTransfers[transferIdentifier] {
-            signalReadTransfer(state)
-        } else if let state = writeTransfers[transferIdentifier] {
-            signalWriteTransfer(state)
-        }
+        liveTransfer(transferIdentifier)?.signal()
     }
 
     private func retireStoppedTransferTickets(in window: SMBTransferWindow) {
@@ -8965,7 +8927,6 @@ extension SMBSession {
         let handle = SMBWriteTransferHandle(identifier: nextTransferIdentifier, generation: generation)
         writeTransfers[handle.identifier] = SMBSessionWriteTransfer(
             handle: handle,
-            generation: generation,
             treeIdentity: treeIdentity,
             fileId: fileId,
             startingOffset: offset,
@@ -8976,8 +8937,8 @@ extension SMBSession {
     }
 
     fileprivate func stopWriteTransferForCancellation(_ handle: SMBWriteTransferHandle) {
-        guard let state = writeTransfers[handle.identifier] else { return }
-        stopWriteTransferForOwnerCancellation(state, at: sessionTime.now())
+        guard let transfer = writeTransfers[handle.identifier]?.transfer else { return }
+        stopTransferForOwnerCancellation(transfer, at: sessionTime.now())
     }
 
     fileprivate func stepWriteTransfer(
@@ -9005,9 +8966,9 @@ extension SMBSession {
                 )
             )
         case .protocolFailure(let ticket, let error):
-            guard let state = writeTransfers[handle.identifier] else { return .complete }
-            stopWriteTransfer(
-                state,
+            guard let transfer = writeTransfers[handle.identifier]?.transfer else { return .complete }
+            stopTransfer(
+                transfer,
                 for: .offsetFailure(offset: ticket.offset, error: error),
                 at: sessionTime.now()
             )
@@ -9018,17 +8979,17 @@ extension SMBSession {
                 .sourceEOF(slotIndex: slotIndex, at: sessionTime.now())
             )
             state.sourceEOF = true
-            signalWriteTransfer(state)
+            state.transfer.signal()
         case .sourceFailure(let slotIndex, let offset, let error):
-            guard let state = writeTransfers[handle.identifier] else { return .complete }
+            guard let transfer = writeTransfers[handle.identifier]?.transfer else { return .complete }
             let now = sessionTime.now()
             _ = transitionTransferRequest(handle.identifier, .revokePreparing(slotIndex: slotIndex, at: now))
             if Task.isCancelled {
-                stopWriteTransferForOwnerCancellation(state, at: now)
-            } else if let deadline = state.operationDeadline, now >= deadline {
-                stopWriteTransfer(state, for: .operationDeadline, at: now)
+                stopTransferForOwnerCancellation(transfer, at: now)
+            } else if let deadline = transfer.operationDeadline, now >= deadline {
+                stopTransfer(transfer, for: .operationDeadline, at: now)
             } else {
-                stopWriteTransfer(state, for: .offsetFailure(offset: offset, error: error), at: now)
+                stopTransfer(transfer, for: .offsetFailure(offset: offset, error: error), at: now)
             }
         case .suppliedChunk(let slotIndex, let offset, let maximumLength):
             guard let sourceBuffer else {
@@ -9061,58 +9022,51 @@ extension SMBSession {
 
         while true {
             guard let state = writeTransfers[handle.identifier] else { return .complete }
-            if Task.isCancelled {
-                stopWriteTransferForOwnerCancellation(state, at: sessionTime.now())
-                creditWaitRevision = nil
-            } else if let deadline = state.operationDeadline,
-                      sessionTime.now() >= deadline,
-                      !state.operationDeadlineStopRecorded {
-                stopWriteTransfer(state, for: .operationDeadline, at: sessionTime.now())
-                creditWaitRevision = nil
-            }
+            let transfer = state.transfer
+            if stopTransferIfCancelledOrExpired(transfer) { creditWaitRevision = nil }
 
-            let hasReadyRetirement = state.window.hasReadyRetirement
-            let terminalPriorityStop = state.window.selectedStopReason()?.outranksOffsetFailures == true
+            let hasReadyRetirement = transfer.window.hasReadyRetirement
+            let terminalPriorityStop = transfer.window.selectedStopReason()?.outranksOffsetFailures == true
             if committedBytesFromBuffer > 0, hasReadyRetirement, !terminalPriorityStop {
                 return .committed(length: committedBytesFromBuffer)
             }
-            if let retirement = nextWriteTransferRetirement(handle) {
+            if let retirement = nextTransferRetirement(transfer) {
                 return .retirement(retirement)
             }
-            if state.window.terminallyClosed {
+            if transfer.window.terminallyClosed {
                 if committedBytesFromBuffer > 0 {
                     return .committed(length: committedBytesFromBuffer)
                 }
                 await closeTransportAndWait(cause: "write_transfer_terminal_drain")
                 switch await finishWriteTransferAfterDrain(handle) {
                 case .wait(let revision):
-                    await waitForWriteTransferEvent(handle, after: revision)
+                    await waitForTransferEvent(transfer, after: revision)
                     continue
                 case .finished(let error):
                     if let error { return .failed(error) }
                     return .complete
                 }
             }
-            if state.window.isStopped, state.window.wireDrained {
+            if transfer.window.isStopped, transfer.window.wireDrained {
                 if committedBytesFromBuffer > 0 {
                     return .committed(length: committedBytesFromBuffer)
                 }
                 switch await finishWriteTransferAfterDrain(handle) {
                 case .wait(let revision):
-                    await waitForWriteTransferEvent(handle, after: revision)
+                    await waitForTransferEvent(transfer, after: revision)
                     continue
                 case .finished(let error):
                     if let error { return .failed(error) }
                     return .complete
                 }
             }
-            if state.sourceEOF, state.window.wireDrained {
+            if state.sourceEOF, transfer.window.wireDrained {
                 if committedBytesFromBuffer > 0 {
                     return .committed(length: committedBytesFromBuffer)
                 }
                 switch await finishWriteTransferAfterDrain(handle) {
                 case .wait(let revision):
-                    await waitForWriteTransferEvent(handle, after: revision)
+                    await waitForTransferEvent(transfer, after: revision)
                     continue
                 case .finished(let error):
                     if let error { return .failed(error) }
@@ -9120,14 +9074,14 @@ extension SMBSession {
                 }
             }
             if let creditWaitRevision {
-                if creditWaitRevision == state.creditRevision {
-                    if !state.window.isStopped {
-                        if state.window.committedSlotCount > 0 {
+                if creditWaitRevision == transfer.creditRevision {
+                    if !transfer.window.isStopped {
+                        if transfer.window.committedSlotCount > 0 {
                             if committedBytesFromBuffer > 0,
                                sourceBuffer.map({ bufferCursor >= $0.count }) ?? true {
                                 return .committed(length: committedBytesFromBuffer)
                             }
-                            await waitForWriteTransferEvent(handle, after: state.revision)
+                            await waitForTransferEvent(transfer, after: transfer.revision)
                             continue
                         }
                     }
@@ -9140,28 +9094,28 @@ extension SMBSession {
                 return .committed(length: committedBytesFromBuffer)
             }
 
-            if !state.window.isStopped, !state.sourceEOF,
-               !state.window.hasReadyRetirement,
-               state.window.committedSlotCount < SMBTransferWindow.maximumSlotCount {
+            if !transfer.window.isStopped, !state.sourceEOF,
+               !transfer.window.hasReadyRetirement,
+               transfer.window.committedSlotCount < SMBTransferWindow.maximumSlotCount {
                 let candidateLength = min(
                     negotiatedWriteChunkSize(),
                     Int(SMBTransferWindow.maximumSlotLength)
                 )
                 guard candidateLength > 0 else {
                     let error = SMBCodecError.invalidValue("SMB negotiated write size is zero")
-                    stopWriteTransfer(
-                        state,
-                        for: .offsetFailure(offset: state.window.requestFrontier, error: error),
+                    stopTransfer(
+                        transfer,
+                        for: .offsetFailure(offset: transfer.window.requestFrontier, error: error),
                         at: sessionTime.now()
                     )
                     continue
                 }
                 let supplierPreparation = sourceBuffer == nil && sourceNeedsCreditHint
-                guard let preparationIdentity = makeRequestIdentity(generation: state.generation) else {
+                guard let preparationIdentity = makeRequestIdentity(generation: transfer.generation) else {
                     let error = Self.requestSequenceExhausted
-                    stopWriteTransfer(
-                        state,
-                        for: .offsetFailure(offset: state.window.requestFrontier, error: error),
+                    stopTransfer(
+                        transfer,
+                        for: .offsetFailure(offset: transfer.window.requestFrontier, error: error),
                         at: sessionTime.now()
                     )
                     continue
@@ -9176,7 +9130,7 @@ extension SMBSession {
                     )
                 )
                 guard case .slot(let slotIndex?) = preparing else {
-                    await waitForWriteTransferEvent(handle, after: state.revision)
+                    await waitForTransferEvent(transfer, after: transfer.revision)
                     continue
                 }
                 let supplierLength: Int?
@@ -9185,7 +9139,7 @@ extension SMBSession {
                     let commit = await commitWriteTransferRequest(
                         handle,
                         slotIndex: slotIndex,
-                        offset: state.window.requestFrontier,
+                        offset: transfer.window.requestFrontier,
                         sourceBuffer: sourceBuffer,
                         sourceIndex: bufferCursor,
                         maximumLength: length
@@ -9216,19 +9170,19 @@ extension SMBSession {
                     // Snapshot the revision before awaiting the balance: a grant processed while this
                     // read is suspended bumps creditRevision, and waiting on the post-await value
                     // would miss that wakeup.
-                    let revisionBeforeBalance = state.creditRevision
+                    let revisionBeforeBalance = transfer.creditRevision
                     let balance = await creditWindow.balance
                     let now = sessionTime.now()
-                    let admissionBlocked = isWriteTransferAdmissionBlocked(state, at: now)
+                    let admissionBlocked = isTransferAdmissionBlocked(transfer, at: now)
                     if Task.isCancelled || admissionBlocked {
                         _ = transitionTransferRequest(handle.identifier, .revokePreparing(slotIndex: slotIndex, at: now))
                         if Task.isCancelled {
-                            stopWriteTransferForOwnerCancellation(state, at: now)
-                        } else if let deadline = state.operationDeadline, now >= deadline {
-                            stopWriteTransfer(state, for: .operationDeadline, at: now)
-                        } else if !state.window.isStopped {
-                            stopWriteTransfer(
-                                state,
+                            stopTransferForOwnerCancellation(transfer, at: now)
+                        } else if let deadline = transfer.operationDeadline, now >= deadline {
+                            stopTransfer(transfer, for: .operationDeadline, at: now)
+                        } else if !transfer.window.isStopped {
+                            stopTransfer(
+                                transfer,
                                 for: .sessionFailure(wireFailure ?? SMBTransportError.connectionClosed),
                                 at: now
                             )
@@ -9240,8 +9194,8 @@ extension SMBSession {
                         // is suspended. Do not combine the old zero with the new empty slot set:
                         // the changed revision makes the next iteration recheck instead of waiting.
                         // A grant or refund still in flight has not moved the revision yet (issues 279 and 313).
-                        if state.window.committedSlotCount == 0,
-                           state.creditRevision == revisionBeforeBalance,
+                        if transfer.window.committedSlotCount == 0,
+                           transfer.creditRevision == revisionBeforeBalance,
                            creditArrivalsInFlight == 0 || waitedForCreditArrival {
                             supplierLength = min(candidateLength, SMB2Credit.unitSize)
                         } else {
@@ -9251,7 +9205,7 @@ extension SMBSession {
                                 // The wait at the top of the loop parks only while a slot is committed, and none is:
                                 // park here until the decrement in applyCreditGrants or refundCredit signals this transfer.
                                 var parked = false
-                                await waitForWriteTransferEvent(handle, after: state.revision) {
+                                await waitForTransferEvent(transfer, after: transfer.revision) {
                                     parked = true
                                     writeSuppliersParkedForCreditArrivalsForTestingStorage += 1
                                     resumeSatisfiedTestingCountWaiters()
@@ -9275,7 +9229,7 @@ extension SMBSession {
                 }
                 let preparation = SMBWriteTransferPreparation(
                     slotIndex: slotIndex,
-                    offset: state.window.requestFrontier,
+                    offset: transfer.window.requestFrontier,
                     candidateLength: UInt32(candidateLength),
                     supplierLength: supplierLength
                 )
@@ -9287,7 +9241,7 @@ extension SMBSession {
             if committedBytesFromBuffer > 0 {
                 return .committed(length: committedBytesFromBuffer)
             }
-            await waitForWriteTransferEvent(handle, after: state.revision)
+            await waitForTransferEvent(transfer, after: transfer.revision)
         }
     }
 
@@ -9299,12 +9253,12 @@ extension SMBSession {
         sourceIndex: Int,
         maximumLength: Int
     ) async -> SMBWriteTransferCommitResult {
-        guard let state = writeTransfers[handle.identifier] else { return .complete }
-        guard let preparationKey = state.window.preparingRequestKey(slotIndex: slotIndex) else {
-            return .stopped(revision: state.revision)
+        guard let transfer = writeTransfers[handle.identifier]?.transfer else { return .complete }
+        guard let preparationKey = transfer.window.preparingRequestKey(slotIndex: slotIndex) else {
+            return .stopped(revision: transfer.revision)
         }
         let requestIdentity = preparationKey.requestIdentity
-        guard let preparation = state.window.preparingOffsetAndLength(slotIndex: slotIndex),
+        guard let preparation = transfer.window.preparingOffsetAndLength(slotIndex: slotIndex),
               preparation.offset == offset,
               sourceIndex >= 0,
               sourceIndex < sourceBuffer.count,
@@ -9314,47 +9268,47 @@ extension SMBSession {
             let now = sessionTime.now()
             _ = transitionTransferRequest(handle.identifier, .revokePreparing(slotIndex: slotIndex, at: now))
             let error = SMBCodecError.invalidValue("invalid SMB WRITE transfer preparation")
-            stopWriteTransfer(state, for: .offsetFailure(offset: offset, error: error), at: now)
-            return .stopped(revision: state.revision)
+            stopTransfer(transfer, for: .offsetFailure(offset: offset, error: error), at: now)
+            return .stopped(revision: transfer.revision)
         }
         let admissionCheckTime = sessionTime.now()
-        let deadlineReachedBeforeReservation = state.operationDeadline.map { admissionCheckTime >= $0 } ?? false
-        let windowStopped = state.window.isStopped
-        let generationActive = isGenerationActive(state.generation)
+        let deadlineReachedBeforeReservation = transfer.operationDeadline.map { admissionCheckTime >= $0 } ?? false
+        let windowStopped = transfer.window.isStopped
+        let generationActive = isGenerationActive(transfer.generation)
         if Task.isCancelled || windowStopped || deadlineReachedBeforeReservation || !generationActive {
             _ = transitionTransferRequest(
                 handle.identifier,
                 .revokePreparing(slotIndex: slotIndex, at: admissionCheckTime)
             )
             if Task.isCancelled {
-                stopWriteTransferForOwnerCancellation(state, at: admissionCheckTime)
+                stopTransferForOwnerCancellation(transfer, at: admissionCheckTime)
             } else if deadlineReachedBeforeReservation {
-                stopWriteTransfer(state, for: .operationDeadline, at: admissionCheckTime)
-            } else if !state.window.isStopped {
-                stopWriteTransfer(
-                    state,
+                stopTransfer(transfer, for: .operationDeadline, at: admissionCheckTime)
+            } else if !transfer.window.isStopped {
+                stopTransfer(
+                    transfer,
                     for: .sessionFailure(wireFailure ?? SMBTransportError.connectionClosed),
                     at: admissionCheckTime
                 )
             }
-            return .stopped(revision: state.revision)
+            return .stopped(revision: transfer.revision)
         }
         guard let generation = readerLifecycle.activeGeneration,
-              generation == state.generation else {
+              generation == transfer.generation else {
             let now = sessionTime.now()
             _ = transitionTransferRequest(handle.identifier, .revokePreparing(slotIndex: slotIndex, at: now))
-            stopWriteTransfer(
-                state,
+            stopTransfer(
+                transfer,
                 for: .sessionFailure(wireFailure ?? SMBTransportError.connectionClosed),
                 at: now
             )
-            return .stopped(revision: state.revision)
+            return .stopped(revision: transfer.revision)
         }
 
         let maximumCharge = SMB2Credit.charge(forPayloadLength: UInt64(maximumLength))
-        let waitIfUnavailable = state.window.committedSlotCount == 0
-        let revisionBeforeReservation = state.revision
-        let creditRevisionBeforeReservation = state.creditRevision
+        let waitIfUnavailable = transfer.window.committedSlotCount == 0
+        let revisionBeforeReservation = transfer.revision
+        let creditRevisionBeforeReservation = transfer.creditRevision
         _ = transitionTransferRequest(handle.identifier, .reservationPending(slotIndex: slotIndex))
         let preparationCredit: SMBTransferCreditPreparation
         do {
@@ -9362,7 +9316,7 @@ extension SMBSession {
                 maximumCharge: maximumCharge,
                 waitIfUnavailable: waitIfUnavailable,
                 command: SMB2Commands.write,
-                treeIdentity: state.treeIdentity,
+                treeIdentity: transfer.treeIdentity,
                 generation: generation,
                 requestIdentity: requestIdentity
             )
@@ -9377,28 +9331,28 @@ extension SMBSession {
                 .revokePreparing(slotIndex: slotIndex, at: failureTime)
             )
             if let refusal = activePostAuthRequestRecords[requestIdentity]?.transferOwner?.admissionRefusal {
-                stopWriteTransfer(
-                    state,
+                stopTransfer(
+                    transfer,
                     for: .offsetFailure(offset: offset, error: refusal.callerError),
                     at: failureTime
                 )
             } else if Task.isCancelled {
-                stopWriteTransferForOwnerCancellation(state, at: failureTime)
+                stopTransferForOwnerCancellation(transfer, at: failureTime)
             } else if isTreeUnavailable(error) {
-                stopWriteTransfer(
-                    state,
+                stopTransfer(
+                    transfer,
                     for: .offsetFailure(offset: offset, error: error),
                     at: failureTime
                 )
             } else {
-                stopWriteTransfer(
-                    state,
+                stopTransfer(
+                    transfer,
                     for: .sessionFailure(wireFailure ?? error),
                     at: failureTime
                 )
             }
             await completeReadyOperationBarriers()
-            return .stopped(revision: state.revision)
+            return .stopped(revision: transfer.revision)
         }
         _ = transitionTransferRequest(
             handle.identifier,
@@ -9411,10 +9365,10 @@ extension SMBSession {
         let reserved = (charge: preparationCredit.charge, balance: preparationCredit.balance)
 
         let afterReservationTime = sessionTime.now()
-        let operationDeadlineReached = state.operationDeadline.map { afterReservationTime >= $0 } ?? false
+        let operationDeadlineReached = transfer.operationDeadline.map { afterReservationTime >= $0 } ?? false
         let reservationCancelled = Task.isCancelled
-        let windowStoppedAfterReservation = state.window.isStopped
-        let generationActiveAfterReservation = isGenerationActive(state.generation)
+        let windowStoppedAfterReservation = transfer.window.isStopped
+        let generationActiveAfterReservation = isGenerationActive(transfer.generation)
         if reservationCancelled || windowStoppedAfterReservation || operationDeadlineReached
             || !generationActiveAfterReservation {
             if reserved.charge > 0 { await refundCredit(charge: reserved.charge) }
@@ -9423,17 +9377,17 @@ extension SMBSession {
                 .revokePreparing(slotIndex: slotIndex, at: sessionTime.now())
             )
             if reservationCancelled {
-                stopWriteTransferForOwnerCancellation(state, at: afterReservationTime)
+                stopTransferForOwnerCancellation(transfer, at: afterReservationTime)
             } else if operationDeadlineReached {
-                stopWriteTransfer(state, for: .operationDeadline, at: afterReservationTime)
-            } else if !state.window.isStopped {
-                stopWriteTransfer(
-                    state,
+                stopTransfer(transfer, for: .operationDeadline, at: afterReservationTime)
+            } else if !transfer.window.isStopped {
+                stopTransfer(
+                    transfer,
                     for: .sessionFailure(wireFailure ?? SMBTransportError.connectionClosed),
                     at: afterReservationTime
                 )
             }
-            return .stopped(revision: state.revision)
+            return .stopped(revision: transfer.revision)
         }
 
         guard reserved.charge > 0 else {
@@ -9463,15 +9417,15 @@ extension SMBSession {
         do {
             try validateTransferFileAdmission(
                 command: SMB2Commands.write,
-                treeId: state.treeId,
-                fileId: state.fileId,
-                admittedTreeIdentity: state.treeIdentity
+                treeId: transfer.treeId,
+                fileId: transfer.fileId,
+                admittedTreeIdentity: transfer.treeIdentity
             )
             packet = try SMB2Write.encodeRequest(
                 messageId: requestMessageID,
                 sessionId: sessionId,
-                treeId: state.treeId,
-                fileId: state.fileId,
+                treeId: transfer.treeId,
+                fileId: transfer.fileId,
                 offset: offset,
                 data: requestData
             )
@@ -9483,12 +9437,12 @@ extension SMBSession {
                 handle.identifier,
                 .revokePreparing(slotIndex: slotIndex, at: failureTime)
             )
-            stopWriteTransfer(
-                state,
+            stopTransfer(
+                transfer,
                 for: .offsetFailure(offset: offset, error: error),
                 at: failureTime
             )
-            return .stopped(revision: state.revision)
+            return .stopped(revision: transfer.revision)
         }
 
         guard case .ticket(let ticket?) = transitionTransferRequest(
@@ -9504,14 +9458,14 @@ extension SMBSession {
             await refundUnclaimedCredit(creditReservation)
             let now = sessionTime.now()
             _ = transitionTransferRequest(handle.identifier, .revokePreparing(slotIndex: slotIndex, at: now))
-            if !state.window.isStopped {
-                stopWriteTransfer(
-                    state,
+            if !transfer.window.isStopped {
+                stopTransfer(
+                    transfer,
                     for: .sessionFailure(wireFailure ?? SMBTransportError.connectionClosed),
                     at: now
                 )
             }
-            return .stopped(revision: state.revision)
+            return .stopped(revision: transfer.revision)
         }
 
         debugDump("WRITE request", packet)
@@ -9543,7 +9497,7 @@ extension SMBSession {
                     await creditFailureTask?.value
                 }
                 await refundUnclaimedCredit(creditReservation)
-                return .stopped(revision: state.revision)
+                return .stopped(revision: transfer.revision)
             }
         } else {
             _ = transitionTransferRequest(
@@ -9572,7 +9526,7 @@ extension SMBSession {
                 }
             )
         }
-        signalWriteTransfer(state)
+        transfer.signal()
         return .committed(
             length: UInt32(requestLength),
             creditBalance: reserved.balance,
@@ -9602,25 +9556,18 @@ extension SMBSession {
         var creditWaitRevision: UInt64?
         while true {
             guard let state = readTransfers[handle.identifier] else { return .complete }
-            if Task.isCancelled {
-                stopReadTransferForOwnerCancellation(state, at: sessionTime.now())
-                creditWaitRevision = nil
-            } else if let deadline = state.operationDeadline,
-                      sessionTime.now() >= deadline,
-                      !state.operationDeadlineStopRecorded {
-                stopReadTransfer(state, for: .operationDeadline, at: sessionTime.now())
-                creditWaitRevision = nil
-            }
-            if let retirement = nextReadTransferRetirement(handle) {
+            let transfer = state.transfer
+            if stopTransferIfCancelledOrExpired(transfer) { creditWaitRevision = nil }
+            if let retirement = nextTransferRetirement(transfer) {
                 return .retirement(retirement)
             }
             if let decode = nextReadTransferDecode(handle) {
                 return .decode(decode)
             }
             if let creditWaitRevision,
-               creditWaitRevision == state.creditRevision,
-               !state.window.isStopped {
-                await waitForReadTransferEvent(handle, after: state.revision)
+               creditWaitRevision == transfer.creditRevision,
+               !transfer.window.isStopped {
+                await waitForTransferEvent(transfer, after: transfer.revision)
                 continue
             }
             creditWaitRevision = nil
@@ -9631,11 +9578,11 @@ extension SMBSession {
                 continue
             case .wait(let revision, let admissionCreditRevision):
                 creditWaitRevision = admissionCreditRevision
-                guard let current = readTransfers[handle.identifier] else { return .complete }
-                if current.window.requestFrontier >= current.endOffset, current.window.wireDrained {
+                guard readTransfers[handle.identifier] != nil else { return .complete }
+                if transfer.window.requestFrontier >= state.endOffset, transfer.window.wireDrained {
                     switch await finishReadTransferAfterDrain(handle) {
                     case .wait(let currentRevision):
-                        await waitForReadTransferEvent(handle, after: currentRevision)
+                        await waitForTransferEvent(transfer, after: currentRevision)
                     case .rebase:
                         creditWaitRevision = nil
                     case .finished(let error):
@@ -9643,19 +9590,19 @@ extension SMBSession {
                         return .complete
                     }
                 } else {
-                    await waitForReadTransferEvent(handle, after: revision)
+                    await waitForTransferEvent(transfer, after: revision)
                 }
             case .stopped(let revision):
                 creditWaitRevision = nil
-                guard let current = readTransfers[handle.identifier] else { return .complete }
-                if current.window.terminallyClosed {
+                guard readTransfers[handle.identifier] != nil else { return .complete }
+                if transfer.window.terminallyClosed {
                     await closeTransportAndWait(cause: "read_transfer_terminal_drain")
                 }
-                guard let currentAfterClose = readTransfers[handle.identifier] else { return .complete }
-                if currentAfterClose.window.wireDrained {
+                guard readTransfers[handle.identifier] != nil else { return .complete }
+                if transfer.window.wireDrained {
                     switch await finishReadTransferAfterDrain(handle) {
                     case .wait(let currentRevision):
-                        await waitForReadTransferEvent(handle, after: currentRevision)
+                        await waitForTransferEvent(transfer, after: currentRevision)
                     case .rebase:
                         creditWaitRevision = nil
                     case .finished(let error):
@@ -9663,11 +9610,11 @@ extension SMBSession {
                         return .complete
                     }
                 } else {
-                    await waitForReadTransferEvent(handle, after: max(revision, currentAfterClose.revision))
+                    await waitForTransferEvent(transfer, after: max(revision, transfer.revision))
                 }
             case .committed(let balance, let reservationCreditRevision):
-                guard let current = readTransfers[handle.identifier] else { return .complete }
-                creditWaitRevision = balance == 0 && current.creditRevision == reservationCreditRevision
+                guard readTransfers[handle.identifier] != nil else { return .complete }
+                creditWaitRevision = balance == 0 && transfer.creditRevision == reservationCreditRevision
                     ? reservationCreditRevision
                     : nil
             case .complete:
@@ -9693,7 +9640,6 @@ extension SMBSession {
         let handle = SMBReadTransferHandle(identifier: nextTransferIdentifier, generation: generation)
         readTransfers[handle.identifier] = SMBSessionReadTransfer(
             handle: handle,
-            generation: generation,
             treeIdentity: treeIdentity,
             fileId: fileId,
             startingOffset: offset,
@@ -9703,58 +9649,48 @@ extension SMBSession {
         return handle
     }
 
-    private func waitForReadTransferEvent(_ handle: SMBReadTransferHandle, after revision: UInt64) async {
-        guard let state = readTransfers[handle.identifier], state.revision == revision else { return }
-        await withCheckedContinuation { continuation in
-            guard let current = readTransfers[handle.identifier], current.revision == revision else {
-                continuation.resume()
-                return
-            }
-            current.eventWaiters.append(continuation)
-        }
-    }
-
     fileprivate func admitReadTransferRequest(_ handle: SMBReadTransferHandle) async -> SMBReadTransferAdmissionResult {
         guard let state = readTransfers[handle.identifier] else { return .complete }
+        let transfer = state.transfer
         if Task.isCancelled {
-            stopReadTransferForOwnerCancellation(state, at: sessionTime.now())
-            return .stopped(revision: state.revision)
+            stopTransferForOwnerCancellation(transfer, at: sessionTime.now())
+            return .stopped(revision: transfer.revision)
         }
-        if let deadline = state.operationDeadline {
+        if let deadline = transfer.operationDeadline {
             let now = sessionTime.now()
             if now >= deadline {
-                stopReadTransfer(state, for: .operationDeadline, at: now)
-                return .stopped(revision: state.revision)
+                stopTransfer(transfer, for: .operationDeadline, at: now)
+                return .stopped(revision: transfer.revision)
             }
         }
-        guard !state.window.isStopped, isGenerationActive(state.generation) else {
-            if !state.window.isStopped {
-                stopReadTransfer(
-                    state,
+        guard !transfer.window.isStopped, isGenerationActive(transfer.generation) else {
+            if !transfer.window.isStopped {
+                stopTransfer(
+                    transfer,
                     for: .sessionFailure(wireFailure ?? SMBTransportError.connectionClosed),
                     at: sessionTime.now()
                 )
             }
-            return .stopped(revision: state.revision)
+            return .stopped(revision: transfer.revision)
         }
-        guard !state.window.hasReadyRetirement else { return .retry }
-        let requestFrontier = state.window.requestFrontier
+        guard !transfer.window.hasReadyRetirement else { return .retry }
+        let requestFrontier = transfer.window.requestFrontier
         guard requestFrontier < state.endOffset else {
-            return .wait(revision: state.revision, creditRevision: nil)
+            return .wait(revision: transfer.revision, creditRevision: nil)
         }
         let remaining = state.endOffset - requestFrontier
         let candidateLength = UInt32(min(
             remaining,
             UInt64(min(negotiatedReadChunkSize(), Int(SMBTransferWindow.maximumSlotLength)))
         ))
-        guard let preparationIdentity = makeRequestIdentity(generation: state.generation) else {
+        guard let preparationIdentity = makeRequestIdentity(generation: transfer.generation) else {
             let error = Self.requestSequenceExhausted
-            stopReadTransfer(
-                state,
+            stopTransfer(
+                transfer,
                 for: .offsetFailure(offset: requestFrontier, error: error),
                 at: sessionTime.now()
             )
-            return .stopped(revision: state.revision)
+            return .stopped(revision: transfer.revision)
         }
         let preparing = transitionTransferRequest(
             handle.identifier,
@@ -9766,13 +9702,13 @@ extension SMBSession {
             )
         )
         guard case .slot(let slotIndex?) = preparing else {
-            return .wait(revision: state.revision, creditRevision: nil)
+            return .wait(revision: transfer.revision, creditRevision: nil)
         }
 
         let maximumCharge = SMB2Credit.charge(forPayloadLength: UInt64(candidateLength))
-        let waitIfUnavailable = state.window.committedSlotCount == 0
-        let revisionBeforeReservation = state.revision
-        let creditRevisionBeforeReservation = state.creditRevision
+        let waitIfUnavailable = transfer.window.committedSlotCount == 0
+        let revisionBeforeReservation = transfer.revision
+        let creditRevisionBeforeReservation = transfer.creditRevision
         _ = transitionTransferRequest(handle.identifier, .reservationPending(slotIndex: slotIndex))
         let preparationCredit: SMBTransferCreditPreparation
         do {
@@ -9780,8 +9716,8 @@ extension SMBSession {
                 maximumCharge: maximumCharge,
                 waitIfUnavailable: waitIfUnavailable,
                 command: SMB2Commands.read,
-                treeIdentity: state.treeIdentity,
-                generation: state.generation,
+                treeIdentity: transfer.treeIdentity,
+                generation: transfer.generation,
                 requestIdentity: preparationIdentity
             )
         } catch {
@@ -9795,25 +9731,25 @@ extension SMBSession {
                 .revokePreparing(slotIndex: slotIndex, at: failureTime)
             )
             if let refusal = activePostAuthRequestRecords[preparationIdentity]?.transferOwner?.admissionRefusal {
-                stopReadTransfer(
-                    state,
+                stopTransfer(
+                    transfer,
                     for: .offsetFailure(offset: requestFrontier, error: refusal.callerError),
                     at: failureTime
                 )
             } else if Task.isCancelled {
-                stopReadTransferForOwnerCancellation(state, at: failureTime)
+                stopTransferForOwnerCancellation(transfer, at: failureTime)
             } else if isTreeUnavailable(error) {
-                stopReadTransfer(
-                    state,
+                stopTransfer(
+                    transfer,
                     for: .offsetFailure(offset: requestFrontier, error: error),
                     at: failureTime
                 )
             } else {
-                stopReadTransfer(state, for: .sessionFailure(wireFailure ?? error), at: failureTime)
+                stopTransfer(transfer, for: .sessionFailure(wireFailure ?? error), at: failureTime)
             }
-            signalReadTransfer(state)
+            transfer.signal()
             await completeReadyOperationBarriers()
-            return .stopped(revision: state.revision)
+            return .stopped(revision: transfer.revision)
         }
         _ = transitionTransferRequest(
             handle.identifier,
@@ -9827,7 +9763,7 @@ extension SMBSession {
 
         let afterReservationTime: ContinuousClock.Instant?
         let operationDeadlineReached: Bool
-        if let deadline = state.operationDeadline {
+        if let deadline = transfer.operationDeadline {
             let time = sessionTime.now()
             afterReservationTime = time
             operationDeadlineReached = time >= deadline
@@ -9836,7 +9772,7 @@ extension SMBSession {
             operationDeadlineReached = false
         }
         let reservationCancelled = Task.isCancelled
-        if reservationCancelled || state.window.isStopped || operationDeadlineReached {
+        if reservationCancelled || transfer.window.isStopped || operationDeadlineReached {
             let observedAt = afterReservationTime ?? sessionTime.now()
             if reserved.charge > 0 {
                 await refundCredit(charge: reserved.charge)
@@ -9846,19 +9782,19 @@ extension SMBSession {
                 .revokePreparing(slotIndex: slotIndex, at: sessionTime.now())
             )
             if reservationCancelled {
-                stopReadTransferForOwnerCancellation(state, at: observedAt)
+                stopTransferForOwnerCancellation(transfer, at: observedAt)
             } else if operationDeadlineReached {
-                stopReadTransfer(state, for: .operationDeadline, at: observedAt)
+                stopTransfer(transfer, for: .operationDeadline, at: observedAt)
             }
-            signalReadTransfer(state)
-            return .stopped(revision: state.revision)
+            transfer.signal()
+            return .stopped(revision: transfer.revision)
         }
 
-        if state.window.hasReadyRetirement {
+        if transfer.window.hasReadyRetirement {
             if reserved.charge > 0 {
                 await refundCredit(charge: reserved.charge)
             }
-            let time = state.window.isStopped ? sessionTime.now() : nil
+            let time = transfer.window.isStopped ? sessionTime.now() : nil
             _ = transitionTransferRequest(handle.identifier, .revokePreparing(slotIndex: slotIndex, at: time))
             return .retry
         }
@@ -9878,32 +9814,32 @@ extension SMBSession {
             cancellationToken: preparationCredit.cancellationToken
         )
         let deadlineReachedBeforeSend: Bool
-        if let deadline = state.operationDeadline {
+        if let deadline = transfer.operationDeadline {
             deadlineReachedBeforeSend = sessionTime.now() >= deadline
         } else {
             deadlineReachedBeforeSend = false
         }
         // Read the non-Sendable transfer state before the condition: `||` takes autoclosures, and
-        // the Linux Swift 6.2 compiler rejects capturing `state` in them (SendingRisksDataRace).
-        let windowStopped = state.window.isStopped
-        let generationActive = isGenerationActive(state.generation)
+        // the Linux Swift 6.2 compiler rejects capturing `transfer` in them (SendingRisksDataRace).
+        let windowStopped = transfer.window.isStopped
+        let generationActive = isGenerationActive(transfer.generation)
         if Task.isCancelled || windowStopped || !generationActive || deadlineReachedBeforeSend {
             await refundUnclaimedCredit(reservation)
             let observedAt = sessionTime.now()
             _ = transitionTransferRequest(handle.identifier, .revokePreparing(slotIndex: slotIndex, at: observedAt))
             if Task.isCancelled {
-                stopReadTransferForOwnerCancellation(state, at: observedAt)
-            } else if let deadline = state.operationDeadline, observedAt >= deadline {
-                stopReadTransfer(state, for: .operationDeadline, at: observedAt)
+                stopTransferForOwnerCancellation(transfer, at: observedAt)
+            } else if let deadline = transfer.operationDeadline, observedAt >= deadline {
+                stopTransfer(transfer, for: .operationDeadline, at: observedAt)
             } else {
-                stopReadTransfer(
-                    state,
+                stopTransfer(
+                    transfer,
                     for: .sessionFailure(wireFailure ?? SMBTransportError.connectionClosed),
                     at: observedAt
                 )
             }
-            signalReadTransfer(state)
-            return .stopped(revision: state.revision)
+            transfer.signal()
+            return .stopped(revision: transfer.revision)
         }
 
         let requestLength = UInt32(min(UInt64(candidateLength), reservation.payloadLimit))
@@ -9915,15 +9851,15 @@ extension SMBSession {
         do {
             try validateTransferFileAdmission(
                 command: SMB2Commands.read,
-                treeId: state.treeId,
-                fileId: state.fileId,
-                admittedTreeIdentity: state.treeIdentity
+                treeId: transfer.treeId,
+                fileId: transfer.fileId,
+                admittedTreeIdentity: transfer.treeIdentity
             )
             packet = try SMB2Read.encodeRequest(
                 messageId: requestMessageID,
                 sessionId: sessionId,
-                treeId: state.treeId,
-                fileId: state.fileId,
+                treeId: transfer.treeId,
+                fileId: transfer.fileId,
                 offset: requestFrontier,
                 length: requestLength
             )
@@ -9932,16 +9868,16 @@ extension SMBSession {
             await refundUnclaimedCredit(reservation)
             let failureTime = sessionTime.now()
             _ = transitionTransferRequest(handle.identifier, .revokePreparing(slotIndex: slotIndex, at: failureTime))
-            stopReadTransfer(
-                state,
+            stopTransfer(
+                transfer,
                 for: .offsetFailure(offset: requestFrontier, error: error),
                 at: failureTime
             )
-            signalReadTransfer(state)
-            return .stopped(revision: state.revision)
+            transfer.signal()
+            return .stopped(revision: transfer.revision)
         }
 
-        let generation = state.generation
+        let generation = transfer.generation
         let requestIdentity = preparationIdentity
         guard case .ticket(let ticket?) = transitionTransferRequest(
             handle.identifier,
@@ -9954,10 +9890,10 @@ extension SMBSession {
             )
         ) else {
             await refundUnclaimedCredit(reservation)
-            let time = state.window.isStopped ? sessionTime.now() : nil
+            let time = transfer.window.isStopped ? sessionTime.now() : nil
             _ = transitionTransferRequest(handle.identifier, .revokePreparing(slotIndex: slotIndex, at: time))
-            signalReadTransfer(state)
-            return .stopped(revision: state.revision)
+            transfer.signal()
+            return .stopped(revision: transfer.revision)
         }
 
         debugDump("READ request", packet)
@@ -9989,7 +9925,7 @@ extension SMBSession {
                     await creditFailureTask?.value
                 }
                 await refundUnclaimedCredit(reservation)
-                return .stopped(revision: state.revision)
+                return .stopped(revision: transfer.revision)
             }
         } else {
             _ = transitionTransferRequest(
@@ -10021,18 +9957,6 @@ extension SMBSession {
         return .committed(creditBalance: reserved.balance, creditRevision: creditRevisionBeforeReservation)
     }
 
-    fileprivate func nextReadTransferRetirement(_ handle: SMBReadTransferHandle) -> SMBTransferRetirement? {
-        guard let state = readTransfers[handle.identifier] else { return nil }
-        if state.window.selectedStopReason()?.outranksOffsetFailures == true {
-            discardCompletedReadTransferSlots(state)
-            return nil
-        }
-        if case .retirement(let retirement) = transitionTransferRequest(handle.identifier, .beginDelivery) {
-            return retirement
-        }
-        return nil
-    }
-
     fileprivate func nextReadTransferDecode(_ handle: SMBReadTransferHandle) -> SMBReadTransferDecodeWork? {
         guard let state = readTransfers[handle.identifier],
               let (ticket, frame) = state.pendingReadDecodes.first else {
@@ -10050,13 +9974,13 @@ extension SMBSession {
         callbackError: Error? = nil,
         callerCancelled: Bool = false
     ) {
-        guard let state = readTransfers[handle.identifier] else { return }
+        guard let transfer = readTransfers[handle.identifier]?.transfer else { return }
         let now = sessionTime.now()
         if callerCancelled {
-            stopReadTransferForOwnerCancellation(state, at: now)
+            stopTransferForOwnerCancellation(transfer, at: now)
         } else if let callbackError {
-            stopReadTransfer(
-                state,
+            stopTransfer(
+                transfer,
                 for: .offsetFailure(offset: ticket.offset, error: callbackError),
                 at: now
             )
@@ -10084,66 +10008,39 @@ extension SMBSession {
         ticket: SMBTransferTicket,
         result: SMBTransferFinalResult
     ) {
-        guard let state = readTransfers[handle.identifier] else { return }
+        guard let transfer = readTransfers[handle.identifier]?.transfer else { return }
         let completionTime: ContinuousClock.Instant?
         if case .failure = result {
             completionTime = sessionTime.now()
         } else {
-            completionTime = state.window.isStopped ? sessionTime.now() : nil
+            completionTime = transfer.window.isStopped ? sessionTime.now() : nil
         }
         guard case .bool(true) = transitionTransferRequest(
             handle.identifier,
             .finishDecode(ticket, result: result, at: completionTime)
         ) else { return }
         if case .failure(let error, _) = result {
-            stopReadTransfer(
-                state,
+            stopTransfer(
+                transfer,
                 for: .offsetFailure(offset: ticket.offset, error: error),
                 at: completionTime ?? sessionTime.now()
             )
         } else {
-            signalReadTransfer(state)
+            transfer.signal()
         }
     }
 
     fileprivate func stopReadTransferForCancellation(_ handle: SMBReadTransferHandle) {
-        guard let state = readTransfers[handle.identifier] else { return }
-        stopReadTransferForOwnerCancellation(state, at: sessionTime.now())
+        guard let transfer = readTransfers[handle.identifier]?.transfer else { return }
+        stopTransferForOwnerCancellation(transfer, at: sessionTime.now())
     }
 
     fileprivate func finishReadTransferAfterDrain(_ handle: SMBReadTransferHandle) async -> SMBReadTransferDrainResult {
         guard let state = readTransfers[handle.identifier] else { return .finished(nil) }
-        guard state.window.wireDrained else { return .wait(revision: state.revision) }
+        let transfer = state.transfer
+        if let revision = await settleDrainedTransfer(transfer) { return .wait(revision: revision) }
 
-        let drainedAt = sessionTime.now()
-        if state.window.drainDeadlineHasWon(at: drainedAt) {
-            _ = transitionTransferRequest(
-                handle.identifier,
-                .stop(
-                    .sessionFailure(SMBTransportError.timedOut),
-                    at: drainedAt,
-                    cleanupTimeout: cleanupTimeout,
-                    operationDeadline: state.operationDeadline
-                )
-            )
-            await closeTransportAndWait(
-                cause: "read_transfer_drain_timeout",
-                diagnosticError: SMBTransportError.timedOut,
-                onFault: true
-            )
-        }
-
-        if state.window.terminallyClosed {
-            _ = transitionTransferRequest(handle.identifier, .terminalJoin(at: sessionTime.now()))
-        } else {
-            discardCompletedReadTransferSlots(state)
-        }
-
-        guard state.window.epochReady() else {
-            return .wait(revision: state.revision)
-        }
-
-        if case .readBoundary(let boundaryOffset, let requestedLength, let receivedLength)? = state.window.selectedStopReason(),
+        if case .readBoundary(let boundaryOffset, let requestedLength, let receivedLength)? = transfer.window.selectedStopReason(),
            receivedLength > 0,
            receivedLength < requestedLength {
             let (nextOffset, overflow) = boundaryOffset.addingReportingOverflow(UInt64(receivedLength))
@@ -10153,31 +10050,24 @@ extension SMBSession {
                     .beginNextEpoch(offset: nextOffset)
                   ) else {
                 let error = SMBCodecError.invalidValue("invalid short READ rebase offset")
-                await removeReadTransfer(state)
+                await removeTransfer(transfer)
                 return .finished(error)
             }
-            await cancelReadTransferDrainTimer(state)
-            signalReadTransfer(state)
+            await cancelTransferDrainTimer(transfer)
+            transfer.signal()
             return .rebase
         }
 
         let error: Error?
-        if case .readBoundary? = state.window.selectedStopReason() {
-            let received = state.window.retireFrontier >= state.startingOffset
-                ? state.window.retireFrontier - state.startingOffset
+        if case .readBoundary? = transfer.window.selectedStopReason() {
+            let received = transfer.window.retireFrontier >= state.startingOffset
+                ? transfer.window.retireFrontier - state.startingOffset
                 : 0
             error = SMBReadTransferShortRead(expected: state.endOffset - state.startingOffset, received: received)
         } else {
-            // Not `??`: its autoclosure would capture the non-Sendable `state` (see the admission check).
-            if let selected = state.window.selectedError() {
-                error = selected
-            } else if state.window.terminallyClosed {
-                error = wireFailure
-            } else {
-                error = nil
-            }
+            error = drainedTransferError(transfer)
         }
-        await removeReadTransfer(state)
+        await removeTransfer(transfer)
         return .finished(error)
     }
 
@@ -10188,7 +10078,9 @@ extension SMBSession {
         deferPayloadDecode: Bool,
         prevalidatedPayloadLength: UInt32?
     ) {
-        guard let state = readTransfers[ticket.transferIdentifier], ticket.epoch == state.window.epoch else { return }
+        guard let state = readTransfers[ticket.transferIdentifier],
+              ticket.epoch == state.transfer.window.epoch else { return }
+        let transfer = state.transfer
         let result: SMBTransferFinalResult
         var boundaryLength: UInt32?
         var deferredDecodeFrame: SMBReceivedFrame?
@@ -10228,7 +10120,7 @@ extension SMBSession {
                 result = .failure(error: error, isSessionFatal: false)
             }
         }
-        let acceptanceTime = state.window.isStopped ? sessionTime.now() : nil
+        let acceptanceTime = transfer.window.isStopped ? sessionTime.now() : nil
         guard case .bool(true) = transitionTransferRequest(
             ticket.transferIdentifier,
             .acceptFinal(ticket, result: result, at: acceptanceTime)
@@ -10239,16 +10131,16 @@ extension SMBSession {
         var stopped = false
         switch result {
         case .failure(let error, _):
-            stopReadTransfer(
-                state,
+            stopTransfer(
+                transfer,
                 for: .offsetFailure(offset: ticket.offset, error: error),
                 at: sessionTime.now()
             )
             stopped = true
         case .pendingReadDecode:
             if let boundaryLength {
-                stopReadTransfer(
-                    state,
+                stopTransfer(
+                    transfer,
                     for: .readBoundary(
                         offset: ticket.offset,
                         requestedLength: ticket.requestedLength,
@@ -10260,8 +10152,8 @@ extension SMBSession {
             }
         case .success:
             if let boundaryLength {
-                stopReadTransfer(
-                    state,
+                stopTransfer(
+                    transfer,
                     for: .readBoundary(
                         offset: ticket.offset,
                         requestedLength: ticket.requestedLength,
@@ -10272,197 +10164,27 @@ extension SMBSession {
                 stopped = true
             }
         }
-        if !stopped { signalReadTransfer(state) }
-    }
-
-    private func failReadTransferRequest(_ ticket: SMBTransferTicket, error: Error) {
-        guard let state = readTransfers[ticket.transferIdentifier], ticket.epoch == state.window.epoch else { return }
-        let failureTime = sessionTime.now()
-        _ = transitionTransferRequest(
-            ticket.transferIdentifier,
-            .acceptFinal(ticket, result: .failure(error: error, isSessionFatal: true), at: failureTime)
-        )
-        stopReadTransfer(state, for: .sessionFailure(error), at: failureTime)
-    }
-
-    private func readTransferSendStarted(_ ticket: SMBTransferTicket) {
-        guard let state = readTransfers[ticket.transferIdentifier] else { return }
-        if case .bool(true) = transitionTransferRequest(ticket.transferIdentifier, .sendStarted(ticket)),
-           state.window.isStopped {
-            signalReadTransfer(state)
-        }
-    }
-
-    private func readTransferFullySent(
-        _ ticket: SMBTransferTicket,
-        responseDeadline: ContinuousClock.Instant?,
-        at time: ContinuousClock.Instant?
-    ) {
-        guard let state = readTransfers[ticket.transferIdentifier] else { return }
-        if case .bool(true) = transitionTransferRequest(
-            ticket.transferIdentifier,
-            .fullySent(ticket, responseDeadline: responseDeadline, at: time)
-        ) {
-            if state.window.isStopped {
-                scheduleReadTransferDrainTimer(state)
-                signalReadTransfer(state)
-            }
-        }
-    }
-
-    private func readTransferSendOwnerFinished(_ ticket: SMBTransferTicket) {
-        guard let state = readTransfers[ticket.transferIdentifier] else { return }
-        let time = state.window.isStopped ? sessionTime.now() : nil
-        if case .bool(true) = transitionTransferRequest(
-            ticket.transferIdentifier,
-            .sendOwnerReturned(ticket, at: time)
-        ), state.window.isStopped {
-            signalReadTransfer(state)
-        }
-    }
-
-    private func stopReadTransferForOwnerCancellation(_ state: SMBSessionReadTransfer, at time: ContinuousClock.Instant) {
-        if let deadline = state.operationDeadline, time >= deadline {
-            stopReadTransfer(state, for: .operationDeadline, at: time)
-        } else {
-            stopReadTransfer(state, for: .callerCancelled, at: time)
-        }
-    }
-
-    private func stopReadTransfer(
-        _ state: SMBSessionReadTransfer,
-        for reason: SMBTransferStopReason,
-        at time: ContinuousClock.Instant
-    ) {
-        if case .operationDeadline = reason { state.operationDeadlineStopRecorded = true }
-        _ = transitionTransferRequest(
-            state.handle.identifier,
-            .stop(reason, at: time, cleanupTimeout: cleanupTimeout, operationDeadline: state.operationDeadline)
-        )
-        retireStoppedTransferTickets(in: state.window)
-        scheduleReadTransferDrainTimer(state)
-        signalReadTransfer(state)
-    }
-
-    private func scheduleReadTransferDrainTimer(_ state: SMBSessionReadTransfer) {
-        guard state.window.isStopped, !state.window.wireDrained, let deadline = state.window.drainDeadline else { return }
-        state.drainTimer?.cancel()
-        let identity = UUID()
-        state.drainTimerIdentity = identity
-        let now = sessionTime.now()
-        let duration = now < deadline ? now.duration(to: deadline) : .zero
-        let sleeper = cleanupTimeoutSleeper
-        let transferIdentifier = state.handle.identifier
-        let executor = sessionExecutor
-#if DEBUG
-        let cancellationHook = readTransferDrainTimerCancellationHookForTesting
-#endif
-        state.drainTimer = Task.detached(executorPreference: executor) { [weak self] in
-            do {
-                try await sleeper(duration)
-            } catch {
-#if DEBUG
-                await cancellationHook?(identity)
-#endif
-                return
-            }
-            executor.recordExecutionContextForTesting(.readTransferDrainTimerWake)
-            await self?.readTransferDrainDeadlineDidFire(transferIdentifier, identity: identity)
-        }
-    }
-
-    private func readTransferDrainDeadlineDidFire(_ identifier: UInt64, identity: UUID) {
-        guard let state = readTransfers[identifier], state.drainTimerIdentity == identity else { return }
-        state.drainTimer = nil
-        state.drainTimerIdentity = nil
-        let now = sessionTime.now()
-        if state.window.drainDeadlineHasWon(at: now) {
-            _ = transitionTransferRequest(
-                identifier,
-                .stop(
-                    .sessionFailure(SMBTransportError.timedOut),
-                    at: now,
-                    cleanupTimeout: cleanupTimeout,
-                    operationDeadline: state.operationDeadline
-                )
-            )
-            signalReadTransfer(state)
-            beginTransferDrainTerminalization(
-                cause: "read_transfer_drain_timeout",
-                error: SMBTransportError.timedOut
-            )
-        }
-        signalReadTransfer(state)
-    }
-
-    private func discardCompletedReadTransferSlots(_ state: SMBSessionReadTransfer) {
-        var changed = false
-        for ticket in state.window.completedTickets {
-            if case .bool(true) = transitionTransferRequest(
-                state.handle.identifier,
-                .discardCompleted(ticket, forStop: true)
-            ) {
-                changed = true
-            }
-        }
-        if changed { signalReadTransfer(state) }
-    }
-
-    private func signalReadTransfer(_ state: SMBSessionReadTransfer) {
-        state.revision &+= 1
-        let waiters = state.eventWaiters
-        state.eventWaiters.removeAll()
-        waiters.forEach { $0.resume() }
-    }
-
-    private func signalReadTransfersForCreditAvailability() {
-        for state in readTransfers.values {
-            state.creditRevision &+= 1
-            signalReadTransfer(state)
-        }
-    }
-
-    private func cancelReadTransferDrainTimer(_ state: SMBSessionReadTransfer) async {
-        let timer = state.drainTimer
-#if DEBUG
-        let timerIdentity = state.drainTimerIdentity
-#endif
-        state.drainTimer = nil
-        state.drainTimerIdentity = nil
-#if DEBUG
-        if let timerIdentity { readTransferDrainTimerWillJoinHookForTesting?(timerIdentity) }
-#endif
-        timer?.cancel()
-        await timer?.value
+        if !stopped { transfer.signal() }
     }
 
     func waitForReadTransfersStoppedForTesting() async {
-        while let state = readTransfers.values.first(where: { !$0.window.isStopped }) {
-            await waitForReadTransferEvent(state.handle, after: state.revision)
+        while let transfer = readTransfers.values.first(where: { !$0.transfer.window.isStopped })?.transfer {
+            await waitForTransferEvent(transfer, after: transfer.revision)
         }
     }
 
     func waitForWriteTransfersStoppedForTesting() async {
-        while let state = writeTransfers.values.first(where: { !$0.window.isStopped }) {
-            await waitForWriteTransferEvent(state.handle, after: state.revision)
+        while let transfer = writeTransfers.values.first(where: { !$0.transfer.window.isStopped })?.transfer {
+            await waitForTransferEvent(transfer, after: transfer.revision)
         }
     }
 
     func readTransferCallbackLeaseCountsForTesting() -> (delivery: Int, retirement: Int) {
         readTransfers.values.reduce(into: (delivery: 0, retirement: 0)) { counts, state in
-            let stateCounts = state.window.callbackLeaseCountsForTesting
+            let stateCounts = state.transfer.window.callbackLeaseCountsForTesting
             counts.delivery += stateCounts.delivery
             counts.retirement += stateCounts.retirement
         }
-    }
-
-    private func removeReadTransfer(_ state: SMBSessionReadTransfer) async {
-        readTransfers.removeValue(forKey: state.handle.identifier)
-        state.pendingReadDecodes.removeAll()
-        let waiters = state.eventWaiters
-        state.eventWaiters.removeAll()
-        waiters.forEach { $0.resume() }
-        await cancelReadTransferDrainTimer(state)
     }
 
     private func completeWriteTransferRequest(
@@ -10472,20 +10194,21 @@ extension SMBSession {
         prevalidatedResult: SMBTransferFinalResult?
     ) {
         guard let state = writeTransfers[ticket.transferIdentifier],
-              ticket.epoch == state.window.epoch else { return }
+              ticket.epoch == state.transfer.window.epoch else { return }
+        let transfer = state.transfer
         let result = prevalidatedResult ?? decodeWriteTransferFinal(
             ticket,
             frame: frame,
             status: status
         )
-        let completionTime = state.window.isStopped ? sessionTime.now() : nil
+        let completionTime = transfer.window.isStopped ? sessionTime.now() : nil
         guard case .bool(true) = transitionTransferRequest(
             ticket.transferIdentifier,
             .acceptFinal(ticket, result: result, at: completionTime)
         ) else { return }
         if case .failure(let error, _) = result {
-            stopWriteTransfer(
-                state,
+            stopTransfer(
+                transfer,
                 for: .offsetFailure(offset: ticket.offset, error: error),
                 at: completionTime ?? sessionTime.now()
             )
@@ -10493,14 +10216,12 @@ extension SMBSession {
         if state.retireSuccessfulWritesInline {
             retireWritePrefixWithoutCallback(state)
         }
-        signalWriteTransfer(state)
+        transfer.signal()
     }
 
     private func retireWritePrefixWithoutCallback(_ state: SMBSessionWriteTransfer) {
-        while case .retirement(let retirement?) = transitionTransferRequest(
-            state.handle.identifier,
-            .beginDelivery
-        ) {
+        let identifier = state.transfer.identifier
+        while case .retirement(let retirement?) = transitionTransferRequest(identifier, .beginDelivery) {
             let advanceFrontier: Bool
             if case .success = retirement.result {
                 advanceFrontier = true
@@ -10508,7 +10229,7 @@ extension SMBSession {
                 advanceFrontier = false
             }
             _ = transitionTransferRequest(
-                state.handle.identifier,
+                identifier,
                 .finishDelivery(
                     retirement.ticket,
                     advanceFrontier: advanceFrontier,
@@ -10547,19 +10268,101 @@ extension SMBSession {
         at acceptedAt: ContinuousClock.Instant
     ) -> SMBTransferFinalResult? {
         guard case .transfer(let ticket) = target,
-              let state = writeTransfers[ticket.transferIdentifier],
-              ticket.epoch == state.window.epoch else {
+              let transfer = writeTransfers[ticket.transferIdentifier]?.transfer,
+              ticket.epoch == transfer.window.epoch else {
             return nil
         }
         let result = decodeWriteTransferFinal(ticket, frame: frame, status: status)
         if case .failure(let error, _) = result {
-            stopWriteTransfer(
-                state,
+            stopTransfer(
+                transfer,
                 for: .offsetFailure(offset: ticket.offset, error: error),
                 at: acceptedAt
             )
         }
         return result
+    }
+
+    private func finishWriteTransferAfterDrain(_ handle: SMBWriteTransferHandle) async -> SMBWriteTransferDrainResult {
+        guard let transfer = writeTransfers[handle.identifier]?.transfer else { return .finished(nil) }
+        if let revision = await settleDrainedTransfer(transfer) { return .wait(revision: revision) }
+        let error = drainedTransferError(transfer)
+        await removeTransfer(transfer)
+        return .finished(error)
+    }
+
+    private func signalReadTransfersForCreditAvailability() {
+        for state in readTransfers.values { state.transfer.signalCreditAvailability() }
+    }
+
+    private func signalWriteTransfersForCreditAvailability() {
+        for state in writeTransfers.values { state.transfer.signalCreditAvailability() }
+    }
+}
+
+// How a READ and a WRITE transfer wait, stop, drain, and end. Where the two kinds differ, the rule checks `direction`. Only the
+// decodes a READ still holds are reached through `readTransfers`.
+extension SMBSession {
+    private func liveTransfer(_ identifier: UInt64) -> SMBSessionTransfer? {
+        readTransfers[identifier]?.transfer ?? writeTransfers[identifier]?.transfer
+    }
+
+    private var liveTransfers: [SMBSessionTransfer] {
+        readTransfers.values.map(\.transfer) + writeTransfers.values.map(\.transfer)
+    }
+
+    private func waitForTransferEvent(
+        _ transfer: SMBSessionTransfer,
+        after revision: UInt64,
+        onParked: () -> Void = {}
+    ) async {
+        guard transfer.hasNoEvent(since: revision) else { return }
+        await withCheckedContinuation { continuation in
+            if transfer.park(continuation, after: revision) { onParked() }
+        }
+    }
+
+    private func transferSendStarted(_ ticket: SMBTransferTicket) {
+        guard let transfer = liveTransfer(ticket.transferIdentifier),
+              case .bool(true) = transitionTransferRequest(ticket.transferIdentifier, .sendStarted(ticket)),
+              transfer.window.isStopped else { return }
+        transfer.signal()
+    }
+
+    private func transferFullySent(
+        _ ticket: SMBTransferTicket,
+        responseDeadline: ContinuousClock.Instant?,
+        at time: ContinuousClock.Instant?
+    ) {
+        guard let transfer = liveTransfer(ticket.transferIdentifier),
+              case .bool(true) = transitionTransferRequest(
+                ticket.transferIdentifier,
+                .fullySent(ticket, responseDeadline: responseDeadline, at: time)
+              ),
+              transfer.window.isStopped else { return }
+        scheduleTransferDrainTimer(transfer)
+        transfer.signal()
+    }
+
+    private func transferSendOwnerFinished(_ ticket: SMBTransferTicket) {
+        guard let transfer = liveTransfer(ticket.transferIdentifier) else { return }
+        let time = transfer.window.isStopped ? sessionTime.now() : nil
+        guard case .bool(true) = transitionTransferRequest(
+            ticket.transferIdentifier,
+            .sendOwnerReturned(ticket, at: time)
+        ), transfer.window.isStopped else { return }
+        transfer.signal()
+    }
+
+    private func nextTransferRetirement(_ transfer: SMBSessionTransfer) -> SMBTransferRetirement? {
+        if transfer.window.selectedStopReason()?.outranksOffsetFailures == true {
+            discardCompletedTransferSlots(transfer)
+            return nil
+        }
+        guard case .retirement(let retirement) = transitionTransferRequest(transfer.identifier, .beginDelivery) else {
+            return nil
+        }
+        return retirement
     }
 
     private func failTransferRequest(_ ticket: SMBTransferTicket, error: Error) {
@@ -10575,171 +10378,100 @@ extension SMBSession {
             ticket.transferIdentifier,
             .callerTerminal(ticket, state: callerState, wire: nil)
         )
-        if readTransfers[ticket.transferIdentifier] != nil {
-            failReadTransferRequest(ticket, error: error)
-            return
-        }
-        guard let state = writeTransfers[ticket.transferIdentifier],
-              ticket.epoch == state.window.epoch else { return }
+        guard let transfer = liveTransfer(ticket.transferIdentifier),
+              ticket.epoch == transfer.window.epoch else { return }
         let failureTime = sessionTime.now()
         _ = transitionTransferRequest(
             ticket.transferIdentifier,
             .acceptFinal(ticket, result: .failure(error: error, isSessionFatal: true), at: failureTime)
         )
-        stopWriteTransfer(state, for: .sessionFailure(error), at: failureTime)
+        stopTransfer(transfer, for: .sessionFailure(error), at: failureTime)
     }
 
-    private func transferSendStarted(_ ticket: SMBTransferTicket) {
-        if readTransfers[ticket.transferIdentifier] != nil {
-            readTransferSendStarted(ticket)
-        } else if let state = writeTransfers[ticket.transferIdentifier],
-                  case .bool(true) = transitionTransferRequest(ticket.transferIdentifier, .sendStarted(ticket)),
-                  state.window.isStopped {
-            signalWriteTransfer(state)
+    private func stopTransferIfCancelledOrExpired(_ transfer: SMBSessionTransfer) -> Bool {
+        if Task.isCancelled {
+            stopTransferForOwnerCancellation(transfer, at: sessionTime.now())
+            return true
         }
+        guard let deadline = transfer.operationDeadline,
+              sessionTime.now() >= deadline,
+              !transfer.operationDeadlineStopRecorded else { return false }
+        stopTransfer(transfer, for: .operationDeadline, at: sessionTime.now())
+        return true
     }
 
-    private func transferFullySent(
-        _ ticket: SMBTransferTicket,
-        responseDeadline: ContinuousClock.Instant?,
-        at time: ContinuousClock.Instant?
-    ) {
-        if readTransfers[ticket.transferIdentifier] != nil {
-            readTransferFullySent(ticket, responseDeadline: responseDeadline, at: time)
-        } else if let state = writeTransfers[ticket.transferIdentifier],
-                  case .bool(true) = transitionTransferRequest(
-                    ticket.transferIdentifier,
-                    .fullySent(ticket, responseDeadline: responseDeadline, at: time)
-                  ) {
-            if state.window.isStopped {
-                scheduleWriteTransferDrainTimer(state)
-                signalWriteTransfer(state)
-            }
-        }
-    }
-
-    private func transferSendOwnerFinished(_ ticket: SMBTransferTicket) {
-        if readTransfers[ticket.transferIdentifier] != nil {
-            readTransferSendOwnerFinished(ticket)
-        } else if let state = writeTransfers[ticket.transferIdentifier] {
-            let time = state.window.isStopped ? sessionTime.now() : nil
-            if case .bool(true) = transitionTransferRequest(
-                ticket.transferIdentifier,
-                .sendOwnerReturned(ticket, at: time)
-            ), state.window.isStopped {
-                signalWriteTransfer(state)
-            }
-        }
-    }
-
-    private func nextWriteTransferRetirement(
-        _ handle: SMBWriteTransferHandle
-    ) -> SMBTransferRetirement? {
-        guard let state = writeTransfers[handle.identifier] else { return nil }
-        if state.window.selectedStopReason()?.outranksOffsetFailures == true {
-            discardCompletedWriteTransferSlots(state)
-            return nil
-        }
-        if case .retirement(let retirement) = transitionTransferRequest(handle.identifier, .beginDelivery) {
-            return retirement
-        }
-        return nil
-    }
-
-    private func waitForWriteTransferEvent(
-        _ handle: SMBWriteTransferHandle,
-        after revision: UInt64,
-        onParked: () -> Void = {}
-    ) async {
-        guard let state = writeTransfers[handle.identifier], state.revision == revision else { return }
-        await withCheckedContinuation { continuation in
-            guard let current = writeTransfers[handle.identifier], current.revision == revision else {
-                continuation.resume()
-                return
-            }
-            current.eventWaiters.append(continuation)
-            onParked()
-        }
-    }
-
-    private func stopWriteTransferForOwnerCancellation(
-        _ state: SMBSessionWriteTransfer,
-        at time: ContinuousClock.Instant
-    ) {
-        if let deadline = state.operationDeadline, time >= deadline {
-            stopWriteTransfer(state, for: .operationDeadline, at: time)
+    private func stopTransferForOwnerCancellation(_ transfer: SMBSessionTransfer, at time: ContinuousClock.Instant) {
+        if let deadline = transfer.operationDeadline, time >= deadline {
+            stopTransfer(transfer, for: .operationDeadline, at: time)
         } else {
-            stopWriteTransfer(state, for: .callerCancelled, at: time)
+            stopTransfer(transfer, for: .callerCancelled, at: time)
         }
     }
 
-    private func stopWriteTransfer(
-        _ state: SMBSessionWriteTransfer,
+    private func stopTransfer(
+        _ transfer: SMBSessionTransfer,
         for reason: SMBTransferStopReason,
         at time: ContinuousClock.Instant
     ) {
-        if case .operationDeadline = reason { state.operationDeadlineStopRecorded = true }
-        _ = transitionTransferRequest(
-            state.handle.identifier,
-            .stop(reason, at: time, cleanupTimeout: cleanupTimeout, operationDeadline: state.operationDeadline)
-        )
-        retireStoppedTransferTickets(in: state.window)
-        scheduleWriteTransferDrainTimer(state)
-        signalWriteTransfer(state)
+        if case .operationDeadline = reason { transfer.operationDeadlineStopRecorded = true }
+        recordTransferStop(transfer, for: reason, at: time)
+        retireStoppedTransferTickets(in: transfer.window)
+        scheduleTransferDrainTimer(transfer)
+        transfer.signal()
     }
 
-    private func scheduleWriteTransferDrainTimer(_ state: SMBSessionWriteTransfer) {
-        guard state.window.isStopped, !state.window.wireDrained,
-              let deadline = state.window.drainDeadline else { return }
-        if state.drainTimer != nil,
-           let scheduledDeadline = state.drainTimerDeadline,
-           scheduledDeadline <= deadline {
-            return
-        }
-        state.drainTimer?.cancel()
-        let identity = UUID()
-        state.drainTimerIdentity = identity
-        state.drainTimerDeadline = deadline
+    /// Only records the reason. `stopTransfer` also retires the unsent requests and starts the drain deadline.
+    private func recordTransferStop(
+        _ transfer: SMBSessionTransfer,
+        for reason: SMBTransferStopReason,
+        at time: ContinuousClock.Instant
+    ) {
+        _ = transitionTransferRequest(
+            transfer.identifier,
+            .stop(reason, at: time, cleanupTimeout: cleanupTimeout, operationDeadline: transfer.operationDeadline)
+        )
+    }
+
+    private func scheduleTransferDrainTimer(_ transfer: SMBSessionTransfer) {
+        guard transfer.window.isStopped, !transfer.window.wireDrained,
+              let deadline = transfer.window.drainDeadline else { return }
+        // READ restarts the timer even when the running one fires early enough. Why the two kinds differ is not recorded (issue 121).
+        if transfer.direction == .write, let timer = transfer.drainTimer, timer.deadline <= deadline { return }
         let now = sessionTime.now()
         let duration = now < deadline ? now.duration(to: deadline) : .zero
         let sleeper = cleanupTimeoutSleeper
-        let transferIdentifier = state.handle.identifier
+        let transferIdentifier = transfer.identifier
         let executor = sessionExecutor
-        state.drainTimer = Task.detached(executorPreference: executor) { [weak self] in
-            do {
-                try await sleeper(duration)
-            } catch {
-                return
+        let isRead = transfer.direction == .read
+#if DEBUG
+        let cancellationHook = isRead ? readTransferDrainTimerCancellationHookForTesting : nil
+#endif
+        transfer.replaceDrainTimer(deadline: deadline) { identity in
+            Task.detached(executorPreference: executor) { [weak self] in
+                do {
+                    try await sleeper(duration)
+                } catch {
+#if DEBUG
+                    await cancellationHook?(identity)
+#endif
+                    return
+                }
+                executor.recordExecutionContextForTesting(isRead ? .readTransferDrainTimerWake : .writeTransferDrainTimerWake)
+                await self?.transferDrainDeadlineDidFire(transferIdentifier, identity: identity)
             }
-            executor.recordExecutionContextForTesting(.writeTransferDrainTimerWake)
-            await self?.writeTransferDrainDeadlineDidFire(transferIdentifier, identity: identity)
         }
-        writeTransferDrainTimerScheduledHookForTesting?()
+        if !isRead { writeTransferDrainTimerScheduledHookForTesting?() }
     }
 
-    private func writeTransferDrainDeadlineDidFire(_ identifier: UInt64, identity: UUID) {
-        guard let state = writeTransfers[identifier], state.drainTimerIdentity == identity else { return }
-        state.drainTimer = nil
-        state.drainTimerIdentity = nil
-        state.drainTimerDeadline = nil
+    private func transferDrainDeadlineDidFire(_ identifier: UInt64, identity: UUID) {
+        guard let transfer = liveTransfer(identifier), transfer.consumeDrainTimer(identity) else { return }
         let now = sessionTime.now()
-        if state.window.drainDeadlineHasWon(at: now) {
-            _ = transitionTransferRequest(
-                identifier,
-                .stop(
-                    .sessionFailure(SMBTransportError.timedOut),
-                    at: now,
-                    cleanupTimeout: cleanupTimeout,
-                    operationDeadline: state.operationDeadline
-                )
-            )
-            signalWriteTransfer(state)
-            beginTransferDrainTerminalization(
-                cause: "write_transfer_drain_timeout",
-                error: SMBTransportError.timedOut
-            )
+        if transfer.window.drainDeadlineHasWon(at: now) {
+            recordTransferStop(transfer, for: .sessionFailure(SMBTransportError.timedOut), at: now)
+            transfer.signal()
+            beginTransferDrainTerminalization(cause: transfer.drainTimeoutCause, error: SMBTransportError.timedOut)
         }
-        signalWriteTransfer(state)
+        transfer.signal()
     }
 
     /// Drain timer callbacks must not await the join they trigger. The transfer driver may
@@ -10750,169 +10482,98 @@ extension SMBSession {
         scheduleTerminalJoin(cause: cause, diagnosticError: error)
     }
 
-    private func finishWriteTransferAfterDrain(_ handle: SMBWriteTransferHandle) async -> SMBWriteTransferDrainResult {
-        guard let state = writeTransfers[handle.identifier] else { return .finished(nil) }
-        guard state.window.wireDrained else { return .wait(revision: state.revision) }
+    private func cancelTransferDrainTimer(_ transfer: SMBSessionTransfer) async {
+        guard let timer = transfer.takeDrainTimer() else { return }
+#if DEBUG
+        if transfer.direction == .read { readTransferDrainTimerWillJoinHookForTesting?(timer.identity) }
+#endif
+        timer.task.cancel()
+        await timer.task.value
+    }
+
+    private func discardCompletedTransferSlots(_ transfer: SMBSessionTransfer) {
+        var discarded = false
+        for ticket in transfer.window.completedTickets {
+            if case .bool(true) = transitionTransferRequest(
+                transfer.identifier,
+                .discardCompleted(ticket, forStop: true)
+            ) {
+                discarded = true
+            }
+        }
+        // Why WRITE does not signal is not recorded (issue 121).
+        if discarded, transfer.direction == .read { transfer.signal() }
+    }
+
+    /// Returns nil once nothing holds the transfer. Otherwise returns the revision to wait after, read together with
+    /// the state it was decided on: a caller that read it after this returns could miss the signal it has to wait for.
+    private func settleDrainedTransfer(_ transfer: SMBSessionTransfer) async -> UInt64? {
+        guard transfer.window.wireDrained else { return transfer.revision }
         let drainedAt = sessionTime.now()
-        if state.window.drainDeadlineHasWon(at: drainedAt) {
-            _ = transitionTransferRequest(
-                handle.identifier,
-                .stop(
-                    .sessionFailure(SMBTransportError.timedOut),
-                    at: drainedAt,
-                    cleanupTimeout: cleanupTimeout,
-                    operationDeadline: state.operationDeadline
-                )
-            )
+        if transfer.window.drainDeadlineHasWon(at: drainedAt) {
+            recordTransferStop(transfer, for: .sessionFailure(SMBTransportError.timedOut), at: drainedAt)
             await closeTransportAndWait(
-                cause: "write_transfer_drain_timeout",
+                cause: transfer.drainTimeoutCause,
                 diagnosticError: SMBTransportError.timedOut,
                 onFault: true
             )
         }
-        if state.window.terminallyClosed {
-            _ = transitionTransferRequest(handle.identifier, .terminalJoin(at: sessionTime.now()))
+        if transfer.window.terminallyClosed {
+            _ = transitionTransferRequest(transfer.identifier, .terminalJoin(at: sessionTime.now()))
         } else {
-            discardCompletedWriteTransferSlots(state)
+            discardCompletedTransferSlots(transfer)
         }
-        guard state.window.epochReady() else { return .wait(revision: state.revision) }
-        let error: Error?
-        if let selected = state.window.selectedError() {
-            error = selected
-        } else if state.window.terminallyClosed {
-            error = wireFailure
-        } else {
-            error = nil
-        }
-        await removeWriteTransfer(state)
-        return .finished(error)
+        return transfer.window.epochReady() ? nil : transfer.revision
     }
 
-    private func discardCompletedWriteTransferSlots(_ state: SMBSessionWriteTransfer) {
-        for ticket in state.window.completedTickets {
-            _ = transitionTransferRequest(
-                state.handle.identifier,
-                .discardCompleted(ticket, forStop: true)
-            )
-        }
+    private func drainedTransferError(_ transfer: SMBSessionTransfer) -> Error? {
+        // Not `??`: its autoclosure would capture the non-Sendable `transfer` (see `admitReadTransferRequest`).
+        if let selected = transfer.window.selectedError() { return selected }
+        return transfer.window.terminallyClosed ? wireFailure : nil
     }
 
-    private func signalWriteTransfer(_ state: SMBSessionWriteTransfer) {
-        state.revision &+= 1
-        let waiters = state.eventWaiters
-        state.eventWaiters.removeAll()
-        waiters.forEach { $0.resume() }
+    private func removeTransfer(_ transfer: SMBSessionTransfer) async {
+        readTransfers.removeValue(forKey: transfer.identifier)?.pendingReadDecodes.removeAll()
+        writeTransfers.removeValue(forKey: transfer.identifier)
+        transfer.markRemoved()
+        await cancelTransferDrainTimer(transfer)
     }
 
-    private func signalWriteTransfersForCreditAvailability() {
-        for state in writeTransfers.values {
-            state.creditRevision &+= 1
-            signalWriteTransfer(state)
-        }
-    }
-
-    private func cancelWriteTransferDrainTimer(_ state: SMBSessionWriteTransfer) async {
-        let timer = state.drainTimer
-        state.drainTimer = nil
-        state.drainTimerIdentity = nil
-        state.drainTimerDeadline = nil
-        timer?.cancel()
-        await timer?.value
-    }
-
-    private func removeWriteTransfer(_ state: SMBSessionWriteTransfer) async {
-        writeTransfers.removeValue(forKey: state.handle.identifier)
-        let waiters = state.eventWaiters
-        state.eventWaiters.removeAll()
-        waiters.forEach { $0.resume() }
-        await cancelWriteTransferDrainTimer(state)
-    }
-
-    private func markWriteTransfersSessionFailure(_ error: Error) {
+    private func markTransfersSessionFailure(_ transfers: [SMBSessionTransfer], error: Error) {
         let now = sessionTime.now()
-        for state in writeTransfers.values {
-            if !state.window.isStopped {
-                stopWriteTransfer(state, for: .sessionFailure(error), at: now)
+        for transfer in transfers {
+            if !transfer.window.isStopped {
+                stopTransfer(transfer, for: .sessionFailure(error), at: now)
             } else {
-                _ = transitionTransferRequest(
-                    state.handle.identifier,
-                    .stop(
-                        .sessionFailure(error),
-                        at: now,
-                        cleanupTimeout: cleanupTimeout,
-                        operationDeadline: state.operationDeadline
-                    )
-                )
-                retireStoppedTransferTickets(in: state.window)
-                signalWriteTransfer(state)
+                recordTransferStop(transfer, for: .sessionFailure(error), at: now)
+                retireStoppedTransferTickets(in: transfer.window)
+                transfer.signal()
             }
         }
     }
 
-    private func markWriteTransfersTerminalClose(_ error: Error) {
-        markWriteTransfersSessionFailure(error)
-        for state in writeTransfers.values {
-            _ = transitionTransferRequest(state.handle.identifier, .terminalClose)
-            signalWriteTransfer(state)
+    private func markTransfersTerminalClose(_ transfers: [SMBSessionTransfer], error: Error) {
+        markTransfersSessionFailure(transfers, error: error)
+        for transfer in transfers {
+            _ = transitionTransferRequest(transfer.identifier, .terminalClose)
+            transfer.signal()
         }
     }
 
-    private func markWriteTransfersTerminalJoinComplete() {
-        for state in writeTransfers.values {
-            _ = transitionTransferRequest(
-                state.handle.identifier,
-                .terminalJoin(at: sessionTime.now())
-            )
-            signalWriteTransfer(state)
-        }
-    }
-
-    private func markReadTransfersSessionFailure(_ error: Error) {
-        let now = sessionTime.now()
-        for state in readTransfers.values {
-            if !state.window.isStopped {
-                stopReadTransfer(state, for: .sessionFailure(error), at: now)
-            } else {
-                _ = transitionTransferRequest(
-                    state.handle.identifier,
-                    .stop(
-                        .sessionFailure(error),
-                        at: now,
-                        cleanupTimeout: cleanupTimeout,
-                        operationDeadline: state.operationDeadline
-                    )
-                )
-                retireStoppedTransferTickets(in: state.window)
-                signalReadTransfer(state)
-            }
-        }
-    }
-
-    private func markReadTransfersTerminalClose(_ error: Error) {
-        markReadTransfersSessionFailure(error)
-        for state in readTransfers.values {
-            _ = transitionTransferRequest(state.handle.identifier, .terminalClose)
-            signalReadTransfer(state)
-        }
-    }
-
-    private func markReadTransfersTerminalJoinComplete() {
-        for state in readTransfers.values {
-            state.pendingReadDecodes.removeAll()
-            _ = transitionTransferRequest(
-                state.handle.identifier,
-                .terminalJoin(at: sessionTime.now())
-            )
-            signalReadTransfer(state)
+    private func markTransfersTerminalJoinComplete() {
+        for state in readTransfers.values { state.pendingReadDecodes.removeAll() }
+        for transfer in liveTransfers {
+            _ = transitionTransferRequest(transfer.identifier, .terminalJoin(at: sessionTime.now()))
+            transfer.signal()
         }
     }
 }
 
 // streamRead と smbWriteTransfer (下) は、SMBSession の fileprivate な step の口
-// (beginReadTransfer / stepReadTransfer / beginWriteTransfer / stepWriteTransfer など 11 個) を呼ぶ driver。
+// (beginReadTransfer / stepReadTransfer / beginWriteTransfer / stepWriteTransfer など) を呼ぶ driver。
 // fileprivate は「step の順番を守る driver だけが呼ぶ」を compiler に守らせるためのもので、
 // 口は SMBSession の private な stored property に触るので SMBSession と同じファイルから動かせない。
-// driver を別ファイルへ移すと 11 個を internal に上げることになるので、ここに置く (issue 119 Phase 2b で判断)。
+// driver を別ファイルへ移すと、それらを internal に上げることになるので、ここに置く (issue 119 Phase 2b で判断)。
 // step の口を private な状態に触らない collaborator へ切り出せたら、driver ごと別ファイルへ移せる。
 extension SMBClient {
     static func streamRead(

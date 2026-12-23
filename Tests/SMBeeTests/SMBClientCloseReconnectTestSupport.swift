@@ -1507,6 +1507,119 @@ class SMBWritePipelineScriptTransport: SMBReadPipelineScriptTransport, @unchecke
     }
 }
 
+/// A READ or a WRITE of 1 MiB chunks through `SMBClientSession`, for the rules both directions share. The test answers
+/// every request by its position, so it decides the order, the status and the credits.
+struct SMBScriptedTransfer: Sendable {
+    static let treeId: UInt32 = 1
+    private static let chunkSize = 1_048_576
+
+    let direction: SMBTransferDirection
+    let session: SMBSession
+    private let transport: SMBWritePipelineScriptTransport
+    private let delivered = SMBDeliveredByteCount()
+    private let operation: Task<Void, Error>
+
+    init(_ direction: SMBTransferDirection, chunks: Int, session: SMBSession, transport: SMBWritePipelineScriptTransport) {
+        self.direction = direction
+        self.session = session
+        self.transport = transport
+        let client = SMBClientSession(session: session, treeId: Self.treeId)
+        let size = chunks * Self.chunkSize
+        operation = Task { [delivered] in
+            switch direction {
+            case .read:
+                try await client.withReadStream(path: "file.bin", knownSize: UInt64(size)) { chunk in
+                    delivered.update { $0 += chunk.count }
+                }
+            case .write:
+                try await client.upload(path: "file.bin", data: [UInt8](repeating: 0, count: size), onProgress: { progress in
+                    delivered.update { $0 = Int(progress.bytesTransferred) }
+                })
+            }
+        }
+    }
+
+    /// Chunks the caller got from a READ, or was told the server took from a WRITE.
+    var deliveredChunkCount: Int { delivered.value / Self.chunkSize }
+
+    var requestCount: Int {
+        switch direction {
+        case .read: transport.readRequests.count
+        case .write: transport.writeRequests.count
+        }
+    }
+
+    func completeCreate(credits: UInt16 = 1) async throws {
+        try await smbIssue102AwaitWithTimeout("CREATE of the \(direction)") {
+            try await transport.waitForCommand(SMB2Commands.create)
+        }
+        try transport.completeCreate(credits: credits)
+    }
+
+    func waitForRequests(_ count: Int) async throws {
+        let command = direction == .read ? SMB2Commands.read : SMB2Commands.write
+        try await smbIssue102AwaitWithTimeout("\(count) requests of the \(direction)") {
+            try await transport.waitForCommand(command, occurrence: count)
+            await session.waitForActiveSendTasksForTesting()
+        }
+    }
+
+    func respond(to index: Int, status: UInt32 = SMB2Status.success, credits: UInt16 = 1) throws {
+        switch direction {
+        case .read:
+            let request = transport.readRequests[index]
+            let payload = [UInt8](repeating: 0, count: Int(request.length))
+            try transport.respond(to: request, payload: payload, status: status, credits: credits)
+        case .write:
+            try transport.respond(to: transport.writeRequests[index], status: status, credits: credits)
+        }
+    }
+
+    func waitForDeliveredChunks(_ count: Int) async throws {
+        try await smbIssue102AwaitWithTimeout("\(count) delivered chunks of the \(direction)") {
+            try await delivered.waitForValue(atLeast: count * Self.chunkSize)
+        }
+    }
+
+    func cancel() {
+        operation.cancel()
+    }
+
+    func waitUntilStopped() async throws {
+        try await smbIssue102AwaitWithTimeout("the \(direction) stops") {
+            switch direction {
+            case .read: await session.waitForReadTransfersStoppedForTesting()
+            case .write: await session.waitForWriteTransfersStoppedForTesting()
+            }
+        }
+    }
+
+    func waitForEnd() async throws {
+        try await smbIssue102AwaitWithTimeout("the \(direction) ends") { try await operation.value }
+    }
+}
+
+private final class SMBDeliveredByteCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var bytes = 0
+    private let changes = SMBContinuationCountBarrier()
+
+    var value: Int { lock.withLock { bytes } }
+
+    func update(_ change: (inout Int) -> Void) {
+        lock.withLock { change(&bytes) }
+        changes.signal()
+    }
+
+    func waitForValue(atLeast target: Int) async throws {
+        while true {
+            let nextChange = changes.currentCount + 1
+            if value >= target { return }
+            try await changes.waitForCount(nextChange)
+        }
+    }
+}
+
 final class SMBWritePipelineGatedSendTransport: SMBWritePipelineScriptTransport, @unchecked Sendable {
     private let gatedOffset: UInt64
     private let sendGate = SMBContinuationAsyncGate()

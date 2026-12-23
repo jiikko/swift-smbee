@@ -20,8 +20,13 @@ final class SMBClientSessionUploadReconnectTests: SMBeeTestCase, SMBeeTestHelper
             smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 7, treeId: 0)
         ]), credential: .anonymous)
         let transports = SMBContinuationTransportFactory(transports: [first, second])
+        let recorder = WarningRecorder()
         let session = try await SMBClient.connect(
-            host: "server", share: "share", credential: .anonymous, makeTransport: { transports.makeTransport() }
+            host: "server",
+            share: "share",
+            credential: .anonymous,
+            makeTransport: { transports.makeTransport() },
+            warningHandler: recorder.record
         )
         let outcome: Result<Void, Error> = try await awaitWithTimeout(seconds: 10, "atomic upload across a reconnect") {
             do {
@@ -42,6 +47,7 @@ final class SMBClientSessionUploadReconnectTests: SMBeeTestCase, SMBeeTestHelper
         XCTAssertEqual(afterTreeConnect.map(\.command), [SMB2Commands.create, SMB2Commands.close], "the temporary file was not deleted")
         let create = try XCTUnwrap(try unframed(second.outbound).first { try SMB2Header.decode($0).command == SMB2Commands.create })
         XCTAssertTrue(Self.contains(create, Array(".smbee-".utf16.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] })), "the delete did not name the temporary file")
+        XCTAssertFalse(recorder.warnings.map(\.reason).contains("upload_cleanup_incomplete"), "the deleted file is reported as left behind")
         await session.close()
     }
 

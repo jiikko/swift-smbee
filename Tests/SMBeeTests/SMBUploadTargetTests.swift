@@ -159,6 +159,25 @@ final class SMBUploadTargetTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(cleanupLog, [])
     }
 
+    func testAMissingLocalFileFailsTheUploadBeforeTheDestinationIsOpened() async throws {
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
+        for resume in [false, true] {
+            let (transport, clientSession) = try makeClientSession([
+                try smb2CreateResponse(fileId: destinationId, messageId: 0, treeId: treeId, createAction: 3)
+            ])
+
+            do {
+                try await clientSession.upload(path: "file.bin", fileURL: missing, resume: resume)
+                XCTFail("expected the local file to be missing")
+            } catch {
+                XCTAssertFalse(error is SMBError, "\(error)")
+            }
+
+            XCTAssertTrue(try unframed(transport.outbound).isEmpty, "the CREATE of an overwriting upload would empty the destination")
+            XCTAssertEqual(cleanupLog, [])
+        }
+    }
+
     func testFailedUploadDeletesTheDestinationItCreatedWhenTheReopenedFileHasTheSameNumber() async throws {
         let (transport, clientSession) = try makeClientSession(try createdThenFailed(reopenedIndex: 0x1234) + [
             try ok(SMB2Commands.setInfo, 5),
@@ -246,6 +265,54 @@ final class SMBUploadTargetTests: SMBeeTestCase, SMBeeTestHelpers {
 
         XCTAssertEqual(requestCommands(try unframed(transport.outbound)), [
             SMB2Commands.create, SMB2Commands.create, SMB2Commands.write, SMB2Commands.close
+        ])
+        XCTAssertEqual(cleanupLog, [])
+    }
+
+    func testAResumeOntoALargerFileIsRefusedAndOnlyClosesIt() async throws {
+        try await assertResumeIsRefused("remote file is larger than local source", after: [
+            try smb2CreateResponse(fileId: destinationId, messageId: 0, treeId: treeId, size: 6)
+        ])
+    }
+
+    func testAResumeStopsWhenTheRemoteFileEndsBeforeTheSizeItWasOpenedWith() async throws {
+        try await assertResumeIsRefused("remote upload resume prefix does not match local source", after: [
+            try smb2CreateResponse(fileId: destinationId, messageId: 0, treeId: treeId, size: 2),
+            try status(SMB2Status.endOfFile, SMB2Commands.read, 1)
+        ])
+    }
+
+    func testAResumeStopsWhenTheRemoteFileGrewWhileItsStartWasCompared() async throws {
+        try await assertResumeIsRefused("remote file changed during upload resume validation", after: [
+            try smb2CreateResponse(fileId: destinationId, messageId: 0, treeId: treeId, size: 2),
+            try smb2ReadResponse(Array("he".utf8), messageId: 1, treeId: treeId),
+            try smb2QueryInfoResponse(size: 3, messageId: 2, treeId: treeId)
+        ])
+    }
+
+    func testAFileThatChangesWhileItsUploadIsFlushedDoesNotReplaceTheDestination() async throws {
+        let transport = InMemoryTransport(inbound: try framed([
+            try smb2CreateResponse(fileId: destinationId, messageId: 0, treeId: treeId, createAction: 2),
+            try smb2WriteResponse(count: 5, messageId: 1, treeId: treeId),
+            try ok(SMB2Commands.flush, 2),
+            try ok(SMB2Commands.close, 3),
+            try smb2CreateResponse(fileId: reopenedId, messageId: 4, treeId: treeId),
+            try ok(SMB2Commands.close, 5)
+        ]))
+        let fileURL = try writeTemporaryFile(bytes: Array("hello".utf8))
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        let changing = SMBFlushHookTransport(transport) { XCTAssertEqual(truncate(fileURL.path, 1), 0) }
+        let clientSession = SMBClientSession(session: makeSession(changing), treeId: treeId)
+
+        do {
+            try await clientSession.upload(path: "file.bin", fileURL: fileURL, atomicReplace: true)
+            XCTFail("expected the changed file to fail the upload")
+        } catch SMBCodecError.invalidValue(let message) {
+            XCTAssertEqual(message, "local source file changed during upload")
+        }
+
+        XCTAssertEqual(requestCommands(try unframed(transport.outbound)), [
+            SMB2Commands.create, SMB2Commands.write, SMB2Commands.flush, SMB2Commands.close, SMB2Commands.create, SMB2Commands.close
         ])
         XCTAssertEqual(cleanupLog, [])
     }
@@ -638,6 +705,30 @@ final class SMBUploadTargetTests: SMBeeTestCase, SMBeeTestHelpers {
         }
     }
 
+    /// Resumes an upload of "hello" and expects it to end with `message` and a CLOSE, right after the requests that
+    /// `responses` answer.
+    private func assertResumeIsRefused(
+        _ message: String,
+        after responses: [[UInt8]],
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async throws {
+        let (transport, clientSession) = try makeClientSession(responses + [try ok(SMB2Commands.close, UInt64(responses.count))])
+        let fileURL = try writeTemporaryFile(bytes: Array("hello".utf8))
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        do {
+            try await clientSession.upload(path: "file.bin", fileURL: fileURL, resume: true)
+            XCTFail("expected the resume to be refused", file: file, line: line)
+        } catch SMBCodecError.invalidValue(let refusal) {
+            XCTAssertEqual(refusal, message, file: file, line: line)
+        }
+
+        let answered = responses.map { try? SMB2Header.decode($0).command }
+        XCTAssertEqual(requestCommands(try unframed(transport.outbound)), answered + [SMB2Commands.close], file: file, line: line)
+        XCTAssertEqual(cleanupLog, [], file: file, line: line)
+    }
+
     /// The scripted transport refuses a request it has no response for before recording it in `outbound`, and the cleanup
     /// only logs its failures. So an unexpected cleanup request shows up in this log, not in `outbound`.
     private let log = SMBTraceLogCapture()
@@ -649,7 +740,7 @@ final class SMBUploadTargetTests: SMBeeTestCase, SMBeeTestHelpers {
     }
 
     private func makeSession(
-        _ transport: InMemoryTransport,
+        _ transport: SMBTransport,
         cleanupTimeoutSleeper: (@Sendable (Duration) async throws -> Void)? = nil
     ) -> SMBSession {
         SMBSession(
@@ -669,5 +760,33 @@ final class SMBUploadTargetTests: SMBeeTestCase, SMBeeTestHelpers {
     private func makeClientSession(_ responses: [[UInt8]]) throws -> (InMemoryTransport, SMBClientSession) {
         let transport = InMemoryTransport(inbound: try framed(responses))
         return (transport, SMBClientSession(session: makeSession(transport), treeId: treeId))
+    }
+}
+
+/// Runs `beforeFlush` when the client sends a FLUSH, before the request can be answered.
+private final class SMBFlushHookTransport: SMBTransport {
+    private let inner: SMBTransport
+    private let beforeFlush: @Sendable () -> Void
+
+    init(_ inner: SMBTransport, beforeFlush: @escaping @Sendable () -> Void) {
+        self.inner = inner
+        self.beforeFlush = beforeFlush
+    }
+
+    func connect(host: String, port: UInt16) async throws {
+        try await inner.connect(host: host, port: port)
+    }
+
+    func send(_ bytes: [UInt8]) async throws {
+        if try SMB2Header.decode(Array(bytes.dropFirst(4))).command == SMB2Commands.flush { beforeFlush() }
+        try await inner.send(bytes)
+    }
+
+    func receive(maxLength: Int) async throws -> [UInt8] {
+        try await inner.receive(maxLength: maxLength)
+    }
+
+    func close() {
+        inner.close()
     }
 }

@@ -825,7 +825,8 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
     /// (issue 174). Download already waits for its callbacks on the error path.
     func testClientSessionUploadFailureWaitsForThePendingProgressCallbackBeforeThrowing() async throws {
         let supplier = AsyncChunkSupplierRecorder(chunks: [[0x41]])
-        try await assertUploadFailureWaitsForPendingProgress(
+        try await assertUploadWaitsForPendingProgress(
+            beforeItEndsWith: .failure,
             inbound: [try smb2WriteResponse(count: 1, messageId: 1, treeId: 0x3344)]
         ) { clientSession, onProgress in
             try await clientSession.upload(
@@ -847,7 +848,8 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         defer { try? FileManager.default.removeItem(at: directory) }
         let source = directory.appendingPathComponent("source.bin")
         try Data([0x41]).write(to: source)
-        try await assertUploadFailureWaitsForPendingProgress(
+        try await assertUploadWaitsForPendingProgress(
+            beforeItEndsWith: .failure,
             inbound: [try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.write, messageId: 1, treeId: 0x3344)]
         ) { clientSession, onProgress in
             try await clientSession.upload(path: "failed.bin", fileURL: source, onProgress: onProgress)
@@ -857,7 +859,8 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
     func testClientSessionDataUploadFailureWaitsForThePendingProgressCallbackBeforeThrowing() async throws {
         // With one credit, 65 537 bytes go out as two WRITEs: the first is acknowledged, the second refused.
         let data = Array(repeating: UInt8(0x41), count: 65_537)
-        try await assertUploadFailureWaitsForPendingProgress(
+        try await assertUploadWaitsForPendingProgress(
+            beforeItEndsWith: .failure,
             inbound: [
                 try smb2WriteResponse(count: 65_536, messageId: 1, treeId: 0x3344),
                 try smb2StatusResponse(status: SMB2Status.accessDenied, command: SMB2Commands.write, messageId: 2, treeId: 0x3344)
@@ -867,7 +870,29 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         }
     }
 
-    private func assertUploadFailureWaitsForPendingProgress(
+    func testClientSessionUploadsReturnOnlyAfterTheirPendingProgressCallback() async throws {
+        let source = try writeTemporaryFile(bytes: [0x41])
+        defer { try? FileManager.default.removeItem(at: source) }
+        let inbound = [
+            try smb2WriteResponse(count: 1, messageId: 1, treeId: 0x3344),
+            try smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.flush, messageId: 2, treeId: 0x3344)
+        ]
+        try await assertUploadWaitsForPendingProgress(beforeItEndsWith: .success, inbound: inbound) { clientSession, onProgress in
+            try await clientSession.upload(path: "done.bin", fileURL: source, onProgress: onProgress)
+        }
+        let supplier = AsyncChunkSupplierRecorder(chunks: [[0x41]])
+        try await assertUploadWaitsForPendingProgress(beforeItEndsWith: .success, inbound: inbound) { clientSession, onProgress in
+            try await clientSession.upload(
+                path: "done.bin",
+                totalBytes: 1,
+                nextChunk: { supplier.nextChunk(maxLength: $0) },
+                onProgress: onProgress
+            )
+        }
+    }
+
+    private func assertUploadWaitsForPendingProgress(
+        beforeItEndsWith outcome: UploadProgressEvents.Event,
         inbound responsesAfterCreate: [[UInt8]],
         upload: @escaping @Sendable (SMBClientSession, @escaping @Sendable (SMBTransferProgress) -> Void) async throws -> Void,
         file: StaticString = #filePath,
@@ -889,7 +914,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         )
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
         let callbackGate = SMBBlockingCallbackGate()
-        let events = UploadFailureProgressEvents()
+        let events = UploadProgressEvents()
 
         let running = Task {
             do {
@@ -897,7 +922,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
                     events.record(.progressEntered)
                     callbackGate.block()
                 }
-                events.record(.unexpectedSuccess)
+                events.record(.success)
             } catch {
                 events.record(.failure)
             }
@@ -906,14 +931,14 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
             try await Task.sleep(for: .milliseconds(25))
         }
         // sleep-ok: negative: the upload must not finish while the callback is blocked, so there is no event to wait for.
-        for _ in 0..<20 where !events.snapshot.contains(.failure) {
+        for _ in 0..<20 where !events.snapshot.contains(outcome) {
             try await Task.sleep(for: .milliseconds(50))
         }
         events.record(.callbackReleased)
         callbackGate.release()
         await running.value
 
-        XCTAssertEqual(events.snapshot, [.progressEntered, .callbackReleased, .failure], file: file, line: line)
+        XCTAssertEqual(events.snapshot, [.progressEntered, .callbackReleased, outcome], file: file, line: line)
     }
 
     func testClientSessionAsyncSupplierUploadCancellationClosesAfterPartialWrite() async throws {
@@ -1467,12 +1492,12 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
     }
 }
 
-private final class UploadFailureProgressEvents: @unchecked Sendable {
+private final class UploadProgressEvents: @unchecked Sendable {
     enum Event: Equatable {
         case progressEntered
         case callbackReleased
         case failure
-        case unexpectedSuccess
+        case success
     }
 
     private let lock = NSLock()

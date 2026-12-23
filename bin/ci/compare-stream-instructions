@@ -1,0 +1,201 @@
+#!/usr/bin/env bash
+# usage: bin/ci/compare-stream-instructions <current tree> <reference tree> <output dir>
+#
+# Builds the Release tests of both trees, counts the instructions that the READ and WRITE loops of
+# SMBeeResourcePerformanceTests execute (valgrind's callgrind), and prints the differences and the functions they come
+# from. Runs in the Linux swift container: `bin/linux-test instructions <commit>` starts it there (issue 0329).
+#
+# Counts what those tests time: transfers in a signed SMB 3.0.2 session (AES-CMAC) without encryption, over a transport in
+# memory. It cannot tell what a change costs in code that only an encrypted transfer, a socket or a local file runs.
+#
+# The counts of two builds of the same code differed by 0.003% (READ) and 0.002% (WRITE) when that was tried once
+# (2026-12-23), while their times differ by several percent. So this shows an added cost that the times of the Performance
+# job hide. It does not say how much slower a transfer is, and fewer instructions are no proof of a faster one: take both
+# from the times of that job.
+#
+# <output dir> keeps the build logs, the test logs and the instructions of every function (functions-<side>-<operation>.txt).
+# rc: 0 = printed, 1 = a build or a count did not finish, 2 = usage error.
+set -euo pipefail
+unset CDPATH
+
+usage() {
+  sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+if [ "${1:-}" = -h ] || [ "${1:-}" = --help ]; then
+  usage
+  exit 0
+fi
+if [ "$#" -ne 3 ] || [ ! -f "$1/Package.swift" ] || [ ! -f "$2/Package.swift" ]; then
+  usage >&2
+  exit 2
+fi
+output="$3"
+mkdir -p "${output}"
+output="$(cd "${output}" && pwd)"
+
+for file in SMBeePerformanceRegressionTests SMBeeTestSupport SMBTestWire SMBTestWireBytes; do
+  if ! cmp -s "$1/Tests/SMBeeTests/${file}.swift" "$2/Tests/SMBeeTests/${file}.swift"; then
+    printf 'note: %s.swift differs between the trees, so a difference can come from the loop itself.\n' "${file}"
+  fi
+done
+
+work="$(mktemp -d)"
+trap 'rm -rf "${work}"' EXIT
+
+# Copies, so that an edit of a mounted tree during the build cannot get into what is counted.
+copy_tree() {
+  mkdir "${work}/$2"
+  tar -C "$1" --exclude=./.git --exclude=./.build --exclude=./tmp -cf - . | tar -C "${work}/$2" -xf -
+}
+
+install_tools() {
+  if command -v valgrind && command -v python3; then
+    return 0
+  fi
+  apt-get update -qq
+  apt-get install -y -qq valgrind python3
+}
+
+build_tests() {
+  swift build --package-path "${work}/$1" -c release --build-tests -Xswiftc -enable-testing
+}
+
+# callgrind starts a new part of its output at every getrusage: the test calls it when a measurement starts and when it
+# ends, for the CPU time. The rc says nothing, because the READ loop is too slow under valgrind for its throughput floor. The
+# report below decides from the log whether the loop finished.
+count_instructions() {
+  SMBEE_TEST_HANG_WATCHDOG=off valgrind --tool=callgrind "--callgrind-out-file=${work}/$1-$2.callgrind" \
+    --dump-before=getrusage --combine-dumps=yes --dump-line=no \
+    "${work}/$1/.build/release/SMBeePackageTests.xctest" \
+    "SMBeeTests.SMBeeResourcePerformanceTests/testSynthetic$2StreamResourceUsage" || true
+}
+
+# in_parallel <step>... runs the steps ("function:argument:...") side by side, each with a log of its own, and stops with
+# the end of the log of a step that failed.
+in_parallel() {
+  local step index=0
+  local pids=()
+  for step in "$@"; do
+    # Splits the step into the function and its arguments.
+    # shellcheck disable=SC2086
+    (set -e; ${step//:/ }) >"${output}/${step//:/-}.log" 2>&1 &
+    pids+=("$!")
+  done
+  for step in "$@"; do
+    if ! wait "${pids[index]}"; then
+      printf 'compare-stream-instructions: %s failed\n' "${step//:/ }" >&2
+      tail -n 20 "${output}/${step//:/-}.log" >&2
+      exit 1
+    fi
+    index=$((index + 1))
+  done
+}
+
+copy_tree "$1" current
+copy_tree "$2" reference
+in_parallel install_tools build_tests:{current,reference}
+in_parallel count_instructions:{current,reference}:{Read,Write}
+
+python3 - "${output}" "${work}" <<'PY'
+import re
+import subprocess
+import sys
+from collections import Counter
+from pathlib import Path
+
+OUTPUT, WORK = map(Path, sys.argv[1:])
+FUNCTIONS_SHOWN = 8
+
+
+def by_readable_name(functions):
+    """Adds up the functions that read the same: the compiler numbers closures and thunks anew in every build."""
+    listing = subprocess.run(
+        ["swift", "demangle", "--simplified"], input="\n".join(functions), capture_output=True, text=True, check=True
+    )
+    readable = Counter()
+    for name, count in zip(listing.stdout.splitlines(), functions.values(), strict=True):
+        readable[name] += count
+    return readable
+
+
+def measured_functions(path):
+    """The number of parts in a callgrind file, and the own instructions of each function in the measured ones.
+
+    Every second part is a measurement, and the others prepare the responses for the next one. The first measurement warms up.
+    """
+    parts = total = 0
+    functions, names = Counter(), {}
+    name = after_call = None
+    with open(path, encoding="utf-8", errors="replace") as stream:
+        for line in stream:
+            measured = parts >= 4 and parts % 2 == 0
+            if line.startswith("part: "):
+                parts += 1
+            elif line.startswith("totals: ") and measured:
+                total += int(line.split()[1])
+            elif line.startswith(("fn=", "cfn=")):
+                # "(12) name" where the function first occurs, as the running one or as a called one, and "(12)" after that.
+                # '2 marks a recursive call, and code without a symbol is named by its address.
+                number, _, first_name = line.partition("=")[2].rstrip().partition(" ")
+                if first_name.startswith("0x"):
+                    names[number] = "(code without a symbol)"
+                elif first_name:
+                    names[number] = re.sub(r"'\d+$", "", first_name)
+                if line.startswith("fn="):
+                    name = names[number]
+            elif line.startswith("calls="):
+                after_call = True
+            elif line[0] in "0123456789+-*":
+                # The line after "calls=" is the cost of that call, which counts for the called function.
+                if measured and not after_call:
+                    functions[name] += int(line.split()[1])
+                after_call = False
+    if sum(functions.values()) != total:
+        raise SystemExit(f"compare-stream-instructions: misread {path}: {sum(functions.values())} is not its total {total}")
+    return parts, functions
+
+
+def load(side, operation):
+    path = OUTPUT / f"count_instructions-{side}-{operation}.log"
+    log = path.read_text(encoding="utf-8", errors="replace")
+    # The loop's own checks still count: only the throughput floor may fail under valgrind.
+    failures = [line for line in log.splitlines() if ": error: " in line and " throughput regression" not in line]
+    if "Collected : " not in log or f"PERF_RUN_COMPLETE operation={operation.lower()}_stream" not in log or failures:
+        reason = "; ".join(failures) or "the log has no complete run"
+        raise SystemExit(f"compare-stream-instructions: {operation} of the {side} tree did not finish: {reason} ({path})")
+    samples = re.findall(r"^PERF_RESOURCE_SAMPLE .* total_size_mib=(\d+) iterations=(\d+)", log, re.MULTILINE)
+    parts, functions = measured_functions(WORK / f"{side}-{operation}.callgrind")
+    expected = 2 * (1 + sum(int(iterations) for _, iterations in samples)) + 1
+    if parts != expected:
+        raise SystemExit(
+            f"compare-stream-instructions: {operation} of the {side} tree has {parts} parts, not {expected}: "
+            "something else than a measurement calls getrusage"
+        )
+    functions = by_readable_name(functions)
+    with open(OUTPUT / f"functions-{side}-{operation}.txt", "w", encoding="utf-8") as stream:
+        for name, count in functions.most_common():
+            stream.write(f"{count:18,d}  {name}\n")
+    return sum(functions.values()), sum(int(size) for size, _ in samples), functions
+
+
+loaded = {operation: (load("reference", operation), load("current", operation)) for operation in ("Read", "Write")}
+for operation, ((_, reference_size, _), (_, current_size, _)) in loaded.items():
+    if reference_size != current_size:
+        raise SystemExit(
+            f"compare-stream-instructions: {operation} transfers {reference_size} MiB in the reference tree and "
+            f"{current_size} MiB in the current one"
+        )
+print(f"\n{'':6}{'reference':>18}{'current':>18}{'difference':>16}{'':10}{'per 64 KiB':>12}")
+for operation, ((reference, mebibytes, _), (current, _, _)) in loaded.items():
+    difference = current - reference
+    print(
+        f"{operation.upper():6}{reference:18,d}{current:18,d}{difference:+16,d}{difference / reference:+10.3%}"
+        f"{difference / (mebibytes * 16):+12,.0f}"
+    )
+for operation, ((_, _, reference), (_, _, current)) in loaded.items():
+    print(f"\n{operation.upper()}: the functions whose own instructions differ most")
+    differences = {name: current[name] - reference[name] for name in current | reference}
+    for name in sorted(differences, key=lambda name: -abs(differences[name]))[:FUNCTIONS_SHOWN]:
+        print(f"{differences[name]:+16,d}  {name[:140]}")
+PY

@@ -146,7 +146,7 @@ master の `push`（と `reference_sha` を渡した dispatch）では、直前�
 worktree に checkout し、current と交互に `baseline_runs` ペア測る。他の run の artifact は読まない。
 `bin/ci/compare-resource-performance --fail-on-regression` が、swift image・runner の OS / arch・CPU model / count と、
 operation ごとの `size_mib`/`runs`/`iterations` が一致したときだけ比べ、退行なら job を失敗させる。一致しないと
-`No comparable baseline` と表示して gate を skip する。閾値と判定の正本は docs/testing.md「Push 後の performance regression 確認」。
+`No comparable baseline` と表示して gate を skip する。閾値・判定・表の読み方の正本は docs/testing.md「Push 後の performance regression 確認」。
 
 ## Reproduction
 
@@ -220,7 +220,7 @@ paired runのreferenceは別のworktreeでbuildするため、prefix restoreし�
 `--skip-build`にする（issue 287。`bin/ci/performance-build-marker`）。scriptが変わったcommitでは、両側を同じbuildの設定で
 測るために写した上で差分buildする。写していないときは通常buildする。
 pair 1のprocessの値（`/usr/bin/time -v`のelapsed・max_rss）はbuildを含む側と含まない側で違うが、gateは
-`type == "summary"`の行だけを読む。
+`type == "summary"`の行だけを読む。summaryの`max_rss_kb`にもbuildのpeakが入るので、ペアの効果はpair 1を除いて計算する（issue 0329）。
 
 ## Issue 060: AES-CMAC profile and optimization
 

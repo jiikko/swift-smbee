@@ -254,6 +254,8 @@ test_syntax_checks() {
     "${SCRIPT_DIR}/verify-agent-performance" \
     "${SCRIPT_DIR}/verify-agent-push" \
     "${SCRIPT_DIR}/update-swift-image-digest" \
+    "${SCRIPT_DIR}/compare-stream-instructions" \
+    "${SCRIPT_DIR}/record-same-code-performance" \
     "${SCRIPT_DIR}/compare-resource-performance"; do
     case "${script}" in
       *parse-resource-performance|*publish-network-performance-summary|*summarize-network-performance-study) ;;
@@ -1888,7 +1890,7 @@ test_artifact_jsonl() {
     "${SCRIPT_DIR}/write-resource-performance-artifact"
 
   expect_contains "${jsonl_file}" \
-    '"type":"metadata","commit_sha":"0123456789abcdef"' \
+    "\"type\":\"metadata\",\"commit_sha\":\"0123456789abcdef\",\"measured_commit_sha\":\"$(git -C "${REPO_ROOT}" rev-parse HEAD)\"" \
     '"baseline_runs":2' \
     '"swift_version_full":"Swift version 6.2.0 (swift-6.2.0-RELEASE)"' \
     '"image_digest":"swift:test@sha256:deadbeef"' \
@@ -1918,6 +1920,437 @@ test_artifact_jsonl() {
   done
   expect_contains "${jsonl_file}" \
     '"type":"process","baseline_run":2,"metric":"max_rss_kb","value":682080'
+
+  # The reference side of a pair is measured in a worktree of its own, whose commit is not the run's.
+  local reference_tree="${scenario_dir}/reference-tree"
+  git init -q "${reference_tree}"
+  git -C "${reference_tree}" -c user.name=test -c user.email=test@example.test commit -q --allow-empty -m reference
+  RESOURCE_REPO_ROOT="${reference_tree}" \
+  RESOURCE_PERFORMANCE_LOG="${log_file}" \
+  RESOURCE_PERFORMANCE_JSONL="${jsonl_file}" \
+  SWIFT_IMAGE="swift:test" \
+  GITHUB_SHA="0123456789abcdef" \
+  PATH="${scenario_dir}:${PATH}" \
+    "${SCRIPT_DIR}/write-resource-performance-artifact"
+  expect_contains "${jsonl_file}" \
+    "\"commit_sha\":\"0123456789abcdef\",\"measured_commit_sha\":\"$(git -C "${reference_tree}" rev-parse HEAD)\""
+}
+
+# write_paired_jsonl <file> <measured commit> <READ throughput of each run>...: an artifact of one side of a pair. The peak
+# memory of the first run is that of the build, and differs between sides whose throughputs do.
+write_paired_jsonl() {
+  python3 - "$@" <<'PY'
+import json
+import sys
+
+path, commit, *throughputs = sys.argv[1:]
+rows = [{
+    "type": "metadata", "measured_commit_sha": commit, "swift_image": "swift:test", "runner_os": "Linux",
+    "runner_arch": "ARM64", "cpu_model": "test cpu", "cpu_count": "4",
+}]
+workloads = {
+    "read_stream": {"size_mib": 320, "runs": 5, "iterations": 40},
+    "write_stream": {"size_mib": 112, "runs": 5, "iterations": 14},
+}
+for index, throughput in enumerate(map(float, throughputs)):
+    peak = 1000 if index else 7000 * throughput
+    for operation, metric, value in (
+        ("read_stream", "throughput_mib_s", throughput), ("read_stream", "user_cpu_ms", 500),
+        ("read_stream", "system_cpu_ms", 70), ("read_stream", "max_rss_kb", peak),
+        ("write_stream", "throughput_mib_s", 300), ("write_stream", "user_cpu_ms", 2 * throughput),
+        ("write_stream", "system_cpu_ms", 100), ("write_stream", "max_rss_kb", peak),
+    ):
+        rows.append({"type": "summary", "name": f"{operation}.{metric}", "value": value, **workloads[operation]})
+with open(path, "w", encoding="utf-8") as stream:
+    stream.writelines(json.dumps(row, separators=(",", ":")) + "\n" for row in rows)
+PY
+}
+
+test_same_code_column() {
+  local scenario_dir
+  scenario_dir="$(new_scenario_dir)"
+  local record="${scenario_dir}/record.jsonl" output="${scenario_dir}/output.md" errors="${scenario_dir}/record.err"
+  local current="${scenario_dir}/current.jsonl" reference="${scenario_dir}/reference.jsonl"
+  local current_sha=1111111111111111111111111111111111111111 reference_sha=2222222222222222222222222222222222222222
+  compare_with_record() {
+    SAME_CODE_PERFORMANCE="$1" "${SCRIPT_DIR}/compare-resource-performance" \
+      "${current}" "${reference}" --fail-on-regression >"${output}" 2>"${errors}"
+  }
+  write_paired_jsonl "${current}" "${current_sha}" 97 97 91
+  write_paired_jsonl "${reference}" "${reference_sha}" 100 100 100
+  # The paired effect is -5.04%, and the change of the median -3.0%. The largest effect of the record is neither in its first
+  # row nor in its last. Runs of another workload or number of pairs do not count, and a run on another CPU does.
+  local read='size_mib=320 runs=5 iterations=40' write='size_mib=112 runs=5 iterations=14'
+  {
+    printf '{"run_id":1,"cpu_model":"test cpu","pairs":3,"workloads":{"read_stream":"%s","write_stream":"%s"},' "${read}" "${write}"
+    printf '"effects":{"read_stream.throughput_mib_s":-2.5,"read_stream.max_rss_kb":0.0,"write_stream.user_cpu_ms":5.04}}\n'
+    printf '{"run_id":2,"cpu_model":"another cpu","pairs":3,"workloads":{"read_stream":"%s"},"effects":{"read_stream.throughput_mib_s":-5.03}}\n' "${read}"
+    printf '{"run_id":3,"cpu_model":"test cpu","pairs":3,"workloads":{"read_stream":"size_mib=160 runs=5 iterations=20"},"effects":{"read_stream.throughput_mib_s":9}}\n'
+    printf '{"run_id":4,"cpu_model":"test cpu","pairs":2,"workloads":{"read_stream":"%s"},"effects":{"read_stream.throughput_mib_s":9}}\n' "${read}"
+    printf '{"run_id":5,"cpu_model":"test cpu","pairs":3,"workloads":{"read_stream":"%s"},"effects":{"read_stream.throughput_mib_s":1}}\n' "${read}"
+  } >"${record}"
+  compare_with_record "${record}"
+  # Literal Markdown backticks are intentional.
+  # shellcheck disable=SC2016
+  expect_contains "${output}" \
+    "Measured commits: current \`${current_sha}\`, reference \`${reference_sha}\`." \
+    '| `read_stream` | `throughput_mib_s` | 97.000 MiB/s | 100.000 MiB/s | below 10% (-3.0%) | -5.04% ' \
+    '| `write_stream` | `throughput_mib_s` | 300.000 MiB/s | 300.000 MiB/s | unchanged (±0.0%) | +0.00% (+0.00% to +0.00%; p=1.0000) | no record |' \
+    '| `read_stream` | `max_rss_kb` | 1000.0 KiB | 1000.0 KiB | unchanged (±0.0%) | +0.00% (+0.00% to +0.00%; p=1.0000) | inside ±0.00% (1 runs) |'
+  test "$(grep -cF '| outside ±5.03% (3 runs) |' "${output}")" -eq 1
+  test "$(grep -cF '| inside ±5.04% (1 runs) |' "${output}")" -eq 1
+
+  # The gate does not depend on the record.
+  local broken
+  for broken in 'not json' '[]' '{"run_id":1}' '{"effects":[]}' '{"pairs":3,"workloads":{},"effects":{"read_stream.throughput_mib_s":1}}' \
+    "{\"pairs\":3,\"workloads\":{\"read_stream\":\"${read}\"},\"effects\":{\"read_stream.throughput_mib_s\":1$(printf '0%.0s' {1..400})}}"; do
+    printf '%s\n' "${broken}" >"${record}"
+    compare_with_record "${record}"
+    expect_contains "${output}" '**Performance regression gate: PASS**'
+    expect_contains "${errors}" "cannot read ${record}: "
+    test "$(grep -c '| no record |$' "${output}")" -eq 8
+  done
+  compare_with_record "${scenario_dir}/no-such-record"
+  expect_contains "${output}" '**Performance regression gate: PASS**'
+  expect_contains "${errors}" "cannot read ${scenario_dir}/no-such-record: FileNotFoundError"
+
+  # The record in the repository gives a limit for every row. Its runs have 20 pairs, which take the comparison half a minute,
+  # so it is read here as if they had 3.
+  sed 's/"pairs":20,/"pairs":3,/' "${SCRIPT_DIR}/same-code-performance.jsonl" >"${record}"
+  compare_with_record "${record}"
+  if [ -s "${errors}" ] || [ "$(grep -Ec '\| (inside|outside) ±[0-9.]+% \([0-9]+ runs\) \|$' "${output}")" -ne 8 ]; then
+    echo 'bin/ci/same-code-performance.jsonl does not give a limit for every row of the current workloads' >&2
+    cat "${errors}" "${output}" >&2
+    return 1
+  fi
+
+  write_paired_jsonl "${current}" unknown 97 97 91
+  compare_with_record "${record}"
+  if grep '^Measured commits' "${output}"; then
+    echo 'named the measured commits although the artifact does not know one' >&2
+    return 1
+  fi
+}
+
+test_record_same_code_performance() {
+  local scenario_dir
+  scenario_dir="$(new_scenario_dir)"
+  local repo="${scenario_dir}/repo" output="${scenario_dir}/output" artifacts="${scenario_dir}/artifacts"
+  mkdir -p "${repo}/bin/ci" "${repo}/Sources/SMBee" "${repo}/Tests/SMBeeTests" "${scenario_dir}/stubs"
+  cp "${SCRIPT_DIR}/record-same-code-performance" "${SCRIPT_DIR}/gh-retry" "${SCRIPT_DIR}/compare-resource-performance" "${repo}/bin/ci/"
+  local measured=(
+    Sources/SMBee/a.swift Tests/SMBeeTests/{SMBeePerformanceRegressionTests,SMBeeTestSupport,SMBTestWire,SMBTestWireBytes}.swift
+    Package.swift Package.resolved .swift-version .swift-image-digest
+  )
+  local head='' parent='' file
+  git init -q "${repo}"
+  # Leaves the new commit in ${head}, and the one before it in ${parent}.
+  commit_repo() {
+    git -C "${repo}" add Sources Tests Package.swift Package.resolved .swift-version .swift-image-digest
+    git -C "${repo}" -c user.name=test -c user.email=test@example.test commit -q --allow-empty -m "$1"
+    parent="${head}"
+    head="$(git -C "${repo}" rev-parse HEAD)"
+  }
+  for file in "${measured[@]}"; do
+    echo one >"${repo}/${file}"
+  done
+  commit_repo 'measured files'
+  echo one >"${repo}/Tests/SMBeeTests/Other.swift"
+  commit_repo 'another test'
+  # write_artifact <run id> <current commit> <reference commit>
+  write_artifact() {
+    mkdir -p "${artifacts}/$1"
+    write_paired_jsonl "${artifacts}/$1/resource-performance.jsonl" "$2" 97 97 97
+    write_paired_jsonl "${artifacts}/$1/resource-performance-reference.jsonl" "$3" 100 100 100
+  }
+  local unknown=3333333333333333333333333333333333333333 current="${head}" reference="${parent}"
+  write_artifact 11 "${current}" "${reference}"
+  write_artifact 13 "${current}" ''
+  write_artifact 15 "${current}" "${reference}"
+  rm "${artifacts}/15/resource-performance.jsonl"
+  write_artifact 16 "${current}" "${reference}"
+  rm "${artifacts}/16/resource-performance-reference.jsonl"
+  write_artifact 17 "${current}" "${unknown}"
+  write_artifact 18 "${current}" "${reference}"
+  sed 's/test cpu/another cpu/' "${artifacts}/11/resource-performance.jsonl" >"${artifacts}/18/resource-performance.jsonl"
+  cat >"${scenario_dir}/stubs/gh" <<EOF
+#!/usr/bin/env bash
+case "\$1 \$2" in
+  'run view') echo 'headsha 2026-12-23' ;;
+  'run download')
+    [ "\$5" = resource-performance-headsha ] && [ -d "${artifacts}/\$3" ] || exit 1
+    cp -R "${artifacts}/\$3" "\$7" ;;
+esac
+EOF
+  chmod +x "${scenario_dir}/stubs/gh"
+  record_runs() {
+    PATH="${scenario_dir}/stubs:${PATH}" GH_RETRY_ATTEMPTS=1 "${repo}/bin/ci/record-same-code-performance" "$@" >"${output}" 2>&1
+  }
+  record_runs 13 15 16 11
+  expect_contains "${output}" '11: recorded' '13: skipped, its artifact does not name both measured commits' \
+    '15: skipped, its artifact does not name both measured commits' '16: skipped, its artifact does not name both measured commits'
+  record_runs 11
+  expect_contains "${output}" '11: already recorded'
+
+  # Every file that decides what is measured makes the two sides different code.
+  local run_id=20
+  for file in "${measured[@]}"; do
+    echo two >"${repo}/${file}"
+    commit_repo "change ${file}"
+    write_artifact "${run_id}" "${head}" "${parent}"
+    record_runs "${run_id}"
+    expect_contains "${output}" "${run_id}: skipped, its sides measured different code"
+    run_id=$((run_id + 1))
+  done
+
+  # A run that cannot be read fails the recording, and the runs after it are still recorded.
+  git -C "${repo}" mv Tests/SMBeeTests/SMBTestWire.swift Tests/SMBeeTests/Renamed.swift
+  commit_repo rename
+  commit_repo 'after the rename'
+  write_artifact 19 "${head}" "${parent}"
+  local run reason
+  while read -r run reason; do
+    if record_runs "${run}" 11; then
+      printf 'run %s did not fail the recording\n' "${run}" >&2
+      return 1
+    fi
+    expect_contains "${output}" "${run}: ${reason}" '11: already recorded'
+  done <<EOF
+14 could not download its artifact
+17 ${current} or ${unknown} is not in this clone
+18 its two sides cannot be compared
+19 cannot tell whether its sides measured the same code, there is no ${parent}:Tests/SMBeeTests/SMBTestWire.swift
+EOF
+
+  printf '%s\n' "{\"run_id\":11,\"created_at\":\"2026-12-23\",\"commit\":\"${current}\",\"reference\":\"${reference}\",$(
+    printf '%s' '"cpu_model":"test cpu","pairs":3,'
+    printf '%s' '"workloads":{"read_stream":"size_mib=320 runs=5 iterations=40","write_stream":"size_mib=112 runs=5 iterations=14"},'
+    printf '%s' '"effects":{"read_stream.throughput_mib_s":-3.0,"read_stream.user_cpu_ms":0.0,"read_stream.system_cpu_ms":0.0,"read_stream.max_rss_kb":0.0,'
+    printf '%s' '"write_stream.throughput_mib_s":0.0,"write_stream.user_cpu_ms":-3.0,"write_stream.system_cpu_ms":0.0,"write_stream.max_rss_kb":0.0}}'
+  )" | diff - "${repo}/bin/ci/same-code-performance.jsonl"
+  "${repo}/bin/ci/compare-resource-performance" \
+    "${artifacts}/11/resource-performance.jsonl" "${artifacts}/11/resource-performance-reference.jsonl" >"${output}"
+  expect_contains "${output}" '| inside ±3.00% (1 runs) |'
+}
+
+# The container sees the repo at /workspace. This one reads the two trees that it is given from the repo root.
+test_linux_test_instructions() {
+  local scenario_dir
+  scenario_dir="$(new_scenario_dir)"
+  local repo="${scenario_dir}/repo" output="${scenario_dir}/output" stubs="${scenario_dir}/stubs"
+  mkdir -p "${repo}/bin/ci" "${stubs}"
+  cp "${REPO_ROOT}/bin/linux-test" "${repo}/bin/"
+  printf '#!/usr/bin/env bash\n' >"${repo}/bin/ci/swiftpm-resolve-then"
+  printf '#!/usr/bin/env bash\necho swift:test\n' >"${repo}/bin/ci/swift-image"
+  cat >"${stubs}/container" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = run ] || exit 0
+printf 'container %s\n' "$*"
+printf 'counts the %s tree against the %s tree\n' "$(cat "${*: -3:1}/Package.swift")" "$(cat "${*: -2:1}/Package.swift")"
+exit "${FAKE_CONTAINER_RC:-0}"
+EOF
+  chmod +x "${repo}/bin/ci/"* "${stubs}/container"
+  git init -q "${repo}"
+  test_git() {
+    git -C "${repo}" -c user.name=test -c user.email=test@example.test "$@"
+  }
+  local subject
+  for subject in first second; do
+    printf '%s\n' "${subject}" >"${repo}/Package.swift"
+    git -C "${repo}" add Package.swift bin
+    test_git commit -q -m "the ${subject} commit"
+  done
+  local unrelated
+  unrelated="$(test_git commit-tree 'HEAD^{tree}' -m 'an unrelated commit')"
+  linux_test_instructions() {
+    # Without the user's excludes, which may hide the tmp/ that the tool writes to.
+    GIT_CONFIG_GLOBAL=/dev/null PATH="${stubs}:${PATH}" "${repo}/bin/linux-test" instructions "$@" >"${output}" 2>&1
+  }
+  linux_test_instructions HEAD^
+  local log logs
+  log="$(sed -n 's/^log: //p' "${output}")"
+  logs="tmp/linux-test/$(basename "${log}" .log)"
+  expect_contains "${output}" ' -m 16g ' 'rc=0'
+  expect_contains "${log}" "swift:test bin/ci/compare-stream-instructions . ${logs}/reference ${logs}" \
+    'counts the second tree against the first tree'
+  grep -Fx "reference: $(test_git log -1 --format='%h %s' HEAD^)" "${log}"
+  grep -Fx "current: $(test_git log -1 --format='%h %s' HEAD)" "${log}"
+  if grep 'not an ancestor' "${output}"; then
+    echo 'called the parent of HEAD no ancestor of it' >&2
+    return 1
+  fi
+
+  echo edited >"${repo}/New.swift"
+  (export SMBEE_LINUX_TEST_MEMORY=4g; linux_test_instructions "${unrelated}")
+  expect_contains "${output}" ' -m 4g ' 'note: it is not an ancestor of HEAD'
+  grep -Fx "current: $(test_git log -1 --format='%h %s' HEAD) and the uncommitted changes" "${output}"
+
+  local status=0
+  (export FAKE_CONTAINER_RC=1; linux_test_instructions HEAD) || status=$?
+  if [ "${status}" -ne 1 ]; then
+    printf 'a count that failed gave rc=%s\n' "${status}" >&2
+    return 1
+  fi
+  if compgen -G "${repo}/tmp/linux-test/*-instructions/reference" >/dev/null; then
+    echo 'left the reference tree behind' >&2
+    return 1
+  fi
+
+  status=0
+  linux_test_instructions no-such-commit || status=$?
+  if [ "${status}" -ne 2 ] || grep -q '^container ' "${output}"; then
+    printf 'an unknown commit gave rc=%s\n' "${status}" >&2
+    return 1
+  fi
+  expect_contains "${output}" 'No commit no-such-commit'
+}
+
+test_compare_stream_instructions() {
+  local scenario_dir
+  scenario_dir="$(new_scenario_dir)"
+  local stubs="${scenario_dir}/stubs" output="${scenario_dir}/output" logs="${scenario_dir}/logs" side file
+  local loops=(SMBeePerformanceRegressionTests SMBeeTestSupport SMBTestWire SMBTestWireBytes)
+  mkdir -p "${stubs}"
+  for side in current reference; do
+    mkdir -p "${scenario_dir}/${side}/"{Tests/SMBeeTests,.build,tmp}
+    printf '%s\n' "${side}" >"${scenario_dir}/${side}/Package.swift"
+    for file in "${loops[@]}"; do
+      printf '%s\n' "${side}" >"${scenario_dir}/${side}/Tests/SMBeeTests/${file}.swift"
+    done
+  done
+  # `swift build` leaves a test binary that is the tree's Package.swift, so that valgrind can tell the trees apart.
+  cat >"${stubs}/swift" <<'EOF'
+#!/usr/bin/env bash
+if [ "$*" = 'demangle --simplified' ]; then exec sed -e 's/^\$s5SMBee4sealyyF$/SMBee.seal()/' -e 's/^\$s5SMBee.*TA$/thunk/'; fi
+[ "$1 $2 ${*:4}" = 'build --package-path -c release --build-tests -Xswiftc -enable-testing' ] || exit 99
+if [ -e "$3/.build" ] || [ -e "$3/tmp" ]; then echo 'error: the copy has build products'; exit 1; fi
+if [ "$(cat "$3/Package.swift")" = "${FAKE_BUILD_FAILS_FOR:-}" ]; then echo 'error: fake build failure'; exit 1; fi
+mkdir -p "$3/.build/release"
+cp "$3/Package.swift" "$3/.build/release/SMBeePackageTests.xctest"
+EOF
+  # Runs the loop as 2 runs of 2 transfers after a warm-up, with a getrusage before and after each of the 5. The test fails its
+  # throughput floor under valgrind, as the real one does. valgrind counts what a crashed test ran, too.
+  cat >"${stubs}/valgrind" <<'EOF'
+#!/usr/bin/env python3
+import os
+import sys
+
+
+def fake(name):
+    return os.environ.get(f"FAKE_{name}_FOR") == side
+
+
+*options, binary, test = sys.argv[1:]
+option = dict(argument.split("=", 1) for argument in options)
+if option["--dump-before"] != "getrusage" or os.environ.get("SMBEE_TEST_HANG_WATCHDOG") != "off":
+    sys.exit("killed by the watchdog")
+side = open(binary, encoding="utf-8").read().strip()
+operation, part_total = ("write", 2_000_000_000) if "Write" in test else ("read", 8_000_000_000)
+size = 160 if fake("SMALLER_LOOP") else 320
+print("PERF_FORMAT version=1")
+for run in (1, 2):
+    print(f"PERF_RESOURCE_SAMPLE operation={operation}_stream run={run} elapsed_ms=1.0 total_size_mib={size} iterations=2")
+print(
+    '/x/SMBeePerformanceRegressionTests.swift:1: error: T.t : XCTAssertGreaterThan failed: ("14") is not greater than ("400")'
+    f" - catastrophic synthetic {operation}_stream throughput regression"
+)
+if fake("FAILURE"):
+    print("/x/T.swift:2: error: T.t : XCTAssertEqual failed")
+if not fake("CRASH"):
+    print(f"PERF_RUN_COMPLETE operation={operation}_stream")
+if not fake("KILL"):
+    print(f"==1== Collected : {part_total}")
+
+numbers = {}
+
+
+def name(function):
+    if function in numbers:
+        return f"({numbers[function]})"
+    numbers[function] = len(numbers) + 1
+    return f"({numbers[function]}) {function}"
+
+
+with open(option["--callgrind-out-file"], "w", encoding="utf-8") as out:
+    out.write("# callgrind format\nversion: 1\n")
+    for part in range(1, 12 + fake("EXTRA_PART")):
+        if part % 2 or part == 2:
+            # Before, between and after the measurements, and in the warm-up.
+            costs = {"prepareResponses": 123_456_789 if side == "current" else 987_654_321}
+        else:
+            # Only the current tree's copy() recurses, code without a symbol moved, and the thunks got other numbers: none of the
+            # three is a difference in what ran.
+            costs = {
+                "current": {
+                    "swift::copy(a::B)": 2_500_000, "swift::copy(a::B)'2": 1_500_000, "0x0001": 4_000_000,
+                    "$s5SMBee1TA": 1_000_000, "$s5SMBee3TA": 2_000_000, "onlyCurrent": 2_000_000,
+                },
+                "reference": {
+                    "swift::copy(a::B)": 4_000_000, "0x0002": 4_000_000, "$s5SMBee2TA": 3_000_000, "onlyReference": 2_000_000,
+                },
+            }[side]
+            costs["$s5SMBee4sealyyF"] = part_total - 13_000_000 + (16_000_000 if side == "current" else 0)
+        out.write(f"part: {part}\n\ndesc: Trigger: --dump-before=getrusage\n\npositions: line\nevents: Ir\nsummary: {sum(costs.values())}\n\n")
+        for function, cost in costs.items():
+            # The function's own instructions are on two lines around a call, whose line counts for the called function.
+            out.write(f"ob=(1) /x/T.xctest\nfl=(1) ???\nfn={name(function)}\n12 {cost - 7}\n")
+            out.write(f"cfn={name('$s5SMBee4sealyyF')}\ncalls=3 40\n* 555\n+3 {7 - fake('TRUNCATED')}\n\n")
+        out.write(f"totals: {sum(costs.values())}\n\n")
+sys.exit(1)
+EOF
+  chmod +x "${stubs}/"*
+  compare_instructions() {
+    PATH="${stubs}:${PATH}" "${SCRIPT_DIR}/compare-stream-instructions" \
+      "${scenario_dir}/current" "${scenario_dir}/reference" "${logs}" >"${output}" 2>&1
+  }
+  compare_instructions
+  for file in "${loops[@]}"; do
+    expect_contains "${output}" "note: ${file}.swift differs between the trees"
+    cp "${scenario_dir}/"{reference,current}"/Tests/SMBeeTests/${file}.swift"
+  done
+  # 64,000,000 more in 2 x 320 MiB of 64 KiB chunks is 6,250 a chunk.
+  expect_contains "${output}" \
+    'READ      32,000,000,000    32,064,000,000     +64,000,000   +0.200%      +6,250' \
+    'WRITE      8,000,000,000     8,064,000,000     +64,000,000   +0.800%      +6,250' \
+    '     +64,000,000  SMBee.seal()' \
+    '      +8,000,000  onlyCurrent' \
+    '      -8,000,000  onlyReference' \
+    '              +0  swift::copy(a::B)' \
+    '              +0  (code without a symbol)' \
+    '              +0  thunk'
+  expect_contains "${logs}/functions-current-Read.txt" '    32,012,000,000  SMBee.seal()'
+  expect_contains "${logs}/functions-reference-Read.txt" '    31,948,000,000  SMBee.seal()'
+  if grep prepareResponses "${output}" "${logs}/"*; then
+    echo 'counted what is not measured' >&2
+    return 1
+  fi
+  compare_instructions
+  if grep '^note: ' "${output}"; then
+    echo 'reported a difference between equal measured loops' >&2
+    return 1
+  fi
+
+  local reason
+  for reason in BUILD_FAILS_FOR=reference CRASH_FOR=current KILL_FOR=reference FAILURE_FOR=current \
+    EXTRA_PART_FOR=current SMALLER_LOOP_FOR=current TRUNCATED_FOR=reference; do
+    if (export "FAKE_${reason}"; compare_instructions); then
+      echo "printed a comparison in spite of ${reason}" >&2
+      return 1
+    fi
+    if grep -q '^READ ' "${output}"; then
+      echo "printed counts in spite of ${reason}" >&2
+      return 1
+    fi
+    cat "${output}"
+  done | tee "${scenario_dir}/failures"
+  expect_contains "${scenario_dir}/failures" \
+    'build_tests reference failed' 'error: fake build failure' \
+    'Read of the current tree did not finish: the log has no complete run' \
+    'Read of the reference tree did not finish: the log has no complete run' \
+    'Read of the current tree did not finish: /x/T.swift:2: error: T.t : XCTAssertEqual failed' \
+    'Read of the current tree has 12 parts, not 11' \
+    'Read transfers 640 MiB in the reference tree and 320 MiB in the current one' \
+    'Read.callgrind: 31999999980 is not its total 32000000000'
 }
 
 test_compare_history() {
@@ -2283,6 +2716,10 @@ run_scenario test_run_performance_regression
 run_scenario test_summary_happy_path
 run_scenario test_artifact_jsonl
 run_scenario test_compare_history
+run_scenario test_same_code_column
+run_scenario test_record_same_code_performance
+run_scenario test_compare_stream_instructions
+run_scenario test_linux_test_instructions
 run_scenario test_parser_rejects_malformed
 run_scenario test_summary_edge_cases
 run_scenario test_artifact_and_summary_parse_failure
@@ -2297,7 +2734,7 @@ run_scenario test_resource_performance_container_prewarm_branch
 run_scenario test_prewarm_has_no_array_expansions
 run_scenario test_cpu_model
 
-expected_scenario_count=31
+expected_scenario_count=35
 printf 'ran %s scenarios\n' "${scenario_count}"
 if [ "${scenario_count}" -ne "${expected_scenario_count}" ]; then
   printf 'expected %s scenarios, ran %s\n' \

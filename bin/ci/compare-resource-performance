@@ -4,12 +4,15 @@ unset CDPATH
 
 # Artifact selection belongs to the workflow; keeping this command file-to-file
 # makes it deterministic and easy to test. Pass --fail-on-regression to enable
-# the push-time gate after the Markdown comparison has been written.
-python3 - "$@" <<'PY'
+# the push-time gate after the Markdown comparison has been written, or --effects to
+# print only the paired effects, as the JSON that record-same-code-performance records.
+SAME_CODE_PERFORMANCE="${SAME_CODE_PERFORMANCE:-$(dirname "${BASH_SOURCE[0]}")/same-code-performance.jsonl}" \
+  python3 - "$@" <<'PY'
 from __future__ import annotations
 
 import json
 import math
+import os
 import random
 import sys
 from decimal import Decimal, InvalidOperation
@@ -18,6 +21,7 @@ from pathlib import Path
 
 OPERATIONS = ("read_stream", "write_stream")
 METRICS = ("throughput_mib_s", "user_cpu_ms", "system_cpu_ms", "max_rss_kb")
+SAME_CODE_RECORD = Path(os.environ["SAME_CODE_PERFORMANCE"])
 METADATA_KEYS = ("swift_image", "runner_os", "runner_arch", "cpu_model", "cpu_count")
 REGRESSION_LIMITS = {
     "throughput_mib_s": Decimal("15"),
@@ -62,17 +66,22 @@ def median(values: list[Decimal]) -> Decimal:
     return (ordered[middle - 1] + ordered[middle]) / Decimal(2)
 
 
-def paired_inference(
-    current: list[Decimal], reference: list[Decimal], seed: str
-) -> tuple[float, float, float, float] | None:
+def paired_log_ratios(current: list[Decimal], reference: list[Decimal]) -> list[float] | None:
     if len(current) != len(reference) or len(current) < 2:
         return None
     if any(value <= 0 for value in current + reference):
         return None
-    differences = [
+    return [
         math.log(float(current_value / reference_value))
         for current_value, reference_value in zip(current, reference)
     ]
+
+
+def paired_effect(differences: list[float]) -> float:
+    return math.expm1(sum(differences) / len(differences)) * 100
+
+
+def paired_inference(differences: list[float], seed: str) -> tuple[float, float, float, float]:
     observed = abs(sum(differences) / len(differences))
     rng = random.Random(seed)
     bootstrap_means = []
@@ -100,7 +109,7 @@ def paired_inference(
         if abs(signed_mean) >= observed - 1e-15:
             extreme += 1
     p_value = extreme / permutations
-    effect = math.expm1(sum(differences) / len(differences)) * 100
+    effect = paired_effect(differences)
     lower = math.expm1(lower_log) * 100
     upper = math.expm1(upper_log) * 100
     return effect, lower, upper, p_value
@@ -195,7 +204,7 @@ def percent_change(current: Decimal, reference: Decimal, metric: str) -> tuple[s
         return "±0.0%", "unchanged"
     sign = "+" if change > 0 else ""
     if abs(change) < Decimal(10):
-        return f"{sign}{change:.1f}%", "within noise"
+        return f"{sign}{change:.1f}%", "below 10%"
     improved = (metric == "throughput_mib_s" and change > 0) or (metric != "throughput_mib_s" and change < 0)
     direction = "improved" if improved else "regressed"
     return f"{sign}{change:.1f}%", direction
@@ -208,50 +217,119 @@ def regression_percent(current: Decimal, reference: Decimal, metric: str) -> Dec
     return -change if metric == "throughput_mib_s" else change
 
 
+def workload_text(workload: tuple[Decimal, int, int]) -> str:
+    size, runs, iterations = workload
+    return f"size_mib={size.normalize():f} runs={runs} iterations={iterations}"
+
+
+def same_code_limits(workloads: dict[str, tuple[Decimal, int, int]], pairs: int) -> dict[str, tuple[float, int]]:
+    """The largest size of each paired effect in the recorded runs that measured the same code on both sides.
+
+    Only runs of the same workload and number of pairs: an effect over fewer pairs moves further. The size, not the range:
+    the signs of so few runs say little. All CPU models together: four runs of one model are too few to say how far its
+    noise goes.
+    """
+    sizes: dict[str, list[float]] = {}
+    try:
+        for line in SAME_CODE_RECORD.read_text(encoding="utf-8").splitlines():
+            row = json.loads(line)
+            for key, effect in row["effects"].items():
+                operation = key.split(".", 1)[0]
+                if row["pairs"] == pairs and row["workloads"][operation] == workload_text(workloads[operation]):
+                    sizes.setdefault(key, []).append(abs(float(effect)))
+    except (OSError, ArithmeticError, ValueError, KeyError, TypeError, AttributeError) as error:
+        # The gate does not read the record, so an unreadable one costs only its column.
+        print(f"compare-resource-performance: cannot read {SAME_CODE_RECORD}: {error!r}", file=sys.stderr)
+        return {}
+    return {key: (max(values), len(values)) for key, values in sizes.items()}
+
+
+def pair_count(summaries: dict[str, list[dict[str, object]]]) -> int:
+    return len(summaries["read_stream.throughput_mib_s"])
+
+
+def paired_results(
+    current_path: Path, reference_path: Path
+) -> tuple[
+    dict[str, object], dict[str, object], dict[str, list[dict[str, object]]], dict[str, tuple[Decimal, int, int]],
+    list[dict[str, object]],
+]:
+    current_metadata, current_summaries, current_workloads = load(current_path, "current")
+    reference_metadata, reference_summaries, reference_workloads = load(reference_path, "reference")
+    metadata_mismatches = [
+        key for key in METADATA_KEYS if current_metadata.get(key) != reference_metadata.get(key)
+    ]
+    if metadata_mismatches:
+        raise ComparableError("metadata mismatch: " + ", ".join(metadata_mismatches))
+    workload_mismatches = [
+        operation for operation in OPERATIONS if current_workloads[operation] != reference_workloads[operation]
+    ]
+    if workload_mismatches:
+        raise ComparableError("workload mismatch: " + ", ".join(workload_mismatches))
+
+    results: list[dict[str, object]] = []
+    for operation in OPERATIONS:
+        for metric in METRICS:
+            key = f"{operation}.{metric}"
+            current_values = [decimal(row["value"], f"current {key} value") for row in current_summaries[key]]
+            reference_values = [decimal(row["value"], f"reference {key} value") for row in reference_summaries[key]]
+            current_median = median(current_values)
+            reference_median = median(reference_values)
+            change, direction = percent_change(current_median, reference_median, metric)
+            # The first pair also builds the tests, and its peak is that of the build (docs/performance-resource-baseline.md,
+            # Process RSS).
+            compared = slice(1, None) if metric == "max_rss_kb" else slice(None)
+            results.append({
+                "operation": operation,
+                "metric": metric,
+                "current": current_median,
+                "reference": reference_median,
+                "direction": direction,
+                "change": change,
+                "log_ratios": paired_log_ratios(current_values[compared], reference_values[compared]),
+            })
+    return current_metadata, reference_metadata, current_summaries, current_workloads, results
+
+
+def print_effects(current_path: Path, reference_path: Path) -> int:
+    try:
+        metadata, _, summaries, workloads, results = paired_results(current_path, reference_path)
+    except ComparableError as error:
+        print(f"compare-resource-performance: {error}", file=sys.stderr)
+        return 1
+    print(json.dumps({
+        "cpu_model": metadata["cpu_model"],
+        "pairs": pair_count(summaries),
+        "workloads": {operation: workload_text(value) for operation, value in workloads.items()},
+        "effects": {
+            f"{result['operation']}.{result['metric']}": round(paired_effect(result["log_ratios"]), 2)  # type: ignore[arg-type]
+            for result in results
+            if result["log_ratios"] is not None
+        },
+    }, separators=(",", ":")))
+    return 0
+
+
 def compare(current_path: Path, reference_path: Path, fail_on_regression: bool) -> bool:
     try:
-        current_metadata, current_summaries, current_workloads = load(current_path, "current")
-        reference_metadata, reference_summaries, reference_workloads = load(reference_path, "reference")
-        metadata_mismatches = [
-            key for key in METADATA_KEYS if current_metadata.get(key) != reference_metadata.get(key)
-        ]
-        if metadata_mismatches:
-            raise ComparableError("metadata mismatch: " + ", ".join(metadata_mismatches))
-        workload_mismatches = [
-            operation for operation in OPERATIONS if current_workloads[operation] != reference_workloads[operation]
-        ]
-        if workload_mismatches:
-            raise ComparableError("workload mismatch: " + ", ".join(workload_mismatches))
-
-        results: list[dict[str, object]] = []
-        for operation in OPERATIONS:
-            for metric in METRICS:
-                key = f"{operation}.{metric}"
-                current_values = [decimal(row["value"], f"current {key} value") for row in current_summaries[key]]
-                reference_values = [decimal(row["value"], f"reference {key} value") for row in reference_summaries[key]]
-                current_median = median(current_values)
-                reference_median = median(reference_values)
-                change, direction = percent_change(current_median, reference_median, metric)
-                results.append({
-                    "operation": operation,
-                    "metric": metric,
-                    "current": current_median,
-                    "reference": reference_median,
-                    "direction": direction,
-                    "change": change,
-                    "inference": paired_inference(current_values, reference_values, key),
-                })
+        current_metadata, reference_metadata, current_summaries, current_workloads, results = paired_results(
+            current_path, reference_path
+        )
     except ComparableError as error:
         suffix = "Regression gate skipped." if fail_on_regression else "Advisory only; this comparison does not affect guardrails or job status."
         print(f"## Resource performance history comparison\n\nNo comparable baseline ({error}).\n\n{suffix}")
         return False
 
+    for result in results:
+        ratios = result["log_ratios"]
+        key = f"{result['operation']}.{result['metric']}"
+        result["inference"] = None if ratios is None else paired_inference(ratios, key)  # type: ignore[arg-type]
+
     print("## Resource performance history comparison")
     print()
     if fail_on_regression:
-        pair_count = len(current_summaries["read_stream.throughput_mib_s"])
         print(
-            f"Regression gate: {pair_count} alternating current/reference pairs on the same runner. "
+            f"Regression gate: {pair_count(current_summaries)} alternating current/reference pairs on the same runner. "
             "Paired effects use geometric mean ratios, deterministic 95% bootstrap confidence intervals, "
             "and two-sided sign-flip permutation tests."
         )
@@ -260,23 +338,34 @@ def compare(current_path: Path, reference_path: Path, fail_on_regression: bool) 
         print("Advisory only: compared with the previous successful master push run; this does not affect guardrails or job status.")
     print(
         "Holm-adjusted p-values control the family-wise error rate across the reported metrics. "
-        "Statistical significance does not imply a practically important change."
+        "Statistical significance does not imply a practically important change. "
+        "The paired effect on max_rss_kb leaves out the first pair, whose peak is that of the build."
     )
+    print(
+        "Same code: the largest paired effect in recorded runs that measured the same code on both sides. "
+        "An effect inside it is no evidence of a change, whatever its p-value "
+        "(docs/testing.md, Push 後の performance regression 確認)."
+    )
+    measured = [metadata.get("measured_commit_sha", "unknown") for metadata in (current_metadata, reference_metadata)]
+    if "unknown" not in measured:
+        print(f"Measured commits: current `{measured[0]}`, reference `{measured[1]}`.")
     print()
+    limits = same_code_limits(current_workloads, pair_count(current_summaries))
     inferential_indexes = [index for index, result in enumerate(results) if result["inference"] is not None]
     adjusted_values = holm_adjust([
         results[index]["inference"][3]  # type: ignore[index]
         for index in inferential_indexes
     ])
     adjusted_by_index = dict(zip(inferential_indexes, adjusted_values))
-    print("| Operation | Metric | Current median | Reference median | Change | Paired effect (95% CI; Holm p) |")
-    print("|---|---|---:|---:|---|---|")
+    print("| Operation | Metric | Current median | Reference median | Change | Paired effect (95% CI; Holm p) | Same code |")
+    print("|---|---|---:|---:|---|---|---|")
     for index, result in enumerate(results):
         operation = result["operation"]
         metric = result["metric"]
         current = result["current"]
         reference = result["reference"]
         inference = result["inference"]
+        same_code_text = "no record"
         if inference is None:
             inference_text = "unavailable (zero or insufficient pairs)"
         else:
@@ -285,10 +374,14 @@ def compare(current_path: Path, reference_path: Path, fail_on_regression: bool) 
                 f"{effect:+.2f}% ({lower:+.2f}% to {upper:+.2f}%; "
                 f"p={adjusted_by_index[index]:.4f})"
             )
+            if (recorded := limits.get(f"{operation}.{metric}")) is not None:
+                largest, runs = recorded
+                # Rounded as the record is, so that a recorded run is inside its own effect.
+                same_code_text = f"{'inside' if abs(round(effect, 2)) <= largest else 'outside'} ±{largest:.2f}% ({runs} runs)"
         print(
             f"| `{operation}` | `{metric}` | {display_number(current, metric)} | "
             f"{display_number(reference, metric)} | {result['direction']} ({result['change']}) | "
-            f"{inference_text} |"
+            f"{inference_text} | {same_code_text} |"
         )
 
     regressions = []
@@ -301,9 +394,9 @@ def compare(current_path: Path, reference_path: Path, fail_on_regression: bool) 
         limit = REGRESSION_LIMITS.get(metric)
         adjusted_p = adjusted_by_index.get(index, 1.0)
         inference = result["inference"]
-        pair_count = len(current_summaries[f"{operation}.{metric}"])
-        statistically_confirmed = inference is not None and pair_count >= 10 and adjusted_p < 0.05
-        insufficient_for_inference = pair_count < 10
+        pairs = len(current_summaries[f"{operation}.{metric}"])
+        statistically_confirmed = inference is not None and pairs >= 10 and adjusted_p < 0.05
+        insufficient_for_inference = pairs < 10
         if (
             regression is not None
             and limit is not None
@@ -313,7 +406,7 @@ def compare(current_path: Path, reference_path: Path, fail_on_regression: bool) 
             evidence = (
                 f"Holm p={adjusted_p:.4f}"
                 if statistically_confirmed
-                else f"only {pair_count} pairs; practical-limit safeguard"
+                else f"only {pairs} pairs; practical-limit safeguard"
             )
             regressions.append(
                 f"{operation}.{metric} regressed {regression:.1f}% "
@@ -331,6 +424,8 @@ def compare(current_path: Path, reference_path: Path, fail_on_regression: bool) 
 
 
 def main() -> int:
+    if len(sys.argv) == 4 and sys.argv[3] == "--effects":
+        return print_effects(Path(sys.argv[1]), Path(sys.argv[2]))
     fail_on_regression = len(sys.argv) == 4 and sys.argv[3] == "--fail-on-regression"
     if len(sys.argv) not in {3, 4} or (len(sys.argv) == 4 and not fail_on_regression):
         print("## Resource performance history comparison\n\nNo comparable baseline (current or reference JSONL argument is missing).\n\nAdvisory only; this comparison does not affect guardrails or job status.")

@@ -28,6 +28,8 @@ commitなら、親をたどって最初に`issues/`以外を変えたcommitま�
 - current/reference双方のraw logとJSONL artifactが存在
 - artifactからpaired effect、95% CI、Holm補正p値を再計算してgateがPASS
 
+表の読み方（`Same code` の列と p 値）は [testing.md](testing.md)「Push 後の performance regression 確認」にある。
+
 終了コードが0になるまで、agentはpush後の作業を完了扱いにしてはいけない。失敗時はrun URLと
 失敗stepを調査・修正して再pushし、replacement runに対して再実行する。比較不能・gate skipは成功として扱わない。
 

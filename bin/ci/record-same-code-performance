@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# usage: bin/ci/record-same-code-performance <Performance run id>...
+#
+# Adds the paired effects of the runs that measured the same code on both sides to bin/ci/same-code-performance.jsonl.
+# Whatever differs in such a run is noise: bin/ci/compare-resource-performance shows the largest of those effects next to
+# each effect of a new run (issue 0329). Skips a run that is already recorded, and one whose sides differ in a file that
+# decides what is measured.
+#
+# When to run it: the table's "Same code" column says "no record" because the workload changed, or the record is old:
+#   git fetch && gh run list --workflow performance.yml --branch master --status success --limit 100 \
+#     --json databaseId,createdAt --jq '.[] | select(.createdAt > (now - 29 * 86400 | todate)).databaseId' |
+#     xargs bin/ci/record-same-code-performance
+# To make such a run, dispatch the workflow with a commit as its own reference (it cancels a Performance run of master that
+# is in progress):
+#   gh workflow run performance.yml --ref master -f reference_sha=<full sha of master>
+#
+# Needs gh and the measured commits in this clone. The artifacts of a run are kept for 30 days.
+# rc: 0 = every run was recorded or skipped, 1 = a run could not be read (the others are still recorded), 2 = usage error.
+set -euo pipefail
+unset CDPATH
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+record="${SAME_CODE_PERFORMANCE:-${SCRIPT_DIR}/same-code-performance.jsonl}"
+
+usage() {
+  sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+if [ "${1:-}" = -h ] || [ "${1:-}" = --help ]; then
+  usage
+  exit 0
+fi
+if [ "$#" -eq 0 ]; then
+  usage >&2
+  exit 2
+fi
+
+# The product, the measured loops with the files whose functions they call, and what builds them. The scripts that run the
+# measurement are not listed: both sides use those of the current checkout.
+measured_files=(
+  Sources/SMBee
+  Tests/SMBeeTests/SMBeePerformanceRegressionTests.swift Tests/SMBeeTests/SMBeeTestSupport.swift
+  Tests/SMBeeTests/SMBTestWire.swift Tests/SMBeeTests/SMBTestWireBytes.swift
+  Package.swift Package.resolved .swift-version .swift-image-digest
+)
+
+work="$(mktemp -d)"
+trap 'rm -rf "${work}"' EXIT
+
+# Prints nothing if the artifact lacks the file or does not name the commit.
+measured_commit() {
+  if [ -f "$1" ]; then
+    sed -n '1s/.*"measured_commit_sha":"\([0-9a-f]\{40\}\)".*/\1/p' "$1"
+  fi
+}
+
+# Prints the first of the measured files that one of the commits does not have. `git diff` calls a path that neither side
+# has unchanged, so a renamed file would make different loops look like the same code.
+missing_measured_file() {
+  local commit file
+  for commit in "$@"; do
+    for file in "${measured_files[@]}"; do
+      if ! git -C "${REPO_ROOT}" cat-file -e "${commit}:${file}" 2>/dev/null; then
+        printf '%s:%s\n' "${commit}" "${file}"
+        return 0
+      fi
+    done
+  done
+}
+
+unreadable=false
+for run_id in "$@"; do
+  if [ -f "${record}" ] && grep -qF "{\"run_id\":${run_id}," "${record}"; then
+    printf '%s: already recorded\n' "${run_id}"
+    continue
+  fi
+  artifact="${work}/${run_id}"
+  if ! run="$("${SCRIPT_DIR}/gh-retry" gh run view "${run_id}" --json headSha,createdAt --jq '"\(.headSha) \(.createdAt[0:10])"')" ||
+    ! "${SCRIPT_DIR}/gh-retry" gh run download "${run_id}" --name "resource-performance-${run% *}" --dir "${artifact}"; then
+    printf '%s: could not download its artifact\n' "${run_id}" >&2
+    unreadable=true
+    continue
+  fi
+  current="$(measured_commit "${artifact}/resource-performance.jsonl")"
+  reference="$(measured_commit "${artifact}/resource-performance-reference.jsonl")"
+  if [ -z "${current}" ] || [ -z "${reference}" ]; then
+    printf '%s: skipped, its artifact does not name both measured commits\n' "${run_id}"
+    continue
+  fi
+  if ! git -C "${REPO_ROOT}" rev-parse --quiet --verify "${current}^{commit}" >/dev/null ||
+    ! git -C "${REPO_ROOT}" rev-parse --quiet --verify "${reference}^{commit}" >/dev/null; then
+    printf '%s: %s or %s is not in this clone\n' "${run_id}" "${current}" "${reference}" >&2
+    unreadable=true
+    continue
+  fi
+  missing="$(missing_measured_file "${reference}" "${current}")"
+  if [ -n "${missing}" ]; then
+    printf '%s: cannot tell whether its sides measured the same code, there is no %s\n' "${run_id}" "${missing}" >&2
+    unreadable=true
+    continue
+  fi
+  if ! git -C "${REPO_ROOT}" diff --quiet "${reference}" "${current}" -- "${measured_files[@]}"; then
+    printf '%s: skipped, its sides measured different code\n' "${run_id}"
+    continue
+  fi
+  if ! effects="$("${SCRIPT_DIR}/compare-resource-performance" \
+    "${artifact}/resource-performance.jsonl" "${artifact}/resource-performance-reference.jsonl" --effects)"; then
+    printf '%s: its two sides cannot be compared\n' "${run_id}" >&2
+    unreadable=true
+    continue
+  fi
+  printf '{"run_id":%s,"created_at":"%s","commit":"%s","reference":"%s",%s\n' \
+    "${run_id}" "${run#* }" "${current}" "${reference}" "${effects#\{}" >>"${record}"
+  printf '%s: recorded\n' "${run_id}"
+done
+[ "${unreadable}" = false ]

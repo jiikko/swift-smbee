@@ -43,6 +43,10 @@ AB/BA順序、regression gate、raw artifact、統計再計算も検証する。
 - 性能を変える・改善するための作業で完了と言えるのは、runのURLを記録し、
   同じrunnerで交互に測った今のcommitと前のmasterの20ペアの中央値を比べた後。効果量・95%信頼区間・
   Holmで補正したp-value・ばらつきを報告し、1つの生の値やp-valueだけで改善と言わない。
+  表の`Same code`が`inside`の差は、変更のせいと言わない（測るコードが同じrunでも出た大きさ。読み方はdocs/testing.md）。
+- 転送の1回ごとに通るコードを変えたら（値の置き場・型の変更を含む）、pushの前に`bin/linux-test instructions origin/master`で
+  命令の数を比べる。所要の比較では揺れに隠れる増え方が見える。数えるのは署名だけの転送で、暗号化・ソケット・
+  手元のファイルのコードには使えない。
 - push時の性能のregression gateは必須。緑にする目的でしきい値を緩めたり迂回したりしない。runnerの情報を
   比べられずにgateがskipされたら、性能は確かめていないと書き、比べられる測定を回してから完了と言う。
 

@@ -2,6 +2,7 @@
 # usage: bin/linux-test unit [swift test args...]
 #        bin/linux-test e2e <profile>
 #        bin/linux-test smoke
+#        bin/linux-test instructions <commit>
 #        bin/linux-test run [-e NAME]... -- <command> [args...]
 #
 # Runs the tests in the Linux swift container (Apple `container`, image bin/ci/swift-image), for a Mac without Xcode,
@@ -15,6 +16,11 @@
 #          container-samba.sh reads them.
 #   smoke  bin/e2e/smoke-all's three profiles with the Linux client. It writes no push-gate marker: the marker
 #          certifies the macOS client (its crypto path), which this does not run.
+#   instructions
+#          Counts the instructions of the READ and WRITE transfers in a Release build of this working tree and of <commit>,
+#          and prints the differences and the functions they come from (bin/ci/compare-stream-instructions says which
+#          transfers, and what the counts can tell). Takes 10 to 15 minutes. Its logs and the instructions of every function
+#          stay in tmp/linux-test/<time>-<pid>-instructions/.
 #   run    <command> in the container, from the repo root (/workspace), with SMBEE_SWIFT_SCRATCH_PATH set; -e NAME
 #          passes that variable from this shell. container-samba.sh uses it for the client steps.
 #
@@ -22,11 +28,12 @@
 # artifact cache; the container mounts that cache read-only, so it does not download the SwiftLint artifact (about
 # 75 MB) again. The build goes to a scratch path inside the container (/root/lb), not the repo's .build: a host
 # `make lint` rewrites .build/artifacts with host paths, and the container's build then stops before compiling.
-# Each container is a clean build. Do not edit the tree while a build runs (it stops with "was modified during the build").
+# Each container is a clean build. Do not edit the tree while a build runs (it stops with "was modified during the build");
+# `instructions` builds copies, so there it is only the first seconds that count.
 #
-# unit / e2e / smoke write the full output to tmp/linux-test/<time>-<mode>.log and print it as they go; the last lines are
-# the XCTest totals (one line per `swift test`), the rc and the log path.
-# Env: SMBEE_LINUX_TEST_MEMORY (default 8g), SMBEE_LINUX_TEST_CPUS (default 6), SWIFTPM_ARTIFACTS_DIR (host cache).
+# unit / e2e / smoke / instructions write the full output to tmp/linux-test/<time>-<pid>-<mode>.log and print it as they go; the
+# last lines are the XCTest totals (one line per `swift test`; not for instructions), the rc and the log path.
+# Env: SMBEE_LINUX_TEST_MEMORY (default 8g; instructions 16g), SMBEE_LINUX_TEST_CPUS (default 6), SWIFTPM_ARTIFACTS_DIR (host cache).
 # rc: the command's rc; 2 usage.
 unset CDPATH
 set -euo pipefail
@@ -36,7 +43,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${REPO_ROOT}"
 
 usage() {
-  sed -n '2,30s/^# \{0,1\}//p' "$0"
+  sed -n '2,37s/^# \{0,1\}//p' "$0"
 }
 
 if [[ $# -eq 0 ]]; then
@@ -51,6 +58,9 @@ artifacts_dir() {
     printf '%s\n' "${HOME}/Library/Caches/org.swift.swiftpm/artifacts"
   fi
 }
+
+# The pid tells two that start in the same second apart.
+started="$(date '+%Y%m%d-%H%M%S')-$$"
 
 container_name=''
 remove_container() {
@@ -106,16 +116,18 @@ logged() {
   local log_dir="${REPO_ROOT}/tmp/linux-test"
   mkdir -p "${log_dir}"
   local log
-  log="${log_dir}/$(date '+%Y%m%d-%H%M%S')-${mode}.log"
+  log="${log_dir}/${started}-${mode}.log"
   local rc=0
   set +e
   "$@" 2>&1 | tee "${log}"
   rc="${PIPESTATUS[0]}"
   set -e
   printf '\n== linux-test %s ==\n' "${mode}"
-  # One line per `swift test`: the totals of its top suite ('All tests' unfiltered, 'Selected tests' with --filter / --skip).
-  grep -A 1 -E "^Test Suite '(All tests|Selected tests)' (passed|failed)" "${log}" |
-    grep -E "Executed [0-9]+ tests?, with" || printf 'no XCTest totals in the log\n'
+  if [[ "${mode}" != instructions ]]; then
+    # One line per `swift test`: the totals of its top suite ('All tests' unfiltered, 'Selected tests' with --filter / --skip).
+    grep -A 1 -E "^Test Suite '(All tests|Selected tests)' (passed|failed)" "${log}" |
+      grep -E "Executed [0-9]+ tests?, with" || printf 'no XCTest totals in the log\n'
+  fi
   printf 'rc=%s\nlog: %s\n' "${rc}" "${log}"
   return "${rc}"
 }
@@ -156,6 +168,36 @@ case "${command}" in
       exit 2
     fi
     logged smoke env SMBEE_E2E_CLIENT=linux-container bin/e2e/smoke-all
+    ;;
+  instructions)
+    if [[ $# -ne 1 ]]; then
+      usage >&2
+      exit 2
+    fi
+    if ! reference="$(git rev-parse --verify --quiet "$1^{commit}")"; then
+      printf 'No commit %s\n' "$1" >&2
+      exit 2
+    fi
+    # Inside the repo, so that the container's mount of the repo shows the reference tree too.
+    output="tmp/linux-test/${started}-instructions"
+    mkdir -p "${output}/reference"
+    trap 'rm -rf "${REPO_ROOT}/${output}/reference"' EXIT
+    git archive "${reference}" | tar -xf - -C "${output}/reference"
+    # Names the two trees in the log, too. `logged` runs it without errexit; its rc is that of the last command.
+    count_against_reference() {
+      printf 'reference: %s\n' "$(git log -1 --format='%h %s' "${reference}")"
+      if ! git merge-base --is-ancestor "${reference}" HEAD; then
+        printf 'note: it is not an ancestor of HEAD, so the differences include what only it has.\n'
+      fi
+      local changes=''
+      if [[ -n "$(git status --porcelain -- . ':(exclude)tmp' ':(exclude).build')" ]]; then
+        changes=' and the uncommitted changes'
+      fi
+      printf 'current: %s%s\n' "$(git log -1 --format='%h %s')" "${changes}"
+      "$0" run -- bin/ci/compare-stream-instructions . "${output}/reference" "${output}"
+    }
+    export SMBEE_LINUX_TEST_MEMORY="${SMBEE_LINUX_TEST_MEMORY:-16g}"
+    logged instructions count_against_reference
     ;;
   run)
     run_in_container "$@"

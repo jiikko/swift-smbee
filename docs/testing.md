@@ -283,6 +283,7 @@ bin/linux-test unit                                   # 全部 (E2E は SMBEE_E2
 bin/linux-test unit --filter SMBWatchReconnectBackoffTests
 bin/linux-test e2e smb311-signing-required            # container-samba.sh の工程を Linux の client で (filter は e2e-api の行の fast smoke)
 bin/linux-test smoke                                  # smoke-all の 3 profile を Linux の client で (マーカーは書かない)
+bin/linux-test instructions origin/master             # READ と WRITE の命令の数を比べる (下の「命令の数を commit どうしで比べる」)
 ```
 
 - E2E は `bin/e2e/container-samba.sh` に `SMBEE_E2E_CLIENT=linux-container` を渡したものと同じで、client の工程 (`bin/e2e/client-steps.sh`) を container の中で回す。
@@ -292,7 +293,7 @@ bin/linux-test smoke                                  # smoke-all の 3 profile 
   pre-push のゲートが止める (止めずに push する指定は CLAUDE.md の `SMBEE_SKIP_E2E_GATE=1`)
 - 依存はホストで resolve してホストの artifact の cache を埋め、container には読み取り専用で mount する (SwiftLint の artifact を取り直さない)。
   build は container の中の scratch path で毎回クリーン build。build の最中に tree を書き換えると落ちる
-- `unit`・`e2e`・`smoke` の出力は `tmp/linux-test/` に残り、最後に `swift test` ごとの集計・rc・log のパスを出す
+- `unit`・`e2e`・`smoke`・`instructions` の出力は `tmp/linux-test/` に残り、最後に `swift test` ごとの集計 (`instructions` には無い)・rc・log のパスを出す
 - `e2e smb422-reparse` は、`bin/e2e/smoke-all` がこの profile に渡す値 (image・filter・skip) を環境変数で渡す。渡さないと必須のテストの照合で落ちる
 
 `SMBEE_E2E_KEEP_CONTAINER=1` を使った場合の後始末:
@@ -381,7 +382,23 @@ permutation testのHolm補正p値をjob summaryへ出す。これによりhosted
 
 gateは実用上の閾値を超え、かつ10ペア以上でHolm補正後 `p < 0.05` の退行をfailureにする。10ペア未満の
 manual runでは統計的検出力が不足するため、従来の実用閾値だけを使うsafeguardへfallbackする。有意差だけで
-改善と判断せず、effect sizeと95% CIを必ず併記する。artifactにはcurrent/reference双方のraw logとJSONLを
+改善と判断せず、effect sizeと95% CIを必ず併記する。
+
+p 値を読む前に、表の右端の `Same code` を見る。測るコードが両側で同じだった過去の run の、効果の大きさの最大を出している。
+その run でも 16 本のうち 5 本に `p < 0.05` の行があり、読み取りの速さは最大で 3.45% 動いた（2026-12-17〜12-23）。
+p 値は 1 つの run の中の揺れから計算する。コードが同じでも run ごとに片側へ偏るので、p 値はその偏りも差に数える
+（偏りの原因は分かっていない。issue 0329）。
+
+- `inside`: 変更のせいとは言えない。無関係とも言えないので、確かめたいときは次の節の命令の数で比べる
+- `outside`: 変更の証拠にはまだならない。記録が 16 本なら、コードが同じ run でも、1 つの行では 17 回に 1 回、8 行のどこかでは
+  3 回に 1 回ほど出る。命令の数で比べるか、`reference_sha` を渡した dispatch で測り直す
+- `no record`: 比べられる記録が無い。workload か組の数を変えたなら、`bin/ci/record-same-code-performance` で run を記録し直す
+  （使い方は `--help`）。変えていないなら、値に 0 があるか、記録のファイルを読めていない（読めない理由は stderr に出る）
+
+`max_rss_kb` の効果は 1 組目を除いて計算する。1 組目の値は build のピークになる。
+記録は `bin/ci/same-code-performance.jsonl` にある。gate の判定には使わない。
+
+artifactにはcurrent/reference双方のraw logとJSONLを
 保存し、同じpaired analysisを後から再現可能にする。
 
 reference の build は SwiftPM の build の cache から戻し、前の run が同じ reference の commit を build していたら
@@ -391,6 +408,18 @@ Swift image、runner OS/arch、CPU model/count、workloadが一致しない場�
 summaryに理由を表示する。この場合、performance-sensitiveな修正は比較可能なrunを取り直すまで改善確認済みと
 扱わない。まとまった修正やtransport / codec / crypto / read-write pathの変更では、push後にworkflowの完了、
 job summary、20ペアの中央値、effect size、95% CI、spreadを確認し、run URLとbefore/afterを作業結果へ記録する。
+
+### 命令の数を commit どうしで比べる
+
+`bin/linux-test instructions <比べる commit>` は、今の作業ツリーと指定の commit を Release で build し、READ と WRITE の転送が
+実行した命令の数を valgrind で数えて比べる。差の大きい関数も出す（issue 0329）。10〜15 分かかる。
+
+- 使う場面: 転送の 1 回ごとに通るコードを変えたとき（値の置き場・型・呼び出しの段数を含む）。push の前に比べる
+- 数えるのは、Performance の resource 計測が時間を測る区間だけ（SMB 3.0.2・署名あり・暗号化なし・メモリ上の transport）。
+  暗号化・ソケット・手元のファイルのコードを変えたときは、差が無くても影響が無いとは言えない
+- 同じコードを 2 回 build して数えた差は、READ 0.003%・WRITE 0.002% だった（2026-12-23 に 1 組）。所要は数 % 動くので、
+  小さな増え方は所要の比較では見えない
+- 命令の数が増えても、その割合だけ遅くなるとは限らない。減っても、速くなった証拠にはならない。速さは Performance の run の所要で言う
 
 ### Performance はテストを Release で build する
 

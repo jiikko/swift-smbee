@@ -1062,7 +1062,7 @@ struct Get: AsyncParsableCommand {
     @Flag(help: "Continue recursive transfers after item failures")
     var continueOnError = false
 
-    @Flag(help: "Skip recursive items whose destination already exists")
+    @Flag(help: "Keep an existing destination file and exit 0; with --recursive, skip each item whose destination exists. --resume comes first")
     var skipExisting = false
 
     @Flag(
@@ -1117,6 +1117,10 @@ struct Get: AsyncParsableCommand {
     }
 
     func run() async throws {
+        try await run(singleFileOutput: .shared)
+    }
+
+    func run(singleFileOutput: SMBCLIStandardError) async throws {
         debug.apply()
         let overwrite = try replacesExisting
         let (endpoint, credential) = try makeEndpointAndCredential(url: source, auth: auth)
@@ -1171,7 +1175,14 @@ struct Get: AsyncParsableCommand {
             }
             return
         }
-        let progressWriter = progress ? TransferProgressWriter() : nil
+        let localFile = URL(fileURLWithPath: destination)
+        // A resume continues the existing file, as with --recursive (issue 225).
+        let skipsExisting = skipExisting && !resume
+        if skipsExisting, try localFileNameIsTaken(localFile) {
+            try writeSkippedTransfer(command: "get", path: endpoint.path, keptDestination: localFile.path, json: json, output: singleFileOutput)
+            return
+        }
+        let progressWriter = progress ? TransferProgressWriter(output: singleFileOutput) : nil
         defer { progressWriter?.finish() }
         let onProgress: (@Sendable (SMBTransferProgress) -> Void)?
         if let progressWriter {
@@ -1179,34 +1190,39 @@ struct Get: AsyncParsableCommand {
         } else {
             onProgress = nil
         }
-        let localFile = URL(fileURLWithPath: destination)
         if createDirs {
             try FileManager.default.createDirectory(at: localFile.deletingLastPathComponent(), withIntermediateDirectories: true)
         }
-        try await transport.withOperationDeadline {
-            try await SMBee.download(
-                host: endpoint.host,
-                port: endpoint.port,
-                credential: credential,
-                share: endpoint.share,
-                path: endpoint.path,
-                localFile: localFile,
-                overwrite: overwrite,
-                resume: resume,
-                timeout: transport.duration,
-                onProgress: onProgress
-            )
+        let downloaded = try await transport.withOperationDeadline {
+            try await downloadUnlessNameIsTaken(skipExisting: skipsExisting) {
+                try await SMBee.download(
+                    host: endpoint.host,
+                    port: endpoint.port,
+                    credential: credential,
+                    share: endpoint.share,
+                    path: endpoint.path,
+                    localFile: localFile,
+                    overwrite: overwrite && !skipsExisting,
+                    resume: resume,
+                    timeout: transport.duration,
+                    onProgress: onProgress
+                )
+            }
         }
         progressWriter?.finish()
+        guard downloaded else {
+            try writeSkippedTransfer(command: "get", path: endpoint.path, keptDestination: localFile.path, json: json, output: singleFileOutput)
+            return
+        }
         try await verifyTransfer(
             mode: verify,
             download: true,
             path: endpoint.path,
             reader: .oneShot(endpoint: endpoint, credential: credential, transport: transport),
-            localFile: URL(fileURLWithPath: destination)
+            localFile: localFile
         )
         if json {
-            printJSON(try successJSONString(command: "get", path: endpoint.path))
+            singleFileOutput.writeJSON(try successJSONString(command: "get", path: endpoint.path))
         }
     }
 }
@@ -1269,7 +1285,7 @@ struct Put: AsyncParsableCommand {
     @Flag(help: "Continue recursive transfers after item failures")
     var continueOnError = false
 
-    @Flag(help: "Skip recursive items whose destination already exists")
+    @Flag(help: "Keep an existing destination file and exit 0; with --recursive, skip each item whose destination exists. --resume comes first")
     var skipExisting = false
 
     @Flag(
@@ -1394,25 +1410,38 @@ struct Put: AsyncParsableCommand {
         } else {
             onProgress = nil
         }
-        try await transport.withOperationDeadline {
+        // A resume continues the existing file, as with --recursive (issue 225).
+        let skipsExisting = skipExisting && !resume
+        // A skip never reaches the upload's own open, and would hide a mistyped source.
+        if skipsExisting { try requireLocalSourceFile(localFile) }
+        let uploaded = try await transport.withOperationDeadline {
+            if skipsExisting, try await remoteFileIsTaken(endpoint: endpoint, credential: credential) {
+                return false
+            }
             if createDirs {
                 try await makeRemoteParentDirectories(endpoint: endpoint, credential: credential, remotePath: endpoint.path, transport: transport)
             }
-            try await SMBee.upload(
-                host: endpoint.host,
-                port: endpoint.port,
-                credential: credential,
-                share: endpoint.share,
-                path: endpoint.path,
-                fileURL: localFile,
-                overwrite: overwrite,
-                resume: resume,
-                atomicReplace: atomic.atomicReplace,
-                timeout: transport.duration,
-                onProgress: onProgress
-            )
+            return try await uploadUnlessNameIsTaken(skipExisting: skipsExisting) {
+                try await SMBee.upload(
+                    host: endpoint.host,
+                    port: endpoint.port,
+                    credential: credential,
+                    share: endpoint.share,
+                    path: endpoint.path,
+                    fileURL: localFile,
+                    overwrite: overwrite && !skipsExisting,
+                    resume: resume,
+                    atomicReplace: atomic.atomicReplace,
+                    timeout: transport.duration,
+                    onProgress: onProgress
+                )
+            }
         }
         progressWriter?.finish()
+        guard uploaded else {
+            try writeSkippedTransfer(command: "put", path: endpoint.path, keptDestination: endpoint.path, json: json, output: singleFileOutput)
+            return
+        }
         try await verifyTransfer(
             mode: verify,
             download: false,
@@ -1422,6 +1451,28 @@ struct Put: AsyncParsableCommand {
         )
         if json {
             singleFileOutput.writeJSON(try successJSONString(command: "put", path: endpoint.path))
+        }
+    }
+
+    /// Unlike mput, a stat comes first also without --atomic-replace: the CREATE's refusal does not say on every server
+    /// whether a directory has the name, and here that is a mistaken destination, not a file to keep.
+    private func remoteFileIsTaken(endpoint: SMBURLParser.ReadURL, credential: SMBCredential) async throws -> Bool {
+        do {
+            return try await remoteNameIsTaken {
+                let existing = try await SMBee.stat(
+                    host: endpoint.host,
+                    port: endpoint.port,
+                    credential: credential,
+                    share: endpoint.share,
+                    path: endpoint.path,
+                    timeout: transport.duration
+                )
+                guard !existing.isDirectory else { throw SMBError.fileIsADirectory(status: 0xC000_00BA, operation: "CREATE") }
+            }
+        } catch SMBError.accessDenied {
+            // The stat asks for read access, which a file that can only be written refuses. The upload, which never
+            // replaces here, finds out whether the name is taken.
+            return false
         }
     }
 }
@@ -1709,7 +1760,7 @@ struct TransportOptions: ParsableArguments {
     }
 }
 
-func successJSONString(command: String, path: String? = nil) throws -> String {
+func successJSONString(command: String, path: String? = nil, action: SMBRecursiveAction.Kind? = nil) throws -> String {
     var object: [String: Any] = [
         "ok": true,
         "command": command
@@ -1717,11 +1768,35 @@ func successJSONString(command: String, path: String? = nil) throws -> String {
     if let path {
         object["path"] = path
     }
+    if let action {
+        object["action"] = action.rawValue
+    }
     let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     guard let string = String(data: data, encoding: .utf8) else {
         throw ValidationError("failed to encode JSON")
     }
     return string
+}
+
+/// The checks of a source that a `put --skip-existing` which skips never opens.
+func requireLocalSourceFile(_ file: URL) throws {
+    var isDirectory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: file.path, isDirectory: &isDirectory) else {
+        throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: file.path])
+    }
+    guard !isDirectory.boolValue else {
+        throw ValidationError("\(file.path) is a directory. Use --recursive to upload it")
+    }
+}
+
+/// A single-file `get` / `put` that kept an existing destination (`--skip-existing`): the line `-r` prints for a skipped
+/// item, or the success object with `"action":"skip"`, so that a script can tell it from a transfer (issue 324).
+func writeSkippedTransfer(command: String, path: String, keptDestination: String, json: Bool, output: SMBCLIStandardError) throws {
+    if json {
+        output.writeJSON(try successJSONString(command: command, path: path, action: .skip))
+    } else {
+        output.writeLine(recursiveActionLine(SMBRecursiveAction(kind: .skip, path: keptDestination, relativePath: ""), json: false))
+    }
 }
 
 struct SMBCLIErrorOutcome: Equatable {
@@ -1956,7 +2031,7 @@ struct AtomicReplaceOptions: ParsableArguments {
 func validateResumeKeepsReplacement(resume: Bool, replacesExisting: Bool) throws {
     guard resume, !replacesExisting else { return }
     throw ValidationError(
-        "--resume writes into an existing destination, so it cannot be used with --no-overwrite or --no-replace. Use --skip-existing with --recursive to keep existing destinations"
+        "--resume writes into an existing destination, so it cannot be used with --no-overwrite or --no-replace. Use --skip-existing without --resume to keep existing destinations"
     )
 }
 

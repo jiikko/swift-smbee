@@ -55,7 +55,7 @@ final class SMBCLIAtomicReplaceTests: SMBCLIScriptedTransferTestCase {
             SMB2Commands.create, SMB2Commands.write, SMB2Commands.flush, Self.renameCollision,
             SMB2Commands.close, SMB2Commands.create, SMB2Commands.close
         ])
-        let output = SinglePutOutput()
+        let output = CapturedCommandOutput()
         do {
             try await run({ args in
                 try await Put.parse([file.path, "\(self.share)/a.txt"] + args).run(singleFileOutput: output.writer)
@@ -77,7 +77,7 @@ final class SMBCLIAtomicReplaceTests: SMBCLIScriptedTransferTestCase {
         let parents = try scriptedTransport([SMB2Commands.create, SMB2Commands.close])
         let upload = try uploadTransport(atomic: false)
         let verify = try scriptedTransport([sizeMatches ? Self.createFiveBytes : SMB2Commands.create, SMB2Commands.close])
-        let output = SinglePutOutput()
+        let output = CapturedCommandOutput()
         let made = LockedCounter()
         let factory = TransportFactorySequence([parents, upload, verify]) { SMBValidateNegotiateScriptTransport(inbound: []) }
         SMBTransportTestOverride.factory = {
@@ -128,7 +128,7 @@ final class SMBCLIAtomicReplaceTests: SMBCLIScriptedTransferTestCase {
         }
     }
 
-    private func assertFinishedProgressLine(_ updates: ArraySlice<SinglePutOutput.Event>) {
+    private func assertFinishedProgressLine(_ updates: ArraySlice<CapturedCommandOutput.Event>) {
         XCTAssertGreaterThan(updates.count, 1, "at least one progress update and the closing newline")
         XCTAssertEqual(updates.last, .stderr("\n"))
         for event in updates.dropLast() {
@@ -525,29 +525,6 @@ final class SMBCLIAtomicReplaceTests: SMBCLIScriptedTransferTestCase {
 
     // MARK: - Helpers
 
-    /// The commands the client sent after the tree connect, without the validate-negotiate IOCTL and the teardown.
-    private func commands(_ transport: SMBValidateNegotiateScriptTransport) throws -> [UInt16] {
-        let sent = try unframed(transport.outbound).compactMap { try? SMB2Header.decode($0).command }
-        let start = try XCTUnwrap(sent.firstIndex(of: SMB2Commands.treeConnect)) + 1
-        let setup: Set<UInt16> = [SMB2Commands.ioctl, SMB2Commands.treeDisconnect, SMB2Commands.logoff]
-        return sent[start...].filter { !setup.contains($0) }
-    }
-
-    private func run(
-        _ command: ([String]) async throws -> Void,
-        _ options: [String],
-        on transport: SMBValidateNegotiateScriptTransport
-    ) async throws {
-        let made = LockedCounter()
-        SMBTransportTestOverride.factory = {
-            made.increment()
-            return transport
-        }
-        defer { SMBTransportTestOverride.factory = nil }
-        try await command(options)
-        XCTAssertEqual(made.value, 1, "the command connected through the scripted transport once")
-    }
-
     /// A 5-byte upload: CREATE, WRITE, FLUSH, (atomic) the rename, CLOSE, and the teardown.
     private func uploadTransport(atomic: Bool) throws -> SMBValidateNegotiateScriptTransport {
         try scriptedTransport([SMB2Commands.create, SMB2Commands.write, SMB2Commands.flush] + (atomic ? [SMB2Commands.setInfo] : []) + [SMB2Commands.close])
@@ -575,21 +552,6 @@ final class SMBCLIAtomicReplaceTests: SMBCLIScriptedTransferTestCase {
         XCTAssertEqual(renameTarget(rename), name, file: file, line: line)
     }
 
-    private func assertRename(
-        _ transport: SMBValidateNegotiateScriptTransport,
-        to name: String,
-        replaceIfExists: UInt8,
-        _ message: String,
-        file: StaticString = #filePath,
-        line: UInt = #line
-    ) throws {
-        let requests = try unframed(transport.outbound)
-        let rename = try XCTUnwrap(requests.first { (try? SMB2Header.decode($0).command) == SMB2Commands.setInfo }, message, file: file, line: line)
-        XCTAssertEqual(rename[67], 10, "FileRenameInformation: \(message)", file: file, line: line)
-        XCTAssertEqual(rename[96], replaceIfExists, "ReplaceIfExists: \(message)", file: file, line: line)
-        XCTAssertEqual(renameTarget(rename), name, message, file: file, line: line)
-    }
-
     private func assertWritesInPlace(
         _ transport: SMBValidateNegotiateScriptTransport,
         path: String,
@@ -602,31 +564,5 @@ final class SMBCLIAtomicReplaceTests: SMBCLIScriptedTransferTestCase {
         let names = try requests.filter { (try? SMB2Header.decode($0).command) == SMB2Commands.create }.map(createRequestName)
         XCTAssertEqual(names, (source.map { [$0] } ?? []) + [path], message, file: file, line: line)
         XCTAssertFalse(requests.contains { (try? SMB2Header.decode($0).command) == SMB2Commands.setInfo }, message, file: file, line: line)
-    }
-}
-
-private final class SinglePutOutput: @unchecked Sendable {
-    enum Event: Equatable {
-        case stderr(String)
-        case stdout(Data)
-        case verifyStarted
-    }
-
-    private let lock = NSLock()
-    private var storage: [Event] = []
-
-    var events: [Event] { lock.withLock { storage } }
-
-    var writer: SMBCLIStandardError {
-        SMBCLIStandardError(
-            standardError: { self.record(.stderr($0)) },
-            standardOutput: { self.record(.stdout($0)) },
-            standardOutputSharesStandardError: false,
-            standardErrorIsTerminal: false
-        )
-    }
-
-    func record(_ event: Event) {
-        lock.withLock { storage.append(event) }
     }
 }

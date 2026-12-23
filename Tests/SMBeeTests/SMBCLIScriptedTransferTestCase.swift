@@ -1,5 +1,6 @@
 import Foundation
 @testable import SMBee
+@testable import smbcli
 import XCTest
 
 /// Isolated filesystem and authenticated scripted transport shared by the CLI transfer contract tests.
@@ -76,11 +77,75 @@ class SMBCLIScriptedTransferTestCase: SMBeeTestCase, SMBeeTestHelpers {
         }
         return SMBValidateNegotiateScriptTransport(inbound: try framed(responses), credential: SMBCredential(username: "user", password: "pass"))
     }
+
+    func assertRename(
+        _ transport: SMBValidateNegotiateScriptTransport,
+        to name: String,
+        replaceIfExists: UInt8,
+        _ message: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        let requests = try unframed(transport.outbound)
+        let rename = try XCTUnwrap(requests.first { (try? SMB2Header.decode($0).command) == SMB2Commands.setInfo }, message, file: file, line: line)
+        XCTAssertEqual(rename[67], 10, "FileRenameInformation: \(message)", file: file, line: line)
+        XCTAssertEqual(rename[96], replaceIfExists, "ReplaceIfExists: \(message)", file: file, line: line)
+        XCTAssertEqual(renameTarget(rename), name, message, file: file, line: line)
+    }
+
+    /// The commands the client sent after the tree connect, without the validate-negotiate IOCTL and the teardown.
+    func commands(_ transport: SMBValidateNegotiateScriptTransport) throws -> [UInt16] {
+        let sent = try unframed(transport.outbound).compactMap { try? SMB2Header.decode($0).command }
+        let start = try XCTUnwrap(sent.firstIndex(of: SMB2Commands.treeConnect)) + 1
+        let setup: Set<UInt16> = [SMB2Commands.ioctl, SMB2Commands.treeDisconnect, SMB2Commands.logoff]
+        return sent[start...].filter { !setup.contains($0) }
+    }
+
+    func run(
+        _ command: ([String]) async throws -> Void,
+        _ options: [String],
+        on transport: SMBValidateNegotiateScriptTransport
+    ) async throws {
+        let made = LockedCounter()
+        SMBTransportTestOverride.factory = {
+            made.increment()
+            return transport
+        }
+        defer { SMBTransportTestOverride.factory = nil }
+        try await command(options)
+        XCTAssertEqual(made.value, 1, "the command connected through the scripted transport once")
+    }
 }
 
 /// Skips a test whose URL credential a password or an NT hash in the environment would replace.
 func requireURLCredential() throws {
     guard ProcessInfo.processInfo.environment["SMB_PASSWORD"] == nil, ProcessInfo.processInfo.environment["SMB_NT_HASH"] == nil else {
         throw XCTSkip("SMB_PASSWORD / SMB_NT_HASH would supply a credential other than the URL's")
+    }
+}
+
+final class CapturedCommandOutput: @unchecked Sendable {
+    enum Event: Equatable {
+        case stderr(String)
+        case stdout(Data)
+        case verifyStarted
+    }
+
+    private let lock = NSLock()
+    private var storage: [Event] = []
+
+    var events: [Event] { lock.withLock { storage } }
+
+    var writer: SMBCLIStandardError {
+        SMBCLIStandardError(
+            standardError: { self.record(.stderr($0)) },
+            standardOutput: { self.record(.stdout($0)) },
+            standardOutputSharesStandardError: false,
+            standardErrorIsTerminal: false
+        )
+    }
+
+    func record(_ event: Event) {
+        lock.withLock { storage.append(event) }
     }
 }

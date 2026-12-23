@@ -295,10 +295,10 @@ struct MPut: AsyncParsableCommand {
 
 }
 
-/// `mput --skip-existing` asks the server whether the name is taken instead of matching a listing: the server decides
+/// `put` and `mput` with `--skip-existing` ask the server whether the name is taken: the server decides
 /// whether names that differ only in case are the same file, and a directory with the name blocks the upload too
 /// (issue 140). "Not found" means free, and a sharing violation means another client has the name open. Any other failure
-/// (Ctrl-C, a lost connection, access denied, which can also come from the parent) stops the batch instead of being read
+/// (Ctrl-C, a lost connection, access denied, which can also come from the parent) fails the command instead of being read
 /// as free (issue 173).
 func remoteNameIsTaken(_ stat: () async throws -> Void) async throws -> Bool {
     do {
@@ -320,6 +320,27 @@ func uploadUnlessNameIsTaken(skipExisting: Bool, _ upload: () async throws -> Vo
         try await upload()
         return true
     } catch let error as SMBError where error.isTakenNameOnFileCreate && skipExisting {
+        return false
+    }
+}
+
+/// Whether `get --skip-existing` has a local name to keep: a file, or a symbolic link, also a dangling one. A directory (or a
+/// link to one) is a mistaken destination rather than a file to keep, and fails as it does without the flag.
+func localFileNameIsTaken(_ file: URL) throws -> Bool {
+    var isDirectory: ObjCBool = false
+    if FileManager.default.fileExists(atPath: file.path, isDirectory: &isDirectory) {
+        guard !isDirectory.boolValue else { throw SMBCodecError.localDestination(.isDirectory) }
+        return true
+    }
+    return (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) != nil
+}
+
+/// `get --skip-existing` keeps a local name that was taken after the command looked. Returns false for that skip.
+func downloadUnlessNameIsTaken(skipExisting: Bool, _ download: () async throws -> Void) async throws -> Bool {
+    do {
+        try await download()
+        return true
+    } catch SMBCodecError.localDestination(.alreadyExists) where skipExisting {
         return false
     }
 }

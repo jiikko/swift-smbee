@@ -78,6 +78,16 @@ SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" get "${SMB_URL}/${SMBEE_E2E_SMO
 cmp "${local_dir}/file.txt" "${local_dir}/downloaded.txt"
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" get --verify hash "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/file.txt" "${local_dir}/hash-verified.txt"
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" put --verify hash "${local_dir}/file.txt" "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/hash-verified-upload.txt"
+# --skip-existing keeps an existing destination of a single-file get / put (issue 324).
+printf "keep me\n" > "${local_dir}/kept.txt"
+cp "${local_dir}/kept.txt" "${local_dir}/kept-copy.txt"
+SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" get --skip-existing --json "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/file.txt" "${local_dir}/kept.txt" | grep -F '"action":"skip"'
+cmp "${local_dir}/kept.txt" "${local_dir}/kept-copy.txt"
+for flag in "" "--atomic-replace"; do
+  # shellcheck disable=SC2086 # the empty flag must vanish
+  SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" put --skip-existing --json ${flag} "${local_dir}/kept.txt" "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/file.txt" | grep -F '"action":"skip"'
+done
+SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" cat "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/file.txt" | cmp "${local_dir}/file.txt" -
 printf "hello " > "${local_dir}/resumed.txt"
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" get --resume "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/file.txt" "${local_dir}/resumed.txt"
 cmp "${local_dir}/file.txt" "${local_dir}/resumed.txt"

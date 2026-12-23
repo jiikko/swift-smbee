@@ -178,6 +178,19 @@ final class SMBNegotiateValidationTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertTrue(sent.allSatisfy { $0.starts(with: SMB3TransformHeader.protocolId) }, "TREE_CONNECT and IOCTL must both be sealed")
     }
 
+    func testAShareThatDemandsEncryptionGetsValidateNegotiateSealed() async throws {
+        let run = await runTreeConnect(
+            response: .encrypted(outputLength: 24),
+            encryptedSession: true,
+            sessionDemandsEncryption: false,
+            shareFlags: SMBTreeConnectConstants.shareFlagEncryptData
+        )
+        XCTAssertEqual(run.treeId, treeId, run.error ?? "")
+        let sent = try SMBTestWire.unframed(run.outbound)
+        XCTAssertEqual(sent.count, 2)
+        XCTAssertEqual(sent.last?.starts(with: SMB3TransformHeader.protocolId), true)
+    }
+
     func testValidateNegotiateRejectsStatusesShortOutputAndOutOfRangeOutput() async throws {
         for status in [SMB2Status.accessDenied, SMB2Status.notSupported] {
             let run = await runTreeConnect(response: .error(status: status))
@@ -462,6 +475,16 @@ final class SMBNegotiateValidationTests: SMBeeTestCase, SMBeeTestHelpers {
         ))
         XCTAssertEqual(security?.isEncrypted, true)
         XCTAssertEqual(security?.isSigned, false, "an encrypted session sends no signatures")
+    }
+
+    func testAServerThatDemandsEncryptionIsAcceptedOnceACipherIsNegotiated() async throws {
+        let session = try await connectSMB311(
+            contexts: [.sha512Preauth, .ciphers(SMBNegotiateConstants.aes128GCM), .signing(SMBNegotiateConstants.aesCMAC)],
+            sessionFlags: SMB2SessionSetup.sessionFlagEncryptData
+        )
+        let security = await session.negotiatedSecurity()
+        await session.closeTransport(cause: "unit_test")
+        XCTAssertEqual(security?.isEncrypted, true)
     }
 
     func testMinimumDialectNarrowsTheOfferAndRejectsALowerSelection() async throws {
@@ -774,12 +797,14 @@ final class SMBNegotiateValidationTests: SMBeeTestCase, SMBeeTestHelpers {
     func testSMB311FinalSessionSetupSignatureIsNotVerifiedUnderAnAES256Cipher() async throws {
         let other = SMBCredential(username: "user", password: "other")
         let cmac = NegotiateContextFixture.signing(SMBNegotiateConstants.aesCMAC)
-        let session = try await connectSMB311(
-            contexts: [.sha512Preauth, .ciphers(SMBNegotiateConstants.aes256GCM), cmac],
-            signingRequired: true,
-            finalResponse: .signed(other)
-        )
-        await session.closeTransport(cause: "unit_test")
+        for cipher in [SMBNegotiateConstants.aes256GCM, SMBNegotiateConstants.aes256CCM] {
+            let session = try await connectSMB311(
+                contexts: [.sha512Preauth, .ciphers(cipher), cmac],
+                signingRequired: true,
+                finalResponse: .signed(other)
+            )
+            await session.closeTransport(cause: "unit_test")
+        }
         do {
             let unsigned = try await connectSMB311(
                 contexts: [.sha512Preauth, .ciphers(SMBNegotiateConstants.aes256GCM), cmac],
@@ -820,7 +845,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase, SMBeeTestHelpers {
         for (label, credential) in [
             ("username", named), ("password", secret), ("flag", flagged), ("hash", hashed), ("domain", domained)
         ] {
-            let transport = InMemoryTransport(inbound: [])
+            let transport = SMBValidateNegotiateScriptTransport(inbound: [])
             let session = SMBSession(host: "server", port: 445, credential: credential, transport: transport)
             do {
                 try await session.connect()
@@ -828,6 +853,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase, SMBeeTestHelpers {
             } catch SMBCodecError.invalidValue(let message) {
                 XCTAssertTrue(message.contains("anonymous credential"), "\(label): \(message)")
             }
+            XCTAssertTrue(transport.connectedHosts.isEmpty, "\(label): the server must not be contacted")
             XCTAssertTrue(transport.outbound.isEmpty, "\(label): nothing may be sent")
             await session.closeTransport(cause: "unit_test")
         }
@@ -1026,6 +1052,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase, SMBeeTestHelpers {
         responseDialect: UInt16 = SMBNegotiateConstants.dialect302,
         encryptedSession: Bool = false,
         sessionDemandsEncryption: Bool? = nil,
+        shareFlags: UInt32 = 0,
         securityPolicy: SMBSecurityPolicy = SMBSecurityPolicy()
     ) async -> RunResult {
         do {
@@ -1037,7 +1064,7 @@ final class SMBNegotiateValidationTests: SMBeeTestCase, SMBeeTestHelpers {
                 securityMode: responseSecurityMode ?? negotiateSecurityMode,
                 dialect: responseDialect
             )
-            let treeConnectReply = try treeConnectResponse(messageId: 0, sessionId: sessionId)
+            let treeConnectReply = try treeConnectResponse(messageId: 0, sessionId: sessionId, shareFlags: shareFlags)
             let protectedTreeConnectReply = encryptedSession
                 ? try encryptServerPacket(treeConnectReply, key: signingKey, invalidTag: false)
                 : try signedTestPacket(

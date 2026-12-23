@@ -61,6 +61,41 @@ final class SMBWireTraceRedactionTests: SMBeeTestCase, SMBeeTestHelpers {
         )
     }
 
+    // An NTLMv2 response lets its reader guess the password offline, and no encryption key exists yet to redact it.
+    func testTheLogonIsNotWrittenToTheWireTrace() async throws {
+        let transport = InMemoryTransport(inbound: try framed([
+            SMBTestWire.negotiateResponse(messageId: 0),
+            SMBTestWire.sessionSetupChallengeResponse(messageId: 1, sessionId: 0x1122_3344_5566_7788),
+            smb2StatusResponse(status: SMB2Status.logonFailure, command: SMB2Commands.sessionSetup, messageId: 2, treeId: 0)
+        ]))
+        let capture = SMBTraceLogCapture()
+        let session = SMBSession(
+            host: "test",
+            port: 445,
+            credential: SMBCredential(username: "user", password: "pass"),
+            transport: transport,
+            debugLogger: SMBSessionDebugLogger(
+                configuration: SMBSessionDebugConfiguration(enabled: true, traceWire: true, traceWireFull: true),
+                sink: { capture.append($0) }
+            )
+        )
+
+        do {
+            try await session.connect()
+            XCTFail("expected the logon to be refused")
+        } catch SMBError.logonFailure {
+        }
+        await session.closeTransport(cause: "logon_wire_trace_test")
+
+        let requests = try unframed(transport.outbound)
+        XCTAssertEqual(requests.count, 3)
+        let negotiate = try XCTUnwrap(requests.first)
+        let logon = try XCTUnwrap(testNTLMAuthenticateMessage(sessionSetupRequest: try XCTUnwrap(requests.last)))
+        let trace = capture.messages.joined(separator: "\n")
+        XCTAssertTrue(trace.contains(SMBDebug.hex(negotiate)), "the trace must be on")
+        XCTAssertFalse(trace.contains(SMBDebug.hex(logon)))
+    }
+
     func testEncryptedSessionWireTraceRedactsWriteAndDecryptedReadPayloads() async throws {
         let sentinel = Array("SMBEE_TRACE_SECRET_SENTINEL_19".utf8)
         let sentinelHex = SMBDebug.hex(sentinel)

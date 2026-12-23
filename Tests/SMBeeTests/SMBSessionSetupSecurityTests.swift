@@ -69,6 +69,32 @@ final class SMBSessionSetupSecurityTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(Array(requests[3][0..<4]), SMB3TransformHeader.protocolId)
     }
 
+    func testTheLogonNamesTheHostOfTheConnection() async throws {
+        let requests = try await connectOutboundRequests(capabilities: 0, sessionFlags: 0)
+        XCTAssertGreaterThanOrEqual(requests.count, 3)
+        XCTAssertNotNil(requests[2].firstRange(of: NTLM.utf16le("cifs/server")))
+    }
+
+    // MS-SMB2 "Handling a Validate Negotiate Info Request": the server ends the connection when one of these differs from the
+    // NEGOTIATE it received.
+    func testValidateNegotiateRepeatsTheOfferOfTheNegotiate() async throws {
+        let requests = try await connectOutboundRequests(
+            capabilities: 0, sessionFlags: 0, securityPolicy: SMBSecurityPolicy(minimumDialect: .smb302)
+        )
+        XCTAssertEqual(requests.count, 5)
+        let negotiate = try XCTUnwrap(requests.first)
+        let validation = try XCTUnwrap(requests.last)
+        let capabilitiesAndClientGuid = negotiate[72..<92]
+        let securityMode = negotiate[68..<70]
+        let dialectCount = negotiate[66..<68]
+        let dialects = negotiate[100..<(100 + 2 * Int(readUInt16LE(negotiate, at: 66)))]
+
+        XCTAssertEqual(
+            Array(validation.dropFirst(SMB2Ioctl.requestBufferOffset)),
+            Array(capabilitiesAndClientGuid + securityMode + dialectCount + dialects)
+        )
+    }
+
     func testSessionSetupEncryptDataWithoutEncryptionCapabilityFailsClosed() async throws {
         try await assertSessionSetupEncryptDataFailsClosed(credential: SMBCredential(username: "user", password: "pass"))
     }
@@ -121,6 +147,18 @@ final class SMBSessionSetupSecurityTests: SMBeeTestCase, SMBeeTestHelpers {
                 length: 16
             )
         )
+    }
+
+    // Published in Microsoft's Open Specifications blog: "SMB 2 and SMB 3 security in Windows 10: the anatomy of signing and
+    // cryptographic keys" (signing) and "Encryption in SMB 3.0: A protocol perspective" (encryption). Python's hmac / hashlib
+    // gives the same values.
+    func testSMB30KeysMatchThePublishedExamples() {
+        let signedSession = hexBytes("7cd451825d0450d235424e44ba6e78cc")
+        XCTAssertEqual(hex(SMBCrypto.smb3SigningKey(sessionKey: signedSession)), "0b7e9c5cac36c0f6ea9ab275298cedce")
+
+        let encryptedSession = hexBytes("b4546771b515f766a86735532dd6c4f0")
+        XCTAssertEqual(hex(SMBCrypto.smb302EncryptionKey(sessionKey: encryptedSession)), "261b72350558f2e9dcf613070383edbf")
+        XCTAssertEqual(hex(SMBCrypto.smb302DecryptionKey(sessionKey: encryptedSession)), "8fe2b57ec34d2db5b1a9727f526bbdb5")
     }
 
     func testAnonymousCredentialHasEmptyIdentityAndNoSecretMaterial() {
@@ -413,7 +451,11 @@ final class SMBSessionSetupSecurityTests: SMBeeTestCase, SMBeeTestHelpers {
     /// Connects over a synthetic 3.0.2 exchange and returns every request the client framed.
     /// The script supplies the required signed VALIDATE_NEGOTIATE_INFO response so connect can
     /// finish before this wire-shape assertion closes the transport directly.
-    private func connectOutboundRequests(capabilities: UInt32, sessionFlags: UInt16) async throws -> [[UInt8]] {
+    private func connectOutboundRequests(
+        capabilities: UInt32,
+        sessionFlags: UInt16,
+        securityPolicy: SMBSecurityPolicy = SMBSecurityPolicy()
+    ) async throws -> [[UInt8]] {
         let inbound = try framed([
             SMBTestWire.negotiateResponse(messageId: 0, capabilities: capabilities),
             SMBTestWire.sessionSetupChallengeResponse(messageId: 1, sessionId: 0x1122_3344_5566_7788),
@@ -430,6 +472,7 @@ final class SMBSessionSetupSecurityTests: SMBeeTestCase, SMBeeTestHelpers {
         let session = try await SMBClient.connect(
             host: "server", share: "share",
             credential: credential,
+            securityPolicy: securityPolicy,
             makeTransport: { transport }
         )
         let wireSession = await session.wireSessionForTesting()

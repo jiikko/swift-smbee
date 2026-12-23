@@ -16,6 +16,12 @@ final class SMBSessionHandshakeTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(try exchange.authenticate.receive(finalResponse).sessionId, 7)
     }
 
+    func testNoRequestIsMarkedAsSigned() throws {
+        let requests = try runExchange(credential: user).requests
+
+        XCTAssertEqual(try requests.map { try SMB2Header.decode($0).flags & SMB2Flags.signed }, [0, 0, 0])
+    }
+
     // MS-SMB2 §3.2.5.3.1. `messages` is every message up to the final request, which is all a server hashes.
     func testSMB311SigningKeyCoversTheExchangeUpToTheFinalRequest() throws {
         var exchange = try runExchange(credential: user)
@@ -42,6 +48,43 @@ final class SMBSessionHandshakeTests: SMBeeTestCase, SMBeeTestHelpers {
             XCTAssertEqual(
                 error as? SMBError, .logonFailure(status: SMB2Status.logonFailure, operation: "SESSION_SETUP")
             )
+        }
+    }
+
+    func testACancelledFinalResponseIsACancellation() throws {
+        let exchange = try runExchange(credential: user)
+        let cancelled = try smb2StatusResponse(
+            status: SMB2Status.cancelled, command: SMB2Commands.sessionSetup, messageId: 12, treeId: 0
+        )
+
+        XCTAssertThrowsError(try exchange.authenticate.receive(cancelled)) { error in
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+    }
+
+    func testASuccessWithoutAValidBodyIsRefused() throws {
+        let exchange = try runExchange(credential: user)
+        let success = try SMBTestWire.sessionSetupSuccessResponse(messageId: 12, sessionId: sessionId)
+        var otherStructureSize = success
+        writeUInt16LE(8, to: &otherStructureSize, at: SMB2Header.encodedSize)
+
+        for (label, response) in [
+            ("no body", Array(success.prefix(SMB2Header.encodedSize))), ("StructureSize 8", otherStructureSize)
+        ] {
+            XCTAssertThrowsError(try exchange.authenticate.receive(response), label) { error in
+                XCTAssertTrue(error is SMBCodecError, "\(label): \(error)")
+            }
+        }
+    }
+
+    func testAnUnsignedFinalResponseIsAcceptedOnSMB30x() throws {
+        let finalResponse = try SMBTestWire.sessionSetupSuccessResponse(messageId: 12, sessionId: sessionId)
+        for dialect in [SMBNegotiateConstants.dialect300, SMBNegotiateConstants.dialect302] {
+            var exchange = try runExchange(credential: user, dialect: dialect)
+
+            let negotiated = try exchange.authenticate.receive(finalResponse).establish(security: &exchange.security)
+
+            XCTAssertEqual(negotiated.answer.dialect, dialect)
         }
     }
 
@@ -113,6 +156,21 @@ final class SMBSessionHandshakeTests: SMBeeTestCase, SMBeeTestHelpers {
             policy: SMBSecurityPolicy(minimumDialect: .smb311)
         )) { error in
             XCTAssertEqual(error as? SMBError, .protocolError(SMBNegotiateCodec.authenticatedUnsupportedMessage))
+        }
+    }
+
+    func testARaisedMinimumDoesNotHideAnotherFailureOfTheNegotiate() throws {
+        let policy = SMBSecurityPolicy(minimumDialect: .smb311)
+        let negotiate = try SMBSessionHandshake(host: "server", credential: user, policy: policy).negotiate(messageId: 10)
+        let refusal = try smb2StatusResponse(
+            status: SMB2Status.invalidParameter, command: SMB2Commands.negotiate, messageId: 10, treeId: 0
+        )
+        var security = SMBSessionSecurityContext()
+
+        XCTAssertThrowsError(try negotiate.receive(refusal, nextMessageId: 11, security: &security)) { error in
+            XCTAssertEqual(
+                error as? SMBError, .unsupported(status: SMB2Status.invalidParameter, operation: "NEGOTIATE")
+            )
         }
     }
 

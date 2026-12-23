@@ -883,7 +883,10 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
             )
         }
 
-        let closing = Task { await session.closeTransportAndWait(cause: "test_connect_close_publication_race") }
+        let closing = Task {
+            await session.closeTransportAndWait(cause: "test_connect_close_publication_race")
+            return transport.closeCount
+        }
         let closeClock = ManualSMBSleeper()
         try await smbIssue102AwaitWithTimeout("session closed transport before candidate publication") {
             try await transport.closeObserved.waitForCount(
@@ -899,10 +902,11 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         } catch SMBTransportError.connectionClosed {
             // Expected: the stale connect completion is rejected and closes its candidate.
         }
-        try await smbIssue102AwaitWithTimeout("close joins connect and late candidate cleanup") {
+        let closeCountWhenCloseReturned = try await smbIssue102AwaitWithTimeout("close joins connect and late candidate cleanup") {
             await closing.value
         }
 
+        XCTAssertEqual(closeCountWhenCloseReturned, 2, "close returned before the connect had closed its late candidate")
         XCTAssertTrue(transport.publishedAfterClose)
         XCTAssertFalse(transport.resourceIsOpen)
         XCTAssertEqual(transport.closeCount, 2, "the late candidate is re-closed after connect unwinds")

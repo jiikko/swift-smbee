@@ -254,6 +254,33 @@ final class SMBNegotiateValidationTests: SMBeeTestCase, SMBeeTestHelpers {
         }
     }
 
+    func testASessionWhoseConnectWasRefusedSendsNoTreeConnect() async throws {
+        let transport = InMemoryTransport(inbound: try frame([
+            negotiateResponse(dialect: SMBNegotiateConstants.dialect302, securityMode: SMBNegotiateConstants.signingEnabled),
+            SMBTestWire.sessionSetupChallengeResponse(messageId: 1, sessionId: sessionId),
+            sessionSetupSuccessResponse(messageId: 2, sessionId: sessionId, flags: SMB2SessionSetup.sessionFlagIsGuest),
+            treeConnectResponse(messageId: 3, sessionId: sessionId)
+        ]))
+        let session = SMBSession(
+            host: "server", port: 445, credential: SMBCredential(username: "user", password: "pass"), transport: transport
+        )
+        do {
+            try await session.connect()
+            XCTFail("expected the guest mapping to fail")
+        } catch SMBError.protocolError {
+        }
+
+        do {
+            _ = try await session.treeConnect(share: "share")
+            XCTFail("a tree was connected on a refused session")
+        } catch SMBTransportError.connectionClosed {
+        }
+
+        XCTAssertEqual(try SMBTestWire.commands(transport.outbound), [
+            SMB2Commands.negotiate, SMB2Commands.sessionSetup, SMB2Commands.sessionSetup
+        ])
+    }
+
     // Issue 116: servers that predate SMB2_SIGNING_CAPABILITIES (Windows 10 / Server 2019, Samba < 4.15)
     // omit the signing context, and a server may pick the AES-128-CCM we offer. Both must connect.
     func testSMB311CryptoSelectionAcceptsEveryOfferedAlgorithmAndDefaultsSigningToCMAC() throws {

@@ -665,7 +665,7 @@ actor SMBSession {
         sessionId = authenticated.sessionId
         // Swift cannot guarantee zeroization of copied String/Array backing storage. Releasing the
         // session's owning reference as soon as authentication is over still bounds the plaintext credential
-        // lifetime, on every outcome, instead of retaining it for the session's life.
+        // lifetime, also when `establish` refuses the result, instead of retaining it for the session's life.
         authenticationCredential = nil
         negotiated = try authenticated.establish(security: &security)
         postAuthActive = true
@@ -771,6 +771,9 @@ actor SMBSession {
     /// that keeps the session alive (`withTree`) retires the tree before it throws (issue 297). The callers of
     /// `treeConnect(share:)` close the transport on the refusal, which ends the server's tree with it.
     func connectTree(share: String) async throws -> SMBConnectedTree {
+        // After a `connect()` that threw, VALIDATE_NEGOTIATE_INFO would be left out, and a session the server mapped to guest
+        // has no key to sign with. The callers close such a session instead of coming here.
+        guard negotiated != nil || !connectAttempted else { throw SMBTransportError.connectionClosed }
         let packet = try SMB2TreeConnect.encodeRequest(
             messageId: nextMessageId(),
             sessionId: sessionId,

@@ -3887,7 +3887,7 @@ actor SMBSession {
             activeRecord.wireDrainTimer = nil
         }
         if let final = activeRecord.heldFinal {
-            finishAcceptedFinal(final, of: pending, messageId: messageId)
+            finishAcceptedFinal(final, messageId: messageId)
             if !hasReaderEligibleResponseOutstanding {
                 makeReaderDormantIfIdle(generation: pending.record.identity.generation)
             }
@@ -5602,31 +5602,19 @@ actor SMBSession {
         }
     }
 
-    private func commitResponseEffects(
-        _ effects: SMBValidatedResponseBatch,
-        generation: UInt64,
-        deferReadPayloadDecode: Bool = false
-    ) throws {
+    private func commitResponseEffects(_ effects: SMBValidatedResponseBatch, generation: UInt64) throws {
         switch effects {
         case .single(let effect):
             guard isGenerationActive(generation) else { return }
             // Validation and commit run in one actor turn with no suspension between them.
             // The slice validator already checked the pending identity and send phase.
-            applyResponseEffect(effect, deferReadPayloadDecode: deferReadPayloadDecode)
+            applyResponseEffect(effect)
         case .compound(let compoundEffects):
-            try commitResponseEffects(
-                compoundEffects,
-                generation: generation,
-                deferReadPayloadDecode: deferReadPayloadDecode
-            )
+            try commitResponseEffects(compoundEffects, generation: generation)
         }
     }
 
-    private func commitResponseEffects(
-        _ effects: [SMBValidatedResponseEffect],
-        generation: UInt64,
-        deferReadPayloadDecode: Bool = false
-    ) throws {
+    private func commitResponseEffects(_ effects: [SMBValidatedResponseEffect], generation: UInt64) throws {
         guard isGenerationActive(generation) else { return }
         // Preflight every identity before any record or continuation changes. Actor isolation
         // and the non-suspending commit make rebinding impossible between validation and here.
@@ -5635,7 +5623,7 @@ actor SMBSession {
         }
 
         for effect in effects {
-            applyResponseEffect(effect, deferReadPayloadDecode: deferReadPayloadDecode)
+            applyResponseEffect(effect)
         }
     }
 
@@ -5652,10 +5640,7 @@ actor SMBSession {
         }
     }
 
-    private func applyResponseEffect(
-        _ effect: SMBValidatedResponseEffect,
-        deferReadPayloadDecode: Bool
-    ) {
+    private func applyResponseEffect(_ effect: SMBValidatedResponseEffect) {
         receivedPacketDispatchCountForTestingStorage += 1
         resumeSatisfiedTestingCountWaiters()
         guard let identity = effect.requestIdentity else {
@@ -5737,11 +5722,7 @@ actor SMBSession {
             guard let pending = pendingResponses[effect.messageId],
                   pending.record.identity == identity else { return }
             if pending.record.isFullySent {
-                finishAcceptedFinal(
-                    SMBHeldFinalResponse(frame: frame, status: status),
-                    messageId: effect.messageId,
-                    deferReadPayloadDecode: deferReadPayloadDecode
-                )
+                finishAcceptedFinal(SMBHeldFinalResponse(frame: frame, status: status), messageId: effect.messageId)
                 return
             }
             recordAcceptedFinal(of: pending, pendingCount: pendingCount, frame: frame, status: status, at: acceptedAt)
@@ -5955,19 +5936,7 @@ actor SMBSession {
         }
     }
 
-    /// A READ of a live read transfer leaves its payload for the transfer's driver to decode.
-    private func finishAcceptedFinal(_ final: SMBHeldFinalResponse, of pending: SMBPendingResponse, messageId: UInt64) {
-        let deferReadPayloadDecode: Bool
-        if case .transfer(let ticket) = pending.completionTarget,
-           readTransfers[ticket.transferIdentifier] != nil {
-            deferReadPayloadDecode = true
-        } else {
-            deferReadPayloadDecode = false
-        }
-        finishAcceptedFinal(final, messageId: messageId, deferReadPayloadDecode: deferReadPayloadDecode)
-    }
-
-    private func finishAcceptedFinal(_ final: SMBHeldFinalResponse, messageId: UInt64, deferReadPayloadDecode: Bool) {
+    private func finishAcceptedFinal(_ final: SMBHeldFinalResponse, messageId: UInt64) {
         let status = final.status
         if let pending = pendingResponses[messageId], pending.record.usesSenderLoop {
             guard let activeRecord = activePostAuthRequestRecords[pending.record.identity] else { return }
@@ -6032,7 +6001,6 @@ actor SMBSession {
                         ticket,
                         frame: final.frame,
                         status: status,
-                        deferPayloadDecode: deferReadPayloadDecode,
                         prevalidatedPayloadLength: final.readPayloadLength
                     )
                 }
@@ -6046,7 +6014,7 @@ actor SMBSession {
     /// the old steps after `processRawFrame` changes.
     private func commitReceivedFrame(_ frame: SMBReceivedFrame) async throws {
         let effects = try validateResponseFrame(frame)
-        try commitResponseEffects(effects, generation: frame.generation, deferReadPayloadDecode: true)
+        try commitResponseEffects(effects, generation: frame.generation)
         // Correlation state, final acceptance time, and caller release are committed before
         // this one credit-window hop. A delayed credit acknowledgement cannot move the final
         // acceptance time or release an unvalidated slice.
@@ -6153,7 +6121,7 @@ actor SMBSession {
                 )
                 return nil
             }
-            finishAcceptedFinal(final, of: pending, messageId: messageId)
+            finishAcceptedFinal(final, messageId: messageId)
             return nil
         }
         if pending.record.cleanupKey != nil || pending.record.cleanupTreeIdentity != nil {
@@ -8759,11 +8727,11 @@ extension SMBSession {
         return .finished(error)
     }
 
+    /// Leaves the payload for the transfer's driver to decode.
     private func completeReadTransferRequest(
         _ ticket: SMBTransferTicket,
         frame: SMBReceivedFrame,
         status: UInt32,
-        deferPayloadDecode: Bool,
         prevalidatedPayloadLength: UInt32?
     ) {
         guard let state = readTransfers[ticket.transferIdentifier],
@@ -8779,30 +8747,19 @@ extension SMBSession {
             result = .failure(error: SMBErrorMapper.failure(status: status, operation: "READ"), isSessionFatal: false)
         } else {
             do {
-                if deferPayloadDecode {
-                    let payloadLength: Int
-                    if let prevalidatedPayloadLength {
-                        payloadLength = Int(prevalidatedPayloadLength)
-                    } else {
-                        payloadLength = try SMB2Read.responsePayloadLength(frame.bytes)
-                    }
-                    guard payloadLength <= Int(ticket.requestedLength) else {
-                        throw SMBCodecError.invalidValue("SMB read returned more data than requested")
-                    }
-                    result = .pendingReadDecode
-                    deferredDecodeFrame = frame
-                    if payloadLength < Int(ticket.requestedLength) {
-                        boundaryLength = UInt32(payloadLength)
-                    }
+                let payloadLength: Int
+                if let prevalidatedPayloadLength {
+                    payloadLength = Int(prevalidatedPayloadLength)
                 } else {
-                    let payload = try SMB2Read.decodeResponse(frame.bytes)
-                    guard payload.count <= Int(ticket.requestedLength) else {
-                        throw SMBCodecError.invalidValue("SMB read returned more data than requested")
-                    }
-                    result = .success(payload: payload)
-                    if payload.count < Int(ticket.requestedLength) {
-                        boundaryLength = UInt32(payload.count)
-                    }
+                    payloadLength = try SMB2Read.responsePayloadLength(frame.bytes)
+                }
+                guard payloadLength <= Int(ticket.requestedLength) else {
+                    throw SMBCodecError.invalidValue("SMB read returned more data than requested")
+                }
+                result = .pendingReadDecode
+                deferredDecodeFrame = frame
+                if payloadLength < Int(ticket.requestedLength) {
+                    boundaryLength = UInt32(payloadLength)
                 }
             } catch {
                 result = .failure(error: error, isSessionFatal: false)
@@ -8825,20 +8782,7 @@ extension SMBSession {
                 at: sessionTime.now()
             )
             stopped = true
-        case .pendingReadDecode:
-            if let boundaryLength {
-                stopTransfer(
-                    transfer,
-                    for: .readBoundary(
-                        offset: ticket.offset,
-                        requestedLength: ticket.requestedLength,
-                        receivedLength: boundaryLength
-                    ),
-                    at: sessionTime.now()
-                )
-                stopped = true
-            }
-        case .success:
+        case .pendingReadDecode, .success:
             if let boundaryLength {
                 stopTransfer(
                     transfer,

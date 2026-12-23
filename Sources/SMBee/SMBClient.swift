@@ -1177,7 +1177,7 @@ actor SMBSession {
                 treeCleanupIntentPreparationWaiters[identity, default: []].append(continuation)
             }
         }
-        guard retirementLedger.treeLifecycle[identity] == nil else { return nil }
+        guard !retirementLedger.hasBegunCleanup(of: identity) else { return nil }
 
         guard let owner = makeRequestIdentity(generation: identity.generation) else { return nil }
         let deadlines = SMBCleanupDeadlines(
@@ -3335,7 +3335,7 @@ actor SMBSession {
             } else if isTreeUnavailable(error) || refusedByCreditCancellation(identity),
                       let tree = activeRecordForError?.treeIdentity,
                       activeRecordForError?.cleanupTreeIdentity == nil,
-                      case .some = retirementLedger.treeLifecycle[tree] {
+                      retirementLedger.hasBegunCleanup(of: tree) {
                 // A refusal of a quarantined tree: treeUnavailable from the admission check, the credit waits or the queued
                 // requests failed at quarantine, or the CancellationError the credit window throws when the quarantine has
                 // cancelled the request's credit token (a grant claimed but not yet accepted). This names the request's own
@@ -4469,7 +4469,7 @@ actor SMBSession {
         owner: SMBFacadeOwner,
         tree: SMBTreeIdentity?
     ) async -> SMBOperationLease? {
-        if let tree, case .some = retirementLedger.treeLifecycle[tree] { return nil }
+        if let tree, retirementLedger.hasBegunCleanup(of: tree) { return nil }
         let sessionIdentity = SMBSessionIncarnationIdentity(
             sessionInstance: sessionInstanceIdentity,
             generation: Self.initialWireGeneration
@@ -4862,14 +4862,12 @@ actor SMBSession {
         if let cleanupTreeIdentity {
             guard cleanupTreeIdentity.treeId == treeId,
                   currentIdentity == cleanupTreeIdentity,
-                  let state = retirementLedger.treeLifecycle[cleanupTreeIdentity],
-                  state.owner == owner,
-                  state.state == .quarantined else {
+                  retirementLedger.admitsTreeDisconnect(of: cleanupTreeIdentity, owner: owner) else {
                 throw SMBError.treeUnavailable(treeId: treeId, operation: operation)
             }
             return
         }
-        if case .some = retirementLedger.treeLifecycle[currentIdentity] {
+        if retirementLedger.hasBegunCleanup(of: currentIdentity) {
             throw refusal(of: currentIdentity)
         }
     }
@@ -7190,14 +7188,14 @@ actor SMBSession {
                     cancellationToken: cancellationToken
                 )
             } catch {
-                if cancellationToken.isCancelled || retirementLedger.treeLifecycle[treeIdentity] != nil {
+                if cancellationToken.isCancelled || retirementLedger.hasBegunCleanup(of: treeIdentity) {
                     await settleAbandonedCreditPreparation(for: requestIdentity)
                     throw SMBError.treeUnavailable(treeId: treeIdentity.treeId, operation: operation)
                 }
                 await settleAbandonedCreditPreparation(for: requestIdentity)
                 throw error
             }
-            if retirementLedger.treeLifecycle[treeIdentity] != nil {
+            if retirementLedger.hasBegunCleanup(of: treeIdentity) {
                 await refundCredit(charge: charge)
                 await settleAbandonedCreditPreparation(for: requestIdentity)
                 throw SMBError.treeUnavailable(treeId: treeIdentity.treeId, operation: operation)
@@ -7214,7 +7212,7 @@ actor SMBSession {
             await refundCredit(charge: charge)
             throw wireFailure ?? SMBTransportError.connectionClosed
         }
-        guard retirementLedger.treeLifecycle[treeIdentity] == nil else {
+        guard !retirementLedger.hasBegunCleanup(of: treeIdentity) else {
             await refundCredit(charge: charge)
             throw SMBError.treeUnavailable(treeId: treeIdentity.treeId, operation: operation)
         }
@@ -7334,7 +7332,7 @@ actor SMBSession {
                 )
             }
         } catch {
-            if cancellationToken?.isCancelled == true || retirementLedger.treeLifecycle[treeIdentity] != nil {
+            if cancellationToken?.isCancelled == true || retirementLedger.hasBegunCleanup(of: treeIdentity) {
                 if let hook = transferCreditRetirementHookForTesting {
                     await hook(requestIdentity)
                 }
@@ -7352,7 +7350,7 @@ actor SMBSession {
             await settleAbandonedCreditPreparation(for: requestIdentity)
             throw refusal.callerError
         }
-        if retirementLedger.treeLifecycle[treeIdentity] != nil {
+        if retirementLedger.hasBegunCleanup(of: treeIdentity) {
             if reservation.charge > 0 { await refundCredit(charge: reservation.charge) }
             await settleAbandonedCreditPreparation(for: requestIdentity)
             throw SMBError.treeUnavailable(treeId: treeId, operation: operation)

@@ -106,7 +106,7 @@ final class SMBResourceRetirementLedgerTests: SMBeeTestCase {
         XCTAssertEqual(ledger.treeIdentityByTreeId[7], tree)
 
         XCTAssertNil(ledger.transitionTreeLifecycle(tree, owner: owner, event: .forgetRetired))
-        XCTAssertNil(ledger.treeLifecycle[tree])
+        XCTAssertFalse(ledger.hasBegunCleanup(of: tree))
         XCTAssertNil(ledger.treeIdentityByTreeId[7])
     }
 
@@ -146,8 +146,31 @@ final class SMBResourceRetirementLedgerTests: SMBeeTestCase {
 
         XCTAssertEqual(ledger.treeCleanupLedger[tree]?.state, .retiredUnknown,
                        "the server may still hold the tree, so the cleanup keeps counting toward the limit that closes the connection")
-        XCTAssertEqual(ledger.treeLifecycle[tree]?.state, .retiredUnknown,
-                       "a tree still in quarantine would admit the TREE_DISCONNECT that was given up")
+        XCTAssertFalse(ledger.admitsTreeDisconnect(of: tree, owner: owner), "the TREE_DISCONNECT was given up")
+        XCTAssertEqual(ledger.transitionTreeLifecycle(tree, owner: owner, event: .forgetRetired), .retiredUnknown,
+                       "only a tree the server confirmed gone is forgotten")
+        XCTAssertTrue(ledger.hasBegunCleanup(of: tree))
+    }
+
+    func testOnlyTheRequestThatQuarantinedATreeMayDisconnectItAndOnlyUntilTheServerAnswers() {
+        var ledger = SMBResourceRetirementLedger()
+        let tree = ledger.registerTreeIdentity(treeId: 5, sessionInstance: sessionInstance, generation: 1)
+        let otherTree = ledger.registerTreeIdentity(treeId: 6, sessionInstance: sessionInstance, generation: 1)
+        let owner = requestIdentity(50)
+        XCTAssertFalse(ledger.hasBegunCleanup(of: tree))
+        XCTAssertFalse(ledger.admitsTreeDisconnect(of: tree, owner: owner), "the tree is still in use")
+
+        ledger.beginTreeCleanup(tree, owner: owner)
+
+        XCTAssertTrue(ledger.hasBegunCleanup(of: tree))
+        XCTAssertFalse(ledger.hasBegunCleanup(of: otherTree))
+        XCTAssertTrue(ledger.admitsTreeDisconnect(of: tree, owner: owner))
+        XCTAssertFalse(ledger.admitsTreeDisconnect(of: tree, owner: requestIdentity(51)))
+
+        ledger.resolveTreeCleanup(tree, owner: owner, messageId: 9, succeeded: true)
+
+        XCTAssertTrue(ledger.hasBegunCleanup(of: tree))
+        XCTAssertFalse(ledger.admitsTreeDisconnect(of: tree, owner: owner))
     }
 
     private func fileKey(ledger: inout SMBResourceRetirementLedger, treeId: UInt32) -> SMBFileIdLedgerKey {

@@ -41,7 +41,7 @@ enum SMBTreeLifecycleEvent: Sendable {
 struct SMBResourceRetirementLedger {
     private(set) var cleanupLedger: [SMBFileIdLedgerKey: SMBCleanupLedgerEntry] = [:]
     private(set) var treeCleanupLedger: [SMBTreeIdentity: SMBCleanupLedgerEntry] = [:]
-    private(set) var treeLifecycle: [SMBTreeIdentity: (owner: SMBRequestIdentity, state: SMBTreeLifecycleState)] = [:]
+    private var treeLifecycle: [SMBTreeIdentity: (owner: SMBRequestIdentity, state: SMBTreeLifecycleState)] = [:]
     private(set) var treeIdentityByTreeId: [UInt32: SMBTreeIdentity] = [:]
     private var nextTreeIncarnationSequence: UInt64 = 0
 
@@ -51,6 +51,19 @@ struct SMBResourceRetirementLedger {
     /// of a request on a FileId asks this (issue 293 A).
     func hasUnresolvedClose(_ fileKey: SMBFileIdLedgerKey) -> Bool {
         cleanupLedger[fileKey] != nil
+    }
+
+    /// Whether the cleanup of `tree` was begun. From then on the tree admits no request but its own TREE_DISCONNECT. A tree
+    /// whose TREE_DISCONNECT succeeded before its deadline is forgotten together with its TreeId; any other stays refused.
+    func hasBegunCleanup(of tree: SMBTreeIdentity) -> Bool {
+        treeLifecycle[tree] != nil
+    }
+
+    /// Whether `owner` may send the TREE_DISCONNECT of `tree`: it began the cleanup, and neither the server's answer nor the
+    /// deadline of an unsent request has ended it. A session that closes disconnects its own tree without a cleanup.
+    func admitsTreeDisconnect(of tree: SMBTreeIdentity, owner: SMBRequestIdentity) -> Bool {
+        guard let lifecycle = treeLifecycle[tree] else { return false }
+        return lifecycle.owner == owner && lifecycle.state == .quarantined
     }
 
     mutating func registerTreeIdentity(

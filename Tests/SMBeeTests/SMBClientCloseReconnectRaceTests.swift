@@ -712,6 +712,51 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "tree_local_refusal_reconnect_test_complete")
     }
 
+    func testAnOperationOnATreeInCleanupIsRefusedUnderTheNameTheCallerAskedFor() async throws {
+        let transport = SMBContinuationWatchTransport()
+        let session = SMBSession(host: "server", port: 445, credential: .anonymous, transport: transport, initialCredits: 8)
+        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
+        let treeId: UInt32 = 0x3344
+        let optionalIdentity = await session.ensureTreeIdentity(treeId: treeId)
+        let identity = try XCTUnwrap(optionalIdentity)
+        let tree = await SMBClientTreeSession.make(session: session, treeId: treeId, treeIdentity: identity)
+        let disconnect = Task { await session.bestEffortTreeDisconnectForTesting(treeId: treeId) }
+        try await smbIssue102AwaitWithTimeout("the TREE_DISCONNECT is sent") {
+            try await transport.waitForCommand(SMB2Commands.treeDisconnect)
+        }
+
+        do {
+            _ = try await smbIssue102AwaitWithTimeout("the stat is refused") { try await tree.stat(path: "late") }
+            XCTFail("a tree in cleanup must refuse the stat")
+        } catch SMBError.treeUnavailable(treeId: treeId, operation: "QUERY_INFO") {
+        }
+
+        try transport.completeTreeDisconnect()
+        let outcome = await disconnect.value
+        XCTAssertEqual(outcome, .success)
+        await session.closeTransportAndWait(cause: "operation_on_tree_in_cleanup_test_complete")
+    }
+
+    func testATreeWhoseDisconnectTheServerRefusedIsNotDisconnectedAgain() async throws {
+        let transport = SMBContinuationWatchTransport()
+        let session = SMBSession(host: "server", port: 445, credential: .anonymous, transport: transport, initialCredits: 8)
+        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
+        let treeId: UInt32 = 0x3344
+        _ = await session.ensureTreeIdentity(treeId: treeId)
+        let first = Task { await session.bestEffortTreeDisconnectForTesting(treeId: treeId) }
+        try await smbIssue102AwaitWithTimeout("the first TREE_DISCONNECT is sent") {
+            try await transport.waitForCommand(SMB2Commands.treeDisconnect)
+        }
+        try transport.completeTreeDisconnect(status: SMB2Status.accessDenied)
+        guard case .failed = await first.value else { return XCTFail("the server refused the TREE_DISCONNECT") }
+
+        let second = await session.bestEffortTreeDisconnectForTesting(treeId: treeId)
+
+        XCTAssertEqual(second, .notAttempted("TREE_DISCONNECT Tree is unavailable"))
+        XCTAssertEqual(transport.sentTreeDisconnectTreeIDs, [treeId])
+        await session.closeTransportAndWait(cause: "refused_tree_disconnect_test_complete")
+    }
+
     func testTreeQuarantineRejectsFileCloseWhileTreeBStillCompletesStat() async throws {
         let transport = SMBContinuationWatchTransport()
         let session = SMBSession(

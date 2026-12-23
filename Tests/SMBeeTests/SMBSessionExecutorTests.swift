@@ -256,6 +256,30 @@ final class SMBSessionExecutorTests: SMBeeTestCase {
         XCTAssertTrue(observation.taskExecutorMatches)
     }
 
+    func testRecursiveTransferActionsUseAnExecutorOfTheTransfer() async throws {
+        let session = SMBSession(
+            host: "server",
+            port: 445,
+            credential: .anonymous,
+            transport: InMemoryTransport()
+        )
+        let client = SMBClientSession(session: session, treeId: 1)
+        let localDirectory = try makeScratchDirectory()
+        for name in ["a.txt", "b.txt"] {
+            try Data().write(to: localDirectory.appendingPathComponent(name))
+        }
+        let recorder = TaskExecutorRecorder()
+
+        try await client.uploadDirectory(
+            path: "", localDirectory: localDirectory, dryRun: true, onAction: { _ in recorder.recordCurrent() }
+        )
+
+        XCTAssertEqual(recorder.executors.count, 2)
+        let executor = try XCTUnwrap(recorder.executors.first ?? nil, "the action ran on the caller's own task")
+        XCTAssertTrue(recorder.executors.allSatisfy { $0 == executor })
+        XCTAssertNotEqual(executor, session.sessionExecutor.asUnownedTaskExecutor())
+    }
+
     private func assertUsesExecutor(
         _ observation: SMBSessionExecutorObservation,
         file: StaticString = #filePath,
@@ -273,5 +297,17 @@ final class SMBSessionExecutorTests: SMBeeTestCase {
         ).encode()
         response.append(contentsOf: [4, 0, 0, 0])
         return response
+    }
+}
+
+private final class TaskExecutorRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [UnownedTaskExecutor?] = []
+
+    var executors: [UnownedTaskExecutor?] { lock.withLock { storage } }
+
+    func recordCurrent() {
+        let executor = withUnsafeCurrentTask { $0?.unownedTaskExecutor }
+        lock.withLock { storage.append(executor) }
     }
 }

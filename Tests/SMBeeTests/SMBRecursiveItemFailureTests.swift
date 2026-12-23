@@ -217,6 +217,7 @@ final class SMBRecursiveItemFailureTests: SMBeeTestCase, SMBeeTestHelpers {
     /// A file whose CREATE gets no answer runs out of `perFileTimeout`. On one session that is recorded and the copy goes on
     /// to the next file, where a request time limit would end the copy.
     func testCopyDirectoryRecordsAFileThatRanOutOfThePerFileTimeoutAndGoesOn() async throws {
+        let slowCreate = SMBWireRequestIdentity(messageId: 9, command: SMB2Commands.create)
         let transport = SMBValidateNegotiateScriptTransport(
             inbound: try framed(authenticatedTreeResponses() + [
                 smb2CreateResponse(fileId: hexBytes("00000000000000000000000000000011"), messageId: 4, treeId: 0x3344),
@@ -233,11 +234,11 @@ final class SMBRecursiveItemFailureTests: SMBeeTestCase, SMBeeTestHelpers {
                 smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 12, treeId: 0x3344),
                 smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 13, treeId: 0)
             ]),
-            unansweredRequests: [SMBWireRequestIdentity(messageId: 9, command: SMB2Commands.create)],
+            unansweredRequests: [slowCreate],
             answersCancelOfUnansweredRequests: true
         )
         defer { transport.close() }
-        let timers = SMBPerFileTimerScript(transport: transport)
+        let timers = SMBPerFileTimerScript(transport: transport, firesAfter: slowCreate)
         do {
             try await SMBOperationDeadline.$sleeperForTesting.withValue(timers.sleep) {
                 try await smbIssue102AwaitWithTimeout("the copy ends") {
@@ -301,8 +302,9 @@ final class SMBRecursiveItemFailureTests: SMBeeTestCase, SMBeeTestHelpers {
 }
 
 /// The per-file timer of the first file fires once that file's CREATE is on the wire; any later timer never fires.
-private final class SMBPerFileTimerScript: @unchecked Sendable {
+final class SMBPerFileTimerScript: @unchecked Sendable {
     private let transport: SMBValidateNegotiateScriptTransport
+    private let firstCreate: SMBWireRequestIdentity
     private let lock = NSLock()
     private var calls = 0
 
@@ -310,8 +312,9 @@ private final class SMBPerFileTimerScript: @unchecked Sendable {
         lock.withLock { calls }
     }
 
-    init(transport: SMBValidateNegotiateScriptTransport) {
+    init(transport: SMBValidateNegotiateScriptTransport, firesAfter firstCreate: SMBWireRequestIdentity) {
         self.transport = transport
+        self.firstCreate = firstCreate
     }
 
     @Sendable func sleep(_ duration: Duration) async throws {
@@ -321,8 +324,8 @@ private final class SMBPerFileTimerScript: @unchecked Sendable {
             return
         }
         for _ in 0..<1_000 {
-            let creates = try SMBTestWire.unframed(transport.outbound).filter { try SMB2Header.decode($0).command == SMB2Commands.create }
-            if creates.count >= 3 { return }
+            let sent = try SMBTestWire.unframed(transport.outbound).map { try SMB2Header.decode($0) }
+            if sent.contains(where: { $0.messageId == firstCreate.messageId && $0.command == firstCreate.command }) { return }
             try await Task.sleep(for: .milliseconds(5))
         }
         throw SMBTransportError.connectionClosed

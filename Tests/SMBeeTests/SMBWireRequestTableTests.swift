@@ -185,6 +185,173 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
         XCTAssertEqual(sent.send, .fullySent)
     }
 
+    /// A request that got its answer from a server, or one that never left the queue.
+    private func makeSettledRequest(sent: Bool) -> SMBWireRequest {
+        let request = makeRequest(1)
+        if sent {
+            request.commit(messageId: 40, charge: 1)
+            request.finishSend()
+            request.originalSendOwnerRecoveredAt = .now
+            request.acceptFinal(at: .now, hasGrant: false)
+            request.caller = .success
+        } else {
+            request.endUnsent(caller: .localRefusal)
+            request.credit = .refunded
+        }
+        return request
+    }
+
+    func testWhatIsLeftOfARequestKeepsItsRecordAndItsTree() {
+        let leftovers: [(String, (SMBWireRequest) -> Void)] = [
+            ("a credit refund", { $0.creditRefundPending = true }),
+            ("credits of the response", { $0.outstandingCreditGrantAcknowledgements = 1 }),
+            ("a place in the queue", { $0.queuedRequestOwned = true }),
+            ("a CANCEL in the queue", { $0.unselectedControlOwned = true }),
+            ("a CANCEL being sent", { $0.selectedCancelOwned = true })
+        ]
+        for sent in [true, false] {
+            XCTAssertTrue(makeSettledRequest(sent: sent).isReclaimable)
+            XCTAssertTrue(makeSettledRequest(sent: sent).isWireWorkComplete)
+            for (name, leave) in leftovers {
+                let request = makeSettledRequest(sent: sent)
+                leave(request)
+                XCTAssertFalse(request.isReclaimable, name)
+                XCTAssertFalse(request.isWireWorkComplete, name)
+            }
+        }
+
+        let failedSend = makeRequest(1)
+        failedSend.commit(messageId: 40, charge: 1)
+        let neverSent = makeSettledRequest(sent: false)
+        for request in [failedSend, neverSent] {
+            request.settleAfterTerminalJoin(nil)
+            XCTAssertTrue(request.isReclaimable)
+            XCTAssertFalse(request.isWireWorkComplete, "the join ends the barrier itself")
+        }
+
+        let waiting = makeSettledRequest(sent: true)
+        waiting.caller = .pending
+        XCTAssertFalse(waiting.isReclaimable, "the caller has no answer yet")
+        XCTAssertTrue(waiting.isWireWorkComplete, "the tree does not wait for a caller to be answered")
+
+        let draining = makeSettledRequest(sent: true)
+        draining.wireDrainTimer = SMBDeadlineTimer(identity: UUID(), deadline: .now, task: Task {})
+        XCTAssertFalse(draining.isReclaimable || draining.isWireWorkComplete)
+
+        let sending = makeRequest(1)
+        sending.commit(messageId: 40, charge: 1)
+        sending.originalSendOwnerRecoveredAt = .now
+        sending.acceptFinal(at: .now, hasGrant: false)
+        sending.caller = .cancelled
+        sending.send = .fullySent
+        XCTAssertTrue(sending.originalSendOwned)
+        XCTAssertFalse(sending.isReclaimable || sending.isWireWorkComplete || sending.canFinishFinalResponse)
+
+        let returning = makeSettledRequest(sent: true)
+        returning.originalSendOwnerRecoveredAt = nil
+        XCTAssertFalse(returning.isWireWorkComplete, "the sender loop still has the request")
+
+        for wire in [SMBRequestWireState.waiting, .statusPending(asyncId: 7), .sessionTerminal] {
+            let unfinished = makeSettledRequest(sent: true)
+            unfinished.wire = wire
+            XCTAssertFalse(unfinished.isWireWorkComplete, "\(wire)")
+        }
+
+        let refused = makeSettledRequest(sent: false)
+        refused.caller = .pending
+        XCTAssertFalse(refused.isReclaimable || refused.isWireWorkComplete, "the caller of an unsent request has no answer yet")
+    }
+
+    func testAFinalResponseIsFinishedAfterItHasComeAndTheSendHasEnded() {
+        let request = makeRequest(1)
+        request.commit(messageId: 40, charge: 1)
+        request.finishSend()
+        XCTAssertFalse(request.canFinishFinalResponse)
+        request.acceptFinal(at: .now, hasGrant: false)
+        XCTAssertTrue(request.canFinishFinalResponse)
+
+        let sentBeforeAuthentication = makeRequest(2)
+        sentBeforeAuthentication.send = .committed(messageId: 41, charge: 1)
+        sentBeforeAuthentication.acceptFinal(at: .now, hasGrant: false)
+        XCTAssertFalse(sentBeforeAuthentication.ownsSendWork)
+        XCTAssertFalse(sentBeforeAuthentication.canFinishFinalResponse)
+    }
+
+    func testOnlyTheseEndsOfARequestLetItsSessionForgetIt() {
+        let wires: [SMBRequestWireState] = [.notApplicable, .waiting, .statusPending(asyncId: 7), .finalAccepted, .sessionTerminal]
+        let credits: [SMBRequestCreditState] = [
+            .notApplicable, .waiting, .reserved(maximumCharge: 1), .prepared(maximumCharge: 1, actualCharge: 1),
+            .committed(actualCharge: 1), .refunded, .discardedOnTerminal
+        ]
+        let returned: [SMBRequestCreditState] = [.notApplicable, .refunded, .discardedOnTerminal]
+        let ends: [(send: SMBRequestSendState, hasMessageId: Bool, wires: [SMBRequestWireState], credits: [SMBRequestCreditState])] = [
+            (.neverSubmitted, false, [.notApplicable, .sessionTerminal], returned),
+            (.neverSubmitted, true, [], []),
+            (.fullySent, true, [.finalAccepted, .sessionTerminal], [.committed(actualCharge: 1), .refunded, .discardedOnTerminal]),
+            (.fullySent, false, [], []),
+            (.failed, true, [.sessionTerminal], returned),
+            (.notStarted, false, [], []),
+            (.committed(messageId: 40, charge: 1), true, [], [])
+        ]
+        for end in ends {
+            for wire in wires {
+                for credit in credits {
+                    let request = makeRequest(1)
+                    if end.hasMessageId {
+                        request.commit(messageId: 40, charge: 1)
+                        request.finishSend()
+                    }
+                    request.caller = .cancelled
+                    request.send = end.send
+                    request.wire = wire
+                    request.credit = credit
+                    XCTAssertEqual(
+                        request.isReclaimable,
+                        end.wires.contains(wire) && end.credits.contains(credit),
+                        "\(end.send) with MessageId \(end.hasMessageId), \(wire), \(credit)"
+                    )
+                }
+            }
+        }
+    }
+
+    func testTheRequestOfATransferStaysUntilTheTransferHasLetItGo() {
+        let window = SMBTransferWindow(transferIdentifier: 9, direction: .read)
+        let request = makeSettledRequest(sent: true)
+        let handle = SMBTransferRequestHandle(key: SMBTransferRequestKey(
+            requestIdentity: request.identity, transferIdentifier: 9, epoch: 0, slotIndex: 0, slotSequence: 1
+        ))
+        let owner = SMBTransferRequestOwner(handle: handle, window: window, supplierOwned: false)
+        request.transferOwner = owner
+        XCTAssertFalse(request.isReclaimable, "its slot is not released and its data is not delivered")
+        owner.slotReleased = true
+        XCTAssertFalse(request.isReclaimable)
+        owner.deliveryState = .delivered
+        XCTAssertTrue(request.isReclaimable)
+
+        request.outstandingCreditGrantAcknowledgements = 1
+        XCTAssertFalse(request.isReclaimable)
+        request.outstandingCreditGrantAcknowledgements = 0
+
+        let completion = SMBRetirementReceiptCompletion()
+        owner.retirementReceipt = SMBRetirementReceipt(identity: request.identity, completion: completion)
+        XCTAssertFalse(request.isReclaimable || request.isWireWorkComplete)
+        completion.complete()
+        XCTAssertTrue(request.isReclaimable && request.isWireWorkComplete)
+    }
+
+    func testARequestIsFoundByItsMessageIdUntilItsResponseIsFinished() {
+        var table = SMBWireRequestTable()
+        let request = makeRequest(1)
+        table.insert(request)
+        XCTAssertFalse(table.isAwaitingResponse(request))
+        table.awaitResponse(to: request, messageId: 40)
+        XCTAssertTrue(table.isAwaitingResponse(request))
+        XCTAssertTrue(table.stopAwaitingResponse(messageId: 40) === request)
+        XCTAssertFalse(table.isAwaitingResponse(request))
+        XCTAssertEqual(request.messageId, 40)
+    }
+
     func testAStoppedTimerIsCancelledAndForgotten() {
         let request = makeRequest(1)
         let response = Task { _ = try? await Task.sleep(for: .seconds(3600)) }

@@ -3730,11 +3730,7 @@ actor SMBSession {
     ) {
         guard let record = wireRequests[awaitingResponse: messageId],
               record.usesSenderLoop,
-              record.hasFinalResponse,
-              record.isFullySent,
-              !record.unselectedControlOwned,
-              !record.originalSendOwned,
-              !record.selectedCancelOwned else {
+              record.canFinishFinalResponse else {
             return
         }
         if let timer = record.wireDrainTimer {
@@ -3911,26 +3907,7 @@ actor SMBSession {
         if case .terminalJoinCompleted = progress {
             workIsComplete = true
         } else if let record = wireRequests[requestIdentity] {
-            guard record.outstandingCreditGrantAcknowledgements == 0,
-                  !record.creditRefundPending,
-                  record.transferOwner?.retirementReceipt?.isComplete != false,
-                  !record.ownsSendWork,
-                  treeCreditPreparations[requestIdentity] == nil else {
-                return
-            }
-            switch record.send {
-            case .neverSubmitted:
-                workIsComplete = record.caller != .pending
-                    && record.messageId == nil
-                    && (record.credit == .refunded || record.credit == .notApplicable)
-            case .fullySent:
-                workIsComplete = record.wire == .finalAccepted
-                    && record.originalSendOwnerRecoveredAt != nil
-                    && (record.cleanupDeadlines == nil || record.fullSendCompletedAt != nil)
-                    && record.wireDrainTimer == nil
-            case .notStarted, .committed, .failed:
-                workIsComplete = false
-            }
+            workIsComplete = record.isWireWorkComplete && treeCreditPreparations[requestIdentity] == nil
         } else if case .precommitRetirementSettled = progress {
             workIsComplete = treeCreditPreparations[requestIdentity] == nil
         } else {
@@ -4031,71 +4008,10 @@ actor SMBSession {
     }
 
     private func reclaimActivePostAuthRequestRecordIfEligible(_ identity: SMBRequestIdentity) {
-        guard let record = wireRequests[identity] else { return }
-        guard
-              record.caller != .pending,
-              !record.creditRefundPending,
-              !record.ownsSendWork,
-              record.wireDrainTimer == nil,
-              treeCreditPreparations[identity] == nil else {
-            return
-        }
-
-        if let owner = record.transferOwner {
-            let deliveryUnresolved: Bool
-            switch owner.deliveryState {
-            case .pending, .active: deliveryUnresolved = true
-            case .delivered, .failed, .discarded, .notApplicable: deliveryUnresolved = false
-            }
-            guard SMBTransferRecordReclamation.isReady(
-                hasExternalOwner: owner.hasExternalOwner,
-                reservationPending: owner.reservationPending,
-                slotReleased: owner.slotReleased,
-                deliveryUnresolved: deliveryUnresolved,
-                retirementReceiptComplete: owner.retirementReceipt.map(\.isComplete) ?? true,
-                outstandingCreditGrantAcknowledgements: record.outstandingCreditGrantAcknowledgements
-            ) else {
-                return
-            }
-        } else if record.outstandingCreditGrantAcknowledgements > 0 {
-            return
-        }
-
-        if let messageId = record.messageId,
-           wireRequests[awaitingResponse: messageId]?.identity == identity {
-            return
-        }
-
-        switch record.send {
-        case .neverSubmitted:
-            guard record.messageId == nil else { return }
-            switch record.wire {
-            case .notApplicable, .sessionTerminal: break
-            case .waiting, .statusPending, .finalAccepted: return
-            }
-            switch record.credit {
-            case .notApplicable, .refunded, .discardedOnTerminal: break
-            case .waiting, .reserved, .prepared, .committed: return
-            }
-        case .fullySent:
-            guard record.messageId != nil else { return }
-            switch record.wire {
-            case .finalAccepted, .sessionTerminal: break
-            case .notApplicable, .waiting, .statusPending: return
-            }
-            switch record.credit {
-            case .committed, .refunded, .discardedOnTerminal: break
-            case .notApplicable, .waiting, .reserved, .prepared: return
-            }
-        case .failed:
-            guard record.wire == .sessionTerminal else { return }
-            switch record.credit {
-            case .notApplicable, .refunded, .discardedOnTerminal: break
-            case .waiting, .reserved, .prepared, .committed: return
-            }
-        case .notStarted, .committed:
-            return
-        }
+        guard let record = wireRequests[identity],
+              record.isReclaimable,
+              treeCreditPreparations[identity] == nil,
+              !wireRequests.isAwaitingResponse(record) else { return }
 
         completeOperationBarrierIfWireWorkIsComplete(for: identity)
         guard operationBarrierByRequest[identity] == nil else { return }
@@ -5637,14 +5553,7 @@ actor SMBSession {
         let status = final.status
         guard let record = wireRequests[awaitingResponse: messageId] else { return }
         if record.usesSenderLoop {
-            guard record.isFullySent,
-                  record.hasFinalResponse,
-                  !record.unselectedControlOwned,
-                  !record.originalSendOwned,
-                  !record.selectedCancelOwned,
-                  record.wireDrainTimer == nil else {
-                return
-            }
+            guard record.canFinishFinalResponse, record.wireDrainTimer == nil else { return }
         }
         let transferTicket = record.transferOwner?.ticket
         if transferTicket == nil, record.caller == .pending { record.caller = .success }
@@ -7248,7 +7157,7 @@ extension SMBSession {
             offset: owner.ticket?.offset,
             supplierOwned: owner.supplierOwned,
             decodeOwned: owner.decodeOwned,
-            deliveryUnresolved: owner.deliveryState == .pending || owner.deliveryState == .active,
+            deliveryUnresolved: owner.deliveryUnresolved,
             deliveryOwned: owner.deliveryOwned,
             deliveryDiscarded: owner.deliveryState == .discarded,
             reservedCharge: owner.reservedCharge,

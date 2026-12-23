@@ -3804,16 +3804,8 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let receiptCheck = try XCTUnwrap(helperBody.range(of: "completeOperationBarrierIfWireWorkIsComplete(for:identity)"))
         let helperRemoval = try XCTUnwrap(helperBody.range(of: activeRecordRemovalToken))
         XCTAssertLessThan(receiptCheck.lowerBound, helperRemoval.lowerBound)
-        XCTAssertTrue(
-            helperBody.contains("outstandingCreditGrantAcknowledgements:record.outstandingCreditGrantAcknowledgements"),
-            "transfer record reclamation must include its outstanding grant acknowledgements"
-        )
-        let reclamationPolicyStart = try XCTUnwrap(normalized.range(of: "enumSMBTransferRecordReclamation{"))
-        let reclamationPolicyEnd = try XCTUnwrap(
-            normalized.range(of: "enumSMBTransferRetiringSlotRelease{", range: reclamationPolicyStart.upperBound..<normalized.endIndex)
-        )
-        let reclamationPolicy = normalized[reclamationPolicyStart.lowerBound..<reclamationPolicyEnd.lowerBound]
-        XCTAssertTrue(reclamationPolicy.contains("outstandingCreditGrantAcknowledgements==0"))
+        let ruleCheck = try XCTUnwrap(helperBody.range(of: "record.isReclaimable,"))
+        XCTAssertLessThan(ruleCheck.lowerBound, helperRemoval.lowerBound)
 
         XCTAssertEqual(
             normalized.components(separatedBy: "wireRequests=").count - 1,

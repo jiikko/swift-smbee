@@ -131,6 +131,24 @@ final class SMBTransferRequestOwner {
         supplierOwned || decodeOwned || deliveryOwned || selectedPrecommitOwned
     }
 
+    var deliveryUnresolved: Bool {
+        switch deliveryState {
+        case .pending, .active: true
+        case .delivered, .failed, .discarded, .notApplicable: false
+        }
+    }
+
+    func isReclaimable(outstandingCreditGrantAcknowledgements: Int) -> Bool {
+        SMBTransferRecordReclamation.isReady(
+            hasExternalOwner: hasExternalOwner,
+            reservationPending: reservationPending,
+            slotReleased: slotReleased,
+            deliveryUnresolved: deliveryUnresolved,
+            retirementReceiptComplete: retirementReceipt?.isComplete ?? true,
+            outstandingCreditGrantAcknowledgements: outstandingCreditGrantAcknowledgements
+        )
+    }
+
     /// The receipt closes only after the slot it retires has been released.
     var canCloseRetirementReceipt: Bool {
         canReleaseRetiringSlot && slotReleased

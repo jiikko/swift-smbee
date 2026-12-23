@@ -31,7 +31,7 @@ final class SMBWireRequest {
     let cleanupTreeIdentity: SMBTreeIdentity?
     let cleanupDeadlines: SMBCleanupDeadlines?
     var creditCancellationToken: SMBTreeCreditCancellationToken?
-    var messageId: UInt64?
+    fileprivate(set) var messageId: UInt64?
     let maximumCreditCharge: UInt16
     let longPoll: Bool
     let requestTimeoutPolicy: SMBRequestTimeoutPolicy
@@ -46,7 +46,7 @@ final class SMBWireRequest {
     var creditRefundPending = false
     var queuedRequestOwned = false
     var unselectedControlOwned = false
-    var originalSendOwned = false
+    private(set) var originalSendOwned = false
     var selectedCancelOwned = false
     /// The task that sends a request before authentication. The sender loop sends every later request.
     var sendTask: Task<Void, Never>?
@@ -61,7 +61,7 @@ final class SMBWireRequest {
     var cleanupHardTimer: SMBDeadlineTimer?
     var interimCount = 0
     var heldFinal: SMBHeldFinalResponse?
-    var finalAcceptedAt: ContinuousClock.Instant?
+    private(set) var finalAcceptedAt: ContinuousClock.Instant?
     var outstandingCreditGrantAcknowledgements = 0
     var admissionRefusal: SMBTransferAdmissionRefusal?
     var transferOwner: SMBTransferRequestOwner?
@@ -120,6 +120,71 @@ final class SMBWireRequest {
             return outstandingCreditGrantAcknowledgements > 0
         case .failed:
             return false
+        }
+    }
+
+    /// The final response has come, and neither the request nor its CANCEL is being sent any more.
+    var canFinishFinalResponse: Bool { hasFinalResponse && isFullySent && !ownsSendWork }
+
+    /// The barrier that makes the cleanup of a tree wait for this request can end. The credits that the session prepares for
+    /// the request are not known here.
+    var isWireWorkComplete: Bool {
+        guard outstandingCreditGrantAcknowledgements == 0,
+              !creditRefundPending,
+              transferOwner?.retirementReceipt?.isComplete != false,
+              !ownsSendWork else { return false }
+        switch send {
+        case .neverSubmitted:
+            return caller != .pending && messageId == nil && (credit == .refunded || credit == .notApplicable)
+        case .fullySent:
+            return wire == .finalAccepted
+                && originalSendOwnerRecoveredAt != nil
+                && (cleanupDeadlines == nil || fullSendCompletedAt != nil)
+                && wireDrainTimer == nil
+        case .notStarted, .committed, .failed:
+            return false
+        }
+    }
+
+    /// Nothing of the request is left to settle, so its session can forget it. The credits that the session prepares for the
+    /// request are not known here.
+    var isReclaimable: Bool {
+        guard caller != .pending, !creditRefundPending, !ownsSendWork, wireDrainTimer == nil else { return false }
+        if let transferOwner {
+            guard transferOwner.isReclaimable(
+                outstandingCreditGrantAcknowledgements: outstandingCreditGrantAcknowledgements
+            ) else { return false }
+        } else if outstandingCreditGrantAcknowledgements > 0 {
+            return false
+        }
+        switch send {
+        case .neverSubmitted:
+            guard messageId == nil else { return false }
+            switch wire {
+            case .notApplicable, .sessionTerminal: return isCreditReturned
+            case .waiting, .statusPending, .finalAccepted: return false
+            }
+        case .fullySent:
+            guard messageId != nil else { return false }
+            switch wire {
+            case .finalAccepted, .sessionTerminal: break
+            case .notApplicable, .waiting, .statusPending: return false
+            }
+            switch credit {
+            case .committed, .refunded, .discardedOnTerminal: return true
+            case .notApplicable, .waiting, .reserved, .prepared: return false
+            }
+        case .failed:
+            return wire == .sessionTerminal && isCreditReturned
+        case .notStarted, .committed:
+            return false
+        }
+    }
+
+    private var isCreditReturned: Bool {
+        switch credit {
+        case .notApplicable, .refunded, .discardedOnTerminal: true
+        case .waiting, .reserved, .prepared, .committed: false
         }
     }
 
@@ -242,6 +307,11 @@ struct SMBWireRequestTable {
     subscript(identity: SMBRequestIdentity) -> SMBWireRequest? { byIdentity[identity] }
 
     subscript(awaitingResponse messageId: UInt64) -> SMBWireRequest? { byMessageId[messageId] }
+
+    func isAwaitingResponse(_ request: SMBWireRequest) -> Bool {
+        guard let messageId = request.messageId else { return false }
+        return byMessageId[messageId] === request
+    }
 
     mutating func insert(_ request: SMBWireRequest) {
         byIdentity[request.identity] = request

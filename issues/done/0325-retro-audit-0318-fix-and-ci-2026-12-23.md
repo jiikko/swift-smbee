@@ -16,5 +16,5 @@
 
 ## 残課題
 
-- [ ] 1 を issue にするか
-- [ ] 2 を memory に足すか
+- [x] 1: [0330](../0330-ci-verify-agent-push-tell-unassigned-runner-from-failure.md) に起こした (2026-12-23 ユーザー承認)
+- [x] 2: memory `lint-analyze-unavailable-on-this-mac` に足した (2026-12-23 ユーザー承認)

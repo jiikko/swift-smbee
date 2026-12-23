@@ -2158,7 +2158,9 @@ test_record_same_code_performance() {
   local repo="${scenario_dir}/repo" output="${scenario_dir}/output" artifacts="${scenario_dir}/artifacts"
   mkdir -p "${repo}/bin/ci" "${repo}/Sources/SMBee" "${repo}/Tests/SMBeeTests" "${scenario_dir}/stubs"
   cp "${SCRIPT_DIR}/record-same-code-performance" "${SCRIPT_DIR}/gh-retry" "${SCRIPT_DIR}/compare-resource-performance" "${repo}/bin/ci/"
-  local measured=(
+  # Not in one line with the declaration, where bash 3.2 makes one string of a list that has braces.
+  local measured
+  measured=(
     Sources/SMBee/a.swift Tests/SMBeeTests/{SMBeePerformanceRegressionTests,SMBeeTestSupport,SMBTestWire,SMBTestWireBytes}.swift
     Package.swift Package.resolved .swift-version .swift-image-digest
   )

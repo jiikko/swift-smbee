@@ -201,7 +201,7 @@ recursive の continueOnError の分類、warning の reason と DocC の一覧�
   174 の記録 1 (socket) と同じ仕組みで、測っていない。
 - `cancelPostAuthRequest` が、record があって messageId も queue の entry も無いときに、`cancelledBeforeEnqueue` へ insert して caller を `.cancelled` にする。
   sender loop が precommit で断ってから record を回収するまでの間に、await を挟む経路があるかは確かめていない。
-  → ある (2026-12-23、121 の「候補 3 の設計」)。`runSenderLoop` の catch が `refundCredit` を待つ間に取り消しが入る。`enqueuePostAuthRequest` の catch が集合から外すので、害は無い。
+  → ある (2026-12-23、121 の「候補 3 の設計」)。`runSenderLoop` の catch が `refundCredit` を待つ間に取り消しが入る。`enqueuePostAuthRequest` の catch が集合から外すので、害は無い。この集合は、121 の S1b で消した (2026-12-24)。
 - `streamRead` の driver が不変条件の違反 ("READ payload reached retirement before decode") で throw すると、`readTransfers` の entry を消さずに出る。
   到達には `SMBTransferWindow` の不変条件が破れている必要がある。
 - G3 から引き継いだもの:

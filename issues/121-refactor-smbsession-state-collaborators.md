@@ -2,7 +2,7 @@
 
 起票日: 2026-12-04
 
-> **再開 (2026-12-24)**: 候補 3 (`SMBWireRequestTable`) を、機能を足すのを待たずに行う。S0 と S1a は済み、S1b と S1c は実装まで済んだ。S2 から先は、0326 の候補 6 の次に行う。
+> **再開 (2026-12-24)**: 候補 3 (`SMBWireRequestTable`) を、機能を足すのを待たずに行う。S0 と S1 は済んだ。次は S2。
 > 設計・段階・記録は「候補 3 の設計」にある。
 > 2026-12-16 から保留にしていた。reader と送信の hot path の作り替えなので、送信の経路・応答の照合・transfer の engine のどれかに機能を足すまで行わない、という決定だった。
 > 変えたきっかけは、[0326](0326-refactor-extract-domains-from-large-types.md) の子 issue を処理していくという 2026-12-24 のユーザー指示。子のうち 3 つに、候補 3 が先に要る。
@@ -156,7 +156,7 @@ opus のサブエージェントに `02b612a` を読ませて設計させ、別�
 |---|---|---|
 | 本体 (S2〜S5・S7) | record と pending を 1 つの型にし、索引を struct に入れ、送信の経路を 1 本にする | 待つ → 行う (2026-12-24) |
 | S0 | 今の挙動を固定するテスト 3 本。製品のコードは変えない | 済み (2026-12-23) |
-| S1 | 写しを消す commit 3 本 | 本体を待たずに行う。実装とテストは済み (2026-12-23)。1 本ずつ push する |
+| S1 | 写しを消す commit 3 本 | 本体を待たずに行う。済み (2026-12-24) |
 | S6 | 応答の検証を外へ出す ([0333](0333-refactor-extract-response-validator.md)、0326 の候補 4) | S5 の後に行う |
 
 本体は、いったん待つと決め、次の日に行うと決め直した。経緯は下の「決めたこと」の 2 に書いた。
@@ -191,11 +191,11 @@ opus のサブエージェントに `02b612a` を読ませて設計させ、別�
 |---|---|---|---|
 | S0 (済み) | テスト 3 本 (下) | 無し | |
 | S1a (済み) | `pendingMessageIdByIdentity` を消す。`pendingResponses` と必ず一緒に動く写し | 無し | 表 1 つ |
-| S1b (実装済み) | `cancelledBeforeEnqueue` を消し、record の `caller` から導く | 再現テストを同じ commit に入れる | 集合 1 つ |
-| S1c (実装済み) | wire drain のタイマーを record だけに持たせる | 無し | 集合 1 つ・pending の 5 個・組の更新 8 か所・[293](293-refactor-smbsession-send-cleanup-duplicated-rules.md) の D |
+| S1b (済み) | `cancelledBeforeEnqueue` を消し、record の `caller` から導く | 再現テストを同じ commit に入れる | 集合 1 つ |
+| S1c (済み) | wire drain のタイマーを record だけに持たせる | 無し | 集合 1 つ・pending の 5 個・組の更新 8 か所・[293](293-refactor-smbsession-send-cleanup-duplicated-rules.md) の D |
 | S2 | cleanup の soft のタイマーを、identity で引く辞書 1 つにする | S0 の 3 本目 | 2 個・組の更新 2 か所・293 の B |
-| S4a〜d | pending を record へ移し、pending の型を消す | S1c・S2。S4c の前に、`transitionTransferRequest` の `.acceptFinal` を直す (下の注意) | 16 個 (record と同じ値 11・record も持つ事実 5)・組の更新 17 か所・293 の C |
-| S5 | 索引 2 つを `SMBWireRequestTable` に入れる | S0 の 2 本目・S4d | 表を直に書く口 |
+| S4a〜d | pending を record へ移し、pending の型を消す | S1c・S2。S4c の前に、`transitionTransferRequest` の `.acceptFinal` を直す (下の注意) | 16 個 (record と同じ値 11・record も持つ事実 5)・組の更新 17 か所 |
+| S5 | 索引 2 つを `SMBWireRequestTable` に入れる | S0 の 2 本目・S4d | 表を直に書く口・293 の C |
 | S6 | 応答の検証を外へ出す | S0 の 1 本目・S5 | actor の 4 関数・276 行 |
 | S3 | 接続前の経路に乗るテスト約 155 本を移す | S7 の直前に行う | |
 | S7 | 送信の経路を 1 本にする (`usesSenderLoop` を無くす) | S3 | 約 260 行 (見積もり。0326 の後で数え直した) |
@@ -219,7 +219,7 @@ S0 の 3 本 (2026-12-23 に足した。2 と 3 は、規則を壊すと足し�
 
 ### S1 の記録 (2026-12-23)
 
-写しを消す commit 3 本。1 本ずつ push し、性能も 1 本ずつ測る。S1a は 2026-12-24 に push した。残りの 2 本は、前の 1 本の CI の値を読んでから push する。CI の列は、そのたびに埋める。
+写しを消した commit 3 本。1 本ずつ push し、性能も 1 本ずつ測った (2026-12-24)。
 
 - S1a: 表 `pendingMessageIdByIdentity` と、その出し入れだけの関数 2 つ (`storePendingResponse`・`messageId(for:)`) を消した。
   - 表に入るのは、接続前の要求だけだった。接続後の要求について尋ねても、record があるかどうかを問わず、答えはいつも「無い」だった。接続前に送る転送 (テストだけ) には record があり、その `messageId` に同じ番号が入っている。どちらも、消しても答えが変わらない
@@ -237,11 +237,24 @@ S0 の 3 本 (2026-12-23 に足した。2 と 3 は、規則を壊すと足し�
 | 段階 | テスト (Linux の container) | Linux の命令の数 (1 つ前との差、READ / WRITE) | macOS の命令の数 (1 つ前との差、READ / WRITE) | CI の 20 組 (1 つ前との差、READ / WRITE の速さ) |
 |---|---|---|---|---|
 | S1a | 1,568 本 (skip 66) | −0.117% / −0.122% | −0.09% / −0.18% | −1.11% / −2.31% |
-| S1b | 1,570 本 (skip 66) | +0.014% / +0.005% | −0.11% / −0.06% | (未測定) |
-| S1c | 1,573 本 (skip 66) | −0.961% / −1.013% | −1.57% / −1.56% | (未測定) |
+| S1b | 1,570 本 (skip 66) | +0.014% / +0.005% | −0.11% / −0.06% | −0.57% / −1.66% |
+| S1c | 1,573 本 (skip 66) | −0.961% / −1.013% | −1.57% / −1.56% | +0.42% / +0.49% |
 
 命令の数は 64 KiB あたり。macOS では 4 つの build を 30 回ずつ交互に測り、中央値を比べた。3 本を合わせた差は、macOS で READ −1.77%・WRITE −1.79%。
-S1a の CI の run は 51389556365。user CPU は READ +1.35%・WRITE +2.85%。4 つの値とも、コードが同じ 2 つの commit を比べた run で出た幅に収まる (速さは READ ±3.45%・WRITE ±2.43%、user CPU は ±3.74%・±4.29%)。
+
+CI の run と、CPU 時間の差は次のとおり。かっこの中は、コードが同じ 2 つの commit を比べた run で出た幅。速さの幅は READ ±3.45%・WRITE ±2.43%。
+
+| 段階 | run | user CPU (±3.74% / ±4.29%) | system CPU (±5.11% / ±3.97%) |
+|---|---|---|---|
+| S1a | 51389556365 | +1.35% / +2.85% | −1.73% / +0.43% |
+| S1b | 51398339833 | +0.46% / −0.38% | +0.77% / +10.04% |
+| S1c | 51402298314 | −0.61% / −0.72% | +3.21% / −0.10% |
+
+幅の外に出たのは、S1b の WRITE の system CPU だけ。95% 信頼区間が −2.97%〜+35.30% で 0 をまたぐので、変更のせいとは読まない。
+
+macOS の job は、runner が割り当てられずに始まらないことがあった。S1a と S1b の Test の run では `macos-tsan` が、S1c の run では `macos-tsan` と `build-test` が動いていない。
+3 本を含む 0335 の push の run (51406284096) では、この 2 つの job のテストが通った。
+
 E2E (container Samba の `smb302-encrypted-required`・`smb311-signing-required`) は、3 本とも通った。macOS の `make lint`・lint の規則の自己テスト・debug の build・release の build も通った。
 S1c の後の木では、macOS で build した `smbcli` を 8 つのプロファイルの Samba へつないだ。`bin/e2e/smbcli-smoke.sh` と 32 MiB の put / get が、どれも通った。
 

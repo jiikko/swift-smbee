@@ -61,6 +61,11 @@ Thread 0 crashed:
 **テストの出力（`Test Suite` / `PERF_NETWORK`）が出た後か前か**を最初に確かめる。出た後なら SMBee のプロセスなので、この issue を開き直して
 M1+M2 の前（c938d1a）と後で起き方を比べる。出る前なら SwiftPM の道具の不具合として、Swift の版と一緒に記録する（頻発するなら CI の toolchain の版を上げることを検討する）
 
+**また出た (2026-12-24)**: 手元の Apple container (`bin/linux-test unit`、Swift 6.2.4、arm64) の `swift build --build-tests` が、同じ backtrace で落ちた。
+依存を取得した直後で、コンパイルの行もテストの出力も出ていない。上の条件では SwiftPM の道具の不具合にあたるので、この issue は開き直さない。
+2026-12-23 16:31 からの約 12 時間に手元で回した container の run の log 129 本のうち、落ちたのはこの 1 本。回し直すと通った。
+0325 (2026-12-23) にも、手元で数回落ちたと書いてある。
+
 ## 同じ時期の別の失敗（関係は未確認）
 
 同じ commit（b1ce109）の Test workflow の `code-coverage` の job（Linux arm64）で、

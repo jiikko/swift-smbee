@@ -41,6 +41,7 @@ high は無い。
 未確認 (発火条件を示せていない。どれも low):
 
 - `cancelPostAuthRequest` の `cancelledBeforeEnqueue` に、credit grant の ack 待ちの間の遅い取り消しで 1 件 (数十 byte) が session の終わりまで残る
+  → 残っていた。121 の S1b で、集合ごと消した (2026-12-24)
 - `performTreeCleanup` の soft 期限切れの枝で `treeCleanupIntents` と `softExpiredCleanupOwners` の entry が残るように読める (admission を止め続ける意図かは未確認)
 - `prepareTreeCleanupIntent` の準備の途中の intent を 2 本目の呼び出しが受け取る入口 (示せていない)
 - `SMBClientTreeSession.closeReporting` を 2 本重ねると、成功した `closeOutcome` を `.notAttempted` で上書きしうる (その順を作る await が見つからない)

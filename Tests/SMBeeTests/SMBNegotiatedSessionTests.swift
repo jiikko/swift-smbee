@@ -87,6 +87,10 @@ final class SMBNegotiatedSessionTests: SMBeeTestCase {
         XCTAssertNil(try negotiated(dialect: SMBNegotiateConstants.dialect210).security(with: SMBSessionSecurityContext()))
     }
 
+    func testReadingASizeLimitForEachChunkOfATransferCopiesOnlyAReference() {
+        XCTAssertEqual(MemoryLayout<SMBNegotiatedSession?>.size, MemoryLayout<AnyObject?>.size)
+    }
+
     private func negotiated(
         dialect: UInt16 = SMBNegotiateConstants.dialect302,
         sessionFlags: UInt16 = 0,

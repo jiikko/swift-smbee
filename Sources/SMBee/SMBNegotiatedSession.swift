@@ -1,11 +1,25 @@
 /// What one connection settled with its server, and the rules that follow from it (issue 0326). `SMBSessionHandshake` returns
 /// it only after its last check, so a session holds all of it or none.
-struct SMBNegotiatedSession {
+final class SMBNegotiatedSession: Sendable {
     let offer: SMBNegotiateRequestSnapshot
     let answer: SMBProbeResult
     let sessionFlags: UInt16
     let credentialIsAnonymous: Bool
     let policy: SMBSecurityPolicy
+
+    init(
+        offer: SMBNegotiateRequestSnapshot,
+        answer: SMBProbeResult,
+        sessionFlags: UInt16,
+        credentialIsAnonymous: Bool,
+        policy: SMBSecurityPolicy
+    ) {
+        self.offer = offer
+        self.answer = answer
+        self.sessionFlags = sessionFlags
+        self.credentialIsAnonymous = credentialIsAnonymous
+        self.policy = policy
+    }
 
     /// SMBee policy exception: anonymous credentials skip VALIDATE_NEGOTIATE and receive no downgrade detection.
     var requiresNegotiateValidation: Bool {

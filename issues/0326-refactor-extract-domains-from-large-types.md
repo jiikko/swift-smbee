@@ -284,7 +284,7 @@ owner の property を書くのは、このうち 4 つの関数だけ。この�
 - 各 commit で、unit (`make test`。Xcode の無い Mac では `bin/linux-test unit`)・container Samba の E2E (`bin/e2e/smoke-all`。Xcode の無い Mac では `bin/linux-test e2e <profile>`)・`make lint` を回す。宣言を消したら `make lint-analyze`、`#if DEBUG` に触れたら `swift build -c release` も回す
 - push の後に `bin/ci/verify-agent-push <full-sha>` を回す。候補 2・3・10 のほかは、READ / WRITE の要求や chunk ごとに走る所を変えるので、ほかの変更と混ぜずに push し、20 ペアの性能の測定の値をこの issue に書く
 - 一緒に直す文書は、`docs/architecture.md`「レイヤリング」の表と、`docs/coverage.md` の Implementation の列
-- `scripts/check-code-coverage.sh` の `SMBClient.swift` の床は 65% で、今の値は 91.33% (`3fc0e7c` の Test の run)。抽出で下回る心配は小さい。出した先のファイルに床を置くかは、候補ごとに決める
+- `scripts/check-code-coverage.sh` の `SMBClient.swift` の床は 65% で、今の値は 91.33% (`3fc0e7c` の Test の run)。抽出で下回る心配は小さい。出した先のファイルに床を置くかは、候補ごとに決める。候補 1 の 2 ファイルには置いた。候補 2・3 は、移した元のファイルに床が無いので置いていない
 
 ### 同じ commit で直す検査
 
@@ -330,13 +330,14 @@ owner の property を書くのは、このうち 4 つの関数だけ。この�
 | `SMBClient` | 3,048 | 2,759 |
 | `SMBClientSession` | 1,700 | 1,583 |
 
-数え方は「型の大きさ」と同じ。出した型は `SMBSessionHandshake` 265 行・`SMBNegotiatedSession` 41 行・`SMBDirectoryTransfer` 211 行・`SMBLocalFileUpload` 71 行。
+数え方は「型の大きさ」と同じ。出した型は `SMBSessionHandshake` 265 行・`SMBNegotiatedSession` 41 行・`SMBDirectoryTransfer` 211 行・`SMBLocalFileUpload` 70 行。
 
 ### 起票時の案から変えた所
 
 - 候補 1: 1 回目の SESSION_SETUP の応答の SessionId を actor に入れる行は、読む処理が無いので消した
 - 候補 2: `copyDirectory` と `deleteRecursively` は選択肢の型を共有しない。copy には `resume` が無く、`skipExisting` が `overwrite` より優先される。delete はどちらも取らない
 - 候補 3: 開いた接続と TreeId も宛先の型 `SMBUploadTarget` が持つ。再接続した後の接続では、同じ FileId が別のファイルを指しうる (132)。宛先と一緒に渡すので、本体は接続を選ばない
+- 候補 3: 「動かさない」とした型のうち、`SMBLocalUploadSource` だけは変えた。読み始める位置を init で決める。155 は「init で seek する案は使えない」と書いたが、308 で resume の照合が init の前へ移ったので使えるようになっていた
 
 ### わざと壊して確かめた結果
 
@@ -351,7 +352,38 @@ owner の property を書くのは、このうち 4 つの関数だけ。この�
 
 - 候補 2 に残った 2 通りは atomic の download に `skipExisting` か `resume` を渡す形。毎回新しい空のディレクトリへ書くので、差が出ない
 - 候補 3 の 6 通りの理由は commit「test: ファイル 1 つの upload が断る条件と、進捗を待つ順を固定する」に書いた
-- 候補 3 で 1 通り残ったのは、再接続した後の接続へ書く形。宛先の型に接続を持たせて、その形を書けなくした
+- 候補 3 で 1 通り残ったのは、再接続した後の接続へ書く形。宛先の型に接続を持たせ、本体はその接続を使う。本体で `liveSession` を読むと `SMBClientSessionIncarnationShapeTests` が落ちる (3 本目のレビュー)
+
+### 検査
+
+最後の commit の木で、Linux の container を使って回した。
+
+- unit: 全部で 1,520 本。失敗 0、skip 66。skip の内訳は、E2E 58 本、測定用の 7 本、root で動くと成り立たない 1 本
+- E2E: Samba へ 2 つのプロファイルでつなぎ、失敗は 0。本数は `smb302-encrypted-required` が 44 本 (skip 4)、`smb311-signing-required` が 7 本 (skip 1)
+- 行の coverage: 全体で 90.43%。出した型のファイルは、どれも 95% 以上
+- lint: `make lint` と `make test-lint-rules` で違反 0。SwiftLint の `unused_declaration` も、204 ファイル全部に当てて 0 件
+- 既存のテスト: 抽出の commit で変えたのは、`testSourceShapeSenderHotPathHasNoNestedTasksOrGlobalExecutorHops` が関数の区切りに使う名前の 1 行だけ。`SMBClientSessionIncarnationShapeTests` は、後から別の commit で数え方を直した (3 本目のレビュー)
+
+次のことは確かめていない。
+
+- macOS の暗号の経路を、実サーバとつないで照合していない。この Mac には Xcode が無く、`make smoke` が動かない。暗号のファイルで変えたのは `SMBSessionCrypto.swift` だけで、テスト用の読み出しを 1 つ足した
+- E2E の残りのプロファイルは、push の後に CI が回す
+
+### 性能
+
+push の前に、手元の Linux の container (arm64、4 CPU) で `94ebcb0` と比べた。
+CI の Performance と同じ release のテストを、前と後で交互に 20 組回した。書き込みは `SMBClientSession.upload(path:data:)`、読み取りは `withReadStream(path:)` を通る。
+速さと CPU 時間の差はどれも揺れの範囲で、遅くなった兆しは無い。
+
+| 測ったもの | 前の中央値 | 後の中央値 | 組ごとの比の平均 (95% 信頼区間、Holm で補正した p) |
+|---|---|---|---|
+| 読み取りの速さ | 635.9 MiB/s | 629.5 MiB/s | +4.1% (−0.8%〜+10.3%、p=0.98) |
+| 読み取りの user CPU | 487.6 ms | 497.4 ms | −2.3% (−6.7%〜+1.6%、p=1.00) |
+| 書き込みの速さ | 533.0 MiB/s | 546.3 MiB/s | +4.8% (−3.0%〜+13.4%、p=1.00) |
+| 書き込みの user CPU | 168.9 ms | 170.2 ms | −5.6% (−11.3%〜+0.1%、p=0.54) |
+| メモリの最大 | 133,106 KiB | 133,380 KiB | +0.2% (+0.1%〜+0.3%、p=0.0001) |
+
+メモリは 274 KiB 増えた。テストを足した実行ファイルどうしの比較なので、製品のコードによる分かは分からない。
 
 ### レビュー
 
@@ -387,6 +419,18 @@ owner の property を書くのは、このうち 4 つの関数だけ。この�
 
 - 手順の型を stored property に入れて credential を残す・同じ request を 2 回送る: 値の型では止められない。今は `connect` のローカル変数だけが持つ
 - 手順の型を文字列にすると、password か session key が出る: 元は `SMBCredential` に秘密を伏せる実装が無いこと。063 の受け入れ条件が扱う
+
+#### 3 本目: 候補 2・3 と旧実装の差
+
+呼び出し側から見える結果・error・送る要求の順・callback の順に、差は見つからなかった。
+再帰の判定は、新旧の式を全部の組み合わせで突き合わせて一致した (download 128 通り、upload のファイル 144 通り・ディレクトリ 16 通り)。
+挙がった 3 件は、どれも低。
+
+- 直した: `upload` の本体が `liveSession` を読み直しても、`SMBClientSessionIncarnationShapeTests` が落ちなくなっていた。最初の 1 回が `performUpload` へ移り、読み直しても 1 回にしかならない。`performUpload` の呼び出しも 1 回に数える (commit「test: upload の本体が接続を読み直したら、また検査が落ちるようにする」)
+- 説明だけ直した: 3 つの `upload` の本体は、`SMBClientSession` の actor の外で動くようになった。`self` を使わない closure なので、actor に入らない。手元のファイルの seek と fstat もここで動く。結果と送る順は変わらず、actor を塞ぐ時間は減る。`withUploadTarget` の説明は「呼び出し側の隔離で実行する」と書いていた
+- 直してあった: 003 と 299 が、消えた関数の名前を指していた
+
+再接続の後に失敗した upload が宛先や一時ファイルを残しうることは、新旧で同じ。132 に記録がある。
 
 ## 反証レビュー (2026-12-23)
 
@@ -451,5 +495,5 @@ owner の property を書くのは、このうち 4 つの関数だけ。この�
 
 - [x] 候補を探し、順位を付けた。反証レビュー 3 本の指摘を反映した (2026-12-23)
 - [x] 候補 1・2・3 を出した (2026-12-23。「実装の記録」)
-- [ ] 候補 5・6 (省いてもよい)
+- [ ] 候補 5・6: 1〜3 と一緒には行わなかった。どちらも得るものが小さい。5 は tree を閉じる間の要求の断り方を、6 は log や warning の出し方を、次に変えるときに行う
 - [ ] 判断 1〜3 の答えを受けて、候補 7・10 と 121 の候補 3

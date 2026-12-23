@@ -169,4 +169,4 @@ log は process ごとに分け、1 つが落ちても次へ進める。`require
 - [052](done/052-perf-calibrate-resource-metrics-and-plan-optimization.md): `max_rss_kb` を「XCTest process 全体の peak」と書き、payload の倍率で見ると決めた issue。親の値から始まることには触れていない
 - [205](done/205-perf-decode-path-allocates-and-copies-per-field.md): 192 MiB を全部メモリに読む形で、最大値の増え方を測った issue
 - [056](done/056-ci-perf-history-comparison.md): 前の master と比べ始めた issue
-- [0326](0326-refactor-extract-domains-from-large-types.md): メモリの行の差を記録した issue
+- [0332](done/0332-refactor-extract-handshake-directory-transfer-and-upload.md): メモリの行の差を記録した issue

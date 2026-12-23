@@ -1,7 +1,7 @@
 # 132 bug: SMBClientSession の、要求の無い await を挟む操作が、途中の再接続の後に古い FileId を新しい接続へ送る
 
 起票日: 2026-12-04
-関連: [125-refactor-operation-bodies-copied-across-three-entry-layers.md](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [121-refactor-smbsession-state-collaborators.md](../pending/121-refactor-smbsession-state-collaborators.md)
+関連: [125-refactor-operation-bodies-copied-across-three-entry-layers.md](125-refactor-operation-bodies-copied-across-three-entry-layers.md), [121-refactor-smbsession-state-collaborators.md](../121-refactor-smbsession-state-collaborators.md)
 
 ## 概要
 

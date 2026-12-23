@@ -31,6 +31,7 @@ xcrun xctest -XCTest SMBeeTests.SMBTransferM4Tests/testProductionReadDrainTimerU
   D で時計を固定し、t=1 で計算された残り 4 秒と D でのゼロだけを、close まで上限付きで発火する。
   期限が延びた 5 秒の待機は発火しない。呼び出し結果は `CancellationError` に限り、待機そのものの失敗は伝える。
   製品のタイマー、取り消しの優先順、テストの上限時間は変えない。
+  → この直しの範囲の話。READ が drain のタイマーを毎回作り直す動作は、0326 の commit で無くした (2026-12-23。起きる時刻は同じ)。
 
 ## 完了条件と次のアクション
 

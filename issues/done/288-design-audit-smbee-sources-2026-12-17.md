@@ -201,6 +201,7 @@ recursive の continueOnError の分類、warning の reason と DocC の一覧�
   174 の記録 1 (socket) と同じ仕組みで、測っていない。
 - `cancelPostAuthRequest` が、record があって messageId も queue の entry も無いときに、`cancelledBeforeEnqueue` へ insert して caller を `.cancelled` にする。
   sender loop が precommit で断ってから record を回収するまでの間に、await を挟む経路があるかは確かめていない。
+  → ある (2026-12-23、121 の「候補 3 の設計」)。`runSenderLoop` の catch が `refundCredit` を待つ間に取り消しが入る。`enqueuePostAuthRequest` の catch が集合から外すので、害は無い。
 - `streamRead` の driver が不変条件の違反 ("READ payload reached retirement before decode") で throw すると、`readTransfers` の entry を消さずに出る。
   到達には `SMBTransferWindow` の不変条件が破れている必要がある。
 - G3 から引き継いだもの:
@@ -297,7 +298,7 @@ recursive の continueOnError の分類、warning の reason と DocC の一覧�
 
 | issue | 状態 | 対応 |
 |---|---|---|
-| 293 | pending | F・G・H・I・A・E を直した。B・C・D は 121 の候補 3 と一緒に (trigger は本文の冒頭)。E の lifecycle の `.retireUnknown` はどのテストも見ていない (本文に記録) |
+| 293 | open | F・G・H・I・A・E を直した。B・C・D は 121 の候補 3 と一緒に寄せる (2026-12-24 に再開)。E の lifecycle の `.retireUnknown` はどのテストも見ていない (本文に記録) |
 | 294 | done | one-shot の listShares / lookupSIDs の接続の喪失を `connectionLost` に |
 | 295 | open | 寄せ (B・C・E・G と A の前段・F の request) は済んだ。残りは D (147 D1 と一緒に)・F の encoder (実サーバの確認が要る)・A の後段・H・I (意味を決める) |
 | 296 | done | atomic でないストリームの upload も byte 数を照合 |

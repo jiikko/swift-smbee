@@ -30,7 +30,7 @@ test-cleanup 監査 (2026-12-05。forge Minimum+。swift-language-expert・archi
 
 - 該当: `SMBUnsentRequestActivationTests` の `testSourceShape*` 7 本 (統合の出力は 6 本と書いたが、`func testSourceShape` は 7 件)、`SMBCleanupPreparationTests.testSourceShapeOperationLifecycleWritesStayInsideTransition` ほか
 - 残す理由: 挙動のテストからは見えない書き方 (遷移の関数の外で状態を書かない、など) を固定している。挙動のテストと重なる `contains` もあるが、初期値と同じ値を書く行のように挙動から見えないものがある
-- 未決の論点 (起票しない): (a) 守りたい不変条件を、フィールドを `private(set)` にする・遷移の関数だけが組み立てられる型にする形でコンパイラに守らせる案。[121](../pending/121-refactor-smbsession-state-collaborators.md) の作業で改名のたびに文字列を直す手間を前提にするか、可視性で守る案を先にするかは、121 に着手するときに決める (b) brace の深さを数えるループが `SMBUnsentRequestActivationTests` に 2 回書かれている。3 つ目を足すなら共通の helper に寄せる (c) コメントや文字列そのものを assert する形は増やさない (213 の 5)
+- 未決の論点 (起票しない): (a) 守りたい不変条件を、フィールドを `private(set)` にする・遷移の関数だけが組み立てられる型にする形でコンパイラに守らせる案。[121](../121-refactor-smbsession-state-collaborators.md) の作業で改名のたびに文字列を直す手間を前提にするか、可視性で守る案を先にするかは、121 に着手するときに決める (b) brace の深さを数えるループが `SMBUnsentRequestActivationTests` に 2 回書かれている。3 つ目を足すなら共通の helper に寄せる (c) コメントや文字列そのものを assert する形は増やさない (213 の 5)
 
 ### 3. 既存の issue と重なる候補 (本番が呼ばない経路だけを通るテスト)
 

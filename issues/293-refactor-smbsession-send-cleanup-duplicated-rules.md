@@ -2,22 +2,22 @@
 
 起票日: 2026-12-17
 
-> 保留 (2026-12-18): A・E・F・G・H・I は済んだ。残りの B・C・D は送信の経路の record とタイマーの持ち主に触るので、121 (pending) の候補 3
-> (「送信の経路・pendingResponses・transfer の engine に機能を足すとき」) に着手するときに一緒に再開する。
+> 再開 (2026-12-24): A・E・F・G・H・I は済んだ。残りの B・C・D は、121 の候補 3 と一緒に寄せる (B は S2、C は S4、D は S1c)。D は実装が済んでいて、push の後に済みにする。
+> 2026-12-18 から保留にしていた。送信の経路の record とタイマーの持ち主に触るので、121 の候補 3 に着手するときに再開すると決めていた。
 
 ## 概要
 
 288 の監査 (設計系) で、`Sources/SMBee/SMBClient.swift` の `actor SMBSession` に、同じ規則を何か所にも写した箇所が見つかった。
 どれも今は不具合を起こしていないが、規則を変えるときに写しの 1 つだけが変わり、compile もテストも止めない形になっている。
-送信の経路・応答の照合・cleanup の状態に触るので、121 (pending) が着手の条件にしている「送信の経路・pendingResponses・transfer の engine に機能を足すとき」に合わせて、121 の候補 3 と一緒に寄せる。
-先回りでは作り替えない (`verify-design-intent-before-refactor.md` の trigger 待ち)。
+送信の経路・応答の照合・cleanup の状態に触るので、121 の候補 3 と一緒に寄せる。
+起票したときは、機能を足すときまで待つとしていた。2026-12-24 に、機能を足すのを待たずに 121 の候補 3 を行うと決めた。残りもそこで行う。
 
 ## 写しの一覧 (どれも `Sources/SMBee/SMBClient.swift`。行番号は動くので関数名で書く)
 
 | 記号 | 写し | 場所 | 寄せ方 |
 |---|---|---|---|
 | A | CLOSE が未解決の FileId を台帳 (`cleanupLedger`) で拒む規則と文言 | 判定は `validateFileIdAdmission` の 2 つの overload・`validateTransferFileAdmission`・`beginCleanupAttempt` ("already has an unresolved CLOSE attempt") の 4 か所。`beginFileCleanupIntent` は他の record を拒むための同じ文言を作るだけ | 台帳の問い合わせと error の生成を 1 つにする。overload の片方は cleanup の FileId を bytes で、もう片方は key で受ける |
-| B | cleanup のタイマーの選び方 (tree の intent の持ち主なら intent のタイマー) | `registerPendingResponse` と `enqueuePostAuthRequest` | 1 つの関数にし、intent のタイマーが無いときの意味を決める。前者は intent の `timeoutIdentity` か `timeoutTask` が nil なら、`cleanupDeadlines` があるときに新しいタイマーを起こす。後者は intent の値を nil のまま採る。その状態に production から届くかは未確認。121 の「タイマーの持ち主を 1 つに」が済めば、この写しは消える |
+| B | cleanup のタイマーの選び方 (tree の intent の持ち主なら intent のタイマー) | `registerPendingResponse` と `enqueuePostAuthRequest` | 1 つの関数にし、intent のタイマーが無いときの意味を決める。前者は intent の `timeoutIdentity` か `timeoutTask` が nil なら、`cleanupDeadlines` があるときに新しいタイマーを起こす。後者は intent の値を nil のまま採る。その状態に、製品の呼び出しからは届かない (2026-12-24 に読んで確かめた)。TREE_DISCONNECT を送るのは、intent 1 つに 1 回だけ。送る前に期限が来た tree は、この 2 つの関数より先に通る `validateTreeAdmission` が断る。121 の「タイマーの持ち主を 1 つに」が済めば、この写しは消える |
 | C | error を `SMBRequestCallerState` に分ける規則 | enqueue の catch・`runSenderLoop`・`failPendingResponse`・`normalizeActiveRequestRecordAtTerminalJoin`・`failAllPendingResponses`・`failTransferRequest` | `SMBRequestCallerState(classifying:)` を 1 つ置く。今は同じ `treeUnavailable` が拒んだ位置で `.localRefusal` にも `.transportError` にもなる。読むのは `== .pending` / `== .cancelled` と診断・テストのスナップショットだけなので、挙動への影響は無い |
 | D | wire drain の持ち主が deadline に達したら終端にするブロック | `sendQueuedControl`・`wireDrainDeadlineDidFire`・`completeOrdinaryDrainIfReady`・`applyResponseEffect`・`markRequestSent` | 1 つの関数にし、record の更新は `updateActivePostAuthRecord` / `transitionTransferRequest` を通す (今は一部が `activeRecord.wire` を直接書く) |
 | E | tree cleanup ledger と tree lifecycle を 2 つ組で遷移させる呼び出し | `performTreeCleanup`・cleanup のタイマーの各所・応答の成功時・`prepareTreeCleanupIntent` | `SMBResourceRetirementLedger` に組の遷移 (begin / retire / success) を足す |
@@ -55,6 +55,7 @@
   3 行の写し 7 か所を `settleAbandonedCreditPreparation(for:)` に寄せた。**この片付けの barrier の解決 (`completeOperationBarrierIfWireWorkIsComplete` と
   `completeReadyOperationBarriers`) を helper から外しても unit は全部緑だった** (1385 件 失敗 0)。credit の待ちを途中で捨てた request の barrier を、どのテストも見ていない。
   回帰テストを足すかは未決 (lease の close がその request の barrier を待つ形で組むことになる)
+  → 足した (2026-12-23)。`testTreeCloseDisconnectsBeforeItsDeadlineWhileAShareListingWaitsForCredit`。2 つの呼び出しのどちらを外しても、このテストだけが落ちる
 - [x] G の一部 (`runSenderLoop`): commit「refactor: sender loop が MessageId を取る前に返す request の片付けを 1 つの関数に寄せる (issue 293)」。
   停止した転送の 3 回と、commit の前の失敗の catch の 1 回 (計 4 か所) を `returnSelectedRequestBeforeCommit(_:)` に寄せた
 - [x] G の残り: 「refactor: accepted final の保存と deferReadPayloadDecode の式を 1 か所に寄せる (issue 293)」。
@@ -73,12 +74,15 @@
     `validateFileIdAdmission` の bytes を受ける overload を消し、唯一の呼び出し元 `demuxedWireTransaction` が key を作ってから key の overload を呼ぶ。
     内部の不変条件の文 ("cleanup CLOSE has no Tree identity" ほか) は、どちらが先に出るかの順が変わりうるが、どのテストも見ておらず利用者には届かない。
     変異で red を確認: `hasUnresolvedClose` を常に false (6 件 red)。
+    tree の側の同じ問い合わせは、`hasBegunCleanup(of:)` と `admitsTreeDisconnect(of:owner:)` にした (2026-12-24、0334)。
   - E: `SMBResourceRetirementLedger` に `beginTreeCleanup`・`retireTreeCleanupUnsentForDeadline`・`resolveTreeCleanup` を足し、組の 8 か所 (begin 1・期限で退役 5・最後の応答 2) が使う。遷移の順は前と同じ。
     組でない 3 か所 (`forgetRetired`・`beginDrain`・`registered` の後の lifecycle だけの `retireUnknown`。台帳の側は `applyCleanupDeadlineEvent` が動かす) は残した。
   - **見えていない遷移 (変異が緑)**: `retireTreeCleanupUnsentForDeadline` から lifecycle の `.retireUnknown` を外しても unit は全部緑 (1398 件 失敗 0)。
     `quarantined` と `retiredUnknown` を見分ける読み手は、同じ持ち主の cleanup の request の admission (`validateTreeAdmission`) と診断のスナップショットだけで、期限の後に持ち主は送らない。
     寄せる前から 5 か所とも見えていなかった。テストを足すなら診断のスナップショット (`treeLifecycle` の状態) を期限の後に読む形になる。
-- [ ] B・C・D (B は 121 の「タイマーの持ち主を 1 つに」で消える。C・D は送信の経路の record の更新で、121 の候補 3 と一緒に寄せる。trigger は概要のとおり)
+    → 足した (2026-12-23)。`testATreeCleanupGivenUpAtItsDeadlineStaysUnresolvedAndEndsTheQuarantine` が、この関数を直接呼び、後片付けの記録と lifecycle の両方を確かめる。
+    5 か所の呼び出し元がこの関数を呼ぶことは、確かめていない。診断のスナップショットは `treeLifecycle` を読まない (書いた時点の木でも同じ)
+- [ ] B・C・D (B は 121 の「タイマーの持ち主を 1 つに」で消える。C・D は送信の経路の record の更新で、121 の候補 3 と一緒に寄せる)
 
 ## 288 の中で直したもの
 
@@ -88,5 +92,5 @@
 
 ## 関連
 
-- 121 (pending): 候補 3 `SMBWireRequestTable`・transfer の engine。同じ監査の「タイマーの状態の持ち主が 2〜3 ある」と「read / write の transfer engine の 19 組の写し」はそちらに書き足した。写しの方は 0326 の候補 7 で解消した (2026-12-23)
+- 121: 候補 3 `SMBWireRequestTable`・transfer の engine。同じ監査の「タイマーの状態の持ち主が 2〜3 ある」と「read / write の transfer engine の 19 組の写し」はそちらに書き足した。写しの方は 0326 の候補 7 で解消した (2026-12-23)
 - 153 (waiting): treeId から tree の identity を引き直す件。今の木で引き直しているのは `validateTransferFileAdmission` で、`validateFileIdAdmission` は identity を引数で受ける (153 が `cleanupFileId` を消したと記録している)。A で bytes を受ける overload は消した (2026-12-18)

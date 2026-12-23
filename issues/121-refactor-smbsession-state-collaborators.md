@@ -1,0 +1,435 @@
+# 121 refactor: SMBSession の状態を collaborator (struct) へ切り出す
+
+起票日: 2026-12-04
+
+> **再開 (2026-12-24)**: 候補 3 (`SMBWireRequestTable`) を、機能を足すのを待たずに行う。S0 と S1a は済み、S1b と S1c は実装まで済んだ。S2 から先は、0326 の候補 6 の次に行う。
+> 設計・段階・記録は「候補 3 の設計」にある。
+> 2026-12-16 から保留にしていた。reader と送信の hot path の作り替えなので、送信の経路・応答の照合・transfer の engine のどれかに機能を足すまで行わない、という決定だった。
+> 変えたきっかけは、[0326](0326-refactor-extract-domains-from-large-types.md) の子 issue を処理していくという 2026-12-24 のユーザー指示。子のうち 3 つに、候補 3 が先に要る。
+> 今も機能を足すまで待つのは、候補 4 (`SMBReaderEpoch`) と、transfer の step を「同期の決定」と「await する効果」に分ける作業。0326 の候補 8 (転送の要求の所有権の遷移) は待たない。
+
+関連: [done/102-task-architecture-review-2026-10-01.md](done/102-task-architecture-review-2026-10-01.md), [done/106-feat-unsent-request-retirement-primitive.md](done/106-feat-unsent-request-retirement-primitive.md), [done/119-refactor-split-smbclient-and-test-monoliths.md](done/119-refactor-split-smbclient-and-test-monoliths.md), [../docs/architecture.md](../docs/architecture.md)
+
+## 概要
+
+119 でファイルを移すだけの分割は終わった。`SMBClient.swift`（11,521 行）に残るのは `actor SMBSession` の本体（357〜8447 行、stored property は 116〜119 個。数え方で変わる）、
+transfer の engine の `extension SMBSession`（8449〜11162 行）、driver（11170 行からの `extension SMBClient` の streamRead と `smbWriteTransfer`）で、どれも `SMBSession` の private な状態に触る。
+102 の結論のとおり、ここから責務を減らすには、状態の持ち主を別の型にする必要がある。
+
+この issue では、**同期で閉じ、他の状態を読まずに自分の不変条件を守れる状態のまとまり**を、actor が `private var` で持つ struct（collaborator）へ切り出す。
+actor・protocol・別の executor は足さない。行数だけが減る案は採らない。
+
+設計は Fable（swift-architecture-designer）に読み取りだけで相談し、main agent が主要な主張を実コードで確かめた。本文は観点を分けた反証レビュー 3 本に通した（末尾の「反証レビュー」）。
+
+## 守る不変条件
+
+- reader は frame ごとに actor をまたがない（`docs/architecture.md` の session の reader の節）
+- 送信の順序と、credit の返金の順序
+- transform の nonce は一意（`transformNonceCounter` を進めるのは `nextTransformNonce` だけで、呼ぶのは `sendEncrypted` の 1 か所。seal まで await を挟まない）
+- 署名してから暗号化する（`sendValidateNegotiateSigned` のコメント、MS-SMB2 §3.2.5.5）
+- 送信の hot path に入れ子の Task と global executor への移りが無い（`SMBUnsentRequestActivationTests.testSourceShapeSenderHotPathHasNoNestedTasksOrGlobalExecutorHops`）
+- Linux でビルドできる（`#if canImport(CryptoExtras) && !canImport(CommonCrypto)` の CMAC context を含む）
+
+## 候補と順位
+
+| 順 | collaborator | 移す状態 | 価値 | リスク |
+|---|---|---|---|---|
+| 1 | `SMBSessionSecurityContext` | `signingKey` / `signingCMACContext` / `signingRequired` / `signingAlgorithm` / `encryptionKey` / `decryptionKey` / `encryptionAlgorithm` / `transformNonceCounter`（401〜413 行。署名・暗号の鍵・algorithm・nonce の stored property はこれで全部） | 鍵が actor の他の部分から読めなくなる。鍵の有無で分ける判定（`encryptionKey == nil` が 13 か所）が 1 つの型の問い合わせになる | 低（同期の値型。hot path なので性能を測る） |
+| 2 | `SMBResourceRetirementLedger` | `cleanupLedger` / `treeCleanupLedger` / `treeLifecycle` / `treeIdentityByTreeId` / `nextTreeIncarnationSequence` | file と tree の遷移（`transitionCleanupLedger` / `transitionTreeCleanupLedger`）の中心の `switch` を 1 つにし、harness（下の「候補 2 の前提」）を消す | 低〜中 |
+| 3 | `SMBWireRequestTable` | `pendingResponses` / `pendingMessageIdByIdentity` / `activePostAuthRequestRecords` | 最大（102 の「wire lifecycle の所有者」） | 高（reader が毎 frame 通る。`validateResponseSlice` の二段の commit を表せる API が要る） |
+| 4 | `SMBReaderEpoch` | `readerLifecycle` / `readerTasks` / `readerHandle` | 中 | 中（判定が `pendingResponses` に依存するので 3 の後） |
+
+102 が本命として挙げたのは 3。1 を先にするのは、3 が hot path の作り替えでリスクが高く、1 は同期の値型で挙動を変えずに入れられるから。1 で struct の置き方とテストの付け替えの手順を固めてから 2・3 へ進む。
+
+## 1 手目: 候補 1（`SMBSessionSecurityContext`）
+
+`SMBSessionCrypto.swift` に置く internal な struct。公開面はすべて同期で、actor の stored property の上で直接呼ぶ（コピーして書き戻さない。nonce が重なる）。
+
+- 署名の計算の中心は既に `enum SMBSessionSigning`（`signatureForNormalizedPacket` / `signature` / `gmacNonce`、同じファイル）にある。struct はそれを呼ぶ側で、置き換えない。
+  struct が新しく持つのは、鍵と algorithm の組・CMAC context の `#if` の分岐（`signedPacket`）・応答の検証・transform の seal / open・nonce の採番
+- メソッド（案）: `selectAlgorithms`（NEGOTIATE の後）/ `installKeys` / `sign(_ packet: inout [UInt8])` / `seal(_ packet:, sessionId:)`（nonce を進める mutating）/ `open(transformFrame:, sessionId:)` /
+  `verify(...) -> SMBVerifiedResponseProtection` / `canSign` / `canEncrypt` / `transformOverhead` / `responseProtectionPolicy`。
+  ほかに、`validateResponseFrame` の `signingRequired, signingKey != nil`、`negotiatedSecurity()` の鍵の有無と algorithm、`logNegotiatePerf` の `signingAlgorithm` を読む accessor が要る
+- `seal` は「鍵があれば暗号化する」判定を持たない。暗号化するかは呼び出し元が決める（VALIDATE_NEGOTIATE は securityPolicy・share の flag・`sessionFlags` で決める。914〜915 行）
+- `open` は復号だけをする。`decryptTransform` の `SMBPerfLog.line` と `debugDump`（`debugLogger` を読む）は actor に残す
+- 鍵を入れる経路は 3 つあり、挙動が違う。1 つの `installKeys` に寄せるときは違いを引数で残す
+  - init: CMAC context を `try?` で作り、失敗すると nil のまま進む（554 行）
+  - `connect`: `try` で作り、失敗すると throw する（767 行）
+  - テスト用の `installEncryptionStateForTesting` / `installValidateNegotiateStateForTesting`: 暗号の鍵だけを上書きし、署名の鍵・`signingRequired`・nonce の counter は残す
+    （`SMBNegotiateValidationTests` は init で署名の鍵を入れてからこれを呼ぶ）。struct を作り直す実装にしない
+- 動かさないもの: `sessionId`（全コマンドの encode が読む。引数で渡す）、`sessionFlags`・`negotiateRequestSnapshot`・`negotiateResponseResult`・`maxReadSize` / `maxWriteSize`（交渉の結果という別のまとまり）。
+  `sessionFlags` と鍵の有無を組み合わせる判定（`requireEncryptionKeyIfDemanded` など、885・6013・6018 行）は actor に残し、鍵の有無だけを struct に問い合わせる
+- 可視性: `SMBSession` の stored property は 1 つも上げない。`private enum SMBVerifiedResponseProtection`（91 行）は型ごと `SMBSessionCrypto.swift` へ移って internal になる。
+  struct は internal のまま、Sendable でない field を持たせない（3168 行は `@Sendable` の closure の中から `encryptionKey` を読んでおり、`security.…` にすると struct が actor の外へコピーされる）
+
+### commit の順（各 commit が単独でビルドとテストを通す。1〜4 は挙動を変えない）
+
+1. test: 足りない固定のテストを足す。production は触らない。
+   今あるテスト（`SMBSessionSetupSecurityTests`・`SMBTransformCipherTests`・`SMBNegotiateValidationTests`・`SMBWireDiagnosticsTests` の署名・暗号の検査）は 1 回の送信しか見ていない。
+   連続する 2 回の暗号化送信で nonce が重ならないことを `SMBSession` を通して確かめるテストを足す
+2. refactor: struct を足し、8 つの property を `private var security` 1 つに置き換える。メソッドは動かさず、参照を `security.…` に書き換えるだけ（compiler が全参照を挙げる）。
+   init の引数（`signingKey:` / `signingAlgorithm:` / `signingRequired:`）は変えない
+3. refactor: `sign` / `seal` / `open` / `verify` と nonce の採番を struct へ移し、field を `private` にする。`SMBSessionSecurityContextTests` を足す（sign → verify の往復（CMAC / GMAC）、seal → open の往復（4 つの cipher）、nonce が進むこと、鍵が無いときの error の文言）。
+   同じ commit で、関数の名前を文字列で読むテストを直す:
+   - `SMBVerifySignedConstantTimeTests`: 読む先を新しい `verify` の本文へ。比較を `==` に書き換えて落ちることを確かめる
+   - `testSourceShapeSenderHotPathHasNoNestedTasksOrGlobalExecutorHops`: `private func signedPacket(` を終わりの目印に使っている（2190 行）。移した先の本文も範囲に入れる
+   - `SMBCryptoPrimitiveTests` の `SMBSession.transformNonce(counter:length:)` の呼び出し（240・244 行）
+4. refactor: `sendPlaintext` と `sendEncrypted` の後半（credit の確保から返金まで）を 1 本の関数に寄せる。違いを引数で残す:
+   送る segments（`[packet]` と `[try header.encode(), sealed.ciphertext]`）、`claimOrReserveCredit` に渡す平文の packet、`sendEncrypted` だけが credit の確保の前に打つ `try Task.checkCancellation()`（6239 行）、
+   `header.encode()` を `do` の中で行う（失敗が terminalize と返金を通る）こと。
+   `encryptionKey == nil ? .sessionDefault : .encryptedRequest` の 7 か所（3168 / 3306 / 8493 / 9763 / 9796 / 10205 / 10238 行。同じ式で同じ意味。3233 行と 2608 行は別の方針で対象外）を `security.responseProtectionPolicy` にする。
+   同じ commit で `testSourceShapeSenderHotPathHasNoNestedTasksOrGlobalExecutorHops` の目印の組（`sendPlaintext` / `sendEncrypted` / `terminalizeSendFailureBeforeCreditRefund`）に新しい関数を足す。足さないと、`transport.send` を含む本文が検査の範囲から外れて緑のまま通る。
+   hot path なので、この commit を単独で push して `bin/ci/verify-agent-push` の Performance を見る
+5. （任意・別の push）鍵の導出（`connect` の dialect の分岐）を struct の static へ
+
+2〜4 は `Sources/SMBee` を変えるので、commit してから smoke（`bin/e2e/smoke-all`）を回すのが repo の手順。この host は XCTest が無く gate を回せないので、
+E2E は push の後の CI（`verify-agent-push` の E2E）で確かめる（119 と同じ扱い）。unit は Linux の container（`bin/ci/swift-image`）で回す。
+
+### 受け入れ条件（候補 1）
+
+- [x] 8 つの property が `SMBSession` の stored property から消え、`SMBClient.swift` から鍵（`signingKey` / `encryptionKey` / `decryptionKey` / `signingCMACContext`）を直接読む式が 0 件（field が `private` なので compiler が止める）
+- [x] 送信の後半が 1 本になり、`sendPlaintext` と `sendEncrypted` に credit の確保・`markSendStarted`・`transport.send`・返金の文が残らない
+- [x] 関数の名前を文字列で読むテスト（上の 3 本）が、移した先の本文を検査している。それぞれ実装をわざと壊して落ちることを確かめた
+- [x] nonce が重ならないことのテストと `SMBSessionSecurityContextTests` が、実装を壊すと落ちる
+- [x] `verify-agent-push` の Test / E2E / Performance が通る（Performance は既存の regression gate の判定のまま）
+- [x] `make lint-analyze`（CI の `swiftlint-analyze`）と code-coverage の job が通る
+
+### 未決の点（1 手目の中で決める）
+
+- `verifySigned` と `verifyResponseProtection` の扱い。`verifySigned` を呼ぶのは `verifySignedForTesting` だけで、それを呼ぶテストは `SMBVerifySignedConstantTimeTests` の 2 本（3 本目はソースを読む）。
+  意味も違う: `verifySigned` は署名が必須なのに署名が無いと throw する。`verifyResponseProtection` は `.unprotected` を返し、要否は request ごとの規則が後で判定する。
+  struct の `verify` は本番の `verifyResponseProtection` の意味に揃え、2 本は本番の経路（応答の受け入れ）で同じことを見る形に直すか、`verify` の戻り値を見る形に直す。commit 3 で決める
+- ~~性能の gate~~（決着 2026-12-04）: CI が合否を決める測定は `bin/ci/resource-performance-container` の `swift test -c release --filter "SMBee(PerformanceRegression|ResourcePerformance)Tests"` で、
+  `SMBeePerformanceRegressionTests` は署名つきの session（CMAC）を通る（暗号化の経路は通らない）。`bin/ci/run-performance-regression` は workflow から呼ばれない手動の道具。
+  release の SwiftPM は module 全体を最適化するので、別ファイルへ移しても inline は妨げられない
+- `scripts/check-code-coverage.sh` の `SMBClient.swift=65`: 移すのは unit で通りやすい部分なので、`SMBClient.swift` の割合が下がりうる（未計測。commit 3 の push の後に CI の code-coverage job で見る）
+
+## 候補 2 の前提: harness 2 つは残骸
+
+`SMBPreparedCleanupLedger` と `SMBTreeLifecycleHarness`（`SMBCleanupPreparation.swift`）を使うのは `SMBCleanupPreparationTests` だけで、
+コメントは「production cleanup continues to use its existing adapter until the atomic activation milestone」と書く。
+done/106 によれば、harness は準備段（P1 / P2）で入れたもので、有効化（A）は production の既存の遷移（`SMBSession.transitionCleanupLedger` / `transitionTreeCleanupLedger`）で済んでいる。
+harness は production に接続されずに残り、本物と別の遷移表をテストしている（`SMBCleanupPreparationTests` の SourceShape のテストは harness の `func transitionCleanupLedger(` を読む）。
+
+候補 2 では、struct に本物の遷移を移し、harness のテストを struct に向け直してから harness を消す（テストを消すのではなく、検査の対象を本物にする）。
+file と tree の遷移は中心の `switch`（`beginAttempt` / `retireUnsentForDeadline` / `abandonUnsent` / `beginDrain` / `finalResponse`）だけが同じで、周りは違う:
+file の遷移だけが `.treeDisconnected` と `.terminal` を先に扱う・`currentEntry == nil` で `beginAttempt` 以外を断る・変化のたびに `resumeCleanupLedgerCountWaiters()` を呼ぶ。`.terminal` の次の状態も違う（file は `current`、tree は `nil`）。
+共通にするのは中心の `switch` だけで、周りの差は残す。関数の名前を文字列で読むテスト（`SMBUnsentRequestActivationTests` の 1818 / 1830 / 1855 / 1873 / 1981 / 2090 行、`SMBCleanupPreparationTests` の 892 / 921 行）を同じ commit で直す。
+
+## 確かめた事実（main agent、2026-12-04）
+
+- `verifySigned` を呼ぶのは `verifySignedForTesting` の 1 か所だけ。reader の経路は `verifyResponseProtection`
+- `SMBVerifySignedConstantTimeTests.testVerifySignedCallsTheConstantTimeComparisonPrimitive` は `verifySigned` の本文だけを読んでいた。
+  本番の比較を `==` に書き換えても緑だった → 両方を読む形に直した（commit「test: 定数時間の署名比較の検査を、本番の verifyResponseProtection にも向ける」。本番の比較を `==` に書き換えて落ちることを確認）
+- `bin/ci/network-performance-study-arm` の `apply_098_backport` は `cmac-before` / `cmac-after` の arm（古い commit の worktree）だけが呼ぶ。HEAD の鍵の導出には当たらないので、commit 5 で直す必要は無い
+
+## 採らない案
+
+| 案 | 理由 |
+|---|---|
+| テスト用の hook を 1 つの struct に束ねる | `ForTesting` か `Hook` を名前に含む stored property は 46 個（`grep`）。どれも共有の状態ではなく、束ねても使う所は減らず、property の数が減るだけ。hook は、その hook が見ている collaborator を切り出すときに一緒に動かす |
+| stored property を internal に上げて `extension SMBSession` をファイルに分ける | 102 と 119 で判断済み。状態の共有が減らない |
+| collaborator を actor にする | frame ごと・request ごとに actor をまたぐ。issue 010 の probe 3 は、reader の Task が actor の外で始まるだけで frame ごとの起床が 0.0085 → 0.995 に増えたことを測った（collaborator の actor そのものは測っていない。類推） |
+| collaborator ごとに protocol を切る | 実装は 1 つで、hot path が existential を経由する |
+| `SMBSessionSecurityContext` に transport や credit を持たせて送信まで任せる | 暗号の型が wire の順序（credit の返金・`markSendStarted`）に依存し、責務が混ざり直す |
+| transfer の driver を別ファイルへ移すためだけに step のメソッドを internal にする | 119 Phase 2b の判断のまま |
+
+## transfer の engine を collaborator にできるか（119 の再提起の条件）
+
+今はできない。engine と本体の間の呼び出しが両方向にある（Fable の数え: engine から本体のメソッドを 27 種類、本体から engine のメソッドを 25 種類呼ぶ）。
+`transitionTransferRequest(` の呼び出しは 93 回で、engine の中が 71 回、本体の中が 22 回（定義は engine の中の 1 か所）。
+`activePostAuthRequestRecords` を engine が作り、本体の sender loop と reader が同じ record を更新する。`admitReadTransferRequest` などは状態の更新と await が交互に並び、struct に載らない。
+やるなら前提は: 候補 3（record の生成と回収を表の操作にする）→ 送信の経路を 1 本にする（`usesSenderLoop` の分岐）→ transfer の step を「同期の決定」と「await する効果」に分ける。
+3 つとも hot path の作り替えなので、transfer の engine を次に機能追加で触るときまで待つとしていた。前の 2 つは候補 3 の S1〜S7 として行うことにした (2026-12-24)。step を分ける作業は、今も待つ。
+
+## 候補 3 の設計 (2026-12-23 の調査)
+
+[0326](0326-refactor-extract-domains-from-large-types.md) の判断 2 (候補 3 を、機能を足すのを待たずに始めるか) の材料にするための調査。
+opus のサブエージェントに `02b612a` を読ませて設計させ、別の opus のサブエージェントに反証させた。設計の段では、わざと壊す確認も、命令の数の計測もしていない。
+その後で S0 と S1 を行った (下の「S1 の記録」)。「今の形」と「段階」の数は、S1 の前のコードを指す。
+`02b612a` は 0326 の候補 7 より前だが、下の「今の形」の数は候補 7・10 の後も同じ (違う所はその場に書いた)。
+関数の名前だけを書いたものは `Sources/SMBee/SMBClient.swift` にある。record は `SMBSessionActiveRequestRecord`、pending は `SMBPendingResponse`。
+
+### 結論
+
+| 作業 | 中身 | 推奨 |
+|---|---|---|
+| 本体 (S2〜S5・S7) | record と pending を 1 つの型にし、索引を struct に入れ、送信の経路を 1 本にする | 待つ → 行う (2026-12-24) |
+| S0 | 今の挙動を固定するテスト 3 本。製品のコードは変えない | 済み (2026-12-23) |
+| S1 | 写しを消す commit 3 本 | 本体を待たずに行う。実装とテストは済み (2026-12-23)。1 本ずつ push する |
+| S6 | 応答の検証を外へ出す ([0333](0333-refactor-extract-response-validator.md)、0326 の候補 4) | S5 の後に行う |
+
+本体は、いったん待つと決め、次の日に行うと決め直した。経緯は下の「決めたこと」の 2 に書いた。
+
+[067](067-perf-partial-read-api-for-thumbnails.md) の B (CREATE・READ・CLOSE を 1 往復で送る) も、送信の経路に機能を足す。B にするか、読みを同時に出す D にするかは決まっていない。B を選ぶなら、本体の後に行う。
+
+### 今の形
+
+- pending の property は 40 個。11 個は record と同じ値で変わらない。10 個は record も同じ事実を持つ。2 個は要らない。2 個は接続前の経路だけが使う。15 個は pending にしか無い
+- 同じ事実を record と pending の両方へ書く所は、15 関数の 27 か所
+- 片方を書き忘れると、`completeOrdinaryDrainIfReady` と `finishAcceptedFinal` が log を出さずに戻る。応答の期限のタイマーがある要求では、`requestDidTimeOut` が接続ごと閉じる。タイマーの無い要求 (long poll・送り切る前に最終応答が来たものなど) では、呼び出し元が戻らない
+- 2026-12-04 以降に、この 15 関数のどれかを変えた commit は 12 本ある (0326 の候補 7 を含む。その関数だけを変えたのは `194c74c` の 1 本)。片方だけの更新が原因で利用者に届いた不具合は、その中に見つからなかった。
+  近いのは 319 で、pending 1 件が「応答待ち」と「送信の所有が残る」の 2 つの意味を持っていた
+
+### 出す型
+
+要求 1 つをオブジェクト 1 つ (`final class SMBWireRequest`) にし、identity と MessageId の 2 つの索引を持つ struct (`SMBWireRequestTable`) を `SMBSession` が `private var` で持つ。
+
+採らない案:
+
+| 案 | 理由 | 再提起に要るもの |
+|---|---|---|
+| 今の 2 つの型をそのまま struct に入れる | 54 関数を触っても、二重に持つ事実が 1 つも減らない | S1 の後に残る組の更新を 1 か所に集めるだけで足りると示す、実際の失敗の例 |
+| 要求 1 つを値の型にする | chunk ごとに struct を写す形は、この経路で 2 回遅くなった (106 の owner、0326 の `SMBNegotiatedSession`) | 命令の数の差が、オブジェクトの案と比べて READ・WRITE とも 0.1% 以内。Linux と macOS の両方で数える |
+| `FileId` の索引か、配列の slot を足す | 前者は `beginFileCleanupIntent` のコメントが断っている。後者は 106 で効果が小さかった | CLOSE が多く、同時に飛ぶ要求も多い場面の計測 |
+
+### 段階
+
+各段階は 1 commit で、単独で build とテストを通す。
+
+| 段階 | 中身 | 先に要るもの | 減るもの |
+|---|---|---|---|
+| S0 (済み) | テスト 3 本 (下) | 無し | |
+| S1a (済み) | `pendingMessageIdByIdentity` を消す。`pendingResponses` と必ず一緒に動く写し | 無し | 表 1 つ |
+| S1b (実装済み) | `cancelledBeforeEnqueue` を消し、record の `caller` から導く | 再現テストを同じ commit に入れる | 集合 1 つ |
+| S1c (実装済み) | wire drain のタイマーを record だけに持たせる | 無し | 集合 1 つ・pending の 5 個・組の更新 8 か所・[293](293-refactor-smbsession-send-cleanup-duplicated-rules.md) の D |
+| S2 | cleanup の soft のタイマーを、identity で引く辞書 1 つにする | S0 の 3 本目 | 2 個・組の更新 2 か所・293 の B |
+| S4a〜d | pending を record へ移し、pending の型を消す | S1c・S2。S4c の前に、`transitionTransferRequest` の `.acceptFinal` を直す (下の注意) | 16 個 (record と同じ値 11・record も持つ事実 5)・組の更新 17 か所・293 の C |
+| S5 | 索引 2 つを `SMBWireRequestTable` に入れる | S0 の 2 本目・S4d | 表を直に書く口 |
+| S6 | 応答の検証を外へ出す | S0 の 1 本目・S5 | actor の 4 関数・276 行 |
+| S3 | 接続前の経路に乗るテスト約 155 本を移す | S7 の直前に行う | |
+| S7 | 送信の経路を 1 本にする (`usesSenderLoop` を無くす) | S3 | 約 260 行 (見積もり。0326 の後で数え直した) |
+
+- この issue の候補 1・2 は「包んでから中を整える」順だった。ここでは写しを先に減らす。先に包むと、二重に持つ事実を減らさないまま 54 関数を変えることになる
+- S4b〜d は遅くなりうる。class の property は触るたびに排他の検査が走る。106 の Commit 5 では、この検査が増えた命令の上位にあった。命令は約 6.8% 増え、arm64 の CI の読む速さは 8.5% 下がった
+- 段階ごとに push を分け、命令の数と CI の 20 組の両方で見る。命令の数だけでは足りない。106 の Commit 3 は、命令の増え方が 4.9% (手元の arm64) なのに、CI の読む速さが 19.2% 下がった (当時の x86 の runner)。
+  106 は、thread を起こす回数が増えたためと見ている。ただし context switch の数は、速さの向きを示さなかった (106 の実験 E1〜E5)。見るのは速さと CPU 時間
+- 命令の数は、64 KiB あたり READ でも WRITE でも、段階の前の commit より 0.1% を超えて増えないことを、Linux と macOS の両方で確かめる (0326 の候補 7 と同じ幅)。
+  段階ごとに相手を替えると、小さい増え方が積み重なっても通る。そこで S2 の前の commit とも比べる。
+  CI の 20 組の目安は 0326 と同じで、読む速さは −3.45%、書く速さは −2.43% まで
+- S4a〜c の間は、record と pending の両方の費用を払う。途中は値を記録するだけにし、条件は S4d の後に、S4a の前の commit と比べて当てる
+- 数え方: Linux は `bin/linux-test instructions` が数える (署名だけの転送)。macOS の道具は repo に無い。benchmark の転送だけを release で build し、`/usr/bin/time -l` の命令の数を前後で交互に数える。0326 で見つけた増え方は、macOS で READ +0.21%・WRITE +0.48%、Linux では +0.03%・+0.08% だった
+
+S0 の 3 本 (2026-12-23 に足した。2 と 3 は、規則を壊すと足した 1 本だけが落ちる):
+
+1. 知らない MessageId への、署名の合わない応答は接続を閉じる: `testAResponseForNoRequestWithAWrongSignatureEndsTheConnection`。
+   仕様の順に変えると、前からある `testCleanupDispatchSignatureFailureClosesTransportAndClearsLedger` も落ちる (まだ送っていない要求への応答を見るテスト)
+2. credit を待つ間に捨てられた READ が、tree の barrier を完了させる (`settleAbandonedCreditPreparation`): `testTreeCloseDisconnectsBeforeItsDeadlineWhileAShareListingWaitsForCredit`
+3. 期限で諦めた tree の cleanup が `.retiredUnknown` を残す (`SMBResourceRetirementLedger.retireTreeCleanupUnsentForDeadline`): `testATreeCleanupGivenUpAtItsDeadlineStaysUnresolvedAndEndsTheQuarantine`
+
+### S1 の記録 (2026-12-23)
+
+写しを消す commit 3 本。1 本ずつ push し、性能も 1 本ずつ測る。S1a は 2026-12-24 に push した。残りの 2 本は、前の 1 本の CI の値を読んでから push する。CI の列は、そのたびに埋める。
+
+- S1a: 表 `pendingMessageIdByIdentity` と、その出し入れだけの関数 2 つ (`storePendingResponse`・`messageId(for:)`) を消した。
+  - 表に入るのは、接続前の要求だけだった。接続後の要求について尋ねても、record があるかどうかを問わず、答えはいつも「無い」だった。接続前に送る転送 (テストだけ) には record があり、その `messageId` に同じ番号が入っている。どちらも、消しても答えが変わらない
+- S1b: 集合 `cancelledBeforeEnqueue` を消した。`enqueuePostAuthRequest` は、`Task.isCancelled` と、record の `caller` が `.timedOut` かを見る。
+  - 設計は、record の `caller` の `.cancelled` も見る形だった。取り消しは、判定をするのと同じ task の `onCancel` からしか来ないので、`Task.isCancelled` だけで足りる。取り消しで `caller` を書き換える文も消した
+  - `.localRefusal` (tree を閉じる処理が断った要求) は見ない。拾うと、返す error が `CancellationError` に変わりうる
+  - record が無いときは、前と同じく、諦めていないものとして扱う。設計は「諦めた扱いにする」と書いていたが、その枝に届く順が無いので足していない
+  - 記録の値は 1 か所で変わる。答えを返した要求や送る前に断った要求が後から取り消されても、`caller` は `.success` や `.localRefusal` のまま残る。前は `.cancelled` に変わり、identity が接続の終わりまで集合に残った。呼び出し元に見える違いは無い
+- S1c: 取り消した要求の応答を待つ期限とタイマーを、record だけに書く。集合 `terminalWireDrainTimerIdentities` と、pending の `wireDrain…` の property 5 個を消した。
+  - 期限を過ぎたら接続を終わらせる 5 つの関数は、理由だけを渡して `beginWireDrainTerminalization(cause:)` を呼ぶ ([293](293-refactor-smbsession-send-cleanup-duplicated-rules.md) の D)
+  - record の `wire` を `.sessionTerminal` にする文は書かない。`failAllPendingResponses` が、同じ turn のうちに、転送以外の全部の record に書く
+  - `applyResponseEffect` の期限の判定から、転送の枝を消した。転送の要求はこの期限を持たない
+  - 106 の 4.1 は、join が終わるまでタイマーの identity を保つと決めている。record の `wireDrainTimerIdentity` が join の終わりまで残るので満たす
+
+| 段階 | テスト (Linux の container) | Linux の命令の数 (1 つ前との差、READ / WRITE) | macOS の命令の数 (1 つ前との差、READ / WRITE) | CI の 20 組 (1 つ前との差、READ / WRITE の速さ) |
+|---|---|---|---|---|
+| S1a | 1,568 本 (skip 66) | −0.117% / −0.122% | −0.09% / −0.18% | −1.11% / −2.31% |
+| S1b | 1,570 本 (skip 66) | +0.014% / +0.005% | −0.11% / −0.06% | (未測定) |
+| S1c | 1,573 本 (skip 66) | −0.961% / −1.013% | −1.57% / −1.56% | (未測定) |
+
+命令の数は 64 KiB あたり。macOS では 4 つの build を 30 回ずつ交互に測り、中央値を比べた。3 本を合わせた差は、macOS で READ −1.77%・WRITE −1.79%。
+S1a の CI の run は 51389556365。user CPU は READ +1.35%・WRITE +2.85%。4 つの値とも、コードが同じ 2 つの commit を比べた run で出た幅に収まる (速さは READ ±3.45%・WRITE ±2.43%、user CPU は ±3.74%・±4.29%)。
+E2E (container Samba の `smb302-encrypted-required`・`smb311-signing-required`) は、3 本とも通った。macOS の `make lint`・lint の規則の自己テスト・debug の build・release の build も通った。
+S1c の後の木では、macOS で build した `smbcli` を 8 つのプロファイルの Samba へつないだ。`bin/e2e/smbcli-smoke.sh` と 32 MiB の put / get が、どれも通った。
+
+わざと壊して確かめた。S1a は表を消しただけで、壊せる判定が無い。
+
+- S1b: 5 通りに壊すと、全部のテストのうち 1〜3 本が落ちた。壊し方は、遅れた取り消しで結果を書き換える・後片付けの期限を見ない・`Task.isCancelled` を見ない・この 2 つを両方見ない・転送を断る
+- S1c: 17 通りに壊すと、この経路のテスト 101 本のどれかが落ちた。壊した所は、期限ちょうどと期限の後の判定・早く起きたタイマー・応答が済んだ後のタイマーの始末・session を閉じるときの待ち・閉じる理由の文言 4 つ
+  - 外してもテストが落ちない所は 4 つある。今の呼び出し元からは届かない枝 3 つと、`wireDrainTimerIdentity` の照合。理由は下に書いた
+
+反証は opus のサブエージェント 1 体に頼んだ。P1 は 0 件、P2 は 2 件、P3 は 9 件。利用者に見える動きは壊せなかった。
+
+- P2 は 2 件ともテストの抜けで、足した
+  - 列に入れる前の判定は、転送を除いている。この条件を外すと、転送を取り消しただけで接続が閉じうる。どのテストも落ちなかった
+  - 期限切れで接続を閉じる理由の文言は、入れ違えてもどのテストも落ちなかった
+- 消せる写しがほかに 2 つ見つかり、消した。取り消しのときに `caller` を `.cancelled` にする文と、接続が失敗したときに待ちのタイマーを取り消す文。session を閉じる処理が、同じタイマーを取り消して終わりを待つ
+- 今の呼び出し元からは届かない枝が 3 つある。`sendQueuedControl` の「最終応答を見た後」の枝、`completeOrdinaryDrainIfReady` の期限の比較、`finishAcceptedFinal` の `wireDrainDeadline == nil`。
+  どれも、今の呼び出し元は、先に同じことを確かめているか、条件が揃う前にしか来ない。確かめ忘れた呼び出し元が増えたときに働くので残した。本体で記録を 1 つの型へまとめる変更で、確かめる所も 1 つにして消す
+- `wireDrainTimerIdentity` は、期限と Task と一緒に入り、一緒に消える。照合を外してもテストは落ちない。次に消せる写しで、消すときは 106 の 4.1 も直す
+- 起こせなかった順が 1 つある。`enqueuePostAuthRequest` は、接続の終わり・期限・取り消しを確かめてから、要求を列に足す。この間に接続の終わりが挟まると、呼び出し元は待ったままになる。取り消しが挟まると、その取り消しは失われる (S1b の前は、これも待ったままになった)。確かめた結果は、下の 2 周目の反証に書いた
+- 残りは message とこの記録の言い方・数え方で、直した
+
+直した後に、もう 1 周の反証を通した (opus のサブエージェント 1 体)。P1 と P2 は 0 件、P3 は 5 件。
+P3 のうち 4 件は、コメント・message・この記録の文の誤りで、直した。残りの 1 件は、上の「起こせなかった順」が Swift 6.4 より前で起きうるという指摘で、動かして確かめた。
+
+- 指摘の中身: Swift 6.2.4 の古い object では、取り消しを確かめてから continuation を作るまでに `swift_task_switch` がある。そこで task が session の列に並び直せば、別の job が挟まる
+- 結果: 挟まらない。S1a の後のコードと Linux の Swift 6.2.4 で、確かめた直後に接続の終わりか取り消しを積んだ。
+  組み合わせは 8 通り (debug と release・session の executor を優先する task としない task・接続の終わりと取り消し)。どれも、要求が先に列へ入り、呼び出し元は error を受け取った
+- 対照: 同じ所に `await Task.yield()` か、同じ actor の async の関数の呼び出しを 1 つ足すと、呼び出し元は戻らなくなる (関数の呼び出しでは、executor を優先しない task だけ)。割り込みがあれば、この実験で見える
+- macOS の Swift 6.4 では、同じ形の小さなプログラムで確かめた。`SMBSession` そのものでは確かめていない。結果は Linux と同じ
+- 間に待ちを足さないことを、確かめる所のコメントに書いた。Swift のバージョンを変えた後に、戻らない呼び出しが出たら、ここを最初に疑う
+
+取り下げられた指摘は 4 件ある。
+
+- S1b で、取り消された task の CLOSE が新しく断られる: 前の条件にも同じ確認があった
+- S1c で、期限切れの枝が pending を書き戻さない: 枝の前に変えた値は無く、同じ turn で pending は全部空になる
+- S1b のコメントの「driver が列から外す」: 外す処理は driver の step か `onCancel` から呼ばれる。言い方が緩いだけ
+- S1a を検査した木が commit と違う: 違いはコメントと、テストの偽の transport の直しだけ
+
+### 実装するときの注意
+
+- S2: 応答ごとに辞書を引かない。soft のタイマーを引くのは、`cleanupDeadlines` のある要求のときだけにする。record がまだ無い intent のタイマーも `closeTransportAndWait` が待つようになるので、自分を待つ形にならないかを確かめる
+- S4b: `markRequestSent` は、転送の `sendPhase` を `.sent` にしてから barrier を確かめ、その後で `send` を `.fullySent` にする。1 つの事実にまとめても、この順の意味が変わらないようにする
+- S4c: `.acceptFinal` は、結果が失敗でも `wire` に `.finalAccepted` を書く。`failTransferRequest` は、応答の来ていない要求にもこれを使う。`finalSeen` を `wire` から導くと、来ていない応答を来たと答える。
+  応答の無い失敗 (`isSessionFatal: true`。渡すのは `failTransferRequest` だけ) には `.finalAccepted` を書かないようにする。代わりに何を書くかは、record を回収できる条件 (`reclaimActivePostAuthRequestRecordIfEligible`) と一緒に決める
+- S4a・S5: 接続前の転送 (通るのはテストだけ) は、`.beginPreparing` が identity で record を登録している。S3・S7 でテストから無くすまで、identity の索引に残す。外すと転送の遷移が record を引けず、何も起きない
+- S5: compound の 1 つ目の応答が、接続を終わらせることがある。検証で引いた要求を確定まで持ち越さず、応答ごとに引き直す
+- S5: 直す検査は 5 本。`testSourceShapeTransferOwnershipWritesStayInsideCanonicalTransition`・`testActiveRecordRemovalUsesReclaimerAndTerminalJoinNormalization`・
+  `testSourceShapeTransferNoTicketCloseUsesCanonicalSynchronousTransition`・`testSourceShapeSenderHotPathHasNoNestedTasksOrGlobalExecutorHops`。
+  1 本目は `record.transferOwner` という変数名を探すので、変数名を変えると、何も見つけないまま成功する。
+  5 本目は `testSourceShapeWhatTheScansCountIsPrivateToTheFileTheyRead`。索引が `SMBClient.swift` の private な宣言であることを見る。ほかの検査の前提なので、行を消さず、新しい置き場の宣言に替える
+- S5: 書く場所を型が守れるのは 22 個だけ。残る 13 個は転送の遷移が書く。0326 の候補 8 の後も、表へ移さない event が書くものは、外から書ける
+- S6: [0333](0333-refactor-extract-response-validator.md) の「保つこと」に書いた
+- S3・S7: `[wire] pending` と `[wire] sent` の行は、接続前の経路だけが書く。接続後の要求が書くのは `queued`・`commit`・`sender_frame`。
+  `SMBeeWireStressE2ETests` の `readTiming` は `pending` と `sent` を読む。使っているテストは 2 つある
+  - `testCreditFIFOHeadOfLineBlockingMeasurement`: 手元で回すだけの計測。CI は通らない。本物のサーバへつないだ READ では、今も値が取れない。`todo2.md` と done/068 は、この計測をやり直すよう書いている
+  - `testCreditWaitCaptureReadsTheTimelineARealSessionLogs`: unit で毎回走る。接続前の経路で読むので、今は値が取れる。S3 で接続後の経路へ移すと落ちる。どの行から時間を取るかは、S3 で決めて直す
+
+### 反証の結果
+
+依頼は「この設計は誤りだという前提で壊す」。指摘は 19 件 (P1 1・P2 7・P3 11) で、18 件を取り入れた。設計の細かい所だけを直したものは、ここには書いていない。
+残る 1 件は数え方への異論で、数は変えていない。組の更新の 27 か所のうち `applyCleanupDeadlineEvent` の 1 か所には、pending の側に対応する事実が無い。
+
+- P1: 設計は、S6 を「本体を待つ理由が無い」として切り離すよう勧めていた。0326 に、待つ理由 (先に境界を決めると作り直しになりうる。今は 0333 にある) を書いてあった。その心配は、設計が書いた signature で実際に起きていた (0333 の「保つこと」の `finalSeen`)。推奨を「本体と一緒に行う (S5 の後)」に変えた
+- P2: 命令の数を Linux だけで見る条件・「この領域だけを変えた commit は 0」という数・067 の B の近さ・決め直す時期・接続前の転送の索引・`docs/smb-protocol.md` に入れる文の案
+- 壊せなかったもの: S1 の 3 本が今と同じに動くこと (取り消し・期限・接続の終わりが重なる順を並べて読んだ)、上の数、「片方だけの更新が原因の不具合は見つからない」、S0 の 3 本が組めること
+
+調べる途中で見つけた食い違い:
+
+- `docs/smb-protocol.md` は、知らない MessageId への応答を署名を確かめる前に捨てると書いていた。コードは署名を先に確かめる (署名を確かめないのは、平文の STATUS_PENDING・署名フラグの無い frame・署名の鍵が無い session)。文書の側を直した
+- `transitionTransferRequest` の `.acceptFinal` は `wire` の `.sessionTerminal` を上書きしうる。終端の join が元に戻すので、今は害が見つからない
+- `closeTransportAndWait` は、pending の `timeoutTask` と `cleanupDrainTask` を取り消すだけで待たない。どちらも起きた後に世代か表を見て戻るので、害は見つからない
+- 288 が未確認で残した「sender loop が断ってから record を回収するまでに、取り消しが入るか」の答えは「入る」。`runSenderLoop` の catch が `refundCredit` を待つ間に入る。`enqueuePostAuthRequest` の catch が集合から外すので、害は無い
+
+### 決めたこと (2026-12-23)
+
+3 つとも、ユーザー許可 (2026-12-06。判断待ちの問いは、推奨が opus の反証を通れば選んで進めてよい) により、レビューの上で推奨を採った。ユーザーが選んだ決定ではない。2 は、次の日のユーザー指示を受けて変えた。
+
+1. S1 (写しを消す commit 3 本) は、本体を待たずに入れる
+   - 得るもの: 表 1 つ・集合 2 つ・pending の property 5 個・組の更新 8 か所と、293 の D が消える
+   - 失うもの: 送信と応答の経路に触る push とレビューが 3 本増える。3 本とも chunk ごとに通る所を変えるので、1 本ずつ性能を測る。S1b は取り消しと期限の経路も変える
+   - 入れないと、本体を始めるときの変更が、19 関数の分だけ大きいまま残る。それまでにこの領域を触る変更は、写しの分も書く
+   - 変えた前の決定は 3 つ。どれにもユーザー決定の印は無い
+     - 「先回りしない」(2026-12-18)。例外は、0326 の候補 7 に続いて 2 つ目になる
+     - この issue の「候補 3・4 を待つ条件は変えない」(2026-12-23)。S1 は候補 3 の一部
+     - 293 の冒頭の、B・C・D を 121 の候補 3 と一緒に再開するという決定。S1c は D を消したので、293 も直した
+2. 本体は待つ → 行う (2026-12-24 に変えた)
+   - 変えた理由: ユーザー指示「つぎの5hリセットのタイミングでそれらのsub issueをやりやすい順番で処理していって」(2026-12-24)。「それら」は 0326 の子 issue で、そのうち 0333・0337・0338 に本体が先に要る。
+     指示は 121 を名指ししていない。含まれると読み、ユーザーにそう伝えた
+   - 待つなら、組の更新が 19 か所残る。失うもの: 067 の B を選んだとき、本体の分だけ B の着手が遅れる
+   - 始めると、残る 19 か所も無くなり、0326 の候補 4・8・9 と、293 の B・C を続けられる。失うもの: 今の経路が通ってきたテストと実績。すべての要求が通る所の作り替えなので、壊れたときの範囲は 0326 のどの候補よりも広い。
+     テスト約 155 本を移す間に、そのテストが守っていたものを落としうる。速さも落ちうる。大きい動画を読む速さが数 % 落ちても CI の gate (−15%) では止まらないので、段階ごとに命令の数と 20 組の値を読む
+3. S6 (応答の検証) は、S5 より先に出さない
+   - 検証は actor の中に残る。失うもの: 検証が状態を書かないことをコンパイラが守る利点と、応答 1 つの検証を session なしでテストできる利点を、S5 まで待つ
+   - 先に出すと、上の 2 つの利点を先に得る。失うもの: S5 までの変更のたびに、値の写しを作る所を書き直す手間。応答ごとに通る所を変えるので、性能の計測も 1 回要る
+
+## 反証レビュー（2026-12-04、read-only のサブエージェント 3 本: 事実 / commit の計画 / 過去の決定）
+
+採った指摘（本文に反映済み）:
+- commit 3・4 が `testSourceShapeSenderHotPathHasNoNestedTasksOrGlobalExecutorHops` の目印を壊す・範囲から外す（2 本が独立に指摘）
+- 「atomic activation」の計画は done/106 の有効化 A で済んでおり、harness は残骸（当初は「ユーザーの判断が要る」と書いていた）
+- 鍵を入れる経路 3 つの違い・`open` の副作用・accessor の不足・`SMBCryptoPrimitiveTests` の `transformNonce`・送信の後半の違い（`checkCancellation` と `encode` の位置）
+- 署名の計算の中心は既存の `SMBSessionSigning` にある。file と tree の遷移は中心の `switch` だけが同じ
+- 受け入れ条件の欠落、`transitionTransferRequest` を数えた範囲、102 と優先順位が違う理由、`encryptionKey == nil` が 7 か所のほかに 6 か所ある
+- 数の誤り: `verifySignedForTesting` を呼ぶテストは 2 本、engine の extension は 11162 行で閉じる
+
+採らなかった指摘: なし。commit 5 の「anchor を直す」は指摘のとおり前提が誤りだったので消した。
+
+反証できなかった主張: commit 2 は単独でビルドできる（init の引数を残せる・`nonisolated` からの参照が無い・`inout` のまま await をまたぐ所が無い）、nonce を進めるのは await の前の 1 か所だけ、
+7 か所の式は同じ意味、ファイルの行数と `actor SMBSession` の範囲、harness 2 つが Sources とテストの 1 組にしか出てこないこと。
+
+## 進捗
+
+- [x] 定数時間の比較の検査を本番の `verifyResponseProtection` に向けた（上の「確かめた事実」）
+- [x] 候補 1（commit 1〜5）
+  - [x] commit 1「test: 連続する 2 回の暗号化送信で transform の nonce が重ならないことを SMBSession を通して確かめる」（counter を進めないと落ちることを確認）
+  - [x] commit 2「refactor: SMBSession の署名・暗号の鍵 8 つを SMBSessionSecurityContext 1 つにまとめる」（Linux unit 923 件 0 failures）
+  - [x] commit 3「refactor: 署名・seal・open・応答の検証と nonce の採番を SMBSessionSecurityContext へ移し、鍵を private にする」（Linux unit 929 件 0 failures。比較を `==`・nonce を固定・seal に `Task {` の 3 通りに壊して、狙ったテストが落ちることを確認）。
+    `verifySigned` はテストからしか呼ばれていなかったので消し、2 本のテストは本番の `verify` を通す形にした（未決の点の 1 つ目の決着）
+  - commit 2・3 の敵対的レビュー（旧実装 57256c1 と並べて振る舞いの差を探す、read-only 1 本）: P1・P2 なし。P3 が 2 件。
+    `SMBSessionSecurityContextTests` の署名の照合は本番と同じ `SMBSessionSigning` を通る（コメントが「独立した実装と比べる」と書きすぎていた → 直した）。
+    `@Sendable` の closure（2 か所）が struct 全体をコピーする（挙動は同じ。commit 4 の後も closure は `security.responseProtectionPolicy` を読むので、コピーが消えたかは確かめていない）
+  - [x] commit 4「refactor: sendPlaintext と sendEncrypted の後半を sendFramedPacket 1 本にまとめ、応答の保護の方針を security.responseProtectionPolicy に寄せる」
+    （Linux unit 929 件 0 failures。`sendFramedPacket` に `Task { }` を足すと hot path の形のテストが落ちることを確認）。
+    敵対的レビュー（旧実装 5edec2f と並べる、read-only 1 本）: P1・P2 なし。P3 は 1 件で、1 回の送信ごとに async の呼び出しが 1 段増える（割り当てとコピーは増えない）。
+    bc388bc の `verify-agent-push`: Test / E2E / Performance とも通った。Performance の regression gate は PASS。
+    A/B の差は、read_stream・write_stream の throughput と user CPU のどれも within noise（-1.8%〜+2.6%）。
+    1 回目は SwiftLint の 2 job が runner を割り当てられないまま 15 分で cancelled になり、失敗した job だけを再実行して通った
+  - 5edec2f（commit 1〜3）の `verify-agent-push`: Test / E2E / Performance とも通った（regression gate PASS）。
+    その前の c02a08e の Test では、待ちに頼る競合のテストが 2 本落ちていた。
+    Linux では `testWithTreeHasFiniteHardDeadlineWhenRequestTimeoutIsNil` が落ち、その後 10 分の時間切れになった。
+    TSan では `testTreeWireBarrierWaitsUntilFinalCreditGrantAcknowledgement` が `CancellationError` で落ちた。
+    97b641d から `Sources/` の変更はコメントだけで、5edec2f では通ったので、121 とは関係のない flaky と見ている。再現は試していない
+  - [x] commit 5「refactor: connect の鍵の導出 (dialect の分岐) を SMBSessionSecurityContext.installSessionKeys へ移す」。
+    issue の案の「static」ではなく mutating のメソッドにした。鍵の field は private なので、static で鍵の組を返すと、外から鍵を入れる口が別に要る。
+    `connect` は `installSessionKeys` → `requireEncryptionKeyIfDemanded` → `prepareSigningContext` の順で呼び、順番は変えていない。
+    `SMBSessionSecurityContextTests` に 2 本を足した（3.0.x はサーバが暗号化に対応するときだけ暗号の鍵を作る / 3.1.1 は preauth の hash と cipher の鍵長を使う）。
+    Linux unit 934 件 0 failures。4 通りに壊して、どれも狙ったテストが落ちることを確認した。
+    壊し方は、3.0.x で常に暗号の鍵を作る / 3.1.1 の鍵長を 16 に固定 / 3.1.1 を 3.0.x の分岐で扱う / 3.1.1 で常に暗号の鍵を作る。
+    1 回目の Linux の全件の run は `SMBUnsentRequestActivationTests` の途中で 22 分止まった（013 に記録）。同じ木で回し直すと通った。
+    敵対的レビュー（旧実装 68f33f7 と並べる、read-only 1 本）: 振る舞いの差は見つからなかった。P3 が 2 件で、どちらも記録だけにした。
+    P3: 3.0.x のテストは cipher を指定していない（3.0.x の cipher は AES-128-CCM だけなので実害なし）。
+    P3: 3.0.x で `preauthMessages` を読まないこと、`serverSupportsEncryption` が false のとき既存の鍵を消さないことを、コメントに書いていない（`connect` は鍵の無い状態から呼ぶ。旧実装と同じ挙動）
+  - 817d5d9（commit 5）の `verify-agent-push`: Test / E2E / Performance / Issues の 4 本とも通った。Performance の regression gate は PASS。
+    A/B の差は、read_stream・write_stream の throughput と user CPU のどれも within noise（-3.3%〜+1.8%）。
+    1 回目の Test では macOS の `build-test` が 946 件中 1 件だけ落ちた。
+    落ちたのは `SMBClientCloseReconnectRaceTests.testPublicParentCloseQuarantinesChildBeforeWaitingForItsCreditWaiter` で、
+    「quarantine の準備の合図を受けた直後に credit の待ち手が 0」の assert が 1 を見た。
+    同じ run の Linux・TSan・ASan・coverage では通った。このテストは `connect` を通らない（`installSenderLoopStateForTesting` で session を組む）ので、commit 5 の経路には届かない。
+    落ちた job だけを同じ commit で再実行すると通った。合図と待ち手を外す処理の順序に依存する不安定なテストと見ている。再現は試していない。
+    → 122 で解消（原因はテストの数え方。合図の後に始まる子の TREE_DISCONNECT の credit の待ち手まで数えていた）
+- [x] 候補 2（harness のテストを本物へ向け直してから harness を消す）
+  - [x] 1 本目「refactor: cleanup の ledger・Tree の lifecycle・TreeId の対応を SMBResourceRetirementLedger へ移し、file と tree の中心の遷移を 1 つにする」。
+    5 つの stored property を `SMBResourceRetirementLedger`（`SMBResourceRetirementLedger.swift`）1 つにし、中心の `switch` を `nextAttemptState(after:_:)` 1 つにした。
+    `.terminal` の次の状態の差（file は先に全件を消す・tree は `nil`）と `.treeDisconnected` の扱いは、file の遷移が中心の `switch` の前で扱う形で残した。
+    `SMBSession.transitionCleanupLedger` は、ledger の待ち手を起こす（`resumeCleanupLedgerCountWaiters()`）だけの包みになった。
+    Linux unit 929 件 0 failures。壊す確認は 3 通りで、どれも狙ったテストが落ちた。
+    FileId の ledger へ遷移の外から書くと `testSourceShapeCleanupLedgerIsMutatedOnlyThroughTransitionFunction`、
+    Tree の lifecycle へ遷移の外から書くと `testSourceShapeTreeCleanupStatesStayInsideOwnerTransitions`、
+    `abandonUnsent` が `sending` を残すと `testM3AbandonedCloseIntentDoesNotRewriteLaterCommittedRequestError` が落ちる
+  - [x] 2 本目「refactor: production に接続していない cleanup と Tree の harness を消し、そのテストを SMBResourceRetirementLedger へ向け直す」。
+    `SMBPreparedCleanupLedger`・`SMBTreeLifecycleHarness` と、それだけが使っていた型（`SMBScopedFileIdLedgerKey` など）を消した。
+    `SMBScopedFileIdLedgerKey` は本物の `SMBFileIdLedgerKey` と同じ形の写しだった。
+    harness を検査していたテストは `SMBResourceRetirementLedgerTests`（7 本: 遷移表の全件・FileId の owner の柵・terminal・Tree の切断の範囲・Tree の lifecycle の owner と忘却・新しい incarnation を残すこと・Tree の cleanup の owner と terminal）に置き換えた。
+    Linux unit 932 件 0 failures。FileId の owner の柵を外す・どの incarnation の TreeId の対応も忘れる・どの owner の切断も受ける、の 3 通りに壊して、新しいテストが落ちることを確認
+  - [x] 1 本目の敵対的レビュー（旧実装と並べる、read-only 1 本）: 振る舞いの差は見つからなかった。P2 が 1 件、P3 が 3 件。
+    P2: `SMBSession` が ledger を丸ごと代入し直す・`await` の前の写しを書き戻す・`inout` で渡す形を、どの検査も止めていなかった。
+    P3: property の名前 `retirement` が転送の retirement のローカル変数と同じ綴りだった。
+    P3: 関数の終わりを探す正規表現が `init`・`private(set) var`・struct の閉じ括弧を区切りに数えず、最後の遷移の関数の後ろに足した書き込みを遷移の中と読んでいた。
+    P3（記録だけ）: 移した型が private から internal になった（テストが ledger を直接作るのに要る）。
+    3 件目「refactor: SMBSession の ledger を retirementLedger と呼び、丸ごとの置き換えと関数の区切りの取りこぼしを検査で止める」で、記録だけのもの以外の 3 件を直した。
+    Linux unit 932 件 0 failures。`SMBSession` で ledger を作り直す・struct の最後に足した `init` で書く、の 2 通りに壊して、それぞれ狙ったテストが落ちることを確認
+  - a2ea6db の `verify-agent-push`: Test / E2E / Performance / Issues の 4 本とも success。ただし script は rc=1 で終わった。
+    GitHub Actions が degraded の間、API が job の step を 0 件か `pending` で返し、必須の step を確かめる段で止まったため。
+    job のログでは、計測・artifact の作成・regression gate・upload の step が全部走っていた。
+    script の残りの段は手で回した: 20 ペアの AB/BA の順・CPU の一致・raw artifact からの比較（regression gate PASS）・network の read と write の sample 100 件ずつ。
+    A/B の差は、read_stream・write_stream の throughput と user CPU のどれも within noise（-1.1%〜+0.9%）
+- 候補 3 は、2026-12-24 に行うと決めた (「候補 3 の設計」)。候補 4 と、transfer の step を分ける作業は未着手（trigger: 送信の経路か transfer の engine に機能を足すとき）
+- 201 から継続 (2026-12-10): 候補 3 で、record の `responseProtectionPolicy` を表の操作に寄せることと、接続前 (pre-auth) の枝を NEGOTIATE・SESSION_SETUP だけに限ること (テストの `SMBSession(signingKey:)` を最大 150 前後直す) も一緒に行う。201 は省略時の policy を外し、`SMBPostAuthEnqueueTarget` と `SMBSessionSetupOutcome` を入れたところまで
+- 214 から継続 (2026-12-24 に決めた): ソースの字面を読む検査のうち、書く場所を型で限れるものは、可視性で守る形に替える。限れないものは、検査の文字列を直す。
+  S5 の表は型で限れる。0326 の候補 8 の owner は、書き込みも移すと決めたときに限れる。上の S5 の 5 本のどれを替えるかは、S5 で決める
+- 195 から継続 (2026-12-24): `SMBSessionSecurityContext` の `init` は、署名の準備の失敗を握り潰す (195 の記録 5)。本番では鍵が nil なので、握り潰す失敗は無い。鍵を渡すのはテストだけ。`SMBSession` の鍵つきの `init` を次に変えるときに直すとしていた。S3 がその `init` を使うテストを移すので、そこで直す
+- 146 から継続 (2026-12-24): READ の応答を受け入れる規則が、`SMBSession` の 4 か所に写されている (`readChunkReportingRequestedLength`・`stopReadTransferForEarlyFinal`・`completeReadTransferRequest`・転送の driver の `.decode`)。
+  146 は、この issue の着手の条件まで待つとしていた。候補 3 では扱わず、transfer の step を分ける作業と一緒に待つ
+- 288 から継続 (2026-12-18): 候補 3 と transfer の engine に、288 の監査 (設計系) の 2 件を含める。同じ trigger で行い、先回りしないとしていた。1 つ目は候補 3 の S1c と S2 で行う。2 つ目は済んだ
+  - タイマーの状態の持ち主が 2〜3 ある。wire drain の deadline・task・identity は record と `SMBPendingResponse` の両方に、cleanup のタイマーの task・identity は record・pending・tree の intent の 3 か所にあり、組で書かれている (片方だけを更新すると cancel が古いタイマーを見る)。候補 3 で持ち主を 1 つにする
+  - read と write の transfer engine は、名前の X を Read / Write に変えると同じになる関数が 19 組ある (`extension SMBSession` の転送の部分を `func` の名前で数えた。名前の違う写しは数えていない)。写しの間の差は 3 つで、どれも差を分ける理由は commit にも本文にも無い: drain タイマーを write は同じか早い deadline なら張り直さない (read は毎回張り直す。274 は、テストを直す範囲として製品のタイマーを変えないと決めている) / `discardCompleted…Slots` は read だけが変化を signal する / `failTransferRequest` は read を関数に任せ write は inline。共通の状態と手順を 1 つにする
+    - 2026-12-23: この写しを 1 つにする作業だけは、機能を足すのを待たずに進める。[0326](0326-refactor-extract-domains-from-large-types.md) の候補 7 で行う。候補 3・4 を待つ条件は変えない
+    - → 0326 の候補 7 で解消 (2026-12-23)。共通の状態は `SMBSessionTransfer` が持つ。写しの間の差のうち `failTransferRequest` は無くなり、残りの 2 つ (drain のタイマーの張り直し・捨てた slot の後の signal) も、後の commit で WRITE の書き方に揃えた
+  - 送信と cleanup の経路のほかの写し (FileId の拒否の規則・cleanup のタイマーの選び方・caller state の分類・wire drain の終端のブロック・ledger と lifecycle の組の遷移・request identity を作る手順・関数の中の局所の写し・cleanup の hard grace の固定、の 8 種) は 293 に書いた。候補 3 と一緒に寄せる
+- 0326 を起票 (2026-12-23): `SMBSession` など大きい型から出せる候補を並べた。候補 3 を待たずに出せるのは、接続の確立・tree の受け入れ判定・診断の 3 つで、`SMBSession` の製品のメソッドの 4% ほど。応答の検証・転送の所有権の遷移・送信待ちの列は、ここの候補 3 を待つ。[0326](0326-refactor-extract-domains-from-large-types.md)
+  - 接続の確立は出した (2026-12-23)。上の記録にある `negotiateRequestSnapshot`・`negotiateResponseResult` は `SMBNegotiatedSession` の `offer`・`answer` になった。`SMBSessionSetupOutcome` と `requireEncryptionKeyIfDemanded` は `SMBSessionHandshake.swift` にある

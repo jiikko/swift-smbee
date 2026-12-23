@@ -1,7 +1,7 @@
 # 201 (design): 最後の SESSION_SETUP 応答を検証し、保護の段階を接続の時点で 1 回決める (164・165 の残り)
 
 起票日: 2026-12-05
-関連: [164](164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [165](165-security-signed-session-accepts-unsigned-response-without-signing-required.md), [121](../pending/121-refactor-smbsession-state-collaborators.md), [done/117](117-feat-aes256-cipher-negotiation.md), [169](169-chore-security-audit-low-findings-and-rejections.md)
+関連: [164](164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [165](165-security-signed-session-accepts-unsigned-response-without-signing-required.md), [121](../121-refactor-smbsession-state-collaborators.md), [done/117](117-feat-aes256-cipher-negotiation.md), [169](169-chore-security-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -41,7 +41,7 @@
   費用: テストの `SMBSession(` は 271 か所・32 ファイルで、`installSenderLoopStateForTesting` は 105 か所。断りを入れると落ちるテストは未計数 (粗い見積もりで最大 150 前後)。
   `installSenderLoopStateForTesting` を兼ねる共通の factory に寄せる。この節の作業と一緒に決める
   (rule-harvest 2026-12-05: この罠を docs/testing.md に書く案は、121・201 で枝が変わると古くなり、テストを書く人が読む場所でもないので却下した。opus 3 体・sonnet 2 体の反証レビューの結論)
-- [121](../pending/121-refactor-smbsession-state-collaborators.md) (SMBSession の状態の分割) と範囲が重なるので、順番を決めてから始める。着手前に「段階 × 読み手」の表を作る
+- [121](../121-refactor-smbsession-state-collaborators.md) (SMBSession の状態の分割) と範囲が重なるので、順番を決めてから始める。着手前に「段階 × 読み手」の表を作る
 
 ## 3. `SMBCredential.isAnonymous` が public な `var`
 

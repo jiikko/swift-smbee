@@ -402,3 +402,20 @@ macOS の 1 件（54b0251）は、010 の修正より前の commit で起きた�
   「second send completes and wakes a replacement reader」(`transport.releaseBlockedSend()` の後に `waitForRequestSentCountForTesting(atLeast: 2)` が 5 秒で 2 に届かない)。
   前の 2 回の別の test・別の段とは違い、送信の完了を待つ段。その時点の reader の状態はログに出ていない (ASan の job は stdout の最後がバッファで欠けることがある)。
   失敗した job だけを再実行した。切り出すには、時間切れのときに reader の状態 (`receiveLoopRunningForTesting`・`readerTaskCountForTesting`・送信の試行の回数) をメッセージに出す観測が先に要る
+
+- 2026-12-23: この節の 2 本が落ちる原因を見つけて直した。手元の Linux container の全体のテストで `testSessionReaderStartsAfterEachFullSendAndStopsWhenNoResponseIsOutstanding` が
+  また落ちた。このテストでは 3 回目で、切れた待ちは「reader starts after full-send」。待ちの手順を読み直した。別の issue には切り出していない。
+  - 原因はテスト用の `ControlledReceiveTransport` にあった。`send` は、送信の試行を数えて待ち手を起こした後で、止める送信を `blockedSends` に入れていた。
+    その間にテストが `releaseBlockedSend()` を呼ぶと、放す送信がまだ無い。送信は止まったままになり、次の待ちが 5 秒で切れる
+  - 確かめ方: この 2 つの間に 0.1 秒の待ちを入れると、`SMBSessionReaderLifecycleTests` と `SMBCancellationCorrelationTests` の 42 本のうち、この 2 本だけが落ちた。
+    切れた待ちの名前は、上の 2026-12-11 と 2026-12-18 の記録と同じ。2026-12-06 の 2 回は、名前の記録が無い
+  - 直し: 試行を数える所を、送信を `blockedSends` に入れるのと同じ lock の中へ移した。
+    直した後は、同じ所に待ちを入れて `SMBRequestTimeoutTests` と `SMBeePendingResponseStateTests` も加えた 58 本を 3 回動かし、1 本も落ちなかった。
+    待ちを入れない形でも、全部のテスト 1,565 本と、この 58 本の 3 回が通った
+  - 同じ形の `BlockingSendTransport` と `M2BlockingSendTransport` も直した。今のテストは放す前に session の答えを待つので、直す前に待ちを入れても落ちない。後で足すテストのための直し。
+    `M2BlockingSendTransport` に入れた待ちは 10 ミリ秒。0.1 秒では、送信の始まりを 50 ミリ秒ほどで諦める `testClosingCancelsBlockedSendOwnedByCancelledTombstone` が落ちた
+  - ほかの部品も、opus のサブエージェントに読ませた。同じ順が残るのは 2 つで、どちらも直していない
+    - `CommandAwareCloseTimeoutTransport` の `waitUntilSent`: 応答を溜める前に合図する。使うテストは、放す前に session を待つか専用の合図を待つ。
+      `testBestEffortCloseTimeoutAllowsReadToDrainAndClearsLedger` などが落ちたら、まずここを疑う
+    - `POSIXLoopbackServer`: `accept` が戻る前に `close()` が来ると、descriptor と thread が process の終わりまで残る。`close()` で放されるのを待つテストは無い
+  - 製品のコードの reader の起動・停止は変えていない。上の 2026-12-11 の行が要ると書いた観測 (時間切れのときの reader の状態) は足していない

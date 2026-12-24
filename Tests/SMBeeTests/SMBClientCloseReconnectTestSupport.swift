@@ -1543,10 +1543,12 @@ struct SMBScriptedTransfer: Sendable {
     /// Chunks the caller got from a READ, or was told the server took from a WRITE.
     var deliveredChunkCount: Int { delivered.value / Self.chunkSize }
 
-    var requestCount: Int {
+    var requestCount: Int { requestHeaders.count }
+
+    var requestHeaders: [SMB2Header] {
         switch direction {
-        case .read: transport.readRequests.count
-        case .write: transport.writeRequests.count
+        case .read: transport.readRequests.map(\.header)
+        case .write: transport.writeRequests.map(\.header)
         }
     }
 

@@ -187,6 +187,22 @@ final class SMBSessionTransferTests: SMBeeTestCase {
         }
     }
 
+    func testTheRequestsOfATransferAskForTheCreditTheWindowLacks() async throws {
+        for direction in [SMBTransferDirection.read, .write] {
+            let transport = SMBWritePipelineScriptTransport()
+            defer { transport.failConnection() }
+            let transfer = try await startThreeChunksWithCreditForTwo(direction, transport: transport)
+
+            // The first request leaves 16 credits in the window, the second none.
+            let target = UInt16(SMB2Credit.targetWindowCredits)
+            XCTAssertEqual(transfer.requestHeaders.map(\.creditCharge), [16, 16], "\(direction)")
+            XCTAssertEqual(transfer.requestHeaders.map(\.credits), [target - 16, target], "\(direction)")
+
+            transfer.cancel()
+            try await transfer.waitUntilStopped()
+        }
+    }
+
     func testACancelledTransferDoesNotReportTheChunksAnsweredAfterTheCancellation() async throws {
         for direction in [SMBTransferDirection.read, .write] {
             let transport = SMBWritePipelineScriptTransport()

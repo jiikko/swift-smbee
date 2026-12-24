@@ -187,6 +187,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
             _ = try await window.reserveUpToWithBalance(
                 maximumCharge: 1,
                 waitIfUnavailable: false,
+                command: SMB2Commands.read,
                 treeIdentity: tree,
                 requestIdentity: request,
                 cancellationToken: token
@@ -215,6 +216,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
             try await window.reserveUpToWithBalance(
                 maximumCharge: 1,
                 waitIfUnavailable: true,
+                command: SMB2Commands.read,
                 treeIdentity: tree,
                 requestIdentity: request,
                 cancellationToken: heldToken
@@ -225,6 +227,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         do {
             _ = try await window.reserveUpTo(
                 maximumCharge: 1,
+                command: SMB2Commands.read,
                 treeIdentity: tree,
                 requestIdentity: request,
                 cancellationToken: SMBTreeCreditCancellationToken(tree: tree, request: request)
@@ -239,6 +242,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
 
         let balance = try await window.reserve(
             charge: 1,
+            command: SMB2Commands.read,
             treeIdentity: tree,
             requestIdentity: request,
             cancellationToken: SMBTreeCreditCancellationToken(tree: tree, request: request)
@@ -258,6 +262,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         let taskA = Task {
             try await window.reserveUpTo(
                 maximumCharge: 1,
+                command: SMB2Commands.read,
                 treeIdentity: treeA,
                 requestIdentity: requestA,
                 cancellationToken: tokenA
@@ -267,6 +272,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         let taskB = Task {
             try await window.reserveUpTo(
                 maximumCharge: 1,
+                command: SMB2Commands.read,
                 treeIdentity: treeB,
                 requestIdentity: requestB,
                 cancellationToken: tokenB
@@ -315,6 +321,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         let taskA = Task {
             try await window.reserveUpTo(
                 maximumCharge: 1,
+                command: SMB2Commands.read,
                 treeIdentity: treeA,
                 requestIdentity: requestA,
                 cancellationToken: tokenA
@@ -324,6 +331,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         let firstB = Task {
             try await window.reserveUpTo(
                 maximumCharge: 1,
+                command: SMB2Commands.read,
                 treeIdentity: treeB,
                 requestIdentity: requestB1,
                 cancellationToken: tokenB1
@@ -333,6 +341,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         let secondB = Task {
             try await window.reserveUpTo(
                 maximumCharge: 1,
+                command: SMB2Commands.read,
                 treeIdentity: treeB,
                 requestIdentity: requestB2,
                 cancellationToken: tokenB2
@@ -384,21 +393,24 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         func reserve(
             _ window: SMB2CreditWindow,
             charge: UInt16,
+            command: UInt16 = SMB2Commands.read,
             tree: SMBTreeIdentity,
             request: SMBRequestIdentity,
             token: SMBTreeCreditCancellationToken
         ) async throws -> UInt16 {
             switch self {
             case .reserve:
-                _ = try await window.reserve(charge: charge, treeIdentity: tree, requestIdentity: request, cancellationToken: token)
+                _ = try await window.reserve(
+                    charge: charge, command: command, treeIdentity: tree, requestIdentity: request, cancellationToken: token
+                )
                 return charge
             case .reserveUpTo:
                 return try await window.reserveUpTo(
-                    maximumCharge: charge, treeIdentity: tree, requestIdentity: request, cancellationToken: token
+                    maximumCharge: charge, command: command, treeIdentity: tree, requestIdentity: request, cancellationToken: token
                 )
             case .reserveUpToWithBalance:
                 return try await window.reserveUpToWithBalance(
-                    maximumCharge: charge, waitIfUnavailable: true, treeIdentity: tree, requestIdentity: request,
+                    maximumCharge: charge, waitIfUnavailable: true, command: command, treeIdentity: tree, requestIdentity: request,
                     cancellationToken: token
                 ).charge
             }
@@ -424,6 +436,34 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
             let balance = await window.balance
             XCTAssertEqual(balance, 1, "\(entry)")
             XCTAssertNil(token.cancel(), "\(entry): nothing was claimed, so cancelling refunds nothing")
+        }
+    }
+
+    func testTheLogOfACreditWaitNamesItsRequestAndCommandInEveryEntry() async throws {
+        for entry in ScopedReservationEntry.allCases {
+            let perfLog = capturePerfLog()
+            let tree = treeIdentity(id: 11, incarnation: 1)
+            let request = requestIdentity(sequence: 43)
+            let window = SMB2CreditWindow(initialCredits: 0, diagnosticSessionId: "prep-wait-log")
+            let reservation = Task {
+                try await entry.reserve(
+                    window,
+                    charge: 1,
+                    command: SMB2Commands.queryDirectory,
+                    tree: tree,
+                    request: request,
+                    token: SMBTreeCreditCancellationToken(tree: tree, request: request)
+                )
+            }
+            try await smbIssue102AwaitWithTimeout("\(entry) waits for a credit") {
+                await window.waitForPendingWaiterCount(atLeast: 1)
+            }
+            _ = await window.grant(1)
+            _ = try await reservation.value
+
+            let events = perfLog.messages.filter { $0.contains(" session=prep-wait-log request=43 command=14 charge=1 ") }
+                .map { $0.split(separator: " ")[1] }
+            XCTAssertEqual(events, ["credit_wait", "credit_granted"], "\(entry)")
         }
     }
 
@@ -496,6 +536,7 @@ final class SMBCleanupPreparationTests: SMBeeTestCase {
         do {
             _ = try await window.reserveUpTo(
                 maximumCharge: 1,
+                command: SMB2Commands.read,
                 treeIdentity: tree,
                 requestIdentity: request,
                 cancellationToken: token

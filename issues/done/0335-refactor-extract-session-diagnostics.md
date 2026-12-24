@@ -90,7 +90,7 @@ opus のサブエージェント 1 体に、前の形と比べて動きが変わ
 残りの 3 つにはテストを足していない。どれも、頼っている所が無い。
 
 - 番号が作った順に増えること
-- `queued`・`sender_wake`・`sender_exit`・`request_timeout`・`victim_credit_waiters` の行の中身。読むのは人だけで、プログラムで読む所が無い
+- `sender_wake`・`sender_exit`・`request_timeout`・`victim_credit_waiters` の行の中身。読むのは人だけで、プログラムで読む所が無い (`queued` は 2026-12-24 から計測のテスト `SMBeeWireStressE2ETests` が読む)
 - 1 つの warning を出す順 (handler・debug の log・性能の log)
 
 取り下げられた疑い:

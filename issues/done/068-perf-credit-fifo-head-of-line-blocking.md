@@ -100,3 +100,37 @@ M1（commit 432c261）で credit_wait / credit_granted は実 waiter ベース +
 3. **実害 gate 未達**: competing の追加遅延は p50 で +10ms 前後（gate: +16.7ms 以上で QoS 検討）。
    QoS 対応・session 分離は現時点で行わない。consumer（obaket）で実害が出たら、この診断
    （CREDIT_FIFO_HOL_READ_TIMING）をそのまま実環境で回して再評価する。
+
+## 追記 (2026-12-24): 計測を直して測り直した
+
+`CREDIT_FIFO_HOL_READ_TIMING` は、本物の接続では値が取れなくなっていた。読んでいた `[wire] pending` と `[wire] sent` は、認証の後の要求が書かない行だった。
+`queued`・`commit`・`sender_frame`・`recv` をつないで読むように直した。印字の名前は `pending_to_…` から `request_to_…` に変わった。
+
+READ の時間と credit の待ちの数を印字できるのは debug build だけ。release build では log が stderr にだけ出て、テストに届かない。
+そのときは `capture=disabled` と `available=false` を印字する。
+
+下の p50 は、テストが印字した読み取り全体の時間。release build の要求ごとの時間と credit の待ちの数は、stderr の行から計算した。
+
+64 KiB の先頭の読み取り (CREATE・READ・CLOSE の 3 往復) を、32 MiB の WRITE と重ねて 20 回、重ねずに 20 回、交互に測った。client と Samba は、この Mac の別々の container で動かした。
+
+| 条件 | 単独の p50 | WRITE と重ねた p50 | 差 |
+|---|---:|---:|---:|
+| release build・smb302-encrypted-required | 1.48 ms | 44.18 ms | +42.7 ms |
+| release build・smb311-signing-required | 1.25 ms | 21.01 ms | +19.8 ms |
+| debug build・smb302-encrypted-required | 4.04 ms | 261.18 ms | +257.1 ms |
+
+- どの条件も、結論 3 の基準 (+16.7 ms) を超えた
+- credit の待ちは 0 件。結論 1 は変わらない
+- 結論 2 は変わった。今は、送る側の時間も延びる。列に入れてから送り終えるまでの p50 は、READ で 0.05 → 0.70 ms (smb302)・0.04 → 0.55 ms (smb311)
+- 遅れの約 3 分の 2 は、送ってから応答が来るまでの間にある。3 往復のどれも同じくらい延びる。smb302 の READ は 0.52 → 10.70 ms で、同じときの WRITE の応答の時間 (9.89 ms) に近い
+- 遅れの約 4 分の 1 は、client の中にある (下の表の右の 2 列)
+- 前の値 (+10 ms 前後) より大きい理由は切り分けていない。測った環境・WRITE の大きさ・コードが違う。候補は、WRITE が最大 4 本を同時に送るようになったこと ([102](102-task-architecture-review-2026-10-01.md) の M3)。READ の前に並ぶ WRITE が増える
+
+release build の遅れの内訳。3 往復の合計で、p50 の差なので、足しても全体の差と少しずれる。
+
+| 条件 | 送ってから応答まで | 列に入れてから送り終えるまで | 応答を受けてから次の要求まで |
+|---|---:|---:|---:|
+| smb302-encrypted-required | +28.7 ms | +4.8 ms | +6.2 ms |
+| smb311-signing-required | +13.2 ms | +1.6 ms | +3.0 ms |
+
+対応するかは決めていない。

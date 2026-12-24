@@ -11,52 +11,61 @@ final class SMBeeWireStressE2ETests: SMBeeTestCase, SMBeeTestHelpers {
     func testCreditWaitCaptureParsesAndJoinsSyntheticWireTimeline() throws {
         let capture = CreditWaitCapture()
         capture.append("not a wire event")
-        capture.append("[wire] pending session=write-session message_id=40 command=9 label=WRITE ts_ns=500000")
+        capture.append("[wire] queued session=write-session request=4 command=9 label=WRITE ts_ns=500000")
         let startIndex = capture.endIndex
-        capture.append("[wire] credit_wait session=read-session message_id=41 command=8 charge=1 available=0 waiters=1 ts_ns=1000000")
-        capture.append("[wire] credit_wait session=write-session message_id=40 command=9 charge=16 available=0 waiters=2 ts_ns=1100000")
-        capture.append("[wire] credit_wait session=legacy charge=1 available=0 waiters=3 ts_ns=1200000")
-        capture.append("[wire] pending session=read-session message_id=41 command=8 label=READ ts_ns=2000000")
-        capture.append("[wire] sent session=write-session message_id=40 ts_ns=2500000")
-        capture.append("[wire] sent session=read-session message_id=41 ts_ns=5000000")
+        capture.append("[wire] credit_wait session=read-session request=9 command=8 charge=1 available=0 waiters=1 ts_ns=1000000")
+        capture.append("[wire] credit_wait session=write-session request=4 command=9 charge=16 available=0 waiters=2 ts_ns=1100000")
+        capture.append("[wire] credit_wait session=other-session charge=1 available=0 waiters=3 ts_ns=1200000")
+        capture.append("[wire] queued session=read-session request=9 command=8 label=READ ts_ns=2000000")
+        capture.append("[wire] commit session=write-session request=4 message_id=41 charge=16 command=9 label=WRITE")
+        capture.append("[wire] commit session=read-session request=9 message_id=41 charge=1 command=8 label=READ")
+        capture.append("[wire] sender_frame session=write-session frames=3 message_id=41 ts_ns=2500000")
+        capture.append("[wire] sender_frame session=read-session frames=1 message_id=41 ts_ns=5000000")
         capture.append("[wire] recv session=read-session message_id=41 command=8 status=0x00000103 STATUS_PENDING ts_ns=7000000")
         capture.append("[wire] recv session=read-session message_id=41 command=8 status=0x00000000 ts_ns=11000000")
 
-        XCTAssertEqual(capture.endIndex, 9, "every [wire] line should be retained")
+        XCTAssertEqual(capture.endIndex, 11, "every [wire] line should be retained")
         XCTAssertEqual(capture.counts.total, 3)
         XCTAssertEqual(capture.counts.read, 1)
         XCTAssertEqual(capture.counts.write, 1)
         XCTAssertEqual(capture.counts.other, 1)
 
         let timing = try XCTUnwrap(capture.readTiming(from: startIndex, to: capture.endIndex).timing)
-        XCTAssertEqual(timing.readPendingToSentMilliseconds, 3.0)
+        XCTAssertEqual(timing.readRequestToSentMilliseconds, 4.0, "from its wait for credits")
         XCTAssertEqual(timing.readSentToRecvMilliseconds, 6.0)
-        XCTAssertEqual(timing.readPendingToRecvMilliseconds, 9.0)
+        XCTAssertEqual(timing.readRequestToRecvMilliseconds, 10.0)
 
-        let missingTimestampStart = capture.endIndex
-        capture.append("[wire] pending session=read-session message_id=42 command=8 label=READ")
-        capture.append("[wire] sent session=read-session message_id=42 ts_ns=13000000")
-        capture.append("[wire] recv session=read-session message_id=42 command=8 status=0x00000000 ts_ns=14000000")
-        XCTAssertTrue(capture.readTiming(from: missingTimestampStart, to: capture.endIndex).isInvalid)
+        let withoutWaitStart = capture.endIndex
+        capture.appendRead(request: 10, message: 42, queuedAt: 12_000_000, sentAt: [13_000_000], receivedAt: 15_000_000)
+        let withoutWait = try XCTUnwrap(capture.readTiming(from: withoutWaitStart, to: capture.endIndex).timing)
+        XCTAssertEqual(withoutWait.readRequestToSentMilliseconds, 1.0, "from the queue when it did not wait")
 
-        let duplicateStart = capture.endIndex
-        capture.append("[wire] pending session=read-session message_id=43 command=8 label=READ ts_ns=15000000")
-        capture.append("[wire] sent session=read-session message_id=43 ts_ns=16000000")
-        capture.append("[wire] sent session=read-session message_id=43 ts_ns=17000000")
-        capture.append("[wire] recv session=read-session message_id=43 command=8 status=0x00000000 ts_ns=18000000")
-        XCTAssertTrue(capture.readTiming(from: duplicateStart, to: capture.endIndex).isInvalid)
-
-        let inversionStart = capture.endIndex
-        capture.append("[wire] pending session=read-session message_id=44 command=8 label=READ ts_ns=19000000")
-        capture.append("[wire] sent session=read-session message_id=44 ts_ns=22000000")
-        capture.append("[wire] recv session=read-session message_id=44 command=8 status=0x00000000 ts_ns=21000000")
-        XCTAssertTrue(capture.readTiming(from: inversionStart, to: capture.endIndex).isInvalid)
-
-        let duplicateTimestampStart = capture.endIndex
-        capture.append("[wire] pending session=read-session message_id=45 command=8 label=READ ts_ns=23000000")
-        capture.append("[wire] sent session=read-session message_id=45 ts_ns=23000000")
-        capture.append("[wire] recv session=read-session message_id=45 command=8 status=0x00000000 ts_ns=24000000")
-        XCTAssertTrue(capture.readTiming(from: duplicateTimestampStart, to: capture.endIndex).isInvalid)
+        let invalid: [(label: String, append: () -> Void)] = [
+            ("no time on the queued line", {
+                capture.appendRead(request: 11, message: 43, queuedAt: nil, sentAt: [17_000_000], receivedAt: 18_000_000)
+            }),
+            ("no MessageId", {
+                capture.appendRead(request: 12, message: nil, queuedAt: 19_000_000, sentAt: [], receivedAt: nil)
+            }),
+            ("sent twice", {
+                capture.appendRead(request: 13, message: 44, queuedAt: 20_000_000, sentAt: [21_000_000, 22_000_000], receivedAt: 23_000_000)
+            }),
+            ("received before it was sent", {
+                capture.appendRead(request: 14, message: 45, queuedAt: 24_000_000, sentAt: [26_000_000], receivedAt: 25_000_000)
+            }),
+            ("sent at the time it was queued", {
+                capture.appendRead(request: 15, message: 46, queuedAt: 27_000_000, sentAt: [27_000_000], receivedAt: 28_000_000)
+            }),
+            ("a wait for credits that names no request", {
+                capture.append("[wire] credit_wait session=read-session command=8 charge=1 available=0 waiters=1 ts_ns=29000000")
+                capture.appendRead(request: 16, message: 47, queuedAt: 30_000_000, sentAt: [31_000_000], receivedAt: 32_000_000)
+            })
+        ]
+        for (label, append) in invalid {
+            let start = capture.endIndex
+            append()
+            XCTAssertTrue(capture.readTiming(from: start, to: capture.endIndex).isInvalid, label)
+        }
 
         XCTAssertEqual(nearestRankPercentile([9, 3, 6, 12], 0.50), 6)
         XCTAssertEqual(nearestRankPercentile([9, 3, 6, 12], 0.95), 12)
@@ -71,20 +80,61 @@ final class SMBeeWireStressE2ETests: SMBeeTestCase, SMBeeTestHelpers {
             SMBPerfLog.testSink = nil
             SMBPerfLog.enabledOverride = nil
         }
-        let transport = InMemoryTransport(inbound: try framed([
-            try smb2ReadResponse(Array("hello".utf8), messageId: 0, treeId: 0x3344)
-        ]))
+        let transport = ControlledReceiveTransport()
         let session = SMBSession(
             host: "server",
             port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
             transport: SMBResponseSigningTransport(transport),
-            signingKey: testSessionSigningKey
+            signingKey: testSessionSigningKey,
+            initialCredits: 1
         )
+        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
 
-        _ = try await session.readChunk(treeId: 0x3344, fileId: [UInt8](repeating: 7, count: 16), offset: 0, length: 5)
+        let echo = Task { try await session.echo() }
+        defer { echo.cancel() }
+        try await awaitWithTimeout("the ECHO takes the only credit") {
+            await session.waitForRequestSentCountForTesting(atLeast: 1)
+        }
+        let read = Task {
+            try await session.readChunk(treeId: 0x3344, fileId: [UInt8](repeating: 7, count: 16), offset: 0, length: 5)
+        }
+        defer { read.cancel() }
+        try await awaitWithTimeout("the READ waits for a credit") {
+            await session.waitForCreditWaiterCountForTesting(atLeast: 1)
+        }
+        transport.enqueueInbound(try framed([
+            try smb2EchoResponse(messageId: 0)
+        ]))
+        try await awaitWithTimeout("the READ is sent") {
+            await session.waitForRequestSentCountForTesting(atLeast: 2)
+        }
+        transport.enqueueInbound(try framed([
+            try smb2ReadResponse(Array("hello".utf8), messageId: 1, treeId: 0x3344)
+        ]))
+        _ = try await awaitWithTimeout("the READ is answered") { try await read.value }
+        try await echo.value
 
+        XCTAssertEqual(capture.counts.read, 1)
+        XCTAssertEqual(capture.counts.total, 1)
         XCTAssertNotNil(capture.readTiming(from: 0, to: capture.endIndex).timing)
+
+        await session.grantCreditsForTesting(1)
+        let nextStart = capture.endIndex
+        let nextRead = Task {
+            try await session.readChunk(treeId: 0x3344, fileId: [UInt8](repeating: 7, count: 16), offset: 5, length: 5)
+        }
+        defer { nextRead.cancel() }
+        try await awaitWithTimeout("the next READ is sent") {
+            await session.waitForRequestSentCountForTesting(atLeast: 3)
+        }
+        transport.enqueueInbound(try framed([
+            try smb2ReadResponse(Array("world".utf8), messageId: 2, treeId: 0x3344)
+        ]))
+        _ = try await awaitWithTimeout("the next READ is answered") { try await nextRead.value }
+
+        XCTAssertEqual(capture.counts.total, 1, "the next READ does not wait")
+        XCTAssertNotNil(capture.readTiming(from: nextStart, to: capture.endIndex).timing)
     }
 
     func testPersistentSessionReadPrefixAndListStress() async throws {
@@ -188,16 +238,9 @@ final class SMBeeWireStressE2ETests: SMBeeTestCase, SMBeeTestHelpers {
             share: share
         )
         let perfCapture = CreditWaitCapture()
-        let capturesCreditWaits = environment["SMBEE_PERF"] == "1"
         let previousPerfSink = SMBPerfLog.testSink
-        if capturesCreditWaits {
-            SMBPerfLog.testSink = { perfCapture.append($0) }
-        }
-        defer {
-            if capturesCreditWaits {
-                SMBPerfLog.testSink = previousPerfSink
-            }
-        }
+        SMBPerfLog.testSink = { perfCapture.append($0) }
+        defer { SMBPerfLog.testSink = previousPerfSink }
 
         var baselineMilliseconds: [Double] = []
         var competingMilliseconds: [Double] = []
@@ -210,6 +253,8 @@ final class SMBeeWireStressE2ETests: SMBeeTestCase, SMBeeTestHelpers {
         do {
             try await session.upload(path: readPath, data: readPayload)
             _ = try await session.readPrefix(path: readPath, maxLength: prefixLength)
+            // No line arrives without SMBEE_PERF=1, or in a release build: there the log goes only to stderr.
+            let capturesCreditWaits = perfCapture.endIndex > 0
 
             for iteration in 0..<iterations {
                 if iteration.isMultiple(of: 2) {
@@ -493,15 +538,15 @@ final class SMBeeWireStressE2ETests: SMBeeTestCase, SMBeeTestHelpers {
         guard capturesWireEvents else {
             print(
                 "CREDIT_FIFO_HOL_READ_TIMING condition=\(condition) " +
-                    "available=false reason=SMBEE_PERF_disabled"
+                    "available=false reason=no_wire_lines_captured"
             )
             return
         }
         print(
             "CREDIT_FIFO_HOL_READ_TIMING condition=\(condition) available=true " +
                 "samples=\(summary.samples.count) invalid_samples=\(summary.invalidSamples) " +
-                "pending_to_sent_p50_ms=\(formatReadTimingPercentile(summary.pendingToSentMilliseconds, 0.50)) " +
-                "pending_to_sent_p95_ms=\(formatReadTimingPercentile(summary.pendingToSentMilliseconds, 0.95)) " +
+                "request_to_sent_p50_ms=\(formatReadTimingPercentile(summary.requestToSentMilliseconds, 0.50)) " +
+                "request_to_sent_p95_ms=\(formatReadTimingPercentile(summary.requestToSentMilliseconds, 0.95)) " +
                 "sent_to_recv_p50_ms=\(formatReadTimingPercentile(summary.sentToRecvMilliseconds, 0.50)) " +
                 "sent_to_recv_p95_ms=\(formatReadTimingPercentile(summary.sentToRecvMilliseconds, 0.95))"
         )
@@ -524,13 +569,13 @@ final class SMBeeWireStressE2ETests: SMBeeTestCase, SMBeeTestHelpers {
     private func readTimingSampleFields(_ result: ReadTimingCaptureResult) -> String {
         switch result {
         case .unavailable:
-            return "pending_to_sent_ms=unavailable sent_to_recv_ms=unavailable pending_to_recv_ms=unavailable"
+            return "request_to_sent_ms=unavailable sent_to_recv_ms=unavailable request_to_recv_ms=unavailable"
         case .invalid:
-            return "pending_to_sent_ms=invalid sent_to_recv_ms=invalid pending_to_recv_ms=invalid"
+            return "request_to_sent_ms=invalid sent_to_recv_ms=invalid request_to_recv_ms=invalid"
         case .valid(let timing):
-            return "pending_to_sent_ms=\(format(timing.readPendingToSentMilliseconds)) " +
+            return "request_to_sent_ms=\(format(timing.readRequestToSentMilliseconds)) " +
                 "sent_to_recv_ms=\(format(timing.readSentToRecvMilliseconds)) " +
-                "pending_to_recv_ms=\(format(timing.readPendingToRecvMilliseconds))"
+                "request_to_recv_ms=\(format(timing.readRequestToRecvMilliseconds))"
         }
     }
 
@@ -608,9 +653,9 @@ private struct CreditWaitCounts {
 }
 
 private struct ReadTransactionTiming {
-    let readPendingToSentMilliseconds: Double
+    let readRequestToSentMilliseconds: Double
     let readSentToRecvMilliseconds: Double
-    let readPendingToRecvMilliseconds: Double
+    let readRequestToRecvMilliseconds: Double
 }
 
 private enum ReadTimingCaptureResult {
@@ -633,8 +678,8 @@ private struct ReadTimingSummary {
     private(set) var samples: [ReadTransactionTiming] = []
     private(set) var invalidSamples = 0
 
-    var pendingToSentMilliseconds: [Double] {
-        samples.map(\.readPendingToSentMilliseconds)
+    var requestToSentMilliseconds: [Double] {
+        samples.map(\.readRequestToSentMilliseconds)
     }
 
     var sentToRecvMilliseconds: [Double] {
@@ -676,6 +721,7 @@ private struct WireTimelineEvent {
     }
 
     var session: String? { fields["session"] }
+    var request: UInt64? { fields["request"].flatMap(UInt64.init) }
     var messageID: UInt64? { fields["message_id"].flatMap(UInt64.init) }
     var command: UInt16? { fields["command"].flatMap(UInt16.init) }
     var timestampNanoseconds: UInt64? { fields["ts_ns"].flatMap(UInt64.init) }
@@ -714,6 +760,8 @@ private final class CreditWaitCapture: @unchecked Sendable {
         }
     }
 
+    /// A request starts at its first line: the wait for its credits, or the queue when it did not wait. A wait of a READ that
+    /// does not name this READ leaves its times unknown: it may be the wait that this READ started with.
     func readTiming(from startIndex: Int, to endIndex: Int) -> ReadTimingCaptureResult {
         let events: [WireTimelineEvent]? = lock.withLock {
             guard timeline.indices.contains(startIndex) || startIndex == timeline.endIndex,
@@ -724,16 +772,21 @@ private final class CreditWaitCapture: @unchecked Sendable {
             return Array(timeline[startIndex..<endIndex])
         }
         guard let events else { return .invalid }
-        let pendingReads = events.filter { $0.name == "pending" && $0.command == 8 }
-        guard pendingReads.count == 1,
-              let pending = pendingReads.first,
-              let session = pending.session,
-              let messageID = pending.messageID,
-              let pendingTimestamp = pending.timestampNanoseconds else {
+        let queuedReads = events.filter { $0.name == "queued" && $0.command == 8 }
+        guard queuedReads.count == 1,
+              let session = queuedReads[0].session,
+              let request = queuedReads[0].request else {
+            return .invalid
+        }
+        let requestEvents = events.filter { $0.session == session && $0.request == request }
+        let readWaits = events.filter { $0.name == "credit_wait" && $0.session == session && $0.command == 8 }
+        guard readWaits.allSatisfy({ $0.request == request }),
+              let startTimestamp = requestEvents.first?.timestampNanoseconds,
+              let messageID = requestEvents.first(where: { $0.name == "commit" })?.messageID else {
             return .invalid
         }
         let sentEvents = events.filter {
-            $0.name == "sent" && $0.session == session && $0.messageID == messageID
+            $0.name == "sender_frame" && $0.session == session && $0.messageID == messageID
         }
         let finalResponses = events.filter {
             $0.isFinalResponse && $0.session == session && $0.messageID == messageID && $0.command == 8
@@ -742,15 +795,29 @@ private final class CreditWaitCapture: @unchecked Sendable {
               finalResponses.count == 1,
               let sentTimestamp = sentEvents[0].timestampNanoseconds,
               let recvTimestamp = finalResponses[0].timestampNanoseconds,
-              pendingTimestamp < sentTimestamp,
+              startTimestamp < sentTimestamp,
               sentTimestamp < recvTimestamp else {
             return .invalid
         }
         return .valid(ReadTransactionTiming(
-            readPendingToSentMilliseconds: nanosecondsToMilliseconds(sentTimestamp - pendingTimestamp),
+            readRequestToSentMilliseconds: nanosecondsToMilliseconds(sentTimestamp - startTimestamp),
             readSentToRecvMilliseconds: nanosecondsToMilliseconds(recvTimestamp - sentTimestamp),
-            readPendingToRecvMilliseconds: nanosecondsToMilliseconds(recvTimestamp - pendingTimestamp)
+            readRequestToRecvMilliseconds: nanosecondsToMilliseconds(recvTimestamp - startTimestamp)
         ))
+    }
+
+    /// The lines that a session writes for one READ.
+    func appendRead(request: Int, message: Int?, queuedAt: Int?, sentAt: [Int], receivedAt: Int?) {
+        let queuedTime = queuedAt.map { " ts_ns=\($0)" } ?? ""
+        append("[wire] queued session=read-session request=\(request) command=8 label=READ\(queuedTime)")
+        guard let message else { return }
+        append("[wire] commit session=read-session request=\(request) message_id=\(message) charge=1 command=8 label=READ")
+        for time in sentAt {
+            append("[wire] sender_frame session=read-session frames=1 message_id=\(message) ts_ns=\(time)")
+        }
+        if let receivedAt {
+            append("[wire] recv session=read-session message_id=\(message) command=8 status=0x00000000 ts_ns=\(receivedAt)")
+        }
     }
 }
 

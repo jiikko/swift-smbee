@@ -239,6 +239,36 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
         })
     }
 
+    func testTheLogOfACreditWaitNamesTheCommandThatWaits() async throws {
+        let fileId = [UInt8](repeating: 7, count: 16)
+        let requests: [(command: UInt16, send: @Sendable (SMBSession) async throws -> Void)] = [
+            (SMB2Commands.close, { try await $0.close(treeId: 1, fileId: fileId) }),
+            (SMB2Commands.read, { _ = try await $0.readChunk(treeId: 1, fileId: fileId, offset: 0, length: 1) }),
+            (SMB2Commands.write, { try await $0.write(treeId: 1, fileId: fileId, data: [1]) })
+        ]
+        for (command, send) in requests {
+            let perfLog = capturePerfLog()
+            let session = SMBSession(
+                host: "test",
+                port: 445,
+                credential: .anonymous,
+                transport: InMemoryTransport(mode: .waitUntilClosed),
+                initialCredits: 0
+            )
+            await session.installSenderLoopStateForTesting()
+            let waiting = Task { try await send(session) }
+            try await awaitWithTimeout("command \(command) waits for a credit") {
+                await session.waitForCreditWaiterCountForTesting(atLeast: 1)
+            }
+
+            let waits = perfLog.messages(ofSession: session.diagnostics.sessionId)
+                .filter { $0.hasPrefix("[wire] credit_wait ") }
+            XCTAssertEqual(waits.map { Self.uint64Field("command", in: $0) }, [UInt64(command)])
+            await session.closeTransportAndWait(cause: "credit_wait_log_test")
+            _ = await waiting.result
+        }
+    }
+
     func testFirstFaultIsLoggedOnce() async {
         let capture = SMBWireLogCapture()
         SMBPerfLog.enabledOverride = true

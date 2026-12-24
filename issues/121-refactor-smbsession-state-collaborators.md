@@ -472,10 +472,8 @@ P3 は全部直した。1 件はテストの抜けで、受け取りの記録を
 ### 実装するときの注意
 
 - S7: `reserveCredit` の引数 `cancellationToken` は、いつも `nil`。`claimOrReserveCredit` がこれに渡すのは先の予約が無いときだけで、そのときは token も無い (2026-12-24 に読んで確かめた)。経路と一緒に消す
-- S3・S7: `[wire] pending` と `[wire] sent` の行は、接続前の経路だけが書く。接続後の要求が書くのは `queued`・`commit`・`sender_frame`。
-  `SMBeeWireStressE2ETests` の `readTiming` は `pending` と `sent` を読む。使っているテストは 2 つある
-  - `testCreditFIFOHeadOfLineBlockingMeasurement`: 手元で回すだけの計測。CI は通らない。本物のサーバへつないだ READ では、今も値が取れない。`todo2.md` と done/068 は、この計測をやり直すよう書いている
-  - `testCreditWaitCaptureReadsTheTimelineARealSessionLogs`: unit で毎回走る。接続前の経路で読むので、今は値が取れる。S3 で接続後の経路へ移すと落ちる。どの行から時間を取るかは、S3 で決めて直す
+- S7: `[wire] pending` と `[wire] sent` の行を書くのは、接続前の経路だけ。経路と一緒に消す。
+  計測のテスト (`SMBeeWireStressE2ETests` の `readTiming`) は、2026-12-24 から `queued`・`commit`・`sender_frame` を読む。経緯は [done/068](done/068-perf-credit-fifo-head-of-line-blocking.md) の終わり
 
 ### 反証の結果
 

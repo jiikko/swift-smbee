@@ -312,6 +312,7 @@ actor SMB2CreditWindow {
 
     func reserve(
         charge requestedCharge: UInt16,
+        command: UInt16,
         treeIdentity: SMBTreeIdentity,
         requestIdentity: SMBRequestIdentity,
         cancellationToken: SMBTreeCreditCancellationToken
@@ -325,7 +326,7 @@ actor SMB2CreditWindow {
                 upTo: requestedCharge,
                 minimumCharge: requestedCharge,
                 messageId: nil,
-                command: nil,
+                command: command,
                 treeIdentity: treeIdentity,
                 requestIdentity: requestIdentity,
                 cancellationToken: cancellationToken
@@ -340,6 +341,7 @@ actor SMB2CreditWindow {
     /// Production requests use this overload after Tree identity and request owner capture.
     func reserveUpTo(
         maximumCharge: UInt16,
+        command: UInt16,
         treeIdentity: SMBTreeIdentity,
         requestIdentity: SMBRequestIdentity,
         cancellationToken: SMBTreeCreditCancellationToken
@@ -353,7 +355,7 @@ actor SMB2CreditWindow {
                 maximumCharge: maximumCharge,
                 waitIfUnavailable: true,
                 messageId: nil,
-                command: nil,
+                command: command,
                 treeIdentity: treeIdentity,
                 requestIdentity: requestIdentity,
                 cancellationToken: cancellationToken
@@ -403,6 +405,7 @@ actor SMB2CreditWindow {
     func reserveUpToWithBalance(
         maximumCharge: UInt16,
         waitIfUnavailable: Bool,
+        command: UInt16,
         treeIdentity: SMBTreeIdentity,
         requestIdentity: SMBRequestIdentity,
         cancellationToken: SMBTreeCreditCancellationToken
@@ -416,7 +419,7 @@ actor SMB2CreditWindow {
                 maximumCharge: maximumCharge,
                 waitIfUnavailable: waitIfUnavailable,
                 messageId: nil,
-                command: nil,
+                command: command,
                 treeIdentity: treeIdentity,
                 requestIdentity: requestIdentity,
                 cancellationToken: cancellationToken
@@ -567,7 +570,7 @@ actor SMB2CreditWindow {
                 SMBPerfLog.wire(
                     "credit_wait",
                     session: diagnosticSessionId,
-                    "\(Self.identityFields(messageId: messageId, command: command))" +
+                    "\(Self.identityFields(messageId: messageId, requestIdentity: requestIdentity, command: command))" +
                         "charge=\(requestedCharge) available=\(balance) waiters=\(waiters.count) " +
                         "ts_ns=\(SMBPerfLog.timestampNanoseconds())"
                 )
@@ -704,7 +707,7 @@ actor SMB2CreditWindow {
                 SMBPerfLog.wire(
                     "credit_granted",
                     session: diagnosticSessionId,
-                    "\(Self.identityFields(messageId: waiter.messageId, command: waiter.command))" +
+                    "\(Self.identityFields(messageId: waiter.messageId, requestIdentity: waiter.requestIdentity, command: waiter.command))" +
                         "charge=\(reservation.charge) " +
                         "waited_ms=\(SMBPerfLog.milliseconds(ContinuousClock.now - enqueuedAt)) " +
                         "ts_ns=\(SMBPerfLog.timestampNanoseconds())"
@@ -747,10 +750,13 @@ actor SMB2CreditWindow {
         return false
     }
 
-    private static func identityFields(messageId: UInt64?, command: UInt16?) -> String {
+    private static func identityFields(messageId: UInt64?, requestIdentity: SMBRequestIdentity?, command: UInt16?) -> String {
         var fields = ""
         if let messageId {
             fields += "message_id=\(messageId) "
+        }
+        if let requestIdentity {
+            fields += "request=\(requestIdentity.requestSequence) "
         }
         if let command {
             fields += "command=\(command) "

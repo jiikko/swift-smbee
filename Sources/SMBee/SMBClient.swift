@@ -2927,7 +2927,10 @@ actor SMBSession {
                 sendKind: sendKind
             ))
             resumeSatisfiedTestingCountWaiters()
-            diagnostics.wire("queued", "request=\(identity.requestSequence) command=\(header.command) label=\(label)")
+            diagnostics.wire(
+                "queued",
+                "request=\(identity.requestSequence) command=\(header.command) label=\(label) ts_ns=\(SMBPerfLog.timestampNanoseconds())"
+            )
             if transferTicket != nil {
                 startSenderLoopIfNeeded(generation: generation)
                 return nil
@@ -3397,7 +3400,10 @@ actor SMBSession {
                     )
                 }
                 senderFrameCountForTestingStorage += 1
-                diagnostics.wire("sender_frame", "frames=\(senderFrameCountForTestingStorage) message_id=\(selectedMessageId)")
+                diagnostics.wire(
+                    "sender_frame",
+                    "frames=\(senderFrameCountForTestingStorage) message_id=\(selectedMessageId) ts_ns=\(SMBPerfLog.timestampNanoseconds())"
+                )
                 await sendDidSucceed(messageId: selectedMessageId, generation: generation)
                 await completeReadyOperationBarriers()
                 if let transferTicket { transferSendOwnerFinished(transferTicket) }
@@ -5628,6 +5634,7 @@ actor SMBSession {
             }
             balance = try await creditWindow.reserve(
                 charge: effectiveCharge,
+                command: header.command,
                 treeIdentity: treeIdentity,
                 requestIdentity: requestIdentity,
                 cancellationToken: scopedToken
@@ -5732,6 +5739,7 @@ actor SMBSession {
             do {
                 charge = try await creditWindow.reserveUpTo(
                     maximumCharge: maximumCharge,
+                    command: command,
                     treeIdentity: treeIdentity,
                     requestIdentity: requestIdentity,
                     cancellationToken: cancellationToken
@@ -5868,6 +5876,7 @@ actor SMBSession {
                 reservation = try await creditWindow.reserveUpToWithBalance(
                     maximumCharge: maximumCharge,
                     waitIfUnavailable: waitIfUnavailable,
+                    command: command,
                     treeIdentity: treeIdentity,
                     requestIdentity: requestIdentity,
                     cancellationToken: cancellationToken
@@ -8248,10 +8257,8 @@ extension SMBClient {
                 throw readError
             }
         }
-        // The pipelined driver logs only this per-stream line. The old per-READ
-        // "read req= got= credits=" line is gone; per-request timing is still in the
-        // "[wire] pending/sent" lines (message_id + ts_ns). Re-add per-READ lengths in
-        // the driver only if a regression needs them (issue 102 M2b review P3).
+        // The driver logs only this line of a stream. The time of each READ is in its "[wire]" lines (queued, commit,
+        // sender_frame, recv). Log the length of each READ only if a regression needs it (issue 102 M2b review P3).
         if SMBPerfLog.isEnabled {
             let elapsed = ContinuousClock.now - perfStart
             let seconds = Double(elapsed.components.seconds)

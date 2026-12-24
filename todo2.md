@@ -37,7 +37,7 @@
 | ✅ | Linux AES-CCM throughput（issue 075） | 2026-10-01: Linux の nonce 11 byte を swift-crypto の公開 API（AES.CMAC + AES.GCM + AES.permute）で組み立て、micro-bench 約 15 倍、実転送 64 MiB read 15.1 → 136.3 MiB/s（CPU 律速から外れた）。4 GiB 全読は手元 Linux arm64 で約 38 秒。CI への全読の復活は未決（毎回 ~4.3 GB の転送が増える）。 |
 | P3 | fd close race の残リスク（issue 073） | 2026-08-01 に `timeout==nil` connect の未解決経路を nonblocking connect + 100ms poll heartbeat で解消。残りは getaddrinfo の停止不能・send/recv の shutdown wake 依存・将来 parallel connect 時の (generation,fd)。 |
 | P2 | 実サーバ固有機能 | Unicode、share/volume、ACL/SID、reparse、sparse、deadline、keepalive、lockをmatrixで確認する。 |
-| P3 | WRITE 競合時の prefix read 遅延（issue 068 で切り分け済み） | 2026-08-01 に request 側 ts_ns で切り分け完了: 送信側（credit / 送信直列化）は不変で、増分は全てサーバ応答待ち（localhost でも ~3.5 倍）。実害 gate（p50 +16.7ms）未達のため QoS 対応せず。consumer 実害が出たら CREDIT_FIFO_HOL_READ_TIMING を実環境で再実行。 |
+| P3 | WRITE 競合時の prefix read 遅延（issue 068 で切り分け済み） | 2026-12-24 に release build で測り直すと、p50 +20〜43 ms で実害 gate（+16.7ms）を超えた。増分の約 3 分の 2 はサーバの応答待ち、約 4 分の 1 は client の中。対応は未定（068 の追記）。2026-08-01 の測定では p50 +10 ms 前後で gate 未達、増分は全てサーバの応答待ちだった。consumer 実害が出たら CREDIT_FIFO_HOL_READ_TIMING を実環境で再実行。 |
 | P3 | optional protocol surface | compression、multichannel、QUIC、RDMA、SMB1、POSIX extensions等は明示的非対応を維持する。 |
 
 ## 既にカバーしている範囲

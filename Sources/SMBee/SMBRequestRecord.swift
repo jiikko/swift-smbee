@@ -132,25 +132,6 @@ struct SMBRetirementReceipt: Sendable, Equatable {
     }
 }
 
-/// Preparation identity and the only post-reclamation route to its retirement receipt.
-/// `receiptSlot` is read and written only by the owning SMBSession actor.
-final class SMBTransferRequestHandle: @unchecked Sendable, Hashable {
-    let key: SMBTransferRequestKey
-    var receiptSlot: SMBRetirementReceipt?
-
-    init(key: SMBTransferRequestKey) {
-        self.key = key
-    }
-
-    static func == (lhs: SMBTransferRequestHandle, rhs: SMBTransferRequestHandle) -> Bool {
-        lhs.key == rhs.key
-    }
-
-    func hash(into hasher: inout Hasher) {
-        hasher.combine(key)
-    }
-}
-
 enum SMBUnsentRetirementDecision: Sendable {
     case retiredLocally(SMBRetirementReceipt)
     case alreadyRetired(SMBRetirementReceipt)

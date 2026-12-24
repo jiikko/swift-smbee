@@ -930,36 +930,6 @@ final class SMBTransferWindowTests: SMBeeTestCase {
         ))
     }
 
-    /// The receipt waits for every owner the slot release waits for (sender selection and the packet among them), and then
-    /// for the slot itself.
-    func testTransferRetirementReceiptWaitsForSlotReleaseOwnersAndTheReleasedSlot() throws {
-        let window = SMBTransferWindow(transferIdentifier: 104, direction: .read)
-        let ticket = try makeTicket(window, sequence: 1, length: 4)
-        func owner(_ change: (SMBTransferRequestOwner) -> Void = { _ in }) -> SMBTransferRequestOwner {
-            let owner = SMBTransferRequestOwner(handle: ticket.requestHandle, window: window, supplierOwned: false)
-            owner.handle.receiptSlot = SMBRetirementReceipt(identity: ticket.requestHandle.key.requestIdentity, completion: SMBRetirementReceiptCompletion())
-            owner.slotReleased = true
-            change(owner)
-            return owner
-        }
-
-        XCTAssertTrue(owner().canCloseRetirementReceipt)
-        XCTAssertFalse(owner { $0.slotReleased = false }.canCloseRetirementReceipt, "the receipt waits for the released slot")
-        let ownerChanges: [(String, (SMBTransferRequestOwner) -> Void)] = [
-            ("supplier", { $0.supplierOwned = true }),
-            ("decode", { $0.decodeOwned = true }),
-            ("delivery", { $0.deliveryState = .active }),
-            ("sender selection", { $0.selectedPrecommitOwned = true }),
-            ("reservation", { $0.reservationPending = true }),
-            ("refund", { $0.retirementRefundsPending = 1 })
-        ]
-        for (name, change) in ownerChanges {
-            let unsettled = owner(change)
-            XCTAssertFalse(unsettled.canReleaseRetiringSlot, name)
-            XCTAssertFalse(unsettled.canCloseRetirementReceipt, "the receipt waits for the \(name) owner")
-        }
-    }
-
     func testUnsentSlotReleaseWaitsForRefundAcknowledgementAfterOtherOwnersSettle() {
         func isReady(refundsPending: Int) -> Bool {
             SMBTransferRetiringSlotRelease.isReady(

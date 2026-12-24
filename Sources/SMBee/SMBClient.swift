@@ -3090,7 +3090,7 @@ actor SMBSession {
     }
 
     private func refuseTransferRequestForTree(_ ticket: SMBTransferTicket, error: Error) {
-        guard let record = transferRecord(for: ticket),
+        guard let record = wireRequests[ticket.requestIdentity],
               let treeIdentity = record.treeIdentity else { return }
         let operation = transferOperationName(for: record.command)
         let refusal: SMBTransferAdmissionRefusal
@@ -6260,318 +6260,155 @@ extension SMBSession {
             return .slot(slotIndex)
 
         case .reservationPending(let slotIndex):
-            window.markPreparingReservationPending(slotIndex: slotIndex)
-            if let key = window.preparingRequestKey(slotIndex: slotIndex),
-               let record = wireRequests[key.requestIdentity],
-               record.transferOwner?.handle.key == key {
-                record.transferOwner?.reservationPending = true
-                record.credit = .waiting
-            }
+            wireRequests.transferRequest(preparing: slotIndex, in: window)?.startCreditWait()
             return .none
 
         case .reservationSettled(let slotIndex, let charge, let cancellationToken):
-            guard let key = window.preparingRequestKey(slotIndex: slotIndex),
-                  let record = wireRequests[key.requestIdentity],
-                  record.transferOwner?.handle.key == key else { return .none }
-            record.transferOwner?.reservationPending = false
-            record.transferOwner?.reservedCharge = charge
-            record.creditCancellationToken = cancellationToken
-            if charge > 0 {
-                record.credit = .reserved(maximumCharge: record.maximumCreditCharge)
-            } else {
-                record.credit = .notApplicable
-            }
+            guard let request = wireRequests.transferRequest(preparing: slotIndex, in: window) else { return .none }
+            request.endCreditWait(charge: charge, cancellationToken: cancellationToken)
 #if DEBUG
-            reportTransferRequestOwnershipForTesting(record)
+            reportTransferRequestOwnershipForTesting(request)
 #endif
             return .none
 
         case .supplierReturned(let slotIndex):
-            guard let key = window.preparingRequestKey(slotIndex: slotIndex),
-                  let record = wireRequests[key.requestIdentity],
-                  record.transferOwner?.handle.key == key else {
-                return .none
-            }
-            record.transferOwner?.supplierOwned = false
-            window.clearPreparingExternalOwner(slotIndex: slotIndex)
+            wireRequests.transferRequest(preparing: slotIndex, in: window)?.supplierReturned()
             return .none
 
         case .revokePreparing(let slotIndex, let time):
-            let key = window.preparingRequestKey(slotIndex: slotIndex)
-            guard window.revokePreparing(slotIndex: slotIndex, at: time) else { return .bool(false) }
-            if let key, let record = wireRequests[key.requestIdentity],
-               record.transferOwner?.handle.key == key {
-                record.transferOwner?.supplierOwned = false
-                if record.transferOwner?.retirementReceipt != nil {
-                    record.transferOwner?.slotReleased = true
-                    if record.transferOwner?.retirementRefundsPending == 0 { record.creditRefundPending = false }
-                } else {
-                    closeNoTicketTransferRequest(record, refunded: (record.transferOwner?.reservedCharge ?? 0) > 0)
-                }
-                closeTransferRetirementReceiptIfReady(record)
-                reportTransferRequestOwnershipForTesting(record)
-                reclaimActivePostAuthRequestRecordIfEligible(key.requestIdentity)
-            }
-            return .bool(true)
+            guard let request = wireRequests.transferRequest(preparing: slotIndex, in: window) else { return .none }
+            request.revokePreparation(at: time)
+            finishTransition(of: request)
+            return .none
 
         case .commit(let identity, let messageID, let requestedLength):
-            guard let record = wireRequests[identity],
-                  let owner = record.transferOwner,
-                  let ticket = window.commit(
-                    slotIndex: owner.handle.key.slotIndex,
-                    requestIdentity: identity,
-                    messageID: messageID,
-                    requestedLength: requestedLength,
-                    at: nil,
-                    requestHandle: owner.handle
-                  ) else {
-                return .ticket(nil)
-            }
-            record.transferOwner?.ticket = ticket
-            record.credit = .prepared(
-                maximumCharge: record.maximumCreditCharge,
-                actualCharge: record.transferOwner?.reservedCharge ?? 0
-            )
-            return .ticket(ticket)
+            let request = wireRequests.transferRequest(for: identity)
+            return .ticket(request?.issueTicket(messageID: messageID, requestedLength: requestedLength))
 
         case .selectedPrecommit(let ticket):
-            guard let record = transferRecord(for: ticket),
-                  window.setExternalOwner(true, for: ticket) else { return .none }
-            record.transferOwner?.selectedPrecommitOwned = true
-            reportTransferRequestOwnershipForTesting(record)
+            guard let request = wireRequests.transferRequest(for: ticket), request.select(ticket) else { return .none }
+            reportTransferRequestOwnershipForTesting(request)
             return .none
 
         case .precommitRejected(let ticket, let caller):
-            guard let record = transferRecord(for: ticket) else { return .none }
-            if record.caller == .pending { record.caller = caller }
-            if case .notStarted = record.send { record.send = .neverSubmitted }
+            wireRequests.transferRequest(for: ticket)?.rejectBeforeCommit(caller: caller)
             return .none
 
         case .selectedPrecommitReturned(let ticket, let time):
-            guard let record = transferRecord(for: ticket) else { return .none }
-            record.transferOwner?.selectedPrecommitOwned = false
-            _ = window.setExternalOwner(false, for: ticket)
-            finishUnsentRetirementSlotIfReady(record, ticket: ticket, window: window, at: time)
-            closeTransferRetirementReceiptIfReady(record)
-            reportTransferRequestOwnershipForTesting(record)
-            reclaimActivePostAuthRequestRecordIfEligible(ticket.requestIdentity)
+            guard let request = wireRequests.transferRequest(for: ticket) else { return .none }
+            request.returnSelection(ticket, at: time)
+            finishTransition(of: request)
             return .none
 
         case .wireCommitted(let ticket, let messageId, let charge):
-            guard let record = transferRecord(for: ticket) else { return .none }
-            record.transferOwner?.selectedPrecommitOwned = false
-            _ = window.setExternalOwner(false, for: ticket)
-            record.commit(messageId: messageId, charge: charge)
+            wireRequests.transferRequest(for: ticket)?.commitToWire(ticket, messageId: messageId, charge: charge)
             return .none
 
         case .wireStatusPending(let ticket, let asyncId):
-            guard let record = transferRecord(for: ticket) else { return .none }
-            record.wire = .statusPending(asyncId: asyncId)
+            wireRequests.transferRequest(for: ticket)?.record.wire = .statusPending(asyncId: asyncId)
             return .none
 
         case .wireFinalAccepted(let ticket, let acceptedAt, let hasGrant):
-            guard let record = transferRecord(for: ticket) else { return .none }
-            record.acceptFinal(at: acceptedAt, hasGrant: hasGrant)
+            wireRequests.transferRequest(for: ticket)?.record.acceptFinal(at: acceptedAt, hasGrant: hasGrant)
             return .none
 
         case .finalCreditGrantAcknowledged(let ticket):
-            guard let record = transferRecord(for: ticket),
-                  record.outstandingCreditGrantAcknowledgements > 0 else { return .none }
-            record.outstandingCreditGrantAcknowledgements -= 1
-            closeTransferRetirementReceiptIfReady(record)
-            reportTransferRequestOwnershipForTesting(record)
-            reclaimActivePostAuthRequestRecordIfEligible(ticket.requestIdentity)
+            guard let request = wireRequests.transferRequest(for: ticket), request.acknowledgeCreditGrant() else { return .none }
+            finishTransition(of: request)
             return .none
 
         case .callerTerminal(let ticket, let callerState, let wireState):
-            guard let record = transferRecord(for: ticket) else { return .none }
-            if record.caller == .pending { record.caller = callerState }
-            if let wireState { record.wire = wireState }
+            wireRequests.transferRequest(for: ticket)?.endCaller(callerState, wire: wireState)
             return .none
 
         case .retirementRefundAcknowledged(let ticket, let time):
-            guard let record = transferRecord(for: ticket) else { return .none }
-            if let pendingRefunds = record.transferOwner?.retirementRefundsPending, pendingRefunds > 0 {
-                record.transferOwner?.retirementRefundsPending = pendingRefunds - 1
-                if pendingRefunds == 1 {
-                    record.credit = .refunded
-                    record.creditRefundPending = false
-                }
-            }
-            finishUnsentRetirementSlotIfReady(record, ticket: ticket, window: window, at: time)
-            closeTransferRetirementReceiptIfReady(record)
-            reportTransferRequestOwnershipForTesting(record)
-            reclaimActivePostAuthRequestRecordIfEligible(ticket.requestIdentity)
+            guard let request = wireRequests.transferRequest(for: ticket) else { return .none }
+            request.acknowledgeRefund(ticket, at: time)
+            finishTransition(of: request)
             signalTransferWindowOwnerChange(transferIdentifier)
             return .none
 
         case .preparationRetirementAcknowledged(let identity):
-            guard let record = wireRequests[identity],
-                  let pendingRefunds = record.transferOwner?.retirementRefundsPending,
-                  pendingRefunds > 0 else { return .none }
-            record.transferOwner?.retirementRefundsPending = pendingRefunds - 1
-            if pendingRefunds == 1 { record.creditRefundPending = false }
-            closeTransferRetirementReceiptIfReady(record)
-            reportTransferRequestOwnershipForTesting(record)
-            reclaimActivePostAuthRequestRecordIfEligible(identity)
+            guard let request = wireRequests.transferRequest(for: identity), request.acknowledgePreparationRefund() else {
+                return .none
+            }
+            finishTransition(of: request)
             return .none
 
         case .sendStarted(let ticket):
             return .bool(window.markSendStarted(ticket))
 
         case .retireUnsent(let ticket, let time):
-            return retireUnsentTransferRequestInTransition(ticket, window: window, at: time)
+            return retireUnsentTransferRequestInTransition(ticket, at: time)
 
         case .admissionRefusal(let ticket, let refusal, let time):
-            guard let record = transferRecord(for: ticket),
-                  let owner = record.transferOwner,
-                  refusal.scope.matches(treeIdentity: record.treeIdentity, fileId: record.fileId) else {
+            guard let request = wireRequests.transferRequest(for: ticket), request.isCovered(by: refusal.scope) else {
                 return .retirementDecision(.committedNeedsWireDrain(ticket.requestIdentity), shouldStartPump: false)
             }
             // A wire commit that won the race keeps the existing drain / terminal policy: the
             // refusal neither records a caller error on it nor stops its window.
-            guard record.messageId == nil else {
-                return retireUnsentTransferRequestInTransition(ticket, window: window, at: time)
+            if request.record.messageId == nil {
+                request.refuse(refusal, at: ticket.offset, time: time, cleanupTimeout: cleanupTimeout)
             }
-            record.admissionRefusal = refusal
-            let reason = SMBTransferStopReason.offsetFailure(offset: ticket.offset, error: refusal.callerError)
-            owner.window.stop(
-                for: reason,
-                at: time,
-                cleanupTimeout: cleanupTimeout,
-                operationDeadline: record.operationDeadline
-            )
-            return retireUnsentTransferRequestInTransition(ticket, window: window, at: time)
+            return retireUnsentTransferRequestInTransition(ticket, at: time)
 
         case .admissionRefusalPreparation(let identity, let refusal, let time):
-            guard let record = wireRequests[identity],
-                  let owner = record.transferOwner,
-                  refusal.scope.matches(treeIdentity: record.treeIdentity, fileId: record.fileId) else { return .none }
-            record.admissionRefusal = refusal
-            let reason = SMBTransferStopReason.offsetFailure(
-                offset: owner.window.requestFrontier,
-                error: refusal.callerError
-            )
-            owner.window.stop(
-                for: reason,
-                at: time,
-                cleanupTimeout: cleanupTimeout,
-                operationDeadline: record.operationDeadline
-            )
-            record.endWithoutWireWork()
-            record.transferOwner?.deliveryState = .notApplicable
-            if owner.reservationPending, record.transferOwner?.retirementReceipt == nil {
-                let receipt = SMBRetirementReceipt(
-                    identity: identity,
-                    completion: SMBRetirementReceiptCompletion()
-                )
-                owner.handle.receiptSlot = receipt
-                record.transferOwner?.retirementRefundsPending = 1
-                record.creditRefundPending = true
+            guard let request = wireRequests.transferRequest(for: identity), request.isCovered(by: refusal.scope) else {
+                return .none
             }
-            if !owner.reservationPending, !owner.supplierOwned, owner.reservedCharge == 0 {
-                let slotIndex = owner.handle.key.slotIndex
-                _ = owner.window.revokePreparing(slotIndex: slotIndex, at: time)
-                closeNoTicketTransferRequest(record, refunded: false)
-                reportTransferRequestOwnershipForTesting(record)
-                closeTransferRetirementReceiptIfReady(record)
-                reclaimActivePostAuthRequestRecordIfEligible(identity)
-            }
-            reportTransferRequestOwnershipForTesting(record)
+            request.refusePreparation(refusal, at: time, cleanupTimeout: cleanupTimeout)
+            finishTransition(of: request)
             return .none
 
         case .fullySent(let ticket, let responseDeadline, let time):
-            guard window.markFullySent(ticket, responseDeadline: responseDeadline, at: time),
-                  let record = transferRecord(for: ticket) else { return .bool(false) }
-            record.finishSend()
-            return .bool(true)
+            guard let request = wireRequests.transferRequest(for: ticket) else { return .bool(false) }
+            return .bool(request.finishSend(ticket, responseDeadline: responseDeadline, at: time))
 
         case .sendOwnerReturned(let ticket, let time):
             return .bool(window.markSendOwnerFinished(ticket, at: time))
 
         case .acceptFinal(let ticket, let result, let time):
-            guard window.acceptFinal(result, for: ticket, at: time),
-                  let record = transferRecord(for: ticket) else { return .bool(false) }
-            if record.caller == .pending { record.caller = .success }
-            if record.messageId == nil {
-                if case .notStarted = record.send { record.send = .neverSubmitted }
-                record.wire = .notApplicable
-            } else if case .failure(_, isSessionFatal: true) = result {
-                record.wire = .sessionTerminal
-            } else {
-                record.wire = .finalAccepted
-            }
+            guard let request = wireRequests.transferRequest(for: ticket),
+                  request.acceptFinal(result, for: ticket, at: time) else { return .bool(false) }
             reclaimActivePostAuthRequestRecordIfEligible(ticket.requestIdentity)
             return .bool(true)
 
         case .finishDecode(let ticket, let result, let time):
-            let completed: Bool
-            if window.terminallyClosed,
-               let record = transferRecord(for: ticket),
-               record.transferOwner?.decodeOwned == true {
-                completed = window.releaseTerminalOwnedSlot(ticket)
-                if completed {
-                    record.transferOwner?.decodeOwned = false
-                    record.transferOwner?.deliveryState = .discarded
-                    record.transferOwner?.slotReleased = window.isSlotVacant(ticket.slotIndex)
-                }
-            } else {
-                completed = window.finishPendingReadDecode(result, for: ticket, at: time)
-            }
-            if completed, let record = transferRecord(for: ticket) {
-                record.transferOwner?.decodeOwned = false
-                if !window.terminallyClosed {
-                    _ = window.setExternalOwner(false, for: ticket)
-                }
-                reportTransferRequestOwnershipForTesting(record)
-                reclaimActivePostAuthRequestRecordIfEligible(ticket.requestIdentity)
-            }
-            return .bool(completed)
+            guard let request = wireRequests.transferRequest(for: ticket),
+                  request.finishDecode(result, for: ticket, at: time) else { return .bool(false) }
+            finishTransition(of: request)
+            return .bool(true)
 
         case .beginDecode(let ticket):
-            guard let record = transferRecord(for: ticket), window.isPendingReadDecode(for: ticket) else {
+            guard let request = wireRequests.transferRequest(for: ticket), request.beginDecode(ticket) else {
                 return .bool(false)
             }
-            record.transferOwner?.decodeOwned = true
-            _ = window.setExternalOwner(true, for: ticket)
-            reportTransferRequestOwnershipForTesting(record)
+            reportTransferRequestOwnershipForTesting(request)
             return .bool(true)
 
         case .beginDelivery:
             guard let retirement = window.beginNextRetirement(),
-                  let record = transferRecord(for: retirement.ticket) else {
+                  let request = wireRequests.transferRequest(for: retirement.ticket) else {
                 return .retirement(nil)
             }
-            record.transferOwner?.deliveryState = .active
-            _ = window.setExternalOwner(true, for: retirement.ticket)
-            reportTransferRequestOwnershipForTesting(record)
+            request.beginDelivery(retirement.ticket)
+            reportTransferRequestOwnershipForTesting(request)
             return .retirement(retirement)
 
         case .finishDelivery(let ticket, let advanceFrontier, let outcome):
-            guard let record = transferRecord(for: ticket) else { return .bool(false) }
-            let finished: Bool
-            if window.terminallyClosed, record.transferOwner?.deliveryOwned == true {
-                finished = window.releaseTerminalOwnedSlot(ticket)
-            } else {
-                finished = window.finishRetirement(ticket, advanceFrontier: advanceFrontier)
-                    && window.releaseRetiredSlot(ticket)
+            guard let request = wireRequests.transferRequest(for: ticket),
+                  request.finishDelivery(ticket, advanceFrontier: advanceFrontier, outcome: outcome) else {
+                return .bool(false)
             }
-            guard finished else { return .bool(false) }
-            record.transferOwner?.deliveryState = window.terminallyClosed ? .discarded : outcome
-            record.transferOwner?.slotReleased = window.isSlotVacant(ticket.slotIndex)
-            reportTransferRequestOwnershipForTesting(record)
-            reclaimActivePostAuthRequestRecordIfEligible(ticket.requestIdentity)
+            finishTransition(of: request)
             signalTransferWindowOwnerChange(transferIdentifier)
             return .bool(true)
 
         case .discardCompleted(let ticket):
-            guard window.discardCompletedSlotForStop(ticket),
-                  let record = transferRecord(for: ticket) else { return .bool(false) }
-            _ = window.releaseRetiredSlot(ticket)
-            record.transferOwner?.deliveryState = .discarded
-            record.transferOwner?.slotReleased = true
-            reportTransferRequestOwnershipForTesting(record)
-            reclaimActivePostAuthRequestRecordIfEligible(ticket.requestIdentity)
+            guard let request = wireRequests.transferRequest(for: ticket), request.discardResult(of: ticket) else {
+                return .bool(false)
+            }
+            finishTransition(of: request)
             return .bool(true)
 
         case .stop(let reason, let time, let cleanupTimeout, let operationDeadline):
@@ -6584,32 +6421,15 @@ extension SMBSession {
 
         case .terminalJoin(let time):
             window.markTerminalSendOwnersJoined(at: time)
-            let ownedRecords = Array(wireRequests.all.filter { $0.transferOwner?.window === window })
-            for record in ownedRecords {
-                settleRequestAfterTerminalJoin(record)
-                guard let owner = record.transferOwner else { continue }
-                owner.reservationPending = false
-                owner.selectedPrecommitOwned = false
-                owner.retirementRefundsPending = 0
-                if owner.ticket == nil {
-                    owner.deliveryState = owner.hasExternalOwner ? owner.deliveryState : .notApplicable
-                } else if !owner.hasExternalOwner, owner.deliveryState == .pending {
-                    owner.deliveryState = .discarded
-                }
-                if let ticket = owner.ticket {
-                    _ = window.setExternalOwner(owner.hasExternalOwner, for: ticket)
-                }
+            let requests = wireRequests.transferRequests(of: window)
+            for request in requests {
+                settleRequestAfterTerminalJoin(request.record)
+                request.settleAfterTerminalJoin()
             }
             window.reclaimSlotsAfterTerminalJoin()
-            for record in ownedRecords {
-                if let owner = record.transferOwner,
-                   !owner.hasExternalOwner,
-                   window.isSlotVacant(owner.handle.key.slotIndex) {
-                    record.transferOwner?.slotReleased = true
-                }
-                closeTransferRetirementReceiptIfReady(record)
-                reportTransferRequestOwnershipForTesting(record)
-                reclaimActivePostAuthRequestRecordIfEligible(record.identity)
+            for request in requests {
+                request.slotsReclaimedAfterTerminalJoin()
+                finishTransition(of: request)
             }
             return .none
 
@@ -6618,140 +6438,51 @@ extension SMBSession {
         }
     }
 
-    private func transferRecord(for ticket: SMBTransferTicket) -> SMBWireRequest? {
-        guard let record = wireRequests[ticket.requestIdentity],
-              record.transferOwner?.handle.key == ticket.requestKey else { return nil }
-        return record
-    }
-
-    private func closeNoTicketTransferRequest(_ record: SMBWireRequest, refunded: Bool) {
-        guard let owner = record.transferOwner else { return }
-        let terminallyClosed = owner.window.terminallyClosed
-        owner.deliveryState = .notApplicable
-        owner.slotReleased = true
-        owner.supplierOwned = false
-        owner.reservationPending = false
-        if !terminallyClosed {
-            record.endWithoutWireWork()
-            if owner.reservedCharge == 0 {
-                record.credit = .notApplicable
-            } else if refunded {
-                record.credit = .refunded
-            }
-        }
-    }
-
-    private func closeTransferRetirementReceiptIfReady(_ record: SMBWireRequest) {
-        guard let owner = record.transferOwner,
-              owner.canCloseRetirementReceipt,
-              record.outstandingCreditGrantAcknowledgements == 0,
-              !record.creditRefundPending,
-              let receipt = owner.retirementReceipt,
-              !receipt.isComplete else { return }
-        receipt.markComplete()
-    }
-
-    private func finishUnsentRetirementSlotIfReady(
-        _ record: SMBWireRequest,
-        ticket: SMBTransferTicket,
-        window: SMBTransferWindow,
-        at time: ContinuousClock.Instant
-    ) {
-        guard record.transferOwner?.canReleaseRetiringSlot == true,
-              window.finishUnsentRetirement(ticket, at: time) else { return }
-        record.transferOwner?.slotReleased = true
+    private func finishTransition(of request: SMBTransferRequest) {
+        reportTransferRequestOwnershipForTesting(request)
+        reclaimActivePostAuthRequestRecordIfEligible(request.record.identity)
     }
 
     private func retireUnsentTransferRequestInTransition(
         _ ticket: SMBTransferTicket,
-        window: SMBTransferWindow,
         at time: ContinuousClock.Instant
     ) -> SMBTransferRequestTransitionResult {
-        guard let record = transferRecord(for: ticket) else {
+        guard let request = wireRequests.transferRequest(for: ticket) else {
             if let receipt = ticket.requestHandle.receiptSlot {
                 return .retirementDecision(.alreadyRetired(receipt), shouldStartPump: false)
             }
             return .retirementDecision(.committedNeedsWireDrain(ticket.requestIdentity), shouldStartPump: false)
         }
-        if let receipt = record.transferOwner?.retirementReceipt {
-            reportTransferRequestOwnershipForTesting(record, duplicateRetirementObserved: true)
+        if let receipt = request.owner.retirementReceipt {
+            reportTransferRequestOwnershipForTesting(request, duplicateRetirementObserved: true)
             return .retirementDecision(.alreadyRetired(receipt), shouldStartPump: false)
         }
-        guard window.retireUnsent(ticket, at: time) else {
+        guard let (receipt, refunds) = request.retireUnsent(ticket, at: time) else {
             return .retirementDecision(.committedNeedsWireDrain(ticket.requestIdentity), shouldStartPump: false)
         }
-        let receipt = SMBRetirementReceipt(
-            identity: ticket.requestIdentity,
-            completion: SMBRetirementReceiptCompletion()
-        )
-        ticket.requestHandle.receiptSlot = receipt
-        if let queuedIndex = queuedPostAuthRequests.firstIndex(where: { $0.record === record }) {
+        if let queuedIndex = queuedPostAuthRequests.firstIndex(where: { $0.record === request.record }) {
             _ = queuedPostAuthRequests.remove(at: queuedIndex)
         }
-        record.transferOwner?.deliveryState = .notApplicable
-        record.endWithoutWireWork()
-        record.transferOwner?.supplierOwned = false
-        let lateGrant = record.creditCancellationToken?.cancel() ?? 0
-        let reservedCharge = record.transferOwner?.reservedCharge ?? 0
-        let refunds = [reservedCharge, lateGrant].filter { $0 > 0 }
-        record.transferOwner?.retirementRefundsPending = refunds.count
-        let shouldStartPump = !refunds.isEmpty
-        reportTransferRequestOwnershipForTesting(record)
-        if shouldStartPump {
-            record.creditRefundPending = true
-            for charge in refunds {
-                transferRetirementRefundWorklist.append(
-                    SMBTransferRetirementRefundWork(
-                        requestIdentity: ticket.requestIdentity,
-                        transferIdentifier: ticket.transferIdentifier,
-                        ticket: ticket,
-                        charge: charge
-                    )
+        finishTransition(of: request)
+        for charge in refunds {
+            transferRetirementRefundWorklist.append(
+                SMBTransferRetirementRefundWork(
+                    requestIdentity: ticket.requestIdentity,
+                    transferIdentifier: ticket.transferIdentifier,
+                    ticket: ticket,
+                    charge: charge
                 )
-            }
-        } else {
-            record.credit = .notApplicable
-            finishUnsentRetirementSlotIfReady(record, ticket: ticket, window: window, at: time)
-            closeTransferRetirementReceiptIfReady(record)
-            reclaimActivePostAuthRequestRecordIfEligible(ticket.requestIdentity)
+            )
         }
-        return .retirementDecision(.retiredLocally(receipt), shouldStartPump: shouldStartPump)
+        return .retirementDecision(.retiredLocally(receipt), shouldStartPump: !refunds.isEmpty)
     }
 
     private func reportTransferRequestOwnershipForTesting(
-        _ record: SMBWireRequest,
+        _ request: SMBTransferRequest,
         duplicateRetirementObserved: Bool = false
     ) {
-        guard let hook = transferRequestOwnershipHookForTesting,
-              let owner = record.transferOwner else { return }
-        let key = owner.handle.key
-        hook(SMBTransferRequestOwnershipSnapshot(
-            identity: record.identity,
-            command: record.command,
-            transferIdentifier: key.transferIdentifier,
-            slotIndex: key.slotIndex,
-            slotSequence: key.slotSequence,
-            caller: record.caller,
-            send: record.send,
-            wire: record.wire,
-            credit: record.credit,
-            selectedPrecommitOwned: owner.selectedPrecommitOwned,
-            slotReleased: owner.slotReleased,
-            slotVacant: owner.window.isSlotVacant(key.slotIndex),
-            duplicateRetirementObserved: duplicateRetirementObserved,
-            offset: owner.ticket?.offset,
-            supplierOwned: owner.supplierOwned,
-            decodeOwned: owner.decodeOwned,
-            deliveryUnresolved: owner.deliveryUnresolved,
-            deliveryOwned: owner.deliveryOwned,
-            deliveryDiscarded: owner.deliveryState == .discarded,
-            reservedCharge: owner.reservedCharge,
-            outstandingCreditGrantAcknowledgements: record.outstandingCreditGrantAcknowledgements,
-            retirementReceiptIdentifier: owner.retirementReceipt?.id,
-            retirementReceiptComplete: owner.retirementReceipt?.isComplete ?? false,
-            retirementRefundsPending: owner.retirementRefundsPending,
-            epochOutstandingOwnerCount: owner.window.epochOutstandingOwnerCount
-        ))
+        guard let hook = transferRequestOwnershipHookForTesting else { return }
+        hook(SMBTransferRequestOwnershipSnapshot(request, duplicateRetirementObserved: duplicateRetirementObserved))
     }
 
     private func signalTransferWindowOwnerChange(_ transferIdentifier: UInt64) {

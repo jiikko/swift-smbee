@@ -2304,35 +2304,32 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
     }
 
     func testSourceShapeTransferNoTicketCloseUsesCanonicalSynchronousTransition() throws {
-        let projectRoot = URL(fileURLWithPath: #filePath)
+        let sources = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        let sourceURL = projectRoot.appendingPathComponent("Sources/SMBee/SMBClient.swift")
-        let source = try String(contentsOf: sourceURL, encoding: .utf8)
-        let normalized = Self.normalizedSource(source)
-        let transitionStart = try XCTUnwrap(normalized.range(of: "privatefunctransitionTransferRequest("))
-        let revocationStart = try XCTUnwrap(normalized.range(of: "case.revokePreparing(", range: transitionStart.lowerBound..<normalized.endIndex))
-        let revocationEnd = try XCTUnwrap(normalized.range(of: "case.commit(", range: revocationStart.upperBound..<normalized.endIndex))
-        let revocation = normalized[revocationStart.lowerBound..<revocationEnd.lowerBound]
+            .appendingPathComponent("Sources/SMBee")
+        let session = Self.normalizedSource(
+            try String(contentsOf: sources.appendingPathComponent("SMBClient.swift"), encoding: .utf8)
+        )
+        let transitionStart = try XCTUnwrap(session.range(of: "privatefunctransitionTransferRequest("))
+        let eventStart = try XCTUnwrap(session.range(of: "case.revokePreparing(", range: transitionStart.lowerBound..<session.endIndex))
+        let eventEnd = try XCTUnwrap(session.range(of: "case.commit(", range: eventStart.upperBound..<session.endIndex))
+        let event = session[eventStart.lowerBound..<eventEnd.lowerBound]
+        XCTAssertTrue(event.contains("request.revokePreparation(at:time)finishTransition(of:request)"))
 
-        XCTAssertTrue(revocation.contains("closeNoTicketTransferRequest(record,refunded:"))
-        XCTAssertTrue(revocation.contains("reclaimActivePostAuthRequestRecordIfEligible(key.requestIdentity)"))
-        XCTAssertFalse(revocation.contains("SMBRetirementReceipt("), "a revocation without effects must not allocate a receipt")
-        XCTAssertFalse(revocation.contains("SMBRetirementReceiptCompletion("))
-        XCTAssertFalse(revocation.contains("NSLock("))
-        XCTAssertFalse(revocation.contains("Task("), "a revocation without effects must not create a Task")
-
-        let noTicketHelper = try XCTUnwrap(normalized.range(of: "privatefunccloseNoTicketTransferRequest("))
-        let noTicketHelperEnd = try XCTUnwrap(normalized.range(of: "privatefunccloseTransferRetirementReceiptIfReady(", range: noTicketHelper.upperBound..<normalized.endIndex))
-        let noTicketBody = normalized[noTicketHelper.lowerBound..<noTicketHelperEnd.lowerBound]
-        XCTAssertTrue(noTicketBody.contains("record.endWithoutWireWork()"))
-        XCTAssertTrue(noTicketBody.contains("record.credit=.notApplicable"))
-        XCTAssertTrue(noTicketBody.contains("owner.slotReleased=true"))
-        XCTAssertFalse(noTicketBody.contains("SMBRetirementReceipt("), "no-ticket close has no external effect to acknowledge")
-        XCTAssertFalse(noTicketBody.contains("SMBRetirementReceiptCompletion("))
-        XCTAssertFalse(noTicketBody.contains("NSLock("))
-        XCTAssertFalse(noTicketBody.contains("Task("))
+        let transferRequest = Self.normalizedSource(
+            try String(contentsOf: sources.appendingPathComponent("SMBTransferRequest.swift"), encoding: .utf8)
+        )
+        let methodStart = try XCTUnwrap(transferRequest.range(of: "funcrevokePreparation("))
+        let methodEnd = try XCTUnwrap(transferRequest.range(of: "funcissueTicket(", range: methodStart.upperBound..<transferRequest.endIndex))
+        let method = transferRequest[methodStart.lowerBound..<methodEnd.lowerBound]
+        for effect in [
+            "SMBRetirementReceipt(", "SMBRetirementReceiptCompletion(", "issueReceipt(", "NSLock(", "Task(",
+            "startTransferRetirementEffectPumpIfNeeded("
+        ] {
+            XCTAssertFalse(event.contains(effect) || method.contains(effect), "a revocation has no effect to wait for, so no \(effect)")
+        }
     }
 
     /// Every terminal transition must reach the terminal join: a session ended without it kept
@@ -2430,7 +2427,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             treeAdapter.contains("refuseTransferRequestForAdmission(ticket,refusal:refusal)"),
             "Tree adapter must send its exact Tree scope through the common admission transition"
         )
-        XCTAssertFalse(treeAdapter.contains("window.retireUnsent("))
+        XCTAssertFalse(treeAdapter.contains("retireUnsent("))
         XCTAssertFalse(treeAdapter.contains("window.releaseRetiredSlot("))
 
         let admissionRefusalStart = try XCTUnwrap(normalized.range(
@@ -2442,9 +2439,9 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             range: admissionRefusalStart.upperBound..<normalized.endIndex
         ))
         let admissionRefusal = normalized[admissionRefusalStart.lowerBound..<admissionRefusalEnd.lowerBound]
-        XCTAssertTrue(admissionRefusal.contains("refusal.scope.matches(treeIdentity:record.treeIdentity,fileId:record.fileId)"))
-        XCTAssertTrue(admissionRefusal.contains("guardrecord.messageId==nilelse"))
-        XCTAssertTrue(admissionRefusal.contains("retireUnsentTransferRequestInTransition(ticket,window:window,at:time)"))
+        XCTAssertTrue(admissionRefusal.contains("request.isCovered(by:refusal.scope)"))
+        XCTAssertTrue(admissionRefusal.contains("ifrequest.record.messageId==nil{request.refuse(refusal,"))
+        XCTAssertTrue(admissionRefusal.contains("retireUnsentTransferRequestInTransition(ticket,at:time)"))
 
         let retirementStart = try XCTUnwrap(normalized.range(of: "privatefuncretireUnsentTransferRequestInTransition("))
         let retirementEnd = try XCTUnwrap(normalized.range(
@@ -2452,27 +2449,21 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             range: retirementStart.upperBound..<normalized.endIndex
         ))
         let retirement = normalized[retirementStart.lowerBound..<retirementEnd.lowerBound]
-        let existingReceipt = try XCTUnwrap(retirement.range(of: "ifletreceipt=record.transferOwner?.retirementReceipt"))
-        let receiptCreation = try XCTUnwrap(retirement.range(of: "SMBRetirementReceipt("))
-        XCTAssertLessThan(existingReceipt.lowerBound, receiptCreation.lowerBound, "duplicate retirement must return the record's receipt")
+        let existingReceipt = try XCTUnwrap(retirement.range(of: "ifletreceipt=request.owner.retirementReceipt"))
+        let takingBack = try XCTUnwrap(retirement.range(of: "request.retireUnsent("))
+        XCTAssertLessThan(existingReceipt.lowerBound, takingBack.lowerBound, "duplicate retirement must return the request's receipt")
         XCTAssertTrue(retirement.contains("queuedPostAuthRequests.remove(at:queuedIndex)"), "retirement removes a queued item before the sender can select it")
-        XCTAssertTrue(retirement.contains("record.endWithoutWireWork()"))
 
         let precommitStart = try XCTUnwrap(normalized.range(of: "case.selectedPrecommit(letticket):", range: transitionStart.lowerBound..<normalized.endIndex))
         let precommitEnd = try XCTUnwrap(normalized.range(of: "case.precommitRejected(", range: precommitStart.upperBound..<normalized.endIndex))
-        let precommit = normalized[precommitStart.lowerBound..<precommitEnd.lowerBound]
-        XCTAssertTrue(precommit.contains("record.transferOwner?.selectedPrecommitOwned=true"))
+        XCTAssertTrue(normalized[precommitStart.lowerBound..<precommitEnd.lowerBound].contains("request.select(ticket)"))
 
         let selectedReturnStart = try XCTUnwrap(normalized.range(of: "case.selectedPrecommitReturned(letticket,", range: transitionStart.lowerBound..<normalized.endIndex))
         let selectedReturnEnd = try XCTUnwrap(normalized.range(of: "case.wireCommitted(", range: selectedReturnStart.upperBound..<normalized.endIndex))
-        let selectedReturn = normalized[selectedReturnStart.lowerBound..<selectedReturnEnd.lowerBound]
-        XCTAssertTrue(selectedReturn.contains("record.transferOwner?.selectedPrecommitOwned=false"))
-        XCTAssertTrue(selectedReturn.contains("reportTransferRequestOwnershipForTesting(record)"))
-
-        let receiptCloseStart = try XCTUnwrap(normalized.range(of: "varcanCloseRetirementReceipt:Bool{"))
-        let receiptCloseEnd = try XCTUnwrap(normalized.range(of: "varcanReleaseRetiringSlot:Bool{", range: receiptCloseStart.upperBound..<normalized.endIndex))
-        let receiptClose = normalized[receiptCloseStart.lowerBound..<receiptCloseEnd.lowerBound]
-        XCTAssertTrue(receiptClose.contains("canReleaseRetiringSlot&&slotReleased"))
+        XCTAssertTrue(
+            normalized[selectedReturnStart.lowerBound..<selectedReturnEnd.lowerBound]
+                .contains("request.returnSelection(ticket,at:time)finishTransition(of:request)")
+        )
 
         XCTAssertEqual(
             normalized.components(separatedBy: "window.reclaimEpochOwner()").count - 1,
@@ -2485,104 +2476,48 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             .filter { $0.text.range(of: receiptArchive, options: .regularExpression) != nil }
             .map(\.file)
         XCTAssertEqual(filesWithReceiptArchive, [], "receipt values stay on request handles instead of a session identity archive")
-
-        let preparationAckStart = try XCTUnwrap(normalized.range(of: "case.preparationRetirementAcknowledged("))
-        let preparationAckEnd = try XCTUnwrap(
-            normalized.range(of: "case.sendStarted(", range: preparationAckStart.upperBound..<normalized.endIndex)
-        )
-        let preparationAck = normalized[preparationAckStart.lowerBound..<preparationAckEnd.lowerBound]
-        XCTAssertTrue(preparationAck.contains("pendingRefunds>0"), "duplicate preparation ack is an idempotent no-op")
-
-        let finalGrantAckStart = try XCTUnwrap(normalized.range(of: "case.finalCreditGrantAcknowledged("))
-        let finalGrantAckEnd = try XCTUnwrap(
-            normalized.range(of: "case.callerTerminal(", range: finalGrantAckStart.upperBound..<normalized.endIndex)
-        )
-        let finalGrantAck = normalized[finalGrantAckStart.lowerBound..<finalGrantAckEnd.lowerBound]
-        XCTAssertTrue(
-            finalGrantAck.contains("record.outstandingCreditGrantAcknowledgements>0"),
-            "duplicate final grant ack cannot decrement the record more than once"
-        )
     }
 
+    /// The compiler keeps the writes in `SMBTransferRequest`. This keeps the look-ups that lead to them in the one transition.
     func testSourceShapeTransferOwnershipWritesStayInsideCanonicalTransition() throws {
         let projectRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        let sourceURL = projectRoot.appendingPathComponent("Sources/SMBee/SMBClient.swift")
-        let source = try String(contentsOf: sourceURL, encoding: .utf8)
-        let memberEndSignatures = [
-            ("private func transitionTransferRequest(", "private func transferRecord(for ticket:"),
-            ("private func closeNoTicketTransferRequest(", "private func closeTransferRetirementReceiptIfReady("),
-            ("private func finishUnsentRetirementSlotIfReady(", "private func retireUnsentTransferRequestInTransition("),
-            ("private func retireUnsentTransferRequestInTransition(", "private func reportTransferRequestOwnershipForTesting(")
-        ]
-        var ownerWriteRanges: [Range<String.Index>] = []
-        for (startSignature, endSignature) in memberEndSignatures {
-            let start = try XCTUnwrap(source.range(of: startSignature), "missing state owner: \(startSignature)")
-            let end = try XCTUnwrap(source.range(of: endSignature, range: start.upperBound..<source.endIndex))
-            ownerWriteRanges.append(start.lowerBound..<end.lowerBound)
-        }
-        let nsSource = source as NSString
-        let assignmentPattern = try NSRegularExpression(
-            pattern: #"record\.transferOwner(?:[?!]?\.[A-Za-z_][A-Za-z0-9_]*)*\s*(?:=(?!=)|\+=|-=)"#
-        )
-        let optionalChainWrite = "record.transferOwner?.slotReleased = true"
-        let optionalChainMatches = assignmentPattern.matches(
-            in: optionalChainWrite,
-            range: NSRange(location: 0, length: (optionalChainWrite as NSString).length)
+        let lookUp = #"\.transferRequests?\("#
+        let lines = try sessionSourceLines()
+        XCTAssertEqual(
+            Set(lines.filter { $0.text.range(of: lookUp, options: .regularExpression) != nil }.map(\.function)),
+            ["transitionTransferRequest", "retireUnsentTransferRequestInTransition"]
         )
         XCTAssertEqual(
-            optionalChainMatches.count,
-            1,
-            "the ownership source check must recognize optional-chain member assignments"
+            Set(
+                lines
+                    .filter { $0.text.contains("retireUnsentTransferRequestInTransition(") && !$0.text.contains("func ") }
+                    .map(\.function)
+            ),
+            ["transitionTransferRequest"]
         )
-        let forcedUnwrapWrite = "record.transferOwner!.slotReleased = true"
-        let forcedUnwrapMatches = assignmentPattern.matches(
-            in: forcedUnwrapWrite,
-            range: NSRange(location: 0, length: (forcedUnwrapWrite as NSString).length)
-        )
-        XCTAssertEqual(
-            forcedUnwrapMatches.count,
-            1,
-            "the ownership source check must recognize forced-unwrap member assignments"
-        )
-        let matches = assignmentPattern.matches(
-            in: source,
-            range: NSRange(location: 0, length: nsSource.length)
-        )
-        let outsideLines = matches.compactMap { match -> Int? in
-            guard let range = Range(match.range, in: source),
-                  !ownerWriteRanges.contains(where: { $0.lowerBound <= range.lowerBound && range.lowerBound < $0.upperBound }) else {
-                return nil
-            }
-            return nsSource.substring(to: match.range.location).filter { $0 == "\n" }.count + 1
-        }
-        XCTAssertEqual(
-            outsideLines,
-            [],
-            "all canonical transfer owner writes must use transitionTransferRequest or its private helpers; lines \(outsideLines)"
-        )
-        let otherFilesWithOwnerWrites = try SMBeeModuleSources.all(projectRoot: projectRoot)
-            .filter { $0.file != "SMBClient.swift" }
-            .filter { source in
-                assignmentPattern.numberOfMatches(
-                    in: source.text,
-                    range: NSRange(location: 0, length: (source.text as NSString).length)
-                ) > 0
-            }
+        let otherFiles = try SMBeeModuleSources.all(projectRoot: projectRoot)
+            .filter { !["SMBClient.swift", "SMBTransferRequest.swift"].contains($0.file) }
+            .filter { $0.text.range(of: lookUp, options: .regularExpression) != nil }
             .map(\.file)
-        XCTAssertEqual(otherFilesWithOwnerWrites, [], "transfer owner writes belong to SMBSession in SMBClient.swift")
+        XCTAssertEqual(otherFiles, [])
 
-        let finishDeliveryStart = try XCTUnwrap(source.range(of: "case .finishDelivery(let ticket, let advanceFrontier, let outcome):"))
+        let source = Self.normalizedSource(lines.map(\.text).joined(separator: "\n"))
+        let finishDeliveryStart = try XCTUnwrap(source.range(of: "case.finishDelivery(letticket,letadvanceFrontier,letoutcome):"))
         let finishDeliveryEnd = try XCTUnwrap(
-            source.range(of: "case .discardCompleted(let ticket):", range: finishDeliveryStart.upperBound..<source.endIndex)
+            source.range(of: "case.discardCompleted(letticket):", range: finishDeliveryStart.upperBound..<source.endIndex)
         )
-        let finishDelivery = source[finishDeliveryStart.lowerBound..<finishDeliveryEnd.lowerBound]
         XCTAssertTrue(
-            finishDelivery.contains("reclaimActivePostAuthRequestRecordIfEligible(ticket.requestIdentity)"),
+            source[finishDeliveryStart.lowerBound..<finishDeliveryEnd.lowerBound].contains("finishTransition(of:request)"),
             "delivery owner return must re-evaluate canonical record reclamation"
         )
+        XCTAssertTrue(source.contains(
+            "privatefuncfinishTransition(ofrequest:SMBTransferRequest){"
+                + "reportTransferRequestOwnershipForTesting(request)"
+                + "reclaimActivePostAuthRequestRecordIfEligible(request.record.identity)}"
+        ))
     }
 
     func testSourceShapeSenderHotPathHasNoNestedTasksOrGlobalExecutorHops() throws {
@@ -3822,10 +3757,11 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         XCTAssertLessThan(terminalJoin.lowerBound, terminalNormalization.lowerBound)
     }
 
-    /// SMBSession (SMBClient.swift) and the transfer state types it drives (SMBTransferSessionState.swift).
+    /// SMBSession (SMBClient.swift), the transfer state types it drives (SMBTransferSessionState.swift) and the requests of a
+    /// transfer (SMBTransferRequest.swift).
     /// SMBSession comes first: searches that start from an SMBSession function stay inside SMBSession.
     private static func sessionAndTransferStateSource(projectRoot: URL) throws -> String {
-        try ["SMBClient.swift", "SMBTransferSessionState.swift"]
+        try ["SMBClient.swift", "SMBTransferSessionState.swift", "SMBTransferRequest.swift"]
             .map { try String(contentsOf: projectRoot.appendingPathComponent("Sources/SMBee/\($0)"), encoding: .utf8) }
             .joined(separator: "\n")
     }

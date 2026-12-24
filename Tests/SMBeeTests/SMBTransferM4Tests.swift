@@ -1120,25 +1120,6 @@ final class SMBTransferM4Tests: SMBeeTestCase {
         }
     }
 
-    func testNoTicketCloseDoesNotCreateReceiptOrStartRetirementPump() throws {
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        let source = try String(
-            contentsOf: root.appendingPathComponent("Sources/SMBee/SMBClient.swift"),
-            encoding: .utf8
-        )
-        let closeStart = try XCTUnwrap(source.range(of: "private func closeNoTicketTransferRequest("))
-        let closeEnd = try XCTUnwrap(
-            source.range(of: "private func closeTransferRetirementReceiptIfReady(", range: closeStart.upperBound..<source.endIndex)
-        )
-        let body = source[closeStart.lowerBound..<closeEnd.lowerBound]
-        XCTAssertFalse(body.contains("SMBRetirementReceipt("))
-        XCTAssertFalse(body.contains("Task("))
-        XCTAssertFalse(body.contains("startTransferRetirementEffectPumpIfNeeded"))
-    }
-
     private func makeSession(transport: SMBWritePipelineScriptTransport, credits: UInt32) -> SMBSession {
         SMBSession(
             host: "server",

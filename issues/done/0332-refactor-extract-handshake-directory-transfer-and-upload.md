@@ -143,7 +143,7 @@
 - macOS の暗号と署名: macOS で build した `smbcli` を、8 つのプロファイルの Samba へつないだ。`bin/e2e/smbcli-smoke.sh` と 32 MiB の put / get が、どれも通った。つないだ設定は SMB 3.0.2 の暗号・署名と、SMB 3.1.1 の署名 2 つ・AES-128 / 256 の CCM / GCM
 - 行の coverage: 全体で 90.43%。出した型のファイルは、どれも 95% 以上
 - lint: `make lint` と `make test-lint-rules` で違反 0。SwiftLint の `unused_declaration` も、204 ファイル全部に当てて 0 件
-- 既存のテスト: 抽出の commit で変えたのは、`testSourceShapeSenderHotPathHasNoNestedTasksOrGlobalExecutorHops` が関数の区切りに使う名前の 1 行だけ。`SMBClientSessionIncarnationShapeTests` は、後から別の commit で数え方を直した (3 本目のレビュー)。upload が進捗を待つテストの補助の関数も、固定の時間を待たない形に直した ([0329](../0329-retro-extract-domains-from-large-types-2026-12-23.md) の 6)
+- 既存のテスト: 抽出の commit で変えたのは、`testSourceShapeSenderHotPathHasNoNestedTasksOrGlobalExecutorHops` が関数の区切りに使う名前の 1 行だけ。`SMBClientSessionIncarnationShapeTests` は、後から別の commit で数え方を直した (3 本目のレビュー)。upload が進捗を待つテストの補助の関数も、固定の時間を待たない形に直した ([0329](0329-retro-extract-domains-from-large-types-2026-12-23.md) の 6)
 
 macOS では、XCTest の E2E を回していない。この Mac には Xcode が無く、`make smoke` が動かない。
 

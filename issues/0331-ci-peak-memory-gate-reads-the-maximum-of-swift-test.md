@@ -2,7 +2,7 @@
 
 起票日: 2026-12-23
 
-出典: [0329](0329-retro-extract-domains-from-large-types-2026-12-23.md) の残課題を閉じる途中で見つけた。
+出典: [0329](done/0329-retro-extract-domains-from-large-types-2026-12-23.md) の残課題を閉じる途中で見つけた。
 
 ## 概要
 

@@ -2,7 +2,7 @@
 
 起票日: 2026-12-23
 
-対象: [0326](0326-refactor-extract-domains-from-large-types.md) の候補探しと、候補 1〜3 の抽出。
+対象: [0326](../0326-refactor-extract-domains-from-large-types.md) の候補探しと、候補 1〜3 の抽出。
 
 ## 踏んだところ
 
@@ -40,8 +40,8 @@
 
 ### 作る途中で見つけた誤り
 
-- メモリの最大 (`max_rss_kb`) は、build をした側の 1 組目だけ値が大きい。1 組目を除いて効果を計算する形に直した。抽出の前後を比べた表 ([0332](done/0332-refactor-extract-handshake-directory-transfer-and-upload.md)) も計算し直すと、3 回目の値は符号が逆だった (−0.5% → +0.26%)
-- この大きい値を「build のピーク」と説明して push したのは誤りで、後の commit で直した。値は `swift test` がそれまでに使った最大から始まり、転送のメモリが増えても動かない。gate の直し方は [0331](0331-ci-peak-memory-gate-reads-the-maximum-of-swift-test.md) に分けた
+- メモリの最大 (`max_rss_kb`) は、build をした側の 1 組目だけ値が大きい。1 組目を除いて効果を計算する形に直した。抽出の前後を比べた表 ([0332](0332-refactor-extract-handshake-directory-transfer-and-upload.md)) も計算し直すと、3 回目の値は符号が逆だった (−0.5% → +0.26%)
+- この大きい値を「build のピーク」と説明して push したのは誤りで、後の commit で直した。値は `swift test` がそれまでに使った最大から始まり、転送のメモリが増えても動かない。gate の直し方は [0331](../0331-ci-peak-memory-gate-reads-the-maximum-of-swift-test.md) に分けた
 - コードが同じ run は 18 本でなく 16 本だった。その表とこの文書の数を直した
 - 命令の数を数える道具は、初め、計測の前に応答を作るコードも数えていた。READ では全体の 39% にあたる。所要を測る区間だけを数える形に直した
 

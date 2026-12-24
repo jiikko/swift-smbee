@@ -45,6 +45,7 @@
 - `SMBSession` は 11,818 行から 8,720 行 (−26.2%) になった。`SMBClient` は −9.5%、`SMBClientSession` は −6.6%
 - CI の 20 組で、変更のせいで遅くなったと言える差は無い。速くなったのは 121 の S4 で、READ が +6.81%、WRITE が +5.29%。値は、それぞれの issue と 121 の記録にある
 - 署名だけの 64 KiB の転送の命令は、121 の S2 から S7 までで macOS は READ −17.57%・WRITE −16.77%、Linux は −7.26%・−7.73% になった。候補 9 でさらに減った
+- 起票時 (`4c9b3dd`) と、全部が済んだ後 (`bd78a81`) を直接比べた命令の数は、Linux で READ −9.71%・WRITE −11.65% (2026-12-25)。所要は、この 2 つを直接は比べていない
 - 途中で見つけた前からの不具合 2 つを直した ([0340](0340-bug-cleanup-request-past-its-deadline-gets-connection-closed.md)・[0341](0341-bug-request-never-returns-when-the-connection-ends-at-the-queue.md))
 
 `SMBSession` に残る大きいまとまりは、送信の loop・転送の step・後片付け。どれも途中に await があり、その前後で session のほかの状態を変える。

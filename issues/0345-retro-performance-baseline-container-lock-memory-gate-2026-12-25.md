@@ -42,7 +42,8 @@ P1 は、上の hook に heredoc の本文を外させる提案だった。1053 
 ## 残課題
 
 - [ ] 1 を checklist に足すか (ユーザーの判断)
-- [ ] 2 を rule に足すか (ユーザーの判断)
+- [x] 2 を rule に足すか (ユーザーの判断)。2026-12-25 にユーザーが許可し、dotfiles の `avoid-wall-clock-assertions.md` に足した
+      (commit「条件の待ちを足すとき、待つ前の値にも上限を置く」。実例は同じ名前の rationale)
 - [ ] 3 を checklist に足すか (ユーザーの判断)
 - [ ] `docs/agent-performance-verification.md` で一覧から相手を読む手順を、`bin/ci/performance-reference-commit` を手で回す形に替える。過去の run の番号などを渡しても、相手の commit を出す (run 571 で確かめた)。
       消した run や終わらない run が残るときだけは、一覧を読む。`issues/` の外を変えると CI が全部回るので、次にコードを変える push で一緒に行う

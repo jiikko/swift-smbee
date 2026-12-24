@@ -64,6 +64,13 @@ enum SMBRequestSendState: Equatable, Sendable {
     case failed
 }
 
+/// The SMB CANCEL of a request whose caller has gone. `idle`: there is none, it has been sent, or the final response came first.
+enum SMBRequestCancelState: Sendable {
+    case idle
+    case queued
+    case sending
+}
+
 enum SMBRequestWireState: Equatable, Sendable {
     case notApplicable
     case waiting

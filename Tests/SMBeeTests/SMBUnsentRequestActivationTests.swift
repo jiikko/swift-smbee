@@ -1778,16 +1778,16 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         } catch is CancellationError {
         }
         try await withHangGuard("CANCEL demand waits behind the current frame") {
-            await session.waitForQueuedControlSendCountForTesting(atLeast: 1)
+            await session.waitForQueuedCancelCountForTesting(atLeast: 1)
         }
 
         try transport.enqueueResponse(try echoResponse(messageId: 500, sessionId: 1, credits: 0))
         try await withHangGuard("final removes unselected CANCEL demand") {
             await session.waitForReceivedPacketDispatchCountForTesting(atLeast: 1)
         }
-        let controlsAfterFinal = (await session.senderLoopStatisticsForTesting()).queuedControls
+        let cancelsAfterFinal = (await session.senderLoopStatisticsForTesting()).queuedCancels
         let pendingAfterFinal = await session.wirePendingRecordCountForTesting()
-        XCTAssertEqual(controlsAfterFinal, 0)
+        XCTAssertEqual(cancelsAfterFinal, 0)
         XCTAssertEqual(pendingAfterFinal, 1, "second request still owns the wire")
         XCTAssertEqual(transport.sentPackets.count, 2, "CANCEL was never selected")
 
@@ -1934,7 +1934,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         XCTAssertEqual(recordsAfterJoin, 0)
         XCTAssertFalse(stats.isRunning)
         XCTAssertEqual(stats.queuedRequests, 0)
-        XCTAssertEqual(stats.queuedControls, 0)
+        XCTAssertEqual(stats.queuedCancels, 0)
         return (weakSession, deinitEvent)
     }
 
@@ -2553,8 +2553,8 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
 
         let methodPairs = [
             ("private func enqueueRequest(", "private func startSenderLoopIfNeeded("),
-            ("private func runSenderLoop(", "private func sendQueuedControl("),
-            ("private func sendQueuedControl(", "private func cancelRequest("),
+            ("private func runSenderLoop(", "private func sendQueuedCancel("),
+            ("private func sendQueuedCancel(", "private func cancelRequest("),
             ("private func sendCancel(", "private func handleCancelSendFailure("),
             ("private func sendSigned(", "private func sendValidateNegotiateSigned("),
             ("private func sendValidateNegotiateSigned(", "private func recordCleanupFullSendCompletion("),
@@ -2828,7 +2828,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             await clock.waitForSleepCount(atLeast: 1)
         }
         try await withHangGuard("compound drain CANCEL demand is queued") {
-            await session.waitForQueuedControlSendCountForTesting(atLeast: 1)
+            await session.waitForQueuedCancelCountForTesting(atLeast: 1)
         }
 
         transport.releaseNextSend(command: SMB2Commands.echo)
@@ -4145,9 +4145,9 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             await session.waitForSenderFrameCountForTesting(atLeast: 1)
         }
         let wireRecords = await session.wirePendingRecordCountForTesting()
-        let controls = (await session.senderLoopStatisticsForTesting()).queuedControls
+        let cancels = (await session.senderLoopStatisticsForTesting()).queuedCancels
         XCTAssertEqual(wireRecords, 0)
-        XCTAssertEqual(controls, 0)
+        XCTAssertEqual(cancels, 0)
         XCTAssertEqual(transport.sentPackets.count, 1)
         let isClosedBeforeTeardown = await session.isTransportClosedForTesting()
         XCTAssertFalse(isClosedBeforeTeardown)
@@ -4291,7 +4291,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         XCTAssertEqual(recordsAfterJoin, 0)
         XCTAssertFalse(senderStats.isRunning)
         XCTAssertEqual(senderStats.queuedRequests, 0)
-        XCTAssertEqual(senderStats.queuedControls, 0)
+        XCTAssertEqual(senderStats.queuedCancels, 0)
         return (weakSession, deinitEvent)
     }
 

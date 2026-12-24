@@ -44,10 +44,7 @@ final class SMBWireRequest {
     var wire: SMBRequestWireState = .notApplicable
     var credit: SMBRequestCreditState = .waiting
     var creditRefundPending = false
-    var queuedRequestOwned = false
-    var unselectedControlOwned = false
-    private(set) var originalSendOwned = false
-    var selectedCancelOwned = false
+    private(set) var cancel: SMBRequestCancelState = .idle
     var fullSendCompletedAt: ContinuousClock.Instant?
     var originalSendOwnerRecoveredAt: ContinuousClock.Instant?
     /// How long the session waits for the response to a request it has sent.
@@ -105,30 +102,19 @@ final class SMBWireRequest {
         )
     }
 
-    /// The request still holds a queued item, an unselected control, the original send or a selected cancel, so its record
-    /// is not reclaimed and its tree is not released yet.
-    var ownsSendWork: Bool {
-        queuedRequestOwned || unselectedControlOwned || originalSendOwned || selectedCancelOwned
-    }
-
     /// The request of a tree still has work the tree's cleanup waits for: it has not been sent, it was never submitted but
-    /// its credit is unsettled or it owns send work, or it was sent and credit grants are still to be acknowledged.
+    /// its credit is unsettled, or it was sent and credit grants are still to be acknowledged.
     var holdsTreeWork: Bool {
         switch send {
-        case .notStarted:
-            return true
-        case .neverSubmitted:
-            let creditSettled = credit == .refunded || credit == .discardedOnTerminal
-            return !creditSettled || ownsSendWork
-        case .committed, .fullySent:
-            return outstandingCreditGrantAcknowledgements > 0
-        case .failed:
-            return false
+        case .notStarted: true
+        case .neverSubmitted: credit != .refunded && credit != .discardedOnTerminal
+        case .committed, .fullySent: outstandingCreditGrantAcknowledgements > 0
+        case .failed: false
         }
     }
 
     /// The final response has come, and neither the request nor its CANCEL is being sent any more.
-    var canFinishFinalResponse: Bool { hasFinalResponse && isFullySent && !ownsSendWork }
+    var canFinishFinalResponse: Bool { hasFinalResponse && isFullySent && cancel == .idle }
 
     /// The barrier that makes the cleanup of a tree wait for this request can end. The credits that the session prepares for
     /// the request are not known here.
@@ -136,7 +122,7 @@ final class SMBWireRequest {
         guard outstandingCreditGrantAcknowledgements == 0,
               !creditRefundPending,
               transferOwner?.retirementReceipt?.isComplete != false,
-              !ownsSendWork else { return false }
+              cancel == .idle else { return false }
         switch send {
         case .neverSubmitted:
             return caller != .pending && messageId == nil && (credit == .refunded || credit == .notApplicable)
@@ -153,7 +139,7 @@ final class SMBWireRequest {
     /// Nothing of the request is left to settle, so its session can forget it. The credits that the session prepares for the
     /// request are not known here.
     var isReclaimable: Bool {
-        guard caller != .pending, !creditRefundPending, !ownsSendWork, wireDrainTimer == nil else { return false }
+        guard caller != .pending, !creditRefundPending, cancel == .idle, wireDrainTimer == nil else { return false }
         if let transferOwner {
             guard transferOwner.isReclaimable(
                 outstandingCreditGrantAcknowledgements: outstandingCreditGrantAcknowledgements
@@ -196,7 +182,6 @@ final class SMBWireRequest {
     func endUnsent(caller: SMBRequestCallerState) {
         self.caller = caller
         send = .neverSubmitted
-        queuedRequestOwned = false
     }
 
     /// A transfer takes back a request that was not sent. The caller of the transfer hears of it from the window.
@@ -211,14 +196,16 @@ final class SMBWireRequest {
         send = .committed(messageId: messageId, charge: charge)
         credit = .committed(actualCharge: charge)
         wire = .waiting
-        queuedRequestOwned = false
-        originalSendOwned = true
     }
 
-    func finishSend() {
-        send = .fullySent
-        originalSendOwned = false
-    }
+    func finishSend() { send = .fullySent }
+
+    func queueCancel() { cancel = .queued }
+
+    func startCancel() { cancel = .sending }
+
+    /// The CANCEL has been sent, or the final response came before its turn.
+    func endCancel() { cancel = .idle }
 
     /// `hasGrant`: the response carries credits, and the record stays until the credit window has taken them.
     func acceptFinal(at time: ContinuousClock.Instant, hasGrant: Bool) {
@@ -233,8 +220,7 @@ final class SMBWireRequest {
         if case .notStarted = send { send = .neverSubmitted }
         wire = .sessionTerminal
         credit = .discardedOnTerminal
-        queuedRequestOwned = false
-        unselectedControlOwned = false
+        if cancel == .queued { cancel = .idle }
     }
 
     /// The connection is closed, and no task will report on the wire work of the request any more. The driver of a transfer may
@@ -243,8 +229,7 @@ final class SMBWireRequest {
         endWithSession(failure)
         if case .committed = send { send = .failed }
         creditRefundPending = false
-        originalSendOwned = false
-        selectedCancelOwned = false
+        cancel = .idle
         outstandingCreditGrantAcknowledgements = 0
         wireDrainTimer = nil
         creditCancellationToken = nil

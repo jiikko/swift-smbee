@@ -86,7 +86,6 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
     func testARequestIsBeingSentFromItsMessageIdUntilItsSendEnds() {
         let request = makeRequest(1)
         request.credit = .prepared(maximumCharge: 4, actualCharge: 3)
-        request.queuedRequestOwned = true
         XCTAssertEqual(request.send, .notStarted)
 
         request.commit(messageId: 40, charge: 3)
@@ -94,12 +93,10 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
         XCTAssertEqual(request.send, .committed(messageId: 40, charge: 3))
         XCTAssertEqual(request.credit, .committed(actualCharge: 3))
         XCTAssertEqual(request.wire, .waiting)
-        XCTAssertFalse(request.queuedRequestOwned)
-        XCTAssertTrue(request.originalSendOwned)
-        XCTAssertTrue(!request.isFullySent && request.ownsSendWork)
+        XCTAssertFalse(request.isFullySent)
 
         request.finishSend()
-        XCTAssertTrue(request.isFullySent && !request.ownsSendWork)
+        XCTAssertTrue(request.isFullySent)
         XCTAssertEqual(request.wire, .waiting, "the end of the send says nothing of the response")
     }
 
@@ -117,13 +114,11 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
         }
     }
 
-    func testARequestThatNeverLeftTheQueueOwnsNoSend() {
+    func testARequestThatNeverLeftTheQueueWasNotSubmitted() {
         let request = makeRequest(1)
-        request.queuedRequestOwned = true
         request.endUnsent(caller: .localRefusal)
         XCTAssertEqual(request.caller, .localRefusal)
         XCTAssertEqual(request.send, .neverSubmitted)
-        XCTAssertFalse(request.ownsSendWork)
     }
 
     func testARequestRecordsTheErrorThatItsCallerGets() {
@@ -148,14 +143,11 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
 
     func testTheEndOfTheSessionKeepsTheAnswerOfACallerAndTheSendThatIsStillGoingOn() {
         let waiting = makeRequest(1)
-        waiting.queuedRequestOwned = true
-        waiting.unselectedControlOwned = true
         waiting.endWithSession(SMBTransportError.connectionClosed)
         XCTAssertEqual(waiting.caller, .transportError)
         XCTAssertEqual(waiting.send, .neverSubmitted)
         XCTAssertEqual(waiting.wire, .sessionTerminal)
         XCTAssertEqual(waiting.credit, .discardedOnTerminal)
-        XCTAssertFalse(waiting.ownsSendWork)
 
         let cancelled = makeRequest(2)
         cancelled.endWithSession(CancellationError())
@@ -164,19 +156,25 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
         let answered = makeRequest(3)
         answered.commit(messageId: 40, charge: 1)
         answered.caller = .timedOut
-        answered.selectedCancelOwned = true
+        answered.startCancel()
         answered.outstandingCreditGrantAcknowledgements = 1
         answered.endWithSession(SMBTransportError.connectionClosed)
         XCTAssertEqual(answered.caller, .timedOut)
         XCTAssertEqual(answered.send, .committed(messageId: 40, charge: 1))
-        XCTAssertTrue(answered.originalSendOwned && answered.selectedCancelOwned)
+        XCTAssertEqual(answered.cancel, .sending)
         XCTAssertEqual(answered.outstandingCreditGrantAcknowledgements, 1)
+
+        let queued = makeRequest(4)
+        queued.commit(messageId: 41, charge: 1)
+        queued.queueCancel()
+        queued.endWithSession(SMBTransportError.connectionClosed)
+        XCTAssertEqual(queued.cancel, .idle, "nobody sends the CANCEL any more")
     }
 
     func testTheTerminalJoinSettlesTheWireWorkOfARequest() {
         let sending = makeRequest(1)
         sending.commit(messageId: 40, charge: 1)
-        sending.selectedCancelOwned = true
+        sending.startCancel()
         sending.creditRefundPending = true
         sending.outstandingCreditGrantAcknowledgements = 1
         sending.wireDrainTimer = SMBDeadlineTimer(identity: UUID(), deadline: .now, task: Task {})
@@ -187,7 +185,8 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
         XCTAssertEqual(sending.send, .failed)
         XCTAssertEqual(sending.wire, .sessionTerminal)
         XCTAssertEqual(sending.credit, .discardedOnTerminal)
-        XCTAssertFalse(sending.ownsSendWork || sending.creditRefundPending)
+        XCTAssertEqual(sending.cancel, .idle)
+        XCTAssertFalse(sending.creditRefundPending)
         XCTAssertEqual(sending.outstandingCreditGrantAcknowledgements, 0)
         XCTAssertNil(sending.wireDrainTimer)
         XCTAssertNil(sending.creditCancellationToken)
@@ -219,9 +218,8 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
         let leftovers: [(String, (SMBWireRequest) -> Void)] = [
             ("a credit refund", { $0.creditRefundPending = true }),
             ("credits of the response", { $0.outstandingCreditGrantAcknowledgements = 1 }),
-            ("a place in the queue", { $0.queuedRequestOwned = true }),
-            ("a CANCEL in the queue", { $0.unselectedControlOwned = true }),
-            ("a CANCEL being sent", { $0.selectedCancelOwned = true })
+            ("a CANCEL in the queue", { $0.queueCancel() }),
+            ("a CANCEL being sent", { $0.startCancel() })
         ]
         for sent in [true, false] {
             XCTAssertTrue(makeSettledRequest(sent: sent).isReclaimable)
@@ -257,9 +255,7 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
         sending.originalSendOwnerRecoveredAt = .now
         sending.acceptFinal(at: .now, hasGrant: false)
         sending.caller = .cancelled
-        sending.send = .fullySent
-        XCTAssertTrue(sending.originalSendOwned)
-        XCTAssertFalse(sending.isReclaimable || sending.isWireWorkComplete || sending.canFinishFinalResponse)
+        XCTAssertFalse(sending.isReclaimable || sending.isWireWorkComplete)
 
         let returning = makeSettledRequest(sent: true)
         returning.originalSendOwnerRecoveredAt = nil
@@ -282,6 +278,11 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
         request.finishSend()
         XCTAssertFalse(request.canFinishFinalResponse)
         request.acceptFinal(at: .now, hasGrant: false)
+        XCTAssertTrue(request.canFinishFinalResponse)
+
+        request.startCancel()
+        XCTAssertFalse(request.canFinishFinalResponse)
+        request.endCancel()
         XCTAssertTrue(request.canFinishFinalResponse)
 
         let sending = makeRequest(2)

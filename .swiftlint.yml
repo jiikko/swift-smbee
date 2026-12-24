@@ -328,6 +328,27 @@ custom_rules:
     message: "Empty catch-all hides every error: handle it, warn, or catch the specific error you mean to drop (issue 187)"
     severity: error
 
+  continuation_closure_without_resume:
+    name: "The closure of a continuation can resume it at once"
+    # The call of `withCheckedContinuation` can let other work run on the actor before its closure does: the one of Swift 6.2.4
+    # and of the macOS 26.5 SDK does for an actor with an executor of its own. A wait that looks at its condition before the call
+    # and only stores the continuation in the closure misses the wake-up that came in between, and never returns (issue 0341).
+    # Reports a closure of several lines without `.resume(` in it. A closure that hands its continuation to a function which looks
+    # again and resumes, and a call that somebody else always answers, take
+    # `// swiftlint:disable:next continuation_closure_without_resume` and a comment that says so.
+    # Does not detect a closure on one line, a `{` that is not on the line of the call, a call that follows a string or a comment
+    # on its line, a function passed instead of a closure, a closure that resumes for one condition and not for another one or
+    # that has the `.resume(` of something else (a comment counts), or work that the request needs besides its continuation and
+    # that is done before the call.
+    included: '(^|/)Sources/.*\.swift$'
+    regex: '^([ \t]*+)(?:[^\n]*[^\w\n])?with(?:Checked|Unsafe)(?:Throwing)?Continuation\b(?=[^\n]*\{[^\n]*\n(?:(?!\1\})(?![^\n]*\.resume\()[^\n]*\n)*\1\})'
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - string
+    message: "Look at the condition inside this closure too, and resume at once when there is nothing left to wait for (issue 0341)"
+    severity: error
+
   smbcli_stderr_through_shared_writer:
     name: "smbcli writes stderr through SMBCLIStandardError"
     # The progress line is written with `\r` and no newline. A stderr write that bypasses SMBCLIStandardError does

@@ -111,3 +111,36 @@ func commandTransactionFixtures(_ session: SMBSession) async throws {
 }
 
 func commandTransaction(_ name: String) {} // clean: no_command_transaction_outside_commands
+
+func continuationFixtures() async throws {
+    await withCheckedContinuation { continuation in // expect: continuation_closure_without_resume
+        waiters.append(continuation)
+    }
+    let value = try await withCheckedThrowingContinuation { continuation in // expect: continuation_closure_without_resume
+        if isPending {
+            waiters.append(continuation)
+        }
+    }
+    _ = await withUnsafeContinuation { (continuation: UnsafeContinuation<Void, Never>) in // expect: continuation_closure_without_resume
+        waiters.append(continuation)
+    }
+    await withCheckedContinuation { continuation in // clean: continuation_closure_without_resume
+        if isPending {
+            waiters.append(continuation)
+        } else {
+            continuation.resume()
+        }
+    }
+    await withTaskCancellationHandler {
+        await withCheckedContinuation { continuation in // clean: continuation_closure_without_resume
+            guard isPending else { return continuation.resume() }
+            waiters.append(continuation)
+        }
+    } onCancel: {
+        cancelWaiters()
+    }
+    // withCheckedContinuation { continuation in // clean: continuation_closure_without_resume
+    // }
+    waiters.first?.resume()
+    _ = value
+}

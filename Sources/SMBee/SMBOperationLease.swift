@@ -517,6 +517,8 @@ actor SMBOperationLifecycle {
         await onEvaluation(owner, blocked)
         if expiredCloses.contains(owner) { return false }
         if blocked {
+            // The transition looks again and resumes.
+            // swiftlint:disable:next continuation_closure_without_resume
             await withCheckedContinuation { continuation in
                 _ = transitionOperationLifecycle(.waitForBarrier(owner, continuation))
             }

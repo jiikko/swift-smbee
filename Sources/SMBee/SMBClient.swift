@@ -1703,6 +1703,8 @@ actor SMBSession {
         }
         wireRequests.insert(record)
         wireRequests.awaitResponse(to: record)
+        // The test that parks the request ends it.
+        // swiftlint:disable:next continuation_closure_without_resume
         _ = try await withCheckedThrowingContinuation { continuation in
             // Swift 6.2 does not let this closure hold both the record and the state of the actor.
             wireRequests[identity]?.continuation = continuation
@@ -7187,6 +7189,8 @@ extension SMBSession {
         onParked: () -> Void = {}
     ) async {
         guard transfer.hasNoEvent(since: revision) else { return }
+        // `park` looks again and resumes.
+        // swiftlint:disable:next continuation_closure_without_resume
         await withCheckedContinuation { continuation in
             if transfer.park(continuation, after: revision) { onParked() }
         }

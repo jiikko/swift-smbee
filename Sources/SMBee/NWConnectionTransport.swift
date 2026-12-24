@@ -170,6 +170,8 @@ public final class NWConnectionTransport: SMBTransport, @unchecked Sendable {
         let context = NWConnection.ContentContext.defaultMessage
 
         try await withTaskCancellationHandler {
+            // The batch started below answers it.
+            // swiftlint:disable:next continuation_closure_without_resume
             try await withCheckedThrowingContinuation { continuation in
                 let completion = NWBatchSendCompletion(
                     expectedCount: buffers.count,

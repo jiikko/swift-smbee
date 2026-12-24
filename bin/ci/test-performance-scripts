@@ -2151,12 +2151,11 @@ test_artifact_jsonl() {
     "\"commit_sha\":\"0123456789abcdef\",\"measured_commit_sha\":\"$(git -C "${reference_tree}" rev-parse HEAD)\""
 }
 
-# write_paired_jsonl <file> <measured commit> <READ throughput of each run>...: an artifact of one side of a pair. The peak
-# memory is ${PEAK_KB:-1000}, except in the first run, where it is larger and differs between sides whose throughputs do.
+# write_paired_jsonl <file> <measured commit> <READ throughput of each run>...: an artifact of one side of a pair.
+# The max RSS follows the throughput, so a comparison that reads it has other rows and other p values.
 write_paired_jsonl() {
   python3 - "$@" <<'PY'
 import json
-import os
 import sys
 
 path, commit, *throughputs = sys.argv[1:]
@@ -2168,13 +2167,12 @@ workloads = {
     "read_stream": {"size_mib": 320, "runs": 5, "iterations": 40},
     "write_stream": {"size_mib": 112, "runs": 5, "iterations": 14},
 }
-for index, throughput in enumerate(map(float, throughputs)):
-    peak = int(os.environ.get("PEAK_KB", "1000")) if index else 7000 * throughput
+for throughput in map(float, throughputs):
     for operation, metric, value in (
         ("read_stream", "throughput_mib_s", throughput), ("read_stream", "user_cpu_ms", 500),
-        ("read_stream", "system_cpu_ms", 70), ("read_stream", "max_rss_kb", peak),
+        ("read_stream", "system_cpu_ms", 70), ("read_stream", "max_rss_kb", 1000 * throughput),
         ("write_stream", "throughput_mib_s", 300), ("write_stream", "user_cpu_ms", 2 * throughput),
-        ("write_stream", "system_cpu_ms", 100), ("write_stream", "max_rss_kb", peak),
+        ("write_stream", "system_cpu_ms", 100), ("write_stream", "max_rss_kb", 1000 * throughput),
     ):
         rows.append({"type": "summary", "name": f"{operation}.{metric}", "value": value, **workloads[operation]})
 with open(path, "w", encoding="utf-8") as stream:
@@ -2200,7 +2198,7 @@ test_same_code_column() {
   local read='size_mib=320 runs=5 iterations=40' write='size_mib=112 runs=5 iterations=14'
   {
     printf '{"run_id":1,"cpu_model":"test cpu","pairs":3,"workloads":{"read_stream":"%s","write_stream":"%s"},' "${read}" "${write}"
-    printf '"effects":{"read_stream.throughput_mib_s":-2.5,"read_stream.max_rss_kb":0.0,"write_stream.user_cpu_ms":5.04}}\n'
+    printf '"effects":{"read_stream.throughput_mib_s":-2.5,"read_stream.user_cpu_ms":0.0,"write_stream.user_cpu_ms":5.04}}\n'
     printf '{"run_id":2,"cpu_model":"another cpu","pairs":3,"workloads":{"read_stream":"%s"},"effects":{"read_stream.throughput_mib_s":-5.03}}\n' "${read}"
     local pairs workload
     while read -r pairs workload; do
@@ -2221,10 +2219,10 @@ EOF
   # shellcheck disable=SC2016
   expect_contains "${output}" \
     "Measured commits: current \`${current_sha}\`, reference \`${reference_sha}\`." \
-    'The paired effect on max_rss_kb leaves out the first pair' \
+    'Limits: throughput -15%, user CPU +25%. System CPU remains observe-only.' \
     '| `read_stream` | `throughput_mib_s` | 97.000 MiB/s | 100.000 MiB/s | below 10% (-3.0%) | -5.04% ' \
     '| `write_stream` | `throughput_mib_s` | 300.000 MiB/s | 300.000 MiB/s | unchanged (±0.0%) | +0.00% (+0.00% to +0.00%; p=1.0000) | no record |' \
-    '| `read_stream` | `max_rss_kb` | 1000.0 KiB | 1000.0 KiB | unchanged (±0.0%) | +0.00% (+0.00% to +0.00%; p=1.0000) | inside ±0.00% (1 runs) |'
+    '| `read_stream` | `user_cpu_ms` | 500.000 ms | 500.000 ms | unchanged (±0.0%) | +0.00% (+0.00% to +0.00%; p=1.0000) | inside ±0.00% (1 runs) |'
   test "$(grep -cF '| outside ±5.03% (3 runs) |' "${output}")" -eq 1
   test "$(grep -cF '| inside ±5.04% (1 runs) |' "${output}")" -eq 1
 
@@ -2236,7 +2234,7 @@ EOF
     compare_with_record "${record}"
     expect_contains "${output}" '**Performance regression gate: PASS**'
     expect_contains "${errors}" "cannot read ${record}: "
-    test "$(grep -c '| no record |$' "${output}")" -eq 8
+    test "$(grep -c '| no record |$' "${output}")" -eq 6
   done
   compare_with_record "${scenario_dir}/no-such-record"
   expect_contains "${output}" '**Performance regression gate: PASS**'
@@ -2246,19 +2244,11 @@ EOF
   # so it is read here as if they had 3.
   sed 's/"pairs":20,/"pairs":3,/' "${SCRIPT_DIR}/same-code-performance.jsonl" >"${record}"
   compare_with_record "${record}"
-  if [ -s "${errors}" ] || [ "$(grep -Ec '\| (inside|outside) ±[0-9.]+% \([0-9]+ runs\) \|$' "${output}")" -ne 8 ]; then
+  if [ -s "${errors}" ] || [ "$(grep -Ec '\| (inside|outside) ±[0-9.]+% \([0-9]+ runs\) \|$' "${output}")" -ne 6 ]; then
     echo 'bin/ci/same-code-performance.jsonl does not give a limit for every row of the current workloads' >&2
     cat "${errors}" "${output}" >&2
     return 1
   fi
-
-  PEAK_KB=1250 write_paired_jsonl "${current}" "${current_sha}" 100 100 100
-  if compare_with_record "${record}"; then
-    echo 'the gate accepted 25% more memory' >&2
-    return 1
-  fi
-  expect_contains "${output}" '- read_stream.max_rss_kb regressed 25.0% (limit 20%, only 3 pairs; practical-limit safeguard)' \
-    '- write_stream.max_rss_kb regressed 25.0% (limit 20%, only 3 pairs; practical-limit safeguard)'
 
   local unknown_side
   for unknown_side in "${current}" "${reference}"; do
@@ -2291,17 +2281,17 @@ test_gate_with_enough_pairs() {
     "${SCRIPT_DIR}/compare-resource-performance" "${current}" "${reference}" --fail-on-regression >"${output}"
   }
   write_paired_jsonl "${reference}" reference 100 100 100 100 100 100 100 100 100 100
-  # 2 of the 1,024 ways to choose the signs are as far from zero, times the 8 rows.
+  # 2 of the 1,024 ways to choose the signs are as far from zero, times the 6 rows.
   if compare_ten_pairs 80 80 80 80 80 80 80 80 80 80; then
     echo 'the gate accepted a READ that is 20% slower in every pair' >&2
     return 1
   fi
   expect_contains "${output}" '**Performance regression gate: FAIL**' \
-    '- read_stream.throughput_mib_s regressed 20.0% (limit 15%, Holm p=0.0156)'
-  # The same medians, but 8 ways. The interval ends where a resample of the 10 pairs has 5 faster ones.
-  compare_ten_pairs 80 80 80 80 80 80 80 80 110 110
+    '- read_stream.throughput_mib_s regressed 20.0% (limit 15%, Holm p=0.0117)'
+  # The same medians, but 30 ways. The interval ends where a resample of the 10 pairs has 6 faster ones.
+  compare_ten_pairs 80 80 80 80 80 80 80 110 110 110
   expect_contains "${output}" '**Performance regression gate: PASS**' \
-    '| 80.000 MiB/s | 100.000 MiB/s | regressed (-20.0%) | -14.74% (-20.00% to -6.19%; p=0.0625) |'
+    '| 80.000 MiB/s | 100.000 MiB/s | regressed (-20.0%) | -11.98% (-20.00% to -3.16%; p=0.1758) |'
   # A side that is one measurement short has no pairs to compare, only medians.
   if compare_ten_pairs 80 80 80 80 80 80 80 80 80 80 80; then
     echo 'the gate accepted a READ that is 20% slower because the sides have different numbers of measurements' >&2
@@ -2325,9 +2315,6 @@ test_gate_with_enough_pairs() {
   local safeguard='no paired effect; practical-limit safeguard'
   expect_failure 'a WRITE that takes 30% more user CPU' \
     "write_stream.user_cpu_ms regressed 30.0% (limit 25%, ${safeguard})" 130 130 130 130 130 130 130 130 130 130 130
-  PEAK_KB=1250 expect_failure '25% more memory' \
-    "read_stream.max_rss_kb regressed 25.0% (limit 20%, ${safeguard})
-write_stream.max_rss_kb regressed 25.0% (limit 20%, ${safeguard})" 100 100 100 100 100 100 100 100 100 100 100
   expect_failure 'a READ that is 20% slower because one measurement is zero' \
     "read_stream.throughput_mib_s regressed 20.0% (limit 15%, ${safeguard})" 0 80 80 80 80 80 80 80 80 80
   write_paired_jsonl "${reference}" reference 100 100 100 100 100 100 100 100 100 100 100
@@ -2348,7 +2335,7 @@ write_stream.max_rss_kb regressed 25.0% (limit 20%, ${safeguard})" 100 100 100 1
   }
   zero_reference system_cpu_ms
   expect_failure 'a READ that is 20% slower because the reference took no system CPU' \
-    'read_stream.throughput_mib_s regressed 20.0% (limit 15%, Holm p=0.0117)' 80 80 80 80 80 80 80 80 80 80
+    'read_stream.throughput_mib_s regressed 20.0% (limit 15%, Holm p=0.0078)' 80 80 80 80 80 80 80 80 80 80
   # shellcheck disable=SC2016  # Markdown.
   expect_contains "${output}" '| `read_stream` | `system_cpu_ms` | 70.000 ms | 0.000 ms | regressed (from zero) |'
   compare_ten_pairs 100 100 100 100 100 100 100 100 100 100
@@ -2359,9 +2346,6 @@ write_stream.user_cpu_ms regressed from zero (limit 25%, ${safeguard})" 100 100 
   cp "${reference}" "${scenario_dir}/no-user-cpu.jsonl"
   "${SCRIPT_DIR}/compare-resource-performance" "${scenario_dir}/no-user-cpu.jsonl" "${reference}" --fail-on-regression >"${output}"
   expect_contains "${output}" '**Performance regression gate: PASS**' '| 0.000 ms | 0.000 ms | unchanged (±0.0%) |'
-  zero_reference max_rss_kb
-  expect_failure 'memory where the reference took none' "read_stream.max_rss_kb regressed from zero (limit 20%, ${safeguard})
-write_stream.max_rss_kb regressed from zero (limit 20%, ${safeguard})" 100 100 100 100 100 100 100 100 100 100
   zero_reference throughput_mib_s
   compare_ten_pairs 100 100 100 100 100 100 100 100 100 100
   expect_contains "${output}" '**Performance regression gate: PASS**' '| 100.000 MiB/s | 0.000 MiB/s | improved (from zero) |'
@@ -2411,8 +2395,8 @@ test_record_same_code_performance() {
   write_artifact 18 "${current}" "${reference}"
   sed 's/test cpu/another cpu/' "${artifacts}/11/resource-performance.jsonl" >"${artifacts}/18/resource-performance.jsonl"
   mkdir "${artifacts}/12"
-  write_paired_jsonl "${artifacts}/12/resource-performance.jsonl" "${current}" 97 97
-  write_paired_jsonl "${artifacts}/12/resource-performance-reference.jsonl" "${reference}" 100 100
+  write_paired_jsonl "${artifacts}/12/resource-performance.jsonl" "${current}" 97
+  write_paired_jsonl "${artifacts}/12/resource-performance-reference.jsonl" "${reference}" 100
   cat >"${scenario_dir}/stubs/gh" <<EOF
 #!/usr/bin/env bash
 # Knows no run 1, and has lost the artifact of run 14. The first try of a command fails for every run.
@@ -2469,18 +2453,18 @@ EOF
 18 its two sides cannot be compared
 19 cannot tell whether its sides measured the same code, there is no ${parent}:Tests/SMBeeTests/SMBTestWire.swift
 EOF
-  # Its two pairs leave one for the memory.
+  # It has a single pair.
   if record_runs 12; then
-    echo 'a run without an effect on the memory did not fail the recording' >&2
+    echo 'a run without paired effects did not fail the recording' >&2
     return 1
   fi
-  expect_contains "${output}" 'no paired effect for read_stream.max_rss_kb, write_stream.max_rss_kb'
+  expect_contains "${output}" 'no paired effect for read_stream.throughput_mib_s, read_stream.user_cpu_ms, read_stream.system_cpu_ms, write_stream.'
 
   printf '%s\n' "{\"run_id\":11,\"created_at\":\"2026-12-23\",\"commit\":\"${current}\",\"reference\":\"${reference}\",$(
     printf '%s' '"cpu_model":"test cpu","pairs":3,'
     printf '%s' '"workloads":{"read_stream":"size_mib=320 runs=5 iterations=40","write_stream":"size_mib=112 runs=5 iterations=14"},'
-    printf '%s' '"effects":{"read_stream.throughput_mib_s":-2.97,"read_stream.user_cpu_ms":0.0,"read_stream.system_cpu_ms":0.0,"read_stream.max_rss_kb":0.0,'
-    printf '%s' '"write_stream.throughput_mib_s":0.0,"write_stream.user_cpu_ms":-2.97,"write_stream.system_cpu_ms":0.0,"write_stream.max_rss_kb":0.0}}'
+    printf '%s' '"effects":{"read_stream.throughput_mib_s":-2.97,"read_stream.user_cpu_ms":0.0,"read_stream.system_cpu_ms":0.0,'
+    printf '%s' '"write_stream.throughput_mib_s":0.0,"write_stream.user_cpu_ms":-2.97,"write_stream.system_cpu_ms":0.0}}'
   )" | diff - "${repo}/bin/ci/same-code-performance.jsonl"
   "${repo}/bin/ci/compare-resource-performance" \
     "${artifacts}/11/resource-performance.jsonl" "${artifacts}/11/resource-performance-reference.jsonl" >"${output}"
@@ -2982,11 +2966,36 @@ open(sys.argv[2],"w").write("".join(json.dumps(r)+"\n" for r in rows))' "${compa
   # shellcheck disable=SC2016
   expect_contains "${baseline_summary}" \
     '# SMBee resource performance baseline' \
-    '| `read_stream.throughput_mib_s` | 2 | 737.364 | 737.364 | 737.364 | 0.000 | 0.0000 | 737.364 | 737.364 |' \
     '| `pure_swift_signing_only` | 2 | 1280.738 | 1280.738 | 1280.738 | 0.000 | 0.0000 | 1280.738 | 1280.738 |' \
     '| 4.000 MiB | 64 chunks × 128 iterations | 2 | 223.000 | 223.000 | 223.000 | 0.000 | 2295.964 MiB/s | 222.000 ms | 26.383→26.383 MiB (0.000 MiB) | 26.383 MiB |' \
-    '- first invocation (includes Release build): 666.1 MiB' \
-    '- baseline invocations: 2'
+    '- first invocation (includes Release build): 666.1 MiB'
+  grep -Fx -- '- baseline invocations: 2' "${baseline_summary}"
+  # Every metric but the peak of the process, which would read as the memory of a transfer (issue 0331).
+  # shellcheck disable=SC2016 # Markdown.
+  if ! diff - <(sed -n '/^## Per-invocation/,/^## Raw sample/s/^| `/&/p' "${baseline_summary}") <<'EOF'
+| `read_stream.sample_elapsed_ms` | 2 | 245.000 | 245.000 | 245.000 | 0.000 | 0.0000 | 245.000 | 245.000 |
+| `read_stream.system_cpu_ms` | 2 | 4.000 | 4.000 | 4.000 | 0.000 | 0.0000 | 4.000 | 4.000 |
+| `read_stream.throughput_mib_s` | 2 | 737.364 | 737.364 | 737.364 | 0.000 | 0.0000 | 737.364 | 737.364 |
+| `read_stream.user_cpu_ms` | 2 | 200.000 | 200.000 | 200.000 | 0.000 | 0.0000 | 200.000 | 200.000 |
+| `write_stream.sample_elapsed_ms` | 2 | 1096.000 | 1096.000 | 1096.000 | 0.000 | 0.0000 | 1096.000 | 1096.000 |
+| `write_stream.system_cpu_ms` | 2 | 0.000 | 0.000 | 0.000 | 0.000 | 0.0000 | 0.000 | 0.000 |
+| `write_stream.throughput_mib_s` | 2 | 7.298 | 7.298 | 7.298 | 0.000 | 0.0000 | 7.298 | 7.298 |
+| `write_stream.user_cpu_ms` | 2 | 1102.000 | 1102.000 | 1102.000 | 0.000 | 0.0000 | 1102.000 | 1102.000 |
+EOF
+  then
+    echo 'the baseline lists other metrics or values' >&2
+    return 1
+  fi
+  if grep -F '_stream.max_rss_kb' "${baseline_summary}"; then
+    echo 'the baseline lists the peak of the process as if a transfer had used it' >&2
+    return 1
+  fi
+  # The two runs above have the same values, which hides a mistake in the statistics.
+  printf '{"type":"summary","name":"read_stream.throughput_mib_s","value":%s}\n' 200 100 700 400 >"${scenario_dir}/four-runs.jsonl"
+  "${SCRIPT_DIR}/summarize-resource-baseline" "${scenario_dir}/four-runs.jsonl" >"${baseline_summary}"
+  # shellcheck disable=SC2016 # Markdown.
+  expect_contains "${baseline_summary}" \
+    '| `read_stream.throughput_mib_s` | 4 | 300.000 | 130.000 | 610.000 | 150.000 | 0.6547 | 100.000 | 700.000 |'
 }
 
 test_parser_rejects_malformed() {
@@ -2999,7 +3008,7 @@ test_parser_rejects_malformed() {
   expect_parser_failure "${scenario_dir}" missing-field "${scenario_dir}/missing-field.log"
   sed 's/elapsed_ms=245.000/elapsed_ms=not-a-number/' "${log_file}" > "${scenario_dir}/invalid-number.log"
   expect_parser_failure "${scenario_dir}" invalid-number "${scenario_dir}/invalid-number.log"
-  # The gate can read a zero as an improvement. The system CPU, which has been measured as zero, is not judged.
+  # The gate or the summary can read a zero as an improvement. The system CPU, which has been measured as zero, is not judged.
   local metric
   for metric in read_stream.throughput_mib_s write_stream.user_cpu_ms read_stream.max_rss_kb; do
     sed "s/^\(PERF_RESOURCE ${metric} value=\)[0-9.]*/\10/" "${log_file}" >"${scenario_dir}/zero-value.log"

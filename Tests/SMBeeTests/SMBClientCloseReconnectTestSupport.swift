@@ -778,12 +778,7 @@ class SMBContinuationScriptTransport: SMBTransport, @unchecked Sendable {
         try Task.checkCancellation()
         return try await withCheckedThrowingContinuation { continuation in
             let decision = lock.withLock { () -> (bytes: [UInt8]?, error: Error?) in
-                if !inbound.isEmpty {
-                    let count = min(maxLength, inbound.count)
-                    let bytes = Array(inbound.prefix(count))
-                    inbound.removeFirst(count)
-                    return (bytes, nil)
-                }
+                if !inbound.isEmpty { return (inbound.takeFirst(maxLength), nil) }
                 if closed { return (nil, terminalReceiveError) }
                 pendingReceive = SMBContinuationPendingReceive(maxLength: maxLength, continuation: continuation)
                 return (nil, nil)
@@ -868,11 +863,8 @@ class SMBContinuationScriptTransport: SMBTransport, @unchecked Sendable {
 
     private func takePendingReceiveLocked() -> (SMBContinuationPendingReceive, [UInt8])? {
         guard let pendingReceive, !inbound.isEmpty else { return nil }
-        let count = min(pendingReceive.maxLength, inbound.count)
-        let chunk = Array(inbound.prefix(count))
-        inbound.removeFirst(count)
         self.pendingReceive = nil
-        return (pendingReceive, chunk)
+        return (pendingReceive, inbound.takeFirst(pendingReceive.maxLength))
     }
 
     private static func directTCPFrames(_ bytes: [UInt8]) -> [[UInt8]] {
@@ -1381,9 +1373,12 @@ class SMBWritePipelineScriptTransport: SMBReadPipelineScriptTransport, @unchecke
     private var writeRequestsStorage: [WriteRequest] = []
     private let writeRequestBarrier = SMBContinuationCountBarrier()
     private let remoteFileSize: UInt64
+    private let retainsWriteData: Bool
 
-    init(remoteFileSize: UInt64 = 1_234) {
+    /// - Parameter retainsWriteData: `false` keeps `WriteRequest.data` empty, for a test that measures what the client holds.
+    init(remoteFileSize: UInt64 = 1_234, retainsWriteData: Bool = true) {
         self.remoteFileSize = remoteFileSize
+        self.retainsWriteData = retainsWriteData
         super.init()
         createFileSize = remoteFileSize
     }
@@ -1408,7 +1403,7 @@ class SMBWritePipelineScriptTransport: SMBReadPipelineScriptTransport, @unchecke
                     header: header,
                     offset: offset,
                     length: length,
-                    data: Array(packet[dataOffset..<(dataOffset + Int(length))])
+                    data: retainsWriteData ? Array(packet[dataOffset..<(dataOffset + Int(length))]) : []
                 )
                 writeLock.withLock { writeRequestsStorage.append(request) }
                 writeRequestBarrier.signal()

@@ -21,14 +21,15 @@ from pathlib import Path
 
 OPERATIONS = ("read_stream", "write_stream")
 # What the two sides are compared by. RESOURCE_METRICS of bin/ci/parse-resource-performance stays a list of its own: it is
-# what a log has to contain, with sample_elapsed_ms, which nothing here compares.
-METRICS = ("throughput_mib_s", "user_cpu_ms", "system_cpu_ms", "max_rss_kb")
+# what a log has to contain, with sample_elapsed_ms and max_rss_kb, which nothing here compares. max_rss_kb starts at the peak
+# that `swift test` had reached, about 130 MiB, and stays there until the process takes more (issue 0331).
+# SMBTransferMemoryTests looks at the memory of a transfer.
+METRICS = ("throughput_mib_s", "user_cpu_ms", "system_cpu_ms")
 SAME_CODE_RECORD = Path(os.environ["SAME_CODE_PERFORMANCE"])
 METADATA_KEYS = ("swift_image", "runner_os", "runner_arch", "cpu_model", "cpu_count")
 REGRESSION_LIMITS = {
     "throughput_mib_s": Decimal("15"),
     "user_cpu_ms": Decimal("25"),
-    "max_rss_kb": Decimal("20"),
 }
 
 
@@ -190,8 +191,6 @@ def load(path: Path, label: str) -> tuple[dict[str, object], dict[str, list[dict
 
 
 def display_number(value: Decimal, metric: str) -> str:
-    if metric == "max_rss_kb":
-        return f"{value:.1f} KiB"
     unit = "MiB/s" if metric == "throughput_mib_s" else "ms"
     return f"{value:.3f} {unit}"
 
@@ -283,9 +282,6 @@ def paired_results(
             current_median = median(current_values)
             reference_median = median(reference_values)
             change, direction = percent_change(current_median, reference_median, metric)
-            # The value starts at the peak that `swift test` had reached when it started the process. In the first pair that is
-            # larger on a side that builds the tests (docs/performance-resource-baseline.md, Process RSS).
-            compared = slice(1, None) if metric == "max_rss_kb" else slice(None)
             results.append({
                 "operation": operation,
                 "metric": metric,
@@ -293,7 +289,7 @@ def paired_results(
                 "reference": reference_median,
                 "direction": direction,
                 "change": change,
-                "log_ratios": paired_log_ratios(current_values[compared], reference_values[compared]),
+                "log_ratios": paired_log_ratios(current_values, reference_values),
             })
     return current_metadata, reference_metadata, current_summaries, current_workloads, results
 
@@ -343,13 +339,12 @@ def compare(current_path: Path, reference_path: Path, fail_on_regression: bool) 
             "Paired effects use geometric mean ratios, deterministic 95% bootstrap confidence intervals, "
             "and two-sided sign-flip permutation tests."
         )
-        print("Limits: throughput -15%, user CPU +25%, process RSS +20%. System CPU remains observe-only.")
+        print("Limits: throughput -15%, user CPU +25%. System CPU remains observe-only.")
     else:
         print("Advisory only: compared with the previous successful master push run; this does not affect guardrails or job status.")
     print(
         "Holm-adjusted p-values control the family-wise error rate across the reported metrics. "
-        "Statistical significance does not imply a practically important change. "
-        "The paired effect on max_rss_kb leaves out the first pair, whose value is larger on a side that builds the tests."
+        "Statistical significance does not imply a practically important change."
     )
     print(
         "Same code: the largest paired effect in recorded runs that measured the same code on both sides. "

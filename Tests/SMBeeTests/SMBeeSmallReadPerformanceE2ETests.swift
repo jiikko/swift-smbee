@@ -178,7 +178,6 @@ final class SmallReadRecorder {
         line["throughput_mib_s"] = Double(sizeBytes) / 1_048_576 / (sample.wallMilliseconds / 1_000)
         line["client_user_cpu_ms"] = sample.userCPUMilliseconds
         line["client_system_cpu_ms"] = sample.systemCPUMilliseconds
-        line["client_max_rss_kib"] = sample.maxRSSKiB
         line["sent_bytes"] = sample.transport.sentBytes
         line["received_bytes"] = sample.transport.receivedBytes
         line["send_calls"] = sample.transport.sendCalls

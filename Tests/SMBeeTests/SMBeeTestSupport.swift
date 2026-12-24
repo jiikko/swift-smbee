@@ -2023,6 +2023,55 @@ func awaitResult(_ operation: @Sendable () async throws -> Void) async -> Result
     }
 }
 
+/// Whether this process runs under AddressSanitizer or ThreadSanitizer.
+func sanitizerIsLoaded() -> Bool {
+    #if os(Linux)
+    // glibc's RTLD_DEFAULT. Darwin's crashes ld.so.
+    let everyImage: UnsafeMutableRawPointer? = nil
+    #else
+    let everyImage = UnsafeMutableRawPointer(bitPattern: -2)
+    #endif
+    return dlsym(everyImage, "__asan_init") != nil || dlsym(everyImage, "__tsan_init") != nil
+}
+
+extension [UInt8] {
+    /// A queue that this empties keeps no memory, for a test that measures what the client holds.
+    mutating func takeFirst(_ maxLength: Int) -> [UInt8] {
+        let bytes = Array(prefix(maxLength))
+        removeFirst(bytes.count)
+        if isEmpty { self = [] }
+        return bytes
+    }
+}
+
+/// What malloc has lent out in this process. Not the resident size: pages that earlier tests freed stay resident, and a
+/// transfer that fills them again would not show. A sanitizer replaces the malloc that this reads.
+func mallocBytesInUse() -> Int {
+    #if os(Linux)
+    // Swift's Glibc module has no <malloc.h>, and a @convention(c) type cannot return the struct of mallinfo2.
+    typealias MallocInfo = @convention(c) (Int32, UnsafeMutablePointer<FILE>) -> Int32
+    let mallocInfo = unsafeBitCast(dlsym(nil, "malloc_info")!, to: MallocInfo.self)
+    var text: UnsafeMutablePointer<CChar>?
+    var length = 0
+    let stream = open_memstream(&text, &length)!
+    precondition(mallocInfo(0, stream) == 0 && fclose(stream) == 0)
+    defer { free(text) }
+    // The totals of all the arenas follow the last </heap>.
+    let report = String(cString: text!)
+    let totals = report[report.range(of: "</heap>", options: .backwards)!.upperBound...]
+    func size(_ element: String) -> Int {
+        let attributes = totals[totals.range(of: "<\(element)\"")!.upperBound...]
+        return Int(attributes[attributes.range(of: "size=\"")!.upperBound...].prefix { $0.isNumber })!
+    }
+    let free = size("total type=\"fast") + size("total type=\"rest")
+    return size("system type=\"current") - free + size("total type=\"mmap")
+    #else
+    var statistics = malloc_statistics_t()
+    malloc_zone_statistics(nil, &statistics)
+    return statistics.size_in_use
+    #endif
+}
+
 final class LockedCounter: @unchecked Sendable {
     private let lock = NSLock()
     private var storage = 0

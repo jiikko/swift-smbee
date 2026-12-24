@@ -327,7 +327,6 @@ struct NetworkPerformanceSample {
     var wallMilliseconds: Double
     var userCPUMilliseconds: Double
     var systemCPUMilliseconds: Double
-    var maxRSSKiB: Int
     var transport: TransportCounter.Values
 }
 
@@ -365,7 +364,6 @@ struct NetworkPerformanceSnapshot {
             wallMilliseconds: Self.milliseconds(wall),
             userCPUMilliseconds: Self.milliseconds(usage.ru_utime) - Self.milliseconds(start.usage.ru_utime),
             systemCPUMilliseconds: Self.milliseconds(usage.ru_stime) - Self.milliseconds(start.usage.ru_stime),
-            maxRSSKiB: Self.maxRSSKiB(usage),
             transport: delta
         )
     }
@@ -377,14 +375,6 @@ struct NetworkPerformanceSnapshot {
 
     private static func milliseconds(_ time: timeval) -> Double {
         Double(time.tv_sec) * 1_000 + Double(time.tv_usec) / 1_000
-    }
-
-    private static func maxRSSKiB(_ usage: rusage) -> Int {
-#if os(Linux)
-        return Int(usage.ru_maxrss) // KiB on Linux
-#else
-        return Int(usage.ru_maxrss) / 1_024 // bytes on Darwin
-#endif
     }
 }
 
@@ -438,7 +428,6 @@ final class NetworkPerformanceRecorder {
         line["throughput_mib_s"] = Double(sizeBytes) / 1_048_576 / (sample.wallMilliseconds / 1_000)
         line["client_user_cpu_ms"] = sample.userCPUMilliseconds
         line["client_system_cpu_ms"] = sample.systemCPUMilliseconds
-        line["client_max_rss_kib"] = sample.maxRSSKiB
         line["sent_bytes"] = sample.transport.sentBytes
         line["received_bytes"] = sample.transport.receivedBytes
         line["send_calls"] = sample.transport.sendCalls

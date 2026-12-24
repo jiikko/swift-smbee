@@ -103,7 +103,7 @@ PY
     echo
     echo '- **Throughput:** synthetic in-memory SMB transfer rate. Higher is better; calibrated catastrophic floors are shown per operation.'
     echo '- **User/System CPU:** CPU consumed during the measured transfer. Lower is better, but currently informational because hosted-runner variance needs more history.'
-    echo '- **Process max RSS:** peak memory for the entire XCTest process, not a per-operation allocation delta. It starts at the peak that `swift test` had reached when it started this process, about 130 MiB, so it does not show how much a transfer uses (issue 0331). It can repeat across read/write rows; the job fails at 512 MiB or above.'
+    echo '- **Process max RSS:** peak memory for the entire XCTest process, not a per-operation allocation delta. It starts at the peak that `swift test` had reached when it started this process, about 130 MiB, so it does not show how much a transfer uses; `SMBTransferMemoryTests` checks that (issue 0331). It can repeat across read/write rows; the job fails at 512 MiB or above.'
     echo '- **Measured duration:** each aggregated sample must cover at least 100 ms of transfer-only intervals to reduce timer and scheduler noise.'
     echo '- Compare trends between runs of this same Linux Release job. Values from macOS, Debug builds, or real-network E2E are not directly comparable.'
   elif [ "${parse_status}" -ne 0 ]; then
@@ -137,8 +137,6 @@ def median(values: list[Decimal]) -> Decimal:
 
 
 def metric_number(metric: str, value: Decimal) -> str:
-    if metric == "max_rss_kb":
-        return f"{value / Decimal(1024):.1f} MiB"
     unit = {
         "throughput_mib_s": "MiB/s",
         "user_cpu_ms": "ms",
@@ -173,14 +171,12 @@ sample_fields = {
     "user_cpu_ms": "user_cpu_ms",
     "system_cpu_ms": "system_cpu_ms",
     "sample_elapsed_ms": "elapsed_ms",
-    "max_rss_kb": "max_rss_kb",
 }
 labels = {
     "throughput_mib_s": "Throughput",
     "user_cpu_ms": "User CPU",
     "system_cpu_ms": "System CPU",
     "sample_elapsed_ms": "Measured duration",
-    "max_rss_kb": "Process max RSS",
 }
 
 for (operation, metric), metric_rows in summary_metrics.items():
@@ -208,7 +204,7 @@ for (operation, metric), metric_rows in summary_metrics.items():
         guardrail = "> " + general(metric_rows[0]["throughput_floor_mib_s"]) + " MiB/s"
         result = "✅ Pass" if display_value_number > floor else "❌ Fail"
         headroom = f"{display_value_number / floor:.2f}× / {(display_value_number / floor - 1) * 100:+.1f}%"
-    elif metric in {"user_cpu_ms", "system_cpu_ms", "max_rss_kb"}:
+    elif metric in {"user_cpu_ms", "system_cpu_ms"}:
         direction = "Lower ↓"
     elif metric == "sample_elapsed_ms":
         direction = "Stable window"
@@ -394,7 +390,7 @@ print("### How to read this")
 print()
 print("- **Throughput:** synthetic in-memory SMB transfer rate. Higher is better; calibrated catastrophic floors are shown per operation.")
 print("- **User/System CPU:** CPU consumed during the measured transfer. Lower is better, but currently informational because hosted-runner variance needs more history.")
-print("- **Process max RSS:** shown once below because it is a process-wide peak, not an operation-specific allocation delta. It starts at the peak that `swift test` had reached when it started this process, about 130 MiB, so it does not show how much a transfer uses (issue 0331).")
+print("- **Process max RSS:** shown once below because it is a process-wide peak, not an operation-specific allocation delta. It starts at the peak that `swift test` had reached when it started this process, about 130 MiB, so it does not show how much a transfer uses; `SMBTransferMemoryTests` checks that (issue 0331).")
 print("- **Measured duration:** each aggregated sample must cover at least 100 ms of transfer-only intervals to reduce timer and scheduler noise.")
 print("- **Spread (raw):** with one baseline run, this is the raw sample min–max. With multiple runs, it is the representative-value MAD and min–max; N is the number of values used.")
 print("- Compare trends between runs of this same Linux Release job. Values from macOS, Debug builds, or real-network E2E are not directly comparable.")

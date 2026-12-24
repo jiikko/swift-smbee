@@ -39,16 +39,12 @@ final class SMBResponseSigningTransport: SMBTransport, @unchecked Sendable {
     func receive(maxLength: Int) async throws -> [UInt8] {
         while true {
             let next: [UInt8]? = lock.withLock {
-                if !ready.isEmpty {
-                    let count = min(maxLength, ready.count)
-                    let chunk = Array(ready.prefix(count))
-                    ready.removeFirst(count)
-                    return chunk
-                }
+                if !ready.isEmpty { return ready.takeFirst(maxLength) }
                 return innerReachedEOF ? [] : nil
             }
             if let next { return next }
-            let bytes = try await inner.receive(maxLength: maxLength)
+            // A frame is signed as a whole. The session asks for 4 bytes first, and a frame of 1 MiB is slow in steps of 4.
+            let bytes = try await inner.receive(maxLength: lock.withLock { frames.missingByteCount })
             try lock.withLock {
                 if bytes.isEmpty {
                     // A truncated frame before EOF is delivered as it came.
@@ -119,12 +115,7 @@ final class SMBSessionSetupSigningTransport: SMBTransport, @unchecked Sendable {
                 if ready.isEmpty, let item = frames.next() {
                     ready = try deliverLocked(item)
                 }
-                if !ready.isEmpty {
-                    let count = min(maxLength, ready.count)
-                    let chunk = Array(ready.prefix(count))
-                    ready.removeFirst(count)
-                    return chunk
-                }
+                if !ready.isEmpty { return ready.takeFirst(maxLength) }
                 return innerReachedEOF ? [] : nil
             }
             if let next { return next }
@@ -214,17 +205,20 @@ struct DirectTCPTestFrameReader {
         raw.append(contentsOf: bytes)
     }
 
+    /// The bytes that complete the prefix or the frame at the front. `next()` has handed back a prefix that is broken.
+    var missingByteCount: Int {
+        guard raw.count >= 4, let length = try? DirectTCPFraming.length(from: Array(raw.prefix(4))) else { return 4 - raw.count }
+        return 4 + length - raw.count
+    }
+
     mutating func next() -> Item? {
         guard raw.count >= 4 else { return nil }
-        let prefix = Array(raw.prefix(4))
-        guard let length = try? DirectTCPFraming.length(from: prefix) else {
+        guard let length = try? DirectTCPFraming.length(from: Array(raw.prefix(4))) else {
             defer { raw.removeAll() }
             return .unframed(raw)
         }
         guard raw.count >= 4 + length else { return nil }
-        let packet = Array(raw[4..<(4 + length)])
-        raw.removeFirst(4 + length)
-        return .packet(prefix: prefix, packet: packet)
+        return .packet(prefix: raw.takeFirst(4), packet: raw.takeFirst(length))
     }
 
     /// The bytes of an incomplete frame left when the stream ends.

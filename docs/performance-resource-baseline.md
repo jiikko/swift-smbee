@@ -38,8 +38,8 @@ baseline run は1から連続し、重複や欠落は失敗扱いとする。
 `PERF_ENV`、`PERF_BUILD_CACHE`、`PERF_METRIC`、`PERF_WRITE_PROFILE`、
 `PERF_CMAC_SCALING_SAMPLE` / `PERF_CMAC_SCALING`、`Maximum resident set size (kbytes):` は任意行だが、
 存在する場合も数値とフィールドを parser が検証する。未知の `PERF_*` 行、必須フィールド欠落、
-形式 version 不一致、完了 marker 欠落は解析失敗となる。gate が判定する値（throughput、user CPU、max RSS）が 0 のときも
-解析失敗となる（今の側の user CPU か max RSS、または比べる側の throughput が 0 だと、gate は改善と読んで通す）。artifact と job summary はこの共通 parser
+形式 version 不一致、完了 marker 欠落は解析失敗となる。throughput、user CPU、max RSS が 0 のときも
+解析失敗となる（今の側の user CPU か、比べる側の throughput が 0 だと、gate は改善と読んで通す）。artifact と job summary はこの共通 parser
 の検証済み JSONL のみを利用する。`PERF_ENV <key> <自由テキスト>` の key は
 `swift_version`、`kernel`、`cpu_model`、`cpu_count` に限定し、key の重複は解析失敗となる。
 job summary の先頭には commit、Swift image、image digest、GitHub run ID/attempt、Swift version 全文、
@@ -89,6 +89,8 @@ max RSSはprocess lifetime high-waterとして区別する。いずれもObserve
 | `write_stream.throughput_mib_s` | 20 | 7.298 | 6.732 | 7.330 | 0.030 | 0.0434 | 6.155 | 7.350 |
 | `write_stream.user_cpu_ms` | 20 | 1102.052 | 1097.485 | 1194.177 | 4.274 | 0.0473 | 1095.107 | 1305.863 |
 
+`max_rss_kb`はprocess全体の値で、転送が使うメモリではない（下の「Process RSS」）。
+
 ## Raw sample throughput
 
 | Operation | N | Median | p10 | p90 | MAD | CV | Min | Max |
@@ -107,6 +109,7 @@ max RSSはprocess lifetime high-waterとして区別する。いずれもObserve
 Linuxでは、`posix_spawn`で起こしたprocessの`ru_maxrss`が、起こした時点までの親のpeakから始まる。XCTestのprocessの値も、`swift test`が
 それを起こした時点までのpeakから始まり、XCTestがそれを超えるまで変わらない（2026-12-23にcontainerで確かめた。300 MBに触れてから解放した親が
 `posix_spawn`で起こすと、何もしない子の値も300 MBになった。`fork`と`exec`で起こすと、起こした時点の親の大きさから始まる。issue 0331）。
+転送が使うメモリと、転送の後に残るメモリは、mallocの量で見る（docs/testing.md「Push 後の performance regression 確認」）。
 
 process の値は`/usr/bin/time -v`で採る。swift のimageにtimeは入っていないので、`bin/ci/resource-performance-image`が
 jobの中で1回だけtimeを入れたimageを作り（`docker run`+`docker commit`。tagはbaseのimageの名前から決める）、
@@ -123,6 +126,7 @@ jobの中で1回だけtimeを入れたimageを作り（`docker run`+`docker comm
 | sample duration | `>= 200 ms`（2026-10-02 に `>= 100 ms` へ下げた。下の節） | read min 267.460 / write min 1088.418で20/20 pass |
 | XCTest max RSS | `< 512 MiB` | warm rangeと初回XCTest peakの双方から十分離れた絶対上限 |
 | user/system CPU | Observe | 上側outlierがあり、現時点ではfailure条件にしない |
+| 計測の後に残るmallocの量 | `< 4 MiB`。最後のsessionの後片付けを待つ前は`< 12 MiB`（2026-12-25に足した。issue 0331） | コードを変えない55回は、待つ前でも最大421 KiB。要求1つにつき512 byteの漏れはread 14.9 MiB / write 5.3 MiBになる |
 
 guardrailは改善目標ではない。改善のA/B判定にはmedianとMADを使い、同一runner/workloadで差を確認する。
 
@@ -244,8 +248,8 @@ paired runのreferenceは別のworktreeでbuildするため、prefix restoreし�
 `--skip-build`にする（issue 287。`bin/ci/performance-build-marker`）。scriptが変わったcommitでは、両側を同じbuildの設定で
 測るために写した上で差分buildする。写していないときは通常buildする。
 pair 1のprocessの値（`/usr/bin/time -v`のelapsed・max_rss）はbuildを含む側と含まない側で違うが、gateは
-`type == "summary"`の行だけを読む。summaryの`max_rss_kb`も、buildを含む側のpair 1だけ大きい（buildをした`swift test`のpeakから始まるため）。
-そのため、ペアの効果はpair 1を除いて計算する（issue 0329）。
+`type == "summary"`の行だけを読む。summaryの`max_rss_kb`も、buildを含む側のpair 1だけ大きい（buildをした`swift test`のpeakから始まるため）が、
+gateはこの値を使わない（issue 0331）。
 
 ## Issue 060: AES-CMAC profile and optimization
 
@@ -358,7 +362,7 @@ make smoke
 
 | 道具 | 役割 |
 |---|---|
-| `Tests/SMBeeTests/SMBeeNetworkPerformanceE2ETests.swift` | `SMBEE_NETWORK_PERF_SIZES_MIB` / `_WARMUP` / `_SAMPLES` / `_JSONL` / `_METADATA_JSON` を受け、sample ごとに wall・client CPU・RSS・送受信 byte・READ/WRITE command 数（平文 frame のときだけ。暗号化 frame では `null`）を JSONL に出す。最初と最後の sample は SHA-256 を照合する |
+| `Tests/SMBeeTests/SMBeeNetworkPerformanceE2ETests.swift` | `SMBEE_NETWORK_PERF_SIZES_MIB` / `_WARMUP` / `_SAMPLES` / `_JSONL` / `_METADATA_JSON` を受け、sample ごとに wall・client CPU・送受信 byte・READ/WRITE command 数（平文 frame のときだけ。暗号化 frame では `null`）を JSONL に出す。最初と最後の sample は SHA-256 を照合する |
 | `Tests/SMBeeTests/SMBeeSmallReadPerformanceE2ETests.swift` | issue 067。workflow の `workload=small-read` で回す。`small_read_files` 件（例: 30,60）の先頭 `small_read_kib` KiB を 1 件ずつ読む batch を 1 sample とし、`readPrefix` と `read(path:range:)` の 2 つで測る。batch の wall・1 件あたりの wall・1 件あたりの CREATE / QUERY_INFO / READ / CLOSE の数（平文 frame のときだけ）を JSONL に出し、読んだ内容を file の先頭と照合する。`operation` は `prefix-x30` の形 |
 | `bin/ci/network-performance-study-arm` | 比較する側（arm）を用意する。`current` / `nodelay`（connect 直後に `TCP_NODELAY`）/ `cmac-before`・`cmac-after`（`e91809a^` / `e91809a` に issue 098 の最小 backport と HEAD の harness を載せる） |
 | `bin/ci/network-performance-study-run` | 1 profile 分を回す。metadata（Swift image digest・Samba version・runner CPU・交渉結果）を採り、arm を全部 build してから invocation を ABBA 順に実行し、Samba container の cgroup CPU を invocation ごとに採る |

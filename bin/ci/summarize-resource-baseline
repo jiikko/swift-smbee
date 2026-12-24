@@ -45,7 +45,8 @@ def main() -> None:
 
     rows = [json.loads(line) for line in args.jsonl.read_text().splitlines() if line.strip()]
     metadata = next((row for row in rows if row.get("type") == "metadata"), {})
-    summaries = [row for row in rows if row.get("type") == "summary"]
+    # Without the peak of the process, which would read as the memory of the transfer (issue 0331).
+    summaries = [row for row in rows if row.get("type") == "summary" and not row["name"].endswith(".max_rss_kb")]
     samples = [row for row in rows if row.get("type") == "sample"]
     profiles = [row for row in rows if row.get("type") == "write_profile"]
     scaling = [row for row in rows if row.get("type") == "cmac_scaling"]

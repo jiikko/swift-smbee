@@ -330,6 +330,7 @@ final class SMBeeResourcePerformanceTests: SMBeeTestCase {
         try requireReleaseConfiguration()
         print("PERF_FORMAT version=1")
         _ = try await measureRead(size: 1024 * 1024)
+        let bytesInUseBefore = mallocBytesInUse()
         var samples: [ResourcePerformanceSample] = []
         for _ in 0..<measuredRuns {
             var iterations: [ResourcePerformanceSample] = []
@@ -339,6 +340,7 @@ final class SMBeeResourcePerformanceTests: SMBeeTestCase {
             samples.append(ResourcePerformanceSample.combining(iterations))
         }
         assertAndPrint(samples: samples, operation: "read_stream", iterationsPerSample: readIterationsPerSample)
+        try await assertNothingStays(after: "read_stream", bytesInUseBefore: bytesInUseBefore)
         print("PERF_RUN_COMPLETE operation=read_stream")
     }
 
@@ -346,6 +348,7 @@ final class SMBeeResourcePerformanceTests: SMBeeTestCase {
         try requireReleaseConfiguration()
         print("PERF_FORMAT version=1")
         _ = try await measureWrite(size: 1024 * 1024)
+        let bytesInUseBefore = mallocBytesInUse()
         var samples: [ResourcePerformanceSample] = []
         for _ in 0..<measuredRuns {
             var iterations: [ResourcePerformanceSample] = []
@@ -355,6 +358,7 @@ final class SMBeeResourcePerformanceTests: SMBeeTestCase {
             samples.append(ResourcePerformanceSample.combining(iterations))
         }
         assertAndPrint(samples: samples, operation: "write_stream", iterationsPerSample: writeIterationsPerSample)
+        try await assertNothingStays(after: "write_stream", bytesInUseBefore: bytesInUseBefore)
         print("PERF_RUN_COMPLETE operation=write_stream")
     }
 
@@ -684,6 +688,23 @@ final class SMBeeResourcePerformanceTests: SMBeeTestCase {
         // Keep a minimum sample duration without rejecting legitimate throughput gains.
         XCTAssertGreaterThanOrEqual(elapsed, 100, "synthetic \(operation) sample is too short for stable timing")
         XCTAssertLessThan(maxRSS, 512 * 1024, "catastrophic synthetic \(operation) RSS regression")
+    }
+
+    /// The gate does not compare memory with the previous master (issue 0331). Only this sees a leak of a few hundred bytes for
+    /// each request, and sessions that outlive their transfer.
+    private func assertNothingStays(after operation: String, bytesInUseBefore: Int) async throws {
+        let limit = 4 * 1024 * 1024
+        var left = mallocBytesInUse() - bytesInUseBefore
+        print("\(operation) leaves \(left / 1024) KiB of malloc in use after its transfers")
+        // The last session may still be letting go of its transport, which has all the bytes of its transfer. Only the last.
+        XCTAssertLessThan(left, payloadSize + limit, "the sessions of synthetic \(operation) outlive their transfers")
+        let deadline = ContinuousClock.now + .seconds(10)
+        while left >= limit, ContinuousClock.now < deadline {
+            // sleep-ok: poll: the last session lets go of its transport
+            try await Task.sleep(for: .milliseconds(10))
+            left = mallocBytesInUse() - bytesInUseBefore
+        }
+        XCTAssertLessThan(left, limit, "synthetic \(operation) leaves memory behind")
     }
 
     private func median(_ values: [Double]) -> Double {

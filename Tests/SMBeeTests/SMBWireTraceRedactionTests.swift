@@ -343,10 +343,7 @@ final class SMBWireTraceRedactionTests: SMBeeTestCase, SMBeeTestHelpers {
         // On macOS a sanitizer-instrumented bundle aborts (exit 6) when re-launched by a plain
         // `xcrun xctest` host that does not load the sanitizer runtime, so the macOS TSan job skips
         // this probe. Linux re-launches the same test executable, which links the runtime itself.
-        // The handle is Darwin's RTLD_DEFAULT; glibc's RTLD_DEFAULT is NULL, and passing this value
-        // there crashes ld.so (SIGSEGV in the Linux and ASan jobs).
-        let defaultHandle = UnsafeMutableRawPointer(bitPattern: -2)
-        if dlsym(defaultHandle, "__tsan_init") != nil || dlsym(defaultHandle, "__asan_init") != nil {
+        if sanitizerIsLoaded() {
             throw XCTSkip("subprocess trace probe cannot re-launch a sanitizer-instrumented test bundle")
         }
         #endif

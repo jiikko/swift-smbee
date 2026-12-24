@@ -16,6 +16,7 @@
 #          container-samba.sh reads them.
 #   smoke  bin/e2e/smoke-all's three profiles with the Linux client. It writes no push-gate marker: the marker
 #          certifies the macOS client (its crypto path), which this does not run.
+#          Beside another e2e or smoke run on this Mac, e2e and smoke need a SMBEE_E2E_CONTAINER_NAME of their own.
 #   instructions
 #          Counts the instructions of the READ and WRITE transfers in a Release build of this working tree and of <commit>,
 #          and prints the differences and the functions they come from (bin/ci/compare-stream-instructions says which

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Regression tests for the Samba launchers and their shared helpers (issue 087):
 #   test/e2e/launcher-common.sh, test/e2e/start-samba-ci.sh, bin/e2e/container-samba.sh and its client steps
-#   bin/e2e/client-steps.sh (host and linux-container clients, issue 270),
+#   bin/e2e/client-steps.sh (host and linux-container clients, issue 270), bin/e2e/container-name.sh, which keeps two runs
+#   from sharing a Samba container (issue 0344),
 #   the "really ran" gates bin/ci/require-xctest-passed and bin/ci/require-xctest-executed (issue 200 記録 3), the required-test lists of test/e2e/required-tests/
 #   (issue 198), bin/e2e/smoke-all's pinning of the knobs it passes to container-samba.sh, and the push gate
 #   bin/hooks/pre-push that reads smoke-all's marker (issue 200 記録 2).
@@ -15,6 +16,8 @@
 set -euo pipefail
 set -E
 unset CDPATH
+# What the calling shell sets for its own E2E runs would reach the launchers under test, down to the log that smoke-agent empties.
+unset "${!SMBEE_@}" "${!SAMBA_@}" SMBCLI
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -56,7 +59,8 @@ new_repo() {
   local root
   root="$(mktemp -d "${temporary}/repo.XXXXXX")"
   mkdir -p "${root}/bin/e2e" "${root}/bin/ci" "${root}/test/e2e/smb" "${root}/fakebin" "${root}/log"
-  cp "${REPO_ROOT}/bin/e2e/container-samba.sh" "${REPO_ROOT}/bin/e2e/client-steps.sh" "${REPO_ROOT}/bin/e2e/ci-profile-value" "${root}/bin/e2e/"
+  cp "${REPO_ROOT}/bin/e2e/container-samba.sh" "${REPO_ROOT}/bin/e2e/container-name.sh" "${REPO_ROOT}/bin/e2e/client-steps.sh" \
+    "${REPO_ROOT}/bin/e2e/ci-profile-value" "${root}/bin/e2e/"
   # The real matrix: the fixture profile has no row there, so the launcher keeps SMBeeE2ETests and ubuntu:24.04 (issue 312).
   mkdir -p "${root}/.github/workflows"
   cp "${REPO_ROOT}/.github/workflows/e2e.yml" "${root}/.github/workflows/"
@@ -77,7 +81,7 @@ write_fakes() {
   local root="$1"
   local name
   # Every fake appends "<name> <argv...>" (one line) to log/calls.
-  for name in docker container nc sleep swift; do
+  for name in docker nc sleep swift; do
     cat > "${root}/fakebin/${name}" <<EOF
 #!/usr/bin/env bash
 printf '%s' "${name}" >> "${root}/log/calls"
@@ -85,15 +89,59 @@ for arg in "\$@"; do printf ' [%s]' "\${arg//\$'\\n'/\\\\n}" >> "${root}/log/cal
 printf '\n' >> "${root}/log/calls"
 case "${name} \${1:-}" in
   'nc '*) exit "\${FAKE_NC_STATUS:-1}" ;;
-  'container logs') printf '%s\n' "\${FAKE_CONTAINER_LOGS:-}" ;;
-  'container inspect') printf '%b' "\${FAKE_CONTAINER_INSPECT:-}" ;;
   # Printed by the first \`swift test\` only: the launcher runs several, and a real case runs in just one of them.
-  'swift test') [[ -z "\${FAKE_SWIFT_TEST_STATUS:-}" ]] || exit "\${FAKE_SWIFT_TEST_STATUS}"; [[ -e "${root}/log/swift-test-printed" ]] || { printf '%b' "\${FAKE_SWIFT_TEST_OUTPUT:-}"; : > "${root}/log/swift-test-printed"; } ;;
+  'swift test') while [[ -e "\${FAKE_SWIFT_HOLD:-}" ]]; do /bin/sleep 0.05; done; [[ -z "\${FAKE_SWIFT_TEST_STATUS:-}" ]] || exit "\${FAKE_SWIFT_TEST_STATUS}"; [[ -e "${root}/log/swift-test-printed" ]] || { printf '%b' "\${FAKE_SWIFT_TEST_OUTPUT:-}"; : > "${root}/log/swift-test-printed"; } ;;
 esac
 exit 0
 EOF
     chmod +x "${root}/fakebin/${name}"
   done
+  write_fake_container "${root}"
+}
+
+# Keeps each container as a file with the address that it publishes (FAKE_CONTAINERS: a directory that two launchers share).
+# Like the container CLI 1.5.0 (measured 2026-12-24, issue 0344), run fails when the name or the address is taken, and rm fails
+# when there is no such container.
+write_fake_container() {
+  local root="$1"
+  cat > "${root}/fakebin/container" <<EOF
+#!/usr/bin/env bash
+printf 'container' >> "${root}/log/calls"
+for arg in "\$@"; do printf ' [%s]' "\${arg//\$'\\n'/\\\\n}" >> "${root}/log/calls"; done
+printf '\n' >> "${root}/log/calls"
+containers="\${FAKE_CONTAINERS:-${root}/containers}"
+EOF
+  cat >> "${root}/fakebin/container" <<'EOF'
+mkdir -p "${containers}"
+name="${*: -1}"
+case "${1:-}" in
+  run)
+    publish=''
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --name) name="$2"; shift ;;
+        -p) publish="$2"; shift ;;
+      esac
+      shift
+    done
+    [[ ! -e "${containers}/${name}" ]] || { printf 'Error: container with id %s already exists\n' "${name}" >&2; exit 1; }
+    if [[ -n "${publish}" ]] && grep -rqxF "${publish}" "${containers}"; then
+      printf 'Error: failed to bootstrap container (cause: "bind: Address already in use (errno: 48)")\n' >&2
+      exit 1
+    fi
+    printf '%s\n' "${publish}" > "${containers}/${name}"
+    printf '%s\n' "${name}"
+    ;;
+  inspect) printf '%b' "${FAKE_CONTAINER_INSPECT:-}" ;;
+  rm)
+    while [[ -e "${FAKE_RM_HOLD:-}" ]]; do /bin/sleep 0.05; done
+    [[ -e "${containers}/${name}" ]] || { printf 'Error: container not found: %s\n' "${name}" >&2; exit 1; }
+    rm "${containers}/${name}"
+    ;;
+  logs) printf '%s\n' "${FAKE_CONTAINER_LOGS:-}" ;;
+esac
+EOF
+  chmod +x "${root}/fakebin/container"
 }
 
 valid_init=$'set -eux\nexec smbd --foreground\n'
@@ -124,7 +172,7 @@ fixture_passed="Test Case '-[SMBeeTests.FixtureTests testRan]' passed (0.010 sec
 run_local_launcher() {
   local root="$1" config="$2"
   shift 2
-  env -u SMBEE_E2E_SKIP_REQUIRED_TESTS -u SMBEE_E2E_REQUIRE_PROFILE_LIST -u SMBEE_E2E_REQUIRED_TESTS_LIST -u SMBEE_E2E_TEST_FILTER -u SMBEE_E2E_CLIENT \
+  env HOME="${root}/home" TMPDIR="${root}" \
     PATH="${root}/fakebin:${PATH}" SAMBA_CONFIG="${config}" SMBEE_E2E_CONTAINER_NAME=fake-samba \
     SMBEE_E2E_PROFILE=fixture SMBEE_E2E_SKIP_EXTRA_API_TESTS=1 SMBEE_E2E_SKIP_CLI_SMOKE=1 \
     FAKE_NC_STATUS=0 FAKE_CONTAINER_LOGS='smbd: waiting for connections' FAKE_SWIFT_TEST_OUTPUT="${fixture_passed}" \
@@ -297,23 +345,23 @@ test_local_launcher_absolute_config() {
   grep -qF 'Local container E2E completed successfully.' "${root}/log/out"
   expect_run_arg container "${root}" " [-v] [${outside}/abs.conf:/tmp/smbee-smb.conf:ro] "
   expect_run_arg container "${root}" ' [bash] [-lc] [set -eux\nexec smbd --foreground]'
-  # EXIT trap teardown ran (the pre-start cleanup is the first rm -f).
-  expect_eq "$(grep -c '^container \[rm\] \[-f\] \[fake-samba\]$' "${root}/log/calls")" 2 'pre-start and EXIT teardown'
+  expect_eq "$(grep -c '^container \[rm\] \[-f\] \[fake-samba\]$' "${root}/log/calls")" 2 'stale container removal + EXIT teardown'
+  if [[ -e "${root}/containers/fake-samba" ]]; then fail 'left the container'; fi
 }
 
 test_local_launcher_relative_config() {
   local root
   root="$(new_repo "${valid_init}")"
-  run_local_launcher "${root}" test/e2e/smb/fixture.conf
+  run_local_launcher "${root}" test/e2e/smb/fixture.conf SMBEE_E2E_CONTAINER_NAME=
   expect_run_arg container "${root}" " [-v] [${root}/test/e2e/smb/fixture.conf:/tmp/smbee-smb.conf:ro] "
+  # The name that docs/testing.md gives, and that every run without one of its own shares.
+  expect_run_arg container "${root}" ' [--name] [smbee-samba-container-e2e] '
 }
 
 test_local_launcher_not_ready() {
   local root status=0
   root="$(new_repo "${valid_init}")"
-  PATH="${root}/fakebin:${PATH}" SAMBA_CONFIG=test/e2e/smb/fixture.conf SMBEE_E2E_CONTAINER_NAME=fake-samba \
-    SMBEE_E2E_SKIP_EXTRA_API_TESTS=1 SMBEE_E2E_SKIP_CLI_SMOKE=1 FAKE_NC_STATUS=0 FAKE_CONTAINER_LOGS='still starting' \
-    bash "${root}/bin/e2e/container-samba.sh" >"${root}/log/out" 2>"${root}/log/err" || status=$?
+  run_local_launcher "${root}" test/e2e/smb/fixture.conf FAKE_CONTAINER_LOGS='still starting' || status=$?
   expect_eq "${status}" 1 'port open without the smbd log line is not ready'
   grep -qF 'Samba did not become ready. Recent logs:' "${root}/log/err"
   expect_eq "$(grep -c '^sleep ' "${root}/log/calls")" 120 'local launcher uses the shared retry envelope'
@@ -350,6 +398,159 @@ test_local_launcher_rejects_missing_init() {
   expect_eq "${status}" 1 'missing init aborts the local launcher'
   grep -qF 'Container init payload is missing or unreadable' "${root}/log/err"
   [[ -z "$(run_line container "${root}")" ]] || fail 'container must not start without an init'
+}
+
+# --- two runs on one Mac (issue 0344) ------------------------------------------------
+
+# poll <what> <command...>: repeats the command until it succeeds.
+poll() {
+  local what="$1" attempt
+  shift
+  for attempt in $(seq 1 600); do
+    if "$@"; then return 0; fi
+    /bin/sleep 0.05
+  done
+  fail "gave up after ${attempt} attempts: ${what}"
+}
+
+in_swift_test() {
+  [[ -e "$1/log/calls" ]] && grep -q '^swift \[test\]' "$1/log/calls"
+}
+
+name_is_free() (
+  export HOME="$1/home" SMBEE_E2E_CONTAINER_NAME=fake-samba
+  # shellcheck source=bin/e2e/container-name.sh
+  source "$1/bin/e2e/container-name.sh"
+  smbee_e2e_hold_container_name 2>/dev/null
+)
+
+last_call_is_rm() {
+  [[ "$(tail -n 1 "$1/log/calls")" == 'container [rm] '* ]]
+}
+
+# The containers that a run removed and started, in order.
+container_changes() {
+  sed -nE 's/^(container \[(rm|run)\] \[-[fd]\]).*/\1/p' "$1/log/calls" | tr '\n' ' '
+}
+
+# Two checkouts with a TMPDIR each, and one container runtime. The first run is held in its `swift test`.
+test_local_launcher_refuses_a_name_in_use() {
+  local first second first_run owner_pid status
+  first="$(new_repo "${valid_init}")"
+  second="$(new_repo "${valid_init}")"
+  : > "${first}/log/hold"
+  # The pid of an earlier run.
+  mkdir -p "${first}/home/Library/Caches/smbee-e2e"
+  printf '1\n' > "${first}/home/Library/Caches/smbee-e2e/fake-samba.lock"
+  run_local_launcher "${first}" test/e2e/smb/fixture.conf FAKE_SWIFT_HOLD="${first}/log/hold" &
+  first_run=$!
+  poll 'the first run reaches swift test' in_swift_test "${first}"
+
+  # Twice, because a run that is refused must leave the pid for the next one.
+  for _ in 1 2; do
+    status=0
+    run_local_launcher "${second}" test/e2e/smb/fixture.conf HOME="${first}/home" FAKE_CONTAINERS="${first}/containers" || status=$?
+    expect_eq "${status}" 1 'the second run is refused'
+    owner_pid="$(sed -n 's/^ERROR: container fake-samba belongs to an E2E run that is still going (pid \([0-9]*\))\.$/\1/p' "${second}/log/err")"
+    [[ -n "${owner_pid}" && "$(ps -o command= -p "${owner_pid}")" == *" ${first}/bin/e2e/container-samba.sh" ]] ||
+      fail "[${owner_pid}] is not the pid of the first run"
+    grep -qF 'ERROR: wait for it, or pass another SMBEE_E2E_CONTAINER_NAME and SMBEE_E2E_PORT.' "${second}/log/err"
+    expect_eq "$(container_changes "${second}")" '' 'the second run leaves the containers alone'
+  done
+  run_local_launcher "${second}" test/e2e/smb/fixture.conf HOME="${first}/home" FAKE_CONTAINERS="${first}/containers" \
+    SMBEE_E2E_CONTAINER_NAME=other-samba SMBEE_E2E_PORT=1446
+  [[ -e "${first}/containers/fake-samba" ]] || fail 'the run with a name of its own removed the container of the first run'
+
+  rm "${first}/log/hold"
+  wait "${first_run}"
+  grep -qF 'Local container E2E completed successfully.' "${first}/log/out"
+  if [[ -e "${first}/containers/fake-samba" ]]; then fail 'the first run left its container'; fi
+  [[ -e "${first}/home/Library/Caches/smbee-e2e/fake-samba.lock" ]] || fail 'the first run removed the file of the lock'
+}
+
+# The second run would find a container that the first is about to remove, and lose the one that it starts instead.
+test_local_launcher_holds_the_name_until_its_container_is_gone() {
+  local first second first_run status=0
+  first="$(new_repo "${valid_init}")"
+  second="$(new_repo "${valid_init}")"
+  : > "${first}/log/hold"
+  run_local_launcher "${first}" test/e2e/smb/fixture.conf FAKE_SWIFT_HOLD="${first}/log/hold" FAKE_RM_HOLD="${first}/log/hold-rm" &
+  first_run=$!
+  poll 'the first run reaches swift test' in_swift_test "${first}"
+  mv "${first}/log/hold" "${first}/log/hold-rm"
+  poll 'the first run removes its container' last_call_is_rm "${first}"
+  run_local_launcher "${second}" test/e2e/smb/fixture.conf HOME="${first}/home" FAKE_CONTAINERS="${first}/containers" || status=$?
+  expect_eq "${status}" 1 'the first run is not over'
+  grep -qF 'belongs to an E2E run that is still going' "${second}/log/err"
+  rm "${first}/log/hold-rm"
+  wait "${first_run}"
+}
+
+test_local_launcher_replaces_the_container_of_a_killed_run() {
+  local first second first_run status=0
+  first="$(new_repo "${valid_init}")"
+  second="$(new_repo "${valid_init}")"
+  : > "${first}/log/hold"
+  { run_local_launcher "${first}" test/e2e/smb/fixture.conf FAKE_SWIFT_HOLD="${first}/log/hold" || exit "$?"; } 2>/dev/null &
+  first_run=$!
+  poll 'the first run reaches swift test' in_swift_test "${first}"
+  kill -KILL "$(<"${first}/home/Library/Caches/smbee-e2e/fake-samba.lock")"
+  wait "${first_run}" || status=$?
+  expect_eq "${status}" 137 'the first run is killed'
+
+  status=0
+  run_local_launcher "${second}" test/e2e/smb/fixture.conf HOME="${first}/home" FAKE_CONTAINERS="${first}/containers" || status=$?
+  expect_eq "${status}" 1 'the client of the killed run still uses the container'
+  expect_eq "$(container_changes "${second}")" '' 'the container of a client that still runs'
+
+  rm "${first}/log/hold"
+  poll 'the client of the killed run ends' name_is_free "${first}"
+  [[ -e "${first}/containers/fake-samba" ]] || fail 'the killed run left no container to replace'
+  run_local_launcher "${second}" test/e2e/smb/fixture.conf HOME="${first}/home" FAKE_CONTAINERS="${first}/containers"
+  expect_eq "$(container_changes "${second}")" 'container [rm] [-f] container [run] [-d] container [rm] [-f] ' 'replaced the container'
+}
+
+test_local_launcher_replaces_a_kept_container() {
+  local root
+  root="$(new_repo "${valid_init}")"
+  run_local_launcher "${root}" test/e2e/smb/fixture.conf SMBEE_E2E_KEEP_CONTAINER=1
+  grep -qF "Keeping the swift test log ${root}/" "${root}/log/out"
+  [[ -e "${root}/containers/fake-samba" ]] || fail 'the first run kept no container'
+  rm "${root}"/log/*
+  run_local_launcher "${root}" test/e2e/smb/fixture.conf
+  expect_eq "$(container_changes "${root}")" 'container [rm] [-f] container [run] [-d] container [rm] [-f] ' 'replaced the container'
+}
+
+test_local_launcher_stops_when_the_port_is_taken() {
+  local root status=0
+  root="$(new_repo "${valid_init}")"
+  "${root}/fakebin/container" run -d --name other-samba -p 127.0.0.1:1446:445 image >/dev/null
+  run_local_launcher "${root}" test/e2e/smb/fixture.conf SMBEE_E2E_PORT=1446 || status=$?
+  expect_eq "${status}" 1 'the port is taken'
+  grep -qF 'Address already in use' "${root}/log/err"
+  if grep -q '^swift ' "${root}/log/calls"; then fail 'ran the client against the other Samba'; fi
+  [[ -e "${root}/containers/other-samba" ]] || fail 'removed the other container'
+}
+
+test_local_launcher_stops_when_it_cannot_take_the_name() {
+  local root status=0
+  root="$(new_repo "${valid_init}")"
+  run_local_launcher "${root}" test/e2e/smb/fixture.conf HOME=/dev/null || status=$?
+  expect_eq "${status}" 1 'no place for the lock'
+  # Left over from a run that has ended, beside a descriptor 9 that the caller uses for a file of its own.
+  status=0
+  mkdir -p "${root}/home/Library/Caches/smbee-e2e"
+  : > "${root}/home/Library/Caches/smbee-e2e/fake-samba.lock"
+  run_local_launcher "${root}" test/e2e/smb/fixture.conf SMBEE_E2E_HELD_NAME=fake-samba 9>"${root}/log/other" || status=$?
+  expect_eq "${status}" 1 'the name is only said to be held'
+  grep -qF 'ERROR: could not lock ' "${root}/log/err"
+  status=0
+  printf '#!/bin/sh\nexit 1\n' > "${root}/fakebin/python3"
+  chmod +x "${root}/fakebin/python3"
+  run_local_launcher "${root}" test/e2e/smb/fixture.conf || status=$?
+  expect_eq "${status}" 1 'the lock fails'
+  grep -qF 'ERROR: could not lock ' "${root}/log/err"
+  expect_eq "$(container_changes "${root}")" '' 'no container without the name'
 }
 
 # --- required tests of the local launcher (issue 198) --------------------------------
@@ -723,7 +924,7 @@ new_smoke_repo() {
   local root
   root="$(mktemp -d "${temporary}/smoke.XXXXXX")"
   mkdir -p "${root}/bin/e2e" "${root}/Sources/SMBee" "${root}/test/e2e/required-tests" "${root}/log"
-  cp "${REPO_ROOT}/bin/e2e/smoke-all" "${REPO_ROOT}/bin/e2e/ci-profile-value" "${root}/bin/e2e/"
+  cp "${REPO_ROOT}/bin/e2e/smoke-all" "${REPO_ROOT}/bin/e2e/container-name.sh" "${REPO_ROOT}/bin/e2e/ci-profile-value" "${root}/bin/e2e/"
   mkdir -p "${root}/.github/workflows"
   cp "${REPO_ROOT}/.github/workflows/e2e.yml" "${root}/.github/workflows/"
   cat > "${root}/bin/e2e/container-samba.sh" <<'FAKE'
@@ -751,11 +952,13 @@ smoke_git() {
   env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "${root}" "$@"
 }
 
+smoke_script=smoke-all
 run_smoke_all() {
   local root="$1"
   shift
-  (cd "${root}" && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u SMBEE_E2E_CLIENT GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$@" \
-    bash bin/e2e/smoke-all >"${root}/log/out" 2>"${root}/log/err")
+  (cd "${root}" && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE HOME="${root}/log/home" \
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$@" \
+    bash "bin/e2e/${smoke_script}" >"${root}/log/out" 2>"${root}/log/err")
 }
 
 # Values left in the calling shell (a narrowed filter, skips) must not reach the profiles the marker certifies.
@@ -791,6 +994,63 @@ test_smoke_all_rejects_an_unknown_client() {
   run_smoke_all "${root}" SMBEE_E2E_CLIENT=docker || status=$?
   expect_eq "${status}" 2 'unknown client'
   [[ ! -f "${root}/log/knobs" ]] || fail 'a profile ran with an unknown client'
+}
+
+# No other run can take the name of the container between two profiles, and the profiles are not refused themselves (issue 0344).
+# The launcher is the real one here. Only the client is a fake.
+test_smoke_all_holds_the_name_for_its_profiles() {
+  local root profile
+  root="$(new_smoke_repo)"
+  mkdir -p "${root}/fakebin" "${root}/test/e2e/smb"
+  write_fakes "${root}"
+  cp "${REPO_ROOT}/bin/e2e/container-samba.sh" "${root}/bin/e2e/"
+  cp "${REPO_ROOT}/test/e2e/launcher-common.sh" "${root}/test/e2e/"
+  printf '%s' "${valid_init}" > "${root}/test/e2e/container-init.sh"
+  for profile in smb302-encrypted-required smb311-signing-required smb422-reparse; do
+    printf '[global]\n' > "${root}/test/e2e/smb/${profile}.conf"
+  done
+  cat > "${root}/bin/e2e/client-steps.sh" <<'FAKE'
+#!/usr/bin/env bash
+set -euo pipefail
+smoke_all="$(ps -o ppid= -p "${PPID}" | tr -d ' ')"
+unset SMBEE_E2E_HELD_NAME
+exec 9>&-
+source bin/e2e/container-name.sh
+refused="$(smbee_e2e_hold_container_name 2>&1)" && echo 'another run took the name'
+[[ "${refused}" == *"still going (pid ${smoke_all})."* ]] || echo "refused without the pid of smoke-all: ${refused}"
+printf 'held for %s\n' "${SMBEE_E2E_PROFILE}"
+FAKE
+  chmod +x "${root}/bin/e2e/client-steps.sh"
+  run_smoke_all "${root}" PATH="${root}/fakebin:${PATH}" TMPDIR="${root}/log" FAKE_NC_STATUS=0 \
+    FAKE_CONTAINER_LOGS='smbd: waiting for connections'
+  expect_eq "$(grep -E '^(held|another|refused)' "${root}/log/out")" "$(printf 'held for %s\n' \
+    smb302-encrypted-required smb311-signing-required smb422-reparse)" 'the name during each profile'
+}
+
+# The second `make smoke` of a checkout is refused before it empties the log of the first.
+test_smoke_agent_keeps_the_log_of_a_run_that_is_going() {
+  local root log first_run status=0
+  root="$(new_smoke_repo)"
+  log="${root}/tmp/e2e-smoke-latest.log"
+  cp "${REPO_ROOT}/bin/e2e/smoke-agent" "${root}/bin/e2e/"
+  cat > "${root}/bin/e2e/container-samba.sh" <<'FAKE'
+#!/usr/bin/env bash
+printf 'client of %s\n' "${SMBEE_E2E_PROFILE}"
+while [[ -e log/hold ]]; do /bin/sleep 0.05; done
+FAKE
+  smoke_script=smoke-agent
+  : > "${root}/log/hold"
+  run_smoke_all "${root}" SMBEE_E2E_CLIENT=linux-container &
+  first_run=$!
+  poll 'the first run starts its client' grep -qs '^client of ' "${log}"
+  run_smoke_all "${root}" SMBEE_E2E_CLIENT=linux-container || status=$?
+  smoke_script=smoke-all
+  expect_eq "${status}" 1 'the second run is refused'
+  grep -qF 'belongs to an E2E run that is still going' "${root}/log/err"
+  rm "${root}/log/hold"
+  wait "${first_run}"
+  expect_eq "$(grep '^client of ' "${log}")" "$(printf 'client of %s\n' \
+    smb302-encrypted-required smb311-signing-required smb422-reparse)" 'the log of the first run'
 }
 
 # The filters and images come from the e2e-api rows (issue 312); smb311-signing-required keeps the whole SMBeeE2ETests.
@@ -868,7 +1128,7 @@ push_commit() {
 run_pre_push() {
   local root="$1" lines="$2"
   shift 2
-  printf '%b' "${lines}" | env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u SMBEE_SKIP_E2E_GATE \
+  printf '%b' "${lines}" | env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE \
     GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 "$@" bash "${root}/bin/hooks/pre-push" origin url \
     >"${root}/out" 2>"${root}/err"
 }
@@ -1028,6 +1288,12 @@ run_scenario test_local_launcher_not_ready
 run_scenario test_local_launcher_rejects_bad_init
 run_scenario test_local_launcher_rejects_missing_config
 run_scenario test_local_launcher_rejects_missing_init
+run_scenario test_local_launcher_refuses_a_name_in_use
+run_scenario test_local_launcher_holds_the_name_until_its_container_is_gone
+run_scenario test_local_launcher_replaces_the_container_of_a_killed_run
+run_scenario test_local_launcher_replaces_a_kept_container
+run_scenario test_local_launcher_stops_when_the_port_is_taken
+run_scenario test_local_launcher_stops_when_it_cannot_take_the_name
 run_scenario test_xctest_passed_once
 run_scenario test_xctest_skipped
 run_scenario test_xctest_passed_and_skipped
@@ -1067,6 +1333,8 @@ run_scenario test_smoke_all_refuses_an_uncommitted_e2e_yml
 run_scenario test_smoke_all_refuses_a_profile_without_an_e2e_api_row
 run_scenario test_smoke_all_linux_client_writes_no_marker
 run_scenario test_smoke_all_rejects_an_unknown_client
+run_scenario test_smoke_all_holds_the_name_for_its_profiles
+run_scenario test_smoke_agent_keeps_the_log_of_a_run_that_is_going
 run_scenario test_linux_client_reaches_samba_on_its_container_ip
 run_scenario test_linux_client_fails_when_no_test_ran
 run_scenario test_linux_client_stops_without_a_container_ip
@@ -1078,7 +1346,7 @@ run_scenario test_pre_push_checks_every_ref
 run_scenario test_pre_push_passes_a_change_outside_the_wire_code
 
 # Pin the count so a scenario deleted from the list above cannot pass silently.
-expected_scenarios=67
+expected_scenarios=75
 if [[ "${scenario_count}" -ne "${expected_scenarios}" ]]; then
   printf 'expected %s scenarios, ran %s\n' "${expected_scenarios}" "${scenario_count}" >&2
   exit 1

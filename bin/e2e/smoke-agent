@@ -7,6 +7,10 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 log_file="${SMBEE_SMOKE_LOG:-${REPO_ROOT}/tmp/e2e-smoke-latest.log}"
 
 cd "${REPO_ROOT}"
+# Before tee empties the log, which can be the one of a run that is still going.
+# shellcheck source=bin/e2e/container-name.sh
+source bin/e2e/container-name.sh
+smbee_e2e_hold_container_name || exit 1
 mkdir -p "$(dirname "${log_file}")"
 
 echo "Running required Samba smoke profiles (full log: ${log_file})"

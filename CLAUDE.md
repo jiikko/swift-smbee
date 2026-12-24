@@ -96,7 +96,7 @@ smoke を回す**（`Sources/SMBee` が dirty だと smoke-all が拒否する�
 → `smbcli` smoke → 後始末までを 1 発で回す。主な env（既定は SMB 3.0.2 encrypted-required profile）:
 
 ```sh
-SMBEE_E2E_PORT=1446 bin/e2e/container-samba.sh
+SMBEE_E2E_CONTAINER_NAME=smbee-e2e-2 SMBEE_E2E_PORT=1446 bin/e2e/container-samba.sh   # 別の run と同時に回す（2 つとも渡す）
 SMBEE_E2E_KEEP_CONTAINER=1 bin/e2e/container-samba.sh                 # 失敗調査用に残す
 # profile を替えるときは 2 つとも渡す（SMBEE_E2E_PROFILE が期待値・test filter・必須テストの一覧を決める）
 SAMBA_CONFIG=test/e2e/smb/smb311-encrypted-required.conf \

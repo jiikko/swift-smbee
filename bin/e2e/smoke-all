@@ -66,6 +66,11 @@ smb311_image="$(read_ci_value smb311-signing-required samba_base_image)"
 smb422_filter="$(read_ci_value smb422-reparse test_filter)"
 smb422_image="$(read_ci_value smb422-reparse samba_base_image)"
 
+# Held here, because no launcher runs between two profiles, and another run could take the name there.
+# shellcheck source=bin/e2e/container-name.sh
+source bin/e2e/container-name.sh
+smbee_e2e_hold_container_name || exit 1
+
 # The knobs that choose what runs (profile, config, image, filter, the three skips, the required-tests list, the smbcli binary, the client) are set here, so values left in the
 # calling shell cannot narrow what the marker certifies (issue 198). The rest (host, port, credentials, container name,
 # the tests' own variables) can only make a run fail, and a skipped named test fails the required-tests check.

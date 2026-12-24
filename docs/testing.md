@@ -254,6 +254,19 @@ SAMBA_CONFIG=test/e2e/smb/smb311-encrypted-required.conf \
   SMBEE_E2E_PROFILE=smb311-encrypted-required bin/e2e/container-samba.sh
 ```
 
+同じ Mac で 2 本を同時に回すときは、片方に `SMBEE_E2E_CONTAINER_NAME` と `SMBEE_E2E_PORT` を 2 つとも渡す
+(`SMBEE_E2E_CLIENT=linux-container` は container の IP につなぐので、名前だけでよい)。
+
+```sh
+SMBEE_E2E_CONTAINER_NAME=smbee-e2e-2 SMBEE_E2E_PORT=1446 bin/e2e/container-samba.sh
+```
+
+名前が同じなら、後から起こした run は、先の run の pid を出して止まる。port だけが同じなら、`container run` が `Address already in use` で止まる。
+run は始めに名前を取り、終わるまで持つ (`bin/e2e/container-name.sh`)。`bin/e2e/smoke-all` は、3 つの profile が終わるまで持つ。
+どの run も持っていない名前の container は、前の run の残りとして、次の run が消してから始める。
+出た pid のプロセスが居ないのに止まるときは、その run の launcher か client が残っている。`lsof ~/Library/Caches/smbee-e2e/<名前>.lock` で、残っているプロセスが分かる。
+同じ checkout で `make smoke` を 2 本回すなら、log のファイルも `SMBEE_SMOKE_LOG` で分ける。
+
 SMB 3.1.1 の NEGOTIATE だけをローカルで確認する場合:
 
 ```sh
@@ -298,10 +311,11 @@ bin/linux-test instructions origin/master             # READ と WRITE の命令
 - `unit`・`e2e`・`smoke`・`instructions` の出力は `tmp/linux-test/` に残り、最後に `swift test` ごとの集計 (`instructions` には無い)・rc・log のパスを出す
 - `e2e smb422-reparse` は、`bin/e2e/smoke-all` がこの profile に渡す値 (image・filter・skip) を環境変数で渡す。渡さないと必須のテストの照合で落ちる
 
-`SMBEE_E2E_KEEP_CONTAINER=1` を使った場合の後始末:
+`SMBEE_E2E_KEEP_CONTAINER=1` で残した container は、次の run が消すので、片付けなくてよい。先に消すなら、同じ名前の run が
+動いていないとき (`lsof` が何も出さない) だけにする:
 
 ```sh
-container rm -f smbee-samba-container-e2e
+lsof ~/Library/Caches/smbee-e2e/smbee-samba-container-e2e.lock || container rm -f smbee-samba-container-e2e
 ```
 
 wire を細かく見る場合:

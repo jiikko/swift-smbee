@@ -5,7 +5,6 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
-CONTAINER_NAME="${SMBEE_E2E_CONTAINER_NAME:-smbee-samba-container-e2e}"
 SAMBA_CONFIG="${SAMBA_CONFIG:-test/e2e/smb/smb302-encrypted-required.conf}"
 SMBEE_E2E_HOST="${SMBEE_E2E_HOST:-127.0.0.1}"
 SMBEE_E2E_PORT="${SMBEE_E2E_PORT:-1445}"
@@ -72,6 +71,8 @@ fi
 
 # shellcheck source=test/e2e/launcher-common.sh
 source "${REPO_ROOT}/test/e2e/launcher-common.sh"
+# shellcheck source=bin/e2e/container-name.sh
+source "${REPO_ROOT}/bin/e2e/container-name.sh"
 smbee_e2e_resolve_samba_config "${REPO_ROOT}" "${SAMBA_CONFIG}" || exit 1
 smbee_e2e_load_container_init "${REPO_ROOT}" || exit 1
 
@@ -83,13 +84,16 @@ if ! container system status >/dev/null 2>&1; then
   fi
 fi
 
+smbee_e2e_hold_container_name || exit 1
+CONTAINER_NAME="${SMBEE_E2E_CONTAINER_NAME}"
+
 # Every `swift test` of the client steps appends here, so the required-tests check reads what this run printed
 # (issue 198). The linux-container client writes it through the repo mount, so it lives under the repo's tmp/ there.
 if [ "${SMBEE_E2E_CLIENT}" = linux-container ]; then
   mkdir -p "${REPO_ROOT}/tmp"
   XCTEST_LOG_DIR="$(mktemp -d "${REPO_ROOT}/tmp/container-samba-xctest.XXXXXX")"
 else
-  XCTEST_LOG_DIR="$(mktemp -d)"
+  XCTEST_LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/container-samba-xctest.XXXXXX")"
 fi
 XCTEST_LOG="${XCTEST_LOG_DIR}/swift-test.log"
 

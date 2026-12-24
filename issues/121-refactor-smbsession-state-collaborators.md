@@ -2,7 +2,7 @@
 
 起票日: 2026-12-04
 
-> **再開 (2026-12-24)**: 候補 3 (`SMBWireRequestTable`) を、機能を足すのを待たずに行う。S0〜S2 と S4〜S6 は済んだ。残りは S3 と S7。
+> **再開 (2026-12-24)**: 候補 3 (`SMBWireRequestTable`) を、機能を足すのを待たずに行う。S0〜S6 は済んだ。残りは S7。
 > 設計・段階・記録は「候補 3 の設計」にある。
 > 2026-12-16 から保留にしていた。reader と送信の hot path の作り替えなので、送信の経路・応答の照合・transfer の engine のどれかに機能を足すまで行わない、という決定だった。
 > 変えたきっかけは、[0326](0326-refactor-extract-domains-from-large-types.md) の子 issue を処理していくという 2026-12-24 のユーザー指示。子のうち 3 つに、候補 3 が先に要る。
@@ -197,7 +197,7 @@ opus のサブエージェントに `02b612a` を読ませて設計させ、別�
 | S4a〜d (済み) | pending を record へ移し、pending の型を消す | S1c・S2。S4c の前に、`transitionTransferRequest` の `.acceptFinal` を直す (下の注意) | 16 個 (record と同じ値 11・record も持つ事実 5)・組の更新 17 か所 |
 | S5 (済み) | 索引 2 つを `SMBWireRequestTable` に入れる | S0 の 2 本目・S4d | 表を直に書く口・293 の C |
 | S6 (済み) | 応答の検証を外へ出す | S0 の 1 本目・S5 | actor の 4 関数・276 行 |
-| S3 | 接続前の経路に乗るテスト約 155 本を移す | S7 の直前に行う | |
+| S3 (済み) | 認証の前の送り方でしか通らないテスト 27 本を直す。前の送り方を通るテストは、数えると約 190 本あった。ほかはどちらの送り方でも通るので、書き換えない | S7 の直前に行う | |
 | S7 | 送信の経路を 1 本にする (`usesSenderLoop` を無くす) | S3 | 約 260 行 (見積もり。0326 の後で数え直した) |
 
 - この issue の候補 1・2 は「包んでから中を整える」順だった。ここでは写しを先に減らす。先に包むと、二重に持つ事実を減らさないまま 54 関数を変えることになる
@@ -598,7 +598,7 @@ P3 は全部直した。1 件はテストの抜けで、受け取りの記録を
 - 201 から継続 (2026-12-10): 候補 3 で、record の `responseProtectionPolicy` を表の操作に寄せることと、接続前 (pre-auth) の枝を NEGOTIATE・SESSION_SETUP だけに限ること (テストの `SMBSession(signingKey:)` を最大 150 前後直す) も一緒に行う。201 は省略時の policy を外し、`SMBPostAuthEnqueueTarget` と `SMBSessionSetupOutcome` を入れたところまで
 - 214 から継続 (2026-12-24 に決めた): ソースの字面を読む検査のうち、書く場所を型で限れるものは、可視性で守る形に替える。限れないものは、検査の文字列を直す。
   S5 の表は型で限れる。0326 の候補 8 の owner は、書き込みも移すと決めたときに限れる。上の S5 の 5 本のどれを替えるかは、S5 で決める
-- 195 から継続 (2026-12-24): `SMBSessionSecurityContext` の `init` は、署名の準備の失敗を握り潰す (195 の記録 5)。本番では鍵が nil なので、握り潰す失敗は無い。鍵を渡すのはテストだけ。`SMBSession` の鍵つきの `init` を次に変えるときに直すとしていた。S3 がその `init` を使うテストを移すので、そこで直す
+- 195 から継続 (2026-12-24): `SMBSessionSecurityContext` の `init` は、署名の準備の失敗を握り潰す (195 の記録 5)。本番では鍵が nil なので、握り潰す失敗は無い。鍵を渡すのはテストだけ。`SMBSession` の鍵つきの `init` を次に変えるときに直すとしていた。S3 で直すつもりだったが、移したテストも鍵つきの `init` を使い続けるので、変える理由が無かった。直す条件は `SMBSessionSecurityContext.init` のコメントに残してある
 - 146 から継続 (2026-12-24): READ の応答を受け入れる規則が、`SMBSession` の 4 か所に写されている (`readChunkReportingRequestedLength`・`stopReadTransferForEarlyFinal`・`completeReadTransferRequest`・転送の driver の `.decode`)。
   146 は、この issue の着手の条件まで待つとしていた。候補 3 では扱わず、transfer の step を分ける作業と一緒に待つ
 - 288 から継続 (2026-12-18): 候補 3 と transfer の engine に、288 の監査 (設計系) の 2 件を含める。同じ trigger で行い、先回りしないとしていた。2 つとも済んだ (2026-12-24)

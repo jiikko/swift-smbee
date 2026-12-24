@@ -787,7 +787,7 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
             sessionTime: clock.sessionTime,
             cleanupTimeoutSleeper: { try await clock.sleep(for: $0) }
         )
-        await session.setSessionIdForTesting(0x1111_2222_3333_4444)
+        await session.installSenderLoopStateForTesting(sessionId: 0x1111_2222_3333_4444, firstMessageId: 0)
         addTeardownBlock {
             await session.closeTransport(cause: "test_close_timeout_preserves_operations")
         }
@@ -848,7 +848,7 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
         let pendingCountDuringDrain = await session.pendingCountForTesting()
         let creditWaiterCountDuringDrain = await session.creditWaiterCountForTesting()
         XCTAssertEqual(tombstoneCountDuringDrain, 1)
-        XCTAssertEqual(pendingCountDuringDrain, 4)
+        XCTAssertEqual(pendingCountDuringDrain, 3, "the READs and the WRITE; QUERY_DIRECTORY has no credit yet")
         XCTAssertEqual(creditWaiterCountDuringDrain, 2)
         XCTAssertEqual(transport.commandCount(SMB2Commands.queryDirectory), 0)
         XCTAssertTrue(capture.messages.contains {
@@ -1230,6 +1230,7 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
             sessionTime: clock.sessionTime,
             cleanupTimeoutSleeper: { try await clock.sleep(for: $0) }
         )
+        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         addTeardownBlock {
             await session.closeTransport(cause: "test_cleanup_ledger_bound")
         }
@@ -1241,8 +1242,8 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
                 )
             }
         }
-        try await awaitWithTimeout("64 CLOSE sends blocked") {
-            await transport.waitUntilBlockedSendCount(64)
+        try await awaitWithTimeout("one CLOSE is being sent") {
+            await transport.waitUntilBlockedSendCount(1)
         }
         try await awaitWithTimeout("64 cleanup timers registered") {
             try await clock.waitUntilCallCount(atLeast: 64)
@@ -1257,7 +1258,7 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
         for attempt in attempts {
             try await awaitWithTimeout("reserved CLOSE drained by teardown") { await attempt.value }
         }
-        XCTAssertEqual(transport.commandCount(SMB2Commands.close), 64)
+        XCTAssertEqual(transport.commandCount(SMB2Commands.close), 1, "the 63 behind the blocked send never reached the wire")
         XCTAssertEqual(transport.closeCallCount, 1)
     }
 
@@ -3105,7 +3106,7 @@ final class SMBRequestRetirementPrimitiveTests: SMBeeTestCase {
             signingRequired: false,
             initialCredits: 4
         )
-        await session.setSessionIdForTesting(sessionId)
+        await session.installSenderLoopStateForTesting(sessionId: sessionId, firstMessageId: messageId)
         let request = try SMB2Header(
             command: SMB2Commands.ioctl,
             messageId: messageId,
@@ -3151,7 +3152,7 @@ final class SMBRequestRetirementPrimitiveTests: SMBeeTestCase {
             signingRequired: false,
             initialCredits: 4
         )
-        await session.setSessionIdForTesting(sessionId)
+        await session.installSenderLoopStateForTesting(sessionId: sessionId, firstMessageId: messageId)
         let request = try SMB2Header(
             command: SMB2Commands.ioctl,
             messageId: messageId,

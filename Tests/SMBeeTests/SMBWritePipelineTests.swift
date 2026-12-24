@@ -904,6 +904,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
     func testSupplierWaitsForAGrantStillInFlightInsteadOfShrinkingToOneCredit() async throws {
         let transport = SMBWritePipelineCreateCreditTransport()
         let session = makeSession(transport: transport, credits: 1)
+        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
         let supplier = SMBWritePipelineChunkSource(data: patternedBytes(count: 393_216))
         let grantGate = SMBContinuationAsyncGate()
         let grantEntered = SMBContinuationCountBarrier()
@@ -934,13 +935,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         let first = try await waitForWrite(transport, offset: 0)
         XCTAssertEqual(first.length, 196_608)
         try await waitForActiveSendTasks(session, label: "in-flight grant first WRITE send owner")
-        await session.setCreditGrantActorHookForTesting {
-            grantEntered.signal()
-            try? await grantGate.suspend(
-                timeout: .seconds(60),
-                sleeper: { try await Task.sleep(for: $0) }
-            )
-        }
+        await holdGrants(of: session, at: grantGate, entered: grantEntered)
 
         try transport.respond(to: first, credits: 3)
         try await smbIssue102AwaitWithTimeout("the WRITE's grant reached its gate") {
@@ -966,6 +961,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
     func testAZeroCreditGrantStillWakesTheSupplierParkedOnIt() async throws {
         let transport = SMBWritePipelineCreateCreditTransport()
         let session = makeSession(transport: transport, credits: 1)
+        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
         let supplier = SMBWritePipelineChunkSource(data: patternedBytes(count: 393_216))
         let grantGate = SMBContinuationAsyncGate()
         let grantEntered = SMBContinuationCountBarrier()
@@ -996,13 +992,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         let first = try await waitForWrite(transport, offset: 0)
         XCTAssertEqual(first.length, 196_608)
         try await waitForActiveSendTasks(session, label: "zero-grant first WRITE send owner")
-        await session.setCreditGrantActorHookForTesting {
-            grantEntered.signal()
-            try? await grantGate.suspend(
-                timeout: .seconds(60),
-                sleeper: { try await Task.sleep(for: $0) }
-            )
-        }
+        await holdGrants(of: session, at: grantGate, entered: grantEntered)
 
         try transport.respond(to: first, credits: 0)
         try await smbIssue102AwaitWithTimeout("the zero grant reached its gate") {
@@ -1181,13 +1171,14 @@ final class SMBWritePipelineTests: SMBeeTestCase {
     }
 
     func testEarlyWriteFailureStopsAdmissionWhileSendOwnerIsGated() async throws {
-        let transport = SMBWritePipelineGatedSendTransport(gatedOffset: UInt64(chunkSize))
+        let transport = SMBWritePipelineGatedSendTransport(gatedOffset: UInt64(chunkSize * 3))
         let cleanupSleeper = ManualSMBSleeper()
         let session = makeSession(
             transport: transport,
             credits: 81,
             cleanupTimeoutSleeper: { try await cleanupSleeper.sleep(for: $0) }
         )
+        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
         let client = SMBClientSession(session: session, treeId: 1)
         let data = patternedBytes(count: chunkSize * 5)
         let progress = SMBWritePipelineProgressCollector()
@@ -1207,9 +1198,9 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         try await waitForCommand(transport, SMB2Commands.create, occurrence: 1)
         try transport.completeCreate()
         let first = try await waitForWrite(transport, offset: 0)
-        let failed = try await waitForWrite(transport, offset: UInt64(chunkSize))
+        let second = try await waitForWrite(transport, offset: UInt64(chunkSize))
         let third = try await waitForWrite(transport, offset: UInt64(chunkSize * 2))
-        let fourth = try await waitForWrite(transport, offset: UInt64(chunkSize * 3))
+        let failed = try await waitForWrite(transport, offset: UInt64(chunkSize * 3))
         try await smbIssue102AwaitWithTimeout("the selected WRITE send remains gated") {
             try await transport.waitUntilGatedSend()
         }
@@ -1219,10 +1210,13 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         await session.waitForReceivedPacketDispatchCountForTesting(atLeast: dispatchCount + 1)
         try await waitForSleeperCall(cleanupSleeper, count: 1, label: "early-final admission stop drain timer")
         try transport.respond(to: first)
+        try transport.respond(to: second)
         try transport.respond(to: third)
-        try transport.respond(to: fourth)
         await session.waitForReceivedPacketDispatchCountForTesting(atLeast: dispatchCount + 4)
-        try await waitForProgress(progress, count: 1, label: "successful prefix retires before gated failure")
+        let prefixLength = UInt64(chunkSize * 3)
+        try await smbIssue102AwaitWithTimeout("successful prefix retires before gated failure") {
+            try await progress.waitForValue(atLeast: prefixLength)
+        }
 
         transport.releaseGatedSend()
         do {
@@ -1631,6 +1625,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
             credits: 81,
             cleanupTimeoutSleeper: { try await cleanupSleeper.sleep(for: $0) }
         )
+        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
         await session.setTransferDrainTimerScheduledHookForTesting {
             ordering.record(.writeDrainTimerScheduled)
         }
@@ -1703,7 +1698,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         assertSessionExecutorPlacements(
             executorEvents.allObservations,
             on: session.sessionExecutor,
-            required: [.writeCancellationTask, .sendOwnerTask, .closeJoin]
+            required: [.writeCancellationTask, .senderLoop, .closeJoin]
         )
     }
 
@@ -2048,6 +2043,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
     func testSingleCreditWritesKeepSerialLengthsAndMessageIds() async throws {
         let transport = SMBWritePipelineScriptTransport()
         let session = makeSession(transport: transport, credits: 1)
+        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
         let (executorEvents, executorEventContinuation) = AsyncStream.makeStream(of: SMBSessionExecutorObservation.self)
         session.sessionExecutor.setExecutionObserverForTesting { observation in
             executorEventContinuation.yield(observation)
@@ -2085,7 +2081,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         assertSessionExecutorPlacements(
             observations,
             on: session.sessionExecutor,
-            required: [.writeDriver, .writeDriverAfterStep, .sendOwnerTask]
+            required: [.writeDriver, .writeDriverAfterStep, .senderLoop]
         )
     }
 
@@ -2137,6 +2133,21 @@ final class SMBWritePipelineTests: SMBeeTestCase {
     ) async throws {
         for offset in offsets {
             _ = try await waitForWrite(transport, offset: offset)
+        }
+    }
+
+    /// The reader applies the grants, and the session cancels it when no response is outstanding. The gate waits in a task of its
+    /// own, or that would open it.
+    private func holdGrants(
+        of session: SMBSession,
+        at gate: SMBContinuationAsyncGate,
+        entered: SMBContinuationCountBarrier
+    ) async {
+        await session.setCreditGrantActorHookForTesting {
+            entered.signal()
+            await Task {
+                try? await gate.suspend(timeout: .seconds(60), sleeper: { try await Task.sleep(for: $0) })
+            }.value
         }
     }
 

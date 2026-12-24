@@ -76,7 +76,7 @@ M3 の入れ直しの前提条件にするかは、下の再現テストで実�
   - 1 は構造上は起きない見込みだが、再現テストで確かめてはいない。
   - 2 の idle 中の切断は起きない（idle 中に受信しない）。long-poll 中の `.timedOut` は master と同じで残る。
 - [x] 1 の再現テスト（需要駆動の reader の下で、idle の session が pool のスレッドを占有しないことの確認）
-  - 既存の `SMBeeTests.testSessionReaderStartsAfterEachFullSendAndStopsWhenNoResponseIsOutstanding` が、idle 中に transport.receive を
+  - 既存の `SMBSessionReaderLifecycleTests.testSessionReaderStartsWithEachRequestAndStopsWhenNoResponseIsOutstanding`（2026-12-24 に今の名前にした）が、idle 中に transport.receive を
     新しく呼ばないこと（receiveCount が増えない）と reader task が 0 本になることを固定している。
     `POSIXSocketTransport.receive` は呼ばれたときだけ detached task で blocking recv するので、receive を呼ばなければ pool のスレッドは塞がらない。
   - 2026-10-07 に変異で確かめた: `runActorRawReader` と `processRawFrame` の `guard hasSentResponseOutstanding` を常に偽にする

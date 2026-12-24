@@ -547,6 +547,7 @@ final class SMBRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
             requestTimeout: .milliseconds(100),
             requestTimeoutSleeper: { try await sleeper.sleep(for: $0) }
         )
+        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let blockingLock = Task {
             try await session.lock(
                 treeId: 0x3344,
@@ -575,6 +576,15 @@ final class SMBRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
 
         blockingLock.cancel()
         try await waitForOutboundFrameCount(2, transport: transport)
+        // A lock that is granted after all: only the cancellation itself ends the call with a CancellationError.
+        transport.enqueueInbound(try framed([
+            try smb2StatusResponse(
+                status: SMB2Status.success,
+                command: requestHeader.command,
+                messageId: requestHeader.messageId,
+                treeId: requestHeader.treeId
+            ) + [4, 0, 0, 0]
+        ]))
         do {
             try await awaitWithTimeout("cancel timeout-exempt blocking LOCK") {
                 try await blockingLock.value
@@ -582,14 +592,6 @@ final class SMBRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
             XCTFail("cancelled LOCK unexpectedly completed")
         } catch is CancellationError {
         }
-        transport.enqueueInbound(try framed([
-            try smb2StatusResponse(
-                status: SMB2Status.cancelled,
-                command: requestHeader.command,
-                messageId: requestHeader.messageId,
-                treeId: requestHeader.treeId
-            )
-        ]))
         try await awaitWithTimeout("timeout-exempt cancellation response") {
             while await session.pendingCountForTesting() != 0 {
                 try Task.checkCancellation()

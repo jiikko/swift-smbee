@@ -1330,7 +1330,8 @@ class SMBReadPipelineScriptTransport: SMBContinuationWatchTransport, @unchecked 
         try enqueue(response)
     }
 
-    func respondTogether(_ responses: [(request: ReadRequest, payload: [UInt8])]) throws {
+    /// The finals of these READs in one compound.
+    func respondTogether(_ responses: ArraySlice<(request: ReadRequest, payload: [UInt8])>) throws {
         var packet: [UInt8] = []
         for (index, item) in responses.enumerated() {
             let start = packet.count

@@ -351,6 +351,7 @@ final class SMBeeWireCharacterizationTests: SMBeeTestCase {
     func testCancelBeforeSendCompletionEmitsNoWireCancelBeforeSendReturns() async throws {
         let transport = M1WireTransport(blockFirstSend: true)
         let session = m1Session(transport)
+        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let (readTask, result) = smbStartTask {
             try await session.readChunk(treeId: 0x3344, fileId: m1FileId(), offset: 0, length: 3)
         }
@@ -363,9 +364,12 @@ final class SMBeeWireCharacterizationTests: SMBeeTestCase {
             transport.didStartFirstSend
         }
         readTask.cancel()
-
-        let cancellation = try await smbYieldForResult("cancelled pre-completion READ", result)
-        m1AssertCancellation(cancellation)
+        try await smbIssue102AwaitWithTimeout("the session takes the cancellation") {
+            while await session.ordinaryCancellationTombstoneCountForTesting() == 0 {
+                try Task.checkCancellation()
+                await Task.yield()
+            }
+        }
         XCTAssertTrue(
             transport.outbound.isEmpty,
             "CANCEL and the request itself must not be visible before the first send completes"
@@ -381,11 +385,14 @@ final class SMBeeWireCharacterizationTests: SMBeeTestCase {
             try m1ReadResponse([], messageId: headers[0].messageId, treeId: headers[0].treeId)
         ]))
         try await m1WaitForInboundDrain(transport: transport)
+        let cancellation = try await smbYieldForResult("cancelled pre-completion READ", result)
+        m1AssertCancellation(cancellation)
     }
 
     func testCancelAfterSendBeforeInterimSendsSyncCancel() async throws {
         let transport = M1WireTransport()
         let session = m1Session(transport)
+        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let (readTask, result) = smbStartTask {
             try await session.readChunk(treeId: 0x3344, fileId: m1FileId(), offset: 0, length: 3)
         }
@@ -408,18 +415,18 @@ final class SMBeeWireCharacterizationTests: SMBeeTestCase {
         XCTAssertNil(headers[1].asyncId)
         XCTAssertFalse(headers[1].isAsync)
 
-        let cancellation = try await smbYieldForResult("cancelled sync READ", result)
-        m1AssertCancellation(cancellation)
-
         transport.enqueueInbound(try m1Framed([
             try m1StatusResponse(command: SMB2Commands.read, messageId: readHeader.messageId, treeId: readHeader.treeId)
         ]))
         try await m1WaitForInboundDrain(transport: transport)
+        let cancellation = try await smbYieldForResult("cancelled sync READ", result)
+        m1AssertCancellation(cancellation)
     }
 
     func testCancelAfterInterimSendsAsyncCancel() async throws {
         let transport = M1WireTransport()
         let session = m1Session(transport)
+        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let asyncId: UInt64 = 0x5566_7788_0000_0001
         let (readTask, result) = smbStartTask {
             try await session.readChunk(treeId: 0x3344, fileId: m1FileId(), offset: 0, length: 3)
@@ -451,18 +458,18 @@ final class SMBeeWireCharacterizationTests: SMBeeTestCase {
         XCTAssertEqual(headers[1].asyncId, asyncId)
         XCTAssertEqual(headers[1].treeId, 0)
 
-        let cancellation = try await smbYieldForResult("cancelled async READ", result)
-        m1AssertCancellation(cancellation)
-
         transport.enqueueInbound(try m1Framed([
             try m1AsyncReadResponse([], messageId: request.messageId, asyncId: asyncId)
         ]))
         try await m1WaitForInboundDrain(transport: transport)
+        let cancellation = try await smbYieldForResult("cancelled async READ", result)
+        m1AssertCancellation(cancellation)
     }
 
     func testLateFinalAfterCancelIsDroppedAndSessionRemainsUsable() async throws {
         let transport = M1WireTransport()
         let session = m1Session(transport)
+        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let (firstTask, firstResult) = smbStartTask {
             try await session.readChunk(treeId: 0x3344, fileId: m1FileId(), offset: 0, length: 3)
         }
@@ -474,8 +481,6 @@ final class SMBeeWireCharacterizationTests: SMBeeTestCase {
 
         firstTask.cancel()
         try await m1WaitForOutboundFrameCount(2, transport: transport)
-        let cancelledResult = try await smbYieldForResult("cancelled first READ", firstResult)
-        m1AssertCancellation(cancelledResult)
 
         let headersAfterCancel = try m1OutboundHeaders(transport)
         XCTAssertEqual(headersAfterCancel.count, 2)
@@ -486,6 +491,8 @@ final class SMBeeWireCharacterizationTests: SMBeeTestCase {
             try m1ReadResponse([0x6c, 0x61, 0x74, 0x65], messageId: firstRequest.messageId, treeId: firstRequest.treeId)
         ]))
         try await m1WaitForInboundDrain(transport: transport)
+        let cancelledResult = try await smbYieldForResult("cancelled first READ", firstResult)
+        m1AssertCancellation(cancelledResult)
         XCTAssertEqual(try m1OutboundHeaders(transport).count, 2)
 
         let (secondTask, secondResult) = smbStartTask {
@@ -546,32 +553,23 @@ final class SMBeeWireCharacterizationTests: SMBeeTestCase {
     }
 
     func testFutureReadResponseIsDiscardedBeforeMessageIdReuse() async throws {
-        let transport = M1WireTransport(blockFirstSend: true)
+        let transport = M1WireTransport()
         let session = m1Session(transport, initialCredits: 3)
+        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let (firstReadTask, firstResult) = smbStartTask {
             try await session.readChunk(treeId: 0x3344, fileId: m1FileId(), offset: 0, length: 3)
         }
-        defer {
-            firstReadTask.cancel()
-            transport.releaseFirstSend()
-        }
-
-        try await smbYieldUntil("first request send started") {
-            transport.didStartFirstSend
-        }
-        XCTAssertTrue(transport.outbound.isEmpty, "the first READ must still be blocked")
+        defer { firstReadTask.cancel() }
+        try await m1WaitForOutboundFrameCount(1, transport: transport)
 
         let (secondReadTask, secondResult) = smbStartTask {
             try await session.readChunk(treeId: 0x3344, fileId: m1FileId(), offset: 3, length: 3)
         }
         defer { secondReadTask.cancel() }
-
-        try await m1WaitForOutboundFrameCount(1, transport: transport)
+        try await m1WaitForOutboundFrameCount(2, transport: transport)
         try await m1WaitForReceiveCallCount(1, transport: transport)
 
-        // SMBSession starts message IDs at zero and advances by the one-credit charge of each
-        // 3-byte READ. The blocked first READ is 0, the READ that starts the receive loop is 1,
-        // and the next READ under test will deterministically use message ID 2.
+        // Each 3-byte READ takes one MessageId, from zero on, so the READ under test gets 2.
         let futureReadMessageId: UInt64 = 2
         transport.enqueueInbound(try m1Framed([
             try m1ReadResponse([0x70, 0x72, 0x65], messageId: futureReadMessageId, treeId: 0x3344)
@@ -580,9 +578,6 @@ final class SMBeeWireCharacterizationTests: SMBeeTestCase {
         // The response arrives before its request is registered, so it must be discarded.
         try await m1WaitForReceiveCallCount(3, transport: transport)
         try await m1WaitForInboundDrain(transport: transport)
-
-        transport.releaseFirstSend()
-        try await m1WaitForOutboundFrameCount(2, transport: transport)
 
         let (futureReadTask, futureResult) = smbStartTask {
             try await session.readChunk(treeId: 0x3344, fileId: m1FileId(), offset: 6, length: 3)

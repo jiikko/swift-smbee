@@ -3029,6 +3029,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             initialCredits: 4,
             cleanupTimeoutSleeper: { try await cleanupSleeper.sleep(for: $0) }
         )
+        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let client = SMBClientSession(
             session: session,
             treeId: 1,
@@ -3069,6 +3070,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             }
             return
         }
+        try transport.completeTreeConnect(status: SMB2Status.cancelled)
         try await smbIssue102AwaitWithTimeout("TREE_DISCONNECT after cancelled scoped setup") {
             try await transport.waitForCommand(SMB2Commands.treeDisconnect)
         }
@@ -3591,17 +3593,9 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
 
     func testCloseAfterWatchCreateStopsBeforeChangeNotify() async throws {
         let transport = SMBContinuationWatchTransport(autoRespondChangeNotify: true)
-        let createSendGate = SMBContinuationAsyncGate()
-        let createSendGateClock = ManualSMBSleeper()
         let disconnectSendGate = SMBContinuationAsyncGate()
         let disconnectSendGateClock = ManualSMBSleeper()
         transport.installAfterCommandSignalHook { command in
-            if command == SMB2Commands.create {
-                try? await createSendGate.suspend(
-                    timeout: .seconds(3),
-                    sleeper: { try await createSendGateClock.sleep(for: $0) }
-                )
-            }
             if command == SMB2Commands.treeDisconnect {
                 try? await disconnectSendGate.suspend(
                     timeout: .seconds(3),
@@ -3609,10 +3603,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
                 )
             }
         }
-        defer {
-            createSendGate.release()
-            disconnectSendGate.release()
-        }
+        defer { disconnectSendGate.release() }
         let session = SMBSession(
             host: "server",
             port: 445,
@@ -3620,6 +3611,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             transport: transport,
             initialCredits: 4
         )
+        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let client = SMBClientSession(session: session, treeId: 1)
         let watcher = Task {
             try await client.withChangeNotifications(path: "dir") { _ in }
@@ -3634,7 +3626,6 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         }
         try transport.completeCreate()
         try transport.completeTreeDisconnect()
-        createSendGate.release()
         disconnectSendGate.release()
         var watcherError: Error?
         do {

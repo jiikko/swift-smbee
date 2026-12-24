@@ -144,6 +144,7 @@ final class SMBAsyncResponseTests: SMBeeTestCase, SMBeeTestHelpers {
         let fileId = hexBytes("00112233445566778899aabbccddeeff")
         let transport = ControlledReceiveTransport()
         let session = makeAsyncCorrelationSession(transport)
+        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let asyncId: UInt64 = 0x0bad_cafe_0000_0001
 
         let task = Task {
@@ -157,11 +158,6 @@ final class SMBAsyncResponseTests: SMBeeTestCase, SMBeeTestHelpers {
         let cancelHeader = try SMB2Header.decode(try unframed(transport.outbound)[1])
         XCTAssertEqual(cancelHeader.treeId, 0)
         XCTAssertNil(cancelHeader.asyncId)
-        do {
-            _ = try await awaitWithTimeout("cancelled read") { try await task.value }
-            XCTFail("cancelled READ unexpectedly completed")
-        } catch is CancellationError {
-        }
 
         let dispatchBase = await session.receivedPacketDispatchCountForTesting()
         transport.enqueueInbound(try framed([
@@ -172,6 +168,11 @@ final class SMBAsyncResponseTests: SMBeeTestCase, SMBeeTestHelpers {
             try smb2AsyncReadResponse([0x61], messageId: readHeader.messageId, asyncId: asyncId)
         ]))
         try await waitForDispatchCount(dispatchBase + 2, session: session)
+        do {
+            _ = try await awaitWithTimeout("cancelled read") { try await task.value }
+            XCTFail("cancelled READ unexpectedly completed")
+        } catch is CancellationError {
+        }
 
         // No second CANCEL was sent for the late interim, and the tombstone drained.
         let requests = try unframed(transport.outbound)

@@ -3,7 +3,7 @@ import XCTest
 @testable import SMBee
 
 final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
-    func testSessionReaderStartsAfterEachFullSendAndStopsWhenNoResponseIsOutstanding() async throws {
+    func testSessionReaderStartsWithEachRequestAndStopsWhenNoResponseIsOutstanding() async throws {
         let transport = ControlledReceiveTransport()
         transport.blockNextSend()
         let session = SMBSession(
@@ -13,6 +13,7 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
             transport: transport,
             initialCredits: 1
         )
+        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let clock = ManualSMBSleeper()
         let sendStarted = Task {
             try await transport.waitForSendAttemptCount(
@@ -23,10 +24,7 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         }
         let echo = Task { try await session.echo() }
         try await awaitWithTimeout("blocked full-send entered") { try await sendStarted.value }
-        XCTAssertEqual(transport.receiveCount, 0, "reader starts only after full-send success")
-
-        transport.releaseBlockedSend()
-        try await awaitWithTimeout("reader starts after full-send") {
+        try await awaitWithTimeout("the reader receives while the request is still being sent") {
             try await transport.waitForReceiveCount(
                 atLeast: 1,
                 timeout: .seconds(1),
@@ -37,6 +35,10 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         let firstHandle = try XCTUnwrap(optionalFirstHandle)
         let optionalFirstReader = await session.readerTaskForTesting(handle: firstHandle)
         let firstReader = try XCTUnwrap(optionalFirstReader)
+        transport.releaseBlockedSend()
+        try await awaitWithTimeout("first request completes its full send") {
+            await session.waitForRequestSentCountForTesting(atLeast: 1)
+        }
         let request = try XCTUnwrap(try unframed(transport.outbound).first)
         let messageId = try SMB2Header.decode(request).messageId
         transport.enqueueInbound(try framed([smb2EchoResponse(messageId: messageId)]))
@@ -92,6 +94,7 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
             transport: transport,
             initialCredits: 1
         )
+        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let exitGate = SMBReaderTaskExitGate()
         defer { exitGate.releaseAll() }
         let exitCount = LockedCounter()
@@ -125,20 +128,9 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         let readerTaskCountWhileOldReturns = await session.readerTaskCountForTesting()
         XCTAssertFalse(readerRunningWhileOldReturns)
         XCTAssertEqual(readerTaskCountWhileOldReturns, 1, "the old task remains tracked while it returns")
-
-        transport.blockNextSend()
-        let second = Task { try await session.echo() }
-        let sendClock = ManualSMBSleeper()
-        try await awaitWithTimeout("second full-send is held after the old reader stopped") {
-            try await transport.waitForSendAttemptCount(
-                atLeast: 2,
-                timeout: .seconds(1),
-                sleeper: { try await sendClock.sleep(for: $0) }
-            )
-        }
         XCTAssertEqual(transport.receiveCount, 2, "the old reader must not enter an idle receive")
 
-        transport.releaseBlockedSend()
+        let second = Task { try await session.echo() }
         try await awaitWithTimeout("second send completes and wakes a replacement reader") {
             await session.waitForRequestSentCountForTesting(atLeast: 2)
         }
@@ -1381,6 +1373,7 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
             transport: transport,
             initialCredits: 1
         )
+        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let clock = ManualSMBSleeper()
         let echo = Task { try await session.echo() }
         try await awaitWithTimeout("ECHO full-send") {
@@ -1412,11 +1405,11 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(transport.blockedSendCount, 1, "the CANCEL send waiter returns only after blocked registration")
 
         transport.enqueueInbound(try framed([smb2EchoResponse(messageId: echoMessageId)]))
-        try await awaitWithTimeout("late final retires the cancellation record") {
+        try await awaitWithTimeout("the late final arrives while its CANCEL is still being sent") {
             await session.waitForReceivedPacketDispatchCountForTesting(atLeast: 1)
         }
-        let retiredRecordCount = await session.wirePendingRecordCountForTesting()
-        XCTAssertEqual(retiredRecordCount, 0, "the blocked CANCEL must outlive its pending record")
+        let recordCountDuringCancelSend = await session.wirePendingRecordCountForTesting()
+        XCTAssertEqual(recordCountDuringCancelSend, 1, "the request stays until the send of its CANCEL returns")
 
         await session.closeTransportAndWait(cause: "test_blocked_cancel_send_drain")
         XCTAssertEqual(transport.blockedSendCount, 0)

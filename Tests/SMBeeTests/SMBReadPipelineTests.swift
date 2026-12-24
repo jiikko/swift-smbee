@@ -137,6 +137,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         let testChunkSize = chunkSize
         let transport = SMBReadPipelineScriptTransport()
         let session = makeSession(transport: transport, credits: 81)
+        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
         let (executorEvents, executorEventContinuation) = AsyncStream.makeStream(of: SMBSessionExecutorObservation.self)
         session.sessionExecutor.setExecutionObserverForTesting { observation in
             executorEventContinuation.yield(observation)
@@ -207,7 +208,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         for await observation in executorEvents {
             observations.append(observation)
         }
-        assertSessionExecutorPlacements(observations, on: session.sessionExecutor, required: [.readCallback, .sendOwnerTask])
+        assertSessionExecutorPlacements(observations, on: session.sessionExecutor, required: [.readCallback, .senderLoop])
         let callbackContext = try XCTUnwrap(observations.last { $0.point == .readCallback })
         XCTAssertTrue(callbackContext.isOnExecutorQueue)
         XCTAssertTrue(callbackContext.taskExecutorMatches)
@@ -1040,6 +1041,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         let totalSize = testChunkSize * 5
         let transport = SMBReadPipelineScriptTransport()
         let session = makeSession(transport: transport, credits: 81)
+        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
         let (executorEvents, executorEventContinuation) = AsyncStream.makeStream(of: SMBSessionExecutorObservation.self)
         session.sessionExecutor.setExecutionObserverForTesting { observation in
             executorEventContinuation.yield(observation)
@@ -1061,7 +1063,6 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         }
         try await waitForCommand(transport, SMB2Commands.create, label: "readAll CREATE")
         try transport.completeCreate()
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 1)
         try await waitForReadCount(transport, 4)
 
         let firstEpoch = transport.readRequests
@@ -1130,7 +1131,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         assertSessionExecutorPlacements(
             allObservations,
             on: session.sessionExecutor,
-            required: [.readDriver, .readDriverAfterStep, .sendOwnerTask]
+            required: [.readDriver, .readDriverAfterStep, .senderLoop]
         )
         for point in [SMBSessionExecutorProbePoint.readDriver, .readDriverAfterStep] {
             let observation = try XCTUnwrap(observations[point], "missing execution probe for \(point)")
@@ -2214,6 +2215,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
             sessionTime: sessionTime,
             debugLogger: debugLogger
         )
+        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
         let failingClient = SMBClientSession(session: session, treeId: 1)
         let waitingClient = SMBClientSession(session: session, treeId: 1)
         defer { transport.failConnection() }
@@ -2232,25 +2234,19 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         }
 
         try await waitForCommand(transport, SMB2Commands.create, label: "failing READ CREATE")
-        let makeWaitingOperation = {
-            Task {
-                try await SMBOperationDeadline.$operationContext.withValue(
-                    SMBOperationContext(now: { virtualTime.now() }, deadline: operationDeadline),
-                    operation: {
-                        try await waitingClient.withReadStream(
-                            path: encrypted ? "encrypted-waiting-read.bin" : "plaintext-waiting-read.bin",
-                            knownSize: 65_536,
-                            operationTimeout: nil
-                        ) { _ in }
-                    }
-                )
-            }
+        let waitingOperation = Task {
+            try await SMBOperationDeadline.$operationContext.withValue(
+                SMBOperationContext(now: { virtualTime.now() }, deadline: operationDeadline),
+                operation: {
+                    try await waitingClient.withReadStream(
+                        path: encrypted ? "encrypted-waiting-read.bin" : "plaintext-waiting-read.bin",
+                        knownSize: 65_536,
+                        operationTimeout: nil
+                    ) { _ in }
+                }
+            )
         }
-        var waitingOperation: Task<Void, Error>?
-        if encrypted {
-            waitingOperation = makeWaitingOperation()
-            try await waitForCommand(transport, SMB2Commands.create, label: "waiting READ CREATE", occurrence: 2)
-        }
+        try await waitForCommand(transport, SMB2Commands.create, label: "waiting READ CREATE", occurrence: 2)
         if encrypted {
             await session.installEncryptionStateForTesting(
                 encryptionKey: Array(repeating: 0x31, count: 16),
@@ -2260,10 +2256,6 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         }
         try transport.completeCreate(credits: 1)
         try await transport.waitUntilReadSendIsGated()
-        if !encrypted {
-            waitingOperation = makeWaitingOperation()
-            try await waitForCommand(transport, SMB2Commands.create, label: "waiting READ CREATE", occurrence: 2)
-        }
         try transport.completeCreate(credits: 0)
         try await smbIssue102AwaitWithTimeout("second READ owner waits for its first credit") {
             await session.waitForCreditWaiterCountForTesting(atLeast: 1)
@@ -2276,10 +2268,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
             label: encrypted ? "encrypted READ send failure closes session" : "plaintext READ send failure closes session"
         )
         try await assertReadFailure(failingOperation, label: "failed READ send terminates its owner")
-        try await assertReadFailure(
-            try XCTUnwrap(waitingOperation),
-            label: "terminal close wakes the other READ owner"
-        )
+        try await assertReadFailure(waitingOperation, label: "terminal close wakes the other READ owner")
 
         XCTAssertEqual(transport.readSendCount, 1, "a send failure must not send a later READ (encrypted=\(encrypted))")
         XCTAssertEqual(transport.readRequests.count, encrypted ? 0 : 1)
@@ -2295,127 +2284,89 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "read_pipeline_send_failure_test_complete")
     }
 
-    func testEarlyFinalDoesNotShortenAnotherReadDrainDeadline() async throws {
+    func testTheFinalOfAReadStillBeingSentKeepsTheDrainDeadline() async throws {
+        try await assertDrainOfAReadStillBeingSent(hasItsFinal: true, waits: [.seconds(5)])
+    }
+
+    func testAReadSentAfterTheStopShortensTheDrainToItsResponseTimeout() async throws {
+        try await assertDrainOfAReadStillBeingSent(hasItsFinal: false, waits: [.seconds(5), .seconds(1)])
+    }
+
+    /// Four READs, the last of them still being sent when a short final stops the transfer: its own final, or the one before it.
+    private func assertDrainOfAReadStillBeingSent(hasItsFinal: Bool, waits: [Duration]) async throws {
         let testChunkSize = chunkSize
         let transport = SMBReadPipelineScriptTransport()
         let virtualTime = SMBReadPipelineVirtualClock()
         let cleanupSleeper = ManualSMBSleeper()
         let requestSleeper = ManualSMBSleeper()
-        let time = SMBSessionMonotonicTime(now: { virtualTime.now() }, sleep: { _ in })
         let session = makeSession(
             transport: transport,
             credits: 256,
             cleanupTimeout: .seconds(5),
             requestTimeout: .seconds(1),
-            sessionTime: time,
+            sessionTime: SMBSessionMonotonicTime(now: { virtualTime.now() }, sleep: { _ in }),
             requestTimeoutSleeper: { try await requestSleeper.sleep(for: $0) },
             cleanupTimeoutSleeper: { try await cleanupSleeper.sleep(for: $0) }
         )
+        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
         let client = SMBClientSession(session: session, treeId: 1)
         let drainTimersStarted = SMBContinuationCountBarrier()
         await session.setTransferDrainTimerScheduledHookForTesting { drainTimersStarted.signal() }
-        let firstSendGate = SMBContinuationAsyncGate()
-        let laterSendGate = SMBContinuationAsyncGate()
+        let sendGate = SMBContinuationAsyncGate()
         let sendGateClock = ManualSMBSleeper()
         transport.installAfterReadSendHook { request in
-            switch request.offset {
-            case UInt64(testChunkSize):
-                do {
-                    try await firstSendGate.suspend(
-                        timeout: .seconds(60),
-                        sleeper: { try await sendGateClock.sleep(for: $0) }
-                    )
-                } catch {
-                    // Teardown releases this synthetic send gate.
-                }
-            case UInt64(testChunkSize * 2), UInt64(testChunkSize * 3):
-                do {
-                    try await laterSendGate.suspend(
-                        timeout: .seconds(60),
-                        sleeper: { try await sendGateClock.sleep(for: $0) }
-                    )
-                } catch {
-                    // Teardown releases these synthetic send gates.
-                }
-            default:
-                break
-            }
+            guard request.offset == UInt64(testChunkSize * 3) else { return }
+            // Teardown cancels the gated send.
+            try? await sendGate.suspend(timeout: .seconds(60), sleeper: { try await sendGateClock.sleep(for: $0) })
         }
         defer {
-            firstSendGate.release()
-            laterSendGate.release()
+            sendGate.release()
             transport.failConnection()
         }
         let operation = Task {
-            try await client.withReadStream(
-                path: "early-final-deadline.bin",
-                knownSize: UInt64(testChunkSize * 4)
-            ) { _ in }
+            try await client.withReadStream(path: "drain-of-a-sending-read.bin", knownSize: UInt64(testChunkSize * 4)) { _ in }
         }
 
-        try await waitForCommand(transport, SMB2Commands.create, label: "early-final deadline CREATE")
+        try await waitForCommand(transport, SMB2Commands.create, label: "CREATE of the drained READ")
         try transport.completeCreate()
         try await waitForReadCount(transport, 4)
         let requests = transport.readRequests
-        XCTAssertEqual(requests.map(\.offset), [0, 1, 2, 3].map { UInt64($0 * testChunkSize) })
-        try await smbIssue102AwaitWithTimeout("READ at offset one chunk remains in sending phase") {
-            try await firstSendGate.waitUntilSuspended(
-                timeout: .seconds(60),
-                sleeper: { try await Task.sleep(for: $0) }
-            )
-        }
-        try await smbIssue102AwaitWithTimeout("READs at offsets two and three chunks remain in sending phase") {
-            try await laterSendGate.waitUntilSuspended(
-                timeout: .seconds(60),
-                sleeper: { try await Task.sleep(for: $0) }
-            )
+        XCTAssertEqual(requests.map(\.offset), (0..<4).map { UInt64($0 * testChunkSize) })
+        try await smbIssue102AwaitWithTimeout("the last READ is still being sent") {
+            try await sendGate.waitUntilSuspended(timeout: .seconds(60), sleeper: { try await Task.sleep(for: $0) })
         }
 
-        try transport.respondTogether([
-            (request: requests[0], payload: Array(repeating: 0x10, count: testChunkSize)),
-            (request: requests[1], payload: Array(repeating: 0x20, count: testChunkSize / 2))
-        ])
-        try await smbIssue102AwaitWithTimeout("early R1 final is accepted and stops the READ") {
-            await session.waitForReceivedPacketDispatchCountForTesting(atLeast: 3)
+        let shortRead = hasItsFinal ? 3 : 2
+        let finals = (0...shortRead).map { index in
+            let length = index == shortRead ? testChunkSize / 2 : testChunkSize
+            return (request: requests[index], payload: [UInt8](repeating: UInt8(index), count: length))
         }
-        try await waitForSleeperCall(cleanupSleeper, count: 1, label: "five-second READ drain starts")
+        for final in finals.dropLast(2) { try transport.respond(to: final.request, payload: final.payload) }
+        try transport.respondTogether(finals.suffix(2))
+        try await waitForSleeperCall(cleanupSleeper, count: 1, label: "the drain starts")
 
         virtualTime.advance(by: .milliseconds(100))
-        firstSendGate.release()
-        try await smbIssue102AwaitWithTimeout("CREATE, R0 and R1 are fully sent") {
-            await session.waitForRequestSentCountForTesting(atLeast: 3)
+        sendGate.release()
+        try await smbIssue102AwaitWithTimeout("CREATE and the four READs are fully sent") {
+            await session.waitForRequestSentCountForTesting(atLeast: 5)
         }
-        XCTAssertEqual(
-            drainTimersStarted.currentCount,
-            1,
-            "R1 already has a final, so its one-second response timeout must not shorten the five-second drain"
-        )
+        XCTAssertEqual(drainTimersStarted.currentCount, waits.count)
+        try await waitForSleeperCall(cleanupSleeper, count: waits.count, label: "the drain waits")
+        XCTAssertEqual(cleanupSleeper.requestedDurations, waits)
 
-        virtualTime.advance(by: .milliseconds(1_900))
-        laterSendGate.release()
-        await session.waitForActiveSendTasksForTesting()
-        XCTAssertEqual(drainTimersStarted.currentCount, 2, "R2 and R3 have no final, so their response timeout shortens the drain")
-        try await waitForSleeperCall(cleanupSleeper, count: 2, label: "one-second READ drain starts")
-        XCTAssertEqual(cleanupSleeper.requestedDurations, [.seconds(5), .seconds(1)])
-        try transport.respond(to: requests[2], payload: Array(repeating: 0x30, count: testChunkSize))
-        try transport.respond(to: requests[3], payload: Array(repeating: 0x40, count: testChunkSize))
-        try await smbIssue102AwaitWithTimeout("R2 and R3 finals drain at virtual time two") {
-            await session.waitForReceivedPacketDispatchCountForTesting(atLeast: 5)
+        if !hasItsFinal {
+            try transport.respond(to: requests[3], payload: Array(repeating: 3, count: testChunkSize))
         }
-
-        for expectedCount in 5...7 {
+        for expectedCount in 5...(hasItsFinal ? 5 : 6) {
             try await waitForReadCount(transport, expectedCount)
             let request = transport.readRequests[expectedCount - 1]
-            try transport.respond(
-                to: request,
-                payload: Array(repeating: UInt8(0x40 + expectedCount), count: Int(request.length))
-            )
+            try transport.respond(to: request, payload: Array(repeating: UInt8(expectedCount), count: Int(request.length)))
         }
-        try await smbIssue102AwaitWithTimeout("short READ rebases after all old requests drain") {
+        try await smbIssue102AwaitWithTimeout("the READ goes on from the short final once the old requests have drained") {
             try await operation.value
         }
         XCTAssertEqual(transport.closeCount, 0)
-        await session.closeTransportAndWait(cause: "read_pipeline_early_final_deadline_test_complete")
+        await session.closeTransportAndWait(cause: "read_pipeline_drain_of_a_sending_read_test_complete")
     }
 
     func testAReadThatStopsAgainAfterARebaseClosesAtItsOwnDrainDeadline() async throws {

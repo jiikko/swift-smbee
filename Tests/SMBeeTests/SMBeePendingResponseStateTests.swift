@@ -91,6 +91,7 @@ private final class M2ReceiveTransport: SMBTransport, @unchecked Sendable {
 
 private final class M2BlockingSendTransport: SMBTransport, @unchecked Sendable {
     private let lock = NSLock()
+    private let closed = SMBContinuationBooleanLatch()
     private var firstSend = true
     private var blockedSendContinuation: CheckedContinuation<Void, Error>?
     private var sendStartedStorage = false
@@ -137,10 +138,11 @@ private final class M2BlockingSendTransport: SMBTransport, @unchecked Sendable {
 
     func receive(maxLength: Int) async throws -> [UInt8] {
         _ = maxLength
+        _ = await closed.wait()
         throw SMBTransportError.connectionClosed
     }
 
-    func close() {}
+    func close() { closed.signal(true) }
 
     func releaseBlockedSend() {
         let continuation = lock.withLock { () -> CheckedContinuation<Void, Error>? in
@@ -182,6 +184,7 @@ final class SMBeePendingResponseStateTests: SMBeeTestCase {
     func testClosingAfterSentCancellationDoesNotResumeTombstoneTwice() async throws {
         let transport = M2ReceiveTransport()
         let session = m2Session(transport)
+        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let (task, result) = smbStartTask {
             try await session.readChunk(treeId: 0x3344, fileId: m2FileId(), offset: 0, length: 3)
         }
@@ -200,14 +203,15 @@ final class SMBeePendingResponseStateTests: SMBeeTestCase {
         try await smbYieldUntil("sent READ and CANCEL frames") {
             ((try? SMBTestWire.unframed(transport.outbound).count) ?? 0) >= 2
         }
-        m2AssertCancellation(try await smbYieldForResult("cancelled READ", result))
 
         await session.closeTransport(cause: "m2_tombstone_double_resume")
+        m2AssertCancellation(try await smbYieldForResult("cancelled READ", result))
     }
 
     func testClosingCancelsBlockedSendOwnedByCancelledTombstone() async throws {
         let transport = M2BlockingSendTransport()
         let session = m2Session(transport)
+        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let (task, result) = smbStartTask {
             try await session.readChunk(treeId: 0x3344, fileId: m2FileId(), offset: 0, length: 3)
         }
@@ -220,12 +224,18 @@ final class SMBeePendingResponseStateTests: SMBeeTestCase {
             transport.didStartFirstSend
         }
         task.cancel()
-        m2AssertCancellation(try await smbYieldForResult("cancelled blocked READ", result))
+        try await smbIssue102AwaitWithTimeout("the session takes the cancellation") {
+            while await session.ordinaryCancellationTombstoneCountForTesting() == 0 {
+                try Task.checkCancellation()
+                await Task.yield()
+            }
+        }
 
         await session.closeTransport(cause: "m2_cancel_blocked_send")
         transport.releaseBlockedSend()
         try await smbYieldUntil("blocked send observes cancellation") {
             transport.didObserveSendCancellation
         }
+        m2AssertCancellation(try await smbYieldForResult("cancelled blocked READ", result))
     }
 }

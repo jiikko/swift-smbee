@@ -9,7 +9,7 @@ on:
         default: "20"
       reference_sha:
         # Lets a candidate on a branch be gated against a chosen commit (usually master) before it lands.
-        description: Commit to measure as the reference (empty = no reference; push to master always uses the previous successful master)
+        description: Commit to measure as the reference (empty = no reference; a push to master takes the last push that succeeded)
         required: false
         default: ""
   # issues/ だけの変更では起動しない (issue の規約検査は issues.yml)。bin/ci/verify-agent-push は
@@ -54,6 +54,10 @@ jobs:
           key: performance-spm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.swift-version', '.swift-image-digest', 'Package.resolved') }}-${{ github.sha }}
           restore-keys: |
             performance-spm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.swift-version', '.swift-image-digest', 'Package.resolved') }}-
+      - name: Drop the measurements in the restored build
+        # The job that saved .build left its own log and that of its reference there. A job that fails before it measures,
+        # or that has no reference, would publish them as its own (issue 0343).
+        run: rm -f .build/resource-performance*.log .build/resource-performance*.jsonl
       - name: Prepare previous successful master
         if: (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && inputs.reference_sha != '')
         env:
@@ -69,10 +73,7 @@ jobs:
             echo "PERFORMANCE_REFERENCE_DIR=${reference_dir}" >> "${GITHUB_ENV}"
             exit 0
           fi
-          previous_sha="$(gh api \
-            "repos/${GITHUB_REPOSITORY}/actions/workflows/performance.yml/runs?branch=master&event=push&status=success&per_page=100" \
-            --jq ".workflow_runs[] | select(.id != ${GITHUB_RUN_ID}) | .head_sha" \
-            | sed -n '1p')"
+          previous_sha="$(bin/ci/performance-reference-commit)"
           if [ -z "${previous_sha}" ]; then
             echo 'No previous successful master push run found.'
             exit 0

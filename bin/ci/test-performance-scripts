@@ -1538,12 +1538,14 @@ test_performance_build_marker() {
   mkdir -p "${repo}/.build/release"
   : > "${env_file}"
 
+  test -z "$("${SCRIPT_DIR}/performance-build-marker" commit "${repo}")"
   mkdir -p "${scenario_dir}/r0"
   out="$(GITHUB_ENV="${env_file}" "${SCRIPT_DIR}/performance-build-marker" seed "${repo}" "${scenario_dir}/r0" aaa)"
   grep -qF 'seeded=false' <<<"${out}"
   test ! -e "${scenario_dir}/r0/.build"
 
   "${SCRIPT_DIR}/performance-build-marker" write "${repo}" aaa
+  test "$("${SCRIPT_DIR}/performance-build-marker" commit "${repo}")" = aaa
   test "$(cut -d' ' -f2 "${repo}/.build/performance-build-sha")" = "$("${SCRIPT_DIR}/performance-build-marker" inputs)"
 
   mkdir -p "${scenario_dir}/r1"
@@ -1594,6 +1596,212 @@ test_performance_build_marker() {
     test -d "${reference}/.build/release"
     test ! -s "${env_file}"
   done
+}
+
+test_performance_reference_commit() {
+  local scenario_dir repo number
+  scenario_dir="$(new_scenario_dir)"
+  repo="${scenario_dir}/repo"
+  mkdir -p "${scenario_dir}/stubs" "${repo}/bin/ci"
+  cp "${SCRIPT_DIR}/performance-reference-commit" "${SCRIPT_DIR}/performance-build-marker" "${SCRIPT_DIR}/gh-retry" \
+    "${repo}/bin/ci/"
+  # commit-1 to commit-9 follow each other. "elsewhere" is another child of commit-7.
+  git init -q "${repo}"
+  for number in 1 2 3 4 5 6 7 8 9; do
+    git -C "${repo}" -c user.name=test -c user.email=test@example.test commit -q --allow-empty -m "${number}"
+    git -C "${repo}" update-ref "refs/tags/commit-${number}" HEAD
+  done
+  git -C "${repo}" -c user.name=test -c user.email=test@example.test commit-tree -p commit-7 -m elsewhere 'HEAD^{tree}' |
+    xargs git -C "${repo}" update-ref refs/tags/elsewhere
+
+  cat >"${scenario_dir}/stubs/gh" <<EOF
+#!/usr/bin/env bash
+# Page 1 starts the next reading of the list. A page that was not written fails, and so does a request with a filter.
+set -euo pipefail
+if [ -e "${scenario_dir}/fail-once" ]; then
+  rm "${scenario_dir}/fail-once"
+  printf '{"message":"Server Error"}'
+  exit 1
+fi
+case "\$*" in
+  'api repos/test/repo/actions/workflows/performance.yml/runs?per_page=100&page='[1-9]) page="\${2##*=}" ;;
+  *) exit 9 ;;
+esac
+if [ "\${page}" = 1 ]; then echo reading >>"${scenario_dir}/readings"; fi
+cat "${scenario_dir}/list-\$(wc -l <"${scenario_dir}/readings" | tr -d ' ')-\${page}.json"
+EOF
+  chmod +x "${scenario_dir}/stubs/gh"
+
+  # write_page <reading> <page> [<number>:<event>:<branch>:<status or conclusion>[:<attempt>]]...
+  # <first>..<last> in place of the number writes a run for each number from the first down to the last.
+  write_page() {
+    python3 - "${@:3}" >"${scenario_dir}/list-$1-$2.json" <<'PY'
+import json
+import sys
+
+runs = []
+for spec in sys.argv[1:]:
+    numbers, event, branch, state, *attempt = spec.split(":")
+    first, _, last = numbers.partition("..")
+    finished = state in ("success", "failure", "cancelled", "timed_out")
+    runs += [
+        {
+            "id": 1000 + number,
+            "run_number": number,
+            "run_attempt": int(attempt[0]) if attempt else 1,
+            "event": event,
+            "head_branch": branch,
+            "head_sha": f"commit-{number}",
+            "status": "completed" if finished else state,
+            "conclusion": state if finished else None,
+        }
+        for number in range(int(first), int(last or first) - 1, -1)
+    ]
+print(json.dumps({"total_count": len(runs), "workflow_runs": runs}))
+PY
+  }
+  # expect_reference <run number> <rc> <commit> <readings> [whole line on stderr]
+  # RUN_ID, RUN_ATTEMPT and GH_ATTEMPTS replace the id 1000 + <run number>, attempt 1, and a single try of each request.
+  expect_reference() {
+    local rc=0
+    : >"${scenario_dir}/readings"
+    PATH="${scenario_dir}/stubs:${PATH}" GH_RETRY_ATTEMPTS="${GH_ATTEMPTS:-1}" GH_RETRY_INITIAL_DELAY=0 \
+      PERFORMANCE_REFERENCE_READINGS=2 PERFORMANCE_REFERENCE_DELAY=0 \
+      GITHUB_REPOSITORY=test/repo GITHUB_SHA="commit-$1" GITHUB_RUN_NUMBER="$1" \
+      GITHUB_RUN_ID="${RUN_ID:-$((1000 + $1))}" GITHUB_RUN_ATTEMPT="${RUN_ATTEMPT:-1}" \
+      "${repo}/bin/ci/performance-reference-commit" >"${scenario_dir}/output" 2>"${scenario_dir}/errors" || rc=$?
+    diff <(printf 'rc=%s commit=%s readings=%s\n' "$2" "$3" "$4") <(
+      printf 'rc=%s commit=%s readings=%s\n' \
+        "${rc}" "$(cat "${scenario_dir}/output")" "$(wc -l <"${scenario_dir}/readings" | tr -d ' ')"
+    )
+    if [ "$#" -gt 4 ]; then
+      # Not printed: GitHub makes an annotation of every ::error:: and ::warning:: line in the log of a job.
+      grep -Fxq -- "$5" "${scenario_dir}/errors"
+    fi
+  }
+
+  # In no order. A fork can call its branch master, and a run of another event may still be going.
+  write_page 1 1 5..1:push:master:success 9:pull_request:feature:in_progress 13:push:master:in_progress 7:push:master:cancelled \
+    11:pull_request:master:success 6:push:master:success 8:push:master:failure 10:workflow_dispatch:master:success \
+    12:push:release:success
+  expect_reference 13 0 commit-6 1
+  # A run that is started again later is still compared with the push before it.
+  expect_reference 6 0 commit-5 1
+
+  write_page 1 1 4:push:master:in_progress 3:push:master:timed_out 2:push:master:failure 1:pull_request:feature:success
+  expect_reference 4 0 '' 1
+  write_page 1 1 3:push:master:in_progress 2:push:master:failure 1:push:master:success
+  expect_reference 3 0 commit-1 1
+
+  local incomplete reason newest failure
+  local later='Start this job again later. If the reason stays the same, see "History comparison" in docs/performance-resource-baseline.md.'
+  while IFS='|' read -r incomplete reason newest; do
+    # shellcheck disable=SC2086 # one word for each run
+    write_page 1 1 ${incomplete}
+    write_page 2 1 9:push:master:in_progress 8..1:push:master:success
+    expect_reference 9 0 commit-8 2 "Reading 1/2 of the list of Performance runs: ${reason}."
+    cp "${scenario_dir}/list-1-1.json" "${scenario_dir}/list-2-1.json"
+    expect_reference 9 1 '' 2 "Reading 2/2 of the list of Performance runs: ${reason}."
+    case "${reason}" in
+      # A list that is older than this run cannot name the commit to measure against by hand.
+      'this run '*) failure="does not know this run yet: ${reason}. Start this job again later." ;;
+      *) failure="does not tell which push to master came before this run: ${reason}. ${newest} ${later}" ;;
+    esac
+    grep -Fxq -- "::error::The list of Performance runs ${failure}" "${scenario_dir}/errors"
+  done <<'EOF'
+8..1:push:master:success|this run is not in the list
+9:push:master:in_progress 7..1:push:master:success|run 8 is not in the list|The newest success in it is commit-7.
+9:push:master:in_progress 8:push:master:in_progress 7..1:push:master:success|run 8, a push to master, has no conclusion (in_progress)|The newest success in it is commit-7.
+9:push:master:in_progress 8:push:master:queued 7..1:push:master:success|run 8, a push to master, has no conclusion (queued)|The newest success in it is commit-7.
+9:push:master:in_progress 8:push:master:completed 7..1:push:master:success|run 8, a push to master, has no conclusion (completed)|The newest success in it is commit-7.
+9:push:master:in_progress 8:push:master:failure|run 7 is not in the list|It shows no success.
+|this run is not in the list
+EOF
+
+  # The list from before run 9 was started again. Run 8 was started again too, and succeeded.
+  write_page 1 1 9:push:master:failure 8:push:master:failure 7..1:push:master:success
+  write_page 2 1 9:push:master:in_progress:2 8:push:master:success:2 7..1:push:master:success
+  RUN_ATTEMPT=2 expect_reference 9 0 commit-8 2 'Reading 1/2 of the list of Performance runs: this run is listed as attempt 1 of id 1009.'
+  # The list of another workflow.
+  write_page 2 1 9:push:master:in_progress 8..1:push:master:success
+  RUN_ID=5 expect_reference 9 1 '' 2 \
+    '::error::The list of Performance runs does not know this run yet: this run is listed as attempt 1 of id 1009. Start this job again later.'
+
+  # A run that was started between the two requests moves the last run of page 1 to page 2.
+  write_page 1 1 300:push:master:in_progress 299..201:pull_request:feature:success
+  write_page 1 2 201:pull_request:feature:success 200..199:push:master:success 198..102:pull_request:feature:success
+  expect_reference 300 0 commit-200 1
+  expect_reference 200 0 commit-199 1
+  write_page 1 2 200..101:pull_request:feature:success
+  write_page 1 3 100..1:push:master:success
+  expect_reference 300 0 commit-100 1
+  # Page 2 cannot fill a hole that page 1 has gone past, so nothing asks for it.
+  write_page 1 1 300:push:master:in_progress 299:pull_request:feature:success 297..200:push:master:success
+  rm "${scenario_dir}/list-1-2.json"
+  cp "${scenario_dir}/list-1-1.json" "${scenario_dir}/list-2-1.json"
+  expect_reference 300 1 '' 2 'Reading 2/2 of the list of Performance runs: run 298 is not in the list.'
+
+  # The list stays in doubt, and the restored build decides. 7 is the newest success that the list shows.
+  write_page 1 1 9:push:master:in_progress 8:push:master:queued 7..1:push:master:success
+  cp "${scenario_dir}/list-1-1.json" "${scenario_dir}/list-2-1.json"
+  local build doubt='run 8, a push to master, has no conclusion (queued)'
+  for build in commit-7 commit-8; do
+    "${SCRIPT_DIR}/performance-build-marker" write "${repo}" "${build}"
+    expect_reference 9 0 "${build}" 2 \
+      "::warning::The list of Performance runs is in doubt: ${doubt}. The newest success in it is commit-7. This run is compared with ${build}, the commit of the restored build."
+  done
+  for build in commit-6 commit-9 elsewhere 0123456789012345678901234567890123456789; do
+    "${SCRIPT_DIR}/performance-build-marker" write "${repo}" "${build}"
+    expect_reference 9 1 '' 2 \
+      "::error::The list of Performance runs does not tell which push to master came before this run: ${doubt}. The newest success in it is commit-7. ${later}"
+  done
+  # The list is older than this run. The warning does not name its newest success either.
+  write_page 1 1 7..1:push:master:success
+  cp "${scenario_dir}/list-1-1.json" "${scenario_dir}/list-2-1.json"
+  "${SCRIPT_DIR}/performance-build-marker" write "${repo}" commit-8
+  expect_reference 9 0 commit-8 2 \
+    '::warning::The list of Performance runs is in doubt: this run is not in the list. This run is compared with commit-8, the commit of the restored build.'
+  # A list that shows no success cannot say that the build is too old.
+  write_page 1 1
+  write_page 2 1
+  "${SCRIPT_DIR}/performance-build-marker" write "${repo}" commit-6
+  expect_reference 9 0 commit-6 2
+  # The build has no say while the list is complete.
+  "${SCRIPT_DIR}/performance-build-marker" write "${repo}" commit-8
+  write_page 1 1 9:push:master:in_progress 8:push:master:failure 7..1:push:master:success
+  expect_reference 9 0 commit-7 1
+
+  # The first answer is an error, whose body must not get into the list.
+  : >"${scenario_dir}/fail-once"
+  GH_ATTEMPTS=2 expect_reference 9 0 commit-7 1
+  expect_contains "${scenario_dir}/errors" 'Server Error' >/dev/null
+  rm "${scenario_dir}"/list-*.json
+  expect_reference 9 1 '' 1 \
+    '::error::The list of Performance runs could not be read: gh exited with 1. The lines before this one in the log tell why.'
+
+  # Without the two settings, the list is read five times, 30 seconds apart.
+  for number in 1 2 3 4 5; do
+    write_page "${number}" 1 8..1:push:master:success
+  done
+  : >"${scenario_dir}/readings"
+  env -u PERFORMANCE_REFERENCE_READINGS -u PERFORMANCE_REFERENCE_DELAY PATH="${scenario_dir}/stubs:${PATH}" \
+    GITHUB_REPOSITORY=test/repo GITHUB_SHA=commit-9 GITHUB_RUN_NUMBER=9 GITHUB_RUN_ID=1009 GITHUB_RUN_ATTEMPT=1 \
+    python3 - "${repo}/bin/ci/performance-reference-commit" >"${scenario_dir}/output" 2>"${scenario_dir}/errors" <<'PY'
+import runpy
+import sys
+import time
+
+time.sleep = lambda seconds: print("sleep", seconds)
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+PY
+  diff <(printf 'sleep 30\n%.0s' 1 2 3 4; echo commit-8) "${scenario_dir}/output"
+  test "$(wc -l <"${scenario_dir}/readings" | tr -d ' ')" -eq 5
+
+  # The job must stop when no commit was chosen, and must not take the measurements in the restored build for its own.
+  local workflow="${REPO_ROOT}/.github/workflows/performance.yml"
+  grep -Fqx '          previous_sha="$(bin/ci/performance-reference-commit)"' "${workflow}"
+  grep -Fqx '        run: rm -f .build/resource-performance*.log .build/resource-performance*.jsonl' "${workflow}"
 }
 
 test_run_resource_performance_default_cache_mount() {
@@ -2982,6 +3190,7 @@ run_scenario test_network_performance_study_rtt_shaping
 run_scenario test_swift_image
 run_scenario test_resource_performance_image
 run_scenario test_performance_build_marker
+run_scenario test_performance_reference_commit
 run_scenario test_run_resource_performance_log_path
 run_scenario test_run_resource_performance_default_cache_mount
 run_scenario test_run_resource_performance_override_cache_mount
@@ -3012,7 +3221,7 @@ run_scenario test_resource_performance_container_prewarm_branch
 run_scenario test_prewarm_has_no_array_expansions
 run_scenario test_cpu_model
 
-expected_scenario_count=37
+expected_scenario_count=38
 printf 'ran %s scenarios\n' "${scenario_count}"
 if [ "${scenario_count}" -ne "${expected_scenario_count}" ]; then
   printf 'expected %s scenarios, ran %s\n' \

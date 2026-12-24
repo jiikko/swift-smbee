@@ -74,8 +74,9 @@ if [ "${GH_STUB_MODE:-}" = retry ]; then
   count=$((count + 1))
   printf '%s\n' "${count}" >"${GH_STUB_COUNT}"
   if [ "${count}" -lt 3 ]; then
+    echo '{"message":"Server Error"}'
     echo "temporary GitHub failure" >&2
-    exit 1
+    exit "$((count + 10))"
   fi
   echo "retry recovered"
   exit 0
@@ -161,6 +162,14 @@ retry_output="$(
 test "${retry_output}" = "retry recovered"
 test "$(<"${temporary}/retry-count")" -eq 3
 grep -Fq 'GitHub CLI attempt 1/3 failed' "${temporary}/retry.err"
+rm "${temporary}/retry-count"
+retry_status=0
+retry_output="$(
+  PATH="${temporary}:${PATH}" GH_STUB_MODE=retry GH_STUB_COUNT="${temporary}/retry-count" GH_RETRY_ATTEMPTS=2 \
+    GH_RETRY_INITIAL_DELAY=0 "${SCRIPT_DIR}/gh-retry" gh run list 2>"${temporary}/retry.err"
+)" || retry_status=$?
+[ "${retry_status}:${retry_output}" = 12: ] || fail "two failures gave rc=${retry_status} and printed ${retry_output}"
+test "$(grep -Fc '{"message":"Server Error"}' "${temporary}/retry.err")" -eq 2
 
 # A commit that changes code: all four workflows on the commit itself.
 reset_runs
@@ -293,6 +302,7 @@ elif arguments[:2] == ["run", "view"] and "--log" in arguments:
     for pair in range(1, 21):
         print(f"Z Measuring pair {pair}/20:", "current then reference" if pair % 2 else "reference then current")
     print("Z PERF_ENV cpu_model test\nZ PERF_ENV cpu_model test")
+    print("Z ##[warning]The list of Performance runs is in doubt: run 6 is not in the list.")
 elif arguments[:2] == ["run", "view"]:
     print(json.dumps({"databaseId": 8, "steps": [{"name": name, "conclusion": "success"} for name in (
         "Alternating paired Release resource metrics", "Build resource metrics artifact",
@@ -321,6 +331,8 @@ verify_performance
 grep -Fqx -- '- read_stream.throughput_mib_s regressed 20.0%' "${temporary}/performance.out" \
   && grep -Fqx 'Reproduced comparison did not pass' "${temporary}/performance.err" \
   || fail "a comparison that fails is not printed: $(cat "${temporary}/performance.err")"
+grep -Fqx 'The list of Performance runs is in doubt: run 6 is not in the list.' "${temporary}/performance.out" \
+  || fail "the doubt about the reference commit is not printed: $(cat "${temporary}/performance.out")"
 # Nor may one pass that judged nothing: a skip, or a comparison that did not start.
 for comparison in 'echo "Regression gate skipped."' 'exit 127'; do
   printf '#!/usr/bin/env bash\n%s\n' "${comparison}" >"${performance_repo}/bin/ci/compare-resource-performance"

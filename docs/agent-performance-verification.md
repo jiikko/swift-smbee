@@ -30,6 +30,21 @@ commitなら、親をたどって最初に`issues/`以外を変えたcommitま�
 
 表の読み方（`Same code` の列と p 値）は [testing.md](testing.md)「Push 後の performance regression 確認」にある。
 
+`The list of Performance runs is in doubt: …`と出たrunは、比べる相手をcacheのbuildから選んでいる。差を読む前に、その相手を確かめる。
+
+```sh
+gh run list --workflow performance.yml --limit 100 --json number,databaseId,event,headBranch,conclusion,headSha
+gh run view <databaseId> --log | grep 'Preparing requested reference [0-9a-f]'
+```
+
+- 正しい相手は、このrunより前で最後に成功した、masterのpushのcommit
+- 一覧が古いと、そのpushが載っていない。このrunからそのpushまでの番号が全部あり、間のmasterのpushに結果が付いていることを見る。足りなければ、時間をおいて読み直す。
+  消したrunの番号は欠けたままになる。`--status`などで絞ると、欠けが見えない
+- 相手がそのpushより新しいcommitなら、dispatchが測ったもの。そのdispatchが比べたcommitは、2つ目のコマンドで出る。上の正しい相手か、それより古いcommitならよい。
+  dispatchが自分と同じcommitと比べたときと、何も出ないときは、間のpushの差分が一度も比べられていない
+- 相手が違えば、正しいcommitを`reference_sha`に渡したdispatchで測り直す。測るのはmasterの先端なので、このrunの後のpushの差分も混ざる
+  （[performance-resource-baseline.md](performance-resource-baseline.md)「History comparison」）
+
 終了コードが0になるまで、agentはpush後の作業を完了扱いにしてはいけない。失敗時はrun URLと
 失敗stepを調査・修正して再pushし、replacement runに対して再実行する。比較不能・gate skipは成功として扱わない。
 

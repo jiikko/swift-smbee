@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Print the commit that the Performance run of a push to master is compared with.
+
+The commit is the one of the last push to master before this run whose Performance run succeeded. "Before" goes by the
+run number, which GitHub counts up for every run of the workflow.
+
+The list of runs that GitHub returns can be old. On 2026-12-24 the list filtered by branch, event and status started at a
+run of six days earlier, and the comparison with that commit passed as if it were the previous push (issue 0343). So this
+reads the list without a filter, where a missing run shows as a hole in the numbers, and believes it only when it holds
+this very run, every run from there down to the chosen one, and a result of every push to master in between.
+
+If the list stays in doubt, the restored .build decides (bin/ci/performance-build-marker). Only a job that succeeded saves
+it, so its commit is chosen, with a warning, when it is older than this one and not older than the newest success that the
+list does show. Without such a build this fails. docs/performance-resource-baseline.md, "History comparison", says what to
+do then: a run that was deleted or never ends leaves the list in doubt for every push until one succeeds.
+
+Environment:
+  GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_RUN_ID, GITHUB_RUN_NUMBER, GITHUB_RUN_ATTEMPT
+                                  this run, as GitHub Actions sets them. Any past run of a push can be given.
+  PERFORMANCE_REFERENCE_READINGS  how often to read the list (default: 5)
+  PERFORMANCE_REFERENCE_DELAY     seconds between two readings (default: 30)
+
+rc 0: the commit is on stdout, or stdout is empty because no push to master succeeded since run 1. Any other rc: the commit
+is unknown, or gh failed.
+Tested by bin/ci/test-performance-scripts.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+PAGE_SIZE = 100
+SCRIPTS = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPTS.parents[1]
+
+
+def read_page(repository: str, page: int) -> list[dict[str, Any]]:
+    path = f"repos/{repository}/actions/workflows/performance.yml/runs?per_page={PAGE_SIZE}&page={page}"
+    response = subprocess.run([SCRIPTS / "gh-retry", "gh", "api", path], stdout=subprocess.PIPE, check=True)
+    return json.loads(response.stdout)["workflow_runs"]
+
+
+def newest_success(repository: str, current: int, attempt: tuple[int, int]) -> tuple[str | None, dict[int, str]]:
+    """The commit of the last push before run `current` that the list shows as a success, and why it may not be the last one.
+
+    The reasons are by run number, the newest run first. One for run `current` means that the list is older than this run.
+    `attempt` is the id and the attempt of run `current`. Without them, the list from before a run was started again would
+    look complete.
+    """
+    runs: dict[int, dict[str, Any]] = {}
+    doubts: dict[int, str] = {}
+    page = 0
+    more = True
+    commit = None
+    for number in range(current, 0, -1):
+        while more and (not runs or number < min(runs)):
+            page += 1
+            rows = read_page(repository, page)
+            runs.update((row["run_number"], row) for row in rows)
+            more = len(rows) == PAGE_SIZE
+        run = runs.get(number)
+        if run is None:
+            doubts[number] = f"{'this run' if number == current else f'run {number}'} is not in the list"
+        elif number == current:
+            if (run["id"], run["run_attempt"]) != attempt:
+                doubts[number] = f"this run is listed as attempt {run['run_attempt']} of id {run['id']}"
+        elif (run["event"], run["head_branch"]) == ("push", "master"):
+            if run["conclusion"] == "success":
+                commit = run["head_sha"]
+                break
+            if run["conclusion"] is None:
+                doubts[number] = f"run {number}, a push to master, has no conclusion ({run['status']})"
+    return commit, doubts
+
+
+def is_ancestor(older: str, newer: str) -> bool:
+    command = ["git", "-C", REPO_ROOT, "merge-base", "--is-ancestor", older, newer]
+    return subprocess.run(command, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def restored_build(current: str, listed: str | None) -> str | None:
+    command = [SCRIPTS / "performance-build-marker", "commit", REPO_ROOT]
+    commit = subprocess.run(command, stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
+    if commit in ("", current) or not is_ancestor(commit, current):
+        return None
+    if listed is not None and not is_ancestor(listed, commit):
+        return None
+    return commit
+
+
+def main() -> None:
+    argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
+    current = int(os.environ["GITHUB_RUN_NUMBER"])
+    attempt = (int(os.environ["GITHUB_RUN_ID"]), int(os.environ["GITHUB_RUN_ATTEMPT"]))
+    readings = int(os.environ.get("PERFORMANCE_REFERENCE_READINGS", "5"))
+    delay = int(os.environ.get("PERFORMANCE_REFERENCE_DELAY", "30"))
+
+    for reading in range(1, readings + 1):
+        if reading > 1:
+            time.sleep(delay)
+        try:
+            commit, doubts = newest_success(os.environ["GITHUB_REPOSITORY"], current, attempt)
+        except subprocess.CalledProcessError as error:
+            sys.exit(
+                f"::error::The list of Performance runs could not be read: gh exited with {error.returncode}. "
+                "The lines before this one in the log tell why."
+            )
+        if not doubts:
+            if commit is not None:
+                print(commit)
+            return
+        doubt = next(iter(doubts.values()))
+        print(f"Reading {reading}/{readings} of the list of Performance runs: {doubt}.", file=sys.stderr)
+
+    advice = "Start this job again later."
+    if current in doubts:
+        # The list is older than this run. Someone would measure against the success that it names, which can be days old.
+        problem, newest = "does not know this run yet", ""
+    else:
+        problem = "does not tell which push to master came before this run"
+        newest = f" The newest success in it is {commit}." if commit else " It shows no success."
+        advice += ' If the reason stays the same, see "History comparison" in docs/performance-resource-baseline.md.'
+    build = restored_build(os.environ["GITHUB_SHA"], commit)
+    if build is None:
+        sys.exit(f"::error::The list of Performance runs {problem}: {doubt}.{newest} {advice}")
+    print(
+        f"::warning::The list of Performance runs is in doubt: {doubt}.{newest} "
+        f"This run is compared with {build}, the commit of the restored build.",
+        file=sys.stderr,
+    )
+    print(build)
+
+
+if __name__ == "__main__":
+    main()

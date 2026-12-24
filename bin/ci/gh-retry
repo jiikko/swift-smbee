@@ -6,7 +6,9 @@ usage() {
   cat >&2 <<'USAGE'
 Usage: bin/ci/gh-retry gh <arguments...>
 
-Retries a GitHub CLI command after transient failures.
+Retries a GitHub CLI command after transient failures. Prints the output of the
+attempt that succeeded. The output of a failed one goes to stderr: "gh api"
+writes the body of an HTTP error to stdout.
 
 Environment:
   GH_RETRY_ATTEMPTS       Total attempts (default: 5)
@@ -38,13 +40,18 @@ validate_integer GH_RETRY_ATTEMPTS "${attempts}" 1
 validate_integer GH_RETRY_INITIAL_DELAY "${delay}" 0
 validate_integer GH_RETRY_MAX_DELAY "${max_delay}" 0
 
+output="$(mktemp)" || exit 1
+trap 'rm -f "${output}"' EXIT
+
 attempt=1
 while true; do
-  if "$@"; then
-    exit 0
+  if "$@" >"${output}"; then
+    cat "${output}"
+    exit "$?"
   else
     status=$?
   fi
+  cat "${output}" >&2
   if [ "${attempt}" -ge "${attempts}" ]; then
     echo "GitHub CLI failed after ${attempt} attempts: $*" >&2
     exit "${status}"

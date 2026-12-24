@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Writes and reads the marker that says which build the cached .build of the resource-performance job holds
-# (.build/performance-build-sha: "<commit> <hash of the build scripts>"). .github/workflows/performance.yml calls it.
+# (.build/performance-build-sha: "<commit> <hash of the build scripts>"). .github/workflows/performance.yml and
+# bin/ci/performance-reference-commit call it.
 #   bin/ci/performance-build-marker write <repo root> <commit>
 #       after a successful measurement: record that <repo root>/.build is the build of <commit>
 #   bin/ci/performance-build-marker seed <repo root> <reference worktree> <reference commit>
 #       before the current build: copy <repo root>/.build into the reference worktree when it is the build of the
 #       reference commit, and append PERFORMANCE_REFERENCE_PREBUILT=true to $GITHUB_ENV when it was also built by
 #       the same build scripts, so pair 1 may run the reference with --skip-build. Prints one PERF_REFERENCE_BUILD_SEED line.
+#   bin/ci/performance-build-marker commit <repo root>
+#       print the commit whose build <repo root>/.build is, or nothing when no marker says so
 #   bin/ci/performance-build-marker inputs
 #       print the hash of the build scripts
 # rc: 0 = done (also when nothing was copied), 1 = a copy or a write failed, 2 = usage error.
@@ -16,7 +19,7 @@ unset CDPATH
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 usage() {
-  sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2
 }
 
 # The scripts that decide how the measured binary is built: the swift test arguments, the container's environment
@@ -31,10 +34,26 @@ build_inputs() {
   printf '%s\n' "${per_file}" | cksum | cut -d' ' -f1
 }
 
+# Sets cached_sha and cached_inputs, which stay empty without a marker.
+read_marker() {
+  cached_sha=""
+  cached_inputs=""
+  if [ -r "$1/.build/performance-build-sha" ]; then
+    read -r cached_sha cached_inputs < "$1/.build/performance-build-sha" || true
+  fi
+}
+
 case "${1:-}" in
   -h|--help)
     usage
     exit 0
+    ;;
+  commit)
+    [ "$#" -eq 2 ] || { usage; exit 2; }
+    read_marker "$2"
+    if [ -n "${cached_sha}" ]; then
+      printf '%s\n' "${cached_sha}"
+    fi
     ;;
   inputs)
     [ "$#" -eq 1 ] || { usage; exit 2; }
@@ -51,11 +70,7 @@ case "${1:-}" in
     repo_root="$2"
     reference_dir="$3"
     reference_sha="$4"
-    cached_sha=""
-    cached_inputs=""
-    if [ -r "${repo_root}/.build/performance-build-sha" ]; then
-      read -r cached_sha cached_inputs < "${repo_root}/.build/performance-build-sha" || true
-    fi
+    read_marker "${repo_root}"
     if [ -z "${cached_sha}" ] || [ "${cached_sha}" != "${reference_sha}" ]; then
       echo "PERF_REFERENCE_BUILD_SEED seeded=false prebuilt=false cached=${cached_sha:-none} reference=${reference_sha}"
       exit 0

@@ -148,6 +148,26 @@ gate を飛ばす (`No comparable baseline`)。以後の run はこの workload 
 
 master の `push`（と `reference_sha` を渡した dispatch）では、直前の成功した master（または `reference_sha`）を同じ job の
 worktree に checkout し、current と交互に `baseline_runs` ペア測る。他の run の artifact は読まない。
+直前の成功した master は `bin/ci/performance-reference-commit` が run の番号で選ぶ。GitHub の返す run の一覧は古いことがあり、
+古い一覧から選ぶと、何日も前の commit と比べてしまう (issue 0343)。そのため、間の run が一覧に全部あり、どの master の push にも結果が付いていることを確かめる。
+確かめられないときは、cache から戻した build の commit と比べ、warning を出す。その build も使えないときは、理由を出して job を落とす。
+落ちたら、時間をおいて job を再実行する。`does not know this run yet` と出たときは、一覧が追い付くまで待つ。
+古い一覧から選んだ commit を、下の dispatch に渡さない。
+
+消した run や終わらない run が原因だと、待っても同じ理由で落ちる。error に `The newest success in it is …` と出ていれば、
+その commit を渡して master で dispatch する。`It shows no success.` なら渡す commit が無いので、一覧が戻るまで待つ。
+まだ一度も成功していない repo では、待っても変わらない。`reference_sha` を渡さずに dispatch する。
+
+```sh
+gh workflow run performance.yml --ref master -f reference_sha=<full sha>
+```
+
+- master の先端を渡さない。落ちた push の差分を測らずに通してしまう
+- master の push の run が走っていないときに打つ。push と dispatch は、後から始まった方が前の方を取り消す
+- 成功すると build が cache に残り、次の push は、dispatch が測った commit と比べられる。そのときも warning は出る
+- 落ちた run は、一覧が直らない限り再実行しても落ちるので、`bin/ci/verify-agent-push` は次の push で通す。
+  次に push するものが無ければ、完了とは書かず、成功した dispatch の URL をユーザーに伝える
+
 `bin/ci/compare-resource-performance --fail-on-regression` が、swift image・runner の OS / arch・CPU model / count と、
 operation ごとの `size_mib`/`runs`/`iterations` が一致したときだけ比べ、退行なら job を失敗させる。一致しないと
 `No comparable baseline` と表示して gate を skip する。閾値・判定・表の読み方の正本は docs/testing.md「Push 後の performance regression 確認」。

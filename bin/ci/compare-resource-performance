@@ -20,6 +20,8 @@ from pathlib import Path
 
 
 OPERATIONS = ("read_stream", "write_stream")
+# What the two sides are compared by. RESOURCE_METRICS of bin/ci/parse-resource-performance stays a list of its own: it is
+# what a log has to contain, with sample_elapsed_ms, which nothing here compares.
 METRICS = ("throughput_mib_s", "user_cpu_ms", "system_cpu_ms", "max_rss_kb")
 SAME_CODE_RECORD = Path(os.environ["SAME_CODE_PERFORMANCE"])
 METADATA_KEYS = ("swift_image", "runner_os", "runner_arch", "cpu_model", "cpu_count")

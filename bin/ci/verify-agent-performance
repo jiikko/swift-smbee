@@ -131,6 +131,9 @@ if observed != expected:
 models = re.findall(r"Z PERF_ENV cpu_model (.+)", text)
 if len(models) != 2 or len(set(models)) != 1:
     raise SystemExit(f"current/reference CPU metadata mismatch: {models}")
+# bin/ci/performance-reference-commit could not tell from the list of runs which push came before this one.
+for warning in re.findall(r"Z ##\[warning\](The list of Performance runs .+)", text):
+    print(warning)
 PY
 
 artifact_name="resource-performance-${commit_sha}"

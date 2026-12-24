@@ -156,8 +156,18 @@ struct SMBTreeCleanupIntent: Sendable {
 private typealias SMBWireSendClosure = @Sendable ([UInt8], UInt64, UInt16?) async throws -> Void
 
 private enum SMBPostAuthSendKind {
+    /// NEGOTIATE and SESSION_SETUP, whose bytes are in the preauth integrity hash already (`SMBSessionHandshake`).
+    case unsigned
     case signed
     case validateNegotiate(encrypt: Bool)
+
+    /// Whether the session still writes the credit request and the MessageId into the packet.
+    var completesHeader: Bool {
+        switch self {
+        case .unsigned: false
+        case .signed, .validateNegotiate: true
+        }
+    }
 }
 
 private struct SMBQueuedPostAuthRequest {
@@ -243,7 +253,9 @@ actor SMBSession {
 
     private static let defaultCleanupTimeout: Duration = .seconds(5)
     private static let defaultWireDrainGrace: Duration = .seconds(60)
-    private static let postAuthMessageIdPlaceholder = UInt64.max
+    /// What a request is encoded with until the sender loop commits it and writes the real id. An id taken any earlier would leave
+    /// a hole in the sequence when the request is refused before it is sent.
+    private static let uncommittedMessageId = UInt64.max
     private static let maxCleanupAttempts = 64
     private static let maxCancellationTombstones = 64
     private static let initialWireGeneration: UInt64 = 1
@@ -284,7 +296,6 @@ actor SMBSession {
     private var wireDrainTerminalizationCountForTestingStorage = 0
     private var senderLoopTask: Task<Void, Never>?
     private var senderLoopTaskID: UUID?
-    private var postAuthActive = false
     private var nextRequestSequence: UInt64 = 0
     private var retirementLedger = SMBResourceRetirementLedger()
     var serverSideCopyRefusalReported = false
@@ -486,17 +497,19 @@ actor SMBSession {
             transport.close()
             throw SMBTransportError.connectionClosed
         }
-        let negotiate = try handshake.negotiate(messageId: nextMessageId())
+        // These three requests carry the id that the sender loop will commit them with: the preauth integrity hash takes the packet
+        // before it is sent. Nothing else is sent before the authentication is over, so the next id cannot move in between.
+        let negotiate = try handshake.negotiate(messageId: messageId)
         debugDump("NEGOTIATE request", negotiate.packet)
         let negotiateResponse = try await unsignedWireTransaction(
             packet: negotiate.packet, responseLabel: "NEGOTIATE response")
-        let challenge = try negotiate.receive(negotiateResponse, nextMessageId: nextMessageId(), security: &security)
+        let challenge = try negotiate.receive(negotiateResponse, nextMessageId: messageId, security: &security)
         await logNegotiatePerf(challenge.answer)
 
         diagnostics.debugLogger.line("SESSION_SETUP#1 request length=\(challenge.packet.count)")
         let challengeResponse = try await unsignedWireTransaction(
             packet: challenge.packet, responseLabel: "SESSION_SETUP#1 response")
-        let authenticate = try challenge.receive(challengeResponse, nextMessageId: nextMessageId())
+        let authenticate = try challenge.receive(challengeResponse, nextMessageId: messageId)
 
         diagnostics.debugLogger.line("SESSION_SETUP#2 request length=\(authenticate.packet.count)")
         let authenticateResponse = try await unsignedWireTransaction(
@@ -508,7 +521,6 @@ actor SMBSession {
         // lifetime, also when `establish` refuses the result, instead of retaining it for the session's life.
         authenticationCredential = nil
         negotiated = try authenticated.establish(security: &security)
-        postAuthActive = true
     }
 
     func retainsAuthenticationCredentialForTesting() -> Bool {
@@ -517,7 +529,7 @@ actor SMBSession {
 
     /// nil until SESSION_SETUP has completed, and again once the transport has closed.
     func negotiatedSecurity() -> SMBNegotiatedSecurity? {
-        guard postAuthActive, !readerLifecycle.isTerminal else { return nil }
+        guard !readerLifecycle.isTerminal else { return nil }
         return negotiated?.security(with: security)
     }
 
@@ -638,7 +650,7 @@ actor SMBSession {
                 throw SMBCodecError.invalidValue("VALIDATE_NEGOTIATE_INFO requires a signing key")
             }
             let request = try SMB2ValidateNegotiateInfo.encodeRequest(
-                messageId: nextMessageId(),
+                messageId: Self.uncommittedMessageId,
                 sessionId: sessionId,
                 treeId: treeId,
                 snapshot: negotiated.offer
@@ -689,7 +701,7 @@ actor SMBSession {
         acceptance: SMBWatchSubscriptionAcceptance?
     ) async throws -> SMBChangeNotifyEvent {
         let packet = try SMB2ChangeNotify.encodeRequest(
-            messageId: nextMessageId(),
+            messageId: Self.uncommittedMessageId,
             sessionId: sessionId,
             treeId: treeId,
             fileId: fileId,
@@ -749,7 +761,7 @@ actor SMBSession {
         let requestLength = UInt32(min(UInt64(maximumLength), reservation.payloadLimit))
         do {
             let packet = try SMB2Read.encodeRequest(
-                messageId: nextMessageId(charge: reservation.charge),
+                messageId: Self.uncommittedMessageId,
                 sessionId: sessionId,
                 treeId: treeId,
                 fileId: fileId,
@@ -891,7 +903,7 @@ actor SMBSession {
             }
             do {
                 let packet = try SMB2Write.encodeRequest(
-                    messageId: nextMessageId(charge: reservation.charge),
+                    messageId: Self.uncommittedMessageId,
                     sessionId: sessionId,
                     treeId: treeId,
                     fileId: fileId,
@@ -1208,7 +1220,7 @@ actor SMBSession {
         let wireWasLive = isWireLive
         do {
             let packet = try SMB2TreeDisconnect.encodeRequest(
-                messageId: nextMessageId(),
+                messageId: Self.uncommittedMessageId,
                 sessionId: sessionId,
                 treeId: identity.treeId
             )
@@ -1274,7 +1286,7 @@ actor SMBSession {
         identity: SMBRequestIdentity,
         generation: UInt64
     ) {
-        if messageId == Self.postAuthMessageIdPlaceholder {
+        if messageId == Self.uncommittedMessageId {
             Task(executorPreference: sessionExecutor) { [weak self] in
                 self?.sessionExecutor.recordExecutionContextForTesting(.cancellationTask)
                 await self?.scheduleCancel(identity: identity, generation: generation)
@@ -1678,8 +1690,7 @@ actor SMBSession {
     }
 
     func installPerformanceSigningStateForTesting(key: [UInt8]) throws {
-        guard postAuthActive,
-              negotiated?.answer.dialect == SMBNegotiateConstants.dialect302,
+        guard negotiated?.answer.dialect == SMBNegotiateConstants.dialect302,
               key.count == 16 else {
             throw SMBCodecError.invalidValue("performance signing override requires an authenticated SMB 3.0.2 session and a 16-byte key")
         }
@@ -2109,14 +2120,13 @@ actor SMBSession {
     func installSenderLoopStateForTesting(sessionId: UInt64 = 1, firstMessageId: UInt64 = 0) {
         self.sessionId = sessionId
         messageId = firstMessageId
-        postAuthActive = true
     }
 
     func echoThroughSenderLoopForTesting(treeId: UInt32 = 0, creditCharge: UInt16 = 1) async throws {
         var packet = try SMB2Header(
             creditCharge: creditCharge,
             command: SMB2Commands.echo,
-            messageId: nextMessageId(),
+            messageId: Self.uncommittedMessageId,
             treeId: treeId,
             sessionId: sessionId
         ).encode()
@@ -2362,6 +2372,7 @@ actor SMBSession {
             // NEGOTIATE and SESSION_SETUP: no key yet. `SMBSessionHandshake` checks the final SESSION_SETUP response
             // (`verifyFinalSessionSetupResponse`).
             responseProtectionPolicy: .sessionDefault,
+            sendKind: .unsigned,
             send: { [weak self] packet, messageId, preparedCreditCharge in
                 guard let self else { throw CancellationError() }
                 try await self.sendUnsigned(
@@ -2391,7 +2402,7 @@ actor SMBSession {
         cleanupFileId: [UInt8]? = nil,
         encode: (_ messageId: UInt64, _ sessionId: UInt64) throws -> [UInt8]
     ) async throws -> [UInt8] {
-        let packet = try encode(nextMessageId(), sessionId)
+        let packet = try encode(Self.uncommittedMessageId, sessionId)
         debugDump("\(name) request", packet)
         return try await signedWireTransaction(
             packet: packet,
@@ -2448,7 +2459,7 @@ actor SMBSession {
                     cleanupDeadlines: cleanupDeadlines,
                     requestIdentity: requestIdentity,
                     creditReservation: creditReservation,
-                    postAuthSendKind: .signed,
+                    sendKind: .signed,
                     send: { [weak self] packet, messageId, preparedCreditCharge in
                         guard let self else { throw CancellationError() }
                         try await self.sendSigned(
@@ -2497,7 +2508,7 @@ actor SMBSession {
                 requestTimeoutPolicy: .eligible,
                 responseProtectionPolicy: encrypt ? .encryptedRequest : .signatureOrAEADRequired,
                 requestIdentity: requestIdentity,
-                postAuthSendKind: .validateNegotiate(encrypt: encrypt),
+                sendKind: .validateNegotiate(encrypt: encrypt),
                 send: { [weak self] packet, messageId, preparedCreditCharge in
                     guard let self else { throw CancellationError() }
                     try await self.sendValidateNegotiateSigned(
@@ -2560,7 +2571,7 @@ actor SMBSession {
                 requestTimeoutPolicy: .excluded(.longPoll),
                 responseProtectionPolicy: security.responseProtectionPolicy,
                 requestIdentity: requestIdentity,
-                postAuthSendKind: .signed,
+                sendKind: .signed,
                 send: { [weak self] packet, messageId, preparedCreditCharge in
                     guard let self else { throw CancellationError() }
                     try await self.sendSigned(
@@ -2627,7 +2638,7 @@ actor SMBSession {
         cleanupDeadlines: SMBCleanupDeadlines? = nil,
         requestIdentity suppliedIdentity: SMBRequestIdentity? = nil,
         creditReservation: SMBPreReservedCredit? = nil,
-        postAuthSendKind: SMBPostAuthSendKind? = nil,
+        sendKind: SMBPostAuthSendKind,
         send: @escaping SMBWireSendClosure
     ) async throws -> SMBReceivedFrame {
         let requestHeader: SMB2Header
@@ -2711,29 +2722,17 @@ actor SMBSession {
             responseProtectionPolicy: responseProtectionPolicy,
             operationDeadline: SMBOperationDeadline.operationContext?.deadline
         )
-        if postAuthActive, requestHeader.messageId == Self.postAuthMessageIdPlaceholder {
-            guard let postAuthSendKind else {
-                throw SMBCodecError.invalidValue("post-auth request is missing its sender kind")
-            }
-            guard let response = try await enqueuePostAuthRequest(
-                record,
-                packet: packet,
-                header: requestHeader,
-                generation: generation,
-                creditReservation: creditReservation,
-                sendKind: postAuthSendKind
-            ) else {
-                throw SMBCodecError.invalidValue("transaction request did not produce a response")
-            }
-            return response
+        guard let response = try await enqueuePostAuthRequest(
+            record,
+            packet: packet,
+            header: requestHeader,
+            generation: generation,
+            creditReservation: creditReservation,
+            sendKind: sendKind
+        ) else {
+            throw SMBCodecError.invalidValue("transaction request did not produce a response")
         }
-        if let cleanupKey {
-            try await beginCleanupAttempt(cleanupKey, owner: requestIdentity, command: requestHeader.command)
-        }
-        return try await withCheckedThrowingContinuation { continuation in
-            record.continuation = continuation
-            registerPendingResponse(packet: packet, messageId: requestHeader.messageId, record: record, send: send)
-        }
+        return response
     }
 
     private func finishSendTask(sendOperationID: UUID, transferTicket: SMBTransferTicket?) {
@@ -2812,7 +2811,7 @@ actor SMBSession {
             )
             if transferTicket == nil { record.credit = .reserved(maximumCharge: maximumCreditCharge) }
             var preparedPacket = packet
-            applyCreditRequest(to: &preparedPacket)
+            if sendKind.completesHeader { applyCreditRequest(to: &preparedPacket) }
             guard isGenerationActive(generation) else {
                 await refundCredit(charge: reservedCharge)
                 let failure = wireFailure ?? SMBTransportError.connectionClosed
@@ -3301,7 +3300,7 @@ actor SMBSession {
                 } else {
                     record.commit(messageId: selectedMessageId, charge: item.reservedCharge)
                 }
-                Self.patchMessageId(&packet, to: selectedMessageId)
+                if item.sendKind.completesHeader { Self.patchMessageId(&packet, to: selectedMessageId) }
                 item.packet = nil
                 record.usesSenderLoop = true
                 wireRequests.awaitResponse(to: record, messageId: selectedMessageId)
@@ -3317,6 +3316,14 @@ actor SMBSession {
                 }
 
                 switch item.sendKind {
+                case .unsigned:
+                    try await sendUnsigned(
+                        packet,
+                        messageId: selectedMessageId,
+                        generation: generation,
+                        preparedCreditCharge: item.reservedCharge,
+                        creditRequestAlreadyApplied: true
+                    )
                 case .signed:
                     try await sendSigned(
                         packet,
@@ -5981,14 +5988,6 @@ actor SMBSession {
 
     /// MS-SMB2 §3.2.4.1.6: the next MessageId must advance by the CreditCharge of the
     /// request being sent, so a multi-credit READ/WRITE consumes `charge` sequence numbers.
-    private func nextMessageId(charge: UInt16 = 1) -> UInt64 {
-        if postAuthActive {
-            return Self.postAuthMessageIdPlaceholder
-        }
-        defer { messageId += UInt64(max(1, charge)) }
-        return messageId
-    }
-
     private func commitNextMessageId(charge: UInt16) -> UInt64 {
         let selected = messageId
         messageId += UInt64(max(1, charge))
@@ -6957,9 +6956,6 @@ extension SMBSession {
             treeIdentity: reserved.treeIdentity,
             requestIdentity: reserved.requestIdentity
         )
-        let requestMessageID = nextMessageId(
-            charge: SMB2Credit.charge(forPayloadLength: UInt64(requestLength))
-        )
         let packet: [UInt8]
         let requestHeader: SMB2Header
         do {
@@ -6970,7 +6966,7 @@ extension SMBSession {
                 admittedTreeIdentity: transfer.treeIdentity
             )
             packet = try SMB2Write.encodeRequest(
-                messageId: requestMessageID,
+                messageId: Self.uncommittedMessageId,
                 sessionId: sessionId,
                 treeId: transfer.treeId,
                 fileId: transfer.fileId,
@@ -6995,7 +6991,7 @@ extension SMBSession {
 
         guard case .ticket(let ticket?) = transitionTransferRequest(
             handle.identifier,
-            .commit(requestIdentity, messageID: requestMessageID, requestedLength: UInt32(requestLength))
+            .commit(requestIdentity, messageID: Self.uncommittedMessageId, requestedLength: UInt32(requestLength))
         ), let record = wireRequests[requestIdentity] else {
             await refundUnclaimedCredit(creditReservation)
             let now = sessionTime.now()
@@ -7291,9 +7287,6 @@ extension SMBSession {
         }
 
         let requestLength = UInt32(min(UInt64(candidateLength), reservation.payloadLimit))
-        let requestMessageID = nextMessageId(
-            charge: SMB2Credit.charge(forPayloadLength: UInt64(requestLength))
-        )
         let packet: [UInt8]
         let requestHeader: SMB2Header
         do {
@@ -7304,7 +7297,7 @@ extension SMBSession {
                 admittedTreeIdentity: transfer.treeIdentity
             )
             packet = try SMB2Read.encodeRequest(
-                messageId: requestMessageID,
+                messageId: Self.uncommittedMessageId,
                 sessionId: sessionId,
                 treeId: transfer.treeId,
                 fileId: transfer.fileId,
@@ -7327,7 +7320,7 @@ extension SMBSession {
 
         guard case .ticket(let ticket?) = transitionTransferRequest(
             handle.identifier,
-            .commit(preparationIdentity, messageID: requestMessageID, requestedLength: requestLength)
+            .commit(preparationIdentity, messageID: Self.uncommittedMessageId, requestedLength: requestLength)
         ), let record = wireRequests[preparationIdentity] else {
             await refundUnclaimedCredit(reservation)
             let time = transfer.window.isStopped ? sessionTime.now() : nil
@@ -7754,29 +7747,6 @@ extension SMBSession {
         let generation = transfer.generation
         let isRead = transfer.direction == .read
         debugDump(isRead ? "READ request" : "WRITE request", packet)
-        guard postAuthActive else {
-            _ = transitionTransferRequest(
-                ticket.transferIdentifier,
-                .wireCommitted(ticket, messageId: header.messageId, charge: credit.charge)
-            )
-            registerPendingResponse(
-                packet: packet,
-                messageId: header.messageId,
-                record: record,
-                send: { [weak self] packet, messageId, preparedCreditCharge in
-                    guard let self else { throw CancellationError() }
-                    try await self.sendSigned(
-                        packet,
-                        messageId: messageId,
-                        generation: generation,
-                        creditReservation: preparedCreditCharge == nil ? credit : nil,
-                        preparedCreditCharge: preparedCreditCharge,
-                        creditRequestAlreadyApplied: preparedCreditCharge != nil
-                    )
-                }
-            )
-            return true
-        }
         do {
             _ = try await enqueuePostAuthRequest(
                 record,

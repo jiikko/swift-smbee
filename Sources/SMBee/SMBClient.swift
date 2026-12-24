@@ -6296,20 +6296,6 @@ extension SMBSession {
             window.clearPreparingExternalOwner(slotIndex: slotIndex)
             return .none
 
-        case .sourceEOF(let slotIndex, let time):
-            guard let key = window.preparingRequestKey(slotIndex: slotIndex),
-                  let record = wireRequests[key.requestIdentity],
-                  record.transferOwner?.handle.key == key else {
-                _ = window.revokePreparingForSourceEOF(slotIndex: slotIndex, at: time)
-                return .none
-            }
-            record.transferOwner?.supplierOwned = false
-            _ = window.revokePreparingForSourceEOF(slotIndex: slotIndex, at: time)
-            closeNoTicketTransferRequest(record, refunded: false)
-            reportTransferRequestOwnershipForTesting(record)
-            reclaimActivePostAuthRequestRecordIfEligible(key.requestIdentity)
-            return .none
-
         case .revokePreparing(let slotIndex, let time):
             let key = window.preparingRequestKey(slotIndex: slotIndex)
             guard window.revokePreparing(slotIndex: slotIndex, at: time) else { return .bool(false) }
@@ -6328,15 +6314,15 @@ extension SMBSession {
             }
             return .bool(true)
 
-        case .commit(let slotIndex, let identity, let messageID, let requestedLength, let time):
+        case .commit(let identity, let messageID, let requestedLength):
             guard let record = wireRequests[identity],
                   let owner = record.transferOwner,
                   let ticket = window.commit(
-                    slotIndex: slotIndex,
+                    slotIndex: owner.handle.key.slotIndex,
                     requestIdentity: identity,
                     messageID: messageID,
                     requestedLength: requestedLength,
-                    at: time,
+                    at: nil,
                     requestHandle: owner.handle
                   ) else {
                 return .ticket(nil)
@@ -6411,9 +6397,6 @@ extension SMBSession {
                     record.credit = .refunded
                     record.creditRefundPending = false
                 }
-            } else if record.wire != .sessionTerminal {
-                record.credit = .refunded
-                record.creditRefundPending = false
             }
             finishUnsentRetirementSlotIfReady(record, ticket: ticket, window: window, at: time)
             closeTransferRetirementReceiptIfReady(record)
@@ -6497,16 +6480,6 @@ extension SMBSession {
             reportTransferRequestOwnershipForTesting(record)
             return .none
 
-        case .finishUnsentRetirement(let ticket, let time):
-            guard let record = transferRecord(for: ticket),
-                  record.transferOwner?.canReleaseRetiringSlot == true,
-                  window.finishUnsentRetirement(ticket, at: time) else { return .bool(false) }
-            record.transferOwner?.slotReleased = true
-            closeTransferRetirementReceiptIfReady(record)
-            reclaimActivePostAuthRequestRecordIfEligible(ticket.requestIdentity)
-            signalTransferWindowOwnerChange(transferIdentifier)
-            return .bool(true)
-
         case .fullySent(let ticket, let responseDeadline, let time):
             guard window.markFullySent(ticket, responseDeadline: responseDeadline, at: time),
                   let record = transferRecord(for: ticket) else { return .bool(false) }
@@ -6586,27 +6559,14 @@ extension SMBSession {
             guard finished else { return .bool(false) }
             record.transferOwner?.deliveryState = window.terminallyClosed ? .discarded : outcome
             record.transferOwner?.slotReleased = window.isSlotVacant(ticket.slotIndex)
-            if !window.terminallyClosed {
-                _ = window.setExternalOwner(false, for: ticket)
-            }
             reportTransferRequestOwnershipForTesting(record)
             reclaimActivePostAuthRequestRecordIfEligible(ticket.requestIdentity)
             signalTransferWindowOwnerChange(transferIdentifier)
             return .bool(true)
 
-        case .releaseSlot(let ticket):
-            let released = window.releaseRetiredSlot(ticket)
-            if released, let record = transferRecord(for: ticket) {
-                record.transferOwner?.slotReleased = true
-                reclaimActivePostAuthRequestRecordIfEligible(ticket.requestIdentity)
-            }
-            return .bool(released)
-
-        case .discardCompleted(let ticket, let forStop):
-            let discarded = forStop
-                ? window.discardCompletedSlotForStop(ticket)
-                : window.discardCompletedSlot(ticket)
-            guard discarded, let record = transferRecord(for: ticket) else { return .bool(false) }
+        case .discardCompleted(let ticket):
+            guard window.discardCompletedSlotForStop(ticket),
+                  let record = transferRecord(for: ticket) else { return .bool(false) }
             _ = window.releaseRetiredSlot(ticket)
             record.transferOwner?.deliveryState = .discarded
             record.transferOwner?.slotReleased = true
@@ -6989,7 +6949,7 @@ extension SMBSession {
             guard let state = writeTransfers[handle.identifier] else { return .complete }
             _ = transitionTransferRequest(
                 handle.identifier,
-                .sourceEOF(slotIndex: slotIndex, at: sessionTime.now())
+                .revokePreparing(slotIndex: slotIndex, at: sessionTime.now())
             )
             state.sourceEOF = true
             state.transfer.signal()
@@ -7397,13 +7357,7 @@ extension SMBSession {
 
         guard case .ticket(let ticket?) = transitionTransferRequest(
             handle.identifier,
-            .commit(
-                slotIndex: slotIndex,
-                identity: requestIdentity,
-                messageID: requestMessageID,
-                requestedLength: UInt32(requestLength),
-                at: nil
-            )
+            .commit(requestIdentity, messageID: requestMessageID, requestedLength: UInt32(requestLength))
         ), let record = wireRequests[requestIdentity] else {
             await refundUnclaimedCredit(creditReservation)
             let now = sessionTime.now()
@@ -7736,13 +7690,7 @@ extension SMBSession {
 
         guard case .ticket(let ticket?) = transitionTransferRequest(
             handle.identifier,
-            .commit(
-                slotIndex: slotIndex,
-                identity: preparationIdentity,
-                messageID: requestMessageID,
-                requestedLength: requestLength,
-                at: nil
-            )
+            .commit(preparationIdentity, messageID: requestMessageID, requestedLength: requestLength)
         ), let record = wireRequests[preparationIdentity] else {
             await refundUnclaimedCredit(reservation)
             let time = transfer.window.isStopped ? sessionTime.now() : nil
@@ -8378,7 +8326,7 @@ extension SMBSession {
 
     private func discardCompletedTransferSlots(_ transfer: SMBSessionTransfer) {
         for ticket in transfer.window.completedTickets {
-            _ = transitionTransferRequest(transfer.identifier, .discardCompleted(ticket, forStop: true))
+            _ = transitionTransferRequest(transfer.identifier, .discardCompleted(ticket))
         }
     }
 

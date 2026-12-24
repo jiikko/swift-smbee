@@ -312,11 +312,6 @@ final class SMBTransferWindow {
         return true
     }
 
-    @discardableResult
-    func revokePreparingForSourceEOF(slotIndex: Int, at time: ContinuousClock.Instant) -> Bool {
-        revokePreparing(slotIndex: slotIndex, at: time)
-    }
-
     /// Commit advances the request frontier by the actual wire length, not the candidate length.
     func commit(
         slotIndex: Int,
@@ -655,20 +650,6 @@ final class SMBTransferWindow {
         }
         clearSlotPayload(at: ticket.slotIndex)
         setPhase(.vacant, for: ticket.slotIndex)
-        return true
-    }
-
-    /// Discards an out-of-prefix completed request without moving the retirement frontier.
-    @discardableResult
-    func discardCompletedSlot(_ ticket: SMBTransferTicket) -> Bool {
-        guard slots.indices.contains(ticket.slotIndex),
-              ticket.offset > retireFrontier,
-              slots[ticket.slotIndex].phase == .completed,
-              slots[ticket.slotIndex].ticket == ticket else {
-            return false
-        }
-        slots[ticket.slotIndex].result = nil
-        setPhase(.retired, for: ticket.slotIndex)
         return true
     }
 

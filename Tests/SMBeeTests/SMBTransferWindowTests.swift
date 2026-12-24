@@ -176,7 +176,7 @@ final class SMBTransferWindowTests: SMBeeTestCase {
         )
         XCTAssertFalse(window.wireDrained, "EOF preparation remains unsettled while the owner evaluates it")
 
-        XCTAssertTrue(window.revokePreparingForSourceEOF(slotIndex: eofSlot, at: eofReturnedAt))
+        XCTAssertTrue(window.revokePreparing(slotIndex: eofSlot, at: eofReturnedAt))
         XCTAssertEqual(window.wireDrainedAt, eofReturnedAt, "EOF retraction must record when the source returned empty")
         XCTAssertFalse(
             window.drainDeadlineHasWon(at: ownerResumedAt),
@@ -442,9 +442,9 @@ final class SMBTransferWindowTests: SMBeeTestCase {
         XCTAssertEqual(window.retireFrontier, 0)
         XCTAssertNil(window.beginNextRetirement(), "later completed slots cannot advance a failed prefix")
 
-        XCTAssertTrue(window.discardCompletedSlot(second))
+        XCTAssertTrue(window.discardCompletedSlotForStop(second))
         XCTAssertTrue(window.releaseRetiredSlot(second))
-        XCTAssertTrue(window.discardCompletedSlot(third))
+        XCTAssertTrue(window.discardCompletedSlotForStop(third))
         XCTAssertTrue(window.releaseRetiredSlot(third))
         XCTAssertEqual(window.retireFrontier, 0)
         XCTAssertNil(window.beginNextRetirement())
@@ -808,7 +808,7 @@ final class SMBTransferWindowTests: SMBeeTestCase {
         XCTAssertEqual(window.retireFrontier, 67)
         XCTAssertTrue(window.releaseRetiredSlot(short))
         XCTAssertNil(window.beginNextRetirement())
-        XCTAssertTrue(window.discardCompletedSlot(speculative))
+        XCTAssertTrue(window.discardCompletedSlotForStop(speculative))
         XCTAssertTrue(window.releaseRetiredSlot(speculative))
         XCTAssertTrue(window.beginNextEpoch(at: 67))
         XCTAssertEqual(window.requestFrontier, 67)

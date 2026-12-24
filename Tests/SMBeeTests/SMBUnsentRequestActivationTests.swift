@@ -2312,16 +2312,16 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let source = try String(contentsOf: sourceURL, encoding: .utf8)
         let normalized = Self.normalizedSource(source)
         let transitionStart = try XCTUnwrap(normalized.range(of: "privatefunctransitionTransferRequest("))
-        let sourceEOFStart = try XCTUnwrap(normalized.range(of: "case.sourceEOF(", range: transitionStart.lowerBound..<normalized.endIndex))
-        let sourceEOFEnd = try XCTUnwrap(normalized.range(of: "case.revokePreparing(", range: sourceEOFStart.upperBound..<normalized.endIndex))
-        let sourceEOF = normalized[sourceEOFStart.lowerBound..<sourceEOFEnd.lowerBound]
+        let revocationStart = try XCTUnwrap(normalized.range(of: "case.revokePreparing(", range: transitionStart.lowerBound..<normalized.endIndex))
+        let revocationEnd = try XCTUnwrap(normalized.range(of: "case.commit(", range: revocationStart.upperBound..<normalized.endIndex))
+        let revocation = normalized[revocationStart.lowerBound..<revocationEnd.lowerBound]
 
-        XCTAssertTrue(sourceEOF.contains("closeNoTicketTransferRequest(record,refunded:false)"))
-        XCTAssertTrue(sourceEOF.contains("reclaimActivePostAuthRequestRecordIfEligible(key.requestIdentity)"))
-        XCTAssertFalse(sourceEOF.contains("SMBRetirementReceipt("), "effect-free EOF must not allocate a receipt")
-        XCTAssertFalse(sourceEOF.contains("SMBRetirementReceiptCompletion("))
-        XCTAssertFalse(sourceEOF.contains("NSLock("))
-        XCTAssertFalse(sourceEOF.contains("Task("), "effect-free EOF must not create a Task")
+        XCTAssertTrue(revocation.contains("closeNoTicketTransferRequest(record,refunded:"))
+        XCTAssertTrue(revocation.contains("reclaimActivePostAuthRequestRecordIfEligible(key.requestIdentity)"))
+        XCTAssertFalse(revocation.contains("SMBRetirementReceipt("), "a revocation without effects must not allocate a receipt")
+        XCTAssertFalse(revocation.contains("SMBRetirementReceiptCompletion("))
+        XCTAssertFalse(revocation.contains("NSLock("))
+        XCTAssertFalse(revocation.contains("Task("), "a revocation without effects must not create a Task")
 
         let noTicketHelper = try XCTUnwrap(normalized.range(of: "privatefunccloseNoTicketTransferRequest("))
         let noTicketHelperEnd = try XCTUnwrap(normalized.range(of: "privatefunccloseTransferRetirementReceiptIfReady(", range: noTicketHelper.upperBound..<normalized.endIndex))
@@ -2576,7 +2576,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
 
         let finishDeliveryStart = try XCTUnwrap(source.range(of: "case .finishDelivery(let ticket, let advanceFrontier, let outcome):"))
         let finishDeliveryEnd = try XCTUnwrap(
-            source.range(of: "case .releaseSlot(let ticket):", range: finishDeliveryStart.upperBound..<source.endIndex)
+            source.range(of: "case .discardCompleted(let ticket):", range: finishDeliveryStart.upperBound..<source.endIndex)
         )
         let finishDelivery = source[finishDeliveryStart.lowerBound..<finishDeliveryEnd.lowerBound]
         XCTAssertTrue(

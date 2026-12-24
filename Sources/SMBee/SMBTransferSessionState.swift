@@ -181,18 +181,10 @@ enum SMBTransferRequestTransition {
     case admissionRefusal(SMBTransferTicket, SMBTransferAdmissionRefusal, at: ContinuousClock.Instant)
     case admissionRefusalPreparation(SMBRequestIdentity, SMBTransferAdmissionRefusal, at: ContinuousClock.Instant)
     case revokePreparing(slotIndex: Int, at: ContinuousClock.Instant?)
-    case sourceEOF(slotIndex: Int, at: ContinuousClock.Instant)
     case supplierReturned(slotIndex: Int)
-    case commit(
-        slotIndex: Int,
-        identity: SMBRequestIdentity,
-        messageID: UInt64,
-        requestedLength: UInt32,
-        at: ContinuousClock.Instant?
-    )
+    case commit(SMBRequestIdentity, messageID: UInt64, requestedLength: UInt32)
     case sendStarted(SMBTransferTicket)
     case retireUnsent(SMBTransferTicket, at: ContinuousClock.Instant)
-    case finishUnsentRetirement(SMBTransferTicket, at: ContinuousClock.Instant)
     case fullySent(SMBTransferTicket, responseDeadline: ContinuousClock.Instant?, at: ContinuousClock.Instant?)
     case sendOwnerReturned(SMBTransferTicket, at: ContinuousClock.Instant?)
     case acceptFinal(SMBTransferTicket, result: SMBTransferFinalResult, at: ContinuousClock.Instant?)
@@ -204,8 +196,7 @@ enum SMBTransferRequestTransition {
         advanceFrontier: Bool,
         outcome: SMBTransferDeliveryState
     )
-    case releaseSlot(SMBTransferTicket)
-    case discardCompleted(SMBTransferTicket, forStop: Bool)
+    case discardCompleted(SMBTransferTicket)
     case stop(SMBTransferStopReason, at: ContinuousClock.Instant, cleanupTimeout: Duration, operationDeadline: ContinuousClock.Instant?)
     case terminalClose
     case terminalJoin(at: ContinuousClock.Instant)

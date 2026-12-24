@@ -2,7 +2,7 @@
 
 起票日: 2026-12-04
 
-> **再開 (2026-12-24)**: 候補 3 (`SMBWireRequestTable`) を、機能を足すのを待たずに行う。S0〜S6 は済んだ。残りは S7。
+> **再開 (2026-12-24)**: 候補 3 (`SMBWireRequestTable`) を、機能を足すのを待たずに行う。S0〜S7 が済んだ。
 > 設計・段階・記録は「候補 3 の設計」にある。
 > 2026-12-16 から保留にしていた。reader と送信の hot path の作り替えなので、送信の経路・応答の照合・transfer の engine のどれかに機能を足すまで行わない、という決定だった。
 > 変えたきっかけは、[0326](0326-refactor-extract-domains-from-large-types.md) の子 issue を処理していくという 2026-12-24 のユーザー指示。子のうち 3 つに、候補 3 が先に要る。
@@ -138,9 +138,9 @@ file の遷移だけが `.treeDisconnected` と `.terminal` を先に扱う・`c
 
 今はできない。engine と本体の間の呼び出しが両方向にある（Fable の数え: engine から本体のメソッドを 27 種類、本体から engine のメソッドを 25 種類呼ぶ）。
 `transitionTransferRequest(` の呼び出しは 93 回で、engine の中が 71 回、本体の中が 22 回（定義は engine の中の 1 か所）。
-`activePostAuthRequestRecords` を engine が作り、本体の sender loop と reader が同じ record を更新する。`admitReadTransferRequest` などは状態の更新と await が交互に並び、struct に載らない。
+要求の表 (`wireRequests`) に記録を足すのは engine で、本体の sender loop と reader が同じ記録を更新する。`admitReadTransferRequest` などは状態の更新と await が交互に並び、struct に載らない。
 やるなら前提は: 候補 3（record の生成と回収を表の操作にする）→ 送信の経路を 1 本にする（`usesSenderLoop` の分岐）→ transfer の step を「同期の決定」と「await する効果」に分ける。
-3 つとも hot path の作り替えなので、transfer の engine を次に機能追加で触るときまで待つとしていた。前の 2 つは候補 3 の S1〜S7 として行うことにした (2026-12-24)。step を分ける作業は、今も待つ。
+3 つとも hot path の作り替えなので、transfer の engine を次に機能追加で触るときまで待つとしていた。前の 2 つは候補 3 の S1〜S7 として済ませた (2026-12-24)。step を分ける作業は、今も待つ。
 
 ## 候補 3 の設計 (2026-12-23 の調査)
 
@@ -154,7 +154,7 @@ opus のサブエージェントに `02b612a` を読ませて設計させ、別�
 
 | 作業 | 中身 | 推奨 |
 |---|---|---|
-| 本体 (S2〜S5・S7) | record と pending を 1 つの型にし、索引を struct に入れ、送信の経路を 1 本にする | 待つ → 行う (2026-12-24)。S2・S4・S5 は済み |
+| 本体 (S2〜S5・S7) | record と pending を 1 つの型にし、索引を struct に入れ、送信の経路を 1 本にする | 待つ → 行う。済み (2026-12-24) |
 | S0 | 今の挙動を固定するテスト 3 本。製品のコードは変えない | 済み (2026-12-23) |
 | S1 | 写しを消す commit 3 本 | 本体を待たずに行う。済み (2026-12-24) |
 | S6 | 応答の検証を外へ出す ([0333](done/0333-refactor-extract-response-validator.md)、0326 の候補 4) | S5 の後に行う。済み (2026-12-24) |
@@ -194,11 +194,11 @@ opus のサブエージェントに `02b612a` を読ませて設計させ、別�
 | S1b (済み) | `cancelledBeforeEnqueue` を消し、record の `caller` から導く | 再現テストを同じ commit に入れる | 集合 1 つ |
 | S1c (済み) | wire drain のタイマーを record だけに持たせる | 無し | 集合 1 つ・pending の 5 個・組の更新 8 か所・[293](done/293-refactor-smbsession-send-cleanup-duplicated-rules.md) の D |
 | S2 (済み) | cleanup の soft のタイマーを、identity で引く辞書 1 つにする | S0 の 3 本目 | 2 個・組の更新 2 か所・293 の B |
-| S4a〜d (済み) | pending を record へ移し、pending の型を消す | S1c・S2。S4c の前に、`transitionTransferRequest` の `.acceptFinal` を直す (下の注意) | 16 個 (record と同じ値 11・record も持つ事実 5)・組の更新 17 か所 |
+| S4a〜d (済み) | pending を record へ移し、pending の型を消す | S1c・S2。S4c の前に、`transitionTransferRequest` の `.acceptFinal` を直す (S4 の記録の「決めたこと」) | 16 個 (record と同じ値 11・record も持つ事実 5)・組の更新 17 か所 |
 | S5 (済み) | 索引 2 つを `SMBWireRequestTable` に入れる | S0 の 2 本目・S4d | 表を直に書く口・293 の C |
 | S6 (済み) | 応答の検証を外へ出す | S0 の 1 本目・S5 | actor の 4 関数・276 行 |
 | S3 (済み) | 認証の前の送り方でしか通らないテスト 27 本を直す。前の送り方を通るテストは、数えると約 190 本あった。ほかはどちらの送り方でも通るので、書き換えない | S7 の直前に行う | |
-| S7 | 送信の経路を 1 本にする (`usesSenderLoop` を無くす) | S3 | 約 260 行 (見積もり。0326 の後で数え直した) |
+| S7 (済み) | 送信の経路を 1 本にする (`usesSenderLoop` を無くす) | S3 | 送り方を見て分かれていた 13 か所・`SMBSession` の 663 行 |
 
 - この issue の候補 1・2 は「包んでから中を整える」順だった。ここでは写しを先に減らす。先に包むと、二重に持つ事実を減らさないまま 54 関数を変えることになる
 - S4b〜d は遅くなりうる。class の property は触るたびに排他の検査が走る。106 の Commit 5 では、この検査が増えた命令の上位にあった。命令は約 6.8% 増え、arm64 の CI の読む速さは 8.5% 下がった
@@ -280,11 +280,11 @@ S1c の後の木では、macOS で build した `smbcli` を 8 つのプロフ�
 P3 のうち 4 件は、コメント・message・この記録の文の誤りで、直した。残りの 1 件は、上の「起こせなかった順」が Swift 6.4 より前で起きうるという指摘で、動かして確かめた。
 
 - 指摘の中身: Swift 6.2.4 の古い object では、取り消しを確かめてから continuation を作るまでに `swift_task_switch` がある。そこで task が session の列に並び直せば、別の job が挟まる
-- 結果: 挟まらない。S1a の後のコードと Linux の Swift 6.2.4 で、確かめた直後に接続の終わりか取り消しを積んだ。
-  組み合わせは 8 通り (debug と release・session の executor を優先する task としない task・接続の終わりと取り消し)。どれも、要求が先に列へ入り、呼び出し元は error を受け取った
-- 対照: 同じ所に `await Task.yield()` か、同じ actor の async の関数の呼び出しを 1 つ足すと、呼び出し元は戻らなくなる (関数の呼び出しでは、executor を優先しない task だけ)。割り込みがあれば、この実験で見える
-- macOS の Swift 6.4 では、同じ形の小さなプログラムで確かめた。`SMBSession` そのものでは確かめていない。結果は Linux と同じ
-- 間に待ちを足さないことを、確かめる所のコメントに書いた。Swift のバージョンを変えた後に、戻らない呼び出しが出たら、ここを最初に疑う
+- 結果: 「挟まらない」と書いていたが、誤りだった (2026-12-24 に訂正)。Swift 6.2.4 では、executor を優先しない task は、ここで session の列を必ず 1 周譲る。その間に接続が終わると、呼び出し元は戻らない。[0341](0341-bug-request-never-returns-when-the-connection-ends-at-the-queue.md) で直した
+- 誤った理由: 接続の終わりと取り消しを、確かめた直後に積んだつもりで、1 周遅く積んでいた。積む task も、actor に入るまでに 1 周かかる。
+  対照では、同じ所に `await Task.yield()` か async の関数の呼び出しを足した。待ちが 1 周増えるので、対照では遅れて積んだものも間に合い、実験は働いているように見えた
+- macOS の Swift 6.4 では、同じ作りの actor の小さなプログラムで測り直した。SDK 27.0 では挟まらず、SDK 26.5 では毎回挟まる
+- 間に待ちを足さないことをコメントに書いていた。0341 で、確かめる・列に足す・continuation を登録する、を同期の関数 1 つにまとめたので、要らなくなった
 
 取り下げられた指摘は 4 件ある。
 
@@ -346,7 +346,7 @@ CI の値のうち、同じコードの幅を外れたのは READ の system CPU
 - TREE_DISCONNECT で、上の表の 1 行目と 3 行目を前の動きに戻す: 見える違いは `cleanupFailed` の理由の文だけ。CLOSE の側はテストが見ている
 - `performTreeCleanup` が、期限を過ぎたときに `cleanupSoftDeadlineDidFire` を呼ばない: 後から届くタイマーが同じ処理をする
 
-記録を持たない要求 (認証の前に送ったもの) のための枝が 1 つある。`failAllPendingResponses` の `usesSenderLoop` の判定で、製品の後片付けの要求は通らない。S7 で一緒に消す。
+記録を持たない要求 (認証の前に送ったもの) のための枝が 1 つある。`failAllPendingResponses` の `usesSenderLoop` の判定で、製品の後片付けの要求は通らない。S7 で一緒に消した。
 
 反証は opus のサブエージェントに 5 回頼んだ。P1 と P2 は 0 件で、P3 はどれも直した。最後の 1 回は S4 と一緒に頼み、直したのはコメントと commit message だけ。
 途中で、期限切れで session を終わらせた要求が `connectionClosed` を受け取る不具合が見つかった。前からあるもので、先に [0340](done/0340-bug-cleanup-request-past-its-deadline-gets-connection-closed.md) で直した。
@@ -378,8 +378,8 @@ CI の値のうち、同じコードの幅を外れたのは READ の system CPU
 - `markRequestSent` の順は変えていない。転送の window の `sendPhase` を `.sent` にしてから barrier を確かめ、その後で `send` を `.fullySent` にする
 - 応答の無い失敗の `wire` は、`transitionTransferRequest` の `.acceptFinal` で書き分ける。`.callerTerminal` の `wire` で渡す案は採らない。`failTransferRequest` は続けて `.acceptFinal` を呼び、書いた値を上書きする
 - 預かった最終応答は、応答待ちの索引から外すときに捨てる。転送の要求の記録は、データを渡し終えるまで残るので、そこまで frame を持たせない
-- S1 の記録が「本体で消す」と書いた、今の呼び出し元からは届かない枝 3 つは、まだ残っている。`sendQueuedControl` の「最終応答を見た後」・`completeOrdinaryDrainIfReady` の期限の比較・`finishAcceptedFinal` の `wireDrainTimer == nil`。
-  確かめ忘れた呼び出し元が増えたときに働く。送信の経路が 1 本になる S7 で、消すか残すかを決める
+- S1 の記録が「本体で消す」と書いた、今の呼び出し元からは届かない枝 3 つは、S4 では残した。`sendQueuedControl` の「最終応答を見た後」・`completeOrdinaryDrainIfReady` の期限の比較・`finishAcceptedFinal` の `wireDrainTimer == nil`。
+  確かめ忘れた呼び出し元が増えたときに働く。S7 で 2 つを消し、期限の比較を残した
 
 消した欄を残し、読むたびに新しい値と比べる写しを作って、全部のテストと E2E を回した。32,906 回比べて、食い違いは 0 件だった。
 
@@ -409,8 +409,8 @@ message に書いていない削除も見つかった。動きは同じ。
 - `cancelPostAuthRequest` の `usesSenderLoop` と世代の確認: 応答待ちにいる認証の後の要求は、必ず送信の loop を通る
 - `runSenderLoop`・`applyResponseEffect`・`finishAcceptedFinal` などで、記録を表から引き直す所: 列にいる要求と応答待ちの要求は、回収の条件を満たさない。必ず表にある
 
-`enqueuePostAuthRequest` は、要求を列に足してから continuation を作る。前は continuation の中で足していた。Swift 6.2.4 では、中で足すと領域の検査に通らない。
-間に別の job が挟まると、呼び出し元は戻らなくなる。前の形で失われるのは取り消しだけだった。挟まらないことは S1 の記録の実験で確かめていて、待ちを足さない理由はコードのコメントに書いた。
+`enqueuePostAuthRequest` は、要求を列に足してから continuation を作る。前は continuation の中で足していた。Swift 6.2.4 では、中で足すと領域の検査に通らない (0341 では、クロージャの中で要求の表から記録を引き直して通した)。
+間に別の job が挟まると、呼び出し元は戻らなくなる。S1 の実験から挟まらないと読んでいたが、誤りだった。前の形でも、接続の終わりが挟まると戻らなかった。[0341](0341-bug-request-never-returns-when-the-connection-ends-at-the-queue.md) で直した。
 
 壊せなかった順:
 
@@ -456,7 +456,7 @@ P3 は全部直した。1 件はテストの抜けで、受け取りの記録を
 
 細かい指摘のうち、直していないもの:
 
-- 「認証の前の要求は MessageId だけで見つかる」というコメントは、認証の前の転送に当たらない: 通るのはテストだけで、S7 で無くなる
+- 「認証の前の要求は MessageId だけで見つかる」というコメントは、認証の前の転送に当たらない: 通るのはテストだけで、S7 で無くなった
 - 要求の表をまとめて空にする関数を足しても、検査が見つけない: 今その関数は無い
 - 送信の経路の検査が `SMBWireRequest.swift` を読まない: 今そこに Task も executor の移動も無い
 - `testActiveRecordRemovalUsesReclaimerAndTerminalJoinNormalization` が見つけるのは、転送の要求の側の呼び出し: 転送でない側は別の検査が見ている
@@ -469,11 +469,101 @@ P3 は全部直した。1 件はテストの抜けで、受け取りの記録を
 - 表から外れた CLOSE が送信待ちの列に入る: soft の期限と credit の受け取りがどの順で重なっても、CLOSE は error で終わる。列には入らない
 - 表を変数に写して書き換え、本体が変わらない: 写す所は無い
 
-### 実装するときの注意
+### S7 の記録 (2026-12-24)
 
-- S7: `reserveCredit` の引数 `cancellationToken` は、いつも `nil`。`claimOrReserveCredit` がこれに渡すのは先の予約が無いときだけで、そのときは token も無い (2026-12-24 に読んで確かめた)。経路と一緒に消す
-- S7: `[wire] pending` と `[wire] sent` の行を書くのは、接続前の経路だけ。経路と一緒に消す。
-  計測のテスト (`SMBeeWireStressE2ETests` の `readTiming`) は、2026-12-24 から `queued`・`commit`・`sender_frame` を読む。経緯は [done/068](done/068-perf-credit-fifo-head-of-line-blocking.md) の終わり
+送信の経路を 1 本にした。session に 1 つの送信の loop が、NEGOTIATE と 2 つの SESSION_SETUP も送る。SMB CANCEL を送るのも、この loop だけになった。
+`usesSenderLoop` と、それを見て分かれていた 13 か所 (製品の 12 か所とテスト用の 1 か所) は無くなった。`SMBSession` は 9,453 行から 8,790 行になった。
+
+commit は 4 本で、1 つの push にまとめた。S7-1 だけでは、呼ばれない関数が残って `make lint-analyze` が落ちる。
+
+| commit | 中身 | 製品の動き |
+|---|---|---|
+| S7-0 | 送らない要求を作るテストの入口を、loop が作る形に揃える | 同じ |
+| S7-1 | 認証の 3 つの要求も loop で送る | 下の表 |
+| S7-2 | 認証の前の送り方だけが使っていたものと、結果を決めない確認を消す | 性能の log の文字だけが変わる |
+| S7-3 | 全部の要求が通るものの名前から `PostAuth` を外す | 同じ |
+
+認証だけの小さい送受信を別に持つ案は採らなかった。受信・期限・失敗の処理がもう 1 組要り、受信の loop との調整も要る。
+再提起に要るもの: 認証の要求だけに要る送り方があり、送信の loop に足せないと分かる例。
+
+S7-1 で変わった動き。送る bytes は同じ。
+
+| 場面 | 前 | 後 |
+|---|---|---|
+| 接続が済んだ後、最後の SESSION_SETUP を列に入れる前に、`connect()` を呼んだ task を取り消す | 認証を最後まで続ける。サーバが受け入れれば次の TREE_CONNECT が `CancellationError` で終わり、断れば `logonFailure` で終わる | 残りの要求を送らずに `CancellationError` で終わる |
+| credit が 0 で待つ間に取り消す | 待ち続ける | 待つのをやめて終わる |
+| 受信を始める時 | 送り終えた後 | 送る直前 |
+| 送信の失敗と受信の失敗が重なり、受信の失敗が先に届く | 起きない。送信の失敗がいつも先で、`connectionClosed` を返す。理由が `timedOut` などなら warning (`session_closed_on_fault`) も出る | 受信のエラー (`connectionClosed`・`socketFailure`・`timedOut`) を返す。送信が落ちた理由の warning は出ない |
+| 性能の log の、認証の要求の行 | `pending`・`sent` | `queued`・`commit`・`sender_frame`・`sender_wake`・`sender_exit` |
+
+接続を待つ間に取り消すと `CancellationError` で終わることと、送信の途中か応答待ちの間に取り消しても応答か期限まで待つことは、変わらない。最後の SESSION_SETUP を列に入れた後の取り消しは、終わり方も前と同じで、サーバの答えで決まる。
+失敗が重なったときのエラーが変わっても、再試行・再接続をするかどうかと `smbcli` の終了コードは変わらない。認証の後の要求は、前からこの動きだった。
+
+S7 で決めると書いてあったこと:
+
+- 届かない枝 3 つ (S4 の記録): `sendQueuedControl` の「最終応答を見た後」と `finishAcceptedFinal` の確認は消した。前者が見る CANCEL は、最終応答を受け取る処理が列から外す。後者は呼び出し元が 1 つになり、そこで確かめた要求を渡す。
+  `completeOrdinaryDrainIfReady` の期限の比較は残した。4 か所の呼び出し元は、どれも先に時刻を比べる。比べ忘れた呼び出し元が増えたときに働く
+- `reserveCredit` の `cancellationToken`: 消した
+- 記録だけを書く event を、転送でない要求の書き込みとまとめるか ([0337](done/0337-refactor-extract-transfer-request-ownership.md) の「残り」): まとめない。転送の要求の記録を書く入口を 1 つにするのは 106 の決定で、送信の経路の数とは関係が無い
+- 列へ入れる前の断りで、転送の要求の credit を返す形 (同じ「残り」): 今は起きない。長さは予約した credit に合わせて決めるので、余りは出ない。`.commit` から列へ入れるまでに待ちが無い。断りの枝ごと外せるかは [0338](0338-refactor-extract-send-queue.md) で決める
+
+消した確認のうち、上に書いていないもの:
+
+- 送る直前に、session の終わりと取り消しをもう 1 度見る所: loop が見てから送るまでに待ちが無い。session が終わると transport も閉じる。閉じた transport への送信が失敗することは `SMBTransport.close()` の契約
+- loop の終わりで、列に残りがあれば loop を起こす所: loop が終わるのは、列が空だと見た直後か、session が終わったときだけ
+- 取り消した要求が片付くかを、CANCEL を積んだ後に見る所: 最終応答と送信の終わりは、それぞれが届いたときに見ている
+- 最終応答を受けた CLOSE のタイマーを、応答待ちから外すときに止める所: 応答の後に鳴ったタイマーは `cleanupSoftDeadlineDidFire` の `isAnswered` で捨てられる。要求の記録を消すときに止まる
+
+結果を決めないが、残した確認が 1 つある。`SMBWireRequest.canFinishFinalResponse` の `isFullySent` で、今は `ownsSendWork` が同じことを見る。0338 が送信中を表す欄を減らすと要る。
+
+送信の loop は、要求を列から取り出してから MessageId を付けるまで待たない。待つ所を入れると、その間に session が終わった要求の呼び出し元へ、誰も答えない。
+`failAllPendingResponses` が答えるのは、列にある要求と応答待ちの要求だけ。テスト用の hook でここを待たせると、壊していないコードでも呼び出し元が戻らなかった。この理由は `runSenderLoop` のコメントに書いた。
+
+検査:
+
+| 検査 | 結果 |
+|---|---|
+| Linux の全部のテスト (container、commit ごと) | どれも成功。先端は 1,644 本 (skip 66) |
+| container Samba の E2E (S4 と同じ 2 つ) | 2 本とも通った |
+| macOS・`unused_declaration` | S4 と同じ。0 件 |
+| 命令の数 (S3 との差、READ / WRITE) | macOS −2.15% / −2.17%、Linux −0.64% / −0.95% |
+| 命令の数 (S2 の前との差、READ / WRITE) | macOS −17.57% / −16.77%、Linux −7.26% / −7.73% |
+| CI の 20 組 (S3 の push との差、READ / WRITE) | push の後に書く |
+| 同じ、S3 の push (候補 8 の push との差) | 速さ −0.21% / −0.34%。8 行とも、同じコードの幅の中。run 51514951003 |
+
+S7-1 を 8 通り、S7-2 を 23 通りに、わざと壊した。回したのは全部のテストでなく、関わるクラスのテスト。29 通りで落ちた。落ちなかった 2 通りは、壊しても結果が同じになる。
+
+- 認証の要求の送信の失敗を loop が捨てる: `sendFramedPacket` が先に session を終わらせる。両方を外すとテストが落ちる
+- close が送信の task を取り消さない: 閉じた transport が送信を終わらせる
+
+途中で壊したときに分かったことは 3 つ。
+
+- close が、残った要求を片付ける前に送信の loop の終わりを待つことは、見るテストが無かった。足した (`testTheEndOfTheSessionWaitsForTheSenderLoop`)
+- loop の終わりで loop を起こす所は、結果を決めない。製品からも消した (上)
+- 認証の packet を署名つきの送り方で送っても、認証が終わるまで鍵が無いので結果は同じ
+
+消したテストは 4 本。どれも、もう作れない形の要求を見ていた。S7-0 で消した 3 本は、消す前と後を同じ 18 通りに壊して比べた。関わる 5 つのクラスでは、どちらも同じ 14 通りでテストが落ちた。S7-2 で消した 1 本は、その形の要求を作る関数ごと消えた。
+
+| テスト | 見ていた形 | 今も要ることを見るテスト |
+|---|---|---|
+| `testRetiredPendingFullSendDoesNotStartAnIdleReceive` | 送り終える前に、応答待ちから外れた要求 | |
+| `testUnsentResponseIsDiscardedAndReaderRemainsSingle` | MessageId があるのに、まだ送り始めていない要求 | 知らない番号の応答を捨てる: `testUnknownMessageIdIsDiscardedBeforeLaterRequestReusesIt`。応答を待つ要求が 2 つあっても受信の task は 1 つ: 足した `testTheRequestsThatWaitForTheirResponsesShareOneReader` |
+| `testTheTimerOfACloseSentBeforeAuthenticationLeavesWithItsConnection` | 認証の前に送った CLOSE | |
+| `testARequestSentBeforeAuthenticationIsFoundByItsMessageIdOnly` | MessageId でだけ引ける要求 | |
+
+`SMBResponseValidatorTests` の「まだ送っていない要求への応答」の 2 つの場合も、S7-2 で同じ理由で消した。
+
+設計は、opus のサブエージェント 1 体に反証を頼んだ。P1 は 0 件、P2 は 2 件、P3 は 7 件で、1 つの直し方を除いて採った。
+
+- 採らなかった直し方: 送信の loop が付ける番号と packet の番号を比べ、違えば error にする。番号がずれる順は見つからず、比べる処理は送るたびに走る。代わりに、認証の packet には番号を書き込まない。ずれると認証のテストが落ちる
+- P2 のもう 1 件: 送信と受信の失敗が重なる場面を、設計は書いていなかった。上の表に足した
+
+実装の反証は、製品の動きとテストに分けて、opus のサブエージェント 2 体に頼んだ。P1 は 0 件、P2 は 3 件、P3 は 22 件 (2 体で重なるものを含む)。全部採った。製品の動きを変える直しは無い。
+
+- P2 は、取り消しの場面の書き漏らしと言い過ぎ、失敗が重なったときに warning が出なくなることの書き漏らし、`unused_declaration` を途中の commit の結果で書いていたこと。上の表と「検査」を直した
+- テストは、close が loop を待たなくても通ることがあった 1 本を直し、受信の task が 1 つであることを見る 1 本を足した
+- 直したものを、もう 1 体に見せた。P1 は 0 件、P2 は 1 件、P3 は 5 件。どれも記録の文とテストの説明の誤りで、全部直した
+- 反証の中で取り下げられたもの: transport が自分から `CancellationError` を投げる場合。呼び出し元のエラーと warning は前と同じで、性能の log の `close_transport` の `cause=` だけが変わる
 
 ### 反証の結果
 
@@ -594,10 +684,11 @@ P3 は全部直した。1 件はテストの抜けで、受け取りの記録を
     job のログでは、計測・artifact の作成・regression gate・upload の step が全部走っていた。
     script の残りの段は手で回した: 20 ペアの AB/BA の順・CPU の一致・raw artifact からの比較（regression gate PASS）・network の read と write の sample 100 件ずつ。
     A/B の差は、read_stream・write_stream の throughput と user CPU のどれも within noise（-1.1%〜+0.9%）
-- 候補 3 は、2026-12-24 に行うと決めた (「候補 3 の設計」)。候補 4 と、transfer の step を分ける作業は未着手（trigger: 送信の経路か transfer の engine に機能を足すとき）
-- 201 から継続 (2026-12-10): 候補 3 で、record の `responseProtectionPolicy` を表の操作に寄せることと、接続前 (pre-auth) の枝を NEGOTIATE・SESSION_SETUP だけに限ること (テストの `SMBSession(signingKey:)` を最大 150 前後直す) も一緒に行う。201 は省略時の policy を外し、`SMBPostAuthEnqueueTarget` と `SMBSessionSetupOutcome` を入れたところまで
-- 214 から継続 (2026-12-24 に決めた): ソースの字面を読む検査のうち、書く場所を型で限れるものは、可視性で守る形に替える。限れないものは、検査の文字列を直す。
-  S5 の表は型で限れる。0326 の候補 8 の owner は、書き込みも移すと決めたときに限れる。上の S5 の 5 本のどれを替えるかは、S5 で決める
+- [x] 候補 3（S0〜S7。記録は「候補 3 の設計」にある）
+- 候補 4 と、transfer の step を分ける作業は未着手（trigger: 送信の経路か transfer の engine に機能を足すとき）
+- 201 から継続した 2 つは済んだ (2026-12-24)。record の `responseProtectionPolicy` は、S5 で要求の記録 (`SMBWireRequest`) に入れた。接続前 (pre-auth) の枝は、S7 で経路ごと無くなった。テストの `SMBSession(signingKey:)` は直さずに済んだ
+- 214 から継続したものは済んだ (2026-12-24)。ソースの字面を読む検査のうち、書く場所を型で限れるものを、可視性で守る形に替えると決めていた。
+  要求の 2 つの索引と、転送の owner の欄は、宣言したファイルの外から書けない。字面の検査に残したのは、可視性では守れないもの。要求を表から外す所・転送の要求を引く所・送信の loop に Task を足していないかなど
 - 195 から継続 (2026-12-24): `SMBSessionSecurityContext` の `init` は、署名の準備の失敗を握り潰す (195 の記録 5)。本番では鍵が nil なので、握り潰す失敗は無い。鍵を渡すのはテストだけ。`SMBSession` の鍵つきの `init` を次に変えるときに直すとしていた。S3 で直すつもりだったが、移したテストも鍵つきの `init` を使い続けるので、変える理由が無かった。直す条件は `SMBSessionSecurityContext.init` のコメントに残してある
 - 146 から継続 (2026-12-24): READ の応答を受け入れる規則が、`SMBSession` の 4 か所に写されている (`readChunkReportingRequestedLength`・`stopReadTransferForEarlyFinal`・`completeReadTransferRequest`・転送の driver の `.decode`)。
   146 は、この issue の着手の条件まで待つとしていた。候補 3 では扱わず、transfer の step を分ける作業と一緒に待つ

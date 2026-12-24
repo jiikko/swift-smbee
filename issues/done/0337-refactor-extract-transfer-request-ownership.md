@@ -154,9 +154,10 @@ P2 の 2 件と P3 の 10 件は、文・コメント・テスト・coverage の
 
 読んで見つけたが、変えていないもの。どれも動きには関わらない。
 
-- 記録だけを書く event (`.wireStatusPending`・`.wireFinalAccepted`・`.callerTerminal`・`.precommitRejected`) は、転送でない要求にも同じ書き込みがある。送信の経路を 1 本にする 121 の S7 で、まとめられるかを見る
+- 記録だけを書く event (`.wireStatusPending`・`.wireFinalAccepted`・`.callerTerminal`・`.precommitRejected`) は、転送でない要求にも同じ書き込みがある。まとめないと決めた (121 の S7)。転送の要求の記録を書く入口を 1 つにするのは 106 の決定で、送信の経路の数とは関係が無い
 - `SMBTransferDeliveryState` の 6 つの値のうち、製品が見分けるのは `.pending` と `.active` だけ。残りの 4 つは、どれも「渡し終えた」として扱う
-- `enqueuePostAuthRequest` は、送信の列へ入れる前の断りで、転送の要求の credit を返してから throw する。引き取りでもう 1 度返す形になっているが、`.commit` から断る所までに待ちが無いので起きない。121 の S7 で見直す
+- `enqueueRequest` (121 の S7 で `enqueuePostAuthRequest` から改名) は、送信の列へ入れる前の断りで、転送の要求の credit を返してから throw する。引き取りでもう 1 度返す形になっているが、`.commit` から断る所までに待ちが無いので起きない。
+  S7 で読み直しても同じだった。断りの枝ごと外せるかは [0338](../0338-refactor-extract-send-queue.md) で決める
 - file の後片付けが、credit の予約の途中の要求を断るとき。「済んだ」の知らせが転送を追い越すと、断りの理由を読む時には記録がもう表に無い。止まった理由が、その offset の失敗でなく接続の失敗になる。
   利用者が受け取る error は同じ。公開 API は FileId を使う仕事が終わってから CLOSE を送るので、今は起きないと見ている (CLOSE を送る所の全部は追っていない)
 - `SMBTransferRecordReclamation` の条件のうち、「誰も持っていない」と「credit を待っていない」は、枠が空いていればいつも成り立つ。枠を空ける規則を変えたときに回収が早すぎないかを見る条件なので残した

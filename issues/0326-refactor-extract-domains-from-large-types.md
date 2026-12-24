@@ -22,7 +22,7 @@
 | [6. 診断](done/0335-refactor-extract-session-diagnostics.md) | `SMBSession` | `SMBSessionDiagnostics` | chunk ごと (log が無効でも判定が走る) | 低 | 済み (2026-12-24) |
 | [7. 転送 1 本の共通の状態](done/0336-refactor-share-transfer-state-between-read-and-write.md) | `SMBSession` | `SMBSessionTransfer` | chunk ごと | 中 | 済み (2026-12-23) |
 | [8. 転送の要求の状態を変える規則](done/0337-refactor-extract-transfer-request-ownership.md) | `SMBSession` | `SMBTransferRequest` | chunk ごとに READ 16 回・WRITE 14 回 | 高 | 済み (2026-12-24) |
-| [9. 送信待ちの列](0338-refactor-extract-send-queue.md) | `SMBSession` | 未定 | 要求ごと | 中 | 未着手。121 の候補 3 の S7 の後 |
+| [9. 送信待ちの列](0338-refactor-extract-send-queue.md) | `SMBSession` | 未定 | 要求ごと | 中 | 未着手 |
 | [10. SMB コマンドの層](done/0339-refactor-move-smb-commands-to-their-own-file.md) | `SMBSession` | 型は出さず、別のファイルへ移す | 通らない (READ / WRITE の 1 chunk は残す) | 低 | 済み (2026-12-23) |
 
 残りは、次の順で行う。S1〜S7 は [121](121-refactor-smbsession-state-collaborators.md) の候補 3 の段階で、中身は 121 の「段階」の表にある。
@@ -32,7 +32,7 @@
 3. S2・S4a〜d・S5。1 つの要求の状態を、1 つの型に持たせる。済み (2026-12-24)
 4. 候補 4 ([0333](done/0333-refactor-extract-response-validator.md))。S6 として行った (2026-12-24)
 5. 候補 8 ([0337](done/0337-refactor-extract-transfer-request-ownership.md))。S7 の前に行った (2026-12-24)
-6. S3・S7。接続前の経路に乗るテストを移し、送信の経路を 1 本にする
+6. S3・S7。接続前の経路に乗るテストを直し、送信の経路を 1 本にした。済み (2026-12-24)
 7. 候補 9 ([0338](0338-refactor-extract-send-queue.md))
 
 2026-12-24 のユーザー指示「つぎの5hリセットのタイミングでそれらのsub issueをやりやすい順番で処理していって」による。どれから行うかは指示に無いので、先に要るものが無い小さい候補から並べた。
@@ -136,10 +136,10 @@ stored の残り 12 個は host・port・timeout などの設定。
 |---|---|---|
 | 要求の記録 | 1 つの要求の状態を 2 つの型 (property 40 個と 36 個) が分けて持ち、組で書いていた | 済み。`SMBWireRequest` と `SMBWireRequestTable` にまとめた (121 の S4・S5) |
 | wire drain | 期限と Task を 2 つの型が持っていた | 済み。要求の記録だけが持つ。期限切れで接続を終わらせる手順も 1 つにした (121 の S1、293 の D) |
-| 後片付けの intent | 判定が上の 2 つの型を読む | 読むのは要求の表 1 つになった。タイマーの持ち主も 1 つにした (121 の S2)。出すかは S7 の後に見直す |
-| operation の barrier | 状態機械は `SMBOperationLease.swift` に出してある。actor に残る判定は上の 2 つの型を読む | 要求 1 つについての判定は `SMBWireRequest` へ移した (S5)。残りを出すかは S7 の後に見直す |
+| 後片付けの intent | 判定が上の 2 つの型を読む | 出さない (S7 の後に見直した)。期限の規則 (`SMBCleanupDeadlines`) と、FileId・tree の状態 (`SMBResourceRetirementLedger`) は、もう外にある。残るのは、要求を断る・credit を返す・タイマーを起こすという処理の並びで、間に await がある |
+| operation の barrier | 状態機械は `SMBOperationLease.swift` に出してある。actor に残る判定は上の 2 つの型を読む | 出さない (S7 の後に見直した)。要求 1 つについての判定は `SMBWireRequest` へ移した (S5)。残るのは、要求の表・準備中の credit・`SMBOperationLease.swift` の状態機械をつなぐ所 |
 | reader の世代 | 終わり方の判定が、応答を待つ要求の表を読む | 121 の候補 4。機能を足すまで待つ |
-| credit | 予約の途中に await が何度も入り、その間に要求の状態が変わる | S7 の後に見直す |
+| credit | 予約の途中に await が何度も入り、その間に要求の状態が変わる | 出さない (S7 の後に見直した)。残高と待ちの列は `SMB2CreditWindow` にある。残るのは、待つ前と後に session と tree の状態を確かめる所。`readChunk`・`writeChunk` と転送が、同じ手順を別々に持つ (`reserveVariableCredit`・`reserveTransferCredit`)。1 つにできるかは、credit の待ち方を次に変えるときに見る |
 
 要求の記録・後片付けの intent・operation の barrier・wire drain は、起票時に合わせて 1,723 行あった (製品のメソッドの 19%)。
 
@@ -180,7 +180,7 @@ stored の残り 12 個は host・port・timeout などの設定。
 2026-12-24 のユーザー指示は、この issue の子を処理していくこと。そのうち 3 つ (候補 4・8・9) には、121 の候補 3 が先に要る。指示は 121 を名指ししていない。含まれると読み、ユーザーにそう伝えた。
 設計は [121](121-refactor-smbsession-state-collaborators.md) の「候補 3 の設計」にある。
 
-- 始める: `SMBSession` を大きく薄くする道が開く。候補 4・8・9、293 の C、後片付けの intent が続けられる。受信と送信のすべての要求が通る経路の作り替えで、候補 1〜10 のどれよりも危険が大きい
+- 始める: `SMBSession` を大きく薄くする道が開く。候補 4・8・9 と 293 の C が続けられる。受信と送信のすべての要求が通る経路の作り替えで、候補 1〜10 のどれよりも危険が大きい
 - 待つ (前の日の推奨): `SMBSession` から出るのは、今すぐ出せる候補の 4% ほどと候補 7 の分に留まる。候補 1〜3 と 7 を終え、性能の測り方が固まってから決め直す
 
 判断 1 (候補 7 を進めるか) は [0336](done/0336-refactor-share-transfer-state-between-read-and-write.md)、判断 3 (候補 10 を行うか) は [0339](done/0339-refactor-move-smb-commands-to-their-own-file.md) に移した。どちらも行った。

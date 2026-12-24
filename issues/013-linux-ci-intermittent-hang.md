@@ -404,7 +404,7 @@ macOS の 1 件（54b0251）は、010 の修正より前の commit で起きた�
   前の 2 回の別の test・別の段とは違い、送信の完了を待つ段。その時点の reader の状態はログに出ていない (ASan の job は stdout の最後がバッファで欠けることがある)。
   失敗した job だけを再実行した。切り出すには、時間切れのときに reader の状態 (`receiveLoopRunningForTesting`・`readerTaskCountForTesting`・送信の試行の回数) をメッセージに出す観測が先に要る
 
-- 2026-12-23: この節の 2 本が落ちる原因を見つけて直した。手元の Linux container の全体のテストで `testSessionReaderStartsAfterEachFullSendAndStopsWhenNoResponseIsOutstanding` が
+- 2026-12-23: この節の 2 本が落ちる原因を見つけて直した。手元の Linux container の全体のテストで `testSessionReaderStartsAfterEachFullSendAndStopsWhenNoResponseIsOutstanding` (2026-12-24 に `testSessionReaderStartsWithEachRequestAndStopsWhenNoResponseIsOutstanding` へ改名) が
   また落ちた。このテストでは 3 回目で、切れた待ちは「reader starts after full-send」。待ちの手順を読み直した。別の issue には切り出していない。
   - 原因はテスト用の `ControlledReceiveTransport` にあった。`send` は、送信の試行を数えて待ち手を起こした後で、止める送信を `blockedSends` に入れていた。
     その間にテストが `releaseBlockedSend()` を呼ぶと、放す送信がまだ無い。送信は止まったままになり、次の待ちが 5 秒で切れる

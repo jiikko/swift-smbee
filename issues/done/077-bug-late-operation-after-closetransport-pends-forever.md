@@ -63,3 +63,4 @@
 - 回帰テスト: `testOperationsAfterClosedTransportFailWithExistingWireFailureWithoutPendingResponse` /
   `testRequestAfterWireFailureTearsDownTransportBeforeThrowing`。完全 revert のミューテーションで
   検知確認済み（2 つのサブ修正は同一シナリオに対して冗長な defense-in-depth）。
+- 同じ症状が残っていた (2026-12-24): 確かめてから continuation を登録するまでの 1 周に接続が終わると、まだ戻らなかった。[0341](../0341-bug-request-never-returns-when-the-connection-ends-at-the-queue.md) で直した

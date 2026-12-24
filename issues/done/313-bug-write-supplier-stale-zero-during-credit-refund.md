@@ -15,7 +15,7 @@ revision も進んでいないので 1 credit (65,536 B) に縮める。
   そのため、送信のたびに起きる使わなかった charge の返金 (`claimOrReserveCredit` の `unusedCharge`) でも窓が開く。
 - 窓が開く本番の経路 (反証レビューで挙がったもの。どれも `refundCredit` を通る):
   - `claimOrReserveCredit` の `unusedCharge`
-    (2026-12-24 の訂正: 転送の要求では余りは出ない。`stepReadTransfer` と `stepWriteTransfer` が、取れた credit から要求の長さを決めるため。[0338](../0338-refactor-extract-send-queue.md) で、転送の要求はこの関数を通らなくなった)
+    (2026-12-24 の訂正: 転送の要求では余りは出ない。`stepReadTransfer` と `stepWriteTransfer` が、取れた credit から要求の長さを決めるため。[0338](0338-refactor-extract-send-queue.md) で、転送の要求はこの関数を通らなくなった)
   - `reserveVariableCredit` の世代切れ・tree の退役のときの返金
   - `enqueuePostAuthRequest`・`cancelPostAuthRequest`・`sendFramedPacket` の未送信分の返金
   - `admitReadTransferRequest` の返金

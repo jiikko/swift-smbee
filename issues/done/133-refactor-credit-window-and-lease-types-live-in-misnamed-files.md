@@ -1,7 +1,7 @@
 # 133 refactor: credit window と lease の型が、名前の合わないファイルに同居している
 
 起票日: 2026-12-04
-関連: [131-chore-design-audit-low-findings-and-rejections.md](131-chore-design-audit-low-findings-and-rejections.md) (L7), [121-refactor-smbsession-state-collaborators.md](../121-refactor-smbsession-state-collaborators.md)
+関連: [131-chore-design-audit-low-findings-and-rejections.md](131-chore-design-audit-low-findings-and-rejections.md) (L7), [121-refactor-smbsession-state-collaborators.md](../pending/121-refactor-smbsession-state-collaborators.md)
 
 ## 概要
 

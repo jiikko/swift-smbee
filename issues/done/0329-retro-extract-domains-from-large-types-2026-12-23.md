@@ -2,7 +2,7 @@
 
 起票日: 2026-12-23
 
-対象: [0326](../0326-refactor-extract-domains-from-large-types.md) の候補探しと、候補 1〜3 の抽出。
+対象: [0326](0326-refactor-extract-domains-from-large-types.md) の候補探しと、候補 1〜3 の抽出。
 
 ## 踏んだところ
 

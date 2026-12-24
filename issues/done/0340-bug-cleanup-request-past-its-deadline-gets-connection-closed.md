@@ -2,7 +2,7 @@
 
 起票日: 2026-12-24
 
-関連: [155](155-chore-encapsulation-audit-low-findings-and-rejections.md)、[188](188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md)、[013](../013-linux-ci-intermittent-hang.md)、[121](../121-refactor-smbsession-state-collaborators.md)
+関連: [155](155-chore-encapsulation-audit-low-findings-and-rejections.md)、[188](188-bug-self-initiated-transport-close-cause-never-reaches-waiters.md)、[013](../013-linux-ci-intermittent-hang.md)、[121](../pending/121-refactor-smbsession-state-collaborators.md)
 
 ## 概要
 

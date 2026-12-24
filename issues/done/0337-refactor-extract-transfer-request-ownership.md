@@ -2,7 +2,7 @@
 
 起票日: 2026-12-23
 
-> 順番: 候補 4 ([0333](0333-refactor-extract-response-validator.md)) の次。先に要ったのは、[121](../121-refactor-smbsession-state-collaborators.md) の候補 3 の S5。[0326](../0326-refactor-extract-domains-from-large-types.md) の「子 issue」に、全体の順を書いた。
+> 順番: 候補 4 ([0333](0333-refactor-extract-response-validator.md)) の次。先に要ったのは、[121](../pending/121-refactor-smbsession-state-collaborators.md) の候補 3 の S5。[0326](0326-refactor-extract-domains-from-large-types.md) の「子 issue」に、全体の順を書いた。
 > 起票時の題名は「転送の要求の所有権の遷移を `SMBSessionTransfer` へ移す」。全部をその型へ移す案は採らなかった。
 
 ## 概要
@@ -10,7 +10,7 @@
 READ / WRITE の転送の要求 1 つの状態は、要求の記録 (`SMBWireRequest`)・転送がまだ持っているもの (`SMBTransferRequestOwner`)・window の枠の 3 つに分かれている。
 ほとんどの変化は、2 つ以上を組で書き換える。その組は `SMBSession` の `transitionTransferRequest` と補助の関数 6 つに書いてあった (0333 の後で、合わせて 612 行)。
 組で書き換える規則を型 `SMBTransferRequest` に出した。session に残したのは、要求を引く所と、変わった後の処理 (266 行)。
-親は [0326](../0326-refactor-extract-domains-from-large-types.md)。型の大きさの計測・候補を選んだ理由・共通の進め方と受け入れ条件は、親に書いてある。
+親は [0326](0326-refactor-extract-domains-from-large-types.md)。型の大きさの計測・候補を選んだ理由・共通の進め方と受け入れ条件は、親に書いてある。
 
 - READ / WRITE の経路: 1 chunk が遷移を通る回数は、READ が 16 回、WRITE が 14 回。書くデータを利用者の関数から受け取る WRITE は 15 回 (コードを読んで数えた)
 - 危険: 高
@@ -143,7 +143,7 @@ P2 の 2 件と P3 の 10 件は、文・コメント・テスト・coverage の
 
 ## 受け入れ条件
 
-[0326](../0326-refactor-extract-domains-from-large-types.md) の「受け入れ条件」にある共通の 3 つと、次の条件を当てた。
+[0326](0326-refactor-extract-domains-from-large-types.md) の「受け入れ条件」にある共通の 3 つと、次の条件を当てた。
 
 - [x] 出した型だけを使うテストがあり、規則を壊すと落ちる (`SMBTransferRequestTests` の 24 本)
 - [x] owner の欄を、製品のコードではファイルの外から書けない
@@ -157,7 +157,7 @@ P2 の 2 件と P3 の 10 件は、文・コメント・テスト・coverage の
 - 記録だけを書く event (`.wireStatusPending`・`.wireFinalAccepted`・`.callerTerminal`・`.precommitRejected`) は、転送でない要求にも同じ書き込みがある。まとめないと決めた (121 の S7)。転送の要求の記録を書く入口を 1 つにするのは 106 の決定で、送信の経路の数とは関係が無い
 - `SMBTransferDeliveryState` の 6 つの値のうち、製品が見分けるのは `.pending` と `.active` だけ。残りの 4 つは、どれも「渡し終えた」として扱う
 - `enqueueRequest` (121 の S7 で `enqueuePostAuthRequest` から改名) は、送信の列へ入れる前の断りで、転送の要求の credit を返してから throw する。引き取りでもう 1 度返す形になっているが、`.commit` から断る所までに待ちが無いので起きない。
-  S7 で読み直しても同じだった。断りの枝ごと外せるかは [0338](../0338-refactor-extract-send-queue.md) で決める
+  S7 で読み直しても同じだった。断りの枝ごと外せるかは [0338](0338-refactor-extract-send-queue.md) で決める
 - file の後片付けが、credit の予約の途中の要求を断るとき。「済んだ」の知らせが転送を追い越すと、断りの理由を読む時には記録がもう表に無い。止まった理由が、その offset の失敗でなく接続の失敗になる。
   利用者が受け取る error は同じ。公開 API は FileId を使う仕事が終わってから CLOSE を送るので、今は起きないと見ている (CLOSE を送る所の全部は追っていない)
 - `SMBTransferRecordReclamation` の条件のうち、「誰も持っていない」と「credit を待っていない」は、枠が空いていればいつも成り立つ。枠を空ける規則を変えたときに回収が早すぎないかを見る条件なので残した
@@ -169,5 +169,5 @@ P2 の 2 件と P3 の 10 件は、文・コメント・テスト・coverage の
 
 ## 関連
 
-- [121](../121-refactor-smbsession-state-collaborators.md): 候補 3 の本体が、記録の持ち主を変えた
+- [121](../pending/121-refactor-smbsession-state-collaborators.md): 候補 3 の本体が、記録の持ち主を変えた
 - [106](106-feat-unsent-request-retirement-primitive.md): 遷移の入口を 1 つにした設計と、性能の記録

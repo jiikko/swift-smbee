@@ -1,7 +1,7 @@
 # 165 security: 署名の鍵がある session が、サーバが SIGNING_REQUIRED を立てていないと無署名の応答を受け入れる
 
 起票日: 2026-12-05
-関連: [164](164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [done/021](021-security-signed-session-accepts-unsigned-responses.md), [done/118](118-feat-security-policy-and-negotiated-state-api.md), [121](../121-refactor-smbsession-state-collaborators.md), [169](169-chore-security-audit-low-findings-and-rejections.md)
+関連: [164](164-security-smb311-credentialed-connect-accepts-guest-or-null-session.md), [done/021](021-security-signed-session-accepts-unsigned-responses.md), [done/118](118-feat-security-policy-and-negotiated-state-api.md), [121](../pending/121-refactor-smbsession-state-collaborators.md), [169](169-chore-security-audit-low-findings-and-rejections.md)
 
 ## 概要
 
@@ -67,7 +67,7 @@ done/021 の対応方針 2 は「signing key 確立後の平文応答は、**少
 保護の要求の判断が `connect` の guest / dialect の分岐・`requireEncryptionKeyIfDemanded`・`validateResponseSlice`・
 `SMBSessionSecurityContext.verify` に分かれ、`signingRequired: Bool` と鍵の Optional の組で「署名して送るが応答の署名は求めない」状態を
 表せる。SESSION_SETUP の完了時に保護の段階 (匿名 / guest / 署名だけ / 暗号) を 1 回決めて値で持ち、送る側と確かめる側がその値だけを読む形に寄せる。
-着手前に「段階 × 読み手」の表を作る。[121](../121-refactor-smbsession-state-collaborators.md) (SMBSession の状態の分割) と範囲が重なるので、順番を決めてから始める。
+着手前に「段階 × 読み手」の表を作る。[121](../pending/121-refactor-smbsession-state-collaborators.md) (SMBSession の状態の分割) と範囲が重なるので、順番を決めてから始める。
 
 ## テスト
 

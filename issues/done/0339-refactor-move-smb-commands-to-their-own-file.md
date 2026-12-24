@@ -5,7 +5,7 @@
 ## 概要
 
 READ と WRITE のほかの SMB コマンドを送る関数を、`SMBClient.swift` から別のファイルへ移した (2026-12-23)。
-親は [0326](../0326-refactor-extract-domains-from-large-types.md)。型の大きさの計測・候補を選んだ理由・共通の進め方と受け入れ条件は、親に書いてある。
+親は [0326](0326-refactor-extract-domains-from-large-types.md)。型の大きさの計測・候補を選んだ理由・共通の進め方と受け入れ条件は、親に書いてある。
 
 ## 案
 
@@ -34,7 +34,7 @@ messageId と sessionId を渡して encode させ、送受信までする inter
 
 ## 同じ commit で直す検査
 
-関数を移すと、落ちるか、何も見ないまま通るようになる検査がある。扱い方は [0326](../0326-refactor-extract-domains-from-large-types.md) の「進め方」に書いた。
+関数を移すと、落ちるか、何も見ないまま通るようになる検査がある。扱い方は [0326](0326-refactor-extract-domains-from-large-types.md) の「進め方」に書いた。
 
 | 検査 | 読んでいるもの |
 |---|---|
@@ -42,7 +42,7 @@ messageId と sessionId を渡して encode させ、送受信までする inter
 
 ## 受け入れ条件
 
-[0326](../0326-refactor-extract-domains-from-large-types.md) の「受け入れ条件」にある共通の 3 つと、次の条件を当てる。
+[0326](0326-refactor-extract-domains-from-large-types.md) の「受け入れ条件」にある共通の 3 つと、次の条件を当てる。
 
 - [x] stored property を internal へ広げていない
 
@@ -89,7 +89,7 @@ lint の規則は 6 通りに壊し、全部で規則の自己テストが落ち
 
 ### 検査
 
-初めの 3 つは commit ごとに回した。タイマーの commit ([0336](0336-refactor-share-transfer-state-between-read-and-write.md) の「続き」) と、署名のテストの commit ([121](../121-refactor-smbsession-state-collaborators.md)) も同じ。残りは 2 つの commit をまとめて測った。
+初めの 3 つは commit ごとに回した。タイマーの commit ([0336](0336-refactor-share-transfer-state-between-read-and-write.md) の「続き」) と、署名のテストの commit ([121](../pending/121-refactor-smbsession-state-collaborators.md)) も同じ。残りは 2 つの commit をまとめて測った。
 
 - unit: Linux の container で、1,556 本と 1,557 本。失敗 0、skip 66
 - E2E: `smb302-encrypted-required` と `smb311-signing-required` の 2 つのプロファイルで失敗 0
@@ -125,7 +125,7 @@ opus のサブエージェントに、読み取りだけで攻めさせた。
 | 4 | 5 本の、旧実装との振る舞いの差 | 0 | 0 | 2 |
 | 4 | 5 本の message・コメント・テスト・文書の主張 | 0 | 4 | 10 |
 
-表の「タイマー」と「転送」の commit は [0336](0336-refactor-share-transfer-state-between-read-and-write.md) の「続き」、「署名のテスト」の commit は [121](../121-refactor-smbsession-state-collaborators.md) のもの。一緒に頼んだので、件数はここにまとめて書いた。
+表の「タイマー」と「転送」の commit は [0336](0336-refactor-share-transfer-state-between-read-and-write.md) の「続き」、「署名のテスト」の commit は [121](../pending/121-refactor-smbsession-state-collaborators.md) のもの。一緒に頼んだので、件数はここにまとめて書いた。
 
 採った主な指摘は次のとおり。
 

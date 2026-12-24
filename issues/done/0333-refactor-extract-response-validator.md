@@ -4,13 +4,13 @@
 
 > 済み (2026-12-24)。変えた所と、確かめたことは「実装の記録」。
 >
-> 順番: [121](../121-refactor-smbsession-state-collaborators.md) の候補 3 の S5 の後に、その S6 として行う。[0326](../0326-refactor-extract-domains-from-large-types.md) の「子 issue」に、全体の順を書いた。
+> 順番: [121](../pending/121-refactor-smbsession-state-collaborators.md) の候補 3 の S5 の後に、その S6 として行う。[0326](0326-refactor-extract-domains-from-large-types.md) の「子 issue」に、全体の順を書いた。
 
 ## 概要
 
 サーバの応答を受け取る前に行う検証を、`SMBSession` から型に出す。まとまりは 7 メソッド・321 行で、どれも同期で、actor の状態を書き換えない。
 出すのはそのうち 4 つ・276 行 (`validateResponseSlice`・`validateResponseHeader`・`verifyTransformResponseSessionId`・`splitResponseChain`)。121 の候補 3 の設計で決めた。
-親は [0326](../0326-refactor-extract-domains-from-large-types.md)。型の大きさの計測・候補を選んだ理由・共通の進め方と受け入れ条件は、親に書いてある。
+親は [0326](0326-refactor-extract-domains-from-large-types.md)。型の大きさの計測・候補を選んだ理由・共通の進め方と受け入れ条件は、親に書いてある。
 
 出すと、検証が状態を書かないことをコンパイラが守れる。応答 1 つの検証は、session なしでテストできる。
 変わる理由は分かれず、検証は既に 1 か所にあるので、探す範囲は狭くならない。
@@ -20,7 +20,7 @@
 
 ## 121 の候補 3 が先に要る理由
 
-[121](../121-refactor-smbsession-state-collaborators.md) は、応答の照合を候補 3 の範囲に入れ、`validateResponseSlice` の 2 段の確定を表せる API を候補 3 の難所に挙げている。先に境界を決めると、作り直しになりうる。そこで、候補 3 と同じ設計の中で境界を決める。
+[121](../pending/121-refactor-smbsession-state-collaborators.md) は、応答の照合を候補 3 の範囲に入れ、`validateResponseSlice` の 2 段の確定を表せる API を候補 3 の難所に挙げている。先に境界を決めると、作り直しになりうる。そこで、候補 3 と同じ設計の中で境界を決める。
 
 - 121 の候補 3 の S5 より先に出すと、S5 までの変更のたびに、値の写しを作る所を書き直すことになる
 - 応答ごとに通る所を変えるので、性能の計測も要る
@@ -40,7 +40,7 @@
 
 ## 受け入れ条件
 
-[0326](../0326-refactor-extract-domains-from-large-types.md) の「受け入れ条件」にある共通の 3 つを当てる。境界を決めたので、この候補だけの条件を足す (2026-12-24)。
+[0326](0326-refactor-extract-domains-from-large-types.md) の「受け入れ条件」にある共通の 3 つを当てる。境界を決めたので、この候補だけの条件を足す (2026-12-24)。
 
 - 検証は、actor の状態も要求の記録も書き換えない。落ちた応答は何も変えない
 - 64 KiB あたりの命令の数が、S5 の後より +0.1% を超えて増えない (Linux と macOS)

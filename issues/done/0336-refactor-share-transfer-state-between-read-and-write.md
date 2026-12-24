@@ -5,7 +5,7 @@
 ## 概要
 
 READ と WRITE の転送が別々に持っていた、止め方・drain・終わらせ方の状態と規則を、1 つの型にまとめた (2026-12-23)。
-親は [0326](../0326-refactor-extract-domains-from-large-types.md)。型の大きさの計測・候補を選んだ理由・共通の進め方と受け入れ条件は、親に書いてある。
+親は [0326](0326-refactor-extract-domains-from-large-types.md)。型の大きさの計測・候補を選んだ理由・共通の進め方と受け入れ条件は、親に書いてある。
 
 ## 案
 
@@ -36,7 +36,7 @@ actor には名前の Read と Write だけが違う関数が 20 組ある。名
 
 ## 同じ commit で直す検査
 
-関数を移すと、落ちるか、何も見ないまま通るようになる検査がある。扱い方は [0326](../0326-refactor-extract-domains-from-large-types.md) の「進め方」に書いた。
+関数を移すと、落ちるか、何も見ないまま通るようになる検査がある。扱い方は [0326](0326-refactor-extract-domains-from-large-types.md) の「進め方」に書いた。
 
 | 検査 | 読んでいるもの |
 |---|---|
@@ -44,7 +44,7 @@ actor には名前の Read と Write だけが違う関数が 20 組ある。名
 
 ## 受け入れ条件
 
-[0326](../0326-refactor-extract-domains-from-large-types.md) の「受け入れ条件」にある共通の 3 つと、次の条件を当てる。
+[0326](0326-refactor-extract-domains-from-large-types.md) の「受け入れ条件」にある共通の 3 つと、次の条件を当てる。
 
 - [x] 着手の前に、許す性能の低下の幅をここに数字で書き、着手前の master と比べて収まっている。CI の gate (throughput −15%・user CPU +25%) は広く、`2d3923c` の低下も通したので、この判定には使わない
   - 決めた幅 (2026-12-23、着手の前に決めた): 64 KiB を 1 回送るあたりの命令の数が、着手前の master (`fe813c4`) より、READ と WRITE のどちらでも 0.1% を超えて増えない。Linux と macOS の両方で数える。CI の 20 組では、速さの低下が、コードが同じ run に出た幅 (読み取り 3.45%、書き込み 2.43%) に収まる
@@ -277,8 +277,8 @@ CI: [Performance](https://github.com/jiikko/swift-smbee/actions/runs/51361698497
 - 署名を確かめる前に捨てる応答
   - 取り消した要求への 2 つ目の応答: `testASecondAnswerToACancelledRequestIsDiscardedBeforeItsSignatureIsChecked`
   - MessageId が 0xFFFFFFFFFFFFFFFF のものと、command が OPLOCK_BREAK のもの: `testAMessageForTheReservedMessageIdOrAnOplockBreakIsDiscardedBeforeItsSignatureIsChecked`
-  - 知らない MessageId への応答は逆で、署名を先に確かめる。[121](../121-refactor-smbsession-state-collaborators.md) の S0 の 1
-- tree の後片付けの 2 本は、[121](../121-refactor-smbsession-state-collaborators.md) の「段階」の S0 に書いた
+  - 知らない MessageId への応答は逆で、署名を先に確かめる。[121](../pending/121-refactor-smbsession-state-collaborators.md) の S0 の 1
+- tree の後片付けの 2 本は、[121](../pending/121-refactor-smbsession-state-collaborators.md) の「段階」の S0 に書いた
 
 規則を 1 つずつ壊した 10 通りで、落ちたのは足したか広げたテストだけだった。
 

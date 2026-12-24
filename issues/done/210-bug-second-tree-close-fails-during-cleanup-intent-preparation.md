@@ -58,7 +58,7 @@ concurrency 監査 (2026-12-05。forge Minimum+) の発見 (型は K1: check-the
 ## 関連
 
 - [208-bug-concurrent-session-close-returns-before-cleanup-finishes.md](208-bug-concurrent-session-close-returns-before-cleanup-finishes.md): session 側の同じ形
-- [121-refactor-smbsession-state-collaborators.md](../121-refactor-smbsession-state-collaborators.md): `SMBSession` の状態の分割
+- [121-refactor-smbsession-state-collaborators.md](../pending/121-refactor-smbsession-state-collaborators.md): `SMBSession` の状態の分割
 
 ## 反証レビュー (2026-12-05、opus の read-only サブエージェント 1 体)
 
@@ -77,4 +77,4 @@ P1 2 件を反映した: 4 の await は処理中の request があるときだ�
   - P3 (記録・今回より前からある形): 別の facade (`bestEffortTreeDisconnect` の owner) の 2 本目が 1 本目の intent を受け取ると、request の barrier は 1 本目の owner に付いているので 2 本目の `closeFacade` は止まらず、2 つの worker が `performTreeCleanup` の owner の確認を通りうる。前の `existing` の経路も同じで、今回はそれより早く起こさない。TREE_DISCONNECT が 2 本出るかは確かめていない
   - P3 (記録・前からある形): 1 本目が止まっている間に別の後片付けが intent を消すと、待っていた側も 1 本目と同じく古い intent を受け取り `.notAttempted("…owner is no longer current")` になる
 - [x] CI (2026-12-09): `bin/ci/verify-agent-push` が f251df2 (この issue の commit を含む tip) で rc=0
-- 同じ形の待ちが残っていた (2026-12-24): 2 本目が待つ人の一覧に入る前の 1 周で 1 本目の準備が終わると、起こされなかった。[0341](../0341-bug-request-never-returns-when-the-connection-ends-at-the-queue.md) で直した
+- 同じ形の待ちが残っていた (2026-12-24): 2 本目が待つ人の一覧に入る前の 1 周で 1 本目の準備が終わると、起こされなかった。[0341](0341-bug-request-never-returns-when-the-connection-ends-at-the-queue.md) で直した

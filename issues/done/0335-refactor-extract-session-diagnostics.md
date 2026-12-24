@@ -5,7 +5,7 @@
 ## 概要
 
 log と warning に使う `diagnosticSessionId`・`debugLogger`・`warningHandler` を、1 つの型 `SMBSessionDiagnostics` にまとめた (2026-12-24)。
-親は [0326](../0326-refactor-extract-domains-from-large-types.md)。型の大きさの計測・候補を選んだ理由・共通の進め方と受け入れ条件は、親に書いてある。
+親は [0326](0326-refactor-extract-domains-from-large-types.md)。型の大きさの計測・候補を選んだ理由・共通の進め方と受け入れ条件は、親に書いてある。
 
 単独で行うと得るものが小さいので、log か warning の出し方を次に変えるときまで待つとしていた。2026-12-24 のユーザー指示を受けて、待たずに行った。
 
@@ -103,7 +103,7 @@ opus のサブエージェント 1 体に、前の形と比べて動きが変わ
 
 ## 受け入れ条件
 
-[0326](../0326-refactor-extract-domains-from-large-types.md) の「受け入れ条件」にある共通の 3 つと、次の条件を当てた。
+[0326](0326-refactor-extract-domains-from-large-types.md) の「受け入れ条件」にある共通の 3 つと、次の条件を当てた。
 
 - [x] 共通の 3 つ。既にあるテストで変えた所は「検査」に書いた
 - [x] 3 つの値を組で渡す呼び出しが無い

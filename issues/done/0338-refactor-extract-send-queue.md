@@ -2,7 +2,7 @@
 
 起票日: 2026-12-23
 
-> 順番: 先に要った [121](121-refactor-smbsession-state-collaborators.md) の候補 3 の S7 は済んだ (2026-12-24)。[0326](0326-refactor-extract-domains-from-large-types.md) の「子 issue」に、全体の順を書いた。
+> 順番: 先に要った [121](../pending/121-refactor-smbsession-state-collaborators.md) の候補 3 の S7 は済んだ (2026-12-24)。[0326](0326-refactor-extract-domains-from-large-types.md) の「子 issue」に、全体の順を書いた。
 
 ## 概要
 
@@ -106,7 +106,7 @@ credit を取った後に誰かが await を足すと、断ることがありう
 
 - [x] 2 つの列と CANCEL の状態を、`SMBSendQueue` と `SMBWireRequest` の外から書けない
 - [x] `enqueueRequest` に、転送かどうかの分岐が無い
-- [ ] 命令の数が前の commit より +0.1% を超えない (どの commit も。Linux と macOS)
+- [x] 命令の数が前の commit より +0.1% を超えない (どの commit も。Linux と macOS)
 
 ## 記録 (2026-12-24)
 
@@ -123,7 +123,7 @@ credit を取った後に誰かが await を足すと、断ることがありう
 - 列へ入れる関数は packet を引き取る (`consuming`)。前は呼び出し元も持っていたので、CreditRequest を書き込むときに packet の全体が写されていた
 - 列に入れられるのは、呼び出し元が答えを待っていて、まだ送っていない要求だけ。`append` の assert で確かめる
 - 共有を閉じる処理は、列の要求がまだ送られていないかを見なくなった。終わった要求は列に無いため。取り消した要求が残らないことは、足した credit のテストが見る
-- 列から取り出してから MessageId を付けるまでに、待ちを入れない ([121](121-refactor-smbsession-state-collaborators.md) の S7 の記録)。`takeRequest` が要求を列から外すので、その間に session が終わると、呼び出し元へ誰も答えない
+- 列から取り出してから MessageId を付けるまでに、待ちを入れない ([121](../pending/121-refactor-smbsession-state-collaborators.md) の S7 の記録)。`takeRequest` が要求を列から外すので、その間に session が終わると、呼び出し元へ誰も答えない
 - `SMBSession` は 8,853 行から 8,720 行になった (0326 の起票時は 11,818 行)
 
 ### 変えたテスト
@@ -149,8 +149,9 @@ credit を取った後に誰かが await を足すと、断ることがありう
 | macOS・`unused_declaration` | lint・規則の自己テスト・debug と release の build が通った。`unused_declaration` は 0 件 |
 | 命令の数 (1 つ前の commit との差、READ / WRITE)、0338-1 | Linux −0.29% / −0.26%、macOS −0.41% / −0.12% |
 | 同じ、0338-2 | Linux −0.99% / −2.57%、macOS −2.38% / −4.68% |
-| 同じ、0338-3 | Linux +0.04% / +0.05%、macOS −0.04% / −0.04% |
-| CI の 20 組 (前の push との差、READ / WRITE) | push の後に書く |
+| 同じ、0338-3 | Linux +0.05% / +0.03%、macOS −0.04% / −0.04%。macOS の値は、反証の指摘を直す前の形で測った。直した所は CANCEL の経路で、転送は通らない |
+| 命令の数 (前の push との差、READ / WRITE) | Linux −1.25% / −2.78% |
+| CI の 20 組 (前の push との差、READ / WRITE) | 速さ +0.35% / +1.68%、user CPU −0.62% / −2.16%、system CPU −0.23% / −0.42%、メモリ +0.01%。どれも、同じコードの幅の中。run 51538466072 |
 
 わざと 29 通りに壊してテストを回すと、25 通りでテストが落ちた。落ちなかった 4 通りは次のとおり。
 

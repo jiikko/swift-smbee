@@ -2,7 +2,7 @@
 
 起票日: 2026-12-24
 
-関連: [121](121-refactor-smbsession-state-collaborators.md)、[106](done/106-feat-unsent-request-retirement-primitive.md)、[077](done/077-bug-late-operation-after-closetransport-pends-forever.md)、[210](done/210-bug-second-tree-close-fails-during-cleanup-intent-preparation.md)、[013](013-linux-ci-intermittent-hang.md)
+関連: [121](../pending/121-refactor-smbsession-state-collaborators.md)、[106](106-feat-unsent-request-retirement-primitive.md)、[077](077-bug-late-operation-after-closetransport-pends-forever.md)、[210](210-bug-second-tree-close-fails-during-cleanup-intent-preparation.md)、[013](../013-linux-ci-intermittent-hang.md)
 
 ## 概要
 
@@ -110,4 +110,4 @@ opus の反証を 2 周通した (読み取りだけ)。直しは、2 周とも�
 - [x] 直す前に落ち、直した後に通るテストがある
 - [x] 転送の要求の扱いは変わらない
 - [x] 同じ形を SwiftLint の規則 `continuation_closure_without_resume` で止める。直す前のコードに当てると、直した 2 か所を指した。見ない形は、規則のコメントに書いた
-- [ ] `verify-agent-push` の Test / E2E / Performance が成功する
+- [x] `verify-agent-push` の Test / E2E / Performance が成功する

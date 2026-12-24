@@ -14,39 +14,51 @@
 
 | 候補 | 元の型 | 出す型 | READ / WRITE の経路 | 危険 | 状態 |
 |---|---|---|---|---|---|
-| [1. 接続の確立](done/0332-refactor-extract-handshake-directory-transfer-and-upload.md) | `SMBSession` | `SMBNegotiatedSession`・`SMBSessionHandshake` | 大きさの上限を読む所だけ | 中 | 済み (2026-12-23) |
-| [2. ディレクトリの再帰転送](done/0332-refactor-extract-handshake-directory-transfer-and-upload.md) | `SMBClient` | `SMBDirectoryTransfer` | 通らない | 低 | 済み (2026-12-23) |
-| [3. ファイル 1 つの upload](done/0332-refactor-extract-handshake-directory-transfer-and-upload.md) | `SMBClientSession` | `SMBLocalFileUpload` と、関数 `withUploadTarget` | WRITE の chunk を読む closure だけ | 低〜中 | 済み (2026-12-23) |
-| [4. 応答の検証](done/0333-refactor-extract-response-validator.md) | `SMBSession` | `SMBResponseValidator` | 受信の frame ごと | 中 | 済み (2026-12-24) |
-| [5. tree の受け入れ判定](done/0334-refactor-tree-admission-in-retirement-ledger.md) | `SMBSession` | 既にある `SMBResourceRetirementLedger` | 要求ごと | 低 | 済み (2026-12-24) |
-| [6. 診断](done/0335-refactor-extract-session-diagnostics.md) | `SMBSession` | `SMBSessionDiagnostics` | chunk ごと (log が無効でも判定が走る) | 低 | 済み (2026-12-24) |
-| [7. 転送 1 本の共通の状態](done/0336-refactor-share-transfer-state-between-read-and-write.md) | `SMBSession` | `SMBSessionTransfer` | chunk ごと | 中 | 済み (2026-12-23) |
-| [8. 転送の要求の状態を変える規則](done/0337-refactor-extract-transfer-request-ownership.md) | `SMBSession` | `SMBTransferRequest` | chunk ごとに READ 16 回・WRITE 14 回 | 高 | 済み (2026-12-24) |
-| [9. 送信待ちの列](0338-refactor-extract-send-queue.md) | `SMBSession` | 未定 | 要求ごと | 中 | 未着手 |
-| [10. SMB コマンドの層](done/0339-refactor-move-smb-commands-to-their-own-file.md) | `SMBSession` | 型は出さず、別のファイルへ移す | 通らない (READ / WRITE の 1 chunk は残す) | 低 | 済み (2026-12-23) |
+| [1. 接続の確立](0332-refactor-extract-handshake-directory-transfer-and-upload.md) | `SMBSession` | `SMBNegotiatedSession`・`SMBSessionHandshake` | 大きさの上限を読む所だけ | 中 | 済み (2026-12-23) |
+| [2. ディレクトリの再帰転送](0332-refactor-extract-handshake-directory-transfer-and-upload.md) | `SMBClient` | `SMBDirectoryTransfer` | 通らない | 低 | 済み (2026-12-23) |
+| [3. ファイル 1 つの upload](0332-refactor-extract-handshake-directory-transfer-and-upload.md) | `SMBClientSession` | `SMBLocalFileUpload` と、関数 `withUploadTarget` | WRITE の chunk を読む closure だけ | 低〜中 | 済み (2026-12-23) |
+| [4. 応答の検証](0333-refactor-extract-response-validator.md) | `SMBSession` | `SMBResponseValidator` | 受信の frame ごと | 中 | 済み (2026-12-24) |
+| [5. tree の受け入れ判定](0334-refactor-tree-admission-in-retirement-ledger.md) | `SMBSession` | 既にある `SMBResourceRetirementLedger` | 要求ごと | 低 | 済み (2026-12-24) |
+| [6. 診断](0335-refactor-extract-session-diagnostics.md) | `SMBSession` | `SMBSessionDiagnostics` | chunk ごと (log が無効でも判定が走る) | 低 | 済み (2026-12-24) |
+| [7. 転送 1 本の共通の状態](0336-refactor-share-transfer-state-between-read-and-write.md) | `SMBSession` | `SMBSessionTransfer` | chunk ごと | 中 | 済み (2026-12-23) |
+| [8. 転送の要求の状態を変える規則](0337-refactor-extract-transfer-request-ownership.md) | `SMBSession` | `SMBTransferRequest` | chunk ごとに READ 16 回・WRITE 14 回 | 高 | 済み (2026-12-24) |
+| [9. 送信待ちの列](0338-refactor-extract-send-queue.md) | `SMBSession` | `SMBSendQueue` | 要求ごと | 中 | 済み (2026-12-24) |
+| [10. SMB コマンドの層](0339-refactor-move-smb-commands-to-their-own-file.md) | `SMBSession` | 型は出さず、別のファイルへ移す | 通らない (READ / WRITE の 1 chunk は残す) | 低 | 済み (2026-12-23) |
 
-残りは、次の順で行う。S1〜S7 は [121](121-refactor-smbsession-state-collaborators.md) の候補 3 の段階で、中身は 121 の「段階」の表にある。
+残りは、次の順で行った。S1〜S7 は [121](../pending/121-refactor-smbsession-state-collaborators.md) の候補 3 の段階で、中身は 121 の「段階」の表にある。
 
 1. S1。1 つの要求の状態の写しを消す commit 3 本。済み (2026-12-24)
-2. 候補 6 ([0335](done/0335-refactor-extract-session-diagnostics.md))。小さく、ほかの候補を待たない。済み (2026-12-24)
+2. 候補 6 ([0335](0335-refactor-extract-session-diagnostics.md))。小さく、ほかの候補を待たない。済み (2026-12-24)
 3. S2・S4a〜d・S5。1 つの要求の状態を、1 つの型に持たせる。済み (2026-12-24)
-4. 候補 4 ([0333](done/0333-refactor-extract-response-validator.md))。S6 として行った (2026-12-24)
-5. 候補 8 ([0337](done/0337-refactor-extract-transfer-request-ownership.md))。S7 の前に行った (2026-12-24)
+4. 候補 4 ([0333](0333-refactor-extract-response-validator.md))。S6 として行った (2026-12-24)
+5. 候補 8 ([0337](0337-refactor-extract-transfer-request-ownership.md))。S7 の前に行った (2026-12-24)
 6. S3・S7。接続前の経路に乗るテストを直し、送信の経路を 1 本にした。済み (2026-12-24)
-7. 候補 9 ([0338](0338-refactor-extract-send-queue.md))
+7. 候補 9 ([0338](0338-refactor-extract-send-queue.md))。済み (2026-12-24)
 
 2026-12-24 のユーザー指示「つぎの5hリセットのタイミングでそれらのsub issueをやりやすい順番で処理していって」による。どれから行うかは指示に無いので、先に要るものが無い小さい候補から並べた。
 それまで保留にしていた候補 4・6・8・9 も、この指示で行う。
+
+## 結果 (2026-12-24)
+
+候補 10 個がすべて済んだ。
+
+- `SMBSession` は 11,818 行から 8,720 行 (−26.2%) になった。`SMBClient` は −9.5%、`SMBClientSession` は −6.6%
+- CI の 20 組で、変更のせいで遅くなったと言える差は無い。速くなったのは 121 の S4 で、READ が +6.81%、WRITE が +5.29%。値は、それぞれの issue と 121 の記録にある
+- 署名だけの 64 KiB の転送の命令は、121 の S2 から S7 までで macOS は READ −17.57%・WRITE −16.77%、Linux は −7.26%・−7.73% になった。候補 9 でさらに減った
+- 途中で見つけた前からの不具合 2 つを直した ([0340](0340-bug-cleanup-request-past-its-deadline-gets-connection-closed.md)・[0341](0341-bug-request-never-returns-when-the-connection-ends-at-the-queue.md))
+
+`SMBSession` に残る大きいまとまりは、送信の loop・転送の step・後片付け。どれも途中に await があり、その前後で session のほかの状態を変える。
+これ以上出すには、[121](../pending/121-refactor-smbsession-state-collaborators.md) に残した 2 つの作業が先に要る。送信の経路・応答の照合・transfer の engine のどれかに機能を足すときに行う。
 
 ## 3 つの型の大きさ
 
 候補を出した後の行数は次のとおり。数え方は「型の大きさ」と同じ。
 
-| 型 | 起票時 (`4c9b3dd`) | 候補 1〜3 の後 (`14f30bd`) | 候補 7・10 の後 (`9182333`) | 候補 5・6 と 121 の S1 の後 (`b04f7bb`) | 121 の S2〜S5 の後 (`5655f77`) | 候補 4・8 の後 (`658a2b9`) |
-|---|---|---|---|---|---|---|
-| `SMBSession` | 11,818 | 11,647 | 11,233 | 10,983 | 10,119 | 9,444 (−20.1%) |
-| `SMBClient` | 3,048 | 2,759 | 2,759 | 2,759 | 2,759 | 2,759 (−9.5%) |
-| `SMBClientSession` | 1,700 | 1,583 | 1,583 | 1,583 | 1,583 | 1,583 (−6.9%) |
+| 型 | 起票時 (`4c9b3dd`) | 候補 1〜3 の後 (`14f30bd`) | 候補 7・10 の後 (`9182333`) | 候補 5・6 と 121 の S1 の後 (`b04f7bb`) | 121 の S2〜S5 の後 (`5655f77`) | 候補 4・8 の後 (`658a2b9`) | 121 の S7・0341・候補 9 の後 (`938c37b`) |
+|---|---|---|---|---|---|---|---|
+| `SMBSession` | 11,818 | 11,647 | 11,233 | 10,983 | 10,119 | 9,444 (−20.1%) | 8,720 (−26.2%) |
+| `SMBClient` | 3,048 | 2,759 | 2,759 | 2,759 | 2,759 | 2,759 (−9.5%) | 2,757 (−9.5%) |
+| `SMBClientSession` | 1,700 | 1,583 | 1,583 | 1,583 | 1,583 | 1,583 (−6.9%) | 1,587 (−6.6%) |
 
 `SMBSession` の行数には、候補 10 で `SMBSession+Commands.swift` へ移した 499 行も入っている。
 
@@ -178,12 +190,12 @@ stored の残り 12 個は host・port・timeout などの設定。
 
 始める (2026-12-24)。前の日には「始めない」を選んでいた。推奨どおりに決めたもので、ユーザーが選んだ決定ではなかった。
 2026-12-24 のユーザー指示は、この issue の子を処理していくこと。そのうち 3 つ (候補 4・8・9) には、121 の候補 3 が先に要る。指示は 121 を名指ししていない。含まれると読み、ユーザーにそう伝えた。
-設計は [121](121-refactor-smbsession-state-collaborators.md) の「候補 3 の設計」にある。
+設計は [121](../pending/121-refactor-smbsession-state-collaborators.md) の「候補 3 の設計」にある。
 
 - 始める: `SMBSession` を大きく薄くする道が開く。候補 4・8・9 と 293 の C が続けられる。受信と送信のすべての要求が通る経路の作り替えで、候補 1〜10 のどれよりも危険が大きい
 - 待つ (前の日の推奨): `SMBSession` から出るのは、今すぐ出せる候補の 4% ほどと候補 7 の分に留まる。候補 1〜3 と 7 を終え、性能の測り方が固まってから決め直す
 
-判断 1 (候補 7 を進めるか) は [0336](done/0336-refactor-share-transfer-state-between-read-and-write.md)、判断 3 (候補 10 を行うか) は [0339](done/0339-refactor-move-smb-commands-to-their-own-file.md) に移した。どちらも行った。
+判断 1 (候補 7 を進めるか) は [0336](0336-refactor-share-transfer-state-between-read-and-write.md)、判断 3 (候補 10 を行うか) は [0339](0339-refactor-move-smb-commands-to-their-own-file.md) に移した。どちらも行った。
 
 ## 反証レビュー (2026-12-23)
 
@@ -211,13 +223,14 @@ stored の残り 12 個は host・port・timeout などの設定。
 
 ## 関連
 
-- [121](121-refactor-smbsession-state-collaborators.md): `SMBSession` の状態を struct へ出す計画。121 の候補 1・2 は済み。3 はこの issue の続きとして行う。4 と、転送の step を分ける作業は、機能を足すまで待つ
-- [293](done/293-refactor-smbsession-send-cleanup-duplicated-rules.md): 送信と後片付けの経路の写し。全部寄せた (2026-12-24)
-- [288](done/288-design-audit-smbee-sources-2026-12-17.md)・[136](done/136-chore-responsibility-audit-low-findings-and-rejections.md)・[146](done/146-chore-duplication-audit-low-findings-and-rejections.md): 却下した案と、再提起の条件
-- [291](done/291-refactor-extract-watch-reconnect-policy.md)・[134](done/134-refactor-dfs-resolution-embedded-in-one-shot-client.md)・[290](done/290-refactor-isolate-local-download-installation.md): 規則だけを外へ出した前例
-- [102](done/102-task-architecture-review-2026-10-01.md)・[119](done/119-refactor-split-smbclient-and-test-monoliths.md): ファイルを分けるだけの分割の結論
+- [121](../pending/121-refactor-smbsession-state-collaborators.md): `SMBSession` の状態を struct へ出す計画。121 の候補 1・2 は済み。3 はこの issue の続きとして行う。4 と、転送の step を分ける作業は、機能を足すまで待つ
+- [293](293-refactor-smbsession-send-cleanup-duplicated-rules.md): 送信と後片付けの経路の写し。全部寄せた (2026-12-24)
+- [288](288-design-audit-smbee-sources-2026-12-17.md)・[136](136-chore-responsibility-audit-low-findings-and-rejections.md)・[146](146-chore-duplication-audit-low-findings-and-rejections.md): 却下した案と、再提起の条件
+- [291](291-refactor-extract-watch-reconnect-policy.md)・[134](134-refactor-dfs-resolution-embedded-in-one-shot-client.md)・[290](290-refactor-isolate-local-download-installation.md): 規則だけを外へ出した前例
+- [102](102-task-architecture-review-2026-10-01.md)・[119](119-refactor-split-smbclient-and-test-monoliths.md): ファイルを分けるだけの分割の結論
 
 ## 進捗
 
 - [x] 候補を探し、順位を付けた。反証レビュー 3 本の指摘を反映した (2026-12-23)
 - [x] 候補ごとの issue に分けた (2026-12-24)。それぞれの進み具合は「子 issue」の表に書く
+- [x] 候補 1〜10 がすべて済んだ (2026-12-24)

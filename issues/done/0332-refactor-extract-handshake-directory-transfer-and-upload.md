@@ -5,7 +5,7 @@
 ## 概要
 
 `SMBSession` の接続の確立、`SMBClient` のディレクトリの再帰転送、`SMBClientSession` のファイル 1 つの upload を、それぞれ型に出した (2026-12-23)。
-親は [0326](../0326-refactor-extract-domains-from-large-types.md)。型の大きさの計測・候補を選んだ理由・共通の進め方と受け入れ条件は、親に書いてある。
+親は [0326](0326-refactor-extract-domains-from-large-types.md)。型の大きさの計測・候補を選んだ理由・共通の進め方と受け入れ条件は、親に書いてある。
 
 ## 案
 
@@ -84,7 +84,7 @@
 
 ## 同じ commit で直す検査
 
-関数を移すと、落ちるか、何も見ないまま通るようになる検査がある。扱い方は [0326](../0326-refactor-extract-domains-from-large-types.md) の「進め方」に書いた。
+関数を移すと、落ちるか、何も見ないまま通るようになる検査がある。扱い方は [0326](0326-refactor-extract-domains-from-large-types.md) の「進め方」に書いた。
 
 | 候補 | 検査 | 読んでいるもの |
 |---|---|---|
@@ -93,7 +93,7 @@
 
 ## 受け入れ条件
 
-[0326](../0326-refactor-extract-domains-from-large-types.md) の「受け入れ条件」にある共通の 3 つは、どれも満たした (2026-12-23、`14f30bd`)。候補ごとの条件は次のとおり。
+[0326](0326-refactor-extract-domains-from-large-types.md) の「受け入れ条件」にある共通の 3 つは、どれも満たした (2026-12-23、`14f30bd`)。候補ごとの条件は次のとおり。
 
 - [x] 候補 1: 断った接続が credential を手放すことと、署名の準備が済むことを、抽出の前の commit で固定してある。交渉の結果の持ち主が 1 つで、`SMBSessionHandshake` は送受信と await をしない
 - [x] 候補 2: 選択肢を 1 つ足すときに、再帰の引数と再帰の呼び出しを直さない。download が skip を知らせる 2 つの場合のテストを、抽出の前の commit で足してある
@@ -109,7 +109,7 @@
 | `SMBClient` | 3,048 | 2,759 |
 | `SMBClientSession` | 1,700 | 1,583 |
 
-数え方は [0326](../0326-refactor-extract-domains-from-large-types.md) の「型の大きさ」と同じ。出した型は `SMBSessionHandshake` 265 行・`SMBNegotiatedSession` 55 行・`SMBDirectoryTransfer` 211 行・`SMBLocalFileUpload` 70 行。
+数え方は [0326](0326-refactor-extract-domains-from-large-types.md) の「型の大きさ」と同じ。出した型は `SMBSessionHandshake` 265 行・`SMBNegotiatedSession` 55 行・`SMBDirectoryTransfer` 211 行・`SMBLocalFileUpload` 70 行。
 
 ### 起票時の案から変えた所
 

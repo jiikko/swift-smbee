@@ -2,13 +2,15 @@
 
 起票日: 2026-12-04
 
-> **再開 (2026-12-24)**: 候補 3 (`SMBWireRequestTable`) を、機能を足すのを待たずに行う。S0〜S7 が済んだ。
-> 設計・段階・記録は「候補 3 の設計」にある。
-> 2026-12-16 から保留にしていた。reader と送信の hot path の作り替えなので、送信の経路・応答の照合・transfer の engine のどれかに機能を足すまで行わない、という決定だった。
-> 変えたきっかけは、[0326](0326-refactor-extract-domains-from-large-types.md) の子 issue を処理していくという 2026-12-24 のユーザー指示。子のうち 3 つに、候補 3 が先に要る。
-> 今も機能を足すまで待つのは、候補 4 (`SMBReaderEpoch`) と、transfer の step を「同期の決定」と「await する効果」に分ける作業。0326 の候補 8 (転送の要求の状態を変える規則) は待たずに済ませた ([0337](done/0337-refactor-extract-transfer-request-ownership.md))。
+> **保留 (2026-12-24)**: 候補 1〜3 は済んだ。残りは次の 2 つで、送信の経路・応答の照合・transfer の engine のどれかに機能を足すときに再開する。
+>
+> - 候補 4 (`SMBReaderEpoch`)
+> - transfer の step を「同期の決定」と「await する効果」に分ける作業。READ の応答を受け入れる規則が 4 か所に写されているのも、このときに 1 つにする
+>
+> 候補 3 (`SMBWireRequestTable`) は、2026-12-16 から同じ条件で保留にしていた。2026-12-24 に、機能を足すのを待たずに行った。
+> きっかけは、[0326](../done/0326-refactor-extract-domains-from-large-types.md) の子 issue を処理していくというユーザー指示。子のうち 3 つに、候補 3 が先に要った。設計・段階・記録は「候補 3 の設計」にある。
 
-関連: [done/102-task-architecture-review-2026-10-01.md](done/102-task-architecture-review-2026-10-01.md), [done/106-feat-unsent-request-retirement-primitive.md](done/106-feat-unsent-request-retirement-primitive.md), [done/119-refactor-split-smbclient-and-test-monoliths.md](done/119-refactor-split-smbclient-and-test-monoliths.md), [../docs/architecture.md](../docs/architecture.md)
+関連: [done/102-task-architecture-review-2026-10-01.md](../done/102-task-architecture-review-2026-10-01.md), [done/106-feat-unsent-request-retirement-primitive.md](../done/106-feat-unsent-request-retirement-primitive.md), [done/119-refactor-split-smbclient-and-test-monoliths.md](../done/119-refactor-split-smbclient-and-test-monoliths.md), [../docs/architecture.md](../../docs/architecture.md)
 
 ## 概要
 
@@ -144,7 +146,7 @@ file の遷移だけが `.treeDisconnected` と `.terminal` を先に扱う・`c
 
 ## 候補 3 の設計 (2026-12-23 の調査)
 
-[0326](0326-refactor-extract-domains-from-large-types.md) の判断 2 (候補 3 を、機能を足すのを待たずに始めるか) の材料にするための調査。
+[0326](../done/0326-refactor-extract-domains-from-large-types.md) の判断 2 (候補 3 を、機能を足すのを待たずに始めるか) の材料にするための調査。
 opus のサブエージェントに `02b612a` を読ませて設計させ、別の opus のサブエージェントに反証させた。設計の段では、わざと壊す確認も、命令の数の計測もしていない。
 その後で S0 と S1 を行った (下の「S1 の記録」)。「今の形」と「段階」の数は、S1 の前のコードを指す。
 `02b612a` は 0326 の候補 7 より前だが、下の「今の形」の数は候補 7・10 の後も同じ (違う所はその場に書いた)。
@@ -157,11 +159,11 @@ opus のサブエージェントに `02b612a` を読ませて設計させ、別�
 | 本体 (S2〜S5・S7) | record と pending を 1 つの型にし、索引を struct に入れ、送信の経路を 1 本にする | 待つ → 行う。済み (2026-12-24) |
 | S0 | 今の挙動を固定するテスト 3 本。製品のコードは変えない | 済み (2026-12-23) |
 | S1 | 写しを消す commit 3 本 | 本体を待たずに行う。済み (2026-12-24) |
-| S6 | 応答の検証を外へ出す ([0333](done/0333-refactor-extract-response-validator.md)、0326 の候補 4) | S5 の後に行う。済み (2026-12-24) |
+| S6 | 応答の検証を外へ出す ([0333](../done/0333-refactor-extract-response-validator.md)、0326 の候補 4) | S5 の後に行う。済み (2026-12-24) |
 
 本体は、いったん待つと決め、次の日に行うと決め直した。経緯は下の「決めたこと」の 2 に書いた。
 
-[067](067-perf-partial-read-api-for-thumbnails.md) の B (CREATE・READ・CLOSE を 1 往復で送る) も、送信の経路に機能を足す。B にするか、読みを同時に出す D にするかは決まっていない。B を選ぶなら、本体の後に行う。
+[067](../067-perf-partial-read-api-for-thumbnails.md) の B (CREATE・READ・CLOSE を 1 往復で送る) も、送信の経路に機能を足す。B にするか、読みを同時に出す D にするかは決まっていない。B を選ぶなら、本体の後に行う。
 
 ### 今の形
 
@@ -192,7 +194,7 @@ opus のサブエージェントに `02b612a` を読ませて設計させ、別�
 | S0 (済み) | テスト 3 本 (下) | 無し | |
 | S1a (済み) | `pendingMessageIdByIdentity` を消す。`pendingResponses` と必ず一緒に動く写し | 無し | 表 1 つ |
 | S1b (済み) | `cancelledBeforeEnqueue` を消し、record の `caller` から導く | 再現テストを同じ commit に入れる | 集合 1 つ |
-| S1c (済み) | wire drain のタイマーを record だけに持たせる | 無し | 集合 1 つ・pending の 5 個・組の更新 8 か所・[293](done/293-refactor-smbsession-send-cleanup-duplicated-rules.md) の D |
+| S1c (済み) | wire drain のタイマーを record だけに持たせる | 無し | 集合 1 つ・pending の 5 個・組の更新 8 か所・[293](../done/293-refactor-smbsession-send-cleanup-duplicated-rules.md) の D |
 | S2 (済み) | cleanup の soft のタイマーを、identity で引く辞書 1 つにする | S0 の 3 本目 | 2 個・組の更新 2 か所・293 の B |
 | S4a〜d (済み) | pending を record へ移し、pending の型を消す | S1c・S2。S4c の前に、`transitionTransferRequest` の `.acceptFinal` を直す (S4 の記録の「決めたこと」) | 16 個 (record と同じ値 11・record も持つ事実 5)・組の更新 17 か所 |
 | S5 (済み) | 索引 2 つを `SMBWireRequestTable` に入れる | S0 の 2 本目・S4d | 表を直に書く口・293 の C |
@@ -229,7 +231,7 @@ S0 の 3 本 (2026-12-23 に足した。2 と 3 は、規則を壊すと足し�
   - record が無いときは、前と同じく、諦めていないものとして扱う。設計は「諦めた扱いにする」と書いていたが、その枝に届く順が無いので足していない
   - 記録の値は 1 か所で変わる。答えを返した要求や送る前に断った要求が後から取り消されても、`caller` は `.success` や `.localRefusal` のまま残る。前は `.cancelled` に変わり、identity が接続の終わりまで集合に残った。呼び出し元に見える違いは無い
 - S1c: 取り消した要求の応答を待つ期限とタイマーを、record だけに書く。集合 `terminalWireDrainTimerIdentities` と、pending の `wireDrain…` の property 5 個を消した。
-  - 期限を過ぎたら接続を終わらせる 5 つの関数は、理由だけを渡して `beginWireDrainTerminalization(cause:)` を呼ぶ ([293](done/293-refactor-smbsession-send-cleanup-duplicated-rules.md) の D)
+  - 期限を過ぎたら接続を終わらせる 5 つの関数は、理由だけを渡して `beginWireDrainTerminalization(cause:)` を呼ぶ ([293](../done/293-refactor-smbsession-send-cleanup-duplicated-rules.md) の D)
   - record の `wire` を `.sessionTerminal` にする文は書かない。`failAllPendingResponses` が、同じ turn のうちに、転送以外の全部の record に書く
   - `applyResponseEffect` の期限の判定から、転送の枝を消した。転送の要求はこの期限を持たない
   - 106 の 4.1 は、join が終わるまでタイマーの identity を保つと決めている。record の `wireDrainTimerIdentity` が join の終わりまで残るので満たす
@@ -280,7 +282,7 @@ S1c の後の木では、macOS で build した `smbcli` を 8 つのプロフ�
 P3 のうち 4 件は、コメント・message・この記録の文の誤りで、直した。残りの 1 件は、上の「起こせなかった順」が Swift 6.4 より前で起きうるという指摘で、動かして確かめた。
 
 - 指摘の中身: Swift 6.2.4 の古い object では、取り消しを確かめてから continuation を作るまでに `swift_task_switch` がある。そこで task が session の列に並び直せば、別の job が挟まる
-- 結果: 「挟まらない」と書いていたが、誤りだった (2026-12-24 に訂正)。Swift 6.2.4 では、executor を優先しない task は、ここで session の列を必ず 1 周譲る。その間に接続が終わると、呼び出し元は戻らない。[0341](0341-bug-request-never-returns-when-the-connection-ends-at-the-queue.md) で直した
+- 結果: 「挟まらない」と書いていたが、誤りだった (2026-12-24 に訂正)。Swift 6.2.4 では、executor を優先しない task は、ここで session の列を必ず 1 周譲る。その間に接続が終わると、呼び出し元は戻らない。[0341](../done/0341-bug-request-never-returns-when-the-connection-ends-at-the-queue.md) で直した
 - 誤った理由: 接続の終わりと取り消しを、確かめた直後に積んだつもりで、1 周遅く積んでいた。積む task も、actor に入るまでに 1 周かかる。
   対照では、同じ所に `await Task.yield()` か async の関数の呼び出しを足した。待ちが 1 周増えるので、対照では遅れて積んだものも間に合い、実験は働いているように見えた
 - macOS の Swift 6.4 では、同じ作りの actor の小さなプログラムで測り直した。SDK 27.0 では挟まらず、SDK 26.5 では毎回挟まる
@@ -299,7 +301,7 @@ CLOSE と TREE_DISCONNECT の soft の期限を待つタイマーを、要求の
 前は同じタイマーの Task と identity を、record・pending・tree の intent の 3 か所に書いていた。
 
 - 起こす関数は `startCleanupSoftTimer(for:deadlines:)` の 1 つ。tree のタイマーは、intent を作るときに 1 度だけ起こす。要求を登録する 2 つの関数は、tree の要求ではタイマーに触らない。
-  [293](done/293-refactor-smbsession-send-cleanup-duplicated-rules.md) の B の写し (intent のタイマーを使うか、新しく起こすかの選び方) は消えた
+  [293](../done/293-refactor-smbsession-send-cleanup-duplicated-rules.md) の B の写し (intent のタイマーを使うか、新しく起こすかの選び方) は消えた
 - 外す所は 5 つ。record の回収・tree の後片付けの終わり・要求の無いまま期限を過ぎた tree・pending を外すとき・接続の失敗。最後の 1 つで外すのは、認証の前に送った要求だけ
 - 期限が来ても、答えが決まった要求と、辞書に無いタイマーでは何もしない。前は、タイマーの identity を 3 か所と比べていた
 - 応答ごとに辞書を引かないように、引くのは `cleanupDeadlines` のある要求だけにした
@@ -349,7 +351,7 @@ CI の値のうち、同じコードの幅を外れたのは READ の system CPU
 記録を持たない要求 (認証の前に送ったもの) のための枝が 1 つある。`failAllPendingResponses` の `usesSenderLoop` の判定で、製品の後片付けの要求は通らない。S7 で一緒に消した。
 
 反証は opus のサブエージェントに 5 回頼んだ。P1 と P2 は 0 件で、P3 はどれも直した。最後の 1 回は S4 と一緒に頼み、直したのはコメントと commit message だけ。
-途中で、期限切れで session を終わらせた要求が `connectionClosed` を受け取る不具合が見つかった。前からあるもので、先に [0340](done/0340-bug-cleanup-request-past-its-deadline-gets-connection-closed.md) で直した。
+途中で、期限切れで session を終わらせた要求が `connectionClosed` を受け取る不具合が見つかった。前からあるもので、先に [0340](../done/0340-bug-cleanup-request-past-its-deadline-gets-connection-closed.md) で直した。
 
 取り下げられた疑い:
 
@@ -410,7 +412,7 @@ message に書いていない削除も見つかった。動きは同じ。
 - `runSenderLoop`・`applyResponseEffect`・`finishAcceptedFinal` などで、記録を表から引き直す所: 列にいる要求と応答待ちの要求は、回収の条件を満たさない。必ず表にある
 
 `enqueuePostAuthRequest` は、要求を列に足してから continuation を作る。前は continuation の中で足していた。Swift 6.2.4 では、中で足すと領域の検査に通らない (0341 では、クロージャの中で要求の表から記録を引き直して通した)。
-間に別の job が挟まると、呼び出し元は戻らなくなる。S1 の実験から挟まらないと読んでいたが、誤りだった。前の形でも、接続の終わりが挟まると戻らなかった。[0341](0341-bug-request-never-returns-when-the-connection-ends-at-the-queue.md) で直した。
+間に別の job が挟まると、呼び出し元は戻らなくなる。S1 の実験から挟まらないと読んでいたが、誤りだった。前の形でも、接続の終わりが挟まると戻らなかった。[0341](../done/0341-bug-request-never-returns-when-the-connection-ends-at-the-queue.md) で直した。
 
 壊せなかった順:
 
@@ -426,7 +428,7 @@ message に書いていない削除も見つかった。動きは同じ。
 
 要求の記録を `SMBWireRequest` に、identity と MessageId の 2 つの索引を `SMBWireRequestTable` にした。どちらも `SMBWireRequest.swift` にある。
 要求の欄を組で書き換える所と、欄を 10 個ほど読んで決める判定も、要求のメソッドとプロパティに移した。commit は 3 本。動きは変えていない。
-続けて、error から `caller` の値を決める規則を `SMBRequestCallerState` の初期化 2 つにまとめた ([293](done/293-refactor-smbsession-send-cleanup-duplicated-rules.md) の C)。記録の値だけが変わる要求は、その commit の message に書いた。
+続けて、error から `caller` の値を決める規則を `SMBRequestCallerState` の初期化 2 つにまとめた ([293](../done/293-refactor-smbsession-send-cleanup-duplicated-rules.md) の C)。記録の値だけが変わる要求は、その commit の message に書いた。
 
 actor に残したもの:
 
@@ -504,8 +506,8 @@ S7 で決めると書いてあったこと:
 - 届かない枝 3 つ (S4 の記録): `sendQueuedControl` の「最終応答を見た後」と `finishAcceptedFinal` の確認は消した。前者が見る CANCEL は、最終応答を受け取る処理が列から外す。後者は呼び出し元が 1 つになり、そこで確かめた要求を渡す。
   `completeOrdinaryDrainIfReady` の期限の比較は残した。4 か所の呼び出し元は、どれも先に時刻を比べる。比べ忘れた呼び出し元が増えたときに働く
 - `reserveCredit` の `cancellationToken`: 消した
-- 記録だけを書く event を、転送でない要求の書き込みとまとめるか ([0337](done/0337-refactor-extract-transfer-request-ownership.md) の「残り」): まとめない。転送の要求の記録を書く入口を 1 つにするのは 106 の決定で、送信の経路の数とは関係が無い
-- 列へ入れる前の断りで、転送の要求の credit を返す形 (同じ「残り」): 今は起きない。長さは予約した credit に合わせて決めるので、余りは出ない。`.commit` から列へ入れるまでに待ちが無い。断りの枝ごと外せるかは [0338](0338-refactor-extract-send-queue.md) で決める
+- 記録だけを書く event を、転送でない要求の書き込みとまとめるか ([0337](../done/0337-refactor-extract-transfer-request-ownership.md) の「残り」): まとめない。転送の要求の記録を書く入口を 1 つにするのは 106 の決定で、送信の経路の数とは関係が無い
+- 列へ入れる前の断りで、転送の要求の credit を返す形 (同じ「残り」): 今は起きない。長さは予約した credit に合わせて決めるので、余りは出ない。`.commit` から列へ入れるまでに待ちが無い。断りの枝ごと外せるかは [0338](../done/0338-refactor-extract-send-queue.md) で決める
 
 消した確認のうち、上に書いていないもの:
 
@@ -514,7 +516,8 @@ S7 で決めると書いてあったこと:
 - 取り消した要求が片付くかを、CANCEL を積んだ後に見る所: 最終応答と送信の終わりは、それぞれが届いたときに見ている
 - 最終応答を受けた CLOSE のタイマーを、応答待ちから外すときに止める所: 応答の後に鳴ったタイマーは `cleanupSoftDeadlineDidFire` の `isAnswered` で捨てられる。要求の記録を消すときに止まる
 
-結果を決めないが、残した確認が 1 つある。`SMBWireRequest.canFinishFinalResponse` の `isFullySent` で、今は `ownsSendWork` が同じことを見る。0338 が送信中を表す欄を減らすと要る。
+結果を決めないが、残した確認が 1 つあった。`SMBWireRequest.canFinishFinalResponse` の `isFullySent` で、S7 では `ownsSendWork` が同じことを見ていた。
+→ 0338 が `ownsSendWork` を消したので、送信中かを見るのは `isFullySent` だけになった (2026-12-24)。
 
 送信の loop は、要求を列から取り出してから MessageId を付けるまで待たない。待つ所を入れると、その間に session が終わった要求の呼び出し元へ、誰も答えない。
 `failAllPendingResponses` が答えるのは、列にある要求と応答待ちの要求だけ。テスト用の hook でここを待たせると、壊していないコードでも呼び出し元が戻らなかった。この理由は `runSenderLoop` のコメントに書いた。
@@ -696,8 +699,8 @@ S7-1 を 8 通り、S7-2 を 23 通りに、わざと壊した。回したのは
   - タイマーの状態の持ち主が 2〜3 ある。wire drain の deadline・task・identity は record と `SMBPendingResponse` の両方に、cleanup のタイマーの task・identity は record・pending・tree の intent の 3 か所にあり、組で書かれている (片方だけを更新すると cancel が古いタイマーを見る)。候補 3 で持ち主を 1 つにする
     - → した (2026-12-24)。wire drain のものは record だけが持ち (S1c)、cleanup の soft のタイマーは辞書 1 つが持つ (S2)
   - read と write の transfer engine は、名前の X を Read / Write に変えると同じになる関数が 19 組ある (`extension SMBSession` の転送の部分を `func` の名前で数えた。名前の違う写しは数えていない)。写しの間の差は 3 つで、どれも差を分ける理由は commit にも本文にも無い: drain タイマーを write は同じか早い deadline なら張り直さない (read は毎回張り直す。274 は、テストを直す範囲として製品のタイマーを変えないと決めている) / `discardCompleted…Slots` は read だけが変化を signal する / `failTransferRequest` は read を関数に任せ write は inline。共通の状態と手順を 1 つにする
-    - 2026-12-23: この写しを 1 つにする作業だけは、機能を足すのを待たずに進める。[0326](0326-refactor-extract-domains-from-large-types.md) の候補 7 で行う。候補 3・4 を待つ条件は変えない
+    - 2026-12-23: この写しを 1 つにする作業だけは、機能を足すのを待たずに進める。[0326](../done/0326-refactor-extract-domains-from-large-types.md) の候補 7 で行う。候補 3・4 を待つ条件は変えない
     - → 0326 の候補 7 で解消 (2026-12-23)。共通の状態は `SMBSessionTransfer` が持つ。写しの間の差のうち `failTransferRequest` は無くなり、残りの 2 つ (drain のタイマーの張り直し・捨てた slot の後の signal) も、後の commit で WRITE の書き方に揃えた
   - 送信と cleanup の経路のほかの写し (FileId の拒否の規則・cleanup のタイマーの選び方・caller state の分類・wire drain の終端のブロック・ledger と lifecycle の組の遷移・request identity を作る手順・関数の中の局所の写し・cleanup の hard grace の固定、の 8 種) は 293 に書いた。候補 3 と一緒に寄せる
-- 0326 を起票 (2026-12-23): `SMBSession` など大きい型から出せる候補を並べた。候補 3 を待たずに出せるのは、接続の確立・tree の受け入れ判定・診断の 3 つで、`SMBSession` の製品のメソッドの 4% ほど。応答の検証・転送の所有権の遷移・送信待ちの列は、ここの候補 3 を待つ。[0326](0326-refactor-extract-domains-from-large-types.md)
+- 0326 を起票 (2026-12-23): `SMBSession` など大きい型から出せる候補を並べた。候補 3 を待たずに出せるのは、接続の確立・tree の受け入れ判定・診断の 3 つで、`SMBSession` の製品のメソッドの 4% ほど。応答の検証・転送の所有権の遷移・送信待ちの列は、ここの候補 3 を待つ。[0326](../done/0326-refactor-extract-domains-from-large-types.md)
   - 接続の確立は出した (2026-12-23)。上の記録にある `negotiateRequestSnapshot`・`negotiateResponseResult` は `SMBNegotiatedSession` の `offer`・`answer` になった。`SMBSessionSetupOutcome` と `requireEncryptionKeyIfDemanded` は `SMBSessionHandshake.swift` にある

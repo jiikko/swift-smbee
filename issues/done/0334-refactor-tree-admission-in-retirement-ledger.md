@@ -5,7 +5,7 @@
 ## 概要
 
 後片付けを始めた tree に新しい要求を出さないための判定を、その状態を持つ型のメソッドにした (2026-12-24)。
-親は [0326](../0326-refactor-extract-domains-from-large-types.md)。型の大きさの計測・候補を選んだ理由・共通の進め方と受け入れ条件は、親に書いてある。
+親は [0326](0326-refactor-extract-domains-from-large-types.md)。型の大きさの計測・候補を選んだ理由・共通の進め方と受け入れ条件は、親に書いてある。
 
 ## 案
 
@@ -23,7 +23,7 @@ FileId の側は 293 の A で `SMBResourceRetirementLedger.hasUnresolvedClose` 
 
 ## 同じ commit で直す検査
 
-関数を移すと、落ちるか、何も見ないまま通るようになる検査がある。扱い方は [0326](../0326-refactor-extract-domains-from-large-types.md) の「進め方」に書いた。
+関数を移すと、落ちるか、何も見ないまま通るようになる検査がある。扱い方は [0326](0326-refactor-extract-domains-from-large-types.md) の「進め方」に書いた。
 
 | 検査 | 読んでいるもの |
 |---|---|
@@ -31,7 +31,7 @@ FileId の側は 293 の A で `SMBResourceRetirementLedger.hasUnresolvedClose` 
 
 ## 受け入れ条件
 
-[0326](../0326-refactor-extract-domains-from-large-types.md) の「受け入れ条件」にある共通の 3 つと、次の条件を当てる。
+[0326](0326-refactor-extract-domains-from-large-types.md) の「受け入れ条件」にある共通の 3 つと、次の条件を当てる。
 
 - [x] `SMBSession` が `retirementLedger.treeLifecycle` の中身を、受け入れの判定のために直接読まない
 

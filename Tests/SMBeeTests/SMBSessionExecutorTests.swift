@@ -69,8 +69,8 @@ final class SMBSessionExecutorTests: SMBeeTestCase {
 
         let actorContext = await session.executionContextForTesting()
         XCTAssertTrue(actorContext.isOnExecutorQueue)
-        await session.installSenderLoopStateForTesting(sessionId: 1)
-        try await session.echoThroughSenderLoopForTesting()
+        await session.setWireStateForTesting(sessionId: 1)
+        try await session.echoForTesting()
         await session.waitForSenderLoopForTesting()
         await session.closeTransportAndWait(cause: "session_executor_placement_test")
         continuation.finish()
@@ -159,7 +159,7 @@ final class SMBSessionExecutorTests: SMBeeTestCase {
         let executorEvents = SMBSessionExecutorObservationRecorder()
         session.sessionExecutor.setExecutionObserverForTesting { executorEvents.append($0) }
 
-        await session.installSenderLoopStateForTesting()
+        await session.setWireStateForTesting()
         let waitingClose = Task { try await session.close(treeId: 1, fileId: [UInt8](repeating: 0x10, count: 16)) }
         try await smbIssue102AwaitWithTimeout("timer of a CLOSE that waits for credits sleeps") {
             try await cleanupSleeper.waitUntilCallCount(

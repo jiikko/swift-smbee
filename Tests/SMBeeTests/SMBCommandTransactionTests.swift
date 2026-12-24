@@ -247,7 +247,7 @@ final class SMBCommandTransactionTests: SMBeeTestCase, SMBeeTestHelpers {
             initialCredits: initialCredits,
             debugLogger: debugLogger
         )
-        await session.installSenderLoopStateForTesting(sessionId: sessionId, firstMessageId: firstMessageId)
+        await session.setWireStateForTesting(sessionId: sessionId, nextMessageId: firstMessageId)
         return session
     }
 

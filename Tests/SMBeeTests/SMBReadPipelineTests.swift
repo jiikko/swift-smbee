@@ -137,7 +137,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         let testChunkSize = chunkSize
         let transport = SMBReadPipelineScriptTransport()
         let session = makeSession(transport: transport, credits: 81)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 0)
         let (executorEvents, executorEventContinuation) = AsyncStream.makeStream(of: SMBSessionExecutorObservation.self)
         session.sessionExecutor.setExecutionObserverForTesting { observation in
             executorEventContinuation.yield(observation)
@@ -221,7 +221,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         let testChunkSize = chunkSize
         let transport = SMBReadPipelineScriptTransport()
         let session = makeSession(transport: transport, credits: 81)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 0)
         let client = SMBClientSession(session: session, treeId: 1)
         let sendGate = SMBContinuationAsyncGate()
         let sendGateClock = ManualSMBSleeper()
@@ -258,7 +258,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
             )
         }
         try await smbIssue102AwaitWithTimeout("three later READs are queued behind the held first send") {
-            await session.waitForQueuedPostAuthRequestCountForTesting(atLeast: 3)
+            await session.waitForQueuedRequestCountForTesting(atLeast: 3)
         }
 
         operation.cancel()
@@ -279,11 +279,11 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         // Leaving the sender queue is not reclamation: each retired record is reaped only after its credit refund
         // runs in the retirement effect pump's child task, which can still be pending here (CI macos-tsan saw 4).
         try await smbIssue102AwaitWithTimeout("retired queued READ records are reclaimed after their refunds") {
-            while await session.activePostAuthRequestRecordCountForTesting() > 1 {
+            while await session.requestRecordCountForTesting() > 1 {
                 await Task.yield()
             }
         }
-        let activeRecordsBeforeFirstFinal = await session.activePostAuthRequestRecordCountForTesting()
+        let activeRecordsBeforeFirstFinal = await session.requestRecordCountForTesting()
         XCTAssertEqual(activeRecordsBeforeFirstFinal, 1, "only the first sent READ remains active")
 
         try transport.respond(to: transport.readRequests[0], payload: Array(repeating: 0x31, count: testChunkSize))
@@ -295,7 +295,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         } catch is CancellationError {
             // Expected after the first sent READ drains and queued unsent tickets are retired.
         }
-        let activeRecordsAfterDrain = await session.activePostAuthRequestRecordCountForTesting()
+        let activeRecordsAfterDrain = await session.requestRecordCountForTesting()
         XCTAssertEqual(activeRecordsAfterDrain, 0)
     }
 
@@ -303,7 +303,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         let testChunkSize = chunkSize
         let transport = SMBReadPipelineScriptTransport()
         let session = makeSession(transport: transport, credits: 81)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 0)
         let client = SMBClientSession(session: session, treeId: 1)
         let ownershipSnapshots = SMBReadTransferOwnershipSnapshotRecorder()
         let chunks = SMBReadPipelineChunkCollector()
@@ -401,7 +401,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         }
         let ownerAAfterAck = try XCTUnwrap(ownershipSnapshots.latest(for: ownerA.identity))
         XCTAssertEqual(ownerAAfterAck.outstandingCreditGrantAcknowledgements, 0)
-        let ownerARecordAfterAck = await session.postAuthRequestRecordSnapshotForTesting(messageId: requestA.header.messageId)
+        let ownerARecordAfterAck = await session.requestRecordSnapshotForTesting(messageId: requestA.header.messageId)
         XCTAssertNil(ownerARecordAfterAck, "A's canonical record is reclaimed through the production ack path")
         let optionalSlotAfterAck = await session.transferSlotSnapshotForTesting(
             transferIdentifier: ownerB.transferIdentifier,
@@ -444,7 +444,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
             Array(repeating: 0xb2, count: testChunkSize),
             Array(repeating: 0xb3, count: testChunkSize)
         ])
-        let activeRecordsAfterRead = await session.activePostAuthRequestRecordCountForTesting()
+        let activeRecordsAfterRead = await session.requestRecordCountForTesting()
         let pendingAfterRead = await session.pendingCountForTesting()
         let lifecycleAfterRead = await session.transferLifecycleCountsForTesting()
         XCTAssertEqual(activeRecordsAfterRead, 0)
@@ -476,7 +476,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         )
         let executorEvents = SMBSessionExecutorObservationRecorder()
         session.sessionExecutor.setExecutionObserverForTesting { executorEvents.append($0) }
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 0)
         let client = SMBClientSession(session: session, treeId: 1)
         let callbackEntered = SMBContinuationCountBarrier()
         let callbackReturned = SMBContinuationCountBarrier()
@@ -513,8 +513,8 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         try await waitForCommand(transport, SMB2Commands.create, label: "blocked callback READ CREATE")
         try transport.completeCreate()
         try await waitForReadCount(transport, 4)
-        let recordsBeforeCancellation = await session.activePostAuthRequestRecordCountForTesting()
-        XCTAssertGreaterThan(recordsBeforeCancellation, 0, "the drain oracle must start with live post-auth request records")
+        let recordsBeforeCancellation = await session.requestRecordCountForTesting()
+        XCTAssertGreaterThan(recordsBeforeCancellation, 0, "the drain oracle must start with live request records")
         let request = transport.readRequests[0]
         try transport.respond(to: request, payload: Array(repeating: 0x5a, count: testChunkSize))
         try await smbIssue102AwaitWithTimeout("async READ callback entered") {
@@ -546,7 +546,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         }
         let joinedLeaseCounts = await session.readTransferCallbackLeaseCountsForTesting()
         XCTAssertEqual(joinedLeaseCounts.delivery, 1)
-        let activeRecordsAfterJoin = await session.activePostAuthRequestRecordCountForTesting()
+        let activeRecordsAfterJoin = await session.requestRecordCountForTesting()
         XCTAssertEqual(activeRecordsAfterJoin, 1, "the callback's canonical request record remains owned until callback return")
         let senderTasksAfterJoin = await session.senderTaskCountForTesting()
         let readerTasksAfterJoin = await session.readerTaskCountForTesting()
@@ -631,7 +631,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         let releasedCounts = await session.readTransferCallbackLeaseCountsForTesting()
         XCTAssertEqual(releasedCounts.delivery, 0)
         XCTAssertEqual(releasedCounts.retirement, 0)
-        let activeRecordsAfterCallbackReturn = await session.activePostAuthRequestRecordCountForTesting()
+        let activeRecordsAfterCallbackReturn = await session.requestRecordCountForTesting()
         XCTAssertEqual(activeRecordsAfterCallbackReturn, 0)
         await session.setTransferRequestOwnershipHookForTesting(nil)
     }
@@ -652,7 +652,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
             sessionTime: sessionTime,
             cleanupTimeoutSleeper: { try await cleanupSleeper.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 0)
         let client = SMBClientSession(session: session, treeId: 1)
         let callbackEntered = SMBContinuationCountBarrier()
         let callbackReturned = SMBContinuationCountBarrier()
@@ -742,7 +742,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         XCTAssertTrue(prejoinReturn.deliveryDiscarded)
         XCTAssertFalse(prejoinReturn.slotReleased, "the slot stays charged until terminal send owners join")
         XCTAssertFalse(prejoinReturn.slotVacant)
-        let activeRecordsBeforeJoin = await session.activePostAuthRequestRecordCountForTesting()
+        let activeRecordsBeforeJoin = await session.requestRecordCountForTesting()
         XCTAssertEqual(activeRecordsBeforeJoin, 1)
 
         readerExitGate.release()
@@ -753,7 +753,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         XCTAssertTrue(joinedReturn.slotReleased)
         XCTAssertTrue(joinedReturn.slotVacant)
         XCTAssertFalse(joinedReturn.deliveryOwned)
-        let activeRecordsAfterJoin = await session.activePostAuthRequestRecordCountForTesting()
+        let activeRecordsAfterJoin = await session.requestRecordCountForTesting()
         let lifecycleAfterJoin = await session.transferLifecycleCountsForTesting()
         XCTAssertEqual(activeRecordsAfterJoin, 0)
         XCTAssertEqual(lifecycleAfterJoin.slotLeases, 0)
@@ -775,7 +775,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         let testChunkSize = chunkSize
         let transport = SMBReadPipelineScriptTransport()
         let session = makeSession(transport: transport, credits: 81)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 0)
         let client = SMBClientSession(session: session, treeId: 1)
         let decodeEntered = SMBContinuationCountBarrier()
         let decodeGate = SMBAsyncCallbackSuspensionGate()
@@ -853,7 +853,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
             }
             XCTAssertFalse(decodeReturnedBeforeJoin.slotReleased)
             XCTAssertFalse(decodeReturnedBeforeJoin.slotVacant)
-            let recordsBeforeJoin = await session.activePostAuthRequestRecordCountForTesting()
+            let recordsBeforeJoin = await session.requestRecordCountForTesting()
             let lifecycleBeforeJoin = await session.transferLifecycleCountsForTesting()
             XCTAssertEqual(recordsBeforeJoin, 1)
             XCTAssertEqual(lifecycleBeforeJoin.slotLeases, 1)
@@ -878,7 +878,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
                 }
             }
             XCTAssertTrue(operationFailed, "terminal READ unexpectedly succeeded")
-            let recordsAfterJoin = await session.activePostAuthRequestRecordCountForTesting()
+            let recordsAfterJoin = await session.requestRecordCountForTesting()
             let lifecycleAfterJoin = await session.transferLifecycleCountsForTesting()
             XCTAssertEqual(recordsAfterJoin, 0)
             XCTAssertEqual(lifecycleAfterJoin.readTransfers, 0)
@@ -1009,7 +1009,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         let upload = Task { try await client.upload(path: "file.bin", fileURL: fileURL, overwrite: false, resume: true) }
         try await waitForCommand(transport, SMB2Commands.create, label: "resume CREATE")
         try transport.completeCreate(fileSize: UInt64(chunkSize * chunkCount))
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 1)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 1)
         try await waitForReadCount(transport, chunkCount)
 
         let reads = Array(transport.readRequests.prefix(chunkCount))
@@ -1041,7 +1041,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         let totalSize = testChunkSize * 5
         let transport = SMBReadPipelineScriptTransport()
         let session = makeSession(transport: transport, credits: 81)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 0)
         let (executorEvents, executorEventContinuation) = AsyncStream.makeStream(of: SMBSessionExecutorObservation.self)
         session.sessionExecutor.setExecutionObserverForTesting { observation in
             executorEventContinuation.yield(observation)
@@ -1111,7 +1111,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         XCTAssertFalse(transport.sentCommands.contains(SMB2Commands.cancel))
         let pendingAfterSuccess = await session.pendingCountForTesting()
         XCTAssertEqual(pendingAfterSuccess, 0)
-        let activeRecordsAfterSuccess = await session.activePostAuthRequestRecordCountForTesting()
+        let activeRecordsAfterSuccess = await session.requestRecordCountForTesting()
         let lifecycleAfterSuccess = await session.transferLifecycleCountsForTesting()
         XCTAssertEqual(activeRecordsAfterSuccess, 0, "successful READ delivery reclaims canonical records before session close")
         XCTAssertEqual(lifecycleAfterSuccess.readTransfers, 0)
@@ -1579,7 +1579,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
             Array(repeating: 0x53, count: testChunkSize),
             Array(repeating: 0x53, count: testChunkSize / 2)
         ])
-        let activeRecordsAfterRebase = await session.activePostAuthRequestRecordCountForTesting()
+        let activeRecordsAfterRebase = await session.requestRecordCountForTesting()
         let pendingAfterRebase = await session.pendingCountForTesting()
         XCTAssertEqual(activeRecordsAfterRebase, 0)
         XCTAssertEqual(pendingAfterRebase, 0)
@@ -2215,7 +2215,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
             sessionTime: sessionTime,
             debugLogger: debugLogger
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 0)
         let failingClient = SMBClientSession(session: session, treeId: 1)
         let waitingClient = SMBClientSession(session: session, treeId: 1)
         defer { transport.failConnection() }
@@ -2308,7 +2308,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
             requestTimeoutSleeper: { try await requestSleeper.sleep(for: $0) },
             cleanupTimeoutSleeper: { try await cleanupSleeper.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 0)
         let client = SMBClientSession(session: session, treeId: 1)
         let drainTimersStarted = SMBContinuationCountBarrier()
         await session.setTransferDrainTimerScheduledHookForTesting { drainTimersStarted.signal() }

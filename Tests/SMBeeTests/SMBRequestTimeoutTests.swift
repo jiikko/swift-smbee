@@ -547,7 +547,6 @@ final class SMBRequestTimeoutTests: SMBeeTestCase, SMBeeTestHelpers {
             requestTimeout: .milliseconds(100),
             requestTimeoutSleeper: { try await sleeper.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let blockingLock = Task {
             try await session.lock(
                 treeId: 0x3344,

@@ -331,7 +331,7 @@ final class SMBSessionSetupSecurityTests: SMBeeTestCase, SMBeeTestHelpers {
             try serverSignedTestMessage(smb2CreateResponse(fileId: fileId, messageId: 0, treeId: 0x3344, size: 5)),
             try smb2ReadResponse(Array("hello".utf8), messageId: 1, treeId: 0x3344)
         ]))
-        let clientSession = SMBClientSession(session: await signedSessionWithoutSigningRequired(transport), treeId: 0x3344)
+        let clientSession = SMBClientSession(session: signedSessionWithoutSigningRequired(transport), treeId: 0x3344)
         do {
             _ = try await awaitWithTimeout("streamed READ") { try await clientSession.read(path: "file.txt") }
             XCTFail("unsigned READ response to a signed request unexpectedly accepted")
@@ -345,7 +345,7 @@ final class SMBSessionSetupSecurityTests: SMBeeTestCase, SMBeeTestHelpers {
         let transport = InMemoryTransport(inbound: try framed([
             try smb2WriteResponse(count: 1, messageId: 0, treeId: 0x3344)
         ]))
-        let session = await signedSessionWithoutSigningRequired(transport)
+        let session = signedSessionWithoutSigningRequired(transport)
         do {
             try await awaitWithTimeout("WRITE transfer") {
                 try await session.write(treeId: 0x3344, fileId: fileId, data: [0x41])
@@ -361,7 +361,7 @@ final class SMBSessionSetupSecurityTests: SMBeeTestCase, SMBeeTestHelpers {
         let transport = InMemoryTransport(inbound: try framed([
             try smb2StatusResponse(status: SMB2Status.notifyEnumDir, command: SMB2Commands.changeNotify, messageId: 0, treeId: 0x3344)
         ]))
-        let session = await signedSessionWithoutSigningRequired(transport)
+        let session = signedSessionWithoutSigningRequired(transport)
         let collector = ChangeNotifyCollector()
         do {
             try await awaitWithTimeout("CHANGE_NOTIFY") {
@@ -403,16 +403,12 @@ final class SMBSessionSetupSecurityTests: SMBeeTestCase, SMBeeTestHelpers {
         }
     }
 
-    // Post-auth, as SMBClient.connect leaves a session: a transfer then registers its request on
-    // the path a connected session uses, not on the one for a session that never authenticated.
-    private func signedSessionWithoutSigningRequired(_ transport: SMBTransport) async -> SMBSession {
-        let session = SMBSession(
+    private func signedSessionWithoutSigningRequired(_ transport: SMBTransport) -> SMBSession {
+        SMBSession(
             host: "server", port: 445,
             credential: SMBCredential(username: "user", password: "pass"),
             transport: transport, signingKey: testSessionSigningKey, signingRequired: false
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
-        return session
     }
 
     private func assertRefusedAsUnsigned(_ error: Error, command: UInt16, file: StaticString = #filePath, line: UInt = #line) {

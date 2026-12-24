@@ -36,12 +36,12 @@ final class SMBTransferM4Tests: SMBeeTestCase {
             try await transport.waitForCommand(SMB2Commands.create)
         }
         try transport.completeCreate(credits: 81)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 1)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 1)
         try await bounded("first mixed READ reaches the transport") {
             try await transport.waitForReadCount(1)
         }
         _ = try await bounded("three later READ tickets are queued behind the gated first send") {
-            await session.waitForQueuedPostAuthRequestCountForTesting(atLeast: 3)
+            await session.waitForQueuedRequestCountForTesting(atLeast: 3)
             return true
         }
 
@@ -49,7 +49,7 @@ final class SMBTransferM4Tests: SMBeeTestCase {
             try await session.queryInfo(treeId: 1, fileId: Array(repeating: 0x44, count: 16))
         }
         _ = try await bounded("ordinary QUERY_INFO queues behind the transfer tickets") {
-            await session.waitForQueuedPostAuthRequestCountForTesting(atLeast: 4)
+            await session.waitForQueuedRequestCountForTesting(atLeast: 4)
             return true
         }
         try await bounded("first READ send owner is held after the request reaches the server") {
@@ -247,7 +247,7 @@ final class SMBTransferM4Tests: SMBeeTestCase {
             try await transport.waitForCommand(SMB2Commands.create)
         }
         try transport.completeCreate(credits: 81)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 1)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 1)
         try await bounded("65,537-byte READ is sent") { try await transport.waitForReadCount(1) }
 
         let firstRequest = try XCTUnwrap(transport.readRequests.first)
@@ -322,13 +322,13 @@ final class SMBTransferM4Tests: SMBeeTestCase {
             try await transport.waitForCommand(SMB2Commands.create)
         }
         try transport.completeCreate(credits: 56)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 1)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 1)
         try await bounded("partial refund first READ") { try await transport.waitForReadCount(1) }
         try await bounded("partial refund first READ send gate") {
             try await firstSendEntered.waitForCount(1)
         }
         _ = try await bounded("three later READ tickets are queued") {
-            await session.waitForQueuedPostAuthRequestCountForTesting(atLeast: 3)
+            await session.waitForQueuedRequestCountForTesting(atLeast: 3)
             return true
         }
         // The unmutated fixture reaches the partial reservation in under 5 ms locally; the 3-second cap is over 600x larger.
@@ -403,7 +403,7 @@ final class SMBTransferM4Tests: SMBeeTestCase {
             try await transport.waitForCommand(SMB2Commands.create)
         }
         try transport.completeCreate(credits: 81)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 1)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 1)
         try await bounded("callback/cancel READ request") { try await transport.waitForReadCount(1) }
         try transport.respond(to: try XCTUnwrap(transport.readRequests.first), payload: Array(repeating: 0x61, count: chunkSize))
         try await bounded("READ callback starts") { try await callbackEntered.waitForCount(1) }
@@ -476,7 +476,7 @@ final class SMBTransferM4Tests: SMBeeTestCase {
             try await transport.waitForCommand(SMB2Commands.create)
         }
         try transport.completeCreate(credits: 81)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 1)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 1)
         try await bounded("callback-first READ window") { try await transport.waitForReadCount(4) }
         let committed = transport.readRequests
         try transport.respond(to: committed[0], payload: Array(repeating: 0x62, count: testChunkSize))
@@ -578,7 +578,7 @@ final class SMBTransferM4Tests: SMBeeTestCase {
             try await transport.waitForCommand(SMB2Commands.create)
         }
         try transport.completeCreate(credits: 81)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 1)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 1)
         let firstWrite = try await bounded("source/cancel first WRITE") {
             try await transport.waitForWrite(atOffset: 0)
         }
@@ -634,7 +634,7 @@ final class SMBTransferM4Tests: SMBeeTestCase {
             try await transport.waitForCommand(SMB2Commands.create)
         }
         try transport.completeCreate(credits: 81)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 1)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 1)
         let firstWrite = try await bounded("source-first committed WRITE") {
             try await transport.waitForWrite(atOffset: 0)
         }
@@ -687,7 +687,7 @@ final class SMBTransferM4Tests: SMBeeTestCase {
         }
         try await bounded("the CREATE of the READs") { try await transport.waitForCommand(SMB2Commands.create) }
         try transport.completeCreate(credits: 81)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 1)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 1)
         try await bounded("both READs are sent") { try await transport.waitForReadCount(2) }
         let answered = try XCTUnwrap(transport.readRequests.first { $0.offset == 0 })
         let waiting = try XCTUnwrap(transport.readRequests.first { $0.offset != 0 })
@@ -696,7 +696,7 @@ final class SMBTransferM4Tests: SMBeeTestCase {
 
         await session.failWireForTesting(error: SMBTransportError.connectionClosed)
 
-        let record = await session.postAuthRequestRecordSnapshotForTesting(messageId: waiting.header.messageId)
+        let record = await session.requestRecordSnapshotForTesting(messageId: waiting.header.messageId)
         XCTAssertEqual(record?.caller, .transportError)
         XCTAssertEqual(record?.wire, .sessionTerminal)
         callbackGate.release()
@@ -719,7 +719,7 @@ final class SMBTransferM4Tests: SMBeeTestCase {
         await session.setTransferRequestOwnershipHookForTesting { ownership.append($0) }
         await session.setCreditGrantAfterAwaitHookForTesting {
             guard let messageId = targetMessageId.value,
-                  let snapshot = await session.postAuthRequestRecordSnapshotForTesting(messageId: messageId),
+                  let snapshot = await session.requestRecordSnapshotForTesting(messageId: messageId),
                   snapshot.wire == .finalAccepted,
                   snapshot.outstandingAcknowledgements == 1 else {
                 return
@@ -745,7 +745,7 @@ final class SMBTransferM4Tests: SMBeeTestCase {
             try await transport.waitForCommand(SMB2Commands.create)
         }
         try transport.completeCreate(credits: 81)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 1)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 1)
         try await bounded("duplicate grant READ request") { try await transport.waitForReadCount(1) }
         try await bounded("duplicate grant send owner is active") { try await sendEntered.waitForCount(1) }
         let request = try XCTUnwrap(transport.readRequests.first)
@@ -755,7 +755,7 @@ final class SMBTransferM4Tests: SMBeeTestCase {
             try await grantEntered.waitForCount(1)
         }
 
-        let readGrantAtGate = await session.postAuthRequestRecordSnapshotForTesting(
+        let readGrantAtGate = await session.requestRecordSnapshotForTesting(
             messageId: request.header.messageId
         )
         let readGrant = try XCTUnwrap(readGrantAtGate)
@@ -765,12 +765,12 @@ final class SMBTransferM4Tests: SMBeeTestCase {
             messageId: request.header.messageId
         )
         XCTAssertTrue(duplicateAcknowledgementApplied, "the first dispatch consumes the live READ grant; the duplicate is a no-op")
-        let afterDuplicateSnapshot = await session.postAuthRequestRecordSnapshotForTesting(
+        let afterDuplicateSnapshot = await session.requestRecordSnapshotForTesting(
             messageId: request.header.messageId
         )
         let afterDuplicate = try XCTUnwrap(afterDuplicateSnapshot)
         XCTAssertEqual(afterDuplicate.outstandingAcknowledgements, 0, "the same grant owner is acknowledged only once")
-        let activeRecordsAfterDuplicate = await session.activePostAuthRequestRecordCountForTesting()
+        let activeRecordsAfterDuplicate = await session.requestRecordCountForTesting()
         XCTAssertEqual(activeRecordsAfterDuplicate, 1)
         let identityForMessage = await session.requestIdentityForTesting(messageId: request.header.messageId)
         let identity = try XCTUnwrap(identityForMessage)
@@ -832,7 +832,7 @@ final class SMBTransferM4Tests: SMBeeTestCase {
             try await transport.waitForCommand(SMB2Commands.create)
         }
         try transport.completeCreate(credits: 81)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 1)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 1)
         try await bounded("production timer has two committed READs") {
             try await transport.waitForReadCount(2)
         }
@@ -908,7 +908,7 @@ final class SMBTransferM4Tests: SMBeeTestCase {
             requestTimeoutSleeper: { try await timeoutSleeper.sleep(for: $0) },
             debugLogger: .environment
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 100)
         defer {
             transport.releaseEchoSend()
         }
@@ -933,7 +933,7 @@ final class SMBTransferM4Tests: SMBeeTestCase {
         let firstMessageId = try XCTUnwrap(transport.outgoingHeaders.first { $0.command == SMB2Commands.echo }?.messageId)
         let firstTimeoutIdentity = await session.requestTimeoutIdentityForTesting(messageId: firstMessageId)
         XCTAssertNotNil(firstTimeoutIdentity)
-        let beforeTerminalSnapshot = await session.postAuthRequestRecordSnapshotForTesting(messageId: firstMessageId)
+        let beforeTerminalSnapshot = await session.requestRecordSnapshotForTesting(messageId: firstMessageId)
         let beforeTerminal = try XCTUnwrap(beforeTerminalSnapshot)
         XCTAssertEqual(beforeTerminal.outstandingAcknowledgements, 0)
         transport.blockEchoSend(messageId: firstMessageId + 1)
@@ -984,12 +984,12 @@ final class SMBTransferM4Tests: SMBeeTestCase {
         XCTAssertTrue(firstEchoFailed)
         XCTAssertTrue(blockedEchoFailed)
         XCTAssertTrue(creditWaiterFailed)
-        let activeRecordsAfterTerminal = await session.activePostAuthRequestRecordCountForTesting()
+        let activeRecordsAfterTerminal = await session.requestRecordCountForTesting()
         let pendingAfterTerminal = await session.pendingCountForTesting()
         let timeoutTasksAfterTerminal = await session.requestTimeoutTaskCountForTesting()
         let creditWaitersAfterTerminal = await session.creditWaiterCountForTesting()
-        let recordAfterTerminal = await session.postAuthRequestRecordSnapshotForTesting(messageId: firstMessageId)
-        let blockedRecordAfterTerminal = await session.postAuthRequestRecordSnapshotForTesting(messageId: secondMessageId)
+        let recordAfterTerminal = await session.requestRecordSnapshotForTesting(messageId: firstMessageId)
+        let blockedRecordAfterTerminal = await session.requestRecordSnapshotForTesting(messageId: secondMessageId)
         let timerIdentityAfterTerminal = await session.requestTimeoutIdentityForTesting(messageId: firstMessageId)
         XCTAssertEqual(activeRecordsAfterTerminal, 0)
         XCTAssertEqual(pendingAfterTerminal, 0)
@@ -1038,7 +1038,7 @@ final class SMBTransferM4Tests: SMBeeTestCase {
             try await transport.waitForCommand(SMB2Commands.create)
         }
         try transport.completeCreate(credits: 81)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 1)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 1)
         _ = try await bounded("supplier terminal ordering first WRITE") {
             try await transport.waitForWrite(atOffset: 0)
         }
@@ -1166,7 +1166,7 @@ final class SMBTransferM4Tests: SMBeeTestCase {
         try await bounded(label) {
             while true {
                 try Task.checkCancellation()
-                let records = await session.activePostAuthRequestRecordCountForTesting()
+                let records = await session.requestRecordCountForTesting()
                 let pending = await session.pendingCountForTesting()
                 let counts = await session.transferLifecycleCountsForTesting()
                 if records == 0,

@@ -87,8 +87,8 @@ final class SMBUploadTargetTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(cleanupLog, [])
     }
 
-    /// An authenticated session, as in production: only there does a request from a cancelled task stop before it is sent
-    /// (`enqueuePostAuthRequest`), so only there does a cleanup that inherits the caller's cancellation lose its requests.
+    /// A request from a cancelled task stops before it is sent (`enqueueRequest`), so a cleanup that inherited the caller's
+    /// cancellation would lose its requests.
     func testAtomicUploadCancelledMidTransferStillDeletesTheTemporaryFile() async throws {
         let transport = SMBValidateNegotiateScriptTransport(inbound: try framed(authenticatedTreeResponses(treeId: treeId) + [
             try smb2CreateResponse(fileId: destinationId, messageId: 4, treeId: treeId, createAction: 2),
@@ -551,8 +551,6 @@ final class SMBUploadTargetTests: SMBeeTestCase, SMBeeTestHelpers {
     }
 
     func testCleanupThatGetsNoAnswerIsCancelledAtTheCleanupTimeout() async throws {
-        // Authenticated, so the requests go through the post-auth path, where cancelling sends CANCEL and starts the
-        // wire-drain timer; a bare session's wait does not end on cancellation and would hang here.
         let transport = SMBValidateNegotiateScriptTransport(
             inbound: try framed(authenticatedTreeResponses(treeId: treeId) + [
                 try smb2CreateResponse(fileId: destinationId, messageId: 4, treeId: treeId, createAction: 2),
@@ -592,7 +590,7 @@ final class SMBUploadTargetTests: SMBeeTestCase, SMBeeTestHelpers {
                 try await Task.sleep(for: .milliseconds(1))
             }
         }
-        let deadlineRecords = await session.activePostAuthRequestDeadlineCountForTesting()
+        let deadlineRecords = await session.requestDeadlineCountForTesting()
         XCTAssertEqual(deadlineRecords, 0, "a cleanup request cancelled at the deadline waits for its final response")
         try await awaitWithTimeout("the cleanup deadline starts") {
             await clock.waitForSleepCount(atLeast: sleepsBeforeUpload + 1)

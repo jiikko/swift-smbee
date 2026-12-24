@@ -739,7 +739,7 @@ final class SMBWarningTests: SMBeeTestCase, SMBeeTestHelpers {
             initialCredits: 8,
             warningHandler: recorder.record
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 10)
         return (transport, session, SMBClientSession(session: session, treeId: 1))
     }
 

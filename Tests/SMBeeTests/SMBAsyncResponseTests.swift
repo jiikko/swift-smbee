@@ -144,7 +144,6 @@ final class SMBAsyncResponseTests: SMBeeTestCase, SMBeeTestHelpers {
         let fileId = hexBytes("00112233445566778899aabbccddeeff")
         let transport = ControlledReceiveTransport()
         let session = makeAsyncCorrelationSession(transport)
-        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let asyncId: UInt64 = 0x0bad_cafe_0000_0001
 
         let task = Task {

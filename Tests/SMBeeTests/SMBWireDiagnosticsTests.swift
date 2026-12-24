@@ -244,7 +244,7 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
     func testTheLogOfACreditWaitNamesTheRequestAndTheCommandThatWaits() async throws {
         let fileId = [UInt8](repeating: 7, count: 16)
         let requests: [(command: UInt16, send: @Sendable (SMBSession) async throws -> Void)] = [
-            (SMB2Commands.echo, { try await $0.echoThroughSenderLoopForTesting() }),
+            (SMB2Commands.echo, { try await $0.echoForTesting() }),
             (SMB2Commands.close, { try await $0.close(treeId: 1, fileId: fileId) }),
             (SMB2Commands.read, { _ = try await $0.readChunk(treeId: 1, fileId: fileId, offset: 0, length: 1) }),
             (SMB2Commands.write, { try await $0.write(treeId: 1, fileId: fileId, data: [1]) })
@@ -258,7 +258,7 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
                 transport: InMemoryTransport(mode: .waitUntilClosed),
                 initialCredits: 0
             )
-            await session.installSenderLoopStateForTesting()
+            await session.setWireStateForTesting()
             let waiting = Task { try await send(session) }
             try await awaitWithTimeout("command \(command) waits for a credit") {
                 await session.waitForCreditWaiterCountForTesting(atLeast: 1)
@@ -781,7 +781,7 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
             sessionTime: clock.sessionTime,
             cleanupTimeoutSleeper: { try await clock.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1111_2222_3333_4444, firstMessageId: 0)
+        await session.setWireStateForTesting(sessionId: 0x1111_2222_3333_4444, nextMessageId: 0)
         addTeardownBlock {
             await session.closeTransport(cause: "test_close_timeout_preserves_operations")
         }
@@ -1054,7 +1054,7 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
         XCTAssertEqual(creditWaiterCountAfterPreSendTimeout, 0)
     }
 
-    func testPostAuthBestEffortCloseDeadlineCoversCreditWait() async throws {
+    func testBestEffortCloseDeadlineCoversCreditWait() async throws {
         let clock = ManualSMBSleeper()
         let transport = CommandAwareCloseTimeoutTransport()
         let session = SMBSession(
@@ -1067,19 +1067,19 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
             sessionTime: clock.sessionTime,
             cleanupTimeoutSleeper: { try await clock.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1111_2222_3333_4444, firstMessageId: 0)
+        await session.setWireStateForTesting(sessionId: 0x1111_2222_3333_4444, nextMessageId: 0)
         let fileId = [UInt8](repeating: 0x4a, count: 16)
         let closeTask = Task { await session.bestEffortClose(treeId: 1, fileId: fileId) }
         await session.waitForCreditWaiterCountForTesting(atLeast: 1)
 
-        let deadlineCountWhileWaitingForCredit = await session.activePostAuthRequestDeadlineCountForTesting()
+        let deadlineCountWhileWaitingForCredit = await session.requestDeadlineCountForTesting()
         XCTAssertEqual(deadlineCountWhileWaitingForCredit, 0, "the cleanup intent owns the deadline before credit reservation")
         try await clock.waitUntilCallCount(atLeast: 1)
 
         XCTAssertTrue(clock.fireNext(), "the CLOSE deadline sleeper must be fireable")
         await closeTask.value
         let creditWaiters = await session.creditWaiterCountForTesting()
-        let recordsAfterTimeout = await session.activePostAuthRequestRecordCountForTesting()
+        let recordsAfterTimeout = await session.requestRecordCountForTesting()
         let sentCommands = transport.commandCount(SMB2Commands.close)
         let cleanupState = await session.cleanupAttemptStateForTesting(fileId: fileId)
         XCTAssertEqual(creditWaiters, 0)
@@ -1089,7 +1089,7 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "post_auth_close_deadline_test_complete")
     }
 
-    func testPostAuthBestEffortCloseDeadlineRetiresQueuedClose() async throws {
+    func testBestEffortCloseDeadlineRetiresQueuedClose() async throws {
         let clock = ManualSMBSleeper()
         let transport = CommandAwareCloseTimeoutTransport()
         transport.blockSends(for: [SMB2Commands.echo])
@@ -1103,13 +1103,13 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
             sessionTime: clock.sessionTime,
             cleanupTimeoutSleeper: { try await clock.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1111_2222_3333_4444, firstMessageId: 0)
-        let first = Task { try await session.echoThroughSenderLoopForTesting() }
+        await session.setWireStateForTesting(sessionId: 0x1111_2222_3333_4444, nextMessageId: 0)
+        let first = Task { try await session.echoForTesting() }
         await transport.waitUntilBlockedSendCount(1)
         let fileId = [UInt8](repeating: 0x4b, count: 16)
         let closeTask = Task { await session.bestEffortClose(treeId: 1, fileId: fileId) }
-        await session.waitForQueuedPostAuthRequestCountForTesting(atLeast: 1)
-        let deadlineCountWhileQueued = await session.activePostAuthRequestDeadlineCountForTesting()
+        await session.waitForQueuedRequestCountForTesting(atLeast: 1)
+        let deadlineCountWhileQueued = await session.requestDeadlineCountForTesting()
         XCTAssertEqual(deadlineCountWhileQueued, 0, "queued cleanup shares the intent-owned deadline")
 
         try await clock.waitUntilCallCount(atLeast: 1)
@@ -1188,7 +1188,7 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
             sessionTime: clock.sessionTime,
             cleanupTimeoutSleeper: { try await clock.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1111_2222_3333_4444, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 0x1111_2222_3333_4444, nextMessageId: 100)
         let closeTask = Task { await session.bestEffortClose(treeId: 1, fileId: [UInt8](repeating: 0x6a, count: 16)) }
         try await transport.waitUntilSent(command: SMB2Commands.close, count: 1)
         try await awaitWithTimeout("production CLOSE sender owner returns") {
@@ -1224,7 +1224,6 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
             sessionTime: clock.sessionTime,
             cleanupTimeoutSleeper: { try await clock.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         addTeardownBlock {
             await session.closeTransport(cause: "test_cleanup_ledger_bound")
         }
@@ -1613,7 +1612,7 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
             signingRequired: true
         )
         let sessionId: UInt64 = 0x1111_2222_3333_4444
-        await session.installSenderLoopStateForTesting(sessionId: sessionId)
+        await session.setWireStateForTesting(sessionId: sessionId)
         let close = Task { try await session.close(treeId: 1, fileId: [UInt8](repeating: 0x41, count: 16)) }
         try await awaitWithTimeout("CLOSE sent") { try await transport.waitUntilSent(SMB2Commands.close, count: 1) }
         try await Self.waitForRequestSentCount(1, in: session)
@@ -2038,7 +2037,7 @@ final class SMBRequestRetirementPrimitiveTests: SMBeeTestCase {
         }
         try await awaitWithTimeout("cancelled pending record registered") { await cancelledRegistered.wait() }
         let cancelledIdentity = try awaitUnwrap(await session.requestIdentityForTesting(messageId: 111))
-        await session.cancelPostAuthRequestForTesting(identity: cancelledIdentity)
+        await session.cancelRequestForTesting(identity: cancelledIdentity)
         do {
             _ = try await cancelledFinal.value
             XCTFail("caller cancellation should be delivered before the wire final")
@@ -3087,7 +3086,7 @@ final class SMBRequestRetirementPrimitiveTests: SMBeeTestCase {
             signingRequired: false,
             initialCredits: 4
         )
-        await session.installSenderLoopStateForTesting(sessionId: sessionId, firstMessageId: messageId)
+        await session.setWireStateForTesting(sessionId: sessionId, nextMessageId: messageId)
         let request = try SMB2Header(
             command: SMB2Commands.ioctl,
             messageId: messageId,
@@ -3133,7 +3132,7 @@ final class SMBRequestRetirementPrimitiveTests: SMBeeTestCase {
             signingRequired: false,
             initialCredits: 4
         )
-        await session.installSenderLoopStateForTesting(sessionId: sessionId, firstMessageId: messageId)
+        await session.setWireStateForTesting(sessionId: sessionId, nextMessageId: messageId)
         let request = try SMB2Header(
             command: SMB2Commands.ioctl,
             messageId: messageId,

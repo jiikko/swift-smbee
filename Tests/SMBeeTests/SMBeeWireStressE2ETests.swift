@@ -89,7 +89,6 @@ final class SMBeeWireStressE2ETests: SMBeeTestCase, SMBeeTestHelpers {
             signingKey: testSessionSigningKey,
             initialCredits: 1
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
 
         let echo = Task { try await session.echo() }
         defer { echo.cancel() }

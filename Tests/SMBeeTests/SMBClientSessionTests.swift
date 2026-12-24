@@ -1339,7 +1339,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
             transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey,
             wireDrainGrace: .seconds(5), sessionTime: wireClock.source
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 0)
         let clientSession = SMBClientSession(session: session, treeId: 0x3344, keepAliveSleeper: { try await clock.source.sleep($0) })
 
         // A short setup operation returns before the first periodic ECHO. Only its caller has that deadline.
@@ -1405,7 +1405,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
             credential: SMBCredential(username: "user", password: "pass"),
             transport: SMBResponseSigningTransport(transport), signingKey: testSessionSigningKey
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 0)
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
 
         try await clientSession.startKeepAlive(interval: .milliseconds(50))
@@ -1467,7 +1467,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
             wireDrainGrace: .seconds(5),
             sessionTime: clock.source
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 0)
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
 
         try await clientSession.startKeepAlive(interval: .milliseconds(50))

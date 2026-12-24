@@ -351,7 +351,6 @@ final class SMBeeWireCharacterizationTests: SMBeeTestCase {
     func testCancelBeforeSendCompletionEmitsNoWireCancelBeforeSendReturns() async throws {
         let transport = M1WireTransport(blockFirstSend: true)
         let session = m1Session(transport)
-        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let (readTask, result) = smbStartTask {
             try await session.readChunk(treeId: 0x3344, fileId: m1FileId(), offset: 0, length: 3)
         }
@@ -392,7 +391,6 @@ final class SMBeeWireCharacterizationTests: SMBeeTestCase {
     func testCancelAfterSendBeforeInterimSendsSyncCancel() async throws {
         let transport = M1WireTransport()
         let session = m1Session(transport)
-        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let (readTask, result) = smbStartTask {
             try await session.readChunk(treeId: 0x3344, fileId: m1FileId(), offset: 0, length: 3)
         }
@@ -426,7 +424,6 @@ final class SMBeeWireCharacterizationTests: SMBeeTestCase {
     func testCancelAfterInterimSendsAsyncCancel() async throws {
         let transport = M1WireTransport()
         let session = m1Session(transport)
-        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let asyncId: UInt64 = 0x5566_7788_0000_0001
         let (readTask, result) = smbStartTask {
             try await session.readChunk(treeId: 0x3344, fileId: m1FileId(), offset: 0, length: 3)
@@ -469,7 +466,6 @@ final class SMBeeWireCharacterizationTests: SMBeeTestCase {
     func testLateFinalAfterCancelIsDroppedAndSessionRemainsUsable() async throws {
         let transport = M1WireTransport()
         let session = m1Session(transport)
-        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let (firstTask, firstResult) = smbStartTask {
             try await session.readChunk(treeId: 0x3344, fileId: m1FileId(), offset: 0, length: 3)
         }
@@ -555,7 +551,6 @@ final class SMBeeWireCharacterizationTests: SMBeeTestCase {
     func testFutureReadResponseIsDiscardedBeforeMessageIdReuse() async throws {
         let transport = M1WireTransport()
         let session = m1Session(transport, initialCredits: 3)
-        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let (firstReadTask, firstResult) = smbStartTask {
             try await session.readChunk(treeId: 0x3344, fileId: m1FileId(), offset: 0, length: 3)
         }

@@ -171,7 +171,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         let transport = SMBContinuationWatchTransport()
         defer { if transport.closeCount == 0 { transport.failConnection() } }
         let session = SMBSession(host: "server", port: 445, credential: .anonymous, transport: transport, initialCredits: 8)
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 10)
         let client = SMBClientSession(session: session, treeId: 1)
         let preparationEntered = SMBTreeQuarantineGate()
         let resumePreparation = SMBTreeQuarantineGate()
@@ -205,7 +205,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         let transport = SMBContinuationWatchTransport()
         defer { if transport.closeCount == 0 { transport.failConnection() } }
         let session = SMBSession(host: "server", port: 445, credential: .anonymous, transport: transport, initialCredits: 8)
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 10)
         let client = SMBClientSession(session: session, treeId: 1)
         let preparationEntered = SMBTreeQuarantineGate()
         let resumePreparation = SMBTreeQuarantineGate()
@@ -347,7 +347,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             transport: transport,
             initialCredits: 8
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 10)
         let client = SMBClientSession(session: session, treeId: 1)
         let withTree: Task<Int, Error> = Task {
             try await client.withTree(share: "other") { _ in 42 }
@@ -388,7 +388,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             transport: transport,
             initialCredits: 8
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 10)
         let client = SMBClientSession(session: session, treeId: 1)
         let bodyFailure = SMBError.notFound(status: SMB2Status.objectNameNotFound, operation: "BODY")
         let withTree: Task<Int, Error> = Task {
@@ -426,7 +426,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             initialCredits: 8,
             sessionTime: clock.source
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 10)
         let client = SMBClientSession(session: session, treeId: 1)
         let cancellationObserved = SMBContinuationCountBarrier()
         let bodyFailure = SMBError.notFound(status: SMB2Status.objectNameNotFound, operation: "BODY")
@@ -483,7 +483,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             sessionTime: cleanupClock.sessionTime,
             cleanupTimeoutSleeper: { try await cleanupClock.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 10)
         let client = SMBClientSession(session: session, treeId: 1)
         let withTree: Task<Int, Error> = Task {
             try await client.withTree(share: "other") { _ in 9 }
@@ -538,7 +538,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             sessionTime: cleanupClock.sessionTime,
             cleanupTimeoutSleeper: { try await cleanupClock.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 10)
 
         let treeAId: UInt32 = 0x00a
         let treeBId: UInt32 = 0x00b
@@ -638,7 +638,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             transport: transport,
             initialCredits: 8
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 10)
         let treeId: UInt32 = 0x3344
         let optionalIdentity = await session.ensureTreeIdentity(treeId: treeId)
         let identity = try XCTUnwrap(optionalIdentity)
@@ -679,7 +679,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             transport: transport,
             initialCredits: 8
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 10)
         let treeId: UInt32 = 0x3344
         _ = await session.ensureTreeIdentity(treeId: treeId)
         let candidateFactory = SMBContinuationTransportFactory(transports: [InMemoryTransport()])
@@ -717,7 +717,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
     func testAnOperationOnATreeInCleanupIsRefusedUnderTheNameTheCallerAskedFor() async throws {
         let transport = SMBContinuationWatchTransport()
         let session = SMBSession(host: "server", port: 445, credential: .anonymous, transport: transport, initialCredits: 8)
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 10)
         let treeId: UInt32 = 0x3344
         let optionalIdentity = await session.ensureTreeIdentity(treeId: treeId)
         let identity = try XCTUnwrap(optionalIdentity)
@@ -742,7 +742,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
     func testATreeWhoseDisconnectTheServerRefusedIsNotDisconnectedAgain() async throws {
         let transport = SMBContinuationWatchTransport()
         let session = SMBSession(host: "server", port: 445, credential: .anonymous, transport: transport, initialCredits: 8)
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 10)
         let treeId: UInt32 = 0x3344
         _ = await session.ensureTreeIdentity(treeId: treeId)
         let first = Task { await session.bestEffortTreeDisconnectForTesting(treeId: treeId) }
@@ -768,7 +768,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             transport: transport,
             initialCredits: 8
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 100)
         let treeAId: UInt32 = 0x00a
         let treeBId: UInt32 = 0x00b
         let optionalTreeAIdentity = await session.ensureTreeIdentity(treeId: treeAId)
@@ -821,7 +821,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             transport: transport,
             initialCredits: 8
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 10)
         let optionalIdentity = await session.ensureTreeIdentity(treeId: 0x00a)
         let identity = try XCTUnwrap(optionalIdentity)
         let tree = await SMBClientTreeSession.make(session: session, treeId: 0x00a, treeIdentity: identity)
@@ -875,7 +875,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             sessionTime: cleanupClock.sessionTime,
             cleanupTimeoutSleeper: { try await cleanupClock.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 100)
         let treeAId: UInt32 = 0x00a
         let treeBId: UInt32 = 0x00b
         let optionalTreeAIdentity = await session.ensureTreeIdentity(treeId: treeAId)
@@ -961,7 +961,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             sessionTime: clock.sessionTime,
             cleanupTimeoutSleeper: { try await clock.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 100)
         let treeId: UInt32 = 0x00a
         let optionalTreeIdentity = await session.ensureTreeIdentity(treeId: treeId)
         let treeIdentity = try XCTUnwrap(optionalTreeIdentity)
@@ -1015,7 +1015,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             transport: transport,
             initialCredits: 1
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 100)
         let treeAId: UInt32 = 0x00a
         let treeBId: UInt32 = 0x00b
         let optionalTreeAIdentity = await session.ensureTreeIdentity(treeId: treeAId)
@@ -1059,7 +1059,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         // One charge-three session request consumes the exact snapshot balance while the
         // transfer is stopped between its snapshot and credit-actor call.
         let consumer = Task {
-            try await session.echoThroughSenderLoopForTesting(treeId: treeBId, creditCharge: 3)
+            try await session.echoForTesting(treeId: treeBId, creditCharge: 3)
         }
         try await smbIssue102AwaitWithTimeout("Tree B consumes the observed credits") {
             try await transport.waitForCommand(SMB2Commands.echo)
@@ -1124,7 +1124,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             sessionTime: cleanupClock.sessionTime,
             cleanupTimeoutSleeper: { try await cleanupClock.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 100)
         let treeId: UInt32 = 0x00a
         let optionalTreeIdentity = await session.ensureTreeIdentity(treeId: treeId)
         let treeIdentity = try XCTUnwrap(optionalTreeIdentity)
@@ -1190,7 +1190,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             transport: transport,
             initialCredits: 8
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 100)
         let treeId: UInt32 = 0x00a
         let optionalTreeIdentity = await session.ensureTreeIdentity(treeId: treeId)
         let treeIdentity = try XCTUnwrap(optionalTreeIdentity)
@@ -1257,7 +1257,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             sessionTime: cleanupClock.sessionTime,
             cleanupTimeoutSleeper: { try await cleanupClock.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 100)
         let treeId: UInt32 = 0x00a
         let optionalIdentity = await session.ensureTreeIdentity(treeId: treeId)
         let identity = try XCTUnwrap(optionalIdentity)
@@ -1331,7 +1331,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             transport: transport,
             initialCredits: 8
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 200)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 200)
         let client = SMBClientSession(session: session, treeId: 1)
 
         for occurrence in 1...24 {
@@ -1377,7 +1377,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             sessionTime: clock.sessionTime,
             cleanupTimeoutSleeper: { try await clock.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 300)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 300)
         let treeA: UInt32 = 0x00a
         let treeB: UInt32 = 0x00b
         _ = await session.ensureTreeIdentity(treeId: treeA)
@@ -1444,7 +1444,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             sessionTime: cleanupClock.sessionTime,
             cleanupTimeoutSleeper: { try await cleanupClock.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 100)
         let treeAId: UInt32 = 0x00a
         let treeBId: UInt32 = 0x00b
         let optionalTreeAIdentity = await session.ensureTreeIdentity(treeId: treeAId)
@@ -1528,7 +1528,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             transport: transport,
             initialCredits: 8
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 10)
         let client = SMBClientSession(session: session, treeId: 1)
         let callbackCloseReturned = SMBContinuationCountBarrier()
         let holdBody = SMBContinuationAsyncGate()
@@ -1578,7 +1578,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             transport: transport,
             initialCredits: 8
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 10)
         let client = SMBClientSession(session: session, treeId: 1)
         let parentOwner = await client.facadeOwnerForTesting()
         let callbackCloseReturned = SMBContinuationCountBarrier()
@@ -1666,7 +1666,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             sessionTime: cleanupClock.sessionTime,
             cleanupTimeoutSleeper: { try await cleanupClock.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 10)
         let client = SMBClientSession(session: session, treeId: 1)
         let quarantinePrepared = SMBContinuationCountBarrier()
         await session.setTreeCleanupIntentPreparedHookForTesting { _ in quarantinePrepared.signal() }
@@ -1721,7 +1721,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             transport: transport,
             initialCredits: 0
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 100)
         let treeId: UInt32 = 0x00a
         let maybeTreeIdentity = await session.ensureTreeIdentity(treeId: treeId)
         let treeIdentity = try XCTUnwrap(maybeTreeIdentity)
@@ -1738,7 +1738,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         await session.setTreeCleanupIntentPreparedHookForTesting { _ in quarantined.signal() }
 
         let request = Task {
-            try await session.flushThroughSenderLoopForTesting(treeId: treeId, fileId: [UInt8](repeating: 0xA0, count: 16))
+            try await session.flushForTesting(treeId: treeId, fileId: [UInt8](repeating: 0xA0, count: 16))
         }
         await session.waitForCreditWaiterCountForTesting(atLeast: 1)
         await session.grantCreditsForTesting(1)
@@ -1782,7 +1782,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             sessionTime: cleanupClock.sessionTime,
             cleanupTimeoutSleeper: { try await cleanupClock.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 100)
         let treeId: UInt32 = 0x00a
         let maybeTreeIdentity = await session.ensureTreeIdentity(treeId: treeId)
         let treeIdentity = try XCTUnwrap(maybeTreeIdentity)
@@ -1798,7 +1798,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         }
 
         let request = Task {
-            try await session.flushThroughSenderLoopForTesting(
+            try await session.flushForTesting(
                 treeId: treeId,
                 fileId: [UInt8](repeating: 0xA0, count: 16)
             )
@@ -1843,7 +1843,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         }
         XCTAssertEqual(failedTreeId, treeId)
         XCTAssertGreaterThan(cleanupClock.callCount, 0, "the manual cleanup deadline was armed")
-        let activeRecordsAfterTreeDisconnect = await session.activePostAuthRequestRecordCountForTesting()
+        let activeRecordsAfterTreeDisconnect = await session.requestRecordCountForTesting()
         XCTAssertEqual(activeRecordsAfterTreeDisconnect, 0, "Tree close reclaims the locally refused request before session close")
         await session.setCleanupCloseCreditWaitCatchHookForTesting(nil)
         await session.setTreeCleanupIntentPreparedHookForTesting(nil)
@@ -1863,7 +1863,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             sessionTime: cleanupClock.sessionTime,
             cleanupTimeoutSleeper: { try await cleanupClock.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 100)
         let treeId: UInt32 = 0x00a
         let maybeTreeIdentity = await session.ensureTreeIdentity(treeId: treeId)
         let treeIdentity = try XCTUnwrap(maybeTreeIdentity)
@@ -1911,7 +1911,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             sessionTime: cleanupClock.sessionTime,
             cleanupTimeoutSleeper: { try await cleanupClock.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 100)
         let treeAId: UInt32 = 0x00a
         let treeBId: UInt32 = 0x00b
         let maybeTreeAIdentity = await session.ensureTreeIdentity(treeId: treeAId)
@@ -1948,7 +1948,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         await session.setCleanupCloseCreditWaitCatchHookForTesting { catchFinished.signal() }
 
         let inFlightOtherTree = Task {
-            try await session.flushThroughSenderLoopForTesting(
+            try await session.flushForTesting(
                 treeId: treeBId,
                 fileId: [UInt8](repeating: 0xB1, count: 16)
             )
@@ -1957,19 +1957,19 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             try await senderAtPrecommit.waitForCount(1)
         }
         let quarantinedRequest = Task {
-            try await session.flushThroughSenderLoopForTesting(
+            try await session.flushForTesting(
                 treeId: treeAId,
                 fileId: [UInt8](repeating: 0xA1, count: 16)
             )
         }
-        await session.waitForQueuedPostAuthRequestCountForTesting(atLeast: 1)
+        await session.waitForQueuedRequestCountForTesting(atLeast: 1)
 
         await session.setCreditReservationAcquiredHookForTesting { _ in
             reservationAtCreditActor.signal()
             await releaseReservation.suspend()
         }
         let creditActorBlocker = Task {
-            try await session.flushThroughSenderLoopForTesting(
+            try await session.flushForTesting(
                 treeId: treeBId,
                 fileId: [UInt8](repeating: 0xB2, count: 16)
             )
@@ -1985,7 +1985,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         try await smbIssue102AwaitWithTimeout("Tree quarantine reaches its held credit refund") {
             try await refundStarted.waitForCount(1)
         }
-        let recordCountBeforeRefundAcknowledgement = await session.activePostAuthRequestRecordCountForTesting()
+        let recordCountBeforeRefundAcknowledgement = await session.requestRecordCountForTesting()
         XCTAssertEqual(
             recordCountBeforeRefundAcknowledgement,
             3,
@@ -2009,7 +2009,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         if case .success = await quarantinedRequest.result {
             XCTFail("Tree isolation must reject its ordinary request")
         }
-        let activeRecordsAfterTreeDisconnect = await session.activePostAuthRequestRecordCountForTesting()
+        let activeRecordsAfterTreeDisconnect = await session.requestRecordCountForTesting()
         XCTAssertEqual(
             activeRecordsAfterTreeDisconnect,
             2,
@@ -2038,7 +2038,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             sessionTime: clock.sessionTime,
             cleanupTimeoutSleeper: { try await timers.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 100)
         let treeAId: UInt32 = 0x00a
         let treeBId: UInt32 = 0x00b
         let maybeTreeAIdentity = await session.ensureTreeIdentity(treeId: treeAId)
@@ -2068,13 +2068,13 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         await session.setCleanupTimeoutDeliveryHooksForTesting(onWake: nil, onCheck: timerIsCurrent.signal)
 
         let otherTree = Task {
-            try await session.flushThroughSenderLoopForTesting(treeId: treeBId, fileId: [UInt8](repeating: 0xB1, count: 16))
+            try await session.flushForTesting(treeId: treeBId, fileId: [UInt8](repeating: 0xB1, count: 16))
         }
         try await smbIssue102AwaitWithTimeout("the other tree's FLUSH holds the sender") { try await senderHeld.waitForCount(1) }
         let close = Task {
             try await session.closeCreatedHandle(treeId: treeAId, fileId: [UInt8](repeating: 0xA1, count: 16))
         }
-        await session.waitForQueuedPostAuthRequestCountForTesting(atLeast: 1)
+        await session.waitForQueuedRequestCountForTesting(atLeast: 1)
         try await smbIssue102AwaitWithTimeout("the CLOSE's timer sleeps") { try await timers.waitForCallCount(1) }
 
         clock.advance(by: .seconds(2))
@@ -2115,7 +2115,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             sessionTime: cleanupClock.sessionTime,
             cleanupTimeoutSleeper: { try await cleanupClock.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 100)
         let senderAtPrecommit = SMBContinuationCountBarrier()
         let releaseSender = SMBAsyncCallbackSuspensionGate()
         let reservationAtCreditActor = SMBContinuationCountBarrier()
@@ -2135,7 +2135,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         await session.setCleanupSoftDeadlineAppliedHookForTesting { deadlineFinished.signal() }
 
         let inFlightOtherTree = Task {
-            try await session.echoThroughSenderLoopForTesting(treeId: 0x00b)
+            try await session.echoForTesting(treeId: 0x00b)
         }
         try await smbIssue102AwaitWithTimeout("other Tree ECHO holds the sender before cleanup CLOSE") {
             try await senderAtPrecommit.waitForCount(1)
@@ -2165,7 +2165,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         try await smbIssue102AwaitWithTimeout("soft timeout retires while CLOSE credit settlement is held") {
             try await deadlineFinished.waitForCount(1)
         }
-        let recordCountBeforeReservationSettlement = await session.activePostAuthRequestRecordCountForTesting()
+        let recordCountBeforeReservationSettlement = await session.requestRecordCountForTesting()
         XCTAssertEqual(
             recordCountBeforeReservationSettlement,
             2,
@@ -2177,7 +2177,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         try await smbIssue102AwaitWithTimeout("the resumed CLOSE path refunds before catch settlement") {
             try await catchFinished.waitForCount(1)
         }
-        let recordCountAfterReservationSettlement = await session.activePostAuthRequestRecordCountForTesting()
+        let recordCountAfterReservationSettlement = await session.requestRecordCountForTesting()
         XCTAssertEqual(recordCountAfterReservationSettlement, 1, "settled cleanup record is reclaimed")
         let balanceAfterRefundAcknowledgement = await session.creditBalanceForTesting()
         XCTAssertEqual(balanceAfterRefundAcknowledgement, 1, "the held CLOSE credit is refunded")
@@ -2203,7 +2203,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             sessionTime: cleanupClock.sessionTime,
             cleanupTimeoutSleeper: { try await cleanupSleeper.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 100)
         let grantClaimed = SMBContinuationCountBarrier()
         let releaseGrantAcceptance = SMBAsyncCallbackSuspensionGate()
         let refundStarted = SMBContinuationCountBarrier()
@@ -2244,7 +2244,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         releaseGrantAcceptance.release()
         try await catchFinished.waitForCount(1)
 
-        let recordCountWhileRefundIsHeld = await session.activePostAuthRequestRecordCountForTesting()
+        let recordCountWhileRefundIsHeld = await session.requestRecordCountForTesting()
         XCTAssertEqual(
             recordCountWhileRefundIsHeld,
             1,
@@ -2255,7 +2255,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
 
         releaseRefund.release()
         try await deadlineFinished.waitForCount(1)
-        let recordCountAfterRefund = await session.activePostAuthRequestRecordCountForTesting()
+        let recordCountAfterRefund = await session.requestRecordCountForTesting()
         XCTAssertEqual(recordCountAfterRefund, 0, "the request record is reaped after the refund completes")
         let balanceAfterRefund = await session.creditBalanceForTesting()
         XCTAssertEqual(balanceAfterRefund, 1, "the cancelled grant is returned exactly once")
@@ -2282,7 +2282,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             sessionTime: cleanupClock.sessionTime,
             cleanupTimeoutSleeper: { try await cleanupClock.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 20)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 20)
         let client = SMBClientSession(session: session, treeId: 1)
         let transferClient = SMBClientSession(session: session, treeId: 0x8899)
         let senderAtPrecommit = SMBContinuationCountBarrier()
@@ -2323,7 +2323,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         try await smbIssue102AwaitWithTimeout("READ refusal refunds credit and completes its retirement receipt") {
             try await transport.waitForCommand(SMB2Commands.treeDisconnect, occurrence: 1)
         }
-        let recordsWhileTreeDisconnectIsPending = await session.activePostAuthRequestRecordCountForTesting()
+        let recordsWhileTreeDisconnectIsPending = await session.requestRecordCountForTesting()
         XCTAssertEqual(
             recordsWhileTreeDisconnectIsPending,
             1,
@@ -2357,7 +2357,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             sessionTime: cleanupClock.sessionTime,
             cleanupTimeoutSleeper: { try await cleanupClock.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 100)
         let treeId: UInt32 = 0x00a
         let optionalTreeIdentity = await session.ensureTreeIdentity(treeId: treeId)
         let treeIdentity = try XCTUnwrap(optionalTreeIdentity)
@@ -2385,7 +2385,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             await releaseGrant.suspend()
         }
         await session.setFinalCreditGrantAcknowledgedHookForTesting { grantAcknowledged.signal() }
-        await session.setActivePostAuthRequestRecordReapedHookForTesting { _ in recordReaped.signal() }
+        await session.setRequestRecordReapedHookForTesting { _ in recordReaped.signal() }
         await session.setOperationBarrierEvaluationHookForTesting { _, blocked in
             operationBarrierEvaluation.signal(blocked)
         }
@@ -2433,7 +2433,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             await session.setCleanupSoftDeadlineAppliedHookForTesting(nil)
             await session.setCreditGrantAfterAwaitHookForTesting(nil)
             await session.setFinalCreditGrantAcknowledgedHookForTesting(nil)
-            await session.setActivePostAuthRequestRecordReapedHookForTesting(nil)
+            await session.setRequestRecordReapedHookForTesting(nil)
             return
         }
 
@@ -2444,7 +2444,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         await session.setCleanupSoftDeadlineAppliedHookForTesting(nil)
         await session.setCreditGrantAfterAwaitHookForTesting(nil)
         await session.setFinalCreditGrantAcknowledgedHookForTesting(nil)
-        await session.setActivePostAuthRequestRecordReapedHookForTesting(nil)
+        await session.setRequestRecordReapedHookForTesting(nil)
         await session.closeTransportAndWait(cause: "wire_receipt_reap_order_test_complete")
     }
 
@@ -2461,7 +2461,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             sessionTime: cleanupClock.sessionTime,
             cleanupTimeoutSleeper: { try await cleanupClock.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 100)
         let treeId: UInt32 = 0x00a
         let optionalTreeIdentity = await session.ensureTreeIdentity(treeId: treeId)
         let treeIdentity = try XCTUnwrap(optionalTreeIdentity)
@@ -2486,7 +2486,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             await releaseGrant.suspend()
         }
         await session.setFinalCreditGrantAcknowledgedHookForTesting { grantAcknowledged.signal() }
-        await session.setActivePostAuthRequestRecordReapedHookForTesting { _ in recordReaped.signal() }
+        await session.setRequestRecordReapedHookForTesting { _ in recordReaped.signal() }
         await session.setOperationBarrierEvaluationHookForTesting { _, blocked in
             operationBarrierEvaluation.signal(blocked)
         }
@@ -2520,7 +2520,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             await session.setCleanupFullSendBoundaryHookForTesting(nil)
             await session.setCreditGrantAfterAwaitHookForTesting(nil)
             await session.setFinalCreditGrantAcknowledgedHookForTesting(nil)
-            await session.setActivePostAuthRequestRecordReapedHookForTesting(nil)
+            await session.setRequestRecordReapedHookForTesting(nil)
             return
         }
 
@@ -2534,7 +2534,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         await session.setCleanupFullSendBoundaryHookForTesting(nil)
         await session.setCreditGrantAfterAwaitHookForTesting(nil)
         await session.setFinalCreditGrantAcknowledgedHookForTesting(nil)
-        await session.setActivePostAuthRequestRecordReapedHookForTesting(nil)
+        await session.setRequestRecordReapedHookForTesting(nil)
         await session.closeTransportAndWait(cause: "wire_receipt_grant_before_owner_test_complete")
     }
 
@@ -2551,7 +2551,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             sessionTime: clock.sessionTime,
             cleanupTimeoutSleeper: { try await clock.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 10)
         let client = SMBClientSession(session: session, treeId: 1)
         let callbackEntered = SMBContinuationCountBarrier()
         let releaseCallback = SMBAsyncCallbackSuspensionGate()
@@ -2608,7 +2608,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             transport: transport,
             initialCredits: 8
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 10)
         let client = SMBClientSession(session: session, treeId: 1)
         let parentOwner = await client.facadeOwnerForTesting()
         let childOwner = SMBFacadeOwnerAllocator.make()
@@ -2675,7 +2675,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             sessionTime: cleanupClock.sessionTime,
             cleanupTimeoutSleeper: { try await cleanupClock.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 10)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 10)
         let client = SMBClientSession(session: session, treeId: 1)
         let callbackCloseReturned = SMBContinuationCountBarrier()
         let bodyGate = SMBContinuationAsyncGate()
@@ -3029,7 +3029,6 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             initialCredits: 4,
             cleanupTimeoutSleeper: { try await cleanupSleeper.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let client = SMBClientSession(
             session: session,
             treeId: 1,
@@ -3611,7 +3610,6 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             transport: transport,
             initialCredits: 4
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let client = SMBClientSession(session: session, treeId: 1)
         let watcher = Task {
             try await client.withChangeNotifications(path: "dir") { _ in }

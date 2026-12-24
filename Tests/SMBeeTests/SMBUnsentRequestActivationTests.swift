@@ -45,10 +45,10 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
     func testCancelledTreeRequestKeepsNextTreeDisconnectAndTreeBMessageIdsContiguous() async throws {
         let transport = SMBActivationEventTransport()
         let session = makeSession(transport: transport, initialCredits: 2)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 100)
         try await session.parkCreditWaiterForTesting(charge: 2)
 
-        let treeA = Task { try await session.echoThroughSenderLoopForTesting(treeId: 0xA) }
+        let treeA = Task { try await session.echoForTesting(treeId: 0xA) }
         try await withHangGuard("Tree A request waits before commit") {
             await session.waitForCreditWaiterCountForTesting(atLeast: 1)
         }
@@ -61,7 +61,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
 
         let noWireRecord = await session.wirePendingRecordCountForTesting()
         let noActiveIdentity = await session.activeRequestIdentityCountForTesting()
-        let noSessionRecord = await session.activePostAuthRequestRecordCountForTesting()
+        let noSessionRecord = await session.requestRecordCountForTesting()
         let unchangedMID = await session.nextMessageIdForTesting()
         let creditWaiters = await session.creditWaiterCountForTesting()
         let noFrames = transport.sentPackets.isEmpty
@@ -73,7 +73,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         XCTAssertTrue(noFrames, "precommit retirement must not emit Tree A or CANCEL")
 
         await session.refundCreditsForTesting(2)
-        let disconnect = Task { try await session.treeDisconnectThroughSenderLoopForTesting(treeId: 0xA) }
+        let disconnect = Task { try await session.treeDisconnectForTesting(treeId: 0xA) }
         try await withHangGuard("Tree A disconnect is sent") { try await transport.waitForSendCount(1) }
         let disconnectHeader = try SMB2Header.decode(transport.sentPackets[0])
         XCTAssertEqual(disconnectHeader.command, SMB2Commands.treeDisconnect)
@@ -97,7 +97,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         ))
         try await withHangGuard("Tree A disconnect final") { try await disconnect.value }
 
-        let treeB = Task { try await session.echoThroughSenderLoopForTesting(treeId: 0xB) }
+        let treeB = Task { try await session.echoForTesting(treeId: 0xB) }
         try await withHangGuard("Tree B request is sent") { try await transport.waitForSendCount(2) }
         let treeBHeader = try SMB2Header.decode(transport.sentPackets[1])
         XCTAssertEqual(treeBHeader.command, SMB2Commands.echo)
@@ -190,14 +190,14 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
     func testFinalAdmissionGuardRefundsAndRetiresFileRequestWithoutAMessageId() async throws {
         let transport = SMBActivationEventTransport()
         let session = makeSession(transport: transport, initialCredits: 2)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 900)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 900)
 
-        let first = Task { try await session.echoThroughSenderLoopForTesting() }
+        let first = Task { try await session.echoForTesting() }
         try await withHangGuard("first frame owns the sender") { try await transport.waitForSendCount(1) }
         let fileId = Array(repeating: UInt8(0xA5), count: 16)
-        let guarded = Task { try await session.flushThroughSenderLoopForTesting(treeId: 0xA, fileId: fileId) }
+        let guarded = Task { try await session.flushForTesting(treeId: 0xA, fileId: fileId) }
         try await withHangGuard("FLUSH waits behind the in-flight frame") {
-            await session.waitForQueuedPostAuthRequestCountForTesting(atLeast: 1)
+            await session.waitForQueuedRequestCountForTesting(atLeast: 1)
         }
         await session.retireFileIdForTesting(fileId, treeId: 0xA)
         transport.releaseNextSend(command: SMB2Commands.echo)
@@ -249,7 +249,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
 
         try transport.enqueueResponse(try echoResponse(messageId: 900, sessionId: 1, credits: 0))
         try await withHangGuard("first request final") { try await first.value }
-        let following = Task { try await session.echoThroughSenderLoopForTesting(treeId: 0xB) }
+        let following = Task { try await session.echoForTesting(treeId: 0xB) }
         try await withHangGuard("post-refusal request consumes the returned credit") {
             try await transport.waitForSendCount(2)
         }
@@ -276,11 +276,11 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
     func testM3FileRefusalSelectsOnlyTheFullTreeAndFileIdKey() async throws {
         let transport = SMBActivationEventTransport()
         let session = makeSession(transport: transport, initialCredits: 4)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 1_500)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 1_500)
         let fileA = [UInt8](repeating: 0xA1, count: 16)
         let fileB = [UInt8](repeating: 0xB2, count: 16)
 
-        let blocker = Task { try await session.echoThroughSenderLoopForTesting(treeId: 0xA) }
+        let blocker = Task { try await session.echoForTesting(treeId: 0xA) }
         try await withHangGuard("scope blocker holds the sender") {
             try await transport.waitForSendCount(1)
         }
@@ -289,19 +289,19 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             try await session.readTransferThroughPipelineForTesting(treeId: 0xA, fileId: fileA, length: 1)
         }
         try await withHangGuard("File A READ queues") {
-            await session.waitForQueuedPostAuthRequestCountForTesting(atLeast: 1)
+            await session.waitForQueuedRequestCountForTesting(atLeast: 1)
         }
         let readB = Task {
             try await session.readTransferThroughPipelineForTesting(treeId: 0xA, fileId: fileB, length: 1)
         }
         try await withHangGuard("same-Tree File B READ queues") {
-            await session.waitForQueuedPostAuthRequestCountForTesting(atLeast: 2)
+            await session.waitForQueuedRequestCountForTesting(atLeast: 2)
         }
         let readC = Task {
             try await session.readTransferThroughPipelineForTesting(treeId: 0xB, fileId: fileA, length: 1)
         }
         try await withHangGuard("other-Tree same-bytes READ queues") {
-            await session.waitForQueuedPostAuthRequestCountForTesting(atLeast: 3)
+            await session.waitForQueuedRequestCountForTesting(atLeast: 3)
         }
 
         let close = Task { await session.bestEffortClose(treeId: 0xA, fileId: fileA) }
@@ -364,7 +364,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         XCTAssertTrue(payloadByTree.isEmpty, "both unrefused READs reached the wire")
 
         let sessionClosed = await session.isTransportClosedForTesting()
-        let records = await session.activePostAuthRequestRecordCountForTesting()
+        let records = await session.requestRecordCountForTesting()
         let transfers = await session.transferLifecycleCountsForTesting()
         XCTAssertFalse(sessionClosed)
         XCTAssertEqual(records, 0)
@@ -375,7 +375,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
     func testM3TreeRefusalClosesOnlyTreeAReceiptAfterItsRefundAck() async throws {
         let transport = SMBActivationEventTransport()
         let session = makeSession(transport: transport, initialCredits: 3)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 1_600)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 1_600)
         let ownership = SMBM3OwnershipLog()
         await session.setTransferRequestOwnershipHookForTesting { ownership.append($0) }
         let refundReached = SMBActivationEvent()
@@ -386,7 +386,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             await releaseRefund.wait()
         }
 
-        let blocker = Task { try await session.echoThroughSenderLoopForTesting(treeId: 0xC) }
+        let blocker = Task { try await session.echoForTesting(treeId: 0xC) }
         try await withHangGuard("Tree isolation blocker holds the sender") {
             try await transport.waitForSendCount(1)
         }
@@ -398,7 +398,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             )
         }
         try await withHangGuard("Tree A READ queues") {
-            await session.waitForQueuedPostAuthRequestCountForTesting(atLeast: 1)
+            await session.waitForQueuedRequestCountForTesting(atLeast: 1)
         }
         let readB = Task {
             try await session.readTransferThroughPipelineForTesting(
@@ -408,7 +408,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             )
         }
         try await withHangGuard("Tree B READ queues") {
-            await session.waitForQueuedPostAuthRequestCountForTesting(atLeast: 2)
+            await session.waitForQueuedRequestCountForTesting(atLeast: 2)
         }
         let optionalTreeAIdentity = await session.ensureTreeIdentity(treeId: 0xA)
         let treeAIdentity = try XCTUnwrap(optionalTreeAIdentity)
@@ -476,7 +476,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         )
 
         let sessionClosed = await session.isTransportClosedForTesting()
-        let records = await session.activePostAuthRequestRecordCountForTesting()
+        let records = await session.requestRecordCountForTesting()
         let transfers = await session.transferLifecycleCountsForTesting()
         XCTAssertFalse(sessionClosed)
         XCTAssertEqual(records, 0)
@@ -489,7 +489,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
     func testM3CommitBeforeFileCleanupIntentKeepsCommittedReadWireOwner() async throws {
         let transport = SMBActivationEventTransport()
         let session = makeSession(transport: transport, initialCredits: 2, wireDrainGrace: .seconds(10))
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 1_100)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 1_100)
         let fileId = [UInt8](repeating: 0xA1, count: 16)
 
         let read = Task {
@@ -519,7 +519,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let closeHeader = try SMB2Header.decode(transport.sentPackets[1])
         XCTAssertEqual(closeHeader.command, SMB2Commands.close)
         XCTAssertEqual(closeHeader.messageId, readHeader.messageId + 1, "no MessageId hole between READ and CLOSE")
-        let committedSnapshot = await session.postAuthRequestRecordSnapshotForTesting(messageId: readHeader.messageId)
+        let committedSnapshot = await session.requestRecordSnapshotForTesting(messageId: readHeader.messageId)
         let creditBalanceAfterClose = await session.creditBalanceForTesting()
         XCTAssertEqual(committedSnapshot?.credit, .committed(actualCharge: 1))
         XCTAssertEqual(
@@ -553,7 +553,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         try await withHangGuard("File A CLOSE final") { await close.value }
 
         let sessionClosed = await session.isTransportClosedForTesting()
-        let activeRecords = await session.activePostAuthRequestRecordCountForTesting()
+        let activeRecords = await session.requestRecordCountForTesting()
         let transferCounts = await session.transferLifecycleCountsForTesting()
         let cleanupLedgerCount = await session.cleanupLedgerCountForTesting()
         XCTAssertFalse(sessionClosed)
@@ -608,7 +608,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let finalDeadline = await session.wireDrainDeadlineForTesting(messageId: notifyHeader.messageId)
         let sessionClosed = await session.isTransportClosedForTesting()
         let reclaimWaiters = await session.requestReclaimWaiterCountForTesting()
-        let activeRecords = await session.activePostAuthRequestRecordCountForTesting()
+        let activeRecords = await session.requestRecordCountForTesting()
         XCTAssertTrue(cancellationWasObserved)
         XCTAssertNil(finalDeadline)
         XCTAssertFalse(sessionClosed)
@@ -628,7 +628,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             firstMessageId: 1_800,
             command: SMB2Commands.flush
         ) { session, fileId in
-            try await session.flushThroughSenderLoopForTesting(treeId: 0xA, fileId: fileId)
+            try await session.flushForTesting(treeId: 0xA, fileId: fileId)
         }
         let transport = harness.transport
         let session = harness.session
@@ -669,7 +669,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         }
         let sessionClosed = await session.isTransportClosedForTesting()
         let reclaimWaiters = await session.requestReclaimWaiterCountForTesting()
-        let activeRecords = await session.activePostAuthRequestRecordCountForTesting()
+        let activeRecords = await session.requestRecordCountForTesting()
         XCTAssertTrue(cancellationWasObserved)
         XCTAssertFalse(sessionClosed)
         XCTAssertEqual(reclaimWaiters, 0, "the registered owner wait was released by the FLUSH record reclaim")
@@ -682,7 +682,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             firstMessageId: 1_900,
             command: SMB2Commands.flush
         ) { session, fileId in
-            try await session.flushThroughSenderLoopForTesting(treeId: 0xA, fileId: fileId)
+            try await session.flushForTesting(treeId: 0xA, fileId: fileId)
         }
         let session = harness.session
         for index in 0..<64 {
@@ -722,21 +722,21 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let transport = SMBActivationEventTransport()
         let clock = SMBActivationTestClock()
         let session = makeSession(transport: transport, initialCredits: 2, clock: clock, wireDrainGrace: .seconds(10))
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 2_000)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 2_000)
         let fileId = [UInt8](repeating: 0xC7, count: 16)
 
-        let blocker = Task { try await session.echoThroughSenderLoopForTesting(treeId: 0xC) }
+        let blocker = Task { try await session.echoForTesting(treeId: 0xC) }
         try await withHangGuard("abandoned-CLOSE blocker holds the sender") { try await transport.waitForSendCount(1) }
         let flush = Task { () -> Error? in
             do {
-                try await session.flushThroughSenderLoopForTesting(treeId: 0xA, fileId: fileId)
+                try await session.flushForTesting(treeId: 0xA, fileId: fileId)
                 return nil
             } catch {
                 return error
             }
         }
         try await withHangGuard("FLUSH queues behind the blocker") {
-            await session.waitForQueuedPostAuthRequestCountForTesting(atLeast: 1)
+            await session.waitForQueuedRequestCountForTesting(atLeast: 1)
         }
         // The CLOSE intent marks the queued FLUSH, then the CLOSE is abandoned before commit.
         let close = Task { try await session.close(treeId: 0xA, fileId: fileId) }
@@ -798,7 +798,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             firstMessageId: 2_100,
             command: SMB2Commands.flush
         ) { session, fileId in
-            try await session.flushThroughSenderLoopForTesting(treeId: 0xA, fileId: fileId)
+            try await session.flushForTesting(treeId: 0xA, fileId: fileId)
         }
         let transport = harness.transport
         let session = harness.session
@@ -886,12 +886,12 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             clock: clock,
             requestTimeout: .seconds(5)
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 1_700)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 1_700)
         let fileId = [UInt8](repeating: 0xD4, count: 16)
         // Mirrors the public `do { op } catch { bestEffortClose }` shape.
         let caller = Task { () -> Bool in
             do {
-                try await session.flushThroughSenderLoopForTesting(treeId: 0xA, fileId: fileId)
+                try await session.flushForTesting(treeId: 0xA, fileId: fileId)
                 await session.bestEffortClose(treeId: 0xA, fileId: fileId)
                 return false
             } catch SMBTransportError.timedOut {
@@ -963,9 +963,9 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             clock: clock,
             wireDrainGrace: .seconds(10)
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 100)
 
-        let large = Task { try await session.echoThroughSenderLoopForTesting(creditCharge: 3) }
+        let large = Task { try await session.echoForTesting(creditCharge: 3) }
         try await withHangGuard("charge-three original send starts") { try await transport.waitForSendCount(1) }
         let rangeCursor = await session.nextMessageIdForTesting()
         let oneCreditRemains = await session.creditBalanceForTesting()
@@ -995,7 +995,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         XCTAssertEqual(cursorAfterCancel, 103, "CANCEL consumes no MessageId")
         XCTAssertEqual(pendingAfterCancel, 1, "CANCEL completion is not the original final")
 
-        let small = Task { try await session.echoThroughSenderLoopForTesting() }
+        let small = Task { try await session.echoForTesting() }
         try await withHangGuard("remaining charge-one request sends") { try await transport.waitForSendCount(3) }
         let smallHeader = try SMB2Header.decode(transport.sentPackets[2])
         guard smallHeader.messageId == 103 else {
@@ -1017,7 +1017,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "charge_range_retirement_test")
     }
 
-    func testPostAuthRequestTimeoutStartsIndependentTerminalizerJoin() async throws {
+    func testRequestTimeoutStartsIndependentTerminalizerJoin() async throws {
         let transport = SMBActivationEventTransport()
         let clock = SMBActivationTestClock()
         let session = makeSession(
@@ -1026,7 +1026,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             clock: clock,
             requestTimeout: .seconds(5)
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 450)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 450)
         let terminalizerStarted = SMBActivationEvent()
         let joinStarted = SMBActivationEvent()
         session.sessionExecutor.setExecutionObserverForTesting { observation in
@@ -1040,7 +1040,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             await session.closeTransportAndWait(cause: "request_timeout_terminalizer_test_cleanup")
         }
 
-        let caller = Task { try await session.echoThroughSenderLoopForTesting() }
+        let caller = Task { try await session.echoForTesting() }
         try await withHangGuard("timeout request reaches transport") { try await transport.waitForSendCount(1) }
         transport.releaseNextSend(command: SMB2Commands.echo)
         try await withHangGuard("timeout request is fully sent") {
@@ -1062,19 +1062,19 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             await joinStarted.wait()
         }
         try await withHangGuard("request timeout terminalizer reclaims active records") {
-            while await session.activePostAuthRequestRecordCountForTesting() != 0 {
+            while await session.requestRecordCountForTesting() != 0 {
                 await Task.yield()
             }
         }
-        let recordsAfterTerminalJoin = await session.activePostAuthRequestRecordCountForTesting()
+        let recordsAfterTerminalJoin = await session.requestRecordCountForTesting()
         XCTAssertEqual(recordsAfterTerminalJoin, 0)
     }
 
-    func testPostAuthSendFailureStartsIndependentTerminalizerJoin() async throws {
+    func testSendFailureStartsIndependentTerminalizerJoin() async throws {
         let transport = SMBActivationEventTransport()
         let session = makeSession(transport: transport, initialCredits: 1)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 470)
-        await session.failNextPostAuthFrameBuildForTesting()
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 470)
+        await session.failNextFrameBuildForTesting()
         let terminalizerStarted = SMBActivationEvent()
         let joinStarted = SMBActivationEvent()
         session.sessionExecutor.setExecutionObserverForTesting { observation in
@@ -1088,30 +1088,30 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             await session.closeTransportAndWait(cause: "send_failure_terminalizer_test_cleanup")
         }
 
-        let caller = Task { try await session.echoThroughSenderLoopForTesting() }
+        let caller = Task { try await session.echoForTesting() }
         try await withHangGuard("the transport closes") { await transport.waitForCloseCount(atLeast: 1) }
         do {
-            try await withHangGuard("post-auth frame build failure reaches caller") { try await caller.value }
-            XCTFail("post-auth frame build failure unexpectedly succeeded")
+            try await withHangGuard("frame build failure reaches caller") { try await caller.value }
+            XCTFail("frame build failure unexpectedly succeeded")
         } catch SMBCodecError.invalidValue("injected post-auth frame build failure") {
         } catch {
-            XCTFail("unexpected post-auth send error: \(error)")
+            XCTFail("unexpected send error: \(error)")
         }
         let cursorAfterFailedCommit = await session.nextMessageIdForTesting()
         XCTAssertEqual(cursorAfterFailedCommit, 471)
         XCTAssertTrue(transport.sentPackets.isEmpty)
-        try await withHangGuard("post-auth send fault starts its independent terminalizer") {
+        try await withHangGuard("send fault starts its independent terminalizer") {
             await terminalizerStarted.wait()
         }
-        try await withHangGuard("post-auth send fault begins the join") {
+        try await withHangGuard("send fault begins the join") {
             await joinStarted.wait()
         }
-        try await withHangGuard("post-auth send fault reclaims active records") {
-            while await session.activePostAuthRequestRecordCountForTesting() != 0 {
+        try await withHangGuard("send fault reclaims active records") {
+            while await session.requestRecordCountForTesting() != 0 {
                 await Task.yield()
             }
         }
-        let recordsAfterTerminalJoin = await session.activePostAuthRequestRecordCountForTesting()
+        let recordsAfterTerminalJoin = await session.requestRecordCountForTesting()
         XCTAssertEqual(recordsAfterTerminalJoin, 0)
     }
 
@@ -1124,9 +1124,9 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             clock: clock,
             wireDrainGrace: .seconds(10)
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 400)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 400)
 
-        let caller = Task { try await session.echoThroughSenderLoopForTesting() }
+        let caller = Task { try await session.echoForTesting() }
         try await withHangGuard("async ECHO starts") { try await transport.waitForSendCount(1) }
         transport.releaseNextSend()
         try await withHangGuard("async ECHO full-send") {
@@ -1141,7 +1141,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         try await withHangGuard("STATUS_PENDING stores AsyncId") {
             await session.waitForReceivedPacketDispatchCountForTesting(atLeast: 1)
         }
-        let activeSnapshot = await session.postAuthRequestRecordSnapshotForTesting(messageId: 400)
+        let activeSnapshot = await session.requestRecordSnapshotForTesting(messageId: 400)
         XCTAssertEqual(activeSnapshot?.caller, .pending)
         XCTAssertEqual(activeSnapshot?.send, .fullySent)
         XCTAssertEqual(activeSnapshot?.wire, .statusPending(asyncId: 0xA11C_E001))
@@ -1155,7 +1155,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             XCTFail("expected caller cancellation")
         } catch is CancellationError {
         }
-        let cancelledSnapshot = await session.postAuthRequestRecordSnapshotForTesting(messageId: 400)
+        let cancelledSnapshot = await session.requestRecordSnapshotForTesting(messageId: 400)
         XCTAssertEqual(cancelledSnapshot?.caller, .cancelled)
         XCTAssertEqual(cancelledSnapshot?.send, .fullySent)
         XCTAssertEqual(cancelledSnapshot?.wire, .statusPending(asyncId: 0xA11C_E001))
@@ -1169,7 +1169,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let identity = try XCTUnwrap(maybeIdentity)
         let firstDeadline = await session.wireDrainDeadlineForTesting(messageId: 400)
         let firstTimerIdentity = await session.wireDrainTimerIdentityForTesting(messageId: 400)
-        await session.cancelPostAuthRequestForTesting(identity: identity)
+        await session.cancelRequestForTesting(identity: identity)
         let deadlineAfterRepeatedCancel = await session.wireDrainDeadlineForTesting(messageId: 400)
         let timerAfterRepeatedCancel = await session.wireDrainTimerIdentityForTesting(messageId: 400)
         XCTAssertEqual(deadlineAfterRepeatedCancel, firstDeadline)
@@ -1200,7 +1200,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "async_cancel_drain_test")
     }
 
-    func testPostAuthCancellationEnforcesTombstoneLimit() async throws {
+    func testCancellationEnforcesTombstoneLimit() async throws {
         let transport = SMBActivationEventTransport()
         let clock = SMBActivationTestClock()
         let session = makeSession(
@@ -1209,27 +1209,27 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             clock: clock,
             wireDrainGrace: .seconds(60)
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 600)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 600)
         addTeardownBlock {
             await session.closeTransportAndWait(cause: "cancellation_tombstone_limit_test_cleanup")
         }
 
         for index in 0..<65 {
-            let caller = Task { try await session.echoThroughSenderLoopForTesting() }
+            let caller = Task { try await session.echoForTesting() }
             let echoSendCount = index * 2 + 1
-            try await withHangGuard("post-auth ECHO \(index + 1) reaches transport") {
+            try await withHangGuard("ECHO \(index + 1) reaches transport") {
                 try await transport.waitForSendCount(echoSendCount)
             }
             let request = try SMB2Header.decode(transport.sentPackets[echoSendCount - 1])
             XCTAssertEqual(request.command, SMB2Commands.echo)
             transport.releaseNextSend(command: SMB2Commands.echo)
-            try await withHangGuard("post-auth ECHO \(index + 1) full-send") {
+            try await withHangGuard("ECHO \(index + 1) full-send") {
                 await session.waitForRequestSentCountForTesting(atLeast: index + 1)
             }
 
             caller.cancel()
             do {
-                try await withHangGuard("post-auth ECHO \(index + 1) cancellation returns") {
+                try await withHangGuard("ECHO \(index + 1) cancellation returns") {
                     try await caller.value
                 }
                 XCTFail("cancelled ECHO unexpectedly succeeded")
@@ -1250,7 +1250,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
                 let transportClosed = await session.isTransportClosedForTesting()
                 XCTAssertFalse(transportClosed, "the 64-entry bound permits the first 64 tombstones")
             } else {
-                try await withHangGuard("65th post-auth cancellation closes at the tombstone bound") {
+                try await withHangGuard("65th cancellation closes at the tombstone bound") {
                     await transport.waitForCloseCount(atLeast: 1)
                 }
             }
@@ -1258,12 +1258,12 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
 
         let sentPacketCount = transport.sentPackets.count
         XCTAssertEqual(sentPacketCount, 129, "the 65th cancellation closes before sending another CANCEL")
-        try await withHangGuard("cancellation tombstone terminalizer reclaims post-auth records") {
-            while await session.activePostAuthRequestRecordCountForTesting() != 0 {
+        try await withHangGuard("cancellation tombstone terminalizer reclaims the records") {
+            while await session.requestRecordCountForTesting() != 0 {
                 await Task.yield()
             }
         }
-        let recordsAfterClose = await session.activePostAuthRequestRecordCountForTesting()
+        let recordsAfterClose = await session.requestRecordCountForTesting()
         XCTAssertEqual(recordsAfterClose, 0)
     }
 
@@ -1276,7 +1276,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             clock: clock,
             wireDrainGrace: .seconds(10)
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 500)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 500)
         let grantEntered = SMBActivationEvent()
         let releaseGrant = SMBActivationEvent()
         let (grantAcknowledgements, grantAcknowledgementContinuation) = AsyncStream.makeStream(
@@ -1288,7 +1288,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
                 grantAcknowledgementContinuation.yield(observation)
             }
         }
-        await session.setActivePostAuthRequestRecordReapedHookForTesting {
+        await session.setRequestRecordReapedHookForTesting {
             reapedRecordContinuation.yield($0)
         }
         await session.setCreditGrantActorHookForTesting {
@@ -1302,11 +1302,11 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             releaseGrant.signal()
         }
         addTeardownBlock {
-            await session.setActivePostAuthRequestRecordReapedHookForTesting(nil)
+            await session.setRequestRecordReapedHookForTesting(nil)
             await session.closeTransportAndWait(cause: "credit_grant_ack_test_cleanup")
         }
 
-        let cancelled = Task { try await session.echoThroughSenderLoopForTesting() }
+        let cancelled = Task { try await session.echoForTesting() }
         try await withHangGuard("cancelled request sends") { try await transport.waitForSendCount(1) }
         let original = try SMB2Header.decode(transport.sentPackets[0])
         transport.releaseNextSend(command: SMB2Commands.echo)
@@ -1337,8 +1337,8 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let acceptedAt = await session.lastFinalAcceptanceForTesting()
         let pendingAfterDrain = await session.wirePendingRecordCountForTesting()
         let timerAfterDrain = await session.wireDrainTimerIdentityForTesting(messageId: original.messageId)
-        let recordCountBeforeAck = await session.activePostAuthRequestRecordCountForTesting()
-        let heldRecord = await session.postAuthRequestRecordSnapshotForTesting(messageId: original.messageId)
+        let recordCountBeforeAck = await session.requestRecordCountForTesting()
+        let heldRecord = await session.requestRecordSnapshotForTesting(messageId: original.messageId)
         let sessionClosedBeforeAck = await session.isTransportClosedForTesting()
         XCTAssertLessThan(try XCTUnwrap(acceptedAt), try XCTUnwrap(deadlineBeforeFinal))
         XCTAssertEqual(pendingAfterDrain, 0, "drain finalizes before the credit grant actor acknowledges")
@@ -1347,7 +1347,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         XCTAssertEqual(heldRecord?.outstandingAcknowledgements, 1)
         XCTAssertFalse(sessionClosedBeforeAck)
 
-        let following = Task { try await session.echoThroughSenderLoopForTesting() }
+        let following = Task { try await session.echoForTesting() }
         try await withHangGuard("session remains usable while the final grant acknowledgement is held") {
             try await transport.waitForSendCount(3)
         }
@@ -1373,7 +1373,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             return await iterator.next()
         }
         XCTAssertEqual(reapedMessageId, original.messageId)
-        let originalRecordAfterAck = await session.postAuthRequestRecordSnapshotForTesting(messageId: original.messageId)
+        let originalRecordAfterAck = await session.requestRecordSnapshotForTesting(messageId: original.messageId)
         XCTAssertNil(originalRecordAfterAck, "the final identity record is reaped after its grant acknowledgement")
         try transport.enqueueResponse(try echoResponse(messageId: followingHeader.messageId, sessionId: 1, credits: 0))
         try await withHangGuard("following request completes after grant acknowledgement") { try await following.value }
@@ -1388,9 +1388,9 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             return await iterator.next()
         }
         XCTAssertEqual(followingReapedMessageId, followingHeader.messageId)
-        let recordCountAfterAck = await session.activePostAuthRequestRecordCountForTesting()
+        let recordCountAfterAck = await session.requestRecordCountForTesting()
         XCTAssertEqual(recordCountAfterAck, 0, "the following request record is reaped after its final response")
-        await session.setActivePostAuthRequestRecordReapedHookForTesting(nil)
+        await session.setRequestRecordReapedHookForTesting(nil)
         await session.setCreditGrantActorHookForTesting(nil)
         await session.closeTransportAndWait(cause: "credit_grant_ack_test_complete")
     }
@@ -1398,7 +1398,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
     func testACancellationThatComesAfterTheFinalResponseLeavesTheRequestSucceeded() async throws {
         let transport = SMBActivationEventTransport()
         let session = makeSession(transport: transport, initialCredits: 1)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 500)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 500)
         let grantEntered = SMBActivationEvent()
         let releaseGrant = SMBActivationEvent()
         await session.setCreditGrantActorHookForTesting {
@@ -1409,7 +1409,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         addTeardownBlock {
             await session.closeTransportAndWait(cause: "cancellation_after_final_test_cleanup")
         }
-        let echo = Task { try await session.echoThroughSenderLoopForTesting() }
+        let echo = Task { try await session.echoForTesting() }
         try await withHangGuard("the request is sent") { try await transport.waitForSendCount(1) }
         let messageId = try SMB2Header.decode(transport.sentPackets[0]).messageId
         transport.releaseNextSend(command: SMB2Commands.echo)
@@ -1421,9 +1421,9 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         try transport.enqueueResponse(try echoResponse(messageId: messageId, sessionId: 1, credits: 1))
         try await withHangGuard("the credits of the final response are being added") { await grantEntered.wait() }
 
-        await session.cancelPostAuthRequestForTesting(identity: identity)
+        await session.cancelRequestForTesting(identity: identity)
 
-        let record = await session.postAuthRequestRecordSnapshotForTesting(messageId: messageId)
+        let record = await session.requestRecordSnapshotForTesting(messageId: messageId)
         XCTAssertEqual(record?.caller, .success)
         releaseGrant.signal()
         try await withHangGuard("the caller gets the response") { try await echo.value }
@@ -1440,8 +1440,8 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
                     withUnsafeCurrentTask { $0?.cancel() }
                 }
             ))
-            await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 700)
-            let other = Task { try await session.echoThroughSenderLoopForTesting(treeId: 0xA) }
+            await session.setWireStateForTesting(sessionId: 1, nextMessageId: 700)
+            let other = Task { try await session.echoForTesting(treeId: 0xA) }
             try await withHangGuard("another request keeps the sender busy") { try await transport.waitForSendCount(1) }
 
             let transfer = Task {
@@ -1470,15 +1470,15 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         }
     }
 
-    func testCompoundFinalCreditGrantAcknowledgementsReapPostAuthRecords() async throws {
+    func testCompoundFinalCreditGrantAcknowledgementsReapRecords() async throws {
         let transport = SMBActivationEventTransport()
         let session = makeSession(transport: transport, initialCredits: 2)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 520)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 520)
 
         let grantEntered = SMBActivationEvent()
         let releaseGrant = SMBActivationEvent()
         let (reapedRecords, reapedRecordContinuation) = AsyncStream.makeStream(of: UInt64.self)
-        await session.setActivePostAuthRequestRecordReapedHookForTesting {
+        await session.setRequestRecordReapedHookForTesting {
             reapedRecordContinuation.yield($0)
         }
         await session.setCreditGrantActorHookForTesting {
@@ -1490,12 +1490,12 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             releaseGrant.signal()
         }
         addTeardownBlock {
-            await session.setActivePostAuthRequestRecordReapedHookForTesting(nil)
+            await session.setRequestRecordReapedHookForTesting(nil)
             await session.setCreditGrantActorHookForTesting(nil)
             await session.closeTransportAndWait(cause: "compound_credit_ack_test_cleanup")
         }
 
-        let first = Task { try await session.echoThroughSenderLoopForTesting(treeId: 0xA) }
+        let first = Task { try await session.echoForTesting(treeId: 0xA) }
         try await withHangGuard("first compound response request sends") { try await transport.waitForSendCount(1) }
         let firstRequest = try SMB2Header.decode(transport.sentPackets[0])
         transport.releaseNextSend(command: SMB2Commands.echo)
@@ -1503,7 +1503,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             await session.waitForRequestSentCountForTesting(atLeast: 1)
         }
 
-        let second = Task { try await session.echoThroughSenderLoopForTesting(treeId: 0xB) }
+        let second = Task { try await session.echoForTesting(treeId: 0xB) }
         try await withHangGuard("second compound response request sends") { try await transport.waitForSendCount(2) }
         let secondRequest = try SMB2Header.decode(transport.sentPackets[1])
         transport.releaseNextSend(command: SMB2Commands.echo)
@@ -1535,9 +1535,9 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         try await withHangGuard("both compound final slices are dispatched") {
             await session.waitForReceivedPacketDispatchCountForTesting(atLeast: 2)
         }
-        let firstRecordBeforeAck = await session.postAuthRequestRecordSnapshotForTesting(messageId: firstRequest.messageId)
-        let secondRecordBeforeAck = await session.postAuthRequestRecordSnapshotForTesting(messageId: secondRequest.messageId)
-        let recordsBeforeAck = await session.activePostAuthRequestRecordCountForTesting()
+        let firstRecordBeforeAck = await session.requestRecordSnapshotForTesting(messageId: firstRequest.messageId)
+        let secondRecordBeforeAck = await session.requestRecordSnapshotForTesting(messageId: secondRequest.messageId)
+        let recordsBeforeAck = await session.requestRecordCountForTesting()
         XCTAssertEqual(firstRecordBeforeAck?.outstandingAcknowledgements, 1)
         XCTAssertEqual(secondRecordBeforeAck?.outstandingAcknowledgements, 1)
         XCTAssertEqual(recordsBeforeAck, 2)
@@ -1552,11 +1552,11 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             return messageIds
         }
         XCTAssertEqual(Set(reapedMessageIds), Set([firstRequest.messageId, secondRequest.messageId]))
-        let recordsAfterAck = await session.activePostAuthRequestRecordCountForTesting()
+        let recordsAfterAck = await session.requestRecordCountForTesting()
         XCTAssertEqual(recordsAfterAck, 0)
         try await withHangGuard("first compound caller completes") { try await first.value }
         try await withHangGuard("second compound caller completes") { try await second.value }
-        await session.setActivePostAuthRequestRecordReapedHookForTesting(nil)
+        await session.setRequestRecordReapedHookForTesting(nil)
         await session.setCreditGrantActorHookForTesting(nil)
         await session.closeTransportAndWait(cause: "compound_credit_ack_test_complete")
     }
@@ -1575,9 +1575,9 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             sessionTime: clock.source,
             requestTimeoutSleeper: { try await timeoutSleeper.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 550)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 550)
 
-        let request = Task { try await session.echoThroughSenderLoopForTesting() }
+        let request = Task { try await session.echoForTesting() }
         try await withHangGuard("timeout-race ECHO sends") {
             try await transport.waitForSendCount(1)
         }
@@ -1633,7 +1633,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             wireDrainGrace: .seconds(30),
             sessionTime: sessionTime
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 600)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 600)
         let readerJoinStarted = SMBContinuationCountBarrier()
         await session.setReaderTaskJoinSnapshotHookForTesting { _ in
             readerJoinStarted.signal()
@@ -1646,7 +1646,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
                 time: sessionTime,
                 sleeper: { try await operationSleeper.sleep(for: $0) },
                 operation: {
-                    try await session.echoThroughSenderLoopForTesting()
+                    try await session.echoForTesting()
                 }
             )
         }
@@ -1686,7 +1686,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             try await readerJoinStarted.waitForCount(1)
         }
         try await withHangGuard("ordinary request deadline reclaims active records") {
-            while await session.activePostAuthRequestRecordCountForTesting() != 0 {
+            while await session.requestRecordCountForTesting() != 0 {
                 await Task.yield()
             }
         }
@@ -1707,9 +1707,9 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let transport = SMBActivationEventTransport()
         let clock = SMBActivationTestClock()
         let session = makeSession(transport: transport, initialCredits: 1, clock: clock, requestTimeout: .seconds(5))
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 600)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 600)
 
-        let caller = Task { try await session.echoThroughSenderLoopForTesting() }
+        let caller = Task { try await session.echoForTesting() }
         try await withHangGuard("the ECHO starts") { try await transport.waitForSendCount(1) }
         transport.releaseNextSend()
         try await withHangGuard("the ECHO is sent") { await session.waitForRequestSentCountForTesting(atLeast: 1) }
@@ -1735,16 +1735,16 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
     func testFinalQueuedBehindCurrentFrameDropsCancelBeforeSelection() async throws {
         let transport = SMBActivationEventTransport()
         let session = makeSession(transport: transport, initialCredits: 2)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 500)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 500)
 
-        let first = Task { try await session.echoThroughSenderLoopForTesting() }
+        let first = Task { try await session.echoForTesting() }
         try await withHangGuard("first ECHO starts") { try await transport.waitForSendCount(1) }
         transport.releaseNextSend()
         try await withHangGuard("first ECHO full-send") {
             await session.waitForRequestSentCountForTesting(atLeast: 1)
         }
 
-        let second = Task { try await session.echoThroughSenderLoopForTesting() }
+        let second = Task { try await session.echoForTesting() }
         try await withHangGuard("second ECHO blocks the sender loop") { try await transport.waitForSendCount(2) }
         first.cancel()
         do {
@@ -1780,12 +1780,12 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
     func testCancelSendCancellationErrorTerminalizesBeforeFollowingRequestBytes() async throws {
         let transport = SMBActivationEventTransport()
         let session = makeSession(transport: transport, initialCredits: 2)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 800)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 800)
         addTeardownBlock {
             await session.closeTransportAndWait(cause: "partial_cancel_send_test_cleanup")
         }
 
-        let cancelled = Task { try await session.echoThroughSenderLoopForTesting() }
+        let cancelled = Task { try await session.echoForTesting() }
         try await withHangGuard("original ECHO reaches transport") { try await transport.waitForSendCount(1) }
         transport.releaseNextSend(command: SMB2Commands.echo)
         try await withHangGuard("original ECHO full-send") {
@@ -1800,9 +1800,9 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
 
         try await withHangGuard("CANCEL send is selected and held") { try await transport.waitForSendCount(2) }
         XCTAssertTrue(transport.isSendBlocked(command: SMB2Commands.cancel))
-        let following = Task { try await session.echoThroughSenderLoopForTesting() }
+        let following = Task { try await session.echoForTesting() }
         try await withHangGuard("request B queues behind the selected CANCEL") {
-            await session.waitForQueuedPostAuthRequestCountForTesting(atLeast: 1)
+            await session.waitForQueuedRequestCountForTesting(atLeast: 1)
         }
 
         try transport.failBlockedSendAfterWritingPrefix(
@@ -1855,7 +1855,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             clock: clock,
             wireDrainGrace: .seconds(10)
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 600)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 600)
         let deinitEvent = SMBActivationEvent()
         let weakSession = SMBActivationWeakSessionReference(session)
         await session.setSessionDeinitHookForTesting { deinitEvent.signal() }
@@ -1866,7 +1866,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             await releaseReaderExit.wait()
         }
 
-        let caller = Task { try await session.echoThroughSenderLoopForTesting() }
+        let caller = Task { try await session.echoForTesting() }
         try await withHangGuard("original request send stalls") { try await transport.waitForSendCount(1) }
         caller.cancel()
         do {
@@ -1901,7 +1901,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let active = await session.activeRequestIdentityCountForTesting()
         let stats = await session.senderLoopStatisticsForTesting()
         let readers = await session.readerTaskCountForTesting()
-        let recordsAfterJoin = await session.activePostAuthRequestRecordCountForTesting()
+        let recordsAfterJoin = await session.requestRecordCountForTesting()
         XCTAssertTrue(closed)
         XCTAssertEqual(pending, 0)
         XCTAssertEqual(active, 0)
@@ -1954,9 +1954,9 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
                 wireDrainGrace: .seconds(10),
                 warningHandler: warnings.record
             )
-            await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 300)
+            await session.setWireStateForTesting(sessionId: 1, nextMessageId: 300)
 
-            let caller = Task { try await session.echoThroughSenderLoopForTesting() }
+            let caller = Task { try await session.echoForTesting() }
             try await withHangGuard("the request's send starts") { try await transport.waitForSendCount(1) }
             if command == SMB2Commands.cancel {
                 transport.releaseNextSend(command: SMB2Commands.echo)
@@ -1978,7 +1978,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             try await withHangGuard("the wire's end is joined") {
                 await session.waitForWireDrainTerminalizationCountForTesting(atLeast: 1)
             }
-            let records = await session.activePostAuthRequestRecordCountForTesting()
+            let records = await session.requestRecordCountForTesting()
             XCTAssertEqual(records, 0)
             let owner = command == SMB2Commands.cancel ? "cancel" : "original"
             assertTheWireEnded("wire_drain_\(owner)_owner_after_deadline", warnings)
@@ -1989,8 +1989,8 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let transport = SMBActivationEventTransport()
         let clock = SMBActivationTestClock()
         let session = makeSession(transport: transport, initialCredits: 1, clock: clock, wireDrainGrace: .seconds(10))
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 300)
-        let caller = Task { try await session.echoThroughSenderLoopForTesting() }
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 300)
+        let caller = Task { try await session.echoForTesting() }
         try await withHangGuard("the request's send starts") { try await transport.waitForSendCount(1) }
         try await cancelAndWaitForTheDrainTimer(caller, clock: clock)
 
@@ -2011,13 +2011,13 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let transport = SMBActivationEventTransport()
         let clock = SMBActivationTestClock()
         let session = makeSession(transport: transport, initialCredits: 1, clock: clock, cleanupTimeout: .seconds(5))
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 300)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 300)
         let close = try await sendCloseAndWaitForItsTimer(session, transport: transport, clock: clock)
 
         clock.advance(by: .seconds(4), resumeDueSleeps: false)
         clock.wakeSleepers()
         try await withHangGuard("the CLOSE's timer sleeps again") { await clock.waitForSleepCount(atLeast: 2) }
-        let record = await session.postAuthRequestRecordSnapshotForTesting(messageId: 300)
+        let record = await session.requestRecordSnapshotForTesting(messageId: 300)
         XCTAssertEqual(record?.caller, .pending)
 
         clock.advance(by: .seconds(1), resumeDueSleeps: true)
@@ -2030,7 +2030,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let transport = SMBActivationEventTransport()
         let clock = SMBActivationTestClock()
         let session = makeSession(transport: transport, initialCredits: 1, clock: clock, cleanupTimeout: .seconds(5))
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 300)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 300)
         let timerWoke = SMBActivationEvent()
         let releaseTimer = SMBActivationUncancelledGate()
         let timerIsCurrent = SMBContinuationBooleanLatch()
@@ -2065,7 +2065,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
 
     func testTheEndOfTheSessionWaitsForADrainTimerThatOutlastsItsCancellation() async throws {
         try await assertTheEndOfTheSessionWaitsForATimer { session, transport, clock in
-            let caller = Task { try await session.echoThroughSenderLoopForTesting() }
+            let caller = Task { try await session.echoForTesting() }
             try await self.withHangGuard("the request's send starts") { try await transport.waitForSendCount(1) }
             try await self.cancelAndWaitForTheDrainTimer(caller, clock: clock)
         }
@@ -2104,7 +2104,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
                 }
             )
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 300)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 300)
         try await startTimer(session, transport, clock)
 
         let joinsThatDidNotWait = LockedCounter()
@@ -2142,16 +2142,16 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             let transport = SMBActivationEventTransport()
             let signingKey: [UInt8]? = stage == "signing" ? nil : Array(repeating: 0x11, count: 16)
             let session = makeSession(transport: transport, initialCredits: 1, signingKey: signingKey)
-            await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 800)
+            await session.setWireStateForTesting(sessionId: 1, nextMessageId: 800)
 
             let operation: Task<Void, Error>
             switch stage {
             case "build":
-                await session.failNextPostAuthFrameBuildForTesting()
-                operation = Task { try await session.echoThroughSenderLoopForTesting() }
+                await session.failNextFrameBuildForTesting()
+                operation = Task { try await session.echoForTesting() }
             case "send":
                 transport.failNextSend(SMBTransportError.connectionClosed)
-                operation = Task { try await session.echoThroughSenderLoopForTesting() }
+                operation = Task { try await session.echoForTesting() }
             case "signing", "encryption":
                 let snapshot = try SMBNegotiateRequestSnapshot(
                     clientGuid: Array(repeating: 0, count: 16),
@@ -2446,7 +2446,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let existingReceipt = try XCTUnwrap(retirement.range(of: "ifletreceipt=request.owner.retirementReceipt"))
         let takingBack = try XCTUnwrap(retirement.range(of: "request.retireUnsent("))
         XCTAssertLessThan(existingReceipt.lowerBound, takingBack.lowerBound, "duplicate retirement must return the request's receipt")
-        XCTAssertTrue(retirement.contains("queuedPostAuthRequests.remove(at:queuedIndex)"), "retirement removes a queued item before the sender can select it")
+        XCTAssertTrue(retirement.contains("queuedRequests.remove(at:queuedIndex)"), "retirement removes a queued item before the sender can select it")
 
         let precommitStart = try XCTUnwrap(normalized.range(of: "case.selectedPrecommit(letticket):", range: transitionStart.lowerBound..<normalized.endIndex))
         let precommitEnd = try XCTUnwrap(normalized.range(of: "case.precommitRejected(", range: precommitStart.upperBound..<normalized.endIndex))
@@ -2510,7 +2510,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         XCTAssertTrue(source.contains(
             "privatefuncfinishTransition(ofrequest:SMBTransferRequest){"
                 + "reportTransferRequestOwnershipForTesting(request)"
-                + "reclaimActivePostAuthRequestRecordIfEligible(request.record.identity)}"
+                + "reclaimRequestRecordIfEligible(request.record.identity)}"
         ))
     }
 
@@ -2527,10 +2527,10 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let source = try String(contentsOf: sourceURL, encoding: .utf8)
 
         let methodPairs = [
-            ("private func enqueuePostAuthRequest(", "private func startSenderLoopIfNeeded("),
+            ("private func enqueueRequest(", "private func startSenderLoopIfNeeded("),
             ("private func runSenderLoop(", "private func sendQueuedControl("),
-            ("private func sendQueuedControl(", "private func cancelPostAuthRequest("),
-            ("private func sendCancelWithoutGate(", "private func handleCancelSendFailure("),
+            ("private func sendQueuedControl(", "private func cancelRequest("),
+            ("private func sendCancel(", "private func handleCancelSendFailure("),
             ("private func sendSigned(", "private func sendValidateNegotiateSigned("),
             ("private func sendValidateNegotiateSigned(", "private func recordCleanupFullSendCompletion("),
             ("private func sendPlaintext(", "private func sendEncrypted("),
@@ -2593,10 +2593,10 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         // testSelectedCancelSendOwnerKeepsDrainAliveUntilDeadlineAndJoin.
     }
 
-    func testPostAuthCreditReservationUsesAvailableBalanceFastPath() async throws {
+    func testCreditReservationUsesAvailableBalanceFastPath() async throws {
         let transport = SMBActivationEventTransport()
         let session = makeSession(transport: transport, initialCredits: 1)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 540)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 540)
         let (observations, observationContinuation) = AsyncStream.makeStream(
             of: SMBSessionExecutorObservation.self
         )
@@ -2611,7 +2611,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             await session.closeTransportAndWait(cause: "credit_fast_path_test_cleanup")
         }
 
-        let request = Task { try await session.echoThroughSenderLoopForTesting() }
+        let request = Task { try await session.echoForTesting() }
         let observation: SMBSessionExecutorObservation? = try await withHangGuard(
             "available credit takes the synchronous reservation path"
         ) {
@@ -2639,24 +2639,24 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "credit_fast_path_test_complete")
     }
 
-    func testPostAuthSenderCommitsInFIFOAndDoesNotWaitForResponseFinal() async throws {
+    func testSenderCommitsInFIFOAndDoesNotWaitForResponseFinal() async throws {
         let transport = SMBActivationEventTransport()
         let session = makeSession(transport: transport, initialCredits: 3)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 100)
 
-        let first = Task { try await session.echoThroughSenderLoopForTesting() }
+        let first = Task { try await session.echoForTesting() }
         try await withHangGuard("first request reaches the transport") {
             try await transport.waitForSendCount(1)
         }
-        let second = Task { try await session.echoThroughSenderLoopForTesting(treeId: 22) }
+        let second = Task { try await session.echoForTesting(treeId: 22) }
         // Start the third only after the second is queued: two concurrently started Tasks reach
         // the queue in no guaranteed order (Linux enqueued tree 33 first).
         try await withHangGuard("second request is queued") {
-            await session.waitForQueuedPostAuthRequestCountForTesting(atLeast: 1)
+            await session.waitForQueuedRequestCountForTesting(atLeast: 1)
         }
-        let third = Task { try await session.echoThroughSenderLoopForTesting(treeId: 33) }
+        let third = Task { try await session.echoForTesting(treeId: 33) }
         try await withHangGuard("two requests remain in the sender queue") {
-            await session.waitForQueuedPostAuthRequestCountForTesting(atLeast: 2)
+            await session.waitForQueuedRequestCountForTesting(atLeast: 2)
         }
 
         let queuedStats = await session.senderLoopStatisticsForTesting()
@@ -2702,7 +2702,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         try await withHangGuard("third caller receives its final") { try await third.value }
 
         await session.grantCreditsForTesting(1)
-        let fourth = Task { try await session.echoThroughSenderLoopForTesting() }
+        let fourth = Task { try await session.echoForTesting() }
         try await withHangGuard("new demand starts a replacement idle loop") { try await transport.waitForSendCount(4) }
         let fourthHeader = try SMB2Header.decode(transport.sentPackets[3])
         XCTAssertEqual(fourthHeader.messageId, 103)
@@ -2736,8 +2736,8 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             requestTimeout: .seconds(5),
             sessionTime: clock.source
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 100)
-        let caller = Task { try await session.echoThroughSenderLoopForTesting() }
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 100)
+        let caller = Task { try await session.echoForTesting() }
         try await withHangGuard("deadline-test request reaches the transport") {
             try await transport.waitForSendCount(1)
         }
@@ -2787,9 +2787,9 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             clock: clock,
             wireDrainGrace: .seconds(10)
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 100)
 
-        let caller = Task { try await session.echoThroughSenderLoopForTesting() }
+        let caller = Task { try await session.echoForTesting() }
         try await withHangGuard("compound drain original send starts") {
             try await transport.waitForSendCount(1)
         }
@@ -2855,9 +2855,9 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
     func testCancelledCreditWaiterNeverConsumesAMessageId() async throws {
         let transport = SMBActivationEventTransport()
         let session = makeSession(transport: transport, initialCredits: 0)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 100)
 
-        let cancelled = Task { try await session.echoThroughSenderLoopForTesting() }
+        let cancelled = Task { try await session.echoForTesting() }
         try await withHangGuard("request waits before commit") {
             await session.waitForCreditWaiterCountForTesting(atLeast: 1)
         }
@@ -2879,7 +2879,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         XCTAssertEqual(cursorAfterRetire, 100)
 
         await session.grantCreditsForTesting(1)
-        let next = Task { try await session.echoThroughSenderLoopForTesting() }
+        let next = Task { try await session.echoForTesting() }
         try await withHangGuard("next request is sent") { try await transport.waitForSendCount(1) }
         let sentHeader = try SMB2Header.decode(transport.sentPackets[0])
         XCTAssertEqual(sentHeader.messageId, 100)
@@ -2895,7 +2895,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "precommit_retire_test")
     }
 
-    func testCleanupDeadlineRetiresPostAuthCloseAfterCreditReservationBeforeEnqueueResumes() async throws {
+    func testCleanupDeadlineRetiresCloseAfterCreditReservationBeforeEnqueueResumes() async throws {
         let transport = SMBActivationEventTransport()
         let clock = SMBActivationTestClock()
         let fileId = [UInt8](repeating: 0xD1, count: 16)
@@ -2909,7 +2909,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             sessionTime: clock.source,
             cleanupTimeoutSleeper: { duration in try await clock.source.sleep(duration) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 100)
 
         let reservationAcquired = SMBActivationEvent()
         let releaseReservation = SMBActivationUncancelledGate()
@@ -2946,7 +2946,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
 
         let finalCleanupState = await session.cleanupAttemptStateForTesting(fileId: fileId)
         let cleanupCount = await session.cleanupLedgerCountForTesting()
-        let activeRecords = await session.activePostAuthRequestRecordCountForTesting()
+        let activeRecords = await session.requestRecordCountForTesting()
         let pendingRecords = await session.wirePendingRecordCountForTesting()
         let nextMessageId = await session.nextMessageIdForTesting()
         let creditBalance = await session.creditBalanceForTesting()
@@ -2977,7 +2977,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             sessionTime: clock.source,
             cleanupTimeoutSleeper: { duration in try await clock.source.sleep(duration) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 100)
 
         let creditWaitCatchRetired = SMBActivationEvent()
         await session.setCleanupCloseCreditWaitCatchHookForTesting {
@@ -2999,7 +2999,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         }
 
         let stateAfterRetirement = await session.cleanupAttemptStateForTesting(fileId: fileId)
-        let activeRecordsAfterRetirement = await session.activePostAuthRequestRecordCountForTesting()
+        let activeRecordsAfterRetirement = await session.requestRecordCountForTesting()
         XCTAssertEqual(stateAfterRetirement, "retiredUnknown")
         XCTAssertEqual(activeRecordsAfterRetirement, 0)
         XCTAssertTrue(transport.sentPackets.isEmpty)
@@ -3019,7 +3019,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             let transport = SMBActivationEventTransport()
             let clock = SMBActivationTestClock()
             let session = makeSession(transport: transport, initialCredits: 1, clock: clock)
-            await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 100)
+            await session.setWireStateForTesting(sessionId: 1, nextMessageId: 100)
             let close = Task {
                 await session.bestEffortClose(
                     treeId: 0xA,
@@ -3059,7 +3059,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let transport = SMBActivationEventTransport()
         let clock = SMBActivationTestClock()
         let session = makeSession(transport: transport, initialCredits: 1, clock: clock)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 100)
         let fullSendCompleted = SMBActivationEvent()
         let releaseSendOwner = SMBActivationUncancelledGate()
         await session.setCleanupFullSendBoundaryHookForTesting { _ in
@@ -3149,7 +3149,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let transport = SMBActivationEventTransport()
         let clock = SMBActivationTestClock()
         let session = makeSession(transport: transport, initialCredits: 1, clock: clock)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 110)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 110)
         let fullSendCompleted = SMBActivationEvent()
         let releaseSendOwner = SMBActivationUncancelledGate()
         await session.setCleanupFullSendBoundaryHookForTesting { _ in
@@ -3219,7 +3219,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         }
         let stillOpenAfterOwnerRecovery = await session.isTransportClosedForTesting()
         XCTAssertFalse(stillOpenAfterOwnerRecovery)
-        let activeRecords = await session.activePostAuthRequestRecordCountForTesting()
+        let activeRecords = await session.requestRecordCountForTesting()
         XCTAssertEqual(activeRecords, 0, "the already accepted final completes after owner recovery")
         await session.setCleanupFullSendBoundaryHookForTesting(nil)
         await session.setCleanupSoftDeadlineAppliedHookForTesting(nil)
@@ -3230,7 +3230,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let transport = SMBActivationEventTransport()
         let clock = SMBActivationTestClock()
         let session = makeSession(transport: transport, initialCredits: 1, clock: clock)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 120)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 120)
         let fullSendCompleted = SMBActivationEvent()
         let releaseSendOwner = SMBActivationUncancelledGate()
         await session.setCleanupFullSendBoundaryHookForTesting { _ in
@@ -3315,7 +3315,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             clock: clock,
             requestTimeout: .seconds(3)
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 125)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 125)
         let fullSendCompleted = SMBActivationEvent()
         let releaseSendOwner = SMBActivationUncancelledGate()
         await session.setCleanupFullSendBoundaryHookForTesting { _ in
@@ -3436,8 +3436,8 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let clock = SMBActivationTestClock()
         let recorder = WarningRecorder()
         let session = makeSession(transport: transport, initialCredits: 2, clock: clock, warningHandler: recorder.record)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 127)
-        let echo = Task { try await session.echoThroughSenderLoopForTesting(treeId: 0xA) }
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 127)
+        let echo = Task { try await session.echoForTesting(treeId: 0xA) }
         try await withHangGuard("the ECHO reaches the transport") { try await transport.waitForSendCount(1) }
         transport.releaseNextSend(command: SMB2Commands.echo)
         let close = Task { await session.bestEffortClose(treeId: 0xA, fileId: [UInt8](repeating: 0xC8, count: 16)) }
@@ -3468,7 +3468,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let transport = SMBActivationEventTransport()
         let clock = SMBActivationTestClock()
         let session = makeSession(transport: transport, initialCredits: 1, clock: clock)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 128)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 128)
         let optionalTree = await session.ensureTreeIdentity(treeId: 0xA)
         let tree = try XCTUnwrap(optionalTree)
         let optionalIntent = await session.prepareTreeCleanupIntent(tree, facadeOwner: SMBFacadeOwnerAllocator.make())
@@ -3494,11 +3494,11 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let clock = SMBActivationTestClock()
         let recorder = WarningRecorder()
         let session = makeSession(transport: transport, initialCredits: 2, clock: clock, warningHandler: recorder.record)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 129)
-        let echo = Task { try await session.echoThroughSenderLoopForTesting(treeId: 0xA) }
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 129)
+        let echo = Task { try await session.echoForTesting(treeId: 0xA) }
         try await withHangGuard("the ECHO reaches the transport") { try await transport.waitForSendCount(1) }
         let close = Task { await session.bestEffortClose(treeId: 0xA, fileId: [UInt8](repeating: 0xC8, count: 16)) }
-        try await withHangGuard("the CLOSE is queued") { await session.waitForQueuedPostAuthRequestCountForTesting(atLeast: 1) }
+        try await withHangGuard("the CLOSE is queued") { await session.waitForQueuedRequestCountForTesting(atLeast: 1) }
         try await withHangGuard("the timer of the CLOSE sleeps") { await clock.waitForSleepCount(atLeast: 1) }
 
         clock.advance(by: .seconds(5), resumeDueSleeps: false)
@@ -3519,7 +3519,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let transport = SMBActivationEventTransport()
         let clock = SMBActivationTestClock()
         let session = makeSession(transport: transport, initialCredits: 0, clock: clock)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 130)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 130)
         let optionalTree = await session.ensureTreeIdentity(treeId: 0xA)
         let tree = try XCTUnwrap(optionalTree)
         let optionalIntent = await session.prepareTreeCleanupIntent(tree, facadeOwner: SMBFacadeOwnerAllocator.make())
@@ -3548,7 +3548,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let transport = SMBActivationEventTransport()
         let clock = SMBActivationTestClock()
         let session = makeSession(transport: transport, initialCredits: 1, clock: clock)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 130)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 130)
         await session.installEncryptionStateForTesting(
             encryptionKey: [UInt8](repeating: 0x31, count: 16),
             decryptionKey: [UInt8](repeating: 0x31, count: 16),
@@ -3615,9 +3615,9 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let transport = SMBActivationEventTransport()
         let clock = SMBActivationTestClock()
         let session = makeSession(transport: transport, initialCredits: 1, clock: clock)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 140)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 140)
 
-        let request = Task { try await session.echoThroughSenderLoopForTesting() }
+        let request = Task { try await session.echoForTesting() }
         try await withHangGuard("ordinary ECHO reaches its held send") {
             try await transport.waitForSendCount(1)
         }
@@ -3703,7 +3703,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         XCTAssertFalse(normalized.contains("markOperationBarrierComplete"))
 
         let helperStart = try XCTUnwrap(
-            normalized.range(of: "privatefuncreclaimActivePostAuthRequestRecordIfEligible(")
+            normalized.range(of: "privatefuncreclaimRequestRecordIfEligible(")
         )
         let helperOpenBrace = try XCTUnwrap(normalized[helperStart.upperBound...].firstIndex(of: "{"))
         var cursor = helperOpenBrace
@@ -3798,7 +3798,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             sessionTime: time.source,
             cleanupTimeoutSleeper: { try await timeoutSleeper.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 100)
 
         let timeoutWakeEntered = SMBActivationEvent()
         let releaseTimeoutWake = SMBActivationUncancelledGate()
@@ -3817,7 +3817,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             creditGrantEntered.signal()
             await releaseCreditGrant.wait()
         }
-        await session.setActivePostAuthRequestRecordReapedHookForTesting { _ in recordReaped.signal() }
+        await session.setRequestRecordReapedHookForTesting { _ in recordReaped.signal() }
 
         let fileId = [UInt8](repeating: 0xF1, count: 16)
         let close = Task { await session.bestEffortClose(treeId: 0xA, fileId: fileId) }
@@ -3845,7 +3845,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         try await withHangGuard("the credit grant starts") { await creditGrantEntered.wait() }
         try await withHangGuard("accepted CLOSE final completes before credit acknowledgement") { await close.value }
 
-        let recordWhileAcknowledgementIsHeld = await session.postAuthRequestRecordSnapshotForTesting(messageId: header.messageId)
+        let recordWhileAcknowledgementIsHeld = await session.requestRecordSnapshotForTesting(messageId: header.messageId)
         XCTAssertEqual(recordWhileAcknowledgementIsHeld?.send, .fullySent)
         XCTAssertEqual(recordWhileAcknowledgementIsHeld?.wire, .finalAccepted)
         XCTAssertEqual(recordWhileAcknowledgementIsHeld?.outstandingAcknowledgements, 1)
@@ -3858,7 +3858,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         await releaseTimeoutWake.signal()
         let timeoutWasStillCurrent = try await withHangGuard("the timeout checks whether it still applies") { await timeoutCheck.wait() }
         XCTAssertFalse(timeoutWasStillCurrent, "recordIsGone=\(recordIsGone)")
-        let recordAfterLateTimeoutDelivery = await session.postAuthRequestRecordSnapshotForTesting(messageId: header.messageId)
+        let recordAfterLateTimeoutDelivery = await session.requestRecordSnapshotForTesting(messageId: header.messageId)
         XCTAssertEqual(recordAfterLateTimeoutDelivery?.send, recordIsGone ? nil : .fullySent)
         XCTAssertEqual(recordAfterLateTimeoutDelivery?.wire, recordIsGone ? nil : .finalAccepted)
         let expiredOwners = await session.softExpiredCleanupOwnerCountForTesting()
@@ -3868,13 +3868,13 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
 
         await releaseCreditGrant.signal()
         try await withHangGuard("the record is reaped") { await recordReaped.wait() }
-        let remainingRecords = await session.activePostAuthRequestRecordCountForTesting()
+        let remainingRecords = await session.requestRecordCountForTesting()
         let remainingLedger = await session.cleanupAttemptStateForTesting(fileId: fileId)
         XCTAssertEqual(remainingRecords, 0)
         XCTAssertNil(remainingLedger)
         await session.setCleanupTimeoutDeliveryHooksForTesting(onWake: nil, onCheck: nil)
         await session.setCreditGrantAfterAwaitHookForTesting(nil)
-        await session.setActivePostAuthRequestRecordReapedHookForTesting(nil)
+        await session.setRequestRecordReapedHookForTesting(nil)
         await session.closeTransportAndWait(cause: "final_invalidates_cleanup_timeout")
     }
 
@@ -3891,7 +3891,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             sessionTime: clock.source,
             cleanupTimeoutSleeper: { try await clock.source.sleep($0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 400)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 400)
 
         for iteration in 0..<8 {
             let catchEntered = SMBActivationEvent()
@@ -3958,7 +3958,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             sessionTime: clock.source,
             cleanupTimeoutSleeper: { try await timeoutSleeper.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 500)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 500)
         let catchEntered = SMBActivationEvent()
         let releaseCatch = SMBActivationUncancelledGate()
         await session.setCleanupFileCloseCatchHookForTesting { _ in
@@ -4039,7 +4039,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             clock: clock,
             requestTimeout: .seconds(3)
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 100)
         let close = Task {
             await session.bestEffortClose(
                 treeId: 0xA,
@@ -4088,9 +4088,9 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             clock: clock,
             wireDrainGrace: .seconds(10)
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 200)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 200)
 
-        let caller = Task { try await session.echoThroughSenderLoopForTesting() }
+        let caller = Task { try await session.echoForTesting() }
         try await withHangGuard("original request send is owned") { try await transport.waitForSendCount(1) }
         try transport.enqueueResponse(try echoResponse(messageId: 200, sessionId: 1, credits: 0))
         try await withHangGuard("early final is correlated while send is blocked") {
@@ -4105,7 +4105,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             XCTFail("expected caller cancellation")
         } catch is CancellationError {
         }
-        let ownerSnapshot = await session.postAuthRequestRecordSnapshotForTesting(messageId: 200)
+        let ownerSnapshot = await session.requestRecordSnapshotForTesting(messageId: 200)
         XCTAssertEqual(ownerSnapshot?.send, .committed(messageId: 200, charge: 1))
         XCTAssertEqual(ownerSnapshot?.wire, .finalAccepted)
         try await withHangGuard("fixed drain sleeper is registered") {
@@ -4133,10 +4133,10 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let transport = SMBActivationEventTransport()
         let session = makeSession(transport: transport, initialCredits: 2)
         let readerExited = SMBActivationEvent()
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 300)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 300)
         await session.setReaderTaskExitHookForTesting { _ in readerExited.signal() }
 
-        let first = Task { try await session.echoThroughSenderLoopForTesting() }
+        let first = Task { try await session.echoForTesting() }
         try await withHangGuard("first send is blocked after commit") {
             try await transport.waitForSendCount(1)
         }
@@ -4155,7 +4155,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
 
         transport.releaseNextSend(command: SMB2Commands.echo)
         try await withHangGuard("first send owner completes") { try await first.value }
-        let second = Task { try await session.echoThroughSenderLoopForTesting() }
+        let second = Task { try await session.echoForTesting() }
         try await withHangGuard("second send starts") { try await transport.waitForSendCount(2) }
         try await withHangGuard("second early final is accepted after its commit") {
             await session.waitForReceivedPacketDispatchCountForTesting(atLeast: 2)
@@ -4183,7 +4183,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             clock: clock,
             wireDrainGrace: .seconds(10)
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 300)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 300)
         let deinitEvent = SMBActivationEvent()
         let weakSession = SMBActivationWeakSessionReference(session)
         await session.setSessionDeinitHookForTesting { deinitEvent.signal() }
@@ -4194,7 +4194,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             await releaseReaderExit.wait()
         }
 
-        let caller = Task { try await session.echoThroughSenderLoopForTesting() }
+        let caller = Task { try await session.echoForTesting() }
         try await withHangGuard("original request send starts") { try await transport.waitForSendCount(1) }
         transport.releaseNextSend()
         try await withHangGuard("original request full-send") {
@@ -4230,7 +4230,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let finalSeenWhileCancelOwned = await session.pendingFinalSeenForTesting(messageId: 300)
         XCTAssertEqual(pendingWhileCancelOwned, 1)
         XCTAssertTrue(finalSeenWhileCancelOwned)
-        await session.cancelPostAuthRequestForTesting(identity: identity)
+        await session.cancelRequestForTesting(identity: identity)
         let deadlineAfterRepeatedCancel = await session.wireDrainDeadlineForTesting(messageId: 300)
         let timerIdentityAfterRepeatedCancel = await session.wireDrainTimerIdentityForTesting(messageId: 300)
         XCTAssertEqual(deadlineAfterRepeatedCancel, originalDeadline)
@@ -4258,7 +4258,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let identities = await session.activeRequestIdentityCountForTesting()
         let readerTasks = await session.readerTaskCountForTesting()
         let senderStats = await session.senderLoopStatisticsForTesting()
-        let recordsAfterJoin = await session.activePostAuthRequestRecordCountForTesting()
+        let recordsAfterJoin = await session.requestRecordCountForTesting()
         XCTAssertTrue(closed)
         XCTAssertEqual(pending, 0)
         XCTAssertEqual(identities, 0)
@@ -4316,10 +4316,10 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
     private func assertM3FileIdTransferRefusal(operation: M3FileTransferOperation) async throws {
         let transport = SMBActivationEventTransport()
         let session = makeSession(transport: transport, initialCredits: 2)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 1_300)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 1_300)
         let fileA = [UInt8](repeating: 0xA1, count: 16)
 
-        let blocker = Task { try await session.echoThroughSenderLoopForTesting(treeId: 0xA) }
+        let blocker = Task { try await session.echoForTesting(treeId: 0xA) }
         try await withHangGuard("File refusal blocker holds the sender") {
             try await transport.waitForSendCount(1)
         }
@@ -4339,7 +4339,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             }
         }
         try await withHangGuard("File A transfer queues before cleanup intent") {
-            await session.waitForQueuedPostAuthRequestCountForTesting(atLeast: 1)
+            await session.waitForQueuedRequestCountForTesting(atLeast: 1)
         }
 
         let close = Task { await session.bestEffortClose(treeId: 0xA, fileId: fileA) }
@@ -4399,7 +4399,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         try await withHangGuard("File A cleanup CLOSE final") { await close.value }
 
         let fileB = [UInt8](repeating: 0xB2, count: 16)
-        let followingSameTree = Task { try await session.flushThroughSenderLoopForTesting(treeId: 0xA, fileId: fileB) }
+        let followingSameTree = Task { try await session.flushForTesting(treeId: 0xA, fileId: fileB) }
         try await withHangGuard("File B on the same Tree reaches the transport") {
             try await transport.waitForSendCount(3)
         }
@@ -4419,7 +4419,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         ))
         try await withHangGuard("File B on the same Tree completes") { try await followingSameTree.value }
 
-        let followingOtherTree = Task { try await session.echoThroughSenderLoopForTesting(treeId: 0xB) }
+        let followingOtherTree = Task { try await session.echoForTesting(treeId: 0xB) }
         try await withHangGuard("request on another Tree reaches the transport") {
             try await transport.waitForSendCount(4)
         }
@@ -4440,7 +4440,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
 
         let commands = try transport.sentPackets.map { try SMB2Header.decode($0).command }
         let sessionClosed = await session.isTransportClosedForTesting()
-        let records = await session.activePostAuthRequestRecordCountForTesting()
+        let records = await session.requestRecordCountForTesting()
         let transfers = await session.transferLifecycleCountsForTesting()
         XCTAssertEqual(commands, [
             SMB2Commands.echo,
@@ -4490,7 +4490,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             clock: clock,
             wireDrainGrace: .seconds(10)
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: firstMessageId)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: firstMessageId)
         let fileId = [UInt8](repeating: 0xC3, count: 16)
         let caughtCancellation = SMBActivationRace()
         let watch = Task {
@@ -4565,9 +4565,9 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
     private func assertM3FileIdDescriptorCodecFault(truncatePacket: Bool) async throws {
         let transport = SMBActivationEventTransport()
         let session = makeSession(transport: transport, initialCredits: 2)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 1_400)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 1_400)
         let fileId = [UInt8](repeating: 0xA1, count: 16)
-        await session.setPostAuthPacketMutationHookForTesting { command, packet in
+        await session.setPacketMutationHookForTesting { command, packet in
             guard command == SMB2Commands.read else { return packet }
             if truncatePacket {
                 return Array(packet.prefix(SMB2Header.encodedSize + 8))
@@ -4577,7 +4577,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             return changed
         }
 
-        let blocker = Task { try await session.echoThroughSenderLoopForTesting(treeId: 0xA) }
+        let blocker = Task { try await session.echoForTesting(treeId: 0xA) }
         try await withHangGuard("codec fault blocker holds the sender") {
             try await transport.waitForSendCount(1)
         }
@@ -4589,7 +4589,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             )
         }
         try await withHangGuard("File A READ queues before descriptor mutation") {
-            await session.waitForQueuedPostAuthRequestCountForTesting(atLeast: 1)
+            await session.waitForQueuedRequestCountForTesting(atLeast: 1)
         }
         transport.releaseNextSend(command: SMB2Commands.echo)
         try await withHangGuard("codec fault blocker full-send") {
@@ -4629,7 +4629,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         )
         let executorEvents = SMBSessionExecutorObservationRecorder()
         session.sessionExecutor.setExecutionObserverForTesting { executorEvents.append($0) }
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 700)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 700)
         let terminalExpected = finalAt >= .zero || ownerAt >= .zero
         let readerExitEntered = SMBActivationEvent()
         let releaseReaderExit = SMBActivationEvent()
@@ -4640,7 +4640,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             }
         }
 
-        let caller = Task { try await session.echoThroughSenderLoopForTesting() }
+        let caller = Task { try await session.echoForTesting() }
         try await withHangGuard("boundary request send starts") { try await transport.waitForSendCount(1) }
         caller.cancel()
         do {
@@ -4696,7 +4696,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
 
             let timerWhileJoining = await session.wireDrainTimerIdentityForTesting(messageId: 700)
             XCTAssertEqual(timerWhileJoining, timerIdentity, "the record keeps its timer until the reader and sender joins finish")
-            let recordStillOwned = await session.activePostAuthRequestRecordCountForTesting()
+            let recordStillOwned = await session.requestRecordCountForTesting()
             XCTAssertEqual(recordStillOwned, 1, "terminal record remains until the joined owners return")
             transport.releaseNextSend(command: SMB2Commands.echo)
             releaseReaderExit.signal()

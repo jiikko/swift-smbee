@@ -13,7 +13,6 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
             transport: transport,
             initialCredits: 1
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let clock = ManualSMBSleeper()
         let sendStarted = Task {
             try await transport.waitForSendAttemptCount(
@@ -94,7 +93,6 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
             transport: transport,
             initialCredits: 1
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let exitGate = SMBReaderTaskExitGate()
         defer { exitGate.releaseAll() }
         let exitCount = LockedCounter()
@@ -730,7 +728,7 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         )
         defer { transport.close() }
 
-        await session.installSenderLoopStateForTesting()
+        await session.setWireStateForTesting()
         let activeRequest = Task { try await session.echo() }
         let receiveClock = ManualSMBSleeper()
         try await awaitWithTimeout("generation 1 reader becomes active") {
@@ -1281,7 +1279,6 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
             transport: transport,
             initialCredits: 1
         )
-        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let clock = ManualSMBSleeper()
         let echo = Task { try await session.echo() }
         try await awaitWithTimeout("ECHO full-send") {
@@ -1331,7 +1328,7 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
     func testFinalDuringTheCancelSendKeepsTheConnectionForTheNextRequest() async throws {
         let transport = ControlledReceiveTransport(closesOnReceiveCancel: true)
         let session = SMBSession(host: "test", port: 445, credential: .anonymous, transport: transport, initialCredits: 4)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 300)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 300)
         let clock = ManualSMBSleeper()
         let cancelled = Task { try await session.echo() }
         try await awaitWithTimeout("first ECHO full-send") {
@@ -1795,7 +1792,7 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
             wireDrainGrace: .seconds(5),
             sessionTime: clock.source
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 0)
         let exitGate = SMBReaderTaskExitGate()
         defer { exitGate.releaseAll() }
         await session.setReaderTaskExitHookForTesting { handle in await exitGate.hold(handle) }

@@ -184,7 +184,6 @@ final class SMBeePendingResponseStateTests: SMBeeTestCase {
     func testClosingAfterSentCancellationDoesNotResumeTombstoneTwice() async throws {
         let transport = M2ReceiveTransport()
         let session = m2Session(transport)
-        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let (task, result) = smbStartTask {
             try await session.readChunk(treeId: 0x3344, fileId: m2FileId(), offset: 0, length: 3)
         }
@@ -211,7 +210,6 @@ final class SMBeePendingResponseStateTests: SMBeeTestCase {
     func testClosingCancelsBlockedSendOwnedByCancelledTombstone() async throws {
         let transport = M2BlockingSendTransport()
         let session = m2Session(transport)
-        await session.installSenderLoopStateForTesting(sessionId: 0, firstMessageId: 0)
         let (task, result) = smbStartTask {
             try await session.readChunk(treeId: 0x3344, fileId: m2FileId(), offset: 0, length: 3)
         }

@@ -99,7 +99,7 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
     func testAReadTransferStopsWhenItsTreeIdNamesALaterTree() async throws {
         let transport = SMBContinuationWatchTransport()
         let session = SMBSession(host: "server", port: 445, credential: .anonymous, transport: transport, initialCredits: 1)
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 100)
         let treeId: UInt32 = 0x00a
         let registered = await session.ensureTreeIdentity(treeId: treeId)
         let admittedIdentity = try XCTUnwrap(registered)
@@ -129,7 +129,7 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
     func testAnUploadStopsWhenItsTreeIdNamesALaterTree() async throws {
         let transport = SMBContinuationWatchTransport()
         let session = SMBSession(host: "server", port: 445, credential: .anonymous, transport: transport, initialCredits: 1)
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 100)
         let treeId: UInt32 = 0x00a
         let registered = await session.ensureTreeIdentity(treeId: treeId)
         let admittedIdentity = try XCTUnwrap(registered)
@@ -159,7 +159,7 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
     func testAQueuedReadTransferStopsWhenItsTreeIdNamesALaterTreeBeforeItIsSent() async throws {
         let transport = SMBContinuationWatchTransport()
         let session = SMBSession(host: "server", port: 445, credential: .anonymous, transport: transport, initialCredits: 1)
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 100)
         let treeId: UInt32 = 0x00a
         _ = await session.ensureTreeIdentity(treeId: treeId)
         let client = SMBClientSession(session: session, treeId: treeId)
@@ -187,7 +187,7 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
     func testAOneShotReadThatWaitedForCreditStopsWhenItsTreeIdNamesALaterTree() async throws {
         let transport = SMBContinuationWatchTransport()
         let session = SMBSession(host: "server", port: 445, credential: .anonymous, transport: transport, initialCredits: 0)
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 100)
         let treeId: UInt32 = 0x00a
         _ = await session.ensureTreeIdentity(treeId: treeId)
         let reassignments = LockedCounter()
@@ -216,7 +216,7 @@ final class SMBSessionOperationTests: SMBeeTestCase, SMBeeTestHelpers {
     func testACreateThatWaitedForCreditStopsWhenItsTreeIdNamesALaterTree() async throws {
         let transport = SMBContinuationWatchTransport()
         let session = SMBSession(host: "server", port: 445, credential: .anonymous, transport: transport, initialCredits: 0)
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 100)
         let treeId: UInt32 = 0x00a
         _ = await session.ensureTreeIdentity(treeId: treeId)
         let reassignments = LockedCounter()

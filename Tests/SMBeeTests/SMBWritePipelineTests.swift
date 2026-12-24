@@ -34,7 +34,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
     func testTerminalJoinWaitsForGatedTransferRefundEffect() async throws {
         let transport = SMBWritePipelineScriptTransport()
         let session = makeSession(transport: transport, credits: 8)
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 100)
 
         let senderAtPrecommit = SMBContinuationCountBarrier()
         let releaseSender = SMBAsyncCallbackSuspensionGate()
@@ -231,7 +231,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         }
         let first = try await waitForWrite(transport, offset: 0)
         XCTAssertEqual(first.length, 65_536)
-        try await waitForActiveSendTasks(session, label: "zero-credit first WRITE send owner")
+        try await waitForSenderLoop(session, label: "zero-credit first WRITE send owner")
         let dispatchCount = await session.receivedPacketDispatchCountForTesting()
         try transport.respond(to: first, credits: 0)
         await session.waitForReceivedPacketDispatchCountForTesting(atLeast: dispatchCount + 1)
@@ -267,7 +267,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         XCTAssertFalse(noTicketClose.creditRefundPending)
         let pending = await session.pendingCountForTesting()
         XCTAssertEqual(pending, 0)
-        let activeRequestRecords = await session.activePostAuthRequestRecordCountForTesting()
+        let activeRequestRecords = await session.requestRecordCountForTesting()
         XCTAssertEqual(activeRequestRecords, 0, "no-ticket supplier failure reclaims its canonical chunk record")
         let activeIdentities = await session.activeRequestIdentityCountForTesting()
         XCTAssertEqual(activeIdentities, 0)
@@ -285,7 +285,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
     func testTransferRefundPumpDispatchesThirdEffectWhileTwoRefundsAreGated() async throws {
         let transport = SMBWritePipelineScriptTransport()
         let session = makeSession(transport: transport, credits: 8)
-        await session.installSenderLoopStateForTesting(sessionId: 0x1122_3344_5566_7788, firstMessageId: 100)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 100)
         defer { transport.failConnection() }
 
         let createA = Task {
@@ -373,7 +373,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
             try await session.write(treeId: 1, fileId: fileC, data: Array(repeating: 0x43, count: 196_608))
         }
         try await smbIssue102AwaitWithTimeout("two WRITE requests are queued before retirement") {
-            await session.waitForQueuedPostAuthRequestCountForTesting(atLeast: 2)
+            await session.waitForQueuedRequestCountForTesting(atLeast: 2)
         }
         let nextMessageIdBeforeRetirement = await session.nextMessageIdForTesting()
 
@@ -435,7 +435,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         XCTAssertFalse(duplicateA.retirementReceiptComplete)
         let queueAfterRetirement = await session.senderLoopStatisticsForTesting().queuedRequests
         XCTAssertEqual(queueAfterRetirement, 0, "retirement removes queued B before the sender gate opens")
-        let recordsWithBothRefundsHeld = await session.activePostAuthRequestRecordCountForTesting()
+        let recordsWithBothRefundsHeld = await session.requestRecordCountForTesting()
         XCTAssertEqual(
             recordsWithBothRefundsHeld,
             3,
@@ -494,7 +494,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         try await smbIssue102AwaitWithTimeout("B completes while A's refund remains gated") {
             try await operationBCompleted.waitForCount(1)
         }
-        let recordsWithARefundHeld = await session.activePostAuthRequestRecordCountForTesting()
+        let recordsWithARefundHeld = await session.requestRecordCountForTesting()
         XCTAssertEqual(recordsWithARefundHeld, 1, "B is reclaimed while A's packet owner and refund remain active")
         XCTAssertEqual(operationACompleted.currentCount, 0)
 
@@ -554,7 +554,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
             XCTFail("expected WRITE C cancellation")
         } catch is CancellationError {
         }
-        let recordsAfterBothRefunds = await session.activePostAuthRequestRecordCountForTesting()
+        let recordsAfterBothRefunds = await session.requestRecordCountForTesting()
         XCTAssertEqual(recordsAfterBothRefunds, 0)
         let creditBalanceAfterRefunds = await session.creditBalanceForTesting()
         XCTAssertEqual(creditBalanceAfterRefunds, creditBalanceBeforeTransfers, "each unsent reservation is refunded once")
@@ -570,7 +570,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
     func testTreePreparationRefundDispatchesSecondIdentityWhileFirstIsGated() async throws {
         let transport = SMBWritePipelineScriptTransport()
         let session = makeSession(transport: transport, credits: 1)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 0)
         let optionalTreeIdentity = await session.ensureTreeIdentity(treeId: 1)
         let treeIdentity = try XCTUnwrap(optionalTreeIdentity)
         let tree = await SMBClientTreeSession.make(session: session, treeId: 1, treeIdentity: treeIdentity)
@@ -866,7 +866,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         }
         let first = try await waitForWrite(transport, offset: 0)
         XCTAssertEqual(first.length, 196_608)
-        try await waitForActiveSendTasks(session, label: "credit-revision first WRITE send owner")
+        try await waitForSenderLoop(session, label: "credit-revision first WRITE send owner")
         _ = await session.pendingCountForTesting()
         await session.setCreditGrantActorHookForTesting {
             grantEntered.signal()
@@ -904,7 +904,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
     func testSupplierWaitsForAGrantStillInFlightInsteadOfShrinkingToOneCredit() async throws {
         let transport = SMBWritePipelineCreateCreditTransport()
         let session = makeSession(transport: transport, credits: 1)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 0)
         let supplier = SMBWritePipelineChunkSource(data: patternedBytes(count: 393_216))
         let grantGate = SMBContinuationAsyncGate()
         let grantEntered = SMBContinuationCountBarrier()
@@ -934,7 +934,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         }
         let first = try await waitForWrite(transport, offset: 0)
         XCTAssertEqual(first.length, 196_608)
-        try await waitForActiveSendTasks(session, label: "in-flight grant first WRITE send owner")
+        try await waitForSenderLoop(session, label: "in-flight grant first WRITE send owner")
         await holdGrants(of: session, at: grantGate, entered: grantEntered)
 
         try transport.respond(to: first, credits: 3)
@@ -961,7 +961,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
     func testAZeroCreditGrantStillWakesTheSupplierParkedOnIt() async throws {
         let transport = SMBWritePipelineCreateCreditTransport()
         let session = makeSession(transport: transport, credits: 1)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 0)
         let supplier = SMBWritePipelineChunkSource(data: patternedBytes(count: 393_216))
         let grantGate = SMBContinuationAsyncGate()
         let grantEntered = SMBContinuationCountBarrier()
@@ -991,7 +991,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         }
         let first = try await waitForWrite(transport, offset: 0)
         XCTAssertEqual(first.length, 196_608)
-        try await waitForActiveSendTasks(session, label: "zero-grant first WRITE send owner")
+        try await waitForSenderLoop(session, label: "zero-grant first WRITE send owner")
         await holdGrants(of: session, at: grantGate, entered: grantEntered)
 
         try transport.respond(to: first, credits: 0)
@@ -1046,7 +1046,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         }
         let first = try await waitForWrite(transport, offset: 0)
         XCTAssertEqual(first.length, 196_608)
-        try await waitForActiveSendTasks(session, label: "in-flight refund first WRITE send owner")
+        try await waitForSenderLoop(session, label: "in-flight refund first WRITE send owner")
         await session.setCreditRefundBeforeApplyHookForTesting {
             refundEntered.signal()
             try? await refundGate.suspend(
@@ -1090,7 +1090,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
             sessionTime: sessionTime,
             cleanupTimeoutSleeper: { try await drainSleeper.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 0)
         let client = SMBClientSession(session: session, treeId: 1)
         let data = patternedBytes(count: chunkSize * 2)
         let totalBytes = UInt64(chunkSize * 3)
@@ -1138,7 +1138,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         try transport.respond(to: second)
         await session.waitForReceivedPacketDispatchCountForTesting(atLeast: dispatchCount + 2)
         try await waitForSleeperCall(drainSleeper, count: 1, label: "WRITE wire-drain deadline")
-        try await waitForActiveSendTasks(session, label: "WRITE send owner finished before deadline")
+        try await waitForSenderLoop(session, label: "WRITE send owner finished before deadline")
 
         let nowCallCount = virtualTime.nowCallCount
         virtualTime.advance(by: .seconds(30))
@@ -1178,7 +1178,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
             credits: 81,
             cleanupTimeoutSleeper: { try await cleanupSleeper.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 0)
         let client = SMBClientSession(session: session, treeId: 1)
         let data = patternedBytes(count: chunkSize * 5)
         let progress = SMBWritePipelineProgressCollector()
@@ -1248,9 +1248,9 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         let operation = Task { try await client.upload(path: "file.bin", data: data) }
         try await waitForCommand(transport, SMB2Commands.create, occurrence: 1)
         try transport.completeCreate()
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 1)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 1)
         try await waitForWrites(transport, offsets: (0..<4).map { UInt64($0 * chunkSize) })
-        try await waitForActiveSendTasks(session, label: "four pipelined WRITE send owners")
+        try await waitForSenderLoop(session, label: "four pipelined WRITE send owners")
 
         XCTAssertEqual(transport.writeRequests.count, 4, "the four-slot window must hold before any final")
         XCTAssertEqual(transport.writeRequests.map(\.offset), (0..<4).map { UInt64($0 * chunkSize) })
@@ -1275,7 +1275,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         XCTAssertFalse(transport.sentCommands.contains(SMB2Commands.cancel))
         let pending = await session.pendingCountForTesting()
         XCTAssertEqual(pending, 0)
-        let activeRecords = await session.activePostAuthRequestRecordCountForTesting()
+        let activeRecords = await session.requestRecordCountForTesting()
         let lifecycle = await session.transferLifecycleCountsForTesting()
         XCTAssertEqual(activeRecords, 0, "successful WRITE delivery reclaims canonical records before session close")
         XCTAssertEqual(lifecycle.readTransfers, 0)
@@ -1625,7 +1625,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
             credits: 81,
             cleanupTimeoutSleeper: { try await cleanupSleeper.sleep(for: $0) }
         )
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 0)
         await session.setTransferDrainTimerScheduledHookForTesting {
             ordering.record(.writeDrainTimerScheduled)
         }
@@ -1644,7 +1644,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         try await waitForCommand(transport, SMB2Commands.create, occurrence: 1)
         try transport.completeCreate()
         try await waitForWrites(transport, offsets: (0..<4).map { UInt64($0 * chunkSize) })
-        try await waitForActiveSendTasks(session, label: "cancelled WRITE send owners")
+        try await waitForSenderLoop(session, label: "cancelled WRITE send owners")
         operation.cancel()
         let firstCancellationEvent = try await smbIssue102AwaitWithTimeout("WRITE cancellation drain or CLOSE") {
             try await ordering.waitForFirstEvent()
@@ -1726,7 +1726,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         try transport.completeCreate()
         try await waitForWrites(transport, offsets: [0, UInt64(chunkSize)])
         // A send that completes after the stop would ask for a timer too.
-        try await waitForActiveSendTasks(session, label: "late-failure WRITE send owners")
+        try await waitForSenderLoop(session, label: "late-failure WRITE send owners")
         operation.cancel()
         try await smbIssue102AwaitWithTimeout("cancelled WRITE drain timer") {
             await drainSleeper.waitUntilSleeping(for: .seconds(30))
@@ -1831,7 +1831,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         try await waitForCommand(transport, SMB2Commands.create, occurrence: 1)
         try transport.completeCreate()
         try await waitForWrites(transport, offsets: (0..<4).map { UInt64($0 * chunkSize) })
-        try await waitForActiveSendTasks(session, label: "deadline WRITE send owners")
+        try await waitForSenderLoop(session, label: "deadline WRITE send owners")
         virtualTime.advance(by: .seconds(5))
         try transport.respond(to: request(at: 0, in: transport))
         try await waitForSleeperCall(drainSleeper, count: 1, label: "deadline WRITE drain timer")
@@ -1870,7 +1870,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         )
         let executorEvents = SMBSessionExecutorObservationRecorder()
         session.sessionExecutor.setExecutionObserverForTesting { executorEvents.append($0) }
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 0)
         let client = SMBClientSession(session: session, treeId: 1)
         let testChunkSize = chunkSize
         let data = patternedBytes(count: testChunkSize * 2)
@@ -1918,8 +1918,8 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         try await waitForCommand(transport, SMB2Commands.create, occurrence: 1)
         try transport.completeCreate(credits: 81)
         _ = try await waitForWrite(transport, offset: 0)
-        let recordsBeforeCancellation = await session.activePostAuthRequestRecordCountForTesting()
-        XCTAssertGreaterThan(recordsBeforeCancellation, 0, "the drain oracle must start with live post-auth request records")
+        let recordsBeforeCancellation = await session.requestRecordCountForTesting()
+        XCTAssertGreaterThan(recordsBeforeCancellation, 0, "the drain oracle must start with live request records")
         try await smbIssue102AwaitWithTimeout("second WRITE source callback suspends") {
             try await supplierEntered.waitForCount(1)
         }
@@ -1941,7 +1941,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         try await smbIssue102AwaitWithTimeout("WRITE terminal join completes while supplier is suspended") {
             try await terminalJoinCompleted.waitForCount(1)
         }
-        let activeRecordsAfterJoin = await session.activePostAuthRequestRecordCountForTesting()
+        let activeRecordsAfterJoin = await session.requestRecordCountForTesting()
         XCTAssertEqual(activeRecordsAfterJoin, 1, "the supplier's canonical request record remains owned until supplier return")
         let senderTasksAfterJoin = await session.senderTaskCountForTesting()
         let readerTasksAfterJoin = await session.readerTaskCountForTesting()
@@ -1985,7 +1985,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         } catch SMBTransportError.connectionClosed {
         }
         XCTAssertEqual(transport.writeRequests.count, 1, "bytes returned after terminal join must not be enqueued")
-        let activeRecordsAfterSupplierReturn = await session.activePostAuthRequestRecordCountForTesting()
+        let activeRecordsAfterSupplierReturn = await session.requestRecordCountForTesting()
         XCTAssertEqual(activeRecordsAfterSupplierReturn, 0)
         let senderTasksAfterSupplierReturn = await session.senderTaskCountForTesting()
         let readerTasksAfterSupplierReturn = await session.readerTaskCountForTesting()
@@ -2021,7 +2021,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         try await waitForCommand(transport, SMB2Commands.create, occurrence: 1)
         try transport.completeCreate()
         try await waitForWrites(transport, offsets: (0..<4).map { UInt64($0 * chunkSize) })
-        try await waitForActiveSendTasks(session, label: "disconnected WRITE send owners")
+        try await waitForSenderLoop(session, label: "disconnected WRITE send owners")
         transport.failConnection()
         do {
             try await smbIssue102AwaitWithTimeout("disconnected WRITE terminal join") { try await operation.value }
@@ -2043,7 +2043,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
     func testSingleCreditWritesKeepSerialLengthsAndMessageIds() async throws {
         let transport = SMBWritePipelineScriptTransport()
         let session = makeSession(transport: transport, credits: 1)
-        await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 0)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 0)
         let (executorEvents, executorEventContinuation) = AsyncStream.makeStream(of: SMBSessionExecutorObservation.self)
         session.sessionExecutor.setExecutionObserverForTesting { observation in
             executorEventContinuation.yield(observation)
@@ -2151,7 +2151,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         }
     }
 
-    private func waitForActiveSendTasks(_ session: SMBSession, label: String) async throws {
+    private func waitForSenderLoop(_ session: SMBSession, label: String) async throws {
         _ = try await smbIssue102AwaitWithTimeout(label) {
             await session.waitForSenderLoopForTesting()
             return true

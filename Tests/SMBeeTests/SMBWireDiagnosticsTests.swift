@@ -285,6 +285,39 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
         XCTAssertTrue(faults.isEmpty, "normal close cancellation is not a receive fault")
     }
 
+    func testEveryReceivedHeaderIsLoggedUpToTheOneThatEndsTheConnection() async throws {
+        let capture = SMBWireLogCapture()
+        SMBPerfLog.enabledOverride = true
+        SMBPerfLog.testSink = { capture.append($0) }
+        defer {
+            SMBPerfLog.testSink = nil
+            SMBPerfLog.enabledOverride = nil
+        }
+        let single = try SMB2Header(command: SMB2Commands.echo, credits: 1, messageId: 0).encode() + [4, 0, 0, 0]
+        let malformedCompound = try SMB2Header(command: SMB2Commands.echo, nextCommand: 72, messageId: 1).encode()
+            + [UInt8](repeating: 0, count: 8)
+            + SMB2Header(command: SMB2Commands.echo, nextCommand: 4, messageId: 2).encode()
+        let session = SMBSession(
+            host: "test",
+            port: 445,
+            credential: .anonymous,
+            transport: InMemoryTransport(
+                inbound: try DirectTCPFraming.frame(single) + DirectTCPFraming.frame(malformedCompound)
+            ),
+            initialCredits: 1
+        )
+
+        try await session.echo()
+        do {
+            try await session.echo()
+            XCTFail("the malformed compound ends the connection")
+        } catch {}
+        await session.closeTransportAndWait(cause: "malformed_compound_test")
+
+        let received = capture.messages.filter { $0.hasPrefix("[wire] recv ") }
+        XCTAssertEqual(received.map { Self.uint64Field("message_id", in: $0) }, [0, 1, 2])
+    }
+
     func testWireEventsCarryDistinctSessionIdentifiers() async {
         let capture = SMBWireLogCapture()
         SMBPerfLog.enabledOverride = true

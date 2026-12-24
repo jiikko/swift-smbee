@@ -14,8 +14,9 @@ LLVM_COV="${LLVM_COV:-llvm-cov}"
 # Measured: SMB2ReadCodecs 95.84, SMB2Header 93.63, POSIXSocketTransport 89.08, SMBCrypto 100.00, AESCCM 95.77
 # Code moved out of SMBClient.swift keeps a floor of its own (issue 0326). Measured 2026-12-23:
 #           SMBClient 91.30, SMBSessionHandshake 99.10, SMBNegotiatedSession 100.00, SMBTransferSessionState 99.10,
-#           SMBSession+Commands 98.99, SMBSessionDiagnostics 100.00, SMBWireRequest 98.71 (2026-12-24)
-CRITICAL_FILE_FLOORS="${CRITICAL_FILE_FLOORS:-SMBClient.swift=86,SMBSessionHandshake.swift=94,SMBNegotiatedSession.swift=95,SMBSessionDiagnostics.swift=95,SMBWireRequest.swift=94,SMBTransferSessionState.swift=94,SMBSession+Commands.swift=94,SMB2ReadCodecs.swift=90,SMB2Header.swift=88,SMB2CreditWindow.swift=88,POSIXSocketTransport.swift=84,SMBCrypto.swift=95,AESCCM.swift=90}"
+#           SMBSession+Commands 98.99, SMBSessionDiagnostics 100.00, SMBWireRequest 98.71,
+#           SMBResponseValidator 99.15 (2026-12-24)
+CRITICAL_FILE_FLOORS="${CRITICAL_FILE_FLOORS:-SMBClient.swift=86,SMBSessionHandshake.swift=94,SMBNegotiatedSession.swift=95,SMBSessionDiagnostics.swift=95,SMBWireRequest.swift=94,SMBResponseValidator.swift=94,SMBTransferSessionState.swift=94,SMBSession+Commands.swift=94,SMB2ReadCodecs.swift=90,SMB2Header.swift=88,SMB2CreditWindow.swift=88,POSIXSocketTransport.swift=84,SMBCrypto.swift=95,AESCCM.swift=90}"
 
 if ! command -v "$LLVM_COV" >/dev/null 2>&1; then
   swift_bin=$(command -v swift)

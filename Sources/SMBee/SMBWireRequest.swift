@@ -101,6 +101,22 @@ final class SMBWireRequest {
 
     var hasFinalResponse: Bool { wire == .finalAccepted }
 
+    var responseExpectation: SMBResponseExpectation {
+        SMBResponseExpectation(
+            identity: identity,
+            command: command,
+            sessionId: sessionId,
+            treeId: treeId,
+            isFileCleanup: cleanupKey != nil,
+            isTreeCleanup: cleanupTreeIdentity != nil,
+            longPoll: longPoll,
+            protectionPolicy: responseProtectionPolicy,
+            sendHasStarted: sendHasStarted,
+            hasFinalResponse: hasFinalResponse,
+            progress: SMBResponseProgress(asyncId: asyncId, interimCount: interimCount)
+        )
+    }
+
     /// The request still holds a queued item, an unselected control, the original send or a selected cancel, so its record
     /// is not reclaimed and its tree is not released yet.
     var ownsSendWork: Bool {

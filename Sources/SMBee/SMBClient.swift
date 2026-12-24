@@ -81,46 +81,9 @@ enum SMBResponseProtectionPolicy: Sendable {
     case encryptedRequest
 }
 
-private struct SMBResponseSlice {
-    let frame: SMBReceivedFrame
-    let header: SMB2Header
-}
-
-private struct SMBValidatedResponseEffect {
-    enum Kind {
-        case ignored
-        case interim(asyncId: UInt64, pendingCount: Int)
-        case final(
-            pendingCount: Int,
-            frame: SMBReceivedFrame,
-            status: UInt32,
-            acceptedAt: ContinuousClock.Instant
-        )
-    }
-
-    let messageId: UInt64
-    let requestIdentity: SMBRequestIdentity?
-    let credits: UInt16?
-    let kind: Kind
-}
-
 private enum SMBValidatedResponseBatch {
     case single(SMBValidatedResponseEffect)
     case compound([SMBValidatedResponseEffect])
-}
-
-private struct SMBResponseCorrelationState {
-    let messageId: UInt64
-    let expectedCommand: UInt16
-    let expectedSessionId: UInt64
-    let expectedTreeId: UInt32
-    let longPoll: Bool
-    let cleanupFileId: SMBFileIdLedgerKey?
-    let cleanupTreeIdentity: SMBTreeIdentity?
-    let responseProtectionPolicy: SMBResponseProtectionPolicy
-    var asyncId: UInt64?
-    var pendingCount: Int
-    var finalSeen = false
 }
 
 /// A handle and the stat its CREATE response carries (issue 202). The stat is as of the open: after a write through the
@@ -4943,48 +4906,6 @@ actor SMBSession {
         }
     }
 
-    private func splitResponseChain(
-        _ frame: SMBReceivedFrame,
-        firstHeader: SMB2Header
-    ) throws -> [SMBResponseSlice] {
-        var slices: [SMBResponseSlice] = []
-        var offset = 0
-        var header = firstHeader
-        while true {
-            let remaining = frame.bytes.count - offset
-            guard remaining >= SMB2Header.encodedSize else {
-                throw SMBCodecError.invalidValue("SMB2 compound response has a short header at offset \(offset)")
-            }
-            logReceivedResponseHeader(header)
-            let end: Int
-            if header.nextCommand == 0 {
-                end = frame.bytes.count
-            } else {
-                let next = Int(header.nextCommand)
-                guard next >= SMB2Header.encodedSize,
-                      next.isMultiple(of: 8),
-                      next <= remaining - SMB2Header.encodedSize else {
-                    throw SMBCodecError.invalidValue(
-                        "SMB2 compound response NextCommand is out of bounds or unaligned at offset \(offset)"
-                    )
-                }
-                end = offset + next
-            }
-            let sliceFrame = SMBReceivedFrame(
-                bytes: offset == 0 && end == frame.bytes.count
-                    ? frame.bytes
-                    : Array(frame.bytes[offset..<end]),
-                transformSessionId: frame.transformSessionId,
-                generation: frame.generation
-            )
-            slices.append(SMBResponseSlice(frame: sliceFrame, header: header))
-            if header.nextCommand == 0 { return slices }
-            offset = end
-            let headerBytes = Array(frame.bytes[offset..<(offset + SMB2Header.encodedSize)])
-            header = try SMB2Header.decode(headerBytes)
-        }
-    }
-
     private func logReceivedResponseHeader(_ header: SMB2Header) {
         diagnostics.wire(
             "recv",
@@ -4995,289 +4916,55 @@ actor SMBSession {
     }
 
     /// Decodes once, then keeps a single un-compounded response out of the temporary arrays.
-    /// Both forms below call `validateResponseSlice`, so the single-frame route enforces the
-    /// same per-slice authentication, correlation, policy, and speculative-state rules.
     private func validateResponseFrame(_ frame: SMBReceivedFrame) throws -> SMBValidatedResponseBatch {
         guard frame.bytes.count >= SMB2Header.encodedSize else { throw SMBCodecError.truncated }
         let firstHeader = try SMB2Header.decode(frame.bytes)
         if firstHeader.nextCommand == 0 {
             logReceivedResponseHeader(firstHeader)
-            var stagedStates: [SMBRequestIdentity: SMBResponseCorrelationState] = [:]
-            let effect = try validateResponseSlice(
-                frame,
-                header: firstHeader,
-                stagedStates: &stagedStates,
-                tracksWireOrderState: false
-            )
-            return .single(effect)
+            var compoundProgress: SMBResponseProgress?
+            return .single(try validateResponse(frame, header: firstHeader, compoundProgress: &compoundProgress))
         }
 
-        let slices = try splitResponseChain(frame, firstHeader: firstHeader)
+        let slices = try SMBResponseValidator.split(frame, firstHeader: firstHeader, onHeader: logReceivedResponseHeader)
         return .compound(try validateResponseChain(slices))
     }
 
     private func validateResponseChain(_ slices: [SMBResponseSlice]) throws -> [SMBValidatedResponseEffect] {
         var effects: [SMBValidatedResponseEffect] = []
-        var stagedStates: [SMBRequestIdentity: SMBResponseCorrelationState] = [:]
-        let tracksWireOrderState = slices.count > 1
         effects.reserveCapacity(slices.count)
-        if tracksWireOrderState {
-            stagedStates.reserveCapacity(slices.count)
-        }
-
+        var compoundProgress: [UInt64: SMBResponseProgress] = [:]
         for (index, slice) in slices.enumerated() {
-            effects.append(try validateResponseSlice(
+            effects.append(try validateResponse(
                 slice.frame,
                 header: slice.header,
-                stagedStates: &stagedStates,
-                tracksWireOrderState: tracksWireOrderState
+                compoundProgress: &compoundProgress[slice.header.messageId]
             ))
             responseSliceValidatedHookForTesting?(index)
         }
         return effects
     }
 
-    private func validateResponseSlice(
+    private func validateResponse(
         _ frame: SMBReceivedFrame,
         header: SMB2Header,
-        stagedStates: inout [SMBRequestIdentity: SMBResponseCorrelationState],
-        tracksWireOrderState: Bool
+        compoundProgress: inout SMBResponseProgress?
     ) throws -> SMBValidatedResponseEffect {
-        if frame.decryptedFromTransform {
-            try verifyTransformResponseSessionId(frame, header: header)
-        }
-
-        // MessageId-free notifications are discarded before signature verification, as
-        // required by MS-SMB2 §3.2.5.1.3. Transform SessionId binding is checked above; they
-        // have no request to authenticate or credit.
-        if header.command == SMB2Commands.oplockBreak || header.messageId == UInt64.max {
-            return SMBValidatedResponseEffect(
-                messageId: header.messageId,
-                requestIdentity: nil,
-                credits: nil,
-                kind: .ignored
-            )
-        }
-
-        let recordAtArrival = wireRequests[awaitingResponse: header.messageId]
-        if recordAtArrival?.hasFinalResponse == true {
-            // A final accepted in an earlier frame is no longer wire-outstanding, so drop this
-            // frame before its protection checks, including the encrypted-request policy below:
-            // a later plaintext frame for a finished request must not fail the shared session.
-            // Same-chain duplicates still reach the staged finalSeen guard below because pending
-            // state commits after the whole chain.
-            return SMBValidatedResponseEffect(
-                messageId: header.messageId,
-                requestIdentity: nil,
-                credits: nil,
-                kind: .ignored
-            )
-        }
-
-        if security.hasEncryptionKey,
-           !frame.decryptedFromTransform,
-           let recordAtArrival,
-           recordAtArrival.identity.generation == frame.generation,
-           recordAtArrival.sendHasStarted,
-           case .encryptedRequest = recordAtArrival.responseProtectionPolicy {
-            throw SMBCodecError.invalidValue(
-                "plaintext SMB response to an encrypted request MessageId \(header.messageId) " +
-                    "command=\(header.command) status=0x\(String(header.status, radix: 16))"
-            )
-        }
-
-        let isInterim = try SMB2AsyncInterim.isInterim(header)
-        let protection: SMBVerifiedResponseProtection = isInterim && !frame.decryptedFromTransform
-            ? .unprotected
-            : try security.verify(frame.bytes, header: header, decryptedFromTransform: frame.decryptedFromTransform)
-        guard let record = recordAtArrival,
-              record.identity.generation == frame.generation,
-              record.sendHasStarted else {
-            // Unknown and not-yet-committed requests are discarded without retaining a
-            // MID-keyed replay candidate. A later request reusing this MID gets no frame.
-            return SMBValidatedResponseEffect(
-                messageId: header.messageId,
-                requestIdentity: nil,
-                credits: nil,
-                kind: .ignored
-            )
-        }
-
-        // The CMAC of a message does not depend on its direction, so a request sent back to the client verifies, and its
-        // status field reads as success. FLUSH, SET_INFO (rename, delete) and CLOSE look at nothing else, and the bodies of
-        // ECHO, LOGOFF and TREE_DISCONNECT are the same both ways (issue 322). Unsigned frames are not checked: whoever can
-        // send one back can also set the flag.
-        if protection == .signature, (header.flags & SMB2Flags.serverToRedir) == 0 {
-            throw SMBCodecError.invalidValue(
-                "signed SMB message without SMB2_FLAGS_SERVER_TO_REDIR received as a response, MessageId \(header.messageId) " +
-                    "command=\(header.command)"
-            )
-        }
-        let identity = record.identity
-        var state: SMBResponseCorrelationState
-        if tracksWireOrderState, let stagedState = stagedStates[identity] {
-            state = stagedState
-        } else {
-            state = SMBResponseCorrelationState(
-                messageId: header.messageId,
-                expectedCommand: record.command,
-                expectedSessionId: record.sessionId,
-                expectedTreeId: record.treeId,
-                longPoll: record.longPoll,
-                cleanupFileId: record.cleanupKey,
-                cleanupTreeIdentity: record.cleanupTreeIdentity,
-                responseProtectionPolicy: record.responseProtectionPolicy,
-                asyncId: record.asyncId,
-                pendingCount: record.interimCount
-            )
-        }
-        guard state.messageId == header.messageId else {
-            throw SMBCodecError.invalidValue("SMB response identity was rebound to another MessageId")
-        }
-        try validateResponseHeader(header, isInterim: isInterim, state: state)
-        guard !state.finalSeen else {
-            throw SMBCodecError.invalidValue("SMB duplicate or post-final response for MessageId \(header.messageId)")
-        }
-
-        // A signed request (its policy, issue 165) and a session the server declared
-        // SIGNING_REQUIRED both need a signed or sealed final response. STATUS_PENDING interim
-        // responses stay exempt, as before. Unsigned error finals get no exemption either, so an
-        // unsigned STATUS_USER_SESSION_DELETED closes the connection with this codec error instead of
-        // failing one request. Samba's client is said to accept a few error statuses unsigned
-        // (not checked against its source). Revisit with a capture of a server sending an unsigned
-        // error to a signed request on a session it still holds.
-        let requestDemandsProtection: Bool
-        if case .signatureOrAEADRequired = state.responseProtectionPolicy {
-            requestDemandsProtection = true
-        } else {
-            requestDemandsProtection = false
-        }
-        if !isInterim, requestDemandsProtection || (security.signingRequired && security.hasSigningKey) {
-            guard protection == .signature || protection == .authenticatedEncryption else {
-                throw SMBCodecError.invalidValue(
-                    "SMB response missing required signature MessageId \(header.messageId) " +
-                        "command=\(header.command) status=0x\(String(header.status, radix: 16))"
-                )
-            }
-        }
-
-        if isInterim {
-            guard let interimAsyncId = header.asyncId, interimAsyncId != 0 else {
-                throw SMBCodecError.invalidValue("SMB2 STATUS_PENDING interim carries a zero AsyncId")
-            }
-            if let storedAsyncId = state.asyncId, storedAsyncId != interimAsyncId {
-                throw SMBCodecError.invalidValue(
-                    "SMB2 interim AsyncId mismatch \(interimAsyncId)/\(storedAsyncId)"
-                )
-            }
-            // issue 106: cross-identity AsyncId uniqueness is not checked here; enforcing it
-            // requires an AsyncId-to-identity index.
-            state.asyncId = interimAsyncId
-            state.pendingCount += 1
-            if !state.longPoll && state.pendingCount > SMB2AsyncInterim.maxPendingResponses {
-                let label = state.cleanupFileId == nil ? "SMB2" : "SMB2 cleanup CLOSE"
-                throw SMBCodecError.invalidValue("too many \(label) STATUS_PENDING responses")
-            }
-            if tracksWireOrderState {
-                stagedStates[identity] = state
-            }
-            return SMBValidatedResponseEffect(
-                messageId: header.messageId,
-                requestIdentity: identity,
-                credits: header.credits,
-                kind: .interim(asyncId: interimAsyncId, pendingCount: state.pendingCount)
-            )
-        }
-
-        state.finalSeen = true
-        if tracksWireOrderState {
-            stagedStates[identity] = state
-        }
-        let acceptedAt = sessionTime.now()
-        return SMBValidatedResponseEffect(
-            messageId: header.messageId,
-            requestIdentity: identity,
-            credits: header.credits,
-            kind: .final(
-                pendingCount: state.pendingCount,
-                frame: frame,
-                status: header.status,
-                acceptedAt: acceptedAt
-            )
+        try SMBResponseValidator.validate(
+            frame,
+            header: header,
+            expectation: wireRequests[awaitingResponse: header.messageId]?.responseExpectation,
+            compoundProgress: &compoundProgress,
+            security: security,
+            time: sessionTime
         )
-    }
-
-    private func validateResponseHeader(
-        _ header: SMB2Header,
-        isInterim: Bool,
-        state: SMBResponseCorrelationState
-    ) throws {
-        guard header.command == state.expectedCommand else {
-            throw SMBCodecError.invalidValue(
-                "SMB response correlation mismatch command=\(header.command)/\(state.expectedCommand)"
-            )
-        }
-        if state.cleanupFileId != nil || state.cleanupTreeIdentity != nil {
-            guard header.sessionId == state.expectedSessionId else {
-                throw SMBCodecError.invalidValue(
-                    "SMB cleanup response correlation mismatch session=\(header.sessionId)/\(state.expectedSessionId)"
-                )
-            }
-        } else {
-            // SESSION_SETUP and legacy responses may carry zero before authentication.
-            guard state.expectedSessionId == 0 || header.sessionId == 0 || header.sessionId == state.expectedSessionId else {
-                throw SMBCodecError.invalidValue(
-                    "SMB response correlation mismatch session=\(header.sessionId)/\(state.expectedSessionId)"
-                )
-            }
-        }
-        if isInterim {
-            return
-        }
-        if header.isAsync {
-            guard let storedAsyncId = state.asyncId, header.asyncId == storedAsyncId else {
-                throw SMBCodecError.invalidValue(
-                    "SMB2 async final AsyncId mismatch \(header.asyncId.map(String.init) ?? "nil")/\(state.asyncId.map(String.init) ?? "no interim")"
-                )
-            }
-        } else {
-            guard state.asyncId == nil else {
-                throw SMBCodecError.invalidValue("SMB2 sync final response after async interim (message id \(header.messageId))")
-            }
-            if state.cleanupFileId != nil || state.cleanupTreeIdentity != nil {
-                guard header.treeId == state.expectedTreeId else {
-                    throw SMBCodecError.invalidValue(
-                        "SMB cleanup response correlation mismatch tree=\(header.treeId)/\(state.expectedTreeId)"
-                    )
-                }
-            } else {
-                guard state.expectedTreeId == 0 || header.treeId == 0 || header.treeId == state.expectedTreeId else {
-                    throw SMBCodecError.invalidValue(
-                        "SMB response correlation mismatch tree=\(header.treeId)/\(state.expectedTreeId)"
-                    )
-                }
-            }
-        }
-    }
-
-    private func verifyTransformResponseSessionId(
-        _ frame: SMBReceivedFrame,
-        header: SMB2Header
-    ) throws {
-        guard frame.transformSessionId != 0,
-              header.sessionId == frame.transformSessionId else {
-            throw SMBCodecError.invalidValue(
-                "SMB3 transform inner session id mismatch \(header.sessionId)/\(frame.transformSessionId)"
-            )
-        }
     }
 
     private func commitResponseEffects(_ effects: SMBValidatedResponseBatch, generation: UInt64) throws {
         switch effects {
         case .single(let effect):
             guard isGenerationActive(generation) else { return }
-            // Validation and commit run in one actor turn with no suspension between them.
-            // The slice validator already checked the pending identity and send phase.
+            // Validation and commit run in one actor turn with no suspension between them, so what the validator checked of the
+            // request still holds.
             applyResponseEffect(effect)
         case .compound(let compoundEffects):
             try commitResponseEffects(compoundEffects, generation: generation)
@@ -5322,9 +5009,9 @@ actor SMBSession {
         switch effect.kind {
         case .ignored:
             return
-        case .interim(let asyncId, let pendingCount):
+        case .interim(let asyncId, let interimCount):
             if record.longPoll { watchAwaitingAcceptance.removeValue(forKey: identity)?.markAccepted() }
-            record.interimCount = pendingCount
+            record.interimCount = interimCount
             if let transferTicket {
                 _ = transitionTransferRequest(
                     transferTicket.transferIdentifier,
@@ -5334,7 +5021,7 @@ actor SMBSession {
                 record.wire = .statusPending(asyncId: asyncId)
             }
             diagnostics.debugLogger.line("\(record.label) accepted interim STATUS_PENDING AsyncId=\(asyncId)")
-        case .final(let pendingCount, let frame, let status, let acceptedAt):
+        case .final(let interimCount, let frame, let status, let acceptedAt):
             if record.cleanupDeadlines != nil,
                applyCleanupDeadlineEvent(.finalAccepted, at: acceptedAt, messageId: effect.messageId, record: record) == .terminal {
                 return
@@ -5360,7 +5047,7 @@ actor SMBSession {
                     beginWireDrainTerminalization(cause: "wire_drain_final_at_or_after_deadline")
                     return
                 }
-                recordAcceptedFinal(of: record, pendingCount: pendingCount, frame: frame, status: status, at: acceptedAt)
+                recordAcceptedFinal(of: record, interimCount: interimCount, frame: frame, status: status, at: acceptedAt)
                 // `transitionTransferRequest` above has written all this for a transfer.
                 if transferTicket == nil {
                     record.acceptFinal(at: acceptedAt, hasGrant: effect.credits != nil)
@@ -5380,7 +5067,7 @@ actor SMBSession {
                 finishAcceptedFinal(SMBHeldFinalResponse(frame: frame, status: status), messageId: effect.messageId)
                 return
             }
-            recordAcceptedFinal(of: record, pendingCount: pendingCount, frame: frame, status: status, at: acceptedAt)
+            recordAcceptedFinal(of: record, interimCount: interimCount, frame: frame, status: status, at: acceptedAt)
             if transferTicket == nil { record.wire = .finalAccepted }
         }
     }
@@ -5468,12 +5155,12 @@ actor SMBSession {
     /// A final that arrives while the request is still being sent also stops the transfer it belongs to.
     private func recordAcceptedFinal(
         of record: SMBWireRequest,
-        pendingCount: Int,
+        interimCount: Int,
         frame: SMBReceivedFrame,
         status: UInt32,
         at acceptedAt: ContinuousClock.Instant
     ) {
-        record.interimCount = pendingCount
+        record.interimCount = interimCount
         var held = SMBHeldFinalResponse(frame: frame, status: status)
         if !record.isFullySent, let ticket = record.transferOwner?.ticket {
             held.readPayloadLength = stopReadTransferForEarlyFinal(ticket, frame: frame, status: status, at: acceptedAt)

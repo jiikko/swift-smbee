@@ -1618,20 +1618,12 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
             signingKey: signingKey,
             signingRequired: true
         )
-        let messageId: UInt64 = 41
         let sessionId: UInt64 = 0x1111_2222_3333_4444
-        let fileId = [UInt8](repeating: 0x41, count: 16)
-        let pending = Task {
-            try await session.parkCleanupPendingForTesting(
-                messageId: messageId,
-                sessionId: sessionId,
-                treeId: 1,
-                fileId: fileId
-            )
-        }
-        try await awaitWithTimeout("cleanup pending record registered") {
-            await session.waitForCleanupLedgerCountForTesting(1)
-        }
+        await session.installSenderLoopStateForTesting(sessionId: sessionId)
+        let close = Task { try await session.close(treeId: 1, fileId: [UInt8](repeating: 0x41, count: 16)) }
+        try await awaitWithTimeout("CLOSE sent") { try await transport.waitUntilSent(SMB2Commands.close, count: 1) }
+        try await Self.waitForRequestSentCount(1, in: session)
+        let messageId = try XCTUnwrap(transport.messageIds(for: SMB2Commands.close).first)
         let invalidSignatureResponse = try SMB2Header(
             status: SMB2Status.success,
             command: SMB2Commands.close,
@@ -1652,10 +1644,8 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
         XCTAssertEqual(ledgerBeforeClose, 1)
         await session.closeTransportAndWait(cause: "test_cleanup_signature_failure")
         do {
-            try await awaitWithTimeout("cleanup pending fails after terminal close") {
-                try await pending.value
-            }
-            XCTFail("cleanup pending must fail after transport teardown")
+            try await awaitWithTimeout("CLOSE fails after terminal close") { try await close.value }
+            XCTFail("CLOSE must fail after transport teardown")
         } catch SMBTransportError.connectionClosed {
         }
         XCTAssertEqual(transport.closeCallCount, 1)
@@ -2053,7 +2043,8 @@ final class SMBRequestRetirementPrimitiveTests: SMBeeTestCase {
             )
         }
         try await awaitWithTimeout("cancelled pending record registered") { await cancelledRegistered.wait() }
-        await session.failPendingResponseForTesting(messageId: 111, error: CancellationError())
+        let cancelledIdentity = try awaitUnwrap(await session.requestIdentityForTesting(messageId: 111))
+        await session.cancelPostAuthRequestForTesting(identity: cancelledIdentity)
         do {
             _ = try await cancelledFinal.value
             XCTFail("caller cancellation should be delivered before the wire final")
@@ -2063,6 +2054,7 @@ final class SMBRequestRetirementPrimitiveTests: SMBeeTestCase {
         await assertPendingIdentityCounts(session, pending: 1, identities: 1)
         let tombstoneCount = await session.ordinaryCancellationTombstoneCountForTesting()
         XCTAssertEqual(tombstoneCount, 1, "cancel tombstone remains wire-owned with its identity")
+        try await awaitWithTimeout("CANCEL sent") { await session.waitForSenderLoopExitCountForTesting(atLeast: 1) }
         try await session.dispatchReceivedPacketForTesting(
             SMB2Header(command: SMB2Commands.echo, messageId: 111).encode()
         )
@@ -2140,7 +2132,6 @@ final class SMBRequestRetirementPrimitiveTests: SMBeeTestCase {
             try await session.parkPendingForTesting(
                 messageId: messageId,
                 command: SMB2Commands.echo,
-                sending: true,
                 onRegistered: { _ = Task { await registered.signal() } }
             )
         }
@@ -2168,7 +2159,7 @@ final class SMBRequestRetirementPrimitiveTests: SMBeeTestCase {
         assertAwaitedEqual(await session.creditGrantReceiptCountForTesting(), 2)
         assertAwaitedEqual(await session.creditBalanceForTesting(), 8)
 
-        await session.markRequestSentWithoutReaderForTesting(messageId: messageId)
+        await session.endSendForTesting(messageId: messageId)
         try await awaitWithTimeout("caller released after full send") { _ = try await caller.value }
         assertAwaitedEqual(await session.wirePendingRecordCountForTesting(), 0)
         await session.closeTransportAndWait(cause: "test_sending_compound_send_gate")
@@ -2189,7 +2180,6 @@ final class SMBRequestRetirementPrimitiveTests: SMBeeTestCase {
             try await session.parkPendingForTesting(
                 messageId: messageId,
                 command: SMB2Commands.echo,
-                sending: true,
                 onRegistered: { _ = Task { await registered.signal() } }
             )
         }
@@ -2218,7 +2208,7 @@ final class SMBRequestRetirementPrimitiveTests: SMBeeTestCase {
         assertAwaitedFalse(await session.pendingContinuationResumedForTesting(messageId: messageId))
         assertAwaitedEqual(await session.creditGrantReceiptCountForTesting(), 2)
 
-        await session.markRequestSentWithoutReaderForTesting(messageId: messageId)
+        await session.endSendForTesting(messageId: messageId)
         try await awaitWithTimeout("caller released after full send") { _ = try await caller.value }
         assertAwaitedEqual(await session.lastFinalAcceptanceForTesting(), acceptedAt)
         await session.closeTransportAndWait(cause: "test_sending_frames_send_gate")
@@ -2365,7 +2355,6 @@ final class SMBRequestRetirementPrimitiveTests: SMBeeTestCase {
             try await session.parkPendingForTesting(
                 messageId: sendingMessageId,
                 command: SMB2Commands.echo,
-                sending: true,
                 onRegistered: { _ = Task { await sendingRegistered.signal() } }
             )
         }
@@ -2394,7 +2383,7 @@ final class SMBRequestRetirementPrimitiveTests: SMBeeTestCase {
         assertAwaitedEqual(await session.creditBalanceForTesting(), 10)
         assertAwaitedEqual(await session.creditGrantReceiptCountForTesting(), 2)
 
-        await session.markRequestSentWithoutReaderForTesting(messageId: sendingMessageId)
+        await session.endSendForTesting(messageId: sendingMessageId)
         try await awaitWithTimeout("sending slice completes after its send gate") { _ = try await sendingCaller.value }
         assertAwaitedEqual(await session.wirePendingRecordCountForTesting(), 0)
         await session.closeTransportAndWait(cause: "test_mixed_sent_sending_compound")
@@ -2746,7 +2735,6 @@ final class SMBRequestRetirementPrimitiveTests: SMBeeTestCase {
             try await session.parkPendingForTesting(
                 messageId: messageId,
                 command: SMB2Commands.echo,
-                sending: true,
                 onRegistered: { _ = Task { await registered.signal() } }
             )
         }
@@ -2822,7 +2810,6 @@ final class SMBRequestRetirementPrimitiveTests: SMBeeTestCase {
             try await session.parkPendingForTesting(
                 messageId: earlyFinalMessageId,
                 command: SMB2Commands.echo,
-                sending: true,
                 onRegistered: { _ = Task { await earlyFinalRegistered.signal() } }
             )
         }

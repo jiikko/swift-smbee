@@ -149,6 +149,7 @@ final class SMBSessionExecutorTests: SMBeeTestCase {
             port: 445,
             credential: .anonymous,
             transport: InMemoryTransport(mode: .waitUntilClosed),
+            initialCredits: 0,
             cleanupTimeout: .seconds(5),
             requestTimeout: .seconds(7),
             sessionTime: cleanupSleeper.sessionTime,
@@ -158,15 +159,9 @@ final class SMBSessionExecutorTests: SMBeeTestCase {
         let executorEvents = SMBSessionExecutorObservationRecorder()
         session.sessionExecutor.setExecutionObserverForTesting { executorEvents.append($0) }
 
-        let registeredClose = Task {
-            try await session.parkCleanupPendingForTesting(
-                messageId: 10,
-                sessionId: 1,
-                treeId: 1,
-                fileId: [UInt8](repeating: 0x10, count: 16)
-            )
-        }
-        try await smbIssue102AwaitWithTimeout("registered cleanup timer sleeps") {
+        await session.installSenderLoopStateForTesting()
+        let waitingClose = Task { try await session.close(treeId: 1, fileId: [UInt8](repeating: 0x10, count: 16)) }
+        try await smbIssue102AwaitWithTimeout("timer of a CLOSE that waits for credits sleeps") {
             try await cleanupSleeper.waitUntilCallCount(
                 atLeast: 1,
                 timeout: .seconds(60),
@@ -175,28 +170,18 @@ final class SMBSessionExecutorTests: SMBeeTestCase {
         }
         XCTAssertTrue(cleanupSleeper.fireNext())
         do {
-            try await smbIssue102AwaitWithTimeout("registered cleanup timeout releases its caller") {
-                try await registeredClose.value
+            try await smbIssue102AwaitWithTimeout("timeout releases the caller of the waiting CLOSE") {
+                try await waitingClose.value
             }
-            XCTFail("registered cleanup unexpectedly completed")
+            XCTFail("the waiting CLOSE unexpectedly completed")
         } catch SMBTransportError.timedOut {
         }
 
-        let (sentCloseParked, sentCloseParkedContinuation) = AsyncStream.makeStream(of: Void.self)
-        let sentClose = Task {
-            try await session.parkCleanupPendingForTesting(
-                messageId: 11,
-                sessionId: 1,
-                treeId: 1,
-                fileId: [UInt8](repeating: 0x11, count: 16),
-                onRegistered: { sentCloseParkedContinuation.yield(()) }
-            )
+        await session.grantCreditsForTesting(1)
+        let sentClose = Task { try await session.close(treeId: 1, fileId: [UInt8](repeating: 0x11, count: 16)) }
+        try await smbIssue102AwaitWithTimeout("CLOSE sent") {
+            await session.waitForRequestSentCountForTesting(atLeast: 1)
         }
-        try await smbIssue102AwaitWithTimeout("sent cleanup request is parked") {
-            var iterator = sentCloseParked.makeAsyncIterator()
-            _ = await iterator.next()
-        }
-        sentCloseParkedContinuation.finish()
         try await smbIssue102AwaitWithTimeout("sent cleanup timeout sleeps") {
             try await cleanupSleeper.waitUntilCallCount(
                 atLeast: 2,
@@ -204,7 +189,6 @@ final class SMBSessionExecutorTests: SMBeeTestCase {
                 sleeper: { try await Task.sleep(for: $0) }
             )
         }
-        await session.markRequestSentWithoutReaderForTesting(messageId: 11)
         XCTAssertTrue(cleanupSleeper.fireNext())
         do {
             try await smbIssue102AwaitWithTimeout("sent cleanup timeout releases its caller") {

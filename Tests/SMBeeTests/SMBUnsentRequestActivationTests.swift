@@ -2063,36 +2063,6 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "close_lost_its_connection_before_its_timer_arrived_test")
     }
 
-    func testTheTimerOfACloseSentBeforeAuthenticationLeavesWithItsConnection() async throws {
-        let session = makeSession(
-            transport: SMBActivationEventTransport(),
-            initialCredits: 1,
-            clock: SMBActivationTestClock(),
-            cleanupTimeout: .seconds(5)
-        )
-        let parked = SMBActivationEvent()
-        let close = Task {
-            try await session.parkCleanupPendingForTesting(
-                messageId: 10,
-                sessionId: 1,
-                treeId: 1,
-                fileId: [UInt8](repeating: 0x10, count: 16),
-                onRegistered: parked.signal
-            )
-        }
-        try await withHangGuard("the CLOSE is parked") { await parked.wait() }
-        let timersOfTheWaitingClose = await session.cleanupSoftTimerCountForTesting()
-        XCTAssertEqual(timersOfTheWaitingClose, 1)
-
-        await session.failWireForTesting(error: SMBTransportError.connectionClosed)
-
-        let result = try await withHangGuard("the CLOSE fails with its connection") { await close.result }
-        XCTAssertThrowsError(try result.get()) { XCTAssertEqual($0 as? SMBTransportError, .connectionClosed) }
-        let timersLeft = await session.cleanupSoftTimerCountForTesting()
-        XCTAssertEqual(timersLeft, 0)
-        await session.closeTransportAndWait(cause: "close_before_authentication_lost_its_connection_test")
-    }
-
     func testTheEndOfTheSessionWaitsForADrainTimerThatOutlastsItsCancellation() async throws {
         try await assertTheEndOfTheSessionWaitsForATimer { session, transport, clock in
             let caller = Task { try await session.echoThroughSenderLoopForTesting() }

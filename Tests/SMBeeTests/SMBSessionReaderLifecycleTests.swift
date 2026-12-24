@@ -456,93 +456,6 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertNil(slot.close(), "close is idempotent")
     }
 
-    func testRetiredPendingFullSendDoesNotStartAnIdleReceive() async throws {
-        let transport = ControlledReceiveTransport()
-        let session = SMBSession(
-            host: "test",
-            port: 445,
-            credential: .anonymous,
-            transport: transport,
-            initialCredits: 1
-        )
-        let retiredPending = Task {
-            try await session.parkPendingForTesting(messageId: 0x77, command: SMB2Commands.echo)
-        }
-        try await awaitWithTimeout("pending record installed for retired-send model") {
-            await session.waitForPendingCountForTesting(atLeast: 1)
-        }
-        await session.failPendingResponseForTesting(messageId: 0x77)
-        do {
-            try await awaitWithTimeout("retired pending continuation") { try await retiredPending.value }
-            XCTFail("retired pending record should resume its waiter")
-        } catch is CancellationError {
-        }
-
-        await session.sendDidSucceedForTesting(messageId: 0x77)
-        let readerRunningBeforeClose = await session.receiveLoopRunningForTesting()
-        XCTAssertFalse(readerRunningBeforeClose, "a send with no remaining wire response must leave the reader dormant")
-        await session.closeTransportAndWait(cause: "test_retired_pending_send_bootstrap_join")
-        let readerTaskCountAfterClose = await session.readerTaskCountForTesting()
-        XCTAssertEqual(readerTaskCountAfterClose, 0)
-        XCTAssertEqual(transport.receiveCount, 0, "idle completion must not enter transport.receive")
-    }
-
-    func testUnsentResponseIsDiscardedAndReaderRemainsSingle() async throws {
-        let transport = ControlledReceiveTransport()
-        let session = SMBSession(
-            host: "test",
-            port: 445,
-            credential: .anonymous,
-            transport: transport,
-            initialCredits: 1
-        )
-        defer { transport.close() }
-
-        let requestB = Task {
-            try await session.parkPendingForTesting(messageId: 0xB0, command: SMB2Commands.echo)
-        }
-        let requestC = Task {
-            try await session.parkPendingForTesting(messageId: 0xC0, command: SMB2Commands.echo)
-        }
-        try await awaitWithTimeout("both unsent ECHOs are registered") {
-            await session.waitForPendingCountForTesting(atLeast: 2)
-        }
-        try await session.dispatchReceivedPacketForTesting(smb2EchoResponse(messageId: 0xB0))
-
-        let taskCountAfterBootstrap = await session.sendDidSucceedInOrderForTesting([0xB0, 0xC0])
-        XCTAssertEqual(taskCountAfterBootstrap, 1, "both sent requests share one reader")
-        let pendingAfterBootstrap = await session.pendingCountForTesting()
-        XCTAssertEqual(pendingAfterBootstrap, 2, "the discarded response is not replayed after send completion")
-
-        let receiveClock = ManualSMBSleeper()
-        try await awaitWithTimeout("single reader waits for C's final") {
-            try await transport.waitUntilReceiveIsBlocked(
-                timeout: .seconds(1),
-                sleeper: { try await receiveClock.sleep(for: $0) }
-            )
-        }
-        XCTAssertEqual(
-            transport.maxConcurrentReceiveCount,
-            1,
-            "send completion and orphan replay must never leave two readers in transport.receive"
-        )
-        let optionalCurrentHandle = await session.readerHandleForTesting()
-        let currentHandle = try XCTUnwrap(optionalCurrentHandle)
-        let optionalCurrentReader = await session.readerTaskForTesting(handle: currentHandle)
-        let currentReader = try XCTUnwrap(optionalCurrentReader)
-        transport.enqueueInbound(try framed([
-            smb2EchoResponse(messageId: 0xB0),
-            smb2EchoResponse(messageId: 0xC0)
-        ]))
-        try await awaitWithTimeout("fresh B and C finals are delivered by the sole reader") {
-            _ = try await requestB.value
-            _ = try await requestC.value
-        }
-        try await awaitWithTimeout("sole reader becomes dormant after both finals") { await currentReader.value }
-        XCTAssertEqual(transport.maxConcurrentReceiveCount, 1)
-        await session.closeTransportAndWait(cause: "test_orphan_replay_reader_join")
-    }
-
     func testStaleCallbacksCannotMutateAClosedGeneration() async throws {
         let transport = ControlledReceiveTransport()
         let session = SMBSession(
@@ -586,7 +499,7 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         }
         let pendingAfterStaleReaderExit = await session.wirePendingRecordCountForTesting()
         XCTAssertEqual(pendingAfterStaleReaderExit, 1, "a stale reader exit cannot remove a terminal-generation record")
-        await session.sendDidSucceedForTesting(messageId: 0x88)
+        await session.endSendForTesting(messageId: 0x88)
         let pendingAfterStaleSend = await session.wirePendingRecordCountForTesting()
         XCTAssertEqual(pendingAfterStaleSend, 1, "a stale send completion cannot remove a terminal-generation record")
 
@@ -598,11 +511,11 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertNil(readerTask)
         XCTAssertEqual(transport.receiveCount, 0)
 
-        await session.failPendingResponseForTesting(messageId: 0x88)
+        await session.failWireForTesting(error: SMBTransportError.connectionClosed)
         do {
             try await awaitWithTimeout("stale callback waiter cleanup") { try await responseWaiter.value }
             XCTFail("the stale frame must not complete a terminal-generation request")
-        } catch is CancellationError {
+        } catch SMBTransportError.connectionClosed {
         }
     }
 
@@ -643,11 +556,11 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
 
         let pendingAfterStaleTimer = await session.wirePendingRecordCountForTesting()
         XCTAssertEqual(pendingAfterStaleTimer, 1, "a timer from a terminal generation cannot retire a record")
-        await session.failPendingResponseForTesting(messageId: messageId)
+        await session.failWireForTesting(error: SMBTransportError.connectionClosed)
         do {
             try await awaitWithTimeout("terminal-generation timer fixture drains") { try await pending.value }
             XCTFail("fixture record should be released")
-        } catch is CancellationError {
+        } catch SMBTransportError.connectionClosed {
         }
     }
 
@@ -817,13 +730,8 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         )
         defer { transport.close() }
 
-        let activeRequest = Task {
-            try await session.parkPendingForTesting(messageId: 0x140, command: SMB2Commands.echo)
-        }
-        try await awaitWithTimeout("generation 1 request is registered") {
-            await session.waitForPendingCountForTesting(atLeast: 1)
-        }
-        await session.sendDidSucceedForTesting(messageId: 0x140, generation: 1)
+        await session.installSenderLoopStateForTesting()
+        let activeRequest = Task { try await session.echo() }
         let receiveClock = ManualSMBSleeper()
         try await awaitWithTimeout("generation 1 reader becomes active") {
             try await transport.waitUntilReceiveIsBlocked(
@@ -1575,6 +1483,26 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
 
         transport.releaseBlockedSend()
         await session.closeTransportAndWait(cause: "test_second_answer_to_cancelled_request")
+    }
+
+    func testTheRequestsThatWaitForTheirResponsesShareOneReader() async throws {
+        let (transport, session, first, firstMessageId) = try await sendSignedEcho(initialCredits: 4, pastAuthentication: true)
+        let second = Task { try await session.echo() }
+        try await awaitWithTimeout("second ECHO full-send") {
+            await session.waitForRequestSentCountForTesting(atLeast: 2)
+        }
+        let readerCount = await session.readerTaskCountForTesting()
+        XCTAssertEqual(readerCount, 1)
+
+        let secondMessageId = try SMB2Header.decode(XCTUnwrap(try unframed(transport.outbound).last)).messageId
+        transport.enqueueInbound(try framed([firstMessageId, secondMessageId].map {
+            try serverSignedTestMessage(smb2EchoResponse(messageId: $0))
+        }))
+        try await awaitWithTimeout("both ECHOs succeed") {
+            try await first.value
+            try await second.value
+        }
+        await session.closeTransportAndWait(cause: "test_shared_reader")
     }
 
     func testAMessageForTheReservedMessageIdOrAnOplockBreakIsDiscardedBeforeItsSignatureIsChecked() async throws {

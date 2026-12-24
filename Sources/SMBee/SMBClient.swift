@@ -1505,30 +1505,6 @@ actor SMBSession {
         beginWireDrainTerminalization(cause: "test_wire_drain_terminalization")
     }
 
-    func failPendingResponseForTesting(messageId: UInt64, error: Error = CancellationError()) {
-        failPendingResponse(messageId: messageId, error: error)
-    }
-
-    func sendDidSucceedForTesting(messageId: UInt64, generation: UInt64? = nil) async {
-        await sendDidSucceed(messageId: messageId, generation: generation ?? Self.initialWireGeneration)
-    }
-
-    /// Runs full-send completions without a suspension between ordinary requests so tests
-    /// can exercise the actor-turn ordering at the reader bootstrap boundary.
-    func sendDidSucceedInOrderForTesting(_ messageIds: [UInt64], generation: UInt64? = nil) async -> Int {
-        let generation = generation ?? Self.initialWireGeneration
-        for messageId in messageIds {
-            guard let target = reconcileSuccessfulSend(messageId: messageId, generation: generation) else { continue }
-            do {
-                _ = try await sendCancelWithoutGate(target: target, generation: generation)
-            } catch {
-                handleCancelSendFailure(error, generation: generation)
-                break
-            }
-        }
-        return readerTasks.count
-    }
-
     func readerHandleForTesting() -> UUID? {
         readerHandle
     }
@@ -1721,50 +1697,27 @@ actor SMBSession {
         return (negotiated?.answer.dialect, algorithm, security.signingKeyForTesting)
     }
 
+    /// Waits for the response to a request that nobody sent. The request is as the sender loop leaves it: with its MessageId,
+    /// and either still being sent or, with `sent`, on the wire.
     func parkPendingForTesting(
         messageId: UInt64,
         command: UInt16,
         sent: Bool = false,
-        sending: Bool = false,
         responseProtectionPolicy: SMBResponseProtectionPolicy = .sessionDefault,
         onRegistered: @Sendable () -> Void = {}
     ) async throws {
         let identity = try requireRequestIdentity(generation: Self.initialWireGeneration)
-        let record = makeRecordForTesting(identity: identity, command: command, responseProtectionPolicy: responseProtectionPolicy)
-        if sent {
-            record.send = .fullySent
-        } else if sending {
-            record.send = .committed(messageId: messageId, charge: record.maximumCreditCharge)
-        }
-        _ = try await withCheckedThrowingContinuation { continuation in
-            record.continuation = continuation
-            wireRequests.awaitResponse(to: record, messageId: messageId)
-            onRegistered()
-            resumeSatisfiedTestingCountWaiters()
-        }
-    }
-
-    /// A record that no table of the session holds, as the record of a request sent before authentication.
-    private func makeRecordForTesting(
-        identity: SMBRequestIdentity,
-        command: UInt16,
-        sessionId: UInt64? = nil,
-        treeId: UInt32 = 0,
-        cleanupKey: SMBFileIdLedgerKey? = nil,
-        cleanupDeadlines: SMBCleanupDeadlines? = nil,
-        responseProtectionPolicy: SMBResponseProtectionPolicy = .sessionDefault
-    ) -> SMBWireRequest {
-        SMBWireRequest(
+        let record = SMBWireRequest(
             identity: identity,
             command: command,
             label: "testing",
-            sessionId: sessionId ?? self.sessionId,
-            treeId: treeId,
+            sessionId: sessionId,
+            treeId: 0,
             fileId: nil,
-            cleanupKey: cleanupKey,
+            cleanupKey: nil,
             treeIdentity: nil,
             cleanupTreeIdentity: nil,
-            cleanupDeadlines: cleanupDeadlines,
+            cleanupDeadlines: nil,
             creditCancellationToken: nil,
             maximumCreditCharge: 1,
             longPoll: false,
@@ -1772,6 +1725,20 @@ actor SMBSession {
             responseProtectionPolicy: responseProtectionPolicy,
             operationDeadline: nil
         )
+        record.usesSenderLoop = true
+        record.commit(messageId: messageId, charge: record.maximumCreditCharge)
+        if sent {
+            record.finishSend()
+            record.originalSendOwnerRecoveredAt = sessionTime.now()
+        }
+        wireRequests.insert(record)
+        wireRequests.awaitResponse(to: record, messageId: messageId)
+        _ = try await withCheckedThrowingContinuation { continuation in
+            // Swift 6.2 does not let this closure hold both the record and the state of the actor.
+            wireRequests[identity]?.continuation = continuation
+            onRegistered()
+            resumeSatisfiedTestingCountWaiters()
+        }
     }
 
     func activeRequestIdentityCountForTesting() -> Int {
@@ -1947,40 +1914,9 @@ actor SMBSession {
         lastFinalAcceptanceForTestingStorage
     }
 
-    func markRequestSentWithoutReaderForTesting(messageId: UInt64) {
-        _ = markRequestSent(messageId: messageId, generation: Self.initialWireGeneration)
-    }
-
-    func parkCleanupPendingForTesting(
-        messageId: UInt64,
-        sessionId: UInt64,
-        treeId: UInt32,
-        fileId: [UInt8],
-        onRegistered: @Sendable () -> Void = {}
-    ) async throws {
-        let treeIdentity = ensureTreeIdentity(treeId: treeId) ?? registerTreeIdentity(treeId: treeId)
-        let fileKey = SMBFileIdLedgerKey(bytes: fileId, treeIdentity: treeIdentity)
-        let requestIdentity = try requireRequestIdentity(generation: Self.initialWireGeneration)
-        let deadlines = SMBCleanupDeadlines(
-            intentAt: sessionTime.now(),
-            softBudget: cleanupTimeout,
-            requestTimeout: requestTimeout
-        )
-        transitionCleanupLedger(fileKey, owner: requestIdentity, .beginAttempt)
-        _ = try await withCheckedThrowingContinuation { continuation in
-            let record = makeRecordForTesting(
-                identity: requestIdentity,
-                command: SMB2Commands.close,
-                sessionId: sessionId,
-                treeId: treeId,
-                cleanupKey: fileKey,
-                cleanupDeadlines: deadlines
-            )
-            record.continuation = continuation
-            wireRequests.awaitResponse(to: record, messageId: messageId)
-            startCleanupSoftTimer(for: requestIdentity, deadlines: deadlines)
-            onRegistered()
-        }
+    /// The send of a request of `parkPendingForTesting` ends.
+    func endSendForTesting(messageId: UInt64) {
+        markRequestSent(messageId: messageId, generation: Self.initialWireGeneration)
     }
 
     func pendingCountForTesting() -> Int {
@@ -5060,7 +4996,7 @@ actor SMBSession {
             fullSendCompletedAt = record.fullSendCompletedAt
             sendOwnerRecoveredAt = record.originalSendOwnerRecoveredAt
         } else if record.isFullySent {
-            // parkCleanupPendingForTesting models the already-sent legacy cleanup path.
+            // A cleanup request sent before authentication. Only tests send one.
             fullSendCompletedAt = deadlines.intentAt
             sendOwnerRecoveredAt = deadlines.intentAt
         } else {

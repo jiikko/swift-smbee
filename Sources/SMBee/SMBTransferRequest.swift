@@ -27,20 +27,6 @@ enum SMBTransferRecordReclamation {
     }
 }
 
-enum SMBTransferRetiringSlotRelease {
-    static func isReady(
-        hasReceipt: Bool,
-        refundPending: Bool,
-        reservationPending: Bool,
-        hasExternalOwner: Bool
-    ) -> Bool {
-        hasReceipt
-            && !refundPending
-            && !reservationPending
-            && !hasExternalOwner
-    }
-}
-
 /// The ticket of a request keeps this, so the receipt of its retirement is found after the session has forgotten the request.
 /// `receiptSlot` is read and written only on the actor of the session.
 final class SMBTransferRequestHandle: @unchecked Sendable, Hashable {
@@ -130,7 +116,7 @@ struct SMBTransferRequest {
 
 extension SMBWireRequestTable {
     func transferRequest(for ticket: SMBTransferTicket) -> SMBTransferRequest? {
-        transferRequest(with: ticket.requestKey)
+        transferRequest(for: ticket.requestIdentity)
     }
 
     func transferRequest(for identity: SMBRequestIdentity) -> SMBTransferRequest? {
@@ -138,16 +124,11 @@ extension SMBWireRequestTable {
     }
 
     func transferRequest(preparing slotIndex: Int, in window: SMBTransferWindow) -> SMBTransferRequest? {
-        window.preparingRequestKey(slotIndex: slotIndex).flatMap { transferRequest(with: $0) }
+        window.preparingRequestKey(slotIndex: slotIndex).flatMap { transferRequest(for: $0.requestIdentity) }
     }
 
     func transferRequests(of window: SMBTransferWindow) -> [SMBTransferRequest] {
         all.compactMap { $0.transferOwner?.window === window ? SMBTransferRequest($0) : nil }
-    }
-
-    private func transferRequest(with key: SMBTransferRequestKey) -> SMBTransferRequest? {
-        guard let request = SMBTransferRequest(self[key.requestIdentity]), request.owner.handle.key == key else { return nil }
-        return request
     }
 }
 
@@ -157,7 +138,6 @@ extension SMBTransferRequest {
     func startCreditWait() {
         window.markPreparingReservationPending(slotIndex: slotIndex)
         owner.reservationPending = true
-        record.credit = .waiting
     }
 
     /// `charge` is 0 when the request got no credits.
@@ -246,7 +226,8 @@ extension SMBTransferRequest {
 // MARK: - The response and its delivery
 
 extension SMBTransferRequest {
-    /// `wire` is nil when the response can still come.
+    /// `wire` is nil when the response can still come, and when `acceptFinal` follows: that ends the wire work of a request that
+    /// has any.
     func endCaller(_ caller: SMBRequestCallerState, wire: SMBRequestWireState?) {
         if record.caller == .pending { record.caller = caller }
         if let wire { record.wire = wire }
@@ -262,7 +243,6 @@ extension SMBTransferRequest {
         if record.caller == .pending { record.caller = .success }
         if record.messageId == nil {
             if case .notStarted = record.send { record.send = .neverSubmitted }
-            record.wire = .notApplicable
         } else if case .failure(_, isSessionFatal: true) = result {
             record.wire = .sessionTerminal
         } else {
@@ -367,13 +347,12 @@ extension SMBTransferRequest {
         if !owner.reservationPending, !owner.supplierOwned, owner.reservedCharge == 0 { revokePreparation(at: time) }
     }
 
-    /// The caller gives `owner.reservedCharge` back and then calls `acknowledgeRefund`. `nil` when the request is on the wire or
-    /// has its result.
+    /// The caller gives `owner.reservedCharge` back and then calls `acknowledgeRefund`. `nil` when the transfer has not stopped,
+    /// when its session has closed, and when the request has been sent, has its result or has been taken back already.
     func retireUnsent(_ ticket: SMBTransferTicket, at time: ContinuousClock.Instant) -> SMBRetirementReceipt? {
         guard window.retireUnsent(ticket, at: time) else { return nil }
         record.endWithoutWireWork()
         owner.deliveryState = .notApplicable
-        owner.supplierOwned = false
         record.creditRefundPending = true
         return issueReceipt()
     }
@@ -410,14 +389,7 @@ extension SMBTransferRequest {
         if canReleaseRetiringSlot, owner.slotReleased { owner.retirementReceipt?.markComplete() }
     }
 
-    private var canReleaseRetiringSlot: Bool {
-        SMBTransferRetiringSlotRelease.isReady(
-            hasReceipt: owner.retirementReceipt != nil,
-            refundPending: record.creditRefundPending,
-            reservationPending: owner.reservationPending,
-            hasExternalOwner: owner.hasExternalOwner
-        )
-    }
+    private var canReleaseRetiringSlot: Bool { !record.creditRefundPending && !owner.hasExternalOwner }
 }
 
 // MARK: - The end of the session
@@ -438,7 +410,7 @@ extension SMBTransferRequest {
 
     /// The window has given up the slots that nobody holds.
     func slotsReclaimedAfterTerminalJoin() {
-        if !owner.hasExternalOwner, window.isSlotVacant(slotIndex) { owner.slotReleased = true }
+        if window.isSlotVacant(slotIndex) { owner.slotReleased = true }
         closeReceiptIfReady()
     }
 }

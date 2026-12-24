@@ -55,10 +55,6 @@ struct SMBTransferTicket: Hashable, Sendable {
         self.offset = offset
         self.requestedLength = requestedLength
     }
-
-    var requestKey: SMBTransferRequestKey {
-        requestHandle.key
-    }
 }
 
 struct SMBTransferRequestKey: Hashable, Sendable {

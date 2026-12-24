@@ -96,6 +96,20 @@ final class SMBTransferRequestTests: SMBeeTestCase {
         XCTAssertTrue(answered.record.isReclaimable)
     }
 
+    func testAStoppedTransferWaitsForTheCreditsOfItsPreparation() throws {
+        let transfer = Transfer(.write)
+        let request = try transfer.prepare(supplierOwned: true)
+        XCTAssertTrue(transfer.window.wireDrained, "a supplier does not use the wire")
+        request.supplierReturned()
+        request.startCreditWait()
+        transfer.stop(at: start)
+        XCTAssertFalse(transfer.window.wireDrained)
+        request.endCreditWait(charge: 1)
+        XCTAssertFalse(transfer.window.wireDrained, "the caller has not given the credits back")
+        request.revokePreparation(at: start)
+        XCTAssertTrue(transfer.window.wireDrained)
+    }
+
     /// The failure of the session is the result of every request that gets no response, sent or not.
     func testTheFailureOfTheSessionKeepsTheAnswerThatTheCallerHas() throws {
         let transfer = Transfer(.read)
@@ -143,12 +157,16 @@ final class SMBTransferRequestTests: SMBeeTestCase {
     }
 
     func testAPreparationRevokedAfterTheSessionEndedKeepsTheFailureOfTheSession() throws {
-        let transfer = Transfer(.write)
-        let request = try transfer.prepare(supplierOwned: true)
-        transfer.closeSession()
-        request.revokePreparation(at: start)
-        assertHolders(of: request, [])
-        assertRecord(of: request, caller: .transportError, send: .neverSubmitted, wire: .sessionTerminal, credit: .discardedOnTerminal)
+        for joinComesFirst in [true, false] {
+            let transfer = Transfer(.write)
+            let request = try transfer.prepare(supplierOwned: true)
+            transfer.closeSession()
+            if joinComesFirst { transfer.joinSession(at: start) }
+            request.revokePreparation(at: start)
+            if !joinComesFirst { transfer.joinSession(at: start) }
+            assertHolders(of: request, [])
+            assertRecord(of: request, caller: .transportError, send: .neverSubmitted, wire: .sessionTerminal, credit: .discardedOnTerminal)
+        }
     }
 
     /// The refund is counted even when no credits came: the cleanup that refused the request reports to it either way.
@@ -170,6 +188,7 @@ final class SMBTransferRequestTests: SMBeeTestCase {
                 assertHolders(of: request, ["credit wait", "slot"])
             }
             request.endCreditWait(charge: 0)
+            XCTAssertEqual(request.record.credit, .notApplicable)
             XCTAssertFalse(receipt.isComplete || request.record.isReclaimable, "the slot is still taken")
             request.revokePreparation(at: start)
             if !refundComesFirst {
@@ -315,14 +334,15 @@ final class SMBTransferRequestTests: SMBeeTestCase {
 
     func testTheRequestsThatNobodyHoldsEndWithTheSession() throws {
         let transfer = Transfer(.read)
-        let (sent, _) = try transfer.send()
-        let (queued, _) = try transfer.queue()
-        let (selected, selectedTicket) = try transfer.queue()
-        XCTAssertTrue(selected.select(selectedTicket))
+        let (sent, sentTicket) = try transfer.send()
+        let (queued, queuedTicket) = try transfer.queue()
         let preparing = try transfer.prepare()
         preparing.startCreditWait()
-        let requests = [sent, queued, selected, preparing]
+        let requests = [sent, queued, preparing]
 
+        for (request, ticket) in [(sent, sentTicket), (queued, queuedTicket)] {
+            XCTAssertTrue(request.acceptFinal(connectionClosed, for: ticket, at: start))
+        }
         transfer.closeSession()
         for request in requests { XCTAssertFalse(request.owner.slotReleased) }
         transfer.joinSession(at: start)
@@ -330,7 +350,33 @@ final class SMBTransferRequestTests: SMBeeTestCase {
             assertHolders(of: request, [])
             XCTAssertTrue(request.record.isReclaimable)
         }
-        XCTAssertEqual(requests.map(\.owner.deliveryState), [.discarded, .discarded, .discarded, .notApplicable])
+        XCTAssertEqual(requests.map(\.owner.deliveryState), [.discarded, .discarded, .notApplicable])
+    }
+
+    func testADeliveryThatEndedBeforeTheSessionKeepsItsOutcome() throws {
+        let transfer = Transfer(.read)
+        let (request, ticket) = try transfer.answer()
+        XCTAssertNotNil(transfer.window.beginNextRetirement())
+        request.beginDelivery(ticket)
+        XCTAssertTrue(request.finishDelivery(ticket, advanceFrontier: true, outcome: .delivered))
+        transfer.closeSession()
+        transfer.joinSession(at: start)
+        XCTAssertEqual(request.owner.deliveryState, .delivered)
+    }
+
+    /// The slot is gone after the join, so the end of the credit wait does not find the request any more.
+    func testTheJoinEndsAPreparationThatWasRefusedDuringItsCreditWait() throws {
+        let transfer = Transfer(.read)
+        let request = try transfer.prepare()
+        request.startCreditWait()
+        request.refusePreparation(transfer.refusal, at: start, cleanupTimeout: .seconds(5))
+        let receipt = try XCTUnwrap(request.owner.retirementReceipt)
+        transfer.closeSession()
+        XCTAssertFalse(receipt.isComplete)
+        transfer.joinSession(at: start)
+        assertHolders(of: request, [])
+        XCTAssertTrue(receipt.isComplete && request.record.isReclaimable)
+        XCTAssertNil(transfer.table.transferRequest(preparing: request.owner.handle.key.slotIndex, in: transfer.window))
     }
 
     func testWhatACallbackHoldsStaysUntilItReturnsEvenAfterTheJoin() throws {
@@ -355,7 +401,7 @@ final class SMBTransferRequestTests: SMBeeTestCase {
                 transfer.closeSession()
                 if joinComesFirst {
                     transfer.joinSession(at: start)
-                    XCTAssertEqual(request.holders.filter { $0 != "result" }, [holder, "slot"])
+                    assertHolders(of: request, holder == "decoder" ? [holder, "slot", "result"] : [holder, "slot"])
                     XCTAssertFalse(request.record.isReclaimable)
                     XCTAssertTrue(finish(), holder)
                 } else {
@@ -383,20 +429,24 @@ final class SMBTransferRequestTests: SMBeeTestCase {
         XCTAssertTrue(request.record.isReclaimable)
     }
 
-    /// The join gives up the wait for the refund, but the refund still reports, and the slot waits for that.
+    /// Not an order of the product: the session joins its sender loop and its refunds before it sends the join. If it ever stopped
+    /// waiting for them, the slot and the receipt would still wait for the refund.
     func testARefundThatReportsAfterTheJoinReleasesTheSlot() throws {
-        let transfer = Transfer(.read)
-        let (request, ticket) = try transfer.queue()
-        transfer.stop(at: start)
-        let receipt = try XCTUnwrap(request.retireUnsent(ticket, at: start))
-        transfer.closeSession()
-        transfer.joinSession(at: start)
-        assertHolders(of: request, ["slot"])
-        XCTAssertFalse(receipt.isComplete || request.record.isReclaimable)
-        request.acknowledgeRefund(ticket, at: start)
-        assertHolders(of: request, [])
-        XCTAssertEqual(request.record.credit, .discardedOnTerminal)
-        XCTAssertTrue(receipt.isComplete && request.record.isReclaimable)
+        for isSelected in [false, true] {
+            let transfer = Transfer(.read)
+            let (request, ticket) = try transfer.queue()
+            if isSelected { XCTAssertTrue(request.select(ticket)) }
+            transfer.stop(at: start)
+            let receipt = try XCTUnwrap(request.retireUnsent(ticket, at: start))
+            transfer.closeSession()
+            transfer.joinSession(at: start)
+            assertHolders(of: request, ["slot"])
+            XCTAssertFalse(receipt.isComplete || request.record.isReclaimable)
+            request.acknowledgeRefund(ticket, at: start)
+            assertHolders(of: request, [])
+            XCTAssertEqual(request.record.credit, .discardedOnTerminal)
+            XCTAssertTrue(receipt.isComplete && request.record.isReclaimable)
+        }
     }
 
     // MARK: - Looking a request up
@@ -542,7 +592,6 @@ private final class Transfer {
 
     func closeSession() {
         window.markTerminalClose()
-        for record in table.all { record.endWithSession(SMBTransportError.connectionClosed) }
     }
 
     /// Every task of the session has ended.

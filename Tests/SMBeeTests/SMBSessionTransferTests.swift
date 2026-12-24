@@ -203,6 +203,51 @@ final class SMBSessionTransferTests: SMBeeTestCase {
         }
     }
 
+    func testATransferThatStopsBetweenItsCreditAndItsRequestGivesTheCreditBack() async throws {
+        let cases: [(direction: SMBTransferDirection, stop: SMBStopAfterCredit)] = [
+            (.read, .deadline(look: 1)), (.read, .deadline(look: 2)), (.read, .retiredFileId),
+            (.write, .deadline(look: 1)), (.write, .retiredFileId)
+        ]
+        for (direction, stop) in cases {
+            let label = "\(direction) \(stop)"
+            let transport = SMBWritePipelineScriptTransport()
+            defer { transport.failConnection() }
+            let clock = SMBActivationTestClock()
+            let looks = SMBLookCountdown()
+            let sessionTime = SMBSessionMonotonicTime(
+                now: {
+                    if looks.isTheLast() { clock.advance(by: .seconds(5), resumeDueSleeps: false) }
+                    return clock.source.now()
+                },
+                sleep: clock.source.sleep
+            )
+            let session = SMBSession(
+                host: "server", port: 445, credential: .anonymous, transport: transport, initialCredits: 33,
+                sessionTime: sessionTime
+            )
+            await session.setTransferCreditSnapshotHookForTesting { [weak session] _, _ in
+                switch stop {
+                case .deadline(let look): looks.start(look)
+                case .retiredFileId:
+                    await session?.retireFileIdForTesting(SMBScriptedTransfer.fileId, treeId: SMBScriptedTransfer.treeId)
+                }
+            }
+            let context = SMBOperationContext(now: clock.source.now, deadline: clock.source.now().advanced(by: .seconds(5)))
+            let transfer = SMBOperationDeadline.$operationContext.withValue(context) {
+                SMBScriptedTransfer(direction, chunks: 1, session: session, transport: transport)
+            }
+            try await transfer.completeCreate(credits: 0)
+
+            do {
+                try await transfer.waitForEnd()
+                XCTFail("\(label): the transfer completed")
+            } catch {}
+
+            XCTAssertEqual(transfer.requestCount, 0, label)
+            try await transfer.waitForCreditBalance(32, label)
+        }
+    }
+
     func testACancelledTransferDoesNotReportTheChunksAnsweredAfterTheCancellation() async throws {
         for direction in [SMBTransferDirection.read, .write] {
             let transport = SMBWritePipelineScriptTransport()
@@ -269,6 +314,31 @@ final class SMBSessionTransferTests: SMBeeTestCase {
         try await transfer.completeCreate(credits: 0)
         try await transfer.waitForRequests(2)
         return transfer
+    }
+}
+
+/// What ends a transfer that has its credit and has not made its request yet.
+private enum SMBStopAfterCredit {
+    /// The deadline has passed when the session looks at its clock for the `look`-th time. The test cannot tell which check stopped
+    /// the transfer: one more look before the first check moves the stop of `look: 2` there.
+    case deadline(look: Int)
+    case retiredFileId
+}
+
+private final class SMBLookCountdown: @unchecked Sendable {
+    private let lock = NSLock()
+    private var remaining = 0
+
+    func start(_ looks: Int) {
+        lock.withLock { remaining = looks }
+    }
+
+    func isTheLast() -> Bool {
+        lock.withLock {
+            guard remaining > 0 else { return false }
+            remaining -= 1
+            return remaining == 0
+        }
     }
 }
 

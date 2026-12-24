@@ -1512,6 +1512,8 @@ class SMBWritePipelineScriptTransport: SMBReadPipelineScriptTransport, @unchecke
 /// every request by its position, so it decides the order, the status and the credits.
 struct SMBScriptedTransfer: Sendable {
     static let treeId: UInt32 = 1
+    /// What `SMBReadPipelineScriptTransport` answers to the first CREATE of a session.
+    static let fileId = [UInt8](repeating: 0x55, count: 8) + [UInt8](repeating: 0, count: 8)
     private static let chunkSize = 1_048_576
 
     let direction: SMBTransferDirection
@@ -1598,6 +1600,16 @@ struct SMBScriptedTransfer: Sendable {
 
     func waitForEnd() async throws {
         try await smbIssue102AwaitWithTimeout("the \(direction) ends") { try await operation.value }
+    }
+
+    /// The error of a transfer can reach the caller while the CLOSE still holds a credit.
+    func waitForCreditBalance(_ expected: UInt32, _ label: String) async throws {
+        try await smbIssue102AwaitWithTimeout("\(label): the session has \(expected) credits again") {
+            while await session.creditBalanceForTesting() != expected {
+                try Task.checkCancellation()
+                await Task.yield()
+            }
+        }
     }
 }
 

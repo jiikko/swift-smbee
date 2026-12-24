@@ -115,6 +115,31 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "precommit_tree_retirement_test")
     }
 
+    /// The close of a share fails the requests that still wait for the sender loop, and gives their credit back.
+    func testAWaitingRequestThatIsCancelledBeforeItsShareClosesGivesItsCreditBackOnce() async throws {
+        let transport = SMBActivationEventTransport()
+        let session = makeSession(transport: transport, initialCredits: 2)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 10)
+        let ensured = await session.ensureTreeIdentity(treeId: 0xA)
+        let share = try XCTUnwrap(ensured)
+        let sending = Task { try await session.echoForTesting(treeId: 0xB) }
+        try await withHangGuard("the sender loop is busy") { try await transport.waitForSendCount(1) }
+        let waiting = Task { try await session.flushForTesting(treeId: 0xA, fileId: [UInt8](repeating: 0xA1, count: 16)) }
+        try await withHangGuard("a request waits for the sender loop") {
+            await session.waitForQueuedRequestCountForTesting(atLeast: 1)
+        }
+
+        waiting.cancel()
+        _ = await waiting.result
+        let intent = await session.prepareTreeCleanupIntent(share, facadeOwner: SMBFacadeOwnerAllocator.make())
+
+        XCTAssertNotNil(intent)
+        let balance = await session.creditBalanceForTesting()
+        XCTAssertEqual(balance, 1)
+        await session.closeTransportAndWait(cause: "waiting_request_cancelled_test")
+        _ = await sending.result
+    }
+
     /// `onCancel` runs before the body when the task is already cancelled, so each fixture wait
     /// has to see the cancellation itself. An observer task cancelled before it first runs (a
     /// 1-CPU run) otherwise left its waiter registered and the hang guard expired (issue 013).

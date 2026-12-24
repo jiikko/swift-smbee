@@ -45,4 +45,4 @@ client と Samba は、同じ Mac の別々の container で動かした。
 
 ## 進捗
 
-- [ ] `todo2.md` の「WRITE 競合時の prefix read 遅延」の行を、この issue を指すように直す。`issues/` の外を変えると CI が全部回るので、次にコードを変える push で一緒に行う
+- [x] `todo2.md` の「WRITE 競合時の prefix read 遅延」の行を、この issue を指すように直した (commit「ci: Performance の比べる相手を run の番号で選ぶ」に含めた)

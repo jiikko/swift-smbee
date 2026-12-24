@@ -200,12 +200,11 @@ final class SMBWireRequest {
 
     func finishSend() { send = .fullySent }
 
-    func queueCancel() { cancel = .queued }
+    fileprivate func queueCancel() { cancel = .queued }
 
-    func startCancel() { cancel = .sending }
+    fileprivate func startCancel() { cancel = .sending }
 
-    /// The CANCEL has been sent, or the final response came before its turn.
-    func endCancel() { cancel = .idle }
+    fileprivate func endCancel() { cancel = .idle }
 
     /// `hasGrant`: the response carries credits, and the record stays until the credit window has taken them.
     func acceptFinal(at time: ContinuousClock.Instant, hasGrant: Bool) {
@@ -220,7 +219,6 @@ final class SMBWireRequest {
         if case .notStarted = send { send = .neverSubmitted }
         wire = .sessionTerminal
         credit = .discardedOnTerminal
-        if cancel == .queued { cancel = .idle }
     }
 
     /// The connection is closed, and no task will report on the wire work of the request any more. The driver of a transfer may
@@ -340,5 +338,99 @@ struct SMBWireRequestTable {
     mutating func remove(_ request: SMBWireRequest) {
         guard byIdentity.removeValue(forKey: request.identity) != nil, !removalWaiters.isEmpty else { return }
         for waiter in removalWaiters.removeValue(forKey: request.identity) ?? [] { waiter.resume() }
+    }
+}
+
+enum SMBRequestSendKind {
+    /// NEGOTIATE and SESSION_SETUP. The preauth integrity hash of SMB 3.1.1 has their bytes already (`SMBSessionHandshake`), so a
+    /// change on the way to the wire would give the client and the server different keys.
+    case unsigned
+    case signed
+    case validateNegotiate(encrypt: Bool)
+
+    /// Whether the session still writes the credit request and the MessageId into the packet.
+    var completesHeader: Bool {
+        switch self {
+        case .unsigned: false
+        case .signed, .validateNegotiate: true
+        }
+    }
+}
+
+struct SMBQueuedRequest {
+    let record: SMBWireRequest
+    var packet: [UInt8]?
+    let reservedCharge: UInt16
+    let sendKind: SMBRequestSendKind
+}
+
+/// What the sender loop of a session has still to send. The CANCELs go before the requests: the connection ends unless the final
+/// response to a cancelled request comes in time.
+///
+/// The methods return what they take out and answer nobody. Failing a transfer's request comes back here for the transfer's other
+/// requests, and Swift traps when the queue is changed during a change.
+struct SMBSendQueue {
+    private(set) var cancels: [SMBWireRequest] = []
+    private(set) var requests: [SMBQueuedRequest] = []
+
+    var isEmpty: Bool { cancels.isEmpty && requests.isEmpty }
+
+    mutating func append(_ request: SMBQueuedRequest) {
+        assert(request.record.caller == .pending && request.record.send == .notStarted, "whatever ends a request takes it out")
+        requests.append(request)
+    }
+
+    mutating func appendCancel(of request: SMBWireRequest) {
+        request.queueCancel()
+        cancels.append(request)
+    }
+
+    /// Not one call with `takeRequest()`: an enum that carried either of the two took 0.3% more instructions per READ of 64 KiB.
+    mutating func takeCancel() -> SMBWireRequest? {
+        guard !cancels.isEmpty else { return nil }
+        let request = cancels.removeFirst()
+        request.startCancel()
+        return request
+    }
+
+    /// The CANCEL that `takeCancel()` gave has been sent.
+    func endCancel(of request: SMBWireRequest) {
+        assert(request.cancel == .sending, "a CANCEL that still waits is taken out")
+        request.endCancel()
+    }
+
+    /// Nil while a CANCEL waits.
+    mutating func takeRequest() -> SMBQueuedRequest? {
+        cancels.isEmpty && !requests.isEmpty ? requests.removeFirst() : nil
+    }
+
+    @discardableResult
+    mutating func remove(_ request: SMBWireRequest) -> SMBQueuedRequest? {
+        guard let index = requests.firstIndex(where: { $0.record === request }) else { return nil }
+        return requests.remove(at: index)
+    }
+
+    /// For the cleanup of `tree`. The TREE_DISCONNECT of the cleanup itself stays.
+    mutating func removeRequests(of tree: SMBTreeIdentity) -> [SMBQueuedRequest] {
+        func isStopped(_ request: SMBWireRequest) -> Bool {
+            request.treeIdentity == tree && request.cleanupTreeIdentity == nil
+        }
+        let removed = requests.filter { isStopped($0.record) }
+        requests.removeAll { isStopped($0.record) }
+        return removed
+    }
+
+    /// The final response to the request has come. A CANCEL that is being sent already is left to the sender loop.
+    mutating func removeCancel(of request: SMBWireRequest) {
+        guard request.cancel == .queued else { return }
+        cancels.removeAll { $0 === request }
+        request.endCancel()
+    }
+
+    mutating func removeAll() -> [SMBQueuedRequest] {
+        for request in cancels { request.endCancel() }
+        cancels.removeAll()
+        defer { requests.removeAll() }
+        return requests
     }
 }

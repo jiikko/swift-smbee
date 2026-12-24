@@ -2471,7 +2471,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let existingReceipt = try XCTUnwrap(retirement.range(of: "ifletreceipt=request.owner.retirementReceipt"))
         let takingBack = try XCTUnwrap(retirement.range(of: "request.retireUnsent("))
         XCTAssertLessThan(existingReceipt.lowerBound, takingBack.lowerBound, "duplicate retirement must return the request's receipt")
-        XCTAssertTrue(retirement.contains("queuedRequests.remove(at:queuedIndex)"), "retirement removes a queued item before the sender can select it")
+        XCTAssertTrue(retirement.contains("sendQueue.remove(request.record)"), "retirement removes a queued item before the sender can select it")
 
         let precommitStart = try XCTUnwrap(normalized.range(of: "case.selectedPrecommit(letticket):", range: transitionStart.lowerBound..<normalized.endIndex))
         let precommitEnd = try XCTUnwrap(normalized.range(of: "case.precommitRejected(", range: precommitStart.upperBound..<normalized.endIndex))
@@ -2552,7 +2552,8 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         let source = try String(contentsOf: sourceURL, encoding: .utf8)
 
         let methodPairs = [
-            ("private func enqueueRequest(", "private func startSenderLoopIfNeeded("),
+            ("private func enqueueRequest(", "private func appendToSendQueue("),
+            ("private func appendToSendQueue(", "private func startSenderLoopIfNeeded("),
             ("private func runSenderLoop(", "private func sendQueuedCancel("),
             ("private func sendQueuedCancel(", "private func cancelRequest("),
             ("private func sendCancel(", "private func handleCancelSendFailure("),
@@ -2573,12 +2574,17 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             contentsOf: projectRoot.appendingPathComponent("Sources/SMBee/SMBSessionCrypto.swift"),
             encoding: .utf8
         )
+        let requestSource = try String(
+            contentsOf: projectRoot.appendingPathComponent("Sources/SMBee/SMBWireRequest.swift"),
+            encoding: .utf8
+        )
+        let queueMethodPairs = [("struct SMBSendQueue {", "    mutating func removeAll()")]
         let cryptoMethodPairs = [
             ("    func sign(_ packet: [UInt8])", "    mutating func seal("),
             ("    mutating func seal(", "    func open(")
         ]
         var hotPathSources: [Substring] = []
-        for (file, pairs) in [(source, methodPairs), (cryptoSource, cryptoMethodPairs)] {
+        for (file, pairs) in [(source, methodPairs), (requestSource, queueMethodPairs), (cryptoSource, cryptoMethodPairs)] {
             for (method, nextMethod) in pairs {
                 let start = try XCTUnwrap(file.range(of: method), "missing hot-path method \(method)")
                 let end = try XCTUnwrap(file.range(of: nextMethod, range: start.upperBound..<file.endIndex), "missing boundary \(nextMethod)")

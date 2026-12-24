@@ -156,25 +156,19 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
         let answered = makeRequest(3)
         answered.commit(messageId: 40, charge: 1)
         answered.caller = .timedOut
-        answered.startCancel()
+        startCancel(of: answered)
         answered.outstandingCreditGrantAcknowledgements = 1
         answered.endWithSession(SMBTransportError.connectionClosed)
         XCTAssertEqual(answered.caller, .timedOut)
         XCTAssertEqual(answered.send, .committed(messageId: 40, charge: 1))
         XCTAssertEqual(answered.cancel, .sending)
         XCTAssertEqual(answered.outstandingCreditGrantAcknowledgements, 1)
-
-        let queued = makeRequest(4)
-        queued.commit(messageId: 41, charge: 1)
-        queued.queueCancel()
-        queued.endWithSession(SMBTransportError.connectionClosed)
-        XCTAssertEqual(queued.cancel, .idle, "nobody sends the CANCEL any more")
     }
 
     func testTheTerminalJoinSettlesTheWireWorkOfARequest() {
         let sending = makeRequest(1)
         sending.commit(messageId: 40, charge: 1)
-        sending.startCancel()
+        startCancel(of: sending)
         sending.creditRefundPending = true
         sending.outstandingCreditGrantAcknowledgements = 1
         sending.wireDrainTimer = SMBDeadlineTimer(identity: UUID(), deadline: .now, task: Task {})
@@ -198,6 +192,17 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
         XCTAssertEqual(sent.send, .fullySent)
     }
 
+    private func queueCancel(of request: SMBWireRequest) {
+        var queue = SMBSendQueue()
+        queue.appendCancel(of: request)
+    }
+
+    private func startCancel(of request: SMBWireRequest) {
+        var queue = SMBSendQueue()
+        queue.appendCancel(of: request)
+        _ = queue.takeCancel()
+    }
+
     /// A request that got its answer from a server, or one that never left the queue.
     private func makeSettledRequest(sent: Bool) -> SMBWireRequest {
         let request = makeRequest(1)
@@ -218,8 +223,8 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
         let leftovers: [(String, (SMBWireRequest) -> Void)] = [
             ("a credit refund", { $0.creditRefundPending = true }),
             ("credits of the response", { $0.outstandingCreditGrantAcknowledgements = 1 }),
-            ("a CANCEL in the queue", { $0.queueCancel() }),
-            ("a CANCEL being sent", { $0.startCancel() })
+            ("a CANCEL in the queue", { self.queueCancel(of: $0) }),
+            ("a CANCEL being sent", { self.startCancel(of: $0) })
         ]
         for sent in [true, false] {
             XCTAssertTrue(makeSettledRequest(sent: sent).isReclaimable)
@@ -280,9 +285,9 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
         request.acceptFinal(at: .now, hasGrant: false)
         XCTAssertTrue(request.canFinishFinalResponse)
 
-        request.startCancel()
+        startCancel(of: request)
         XCTAssertFalse(request.canFinishFinalResponse)
-        request.endCancel()
+        SMBSendQueue().endCancel(of: request)
         XCTAssertTrue(request.canFinishFinalResponse)
 
         let sending = makeRequest(2)
@@ -360,7 +365,104 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
         var table = SMBWireRequestTable()
     }
 
-    private func makeRequest(_ sequence: UInt64) -> SMBWireRequest {
+    func testTheCancelsGoBeforeTheRequestsAndBothKeepTheirOrder() {
+        var queue = SMBSendQueue()
+        XCTAssertTrue(queue.isEmpty)
+        XCTAssertNil(queue.takeCancel())
+        XCTAssertNil(queue.takeRequest())
+
+        queue.append(makeQueued(1))
+        XCTAssertFalse(queue.isEmpty)
+        queue.append(makeQueued(2))
+        queue.appendCancel(of: makeRequest(3))
+        queue.append(makeQueued(4))
+        queue.appendCancel(of: makeRequest(5))
+        XCTAssertNil(queue.takeRequest())
+        XCTAssertEqual(takeAll(from: &queue), ["CANCEL of 3", "CANCEL of 5", "1", "2", "4"])
+        XCTAssertTrue(queue.isEmpty)
+    }
+
+    func testTheStateOfACancelFollowsTheQueue() {
+        var queue = SMBSendQueue()
+        let sent = makeRequest(1)
+        queue.appendCancel(of: sent)
+        XCTAssertFalse(queue.isEmpty)
+        XCTAssertEqual(sent.cancel, .queued)
+        XCTAssertTrue(queue.takeCancel() === sent)
+        XCTAssertEqual(sent.cancel, .sending)
+        queue.removeCancel(of: sent)
+        XCTAssertEqual(sent.cancel, .sending, "the sender loop has the CANCEL")
+
+        let answered = makeRequest(2)
+        queue.appendCancel(of: answered)
+        queue.appendCancel(of: makeRequest(3))
+        queue.removeCancel(of: answered)
+        XCTAssertEqual(answered.cancel, .idle)
+        XCTAssertEqual(takeAll(from: &queue), ["CANCEL of 3"])
+    }
+
+    func testARequestIsTakenBackWithItsCredits() throws {
+        var queue = SMBSendQueue()
+        for sequence in UInt64(1)...3 { queue.append(makeQueued(sequence)) }
+        let request = queue.requests[1].record
+        let removed = try XCTUnwrap(queue.remove(request))
+        XCTAssertTrue(removed.record === request)
+        XCTAssertEqual(removed.reservedCharge, 2)
+        XCTAssertNil(queue.remove(request))
+        XCTAssertEqual(takeAll(from: &queue), ["1", "3"])
+    }
+
+    func testTheCleanupOfATreeLeavesItsOwnDisconnectAndTheRequestsOfOtherTrees() {
+        let tree = SMBTreeIdentity(sessionInstance: session, generation: 1, treeId: 5, incarnationSequence: 1)
+        let otherTree = SMBTreeIdentity(sessionInstance: session, generation: 1, treeId: 6, incarnationSequence: 2)
+        var queue = SMBSendQueue()
+        queue.append(makeQueued(1, tree: tree))
+        queue.append(makeQueued(2, tree: otherTree))
+        queue.append(makeQueued(3, tree: tree, disconnectsTree: true))
+        queue.append(makeQueued(4, tree: tree))
+        queue.append(makeQueued(5))
+        XCTAssertEqual(queue.removeRequests(of: tree).map(\.record.identity.requestSequence), [1, 4])
+        XCTAssertEqual(takeAll(from: &queue), ["2", "3", "5"])
+    }
+
+    func testTheEndOfTheSessionGivesTheRequestsBackAndEndsTheCancels() {
+        var queue = SMBSendQueue()
+        let cancelled = makeRequest(1)
+        queue.appendCancel(of: cancelled)
+        queue.append(makeQueued(2))
+        queue.append(makeQueued(3))
+        XCTAssertEqual(queue.removeAll().map(\.record.identity.requestSequence), [2, 3])
+        XCTAssertTrue(queue.isEmpty)
+        XCTAssertEqual(cancelled.cancel, .idle)
+    }
+
+    private func takeAll(from queue: inout SMBSendQueue) -> [String] {
+        var taken: [String] = []
+        for _ in 0..<(queue.cancels.count + queue.requests.count) {
+            if let request = queue.takeCancel() {
+                taken.append("CANCEL of \(request.identity.requestSequence)")
+            } else if let request = queue.takeRequest() {
+                taken.append("\(request.record.identity.requestSequence)")
+            }
+        }
+        return taken
+    }
+
+    /// Its charge is its sequence number.
+    private func makeQueued(_ sequence: UInt64, tree: SMBTreeIdentity? = nil, disconnectsTree: Bool = false) -> SMBQueuedRequest {
+        SMBQueuedRequest(
+            record: makeRequest(sequence, tree: tree, disconnectsTree: disconnectsTree),
+            packet: [],
+            reservedCharge: UInt16(sequence),
+            sendKind: .signed
+        )
+    }
+
+    private func makeRequest(
+        _ sequence: UInt64,
+        tree: SMBTreeIdentity? = nil,
+        disconnectsTree: Bool = false
+    ) -> SMBWireRequest {
         SMBWireRequest(
             identity: SMBRequestIdentity(sessionInstance: session, generation: 1, requestSequence: sequence),
             command: SMB2Commands.echo,
@@ -369,8 +471,8 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
             treeId: 0,
             fileId: nil,
             cleanupKey: nil,
-            treeIdentity: nil,
-            cleanupTreeIdentity: nil,
+            treeIdentity: tree,
+            cleanupTreeIdentity: disconnectsTree ? tree : nil,
             cleanupDeadlines: nil,
             creditCancellationToken: nil,
             maximumCreditCharge: 1,

@@ -63,6 +63,7 @@ protocol SMBTransport            // TCP 445 上の双方向バイトストリー
 - reader は自分が現在の reader (generation と handle) か確かめてから受信する。dormant にした後で
   古い Task が戻りきる前に次の reader が起きても、close はすべての reader Task を join する。
 - 要求を送るのは session に 1 つの sender loop だけ。NEGOTIATE・SESSION_SETUP も SMB CANCEL もここから送る。
+  送るのを待つ要求と CANCEL は `SMBSendQueue` にあり、CANCEL が先に出る。
 - close は generation を terminal にしてから transport を閉じ、reader、sender loop、
   connect と credit waiter の終了を待つ。graceful disconnect は TREE_DISCONNECT / LOGOFF の
   response を受け取ってから close する。reader が受信中に起きた fault / EOF は pending 件数に関係なく
@@ -115,7 +116,7 @@ protocol SMBTransport            // TCP 445 上の双方向バイトストリー
 | codec | SMB2 header / command codec | `SMB2*`（credit window と credit の取り消しの token は `SMB2CreditWindow.swift` で、session の層。issue 133）・`SMB3TransformHeader`・`BinaryCodec`・`SMBNegotiate`・`DCERPC`・`LSARPC` |
 | auth | NTLMv2 / SPNEGO | `NTLM`・`MD4` |
 | crypto | preauth / KDF / signing / encryption。GMAC/GCM（AES-128 / AES-256）はswift-cryptoで扱う。CMACはCommonCrypto（Apple）/ CryptoExtras（Linux）、CCM（AES-128 / AES-256）はCommonCrypto（Apple）/ CryptoExtras（Linux）で扱い、どちらも無いときは pure Swift の `AESBlockCipher` に落ちる | `SMBCrypto`・`SMBSessionCrypto`・`AESCCM*`・`AESCMAC` |
-| session | `SMBSession`（actor）: 接続シーケンス・直列化・credit・後片付け・cancellation | `SMBClient`（`actor SMBSession`）・`SMBSession+Commands`（要求 1 つと応答のコマンド。READ / WRITE・CHANGE_NOTIFY・TREE_CONNECT・VALIDATE_NEGOTIATE_INFO と、後片付けの TREE_DISCONNECT は `SMBClient`）・`SMBSession+Operations`・`SMBSessionHandshake`・`SMBNegotiatedSession`・`SMBSessionExecutor`・`SMBSessionDiagnostics`（warning と、debug・性能のログの行）・`SMBWireRequest`（1 つの要求の状態と、要求を identity・MessageId で引く表）・`SMBResponseValidator`（応答 1 つの検証と、compound の分割）・`SMBTransferRequest`（READ / WRITE の転送の要求 1 つ。要求の状態・転送が持つもの・window の枠を組で変える）・ほかの `SMBTransfer*`・`SMBOperationLease`・`SMBResourceRetirementLedger` ほか |
+| session | `SMBSession`（actor）: 接続シーケンス・直列化・credit・後片付け・cancellation | `SMBClient`（`actor SMBSession`）・`SMBSession+Commands`（要求 1 つと応答のコマンド。READ / WRITE・CHANGE_NOTIFY・TREE_CONNECT・VALIDATE_NEGOTIATE_INFO と、後片付けの TREE_DISCONNECT は `SMBClient`）・`SMBSession+Operations`・`SMBSessionHandshake`・`SMBNegotiatedSession`・`SMBSessionExecutor`・`SMBSessionDiagnostics`（warning と、debug・性能のログの行）・`SMBWireRequest`（1 つの要求の状態、要求を identity・MessageId で引く表、送信待ちの列）・`SMBResponseValidator`（応答 1 つの検証と、compound の分割）・`SMBTransferRequest`（READ / WRITE の転送の要求 1 つ。要求の状態・転送が持つもの・window の枠を組で変える）・ほかの `SMBTransfer*`・`SMBOperationLease`・`SMBResourceRetirementLedger` ほか |
 | API | 公開 API（list/stat/read/write/mkdir/rename/delete）。型は path/offset/length/attrs。再接続は `SMBClientSession` が新しい `SMBSession` を作って行う（watch が再接続するか・待つ時間は `SMBWatchReconnectPolicy`） | `SMBClientAPI`（one-shot の `SMBClient`）・`SMBClientSession`・`SMBClientTreeSession`・`SMBWatchReconnectPolicy`・`SMBFilesystemModels`・`SMBError`・ディレクトリごとの download と upload は `SMBDirectoryTransfer`・upload の宛先を開いてから確定か片付けまでは `SMBUploadTarget`・ローカルのファイル 1 つの送信は `SMBLocalFileUpload`・ローカルのファイルへの確定は `SMBLocalDownloadInstallation` ほか |
 | `smbcli` | CLI（probe/ls/stat/cat/put/...） | `Sources/smbcli` |
 

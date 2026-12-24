@@ -6,7 +6,7 @@
 > 設計・段階・記録は「候補 3 の設計」にある。
 > 2026-12-16 から保留にしていた。reader と送信の hot path の作り替えなので、送信の経路・応答の照合・transfer の engine のどれかに機能を足すまで行わない、という決定だった。
 > 変えたきっかけは、[0326](0326-refactor-extract-domains-from-large-types.md) の子 issue を処理していくという 2026-12-24 のユーザー指示。子のうち 3 つに、候補 3 が先に要る。
-> 今も機能を足すまで待つのは、候補 4 (`SMBReaderEpoch`) と、transfer の step を「同期の決定」と「await する効果」に分ける作業。0326 の候補 8 (転送の要求の状態を変える規則) は待たずに済ませた ([0337](0337-refactor-extract-transfer-request-ownership.md))。
+> 今も機能を足すまで待つのは、候補 4 (`SMBReaderEpoch`) と、transfer の step を「同期の決定」と「await する効果」に分ける作業。0326 の候補 8 (転送の要求の状態を変える規則) は待たずに済ませた ([0337](done/0337-refactor-extract-transfer-request-ownership.md))。
 
 関連: [done/102-task-architecture-review-2026-10-01.md](done/102-task-architecture-review-2026-10-01.md), [done/106-feat-unsent-request-retirement-primitive.md](done/106-feat-unsent-request-retirement-primitive.md), [done/119-refactor-split-smbclient-and-test-monoliths.md](done/119-refactor-split-smbclient-and-test-monoliths.md), [../docs/architecture.md](../docs/architecture.md)
 
@@ -157,7 +157,7 @@ opus のサブエージェントに `02b612a` を読ませて設計させ、別�
 | 本体 (S2〜S5・S7) | record と pending を 1 つの型にし、索引を struct に入れ、送信の経路を 1 本にする | 待つ → 行う (2026-12-24)。S2・S4・S5 は済み |
 | S0 | 今の挙動を固定するテスト 3 本。製品のコードは変えない | 済み (2026-12-23) |
 | S1 | 写しを消す commit 3 本 | 本体を待たずに行う。済み (2026-12-24) |
-| S6 | 応答の検証を外へ出す ([0333](0333-refactor-extract-response-validator.md)、0326 の候補 4) | S5 の後に行う。済み (2026-12-24) |
+| S6 | 応答の検証を外へ出す ([0333](done/0333-refactor-extract-response-validator.md)、0326 の候補 4) | S5 の後に行う。済み (2026-12-24) |
 
 本体は、いったん待つと決め、次の日に行うと決め直した。経緯は下の「決めたこと」の 2 に書いた。
 
@@ -444,7 +444,7 @@ actor に残したもの:
 | 命令の数 (S4 との差、READ / WRITE) | macOS −0.457% / −0.298%、Linux −0.014% / −0.021% |
 | CI の 20 組 (S4 との差、READ / WRITE) | 速さ −0.52% / +0.05%。READ の system CPU だけが、同じコードの幅 (±5.11%) を外れた (+5.33%、95% 信頼区間 −2.04〜+12.56)。run 51471283457 |
 
-CI の値のうち READ の system CPU は、同じコードの幅を少し外れた。0333 と 0337 を push した後に、S4 の commit と比べて 2 回測り直す。2 回とも幅の中なら揺れとみなす (測り直す前の 2026-12-24 に決めた)。
+CI の値のうち READ の system CPU は、同じコードの幅を少し外れた。0333 と 0337 を push した後に、S4 の commit と比べて 2 回測り直した。2 回とも幅の中なら揺れとみなすと、測り直す前の 2026-12-24 に決めていた。結果は −0.95% (run 51503862631) と −2.75% (run 51509567224) で、どちらも幅の中に入ったので、揺れとみなす。
 
 CI の Test の `build-test` は、S4 と S5 の push では走らなかった。GitHub が macOS の runner を割り当てられなかった。0333 の push の run (51474384730) で、S4・S5・0333 の変更をまとめて確かめた。
 

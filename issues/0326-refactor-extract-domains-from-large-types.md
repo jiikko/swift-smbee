@@ -17,11 +17,11 @@
 | [1. 接続の確立](done/0332-refactor-extract-handshake-directory-transfer-and-upload.md) | `SMBSession` | `SMBNegotiatedSession`・`SMBSessionHandshake` | 大きさの上限を読む所だけ | 中 | 済み (2026-12-23) |
 | [2. ディレクトリの再帰転送](done/0332-refactor-extract-handshake-directory-transfer-and-upload.md) | `SMBClient` | `SMBDirectoryTransfer` | 通らない | 低 | 済み (2026-12-23) |
 | [3. ファイル 1 つの upload](done/0332-refactor-extract-handshake-directory-transfer-and-upload.md) | `SMBClientSession` | `SMBLocalFileUpload` と、関数 `withUploadTarget` | WRITE の chunk を読む closure だけ | 低〜中 | 済み (2026-12-23) |
-| [4. 応答の検証](0333-refactor-extract-response-validator.md) | `SMBSession` | `SMBResponseValidator` | 受信の frame ごと | 中 | 実装済み (2026-12-24)。CI の macOS の job 2 つを待つ |
+| [4. 応答の検証](done/0333-refactor-extract-response-validator.md) | `SMBSession` | `SMBResponseValidator` | 受信の frame ごと | 中 | 済み (2026-12-24) |
 | [5. tree の受け入れ判定](done/0334-refactor-tree-admission-in-retirement-ledger.md) | `SMBSession` | 既にある `SMBResourceRetirementLedger` | 要求ごと | 低 | 済み (2026-12-24) |
 | [6. 診断](done/0335-refactor-extract-session-diagnostics.md) | `SMBSession` | `SMBSessionDiagnostics` | chunk ごと (log が無効でも判定が走る) | 低 | 済み (2026-12-24) |
 | [7. 転送 1 本の共通の状態](done/0336-refactor-share-transfer-state-between-read-and-write.md) | `SMBSession` | `SMBSessionTransfer` | chunk ごと | 中 | 済み (2026-12-23) |
-| [8. 転送の要求の状態を変える規則](0337-refactor-extract-transfer-request-ownership.md) | `SMBSession` | `SMBTransferRequest` | chunk ごとに READ 16 回・WRITE 14 回 | 高 | 実装済み (2026-12-24)。CI の値を待つ |
+| [8. 転送の要求の状態を変える規則](done/0337-refactor-extract-transfer-request-ownership.md) | `SMBSession` | `SMBTransferRequest` | chunk ごとに READ 16 回・WRITE 14 回 | 高 | 済み (2026-12-24) |
 | [9. 送信待ちの列](0338-refactor-extract-send-queue.md) | `SMBSession` | 未定 | 要求ごと | 中 | 未着手。121 の候補 3 の S7 の後 |
 | [10. SMB コマンドの層](done/0339-refactor-move-smb-commands-to-their-own-file.md) | `SMBSession` | 型は出さず、別のファイルへ移す | 通らない (READ / WRITE の 1 chunk は残す) | 低 | 済み (2026-12-23) |
 
@@ -30,8 +30,8 @@
 1. S1。1 つの要求の状態の写しを消す commit 3 本。済み (2026-12-24)
 2. 候補 6 ([0335](done/0335-refactor-extract-session-diagnostics.md))。小さく、ほかの候補を待たない。済み (2026-12-24)
 3. S2・S4a〜d・S5。1 つの要求の状態を、1 つの型に持たせる。済み (2026-12-24)
-4. 候補 4 ([0333](0333-refactor-extract-response-validator.md))。S6 として行った (2026-12-24)
-5. 候補 8 ([0337](0337-refactor-extract-transfer-request-ownership.md))。S7 の前に行った (2026-12-24)
+4. 候補 4 ([0333](done/0333-refactor-extract-response-validator.md))。S6 として行った (2026-12-24)
+5. 候補 8 ([0337](done/0337-refactor-extract-transfer-request-ownership.md))。S7 の前に行った (2026-12-24)
 6. S3・S7。接続前の経路に乗るテストを移し、送信の経路を 1 本にする
 7. 候補 9 ([0338](0338-refactor-extract-send-queue.md))
 

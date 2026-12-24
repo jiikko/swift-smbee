@@ -2,7 +2,7 @@
 
 起票日: 2026-12-23
 
-> 順番: 候補 4 ([0333](0333-refactor-extract-response-validator.md)) の次。先に要ったのは、[121](121-refactor-smbsession-state-collaborators.md) の候補 3 の S5。[0326](0326-refactor-extract-domains-from-large-types.md) の「子 issue」に、全体の順を書いた。
+> 順番: 候補 4 ([0333](0333-refactor-extract-response-validator.md)) の次。先に要ったのは、[121](../121-refactor-smbsession-state-collaborators.md) の候補 3 の S5。[0326](../0326-refactor-extract-domains-from-large-types.md) の「子 issue」に、全体の順を書いた。
 > 起票時の題名は「転送の要求の所有権の遷移を `SMBSessionTransfer` へ移す」。全部をその型へ移す案は採らなかった。
 
 ## 概要
@@ -10,7 +10,7 @@
 READ / WRITE の転送の要求 1 つの状態は、要求の記録 (`SMBWireRequest`)・転送がまだ持っているもの (`SMBTransferRequestOwner`)・window の枠の 3 つに分かれている。
 ほとんどの変化は、2 つ以上を組で書き換える。その組は `SMBSession` の `transitionTransferRequest` と補助の関数 6 つに書いてあった (0333 の後で、合わせて 612 行)。
 組で書き換える規則を型 `SMBTransferRequest` に出した。session に残したのは、要求を引く所と、変わった後の処理 (266 行)。
-親は [0326](0326-refactor-extract-domains-from-large-types.md)。型の大きさの計測・候補を選んだ理由・共通の進め方と受け入れ条件は、親に書いてある。
+親は [0326](../0326-refactor-extract-domains-from-large-types.md)。型の大きさの計測・候補を選んだ理由・共通の進め方と受け入れ条件は、親に書いてある。
 
 - READ / WRITE の経路: 1 chunk が遷移を通る回数は、READ が 16 回、WRITE が 14 回。書くデータを利用者の関数から受け取る WRITE は 15 回 (コードを読んで数えた)
 - 危険: 高
@@ -29,7 +29,7 @@ READ / WRITE の転送の要求 1 つの状態は、要求の記録 (`SMBWireReq
 | 後の処理: 記録の回収・待っている転送に知らせる・送信待ちの列から外す・返金を頼む・テスト用の写し | actor |
 | 枠だけに触る event と、記録を作る `.beginPreparing` | actor |
 
-- 入口は `transitionTransferRequest` の 1 つのまま保つ ([106](done/106-feat-unsent-request-retirement-primitive.md) で承認された設計)
+- 入口は `transitionTransferRequest` の 1 つのまま保つ ([106](106-feat-unsent-request-retirement-primitive.md) で承認された設計)
 - owner の欄を書けるのと `SMBTransferRequest` を作れるのは、`SMBTransferRequest.swift` の中だけ。ほかのファイルで書くとコンパイルが通らない
 - 記録の欄は、今までどおりほかの所からも書ける
 - 記録の回収は、要求の番号で表から引き直してから行う。表から外した後の記録を渡すと、epoch の持ち主を 2 回返してしまう
@@ -105,13 +105,15 @@ READ / WRITE の転送の要求 1 つの状態は、要求の記録 (`SMBWireReq
 | macOS | `make lint` 0 件、lint の規則の自己テスト、debug と release の build |
 | `unused_declaration` | 0 件 |
 | 命令の数 (READ / WRITE) | 0333 の後との差は macOS −4.90% / −4.30%、Linux −0.728% / −0.711%。121 の S2 の前との差は macOS −15.73% / −15.04%、Linux −6.645% / −6.825% |
-| CI の 20 組 | push の後に書く |
+| CI の 20 組 (0333 の後との差、READ / WRITE) | 速さ +0.48% / +0.10%。8 つの値はどれも、同じコードの幅の中。測り直した run 51507120368。push の run 51499772775 は、比べる相手に 12/19 の commit を選んでいた (GitHub の API が古い run の一覧を返した) |
 
 規則を 1 行ずつ、わざと 117 通りに壊した。104 通りはテストが落ちた。1 通りは compiler が異常終了して build できず、確かめられなかった。
 残りの 12 通りは次のように直した。直した後のコードを 110 通りに壊すと、確かめられなかった 1 通りも含めて、全部でテストが落ちた。
 
 - 7 通りは、壊した行が結果を決めていなかった。行の方を消した。消してよい理由は commit「転送の要求で、結果を決めていない代入と条件を消す」の message に書いた
 - 5 通りは、見るテストが無かった。テストを 3 本足し、2 本に期待値を足した
+
+最後の反証の後に、テストを 2 本直した。その 2 本が見る 20 通りをもう一度壊すと、全部でテストが落ちた。
 
 ## 反証の結果
 
@@ -141,12 +143,12 @@ P2 の 2 件と P3 の 10 件は、文・コメント・テスト・coverage の
 
 ## 受け入れ条件
 
-[0326](0326-refactor-extract-domains-from-large-types.md) の「受け入れ条件」にある共通の 3 つと、次の条件を当てた。
+[0326](../0326-refactor-extract-domains-from-large-types.md) の「受け入れ条件」にある共通の 3 つと、次の条件を当てた。
 
 - [x] 出した型だけを使うテストがあり、規則を壊すと落ちる (`SMBTransferRequestTests` の 24 本)
 - [x] owner の欄を、製品のコードではファイルの外から書けない
-- [ ] 性能の低下が、「許す性能の低下」の幅を超えない
-- [ ] `verify-agent-push` の Test / E2E / Performance が成功する
+- [x] 性能の低下が、「許す性能の低下」の幅を超えない
+- [x] `verify-agent-push` の Test / E2E / Performance が成功する
 
 ## 残り
 
@@ -166,5 +168,5 @@ P2 の 2 件と P3 の 10 件は、文・コメント・テスト・coverage の
 
 ## 関連
 
-- [121](121-refactor-smbsession-state-collaborators.md): 候補 3 の本体が、記録の持ち主を変えた
-- [106](done/106-feat-unsent-request-retirement-primitive.md): 遷移の入口を 1 つにした設計と、性能の記録
+- [121](../121-refactor-smbsession-state-collaborators.md): 候補 3 の本体が、記録の持ち主を変えた
+- [106](106-feat-unsent-request-retirement-primitive.md): 遷移の入口を 1 つにした設計と、性能の記録

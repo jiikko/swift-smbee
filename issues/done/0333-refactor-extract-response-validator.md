@@ -2,15 +2,15 @@
 
 起票日: 2026-12-23
 
-> 実装して push した (2026-12-24)。変えた所と、確かめたことは「実装の記録」。残りは、CI の Test の `macos-15` と `macos-tsan` が通ること。
+> 済み (2026-12-24)。変えた所と、確かめたことは「実装の記録」。
 >
-> 順番: [121](121-refactor-smbsession-state-collaborators.md) の候補 3 の S5 の後に、その S6 として行う。[0326](0326-refactor-extract-domains-from-large-types.md) の「子 issue」に、全体の順を書いた。
+> 順番: [121](../121-refactor-smbsession-state-collaborators.md) の候補 3 の S5 の後に、その S6 として行う。[0326](../0326-refactor-extract-domains-from-large-types.md) の「子 issue」に、全体の順を書いた。
 
 ## 概要
 
 サーバの応答を受け取る前に行う検証を、`SMBSession` から型に出す。まとまりは 7 メソッド・321 行で、どれも同期で、actor の状態を書き換えない。
 出すのはそのうち 4 つ・276 行 (`validateResponseSlice`・`validateResponseHeader`・`verifyTransformResponseSessionId`・`splitResponseChain`)。121 の候補 3 の設計で決めた。
-親は [0326](0326-refactor-extract-domains-from-large-types.md)。型の大きさの計測・候補を選んだ理由・共通の進め方と受け入れ条件は、親に書いてある。
+親は [0326](../0326-refactor-extract-domains-from-large-types.md)。型の大きさの計測・候補を選んだ理由・共通の進め方と受け入れ条件は、親に書いてある。
 
 出すと、検証が状態を書かないことをコンパイラが守れる。応答 1 つの検証は、session なしでテストできる。
 変わる理由は分かれず、検証は既に 1 か所にあるので、探す範囲は狭くならない。
@@ -20,7 +20,7 @@
 
 ## 121 の候補 3 が先に要る理由
 
-[121](121-refactor-smbsession-state-collaborators.md) は、応答の照合を候補 3 の範囲に入れ、`validateResponseSlice` の 2 段の確定を表せる API を候補 3 の難所に挙げている。先に境界を決めると、作り直しになりうる。そこで、候補 3 と同じ設計の中で境界を決める。
+[121](../121-refactor-smbsession-state-collaborators.md) は、応答の照合を候補 3 の範囲に入れ、`validateResponseSlice` の 2 段の確定を表せる API を候補 3 の難所に挙げている。先に境界を決めると、作り直しになりうる。そこで、候補 3 と同じ設計の中で境界を決める。
 
 - 121 の候補 3 の S5 より先に出すと、S5 までの変更のたびに、値の写しを作る所を書き直すことになる
 - 応答ごとに通る所を変えるので、性能の計測も要る
@@ -40,7 +40,7 @@
 
 ## 受け入れ条件
 
-[0326](0326-refactor-extract-domains-from-large-types.md) の「受け入れ条件」にある共通の 3 つを当てる。境界を決めたので、この候補だけの条件を足す (2026-12-24)。
+[0326](../0326-refactor-extract-domains-from-large-types.md) の「受け入れ条件」にある共通の 3 つを当てる。境界を決めたので、この候補だけの条件を足す (2026-12-24)。
 
 - 検証は、actor の状態も要求の記録も書き換えない。落ちた応答は何も変えない
 - 64 KiB あたりの命令の数が、S5 の後より +0.1% を超えて増えない (Linux と macOS)
@@ -95,7 +95,7 @@ session には、frame 全体を扱う `validateResponseFrame` と `validateResp
 | `unused_declaration` | 0 件 |
 | 命令の数 (READ / WRITE) | macOS は S5 の後と比べて −0.25% / −0.17%。Linux は S4 の後と比べて −0.083% / −0.097% (そのうち S5 の分は −0.014% / −0.021%)。反証の後に結果を決めない条件を 2 つ消したが、その前に数えた値 |
 | CI の 20 組 (S5 の後との差、READ / WRITE) | 速さ +0.17% / +0.70%。8 つの値はどれも、同じコードの幅の中。run 51474384644 |
-| CI の Test (run 51474384730) | `macos-15` と `macos-tsan` は、GitHub が runner を割り当てられず、再実行しても走らなかった。ほかの 11 の job は通った。次の push の run で確かめる |
+| CI の Test (run 51474384730) | `macos-15` と `macos-tsan` は、GitHub が runner を割り当てられず、再実行しても走らなかった。ほかの 11 の job は通った。この commit を含む次の push の run 51499772906 で、2 つとも通った |
 
 反証 (opus、読むだけ) の指摘は P3 が 8 件で、動きの差は見つからなかった。どれも採り、上の記録とテスト・コードのコメントを直した。退けた指摘は無い。
 後から消した条件 2 つは、0337 の反証と一緒にもう一度攻めさせた。動きの差は無く、「動きが変わる」と書いていた順番が今は起きないことが分かったので、記録を直した。

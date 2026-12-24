@@ -139,7 +139,6 @@ private struct SMBTransferCreditPreparation: Sendable {
     let balance: UInt32
     let requestIdentity: SMBRequestIdentity
     let treeIdentity: SMBTreeIdentity
-    let cancellationToken: SMBTreeCreditCancellationToken?
 }
 
 /// A tree the server connected, and the client's refusal to use it when it has one.
@@ -1016,7 +1015,6 @@ actor SMBSession {
 
         let refusal = SMBError.treeUnavailable(treeId: identity.treeId, operation: "TREE_DISCONNECT")
         let refusalTime = sessionTime.now()
-        var shouldStartTransferRetirementPump = false
         var treeTransferPreparationRetirementIDs = Set<SMBRequestIdentity>()
         let transferRecords = Array(wireRequests.all.filter {
             $0.treeIdentity == identity && $0.cleanupTreeIdentity == nil && $0.transferOwner != nil
@@ -1029,9 +1027,8 @@ actor SMBSession {
                 operation: operation,
                 callerError: callerError
             )
-            let transitionResult: SMBTransferRequestTransitionResult
             if let ticket = record.transferOwner?.ticket {
-                transitionResult = transitionTransferRequest(
+                _ = transitionTransferRequest(
                     ticket.transferIdentifier,
                     .admissionRefusal(ticket, admissionRefusal, at: refusalTime)
                 )
@@ -1039,16 +1036,13 @@ actor SMBSession {
                 if record.transferOwner?.reservationPending == true {
                     treeTransferPreparationRetirementIDs.insert(record.identity)
                 }
-                transitionResult = transitionTransferRequest(
+                _ = transitionTransferRequest(
                     record.transferOwner?.handle.key.transferIdentifier ?? 0,
                     .admissionRefusalPreparation(record.identity, admissionRefusal, at: refusalTime)
                 )
             }
-            if case .retirementDecision(_, let startPump) = transitionResult {
-                shouldStartTransferRetirementPump = shouldStartTransferRetirementPump || startPump
-            }
         }
-        if shouldStartTransferRetirementPump { startTransferRetirementEffectPumpIfNeeded() }
+        startTransferRetirementEffectPumpIfNeeded()
         for transfer in liveTransfers where transfer.treeIdentity == identity {
             scheduleTransferDrainTimer(transfer)
             transfer.signal()
@@ -1178,13 +1172,10 @@ actor SMBSession {
                             )
                         )
                     }
-                    shouldStartTransferRetirementPump = true
                 }
             }
         }
-        if shouldStartTransferRetirementPump {
-            startTransferRetirementEffectPumpIfNeeded()
-        }
+        startTransferRetirementEffectPumpIfNeeded()
         for charge in lateGrantRefunds { await refundCredit(charge: charge) }
         for charge in refunds {
             // Let tests hold Tree quarantine's queued-credit refund before it is acknowledged.
@@ -3112,12 +3103,8 @@ actor SMBSession {
         refusal: SMBTransferAdmissionRefusal
     ) {
         let now = sessionTime.now()
-        if case .retirementDecision(_, let shouldStartPump) = transitionTransferRequest(
-            ticket.transferIdentifier,
-            .admissionRefusal(ticket, refusal, at: now)
-        ), shouldStartPump {
-            startTransferRetirementEffectPumpIfNeeded()
-        }
+        _ = transitionTransferRequest(ticket.transferIdentifier, .admissionRefusal(ticket, refusal, at: now))
+        startTransferRetirementEffectPumpIfNeeded()
         resumeSatisfiedTestingCountWaiters()
         if let transfer = liveTransfer(ticket.transferIdentifier) {
             scheduleTransferDrainTimer(transfer)
@@ -3146,7 +3133,6 @@ actor SMBSession {
         var lateGrantRefunds: [(identity: SMBRequestIdentity, charge: UInt16)] = []
         var transferPreparationRefunds: [(identity: SMBRequestIdentity, transferIdentifier: UInt64, charge: UInt16)] = []
         var affectedTransferIdentifiers = Set<UInt64>()
-        var shouldStartTransferRetirementPump = false
         let refusalTime = sessionTime.now()
 
         for record in refusalRecords {
@@ -3159,12 +3145,10 @@ actor SMBSession {
             if let transferOwner = record.transferOwner {
                 affectedTransferIdentifiers.insert(transferOwner.handle.key.transferIdentifier)
                 if let ticket = transferOwner.ticket {
-                    if case .retirementDecision(_, let shouldStartPump) = transitionTransferRequest(
+                    _ = transitionTransferRequest(
                         transferOwner.handle.key.transferIdentifier,
                         .admissionRefusal(ticket, refusal, at: refusalTime)
-                    ), shouldStartPump {
-                        shouldStartTransferRetirementPump = true
-                    }
+                    )
                 } else {
                     if transferOwner.reservationPending {
                         transferPreparationIdentities.insert(record.identity)
@@ -3179,21 +3163,9 @@ actor SMBSession {
                 record.admissionRefusal = refusal
             }
 
-            if record.creditCancellationToken != nil,
-               record.transferOwner?.ticket == nil {
+            if let cancellationToken = record.creditCancellationToken {
                 reservationWaiterIdentities.insert(record.identity)
-                if let lateGrant = record.creditCancellationToken?.cancel() {
-                    if let transferOwner = record.transferOwner,
-                       transferOwner.reservationPending {
-                        transferPreparationRefunds.append((
-                            record.identity,
-                            transferOwner.handle.key.transferIdentifier,
-                            lateGrant
-                        ))
-                    } else {
-                        lateGrantRefunds.append((record.identity, lateGrant))
-                    }
-                }
+                if let lateGrant = cancellationToken.cancel() { lateGrantRefunds.append((record.identity, lateGrant)) }
             }
         }
 
@@ -3240,7 +3212,6 @@ actor SMBSession {
                     charge: refund.charge
                 )
             )
-            shouldStartTransferRetirementPump = true
         }
 
         for refund in lateGrantRefunds {
@@ -3251,9 +3222,7 @@ actor SMBSession {
                 reclaimActivePostAuthRequestRecordIfEligible(refund.identity)
             }
         }
-        if shouldStartTransferRetirementPump {
-            startTransferRetirementEffectPumpIfNeeded()
-        }
+        startTransferRetirementEffectPumpIfNeeded()
         for transferIdentifier in affectedTransferIdentifiers {
             liveTransfer(transferIdentifier)?.signal()
         }
@@ -5867,8 +5836,7 @@ actor SMBSession {
                 charge: reservation.charge,
                 balance: reservation.balance,
                 requestIdentity: requestIdentity,
-                treeIdentity: treeIdentity,
-                cancellationToken: nil
+                treeIdentity: treeIdentity
             )
         }
 
@@ -5940,8 +5908,7 @@ actor SMBSession {
             charge: reservation.charge,
             balance: reservation.balance,
             requestIdentity: requestIdentity,
-            treeIdentity: treeIdentity,
-            cancellationToken: cancellationToken
+            treeIdentity: treeIdentity
         )
     }
 
@@ -6263,9 +6230,9 @@ extension SMBSession {
             wireRequests.transferRequest(preparing: slotIndex, in: window)?.startCreditWait()
             return .none
 
-        case .reservationSettled(let slotIndex, let charge, let cancellationToken):
+        case .reservationSettled(let slotIndex, let charge):
             guard let request = wireRequests.transferRequest(preparing: slotIndex, in: window) else { return .none }
-            request.endCreditWait(charge: charge, cancellationToken: cancellationToken)
+            request.endCreditWait(charge: charge)
 #if DEBUG
             reportTransferRequestOwnershipForTesting(request)
 #endif
@@ -6347,7 +6314,7 @@ extension SMBSession {
             guard let request = wireRequests.transferRequest(for: ticket),
                   request.isCovered(by: refusal.scope),
                   request.record.messageId == nil else {
-                return .retirementDecision(.committedNeedsWireDrain(ticket.requestIdentity), shouldStartPump: false)
+                return .retirementDecision(.committedNeedsWireDrain(ticket.requestIdentity))
             }
             request.refuse(refusal, at: ticket.offset, time: time, cleanupTimeout: cleanupTimeout)
             return retireUnsentTransferRequestInTransition(ticket, at: time)
@@ -6449,32 +6416,30 @@ extension SMBSession {
     ) -> SMBTransferRequestTransitionResult {
         guard let request = wireRequests.transferRequest(for: ticket) else {
             if let receipt = ticket.requestHandle.receiptSlot {
-                return .retirementDecision(.alreadyRetired(receipt), shouldStartPump: false)
+                return .retirementDecision(.alreadyRetired(receipt))
             }
-            return .retirementDecision(.committedNeedsWireDrain(ticket.requestIdentity), shouldStartPump: false)
+            return .retirementDecision(.committedNeedsWireDrain(ticket.requestIdentity))
         }
         if let receipt = request.owner.retirementReceipt {
             reportTransferRequestOwnershipForTesting(request, duplicateRetirementObserved: true)
-            return .retirementDecision(.alreadyRetired(receipt), shouldStartPump: false)
+            return .retirementDecision(.alreadyRetired(receipt))
         }
-        guard let (receipt, refunds) = request.retireUnsent(ticket, at: time) else {
-            return .retirementDecision(.committedNeedsWireDrain(ticket.requestIdentity), shouldStartPump: false)
+        guard let receipt = request.retireUnsent(ticket, at: time) else {
+            return .retirementDecision(.committedNeedsWireDrain(ticket.requestIdentity))
         }
         if let queuedIndex = queuedPostAuthRequests.firstIndex(where: { $0.record === request.record }) {
             _ = queuedPostAuthRequests.remove(at: queuedIndex)
         }
-        finishTransition(of: request)
-        for charge in refunds {
-            transferRetirementRefundWorklist.append(
-                SMBTransferRetirementRefundWork(
-                    requestIdentity: ticket.requestIdentity,
-                    transferIdentifier: ticket.transferIdentifier,
-                    ticket: ticket,
-                    charge: charge
-                )
+        reportTransferRequestOwnershipForTesting(request)
+        transferRetirementRefundWorklist.append(
+            SMBTransferRetirementRefundWork(
+                requestIdentity: ticket.requestIdentity,
+                transferIdentifier: ticket.transferIdentifier,
+                ticket: ticket,
+                charge: request.owner.reservedCharge
             )
-        }
-        return .retirementDecision(.retiredLocally(receipt), shouldStartPump: !refunds.isEmpty)
+        )
+        return .retirementDecision(.retiredLocally(receipt))
     }
 
     private func reportTransferRequestOwnershipForTesting(
@@ -6504,7 +6469,7 @@ extension SMBSession {
     private func retireUnsentTransferRequest(
         _ ticket: SMBTransferTicket
     ) -> SMBUnsentRetirementDecision {
-        guard case .retirementDecision(let decision, let shouldStartPump) = transitionTransferRequest(
+        guard case .retirementDecision(let decision) = transitionTransferRequest(
             ticket.transferIdentifier,
             .retireUnsent(ticket, at: sessionTime.now())
         ) else {
@@ -6514,9 +6479,7 @@ extension SMBSession {
             return .committedNeedsWireDrain(ticket.requestIdentity)
         }
         resumeSatisfiedTestingCountWaiters()
-        if shouldStartPump {
-            startTransferRetirementEffectPumpIfNeeded()
-        }
+        startTransferRetirementEffectPumpIfNeeded()
         return decision
     }
 
@@ -7047,8 +7010,7 @@ extension SMBSession {
         let creditReservation = SMBPreReservedCredit(
             charge: reserved.charge,
             treeIdentity: reserved.treeIdentity,
-            requestIdentity: reserved.requestIdentity,
-            cancellationToken: reserved.cancellationToken
+            requestIdentity: reserved.requestIdentity
         )
         let requestMessageID = nextMessageId(
             charge: SMB2Credit.charge(forPayloadLength: UInt64(requestLength))
@@ -7352,8 +7314,7 @@ extension SMBSession {
         let reservation = SMBPreReservedCredit(
             charge: reserved.charge,
             treeIdentity: reserved.treeIdentity,
-            requestIdentity: reserved.requestIdentity,
-            cancellationToken: reserved.cancellationToken
+            requestIdentity: reserved.requestIdentity
         )
         let deadlineReachedBeforeSend: Bool
         if let deadline = transfer.operationDeadline {
@@ -7813,7 +7774,7 @@ extension SMBSession {
             let failureTime = sessionTime.now()
             _ = transitionTransferRequest(
                 transfer.identifier,
-                .reservationSettled(slotIndex: slotIndex, charge: 0, cancellationToken: nil)
+                .reservationSettled(slotIndex: slotIndex, charge: 0)
             )
             _ = transitionTransferRequest(transfer.identifier, .revokePreparing(slotIndex: slotIndex, at: failureTime))
             if let refusal = wireRequests[requestIdentity]?.admissionRefusal {
@@ -7830,7 +7791,7 @@ extension SMBSession {
         }
         _ = transitionTransferRequest(
             transfer.identifier,
-            .reservationSettled(slotIndex: slotIndex, charge: credit.charge, cancellationToken: credit.cancellationToken)
+            .reservationSettled(slotIndex: slotIndex, charge: credit.charge)
         )
         return (credit, creditRevisionBefore)
     }

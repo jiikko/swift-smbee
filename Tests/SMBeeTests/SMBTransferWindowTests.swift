@@ -931,17 +931,17 @@ final class SMBTransferWindowTests: SMBeeTestCase {
     }
 
     func testUnsentSlotReleaseWaitsForRefundAcknowledgementAfterOtherOwnersSettle() {
-        func isReady(refundsPending: Int) -> Bool {
+        func isReady(refundPending: Bool) -> Bool {
             SMBTransferRetiringSlotRelease.isReady(
                 hasReceipt: true,
-                refundsPending: refundsPending,
+                refundPending: refundPending,
                 reservationPending: false,
                 hasExternalOwner: false
             )
         }
 
-        XCTAssertFalse(isReady(refundsPending: 1), "refund ack is the sole unsettled slot-release owner")
-        XCTAssertTrue(isReady(refundsPending: 0))
+        XCTAssertFalse(isReady(refundPending: true), "refund ack is the sole unsettled slot-release owner")
+        XCTAssertTrue(isReady(refundPending: false))
     }
 
     func testUnsentRetirementKeepsSlotUntilRefundAcknowledgementAndRecordReclaim() throws {

@@ -14,7 +14,7 @@ final class SMBTransferRequestTests: SMBeeTestCase {
         request.startCreditWait()
         assertHolders(of: request, ["credit wait", "slot", "result"])
         XCTAssertEqual(request.record.credit, .waiting)
-        request.endCreditWait(charge: 1, cancellationToken: nil)
+        request.endCreditWait(charge: 1)
         assertHolders(of: request, ["slot", "result"])
         XCTAssertEqual(request.record.credit, .reserved(maximumCharge: 2))
 
@@ -131,7 +131,7 @@ final class SMBTransferRequestTests: SMBeeTestCase {
         for (charge, credit) in [(UInt16(0), SMBRequestCreditState.notApplicable), (1, .refunded)] {
             let request = try transfer.prepare(supplierOwned: true)
             request.startCreditWait()
-            request.endCreditWait(charge: charge, cancellationToken: nil)
+            request.endCreditWait(charge: charge)
             request.revokePreparation(at: nil)
             assertHolders(of: request, [])
             assertRecord(of: request, caller: .noWireWork, send: .neverSubmitted, wire: .notApplicable, credit: credit)
@@ -169,7 +169,7 @@ final class SMBTransferRequestTests: SMBeeTestCase {
                 XCTAssertTrue(request.acknowledgePreparationRefund())
                 assertHolders(of: request, ["credit wait", "slot"])
             }
-            request.endCreditWait(charge: 0, cancellationToken: nil)
+            request.endCreditWait(charge: 0)
             XCTAssertFalse(receipt.isComplete || request.record.isReclaimable, "the slot is still taken")
             request.revokePreparation(at: start)
             if !refundComesFirst {
@@ -192,7 +192,7 @@ final class SMBTransferRequestTests: SMBeeTestCase {
         let credited = Transfer(.read)
         let withItsCredits = try credited.prepare()
         withItsCredits.startCreditWait()
-        withItsCredits.endCreditWait(charge: 1, cancellationToken: nil)
+        withItsCredits.endCreditWait(charge: 1)
         withItsCredits.refusePreparation(credited.refusal, at: start, cleanupTimeout: .seconds(5))
         assertHolders(of: withItsCredits, ["slot"])
 
@@ -238,8 +238,8 @@ final class SMBTransferRequestTests: SMBeeTestCase {
         assertHolders(of: request, ["slot", "result"])
 
         transfer.stop(at: start)
-        let (receipt, refunds) = try XCTUnwrap(request.retireUnsent(ticket, at: start))
-        XCTAssertEqual(refunds, [2])
+        let receipt = try XCTUnwrap(request.retireUnsent(ticket, at: start))
+        XCTAssertEqual(request.owner.reservedCharge, 2, "what the session gives back")
         XCTAssertEqual(ticket.requestHandle.receiptSlot, receipt)
         XCTAssertEqual(receipt.identity, request.record.identity)
         assertHolders(of: request, ["slot", "refund"])
@@ -257,24 +257,13 @@ final class SMBTransferRequestTests: SMBeeTestCase {
         XCTAssertTrue(receipt.isComplete && request.record.isReclaimable && request.record.isWireWorkComplete)
     }
 
-    func testARequestWithoutCreditsIsTakenBackAtOnce() throws {
-        let transfer = Transfer(.read)
-        let (request, ticket) = try transfer.queue(charge: 0)
-        transfer.stop(at: start)
-        let (receipt, refunds) = try XCTUnwrap(request.retireUnsent(ticket, at: start))
-        XCTAssertEqual(refunds, [])
-        assertHolders(of: request, [])
-        XCTAssertEqual(request.record.credit, .notApplicable)
-        XCTAssertTrue(receipt.isComplete && request.record.isReclaimable)
-    }
-
     func testTheSlotOfASelectedRequestStaysUntilTheSenderLoopReturnsIt() throws {
         for refundComesFirst in [true, false] {
             let transfer = Transfer(.read)
             let (request, ticket) = try transfer.queue()
             XCTAssertTrue(request.select(ticket))
             transfer.stop(at: start)
-            let (receipt, _) = try XCTUnwrap(request.retireUnsent(ticket, at: start))
+            let receipt = try XCTUnwrap(request.retireUnsent(ticket, at: start))
             assertHolders(of: request, ["sender loop", "slot", "refund"])
             if refundComesFirst {
                 request.acknowledgeRefund(ticket, at: start)
@@ -399,7 +388,7 @@ final class SMBTransferRequestTests: SMBeeTestCase {
         let transfer = Transfer(.read)
         let (request, ticket) = try transfer.queue()
         transfer.stop(at: start)
-        let (receipt, _) = try XCTUnwrap(request.retireUnsent(ticket, at: start))
+        let receipt = try XCTUnwrap(request.retireUnsent(ticket, at: start))
         transfer.closeSession()
         transfer.joinSession(at: start)
         assertHolders(of: request, ["slot"])
@@ -526,7 +515,7 @@ private final class Transfer {
     func queue(charge: UInt16 = 1) throws -> (SMBTransferRequest, SMBTransferTicket) {
         let request = try prepare()
         request.startCreditWait()
-        request.endCreditWait(charge: charge, cancellationToken: nil)
+        request.endCreditWait(charge: charge)
         return (request, try XCTUnwrap(request.issueTicket(messageID: 9, requestedLength: 4)))
     }
 

@@ -264,7 +264,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         XCTAssertTrue(noTicketClose.slotReleased)
         XCTAssertTrue(noTicketClose.slotVacant)
         XCTAssertNil(noTicketClose.retirementReceiptIdentifier)
-        XCTAssertEqual(noTicketClose.retirementRefundsPending, 0)
+        XCTAssertFalse(noTicketClose.creditRefundPending)
         let pending = await session.pendingCountForTesting()
         XCTAssertEqual(pending, 0)
         let activeRequestRecords = await session.activePostAuthRequestRecordCountForTesting()
@@ -424,7 +424,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
             !$0.retirementReceiptComplete
         })
         XCTAssertTrue(retiredA.selectedPrecommitOwned, "queue removal and refund dispatch do not return the selected packet")
-        XCTAssertGreaterThan(retiredA.retirementRefundsPending, 0)
+        XCTAssertTrue(retiredA.creditRefundPending)
         let duplicateA = try await smbIssue102AwaitWithTimeout("duplicate Tree/cancellation retirement reuses A's receipt") {
             try await ownershipSnapshots.waitForSnapshot(for: selectedA.identity) {
                 $0.duplicateRetirementObserved
@@ -459,11 +459,11 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         releaseRefundC.release()
         let refundAcknowledgedC = try await smbIssue102AwaitWithTimeout("C acknowledges while A and B remain gated") {
             try await ownershipSnapshots.waitForSnapshot(for: queuedC.identity) {
-                $0.retirementReceiptComplete && $0.retirementRefundsPending == 0
+                $0.retirementReceiptComplete && !$0.creditRefundPending
             }
         }
         XCTAssertTrue(refundAcknowledgedC.retirementReceiptComplete)
-        XCTAssertEqual(refundAcknowledgedC.retirementRefundsPending, 0)
+        XCTAssertFalse(refundAcknowledgedC.creditRefundPending)
         try await smbIssue102AwaitWithTimeout("C operation completes before either earlier refund is released") {
             try await operationCCompleted.waitForCount(1)
         }
@@ -473,10 +473,10 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         releaseRefundB.release()
         let refundAcknowledgedB = try await smbIssue102AwaitWithTimeout("B's refund ack settles independently of A") {
             try await ownershipSnapshots.waitForSnapshot(for: queuedB.identity) {
-                $0.retirementReceiptComplete && $0.retirementRefundsPending == 0
+                $0.retirementReceiptComplete && !$0.creditRefundPending
             }
         }
-        XCTAssertEqual(refundAcknowledgedB.retirementRefundsPending, 0)
+        XCTAssertFalse(refundAcknowledgedB.creditRefundPending)
         XCTAssertTrue(
             refundAcknowledgedB.retirementReceiptComplete,
             "B's receipt should close after refund ack: slotReleased=\(refundAcknowledgedB.slotReleased), "
@@ -487,7 +487,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
         )
         XCTAssertTrue(
             ownershipSnapshots.snapshots.contains {
-                $0.identity == queuedB.identity && $0.retirementReceiptComplete && $0.retirementRefundsPending == 0
+                $0.identity == queuedB.identity && $0.retirementReceiptComplete && !$0.creditRefundPending
             },
             "the ownership recorder retains B's independently completed receipt snapshot"
         )
@@ -503,7 +503,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
             "refund A acknowledges while its selected packet remains owned"
         ) {
             try await ownershipSnapshots.waitForSnapshot(for: selectedA.identity) {
-                $0.retirementRefundsPending == 0
+                !$0.creditRefundPending
             }
         }
         XCTAssertTrue(refundAcknowledgedWhilePacketOwned.selectedPrecommitOwned)
@@ -675,7 +675,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
             if bCharge == 1 { releaseClaimA.release() } else { releaseClaimB.release() }
             _ = try await smbIssue102AwaitWithTimeout("B preparation refund ack settles under the held A ack") {
                 try await ownershipSnapshots.waitForSnapshot(for: bPreparation.identity) {
-                    $0.retirementRefundsPending == 0
+                    !$0.creditRefundPending
                 }
             }
             let balanceAfterBRefund = await session.creditBalanceForTesting()
@@ -694,9 +694,9 @@ final class SMBWritePipelineTests: SMBeeTestCase {
                 }
             }
             XCTAssertTrue(bFailed, "Tree refusal should terminate the B preparation")
-            XCTAssertGreaterThan(
-                ownershipSnapshots.latest(for: aPreparation.identity)?.retirementRefundsPending ?? 0,
-                0,
+            XCTAssertEqual(
+                ownershipSnapshots.latest(for: aPreparation.identity)?.creditRefundPending,
+                true,
                 "A remains independently pending while B settles"
             )
 
@@ -705,10 +705,10 @@ final class SMBWritePipelineTests: SMBeeTestCase {
             releaseRefundA.release()
             let refundAcknowledgedA = try await smbIssue102AwaitWithTimeout("A's preparation refund ack settles") {
                 try await ownershipSnapshots.waitForSnapshot(for: aPreparation.identity) {
-                    $0.retirementRefundsPending == 0
+                    !$0.creditRefundPending
                 }
             }
-            XCTAssertEqual(refundAcknowledgedA.retirementRefundsPending, 0)
+            XCTAssertFalse(refundAcknowledgedA.creditRefundPending)
             try await smbIssue102AwaitWithTimeout(
                 "Tree preparation TREE_DISCONNECT dispatches after refunds",
                 timeout: .seconds(1)

@@ -38,7 +38,7 @@ enum SMBTransferRequestTransition {
         supplierOwned: Bool
     )
     case reservationPending(slotIndex: Int)
-    case reservationSettled(slotIndex: Int, charge: UInt16, cancellationToken: SMBTreeCreditCancellationToken?)
+    case reservationSettled(slotIndex: Int, charge: UInt16)
     case selectedPrecommit(SMBTransferTicket)
     case precommitRejected(SMBTransferTicket, caller: SMBRequestCallerState)
     case selectedPrecommitReturned(SMBTransferTicket, at: ContinuousClock.Instant)
@@ -80,7 +80,7 @@ enum SMBTransferRequestTransitionResult {
     case retirement(SMBTransferRetirement?)
     case bool(Bool)
     case epoch(Bool)
-    case retirementDecision(SMBUnsentRetirementDecision, shouldStartPump: Bool)
+    case retirementDecision(SMBUnsentRetirementDecision)
     case none
 }
 

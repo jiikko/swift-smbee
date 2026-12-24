@@ -30,12 +30,12 @@ enum SMBTransferRecordReclamation {
 enum SMBTransferRetiringSlotRelease {
     static func isReady(
         hasReceipt: Bool,
-        refundsPending: Int,
+        refundPending: Bool,
         reservationPending: Bool,
         hasExternalOwner: Bool
     ) -> Bool {
         hasReceipt
-            && refundsPending == 0
+            && !refundPending
             && !reservationPending
             && !hasExternalOwner
     }
@@ -72,7 +72,6 @@ final class SMBTransferRequestOwner {
     fileprivate(set) var slotReleased = false
     fileprivate(set) var deliveryState: SMBTransferDeliveryState = .pending
     fileprivate(set) var reservedCharge: UInt16 = 0
-    fileprivate(set) var retirementRefundsPending = 0
 
     init(handle: SMBTransferRequestHandle, window: SMBTransferWindow, supplierOwned: Bool) {
         self.handle = handle
@@ -103,15 +102,6 @@ final class SMBTransferRequestOwner {
             deliveryUnresolved: deliveryUnresolved,
             retirementReceiptComplete: retirementReceipt?.isComplete ?? true,
             outstandingCreditGrantAcknowledgements: outstandingCreditGrantAcknowledgements
-        )
-    }
-
-    fileprivate var canReleaseRetiringSlot: Bool {
-        SMBTransferRetiringSlotRelease.isReady(
-            hasReceipt: retirementReceipt != nil,
-            refundsPending: retirementRefundsPending,
-            reservationPending: reservationPending,
-            hasExternalOwner: hasExternalOwner
         )
     }
 }
@@ -171,10 +161,9 @@ extension SMBTransferRequest {
     }
 
     /// `charge` is 0 when the request got no credits.
-    func endCreditWait(charge: UInt16, cancellationToken: SMBTreeCreditCancellationToken?) {
+    func endCreditWait(charge: UInt16) {
         owner.reservationPending = false
         owner.reservedCharge = charge
-        record.creditCancellationToken = cancellationToken
         record.credit = charge > 0 ? .reserved(maximumCharge: record.maximumCreditCharge) : .notApplicable
     }
 
@@ -373,51 +362,34 @@ extension SMBTransferRequest {
         owner.deliveryState = .notApplicable
         if owner.reservationPending, owner.retirementReceipt == nil {
             issueReceipt()
-            owner.retirementRefundsPending = 1
             record.creditRefundPending = true
         }
         if !owner.reservationPending, !owner.supplierOwned, owner.reservedCharge == 0 { revokePreparation(at: time) }
     }
 
-    /// The caller gives the credits of `refunds` back, and `acknowledgeRefund` counts them. `nil` when the request is on the wire
-    /// or has its result.
-    func retireUnsent(
-        _ ticket: SMBTransferTicket,
-        at time: ContinuousClock.Instant
-    ) -> (receipt: SMBRetirementReceipt, refunds: [UInt16])? {
+    /// The caller gives `owner.reservedCharge` back and then calls `acknowledgeRefund`. `nil` when the request is on the wire or
+    /// has its result.
+    func retireUnsent(_ ticket: SMBTransferTicket, at time: ContinuousClock.Instant) -> SMBRetirementReceipt? {
         guard window.retireUnsent(ticket, at: time) else { return nil }
-        let receipt = issueReceipt()
         record.endWithoutWireWork()
         owner.deliveryState = .notApplicable
         owner.supplierOwned = false
-        let lateGrant = record.creditCancellationToken?.cancel() ?? 0
-        let refunds = [owner.reservedCharge, lateGrant].filter { $0 > 0 }
-        owner.retirementRefundsPending = refunds.count
-        if refunds.isEmpty {
-            record.credit = .notApplicable
-        } else {
-            record.creditRefundPending = true
-        }
-        finishRetirementIfReady(ticket, at: time)
-        return (receipt, refunds)
+        record.creditRefundPending = true
+        return issueReceipt()
     }
 
     func acknowledgeRefund(_ ticket: SMBTransferTicket, at time: ContinuousClock.Instant) {
-        if owner.retirementRefundsPending > 0 {
-            owner.retirementRefundsPending -= 1
-            if owner.retirementRefundsPending == 0 {
-                record.credit = .refunded
-                record.creditRefundPending = false
-            }
+        if record.creditRefundPending {
+            record.creditRefundPending = false
+            record.credit = .refunded
         }
         finishRetirementIfReady(ticket, at: time)
     }
 
     /// For a request that was refused before it had a ticket. `false` when the refund has been acknowledged already.
     func acknowledgePreparationRefund() -> Bool {
-        guard owner.retirementRefundsPending > 0 else { return false }
-        owner.retirementRefundsPending -= 1
-        if owner.retirementRefundsPending == 0 { record.creditRefundPending = false }
+        guard record.creditRefundPending else { return false }
+        record.creditRefundPending = false
         closeReceiptIfReady()
         return true
     }
@@ -430,12 +402,21 @@ extension SMBTransferRequest {
     }
 
     private func finishRetirementIfReady(_ ticket: SMBTransferTicket, at time: ContinuousClock.Instant) {
-        if owner.canReleaseRetiringSlot, window.finishUnsentRetirement(ticket, at: time) { owner.slotReleased = true }
+        if canReleaseRetiringSlot, window.finishUnsentRetirement(ticket, at: time) { owner.slotReleased = true }
         closeReceiptIfReady()
     }
 
     private func closeReceiptIfReady() {
-        if owner.canReleaseRetiringSlot, owner.slotReleased { owner.retirementReceipt?.markComplete() }
+        if canReleaseRetiringSlot, owner.slotReleased { owner.retirementReceipt?.markComplete() }
+    }
+
+    private var canReleaseRetiringSlot: Bool {
+        SMBTransferRetiringSlotRelease.isReady(
+            hasReceipt: owner.retirementReceipt != nil,
+            refundPending: record.creditRefundPending,
+            reservationPending: owner.reservationPending,
+            hasExternalOwner: owner.hasExternalOwner
+        )
     }
 }
 
@@ -447,7 +428,6 @@ extension SMBTransferRequest {
     func settleAfterTerminalJoin() {
         owner.reservationPending = false
         owner.selectedPrecommitOwned = false
-        owner.retirementRefundsPending = 0
         if let ticket = owner.ticket {
             if !owner.hasExternalOwner, owner.deliveryState == .pending { owner.deliveryState = .discarded }
             window.setExternalOwner(owner.hasExternalOwner, for: ticket)
@@ -488,7 +468,7 @@ struct SMBTransferRequestOwnershipSnapshot: Equatable, Sendable {
     let outstandingCreditGrantAcknowledgements: Int
     let retirementReceiptIdentifier: UUID?
     let retirementReceiptComplete: Bool
-    let retirementRefundsPending: Int
+    let creditRefundPending: Bool
     let epochOutstandingOwnerCount: Int
 
     init(_ request: SMBTransferRequest, duplicateRetirementObserved: Bool) {
@@ -518,7 +498,7 @@ struct SMBTransferRequestOwnershipSnapshot: Equatable, Sendable {
         outstandingCreditGrantAcknowledgements = record.outstandingCreditGrantAcknowledgements
         retirementReceiptIdentifier = owner.retirementReceipt?.id
         retirementReceiptComplete = owner.retirementReceipt?.isComplete ?? false
-        retirementRefundsPending = owner.retirementRefundsPending
+        creditRefundPending = record.creditRefundPending
         epochOutstandingOwnerCount = owner.window.epochOutstandingOwnerCount
     }
 }

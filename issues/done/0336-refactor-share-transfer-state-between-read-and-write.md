@@ -131,7 +131,7 @@ CI の 20 組 ([run](https://github.com/jiikko/swift-smbee/actions/runs/51279643
 | 書き込みの system CPU | 124.0 ms | 122.2 ms | −1.06% (−5.36〜+3.42、p=1) | ±3.97% |
 
 - 差はどれも、コードが同じ run の幅の中。書き込みの速さは、95% 信頼区間の下端 (−3.22%) だけが幅の外にある
-- メモリの最大は載せていない。今の測り方では `swift test` 自身の最大値が出る ([0331](../0331-ci-peak-memory-gate-reads-the-maximum-of-swift-test.md))
+- メモリの最大は載せていない。当時の測り方では `swift test` 自身の最大値が出た ([0331](0331-ci-peak-memory-gate-reads-the-maximum-of-swift-test.md) で、表から外した)
 
 ### レビュー
 

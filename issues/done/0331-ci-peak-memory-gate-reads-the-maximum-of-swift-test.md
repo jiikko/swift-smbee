@@ -2,16 +2,18 @@
 
 起票日: 2026-12-23
 
-出典: [0329](done/0329-retro-extract-domains-from-large-types-2026-12-23.md) の残課題を閉じる途中で見つけた。
+出典: [0329](0329-retro-extract-domains-from-large-types-2026-12-23.md) の残課題を閉じる途中で見つけた。
 
 ## 概要
 
 CI の Performance は、READ と WRITE の転送のメモリの最大 (`max_rss_kb`) が前の master より 20% を超えて増えると落とす。
 ところがこの値は、`swift test` が計測の process を起こした時点までの、`swift test` の最大値 (約 130 MiB) から始まる。
 計測の process が使うのは多くて 90 MiB ほどで、130 MiB を超えるまで値は動かない。
-[004](done/004-ci-throughput-cpu-memory-regression-metrics.md) は、streaming の経路が内部で全体を持ってしまう退行も見つけるつもりで、メモリを測り始めた。今の gate は、この退行を通す。
+[004](004-ci-throughput-cpu-memory-regression-metrics.md) は、streaming の経路が内部で全体を持ってしまう退行も見つけるつもりで、メモリを測り始めた。今の gate は、この退行を通す。
 
 読む値を計測の process 自身の最大値に替えるだけでは足りない。20% の幅では、同じ退行を通すことがある。
+
+2026-12-25 に、前の master と比べるのをやめて直した。今の形は「対応方針」にある。上の説明と次の節は、直す前の状態。
 
 ## 起きていること (実測 2026-12-23)
 
@@ -126,7 +128,7 @@ READ の要求は 25,600 個、WRITE は 8,960 個あるので、要求 1 つに
 
 ### 前の決定との関係
 
-- [052](done/052-perf-calibrate-resource-metrics-and-plan-optimization.md) の Phase 3 は、メモリの増え方を payload の倍率で判定するとした。上限を payload の半分に置いたので、これに沿う
+- [052](052-perf-calibrate-resource-metrics-and-plan-optimization.md) の Phase 3 は、メモリの増え方を payload の倍率で判定するとした。上限を payload の半分に置いたので、これに沿う
 - 今までの 20% は commit「ci(performance): fail material master regressions」(2026-07-23) で入った。理由を書いた issue は見つからない
 
 ## 確かめたこと (2026-12-24〜25)
@@ -190,6 +192,7 @@ CI と同じ 13 本のテストを Release の 1 つの process で回した (Li
 - 「無し」の 13 回のうち 1 回は、READ の速さの下限 (400 MiB/s) で落ちた。同じ Mac で別の測定を重ねていた。残りの検査は 13 回とも通った
 - 50 ms の形の 1 回目は、READ の後に session が 1 つしか残っておらず、WRITE の後の量で落ちた
 - 漏れが無いコードを CPU 4 つで 14 回、CPU 1 つで 28 回測ると、READ の後が 322〜421 KiB、WRITE の後が 37〜108 KiB だった。CPU 1 つのうち 14 回は、busy loop を 4 本回しながら測った。その 14 回は READ の速さの下限で落ちたが、メモリの検査は通った
+- push の後の [run 572](https://github.com/jiikko/swift-smbee/actions/runs/51649204402) (GitHub の Linux の runner、arm64) では、20 回とも READ の後が 260〜359 KiB、WRITE の後が 30〜41 KiB だった
 - 残りが上限を超えて見えると、最後の session の後片付けを 10 秒まで待つ。漏れが無い 55 回は、どれも待たずに上限を下回った
 
 ### テスト
@@ -329,8 +332,8 @@ CI と同じ 13 本のテストを Release の 1 つの process で回した (Li
 - [x] コードを変えていないときは、20 回で 1 回も上限を超えない (同じ)
 - [x] session が持ち続ける漏れと、計測の process に残り続ける漏れも落ちる (2 周目の反証で足した条件)。前者は、署名つきの経路と、配列を渡す `upload` でも落ちる (3 周目で足した条件)
 - [x] `max_rss_kb` を転送のメモリとして読む所が、表・説明・文書に残っていない
-- [ ] push の後の Test の job で、Linux と macOS のどちらでもこのテストが通る
-- [ ] push の後の Performance の job の log で、計測の process に残った量が、どの組でも上限より十分に小さい
+- [x] push の後の Test の job で、Linux と macOS のどちらでもこのテストが通る ([run](https://github.com/jiikko/swift-smbee/actions/runs/51649204368)。macOS は 26 と 15)
+- [x] push の後の Performance の job の log で、計測の process に残った量が、どの組でも上限より十分に小さい (上限 4 MiB に対して 359 KiB まで)
 
 ## 確かめていないこと
 
@@ -339,8 +342,8 @@ CI と同じ 13 本のテストを Release の 1 つの process で回した (Li
 
 ## 関連
 
-- [004](done/004-ci-throughput-cpu-memory-regression-metrics.md): メモリを測り始めた issue
-- [052](done/052-perf-calibrate-resource-metrics-and-plan-optimization.md): `max_rss_kb` を「XCTest process 全体の peak」と書き、payload の倍率で見ると決めた issue。親の値から始まることには触れていない
-- [205](done/205-perf-decode-path-allocates-and-copies-per-field.md): 192 MiB を全部メモリに読む形で、最大値の増え方を測った issue
-- [056](done/056-ci-perf-history-comparison.md): 前の master と比べ始めた issue
-- [0332](done/0332-refactor-extract-handshake-directory-transfer-and-upload.md): メモリの行の差を記録した issue
+- [004](004-ci-throughput-cpu-memory-regression-metrics.md): メモリを測り始めた issue
+- [052](052-perf-calibrate-resource-metrics-and-plan-optimization.md): `max_rss_kb` を「XCTest process 全体の peak」と書き、payload の倍率で見ると決めた issue。親の値から始まることには触れていない
+- [205](205-perf-decode-path-allocates-and-copies-per-field.md): 192 MiB を全部メモリに読む形で、最大値の増え方を測った issue
+- [056](056-ci-perf-history-comparison.md): 前の master と比べ始めた issue
+- [0332](0332-refactor-extract-handshake-directory-transfer-and-upload.md): メモリの行の差を記録した issue

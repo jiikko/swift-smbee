@@ -1762,10 +1762,17 @@ EOF
   expect_reference 9 0 commit-8 2 \
     '::warning::The list of Performance runs is in doubt: this run is not in the list. This run is compared with commit-8, the commit of the restored build.'
   # A list that shows no success cannot say that the build is too old.
-  write_page 1 1
-  write_page 2 1
   "${SCRIPT_DIR}/performance-build-marker" write "${repo}" commit-6
-  expect_reference 9 0 commit-6 2
+  while IFS='|' read -r incomplete doubt; do
+    # shellcheck disable=SC2086 # no run at all, or one
+    write_page 1 1 ${incomplete}
+    cp "${scenario_dir}/list-1-1.json" "${scenario_dir}/list-2-1.json"
+    expect_reference 9 0 commit-6 2 \
+      "::warning::The list of Performance runs is in doubt: ${doubt} This run is compared with commit-6, the commit of the restored build."
+  done <<'EOF'
+|this run is not in the list.
+9:push:master:in_progress|run 8 is not in the list. It shows no success.
+EOF
   # The build has no say while the list is complete.
   "${SCRIPT_DIR}/performance-build-marker" write "${repo}" commit-8
   write_page 1 1 9:push:master:in_progress 8:push:master:failure 7..1:push:master:success

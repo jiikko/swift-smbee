@@ -175,6 +175,14 @@ private struct SMBQueuedRequest {
     let sendKind: SMBRequestSendKind
 }
 
+/// Why `SMBSession.admitToQueue` did not take a request.
+private enum SMBQueueRefusal {
+    case sessionEnded
+    case treeUnavailable(Error)
+    /// Its caller was cancelled, or the deadline of its cleanup passed.
+    case abandoned
+}
+
 private struct SMBQueuedControlSend {
     let requestIdentity: SMBRequestIdentity
     let generation: UInt64
@@ -1000,7 +1008,12 @@ actor SMBSession {
         if let existing = treeCleanupIntents[identity] { return existing }
         if treeCleanupIntentPreparationWaiters[identity] != nil {
             return await withCheckedContinuation { continuation in
-                treeCleanupIntentPreparationWaiters[identity, default: []].append(continuation)
+                // The preparation may have ended on the way here (see `admitToQueue`). It wakes only those it finds waiting.
+                if treeCleanupIntentPreparationWaiters[identity] == nil {
+                    continuation.resume(returning: treeCleanupIntents[identity])
+                } else {
+                    treeCleanupIntentPreparationWaiters[identity]?.append(continuation)
+                }
             }
         }
         guard !retirementLedger.hasBegunCleanup(of: identity) else { return nil }
@@ -2647,10 +2660,8 @@ actor SMBSession {
         sendKind: SMBRequestSendKind
     ) async throws -> SMBReceivedFrame? {
         let identity = record.identity
-        let label = record.label
         let cleanupKey = record.cleanupKey
         let treeIdentity = record.treeIdentity
-        let cleanupTreeIdentity = record.cleanupTreeIdentity
         let transferTicket = record.transferOwner?.ticket
         if let cleanupKey {
             try await beginCleanupAttempt(cleanupKey, owner: identity, command: header.command)
@@ -2673,67 +2684,45 @@ actor SMBSession {
             if transferTicket == nil { record.credit = .reserved(maximumCharge: maximumCreditCharge) }
             var preparedPacket = packet
             if sendKind.completesHeader { applyCreditRequest(to: &preparedPacket) }
-            guard isGenerationActive(generation) else {
-                await refundCredit(charge: reservedCharge)
-                let failure = wireFailure ?? SMBTransportError.connectionClosed
-                if transferTicket == nil {
-                    record.endUnsent(caller: SMBRequestCallerState(failure: failure))
-                    record.credit = .refunded
-                }
-                throw failure
-            }
-            do {
-                try validateTreeAdmission(
-                    treeId: header.treeId,
-                    command: header.command,
-                    operation: admissionOperationName(for: record),
-                    owner: identity,
-                    cleanupTreeIdentity: cleanupTreeIdentity
-                )
-            } catch {
-                await refundCredit(charge: reservedCharge)
-                if transferTicket == nil { record.credit = .refunded }
-                throw error
-            }
-            // A transfer is left to its driver, which takes a stopped transfer's requests back out of the queue: an error from
-            // here would end the connection.
-            let timedOut = wireRequests[identity]?.caller == .timedOut
-            if transferTicket == nil, timedOut || Task.isCancelled {
-                await refundCredit(charge: reservedCharge)
-                let cleanupRetiredForDeadline = retireCleanupFileIdForDeadlineIfNeeded(cleanupKey, owner: identity)
-                record.endUnsent(caller: cleanupRetiredForDeadline ? .timedOut : .cancelled)
-                record.credit = .refunded
-                reclaimRequestRecordIfEligible(identity)
-                await completeReadyOperationBarriers()
-                if let cleanupKey, !cleanupRetiredForDeadline {
-                    transitionCleanupLedger(cleanupKey, owner: identity, .abandonUnsent)
-                }
-                throw CancellationError()
-            }
-            // Nothing may suspend between the checks above and the continuation of the caller. A close in between would leave the
-            // request in a queue that nobody reads, or fail it before it has a caller to answer.
-            if transferTicket == nil {
-                record.credit = .prepared(maximumCharge: maximumCreditCharge, actualCharge: reservedCharge)
-                record.queuedRequestOwned = true
-            }
-            queuedRequests.append(SMBQueuedRequest(
-                record: record,
-                packet: preparedPacket,
-                reservedCharge: reservedCharge,
-                sendKind: sendKind
-            ))
-            resumeSatisfiedTestingCountWaiters()
-            diagnostics.wire(
-                "queued",
-                "request=\(identity.requestSequence) command=\(header.command) label=\(label) ts_ns=\(SMBPerfLog.timestampNanoseconds())"
-            )
             if transferTicket != nil {
-                startSenderLoopIfNeeded(generation: generation)
+                if let refusal = admitToQueue(
+                    record,
+                    packet: preparedPacket,
+                    header: header,
+                    generation: generation,
+                    maximumCharge: maximumCreditCharge,
+                    reservedCharge: reservedCharge,
+                    sendKind: sendKind,
+                    caller: nil
+                ) {
+                    throw await settleRefusal(refusal, of: record, reservedCharge: reservedCharge)
+                }
                 return nil
             }
-            return try await withCheckedThrowingContinuation { continuation in
-                wireRequests[identity]?.continuation = continuation
-                startSenderLoopIfNeeded(generation: generation)
+            var refusal: SMBQueueRefusal?
+            do {
+                return try await withCheckedThrowingContinuation { continuation in
+                    if let record = wireRequests[identity] {
+                        refusal = admitToQueue(
+                            record,
+                            packet: preparedPacket,
+                            header: header,
+                            generation: generation,
+                            maximumCharge: maximumCreditCharge,
+                            reservedCharge: reservedCharge,
+                            sendKind: sendKind,
+                            caller: continuation
+                        )
+                    } else {
+                        refusal = .sessionEnded
+                    }
+                    // Otherwise the wait for the response keeps this copy of the packet.
+                    preparedPacket = []
+                    if refusal != nil { continuation.resume(throwing: CancellationError()) }
+                }
+            } catch {
+                guard let refusal else { throw error }
+                throw await settleRefusal(refusal, of: record, reservedCharge: reservedCharge)
             }
         } catch {
             if cleanupKey != nil, let hook = cleanupFileCloseCatchHookForTesting {
@@ -2792,6 +2781,88 @@ actor SMBSession {
             cleanupCloseCreditWaitCatchHookForTesting?()
             await completeReadyOperationBarriers()
             throw propagatedError
+        }
+    }
+
+    /// Puts the request into the queue together with the caller that waits for its response, nil for a transfer's request, or says
+    /// why not.
+    ///
+    /// This is one synchronous step because any `await` may let other work of the session run, even the call of
+    /// `withCheckedThrowingContinuation` itself. If the connection ended between the checks and the queue, or before the request had
+    /// its caller, nobody would answer the caller (issue 0341).
+    private func admitToQueue(
+        _ record: SMBWireRequest,
+        packet: [UInt8],
+        header: SMB2Header,
+        generation: UInt64,
+        maximumCharge: UInt16,
+        reservedCharge: UInt16,
+        sendKind: SMBRequestSendKind,
+        caller: CheckedContinuation<SMBReceivedFrame, Error>?
+    ) -> SMBQueueRefusal? {
+        guard isGenerationActive(generation) else { return .sessionEnded }
+        do {
+            try validateTreeAdmission(
+                treeId: header.treeId,
+                command: header.command,
+                operation: admissionOperationName(for: record),
+                owner: record.identity,
+                cleanupTreeIdentity: record.cleanupTreeIdentity
+            )
+        } catch {
+            return .treeUnavailable(error)
+        }
+        // A transfer that was stopped is left to its driver, which takes its requests back out of the queue: a refusal would end the
+        // connection.
+        if let caller {
+            guard record.caller == .pending, !Task.isCancelled else { return .abandoned }
+            record.credit = .prepared(maximumCharge: maximumCharge, actualCharge: reservedCharge)
+            record.queuedRequestOwned = true
+            record.continuation = caller
+        }
+        queuedRequests.append(SMBQueuedRequest(
+            record: record,
+            packet: packet,
+            reservedCharge: reservedCharge,
+            sendKind: sendKind
+        ))
+        resumeSatisfiedTestingCountWaiters()
+        diagnostics.wire(
+            "queued",
+            "request=\(record.identity.requestSequence) command=\(header.command) label=\(record.label) " +
+                "ts_ns=\(SMBPerfLog.timestampNanoseconds())"
+        )
+        startSenderLoopIfNeeded(generation: generation)
+        return nil
+    }
+
+    /// Gives back the credit of a request that `admitToQueue` refused, and returns the error for its caller. The record of a
+    /// transfer's request is left to the driver.
+    private func settleRefusal(_ refusal: SMBQueueRefusal, of record: SMBWireRequest, reservedCharge: UInt16) async -> Error {
+        await refundCredit(charge: reservedCharge)
+        let isTransfer = record.transferOwner != nil
+        switch refusal {
+        case .sessionEnded:
+            let failure = wireFailure ?? SMBTransportError.connectionClosed
+            if !isTransfer {
+                record.endUnsent(caller: SMBRequestCallerState(failure: failure))
+                record.credit = .refunded
+            }
+            return failure
+        case .treeUnavailable(let error):
+            if !isTransfer { record.credit = .refunded }
+            return error
+        case .abandoned:
+            let cleanupKey = record.cleanupKey
+            let cleanupRetiredForDeadline = retireCleanupFileIdForDeadlineIfNeeded(cleanupKey, owner: record.identity)
+            record.endUnsent(caller: cleanupRetiredForDeadline ? .timedOut : .cancelled)
+            record.credit = .refunded
+            reclaimRequestRecordIfEligible(record.identity)
+            await completeReadyOperationBarriers()
+            if let cleanupKey, !cleanupRetiredForDeadline {
+                transitionCleanupLedger(cleanupKey, owner: record.identity, .abandonUnsent)
+            }
+            return CancellationError()
         }
     }
 

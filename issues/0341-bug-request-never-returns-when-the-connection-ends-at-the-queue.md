@@ -109,5 +109,5 @@ opus の反証を 2 周通した (読み取りだけ)。直しは、2 周とも�
 
 - [x] 直す前に落ち、直した後に通るテストがある
 - [x] 転送の要求の扱いは変わらない
-- [ ] 同じ形を SwiftLint の規則で止める。次の push で足す
+- [x] 同じ形を SwiftLint の規則 `continuation_closure_without_resume` で止める。直す前のコードに当てると、直した 2 か所を指した。見ない形は、規則のコメントに書いた
 - [ ] `verify-agent-push` の Test / E2E / Performance が成功する

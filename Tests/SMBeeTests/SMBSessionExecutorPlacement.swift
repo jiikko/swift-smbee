@@ -14,7 +14,7 @@ func assertSessionExecutorPlacements(
     for observation in observations {
         switch observation.point {
         // A Task started with the session executor as its preference, or code awaited from one.
-        case .senderTask, .sendOwnerTask, .senderLoop, .readerTask, .readerLoop,
+        case .senderTask, .senderLoop, .readerTask, .readerLoop,
              .cancellationTask, .readCancellationTask, .readCancellationApplied, .writeCancellationTask,
              .requestTimeoutWake, .cleanupTimeoutWake, .cleanupDrainTimeoutWake, .wireDrainTimerWake,
              .readTransferDrainTimerWake, .writeTransferDrainTimerWake,

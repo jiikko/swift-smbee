@@ -11,9 +11,9 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
         XCTAssertTrue(table[request.identity] === request)
         XCTAssertTrue(table.awaitingResponse.isEmpty)
 
-        table.awaitResponse(to: request, messageId: 40)
+        request.commit(messageId: 40, charge: 1)
+        table.awaitResponse(to: request)
         XCTAssertTrue(table[awaitingResponse: 40] === request)
-        XCTAssertEqual(request.messageId, 40)
 
         XCTAssertTrue(table.stopAwaitingResponse(messageId: 40) === request)
         XCTAssertNil(table[awaitingResponse: 40])
@@ -22,21 +22,14 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
         XCTAssertEqual(request.messageId, 40)
     }
 
-    func testARequestSentBeforeAuthenticationIsFoundByItsMessageIdOnly() {
-        var table = SMBWireRequestTable()
-        let request = makeRequest(1)
-        table.awaitResponse(to: request, messageId: 2)
-        XCTAssertTrue(table[awaitingResponse: 2] === request)
-        XCTAssertNil(table[request.identity])
-        XCTAssertTrue(table.all.isEmpty)
-    }
-
     func testTheEndOfTheSessionTakesEveryRequestOutOfTheMessageIdsOnly() {
         var table = SMBWireRequestTable()
         let requests = (1...3).map { makeRequest($0) }
         for (index, request) in requests.enumerated() {
             table.insert(request)
-            if index < 2 { table.awaitResponse(to: request, messageId: UInt64(10 + index)) }
+            guard index < 2 else { continue }
+            request.commit(messageId: UInt64(10 + index), charge: 1)
+            table.awaitResponse(to: request)
         }
         let awaited = table.stopAwaitingResponses()
         XCTAssertEqual(awaited.keys.sorted(), [10, 11])
@@ -52,7 +45,8 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
         let frame = SMBReceivedFrame(bytes: [1], transformSessionId: 0, generation: 1)
         for (messageId, request) in [(UInt64(40), answered), (41, failed)] {
             table.insert(request)
-            table.awaitResponse(to: request, messageId: messageId)
+            request.commit(messageId: messageId, charge: 1)
+            table.awaitResponse(to: request)
             request.heldFinal = SMBHeldFinalResponse(frame: frame, status: SMB2Status.success)
         }
         XCTAssertTrue(table.stopAwaitingResponse(messageId: 40) === answered)
@@ -93,7 +87,7 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
         let request = makeRequest(1)
         request.credit = .prepared(maximumCharge: 4, actualCharge: 3)
         request.queuedRequestOwned = true
-        XCTAssertFalse(request.sendHasStarted)
+        XCTAssertEqual(request.send, .notStarted)
 
         request.commit(messageId: 40, charge: 3)
         XCTAssertEqual(request.messageId, 40)
@@ -102,7 +96,7 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
         XCTAssertEqual(request.wire, .waiting)
         XCTAssertFalse(request.queuedRequestOwned)
         XCTAssertTrue(request.originalSendOwned)
-        XCTAssertTrue(request.sendHasStarted && !request.isFullySent && request.ownsSendWork)
+        XCTAssertTrue(!request.isFullySent && request.ownsSendWork)
 
         request.finishSend()
         XCTAssertTrue(request.isFullySent && !request.ownsSendWork)
@@ -290,11 +284,10 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
         request.acceptFinal(at: .now, hasGrant: false)
         XCTAssertTrue(request.canFinishFinalResponse)
 
-        let sentBeforeAuthentication = makeRequest(2)
-        sentBeforeAuthentication.send = .committed(messageId: 41, charge: 1)
-        sentBeforeAuthentication.acceptFinal(at: .now, hasGrant: false)
-        XCTAssertFalse(sentBeforeAuthentication.ownsSendWork)
-        XCTAssertFalse(sentBeforeAuthentication.canFinishFinalResponse)
+        let sending = makeRequest(2)
+        sending.commit(messageId: 41, charge: 1)
+        sending.acceptFinal(at: .now, hasGrant: false)
+        XCTAssertFalse(sending.canFinishFinalResponse)
     }
 
     func testOnlyTheseEndsOfARequestLetItsSessionForgetIt() {
@@ -340,7 +333,8 @@ final class SMBWireRequestTableTests: SMBeeTestCase {
         let request = makeRequest(1)
         table.insert(request)
         XCTAssertFalse(table.isAwaitingResponse(request))
-        table.awaitResponse(to: request, messageId: 40)
+        request.commit(messageId: 40, charge: 1)
+        table.awaitResponse(to: request)
         XCTAssertTrue(table.isAwaitingResponse(request))
         XCTAssertTrue(table.stopAwaitingResponse(messageId: 40) === request)
         XCTAssertFalse(table.isAwaitingResponse(request))

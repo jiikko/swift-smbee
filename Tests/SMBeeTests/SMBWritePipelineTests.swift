@@ -518,7 +518,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
 
         releaseSender.release()
         try await smbIssue102AwaitWithTimeout("retired WRITE send owners exit") {
-            await session.waitForActiveSendTasksForTesting()
+            await session.waitForSenderLoopForTesting()
         }
         let packetReturnedA = try await smbIssue102AwaitWithTimeout("selected packet owner returns to the transition") {
             try await ownershipSnapshots.waitForSnapshot(for: selectedA.identity) {
@@ -2153,7 +2153,7 @@ final class SMBWritePipelineTests: SMBeeTestCase {
 
     private func waitForActiveSendTasks(_ session: SMBSession, label: String) async throws {
         _ = try await smbIssue102AwaitWithTimeout(label) {
-            await session.waitForActiveSendTasksForTesting()
+            await session.waitForSenderLoopForTesting()
             return true
         }
     }

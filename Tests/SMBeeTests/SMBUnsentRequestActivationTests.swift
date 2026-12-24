@@ -1379,7 +1379,7 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         try await withHangGuard("following request completes after grant acknowledgement") { try await following.value }
 
         try await withHangGuard("sender task releases the following request record") {
-            await session.waitForActiveSendTasksForTesting()
+            await session.waitForSenderLoopForTesting()
         }
         // Like the original above, the following record is reaped by its own final's credit grant
         // acknowledgement, which can land after the caller returns (2 of 200 1-CPU runs, issue 013).
@@ -2116,6 +2116,27 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         XCTAssertEqual(endedTimers.value, 1)
     }
 
+    /// The end of the session settles the requests that are left as if nobody held them, so the sender loop must be over by then.
+    func testTheEndOfTheSessionWaitsForTheSenderLoop() async throws {
+        let transport = SMBActivationLateSendTransport()
+        let session = SMBSession(host: "test", port: 445, credential: .anonymous, transport: transport, initialCredits: 1)
+        let settledDuringTheSend = LockedCounter()
+        await session.setRequestRecordReapedHookForTesting { _ in
+            if transport.endedSends.value == 0 { settledDuringTheSend.increment() }
+        }
+        let caller = Task { try await session.echo() }
+        try await withHangGuard("the send starts") { await transport.sendStarted.wait() }
+
+        try await withHangGuard("the session ends") { await session.closeTransportAndWait(cause: "sender_join_test") }
+        XCTAssertEqual(settledDuringTheSend.value, 0)
+        XCTAssertEqual(transport.endedSends.value, 1)
+        do {
+            try await withHangGuard("the caller hears of the end") { try await caller.value }
+            XCTFail("the ECHO was answered")
+        } catch SMBTransportError.connectionClosed {
+        }
+    }
+
     func testEveryPostCommitBuildSigningEncryptionAndSendFailureIsTerminalWithoutRefund() async throws {
         for stage in ["build", "signing", "encryption", "send"] {
             let transport = SMBActivationEventTransport()
@@ -2510,7 +2531,6 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             ("private func runSenderLoop(", "private func sendQueuedControl("),
             ("private func sendQueuedControl(", "private func cancelPostAuthRequest("),
             ("private func sendCancelWithoutGate(", "private func handleCancelSendFailure("),
-            ("private func sendUnsigned(", "private func sendSigned("),
             ("private func sendSigned(", "private func sendValidateNegotiateSigned("),
             ("private func sendValidateNegotiateSigned(", "private func recordCleanupFullSendCompletion("),
             ("private func sendPlaintext(", "private func sendEncrypted("),
@@ -5112,6 +5132,34 @@ final class SMBActivationTestClock: @unchecked Sendable {
         }
         continuation?.resume(throwing: CancellationError())
     }
+}
+
+/// The close stops the send, but the send takes some more turns to return.
+private final class SMBActivationLateSendTransport: SMBTransport, @unchecked Sendable {
+    let sendStarted = SMBActivationEvent()
+    let endedSends = LockedCounter()
+    private let closed = SMBActivationEvent()
+
+    func connect(host: String, port: UInt16) async throws {
+        _ = (host, port)
+    }
+
+    func send(_ bytes: [UInt8]) async throws {
+        _ = bytes
+        sendStarted.signal()
+        await closed.wait()
+        for _ in 0..<1_000 { await Task.yield() }
+        endedSends.increment()
+        throw SMBTransportError.connectionClosed
+    }
+
+    func receive(maxLength: Int) async throws -> [UInt8] {
+        _ = maxLength
+        await closed.wait()
+        throw SMBTransportError.connectionClosed
+    }
+
+    func close() { closed.signal() }
 }
 
 private final class SMBActivationEventTransport: SMBTransport, @unchecked Sendable {

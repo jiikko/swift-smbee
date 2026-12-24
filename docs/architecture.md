@@ -53,8 +53,8 @@ protocol SMBTransport            // TCP 445 上の双方向バイトストリー
 - `SMBSession` は一つの transport lifetime に一つの generation と reader handle を所有する。
   同じ wire session を再接続することはない。one-shot の再試行や永続セッションの watch 再接続は新しい
   `SMBSession` と transport を作る。
-- reader は需要駆動で、応答待ちの送信済み要求（取消後の final 待ちも含む）または sender loop が送信中の
-  final 未受理の要求がある間だけ受信する。最後の応答待ちが無くなったことは dispatch 後に同期で確認し、
+- reader は需要駆動で、MessageId を付けた要求のうち、final をまだ受けていないもの（送信中のものと、取消後の
+  final 待ちも含む）がある間だけ受信する。最後の応答待ちが無くなったことは dispatch 後に同期で確認し、
   reader を dormant に戻す。dormant 中に着いた frame は、次に reader が起きるまで transport に残る。
 - reader の受信ループは session actor に隔離され、reader Task は session を強参照する。framing、復号、
   generation の確認と応答の照合は同じ actor で行う。1 frame の検証から相関状態の確定までは await を挟まず、
@@ -62,7 +62,8 @@ protocol SMBTransport            // TCP 445 上の双方向バイトストリー
   応答待ちのまま session を手放すと reader が session を保持し続けるため、中断には明示の close が要る。
 - reader は自分が現在の reader (generation と handle) か確かめてから受信する。dormant にした後で
   古い Task が戻りきる前に次の reader が起きても、close はすべての reader Task を join する。
-- close は generation を terminal にしてから transport を閉じ、reader、通常 send、CANCEL send、
+- 要求を送るのは session に 1 つの sender loop だけ。NEGOTIATE・SESSION_SETUP も SMB CANCEL もここから送る。
+- close は generation を terminal にしてから transport を閉じ、reader、sender loop、
   connect と credit waiter の終了を待つ。graceful disconnect は TREE_DISCONNECT / LOGOFF の
   response を受け取ってから close する。reader が受信中に起きた fault / EOF は pending 件数に関係なく
   wire を terminal にし、transport を閉じる。dormant 中は受信しないので、idle 中の EOF は次の request の
@@ -78,8 +79,8 @@ protocol SMBTransport            // TCP 445 上の双方向バイトストリー
   その範囲に request を縮めて送るため、並行要求の stale な multi-credit 見積もりで waiter が止まらない。
   固定長コマンドは従来どおり要求 charge 全量を予約する。
 - 通常 request の cancel tombstone は遅着応答との相関に残すが、件数は64を上限とする。上限を超えたら
-  共有 wire を terminal にして全 pending / credit waiter を解放する。close は通常 send と SMB CANCEL send
-  の双方を cancel して join し、close 後に遅れて戻る connect が transport candidate を公開しても再 close する。
+  共有 wire を terminal にして全 pending / credit waiter を解放する。close は sender loop を cancel
+  して join し、close 後に遅れて戻る connect が transport candidate を公開しても再 close する。
 
 ### 転送ごとの READ window（M2）
 

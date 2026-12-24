@@ -44,7 +44,6 @@ struct SMBResponseExpectation {
     let isTreeCleanup: Bool
     let longPoll: Bool
     let protectionPolicy: SMBResponseProtectionPolicy
-    let sendHasStarted: Bool
     /// The final response came in an earlier frame. One that came earlier in the same compound is in `SMBResponseProgress`.
     let hasFinalResponse: Bool
     let progress: SMBResponseProgress
@@ -127,7 +126,6 @@ enum SMBResponseValidator {
         if !frame.decryptedFromTransform,
            let expectation,
            expectation.identity.generation == frame.generation,
-           expectation.sendHasStarted,
            case .encryptedRequest = expectation.protectionPolicy {
             throw SMBCodecError.invalidValue(
                 "plaintext SMB response to an encrypted request MessageId \(header.messageId) " +
@@ -140,9 +138,8 @@ enum SMBResponseValidator {
             ? .unprotected
             : try security.verify(frame.bytes, header: header, decryptedFromTransform: frame.decryptedFromTransform)
         guard let expectation,
-              expectation.identity.generation == frame.generation,
-              expectation.sendHasStarted else {
-            // Unknown and not-yet-committed requests are discarded without retaining a
+              expectation.identity.generation == frame.generation else {
+            // A response that names no request is discarded without retaining a
             // MID-keyed replay candidate. A later request reusing this MID gets no frame.
             return .ignored(messageId: header.messageId)
         }

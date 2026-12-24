@@ -136,7 +136,6 @@ actor SMB2CreditWindow {
         let charge: UInt16
         let minimumCharge: UInt16
         let id: UInt64
-        let messageId: UInt64?
         let command: UInt16?
         let treeIdentity: SMBTreeIdentity?
         let requestIdentity: SMBRequestIdentity?
@@ -189,34 +188,6 @@ actor SMB2CreditWindow {
         guard treeIdentity.sessionInstance == requestIdentity.sessionInstance,
               treeIdentity.generation == requestIdentity.generation else { return nil }
         return fastState.tryReserve(upTo: charge, minimumCharge: charge, onlyWithoutHooks: true)?.remainingBalance
-    }
-
-    /// Tree-scoped uncontended reservation. It preserves the synchronous fast path while
-    /// atomically claiming the request's one-shot cancellation token.
-    nonisolated func reserveIfAvailable(
-        charge: UInt16,
-        treeIdentity: SMBTreeIdentity,
-        requestIdentity: SMBRequestIdentity,
-        cancellationToken: SMBTreeCreditCancellationToken
-    ) -> UInt32? {
-        guard cancellationToken.tree == treeIdentity,
-              cancellationToken.request == requestIdentity,
-              !cancellationToken.isCancelled,
-              let reservation = fastState.tryReserve(
-                  upTo: charge,
-                  minimumCharge: charge,
-                  onlyWithoutHooks: true
-              ) else {
-            return nil
-        }
-        switch cancellationToken.claimGrant(charge: reservation.charge) {
-        case .owned:
-            guard cancellationToken.acceptGrant() else { return nil }
-            return reservation.remainingBalance
-        case .refundOnce, .rejected:
-            _ = fastState.refund(reservation.charge)
-            return nil
-        }
     }
 
     nonisolated func reserveUpToIfAvailable(
@@ -297,14 +268,14 @@ actor SMB2CreditWindow {
 
     func reserve(
         charge requestedCharge: UInt16,
-        messageId: UInt64? = nil,
-        command: UInt16? = nil
+        command: UInt16? = nil,
+        requestIdentity: SMBRequestIdentity? = nil
     ) async throws -> UInt32 {
         let reservation = try await reserveCredits(
             upTo: requestedCharge,
             minimumCharge: requestedCharge,
-            messageId: messageId,
-            command: command
+            command: command,
+            requestIdentity: requestIdentity
         )
         await reservationAcquiredHookForTesting?(reservation.charge)
         return reservation.remainingBalance
@@ -325,7 +296,6 @@ actor SMB2CreditWindow {
             let reservation = try await reserveCredits(
                 upTo: requestedCharge,
                 minimumCharge: requestedCharge,
-                messageId: nil,
                 command: command,
                 treeIdentity: treeIdentity,
                 requestIdentity: requestIdentity,
@@ -354,7 +324,6 @@ actor SMB2CreditWindow {
             let reservation = try await reserveUpToResult(
                 maximumCharge: maximumCharge,
                 waitIfUnavailable: true,
-                messageId: nil,
                 command: command,
                 treeIdentity: treeIdentity,
                 requestIdentity: requestIdentity,
@@ -365,36 +334,19 @@ actor SMB2CreditWindow {
         }
     }
 
-    /// Performs the same immediate reservation as `reserveUpTo`, but optionally returns
-    /// charge zero instead of joining the FIFO waiter queue. A non-waiting attempt does not
-    /// consume credits ahead of an already parked waiter.
-    func reserveUpTo(
-        maximumCharge: UInt16,
-        waitIfUnavailable: Bool,
-        messageId: UInt64? = nil,
-        command: UInt16? = nil
-    ) async throws -> UInt16 {
-        try await reserveUpToResult(
-            maximumCharge: maximumCharge,
-            waitIfUnavailable: waitIfUnavailable,
-            messageId: messageId,
-            command: command
-        ).charge
-    }
-
     /// Reserves credits and returns the remaining shared balance from the same actor turn.
     /// READ admission uses the balance to avoid a second, empty reservation after consuming
-    /// the last credit in a single-credit stream.
+    /// the last credit in a single-credit stream. Without `waitIfUnavailable` it returns charge
+    /// zero instead of joining the FIFO waiter queue, and does not consume credits ahead of an
+    /// already parked waiter.
     func reserveUpToWithBalance(
         maximumCharge: UInt16,
         waitIfUnavailable: Bool,
-        messageId: UInt64? = nil,
         command: UInt16? = nil
     ) async throws -> (charge: UInt16, balance: UInt32) {
         let reservation = try await reserveUpToResult(
             maximumCharge: maximumCharge,
             waitIfUnavailable: waitIfUnavailable,
-            messageId: messageId,
             command: command
         )
         return (reservation.charge, reservation.remainingBalance)
@@ -418,7 +370,6 @@ actor SMB2CreditWindow {
             let reservation = try await reserveUpToResult(
                 maximumCharge: maximumCharge,
                 waitIfUnavailable: waitIfUnavailable,
-                messageId: nil,
                 command: command,
                 treeIdentity: treeIdentity,
                 requestIdentity: requestIdentity,
@@ -469,7 +420,6 @@ actor SMB2CreditWindow {
     private func reserveUpToResult(
         maximumCharge: UInt16,
         waitIfUnavailable: Bool,
-        messageId: UInt64?,
         command: UInt16?,
         treeIdentity: SMBTreeIdentity? = nil,
         requestIdentity: SMBRequestIdentity? = nil,
@@ -478,7 +428,6 @@ actor SMB2CreditWindow {
         let reservation = try await reserveCredits(
             upTo: maximumCharge,
             minimumCharge: 1,
-            messageId: messageId,
             command: command,
             waitIfUnavailable: waitIfUnavailable,
             preserveWaiterFIFO: !waitIfUnavailable,
@@ -495,7 +444,6 @@ actor SMB2CreditWindow {
     private func reserveCredits(
         upTo requestedCharge: UInt16,
         minimumCharge: UInt16,
-        messageId: UInt64?,
         command: UInt16?,
         waitIfUnavailable: Bool = true,
         preserveWaiterFIFO: Bool = false,
@@ -558,7 +506,6 @@ actor SMB2CreditWindow {
                     charge: requestedCharge,
                     minimumCharge: minimumCharge,
                     id: id,
-                    messageId: messageId,
                     command: command,
                     treeIdentity: treeIdentity,
                     requestIdentity: requestIdentity,
@@ -570,7 +517,7 @@ actor SMB2CreditWindow {
                 SMBPerfLog.wire(
                     "credit_wait",
                     session: diagnosticSessionId,
-                    "\(Self.identityFields(messageId: messageId, requestIdentity: requestIdentity, command: command))" +
+                    "\(Self.identityFields(requestIdentity: requestIdentity, command: command))" +
                         "charge=\(requestedCharge) available=\(balance) waiters=\(waiters.count) " +
                         "ts_ns=\(SMBPerfLog.timestampNanoseconds())"
                 )
@@ -707,7 +654,7 @@ actor SMB2CreditWindow {
                 SMBPerfLog.wire(
                     "credit_granted",
                     session: diagnosticSessionId,
-                    "\(Self.identityFields(messageId: waiter.messageId, requestIdentity: waiter.requestIdentity, command: waiter.command))" +
+                    "\(Self.identityFields(requestIdentity: waiter.requestIdentity, command: waiter.command))" +
                         "charge=\(reservation.charge) " +
                         "waited_ms=\(SMBPerfLog.milliseconds(ContinuousClock.now - enqueuedAt)) " +
                         "ts_ns=\(SMBPerfLog.timestampNanoseconds())"
@@ -750,11 +697,8 @@ actor SMB2CreditWindow {
         return false
     }
 
-    private static func identityFields(messageId: UInt64?, requestIdentity: SMBRequestIdentity?, command: UInt16?) -> String {
+    private static func identityFields(requestIdentity: SMBRequestIdentity?, command: UInt16?) -> String {
         var fields = ""
-        if let messageId {
-            fields += "message_id=\(messageId) "
-        }
         if let requestIdentity {
             fields += "request=\(requestIdentity.requestSequence) "
         }

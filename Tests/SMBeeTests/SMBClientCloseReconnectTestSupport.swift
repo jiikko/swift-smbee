@@ -1560,7 +1560,7 @@ struct SMBScriptedTransfer: Sendable {
     func waitForRequests(_ count: Int) async throws {
         try await smbIssue102AwaitWithTimeout("\(count) requests of the \(direction)") {
             try await transport.waitForCommand(direction.command, occurrence: count)
-            await session.waitForActiveSendTasksForTesting()
+            await session.waitForSenderLoopForTesting()
         }
     }
 

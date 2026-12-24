@@ -4,7 +4,6 @@ import Foundation
 enum SMBSessionExecutorProbePoint: Hashable, Sendable {
     case sessionActor
     case senderTask
-    case sendOwnerTask
     case senderLoop
     case readerTask
     case readerLoop

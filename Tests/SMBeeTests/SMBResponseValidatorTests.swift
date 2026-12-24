@@ -74,10 +74,8 @@ final class SMBResponseValidatorTests: SMBeeTestCase {
 
         var encrypted = Exchange()
         XCTAssertEqual(try encrypted.outcome(), "final")
-        for otherRequest in [makeRequest(generation: 2, policy: .encryptedRequest), makeRequest(policy: .encryptedRequest, isSent: false)] {
-            encrypted.request = otherRequest
-            XCTAssertEqual(try encrypted.outcome(), "ignored")
-        }
+        encrypted.request = makeRequest(generation: 2, policy: .encryptedRequest)
+        XCTAssertEqual(try encrypted.outcome(), "ignored")
         encrypted.request = makeRequest(policy: .encryptedRequest)
         assertRefused(encrypted, "plaintext SMB response to an encrypted request")
         encrypted.transformSessionId = encrypted.header.sessionId
@@ -88,7 +86,6 @@ final class SMBResponseValidatorTests: SMBeeTestCase {
     func testAFrameForNoOpenRequestIsDroppedAfterItsSignatureIsChecked() throws {
         let cases: [(name: String, change: Change)] = [
             ("no request", { $0.request = nil }),
-            ("not sent yet", { $0.request = makeRequest(isSent: false) }),
             ("another connection", { $0.request = makeRequest(generation: 2) })
         ]
         for (name, change) in cases {
@@ -217,8 +214,7 @@ private func makeRequest(
     generation: UInt64 = 1,
     cleanup: Cleanup? = nil,
     longPoll: Bool = false,
-    policy: SMBResponseProtectionPolicy = .sessionDefault,
-    isSent: Bool = true
+    policy: SMBResponseProtectionPolicy = .sessionDefault
 ) -> SMBWireRequest {
     let session = UUID()
     let tree = SMBTreeIdentity(sessionInstance: session, generation: generation, treeId: 7, incarnationSequence: 1)
@@ -240,6 +236,6 @@ private func makeRequest(
         responseProtectionPolicy: policy,
         operationDeadline: nil
     )
-    if isSent { request.commit(messageId: 42, charge: 1) }
+    request.commit(messageId: 42, charge: 1)
     return request
 }

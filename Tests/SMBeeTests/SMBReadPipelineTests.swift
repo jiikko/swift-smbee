@@ -1969,7 +1969,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         try transport.completeCreate()
         try await waitForReadCount(transport, 4)
         try await smbIssue102AwaitWithTimeout("deadline READ send owners join") {
-            await session.waitForActiveSendTasksForTesting()
+            await session.waitForSenderLoopForTesting()
         }
         let committed = transport.readRequests
 
@@ -2028,7 +2028,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         try transport.completeCreate()
         try await waitForReadCount(transport, 4)
         try await smbIssue102AwaitWithTimeout("late-drain READ send owners join") {
-            await session.waitForActiveSendTasksForTesting()
+            await session.waitForSenderLoopForTesting()
         }
         let committed = transport.readRequests
         operation.cancel()
@@ -2170,7 +2170,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         virtualTime.startObservingNow()
         try transport.completeCreate()
         try await waitForReadCount(transport, 1)
-        await session.waitForActiveSendTasksForTesting()
+        await session.waitForSenderLoopForTesting()
         try await smbIssue102AwaitWithTimeout("READ owner parks on its empty credit revision") {
             try await virtualTime.waitForObservedNowCount(3)
         }
@@ -2726,7 +2726,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         try transport.completeCreate()
         try await waitForReadCount(transport, 1)
         try await smbIssue102AwaitWithTimeout("cancelled READ send task joins") {
-            await session.waitForActiveSendTasksForTesting()
+            await session.waitForSenderLoopForTesting()
         }
 
         let closeCountAfterSendFailure = transport.closeCount
@@ -2905,7 +2905,7 @@ final class SMBReadPipelineTests: SMBeeTestCase {
         try transport.completeCreate()
         try await waitForReadCount(transport, 4)
         try await smbIssue102AwaitWithTimeout("drain-deadline READ send owners join") {
-            await session.waitForActiveSendTasksForTesting()
+            await session.waitForSenderLoopForTesting()
         }
         operation.cancel()
         try await waitForSleeperCall(cleanupSleeper, count: 1, label: "five-second drain timeout scheduled")

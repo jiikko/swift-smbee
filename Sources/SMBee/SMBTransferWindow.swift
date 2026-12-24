@@ -20,7 +20,6 @@ struct SMBTransferTicket: Hashable, Sendable {
     // The immutable key already belongs to the request handle. Keeping a second copy here
     // made every transition event copy and hash the same identity and slot binding again.
     let requestHandle: SMBTransferRequestHandle
-    let messageID: UInt64
     let offset: UInt64
     let requestedLength: UInt32
 
@@ -36,7 +35,6 @@ struct SMBTransferTicket: Hashable, Sendable {
         slotIndex: Int,
         slotSequence: UInt64,
         requestIdentity: SMBRequestIdentity,
-        messageID: UInt64,
         offset: UInt64,
         requestedLength: UInt32,
         requestHandle: SMBTransferRequestHandle? = nil
@@ -51,7 +49,6 @@ struct SMBTransferTicket: Hashable, Sendable {
         let handle = requestHandle ?? SMBTransferRequestHandle(key: key)
         assert(handle.key == key, "transfer ticket handle must match its immutable key")
         self.requestHandle = handle
-        self.messageID = messageID
         self.offset = offset
         self.requestedLength = requestedLength
     }
@@ -105,7 +102,6 @@ struct SMBTransferWindowSlotSnapshotForTesting: Equatable, Sendable {
     let phase: String
     let requestIdentity: SMBRequestIdentity?
     let slotSequence: UInt64?
-    let messageID: UInt64?
     let offset: UInt64?
     let requestedLength: UInt32?
     let sendPhase: String?
@@ -312,7 +308,6 @@ final class SMBTransferWindow {
     func commit(
         slotIndex: Int,
         requestIdentity: SMBRequestIdentity,
-        messageID: UInt64,
         requestedLength: UInt32,
         at time: ContinuousClock.Instant?,
         requestHandle suppliedHandle: SMBTransferRequestHandle? = nil
@@ -347,7 +342,6 @@ final class SMBTransferWindow {
             slotIndex: slotIndex,
             slotSequence: preparation.slotSequence,
             requestIdentity: requestIdentity,
-            messageID: messageID,
             offset: preparation.offset,
             requestedLength: requestedLength,
             requestHandle: requestHandle
@@ -472,7 +466,6 @@ final class SMBTransferWindow {
             phase: String(describing: slot.phase),
             requestIdentity: slot.ticket?.requestIdentity ?? slot.preparation?.requestIdentity,
             slotSequence: slot.ticket?.slotSequence ?? slot.preparation?.slotSequence,
-            messageID: slot.ticket?.messageID,
             offset: slot.ticket?.offset ?? slot.preparation?.offset,
             requestedLength: slot.ticket?.requestedLength ?? slot.preparation?.candidateLength,
             sendPhase: slot.sendPhase.map { String(describing: $0) },

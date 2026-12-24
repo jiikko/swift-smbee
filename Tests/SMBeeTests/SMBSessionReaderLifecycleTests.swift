@@ -1331,7 +1331,6 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
     func testFinalDuringTheCancelSendKeepsTheConnectionForTheNextRequest() async throws {
         let transport = ControlledReceiveTransport(closesOnReceiveCancel: true)
         let session = SMBSession(host: "test", port: 445, credential: .anonymous, transport: transport, initialCredits: 4)
-        // Only a session past authentication sends through the sender loop, where the CANCEL holds the request.
         await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 300)
         let clock = ManualSMBSleeper()
         let cancelled = Task { try await session.echo() }
@@ -1457,7 +1456,7 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
     }
 
     func testASecondAnswerToACancelledRequestIsDiscardedBeforeItsSignatureIsChecked() async throws {
-        let (transport, session, cancelled, messageId) = try await sendSignedEcho(initialCredits: 4, pastAuthentication: true)
+        let (transport, session, cancelled, messageId) = try await sendSignedEcho(initialCredits: 4)
         let other = Task { try await session.echo() }
         try await awaitWithTimeout("other ECHO full-send") {
             await session.waitForRequestSentCountForTesting(atLeast: 2)
@@ -1486,7 +1485,7 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
     }
 
     func testTheRequestsThatWaitForTheirResponsesShareOneReader() async throws {
-        let (transport, session, first, firstMessageId) = try await sendSignedEcho(initialCredits: 4, pastAuthentication: true)
+        let (transport, session, first, firstMessageId) = try await sendSignedEcho(initialCredits: 4)
         let second = Task { try await session.echo() }
         try await awaitWithTimeout("second ECHO full-send") {
             await session.waitForRequestSentCountForTesting(atLeast: 2)
@@ -1523,7 +1522,7 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         await session.closeTransportAndWait(cause: "test_notification_wrong_signature")
     }
 
-    private func sendSignedEcho(initialCredits: UInt32 = 1, pastAuthentication: Bool = false) async throws -> (
+    private func sendSignedEcho(initialCredits: UInt32 = 1) async throws -> (
         transport: ControlledReceiveTransport, session: SMBSession, echo: Task<Void, any Error>, messageId: UInt64
     ) {
         let transport = ControlledReceiveTransport()
@@ -1531,9 +1530,6 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
             host: "server", port: 445, credential: SMBCredential(username: "user", password: "pass"),
             transport: transport, signingKey: testSessionSigningKey, initialCredits: initialCredits
         )
-        if pastAuthentication {
-            await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 300)
-        }
         let echo = Task { try await session.echo() }
         try await awaitWithTimeout("ECHO full-send") {
             await session.waitForRequestSentCountForTesting(atLeast: 1)
@@ -1888,7 +1884,7 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertFalse(transport.hasPendingReceive)
         XCTAssertEqual(transport.activeReceiveCount, 0)
 
-        await activeSession.waitForActiveSendTasksForTesting()
+        await activeSession.waitForSenderLoopForTesting()
         session = nil
         return weakSession
     }

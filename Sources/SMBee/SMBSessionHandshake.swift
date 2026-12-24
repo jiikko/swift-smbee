@@ -5,7 +5,7 @@ import Foundation
 ///
 /// Each request puts its own `packet` into the SMB 3.1.1 preauth integrity hash, so exactly those bytes must go on the wire.
 /// If they change on the way (a credit patch, for example), the derived keys differ from the server's and every signed
-/// request fails. `SMBSession.sendUnsigned` patches nothing for this reason.
+/// request fails. The session sends them as they are for this reason (`SMBPostAuthSendKind.unsigned`).
 struct SMBSessionHandshake {
     private let host: String
     private let credential: SMBCredential

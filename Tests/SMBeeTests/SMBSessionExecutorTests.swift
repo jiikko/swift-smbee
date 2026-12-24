@@ -71,7 +71,7 @@ final class SMBSessionExecutorTests: SMBeeTestCase {
         XCTAssertTrue(actorContext.isOnExecutorQueue)
         await session.installSenderLoopStateForTesting(sessionId: 1)
         try await session.echoThroughSenderLoopForTesting()
-        await session.waitForActiveSendTasksForTesting()
+        await session.waitForSenderLoopForTesting()
         await session.closeTransportAndWait(cause: "session_executor_placement_test")
         continuation.finish()
 

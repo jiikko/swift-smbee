@@ -31,7 +31,6 @@ final class SMBTransferWindowTests: SMBeeTestCase {
         let first = try XCTUnwrap(window.commit(
             slotIndex: firstSlot,
             requestIdentity: makeIdentity(1),
-            messageID: 1,
             requestedLength: 4,
             at: ContinuousClock.now
         ))
@@ -42,7 +41,6 @@ final class SMBTransferWindowTests: SMBeeTestCase {
         let second = try XCTUnwrap(window.commit(
             slotIndex: secondSlot,
             requestIdentity: makeIdentity(2),
-            messageID: 2,
             requestedLength: 8,
             at: ContinuousClock.now
         ))
@@ -66,7 +64,7 @@ final class SMBTransferWindowTests: SMBeeTestCase {
         let window = SMBTransferWindow(transferIdentifier: 130, direction: .read)
         let slot = try XCTUnwrap(window.beginPreparing(candidateLength: 4))
         let credits = SMB2CreditWindow(initialCredits: 2, diagnosticSessionId: "preparing-drain")
-        let reservedCharge = try await credits.reserveUpTo(maximumCharge: 1, waitIfUnavailable: false)
+        let reservedCharge = try await credits.reserveUpToWithBalance(maximumCharge: 1, waitIfUnavailable: false).charge
 
         XCTAssertEqual(reservedCharge, 1)
         window.stop(for: .callerCancelled, at: start, cleanupTimeout: .seconds(5))
@@ -102,12 +100,11 @@ final class SMBTransferWindowTests: SMBeeTestCase {
         let window = SMBTransferWindow(transferIdentifier: 135, direction: .write)
         let credits = SMB2CreditWindow(initialCredits: 2, diagnosticSessionId: "write-supplier-reservation")
         let firstSlot = try XCTUnwrap(window.beginPreparing(candidateLength: 4))
-        let firstCharge = try await credits.reserveUpTo(maximumCharge: 1, waitIfUnavailable: false)
+        let firstCharge = try await credits.reserveUpToWithBalance(maximumCharge: 1, waitIfUnavailable: false).charge
         XCTAssertEqual(firstCharge, 1)
         let first = try XCTUnwrap(window.commit(
             slotIndex: firstSlot,
             requestIdentity: makeIdentity(1),
-            messageID: 1,
             requestedLength: 4,
             at: start
         ))
@@ -121,7 +118,7 @@ final class SMBTransferWindowTests: SMBeeTestCase {
         let suppliedBytes: [UInt8] = [0x41]
         XCTAssertFalse(suppliedBytes.isEmpty)
         window.markPreparingReservationPending(slotIndex: supplierSlot)
-        let reservedCharge = try await credits.reserveUpTo(maximumCharge: 1, waitIfUnavailable: false)
+        let reservedCharge = try await credits.reserveUpToWithBalance(maximumCharge: 1, waitIfUnavailable: false).charge
         XCTAssertEqual(reservedCharge, 1)
 
         window.stop(
@@ -215,7 +212,6 @@ final class SMBTransferWindowTests: SMBeeTestCase {
         let ticket = try XCTUnwrap(window.commit(
             slotIndex: readSlot,
             requestIdentity: makeIdentity(1),
-            messageID: 1,
             requestedLength: 4,
             at: start
         ))
@@ -249,7 +245,6 @@ final class SMBTransferWindowTests: SMBeeTestCase {
         let staleTicket = try XCTUnwrap(staleTimestampWindow.commit(
             slotIndex: staleReadSlot,
             requestIdentity: makeIdentity(2),
-            messageID: 2,
             requestedLength: 4,
             at: start
         ))
@@ -298,7 +293,6 @@ final class SMBTransferWindowTests: SMBeeTestCase {
         let ticket = try makeTicket(window, sequence: 1, length: 4)
         XCTAssertEqual(ticket.slotSequence, 1)
         XCTAssertEqual(ticket.requestIdentity.requestSequence, 1)
-        XCTAssertEqual(ticket.messageID, 1)
         XCTAssertTrue(window.markSendStarted(ticket))
         XCTAssertTrue(window.markSendOwnerFinished(ticket, at: now))
         XCTAssertTrue(window.acceptFinal(.success(payload: [1, 2, 3, 4]), for: ticket, at: now))
@@ -503,7 +497,6 @@ final class SMBTransferWindowTests: SMBeeTestCase {
         XCTAssertNil(window.commit(
             slotIndex: slot,
             requestIdentity: makeIdentity(1),
-            messageID: 1,
             requestedLength: SMBTransferWindow.maximumSlotLength + 1,
             at: ContinuousClock.now
         ))
@@ -524,7 +517,6 @@ final class SMBTransferWindowTests: SMBeeTestCase {
         XCTAssertNil(window.commit(
             slotIndex: slot,
             requestIdentity: makeIdentity(1),
-            messageID: 1,
             requestedLength: 8,
             at: now
         ))
@@ -1136,7 +1128,6 @@ final class SMBTransferWindowTests: SMBeeTestCase {
             { replacingTicket($0, requestIdentity: replacingIdentity($0.requestIdentity, sessionInstance: UUID())) },
             { replacingTicket($0, requestIdentity: replacingIdentity($0.requestIdentity, generation: $0.requestIdentity.generation + 1)) },
             { replacingTicket($0, requestIdentity: replacingIdentity($0.requestIdentity, requestSequence: $0.requestIdentity.requestSequence + 1)) },
-            { replacingTicket($0, messageID: $0.messageID + 1) },
             { replacingTicket($0, offset: $0.offset + 1) },
             { replacingTicket($0, requestedLength: $0.requestedLength + 1) }
         ]
@@ -1185,7 +1176,7 @@ final class SMBTransferWindowTests: SMBeeTestCase {
     func testNonWaitingCreditReservationUsesAvailableCredits() async throws {
         let credits = SMB2CreditWindow(initialCredits: 3, diagnosticSessionId: "transfer-window")
 
-        let charge = try await credits.reserveUpTo(maximumCharge: 2, waitIfUnavailable: false)
+        let charge = try await credits.reserveUpToWithBalance(maximumCharge: 2, waitIfUnavailable: false).charge
 
         let balance = await credits.balance
         let waiterCount = await credits.pendingWaiterCount
@@ -1197,7 +1188,7 @@ final class SMBTransferWindowTests: SMBeeTestCase {
     func testNonWaitingCreditReservationDoesNotWaitOrBypassFIFOHead() async throws {
         let credits = SMB2CreditWindow(initialCredits: 0, diagnosticSessionId: "transfer-window")
         let headWaiter = Task {
-            try await credits.reserve(charge: 2, messageId: 1, command: SMB2Commands.read)
+            try await credits.reserve(charge: 2, command: SMB2Commands.read)
         }
         try await awaitWithDeadlineHangGuard("FIFO credit waiter registration") {
             await credits.waitForPendingWaiterCount(atLeast: 1)
@@ -1205,7 +1196,7 @@ final class SMBTransferWindowTests: SMBeeTestCase {
 
         _ = await credits.grant(1)
         let probe = Task {
-            try await credits.reserveUpTo(maximumCharge: 1, waitIfUnavailable: false)
+            try await credits.reserveUpToWithBalance(maximumCharge: 1, waitIfUnavailable: false).charge
         }
         let charge: UInt16
         do {
@@ -1394,7 +1385,6 @@ private func replacingTicket(
     slotIndex: Int? = nil,
     slotSequence: UInt64? = nil,
     requestIdentity: SMBRequestIdentity? = nil,
-    messageID: UInt64? = nil,
     offset: UInt64? = nil,
     requestedLength: UInt32? = nil
 ) -> SMBTransferTicket {
@@ -1404,7 +1394,6 @@ private func replacingTicket(
         slotIndex: slotIndex ?? ticket.slotIndex,
         slotSequence: slotSequence ?? ticket.slotSequence,
         requestIdentity: requestIdentity ?? ticket.requestIdentity,
-        messageID: messageID ?? ticket.messageID,
         offset: offset ?? ticket.offset,
         requestedLength: requestedLength ?? ticket.requestedLength
     )
@@ -1419,7 +1408,6 @@ private func makeTicket(
     return try XCTUnwrap(window.commit(
         slotIndex: slotIndex,
         requestIdentity: makeIdentity(sequence),
-        messageID: sequence,
         requestedLength: length,
         at: ContinuousClock.now
     ))

@@ -166,11 +166,10 @@ extension SMBTransferRequest {
     }
 
     /// `nil` when the window does not take the request any more.
-    func issueTicket(messageID: UInt64, requestedLength: UInt32) -> SMBTransferTicket? {
+    func issueTicket(requestedLength: UInt32) -> SMBTransferTicket? {
         guard let ticket = window.commit(
             slotIndex: slotIndex,
             requestIdentity: record.identity,
-            messageID: messageID,
             requestedLength: requestedLength,
             at: nil,
             requestHandle: owner.handle

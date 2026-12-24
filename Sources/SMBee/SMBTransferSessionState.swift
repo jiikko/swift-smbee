@@ -53,7 +53,7 @@ enum SMBTransferRequestTransition {
     case admissionRefusalPreparation(SMBRequestIdentity, SMBTransferAdmissionRefusal, at: ContinuousClock.Instant)
     case revokePreparing(slotIndex: Int, at: ContinuousClock.Instant?)
     case supplierReturned(slotIndex: Int)
-    case commit(SMBRequestIdentity, messageID: UInt64, requestedLength: UInt32)
+    case commit(SMBRequestIdentity, requestedLength: UInt32)
     case sendStarted(SMBTransferTicket)
     case retireUnsent(SMBTransferTicket, at: ContinuousClock.Instant)
     case fullySent(SMBTransferTicket, responseDeadline: ContinuousClock.Instant?, at: ContinuousClock.Instant?)

@@ -55,11 +55,11 @@ throw する待ちは `CancellationError` を投げ、throw しない待ちは�
 CI の stress の step（test.yml「Cancel and teardown bounded stress」）はこの名前で外す。製品の cancel / teardown の interleaving を繰り返すための step で、基盤の自己テストを 20 回回しても何も増えないため（issue 252）。各回の最上位 XCTest 集計で、選択された件数から skip を引いた実行件数が 100 を下回ると落ちる（`bin/ci/require-xctest-executed`。filter と skip が当たりすぎ・当たらなさすぎで 0 件のまま 20 回通るのを止める。issue 200）。
 製品を通るテストを `SMBTest…Tests` に置くと、stress から気づかれずに外れる。
 
-SMBSession の reader は full-send success の後、`.sent` の応答待ちがある間だけ動き、idle 中は receive しない。
+SMBSession の reader は、要求に MessageId を付けてから final を受けるまでの間だけ動き、idle 中は receive しない。
 test transport は同時 receive 数、full-send gate、close 後の receive 解放を計測する。reader の受け渡しは
 `SMBReaderTaskExitGate` と close の join の hook で順序を固定して検査する。Performance fixture
 （`PerformanceInMemoryTransport`）は CI の regression gate で master と同じ条件で比べるため、master と同じ
-同期 cursor のままにする。需要駆動の reader は送信の後に読むので、この fixture で先読みは起きない。
+同期 cursor のままにする。需要駆動の reader は、MessageId を付けた要求がある間だけ読むので、この fixture で先読みは起きない。
 credit regression は READ を同時に発行して1 credit の grant だけで後続 request が1 credit charge / 64 KiB
 payload に縮んで送信されることを wire bytes で確認する。送信後 cancel の tombstone は64件まで相関に残り、
 65件目では session close と pending / credit waiter drain が起きることを確認する。

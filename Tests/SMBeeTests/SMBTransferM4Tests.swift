@@ -839,7 +839,7 @@ final class SMBTransferM4Tests: SMBeeTestCase {
 
         // A request seen by the transport may still be in the sender, and a send that ends after the stop asks for a timer too.
         try await bounded("join both READ send owners before cancellation") {
-            await session.waitForActiveSendTasksForTesting()
+            await session.waitForSenderLoopForTesting()
         }
         operation.cancel()
         _ = try await bounded("cancel starts the production READ drain timer") {

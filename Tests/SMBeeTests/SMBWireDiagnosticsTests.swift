@@ -128,9 +128,10 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
             SMBPerfLog.enabledOverride = nil
         }
         let window = SMB2CreditWindow(initialCredits: 0, diagnosticSessionId: "credit-test")
+        let request = SMBRequestIdentity(sessionInstance: UUID(), generation: 1, requestSequence: 42)
 
         let reserve = Task {
-            try await window.reserve(charge: 2, messageId: 42, command: SMB2Commands.read)
+            try await window.reserve(charge: 2, command: SMB2Commands.read, requestIdentity: request)
         }
         try await awaitWithTimeout("credit waiter parked") {
             await window.waitForPendingWaiterCount(atLeast: 1)
@@ -139,7 +140,7 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
         let waits = capture.messages.filter { $0.hasPrefix("[wire] credit_wait ") }
         XCTAssertEqual(waits.count, 1)
         XCTAssertTrue(waits[0].contains(
-            "session=credit-test message_id=42 command=8 charge=2 available=0 waiters=1"
+            "session=credit-test request=42 command=8 charge=2 available=0 waiters=1"
         ))
         XCTAssertNotNil(Self.uint64Field("ts_ns", in: waits[0]))
         _ = await window.grant(2)
@@ -147,7 +148,7 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
 
         let grants = capture.messages.filter {
             $0.hasPrefix(
-                "[wire] credit_granted session=credit-test message_id=42 command=8 charge=2 waited_ms="
+                "[wire] credit_granted session=credit-test request=42 command=8 charge=2 waited_ms="
             )
         }
         XCTAssertEqual(grants.count, 1)
@@ -164,12 +165,13 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
             SMBPerfLog.enabledOverride = nil
         }
         let window = SMB2CreditWindow(initialCredits: 0, diagnosticSessionId: "hol-test")
+        let sessionInstance = UUID()
 
         let large = Task {
             try await window.reserve(
                 charge: 16,
-                messageId: 100,
-                command: SMB2Commands.read
+                command: SMB2Commands.read,
+                requestIdentity: SMBRequestIdentity(sessionInstance: sessionInstance, generation: 1, requestSequence: 100)
             )
         }
         defer { large.cancel() }
@@ -177,15 +179,15 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
 
         var small: [Task<UInt32, Error>] = []
         defer { small.forEach { $0.cancel() } }
-        for messageId in UInt64(101)...UInt64(104) {
+        for sequence in UInt64(101)...UInt64(104) {
             small.append(Task {
                 try await window.reserve(
                     charge: 1,
-                    messageId: messageId,
-                    command: SMB2Commands.read
+                    command: SMB2Commands.read,
+                    requestIdentity: SMBRequestIdentity(sessionInstance: sessionInstance, generation: 1, requestSequence: sequence)
                 )
             })
-            try await Self.waitForWaiterCount(Int(messageId - 99), in: window)
+            try await Self.waitForWaiterCount(Int(sequence - 99), in: window)
         }
 
         let partialBalance = await window.grant(1)
@@ -216,10 +218,10 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
         }
         XCTAssertEqual(smallBalances, [3, 2, 1, 0])
 
-        let grantedMessageIds = capture.messages
+        let grantedRequests = capture.messages
             .filter { $0.hasPrefix("[wire] credit_granted ") }
-            .compactMap { Self.uint64Field("message_id", in: $0) }
-        XCTAssertEqual(grantedMessageIds, [100, 101, 102, 103, 104])
+            .compactMap { Self.uint64Field("request", in: $0) }
+        XCTAssertEqual(grantedRequests, [100, 101, 102, 103, 104])
     }
 
     func testCreditWindowDoesNotLogWhenReserveDoesNotWait() async throws {
@@ -239,9 +241,10 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
         })
     }
 
-    func testTheLogOfACreditWaitNamesTheCommandThatWaits() async throws {
+    func testTheLogOfACreditWaitNamesTheRequestAndTheCommandThatWaits() async throws {
         let fileId = [UInt8](repeating: 7, count: 16)
         let requests: [(command: UInt16, send: @Sendable (SMBSession) async throws -> Void)] = [
+            (SMB2Commands.echo, { try await $0.echoThroughSenderLoopForTesting() }),
             (SMB2Commands.close, { try await $0.close(treeId: 1, fileId: fileId) }),
             (SMB2Commands.read, { _ = try await $0.readChunk(treeId: 1, fileId: fileId, offset: 0, length: 1) }),
             (SMB2Commands.write, { try await $0.write(treeId: 1, fileId: fileId, data: [1]) })
@@ -264,6 +267,7 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
             let waits = perfLog.messages(ofSession: session.diagnostics.sessionId)
                 .filter { $0.hasPrefix("[wire] credit_wait ") }
             XCTAssertEqual(waits.map { Self.uint64Field("command", in: $0) }, [UInt64(command)])
+            XCTAssertNotNil(waits.first.flatMap { Self.uint64Field("request", in: $0) }, "command \(command)")
             await session.closeTransportAndWait(cause: "credit_wait_log_test")
             _ = await waiting.result
         }
@@ -412,36 +416,26 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
         })
     }
 
-    /// A sent request is `sent` before the session is authenticated and `sender_frame` after it.
     func testARequestThatCouldNotBeSentIsNotReportedAsSent() async {
-        for authenticated in [false, true] {
-            let perfLog = capturePerfLog()
-            let session = SMBSession(
-                host: "test",
-                port: 445,
-                credential: .anonymous,
-                transport: FailingSendTransport(failure: SMBTransportError.timedOut),
-                initialCredits: 1
-            )
-            if authenticated {
-                await session.installSenderLoopStateForTesting(sessionId: 1, firstMessageId: 10)
-            }
+        let perfLog = capturePerfLog()
+        let session = SMBSession(
+            host: "test",
+            port: 445,
+            credential: .anonymous,
+            transport: FailingSendTransport(failure: SMBTransportError.timedOut),
+            initialCredits: 1
+        )
 
-            do {
-                try await session.echo()
-                XCTFail("the ECHO was answered, authenticated: \(authenticated)")
-            } catch {}
-            await session.closeTransportAndWait(cause: "test_send_failed")
+        do {
+            try await session.echo()
+            XCTFail("the ECHO was answered")
+        } catch {}
+        await session.closeTransportAndWait(cause: "test_send_failed")
 
-            let events = perfLog.messages(ofSession: session.diagnostics.sessionId)
-                .filter { $0.hasPrefix("[wire] ") }
-                .map { $0.split(separator: " ")[1] }
-            XCTAssertEqual(
-                events.filter { ["sent", "sender_frame", "send_failed"].contains($0) },
-                ["send_failed"],
-                "authenticated: \(authenticated)"
-            )
-        }
+        let events = perfLog.messages(ofSession: session.diagnostics.sessionId)
+            .filter { $0.hasPrefix("[wire] ") }
+            .map { $0.split(separator: " ")[1] }
+        XCTAssertEqual(events.filter { ["sender_frame", "send_failed"].contains($0) }, ["send_failed"])
     }
 
     func testRequestAfterWireFailureTearsDownTransportBeforeThrowing() async throws {
@@ -1054,7 +1048,7 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
         let state = await session.cleanupAttemptStateForTesting(fileId: fileId)
         XCTAssertEqual(state, "retiredUnknown")
         try await awaitWithTimeout("pre-send CLOSE sender cancellation completes") {
-            await session.waitForActiveSendTasksForTesting()
+            await session.waitForSenderLoopForTesting()
         }
         let creditWaiterCountAfterPreSendTimeout = await session.creditWaiterCountForTesting()
         XCTAssertEqual(creditWaiterCountAfterPreSendTimeout, 0)

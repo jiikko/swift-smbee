@@ -18,11 +18,11 @@ final class SMBTransferRequestTests: SMBeeTestCase {
         assertHolders(of: request, ["slot", "result"])
         XCTAssertEqual(request.record.credit, .reserved(maximumCharge: 2))
 
-        let ticket = try XCTUnwrap(request.issueTicket(messageID: 9, requestedLength: 4))
+        let ticket = try XCTUnwrap(request.issueTicket(requestedLength: 4))
         XCTAssertEqual(request.owner.ticket, ticket)
         XCTAssertTrue(ticket.requestHandle === request.owner.handle)
         XCTAssertEqual(request.record.credit, .prepared(maximumCharge: 2, actualCharge: 1))
-        XCTAssertNil(request.issueTicket(messageID: 10, requestedLength: 4), "it has its ticket")
+        XCTAssertNil(request.issueTicket(requestedLength: 4), "it has its ticket")
 
         XCTAssertTrue(request.select(ticket))
         assertHolders(of: request, ["sender loop", "slot", "result"])
@@ -152,7 +152,7 @@ final class SMBTransferRequestTests: SMBeeTestCase {
             XCTAssertEqual(request.owner.deliveryState, .notApplicable)
             XCTAssertNil(request.owner.retirementReceipt)
             XCTAssertTrue(request.record.isReclaimable)
-            XCTAssertNil(request.issueTicket(messageID: 9, requestedLength: 4))
+            XCTAssertNil(request.issueTicket(requestedLength: 4))
         }
     }
 
@@ -566,7 +566,7 @@ private final class Transfer {
         let request = try prepare()
         request.startCreditWait()
         request.endCreditWait(charge: charge)
-        return (request, try XCTUnwrap(request.issueTicket(messageID: 9, requestedLength: 4)))
+        return (request, try XCTUnwrap(request.issueTicket(requestedLength: 4)))
     }
 
     func send() throws -> (SMBTransferRequest, SMBTransferTicket) {

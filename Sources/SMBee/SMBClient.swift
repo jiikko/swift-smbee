@@ -11,9 +11,8 @@ struct SMBReceivedFrame {
     let generation: UInt64
 }
 
-/// A variable length request reserves its CreditCharge before it fixes its payload and
-/// MessageId. The send task claims the reservation exactly once; a caller that is cancelled
-/// before the send task reaches it refunds the still-unclaimed credits.
+/// A variable length request reserves its CreditCharge before it fixes its payload. It claims the reservation once, on its way
+/// into the queue of the sender loop; a caller that gives up before that refunds it.
 private final class SMBPreReservedCredit: @unchecked Sendable {
     private let lock = NSLock()
     let charge: UInt16
@@ -153,10 +152,9 @@ struct SMBTreeCleanupIntent: Sendable {
     let deadlines: SMBCleanupDeadlines
 }
 
-private typealias SMBWireSendClosure = @Sendable ([UInt8], UInt64, UInt16?) async throws -> Void
-
 private enum SMBPostAuthSendKind {
-    /// NEGOTIATE and SESSION_SETUP, whose bytes are in the preauth integrity hash already (`SMBSessionHandshake`).
+    /// NEGOTIATE and SESSION_SETUP. The preauth integrity hash of SMB 3.1.1 has their bytes already (`SMBSessionHandshake`), so a
+    /// change on the way to the wire would give the client and the server different keys.
     case unsigned
     case signed
     case validateNegotiate(encrypt: Bool)
@@ -295,7 +293,6 @@ actor SMBSession {
     private var queuedControlSends: [SMBQueuedControlSend] = []
     private var wireDrainTerminalizationCountForTestingStorage = 0
     private var senderLoopTask: Task<Void, Never>?
-    private var senderLoopTaskID: UUID?
     private var nextRequestSequence: UInt64 = 0
     private var retirementLedger = SMBResourceRetirementLedger()
     var serverSideCopyRefusalReported = false
@@ -306,9 +303,8 @@ actor SMBSession {
     private var treeCleanupIntentPreparationWaiters: [SMBTreeIdentity: [CheckedContinuation<SMBTreeCleanupIntent?, Never>]] = [:]
     private var treeCreditPreparations: [SMBRequestIdentity: SMBTreeCreditPreparation] = [:]
     /// What waits for the soft deadline of a CLOSE or a TREE_DISCONNECT. A tree's starts with its intent, before the request
-    /// exists; a CLOSE's starts before the CLOSE waits for credit. An entry leaves when its request stops waiting for a
-    /// response, when nothing of its request is left to settle, when the cleanup of its tree ends, or when the deadline of a
-    /// tree passes before its request exists.
+    /// exists; a CLOSE's starts before the CLOSE waits for credit. An entry leaves when nothing of its request is left to
+    /// settle, when the cleanup of its tree ends, or when the deadline of a tree passes before its request exists.
     private var cleanupSoftTimers: [SMBRequestIdentity: Task<Void, Never>] = [:]
     private var softExpiredCleanupOwners: Set<SMBRequestIdentity> = []
     private let operationLifecycle = SMBOperationLifecycle()
@@ -357,8 +353,6 @@ actor SMBSession {
     private var postAuthPacketMutationHookForTesting: (@Sendable (UInt16, [UInt8]) -> [UInt8])?
 #endif
     private var creditFailureTask: Task<Void, Never>?
-    private var activeSendTasks: [UUID: Task<Void, Never>] = [:]
-    private var activeCancelTasks: [UUID: Task<Void, Never>] = [:]
     private var connectAttempted = false
     private var connectInFlight = false
     private var connectCompletionWaiters: [CheckedContinuation<Void, Never>] = []
@@ -1266,12 +1260,10 @@ actor SMBSession {
         softExpiredCleanupOwners.remove(owner)
     }
 
-    private func sendCancelWithoutGate(target: SMB2Cancel.Target, generation: UInt64) async throws -> Bool {
-        guard isGenerationActive(generation) else { return false }
+    private func sendCancelWithoutGate(target: SMB2Cancel.Target, generation: UInt64) async throws {
         let packet = try SMB2Cancel.encodeRequest(target: target, sessionId: sessionId)
         debugDump("CANCEL request", packet)
-        try await sendSigned(packet, generation: generation)
-        return true
+        try await sendSigned(packet, messageId: nil, generation: generation, charge: 0)
     }
 
     private func handleCancelSendFailure(_ error: Error, generation: UInt64) {
@@ -1281,21 +1273,10 @@ actor SMBSession {
         diagnostics.debugLogger.line("CANCEL request failed: \(error)")
     }
 
-    nonisolated private func startCallerCancellation(
-        messageId: UInt64,
-        identity: SMBRequestIdentity,
-        generation: UInt64
-    ) {
-        if messageId == Self.uncommittedMessageId {
-            Task(executorPreference: sessionExecutor) { [weak self] in
-                self?.sessionExecutor.recordExecutionContextForTesting(.cancellationTask)
-                await self?.scheduleCancel(identity: identity, generation: generation)
-            }
-        } else {
-            Task(executorPreference: sessionExecutor) { [weak self] in
-                self?.sessionExecutor.recordExecutionContextForTesting(.cancellationTask)
-                await self?.scheduleCancel(messageId: messageId, generation: generation, wait: false)
-            }
+    nonisolated private func startCallerCancellation(identity: SMBRequestIdentity, generation: UInt64) {
+        Task(executorPreference: sessionExecutor) { [weak self] in
+            self?.sessionExecutor.recordExecutionContextForTesting(.cancellationTask)
+            await self?.scheduleCancel(identity: identity, generation: generation)
         }
     }
 
@@ -1303,35 +1284,6 @@ actor SMBSession {
         sessionExecutor.recordExecutionContextForTesting(.cancellationTask)
         guard isGenerationActive(generation), identity.generation == generation else { return }
         await cancelPostAuthRequest(identity: identity)
-    }
-
-    private func scheduleCancel(messageId: UInt64, generation: UInt64, wait: Bool) async {
-        guard isGenerationActive(generation) else { return }
-        let operationID = UUID()
-        let executor = sessionExecutor
-        let task = Task(executorPreference: executor) { [weak self] in
-            executor.recordExecutionContextForTesting(.cancellationTask)
-            guard let self else { return }
-            await self.performScheduledCancel(
-                operationID: operationID,
-                messageId: messageId,
-                generation: generation
-            )
-        }
-        activeCancelTasks[operationID] = task
-        if wait { await task.value }
-    }
-
-    private func performScheduledCancel(operationID: UUID, messageId: UInt64, generation: UInt64) async {
-        if let target = cancelInFlightRequest(messageId: messageId, generation: generation),
-           isGenerationActive(generation) {
-            do {
-                _ = try await sendCancelWithoutGate(target: target, generation: generation)
-            } catch {
-                handleCancelSendFailure(error, generation: generation)
-            }
-        }
-        activeCancelTasks.removeValue(forKey: operationID)
     }
 
     func disconnect(treeId: UInt32) async {
@@ -1405,8 +1357,7 @@ actor SMBSession {
         } else {
             readerLifecycle = .stopped(generation: generation)
         }
-        let tasks = Array(activeSendTasks.values) + Array(activeCancelTasks.values)
-        for task in tasks { task.cancel() }
+        senderLoopTask?.cancel()
         for task in readerTasks.values { task.cancel() }
         transport.close()
         // The waiters get `connectionClosed` here, not `diagnosticError` (issue 188): a `timedOut` would read as the
@@ -1432,7 +1383,7 @@ actor SMBSession {
         diagnostics.warn(.sessionClosedOnFault, "cause=\(cause)", error: error)
     }
 
-    /// Explicit teardown observes the owned reader, send operations, CANCEL operations and
+    /// Explicit teardown observes the owned reader, the sender loop and
     /// credit drain. Fault paths remain synchronous so a reader never joins its own Task.
     func closeTransportAndWait(cause: String = "unspecified", diagnosticError: Error? = nil, onFault: Bool = false) async {
         sessionExecutor.recordExecutionContextForTesting(.closeJoin)
@@ -1448,10 +1399,7 @@ actor SMBSession {
         readerTaskJoinSnapshotHookForTesting?(readers.count)
         let joinWillAwait = readerTaskJoinWillAwaitHookForTesting
         await waitForConnectCompletion()
-        let sendTasks = Array(activeSendTasks.values)
-        let cancelTasks = Array(activeCancelTasks.values)
-        for task in sendTasks { await task.value }
-        for task in cancelTasks { await task.value }
+        await senderLoopTask?.value
         for (handle, reader) in readers {
             joinWillAwait?(handle)
             await reader.value
@@ -1529,9 +1477,8 @@ actor SMBSession {
         readerTasks.count
     }
 
-    func waitForActiveSendTasksForTesting() async {
-        let tasks = Array(activeSendTasks.values)
-        for task in tasks { await task.value }
+    func waitForSenderLoopForTesting() async {
+        await senderLoopTask?.value
     }
 
     func setReaderTaskExitHookForTesting(_ hook: (@Sendable (UUID) async -> Void)?) {
@@ -1736,14 +1683,13 @@ actor SMBSession {
             responseProtectionPolicy: responseProtectionPolicy,
             operationDeadline: nil
         )
-        record.usesSenderLoop = true
         record.commit(messageId: messageId, charge: record.maximumCreditCharge)
         if sent {
             record.finishSend()
             record.originalSendOwnerRecoveredAt = sessionTime.now()
         }
         wireRequests.insert(record)
-        wireRequests.awaitResponse(to: record, messageId: messageId)
+        wireRequests.awaitResponse(to: record)
         _ = try await withCheckedThrowingContinuation { continuation in
             // Swift 6.2 does not let this closure hold both the record and the state of the actor.
             wireRequests[identity]?.continuation = continuation
@@ -1754,7 +1700,6 @@ actor SMBSession {
 
     func activeRequestIdentityCountForTesting() -> Int {
         wireRequests.all.filter { $0.wire != .sessionTerminal }.count
-            + wireRequests.awaitingResponse.filter { !$0.usesSenderLoop }.count
     }
 
     func activePostAuthRequestRecordCountForTesting() -> Int {
@@ -1826,7 +1771,7 @@ actor SMBSession {
     }
 
     func senderTaskCountForTesting() -> Int {
-        activeSendTasks.count + activeCancelTasks.count + (senderLoopTask == nil ? 0 : 1)
+        senderLoopTask == nil ? 0 : 1
     }
 
     func activePostAuthRequestDeadlineCountForTesting() -> Int {
@@ -2361,10 +2306,7 @@ actor SMBSession {
     }
 
     private func unsignedWireTransaction(packet: [UInt8], responseLabel: String) async throws -> [UInt8] {
-        guard let generation = readerLifecycle.activeGeneration else {
-            throw wireFailure ?? SMBTransportError.connectionClosed
-        }
-        return try await demuxedWireTransaction(
+        try await demuxedWireTransaction(
             packet: packet,
             responseLabel: responseLabel,
             longPoll: false,
@@ -2372,17 +2314,7 @@ actor SMBSession {
             // NEGOTIATE and SESSION_SETUP: no key yet. `SMBSessionHandshake` checks the final SESSION_SETUP response
             // (`verifyFinalSessionSetupResponse`).
             responseProtectionPolicy: .sessionDefault,
-            sendKind: .unsigned,
-            send: { [weak self] packet, messageId, preparedCreditCharge in
-                guard let self else { throw CancellationError() }
-                try await self.sendUnsigned(
-                    packet,
-                    messageId: messageId,
-                    generation: generation,
-                    preparedCreditCharge: preparedCreditCharge,
-                    creditRequestAlreadyApplied: preparedCreditCharge != nil
-                )
-            }
+            sendKind: .unsigned
         ).bytes
     }
 
@@ -2459,18 +2391,7 @@ actor SMBSession {
                     cleanupDeadlines: cleanupDeadlines,
                     requestIdentity: requestIdentity,
                     creditReservation: creditReservation,
-                    sendKind: .signed,
-                    send: { [weak self] packet, messageId, preparedCreditCharge in
-                        guard let self else { throw CancellationError() }
-                        try await self.sendSigned(
-                            packet,
-                            messageId: messageId,
-                            generation: generation,
-                            creditReservation: preparedCreditCharge == nil ? creditReservation : nil,
-                            preparedCreditCharge: preparedCreditCharge,
-                            creditRequestAlreadyApplied: preparedCreditCharge != nil
-                        )
-                    }
+                    sendKind: .signed
                 )
             } onCancel: {
                 if cleanupFileId != nil || cleanupTreeIdentity != nil {
@@ -2478,7 +2399,7 @@ actor SMBSession {
                     // Explicit caller cancellation is handled by the credit waiter itself.
                     return
                 }
-                startCallerCancellation(messageId: requestHeader.messageId, identity: requestIdentity, generation: generation)
+                startCallerCancellation(identity: requestIdentity, generation: generation)
             }
         }
         let response: SMBReceivedFrame
@@ -2508,21 +2429,10 @@ actor SMBSession {
                 requestTimeoutPolicy: .eligible,
                 responseProtectionPolicy: encrypt ? .encryptedRequest : .signatureOrAEADRequired,
                 requestIdentity: requestIdentity,
-                sendKind: .validateNegotiate(encrypt: encrypt),
-                send: { [weak self] packet, messageId, preparedCreditCharge in
-                    guard let self else { throw CancellationError() }
-                    try await self.sendValidateNegotiateSigned(
-                        packet,
-                        messageId: messageId,
-                        encrypt: encrypt,
-                        generation: generation,
-                        preparedCreditCharge: preparedCreditCharge,
-                        creditRequestAlreadyApplied: preparedCreditCharge != nil
-                    )
-                }
+                sendKind: .validateNegotiate(encrypt: encrypt)
             )
         } onCancel: {
-            startCallerCancellation(messageId: requestHeader.messageId, identity: requestIdentity, generation: generation)
+            startCallerCancellation(identity: requestIdentity, generation: generation)
         }
         return frame
     }
@@ -2571,20 +2481,10 @@ actor SMBSession {
                 requestTimeoutPolicy: .excluded(.longPoll),
                 responseProtectionPolicy: security.responseProtectionPolicy,
                 requestIdentity: requestIdentity,
-                sendKind: .signed,
-                send: { [weak self] packet, messageId, preparedCreditCharge in
-                    guard let self else { throw CancellationError() }
-                    try await self.sendSigned(
-                        packet,
-                        messageId: messageId,
-                        generation: generation,
-                        preparedCreditCharge: preparedCreditCharge,
-                        creditRequestAlreadyApplied: preparedCreditCharge != nil
-                    )
-                }
+                sendKind: .signed
             )
         } onCancel: {
-            startCallerCancellation(messageId: requestHeader.messageId, identity: requestIdentity, generation: generation)
+            startCallerCancellation(identity: requestIdentity, generation: generation)
         }
     }
 
@@ -2638,13 +2538,14 @@ actor SMBSession {
         cleanupDeadlines: SMBCleanupDeadlines? = nil,
         requestIdentity suppliedIdentity: SMBRequestIdentity? = nil,
         creditReservation: SMBPreReservedCredit? = nil,
-        sendKind: SMBPostAuthSendKind,
-        send: @escaping SMBWireSendClosure
+        sendKind: SMBPostAuthSendKind
     ) async throws -> SMBReceivedFrame {
         let requestHeader: SMB2Header
         if let suppliedRequestHeader {
             requestHeader = suppliedRequestHeader
         } else {
+            // Our own encoders wrote the packet, so a failure to decode it is a bug of theirs. To go on with a guessed charge
+            // would take other credits from the window than the CreditCharge in the packet takes (issues/012).
             requestHeader = try SMB2Header.decode(packet)
         }
         guard let generation = readerLifecycle.activeGeneration else {
@@ -2735,43 +2636,6 @@ actor SMBSession {
         return response
     }
 
-    private func finishSendTask(sendOperationID: UUID, transferTicket: SMBTransferTicket?) {
-        if let transferTicket { transferSendOwnerFinished(transferTicket) }
-        activeSendTasks.removeValue(forKey: sendOperationID)
-    }
-
-    private func registerPendingResponse(
-        packet: [UInt8],
-        messageId: UInt64,
-        record: SMBWireRequest,
-        send: @escaping SMBWireSendClosure
-    ) {
-        startCleanupSoftTimerIfNeeded(for: record)
-        wireRequests.awaitResponse(to: record, messageId: messageId)
-        diagnostics.wire(
-            "pending",
-            "message_id=\(messageId) command=\(record.command) label=\(record.label) ts_ns=\(SMBPerfLog.timestampNanoseconds())"
-        )
-        let sendOperationID = UUID()
-        let transferTicket = record.transferOwner?.ticket
-        // Keep the actor alive and prefer its executor. Actor state after a suspension is
-        // updated through an explicit actor call because executor preference does not inherit isolation.
-        let executor = sessionExecutor
-        let generation = record.identity.generation
-        let sendTask = Task(executorPreference: executor) {
-            executor.recordExecutionContextForTesting(.sendOwnerTask)
-            await self.performDemuxSend(
-                packet: packet,
-                messageId: messageId,
-                generation: generation,
-                send: send
-            )
-            await self.finishSendTask(sendOperationID: sendOperationID, transferTicket: transferTicket)
-        }
-        activeSendTasks[sendOperationID] = sendTask
-        record.sendTask = sendTask
-    }
-
     /// Returns nil for a transfer's request, whose response goes to the transfer's window. Its record is in the session already
     /// (`transitionTransferRequest(.beginPreparing)`). The record of any other request joins here.
     private func enqueuePostAuthRequest(
@@ -2792,7 +2656,6 @@ actor SMBSession {
             try await beginCleanupAttempt(cleanupKey, owner: identity, command: header.command)
         }
         let maximumCreditCharge = creditReservation?.charge ?? max(1, header.creditCharge)
-        let creditCancellationToken = creditReservation?.cancellationToken
         if transferTicket == nil {
             startCleanupSoftTimerIfNeeded(for: record)
             wireRequests.insert(record)
@@ -2801,13 +2664,11 @@ actor SMBSession {
         var reservedCharge: UInt16 = 0
         do {
             reservedCharge = try await claimOrReserveCredit(
-                packet,
-                header: header,
+                for: header,
                 generation: generation,
                 creditReservation: creditReservation,
                 treeIdentity: treeIdentity,
-                requestIdentity: identity,
-                cancellationToken: creditCancellationToken
+                requestIdentity: identity
             )
             if transferTicket == nil { record.credit = .reserved(maximumCharge: maximumCreditCharge) }
             var preparedPacket = packet
@@ -2939,17 +2800,13 @@ actor SMBSession {
               !queuedPostAuthRequests.isEmpty || !queuedControlSends.isEmpty else {
             return
         }
-        let taskID = UUID()
-        senderLoopTaskID = taskID
         senderWakeCountForTestingStorage += 1
         senderLoopStartCountForTestingStorage += 1
         diagnostics.wire("sender_wake", "wakes=\(senderWakeCountForTestingStorage) starts=\(senderLoopStartCountForTestingStorage)")
-        let task = Task(executorPreference: sessionExecutor) { [self] in
+        senderLoopTask = Task(executorPreference: sessionExecutor) { [self] in
             sessionExecutor.recordExecutionContextForTesting(.senderTask)
-            await runSenderLoop(taskID: taskID, generation: generation)
+            await runSenderLoop(generation: generation)
         }
-        senderLoopTask = task
-        activeSendTasks[taskID] = task
         resumeSatisfiedTestingCountWaiters()
     }
 
@@ -3173,8 +3030,8 @@ actor SMBSession {
         beginSessionFaultTerminalization(cause: "post_auth_transfer_admission_failure", error: error)
     }
 
-    /// Fault owners close synchronously, then hand the join to a distinct task so they never
-    /// await a snapshot that can contain the reader/sender/send owner which found the fault.
+    /// Fault owners close synchronously, then hand the join to a distinct task: the join waits for the reader and for the sender
+    /// loop, and one of them can be the task that found the fault.
     private func beginSessionFaultTerminalization(cause: String, error: Error) {
         terminateTransportWithoutJoin(cause: cause, diagnosticError: error, onFault: true)
         scheduleTerminalJoin(cause: cause, diagnosticError: error)
@@ -3192,7 +3049,7 @@ actor SMBSession {
         }
     }
 
-    private func runSenderLoop(taskID: UUID, generation: UInt64) async {
+    private func runSenderLoop(generation: UInt64) async {
         sessionExecutor.recordExecutionContextForTesting(.senderLoop)
         while isGenerationActive(generation) {
             if !queuedControlSends.isEmpty {
@@ -3222,6 +3079,8 @@ actor SMBSession {
 
             // Synchronous on purpose: the stop check, MID allocation and send ownership stay in one
             // actor turn. Only the retired path suspends (credit refund), and it never commits.
+            // Until the request has its MessageId only this loop holds it, so a session that ended
+            // during an await here would leave its caller without an answer.
             if retireStoppedTransferRequestBeforeCommit(record) {
                 await returnSelectedRequestBeforeCommit(&item)
                 continue
@@ -3302,8 +3161,7 @@ actor SMBSession {
                 }
                 if item.sendKind.completesHeader { Self.patchMessageId(&packet, to: selectedMessageId) }
                 item.packet = nil
-                record.usesSenderLoop = true
-                wireRequests.awaitResponse(to: record, messageId: selectedMessageId)
+                wireRequests.awaitResponse(to: record)
                 diagnostics.wire(
                     "commit",
                     "request=\(record.identity.requestSequence) message_id=\(selectedMessageId) charge=\(item.reservedCharge) " +
@@ -3317,29 +3175,16 @@ actor SMBSession {
 
                 switch item.sendKind {
                 case .unsigned:
-                    try await sendUnsigned(
-                        packet,
-                        messageId: selectedMessageId,
-                        generation: generation,
-                        preparedCreditCharge: item.reservedCharge,
-                        creditRequestAlreadyApplied: true
-                    )
+                    try await sendPlaintext(packet, messageId: selectedMessageId, generation: generation, charge: item.reservedCharge)
                 case .signed:
-                    try await sendSigned(
-                        packet,
-                        messageId: selectedMessageId,
-                        generation: generation,
-                        preparedCreditCharge: item.reservedCharge,
-                        creditRequestAlreadyApplied: true
-                    )
+                    try await sendSigned(packet, messageId: selectedMessageId, generation: generation, charge: item.reservedCharge)
                 case .validateNegotiate(let encrypt):
                     try await sendValidateNegotiateSigned(
                         packet,
                         messageId: selectedMessageId,
                         encrypt: encrypt,
                         generation: generation,
-                        preparedCreditCharge: item.reservedCharge,
-                        creditRequestAlreadyApplied: true
+                        charge: item.reservedCharge
                     )
                 }
                 senderFrameCountForTestingStorage += 1
@@ -3347,7 +3192,7 @@ actor SMBSession {
                     "sender_frame",
                     "frames=\(senderFrameCountForTestingStorage) message_id=\(selectedMessageId) ts_ns=\(SMBPerfLog.timestampNanoseconds())"
                 )
-                await sendDidSucceed(messageId: selectedMessageId, generation: generation)
+                markRequestSent(messageId: selectedMessageId, generation: generation)
                 await completeReadyOperationBarriers()
                 if let transferTicket { transferSendOwnerFinished(transferTicket) }
                 resumeSatisfiedTestingCountWaiters()
@@ -3391,22 +3236,10 @@ actor SMBSession {
                 resumeSatisfiedTestingCountWaiters()
             }
         }
-        if senderLoopTaskID == taskID {
-            senderLoopTask = nil
-            senderLoopTaskID = nil
-            senderLoopExitCountForTestingStorage += 1
-            diagnostics.wire("sender_exit", "exits=\(senderLoopExitCountForTestingStorage)")
-            activeSendTasks.removeValue(forKey: taskID)
-            resumeSatisfiedTestingCountWaiters()
-            // A terminal transition or an enqueue racing with the idle edge can leave new
-            // work visible after the loop releases its running flag. Recheck in this same
-            // actor turn and start one replacement loop if needed.
-            if isGenerationActive(generation) {
-                startSenderLoopIfNeeded(generation: generation)
-            }
-        } else {
-            activeSendTasks.removeValue(forKey: taskID)
-        }
+        senderLoopTask = nil
+        senderLoopExitCountForTestingStorage += 1
+        diagnostics.wire("sender_exit", "exits=\(senderLoopExitCountForTestingStorage)")
+        resumeSatisfiedTestingCountWaiters()
     }
 
     /// The transfer driver can stop while the sender loop is suspended in an earlier send.
@@ -3430,28 +3263,22 @@ actor SMBSession {
               wireRequests[awaitingResponse: messageId]?.identity.generation == control.generation else {
             return
         }
-        guard !activeRecord.hasFinalResponse else {
-            let controlOwnerReleasedAt = sessionTime.now()
-            activeRecord.unselectedControlOwned = false
-            completeOperationBarrierIfWireWorkIsComplete(for: control.requestIdentity)
-            completeOrdinaryDrainIfReady(messageId: messageId, conditionCompletedAt: controlOwnerReleasedAt)
-            return
-        }
         activeRecord.unselectedControlOwned = false
         activeRecord.selectedCancelOwned = true
+        // An interim that comes while the CANCEL is being sent makes a sync target out of date. That does no harm: a server that
+        // gets a sync CANCEL looks for the MessageId (MS-SMB2 §3.3.5.16).
         let target: SMB2Cancel.Target
         if let asyncId = activeRecord.asyncId {
             target = .async(messageId: messageId, asyncId: asyncId)
         } else {
             target = .sync(messageId: messageId)
         }
-        guard try await sendCancelWithoutGate(target: target, generation: control.generation) else { return }
+        try await sendCancelWithoutGate(target: target, generation: control.generation)
         guard isGenerationActive(control.generation) else { return }
         let cancelOwnerRecoveredAt = sessionTime.now()
         senderFrameCountForTestingStorage += 1
         diagnostics.wire("sender_frame", "frames=\(senderFrameCountForTestingStorage) cancel_target=\(messageId)")
-        guard isGenerationActive(control.generation),
-              wireRequests[awaitingResponse: messageId]?.identity == control.requestIdentity,
+        guard wireRequests[awaitingResponse: messageId]?.identity == control.requestIdentity,
               let currentRecord = wireRequests[control.requestIdentity] else {
             return
         }
@@ -3532,7 +3359,6 @@ actor SMBSession {
             ))
         }
         startSenderLoopIfNeeded(generation: identity.generation)
-        completeOrdinaryDrainIfReady(messageId: messageId, conditionCompletedAt: cancelAt)
         await completeReadyOperationBarriers()
     }
 
@@ -3593,13 +3419,11 @@ actor SMBSession {
         conditionCompletedAt: ContinuousClock.Instant
     ) {
         guard let record = wireRequests[awaitingResponse: messageId],
-              record.usesSenderLoop,
               record.canFinishFinalResponse else {
             return
         }
         if let timer = record.wireDrainTimer {
-            // No caller gets here at or after the deadline: most compare their time first, and the other two never find the
-            // request settled. This is for a new caller that does not compare.
+            // Every caller compares its time with the deadline first. This is for a new caller that does not.
             guard conditionCompletedAt < timer.deadline else {
                 beginWireDrainTerminalization(cause: "wire_drain_owner_after_deadline")
                 return
@@ -3608,7 +3432,7 @@ actor SMBSession {
             record.wireDrainTimer = nil
         }
         if let final = record.heldFinal {
-            finishAcceptedFinal(final, messageId: messageId)
+            finishAcceptedFinal(final, of: record, messageId: messageId)
             if !hasReaderEligibleResponseOutstanding {
                 makeReaderDormantIfIdle(generation: record.identity.generation)
             }
@@ -3864,8 +3688,6 @@ actor SMBSession {
 
     private func removePendingResponse(messageId: UInt64) {
         guard let record = wireRequests.stopAwaitingResponse(messageId: messageId) else { return }
-        // Nothing reclaims the record of a request sent before authentication, so without this its timer would stay.
-        if record.cleanupDeadlines != nil { dropCleanupSoftTimer(for: record.identity) }
         queuedControlSends.removeAll { $0.requestIdentity == record.identity }
         reclaimActivePostAuthRequestRecordIfEligible(record.identity)
         resumeCancelledRequestDrainWaiters()
@@ -3912,7 +3734,7 @@ actor SMBSession {
     }
 
     private var hasCancelledPostAuthRequests: Bool {
-        wireRequests.awaitingResponse.contains { $0.usesSenderLoop && $0.isCancelledTombstone }
+        wireRequests.awaitingResponse.contains(where: \.isCancelledTombstone)
     }
 
     func drainCancelledRequestsBeforeDisconnect() async -> Bool {
@@ -3970,38 +3792,6 @@ actor SMBSession {
         let waiter = cancelledRequestDrainWaiters.remove(at: index)
         resumeSatisfiedTestingCountWaiters()
         waiter.continuation.resume(throwing: CancellationError())
-    }
-
-    private func performDemuxSend(
-        packet: [UInt8],
-        messageId: UInt64,
-        generation: UInt64,
-        send: @escaping SMBWireSendClosure
-    ) async {
-        do {
-            try await sendAndLog(
-                packet: packet,
-                messageId: messageId,
-                send: { packet, messageId in
-                    try await send(packet, messageId, nil)
-                }
-            )
-            await sendDidSucceed(messageId: messageId, generation: generation)
-        } catch {
-            diagnostics.wire("send_failed", "message_id=\(messageId) error=\(SMBSessionDiagnostics.describe(error))")
-            let isCancellation = error is CancellationError
-            let isTransferSend = wireRequests[awaitingResponse: messageId]?.transferOwner != nil
-            let responseError: Error = isCancellation
-                ? error
-                : (wireFailure ?? SMBTransportError.connectionClosed)
-            // Every failure after continuation registration terminates this transaction,
-            // even when an earlier close made the terminal transition a no-op.
-            failPendingResponse(messageId: messageId, error: responseError)
-            if !isCancellation || isTransferSend {
-                let cause = isTransferSend ? "transfer_send_failure" : "send_failure"
-                beginSessionFaultTerminalization(cause: cause, error: error)
-            }
-        }
     }
 
     private func treeIdentityForRequest(treeId: UInt32, command: UInt16) -> SMBTreeIdentity? {
@@ -4211,27 +4001,6 @@ actor SMBSession {
 
         let treeEntry = treeCleanupIntents.first { $0.value.owner == identity }
         guard let record = wireRequests[identity] else {
-            if let record = wireRequests.awaitingResponse.first(where: { $0.identity == identity }), let messageId = record.messageId {
-                if record.sendHasStarted {
-                    applyCleanupDeadlineEvent(.softTimeout, at: now, messageId: messageId, record: record)
-                } else {
-                    removePendingResponse(messageId: messageId)
-                    record.sendTask?.cancel()
-                    if let fileId = record.cleanupKey {
-                        transitionCleanupLedger(fileId, owner: identity, .retireUnsentForDeadline)
-                    }
-                    if let tree = record.cleanupTreeIdentity {
-                        retirementLedger.retireTreeCleanupUnsentForDeadline(tree, owner: identity)
-                    }
-                    timeOutCallerOfCleanupRequest(record)
-                    resumeSatisfiedTestingCountWaiters()
-                }
-                if let treeEntry {
-                    _ = retirementLedger.transitionTreeLifecycle(treeEntry.key, owner: identity, event: .retireUnknown)
-                    await operationLifecycle.expireClose(treeEntry.value.facadeOwner)
-                }
-                return
-            }
             if let treeEntry {
                 dropCleanupSoftTimer(for: identity)
                 retirementLedger.retireTreeCleanupUnsentForDeadline(treeEntry.key, owner: identity)
@@ -4409,90 +4178,16 @@ actor SMBSession {
         return result.state
     }
 
-    nonisolated private func sendAndLog(
-        packet: [UInt8],
-        messageId: UInt64,
-        send: @Sendable ([UInt8], UInt64) async throws -> Void
-    ) async throws {
-        try await send(packet, messageId)
-        // Scheduling may still invert sent/recv; causality needs transport observation, so consumers reject inversions as invalid.
-        diagnostics.wire("sent", "message_id=\(messageId) ts_ns=\(SMBPerfLog.timestampNanoseconds())")
-    }
-
-    private func sendUnsigned(
-        _ packet: [UInt8],
-        messageId: UInt64? = nil,
-        generation: UInt64,
-        creditReservation: SMBPreReservedCredit? = nil,
-        preparedCreditCharge: UInt16? = nil,
-        creditRequestAlreadyApplied: Bool = false
-    ) async throws {
-        // Deliberately NOT patched here. sendUnsigned carries the NEGOTIATE / SESSION_SETUP
-        // preauth messages (via unsignedWireTransaction), whose exact sent bytes must match
-        // the copies folded into the SMB 3.1.1 preauth-integrity hash (`SMBSessionHandshake`). A
-        // CreditRequest patch here would desync client/server key derivation and fail every
-        // signed/encrypted op. Post-auth traffic is patched in sendSigned before it delegates
-        // here for anonymous (unsigned) sessions.
-        try Task.checkCancellation()
-        try await sendPlaintext(
-            packet,
-            messageId: messageId,
-            generation: generation,
-            creditReservation: creditReservation,
-            preparedCreditCharge: preparedCreditCharge
-        )
-    }
-
-    private func sendSigned(
-        _ packet: [UInt8],
-        messageId: UInt64? = nil,
-        generation: UInt64,
-        creditReservation: SMBPreReservedCredit? = nil,
-        preparedCreditCharge: UInt16? = nil,
-        creditRequestAlreadyApplied: Bool = false
-    ) async throws {
-        // Single credit-patch point for all post-auth traffic: sendSigned handles every
-        // signedWireTransaction op, so patching once here (before signing/sealing) covers signed,
-        // encrypted, and anonymous paths while leaving the preauth NEGOTIATE/SESSION_SETUP messages
-        // (sent directly via sendUnsigned) untouched for 3.1.1 preauth-integrity.
-        var packet = packet
-        if !creditRequestAlreadyApplied {
-            applyCreditRequest(to: &packet)
-        }
-        guard isGenerationActive(generation) else { throw SMBTransportError.connectionClosed }
-        try Task.checkCancellation()
+    private func sendSigned(_ packet: [UInt8], messageId: UInt64?, generation: UInt64, charge: UInt16) async throws {
         if security.hasEncryptionKey {
-            try await sendEncrypted(
-                packet,
-                messageId: messageId,
-                generation: generation,
-                creditReservation: creditReservation,
-                preparedCreditCharge: preparedCreditCharge
-            )
+            try await sendEncrypted(packet, messageId: messageId, generation: generation, charge: charge)
             return
         }
         // No signing key means an anonymous/guest session (NTLM anonymous yields no session key
         // material). Such sessions cannot sign; the server granted access without requiring signing
         // (signingRequired was false at NEGOTIATE), so send the packet unsigned.
-        guard security.hasSigningKey else {
-            try await sendUnsigned(
-                packet,
-                messageId: messageId,
-                generation: generation,
-                creditReservation: creditReservation,
-                preparedCreditCharge: preparedCreditCharge,
-                creditRequestAlreadyApplied: creditRequestAlreadyApplied
-            )
-            return
-        }
-        packet = try security.sign(packet)
-        try await sendPlaintext(
-            packet,
-            messageId: messageId,
-            generation: generation,
-            creditReservation: creditReservation,
-            preparedCreditCharge: preparedCreditCharge
-        )
+        let sent = security.hasSigningKey ? try security.sign(packet) : packet
+        try await sendPlaintext(sent, messageId: messageId, generation: generation, charge: charge)
     }
 
     private func sendValidateNegotiateSigned(
@@ -4500,36 +4195,20 @@ actor SMBSession {
         messageId: UInt64,
         encrypt: Bool,
         generation: UInt64,
-        preparedCreditCharge: UInt16? = nil,
-        creditRequestAlreadyApplied: Bool = false
+        charge: UInt16
     ) async throws {
-        var packet = packet
-        if !creditRequestAlreadyApplied {
-            applyCreditRequest(to: &packet)
-        }
-        guard isGenerationActive(generation) else { throw SMBTransportError.connectionClosed }
         guard security.hasSigningKey else {
             throw SMBCodecError.invalidValue("VALIDATE_NEGOTIATE_INFO request requires a signing key")
         }
         // MS-SMB2 §3.2.5.5 requires signing before §3.1.4.3 applies transform encryption.
-        packet = try security.sign(packet)
+        let signed = try security.sign(packet)
         if encrypt {
             guard security.hasEncryptionKey else {
                 throw SMBCodecError.invalidValue("VALIDATE_NEGOTIATE_INFO requires unavailable SMB encryption")
             }
-            try await sendEncrypted(
-                packet,
-                messageId: messageId,
-                generation: generation,
-                preparedCreditCharge: preparedCreditCharge
-            )
+            try await sendEncrypted(signed, messageId: messageId, generation: generation, charge: charge)
         } else {
-            try await sendPlaintext(
-                packet,
-                messageId: messageId,
-                generation: generation,
-                preparedCreditCharge: preparedCreditCharge
-            )
+            try await sendPlaintext(signed, messageId: messageId, generation: generation, charge: charge)
         }
         validateNegotiateSentCountForTestingStorage += 1
     }
@@ -4538,7 +4217,6 @@ actor SMBSession {
         guard isGenerationActive(generation),
               let messageId,
               let record = wireRequests[awaitingResponse: messageId],
-              record.usesSenderLoop,
               record.cleanupDeadlines != nil else {
             return nil
         }
@@ -4549,75 +4227,27 @@ actor SMBSession {
         return messageId
     }
 
-    private func sendPlaintext(
-        _ packet: [UInt8],
-        messageId: UInt64?,
-        generation: UInt64,
-        creditReservation: SMBPreReservedCredit? = nil,
-        preparedCreditCharge: UInt16? = nil
-    ) async throws {
-        try await sendFramedPacket(
-            packet,
-            messageId: messageId,
-            generation: generation,
-            creditReservation: creditReservation,
-            preparedCreditCharge: preparedCreditCharge
-        ) { [packet] }
+    private func sendPlaintext(_ packet: [UInt8], messageId: UInt64?, generation: UInt64, charge: UInt16) async throws {
+        try await sendFramedPacket(messageId: messageId, generation: generation, charge: charge) { [packet] }
     }
 
-    private func sendEncrypted(
-        _ packet: [UInt8],
-        messageId: UInt64? = nil,
-        generation: UInt64,
-        creditReservation: SMBPreReservedCredit? = nil,
-        preparedCreditCharge: UInt16? = nil
-    ) async throws {
-        // Callers patch credits before signing/sealing; do not patch the packet again here.
+    private func sendEncrypted(_ packet: [UInt8], messageId: UInt64?, generation: UInt64, charge: UInt16) async throws {
         let sealed = try security.seal(packet, sessionId: sessionId)
-        try Task.checkCancellation()
-        try await sendFramedPacket(
-            packet,
-            messageId: messageId,
-            generation: generation,
-            creditReservation: creditReservation,
-            preparedCreditCharge: preparedCreditCharge
-        ) { [try sealed.header.encode(), sealed.ciphertext] }
+        try await sendFramedPacket(messageId: messageId, generation: generation, charge: charge) {
+            [try sealed.header.encode(), sealed.ciphertext]
+        }
     }
 
-    /// `packet` is the plaintext request, which `claimOrReserveCredit` reads the credit charge from.
-    /// `payload` builds what goes on the wire; it runs inside the `do`, so a failure to build it is
-    /// terminalized and refunded like a send failure.
+    /// `messageId` is nil for a CANCEL, which has no id and takes no credit of its own (MS-SMB2 §3.2.4.1.2: it has to go out
+    /// while the request that it cancels still holds the window). `payload` builds what goes on the wire; it runs inside the
+    /// `do`, so a failure to build it is terminalized and refunded like a send failure.
     private func sendFramedPacket(
-        _ packet: [UInt8],
         messageId: UInt64?,
         generation: UInt64,
-        creditReservation: SMBPreReservedCredit?,
-        preparedCreditCharge: UInt16?,
+        charge: UInt16,
         payload: () throws -> [[UInt8]]
     ) async throws {
-        let reservedCharge: UInt16
-        if let preparedCreditCharge {
-            reservedCharge = preparedCreditCharge
-        } else {
-            reservedCharge = try await claimOrReserveCredit(
-                packet,
-                generation: generation,
-                creditReservation: creditReservation
-            )
-        }
-        let committed = preparedCreditCharge != nil
-        guard isGenerationActive(generation) else {
-            if !committed { await refundCredit(charge: reservedCharge) }
-            throw SMBTransportError.connectionClosed
-        }
-        guard !Task.isCancelled else {
-            if !committed { await refundCredit(charge: reservedCharge) }
-            throw CancellationError()
-        }
-        if let messageId, !markSendStarted(messageId: messageId, generation: generation) {
-            if !committed { await refundCredit(charge: reservedCharge) }
-            throw CancellationError()
-        }
+        if let messageId, let ticket = wireRequests[awaitingResponse: messageId]?.transferOwner?.ticket { transferSendStarted(ticket) }
         do {
             try await transport.send(DirectTCPFraming.segments(try payload()))
             guard isGenerationActive(generation) else { throw SMBTransportError.connectionClosed }
@@ -4630,7 +4260,7 @@ actor SMBSession {
         } catch {
             terminalizeSendFailureBeforeCreditRefund(messageId: messageId, error: error)
             await creditFailureTask?.value
-            await refundCredit(charge: reservedCharge)
+            await refundCredit(charge: charge)
             throw error
         }
     }
@@ -4674,7 +4304,7 @@ actor SMBSession {
 
     /// Receive suspension leaves the session actor available to senders. Framing, decrypt,
     /// credit grant ordering and dispatch then run on that same actor without a frame-level
-    /// actor handoff. This task reads only while a sent request
+    /// actor handoff. This task reads only while a request that has its MessageId
     /// still owes a wire response (including a cancelled request's final-response tombstone).
     private func runActorRawReader(generation: UInt64, handle: UUID) async -> Error? {
         sessionExecutor.recordExecutionContextForTesting(.readerLoop)
@@ -4753,9 +4383,9 @@ actor SMBSession {
         guard isGenerationActive(generation) else { return false }
         guard hasReaderEligibleResponseOutstanding else {
             // Commit the stop and lifecycle transition in this actor turn, with no await
-            // after the final dispatch. A send completion therefore sees either this reader
-            // as running or the dormant state and starts a replacement; it cannot fall into
-            // the gap before the old Task returns.
+            // after the final dispatch. The sender loop, which has just given a request its
+            // MessageId, therefore sees either this reader as running or the dormant state and
+            // starts a replacement; it cannot fall into the gap before the old Task returns.
             makeReaderDormantIfIdle(generation: generation, handle: handle)
             return false
         }
@@ -4786,15 +4416,15 @@ actor SMBSession {
     }
 
     /// An early final satisfies this request's response obligation even if the transport's
-    /// full-send callback has not returned yet. Keep the send owner in the pending ledger,
-    /// but stop reading before the next frame so a later response cannot be consumed before
+    /// full-send callback has not returned yet. The request stays in the table until its send ends,
+    /// but the reader stops before the next frame, so a later response cannot be consumed before
     /// its request is committed. A cancelled request remains eligible as a tombstone until
     /// its final arrives, and STATUS_PENDING remains eligible until a final is accepted.
     /// A request whose final arrived can stay pending while its CANCEL is still being sent. It must not keep the reader
     /// in a receive: the CANCEL's completion would then cancel that receive, and the socket transports answer a cancelled
     /// receive by closing the connection (issue 319).
     private var hasReaderEligibleResponseOutstanding: Bool {
-        wireRequests.awaitingResponse.contains { !$0.hasFinalResponse && ($0.usesSenderLoop || $0.isFullySent) }
+        wireRequests.awaitingResponse.contains { !$0.hasFinalResponse }
     }
 
     /// Once the last response-eligible record is gone, the reader stops before another
@@ -4907,8 +4537,7 @@ actor SMBSession {
         guard let identity = effect.requestIdentity else { return }
         guard let record = wireRequests[awaitingResponse: effect.messageId],
               record.identity == identity,
-              record.identity.generation == generation,
-              record.sendHasStarted else {
+              record.identity.generation == generation else {
             throw SMBCodecError.invalidValue("SMB response request identity changed before commit")
         }
     }
@@ -4958,33 +4587,24 @@ actor SMBSession {
                     .wireFinalAccepted(transferTicket, at: acceptedAt, hasGrant: effect.credits != nil)
                 )
             }
-            if record.usesSenderLoop {
-                if let deadline = record.wireDrainTimer?.deadline, acceptedAt >= deadline {
-                    beginWireDrainTerminalization(cause: "wire_drain_final_at_or_after_deadline")
-                    return
-                }
-                recordAcceptedFinal(of: record, interimCount: interimCount, frame: frame, status: status, at: acceptedAt)
-                // `transitionTransferRequest` above has written all this for a transfer.
-                if transferTicket == nil {
-                    record.acceptFinal(at: acceptedAt, hasGrant: effect.credits != nil)
-                }
-                if record.unselectedControlOwned {
-                    queuedControlSends.removeAll { $0.requestIdentity == identity }
-                    record.unselectedControlOwned = false
-                }
-                completeOperationBarrierIfWireWorkIsComplete(for: identity)
-                completeOrdinaryDrainIfReady(
-                    messageId: effect.messageId,
-                    conditionCompletedAt: acceptedAt
-                )
-                return
-            }
-            if record.isFullySent {
-                finishAcceptedFinal(SMBHeldFinalResponse(frame: frame, status: status), messageId: effect.messageId)
+            if let deadline = record.wireDrainTimer?.deadline, acceptedAt >= deadline {
+                beginWireDrainTerminalization(cause: "wire_drain_final_at_or_after_deadline")
                 return
             }
             recordAcceptedFinal(of: record, interimCount: interimCount, frame: frame, status: status, at: acceptedAt)
-            if transferTicket == nil { record.wire = .finalAccepted }
+            // `transitionTransferRequest` above has written all this for a transfer.
+            if transferTicket == nil {
+                record.acceptFinal(at: acceptedAt, hasGrant: effect.credits != nil)
+            }
+            if record.unselectedControlOwned {
+                queuedControlSends.removeAll { $0.requestIdentity == identity }
+                record.unselectedControlOwned = false
+            }
+            completeOperationBarrierIfWireWorkIsComplete(for: identity)
+            completeOrdinaryDrainIfReady(
+                messageId: effect.messageId,
+                conditionCompletedAt: acceptedAt
+            )
         }
     }
 
@@ -4997,26 +4617,12 @@ actor SMBSession {
     ) -> SMBCleanupDeadlineDisposition {
         guard let deadlines = record.cleanupDeadlines else { return .beforeSoft }
 
-        let fullSendCompletedAt: ContinuousClock.Instant?
-        let sendOwnerRecoveredAt: ContinuousClock.Instant?
-        if record.usesSenderLoop {
-            fullSendCompletedAt = record.fullSendCompletedAt
-            sendOwnerRecoveredAt = record.originalSendOwnerRecoveredAt
-        } else if record.isFullySent {
-            // A cleanup request sent before authentication. Only tests send one.
-            fullSendCompletedAt = deadlines.intentAt
-            sendOwnerRecoveredAt = deadlines.intentAt
-        } else {
-            fullSendCompletedAt = nil
-            sendOwnerRecoveredAt = nil
-        }
-
         let disposition = deadlines.disposition(
             for: event,
             at: eventTime,
-            fullSendCompletedAt: fullSendCompletedAt,
+            fullSendCompletedAt: record.fullSendCompletedAt,
             finalAcceptedAt: record.finalAcceptedAt,
-            sendOwnerRecoveredAt: sendOwnerRecoveredAt
+            sendOwnerRecoveredAt: record.originalSendOwnerRecoveredAt
         )
         switch disposition {
         case .beforeSoft, .completedBeforeSoft:
@@ -5137,12 +4743,8 @@ actor SMBSession {
         }
     }
 
-    private func finishAcceptedFinal(_ final: SMBHeldFinalResponse, messageId: UInt64) {
+    private func finishAcceptedFinal(_ final: SMBHeldFinalResponse, of record: SMBWireRequest, messageId: UInt64) {
         let status = final.status
-        guard let record = wireRequests[awaitingResponse: messageId] else { return }
-        if record.usesSenderLoop {
-            guard record.canFinishFinalResponse, record.wireDrainTimer == nil else { return }
-        }
         let transferTicket = record.transferOwner?.ticket
         if transferTicket == nil, record.caller == .pending { record.caller = .success }
         removePendingResponse(messageId: messageId)
@@ -5209,66 +4811,20 @@ actor SMBSession {
         await completeReadyOperationBarriers()
     }
 
-    private func markSendStarted(messageId: UInt64, generation: UInt64) -> Bool {
+    private func markRequestSent(messageId: UInt64, generation: UInt64) {
         guard isGenerationActive(generation),
               let record = wireRequests[awaitingResponse: messageId],
-              record.identity.generation == generation else {
-            return false
-        }
-        // The sender loop commits a request when it gives it a MessageId. A transaction sent before authentication commits here.
-        if case .notStarted = record.send {
-            record.send = .committed(messageId: messageId, charge: record.maximumCreditCharge)
-        }
-        if let ticket = record.transferOwner?.ticket { transferSendStarted(ticket) }
-        return true
-    }
-
-    private func sendDidSucceed(messageId: UInt64, generation: UInt64) async {
-        if wireRequests[awaitingResponse: messageId]?.usesSenderLoop == true {
-            _ = markRequestSent(messageId: messageId, generation: generation)
+              record.identity.generation == generation else { return }
+        let transferTicket = record.transferOwner?.ticket
+        let ownerRecoveredAt = sessionTime.now()
+        if record.cleanupDeadlines != nil,
+           applyCleanupDeadlineEvent(.sendOwnerRecovered, at: ownerRecoveredAt, messageId: messageId, record: record) == .terminal {
             return
         }
-        let target = reconcileSuccessfulSend(messageId: messageId, generation: generation)
-        guard let target else { return }
-        do {
-            _ = try await sendCancelWithoutGate(target: target, generation: generation)
-        } catch {
-            handleCancelSendFailure(error, generation: generation)
-        }
-    }
-
-    /// Reconcile the full-send callback with receive correlation already bound to this
-    /// RequestIdentity. An accepted early final is released only at this caller gate.
-    private func reconcileSuccessfulSend(messageId: UInt64, generation: UInt64) -> SMB2Cancel.Target? {
-        guard isGenerationActive(generation) else { return nil }
-        let target = markRequestSent(messageId: messageId, generation: generation)
-        if hasReaderEligibleResponseOutstanding {
-            startReaderIfNeeded(generation: generation)
-        } else {
-            makeReaderDormantIfIdle(generation: generation)
-        }
-        return target
-    }
-
-    @discardableResult
-    private func markRequestSent(messageId: UInt64, generation: UInt64) -> SMB2Cancel.Target? {
-        guard isGenerationActive(generation),
-              let record = wireRequests[awaitingResponse: messageId],
-              record.identity.generation == generation else { return nil }
-        let transferTicket = record.transferOwner?.ticket
-        var originalOwnerRecoveredAt: ContinuousClock.Instant?
-        if record.usesSenderLoop {
-            let ownerRecoveredAt = sessionTime.now()
-            originalOwnerRecoveredAt = ownerRecoveredAt
-            if record.cleanupDeadlines != nil,
-               applyCleanupDeadlineEvent(.sendOwnerRecovered, at: ownerRecoveredAt, messageId: messageId, record: record) == .terminal {
-                return nil
-            }
-            record.originalSendOwnerRecoveredAt = ownerRecoveredAt
-            if let deadline = record.wireDrainTimer?.deadline, ownerRecoveredAt >= deadline {
-                beginWireDrainTerminalization(cause: "wire_drain_original_owner_after_deadline")
-                return nil
-            }
+        record.originalSendOwnerRecoveredAt = ownerRecoveredAt
+        if let deadline = record.wireDrainTimer?.deadline, ownerRecoveredAt >= deadline {
+            beginWireDrainTerminalization(cause: "wire_drain_original_owner_after_deadline")
+            return
         }
         requestSentCountForTestingStorage += 1
         if transferTicket == nil {
@@ -5291,16 +4847,9 @@ actor SMBSession {
             }
             transferFullySent(transferTicket, responseDeadline: responseDeadline, at: acceptedAt)
         }
-        if let final = record.heldFinal {
-            if record.usesSenderLoop {
-                completeOrdinaryDrainIfReady(
-                    messageId: messageId,
-                    conditionCompletedAt: ownerRecoveryDecisionTime(originalOwnerRecoveredAt)
-                )
-                return nil
-            }
-            finishAcceptedFinal(final, messageId: messageId)
-            return nil
+        guard record.heldFinal == nil else {
+            completeOrdinaryDrainIfReady(messageId: messageId, conditionCompletedAt: ownerRecoveredAt)
+            return
         }
         if record.cleanupKey != nil || record.cleanupTreeIdentity != nil {
             // A full send stays in `sending` until the absolute soft deadline. The deadline
@@ -5321,23 +4870,7 @@ actor SMBSession {
             )
             record.responseTimer = SMBDeadlineTimer(identity: identity, deadline: responseDeadline, task: task)
         }
-        if record.usesSenderLoop {
-            completeOrdinaryDrainIfReady(
-                messageId: messageId,
-                conditionCompletedAt: ownerRecoveryDecisionTime(originalOwnerRecoveredAt)
-            )
-            return nil
-        }
-        guard record.isCancelledTombstone else { return nil }
-        if let asyncId = record.asyncId {
-            return .async(messageId: messageId, asyncId: asyncId)
-        }
-        return .sync(messageId: messageId)
-    }
-
-    private func ownerRecoveryDecisionTime(_ captured: ContinuousClock.Instant?) -> ContinuousClock.Instant {
-        if let captured { return captured }
-        return sessionTime.now()
+        completeOrdinaryDrainIfReady(messageId: messageId, conditionCompletedAt: ownerRecoveredAt)
     }
 
     private func requestDidTimeOut(messageId: UInt64, command: UInt16, generation: UInt64, identity: UUID) {
@@ -5371,7 +4904,7 @@ actor SMBSession {
         }
         removePendingResponse(messageId: messageId)
         record.stopResponseTimer()
-        diagnostics.wire("request_timeout", "message_id=\(messageId) command=\(command) send_started=\(record.sendHasStarted ? 1 : 0)")
+        diagnostics.wire("request_timeout", "message_id=\(messageId) command=\(command)")
         failCaller(of: record, error: SMBTransportError.timedOut)
         // A timed-out sent MessageId cannot be abandoned while the connection remains usable:
         // closing the whole session avoids creating a CommandSequenceWindow hole. Credits are
@@ -5380,59 +4913,8 @@ actor SMBSession {
         requestTimeoutCompletionCountForTestingStorage += 1
     }
 
-    private func failPendingResponse(messageId: UInt64, error: Error) {
-        guard let record = wireRequests[awaitingResponse: messageId] else { return }
-        let isCancellation = error is CancellationError
-        let callerState = SMBRequestCallerState(failure: error)
-        if let ticket = record.transferOwner?.ticket {
-            _ = transitionTransferRequest(
-                ticket.transferIdentifier,
-                .callerTerminal(ticket, state: callerState, wire: isCancellation ? nil : .sessionTerminal)
-            )
-        } else if record.caller == .pending {
-            record.caller = callerState
-        }
-        record.stopResponseTimer()
-        // Cancellation releases the caller but the wire response is unfinished — retain the
-        // same record until its final response so it can keep correlating late frames.
-        let waitsForItsResponse = isCancellation && record.sendHasStarted
-        if !waitsForItsResponse {
-            removePendingResponse(messageId: messageId)
-            if !record.sendHasStarted { record.sendTask?.cancel() }
-        }
-        failCaller(of: record, error: error)
-        if waitsForItsResponse, ordinaryCancellationTombstoneCount > Self.maxCancellationTombstones {
-            beginSessionFaultTerminalization(
-                cause: "cancel_tombstone_limit",
-                error: SMBCodecError.invalidValue("SMB cancelled request tombstone limit exceeded")
-            )
-        }
-    }
-
     private var ordinaryCancellationTombstoneCount: Int {
         wireRequests.awaitingResponse.filter { $0.cleanupKey == nil && $0.isCancelledTombstone }.count
-    }
-
-    /// Resolves the CANCEL form in the same actor turn that observes the cancellation:
-    /// if an interim already stored an AsyncId the async form is required, otherwise sync.
-    /// The decision is atomic (no suspension between reading the request's state and
-    /// choosing the form) and at most one CANCEL is ever produced per request; however
-    /// the actual send suspends afterwards, so an interim processed in that window can
-    /// make an already-decided sync CANCEL stale on the wire. That is harmless: servers
-    /// fall back to MessageId lookup for sync CANCEL (MS-SMB2 §3.3.5.16).
-    private func cancelInFlightRequest(messageId: UInt64, generation: UInt64) -> SMB2Cancel.Target? {
-        guard isGenerationActive(generation),
-              let record = wireRequests[awaitingResponse: messageId],
-              record.identity.generation == generation,
-              !record.isCancelledTombstone else { return nil }
-        let wasSent = record.isFullySent
-        let asyncId = record.asyncId
-        failPendingResponse(messageId: messageId, error: CancellationError())
-        guard wasSent, isGenerationActive(generation) else { return nil }
-        if let asyncId {
-            return .async(messageId: messageId, asyncId: asyncId)
-        }
-        return .sync(messageId: messageId)
     }
 
     private func failAllPendingResponses(error: Error) {
@@ -5460,16 +4942,8 @@ actor SMBSession {
             failCaller(of: item.record, error: error)
         }
         for record in pending.values {
-            // Nothing of a request sent before authentication is left after this, so its timer leaves here. The timers of the
-            // other requests leave with their records or with the cleanup of their tree, or the close of the session cancels
-            // them and waits for them.
-            if !record.usesSenderLoop { dropCleanupSoftTimer(for: record.identity) }
             record.stopResponseTimer()
             record.stopCleanupHardTimer()
-            // Every `failWire` caller also closes the transport, so cancelling a send that
-            // already started is safe, and it keeps a blocked send task from surviving the
-            // session failure. A cancelled tombstone may still own one.
-            record.sendTask?.cancel()
             failCaller(of: record, error: error)
         }
         // Credit waiters are only ever resumed by grants from received responses; once the
@@ -5514,46 +4988,25 @@ actor SMBSession {
     }
 
     private func reserveCredit(
-        _ packet: [UInt8],
+        for header: SMB2Header,
         generation: UInt64,
-        treeIdentity: SMBTreeIdentity? = nil,
-        requestIdentity: SMBRequestIdentity? = nil,
-        cancellationToken: SMBTreeCreditCancellationToken? = nil
+        treeIdentity: SMBTreeIdentity?,
+        requestIdentity: SMBRequestIdentity
     ) async throws -> UInt16 {
         guard isGenerationActive(generation) else {
             throw wireFailure ?? SMBTransportError.connectionClosed
-        }
-        // The packet was produced by our own encoders; a decode failure means an internal
-        // bug. Failing here keeps the credit window in sync with what is actually sent —
-        // a silent charge=1 fallback would drift the window against the embedded
-        // CreditCharge (issues/012).
-        let header = try SMB2Header.decode(packet)
-        // MS-SMB2 §3.2.4.1.2: CANCEL is exempt from the credit window — it must go out
-        // while the request it cancels still holds the window (e.g. a parked CHANGE_NOTIFY
-        // owns the last credit); gating it here would deadlock the cancellation path.
-        if header.command == SMB2Commands.cancel {
-            return 0
         }
         // MS-SMB2 §3.2.4.1.2: CreditCharge 0 and 1 both consume one credit. Reserving 0
         // would let charge-0 requests inflate the window (each response still grants), so
         // the effective charge is what gets reserved and later refunded on send failure.
         let effectiveCharge = max(1, header.creditCharge)
         let fastReservation: UInt32?
-        if let treeIdentity, let requestIdentity {
-            if let cancellationToken {
-                fastReservation = creditWindow.reserveIfAvailable(
-                    charge: effectiveCharge,
-                    treeIdentity: treeIdentity,
-                    requestIdentity: requestIdentity,
-                    cancellationToken: cancellationToken
-                )
-            } else {
-                fastReservation = creditWindow.reserveIfAvailable(
-                    charge: effectiveCharge,
-                    treeIdentity: treeIdentity,
-                    requestIdentity: requestIdentity
-                )
-            }
+        if let treeIdentity {
+            fastReservation = creditWindow.reserveIfAvailable(
+                charge: effectiveCharge,
+                treeIdentity: treeIdentity,
+                requestIdentity: requestIdentity
+            )
         } else {
             fastReservation = creditWindow.reserveIfAvailable(charge: effectiveCharge)
         }
@@ -5563,30 +5016,25 @@ actor SMBSession {
             return effectiveCharge
         }
         let balance: UInt32
-        if let treeIdentity, let requestIdentity {
-            let scopedToken: SMBTreeCreditCancellationToken
-            if let cancellationToken {
-                scopedToken = cancellationToken
-            } else {
-                scopedToken = SMBTreeCreditCancellationToken(
-                    tree: treeIdentity,
-                    request: requestIdentity,
-                    refundInterleavingHookForTesting: cleanupCreditRefundInterleavingHookForTesting
-                )
-                wireRequests[requestIdentity]?.creditCancellationToken = scopedToken
-            }
+        if let treeIdentity {
+            let cancellationToken = SMBTreeCreditCancellationToken(
+                tree: treeIdentity,
+                request: requestIdentity,
+                refundInterleavingHookForTesting: cleanupCreditRefundInterleavingHookForTesting
+            )
+            wireRequests[requestIdentity]?.creditCancellationToken = cancellationToken
             balance = try await creditWindow.reserve(
                 charge: effectiveCharge,
                 command: header.command,
                 treeIdentity: treeIdentity,
                 requestIdentity: requestIdentity,
-                cancellationToken: scopedToken
+                cancellationToken: cancellationToken
             )
         } else {
             balance = try await creditWindow.reserve(
                 charge: effectiveCharge,
-                messageId: header.messageId,
-                command: header.command
+                command: header.command,
+                requestIdentity: requestIdentity
             )
         }
         guard isGenerationActive(generation) else {
@@ -5597,31 +5045,22 @@ actor SMBSession {
     }
 
     private func claimOrReserveCredit(
-        _ packet: [UInt8],
-        header suppliedHeader: SMB2Header? = nil,
+        for header: SMB2Header,
         generation: UInt64,
         creditReservation: SMBPreReservedCredit?,
-        treeIdentity: SMBTreeIdentity? = nil,
-        requestIdentity: SMBRequestIdentity? = nil,
-        cancellationToken: SMBTreeCreditCancellationToken? = nil
+        treeIdentity: SMBTreeIdentity?,
+        requestIdentity: SMBRequestIdentity
     ) async throws -> UInt16 {
         guard let creditReservation else {
             return try await reserveCredit(
-                packet,
+                for: header,
                 generation: generation,
                 treeIdentity: treeIdentity,
-                requestIdentity: requestIdentity,
-                cancellationToken: cancellationToken
+                requestIdentity: requestIdentity
             )
         }
         guard isGenerationActive(generation) else {
             throw wireFailure ?? SMBTransportError.connectionClosed
-        }
-        let header: SMB2Header
-        if let suppliedHeader {
-            header = suppliedHeader
-        } else {
-            header = try SMB2Header.decode(packet)
         }
         guard header.command == SMB2Commands.read || header.command == SMB2Commands.write else {
             throw SMBCodecError.invalidValue("pre-reserved credits are valid only for variable-length READ/WRITE")
@@ -6192,9 +5631,9 @@ extension SMBSession {
             finishTransition(of: request)
             return .none
 
-        case .commit(let identity, let messageID, let requestedLength):
+        case .commit(let identity, let requestedLength):
             let request = wireRequests.transferRequest(for: identity)
-            return .ticket(request?.issueTicket(messageID: messageID, requestedLength: requestedLength))
+            return .ticket(request?.issueTicket(requestedLength: requestedLength))
 
         case .selectedPrecommit(let ticket):
             guard let request = wireRequests.transferRequest(for: ticket), request.select(ticket) else { return .none }
@@ -6991,7 +6430,7 @@ extension SMBSession {
 
         guard case .ticket(let ticket?) = transitionTransferRequest(
             handle.identifier,
-            .commit(requestIdentity, messageID: Self.uncommittedMessageId, requestedLength: UInt32(requestLength))
+            .commit(requestIdentity, requestedLength: UInt32(requestLength))
         ), let record = wireRequests[requestIdentity] else {
             await refundUnclaimedCredit(creditReservation)
             let now = sessionTime.now()
@@ -7320,7 +6759,7 @@ extension SMBSession {
 
         guard case .ticket(let ticket?) = transitionTransferRequest(
             handle.identifier,
-            .commit(preparationIdentity, messageID: Self.uncommittedMessageId, requestedLength: requestLength)
+            .commit(preparationIdentity, requestedLength: requestLength)
         ), let record = wireRequests[preparationIdentity] else {
             await refundUnclaimedCredit(reservation)
             let time = transfer.window.isStopped ? sessionTime.now() : nil

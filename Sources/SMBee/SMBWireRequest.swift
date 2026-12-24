@@ -31,7 +31,7 @@ final class SMBWireRequest {
     let cleanupTreeIdentity: SMBTreeIdentity?
     let cleanupDeadlines: SMBCleanupDeadlines?
     var creditCancellationToken: SMBTreeCreditCancellationToken?
-    fileprivate(set) var messageId: UInt64?
+    private(set) var messageId: UInt64?
     let maximumCreditCharge: UInt16
     let longPoll: Bool
     let requestTimeoutPolicy: SMBRequestTimeoutPolicy
@@ -48,9 +48,6 @@ final class SMBWireRequest {
     var unselectedControlOwned = false
     private(set) var originalSendOwned = false
     var selectedCancelOwned = false
-    /// The task that sends a request before authentication. The sender loop sends every later request.
-    var sendTask: Task<Void, Never>?
-    var usesSenderLoop = false
     var fullSendCompletedAt: ContinuousClock.Instant?
     var originalSendOwnerRecoveredAt: ContinuousClock.Instant?
     /// How long the session waits for the response to a request it has sent.
@@ -79,14 +76,6 @@ final class SMBWireRequest {
     /// For a request that has been sent: its caller has gone, and it stays until its final response.
     var isCancelledTombstone: Bool { caller == .cancelled }
 
-    /// The request has its MessageId, so its bytes may be on the wire.
-    var sendHasStarted: Bool {
-        switch send {
-        case .committed, .fullySent: true
-        case .notStarted, .neverSubmitted, .failed: false
-        }
-    }
-
     var isFullySent: Bool {
         if case .fullySent = send { return true }
         return false
@@ -111,7 +100,6 @@ final class SMBWireRequest {
             isTreeCleanup: cleanupTreeIdentity != nil,
             longPoll: longPoll,
             protectionPolicy: responseProtectionPolicy,
-            sendHasStarted: sendHasStarted,
             hasFinalResponse: hasFinalResponse,
             progress: SMBResponseProgress(asyncId: asyncId, interimCount: interimCount)
         )
@@ -315,8 +303,6 @@ final class SMBWireRequest {
 
 /// The requests of one session. A request joins when the session starts to prepare it, and leaves when nothing of it is left to
 /// settle. While its final response is still to come or to be finished, it is also found by its MessageId.
-///
-/// A request sent before authentication is found by its MessageId only.
 struct SMBWireRequestTable {
     private var byIdentity: [SMBRequestIdentity: SMBWireRequest] = [:]
     private var byMessageId: [UInt64: SMBWireRequest] = [:]
@@ -341,8 +327,8 @@ struct SMBWireRequestTable {
         byIdentity[request.identity] = request
     }
 
-    mutating func awaitResponse(to request: SMBWireRequest, messageId: UInt64) {
-        request.messageId = messageId
+    mutating func awaitResponse(to request: SMBWireRequest) {
+        guard let messageId = request.messageId else { preconditionFailure("a request waits for its response after its commit") }
         byMessageId[messageId] = request
     }
 

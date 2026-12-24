@@ -407,9 +407,13 @@ public actor SMBClientSession {
     }
 
     private func waitForTreeSetupsOrCloseDeadline() async {
-        guard !treeSetupSessions.isEmpty else { return }
         let waiterID = UUID()
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            // Asked in here: the setup that ends last wakes only a close that waits already.
+            guard !treeSetupSessions.isEmpty else {
+                continuation.resume()
+                return
+            }
             closeSetupDrainWaiterID = waiterID
             closeSetupDrainContinuation = continuation
             closeSetupDeadlineTask = Task {

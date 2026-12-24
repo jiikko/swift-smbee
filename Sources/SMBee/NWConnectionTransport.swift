@@ -367,9 +367,17 @@ private actor NWConnectionSendGate {
 
         let id = UUID()
         try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                waiters.append(Waiter(id: id, continuation: continuation))
-                queuedSendCountChanged?(waiters.count)
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                // Asked again: `release` and `cancelWaiter` wake only a send that waits already.
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                } else if !held {
+                    held = true
+                    continuation.resume()
+                } else {
+                    waiters.append(Waiter(id: id, continuation: continuation))
+                    queuedSendCountChanged?(waiters.count)
+                }
             }
         } onCancel: {
             Task { await self.cancelWaiter(id) }

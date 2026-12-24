@@ -74,6 +74,7 @@
 - 前から正しかった 2 行は、時計の検査を守るテストが無かった。`runSenderLoop` の検査を外すと `testAQueuedClose…` だけが落ち、`performTreeCleanup` の検査を外すと `testATreeDisconnectWhoseDeadlineHasPassed…` だけが落ちる
 - 次の 3 通りに壊すと、同じ要求に 2 回答えてテストのプロセスが落ちる: session を閉じた後で答える / 答えた印を付けない / 答えた要求を見分けない
 - `record.caller` に `timedOut` を書かなくしても、どのテストも落ちない。直後に最後の応答か接続の終わりが別の値を書く。`caller` は「答えが決まったか」だけを読まれるので、外から見える差が無い
+- CI の 20 組 (run 51430487012、直す前の `b04f7bb` との差): READ の速さ −1.45%・WRITE の速さ −1.11%。8 つの値はどれも、同じコードの run で出た幅の中
 
 ### 反証レビュー
 

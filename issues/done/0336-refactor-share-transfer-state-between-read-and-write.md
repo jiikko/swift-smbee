@@ -284,7 +284,7 @@ CI: [Performance](https://github.com/jiikko/swift-smbee/actions/runs/51361698497
 
 ## 関連
 
-- [0337](../0337-refactor-extract-transfer-request-ownership.md): 候補 8。転送の要求の所有権の遷移を、ここで出した `SMBSessionTransfer` へ移す
+- [0337](../0337-refactor-extract-transfer-request-ownership.md): 候補 8。転送の要求 1 つの状態を変える規則を、`SMBTransferRequest` に出した。ここで出した `SMBSessionTransfer` へ移す案は採らなかった
 - [0339](0339-refactor-move-smb-commands-to-their-own-file.md): 候補 10。同じ時期に入れた commit で、反証レビューの一部を一緒に頼んだ
 
 ## 関連ファイル

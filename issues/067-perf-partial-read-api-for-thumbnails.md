@@ -95,7 +95,7 @@ consumer（obaket）は SMB 上の画像に対して **client-side サムネイ�
    CLOSE / CREATE+READ+CLOSE 連鎖が使えていない。
 4. **`streamRead` は逐次**。`readChunk` を 1 つずつ await して次を送るため、full fetch fallback
    （最大 16 MiB）では `maxReadSize` 単位の往復がそのまま直列に並ぶ。credit window
-   （`SMB2CreditWindow`）と多重化受信（`pendingResponses` + 受信ループ）は既にあるので、
+   （`SMB2CreditWindow`）と多重化受信（`wireRequests` + 受信ループ）は既にあるので、
    READ をパイプライン化する下地はある。
 5. **同時 open handle 数の上限が無い**。consumer が N 並列でサムネ生成すると N 個の handle が
    同時に開く。サーバ側上限に当たったときの挙動は未検証。

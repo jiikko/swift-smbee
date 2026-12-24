@@ -2,7 +2,7 @@
 
 起票日: 2026-12-23
 
-> 作業中 (2026-12-24): 実装した。結果は「実装の記録」。
+> 実装して push した (2026-12-24)。変えた所と、確かめたことは「実装の記録」。残りは、CI の Test の `macos-15` と `macos-tsan` が通ること。
 >
 > 順番: [121](121-refactor-smbsession-state-collaborators.md) の候補 3 の S5 の後に、その S6 として行う。[0326](0326-refactor-extract-domains-from-large-types.md) の「子 issue」に、全体の順を書いた。
 
@@ -30,7 +30,7 @@
 - `validateResponseFrame`・`validateResponseChain`・`logReceivedResponseHeader`
 - テスト用の `responseSliceValidatedHookForTesting`
 
-これも 121 の設計による。設計は S1 の前のコードを読んだものなので、始めるときに、S5 の後のコードで確かめ直す。
+これも 121 の設計による。S5 の後のコードで確かめ直し、そのとおりにした。
 
 ## 保つこと
 
@@ -84,6 +84,18 @@ session には、frame 全体を扱う `validateResponseFrame` と `validateResp
 `SMBResponseValidatorTests` を足し、残した 34 通りは、足したテストだけでどれも落ちる。
 受け入れる側の条件は、この 35 通りに入れていない。別に 5 通りに外すと、どれも前からのテストが落ちる。要求の SessionId か TreeId が 0 なら比べない・鍵の無い session は署名を求めない・最終応答を守るのは署名と暗号のどちらでもよい、の 5 つ。
 反証で、テストの無い所がさらに 2 つ見つかった。途中の応答がちょうど上限の回数のときと、session が受け取った header を `[wire] recv` に書く所。どちらもテストを足し、わざと壊すと落ちることを確かめた。
+
+検査:
+
+| 検査 | 結果 |
+|---|---|
+| Linux の全部のテスト (container) | 1,620 本 (skip 66)。失敗 0 |
+| container Samba の E2E (`smb302-encrypted-required`・`smb311-signing-required`) | 2 本とも通った |
+| macOS | `make lint` 0 件、lint の規則の自己テスト、debug と release の build |
+| `unused_declaration` | 0 件 |
+| 命令の数 (READ / WRITE) | macOS は S5 の後と比べて −0.25% / −0.17%。Linux は S4 の後と比べて −0.083% / −0.097% (そのうち S5 の分は −0.014% / −0.021%)。反証の後に結果を決めない条件を 2 つ消したが、その前に数えた値 |
+| CI の 20 組 (S5 の後との差、READ / WRITE) | 速さ +0.17% / +0.70%。8 つの値はどれも、同じコードの幅の中。run 51474384644 |
+| CI の Test (run 51474384730) | `macos-15` と `macos-tsan` は、GitHub が runner を割り当てられず、再実行しても走らなかった。ほかの 11 の job は通った。次の push の run で確かめる |
 
 反証 (opus、読むだけ) の指摘は P3 が 8 件で、動きの差は見つからなかった。どれも採り、上の記録とテスト・コードのコメントを直した。退けた指摘は無い。
 後から消した条件 2 つは、0337 の反証と一緒にもう一度攻めさせた。動きの差は無く、「動きが変わる」と書いていた順番が今は起きないことが分かったので、記録を直した。

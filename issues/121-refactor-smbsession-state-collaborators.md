@@ -2,11 +2,11 @@
 
 起票日: 2026-12-04
 
-> **再開 (2026-12-24)**: 候補 3 (`SMBWireRequestTable`) を、機能を足すのを待たずに行う。S0〜S2 は済んだ。次は S4。
+> **再開 (2026-12-24)**: 候補 3 (`SMBWireRequestTable`) を、機能を足すのを待たずに行う。S0〜S2 と S4〜S6 は済んだ。残りは S3 と S7。
 > 設計・段階・記録は「候補 3 の設計」にある。
 > 2026-12-16 から保留にしていた。reader と送信の hot path の作り替えなので、送信の経路・応答の照合・transfer の engine のどれかに機能を足すまで行わない、という決定だった。
 > 変えたきっかけは、[0326](0326-refactor-extract-domains-from-large-types.md) の子 issue を処理していくという 2026-12-24 のユーザー指示。子のうち 3 つに、候補 3 が先に要る。
-> 今も機能を足すまで待つのは、候補 4 (`SMBReaderEpoch`) と、transfer の step を「同期の決定」と「await する効果」に分ける作業。0326 の候補 8 (転送の要求の所有権の遷移) は待たない。
+> 今も機能を足すまで待つのは、候補 4 (`SMBReaderEpoch`) と、transfer の step を「同期の決定」と「await する効果」に分ける作業。0326 の候補 8 (転送の要求の状態を変える規則) は待たずに済ませた ([0337](0337-refactor-extract-transfer-request-ownership.md))。
 
 関連: [done/102-task-architecture-review-2026-10-01.md](done/102-task-architecture-review-2026-10-01.md), [done/106-feat-unsent-request-retirement-primitive.md](done/106-feat-unsent-request-retirement-primitive.md), [done/119-refactor-split-smbclient-and-test-monoliths.md](done/119-refactor-split-smbclient-and-test-monoliths.md), [../docs/architecture.md](../docs/architecture.md)
 
@@ -154,10 +154,10 @@ opus のサブエージェントに `02b612a` を読ませて設計させ、別�
 
 | 作業 | 中身 | 推奨 |
 |---|---|---|
-| 本体 (S2〜S5・S7) | record と pending を 1 つの型にし、索引を struct に入れ、送信の経路を 1 本にする | 待つ → 行う (2026-12-24) |
+| 本体 (S2〜S5・S7) | record と pending を 1 つの型にし、索引を struct に入れ、送信の経路を 1 本にする | 待つ → 行う (2026-12-24)。S2・S4・S5 は済み |
 | S0 | 今の挙動を固定するテスト 3 本。製品のコードは変えない | 済み (2026-12-23) |
 | S1 | 写しを消す commit 3 本 | 本体を待たずに行う。済み (2026-12-24) |
-| S6 | 応答の検証を外へ出す ([0333](0333-refactor-extract-response-validator.md)、0326 の候補 4) | S5 の後に行う |
+| S6 | 応答の検証を外へ出す ([0333](0333-refactor-extract-response-validator.md)、0326 の候補 4) | S5 の後に行う。済み (2026-12-24) |
 
 本体は、いったん待つと決め、次の日に行うと決め直した。経緯は下の「決めたこと」の 2 に書いた。
 
@@ -192,11 +192,11 @@ opus のサブエージェントに `02b612a` を読ませて設計させ、別�
 | S0 (済み) | テスト 3 本 (下) | 無し | |
 | S1a (済み) | `pendingMessageIdByIdentity` を消す。`pendingResponses` と必ず一緒に動く写し | 無し | 表 1 つ |
 | S1b (済み) | `cancelledBeforeEnqueue` を消し、record の `caller` から導く | 再現テストを同じ commit に入れる | 集合 1 つ |
-| S1c (済み) | wire drain のタイマーを record だけに持たせる | 無し | 集合 1 つ・pending の 5 個・組の更新 8 か所・[293](293-refactor-smbsession-send-cleanup-duplicated-rules.md) の D |
+| S1c (済み) | wire drain のタイマーを record だけに持たせる | 無し | 集合 1 つ・pending の 5 個・組の更新 8 か所・[293](done/293-refactor-smbsession-send-cleanup-duplicated-rules.md) の D |
 | S2 (済み) | cleanup の soft のタイマーを、identity で引く辞書 1 つにする | S0 の 3 本目 | 2 個・組の更新 2 か所・293 の B |
-| S4a〜d | pending を record へ移し、pending の型を消す | S1c・S2。S4c の前に、`transitionTransferRequest` の `.acceptFinal` を直す (下の注意) | 16 個 (record と同じ値 11・record も持つ事実 5)・組の更新 17 か所 |
-| S5 | 索引 2 つを `SMBWireRequestTable` に入れる | S0 の 2 本目・S4d | 表を直に書く口・293 の C |
-| S6 | 応答の検証を外へ出す | S0 の 1 本目・S5 | actor の 4 関数・276 行 |
+| S4a〜d (済み) | pending を record へ移し、pending の型を消す | S1c・S2。S4c の前に、`transitionTransferRequest` の `.acceptFinal` を直す (下の注意) | 16 個 (record と同じ値 11・record も持つ事実 5)・組の更新 17 か所 |
+| S5 (済み) | 索引 2 つを `SMBWireRequestTable` に入れる | S0 の 2 本目・S4d | 表を直に書く口・293 の C |
+| S6 (済み) | 応答の検証を外へ出す | S0 の 1 本目・S5 | actor の 4 関数・276 行 |
 | S3 | 接続前の経路に乗るテスト約 155 本を移す | S7 の直前に行う | |
 | S7 | 送信の経路を 1 本にする (`usesSenderLoop` を無くす) | S3 | 約 260 行 (見積もり。0326 の後で数え直した) |
 
@@ -229,7 +229,7 @@ S0 の 3 本 (2026-12-23 に足した。2 と 3 は、規則を壊すと足し�
   - record が無いときは、前と同じく、諦めていないものとして扱う。設計は「諦めた扱いにする」と書いていたが、その枝に届く順が無いので足していない
   - 記録の値は 1 か所で変わる。答えを返した要求や送る前に断った要求が後から取り消されても、`caller` は `.success` や `.localRefusal` のまま残る。前は `.cancelled` に変わり、identity が接続の終わりまで集合に残った。呼び出し元に見える違いは無い
 - S1c: 取り消した要求の応答を待つ期限とタイマーを、record だけに書く。集合 `terminalWireDrainTimerIdentities` と、pending の `wireDrain…` の property 5 個を消した。
-  - 期限を過ぎたら接続を終わらせる 5 つの関数は、理由だけを渡して `beginWireDrainTerminalization(cause:)` を呼ぶ ([293](293-refactor-smbsession-send-cleanup-duplicated-rules.md) の D)
+  - 期限を過ぎたら接続を終わらせる 5 つの関数は、理由だけを渡して `beginWireDrainTerminalization(cause:)` を呼ぶ ([293](done/293-refactor-smbsession-send-cleanup-duplicated-rules.md) の D)
   - record の `wire` を `.sessionTerminal` にする文は書かない。`failAllPendingResponses` が、同じ turn のうちに、転送以外の全部の record に書く
   - `applyResponseEffect` の期限の判定から、転送の枝を消した。転送の要求はこの期限を持たない
   - 106 の 4.1 は、join が終わるまでタイマーの identity を保つと決めている。record の `wireDrainTimerIdentity` が join の終わりまで残るので満たす
@@ -299,7 +299,7 @@ CLOSE と TREE_DISCONNECT の soft の期限を待つタイマーを、要求の
 前は同じタイマーの Task と identity を、record・pending・tree の intent の 3 か所に書いていた。
 
 - 起こす関数は `startCleanupSoftTimer(for:deadlines:)` の 1 つ。tree のタイマーは、intent を作るときに 1 度だけ起こす。要求を登録する 2 つの関数は、tree の要求ではタイマーに触らない。
-  [293](293-refactor-smbsession-send-cleanup-duplicated-rules.md) の B の写し (intent のタイマーを使うか、新しく起こすかの選び方) は消えた
+  [293](done/293-refactor-smbsession-send-cleanup-duplicated-rules.md) の B の写し (intent のタイマーを使うか、新しく起こすかの選び方) は消えた
 - 外す所は 5 つ。record の回収・tree の後片付けの終わり・要求の無いまま期限を過ぎた tree・pending を外すとき・接続の失敗。最後の 1 つで外すのは、認証の前に送った要求だけ
 - 期限が来ても、答えが決まった要求と、辞書に無いタイマーでは何もしない。前は、タイマーの identity を 3 か所と比べていた
 - 応答ごとに辞書を引かないように、引くのは `cleanupDeadlines` のある要求だけにした
@@ -328,7 +328,15 @@ CLOSE と TREE_DISCONNECT の soft の期限を待つタイマーを、要求の
 | macOS | `make lint` 0 件、lint の規則の自己テスト、debug と release の build |
 | `unused_declaration` | 0 件 |
 | 命令の数 (0335 の後との差、READ / WRITE) | macOS −0.704% / −0.661%、Linux −0.414% / −0.413%。要求が無い tree のタイマーを外す 1 行を足す前に数えた |
-| CI の 20 組 | push の後に書く |
+| CI の 20 組 (0340 の後との差、READ / WRITE の速さ) | −2.30% / −1.04%。3 回測った (下) |
+
+CI の値のうち、同じコードの幅を外れたのは READ の system CPU だけ (+5.37%、95% 信頼区間 +1.36〜+9.72)。測り直す前に「3 回のうち 2 回以上で幅を外れたら変更のせいとする」と決め、同じ 2 つの commit をあと 2 回測った。外れたのは 1 回目だけなので、揺れとみなした。
+
+| run | READ の速さ | READ の system CPU | WRITE の速さ | WRITE の system CPU |
+|---|---|---|---|---|
+| 51452020853 (push) | −2.30% | +5.37% | −1.04% | +0.73% |
+| 51457970682 | +0.39% | −2.35% | +0.85% | −5.32% (減る向きに外れた) |
+| 51460762196 | +2.02% | −3.15% | +0.95% | +1.42% |
 
 わざと 18 通りに壊すと、どれもテストが落ちるか、止まった。壊した所は、外す 5 か所・答えが決まった要求の判定・早く起きたタイマーの待ち直し・session を閉じるときの待ち・タイマーを起こす 3 か所など。
 次の 4 つは、壊してもテストが落ちない。テストは足していない。
@@ -354,19 +362,116 @@ CLOSE と TREE_DISCONNECT の soft の期限を待つタイマーを、要求の
 - 取り消した CLOSE で期限が働かない: `onCancel` は、後片付けの要求では何もせずに戻る
 - 答えの決まった tree の要求で `expireClose` を呼ばず、close が止まる: 要求の record があるのは barrier を過ぎた後で、待つ相手がいない
 
+### S4 の記録 (2026-12-24)
+
+応答待ちの記録の型 (`SMBPendingResponse`) を消し、送った要求の状態を、要求の記録だけに持たせた。MessageId で引く辞書と送信待ちの列も、同じ記録を指す。commit は 9 本に分けた。
+
+動きか記録が変わったのは次の所。呼び出し元が受け取る結果は変わらない。
+
+- 接続の終わりで失敗した転送の要求の `wire` は、`.finalAccepted` でなく `.sessionTerminal` と書く。tree の後片付けは、失敗したときでなく、session の task が全部終わったときに、その要求を待ち終える
+- 認証の前に送った要求も、取り消しと成功と自分の失敗を `caller` に書く。接続の終わりで失敗したときは書かない。その後に読む所は無い
+- 最終応答の後は AsyncId を読めない。読むのは、最終応答を受け入れるまでの照合と、CANCEL を作るとき。どちらも最終応答の後には来ない
+- 性能の log の `victim` の行の `detail` は、要求 1 つを `MessageId:command` と書く。いつも 0 だった 3 つ目の値を消した
+
+決めたこと:
+
+- `markRequestSent` の順は変えていない。転送の window の `sendPhase` を `.sent` にしてから barrier を確かめ、その後で `send` を `.fullySent` にする
+- 応答の無い失敗の `wire` は、`transitionTransferRequest` の `.acceptFinal` で書き分ける。`.callerTerminal` の `wire` で渡す案は採らない。`failTransferRequest` は続けて `.acceptFinal` を呼び、書いた値を上書きする
+- 預かった最終応答は、応答待ちの索引から外すときに捨てる。転送の要求の記録は、データを渡し終えるまで残るので、そこまで frame を持たせない
+- S1 の記録が「本体で消す」と書いた、今の呼び出し元からは届かない枝 3 つは、まだ残っている。`sendQueuedControl` の「最終応答を見た後」・`completeOrdinaryDrainIfReady` の期限の比較・`finishAcceptedFinal` の `wireDrainTimer == nil`。
+  確かめ忘れた呼び出し元が増えたときに働く。送信の経路が 1 本になる S7 で、消すか残すかを決める
+
+消した欄を残し、読むたびに新しい値と比べる写しを作って、全部のテストと E2E を回した。32,906 回比べて、食い違いは 0 件だった。
+
+検査:
+
+| 検査 | 結果 |
+|---|---|
+| Linux の全部のテスト (container、commit ごと) | どれも成功。先端は 1,595 本 (skip 66) |
+| container Samba の E2E (`smb302-encrypted-required`・`smb311-signing-required`) | 2 本とも通った |
+| macOS | `make lint` 0 件、lint の規則の自己テスト、debug と release の build |
+| `unused_declaration` | 0 件 |
+| 命令の数 (S2 との差、READ / WRITE) | macOS −10.084% / −9.937%、Linux −5.496% / −5.697% |
+| CI の 20 組 (S2 との差、READ / WRITE) | 速さ +6.81% / +5.29%、user CPU −6.80% / −6.20% (4 つとも、同じコードの幅の外で p < 0.001)。system CPU −1.97% / −2.53% は幅の中。run 51464648847 |
+
+わざと 8 通りに壊すと、5 通りはテストが落ちるか止まる。残る 3 通りは次のとおり。
+
+- 取り消した要求の数に、転送の要求を入れない条件: 転送の要求は、取り消すと索引から外れる。この条件で結果は変わらないので消した
+- 預かった最終応答を捨てる所: S5 で足したテスト (`testTheFrameOfAResponseDoesNotStayWithARequestThatStays`) が見る
+- 期限切れを `caller` に書く 1 行: S4 の前からあり、この値を読む所が無い。テストは足していない
+
+反証は opus のサブエージェント 2 体に頼んだ。1 体は送信・応答・転送、もう 1 体は期限・取り消し・後片付けと接続の終わりを見た。
+P1 と P2 は 0 件。P3 は、重なりを除いて 10 件。どれもコメント・commit message・issue の文の誤りで、直した。
+
+message に書いていない削除も見つかった。動きは同じ。
+
+- tree の後片付けが要求を選ぶときの、TreeId の比較: 記録の `treeIdentity` は同じ header から作り、TreeId を含む
+- `cancelPostAuthRequest` の `usesSenderLoop` と世代の確認: 応答待ちにいる認証の後の要求は、必ず送信の loop を通る
+- `runSenderLoop`・`applyResponseEffect`・`finishAcceptedFinal` などで、記録を表から引き直す所: 列にいる要求と応答待ちの要求は、回収の条件を満たさない。必ず表にある
+
+`enqueuePostAuthRequest` は、要求を列に足してから continuation を作る。前は continuation の中で足していた。Swift 6.2.4 では、中で足すと領域の検査に通らない。
+間に別の job が挟まると、呼び出し元は戻らなくなる。前の形で失われるのは取り消しだけだった。挟まらないことは S1 の記録の実験で確かめていて、待ちを足さない理由はコードのコメントに書いた。
+
+壊せなかった順:
+
+- 呼び出し元に 2 回返すか、返し忘れる: continuation は、取り出すと無くなる。取り出すのは `failCaller` と `finishAcceptedFinal` だけ。要求を列か応答待ちから外す経路は、このどちらかを呼ぶ
+- credit を待つ間に記録が回収され、continuation を入れる相手がいない: 回収できるのは、credit が要らない要求・返した要求・接続の終わりで捨てた要求だけ。そうなった要求の待ちは error で終わる
+- 送った転送の失敗が、送る前の断りとして扱われる: 断りの error を作るのは、MessageId を割り当てる前だけ
+- 預かった最終応答を 2 度取り出す: 取り出す前に、必ず応答待ちの索引を引く
+- `wire` を `.sessionTerminal` と書いた転送を、tree の後片付けが待ち続ける: session を閉じる処理は、task が全部終わった後に barrier を全部閉じる。閉じる処理の側は barrier を待たない
+- 期限と取り消しが前後する: 先に来た方が `caller` を書く。後の方は `.pending` でないのを見て戻る
+- 期限切れや取り消しの後に届いた最終応答で、結果が変わる: `caller` は変わらない。CANCEL が送られていなければ捨てる
+
+### S5 の記録 (2026-12-24)
+
+要求の記録を `SMBWireRequest` に、identity と MessageId の 2 つの索引を `SMBWireRequestTable` にした。どちらも `SMBWireRequest.swift` にある。
+要求の欄を組で書き換える所と、欄を 10 個ほど読んで決める判定も、要求のメソッドとプロパティに移した。commit は 3 本。動きは変えていない。
+続けて、error から `caller` の値を決める規則を `SMBRequestCallerState` の初期化 2 つにまとめた ([293](done/293-refactor-smbsession-send-cleanup-duplicated-rules.md) の C)。記録の値だけが変わる要求は、その commit の message に書いた。
+
+actor に残したもの:
+
+- 応答の来ていない要求があるか・取り消した要求がいくつあるかを数える所。読む欄は 1 つずつで、表の側に置いても session が読む量は減らない
+- 準備中の credit (`treeCreditPreparations`) の確認。要求は知らない
+- 転送の要求が送らずに終わる 3 か所。`wire` も書く別の組なので 0337 で扱った
+
+検査:
+
+| 検査 | 結果 |
+|---|---|
+| Linux の全部のテスト (container、commit ごと) | どれも成功。先端は 1,613 本 (skip 66) |
+| container Samba の E2E (S4 と同じ 2 つ) | 2 本とも通った |
+| macOS・`unused_declaration` | S4 と同じ。0 件 |
+| 命令の数 (S4 との差、READ / WRITE) | macOS −0.457% / −0.298%、Linux −0.014% / −0.021% |
+| CI の 20 組 (S4 との差、READ / WRITE) | 速さ −0.52% / +0.05%。READ の system CPU だけが、同じコードの幅 (±5.11%) を外れた (+5.33%、95% 信頼区間 −2.04〜+12.56)。run 51471283457 |
+
+CI の値のうち READ の system CPU は、同じコードの幅を少し外れた。0333 と 0337 を push した後に、S4 の commit と比べて 2 回測り直す。2 回とも幅の中なら揺れとみなす (測り直す前の 2026-12-24 に決めた)。
+
+CI の Test の `build-test` は、S4 と S5 の push では走らなかった。GitHub が macOS の runner を割り当てられなかった。0333 の push の run (51474384730) で、S4・S5・0333 の変更をまとめて確かめた。
+
+足したメソッドと判定を、わざと 51 通りに壊した。落ちなかった 5 通りのうち 4 通りは、テストを足して落ちるようにした。残る 1 通りは、`isAwaitingResponse(_:)` の「同じ要求か」を「MessageId があるか」に変えるもの。同じ接続で MessageId は使い回さないので、動きは同じ。
+293 の C は 7 通りに壊した。落ちなかった 4 通りのうち 1 通りはテストを足した。残る 3 通りで変わるのは、製品が読まない記録の値だけ。
+
+反証は opus のサブエージェント 1 体に頼んだ。P1 と P2 は 0 件、P3 は 7 件、細かい指摘は 9 件。
+P3 は全部直した。1 件はテストの抜けで、受け取りの記録を session の表に持たせないことを見る検査が、新しいファイルを読んでいなかった。残りの 6 件はコメント・message・issue の文の誤り。
+
+細かい指摘のうち、直していないもの:
+
+- 「認証の前の要求は MessageId だけで見つかる」というコメントは、認証の前の転送に当たらない: 通るのはテストだけで、S7 で無くなる
+- 要求の表をまとめて空にする関数を足しても、検査が見つけない: 今その関数は無い
+- 送信の経路の検査が `SMBWireRequest.swift` を読まない: 今そこに Task も executor の移動も無い
+- `testActiveRecordRemovalUsesReclaimerAndTerminalJoinNormalization` が見つけるのは、転送の要求の側の呼び出し: 転送でない側は別の検査が見ている
+- テスト用の数え方の名前 `pendingResponses`・`requestReclaimWaiters` が前のまま: 数えるものは変わっていない
+
+壊せなかった順:
+
+- 1 つの要求を 2 回回収する・回収を待つ相手とすれ違う: 回収の途中に await が無い。待ちを登録する所も、回収できるかを同じ turn で確かめる
+- 表を書き換えている間に、起こした待ち手が走る: 起こしても session の列に並ぶだけで、その場では走らない
+- 表から外れた CLOSE が送信待ちの列に入る: soft の期限と credit の受け取りがどの順で重なっても、CLOSE は error で終わる。列には入らない
+- 表を変数に写して書き換え、本体が変わらない: 写す所は無い
+
 ### 実装するときの注意
 
-- S4b: `markRequestSent` は、転送の `sendPhase` を `.sent` にしてから barrier を確かめ、その後で `send` を `.fullySent` にする。1 つの事実にまとめても、この順の意味が変わらないようにする
-- S4c: `.acceptFinal` は、結果が失敗でも `wire` に `.finalAccepted` を書く。`failTransferRequest` は、応答の来ていない要求にもこれを使う。`finalSeen` を `wire` から導くと、来ていない応答を来たと答える。
-  応答の無い失敗 (`isSessionFatal: true`。渡すのは `failTransferRequest` だけ) には `.finalAccepted` を書かないようにする。代わりに何を書くかは、record を回収できる条件 (`reclaimActivePostAuthRequestRecordIfEligible`) と一緒に決める
-- S4a・S5: 接続前の転送 (通るのはテストだけ) は、`.beginPreparing` が identity で record を登録している。S3・S7 でテストから無くすまで、identity の索引に残す。外すと転送の遷移が record を引けず、何も起きない
-- S5: compound の 1 つ目の応答が、接続を終わらせることがある。検証で引いた要求を確定まで持ち越さず、応答ごとに引き直す
-- S5: 直す検査は 5 本。`testSourceShapeTransferOwnershipWritesStayInsideCanonicalTransition`・`testActiveRecordRemovalUsesReclaimerAndTerminalJoinNormalization`・
-  `testSourceShapeTransferNoTicketCloseUsesCanonicalSynchronousTransition`・`testSourceShapeSenderHotPathHasNoNestedTasksOrGlobalExecutorHops`。
-  1 本目は `record.transferOwner` という変数名を探すので、変数名を変えると、何も見つけないまま成功する。
-  5 本目は `testSourceShapeWhatTheScansCountIsPrivateToTheFileTheyRead`。索引が `SMBClient.swift` の private な宣言であることを見る。ほかの検査の前提なので、行を消さず、新しい置き場の宣言に替える
-- S5: 書く場所を型が守れるのは 22 個だけ。残る 13 個は転送の遷移が書く。0326 の候補 8 の後も、表へ移さない event が書くものは、外から書ける
-- S6: [0333](0333-refactor-extract-response-validator.md) の「保つこと」に書いた
+- S7: `reserveCredit` の引数 `cancellationToken` は、いつも `nil`。`claimOrReserveCredit` がこれに渡すのは先の予約が無いときだけで、そのときは token も無い (2026-12-24 に読んで確かめた)。経路と一緒に消す
 - S3・S7: `[wire] pending` と `[wire] sent` の行は、接続前の経路だけが書く。接続後の要求が書くのは `queued`・`commit`・`sender_frame`。
   `SMBeeWireStressE2ETests` の `readTiming` は `pending` と `sent` を読む。使っているテストは 2 つある
   - `testCreditFIFOHeadOfLineBlockingMeasurement`: 手元で回すだけの計測。CI は通らない。本物のサーバへつないだ READ では、今も値が取れない。`todo2.md` と done/068 は、この計測をやり直すよう書いている
@@ -384,7 +489,7 @@ CLOSE と TREE_DISCONNECT の soft の期限を待つタイマーを、要求の
 調べる途中で見つけた食い違い:
 
 - `docs/smb-protocol.md` は、知らない MessageId への応答を署名を確かめる前に捨てると書いていた。コードは署名を先に確かめる (署名を確かめないのは、平文の STATUS_PENDING・署名フラグの無い frame・署名の鍵が無い session)。文書の側を直した
-- `transitionTransferRequest` の `.acceptFinal` は `wire` の `.sessionTerminal` を上書きしうる。終端の join が元に戻すので、今は害が見つからない
+- `transitionTransferRequest` の `.acceptFinal` は `wire` の `.sessionTerminal` を上書きしうる。終端の join が元に戻すので、今は害が見つからない。S4 で上書きしなくなった
 - `closeTransportAndWait` は、pending の `timeoutTask` と `cleanupDrainTask` を取り消すだけで待たない。どちらも起きた後に世代か表を見て戻るので、害は見つからない
 - 288 が未確認で残した「sender loop が断ってから record を回収するまでに、取り消しが入るか」の答えは「入る」。`runSenderLoop` の catch が `refundCredit` を待つ間に入る。`enqueuePostAuthRequest` の catch が集合から外すので、害は無い
 

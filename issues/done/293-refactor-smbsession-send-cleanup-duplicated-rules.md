@@ -2,7 +2,7 @@
 
 起票日: 2026-12-17
 
-> 再開 (2026-12-24): C のほかは済んだ。C は、121 の候補 3 の S5 と一緒に寄せる。
+> 済み (2026-12-24)。最後の C は、121 の候補 3 の S5 の続きで寄せた。
 > 2026-12-18 から保留にしていた。送信の経路の record とタイマーの持ち主に触るので、121 の候補 3 に着手するときに再開すると決めていた。
 
 ## 概要
@@ -18,7 +18,7 @@
 |---|---|---|---|
 | A | CLOSE が未解決の FileId を台帳 (`cleanupLedger`) で拒む規則と文言 | 判定は `validateFileIdAdmission` の 2 つの overload・`validateTransferFileAdmission`・`beginCleanupAttempt` ("already has an unresolved CLOSE attempt") の 4 か所。`beginFileCleanupIntent` は他の record を拒むための同じ文言を作るだけ | 台帳の問い合わせと error の生成を 1 つにする。overload の片方は cleanup の FileId を bytes で、もう片方は key で受ける |
 | B | cleanup のタイマーの選び方 (tree の intent の持ち主なら intent のタイマー) | `registerPendingResponse` と `enqueuePostAuthRequest` | 1 つの関数にし、intent のタイマーが無いときの意味を決める。前者は intent の `timeoutIdentity` か `timeoutTask` が nil なら、`cleanupDeadlines` があるときに新しいタイマーを起こす。後者は intent の値を nil のまま採る。その状態に、製品の呼び出しからは届かない (2026-12-24 に読んで確かめた)。TREE_DISCONNECT を送るのは、intent 1 つに 1 回だけ。送る前に期限が来た tree は、この 2 つの関数より先に通る `validateTreeAdmission` が断る。121 の「タイマーの持ち主を 1 つに」が済めば、この写しは消える |
-| C | error を `SMBRequestCallerState` に分ける規則 | enqueue の catch・`runSenderLoop`・`failPendingResponse`・`normalizeActiveRequestRecordAtTerminalJoin`・`failAllPendingResponses`・`failTransferRequest` | `SMBRequestCallerState(classifying:)` を 1 つ置く。今は同じ `treeUnavailable` が拒んだ位置で `.localRefusal` にも `.transportError` にもなる。読むのは `== .pending` / `== .cancelled` と診断・テストのスナップショットだけなので、挙動への影響は無い |
+| C | error を `SMBRequestCallerState` に分ける規則 | enqueue の catch・`runSenderLoop`・`failPendingResponse`・`normalizeActiveRequestRecordAtTerminalJoin`・`failAllPendingResponses`・`failTransferRequest` | `SMBRequestCallerState(classifying:)` を 1 つ置く。今は同じ `treeUnavailable` が拒んだ位置で `.localRefusal` にも `.transportError` にもなる。製品が読むのは `== .pending`・`== .cancelled`・`== .timedOut` と診断だけなので、挙動への影響は無い。名前は初期化 2 つ (`init(failure:)`・`init(failureBeforeCommit:)`) にした |
 | D | wire drain の持ち主が deadline に達したら終端にするブロック | `sendQueuedControl`・`wireDrainDeadlineDidFire`・`completeOrdinaryDrainIfReady`・`applyResponseEffect`・`markRequestSent` | 1 つの関数にし、record の更新は `updateActivePostAuthRecord` / `transitionTransferRequest` を通す (今は一部が `activeRecord.wire` を直接書く) |
 | E | tree cleanup ledger と tree lifecycle を 2 つ組で遷移させる呼び出し | `performTreeCleanup`・cleanup のタイマーの各所・応答の成功時・`prepareTreeCleanupIntent` | `SMBResourceRetirementLedger` に組の遷移 (begin / retire / success) を足す |
 | F | `makeRequestIdentity` と "SMB request sequence exhausted" の guard | 10 か所 (`signedWireTransaction`・`validateNegotiateWireTransaction`・`signedLongPollWireTransaction`・`demuxedWireTransaction`・`readChunkReportingRequestedLength`・`writeChunk`・`prepareTreeCleanupIntent`・`stepWriteTransfer`・`admitReadTransferRequest` など)。header の decode・generation のガード・cancellation handler まで揃っているのは一部だけ (cancellation handler を持つのは `signedWireTransaction`・`validateNegotiateWireTransaction`・`longPollDemuxedWireTransaction` の 3 つ) | identity を作って尽きたら throw する手順を 1 つの関数にする |
@@ -85,7 +85,7 @@
 - [x] D: commit「refactor: 取り消した要求の応答を待つタイマーを、要求の記録だけに持たせる (issue 121・293)」(2026-12-24)。5 つの関数は、理由だけを渡して `beginWireDrainTerminalization(cause:)` を呼ぶ。
   record の `wire` を書く文は要らなくなった。接続を終わらせる処理が、同じ turn のうちに、転送以外の全部の record に書く。検査と反証の記録は 121 の「S1 の記録」
 - [x] B: commit「refactor: 後片付けの期限を待つタイマーを、要求の番号で引く辞書 1 つにまとめる (issue 121・293)」(2026-12-24)。tree のタイマーは intent を作るときに 1 度だけ起こすので、選ぶ規則が要らなくなった。検査と反証の記録は 121 の「S2 の記録」
-- [ ] C (record と pending を 1 つの型にまとめる、121 の S5 で寄せる)
+- [x] C: commit「refactor: error から要求の記録の値を決める規則を、1 か所に書く (issue 293)」(2026-12-24)。送る前の失敗かどうかで、初期化 2 つに分けた。記録の値だけが変わる要求は、その commit の message に書いた。検査と反証の記録は 121 の「S5 の記録」
 
 ## 288 の中で直したもの
 

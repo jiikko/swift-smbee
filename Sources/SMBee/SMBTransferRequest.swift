@@ -286,7 +286,6 @@ extension SMBTransferRequest {
     func acknowledgeCreditGrant() -> Bool {
         guard record.outstandingCreditGrantAcknowledgements > 0 else { return false }
         record.outstandingCreditGrantAcknowledgements -= 1
-        closeReceiptIfReady()
         return true
     }
 
@@ -436,13 +435,7 @@ extension SMBTransferRequest {
     }
 
     private func closeReceiptIfReady() {
-        guard owner.canReleaseRetiringSlot,
-              owner.slotReleased,
-              record.outstandingCreditGrantAcknowledgements == 0,
-              !record.creditRefundPending,
-              let receipt = owner.retirementReceipt,
-              !receipt.isComplete else { return }
-        receipt.markComplete()
+        if owner.canReleaseRetiringSlot, owner.slotReleased { owner.retirementReceipt?.markComplete() }
     }
 }
 

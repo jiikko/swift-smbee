@@ -6342,14 +6342,14 @@ extension SMBSession {
             return retireUnsentTransferRequestInTransition(ticket, at: time)
 
         case .admissionRefusal(let ticket, let refusal, let time):
-            guard let request = wireRequests.transferRequest(for: ticket), request.isCovered(by: refusal.scope) else {
-                return .retirementDecision(.committedNeedsWireDrain(ticket.requestIdentity), shouldStartPump: false)
-            }
             // A wire commit that won the race keeps the existing drain / terminal policy: the
             // refusal neither records a caller error on it nor stops its window.
-            if request.record.messageId == nil {
-                request.refuse(refusal, at: ticket.offset, time: time, cleanupTimeout: cleanupTimeout)
+            guard let request = wireRequests.transferRequest(for: ticket),
+                  request.isCovered(by: refusal.scope),
+                  request.record.messageId == nil else {
+                return .retirementDecision(.committedNeedsWireDrain(ticket.requestIdentity), shouldStartPump: false)
             }
+            request.refuse(refusal, at: ticket.offset, time: time, cleanupTimeout: cleanupTimeout)
             return retireUnsentTransferRequestInTransition(ticket, at: time)
 
         case .admissionRefusalPreparation(let identity, let refusal, let time):

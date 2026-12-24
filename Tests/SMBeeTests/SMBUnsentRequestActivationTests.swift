@@ -2439,8 +2439,11 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
             range: admissionRefusalStart.upperBound..<normalized.endIndex
         ))
         let admissionRefusal = normalized[admissionRefusalStart.lowerBound..<admissionRefusalEnd.lowerBound]
-        XCTAssertTrue(admissionRefusal.contains("request.isCovered(by:refusal.scope)"))
-        XCTAssertTrue(admissionRefusal.contains("ifrequest.record.messageId==nil{request.refuse(refusal,"))
+        let eligibility = try XCTUnwrap(admissionRefusal.range(
+            of: "request.isCovered(by:refusal.scope),request.record.messageId==nilelse{"
+        ))
+        let refusalWrite = try XCTUnwrap(admissionRefusal.range(of: "request.refuse(refusal,"))
+        XCTAssertLessThan(eligibility.lowerBound, refusalWrite.lowerBound, "a request on the wire is not refused")
         XCTAssertTrue(admissionRefusal.contains("retireUnsentTransferRequestInTransition(ticket,at:time)"))
 
         let retirementStart = try XCTUnwrap(normalized.range(of: "privatefuncretireUnsentTransferRequestInTransition("))

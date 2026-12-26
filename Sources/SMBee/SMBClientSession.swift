@@ -1297,9 +1297,9 @@ public actor SMBClientSession {
         }
     }
 
-    /// The recursive walk already checked destinations for a fast skip. Apply the same policy when the staged file
+    /// The caller (a recursive walk, `mget`) already checked destinations for a fast skip. Apply the same policy when the staged file
     /// is installed, and return false only when another local name (of any kind) holds the destination, not for other transfer failures.
-    func downloadSkippingExisting(
+    package func downloadSkippingExisting(
         path: String,
         localFile: URL,
         onProgress: (@Sendable (SMBTransferProgress) -> Void)?

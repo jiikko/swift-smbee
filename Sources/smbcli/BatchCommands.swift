@@ -48,7 +48,7 @@ struct MGet: AsyncParsableCommand {
     // --no-overwrite; mget and mput always skipped, and scripts read that skip as exit 0, so the older name keeps skipping.
     @Flag(
         name: [.customLong("skip-existing"), .customLong("no-overwrite")],
-        help: "Skip files whose local destination already exists. --no-overwrite is the older name: unlike get's --no-overwrite, it skips instead of failing"
+        help: "Skip files whose local destination already exists (a symbolic link too). --no-overwrite is the older name: unlike get's --no-overwrite, it skips instead of failing"
     )
     var skipExisting = false
 
@@ -68,6 +68,10 @@ struct MGet: AsyncParsableCommand {
     var debug: DebugOptions
 
     func run() async throws {
+        try await run(output: .shared)
+    }
+
+    func run(output: SMBCLIStandardError) async throws {
         debug.apply()
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: localDirectory, isDirectory: &isDirectory), isDirectory.boolValue else {
@@ -84,44 +88,33 @@ struct MGet: AsyncParsableCommand {
                 if listing.isEmpty {
                     writeStandardErrorLine("Warning: no files matched \(pattern)")
                     // The summary still ends the output, as docs/smbcli-json.md promises (issue 229).
-                    writeBatchSummary(command: "mget", action: dryRun ? "planned" : "downloaded", count: 0, skipped: 0, dryRun: dryRun, json: json)
+                    writeBatchSummary(command: "mget", action: dryRun ? "planned" : "downloaded", count: 0, skipped: 0, dryRun: dryRun, json: json, output: output)
                     return
                 }
 
-                try await download(listing: listing, endpoint: endpoint, credential: credential, session: session)
+                try await download(listing: listing, endpoint: endpoint, session: session, output: output)
             }
         }
     }
 
-    private func download(listing: RemoteBatchListing, endpoint: SMBURLParser.ReadURL, credential: SMBCredential, session: SMBClientSession) async throws {
+    private func download(listing: RemoteBatchListing, endpoint: SMBURLParser.ReadURL, session: SMBClientSession, output: SMBCLIStandardError) async throws {
         let files = listing.files
         var transferred = 0
         var skipped = 0
         let reparseSkips = try listing.reparseSkipActions(remoteRoot: endpoint.path, localDirectory: localDirectory)
         for skip in reparseSkips {
-            writeBatchAction(kind: .skip, source: skip.source, destination: skip.destination, json: json)
+            writeBatchAction(kind: .skip, source: skip.source, destination: skip.destination, json: json, output: output)
         }
         for file in files {
             let remotePath = try SMBPath.join(endpoint.path, file.relativePath)
             let localFile = file.localFile(under: URL(fileURLWithPath: localDirectory))
-            if skipExisting, FileManager.default.fileExists(atPath: localFile.path) {
+            if skipExisting, localNameIsTaken(localFile) {
                 skipped += 1
-                writeBatchAction(
-                    kind: .skip,
-                    source: remotePath,
-                    destination: localFile.path,
-                    json: json
-                )
+                writeBatchAction(kind: .skip, source: remotePath, destination: localFile.path, json: json, output: output)
                 continue
             }
             if dryRun {
-                writeBatchAction(
-                    kind: .download,
-                    source: remotePath,
-                    destination: localFile.path,
-                    json: json,
-                    dryRun: true
-                )
+                writeBatchAction(kind: .download, source: remotePath, destination: localFile.path, json: json, dryRun: true, output: output)
                 continue
             }
             try FileManager.default.createDirectory(at: localFile.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -134,17 +127,26 @@ struct MGet: AsyncParsableCommand {
             if progressWriter != nil {
                 writeStandardErrorLine(file.relativePath)
             }
-            try await withBatchFileContext(path: remotePath) {
-                try await session.download(path: remotePath, localFile: localFile, overwrite: !skipExisting, onProgress: onProgress)
+            let downloaded = try await withBatchFileContext(path: remotePath) {
+                guard !skipExisting else {
+                    return try await session.downloadSkippingExisting(path: remotePath, localFile: localFile, onProgress: onProgress)
+                }
+                try await session.download(path: remotePath, localFile: localFile, overwrite: true, onProgress: onProgress)
+                return true
             }
             progressWriter?.finish()
+            guard downloaded else {
+                skipped += 1
+                writeBatchAction(kind: .skip, source: remotePath, destination: localFile.path, json: json, output: output)
+                continue
+            }
             transferred += 1
-            writeBatchAction(kind: .download, source: remotePath, destination: localFile.path, json: json)
+            writeBatchAction(kind: .download, source: remotePath, destination: localFile.path, json: json, output: output)
         }
         let count = dryRun ? files.count - skipped : transferred
         writeBatchSummary(
             command: "mget", action: dryRun ? "planned" : "downloaded", count: count,
-            skipped: skipped + reparseSkips.count, dryRun: dryRun, json: json
+            skipped: skipped + reparseSkips.count, dryRun: dryRun, json: json, output: output
         )
     }
 }
@@ -332,7 +334,13 @@ func localFileNameIsTaken(_ file: URL) throws -> Bool {
         guard !isDirectory.boolValue else { throw SMBCodecError.localDestination(.isDirectory) }
         return true
     }
-    return (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) != nil
+    return localNameIsTaken(file)
+}
+
+/// Whether anything holds the local name, also a dangling symbolic link, which `fileExists` reports as missing.
+func localNameIsTaken(_ file: URL) -> Bool {
+    FileManager.default.fileExists(atPath: file.path)
+        || (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) != nil
 }
 
 /// `get --skip-existing` keeps a local name that was taken after the command looked. Returns false for that skip.
@@ -642,10 +650,10 @@ func batchSummaryLine(command: String, action: String, count: Int, skipped: Int,
     return result
 }
 
-private func writeBatchAction(kind: BatchActionKind, source: String, destination: String, json: Bool, dryRun: Bool = false) {
-    printLine(batchActionLine(kind: kind, source: source, destination: destination, json: json, dryRun: dryRun))
+private func writeBatchAction(kind: BatchActionKind, source: String, destination: String, json: Bool, dryRun: Bool = false, output: SMBCLIStandardError = .shared) {
+    output.writeLine(batchActionLine(kind: kind, source: source, destination: destination, json: json, dryRun: dryRun))
 }
 
-private func writeBatchSummary(command: String, action: String, count: Int, skipped: Int, dryRun: Bool, json: Bool) {
-    printLine(batchSummaryLine(command: command, action: action, count: count, skipped: skipped, dryRun: dryRun, json: json))
+private func writeBatchSummary(command: String, action: String, count: Int, skipped: Int, dryRun: Bool, json: Bool, output: SMBCLIStandardError = .shared) {
+    output.writeLine(batchSummaryLine(command: command, action: action, count: count, skipped: skipped, dryRun: dryRun, json: json))
 }

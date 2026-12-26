@@ -12,6 +12,7 @@ class SMBCLIScriptedTransferTestCase: SMBeeTestCase, SMBeeTestHelpers {
     static let createNotFound: UInt16 = 0xFFF0
     static let createCollision: UInt16 = 0xFFF1
     static let createAccessDenied: UInt16 = 0xFFF2
+    static let createIsADirectory: UInt16 = 0xFFF9
     /// A rename (SET_INFO) the server refuses because the name is taken.
     static let renameCollision: UInt16 = 0xFFF3
     /// The CREATE of a stat of a directory.
@@ -46,11 +47,12 @@ class SMBCLIScriptedTransferTestCase: SMBeeTestCase, SMBeeTestHelpers {
                 ], messageId: messageId, treeId: treeId))
             case Self.endOfDirectory:
                 responses.append(try smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: messageId, treeId: treeId))
-            case Self.createNotFound, Self.createCollision, Self.createAccessDenied:
+            case Self.createNotFound, Self.createCollision, Self.createAccessDenied, Self.createIsADirectory:
                 let status = [
                     Self.createNotFound: SMB2Status.objectNameNotFound,
                     Self.createCollision: SMB2Status.objectNameCollision,
-                    Self.createAccessDenied: SMB2Status.accessDenied
+                    Self.createAccessDenied: SMB2Status.accessDenied,
+                    Self.createIsADirectory: SMB2Status.fileIsADirectory
                 ][command] ?? SMB2Status.success
                 responses.append(try smb2StatusResponse(status: status, command: SMB2Commands.create, messageId: messageId, treeId: treeId))
             case Self.renameCollision:

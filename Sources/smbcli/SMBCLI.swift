@@ -1415,7 +1415,7 @@ struct Put: AsyncParsableCommand {
         // A skip never reaches the upload's own open, and would hide a mistyped source.
         if skipsExisting { try requireLocalSourceFile(localFile) }
         let uploaded = try await transport.withOperationDeadline {
-            if skipsExisting, try await remoteFileIsTaken(endpoint: endpoint, credential: credential) {
+            if skipsExisting, try await remoteFileIsTaken(endpoint: endpoint, credential: credential, timeout: transport.duration) {
                 return false
             }
             if createDirs {
@@ -1451,29 +1451,6 @@ struct Put: AsyncParsableCommand {
         )
         if json {
             singleFileOutput.writeJSON(try successJSONString(command: "put", path: endpoint.path))
-        }
-    }
-
-    /// Unlike mput, a stat comes first also without --atomic-replace: the CREATE's refusal does not say on every server
-    /// whether a directory has the name, and here that is a mistaken destination, not a file to keep.
-    private func remoteFileIsTaken(endpoint: SMBURLParser.ReadURL, credential: SMBCredential) async throws -> Bool {
-        do {
-            return try await remoteNameIsTaken {
-                let existing = try await SMBee.stat(
-                    host: endpoint.host,
-                    port: endpoint.port,
-                    credential: credential,
-                    share: endpoint.share,
-                    path: endpoint.path,
-                    timeout: transport.duration
-                )
-                guard !existing.isDirectory else { throw SMBError.fileIsADirectory(status: 0xC000_00BA, operation: "CREATE") }
-            }
-        } catch SMBError.accessDenied {
-            // The stat asks for read access, which a file that can only be written refuses. The upload, which never
-            // replaces here, finds out whether the name is taken. mput --atomic-replace stops at this refusal instead:
-            // going on would send every such file whole before its rename fails.
-            return false
         }
     }
 }
@@ -1550,7 +1527,7 @@ struct Copy: AsyncParsableCommand {
     @Flag(help: "Continue recursive copies after item failures")
     var continueOnError = false
 
-    @Flag(help: "Skip recursive items whose destination already exists")
+    @Flag(help: "Keep an existing destination file and exit 0; with --recursive, skip each item whose destination exists")
     var skipExisting = false
 
     @Flag(help: "Show planned recursive actions without modifying destinations (requires --recursive)")
@@ -1588,6 +1565,10 @@ struct Copy: AsyncParsableCommand {
     }
 
     func run() async throws {
+        try await run(singleFileOutput: .shared)
+    }
+
+    func run(singleFileOutput: SMBCLIStandardError) async throws {
         debug.apply()
         let overwrite = try replacesExisting
         let (from, to) = try sameShareEndpoints(source: source, destination: destination, commandName: "cp")
@@ -1626,18 +1607,33 @@ struct Copy: AsyncParsableCommand {
             }
             return
         }
-        try await transport.withOperationDeadline {
-            try await SMBee.copy(
-                host: from.host,
-                port: from.port,
-                credential: credential,
-                share: from.share,
-                fromPath: from.path,
-                toPath: to.path,
-                overwrite: overwrite,
-                atomicReplace: atomic.atomicReplace,
-                timeout: transport.duration
-            )
+        let copied = try await transport.withOperationDeadline {
+            if skipExisting, try await remoteFileIsTaken(endpoint: to, credential: credential, timeout: transport.duration) {
+                // A skip never reaches the copy's own open of the source, and would hide a mistyped one.
+                try await requireRemoteFile(endpoint: from, credential: credential, timeout: transport.duration)
+                return false
+            }
+            do {
+                try await SMBee.copy(
+                    host: from.host,
+                    port: from.port,
+                    credential: credential,
+                    share: from.share,
+                    fromPath: from.path,
+                    toPath: to.path,
+                    overwrite: overwrite && !skipExisting,
+                    atomicReplace: atomic.atomicReplace,
+                    timeout: transport.duration
+                )
+                return true
+            } catch SMBError.nameCollision where skipExisting {
+                // Not `isTakenNameOnFileCreate`: a `fileIsADirectory` here may be about the source, which is opened first.
+                return false
+            }
+        }
+        guard copied else {
+            try writeSkippedTransfer(command: "cp", path: to.path, keptDestination: to.path, json: json, output: singleFileOutput)
+            return
         }
         try await verifyRemoteCopyPair(
             mode: verify,
@@ -1646,7 +1642,7 @@ struct Copy: AsyncParsableCommand {
             reader: .oneShot(endpoint: from, credential: credential, transport: transport)
         )
         if json {
-            printJSON(try successJSONString(command: "cp", path: to.path))
+            singleFileOutput.writeJSON(try successJSONString(command: "cp", path: to.path))
         }
     }
 }
@@ -1779,6 +1775,34 @@ func successJSONString(command: String, path: String? = nil, action: SMBRecursiv
     return string
 }
 
+/// Whether `put` / `cp` with `--skip-existing` has a remote file to keep. Unlike mput, a stat comes first also without
+/// --atomic-replace: the CREATE's refusal does not say on every server whether a directory has the name, and here that is
+/// a mistaken destination, not a file to keep.
+func remoteFileIsTaken(endpoint: SMBURLParser.ReadURL, credential: SMBCredential, timeout: Duration?) async throws -> Bool {
+    do {
+        return try await remoteNameIsTaken {
+            try await requireRemoteFile(endpoint: endpoint, credential: credential, timeout: timeout)
+        }
+    } catch SMBError.accessDenied {
+        // The stat asks for read access, which a file that can only be written refuses. The transfer, which never
+        // replaces here, finds out whether the name is taken. mput --atomic-replace stops at this refusal instead:
+        // going on would send every such file whole before its rename fails.
+        return false
+    }
+}
+
+func requireRemoteFile(endpoint: SMBURLParser.ReadURL, credential: SMBCredential, timeout: Duration?) async throws {
+    let existing = try await SMBee.stat(
+        host: endpoint.host,
+        port: endpoint.port,
+        credential: credential,
+        share: endpoint.share,
+        path: endpoint.path,
+        timeout: timeout
+    )
+    guard !existing.isDirectory else { throw SMBError.fileIsADirectory(status: 0xC000_00BA, operation: "CREATE") }
+}
+
 /// The checks of a source that a `put --skip-existing` which skips never opens.
 func requireLocalSourceFile(_ file: URL) throws {
     var isDirectory: ObjCBool = false
@@ -1790,7 +1814,7 @@ func requireLocalSourceFile(_ file: URL) throws {
     }
 }
 
-/// A single-file `get` / `put` that kept an existing destination (`--skip-existing`): the line `-r` prints for a skipped
+/// A single-file `get` / `put` / `cp` that kept an existing destination (`--skip-existing`): the line `-r` prints for a skipped
 /// item, or the success object with `"action":"skip"`, so that a script can tell it from a transfer (issue 324).
 func writeSkippedTransfer(command: String, path: String, keptDestination: String, json: Bool, output: SMBCLIStandardError) throws {
     if json {

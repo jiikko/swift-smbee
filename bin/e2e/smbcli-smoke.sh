@@ -116,6 +116,19 @@ for atomic_check in "${SMBEE_E2E_SMOKE_ROOT}:atomic.txt" "${SMBEE_E2E_SMOKE_ROOT
     exit 1
   fi
 done
+# cp --skip-existing keeps an existing destination, also with --replace, and mget --skip-existing keeps a dangling link (issue 0347).
+SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" put "${local_dir}/kept.txt" "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/cp-kept.txt"
+for flag in "" "--atomic-replace"; do
+  # shellcheck disable=SC2086 # the empty flag must vanish
+  SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" cp --replace --skip-existing --json ${flag} "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/file.txt" "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/cp-kept.txt" | grep -F '"action":"skip"'
+done
+SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" cat "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/cp-kept.txt" | cmp "${local_dir}/kept.txt" -
+SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" cp --replace --skip-existing "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/file.txt" "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/cp-new.txt"
+SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" cat "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/cp-new.txt" | cmp "${local_dir}/file.txt" -
+mkdir -p "${local_dir}/mget-skip"
+ln -s nowhere "${local_dir}/mget-skip/one.txt"
+SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mget --skip-existing --json "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/batch" "*.txt" "${local_dir}/mget-skip" | grep -F '"command":"mget"' | grep -F '"count":1' | grep -F '"skipped":1'
+test "$(readlink "${local_dir}/mget-skip/one.txt")" = nowhere
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mv "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/copied.txt" "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/moved.txt"
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" cat "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/moved.txt" | cmp "${local_dir}/file.txt" -
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" rm "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/moved.txt"

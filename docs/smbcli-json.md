@@ -97,7 +97,7 @@ Success output shape:
 {"command":"put","ok":true,"path":"dir\\file.txt"}
 ```
 
-A single-file `get` / `put` that `--skip-existing` left untransferred, because the destination file exists, exits 0 with one more key, `"action":"skip"`; a transfer has no `action`:
+A single-file `get` / `put` / `cp` that `--skip-existing` left untransferred, because the destination file exists, exits 0 with one more key, `"action":"skip"`; a transfer has no `action`:
 
 ```json
 {"action":"skip","command":"put","ok":true,"path":"dir\\file.txt"}

@@ -227,7 +227,8 @@ final class SMBCLISkipExistingTests: SMBCLIScriptedTransferTestCase {
         for scripts in [
             [[Self.createDirectory, close]], // the destination
             [[Self.createFiveBytes, close], [Self.createDirectory, close]], // the source of a skip
-            [[Self.createNotFound], [Self.createIsADirectory]] // the source of a copy
+            [[Self.createNotFound], [Self.createIsADirectory]], // the source of a copy
+            [[Self.createAccessDenied], [create, Self.createIsADirectory, close]] // a destination that refuses the stat
         ] {
             do {
                 _ = try await copy(["--replace"], output, scripts: scripts)
@@ -245,6 +246,20 @@ final class SMBCLISkipExistingTests: SMBCLIScriptedTransferTestCase {
             }
         }
         XCTAssertEqual(output.events, [])
+    }
+
+    func testCpRefusesToKeepTheSourceItself() async throws {
+        try requireURLCredential()
+        for flags in [["--replace"], []] {
+            try await withNoConnection {
+                do {
+                    try await Copy.parse(["\(self.share)/dir/a.txt", "\(self.share)/DIR/A.txt", "--skip-existing"] + flags).run()
+                    XCTFail("the source was reported as a kept destination")
+                } catch SMBCodecError.invalidValue(let message) {
+                    XCTAssertEqual(message, "copy destination is the source file")
+                }
+            }
+        }
     }
 
     func testMGetKeepsWhateverHoldsTheName() async throws {

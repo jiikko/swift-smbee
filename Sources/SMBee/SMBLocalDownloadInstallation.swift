@@ -31,7 +31,7 @@ func smbInstallDownloadedItem(
 }
 
 /// A local name (any kind: file, directory, symbolic link, even a dangling one) won the race to the destination at
-/// install time. Only recursive skip-existing handles this, and reports the entry as skipped (issue 281).
+/// install time. Only `downloadSkippingExisting` handles this, and its callers report the entry as skipped (issue 281).
 struct SMBDownloadDestinationCollision: Error {}
 
 /// Install a *file* without replacing a destination that appears concurrently. A separate existence check followed
@@ -86,8 +86,9 @@ private func smbHardLinkIsUnsupported(_ code: Int32) -> Bool {
 // link(2): ENOTSUP on exFAT and FAT (measured 2026-12-17).
 private let smbHardLinkUnsupportedErrors: Set<Int32> = [ENOTSUP]
 #else
-// link(2): EPERM on vfat; EOPNOTSUPP. Not measured on a real volume (issue 281).
-private let smbHardLinkUnsupportedErrors: Set<Int32> = [EPERM, EOPNOTSUPP]
+// link(2): EPERM on vfat; EOPNOTSUPP; ENOSYS for a FUSE filesystem that does not implement it. Not measured on a real
+// volume (issue 281).
+private let smbHardLinkUnsupportedErrors: Set<Int32> = [EPERM, EOPNOTSUPP, ENOSYS]
 #endif
 
 /// Runs a two-path call and reads errno before the paths' storage is released.

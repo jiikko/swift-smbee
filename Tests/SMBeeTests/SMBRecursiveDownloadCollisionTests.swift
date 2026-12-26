@@ -19,7 +19,7 @@ final class SMBRecursiveDownloadCollisionTests: SMBeeTestCase, SMBeeTestHelpers 
     private static let linkUnsupported: [Int32] = [ENOTSUP]
 #else
     private static let renameUnsupported: [Int32] = [ENOSYS, EINVAL, EOPNOTSUPP]
-    private static let linkUnsupported: [Int32] = [EPERM, EOPNOTSUPP]
+    private static let linkUnsupported: [Int32] = [EPERM, EOPNOTSUPP, ENOSYS]
 #endif
 
     // A volume without an exclusive rename falls back to a hard link.

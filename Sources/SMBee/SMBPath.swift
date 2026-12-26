@@ -132,7 +132,7 @@ public struct SMBPath: Equatable, Sendable {
     /// stream name on servers that accept it) are not detected: issue 159 accepted this instead of opening the source
     /// deny-write, which would refuse to copy a file another client is writing. The comparison folds case and Unicode
     /// normalization like the directory check, so it also refuses some pairs a case-sensitive server keeps apart.
-    static func validateFileCopyTarget(fromPath: String, toPath: String, overwrite: Bool) throws {
+    package static func validateFileCopyTarget(fromPath: String, toPath: String, overwrite: Bool) throws {
         guard overwrite else { return }
         guard canonicalComparisonComponents(try normalize(fromPath)) != canonicalComparisonComponents(try normalize(toPath)) else {
             throw SMBCodecError.invalidValue("copy destination is the source file")

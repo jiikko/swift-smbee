@@ -1607,6 +1607,8 @@ struct Copy: AsyncParsableCommand {
             }
             return
         }
+        // `SMBee.copy` checks this only for a copy that overwrites, and the skip would report the source itself as kept.
+        if skipExisting { try SMBPath.validateFileCopyTarget(fromPath: from.path, toPath: to.path, overwrite: true) }
         let copied = try await transport.withOperationDeadline {
             if skipExisting, try await remoteFileIsTaken(endpoint: to, credential: credential, timeout: transport.duration) {
                 // A skip never reaches the copy's own open of the source, and would hide a mistyped one.

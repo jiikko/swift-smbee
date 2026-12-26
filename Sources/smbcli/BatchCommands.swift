@@ -297,7 +297,7 @@ struct MPut: AsyncParsableCommand {
 
 }
 
-/// `put` and `mput` with `--skip-existing` ask the server whether the name is taken: the server decides
+/// `put`, `cp` and `mput` with `--skip-existing` ask the server whether the name is taken: the server decides
 /// whether names that differ only in case are the same file, and a directory with the name blocks the upload too
 /// (issue 140). "Not found" means free, and a sharing violation means another client has the name open. Any other failure
 /// (Ctrl-C, a lost connection, access denied, which can also come from the parent) is thrown instead of being read as free

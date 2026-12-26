@@ -2,7 +2,7 @@
 
 起票日: 2026-12-26
 
-出典: [0324](done/0324-ux-single-file-get-put-ignore-skip-existing-and-overwrite.md) の「残っていること」。直すことは 2026-12-26 にユーザーが承認した。
+出典: [0324](0324-ux-single-file-get-put-ignore-skip-existing-and-overwrite.md) の「残っていること」。直すことは 2026-12-26 にユーザーが承認した。
 
 ## 直す前の動作
 
@@ -31,7 +31,7 @@
 - [x] unit 1662 本 (Linux、66 本 skip、失敗 0)・`make lint`・macOS の `swift build`
 - [x] E2E (smb302-encrypted-required)。`smbcli-smoke.sh` に、`cp --replace --skip-existing` が残す・無い名前へはコピーする・`mget --skip-existing` が壊れたリンクを残す、を足した
 - [x] 実装を 14 か所わざと壊すと、`SMBCLISkipExistingTests` か `SMBRecursiveDownloadCollisionTests` のどれかが落ちた
-- [ ] CI
+- [x] CI: `ee9b6926` で Test (run 51906731353、`macos-tsan` を含む)・E2E・Performance・Issues の全 job が通った
 
 ## 残っていること
 

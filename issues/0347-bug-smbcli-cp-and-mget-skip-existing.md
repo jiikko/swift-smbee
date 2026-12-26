@@ -26,6 +26,13 @@
   名前が取られていたら飛ばして次へ進む。取ったのがファイル・リンク・ディレクトリのどれでも同じ
   - この処理は、Linux で `link(2)` が ENOSYS を返す filesystem (FUSE の一部) で失敗した。`mget` にも届くようになるので、ENOSYS も「ハードリンク未対応」に数えて、確認してから rename する段へ進める (実際の FUSE では未確認)
 
+## 確かめたこと (2026-12-26)
+
+- [x] unit 1662 本 (Linux、66 本 skip、失敗 0)・`make lint`・macOS の `swift build`
+- [x] E2E (smb302-encrypted-required)。`smbcli-smoke.sh` に、`cp --replace --skip-existing` が残す・無い名前へはコピーする・`mget --skip-existing` が壊れたリンクを残す、を足した
+- [x] 実装を 14 か所わざと壊すと、`SMBCLISkipExistingTests` か `SMBRecursiveDownloadCollisionTests` のどれかが落ちた
+- [ ] CI
+
 ## 残っていること
 
 - `get --skip-existing` (`-r` なし) は、確認してから置くまでの間に現れた名前を置き換えうる (0324 と 160 に記録した窓)。`mget` には、この変更で無くなった

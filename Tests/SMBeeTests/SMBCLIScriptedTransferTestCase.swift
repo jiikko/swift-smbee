@@ -143,7 +143,8 @@ final class CapturedCommandOutput: @unchecked Sendable {
             standardError: { self.record(.stderr($0)) },
             standardOutput: { self.record(.stdout($0)) },
             standardOutputSharesStandardError: false,
-            standardErrorIsTerminal: false
+            standardErrorIsTerminal: false,
+            typedPasswords: SMBCLITypedPasswords(in: [])
         )
     }
 

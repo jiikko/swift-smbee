@@ -79,7 +79,8 @@ final class SMBCLIHelperTests: SMBeeTestCase {
                 stdoutRelease.wait()
             },
             standardOutputSharesStandardError: false,
-            standardErrorIsTerminal: false
+            standardErrorIsTerminal: false,
+            typedPasswords: SMBCLITypedPasswords(in: [])
         )
         DispatchQueue.global().async { output.writeData(Data("blocked".utf8)) }
         XCTAssertEqual(waitOutsideAsync(stdoutEntered, seconds: 5), .success)

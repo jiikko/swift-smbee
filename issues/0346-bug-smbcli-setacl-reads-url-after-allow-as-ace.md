@@ -65,6 +65,7 @@ swift-argument-parser の `upToNextOption` は、次の option か `--` が来�
 
 採らない案: ACE を option の型 (`ExpressibleByArgument` か `transform:`) で検査し、`--allow` の値が ACE ではないと文で知らせる形。ArgumentParser のエラーの文が引数の値を出し、
 `password` を含む URL も画面に出る。同じ理由で採らないと 224 で決めている (今も `setacl --timeout <url>` のエラーの文には URL が出る)。
+→ 2026-12-27: URL の password は [0349](0349-bug-smbcli-argument-errors-print-url-password.md) で `***` になる。残る理由は、伏せられない打ち間違い (0349 の一覧) と、URL そのものが文に出ること。
 
 ## 受け入れ条件
 

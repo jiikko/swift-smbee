@@ -22,6 +22,14 @@ file's bytes as they are.
 The library's own diagnostics (`--debug`, `--trace-wire`, `SMBEE_DEBUG`,
 `SMBEE_PERF`) are written as they are.
 
+An error can quote an argument that is in the wrong place. A password that smbcli
+recognizes there, in an SMB URL or as a value given to `--password-stdin`, is
+written as `***` on stderr, in the text and in the JSON error object
+(`Unexpected argument 'smb://***@nas/share'`). It does not recognize every way a
+URL can be mistyped, so keep the password out of the arguments where the output
+is stored: give it in `SMB_PASSWORD` or on stdin. Nothing is hidden on stdout,
+where `get -r` names the local files it wrote.
+
 Commands with stable JSON output:
 
 - `probe --json`

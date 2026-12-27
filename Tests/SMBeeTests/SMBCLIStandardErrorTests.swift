@@ -160,7 +160,7 @@ final class SMBCLIStandardErrorTests: SMBeeTestCase {
     }
 }
 
-private final class RecordedStreams: @unchecked Sendable {
+final class RecordedStreams: @unchecked Sendable {
     private let lock = NSLock()
     private var errorCalls: [String] = []
     private var outputCalls: [Data] = []
@@ -170,12 +170,15 @@ private final class RecordedStreams: @unchecked Sendable {
     var standardOutputData: Data { lock.withLock { outputCalls.reduce(Data(), +) } }
     var standardOutput: String? { String(bytes: standardOutputData, encoding: .utf8) }
 
-    func writer(standardOutputSharesStandardError: Bool, standardErrorIsTerminal: Bool = false) -> SMBCLIStandardError {
+    func writer(
+        standardOutputSharesStandardError: Bool, standardErrorIsTerminal: Bool = false, arguments: [String] = []
+    ) -> SMBCLIStandardError {
         SMBCLIStandardError(
             standardError: { [self] text in lock.withLock { errorCalls.append(text) } },
             standardOutput: { [self] text in lock.withLock { outputCalls.append(text) } },
             standardOutputSharesStandardError: standardOutputSharesStandardError,
-            standardErrorIsTerminal: standardErrorIsTerminal
+            standardErrorIsTerminal: standardErrorIsTerminal,
+            typedPasswords: SMBCLITypedPasswords(in: arguments)
         )
     }
 }

@@ -73,10 +73,7 @@ struct MGet: AsyncParsableCommand {
 
     func run(output: SMBCLIStandardError) async throws {
         debug.apply()
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: localDirectory, isDirectory: &isDirectory), isDirectory.boolValue else {
-            throw ValidationError("Local destination directory does not exist: \(localDirectory)")
-        }
+        try requireLocalDirectory(localDirectory, role: "destination")
 
         let (endpoint, credential) = try makeReadEndpointAndCredential(url: remoteDirectory, auth: auth)
         try await transport.withOperationDeadline {
@@ -86,7 +83,7 @@ struct MGet: AsyncParsableCommand {
                     session: session, rootPath: endpoint.path, include: pattern, exclude: exclude, recursive: recursive
                 )
                 if listing.isEmpty {
-                    writeStandardErrorLine("Warning: no files matched \(pattern)")
+                    warnNoFilesMatched(pattern)
                     // The summary still ends the output, as docs/smbcli-json.md promises (issue 229).
                     writeBatchSummary(command: "mget", action: dryRun ? "planned" : "downloaded", count: 0, skipped: 0, dryRun: dryRun, json: json, output: output)
                     return
@@ -206,16 +203,13 @@ struct MPut: AsyncParsableCommand {
 
     func run() async throws {
         debug.apply()
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: localDirectory, isDirectory: &isDirectory), isDirectory.boolValue else {
-            throw ValidationError("Local source directory does not exist: \(localDirectory)")
-        }
+        try requireLocalDirectory(localDirectory, role: "source")
 
         let files = recursive
             ? try localRecursiveBatchGlobEntries(directory: localDirectory, include: pattern, exclude: exclude)
             : try localBatchGlobEntries(directory: localDirectory, include: pattern, exclude: exclude)
         if files.isEmpty {
-            writeStandardErrorLine("Warning: no files matched \(pattern)")
+            warnNoFilesMatched(pattern)
             writeBatchSummary(command: "mput", action: dryRun ? "planned" : "uploaded", count: 0, skipped: 0, dryRun: dryRun, json: json)
             return
         }
@@ -642,6 +636,19 @@ func batchSummaryLine(command: String, action: String, count: Int, skipped: Int,
         return "{\"ok\":false,\"error\":\"failed to encode batch summary\"}"
     }
     return result
+}
+
+/// `path` is quoted because `SMBCLITypedPasswords` hides a password that filled a missing argument by its quotes.
+private func requireLocalDirectory(_ path: String, role: String) throws {
+    var isDirectory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue else {
+        throw ValidationError("Local \(role) directory does not exist: '\(path)'")
+    }
+}
+
+/// `pattern` is quoted for the same reason as the path in `requireLocalDirectory`.
+private func warnNoFilesMatched(_ pattern: String) {
+    writeStandardErrorLine("Warning: no files matched '\(pattern)'")
 }
 
 private func writeBatchAction(kind: BatchActionKind, source: String, destination: String, json: Bool, dryRun: Bool = false, output: SMBCLIStandardError = .shared) {

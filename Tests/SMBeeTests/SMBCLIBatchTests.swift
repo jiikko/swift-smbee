@@ -376,7 +376,7 @@ final class SMBCLIBatchTests: SMBeeTestCase, SMBeeTestHelpers {
             )
 
             XCTAssertEqual(status, 0, diagnostics)
-            XCTAssertTrue(diagnostics.contains("Warning: no files matched *.none"), diagnostics)
+            XCTAssertTrue(diagnostics.contains("Warning: no files matched '*.none'"), diagnostics)
             if json {
                 let object = try XCTUnwrap(
                     JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: Any], output

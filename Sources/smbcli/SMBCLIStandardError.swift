@@ -11,6 +11,10 @@ import Glibc
 /// Text goes out through `SMBCLIOutput.terminalSafeLine` / `terminalSafeText`, so a name the server chose cannot drive
 /// the terminal (issue 167); only `writeData` (a file's bytes for `cat`) is written as it is.
 ///
+/// What goes to stderr has the passwords that `SMBCLITypedPasswords` finds on the command line hidden (issue 349). What goes
+/// to stdout has not: a `get -r` given a URL as its local directory writes into a directory of that name, and its lines
+/// say where the files went.
+///
 /// Each write is one sink call made under the lock, so a write from another thread (the progress queue, the interrupt
 /// notice queue, the warning handler) cannot land between the newline and the text.
 final class SMBCLIStandardError: @unchecked Sendable {
@@ -18,7 +22,8 @@ final class SMBCLIStandardError: @unchecked Sendable {
         standardError: { FileHandle.standardError.write(Data($0.utf8)) },
         standardOutput: { FileHandle.standardOutput.write($0) },
         standardOutputSharesStandardError: smbcliStandardStreamsShareAFile(),
-        standardErrorIsTerminal: isatty(STDERR_FILENO) != 0
+        standardErrorIsTerminal: isatty(STDERR_FILENO) != 0,
+        typedPasswords: .ofThisProcess
     )
 
     private let lock = NSLock()
@@ -34,9 +39,10 @@ final class SMBCLIStandardError: @unchecked Sendable {
         standardError: @escaping @Sendable (String) -> Void,
         standardOutput: @escaping @Sendable (Data) -> Void,
         standardOutputSharesStandardError: Bool,
-        standardErrorIsTerminal: Bool
+        standardErrorIsTerminal: Bool,
+        typedPasswords: SMBCLITypedPasswords
     ) {
-        self.standardError = standardError
+        self.standardError = { standardError(typedPasswords.hidden(in: $0)) }
         self.standardOutput = standardOutput
         self.standardOutputSharesStandardError = standardOutputSharesStandardError
         self.standardErrorIsTerminal = standardErrorIsTerminal

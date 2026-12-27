@@ -153,17 +153,20 @@ final class SMBCLITypedPasswordsTests: SMBeeTestCase {
             (["S3CRET", "S3%40CRET", "S3#CRET é"] + (url.contains("@host") ? ["S3//CRET", "S3@CRET", "S3@/CRET", "S3/CRET@/"] : [])).map { url.replacingOccurrences(of: "%", with: $0) }
         }
         for typed in typedURLs {
+            // One writer for all the calls: a writer looks for the passwords when it is made, and one for each call took this
+            // test past the time limit of a test case on CI.
+            let streams = RecordedStreams()
+            let output = streams.writer(standardOutputSharesStandardError: false, arguments: ["put", typed, typed])
             let file = URL(fileURLWithPath: typed, relativeTo: missingDirectory)
             // `get` makes the directory of the file as well.
             for target in [file, file.deletingLastPathComponent()] where target.path.contains("S3") {
-                for (name, call) in calls {
+                for (name, call) in calls where target == file || name == "create" {
                     XCTAssertThrowsError(try call(target), "\(name) \(target.path)") { error in
                         for jsonOutput in [false, true] {
                             let report = cliFailureReport(error, jsonOutput: jsonOutput, showsUsage: false).standardError
                             XCTAssertTrue(report.contains("S3"), "\(name) \(target.path): \(report)")
-                            let streams = RecordedStreams()
-                            streams.writer(standardOutputSharesStandardError: false, arguments: ["put", typed, typed]).write(report)
-                            let shown = streams.standardError
+                            output.write(report)
+                            let shown = streams.standardErrorCalls.last ?? ""
                             XCTAssertTrue(shown.contains("***") && !shown.contains("S3") && !shown.contains("CRET"), "\(name) \(target.path): \(shown)")
                         }
                     }

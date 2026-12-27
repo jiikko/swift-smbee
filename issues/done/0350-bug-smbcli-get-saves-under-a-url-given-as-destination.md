@@ -7,7 +7,7 @@
 ## 概要
 
 `smbcli get <URL> <URL>` は、2 つ目の URL を手元の名前と読み、`./smb:/user:password@nas/share/` に保存して rc=0 で終わっていた。サーバには何も写らない。保存先が URL なら、引数の誤りとして断る。
-[0349](done/0349-bug-smbcli-argument-errors-print-url-password.md) の「残っていること」から起こした。
+[0349](0349-bug-smbcli-argument-errors-print-url-password.md) の「残っていること」から起こした。
 
 ```
 $ smbcli get smb://user:S3CRET@nas/share/a smb://user:S3CRET@nas/share/b
@@ -77,6 +77,7 @@ Error: Local destination must be a path, not a URL. To copy within a share, use 
 - [x] 同じ Samba から、ふつうの保存先・`./` を付けた名前・`//` で始まる絶対パス・`db_10:00@host.sql` など 10 通りで保存できる
 - [x] Linux の unit テスト 1,677 本が通り、macOS のビルドと `make lint` に、変えたファイルの警告が無い
 - [x] 実装を 25 通りにわざと壊すと、どれも足したテストが落ちる
+- [x] CI の [Test](https://github.com/jiikko/swift-smbee/actions/runs/52131606281)・[E2E](https://github.com/jiikko/swift-smbee/actions/runs/52131606255)・[Performance](https://github.com/jiikko/swift-smbee/actions/runs/52131606240) が通った。測った commit は、この修正の上に 0348 の 1 行の変更が載った `8d78cb4c`。この修正の commit 自身の run は、Test は macOS の runner が付かず、Performance は後の push に取り消されて、どちらも赤く終わった (E2E は成功)
 
 `Sources/SMBee` は変えていないので、E2E の smoke は回していない。
 

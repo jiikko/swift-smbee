@@ -14,7 +14,7 @@ Error: Unexpected argument 'smb://user:S3CRET@nas/share'      ← 直す前
 Error: Unexpected argument 'smb://***@nas/share'              ← 直した後
 ```
 
-画面に残るだけでなく、CI や cron の記録・エラーの貼り付けで人の目に触れる。[224](done/224-bug-smbcli-url-errors-exit-1-and-verify-mismatch-exits-2.md) は URL の形の誤りの文について同じことを防いだが
+画面に残るだけでなく、CI や cron の記録・エラーの貼り付けで人の目に触れる。[224](224-bug-smbcli-url-errors-exit-1-and-verify-mismatch-exits-2.md) は URL の形の誤りの文について同じことを防いだが
 (`invalid SMB URL` の文は URL を出さない)、ArgumentParser が自分で作る文と、URL を手元のパスとして読んだ文は残っていた。
 
 ## 直す前に出ていた形 (2026-12-27 に macOS で実測。偽の password)
@@ -57,7 +57,7 @@ stderr に別の書き方を足さないことは SwiftLint の `smbcli_stderr_t
 - エラーの文に正規表現を当てる: password に `'` や空白があると、どこまでが値か分からない
 - 解析の前に、引数の password を目印に替えて後で戻す: 戻し忘れた経路で、認証に目印を送る
 - URL の読み方を `SMBURLParser` か `URLComponents` に聞く: percent-encode していない `@`・`/`・`#`・`?` を含む password で早く切れるか、読めない URL として断る。macOS と Linux でも答えが違う
-- 手元のファイルのエラーを短い文に変える: [222](done/222-ux-public-errors-have-no-readable-description.md) の反証レビューで、手元の error は詳しい文のまま出すと決めている
+- 手元のファイルのエラーを短い文に変える: [222](222-ux-public-errors-have-no-readable-description.md) の反証レビューで、手元の error は詳しい文のまま出すと決めている
 
 ## 伏せられないもの (承知の上)
 
@@ -130,7 +130,8 @@ URL の打ち間違い:
 
 - URL 1 つにつき 1 回だけ探す形にし、親のディレクトリには、`smbcli` が実際に行う「作成」だけを当てる。この Mac で 2.35 秒 → 0.55 秒 (3 回ずつ交互に測った)、Linux の container で 1.75 秒 → 0.35 秒
 - [x] 実装を 9 通りにわざと壊して、直す前のテストと比べた。8 通りは前と同じくこのテストが落ちる。残りの 1 通り (percent-encode を戻した形を持たない) は、前も後も `watch` の知らせのテストが落ちる
-- [ ] 直した commit の CI
+- [x] 直した commit では、[Test](https://github.com/jiikko/swift-smbee/actions/runs/52107421256)・[E2E](https://github.com/jiikko/swift-smbee/actions/runs/52107421226)・[Performance](https://github.com/jiikko/swift-smbee/actions/runs/52107421214)・[Issues](https://github.com/jiikko/swift-smbee/actions/runs/52107421383) がどれも通った。Test は、macOS の job 2 つに runner が付かず、始まらないまま取り消されたので、その 2 つだけを起動し直した
+- 最初の push の Performance は、GitHub から action を取ってくる所で時間切れになって落ちた。直した commit の Performance が、最初の push の前の commit と比べて通っている
 
 ## 反証レビュー (2026-12-27)
 

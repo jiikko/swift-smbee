@@ -40,12 +40,12 @@ final class SMBRecursiveDownloadCollisionTests: SMBeeTestCase, SMBeeTestHelpers 
         }
     }
 
-    func testRecursiveDownloadSkipsADanglingSymbolicLinkInEachFallback() async throws {
+    func testRecursiveDownloadSkipsALateDanglingSymbolicLinkInEachFallback() async throws {
         try await SMBDownloadTestSeams.$noReplaceRenameError.withValue(Self.renameUnsupported[0]) {
-            try await testRecursiveDownloadSkipsADanglingSymbolicLinkWithoutFollowingIt()
+            try await testRecursiveDownloadSkipsALateDanglingSymbolicLinkWithoutFollowingIt()
         }
         try await withBothFallbacks(linkError: Self.linkUnsupported[0]) {
-            try await testRecursiveDownloadSkipsADanglingSymbolicLinkWithoutFollowingIt()
+            try await testRecursiveDownloadSkipsALateDanglingSymbolicLinkWithoutFollowingIt()
         }
     }
 
@@ -211,13 +211,13 @@ final class SMBRecursiveDownloadCollisionTests: SMBeeTestCase, SMBeeTestHelpers 
         XCTAssertEqual(try Data(contentsOf: target), Self.localContents)
     }
 
-    func testRecursiveDownloadSkipsADanglingSymbolicLinkWithoutFollowingIt() async throws {
+    func testRecursiveDownloadSkipsALateDanglingSymbolicLinkWithoutFollowingIt() async throws {
         let destination = try makeDestinationDirectory()
         let file = destination.appendingPathComponent(Self.firstFile)
         let missing = destination.appendingPathComponent("missing.txt")
-        // Present before the walk: the walk's existence check follows the link and does not see it.
-        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: missing)
-        try await assertRecursiveDownloadSkipsALateItem(in: destination) {}
+        try await assertRecursiveDownloadSkipsALateItem(in: destination) {
+            try FileManager.default.createSymbolicLink(at: file, withDestinationURL: missing)
+        }
         XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: file.path), missing.path)
         XCTAssertFalse(FileManager.default.fileExists(atPath: missing.path))
     }

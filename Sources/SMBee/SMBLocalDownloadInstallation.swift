@@ -198,6 +198,11 @@ func smbPermissionsToKeep(_ destination: URL, _ source: URL) throws -> mode_t? {
     return old.st_mode & 0o777
 }
 
+/// Whether anything holds the local name, also a dangling symbolic link, which `FileManager.fileExists` reports as missing.
+package func smbLocalNameIsTaken(_ url: URL) -> Bool {
+    (try? smbLinkStatus(url)) != nil
+}
+
 private func smbLinkStatus(_ url: URL) throws -> stat {
     try url.withUnsafeFileSystemRepresentation { path in
         var status = stat()

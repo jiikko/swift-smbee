@@ -335,6 +335,51 @@ final class SMBDirectoryTransferTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(try Data(contentsOf: localFile), Data("local".utf8))
     }
 
+    func testDownloadDirectorySkipExistingKeepsDanglingLinksWithoutATransfer() async throws {
+        for dryRun in [false, true] {
+            let destination = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-skip-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: destination) }
+            let links = ["file.txt", "folder"].map { destination.appendingPathComponent($0) }
+            for link in links {
+                try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "nowhere")
+            }
+            let (transport, factory) = try oneSession([authenticatedTreeResponses() + [
+                smb2CreateResponse(fileId: Array(repeating: 1, count: 16), messageId: 4, treeId: 0x3344),
+                smb2QueryDirectoryResponse(entries: [
+                    SMBTestWire.makeDirectoryEntry(name: "file.txt", isDirectory: false, fileSize: 6, nextOffset: 128),
+                    SMBTestWire.makeDirectoryEntry(name: "folder", isDirectory: true, nextOffset: 0)
+                ], messageId: 5, treeId: 0x3344),
+                smb2StatusResponse(status: SMB2Status.noMoreFiles, command: SMB2Commands.queryDirectory, messageId: 6, treeId: 0x3344),
+                smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.close, messageId: 7, treeId: 0x3344),
+                smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.treeDisconnect, messageId: 8, treeId: 0x3344),
+                smb2StatusResponse(status: SMB2Status.success, command: SMB2Commands.logoff, messageId: 9, treeId: 0)
+            ]])
+            let recorder = RecursiveActionRecorder()
+
+            try await SMBClient.downloadDirectory(
+                host: "server",
+                share: "share",
+                path: "remote",
+                localDirectory: destination,
+                skipExisting: true,
+                dryRun: dryRun,
+                credential: SMBCredential(username: "user", password: "pass"),
+                makeTransport: factory.make
+            ) { recorder.append($0) }
+
+            XCTAssertEqual(recorder.actions, [
+                SMBRecursiveAction(kind: .mkdir, path: destination.path, relativePath: ""),
+                SMBRecursiveAction(kind: .skip, path: links[0].path, relativePath: "file.txt"),
+                SMBRecursiveAction(kind: .skip, path: links[1].path, relativePath: "folder")
+            ], "dryRun: \(dryRun)")
+            XCTAssertFalse(try outboundFrames(transport, containCommand: SMB2Commands.read), "dryRun: \(dryRun)")
+            for link in links {
+                XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: link.path), "nowhere")
+            }
+        }
+    }
+
     func testDownloadDirectoryAtomicFailurePreservesExistingDestinationAndRemovesStaging() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
         let destination = root.appendingPathComponent("downloaded")

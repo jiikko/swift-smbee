@@ -129,6 +129,14 @@ mkdir -p "${local_dir}/mget-skip"
 ln -s nowhere "${local_dir}/mget-skip/one.txt"
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mget --skip-existing --json "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/batch" "*.txt" "${local_dir}/mget-skip" | grep -F '"command":"mget"' | grep -F '"count":1' | grep -F '"skipped":1'
 test "$(readlink "${local_dir}/mget-skip/one.txt")" = nowhere
+# get -r --skip-existing keeps a dangling link too, and a dry run plans the skip (issue 0348).
+mkdir -p "${local_dir}/get-r-skip"
+ln -s nowhere "${local_dir}/get-r-skip/one.txt"
+for flag in "--dry-run" ""; do
+  # shellcheck disable=SC2086 # the empty flag must vanish
+  SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" get -r --skip-existing --json ${flag} "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/batch" "${local_dir}/get-r-skip" | grep -F '"action":"skip"' | grep -F '"relativePath":"one.txt"'
+done
+test "$(readlink "${local_dir}/get-r-skip/one.txt")" = nowhere
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" mv "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/copied.txt" "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/moved.txt"
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" cat "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/moved.txt" | cmp "${local_dir}/file.txt" -
 SMB_PASSWORD="${SMBEE_E2E_PASSWORD}" "${SMBCLI}" rm "${SMB_URL}/${SMBEE_E2E_SMOKE_ROOT}/moved.txt"

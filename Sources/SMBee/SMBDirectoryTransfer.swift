@@ -108,7 +108,7 @@ struct SMBDirectoryTransfer {
     private func keepsLocalItem(at url: URL, insteadOf entry: SMBDirectoryEntry) -> Bool {
         if options.resume && !entry.isDirectory && (try? smbLocalFileSize(at: url)) == entry.fileSize { return true }
         let skipsExisting = entry.isDirectory ? options.skipsExistingDirectories : options.skipsExistingFiles
-        return skipsExisting && FileManager.default.fileExists(atPath: url.path)
+        return skipsExisting && smbLocalNameIsTaken(url)
     }
 
     private func downloadFile(path: String, to localFile: URL, reportedAs reportedFile: URL, relativePath: String) async throws {

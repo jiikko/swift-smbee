@@ -108,7 +108,7 @@ struct MGet: AsyncParsableCommand {
         for file in files {
             let remotePath = try SMBPath.join(endpoint.path, file.relativePath)
             let localFile = file.localFile(under: URL(fileURLWithPath: localDirectory))
-            if skipExisting, localNameIsTaken(localFile) {
+            if skipExisting, smbLocalNameIsTaken(localFile) {
                 skipped += 1
                 writeBatchAction(kind: .skip, source: remotePath, destination: localFile.path, json: json, output: output)
                 continue
@@ -334,13 +334,7 @@ func localFileNameIsTaken(_ file: URL) throws -> Bool {
         guard !isDirectory.boolValue else { throw SMBCodecError.localDestination(.isDirectory) }
         return true
     }
-    return localNameIsTaken(file)
-}
-
-/// Whether anything holds the local name, also a dangling symbolic link, which `fileExists` reports as missing.
-func localNameIsTaken(_ file: URL) -> Bool {
-    FileManager.default.fileExists(atPath: file.path)
-        || (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) != nil
+    return smbLocalNameIsTaken(file)
 }
 
 /// `get --skip-existing` keeps a local name that was taken after the command looked. Returns false for that skip.

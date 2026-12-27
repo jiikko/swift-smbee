@@ -291,7 +291,7 @@ final class SMBCLISkipExistingTests: SMBCLIScriptedTransferTestCase {
             let output = CapturedCommandOutput()
             let download = [Self.createFiveBytes, read, close]
             try await SMBDownloadTestSeams.$beforeDestinationInstall.withValue({
-                if !localNameIsTaken(first) { try take(first) }
+                if !smbLocalNameIsTaken(first) { try take(first) }
             }, operation: {
                 try await self.mget(
                     into: local, [], output,

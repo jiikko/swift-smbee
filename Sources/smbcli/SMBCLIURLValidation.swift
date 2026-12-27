@@ -38,6 +38,18 @@ func validateSMBURLs(_ arguments: [SMBCLIURLArgument]) throws {
     }
 }
 
+/// `get` creates the directories of its destination, so a URL typed there would become a directory named after it, its
+/// password included, and end as a success. `mget` has no such check: the directory it saves to must exist.
+///
+/// `file:` is refused with or without `//`: whether Foundation drops it from the path depends on the SDK the build links.
+/// `SMBCLITypedPasswords` also takes `//nas/b` and `user:password@nas/b` for a URL, since hiding too much breaks no
+/// command. Refusing them would break `"$dir/b"` where `dir` is `/`, and a local name like `db_10:00@host.sql`.
+func validateLocalDestination(_ path: String) throws {
+    guard path.starts(with: /(?i)[a-z][a-z0-9+.\-]*:\/\/|(?:smb|file):/) else { return }
+    let copyHint = path.lowercased().hasPrefix("smb:") ? " To copy within a share, use cp." : ""
+    throw ValidationError("Local destination must be a path, not a URL.\(copyHint) If the name itself begins this way, put ./ in front of it")
+}
+
 extension Probe: SMBCLIURLCommand {
     var smbURLArguments: [SMBCLIURLArgument] { [.server(url)] }
 }

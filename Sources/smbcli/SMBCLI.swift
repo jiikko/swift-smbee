@@ -1047,7 +1047,7 @@ struct Get: AsyncParsableCommand {
     @Argument(help: "smb://user@host[:445]/share/path")
     var source: String
 
-    @Argument(help: "Local destination file (a directory with --recursive)")
+    @Argument(help: "Local destination file (a directory with --recursive), not a URL")
     var destination: String
 
     @Flag(help: "Fail if the destination exists (the same as --no-replace)")
@@ -1112,6 +1112,7 @@ struct Get: AsyncParsableCommand {
 
     func validate() throws {
         try validateSMBURLs(smbURLArguments)
+        try validateLocalDestination(destination)
         try validateTransferDryRun(dryRun: dryRun, recursive: recursive, verify: verify)
         try validateResumeKeepsReplacement(resume: resume, replacesExisting: try replacesExisting)
     }

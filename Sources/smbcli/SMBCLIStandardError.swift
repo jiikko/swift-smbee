@@ -12,8 +12,8 @@ import Glibc
 /// the terminal (issue 167); only `writeData` (a file's bytes for `cat`) is written as it is.
 ///
 /// What goes to stderr has the passwords that `SMBCLITypedPasswords` finds on the command line hidden (issue 349). What goes
-/// to stdout has not: a `get -r` given a URL as its local directory writes into a directory of that name, and its lines
-/// say where the files went.
+/// to stdout has not: the lines of a `get -r` say where the files went, and a mistyped URL that it takes for a local
+/// directory (`smb//user:password@nas/share`) is the name of that directory.
 ///
 /// Each write is one sink call made under the lock, so a write from another thread (the progress queue, the interrupt
 /// notice queue, the warning handler) cannot land between the newline and the text.

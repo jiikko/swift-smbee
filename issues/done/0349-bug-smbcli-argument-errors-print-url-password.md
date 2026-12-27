@@ -107,7 +107,7 @@ URL の打ち間違い:
 ## 残っていること
 
 - `get <URL> <URL>` は、2 つ目の URL を手元の保存先と読み、`smb:/user:password@nas/share` というディレクトリを作る。名前に password が入り、接続に失敗しても (rc=5) 残る。`get -r` では stdout の行にも出る
-  (`mget` は、ディレクトリが無ければ断る)。保存先が URL の形なら断る、が案だが、今の動作を変えるのでこの issue では直していない。別の issue にするかをユーザーに聞く
+  (`mget` は、ディレクトリが無ければ断る)。保存先が URL の形なら断る、が案だが、今の動作を変えるのでこの issue では直していない。→ [0350](../0350-bug-smbcli-get-saves-under-a-url-given-as-destination.md) で、保存先が URL なら断るようにした
 
 ## 確かめたこと (2026-12-27。最後の形の実装で)
 

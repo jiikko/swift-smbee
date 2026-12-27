@@ -21,7 +21,8 @@ import Foundation
 /// `cp`, and `mv`.
 /// When `skipExisting` takes precedence in a non-atomic recursive download, whatever holds a destination's name is kept
 /// and reported as `.skip`: a file, a directory, or a symbolic link, also a dangling one, which is not followed. An item
-/// that was there before is skipped without a transfer, and one created during the transfer when the file is installed. Where the volume has neither an exclusive rename nor hard links (exFAT on macOS), the name
+/// that was there before is skipped without a transfer, and one created during the transfer when the file is installed.
+/// With `resume`, a directory is entered even with `skipExisting`, so a dangling link at its name fails. Where the volume has neither an exclusive rename nor hard links (exFAT on macOS), the name
 /// is checked just before an ordinary rename, so a file or symbolic link created in between can still be replaced there.
 ///
 /// An upload or a copy writes into its destination as it goes, so a failure leaves an existing destination partly

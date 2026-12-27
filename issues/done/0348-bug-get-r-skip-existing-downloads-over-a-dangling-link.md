@@ -2,7 +2,7 @@
 
 起票日: 2026-12-27
 
-出典: [0347](done/0347-bug-smbcli-cp-and-mget-skip-existing.md) の「残っていること」。直すことは 2026-12-27 にユーザーが承認した。
+出典: [0347](0347-bug-smbcli-cp-and-mget-skip-existing.md) の「残っていること」。直すことは 2026-12-27 にユーザーが承認した。
 
 ## 概要
 
@@ -47,4 +47,4 @@
 - [x] unit 1663 本 (Linux、66 本 skip、失敗 0)・`make lint`・macOS の `swift build`
 - [x] E2E (smb302-encrypted-required)。`smbcli-smoke.sh` で、`get -r --skip-existing` と `--dry-run` のどちらも `skip` を出し、リンクが残る
 - [x] 実装を 4 か所わざと壊すと (判定を `fileExists` に戻す・ディレクトリだけ戻す・共通の関数を `fileExists` にする・フラグを見ない)、どれもテストが落ちた
-- [ ] CI
+- [x] CI: `bfadfdc9` で Test (run 52064848724、macOS の job を含む)・E2E・Performance・Issues の全 job が通った

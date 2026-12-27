@@ -48,7 +48,7 @@ func smbInstallDownloadedFileSkippingExisting(_ downloaded: URL, at destination:
         if code == 0 {
             cleanup.remove(downloaded)
         } else if smbHardLinkIsUnsupported(code) {
-            if (try? smbLinkStatus(destination)) != nil { throw SMBDownloadDestinationCollision() }
+            if smbLocalNameIsTaken(destination) { throw SMBDownloadDestinationCollision() }
             try SMBDownloadTestSeams.beforeCheckedRename?()
             code = smbPOSIXCall(downloaded, destination) { rename($0, $1) }
             // rename(2) does not put a file over a directory: one made since the check is the name being taken.

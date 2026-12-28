@@ -31,7 +31,6 @@
 |---|---|---|
 | P0 | compatibility matrix | Windows SMB Server、NAS、macOS SMBXのrepresentative smokeを記録する。 |
 | P1 | offload copychunk | Samba 4.19 では E2E で確認済み (issue 320)。macOS SMBX / Windows / NAS で実経路を確認する。 |
-| P1 | prefix read の往復削減 続き（issue 067 B/C/D） | B: CREATE+READ+CLOSE の compound（3→1 往復の本命）、C: READ パイプライン、D: 同時 open handle 上限。実測レイテンシと consumer 実害を見てから着手判断。 |
 | P1 | Kerberos / GSS | 0.1では非対応。将来実装する場合はauth backend、SPNEGO、session key、実サーバ検証が必要。 |
 | P1 | durable / persistent handle | 現在は非対応。実装する場合は切断・復旧state machineと実サーバE2Eが必要。 |
 | ✅ | Linux AES-CCM throughput（issue 075） | 2026-10-01: Linux の nonce 11 byte を swift-crypto の公開 API（AES.CMAC + AES.GCM + AES.permute）で組み立て、micro-bench 約 15 倍、実転送 64 MiB read 15.1 → 136.3 MiB/s（CPU 律速から外れた）。4 GiB 全読は手元 Linux arm64 で約 38 秒。CI への全読の復活は未決（毎回 ~4.3 GB の転送が増える）。 |
@@ -479,7 +478,7 @@ file browser / backup / macOS metadata preservation を本格的にやるなら�
 - operation timeout: CLI と `SMBee.read(...)`、upload、recursive download/upload/copy/delete に実装済み。残件は Windows / NAS の cancellation 実測。
 - durable handle: 現時点では unsupported として明記する。
 - shared-session READ cancel: 送信中 task を cancel せず response を drain する修正済み。blocking-send unit / Samba E2E / 実 NAS 確認あり。Windows / 他 NAS の互換確認は残る。
-- prefix read (issue 067 A): 実装済み。`SMBClientSession.readPrefix` / `withPrefixReadStream`。QUERY_INFO を出さず 3 コマンド。static facade 未公開。B/C/D は未着手。
+- prefix read (issue 067): 実装済み。`SMBClientSession.readPrefix` / `withPrefixReadStream`。QUERY_INFO を出さず、64 KiB までは CREATE と READ を 1 つのフレームで送り、CLOSE の応答を待たない (1 往復)。static facade 未公開。残件は macOS SMBX / Windows / NAS の確認。
 - POSIX transport 並列 send: issue 072 で送信 executor による frame 直列化を実装済み（並列 send の byte 交錯がスクロール中セッション断の根因だった）。既定 transport は全プラットフォームで POSIX。
 - fd close race (issue 073): descriptor lease で physical close を drain 後に遅延、実装済み。`timeout==nil` connect 未復帰の未解決経路が残る。
 - wire 診断 (issue 069/074): `SMBEE_PERF=1` で session ID 付き `[wire]` イベント。credit 待ちは実 waiter ベース (2026-07-30 修正)。

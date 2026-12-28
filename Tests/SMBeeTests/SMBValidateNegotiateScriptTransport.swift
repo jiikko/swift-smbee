@@ -150,61 +150,79 @@ final class SMBValidateNegotiateScriptTransport: SMBTransport, @unchecked Sendab
         let requestWasEncrypted = packet.starts(with: SMB3TransformHeader.protocolId)
         let requestWasSigned = !requestWasEncrypted && packet.count >= SMB2Header.encodedSize &&
             (readUInt32LE(packet, at: 16) & SMB2Flags.signed) != 0
-        let request = try decodeRequest(packet)
-        let delivery = try lock.withLock { () throws -> SendDelivery? in
+        let requests = try decodeRequests(packet)
+        let deliveries = try lock.withLock { () throws -> [SendDelivery] in
             guard !isClosed else { throw SMBTransportError.connectionClosed }
             if let responsePreparationError { throw responsePreparationError }
-            if request.identity.command == SMB2Commands.cancel {
-                guard sentRequestIds.contains(request.identity.messageId) else {
-                    throw SMBCodecError.invalidValue("CANCEL does not identify a previously sent request")
-                }
-                outboundStorage.append(contentsOf: bytes)
-                guard answersCancelOfUnansweredRequests,
-                      let cancelled = unansweredRequestsSent.removeValue(forKey: request.identity.messageId) else {
-                    return nil
-                }
-                return SendDelivery(
-                    responseSteps: [.packet(try SMB2Header(
-                        status: SMB2Status.cancelled,
-                        command: cancelled.request.identity.command,
-                        messageId: cancelled.request.identity.messageId,
-                        treeId: cancelled.request.treeId,
-                        sessionId: cancelled.request.sessionId
-                    ).encode())],
-                    request: cancelled.request,
-                    requestWasEncrypted: cancelled.wasEncrypted,
-                    requestWasSigned: cancelled.wasSigned
-                )
+            let deliveries = try requests.compactMap { request in
+                try acceptLocked(request, packet: packet, wasEncrypted: requestWasEncrypted, wasSigned: requestWasSigned)
             }
-            if unansweredRequests.contains(request.identity) {
-                guard sentRequestIds.insert(request.identity.messageId).inserted else {
-                    throw SMBCodecError.invalidValue("duplicate SMB request MessageId \(request.identity.messageId)")
-                }
-                outboundStorage.append(contentsOf: bytes)
-                unansweredRequestsSent[request.identity.messageId] = (request, requestWasEncrypted, requestWasSigned)
+            outboundStorage.append(contentsOf: bytes)
+            return deliveries
+        }
+        guard !deliveries.isEmpty else { return }
+        let ready = try deliveries.flatMap(responseFrames)
+        let waiter = try lock.withLock { () throws -> (PendingReceive, [UInt8])? in
+            guard !isClosed else { throw SMBTransportError.connectionClosed }
+            pendingBytes.append(contentsOf: ready)
+            return takePendingReceiveIfReadyLocked()
+        }
+        if let (pending, responseBytes) = waiter {
+            pending.continuation.resume(returning: responseBytes)
+        }
+    }
+
+    /// Returns nil for a request that gets no answer now.
+    private func acceptLocked(
+        _ request: SMBWireRequestDescriptor,
+        packet: [UInt8],
+        wasEncrypted: Bool,
+        wasSigned: Bool
+    ) throws -> SendDelivery? {
+        if request.identity.command == SMB2Commands.cancel {
+            guard sentRequestIds.contains(request.identity.messageId) else {
+                throw SMBCodecError.invalidValue("CANCEL does not identify a previously sent request")
+            }
+            guard answersCancelOfUnansweredRequests,
+                  let cancelled = unansweredRequestsSent.removeValue(forKey: request.identity.messageId) else {
                 return nil
             }
-            guard let steps = responsesByRequest.removeValue(forKey: request.identity) else {
-                throw SMBCodecError.invalidValue(
-                    "unexpected SMB request command=\(request.identity.command) messageId=\(request.identity.messageId)"
-                )
-            }
+            return SendDelivery(
+                responseSteps: [.packet(try SMB2Header(
+                    status: SMB2Status.cancelled,
+                    command: cancelled.request.identity.command,
+                    messageId: cancelled.request.identity.messageId,
+                    treeId: cancelled.request.treeId,
+                    sessionId: cancelled.request.sessionId
+                ).encode())],
+                request: cancelled.request,
+                requestWasEncrypted: cancelled.wasEncrypted,
+                requestWasSigned: cancelled.wasSigned
+            )
+        }
+        if unansweredRequests.contains(request.identity) {
             guard sentRequestIds.insert(request.identity.messageId).inserted else {
                 throw SMBCodecError.invalidValue("duplicate SMB request MessageId \(request.identity.messageId)")
             }
-            outboundStorage.append(contentsOf: bytes)
-            if request.identity.command == SMB2Commands.sessionSetup {
-                authenticationRequest = testNTLMAuthenticateMessage(sessionSetupRequest: packet)
-            }
-            return SendDelivery(
-                responseSteps: steps,
-                request: request,
-                requestWasEncrypted: requestWasEncrypted,
-                requestWasSigned: requestWasSigned
+            unansweredRequestsSent[request.identity.messageId] = (request, wasEncrypted, wasSigned)
+            return nil
+        }
+        guard let steps = responsesByRequest.removeValue(forKey: request.identity) else {
+            throw SMBCodecError.invalidValue(
+                "unexpected SMB request command=\(request.identity.command) messageId=\(request.identity.messageId)"
             )
         }
-        guard let delivery else { return }
-        let ready = try delivery.responseSteps.map { step -> [UInt8] in
+        guard sentRequestIds.insert(request.identity.messageId).inserted else {
+            throw SMBCodecError.invalidValue("duplicate SMB request MessageId \(request.identity.messageId)")
+        }
+        if request.identity.command == SMB2Commands.sessionSetup {
+            authenticationRequest = testNTLMAuthenticateMessage(sessionSetupRequest: packet)
+        }
+        return SendDelivery(responseSteps: steps, request: request, requestWasEncrypted: wasEncrypted, requestWasSigned: wasSigned)
+    }
+
+    private func responseFrames(for delivery: SendDelivery) throws -> [UInt8] {
+        try delivery.responseSteps.flatMap { step -> [UInt8] in
             switch step {
             case .packet(let response):
                 let protectedResponse: [UInt8]
@@ -223,14 +241,6 @@ final class SMBValidateNegotiateScriptTransport: SMBTransport, @unchecked Sendab
                     encryptResponse: delivery.requestWasEncrypted
                 ))
             }
-        }.flatMap { $0 }
-        let waiter = try lock.withLock { () throws -> (PendingReceive, [UInt8])? in
-            guard !isClosed else { throw SMBTransportError.connectionClosed }
-            pendingBytes.append(contentsOf: ready)
-            return takePendingReceiveIfReadyLocked()
-        }
-        if let (pending, responseBytes) = waiter {
-            pending.continuation.resume(returning: responseBytes)
         }
     }
 
@@ -337,11 +347,11 @@ final class SMBValidateNegotiateScriptTransport: SMBTransport, @unchecked Sendab
         return try signedTestPacket(response, algorithm: .aesCMAC, key: signingKey, sender: .server)
     }
 
-    private func decodeRequest(_ packet: [UInt8]) throws -> SMBWireRequestDescriptor {
+    private func decodeRequests(_ packet: [UInt8]) throws -> [SMBWireRequestDescriptor] {
+        if let requestDecoder { return [try requestDecoder(packet)] }
         guard packet.starts(with: SMB3TransformHeader.protocolId) else {
-            return try requestDecoder?(packet) ?? SMBWireRequestDescriptor(packet: packet)
+            return try SMBTestWire.uncompounded(packet).map(SMBWireRequestDescriptor.init)
         }
-        if let requestDecoder { return try requestDecoder(packet) }
         guard let authenticationRequest = lock.withLock({ authenticationRequest }) else {
             throw SMBCodecError.invalidValue("encrypted SMB request arrived before NTLM AUTHENTICATE")
         }
@@ -357,7 +367,7 @@ final class SMBValidateNegotiateScriptTransport: SMBTransport, @unchecked Sendab
             authenticatedData: transform.authenticatedData(),
             tag: transform.signature
         )
-        return try SMBWireRequestDescriptor(packet: plaintext)
+        return try SMBTestWire.uncompounded(plaintext).map(SMBWireRequestDescriptor.init)
     }
 
     private func takeChunkLocked(maxLength: Int) -> [UInt8]? {

@@ -112,7 +112,7 @@ do {
 Some failures do not reach the caller as an error: the operation already has its own result, and the failure
 happened while cleaning up behind it, or the session dropped its own connection. A CLOSE, the UNLOCK after a
 `withFileLock` body that threw, or the TREE_DISCONNECT and LOGOFF that end a session, that the server refuses or that times out, an LSA policy handle that does not close, an upload's cleanup of
-its remote temporary file or of the destination it created, a keepalive ECHO that fails, a cleanup ledger that fills up, a graceful close that runs
+its remote temporary file or of the destination it created, a keepalive ECHO that fails, a session closed because 64 of its cleanups had failed (`cleanup_ledger_limit`), a graceful close that runs
 out of time, or a session that closes its connection on a fault it found itself (`session_closed_on_fault`). A
 one-shot call that loses its connection reports the loss with its error (`one_shot_connection_lost`, with `retry=true`
 when the call starts again on a new connection), since the `SMBError.connectionLost` it may end with does not carry
@@ -200,6 +200,11 @@ does not let the copy go on. SMBee then copies the file again from the start wit
 result of that. A server that answers `STATUS_NOT_SUPPORTED` or `STATUS_INVALID_DEVICE_REQUEST` has no server-side copy, and
 SMBee does the same without the warning. The warning comes once per session, also when a recursive copy meets the refusal
 for every file. A full disk or quota, a lost session or a lost share is not retried: the copy throws it.
+
+A prefix read (``SMBClientSession/readPrefix(path:maxLength:)``, ``SMBClientSession/withPrefixReadStream(path:maxLength:onChunk:)``)
+reports `compounded_read_refused` when the server fails the CREATE and the READ that came in one message, and takes them one after the
+other. The read returns its result all the same. The warning comes once per session, which sends the two separately from then on: each
+prefix read takes one more round trip.
 
 A listing reports `entry_name_undecodable` when the server returns names that cannot be decoded as UTF-16: an unpaired
 surrogate (NTFS allows them) or an odd length. Such a name has no `String` that round-trips (an unpaired surrogate would

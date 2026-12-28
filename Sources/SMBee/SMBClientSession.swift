@@ -16,9 +16,6 @@ public actor SMBClientSession {
     // download (issues/070): prefix reads are for small heads (the obaket thumbnail consumer reads
     // at most 4 MiB), and larger reads belong to withReadStream(range:). It does not bound how
     // long the handle stays open — a slow onChunk or server does; only a caller deadline does.
-    // `readPrefix` and `withPrefixReadStream` each check this before sending anything (with different messages), and the shared
-    // `SMBClient.prefixRead` does not. When the two entries become one, move the check to the start of the shared path, still
-    // before the CREATE (issue 155).
     static let maxPrefixReadLength: UInt64 = 64 * 1024 * 1024
 
     /// Everything needed to rebuild a dropped connection for opt-in watch resubscribe.
@@ -396,14 +393,14 @@ public actor SMBClientSession {
         }
         await waitForTreeSetupsOrCloseDeadline()
         await keepAliveTask?.value
-        let cancelledRequestsDrained = await closingSession.drainCancelledRequestsBeforeDisconnect()
+        let requestsDrained = await closingSession.drainRequestsWithoutCallerBeforeDisconnect()
 
         let children = Array(childTrees.values)
         childTrees.removeAll()
         for child in children {
             await child.closeForParentClose()
         }
-        guard cancelledRequestsDrained else { return }
+        guard requestsDrained else { return }
         await closingSession.disconnect(treeId: closingTreeId)
     }
 
@@ -1106,6 +1103,13 @@ public actor SMBClientSession {
     ///
     /// A short success is treated as a best-effort EOF indication: it is not proof of the
     /// file size, but it ends this operation immediately and returns the bytes received.
+    ///
+    /// With a `maxLength` of up to 64 KiB the call takes one round trip: one message has the server open the file and read it,
+    /// and the call does not wait until the file is closed. A longer prefix, a server that does not take the two requests in one
+    /// message, and a moment without free credits each cost at least one more. The CLOSE is sent before anything that this
+    /// session sends next, so the file stays open on the server for about one round trip after the call has returned, and
+    /// ``close()`` waits for the answer. A CLOSE that fails shows only as the warning `cleanup_close_failed`.
+    ///
     /// This API is intentionally session-only for now; the static facade and provider
     /// overloads are omitted because consumers use a persistent `SMBClientSession`.
     /// No `onProgress` is accepted because `maxLength` is not the actual file size and would
@@ -1114,25 +1118,13 @@ public actor SMBClientSession {
     /// - Throws: If `maxLength` exceeds the in-memory accumulation limit.
     public func readPrefix(path: String, maxLength: UInt64) async throws -> [UInt8] {
         try ensureOpen()
-        // The zero-length early return below skips every wire call, so this is the only
-        // point where a pre-cancelled task gets rejected instead of "succeeding" with [].
-        try Task.checkCancellation()
-        guard maxLength <= Self.maxPrefixReadLength else {
-            throw SMBCodecError.invalidValue("prefix read exceeds the in-memory limit")
-        }
-        guard maxLength > 0 else { return [] }
-
-        let (session, treeId) = (liveSession, treeId)
-        return try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: false)) { opened in
-            let data = try await SMBClient.prefixRead(
-                session: session,
-                treeId: treeId,
-                fileId: opened.fileId,
-                maxLength: maxLength,
-                sink: .accumulate
-            )
-            return data
-        }
+        return try await SMBClient.prefixRead(
+            session: liveSession,
+            treeId: treeId,
+            path: path,
+            maxLength: maxLength,
+            sink: .accumulate
+        )
     }
 
     /// Stream a best-effort prefix from offset zero without issuing QUERY_INFO.
@@ -1145,11 +1137,10 @@ public actor SMBClientSession {
     /// There is no built-in operation timeout (`withReadStream` takes `operationTimeout:`). A caller that
     /// needs a deadline wraps this call in `SMBOperationDeadline.run(timeout:)`: the cancellation it
     /// raises is observed after each chunk and by an in-flight READ, and the handle is then closed
-    /// best-effort. If that CLOSE gets no response either, the session tears down the whole
-    /// transport after its cleanup timeout, so the call can return up to that much later than the
-    /// deadline and other operations on the same session fail too. A timeout parameter here could
-    /// not do more: `SMBOperationDeadline` waits for the operation task, so an `onChunk` that ignores
-    /// cancellation still keeps this call (and the handle) alive.
+    /// best-effort, as after any prefix read (see ``readPrefix(path:maxLength:)`` for the round trips and the CLOSE). The call
+    /// returns once the CLOSE is on its way, which can take until the cleanup timeout when the server grants no credit for it.
+    /// A timeout parameter here could not do more: `SMBOperationDeadline` waits for the operation task, so an `onChunk` that
+    /// ignores cancellation still keeps this call (and the handle) alive.
     ///
     /// - Throws: If `maxLength` exceeds the prefix read limit, before any request is sent.
     /// - Parameter onChunk: Runs on the session's serial executor (S). Keep it short; see ``Callbacks``.
@@ -1159,26 +1150,15 @@ public actor SMBClientSession {
         onChunk: @escaping @Sendable ([UInt8]) async throws -> Void
     ) async throws {
         try ensureOpen()
-        // Same as readPrefix: reject a pre-cancelled task before the zero-length early return.
-        try Task.checkCancellation()
-        guard maxLength <= Self.maxPrefixReadLength else {
-            throw SMBCodecError.invalidValue("prefix stream exceeds the prefix read limit; use withReadStream(range:)")
-        }
-        guard maxLength > 0 else { return }
-
         let progress = SMBReadStreamProgress()
-        let (session, treeId) = (liveSession, treeId)
         do {
-            try await withOpenedHandle(on: session, treeId: treeId, request: .read(path: path, directory: false)) { opened in
-                let fileId = opened.fileId
-                _ = try await SMBClient.prefixRead(
-                    session: session,
-                    treeId: treeId,
-                    fileId: fileId,
-                    maxLength: maxLength,
-                    sink: .stream(progress: progress, onCallerChunk: onChunk)
-                )
-            }
+            _ = try await SMBClient.prefixRead(
+                session: liveSession,
+                treeId: treeId,
+                path: path,
+                maxLength: maxLength,
+                sink: .stream(progress: progress, onCallerChunk: onChunk)
+            )
         } catch {
             if let callerError = SMBCallerCallbackError.callerError(in: error) {
                 throw callerError

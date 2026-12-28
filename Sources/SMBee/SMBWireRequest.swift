@@ -16,6 +16,38 @@ struct SMBHeldFinalResponse {
     var writeResult: SMBTransferFinalResult?
 }
 
+/// The READ that goes out in the frame of a CREATE and reads the file that the CREATE opens (MS-SMB2 §3.2.4.1.4).
+///
+/// Until the frame is sent the two are one request, the CREATE with the credits of both. Then each of them has a MessageId, a
+/// record and a response of its own. They have one caller, which waits for both responses, in one frame or in two and in any order.
+final class SMBCompoundedRead {
+    static let label = "READ response"
+    static let createCharge: UInt16 = 1
+
+    /// The next one after those that the CREATE takes with its credits (§3.2.4.1.5).
+    static func messageId(afterCreate messageId: UInt64) -> UInt64 { messageId + UInt64(createCharge) }
+
+    let identity: SMBRequestIdentity
+    /// As `SMB2Compound.related` made it, without its MessageId.
+    let packet: [UInt8]
+    let charge: UInt16
+    private(set) var response: SMBReceivedFrame?
+    private var createResponse: SMBReceivedFrame?
+    fileprivate var caller: CheckedContinuation<SMBReceivedFrame, Error>?
+
+    /// Returns the response to the CREATE when both are there.
+    func accept(_ response: SMBReceivedFrame, to command: UInt16) -> SMBReceivedFrame? {
+        if command == SMB2Commands.create { createResponse = response } else { self.response = response }
+        return self.response == nil ? nil : createResponse
+    }
+
+    init(identity: SMBRequestIdentity, packet: [UInt8], charge: UInt16) {
+        self.identity = identity
+        self.packet = packet
+        self.charge = charge
+    }
+}
+
 /// What the session knows of one request.
 final class SMBWireRequest {
     let identity: SMBRequestIdentity
@@ -37,8 +69,9 @@ final class SMBWireRequest {
     let requestTimeoutPolicy: SMBRequestTimeoutPolicy
     let responseProtectionPolicy: SMBResponseProtectionPolicy
     let operationDeadline: ContinuousClock.Instant?
-    /// The caller that waits for the response. A transfer's request has none: its window takes the response.
-    var continuation: CheckedContinuation<SMBReceivedFrame, Error>?
+    /// The caller that waits for the response. A transfer's request has none: its window takes the response. The one caller of a
+    /// CREATE and a READ in one frame is in `compound`.
+    private var continuation: CheckedContinuation<SMBReceivedFrame, Error>?
     var caller: SMBRequestCallerState = .pending
     var send: SMBRequestSendState = .notStarted
     var wire: SMBRequestWireState = .notApplicable
@@ -59,16 +92,26 @@ final class SMBWireRequest {
     var outstandingCreditGrantAcknowledgements = 0
     var admissionRefusal: SMBTransferAdmissionRefusal?
     let transferOwner: SMBTransferRequestOwner?
+    /// For a CREATE and for the READ that goes out in its frame.
+    let compound: SMBCompoundedRead?
+
+    func setContinuation(_ caller: CheckedContinuation<SMBReceivedFrame, Error>) {
+        if let compound { compound.caller = caller } else { continuation = caller }
+    }
 
     /// Gives up the continuation, so that a caller is answered once.
     func takeContinuation() -> CheckedContinuation<SMBReceivedFrame, Error>? {
+        if let compound {
+            defer { compound.caller = nil }
+            return compound.caller
+        }
         defer { continuation = nil }
         return continuation
     }
 
     /// For a request that has been sent. A request whose caller has gone stays until its final response, but a transfer's
     /// request leaves with its answer.
-    var isUnanswered: Bool { transferOwner != nil || continuation != nil }
+    var isUnanswered: Bool { transferOwner != nil || continuation != nil || compound?.caller != nil }
 
     /// For a request that has been sent: its caller has gone, and it stays until its final response.
     var isCancelledTombstone: Bool { caller == .cancelled }
@@ -96,6 +139,7 @@ final class SMBWireRequest {
             isFileCleanup: cleanupKey != nil,
             isTreeCleanup: cleanupTreeIdentity != nil,
             longPoll: longPoll,
+            followsInFrame: compound != nil && command != SMB2Commands.create,
             protectionPolicy: responseProtectionPolicy,
             hasFinalResponse: hasFinalResponse,
             progress: SMBResponseProgress(asyncId: asyncId, interimCount: interimCount)
@@ -198,6 +242,34 @@ final class SMBWireRequest {
         wire = .waiting
     }
 
+    /// Commits this CREATE and the READ in its frame, and returns the record of the READ. It is a request of the same caller to the
+    /// same tree, so all that limits this one limits it too.
+    func commit(with compound: SMBCompoundedRead, messageId: UInt64) -> SMBWireRequest {
+        commit(messageId: messageId, charge: SMBCompoundedRead.createCharge)
+        let read = SMBWireRequest(
+            identity: compound.identity,
+            command: SMB2Commands.read,
+            label: SMBCompoundedRead.label,
+            sessionId: sessionId,
+            treeId: treeId,
+            // The CLOSE of the file waits for the caller, and the caller for this READ.
+            fileId: nil,
+            cleanupKey: nil,
+            treeIdentity: treeIdentity,
+            cleanupTreeIdentity: nil,
+            cleanupDeadlines: nil,
+            creditCancellationToken: nil,
+            maximumCreditCharge: compound.charge,
+            longPoll: false,
+            requestTimeoutPolicy: requestTimeoutPolicy,
+            responseProtectionPolicy: responseProtectionPolicy,
+            operationDeadline: operationDeadline,
+            compound: compound
+        )
+        read.commit(messageId: SMBCompoundedRead.messageId(afterCreate: messageId), charge: compound.charge)
+        return read
+    }
+
     func finishSend() { send = .fullySent }
 
     fileprivate func queueCancel() { cancel = .queued }
@@ -262,7 +334,8 @@ final class SMBWireRequest {
         requestTimeoutPolicy: SMBRequestTimeoutPolicy,
         responseProtectionPolicy: SMBResponseProtectionPolicy,
         operationDeadline: ContinuousClock.Instant?,
-        transferOwner: SMBTransferRequestOwner? = nil
+        transferOwner: SMBTransferRequestOwner? = nil,
+        compound: SMBCompoundedRead? = nil
     ) {
         self.identity = identity
         self.command = command
@@ -281,6 +354,7 @@ final class SMBWireRequest {
         self.responseProtectionPolicy = responseProtectionPolicy
         self.operationDeadline = operationDeadline
         self.transferOwner = transferOwner
+        self.compound = compound
     }
 }
 

@@ -12,6 +12,19 @@ final class SMBTestWireTests: SMBeeTestCase {
         XCTAssertThrowsError(try SMBTestWire.unframed([0, 0, 0]))
     }
 
+    func testUncompoundedReturnsWhatCompoundedJoined() throws {
+        let first = try SMB2Header(command: SMB2Commands.create, messageId: 1).encode() + [1]
+        let second = try SMB2Header(command: SMB2Commands.close, messageId: 2).encode() + [2, 3]
+        let frame = SMBTestWire.compounded([first, second])
+
+        let messages = try SMBTestWire.uncompounded(frame)
+        XCTAssertEqual(messages.map(\.count), [72, 66])
+        XCTAssertEqual(messages.flatMap { $0 }, frame)
+        XCTAssertEqual(messages.last, second)
+        XCTAssertEqual(try SMBTestWire.commands(SMBTestWire.framed([frame, second])), [SMB2Commands.create, SMB2Commands.close, SMB2Commands.close])
+        XCTAssertThrowsError(try SMBTestWire.uncompounded(Array(frame.prefix(72))))
+    }
+
     func testNegotiateResponseDecodesWithProductionCodecAndPointsSecurityBufferAtBodyEnd() throws {
         let response = try SMBTestWire.negotiateResponse(
             messageId: 0,

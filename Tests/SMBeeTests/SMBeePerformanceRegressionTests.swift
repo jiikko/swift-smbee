@@ -59,7 +59,8 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
         XCTAssertEqual(pendingCount, 0)
     }
 
-    /// A read takes the size from its CREATE response, so it needs no QUERY_INFO (issue 202).
+    /// A read takes the size from its CREATE response, so it needs no QUERY_INFO (issue 202). A prefix read sends its CREATE and its READ
+    /// in one frame and does not wait for its CLOSE, so its caller waits for one round trip (issue 067).
     func testPrefixReadAndExistingReadEachUseThreeCommands() async throws {
         let inbound = try SMBTestWire.framed([
             try makeSMB2CreateResponse(fileId: fileId, messageId: 0, treeId: treeId),
@@ -73,8 +74,10 @@ final class SMBeePerformanceRegressionTests: SMBeeTestCase {
         let session = makeClientSession(transport: transport, initialCredits: negotiatedServerCredits)
 
         let prefixData = try await session.readPrefix(path: "prefix.bin", maxLength: 3)
+        await session.wireSessionForTesting().waitForBackgroundClosesForTesting()
         XCTAssertEqual(prefixData, Array("abc".utf8))
         let prefixCounter = try SMBCommandCounter(outbound: transport.outbound)
+        prefixCounter.assertMetric("read_prefix.frames", actual: prefixCounter.frameCount, expected: 2)
         prefixCounter.assertMetric("read_prefix.commands.CREATE", command: SMB2Commands.create, expected: 1)
         prefixCounter.assertMetric("read_prefix.commands.QUERY_INFO", command: SMB2Commands.queryInfo, expected: 0)
         prefixCounter.assertMetric("read_prefix.commands.READ", command: SMB2Commands.read, expected: 1)
@@ -920,11 +923,14 @@ private final class PerformanceInMemoryTransport: SMBTransport, @unchecked Senda
 }
 
 private struct SMBCommandCounter {
+    let frameCount: Int
     private let requests: [[UInt8]]
     private let histogram: [UInt16: Int]
 
     init(outbound: [UInt8]) throws {
-        let requests = try SMBTestWire.unframed(outbound)
+        let frames = try SMBTestWire.unframed(outbound)
+        let requests = try frames.flatMap(SMBTestWire.uncompounded)
+        self.frameCount = frames.count
         self.requests = requests
         self.histogram = try requests.reduce(into: [:]) { result, request in
             let command = try SMB2Header.decode(request).command

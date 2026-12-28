@@ -95,6 +95,22 @@ struct SMBOpenedHandle: Sendable {
 enum SMBOpenedHandleClosing: Sendable {
     case bestEffort
     case reportingFailure
+    /// As `bestEffort`, but the caller does not wait for the answer. For a handle that was only read from: every handle of SMBee is shared, so
+    /// nothing the caller does next needs it closed.
+    case withoutWaiting
+}
+
+/// A CLOSE that nobody waits for and that has not ended yet.
+private enum SMBBackgroundClose {
+    case onItsWayToTheQueue(waiter: CheckedContinuation<Void, Never>?)
+    case queued
+}
+
+/// What a session knows of how the server takes a READ in the frame of the CREATE.
+private enum SMBCompoundedReadSupport {
+    case untried
+    case works
+    case refused
 }
 
 // FileId is checked to be 16 bytes at about 13 call sites (guards) and here (a precondition); they agree today. A 16-byte
@@ -180,7 +196,7 @@ private enum SMBReaderLifecycle {
 
 private enum SMBTestingCountWaitKind: Equatable {
     case pendingResponses
-    case cancelledResponseDrainWaiters
+    case requestDrainWaiters
     case requestSent
     case requestSentWaiterRegistrations
     case cleanupLedger
@@ -193,9 +209,10 @@ private enum SMBTestingCountWaitKind: Equatable {
     case requestReclaimWaiters
     case cleanupFullSendCompletions
     case writeSuppliersWaitingForCreditArrivals
+    case backgroundCloses
 }
 
-private struct SMBCancelledRequestDrainWaiter {
+private struct SMBRequestDrainWaiter {
     let id: UUID
     let continuation: CheckedContinuation<Void, Error>
 }
@@ -268,6 +285,8 @@ actor SMBSession {
     private var nextRequestSequence: UInt64 = 0
     private var retirementLedger = SMBResourceRetirementLedger()
     var serverSideCopyRefusalReported = false
+    private var compoundedReadSupport = SMBCompoundedReadSupport.untried
+    private var backgroundCloses: [SMBRequestIdentity: SMBBackgroundClose] = [:]
     private var treeCleanupIntents: [SMBTreeIdentity: SMBTreeCleanupIntent] = [:]
     /// A Tree whose cleanup intent is being prepared: quarantine has begun but the intent is stored only after the
     /// request barriers, which await. A second preparation for the same Tree waits here for the first one's intent
@@ -282,7 +301,7 @@ actor SMBSession {
     private let operationLifecycle = SMBOperationLifecycle()
     private var operationBarrierByRequest: [SMBRequestIdentity: SMBOperationBarrierReceipt] = [:]
     private var completedOperationBarriers: [SMBOperationBarrierReceipt] = []
-    private var cancelledRequestDrainWaiters: [SMBCancelledRequestDrainWaiter] = []
+    private var requestDrainWaiters: [SMBRequestDrainWaiter] = []
     private var testingCountWaiters: [SMBTestingCountWaiter] = []
     private var nextTestingCountWaiterId: UInt64 = 0
     private var requestSentWaiterRegistrationCountForTestingStorage = 0
@@ -743,21 +762,135 @@ actor SMBSession {
                 creditReservation: reservation,
                 requestIdentity: requestIdentity
             )
-            let header = try SMB2Header.decode(response)
-            if header.status == SMB2Status.endOfFile {
-                return ([], requestLength)
-            }
-            try SMBErrorMapper.throwIfFailure(status: header.status, operation: "READ")
-            let data = try SMB2Read.decodeResponse(response)
+            let data = try SMB2Read.data(in: response, requestedLength: requestLength)
             SMBPerfLog.line(
                 "read req=\(requestLength) got=\(data.count) " +
                     "wire=\(SMBPerfLog.milliseconds(ContinuousClock.now - perfStart))ms credits=\(perfCreditsBefore)"
             )
-            guard data.count <= Int(requestLength) else {
-                throw SMBCodecError.invalidValue("SMB read returned more data than requested")
-            }
             try Task.checkCancellation()
             return (data, requestLength)
+        } catch {
+            await refundUnclaimedCredit(reservation)
+            throw error
+        }
+    }
+
+    /// Opens the file `path` for reading and reads its first `length` bytes, in one round trip when both requests can go in one
+    /// frame. `start` is nil when the READ is still to be sent.
+    ///
+    /// - Note: The caller closes the handle, so nothing here throws after the CREATE has succeeded.
+    func openReadingStart(
+        treeId: UInt32,
+        path: String,
+        length: UInt64
+    ) async throws -> (handle: SMBOpenedHandle, start: (data: [UInt8], requestedLength: UInt32)?) {
+        let request = SMB2CreateRequest.read(path: path, directory: false)
+        guard let responses = try await compoundedReadTransaction(treeId: treeId, request: request, length: length) else {
+            // Returns the open handle to the caller.
+            // swiftlint:disable:next no_unscoped_smb_create
+            return (try await openHandle(treeId: treeId, request: request), nil)
+        }
+        let createStatus = try SMB2Header.decode(responses.create).status
+        if compoundedReadSupport != .works, Self.canMeanCompoundRefused(createStatus) {
+            // The file can have caused the status as well: a CREATE by itself tells which it was. Returns the open handle to the caller.
+            // swiftlint:disable:next no_unscoped_smb_create
+            let handle = try await openHandle(treeId: treeId, request: request)
+            stopCompoundingReads(command: "CREATE", status: createStatus)
+            return (handle, nil)
+        }
+        let opened = try SMB2Create.decodeOpenedFile(responses.create)
+        let handle = SMBOpenedHandle(fileId: opened.fileId, stat: opened.stat)
+        let requestedLength = UInt32(length)
+        do {
+            let data = try SMB2Read.data(in: responses.read, requestedLength: requestedLength)
+            compoundedReadSupport = .works
+            return (handle, (data, requestedLength))
+        } catch {
+            // Whatever stopped this READ, one that follows the CREATE gives the caller the data or the error.
+            diagnostics.debugLogger.line("READ in the frame of the CREATE failed: \(SMBSessionDiagnostics.describe(error))")
+            if let readStatus = (try? SMB2Header.decode(responses.read))?.status, Self.canMeanCompoundRefused(readStatus) {
+                stopCompoundingReads(command: "READ", status: readStatus)
+            }
+            return (handle, nil)
+        }
+    }
+
+    /// The statuses of a server that does not carry out a READ in the frame of a CREATE. INTERNAL_ERROR is what Windows answers when a request in
+    /// the middle of a chain would have to wait (MS-SMB2 note <266>); it does not say so of the last one, which the READ is.
+    private static func canMeanCompoundRefused(_ status: UInt32) -> Bool {
+        [SMB2Status.invalidParameter, SMB2Status.notSupported, SMB2Status.internalError].contains(status)
+    }
+
+    private func stopCompoundingReads(command: String, status: UInt32) {
+        guard compoundedReadSupport == .untried else { return }
+        compoundedReadSupport = .refused
+        diagnostics.warn(.compoundedReadRefused, "command=\(command) status=\(SMB2Status.text(status))")
+    }
+
+    /// Nil when the two requests are not sent in one frame.
+    ///
+    /// It does not wait for credits: a server that grants one at a time would never grant the two. With a server that answers the
+    /// CREATE and never the READ, the session would end at the request timeout. None is known, and the clients of Windows, macOS and
+    /// Linux send related requests in one frame too, so it would fail with them as well. Reconsider with the name of one.
+    private func compoundedReadTransaction(
+        treeId: UInt32,
+        request: SMB2CreateRequest,
+        length: UInt64
+    ) async throws -> (create: [UInt8], read: [UInt8])? {
+        guard compoundedReadSupport != .refused,
+              length <= SMB2Compound.maximumReadLength,
+              length <= UInt64(negotiatedReadChunkSize()),
+              let generation = readerLifecycle.activeGeneration,
+              let treeIdentity = treeIdentityForRequest(treeId: treeId, command: SMB2Commands.create) else { return nil }
+        let createIdentity = try requireRequestIdentity(generation: generation)
+        let readIdentity = try requireRequestIdentity(generation: generation)
+        let readCharge = SMB2Credit.charge(forPayloadLength: length)
+        let charge = SMBCompoundedRead.createCharge + readCharge
+        guard creditWindow.reserveIfAvailable(
+            charge: charge,
+            treeIdentity: treeIdentity,
+            requestIdentity: createIdentity
+        ) != nil else { return nil }
+        let reservation = SMBPreReservedCredit(charge: charge, treeIdentity: treeIdentity, requestIdentity: createIdentity)
+        do {
+            let packets = try SMB2Compound.related([
+                SMB2Create.encodeRequest(
+                    messageId: Self.uncommittedMessageId,
+                    sessionId: sessionId,
+                    treeId: treeId,
+                    request: request
+                ),
+                SMB2Read.encodeRequest(
+                    messageId: Self.uncommittedMessageId,
+                    sessionId: sessionId,
+                    treeId: treeId,
+                    fileId: SMB2Compound.openedFileId,
+                    offset: 0,
+                    length: UInt32(length)
+                )
+            ])
+            debugDump("CREATE request", packets[0])
+            debugDump("READ request", packets[1])
+            return try await withTaskCancellationHandler {
+                let compound = SMBCompoundedRead(identity: readIdentity, packet: packets[1], charge: readCharge)
+                let create = try await demuxedWireTransaction(
+                    packet: packets[0],
+                    responseLabel: "CREATE response",
+                    longPoll: false,
+                    requestTimeoutPolicy: .eligible,
+                    responseProtectionPolicy: security.responseProtectionPolicy,
+                    requestIdentity: createIdentity,
+                    creditReservation: reservation,
+                    compound: compound,
+                    sendKind: .signed
+                )
+                guard let read = compound.response else { preconditionFailure("the caller of both waits for both responses") }
+                return (create.bytes, read.bytes)
+            } onCancel: {
+                // The response to one of them may have come already.
+                startCallerCancellation(identity: createIdentity, generation: generation)
+                startCallerCancellation(identity: readIdentity, generation: generation)
+            }
         } catch {
             await refundUnclaimedCredit(reservation)
             throw error
@@ -1662,7 +1795,7 @@ actor SMBSession {
         // swiftlint:disable:next continuation_closure_without_resume
         _ = try await withCheckedThrowingContinuation { continuation in
             // Swift 6.2 does not let this closure hold both the record and the state of the actor.
-            wireRequests[identity]?.continuation = continuation
+            wireRequests[identity]?.setContinuation(continuation)
             onRegistered()
             resumeSatisfiedTestingCountWaiters()
         }
@@ -1853,8 +1986,8 @@ actor SMBSession {
         wireRequests.awaitingResponse.count
     }
 
-    func waitForCancelledResponseDrainWaiterCountForTesting(atLeast count: Int) async {
-        await waitForTestingCount(.cancelledResponseDrainWaiters, atLeast: count)
+    func waitForRequestDrainWaiterCountForTesting(atLeast count: Int) async {
+        await waitForTestingCount(.requestDrainWaiters, atLeast: count)
     }
 
     func cleanupTombstoneCountForTesting() -> Int {
@@ -2141,6 +2274,11 @@ actor SMBSession {
         await waitForTestingCount(.writeSuppliersWaitingForCreditArrivals, atLeast: target)
     }
 
+    /// Returns when every CLOSE of `closeWithoutWaiting` and of a cancelled caller has been answered or has failed.
+    func waitForBackgroundClosesForTesting() async {
+        await waitForTestingCount(.backgroundCloses, equalTo: 0)
+    }
+
     func dispatchReceivedPacketForTesting(_ packet: [UInt8]) async throws {
         try await dispatchReceivedPacketForTesting(packet, generation: Self.initialWireGeneration)
     }
@@ -2219,8 +2357,8 @@ actor SMBSession {
         switch kind {
         case .pendingResponses:
             value = wireRequests.awaitingResponse.filter(\.isUnanswered).count
-        case .cancelledResponseDrainWaiters:
-            value = cancelledRequestDrainWaiters.count
+        case .requestDrainWaiters:
+            value = requestDrainWaiters.count
         case .requestSent:
             value = requestSentCountForTestingStorage
         case .requestSentWaiterRegistrations:
@@ -2245,6 +2383,8 @@ actor SMBSession {
             value = cleanupFullSendCompletionCountForTestingStorage
         case .writeSuppliersWaitingForCreditArrivals:
             value = writeSuppliersParkedForCreditArrivalsForTestingStorage
+        case .backgroundCloses:
+            value = backgroundCloses.count
         }
         return isAtLeast ? value >= target : value == target
     }
@@ -2302,6 +2442,7 @@ actor SMBSession {
         _ name: String,
         requestTimeoutPolicy: SMBRequestTimeoutPolicy = .eligible,
         cleanupFileId: [UInt8]? = nil,
+        requestIdentity: SMBRequestIdentity? = nil,
         encode: (_ messageId: UInt64, _ sessionId: UInt64) throws -> [UInt8]
     ) async throws -> [UInt8] {
         let packet = try encode(Self.uncommittedMessageId, sessionId)
@@ -2310,7 +2451,8 @@ actor SMBSession {
             packet: packet,
             responseLabel: "\(name) response",
             requestTimeoutPolicy: requestTimeoutPolicy,
-            cleanupFileId: cleanupFileId
+            cleanupFileId: cleanupFileId,
+            requestIdentity: requestIdentity
         )
     }
 
@@ -2508,6 +2650,7 @@ actor SMBSession {
         cleanupDeadlines: SMBCleanupDeadlines? = nil,
         requestIdentity suppliedIdentity: SMBRequestIdentity? = nil,
         creditReservation: SMBPreReservedCredit? = nil,
+        compound: SMBCompoundedRead? = nil,
         sendKind: SMBRequestSendKind
     ) async throws -> SMBReceivedFrame {
         let requestHeader: SMB2Header
@@ -2591,7 +2734,8 @@ actor SMBSession {
             longPoll: longPoll,
             requestTimeoutPolicy: requestTimeoutPolicy,
             responseProtectionPolicy: responseProtectionPolicy,
-            operationDeadline: SMBOperationDeadline.operationContext?.deadline
+            operationDeadline: SMBOperationDeadline.operationContext?.deadline,
+            compound: compound
         )
         return try await enqueueRequest(
             record,
@@ -2623,11 +2767,13 @@ actor SMBSession {
         var reservedCharge: UInt16 = 0
         do {
             reservedCharge = try await claimOrReserveCredit(
-                for: header,
+                for: record,
+                // MS-SMB2 §3.2.4.1.2: CreditCharge 0 and 1 both consume one credit. Reserving 0
+                // would let charge-0 requests inflate the window (each response still grants), so
+                // the effective charge is what gets reserved and later refunded on send failure.
+                charge: max(1, header.creditCharge) + (record.compound?.charge ?? 0),
                 generation: generation,
-                creditReservation: creditReservation,
-                treeIdentity: record.treeIdentity,
-                requestIdentity: identity
+                creditReservation: creditReservation
             )
             record.credit = .reserved(maximumCharge: record.maximumCreditCharge)
             var refusal: SMBQueueRefusal?
@@ -2735,9 +2881,10 @@ actor SMBSession {
         }
         guard record.caller == .pending, !Task.isCancelled else { return .abandoned }
         record.credit = .prepared(maximumCharge: record.maximumCreditCharge, actualCharge: reservedCharge)
-        record.continuation = caller
+        record.setContinuation(caller)
         appendToSendQueue(record, packet: packet, charge: reservedCharge, sendKind: sendKind)
         startSenderLoopIfNeeded(generation: generation)
+        backgroundCloseLeftForTheQueue(record.identity)
         return nil
     }
 
@@ -2777,10 +2924,25 @@ actor SMBSession {
         if sendKind.completesHeader { applyCreditRequest(to: &packet) }
         sendQueue.append(SMBQueuedRequest(record: record, packet: consume packet, reservedCharge: charge, sendKind: sendKind))
         resumeSatisfiedTestingCountWaiters()
+        logQueued(record.identity, command: record.command, label: record.label)
+        if let read = record.compound { logQueued(read.identity, command: SMB2Commands.read, label: SMBCompoundedRead.label) }
+    }
+
+    // The lines `queued`, `commit` and `sender_frame` are for one request each, also when two requests go out in one frame.
+
+    private func logQueued(_ identity: SMBRequestIdentity, command: UInt16, label: String) {
         diagnostics.wire(
             "queued",
-            "request=\(record.identity.requestSequence) command=\(record.command) label=\(record.label) " +
-                "ts_ns=\(SMBPerfLog.timestampNanoseconds())"
+            "request=\(identity.requestSequence) command=\(command) label=\(label) ts_ns=\(SMBPerfLog.timestampNanoseconds())"
+        )
+    }
+
+    private func logCommit(of record: SMBWireRequest) {
+        guard case .committed(let messageId, let charge) = record.send else { return }
+        diagnostics.wire(
+            "commit",
+            "request=\(record.identity.requestSequence) message_id=\(messageId) charge=\(charge) " +
+                "command=\(record.command) label=\(record.label)"
         )
     }
 
@@ -3143,6 +3305,11 @@ actor SMBSession {
                         transferTicket.transferIdentifier,
                         .wireCommitted(transferTicket, messageId: selectedMessageId, charge: item.reservedCharge)
                     )
+                } else if let compound = record.compound {
+                    let read = record.commit(with: compound, messageId: selectedMessageId)
+                    wireRequests.insert(read)
+                    wireRequests.awaitResponse(to: read)
+                    logCommit(of: read)
                 } else {
                     record.commit(messageId: selectedMessageId, charge: item.reservedCharge)
                 }
@@ -3150,11 +3317,7 @@ actor SMBSession {
                 wireRequests.awaitResponse(to: record)
                 // From here a failure ends the session, which answers the callers of the requests that await a response.
                 if item.sendKind.completesHeader { try SMB2Header.patchMessageId(selectedMessageId, into: &packet) }
-                diagnostics.wire(
-                    "commit",
-                    "request=\(record.identity.requestSequence) message_id=\(selectedMessageId) charge=\(item.reservedCharge) " +
-                        "command=\(record.command) label=\(record.label)"
-                )
+                logCommit(of: record)
                 startReaderIfNeeded(generation: generation)
                 if failNextFrameBuildForTestingStorage {
                     failNextFrameBuildForTestingStorage = false
@@ -3165,7 +3328,17 @@ actor SMBSession {
                 case .unsigned:
                     try await sendPlaintext(packet, messageId: selectedMessageId, generation: generation, charge: item.reservedCharge)
                 case .signed:
-                    try await sendSigned(packet, messageId: selectedMessageId, generation: generation, charge: item.reservedCharge)
+                    if let compound = record.compound {
+                        try await sendCompounded(
+                            packet,
+                            with: compound,
+                            messageId: selectedMessageId,
+                            generation: generation,
+                            charge: item.reservedCharge
+                        )
+                    } else {
+                        try await sendSigned(packet, messageId: selectedMessageId, generation: generation, charge: item.reservedCharge)
+                    }
                 case .validateNegotiate(let encrypt):
                     try await sendValidateNegotiateSigned(
                         packet,
@@ -3176,11 +3349,10 @@ actor SMBSession {
                     )
                 }
                 senderFrameCountForTestingStorage += 1
-                diagnostics.wire(
-                    "sender_frame",
-                    "frames=\(senderFrameCountForTestingStorage) message_id=\(selectedMessageId) ts_ns=\(SMBPerfLog.timestampNanoseconds())"
-                )
-                markRequestSent(messageId: selectedMessageId, generation: generation)
+                requestWasSent(messageId: selectedMessageId, generation: generation)
+                if record.compound != nil {
+                    requestWasSent(messageId: SMBCompoundedRead.messageId(afterCreate: selectedMessageId), generation: generation)
+                }
                 await completeReadyOperationBarriers()
                 if let transferTicket { transferSendOwnerFinished(transferTicket) }
                 resumeSatisfiedTestingCountWaiters()
@@ -3646,7 +3818,7 @@ actor SMBSession {
     private func removePendingResponse(messageId: UInt64) {
         guard let record = wireRequests.stopAwaitingResponse(messageId: messageId) else { return }
         reclaimRequestRecordIfEligible(record.identity)
-        resumeCancelledRequestDrainWaiters()
+        resumeRequestDrainWaiters()
     }
 
     private func reclaimRequestRecordIfEligible(_ identity: SMBRequestIdentity) {
@@ -3689,12 +3861,55 @@ actor SMBSession {
         sessionExecutor.recordExecutionContextForTesting(.creditGrantAcknowledgement)
     }
 
-    private var hasCancelledRequests: Bool {
-        wireRequests.awaitingResponse.contains(where: \.isCancelledTombstone)
+    /// Sends the CLOSE of a handle and returns when it is in the send queue, or has failed before that. What the caller sends next goes out
+    /// after it: a delete ahead of it would report success and leave the file there until the CLOSE. That the CLOSE failed shows in a
+    /// warning only, as for `bestEffortClose`.
+    func closeWithoutWaiting(treeId: UInt32, fileId: [UInt8]) async {
+        guard let identity = startBackgroundClose(treeId: treeId, fileId: fileId) else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            guard case .onItsWayToTheQueue = backgroundCloses[identity] else {
+                continuation.resume()
+                return
+            }
+            backgroundCloses[identity] = .onItsWayToTheQueue(waiter: continuation)
+        }
     }
 
-    func drainCancelledRequestsBeforeDisconnect() async -> Bool {
-        guard hasCancelledRequests else {
+    /// Nil when the connection has ended, and the handle with it.
+    @discardableResult
+    private func startBackgroundClose(treeId: UInt32, fileId: [UInt8]) -> SMBRequestIdentity? {
+        guard let generation = readerLifecycle.activeGeneration,
+              let identity = makeRequestIdentity(generation: generation) else { return nil }
+        backgroundCloses[identity] = .onItsWayToTheQueue(waiter: nil)
+        // Detached, so that neither the cancellation nor the deadline of the caller reaches the CLOSE.
+        Task.detached(executorPreference: sessionExecutor) { [self] in
+            await closeWarningOfFailure(treeId: treeId, fileId: fileId, requestIdentity: identity)
+            await backgroundCloseEnded(identity)
+        }
+        return identity
+    }
+
+    private func backgroundCloseLeftForTheQueue(_ identity: SMBRequestIdentity) {
+        guard case .onItsWayToTheQueue(let waiter) = backgroundCloses[identity] else { return }
+        backgroundCloses[identity] = .queued
+        waiter?.resume()
+    }
+
+    private func backgroundCloseEnded(_ identity: SMBRequestIdentity) {
+        backgroundCloseLeftForTheQueue(identity)
+        backgroundCloses[identity] = nil
+        resumeRequestDrainWaiters()
+        resumeSatisfiedTestingCountWaiters()
+    }
+
+    /// Whether the server may still be at work on requests that nobody waits for: those of cancelled callers, and CLOSEs in the background.
+    /// They would fail if the tree or the session went first.
+    private var hasRequestsWithoutCaller: Bool {
+        !backgroundCloses.isEmpty || wireRequests.awaitingResponse.contains(where: \.isCancelledTombstone)
+    }
+
+    func drainRequestsWithoutCallerBeforeDisconnect() async -> Bool {
+        guard hasRequestsWithoutCaller else {
             guard readerLifecycle.isTerminal else { return true }
             await closeTransportAndWait(cause: "client_close_terminal_drain")
             return false
@@ -3702,7 +3917,8 @@ actor SMBSession {
 
         let drained: Bool
         do {
-            try await waitForCancelledRequestsToDrain()
+            // The last response to a cancelled request can start the CLOSE of the file it opened.
+            while hasRequestsWithoutCaller { try await waitForRequestDrain() }
             drained = true
         } catch {
             drained = false
@@ -3712,7 +3928,7 @@ actor SMBSession {
         return false
     }
 
-    private func waitForCancelledRequestsToDrain() async throws {
+    private func waitForRequestDrain() async throws {
         let waiterID = UUID()
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -3720,32 +3936,32 @@ actor SMBSession {
                     continuation.resume(throwing: CancellationError())
                     return
                 }
-                guard hasCancelledRequests else {
+                guard hasRequestsWithoutCaller else {
                     continuation.resume()
                     return
                 }
-                cancelledRequestDrainWaiters.append(SMBCancelledRequestDrainWaiter(
+                requestDrainWaiters.append(SMBRequestDrainWaiter(
                     id: waiterID,
                     continuation: continuation
                 ))
                 resumeSatisfiedTestingCountWaiters()
             }
         } onCancel: {
-            Task(executorPreference: sessionExecutor) { await self.cancelCancelledRequestDrainWaiter(waiterID) }
+            Task(executorPreference: sessionExecutor) { await self.cancelRequestDrainWaiter(waiterID) }
         }
     }
 
-    private func resumeCancelledRequestDrainWaiters() {
-        guard !cancelledRequestDrainWaiters.isEmpty, !hasCancelledRequests else { return }
-        let ready = cancelledRequestDrainWaiters
-        cancelledRequestDrainWaiters.removeAll()
+    private func resumeRequestDrainWaiters() {
+        guard !requestDrainWaiters.isEmpty, !hasRequestsWithoutCaller else { return }
+        let ready = requestDrainWaiters
+        requestDrainWaiters.removeAll()
         resumeSatisfiedTestingCountWaiters()
         ready.forEach { $0.continuation.resume() }
     }
 
-    private func cancelCancelledRequestDrainWaiter(_ id: UUID) {
-        guard let index = cancelledRequestDrainWaiters.firstIndex(where: { $0.id == id }) else { return }
-        let waiter = cancelledRequestDrainWaiters.remove(at: index)
+    private func cancelRequestDrainWaiter(_ id: UUID) {
+        guard let index = requestDrainWaiters.firstIndex(where: { $0.id == id }) else { return }
+        let waiter = requestDrainWaiters.remove(at: index)
         resumeSatisfiedTestingCountWaiters()
         waiter.continuation.resume(throwing: CancellationError())
     }
@@ -4144,6 +4360,24 @@ actor SMBSession {
         // (signingRequired was false at NEGOTIATE), so send the packet unsigned.
         let sent = security.hasSigningKey ? try security.sign(packet) : packet
         try await sendPlaintext(sent, messageId: messageId, generation: generation, charge: charge)
+    }
+
+    /// Each request of the frame is signed by itself (MS-SMB2 §3.1.4.1), while one transform encrypts them all.
+    private func sendCompounded(
+        _ create: [UInt8],
+        with compound: SMBCompoundedRead,
+        messageId: UInt64,
+        generation: UInt64,
+        charge: UInt16
+    ) async throws {
+        var read = compound.packet
+        try SMB2Header.patchMessageId(SMBCompoundedRead.messageId(afterCreate: messageId), into: &read)
+        if security.hasEncryptionKey {
+            try await sendEncrypted(create + read, messageId: messageId, generation: generation, charge: charge)
+        } else {
+            let packets = security.hasSigningKey ? [try security.sign(create), try security.sign(read)] : [create, read]
+            try await sendFramedPacket(messageId: messageId, generation: generation, charge: charge) { packets }
+        }
     }
 
     private func sendValidateNegotiateSigned(
@@ -4732,7 +4966,7 @@ actor SMBSession {
             )
         }
         guard let transferTicket else {
-            record.takeContinuation()?.resume(returning: final.frame)
+            answerCaller(of: record, with: final.frame)
             return
         }
         if writeTransfers[transferTicket.transferIdentifier] != nil {
@@ -4752,6 +4986,26 @@ actor SMBSession {
         }
     }
 
+    private func answerCaller(of record: SMBWireRequest, with response: SMBReceivedFrame) {
+        guard let compound = record.compound else {
+            record.takeContinuation()?.resume(returning: response)
+            return
+        }
+        guard let create = compound.accept(response, to: record.command) else { return }
+        if let caller = record.takeContinuation() {
+            caller.resume(returning: create)
+            return
+        }
+        // The caller was cancelled, and nobody else knows the handle.
+        do {
+            startBackgroundClose(treeId: record.treeId, fileId: try SMB2Create.decodeOpenedFile(create.bytes).fileId)
+        } catch let error as SMBCodecError {
+            diagnostics.warn(.cleanupCloseFailed, "file=unknown", error: error)
+        } catch {
+            // The CREATE failed, so there is no handle.
+        }
+    }
+
     /// The testing entry points that feed a plaintext packet call this as well: a commit of their own would keep testing
     /// the old steps after `processRawFrame` changes.
     private func commitReceivedFrame(_ frame: SMBReceivedFrame) async throws {
@@ -4762,6 +5016,14 @@ actor SMBSession {
         // acceptance time or release an unvalidated slice.
         await recordCreditGrants(effects, generation: frame.generation)
         await completeReadyOperationBarriers()
+    }
+
+    private func requestWasSent(messageId: UInt64, generation: UInt64) {
+        diagnostics.wire(
+            "sender_frame",
+            "frames=\(senderFrameCountForTestingStorage) message_id=\(messageId) ts_ns=\(SMBPerfLog.timestampNanoseconds())"
+        )
+        markRequestSent(messageId: messageId, generation: generation)
     }
 
     private func markRequestSent(messageId: UInt64, generation: UInt64) {
@@ -4880,7 +5142,7 @@ actor SMBSession {
             let resumed = pending.count - livePending.count
             diagnostics.wire("victim", "count=\(pending.count) resumed=\(resumed) pending=\(livePending.count) detail=\(detail)")
         }
-        resumeCancelledRequestDrainWaiters()
+        resumeRequestDrainWaiters()
         for record in wireRequests.all where record.transferOwner == nil {
             record.endWithSession(error)
             completeOperationBarrierIfWireWorkIsComplete(for: record.identity)
@@ -4935,35 +5197,32 @@ actor SMBSession {
     }
 
     private func reserveCredit(
-        for header: SMB2Header,
-        generation: UInt64,
-        treeIdentity: SMBTreeIdentity?,
-        requestIdentity: SMBRequestIdentity
+        for record: SMBWireRequest,
+        charge: UInt16,
+        generation: UInt64
     ) async throws -> UInt16 {
         guard isGenerationActive(generation) else {
             throw wireFailure ?? SMBTransportError.connectionClosed
         }
-        // MS-SMB2 §3.2.4.1.2: CreditCharge 0 and 1 both consume one credit. Reserving 0
-        // would let charge-0 requests inflate the window (each response still grants), so
-        // the effective charge is what gets reserved and later refunded on send failure.
-        let effectiveCharge = max(1, header.creditCharge)
+        let requestIdentity = record.identity
+        let command = record.command
         let fastReservation: UInt32?
-        if let treeIdentity {
+        if let treeIdentity = record.treeIdentity {
             fastReservation = creditWindow.reserveIfAvailable(
-                charge: effectiveCharge,
+                charge: charge,
                 treeIdentity: treeIdentity,
                 requestIdentity: requestIdentity
             )
         } else {
-            fastReservation = creditWindow.reserveIfAvailable(charge: effectiveCharge)
+            fastReservation = creditWindow.reserveIfAvailable(charge: charge)
         }
         if fastReservation != nil {
             sessionExecutor.recordExecutionContextForTesting(.creditReservationFastPath)
-            diagnostics.debugLogger.line("SMB credit charge=\(effectiveCharge) balance=\(creditWindow.balanceSnapshot)")
-            return effectiveCharge
+            diagnostics.debugLogger.line("SMB credit charge=\(charge) balance=\(creditWindow.balanceSnapshot)")
+            return charge
         }
         let balance: UInt32
-        if let treeIdentity {
+        if let treeIdentity = record.treeIdentity {
             let cancellationToken = SMBTreeCreditCancellationToken(
                 tree: treeIdentity,
                 request: requestIdentity,
@@ -4971,48 +5230,41 @@ actor SMBSession {
             )
             wireRequests[requestIdentity]?.creditCancellationToken = cancellationToken
             balance = try await creditWindow.reserve(
-                charge: effectiveCharge,
-                command: header.command,
+                charge: charge,
+                command: command,
                 treeIdentity: treeIdentity,
                 requestIdentity: requestIdentity,
                 cancellationToken: cancellationToken
             )
         } else {
             balance = try await creditWindow.reserve(
-                charge: effectiveCharge,
-                command: header.command,
+                charge: charge,
+                command: command,
                 requestIdentity: requestIdentity
             )
         }
         guard isGenerationActive(generation) else {
             throw wireFailure ?? SMBTransportError.connectionClosed
         }
-        diagnostics.debugLogger.line("SMB credit charge=\(effectiveCharge) balance=\(balance)")
-        return effectiveCharge
+        diagnostics.debugLogger.line("SMB credit charge=\(charge) balance=\(balance)")
+        return charge
     }
 
     private func claimOrReserveCredit(
-        for header: SMB2Header,
+        for record: SMBWireRequest,
+        charge: UInt16,
         generation: UInt64,
-        creditReservation: SMBPreReservedCredit?,
-        treeIdentity: SMBTreeIdentity?,
-        requestIdentity: SMBRequestIdentity
+        creditReservation: SMBPreReservedCredit?
     ) async throws -> UInt16 {
         guard let creditReservation else {
-            return try await reserveCredit(
-                for: header,
-                generation: generation,
-                treeIdentity: treeIdentity,
-                requestIdentity: requestIdentity
-            )
+            return try await reserveCredit(for: record, charge: charge, generation: generation)
         }
         guard isGenerationActive(generation) else {
             throw wireFailure ?? SMBTransportError.connectionClosed
         }
-        guard header.command == SMB2Commands.read || header.command == SMB2Commands.write else {
-            throw SMBCodecError.invalidValue("pre-reserved credits are valid only for variable-length READ/WRITE")
+        guard record.command == SMB2Commands.read || record.command == SMB2Commands.write || record.compound != nil else {
+            throw SMBCodecError.invalidValue("pre-reserved credits are valid only for READ, WRITE and a frame of two requests")
         }
-        let charge = max(1, header.creditCharge)
         guard charge <= creditReservation.charge else {
             throw SMBCodecError.invalidValue("variable-length request exceeds its reserved SMB credits")
         }

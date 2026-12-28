@@ -447,8 +447,8 @@ extension SMBSession {
         try SMBErrorMapper.throwIfFailure(status: header.status, operation: "SET_INFO security")
     }
 
-    func close(treeId: UInt32, fileId: [UInt8]) async throws {
-        let response = try await commandTransaction("CLOSE", cleanupFileId: fileId) { messageId, sessionId in
+    func close(treeId: UInt32, fileId: [UInt8], requestIdentity: SMBRequestIdentity? = nil) async throws {
+        let response = try await commandTransaction("CLOSE", cleanupFileId: fileId, requestIdentity: requestIdentity) { messageId, sessionId in
             try SMB2Close.encodeRequest(messageId: messageId, sessionId: sessionId, treeId: treeId, fileId: fileId)
         }
         let header = try SMB2Header.decode(response)
@@ -462,22 +462,27 @@ extension SMBSession {
 
     /// Cleanup path: do not inherit caller cancellation while trying to release a handle.
     func bestEffortClose(treeId: UInt32, fileId: [UInt8]) async {
-        let wireWasLive = isWireLive
         let task = Task.detached(executorPreference: sessionExecutor) { [self] in
-            sessionExecutor.recordExecutionContextForTesting(.cleanupCloseTask)
-            let started = SMBPerfLog.effectiveIsEnabled ? ContinuousClock.now : nil
-            do {
-                try await self.close(treeId: treeId, fileId: fileId)
-            } catch {
-                warnRequestFailure(.cleanupCloseFailed, "file=\(SMBSessionDiagnostics.fileIdPrefix(fileId))", error: error, wireWasLive: wireWasLive)
-                if let started {
-                    let elapsed = SMBPerfLog.milliseconds(ContinuousClock.now - started)
-                    let timedOut = error is SMBTransportError && (error as? SMBTransportError) == .timedOut
-                    diagnostics.wire("cleanup_close_failed", "file=\(SMBSessionDiagnostics.fileIdPrefix(fileId)) elapsed_ms=\(elapsed) error=\(SMBSessionDiagnostics.describe(error)) timeout=\(timedOut)")
-                }
-            }
+            await closeWarningOfFailure(treeId: treeId, fileId: fileId)
         }
         await task.value
+    }
+
+    /// For a task that nobody cancels: a cancelled CLOSE leaves the handle open on the server.
+    func closeWarningOfFailure(treeId: UInt32, fileId: [UInt8], requestIdentity: SMBRequestIdentity? = nil) async {
+        sessionExecutor.recordExecutionContextForTesting(.cleanupCloseTask)
+        let wireWasLive = isWireLive
+        let started = SMBPerfLog.effectiveIsEnabled ? ContinuousClock.now : nil
+        do {
+            try await close(treeId: treeId, fileId: fileId, requestIdentity: requestIdentity)
+        } catch {
+            warnRequestFailure(.cleanupCloseFailed, "file=\(SMBSessionDiagnostics.fileIdPrefix(fileId))", error: error, wireWasLive: wireWasLive)
+            if let started {
+                let elapsed = SMBPerfLog.milliseconds(ContinuousClock.now - started)
+                let timedOut = error is SMBTransportError && (error as? SMBTransportError) == .timedOut
+                diagnostics.wire("cleanup_close_failed", "file=\(SMBSessionDiagnostics.fileIdPrefix(fileId)) elapsed_ms=\(elapsed) error=\(SMBSessionDiagnostics.describe(error)) timeout=\(timedOut)")
+            }
+        }
     }
 
     func treeDisconnect(treeId: UInt32) async throws {

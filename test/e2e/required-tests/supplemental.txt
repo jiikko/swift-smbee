@@ -1,2 +1,3 @@
-# The supplemental filters run on every profile; this case of theirs runs on all of them (issue 183).
+# The supplemental filters run on every profile; these cases of theirs run on all of them (issue 183).
 SMBOperationalCoverageE2ETests.testReadOperationTimeoutReturnsTimedOutOnRealServer
+SMBOperationalCoverageE2ETests.testAShortPrefixReadSendsTwoFramesOnRealServer

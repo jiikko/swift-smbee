@@ -190,7 +190,34 @@ enum SMBTestWire {
         return frames
     }
 
+    /// One frame that carries `messages`, each but the last padded to 8 bytes (MS-SMB2 3.3.4.1.3).
+    static func compounded(_ messages: [[UInt8]]) -> [UInt8] {
+        var frame: [UInt8] = []
+        for (index, message) in messages.enumerated() {
+            var part = message
+            if index < messages.count - 1 {
+                while part.count % 8 != 0 { part.append(0) }
+                writeUInt32LE(UInt32(part.count), to: &part, at: SMB2Header.FieldOffset.nextCommand)
+            }
+            frame += part
+        }
+        return frame
+    }
+
+    /// The messages one frame carries, each with the padding that follows it.
+    static func uncompounded(_ frame: [UInt8]) throws -> [[UInt8]] {
+        var messages: [[UInt8]] = []
+        var rest = frame[...]
+        while true {
+            let next = Int(try SMB2Header.decode(Array(rest)).nextCommand)
+            guard next > 0 else { return messages + [Array(rest)] }
+            guard next < rest.count else { throw SMBCodecError.truncated }
+            messages.append(Array(rest.prefix(next)))
+            rest = rest.dropFirst(next)
+        }
+    }
+
     static func commands(_ bytes: [UInt8]) throws -> [UInt16] {
-        try unframed(bytes).map { try SMB2Header.decode($0).command }
+        try unframed(bytes).flatMap(uncompounded).map { try SMB2Header.decode($0).command }
     }
 }

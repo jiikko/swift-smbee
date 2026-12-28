@@ -58,6 +58,31 @@ func requireE2EProfile(_ profiles: [String], environment: [String: String]) thro
     return try requireE2E(environment: environment)
 }
 
+/// Runs `body` on a session that is closed however `body` ends.
+func withE2ESession<T>(
+    _ target: SMBE2ETarget,
+    warnings: WarningRecorder = WarningRecorder(),
+    makeTransport: (@Sendable () -> SMBTransport)? = nil,
+    _ body: (SMBClientSession) async throws -> T
+) async throws -> T {
+    let session = try await SMBClient.connect(
+        host: target.host,
+        port: target.port,
+        share: target.share,
+        credential: target.credential,
+        makeTransport: makeTransport,
+        warningHandler: warnings.record
+    )
+    do {
+        let result = try await body(session)
+        await session.close()
+        return result
+    } catch {
+        await session.close()
+        throw error
+    }
+}
+
 /// Lists, writes, reads back and deletes a file larger than one credit, then closes the session.
 func e2eRoundTrip(_ session: SMBClientSession, label: String) async throws {
     let path = "smbee-e2e-\(label)-\(UUID().uuidString).bin"

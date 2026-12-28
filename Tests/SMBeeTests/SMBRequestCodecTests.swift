@@ -633,6 +633,40 @@ final class SMBRequestCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(packet, before)
     }
 
+    func testRelatedRequestsNameTheFileOfTheCreateAndLinkTheirHeaders() throws {
+        func packet(_ command: UInt16, count: Int) throws -> [UInt8] {
+            try SMB2Header(command: command, messageId: UInt64.max, treeId: 9, sessionId: 7).encode()
+                + [UInt8](repeating: 0xAB, count: count - SMB2Header.encodedSize)
+        }
+        let requests = [
+            try packet(SMB2Commands.create, count: 123), try packet(SMB2Commands.read, count: 120), try packet(SMB2Commands.close, count: 89)
+        ]
+
+        let chain = try SMB2Compound.related(requests)
+
+        XCTAssertEqual(chain.map(\.count), [128, 120, 89], "every request but the last ends on 8 bytes")
+        XCTAssertEqual(Array(chain[0].suffix(5)), [0, 0, 0, 0, 0])
+        let headers = try chain.map { try SMB2Header.decode($0) }
+        XCTAssertEqual(headers.map(\.nextCommand), [128, 120, 0])
+        XCTAssertEqual(headers.map(\.flags), [0, 4, 4], "MS-SMB2 3.2.4.1.4: the first request is not marked as related")
+        for (request, linked) in zip(requests, chain) {
+            var expected = try SMB2Header.decode(request)
+            let header = try SMB2Header.decode(linked)
+            expected.nextCommand = header.nextCommand
+            expected.flags = header.flags
+            XCTAssertEqual(header, expected, "the other fields stay")
+            XCTAssertEqual(Array(linked[SMB2Header.encodedSize..<request.count]), Array(request[SMB2Header.encodedSize...]))
+        }
+        XCTAssertEqual(SMB2Compound.openedFileId, [UInt8](repeating: 0xFF, count: 16))
+    }
+
+    func testRelatedRequestsRefuseAPacketWithoutAWholeHeader() throws {
+        let close = try SMB2Header(command: SMB2Commands.close, messageId: 0).encode()
+        for requests in [[Array(close.dropLast()), close], [close, Array(close.dropLast())]] {
+            XCTAssertThrowsError(try SMB2Compound.related(requests)) { XCTAssertEqual($0 as? SMBCodecError, .truncated) }
+        }
+    }
+
     func testPatchCreditRequestWritesFieldWithoutTouchingCharge() throws {
         // READ request header: command=8, creditCharge=1, credits(CreditRequest)=1.
         var packet = try SMB2Header(creditCharge: 1, command: SMB2Commands.read, credits: 1,

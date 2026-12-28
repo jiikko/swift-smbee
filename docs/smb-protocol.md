@@ -120,6 +120,27 @@ UTF-16LE encode する。macOS SMBX / Samba での NFC/NFD 実測は compatibili
 - 各 command の request/response 構造（`StructureSize` 先頭、可変長 buffer の offset/length 方式）も
   MS-SMB2 のメッセージ構文節を参照。**buffer の offset は SMB2 header 先頭からの byte**。
 
+### CREATE と READ を 1 つのフレームで送る（§3.2.4.1.4）
+
+ファイルの先頭を読む API（`readPrefix`・`withPrefixReadStream`）だけが、CREATE と、開いたファイルを読む READ を 1 つのフレームで送る。
+ほかの要求は、1 つのフレームに 1 つずつ送る。
+
+- CREATE の NextCommand に READ の header の位置（8 byte の境界）を入れる。READ は `SMB2_FLAGS_RELATED_OPERATIONS` を付け、FileId を全部
+  0xFF にする。MessageId は続きの番号で、CreditCharge・SessionId・TreeId は別々に送るときと同じ値にする
+- 署名は要求ごとに付ける（§3.1.4.1。CREATE の署名は末尾の padding も含めて計算する）。暗号化する接続では、2 つをまとめて 1 つの
+  transform で包む
+- 応答は、1 つのフレームでも 2 つのフレームでも、どの順で来ても受け取る。サーバが CREATE を非同期にすると READ も非同期になり、
+  中間応答は CREATE の分しか来ない（§3.3.5.2.7.2）。そのため、この READ に限って、中間応答の無い非同期の最終応答を受け入れる
+- READ の長さは 64 KiB まで。Windows の client は、それより長い READ を CREATE と一緒に送らない（注 116）。この長さなら、2 つの応答を
+  合わせても MaxTransactSize + 256 byte（§3.3.4.1.3。64 KiB を受け取るサーバの値）を超えない
+- READ が失敗したら、開いた handle に READ だけをもう 1 度送り、その結果を呼び出し元に返す。CREATE が失敗したら、その error を返す
+- 失敗が STATUS_INVALID_PARAMETER・STATUS_NOT_SUPPORTED・STATUS_INTERNAL_ERROR のどれかで、この送り方がその接続でまだ成功していなければ、
+  サーバが断ったものとして、以後は別々に送る（warning `compounded_read_refused`）。CREATE が失敗したときは、CREATE だけを送り直して
+  成功したときに限る（ファイルが原因の失敗もあるため）
+
+Samba 4.15・4.17・4.19・4.22 では実サーバで確かめた。Samba 4.19 は、READ を別の thread で読むと 2 つのフレームで、同期に読むと
+（`aio read size = 0`）1 つのフレームで答える。どちらの形も E2E で通している。macOS SMBX・Windows・NAS では未確認。
+
 ### SMB 3.0.x の NEGOTIATE 検証
 
 SMB 3.0 / 3.0.2 では、資格情報が匿名でない接続について、各 TREE_CONNECT の成功後、TreeId を呼び出し元へ返す前に

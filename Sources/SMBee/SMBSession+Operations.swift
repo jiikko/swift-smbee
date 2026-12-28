@@ -988,6 +988,31 @@ func withOpenedHandle<T>(
     }, body)
 }
 
+/// ``withOpenedHandle(on:treeId:request:closing:isolation:_:)`` for a file that `body` reads from the start. `body` also gets the first
+/// `length` bytes, if they came with the handle (`SMBSession.openReadingStart`), and does not wait for the CLOSE to be answered.
+func withOpenedHandle<T>(
+    on session: SMBSession,
+    treeId: UInt32,
+    readingStartOf path: String,
+    length: UInt64,
+    isolation: isolated (any Actor)? = #isolation,
+    _ body: (SMBOpenedHandle, (data: [UInt8], requestedLength: UInt32)?) async throws -> T
+) async throws -> T {
+    var start: (data: [UInt8], requestedLength: UInt32)?
+    return try await withOpenedHandle(on: session, treeId: treeId, closing: .withoutWaiting, isolation: isolation, opening: {
+        // withOpenedHandle itself.
+        // swiftlint:disable:next no_unscoped_smb_create
+        let opened = try await session.openReadingStart(treeId: treeId, path: path, length: length)
+        start = opened.start
+        return opened.handle
+    }, { opened in
+        try await body(opened, start)
+    })
+}
+
+// A session has no limit on the handles it holds open at once. A call that waited for another handle to close could wait for ever: a copy
+// holds two, a callback can open one more, and a watch keeps its own open. A server that has reached its own limit fails the CREATE, and the
+// caller gets that status. Reconsider when one is reported (issue 067 D).
 private func withOpenedHandle<T>(
     on session: SMBSession,
     treeId: UInt32,
@@ -1001,7 +1026,12 @@ private func withOpenedHandle<T>(
     do {
         result = try await body(opened)
     } catch {
-        await session.bestEffortClose(treeId: treeId, fileId: opened.fileId)
+        switch closing {
+        case .bestEffort, .reportingFailure:
+            await session.bestEffortClose(treeId: treeId, fileId: opened.fileId)
+        case .withoutWaiting:
+            await session.closeWithoutWaiting(treeId: treeId, fileId: opened.fileId)
+        }
         throw error
     }
     switch closing {
@@ -1009,6 +1039,8 @@ private func withOpenedHandle<T>(
         await session.bestEffortClose(treeId: treeId, fileId: opened.fileId)
     case .reportingFailure:
         try await session.closeCreatedHandle(treeId: treeId, fileId: opened.fileId)
+    case .withoutWaiting:
+        await session.closeWithoutWaiting(treeId: treeId, fileId: opened.fileId)
     }
     return result
 }

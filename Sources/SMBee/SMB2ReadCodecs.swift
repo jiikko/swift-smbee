@@ -835,6 +835,18 @@ enum SMB2Read {
         return writer.bytes
     }
 
+    /// What a READ of `requestedLength` bytes got; nothing when it started at the end of the file.
+    static func data(in response: [UInt8], requestedLength: UInt32) throws -> [UInt8] {
+        let status = try SMB2Header.decode(response).status
+        if status == SMB2Status.endOfFile { return [] }
+        try SMBErrorMapper.throwIfFailure(status: status, operation: "READ")
+        let data = try decodeResponse(response)
+        guard data.count <= Int(requestedLength) else {
+            throw SMBCodecError.invalidValue("SMB read returned more data than requested")
+        }
+        return data
+    }
+
     static func decodeResponse(_ bytes: [UInt8]) throws -> [UInt8] {
         Array(bytes[try payloadRange(bytes)])
     }

@@ -3,15 +3,14 @@ import XCTest
 @testable import SMBee
 
 // Issue 067: what a batch of small reads costs on a real Samba, the shape of a consumer that reads the head of
-// every visible file to make thumbnails. One sample is one batch: N files read one after another (the consumer
-// reads them through a gate of width 1), so the batch time is N times the per-file round trips. The study
-// (bin/ci/network-performance-study-run with STUDY_WORKLOAD=small-read) adds RTT to see whether the CREATE and
-// CLOSE round trips that a compound request (067 B) would remove are large enough to matter.
+// every visible file to make thumbnails. One sample is one batch: N files read one after another, so the batch
+// time is N times the round trips that one file is waited for. The study (bin/ci/network-performance-study-run
+// with STUDY_WORKLOAD=small-read) adds RTT, which makes the number of those round trips visible.
 //
-// Variants, the two consumer shapes of 067 (both CREATE, READ, CLOSE per file since issue 202; the JSONL records
-// the commands per file, so a change in that count shows in the samples):
-//   prefix  readPrefix(path:maxLength:)   thumbnails: the head of a file
-//   range   read(path:range:)             video windows: a range of a file
+// Variants, the two consumer shapes of 067. Both send CREATE, READ and CLOSE per file; the JSONL records the
+// commands and the send calls, so a change in either count shows in the samples:
+//   prefix  readPrefix(path:maxLength:)   thumbnails: the head of a file; up to 64 KiB it waits for one round trip
+//   range   read(path:range:)             video windows: a range of a file; it waits for three
 //
 // Env (on top of SMBEE_E2E_*): SMBEE_NETWORK_PERF_SMALL_READS=1 runs it; SMBEE_NETWORK_PERF_SMALL_READ_FILES is
 // the comma-separated batch sizes (default 30); SMBEE_NETWORK_PERF_SMALL_READ_KIB is the bytes read from each file

@@ -7,6 +7,8 @@
 > - 候補 4 (`SMBReaderEpoch`)
 > - transfer の step を「同期の決定」と「await する効果」に分ける作業。READ の応答を受け入れる規則が 4 か所に写されているのも、このときに 1 つにする
 >
+> 2026-12-28 に [067](../067-perf-partial-read-api-for-thumbnails.md) の B で送信の経路に機能を足したが、2 つとも行わなかった。理由は「進捗」の最後にある。
+>
 > 候補 3 (`SMBWireRequestTable`) は、2026-12-16 から同じ条件で保留にしていた。2026-12-24 に、機能を足すのを待たずに行った。
 > きっかけは、[0326](../done/0326-refactor-extract-domains-from-large-types.md) の子 issue を処理していくというユーザー指示。子のうち 3 つに、候補 3 が先に要った。設計・段階・記録は「候補 3 の設計」にある。
 
@@ -164,6 +166,7 @@ opus のサブエージェントに `02b612a` を読ませて設計させ、別�
 本体は、いったん待つと決め、次の日に行うと決め直した。経緯は下の「決めたこと」の 2 に書いた。
 
 [067](../067-perf-partial-read-api-for-thumbnails.md) の B (CREATE・READ・CLOSE を 1 往復で送る) も、送信の経路に機能を足す。B にするか、読みを同時に出す D にするかは決まっていない。B を選ぶなら、本体の後に行う。
+→ 2026-12-28 に、本体の後で B を行った。
 
 ### 今の形
 
@@ -704,3 +707,8 @@ S7-1 を 8 通り、S7-2 を 23 通りに、わざと壊した。回したのは
   - 送信と cleanup の経路のほかの写し (FileId の拒否の規則・cleanup のタイマーの選び方・caller state の分類・wire drain の終端のブロック・ledger と lifecycle の組の遷移・request identity を作る手順・関数の中の局所の写し・cleanup の hard grace の固定、の 8 種) は 293 に書いた。候補 3 と一緒に寄せる
 - 0326 を起票 (2026-12-23): `SMBSession` など大きい型から出せる候補を並べた。候補 3 を待たずに出せるのは、接続の確立・tree の受け入れ判定・診断の 3 つで、`SMBSession` の製品のメソッドの 4% ほど。応答の検証・転送の所有権の遷移・送信待ちの列は、ここの候補 3 を待つ。[0326](../done/0326-refactor-extract-domains-from-large-types.md)
   - 接続の確立は出した (2026-12-23)。上の記録にある `negotiateRequestSnapshot`・`negotiateResponseResult` は `SMBNegotiatedSession` の `offer`・`answer` になった。`SMBSessionSetupOutcome` と `requireEncryptionKeyIfDemanded` は `SMBSessionHandshake.swift` にある
+- 2026-12-28: [067](../067-perf-partial-read-api-for-thumbnails.md) の B (CREATE と READ を 1 つのフレームで送る) は、再開の条件 (送信の経路に機能を足す) に当たった。2 つとも行わず、保留を続ける
+  - 候補 4 (`SMBReaderEpoch`): B は reader の状態を書かない。`readerLifecycle.activeGeneration` を 2 か所で読むだけで、今までの読み方と同じ
+  - transfer の step: B の READ は転送の engine を通らない
+  - READ の応答を受け入れる規則: 4 か所のうち `readChunkReportingRequestedLength` のものを `SMB2Read.data(in:requestedLength:)` に移し、B も同じものを呼ぶ。転送の側の 3 か所は残っている
+  - B が足した「2 つの要求で 1 つの結果を返す」状態は `SMBCompoundedRead` が持ち、`SMBWireRequest` から見える口は、呼び出し元の設定・取り出し・応答待ちかの 3 つにした

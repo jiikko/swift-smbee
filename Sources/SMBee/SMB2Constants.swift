@@ -45,6 +45,7 @@ enum SMB2Status {
     static let networkNameDeleted: UInt32 = 0xc000_00c9
     static let directoryNotEmpty: UInt32 = 0xc000_0101
     static let notADirectory: UInt32 = 0xc000_0103
+    static let internalError: UInt32 = 0xc000_00e5
     // Not mapped to an `SMBError` case of their own; named so an `.unsupported` error says which (issue 223).
     static let badNetworkName: UInt32 = 0xc000_00cc
     static let accountRestriction: UInt32 = 0xc000_006e
@@ -100,6 +101,7 @@ enum SMB2Status {
         networkNameDeleted: "STATUS_NETWORK_NAME_DELETED",
         directoryNotEmpty: "STATUS_DIRECTORY_NOT_EMPTY",
         notADirectory: "STATUS_NOT_A_DIRECTORY",
+        internalError: "STATUS_INTERNAL_ERROR",
         badNetworkName: "STATUS_BAD_NETWORK_NAME",
         accountRestriction: "STATUS_ACCOUNT_RESTRICTION",
         passwordExpired: "STATUS_PASSWORD_EXPIRED",
@@ -117,6 +119,7 @@ enum SMB2Status {
 enum SMB2Flags {
     static let serverToRedir: UInt32 = 0x0000_0001
     static let asyncCommand: UInt32 = 0x0000_0002
+    static let relatedOperations: UInt32 = 0x0000_0004
     static let signed: UInt32 = 0x0000_0008
 }
 

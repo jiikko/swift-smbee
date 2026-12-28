@@ -1790,7 +1790,7 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
             closeCompletions.signal()
         }
         try await awaitWithTimeout("client close waits for its cancelled ECHO drain") {
-            await session.waitForCancelledResponseDrainWaiterCountForTesting(atLeast: 1)
+            await session.waitForRequestDrainWaiterCountForTesting(atLeast: 1)
         }
         try await awaitWithTimeout("client close arms the ECHO drain deadline") {
             await clock.waitForSleepCount(atLeast: 1)

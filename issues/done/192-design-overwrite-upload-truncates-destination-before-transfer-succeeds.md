@@ -157,6 +157,8 @@ CreateAction は CREATE の応答の header + 4、UUID の一時の名前を pat
 - **当たらなくなった: 同じ接続のやり直しが最大 60 秒 DELETE_PENDING で失敗する (P3)・`SMBFirstOutcome.value()` の 2 度呼び (P3)**: 待つ形では、呼び出し元が戻る前に SET_INFO が決着する。`SMBFirstOutcome` は消した
 - **記録だけ: 照合用に開き直す CREATE を取り消すと、遅れて届いた応答の handle (DELETE の権限つき) が session の終わりまで残る (P3)**: 取り消した CREATE 全般の既存の穴
   (CREATE には FileId が無く、遅れた応答の handle を閉じる経路が無い)。共有は 0x7 なので誰も止めない。直すなら CREATE の遅れた応答を閉じる経路を session に足す (この issue の外)
+  → 2026-12-28: [067](../067-perf-partial-read-api-for-thumbnails.md) で経路を足した。閉じるのは、CREATE と READ を 1 つのフレームで送る先頭の読み取りだけ。ほかの CREATE の handle は今も残る。
+  広げなかったのは、読み取り以外の操作の挙動が変わるため (delete-on-close で開いた handle を閉じると、取り消したはずの削除が、session の終わりを待たずに実行される)
 - **記録だけ: 期限の行 (`step=deadline`) は、期限の後に後片付けが済んだときも `cleanup_incomplete` と出る (P3)**: 期限の行は「期限に当たって取り消した」を表す。
   取り消した後に送ってあった SET_INFO が通ってファイルが消えることもある。成功の行を足すと、成功のたびにログが出るので足さない。残ったかは server の上で確かめる
 

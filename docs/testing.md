@@ -140,14 +140,16 @@ E2E ハーネスの流れ（XCTest から driver 経由 ⓥ）:
   必須テストの一部しか含まない filter で絞って `container-samba.sh` を単独で回すときは、`SMBEE_E2E_SKIP_REQUIRED_TESTS=1` でこの確認を飛ばす
   （`smoke-all` は 0 を渡すので、シェルに残った値は marker に届かない）。
 - API E2E と compatibility matrix は `SMBOperationalCoverageE2ETests` も実行し、実サーバの
-  allocation size と単一 read deadline を検証する。smb302-encrypted-required と smb311-signing-required では、Samba の手前の proxy で
-  再起動を演じ、watch の再接続も検証する（issue 189。proxy は `SMBE2ERestartingProxy`）。API E2E はどの profile でも
+  allocation size・単一 read deadline と、先頭の読み取り（`readPrefix`）が CREATE と READ を 1 つのフレームで送ること（issue 067）を検証する。
+  smb302-encrypted-required と smb311-signing-required では、Samba の手前の proxy で
+  再起動を演じ、watch の再接続も検証する（issue 189。proxy は `SMBE2ERestartingProxy`）。この 2 つでは、先頭の読み取りの handle が
+  （取り消した後に届いたものも）閉じること・ロックされた範囲の読み取りが `lockConflict` になることも検証する。API E2E はどの profile でも
   `SMBUnicodePathE2ETests` で Unicode path を回帰検証する（`SMBEE_E2E_SKIP_EXTRA_API_TESTS=1` のときだけ追加の suite を全部飛ばす）。
   `smb311-signing-required` では `SMBPathSeparatorE2ETests` で、結合文字の前の区切りを含む名前の署名つき CREATE に Samba がどう答えるかを測る
   （暗号化しない profile が要る。issue 103・288）。PR / push の primary profile はさらに `SMBeeSharedSessionRangedReadE2ETests`・
   `SMBeeOperationDeadlineE2ETests` を実行し、cancel 後の同一 session 再利用・期限つきの再帰の入口を回帰検証する。lock CLI は CLI smoke で検証する。
-  これら追加の filter のテストも primary profile の一覧と `test/e2e/required-tests/supplemental.txt`（どの profile でも通る
-  `testReadOperationTimeoutReturnsTimedOutOnRealServer`）で、1 回 passed したことを確かめる（issue 183）。
+  これら追加の filter のテストも primary profile の一覧と `test/e2e/required-tests/supplemental.txt`（どの profile でも通る 2 本）で、
+  1 回 passed したことを確かめる（issue 183）。
 - E2E のクラス（`SMBEE_E2E` を読むか `requireE2E…` を呼ぶファイルのクラス）を足したら、CI の workflow・`bin/e2e`・`Makefile` の
   どれかの test filter に名前を書く。`swift test --filter` は部分一致なので、どの filter にも当たらないクラスはどこでも走らず、
   unit の経路の XCTSkip で緑のまま残る。`bin/ci/check-e2e-class-runners` が `test.yml` の `test-registration-coverage` job で落とす。
@@ -346,7 +348,8 @@ Samba profile:
 - `smb311-signing-required`: SMB 3.1.1 / signing mandatory / encryption off。signing-only 経路の検証用 (Samba が GMAC を外したので CMAC。issue 311)。
 - `smb311-encrypted-required`: SMB 3.1.1 / signing mandatory / encryption required。GCM transform 経路の検証用。
 - `smb311-cmac-signing`: SMB 3.1.1 / signing mandatory / encryption off / `server smb3 signing algorithms = AES-128-CMAC`（Samba 4.15 以降）。3.1.1 の CMAC 署名を実サーバーで検証する（暗号化した応答は署名を検証しないので暗号化は off）。署名の context を返さないサーバーは Samba では作れない（共通の署名アルゴリズムが無いと Samba 4.19 は NEGOTIATE を `INVALID_PARAMETER` で拒否する）ので、その経路は unit だけで見ている。
-- `smb311-ccm-encrypted`: SMB 3.1.1 / signing mandatory / encryption required / `server smb3 encryption algorithms = AES-128-CCM`（Samba 4.15 以降）。3.1.1 の CCM transform 経路の検証用。
+  `aio read size = 0` で READ を同期に読ませているので、1 つのフレームで送った CREATE と READ に 1 つのフレームで答える（ほかの profile は 2 つに分けて答える。issue 067）。
+- `smb311-ccm-encrypted`: SMB 3.1.1 / signing mandatory / encryption required / `server smb3 encryption algorithms = AES-128-CCM`（Samba 4.15 以降）。3.1.1 の CCM transform 経路の検証用。上と同じ `aio read size = 0` を持つ。
 - `smb311-aes256-encrypted`: SMB 3.1.1 / signing mandatory / encryption required / `server smb3 encryption algorithms = AES-256-GCM`（Samba 4.15 以降）。32 byte の鍵（KDF の L=256）で Samba と鍵が一致することの検証用。
 - `smb311-aes256-ccm-encrypted`: 上と同じで、cipher を `AES-256-CCM` だけにしたもの。32 byte の鍵と 11 byte の nonce の CCM を実サーバと照合する。
 - `smb311-signing-optional`: SMB 3.1.1 / signing auto（要求しない）/ encryption off / `map to guest = Bad User`。

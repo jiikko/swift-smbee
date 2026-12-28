@@ -65,8 +65,8 @@ protocol SMBTransport            // TCP 445 上の双方向バイトストリー
 - 要求を送るのは session に 1 つの sender loop だけ。NEGOTIATE・SESSION_SETUP も SMB CANCEL もここから送る。
   送るのを待つ要求と CANCEL は `SMBSendQueue` にあり、CANCEL が先に出る。
 - close は generation を terminal にしてから transport を閉じ、reader、sender loop、
-  connect と credit waiter の終了を待つ。graceful disconnect は TREE_DISCONNECT / LOGOFF の
-  response を受け取ってから close する。reader が受信中に起きた fault / EOF は pending 件数に関係なく
+  connect と credit waiter の終了を待つ。graceful disconnect は、取り消した要求の最終応答と、応答を待たずに送った
+  CLOSE の応答がそろってから TREE_DISCONNECT / LOGOFF を送り、その response を受け取ってから close する。reader が受信中に起きた fault / EOF は pending 件数に関係なく
   wire を terminal にし、transport を閉じる。dormant 中は受信しないので、idle 中の EOF は次の request の
   送信または受信で見つかる。
 - `SMBTransport.close()` は未完了 connect / send / receive を相手側の応答待ちなしで終了させ、
@@ -102,6 +102,19 @@ protocol SMBTransport            // TCP 445 上の双方向バイトストリー
 - cancel、callback error、operation deadline、通常の READ error は新規 commit を止め、送信済み request の final
   を待つ。転送 owner が window の drain deadline までに drain できないときは session を閉じて reader / send を join
   する。READ pipelining は SMB CANCEL や transfer 専用 tombstone を作らない。
+
+### CREATE と READ を 1 つのフレームで送る要求（issue 067）
+
+- ファイルの先頭を読む API だけが使う（送る形と応答の扱いは [smb-protocol.md](smb-protocol.md)）。長さが 64 KiB かサーバの上限を
+  超えるとき、2 つ分の credit をその場で予約できないとき、その接続のサーバが断ったときは、CREATE と READ を別々に送る。credit を
+  待たないのは、credit を 1 つずつしか渡さないサーバでは 2 つがそろわないため。
+- 送る直前までは、CREATE の記録 1 つ・credit の予約 1 つ・`SMBSendQueue` の 1 項目として扱う。MessageId を割り当てるときに READ の
+  記録を足し、その先の応答の照合・期限・credit の受け取り・CANCEL は 1 つずつ行う。待つ呼び出し元は 1 つで、両方の最終応答が
+  そろったときに戻る（`SMBCompoundedRead`）。
+- 呼び出し元が取り消された後に CREATE が成功したら、session がその handle を閉じる。別々に送った CREATE の handle は閉じず、
+  session の終わりまで残る（issue 192）。
+- CLOSE が `SMBSendQueue` に入ったら、応答を待たずに呼び出し元へ戻る（`closeWithoutWaiting`）。入るまで待つのは、呼び出し元が次に
+  送る要求（同じファイルの delete など）が CLOSE より先に出るのを防ぐため。CLOSE の失敗は warning にだけ出る。
 
 ### プラットフォーム条件
 

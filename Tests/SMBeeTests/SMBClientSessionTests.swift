@@ -146,6 +146,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
 
         let data = try await clientSession.readPrefix(path: "file.txt", maxLength: 5)
+        await session.waitForBackgroundClosesForTesting()
 
         XCTAssertEqual(data, Array("hello".utf8))
         XCTAssertEqual(try unframed(transport.outbound).map { try SMB2Header.decode($0).command }, [
@@ -192,6 +193,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
 
         let data = try await clientSession.readPrefix(path: "short.bin", maxLength: 131_072)
+        await session.waitForBackgroundClosesForTesting()
 
         XCTAssertEqual(data, Array("hello".utf8))
         XCTAssertEqual(try unframed(transport.outbound).map { try SMB2Header.decode($0).command }, [
@@ -280,6 +282,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let clientSession = SMBClientSession(session: session, treeId: 0x3344)
 
         let data = try await clientSession.readPrefix(path: "empty.bin", maxLength: 65_536)
+        await session.waitForBackgroundClosesForTesting()
 
         XCTAssertEqual(data, [])
         // One READ only: the EOF status must not be probed a second time.
@@ -330,6 +333,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let shortData = try await clientSession.readPrefix(path: "short.bin", maxLength: 5)
         XCTAssertEqual(shortData, Array("hel".utf8))
         let eofData = try await clientSession.readPrefix(path: "eof.bin", maxLength: 131_072)
+        await session.waitForBackgroundClosesForTesting()
         XCTAssertEqual(eofData, Array(repeating: UInt8(0x5a), count: 65_536))
         let requests = try unframed(transport.outbound)
         let readRequests = requests.filter { (try? SMB2Header.decode($0).command) == SMB2Commands.read }
@@ -368,6 +372,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
             // Pin the failure to the oversize guard, not some other invalidValue path.
             XCTAssertTrue(message.contains("more data than requested"), "unexpected failure: \(message)")
         }
+        await session.waitForBackgroundClosesForTesting()
         XCTAssertEqual(try unframed(transport.outbound).map { try SMB2Header.decode($0).command }, [
             SMB2Commands.create, SMB2Commands.read, SMB2Commands.close
         ])
@@ -418,6 +423,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         try await clientSession.withPrefixReadStream(path: "stream.bin", maxLength: 131_072) { chunk in
             chunks.append(chunk)
         }
+        await session.waitForBackgroundClosesForTesting()
 
         XCTAssertEqual(chunks.chunks, [Array("hello".utf8)])
         XCTAssertEqual(try unframed(transport.outbound).map { try SMB2Header.decode($0).command }, [
@@ -443,6 +449,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         try await clientSession.withPrefixReadStream(path: "empty.bin", maxLength: 65_536) { chunk in
             chunks.append(chunk)
         }
+        await session.waitForBackgroundClosesForTesting()
 
         XCTAssertTrue(chunks.chunks.isEmpty)
         XCTAssertEqual(try unframed(transport.outbound).map { try SMB2Header.decode($0).command }, [
@@ -472,6 +479,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         } catch SMBCodecError.invalidValue {
             // Expected.
         }
+        await session.waitForBackgroundClosesForTesting()
         XCTAssertEqual(try unframed(transport.outbound).map { try SMB2Header.decode($0).command }, [
             SMB2Commands.create, SMB2Commands.read, SMB2Commands.close
         ])
@@ -522,6 +530,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
             path: "stream.bin",
             maxLength: SMBClientSession.maxPrefixReadLength
         ) { chunk in received.append(chunk) }
+        await session.waitForBackgroundClosesForTesting()
 
         XCTAssertEqual(received.chunks, [Array("data".utf8)])
         XCTAssertEqual(try unframed(transport.outbound).map { try SMB2Header.decode($0).command }, [
@@ -560,6 +569,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         } catch SMBTransportError.timedOut {
             // Expected.
         }
+        await session.waitForBackgroundClosesForTesting()
         XCTAssertEqual(chunkEntered.value, 1, "the stall must happen inside onChunk, not before the first chunk")
         XCTAssertEqual(try unframed(transport.outbound).map { try SMB2Header.decode($0).command }, [
             SMB2Commands.create, SMB2Commands.read, SMB2Commands.close
@@ -599,6 +609,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
                 }
             }
             let outcome = await awaitResult { try await task.value }
+            await session.waitForBackgroundClosesForTesting()
             let commands = try unframed(transport.outbound).map { try SMB2Header.decode($0).command }
             return (outcome, commands, chunks.value)
         }
@@ -1418,7 +1429,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         let closeTask = Task { await clientSession.close() }
 
         try await awaitWithTimeout("close registers the cancelled request drain") {
-            await session.waitForCancelledResponseDrainWaiterCountForTesting(atLeast: 1)
+            await session.waitForRequestDrainWaiterCountForTesting(atLeast: 1)
         }
         try await waitForOutboundFrameCount(2, transport: transport)
         let outboundBeforeEchoFinal = try unframed(transport.outbound)
@@ -1477,7 +1488,7 @@ final class SMBClientSessionTests: SMBeeTestCase, SMBeeTestHelpers {
         }
         let closeTask = Task { await clientSession.close() }
         try await awaitWithTimeout("close registers the cancelled request drain") {
-            await session.waitForCancelledResponseDrainWaiterCountForTesting(atLeast: 1)
+            await session.waitForRequestDrainWaiterCountForTesting(atLeast: 1)
         }
         try await awaitWithTimeout("ECHO drain deadline armed") {
             await clock.waitForSleepCount(atLeast: 1)

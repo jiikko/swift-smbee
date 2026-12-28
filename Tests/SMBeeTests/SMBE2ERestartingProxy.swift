@@ -34,14 +34,14 @@ func createFilesUntilAChangeArrives(
     throw CancellationError()
 }
 
-func waitUntilE2E(_ label: String, timeout: Duration, _ condition: () -> Bool) async throws {
+func waitUntilE2E(_ label: String, timeout: Duration, _ condition: () async throws -> Bool) async throws {
     let deadline = ContinuousClock.now.advanced(by: timeout)
-    while !condition() {
+    while !(try await condition()) {
         guard ContinuousClock.now < deadline else {
             XCTFail("timed out waiting until \(label)")
             throw CancellationError()
         }
-        // sleep-ok: poll: the reconnect waits out its backoff on the real clock
+        // sleep-ok: poll: the server, or a reconnect that waits out its backoff on the real clock, brings the condition about
         try await Task.sleep(for: .milliseconds(100))
     }
 }

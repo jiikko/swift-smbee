@@ -1510,10 +1510,39 @@ public enum SMBClient {
     static func prefixRead(
         session: SMBSession,
         treeId: UInt32,
-        fileId: [UInt8],
+        path: String,
         maxLength: UInt64,
         sink: SMBPrefixReadSink
     ) async throws -> [UInt8] {
+        // A length of zero sends nothing, so this is the only point where a pre-cancelled task
+        // gets rejected instead of "succeeding".
+        try Task.checkCancellation()
+        guard maxLength <= SMBClientSession.maxPrefixReadLength else {
+            throw SMBCodecError.invalidValue("prefix read exceeds the prefix read limit; use withReadStream(range:)")
+        }
+        guard maxLength > 0 else { return [] }
+        return try await withOpenedHandle(on: session, treeId: treeId, readingStartOf: path, length: maxLength) { opened, start in
+            try await prefixRead(
+                session: session,
+                treeId: treeId,
+                fileId: opened.fileId,
+                maxLength: maxLength,
+                start: start,
+                sink: sink
+            )
+        }
+    }
+
+    /// - Parameter start: The result of the first READ, when it came with the handle.
+    private static func prefixRead(
+        session: SMBSession,
+        treeId: UInt32,
+        fileId: [UInt8],
+        maxLength: UInt64,
+        start: (data: [UInt8], requestedLength: UInt32)?,
+        sink: SMBPrefixReadSink
+    ) async throws -> [UInt8] {
+        var start = start
         var result: [UInt8] = []
         if case .accumulate = sink {
             // Prefix reads are capped at 64 MiB, but most prefixes are tiny. Reserve only
@@ -1526,12 +1555,17 @@ public enum SMBClient {
             try Task.checkCancellation()
             // The request length must come from the same calculation that encoded READ.
             // Recomputing it here would race with other operations consuming/replenishing credits.
-            let read = try await session.readChunkReportingRequestedLength(
-                treeId: treeId,
-                fileId: fileId,
-                offset: cursor,
-                length: remaining
-            )
+            let read: (data: [UInt8], requestedLength: UInt32)
+            if let first = start {
+                (read, start) = (first, nil)
+            } else {
+                read = try await session.readChunkReportingRequestedLength(
+                    treeId: treeId,
+                    fileId: fileId,
+                    offset: cursor,
+                    length: remaining
+                )
+            }
             let chunk = read.data
             if chunk.isEmpty { break }
             let advanced = try SMBChunkedTransfer.advancedReadPosition(

@@ -43,6 +43,8 @@ struct SMBResponseExpectation {
     let isFileCleanup: Bool
     let isTreeCleanup: Bool
     let longPoll: Bool
+    /// The request went out in one frame after another one, and works on what that one opened.
+    let followsInFrame: Bool
     let protectionPolicy: SMBResponseProtectionPolicy
     /// The final response came in an earlier frame. One that came earlier in the same compound is in `SMBResponseProgress`.
     let hasFinalResponse: Bool
@@ -252,7 +254,9 @@ enum SMBResponseValidator {
             return
         }
         if header.isAsync {
-            guard let asyncId, header.asyncId == asyncId else {
+            // A server that makes a request asynchronous has to do the same with those after it in the frame, but the interim
+            // response is due for that one request only (MS-SMB2 §3.3.5.2.7.2).
+            guard asyncId.map({ header.asyncId == $0 }) ?? expectation.followsInFrame else {
                 throw SMBCodecError.invalidValue(
                     "SMB2 async final AsyncId mismatch \(header.asyncId.map(String.init) ?? "nil")/\(asyncId.map(String.init) ?? "no interim")"
                 )

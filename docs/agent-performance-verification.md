@@ -31,19 +31,26 @@ commitなら、親をたどって最初に`issues/`以外を変えたcommitま�
 表の読み方（`Same code` の列と p 値）は [testing.md](testing.md)「Push 後の performance regression 確認」にある。
 
 `The list of Performance runs is in doubt: …`と出たrunは、比べる相手をcacheのbuildから選んでいる。差を読む前に、その相手を確かめる。
+実際の相手は、同じwarningの`This run is compared with <commit>`にある。正しい相手は、そのrunのIDを渡して次で出す。
 
 ```sh
-gh run list --workflow performance.yml --limit 100 --json number,event,headBranch,conclusion,headSha
+run=<runのID>
+env GITHUB_REPOSITORY=jiikko/swift-smbee GITHUB_RUN_ID="$run" PERFORMANCE_REFERENCE_READINGS=1 \
+  $(gh run view "$run" --json headSha,number,attempt \
+    -q '"GITHUB_SHA=\(.headSha) GITHUB_RUN_NUMBER=\(.number) GITHUB_RUN_ATTEMPT=\(.attempt)"') \
+  bin/ci/performance-reference-commit
 ```
 
-- 正しい相手は、このrunより前で最後に成功した、masterのpushのcommit。成功したpushが1本も無ければ、確かめるものは無い
-- 一覧が古いと、そのpushが載っていない。このrunからそのpushまでの番号が全部あり、間のmasterのpushに結果が付いていることを見る。足りなければ、時間をおいて読み直す。
-  消したrunと終わらないrunは、待っても変わらないので除いて読む。`--status`などで絞ると、欠けが見えない
+- 終了コードが0でwarningが無ければ、出たcommitが正しい相手（このrunより前で最後に成功した、masterのpushのcommit）。何も出なければ、成功したpushが1本も無く、確かめるものは無い
+- `The list of Performance runs …`のerrorかwarningが出たら、一覧が欠けていて決められない。そこに出たcommitを正しい相手と読まない。30分以上あけて打ち直す（GitHubが公表した一覧の遅れの例が最大25分。issue 0343）。
+  messageが案内するjobの再実行と「History comparison」の手順は、落ちたjobのためのものなので、ここでは行わない
+- 打ち直しても決められなければ（消したrunや終わらないrunがあると、待っても変わらない）、一覧を目で読んで決めない。差は読まず、比べた相手を確かめられていないとユーザーに伝える
+- ほかの失敗（runのIDの誤り、`gh`の認証切れなど）は、待っても直らない。出力を読んで直す
 - 相手が違えば、正しいcommitを`reference_sha`に渡したdispatchで測り直す。相手がdispatchの測ったcommitのときも同じ。間のpushの差分が、正しいcommitと比べられたとは限らない。
   2つのcommitの差が`issues/`だけなら、測るコードは同じなので要らない
 - 測り直すのはmasterの先端なので、このrunの後のpushの差分も混ざる（[performance-resource-baseline.md](performance-resource-baseline.md)「History comparison」）
 
-終了コードが0になるまで、agentはpush後の作業を完了扱いにしてはいけない。失敗時はrun URLと
+`verify-agent-push`の終了コードが0になるまで、agentはpush後の作業を完了扱いにしてはいけない。失敗時はrun URLと
 失敗stepを調査・修正して再pushし、replacement runに対して再実行する。比較不能・gate skipは成功として扱わない。
 
 `bin/ci/verify-agent-performance`はPerformanceだけを再検証する低レベルコマンドとして残す。通常は

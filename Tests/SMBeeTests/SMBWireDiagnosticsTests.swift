@@ -1210,51 +1210,6 @@ final class SMBWireDiagnosticsTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "finite_cleanup_hard_deadline_test_complete")
     }
 
-    func testCleanupLedgerLimitCountsSendingAttemptsAndClosesAt65() async throws {
-        let clock = ManualSMBSleeper()
-        let transport = CommandAwareCloseTimeoutTransport()
-        transport.blockSends(for: [SMB2Commands.close])
-        let session = SMBSession(
-            host: "test",
-            port: 445,
-            credential: .anonymous,
-            transport: transport,
-            initialCredits: 128,
-            cleanupTimeout: .seconds(5),
-            sessionTime: clock.sessionTime,
-            cleanupTimeoutSleeper: { try await clock.sleep(for: $0) }
-        )
-        addTeardownBlock {
-            await session.closeTransport(cause: "test_cleanup_ledger_bound")
-        }
-        let attempts = (0..<64).map { index in
-            Task {
-                await session.bestEffortClose(
-                    treeId: 1,
-                    fileId: [UInt8](repeating: UInt8(index), count: 16)
-                )
-            }
-        }
-        try await awaitWithTimeout("one CLOSE is being sent") {
-            await transport.waitUntilBlockedSendCount(1)
-        }
-        try await awaitWithTimeout("64 cleanup timers registered") {
-            try await clock.waitUntilCallCount(atLeast: 64)
-        }
-        let reservedAttempts = await session.cleanupLedgerCountForTesting()
-        XCTAssertEqual(reservedAttempts, 64)
-
-        let overflow = Task {
-            await session.bestEffortClose(treeId: 1, fileId: [UInt8](repeating: 0xfe, count: 16))
-        }
-        try await awaitWithTimeout("65th attempt tears down") { await overflow.value }
-        for attempt in attempts {
-            try await awaitWithTimeout("reserved CLOSE drained by teardown") { await attempt.value }
-        }
-        XCTAssertEqual(transport.commandCount(SMB2Commands.close), 1, "the 63 behind the blocked send never reached the wire")
-        XCTAssertEqual(transport.closeCallCount, 1)
-    }
-
     func testCleanupDrainLimitClosesSessionAndFailsCreditWaiter() async throws {
         let cleanupClock = ManualSMBSleeper()
         let drainClock = ManualSMBSleeper()

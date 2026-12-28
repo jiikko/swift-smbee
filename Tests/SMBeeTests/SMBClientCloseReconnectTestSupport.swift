@@ -894,6 +894,7 @@ class SMBContinuationWatchTransport: SMBContinuationScriptTransport, @unchecked 
     private var treeConnectRequest: SMB2Header?
     private var treeDisconnectRequest: SMB2Header?
     private var closeRequest: SMB2Header?
+    private var heldCloseRequests: [SMB2Header] = []
     private var changeNotifyRequest: SMB2Header?
     private var watchedCommands: [UInt16] = []
     private var treeDisconnectTreeIDs: [UInt32] = []
@@ -915,7 +916,9 @@ class SMBContinuationWatchTransport: SMBContinuationScriptTransport, @unchecked 
             watchedCommands.append(header.command)
             switch header.command {
             case SMB2Commands.create: createRequests.append(header)
-            case SMB2Commands.close: closeRequest = header
+            case SMB2Commands.close:
+                closeRequest = header
+                if holdCloseResponses { heldCloseRequests.append(header) }
             case SMB2Commands.treeConnect: treeConnectRequest = header
             case SMB2Commands.treeDisconnect:
                 treeDisconnectRequest = header
@@ -1029,6 +1032,14 @@ class SMBContinuationWatchTransport: SMBContinuationScriptTransport, @unchecked 
             throw SMBCodecError.invalidValue("test transport has no CLOSE request")
         }
         try respond(status: status, to: request)
+    }
+
+    func completeHeldCloses() throws {
+        let requests = watchLock.withLock { () -> [SMB2Header] in
+            defer { heldCloseRequests.removeAll() }
+            return heldCloseRequests
+        }
+        for request in requests { try respond(status: SMB2Status.success, to: request) }
     }
 
     func completeChangeNotify(status: UInt32 = SMB2Status.notifyEnumDir) throws {

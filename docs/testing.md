@@ -61,8 +61,8 @@ test transport は同時 receive 数、full-send gate、close 後の receive 解
 （`PerformanceInMemoryTransport`）は CI の regression gate で master と同じ条件で比べるため、master と同じ
 同期 cursor のままにする。需要駆動の reader は、MessageId を付けた要求がある間だけ読むので、この fixture で先読みは起きない。
 credit regression は READ を同時に発行して1 credit の grant だけで後続 request が1 credit charge / 64 KiB
-payload に縮んで送信されることを wire bytes で確認する。送信後 cancel の tombstone は64件まで相関に残り、
-65件目では session close と pending / credit waiter drain が起きることを確認する。
+payload に縮んで送信されることを wire bytes で確認する。送信後 cancel の tombstone が 80 件同時に残っても
+接続が続き、最終応答の来ない tombstone は 1 件でも期限で session を閉じることを確認する。
 
 ## Tier 2: E2E（コンテナ上の SMB サーバ）— 本 repo のテスト範囲の主役
 

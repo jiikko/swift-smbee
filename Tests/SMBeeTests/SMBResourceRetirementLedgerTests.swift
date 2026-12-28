@@ -131,9 +131,30 @@ final class SMBResourceRetirementLedgerTests: SMBeeTestCase {
         XCTAssertEqual(ledger.transitionTreeCleanupLedger(tree, owner: owner, event: .beginAttempt), .sending)
         XCTAssertEqual(ledger.transitionTreeCleanupLedger(tree, owner: requestIdentity(39), event: .abandonUnsent), .sending)
         XCTAssertEqual(ledger.transitionTreeCleanupLedger(tree, owner: owner, event: .beginDrain(messageId: 8)), .draining(8))
-        XCTAssertEqual(ledger.cleanupAttemptCount, 1)
         XCTAssertNil(ledger.transitionTreeCleanupLedger(tree, owner: owner, event: .terminal))
-        XCTAssertEqual(ledger.cleanupAttemptCount, 0)
+    }
+
+    func testOnlyACleanupThatFailedItsCallerCounts() {
+        var ledger = SMBResourceRetirementLedger()
+        let tree = ledger.registerTreeIdentity(treeId: 3, sessionInstance: sessionInstance, generation: 1)
+        let unanswered = fileKey(ledger: &ledger, treeId: 4)
+        let refused = fileKey(ledger: &ledger, treeId: 5)
+        let owner = requestIdentity(42)
+
+        _ = ledger.transitionCleanupLedger(unanswered, owner: owner, .beginAttempt)
+        _ = ledger.transitionCleanupLedger(refused, owner: owner, .beginAttempt)
+        ledger.beginTreeCleanup(tree, owner: owner)
+        XCTAssertEqual(ledger.failedCleanupCount, 0, "each still has time")
+
+        _ = ledger.transitionCleanupLedger(unanswered, owner: owner, .beginDrain(messageId: 8))
+        XCTAssertEqual(ledger.failedCleanupCount, 1)
+        _ = ledger.transitionCleanupLedger(refused, owner: owner, .finalResponse(messageId: 9, succeeded: false))
+        XCTAssertEqual(ledger.failedCleanupCount, 2)
+        ledger.retireTreeCleanupUnsentForDeadline(tree, owner: owner)
+        XCTAssertEqual(ledger.failedCleanupCount, 3)
+
+        _ = ledger.transitionCleanupLedger(unanswered, owner: owner, .finalResponse(messageId: 8, succeeded: true))
+        XCTAssertEqual(ledger.failedCleanupCount, 2, "a late answer resolves it")
     }
 
     func testATreeCleanupGivenUpAtItsDeadlineStaysUnresolvedAndEndsTheQuarantine() {

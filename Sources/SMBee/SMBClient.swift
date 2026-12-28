@@ -227,8 +227,8 @@ actor SMBSession {
     /// What a request is encoded with until the sender loop commits it and writes the real id. An id taken any earlier would leave
     /// a hole in the sequence when the request is refused before it is sent.
     private static let uncommittedMessageId = UInt64.max
-    private static let maxCleanupAttempts = 64
-    private static let maxCancellationTombstones = 64
+    /// Past this many failed cleanups, the next one closes the connection, which releases what the server still holds.
+    private static let maxFailedCleanups = 64
     private static let initialWireGeneration: UInt64 = 1
 
     private let host: String
@@ -988,7 +988,7 @@ actor SMBSession {
             softBudget: cleanupTimeout,
             requestTimeout: requestTimeout
         )
-        guard retirementLedger.cleanupAttemptCount < Self.maxCleanupAttempts else {
+        guard retirementLedger.failedCleanupCount < Self.maxFailedCleanups else {
             closeTransportAtCleanupLedgerLimit()
             return nil
         }
@@ -1290,7 +1290,7 @@ actor SMBSession {
     /// The operations that end here see only `connectionClosed`, so the warning is the one place the cause shows.
     private func closeTransportAtCleanupLedgerLimit() {
         let error = SMBCodecError.invalidValue("SMB cleanup ledger limit exceeded")
-        diagnostics.warn(.cleanupLedgerLimit, "unresolved_closes=\(retirementLedger.cleanupAttemptCount)", error: error)
+        diagnostics.warn(.cleanupLedgerLimit, "unresolved_closes=\(retirementLedger.failedCleanupCount)", error: error)
         wireEndReported = true
         closeTransport(cause: "cleanup_ledger_limit", diagnosticError: error)
     }
@@ -1862,7 +1862,7 @@ actor SMBSession {
     }
 
     func ordinaryCancellationTombstoneCountForTesting() -> Int {
-        ordinaryCancellationTombstoneCount
+        wireRequests.awaitingResponse.filter { $0.cleanupKey == nil && $0.isCancelledTombstone }.count
     }
 
     func cleanupLedgerCountForTesting() -> Int {
@@ -3304,6 +3304,9 @@ actor SMBSession {
         record.stopResponseTimer()
         failCaller(of: record, error: CancellationError())
         let cancelAt = sessionTime.now()
+        // The deadline is what bounds the cancelled requests a server never answers. Their number has no limit of its own:
+        // each holds the credit it was sent with, and a limit would close the connection of a caller that cancels many
+        // requests at once and whose server is about to answer them all.
         if record.wireDrainTimer == nil {
             let graceDeadline = cancelAt.advanced(by: wireDrainGrace)
             let deadline: ContinuousClock.Instant
@@ -3321,13 +3324,6 @@ actor SMBSession {
                 deadline: deadline
             )
             record.wireDrainTimer = SMBDeadlineTimer(identity: timerIdentity, deadline: deadline, task: task)
-        }
-        if ordinaryCancellationTombstoneCount > Self.maxCancellationTombstones {
-            beginSessionFaultTerminalization(
-                cause: "cancel_tombstone_limit",
-                error: SMBCodecError.invalidValue("SMB cancelled request tombstone limit exceeded")
-            )
-            return
         }
         if !record.hasFinalResponse { sendQueue.appendCancel(of: record) }
         startSenderLoopIfNeeded(generation: identity.generation)
@@ -3774,12 +3770,12 @@ actor SMBSession {
     static let fileIdUnresolvedAfterClose = SMBCodecError.invalidValue("SMB FileId is unresolved after CLOSE")
 
     /// Starts the ledger attempt of a request that retires `cleanupKey`, before the request is registered or queued. A
-    /// FileId with an unresolved attempt is refused, and reaching `maxCleanupAttempts` closes the transport.
+    /// FileId with an unresolved attempt is refused, and reaching `maxFailedCleanups` closes the transport.
     private func beginCleanupAttempt(_ cleanupKey: SMBFileIdLedgerKey, owner: SMBRequestIdentity, command: UInt16) async throws {
         guard !retirementLedger.hasUnresolvedClose(cleanupKey) else {
             throw SMBCodecError.invalidValue("SMB FileId already has an unresolved CLOSE attempt")
         }
-        guard retirementLedger.cleanupAttemptCount < Self.maxCleanupAttempts else {
+        guard retirementLedger.failedCleanupCount < Self.maxFailedCleanups else {
             closeTransportAtCleanupLedgerLimit()
             throw SMBTransportError.connectionClosed
         }
@@ -4868,10 +4864,6 @@ actor SMBSession {
         // deliberately not refunded because the request reached the wire.
         beginSessionFaultTerminalization(cause: "request_timeout", error: SMBTransportError.timedOut)
         requestTimeoutCompletionCountForTestingStorage += 1
-    }
-
-    private var ordinaryCancellationTombstoneCount: Int {
-        wireRequests.awaitingResponse.filter { $0.cleanupKey == nil && $0.isCancelledTombstone }.count
     }
 
     private func failAllPendingResponses(error: Error) {

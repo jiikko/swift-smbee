@@ -1535,61 +1535,43 @@ final class SMBSessionReaderLifecycleTests: SMBeeTestCase, SMBeeTestHelpers {
         return (transport, session, echo, try SMB2Header.decode(request).messageId)
     }
 
-    func testOrdinaryCancellationTombstonesCloseOnTheSixtyFifth() async throws {
+    func testMoreThan64RequestsCancelledAtOnceKeepAHealthyConnection() async throws {
+        let requests = 80
         let transport = ControlledReceiveTransport()
-        let session = SMBSession(
-            host: "test",
-            port: 445,
-            credential: .anonymous,
-            transport: transport,
-            initialCredits: 1
-        )
-        let clock = ManualSMBSleeper()
-
-        for index in 1...65 {
-            let echo = Task { try await session.echo() }
-            try await awaitWithTimeout("ECHO \(index) sent") {
-                await session.waitForRequestSentCountForTesting(atLeast: index)
-            }
-            let request = try XCTUnwrap(try unframed(transport.outbound).last {
-                try SMB2Header.decode($0).command == SMB2Commands.echo
-            })
-            let messageId = try SMB2Header.decode(request).messageId
-            transport.enqueueInbound(try framed([
-                try smb2AsyncPendingResponse(
-                    command: SMB2Commands.echo,
-                    messageId: messageId,
-                    asyncId: UInt64(index),
-                    credits: 1
-                )
-            ]))
-            try await awaitWithTimeout("ECHO \(index) interim dispatch") {
-                await session.waitForReceivedPacketDispatchCountForTesting(atLeast: index)
-            }
-            echo.cancel()
-            do {
-                try await awaitWithTimeout("cancelled ECHO \(index)") { try await echo.value }
-                XCTFail("cancelled ECHO should throw CancellationError")
-            } catch is CancellationError {
-            }
-            if index < 65 {
-                let tombstoneCount = await session.ordinaryCancellationTombstoneCountForTesting()
-                XCTAssertEqual(tombstoneCount, index)
-                try await awaitWithTimeout("CANCEL \(index) send") {
-                    try await transport.waitForSendAttemptCount(
-                        atLeast: index * 2,
-                        timeout: .seconds(1),
-                        sleeper: { try await clock.sleep(for: $0) }
-                    )
-                }
-            }
+        let session = SMBSession(host: "test", port: 445, credential: .anonymous, transport: transport, initialCredits: 128)
+        let echoes = (0..<requests).map { _ in Task { try await session.echo() } }
+        try await awaitWithTimeout("every ECHO waits for its answer") {
+            await session.waitForRequestSentCountForTesting(atLeast: requests)
         }
 
-        let terminal = await session.isTransportClosedForTesting()
-        let tombstones = await session.ordinaryCancellationTombstoneCountForTesting()
-        XCTAssertTrue(terminal)
-        XCTAssertEqual(tombstones, 0, "wire-fatal overflow drains all tombstones")
-        await session.closeTransportAndWait(cause: "test_cancellation_tombstone_bound_join")
+        for echo in echoes { echo.cancel() }
+        for echo in echoes {
+            do {
+                try await awaitWithTimeout("a cancelled ECHO returns") { try await echo.value }
+                XCTFail("a cancelled ECHO should throw")
+            } catch is CancellationError {
+            }
+        }
+        let unanswered = await session.ordinaryCancellationTombstoneCountForTesting()
+        XCTAssertEqual(unanswered, requests)
+
+        for messageId in try echoMessageIds(transport) { transport.enqueueInbound(try framed([smb2EchoResponse(messageId: messageId)])) }
+        try await awaitWithTimeout("the server answers every cancelled ECHO") {
+            await session.waitForReceivedPacketDispatchCountForTesting(atLeast: requests)
+        }
+        let later = Task { try await session.echo() }
+        try await awaitWithTimeout("a later ECHO is sent on the same connection") {
+            await session.waitForRequestSentCountForTesting(atLeast: requests + 1)
+        }
+        transport.enqueueInbound(try framed([smb2EchoResponse(messageId: XCTUnwrap(echoMessageIds(transport).last))]))
+        try await awaitWithTimeout("a later ECHO succeeds") { try await later.value }
+
+        XCTAssertEqual(transport.closeCount, 0)
+        await session.closeTransportAndWait(cause: "many_cancelled_requests")
+    }
+
+    private func echoMessageIds(_ transport: ControlledReceiveTransport) throws -> [UInt64] {
+        try unframed(transport.outbound).map(SMB2Header.decode).filter { $0.command == SMB2Commands.echo }.map(\.messageId)
     }
 
     func testIdleSessionHasNoReaderAndCanDeinit() async throws {

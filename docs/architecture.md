@@ -79,8 +79,11 @@ protocol SMBTransport            // TCP 445 上の双方向バイトストリー
   charge を受け取ってから payload 長と MessageId 範囲を確定する。credit が0なら待ち、1〜N 個あれば
   その範囲に request を縮めて送るため、並行要求の stale な multi-credit 見積もりで waiter が止まらない。
   固定長コマンドは従来どおり要求 charge 全量を予約する。
-- 通常 request の cancel tombstone は遅着応答との相関に残すが、件数は64を上限とする。上限を超えたら
-  共有 wire を terminal にして全 pending / credit waiter を解放する。close は sender loop を cancel
+- 通常 request の cancel tombstone は遅着応答との相関に残す。件数に上限は無く、1 件ごとの期限
+  （`wireDrainGrace`、60 秒）までに最終応答が来なければ、共有 wire を terminal にして全 pending / credit waiter を
+  解放する。後始末（CLOSE・TREE_DISCONNECT）は、soft の期限までに終わらなかったものと断られたものだけを
+  数え、64 件あると次の後始末が接続を閉じる。期限の残っている要求は、どちらの場合も数えない（同時に動く
+  操作の数だけあり、サーバの異常を表さない。issue 0353）。close は sender loop を cancel
   して join し、close 後に遅れて戻る connect が transport candidate を公開しても再 close する。
 
 ### 転送ごとの READ window（M2）

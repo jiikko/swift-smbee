@@ -45,7 +45,12 @@ struct SMBResourceRetirementLedger {
     private(set) var treeIdentityByTreeId: [UInt32: SMBTreeIdentity] = [:]
     private var nextTreeIncarnationSequence: UInt64 = 0
 
-    var cleanupAttemptCount: Int { cleanupLedger.count + treeCleanupLedger.count }
+    /// The cleanups that ended for their caller with the resource possibly still open on the server: unanswered or unsent at
+    /// the soft deadline, or refused. One that still has time (`.sending`) is not counted. Every operation that closes its
+    /// handle has one of those, so a count of them follows how many operations run at once, not how the server answers.
+    var failedCleanupCount: Int {
+        cleanupLedger.values.count { $0.state != .sending } + treeCleanupLedger.values.count { $0.state != .sending }
+    }
 
     /// Whether a CLOSE of `fileKey` was started and has not resolved: a resolved attempt leaves no entry. Every admission
     /// of a request on a FileId asks this (issue 293 A).

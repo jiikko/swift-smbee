@@ -1364,7 +1364,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         await session.closeTransportAndWait(cause: "scoped_tree_records_reclaimed")
     }
 
-    func testFileAndTreeCleanupShareTheSixtyFourAttemptLimit() async throws {
+    func testFailedFileAndTreeCleanupsShareTheLimitOf64() async throws {
         let clock = ManualSMBSleeper()
         let transport = SMBContinuationWatchTransport(holdCloseResponses: true)
         let session = SMBSession(
@@ -1373,7 +1373,7 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
             credential: .anonymous,
             transport: transport,
             initialCredits: 128,
-            cleanupTimeout: .seconds(300),
+            cleanupTimeout: .seconds(5),
             sessionTime: clock.sessionTime,
             cleanupTimeoutSleeper: { try await clock.sleep(for: $0) }
         )
@@ -1383,38 +1383,65 @@ final class SMBClientCloseReconnectRaceTests: SMBeeTestCase {
         _ = await session.ensureTreeIdentity(treeId: treeA)
         _ = await session.ensureTreeIdentity(treeId: treeB)
 
+        @Sendable func close(_ index: Int) -> Task<Void, Never> {
+            Task { await session.bestEffortClose(treeId: treeB, fileId: [UInt8](repeating: UInt8(index), count: 16)) }
+        }
         let treeCleanup = Task { await session.bestEffortTreeDisconnectForTesting(treeId: treeA) }
-        try await smbIssue102AwaitWithTimeout("Tree cleanup reserves one shared attempt") {
+        try await smbIssue102AwaitWithTimeout("the Tree cleanup is sent") {
             try await transport.waitForCommand(SMB2Commands.treeDisconnect)
         }
-        let fileCloses = (0..<63).map { index in
-            Task {
-                await session.bestEffortClose(
-                    treeId: treeB,
-                    fileId: [UInt8](repeating: UInt8(index), count: 16)
-                )
-            }
+        let fileCloses = (0..<63).map(close)
+        try await smbIssue102AwaitWithTimeout("64 cleanups wait for the server") {
+            await session.waitForRequestSentCountForTesting(atLeast: 64)
         }
-        try await smbIssue102AwaitWithTimeout("63 File CLOSE attempts fill the remaining shared slots") {
-            try await transport.waitForCommand(SMB2Commands.close, occurrence: 63)
+        // The soft deadlines come first in the clock, before the hard deadline each cleanup starts after its soft one.
+        try await clock.waitUntilCallCount(atLeast: 64)
+        for _ in 0..<63 { XCTAssertTrue(clock.fireNext()) }
+        try await smbIssue102AwaitWithTimeout("63 cleanups give up at the soft deadline") {
+            try await clock.waitUntilCallCount(atLeast: 64 + 63)
         }
-        let fileAttemptsBeforeOverflow = await session.cleanupLedgerCountForTesting()
-        XCTAssertEqual(fileAttemptsBeforeOverflow, 63)
+        let allowed = close(100)
+        try await smbIssue102AwaitWithTimeout("a cleanup is still sent after 63 failed ones") {
+            await session.waitForRequestSentCountForTesting(atLeast: 65)
+        }
+        XCTAssertTrue(clock.fireNext())
+        for fileClose in fileCloses {
+            try await smbIssue102AwaitWithTimeout("the 64th gives up at the soft deadline") { await fileClose.value }
+        }
+        _ = try await smbIssue102AwaitWithTimeout("the Tree cleanup gave up at the soft deadline") { await treeCleanup.value }
+        XCTAssertEqual(transport.closeCount, 0)
 
-        let overflow = Task {
-            await session.bestEffortClose(treeId: treeB, fileId: [UInt8](repeating: 0xfe, count: 16))
-        }
-        try await smbIssue102AwaitWithTimeout("the 65th combined Tree/File attempt closes the session") {
-            try await transport.waitForCloseCount(1)
-        }
-        let remainingFileAttempts = await session.cleanupLedgerCountForTesting()
-        XCTAssertEqual(transport.sentCommands.filter { $0 == SMB2Commands.close }.count, 63)
-        XCTAssertEqual(remainingFileAttempts, 0, "terminal teardown clears all cleanup attempts")
+        try await smbIssue102AwaitWithTimeout("the cleanup after 64 failed ones returns") { await close(200).value }
 
-        await overflow.value
-        for close in fileCloses { await close.value }
-        _ = await treeCleanup.value
-        await session.closeTransportAndWait(cause: "shared_cleanup_attempt_limit")
+        XCTAssertEqual(transport.closeCount, 1)
+        XCTAssertEqual(transport.sentCommands.filter { $0 == SMB2Commands.close }.count, 64, "the last one was not sent")
+        try await smbIssue102AwaitWithTimeout("the cleanup still in time returns with the connection") { await allowed.value }
+        await session.closeTransportAndWait(cause: "shared_failed_cleanup_limit")
+    }
+
+    /// Every operation ends with a CLOSE, so the CLOSEs that wait for their answer are as many as the operations in flight.
+    func testMoreThan64OperationsAtOnceKeepAHealthyConnection() async throws {
+        let operations = 80
+        let transport = SMBContinuationWatchTransport(holdCloseResponses: true)
+        let session = SMBSession(host: "server", port: 445, credential: .anonymous, transport: transport, initialCredits: 256)
+        await session.setWireStateForTesting(sessionId: 0x1122_3344_5566_7788, nextMessageId: 300)
+        let client = SMBClientSession(session: session, treeId: 1)
+
+        let stats = (0..<operations).map { index in Task { try await client.stat(path: "file-\(index)") } }
+        try await smbIssue102AwaitWithTimeout("every CREATE is sent") {
+            try await transport.waitForCommand(SMB2Commands.create, occurrence: operations)
+        }
+        for _ in 0..<operations { try transport.completeCreate() }
+        try await smbIssue102AwaitWithTimeout("every CLOSE is sent before the first is answered") {
+            try await transport.waitForCommand(SMB2Commands.close, occurrence: operations)
+        }
+        try transport.completeHeldCloses()
+        for stat in stats {
+            _ = try await smbIssue102AwaitWithTimeout("a stat returns") { try await stat.value }
+        }
+
+        XCTAssertEqual(transport.closeCount, 0)
+        await session.closeTransportAndWait(cause: "many_operations_at_once")
     }
 
     func testTreeQuarantineRefusesReadTransferLocallyAndKeepsTreeBUsable() async throws {

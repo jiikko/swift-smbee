@@ -6,7 +6,8 @@ enum SMBClientCloseEvent: Sendable, Equatable {
 }
 
 /// When the destination already exists, download and upload write over it unless `overwrite: false` is passed, while copy
-/// and rename fail unless asked to replace it: see ``SMBee`` ("Existing destinations").
+/// and rename fail unless asked to replace it: see ``SMBee`` ("Existing destinations"), and its "Sources of an upload" for
+/// what an upload can send.
 public actor SMBClientSession {
     private static let closeSetupTimeout: Duration = .seconds(5)
 
@@ -1355,7 +1356,8 @@ public actor SMBClientSession {
     /// file is created without overwriting, so the upload fails with ``SMBError/nameCollision(status:operation:)`` if
     /// another client creates it first.
     /// - Throws: ``SMBCodecError/invalidValue(_:)`` when `resume` and `atomicReplace` are both true, before anything is sent: a
-    ///   resume continues the destination's own contents, which a temporary file would not have.
+    ///   resume continues the destination's own contents, which a temporary file would not have. For a `fileURL` that is
+    ///   refused, see ``SMBee`` ("Sources of an upload").
     /// - Parameter atomicReplace: Write to a temporary file beside `path` and rename it over `path` once complete, so a
     ///   failure leaves `path` as it was. See ``SMBee`` ("Existing destinations").
     /// - Parameter onProgress: Coalesced updates use the progress queue; direct per-chunk updates use S. See ``Callbacks``.
@@ -1373,7 +1375,7 @@ public actor SMBClientSession {
         }
         let handle = try FileHandle(forReadingFrom: fileURL)
         defer { smbCloseIgnoringFailure(handle) }
-        let file = try SMBLocalFileUpload(handle: handle, onProgress: onProgress)
+        let file = try SMBLocalFileUpload(of: fileURL, handle: handle, onProgress: onProgress)
         let opening: SMBUploadTargetOpening = resume
             ? .resuming(sourceSize: file.size)
             : .whole(overwrite: overwrite, atomicReplace: atomicReplace)

@@ -60,12 +60,20 @@ func smbLocalFileSize(at url: URL) throws -> UInt64 {
     return size
 }
 
+func smbLocalFileStatus(_ handle: FileHandle) throws -> stat {
+    var status = stat()
+    guard fstat(handle.fileDescriptor, &status) == 0 else {
+        throw SMBCodecError.invalidValue("unable to inspect local source file: errno \(errno)")
+    }
+    return status
+}
+
 /// Best-effort detection of changes to an opened upload source. Writes that restore mtime (`utimes`,
 /// `touch -r`, or `rsync -t --inplace`), `MAP_SHARED` writes whose timestamp update is deferred, and
 /// filesystems with coarse mtime granularity (such as exFAT/FAT) can pass undetected. Comparing
 /// device and inode on repeated stats of the same descriptor adds no signal: those values stay fixed,
 /// and replacing the path leaves the descriptor reading the old inode. Size and mtime are the only
-/// effective fields here.
+/// effective fields here, and for a device only the size.
 ///
 /// `ctime` is deliberately excluded. It advances when mtime is restored, but also for metadata-only
 /// changes such as chmod and xattr updates (including Finder tags or quarantine), which could fail
@@ -80,10 +88,7 @@ struct SMBLocalFileSnapshot: Equatable {
     let modificationNanoseconds: Int64
 
     init(handle: FileHandle) throws {
-        var value = stat()
-        guard fstat(handle.fileDescriptor, &value) == 0 else {
-            throw SMBCodecError.invalidValue("unable to inspect local source file: errno \(errno)")
-        }
+        let value = try smbLocalFileStatus(handle)
         guard value.st_size >= 0 else {
             throw SMBCodecError.invalidValue("local source file reports a negative size (\(value.st_size))")
         }
@@ -91,12 +96,14 @@ struct SMBLocalFileSnapshot: Equatable {
         inode = UInt64(value.st_ino)
         size = UInt64(value.st_size)
 #if os(Linux)
-        modificationSeconds = Int64(value.st_mtim.tv_sec)
-        modificationNanoseconds = Int64(value.st_mtim.tv_nsec)
+        let modification = value.st_mtim
 #else
-        modificationSeconds = Int64(value.st_mtimespec.tv_sec)
-        modificationNanoseconds = Int64(value.st_mtimespec.tv_nsec)
+        let modification = value.st_mtimespec
 #endif
+        // On macOS the time of /dev/null changes whenever any process writes to it (measured 2026-12-28).
+        let isDevice = value.st_mode & S_IFMT == S_IFCHR
+        modificationSeconds = isDevice ? 0 : Int64(modification.tv_sec)
+        modificationNanoseconds = isDevice ? 0 : Int64(modification.tv_nsec)
     }
 }
 
@@ -441,7 +448,14 @@ package struct SMBLocalDirectoryChild: Sendable, Equatable {
 /// A name `smbValidateLocalNameForUpload` refuses stops the whole directory, before the caller's `--exclude` is applied,
 /// as a refused remote entry name stops the recursive download. Only excluding the directory gets past it.
 package func smbLocalDirectoryChildren(of directory: URL) throws -> [SMBLocalDirectoryChild] {
-    try FileManager.default.contentsOfDirectory(
+    // The listing below refuses a file, and a symbolic link to a directory, only on Darwin. On Linux it is empty for them
+    // (measured 2026-12-28), and the upload would succeed without sending anything. It fails on both for a missing directory,
+    // with an error that names it. Not `resourceValues`, whose first answer a `URL` keeps on Darwin.
+    if let status = try? smbLinkStatus(directory), status.st_mode & S_IFMT != S_IFDIR {
+        let problem = status.st_mode & S_IFMT == S_IFLNK ? "is a symbolic link, which is not followed" : "is not a directory"
+        throw SMBCodecError.invalidValue("local source \(problem): \(directory.path)")
+    }
+    return try FileManager.default.contentsOfDirectory(
         at: directory,
         includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
         options: []

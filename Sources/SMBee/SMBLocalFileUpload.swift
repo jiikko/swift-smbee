@@ -1,4 +1,17 @@
 import Foundation
+#if os(Linux)
+import Glibc
+#else
+import Darwin
+#endif
+
+/// Fails when `SMBClientSession.upload(path:fileURL:)` would refuse `file`. For a caller that has something to do before that
+/// upload: connecting, skipping a name that is taken, or making the parent directories.
+package func smbRequireUploadableFile(_ file: URL) throws {
+    let handle = try FileHandle(forReadingFrom: file)
+    defer { smbCloseIgnoringFailure(handle) }
+    _ = try SMBLocalFileUpload(of: file, handle: handle, onProgress: nil)
+}
 
 /// Sends one local file to the destination of an upload: all of it, or what a resume still has to send. Fails when the file
 /// changed after the upload started.
@@ -7,11 +20,35 @@ struct SMBLocalFileUpload {
     private let snapshot: SMBLocalFileSnapshot
     private let onProgress: (@Sendable (SMBTransferProgress) -> Void)?
 
-    /// - Parameter handle: Stays the caller's to close, after `write` ended.
-    init(handle: FileHandle, onProgress: (@Sendable (SMBTransferProgress) -> Void)?) throws {
+    /// Make this before the destination is opened: that can already empty what is there, and this refuses a source that cannot
+    /// say how much it holds.
+    /// - Parameter handle: Reads `file`. Stays the caller's to close, after `write` ended.
+    init(of file: URL, handle: FileHandle, onProgress: (@Sendable (SMBTransferProgress) -> Void)?) throws {
+        try Self.requireKnownSize(of: file, handle: handle)
         self.handle = handle
         self.snapshot = try SMBLocalFileSnapshot(handle: handle)
         self.onProgress = onProgress
+    }
+
+    /// `write` sends as many bytes as the file said it holds. A terminal, a device and most files under /proc say 0 whatever
+    /// they hold, and a pipe says 0 or what is waiting in it. A file under /sys says a whole page and is left to fail in
+    /// `write`: only its last byte would tell, and reading that of every source could first fetch the whole of one that is
+    /// still in iCloud Drive.
+    private static func requireKnownSize(of file: URL, handle: FileHandle) throws {
+        let status = try smbLocalFileStatus(handle)
+        guard status.st_mode & S_IFMT == S_IFREG || isNullDevice(status) else {
+            throw SMBCodecError.invalidValue("local source is not a regular file: \(file.path)")
+        }
+        guard try status.st_size > 0 || (handle.read(upToCount: 1) ?? Data()).isEmpty else {
+            throw SMBCodecError.invalidValue("local source reports a size of 0 but is not empty: \(file.path)")
+        }
+    }
+
+    /// The one device that is sent. Reading another one to see whether it is empty could wait: a terminal answers when a line
+    /// is typed.
+    private static func isNullDevice(_ status: stat) -> Bool {
+        var null = stat()
+        return status.st_mode & S_IFMT == S_IFCHR && stat("/dev/null", &null) == 0 && status.st_rdev == null.st_rdev
     }
 
     var size: UInt64 { snapshot.size }

@@ -185,6 +185,23 @@ final class SMBCLIBatchTests: SMBeeTestCase, SMBeeTestHelpers {
         }
     }
 
+    /// Both entries refuse a symbolic link to a directory as the root, as they skip one below it (issue 0351).
+    func testRecursiveUploadsRefuseALinkAsTheRootFromBothEntries() async throws {
+        let link = try makeScratchDirectory().appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: makeScratchDirectory())
+
+        XCTAssertThrowsError(try localRecursiveBatchGlobEntries(directory: link.path, include: "*", exclude: [])) { error in
+            guard let failure = error as? SMBCLIFileFailure, case SMBCodecError.invalidValue = failure.underlying else {
+                return XCTFail("mput -r: expected invalidValue, got \(error)")
+            }
+        }
+        do {
+            let uploads = try await libraryDryRunUploads(of: link)
+            XCTFail("put -r walked the link: \(uploads)")
+        } catch SMBCodecError.invalidValue {
+        }
+    }
+
     /// A local file whose name holds `\` would be joined into another remote directory, so both entries stop at it before
     /// sending anything (issue 131 L1).
     func testRecursiveUploadsRefuseALocalNameWithABackslashFromBothEntries() async throws {

@@ -132,6 +132,61 @@ final class SMBDirectoryTransferWalkTests: SMBeeTestCase, SMBeeTestHelpers {
         ])
     }
 
+    func testUploadOfARootThatIsNotADirectoryChangesNothingOnTheServer() async throws {
+        let local = try makeLocalFiles(["a.txt": "alpha"])
+        let link = local.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: makeLocalFiles(["b.txt": "beta"]))
+        let roots = [local.appendingPathComponent("missing"), local.appendingPathComponent("a.txt"), link]
+        for root in roots {
+            for option in ["none", "skipExisting", "resume", "dryRun", "continueOnError"] {
+                let (transport, session) = try makeSession([taken])
+
+                do {
+                    try await session.uploadDirectory(
+                        path: "dst",
+                        localDirectory: root,
+                        continueOnError: option == "continueOnError",
+                        skipExisting: option == "skipExisting",
+                        resume: option == "resume",
+                        dryRun: option == "dryRun",
+                        onAction: recorder.append
+                    )
+                    XCTFail("\(option): the upload of \(root.lastPathComponent) ended as complete")
+                } catch {
+                    XCTAssertFalse(error is SMBError, "\(option), \(root.lastPathComponent): \(error)")
+                }
+
+                XCTAssertEqual(try createdNames(transport), [], "\(option), \(root.lastPathComponent)")
+                XCTAssertEqual(recorder.actions, [], "\(option), \(root.lastPathComponent)")
+            }
+        }
+    }
+
+    /// On macOS a `URL` keeps the first answer of `resourceValues`, whatever takes its name later.
+    func testALocalDirectoryIsListedAfterItsURLNamedAFile() throws {
+        let name = try makeLocalFiles(["name": ""]).appendingPathComponent("name")
+        XCTAssertThrowsError(try smbLocalDirectoryChildren(of: name))
+        try FileManager.default.removeItem(atPath: name.path)
+        try FileManager.default.createDirectory(atPath: name.path, withIntermediateDirectories: false)
+
+        XCTAssertEqual(try smbLocalDirectoryChildren(of: name), [])
+    }
+
+    func testUploadMakesNoDirectoryForALocalOneItCannotSend() async throws {
+        let local = try makeLocalFiles(["a.txt": "alpha", "b/x\\y.txt": ""])
+        let (transport, session) = try makeSession([taken] + upload(byteCount: 5) + [taken])
+
+        do {
+            try await session.uploadDirectory(path: "dst", localDirectory: local, continueOnError: true, onAction: recorder.append)
+            XCTFail("expected the name with a backslash to be refused")
+        } catch SMBError.recursiveOperationIncomplete(let failures) {
+            XCTAssertEqual(failures.map(\.path), ["dst\\b"])
+        }
+
+        XCTAssertEqual(try createdNames(transport), ["dst", "dst\\a.txt"])
+        XCTAssertEqual(recorder.actions.map(\.path), ["dst", "dst\\a.txt"])
+    }
+
     func testUploadThatSkipsExistingItemsLeavesADirectoryThatExists() async throws {
         let (transport, session) = try makeSession([taken])
 
@@ -141,6 +196,21 @@ final class SMBDirectoryTransferWalkTests: SMBeeTestCase, SMBeeTestHelpers {
 
         XCTAssertEqual(try createdNames(transport), ["dst"])
         XCTAssertEqual(recorder.actions, [SMBRecursiveAction(kind: .skip, path: "dst", relativePath: "")])
+    }
+
+    func testUploadThatSkipsExistingItemsStillFailsOnADirectoryItCannotSend() async throws {
+        let (transport, session) = try makeSession([taken])
+
+        do {
+            try await session.uploadDirectory(
+                path: "", localDirectory: makeLocalFiles(["b/x\\y.txt": ""]), skipExisting: true, onAction: recorder.append
+            )
+            XCTFail("expected the name with a backslash to be refused")
+        } catch SMBCodecError.invalidValue {
+        }
+
+        XCTAssertEqual(try createdNames(transport), [])
+        XCTAssertEqual(recorder.actions, [])
     }
 
     func testUploadThatSkipsExistingItemsStillFailsOnAFileTheServerDenies() async throws {
@@ -273,8 +343,10 @@ final class SMBDirectoryTransferWalkTests: SMBeeTestCase, SMBeeTestHelpers {
 
     private func makeLocalFiles(_ contents: [String: String]) throws -> URL {
         let directory = try makeScratchDirectory()
-        for (name, text) in contents {
-            try Data(text.utf8).write(to: directory.appendingPathComponent(name))
+        for (path, text) in contents {
+            let file = directory.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
         }
         return directory
     }

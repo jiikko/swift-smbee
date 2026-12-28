@@ -159,23 +159,66 @@ final class SMBUploadTargetTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(cleanupLog, [])
     }
 
-    func testAMissingLocalFileFailsTheUploadBeforeTheDestinationIsOpened() async throws {
-        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("smbee-unit-\(UUID().uuidString)")
-        for resume in [false, true] {
-            let (transport, clientSession) = try makeClientSession([
-                try smb2CreateResponse(fileId: destinationId, messageId: 0, treeId: treeId, createAction: 3)
-            ])
+    func testALocalSourceThatCannotBeSentFailsTheUploadBeforeTheDestinationIsOpened() async throws {
+        let directory = try makeScratchDirectory()
+        let pipe = Pipe()
+        defer { try? pipe.fileHandleForReading.close() }
+        try pipe.fileHandleForWriting.write(contentsOf: Data("from a pipe".utf8))
+        let sources = [
+            directory.path + "/missing",
+            directory.path,
+            "/dev/fd/\(pipe.fileHandleForReading.fileDescriptor)",
+            "/dev/zero",
+            // On Linux a regular file that says it holds 0 bytes; missing on other systems.
+            "/proc/self/status"
+        ]
+        for source in sources {
+            for option in ["none", "noOverwrite", "resume", "atomicReplace"] {
+                let (transport, clientSession) = try makeClientSession([
+                    try smb2CreateResponse(fileId: destinationId, messageId: 0, treeId: treeId, createAction: 3)
+                ])
 
-            do {
-                try await clientSession.upload(path: "file.bin", fileURL: missing, resume: resume)
-                XCTFail("expected the local file to be missing")
-            } catch {
-                XCTAssertFalse(error is SMBError, "\(error)")
+                do {
+                    try await clientSession.upload(
+                        path: "file.bin",
+                        fileURL: URL(fileURLWithPath: source),
+                        overwrite: option != "noOverwrite",
+                        resume: option == "resume",
+                        atomicReplace: option == "atomicReplace"
+                    )
+                    XCTFail("\(option): \(source) was uploaded")
+                } catch {
+                    XCTAssertFalse(error is SMBError, "\(option), \(source): \(error)")
+                }
+
+                XCTAssertTrue(
+                    try unframed(transport.outbound).isEmpty,
+                    "\(option), \(source): the CREATE of an overwriting upload would empty the destination"
+                )
+                XCTAssertEqual(cleanupLog, [], "\(option), \(source)")
             }
-
-            XCTAssertTrue(try unframed(transport.outbound).isEmpty, "the CREATE of an overwriting upload would empty the destination")
-            XCTAssertEqual(cleanupLog, [])
         }
+    }
+
+    /// On macOS every write to the device, of any process, changes the modification time of /dev/null.
+    func testAnUploadOfTheNullDeviceLeavesAnEmptyFileWhileSomeoneWritesToTheDevice() async throws {
+        let transport = InMemoryTransport(inbound: try framed([
+            try smb2CreateResponse(fileId: destinationId, messageId: 0, treeId: treeId, createAction: 3),
+            try ok(SMB2Commands.flush, 1),
+            try ok(SMB2Commands.close, 2)
+        ]))
+        let device = URL(fileURLWithPath: "/dev/null")
+        let writer = try FileHandle(forWritingTo: device)
+        defer { try? writer.close() }
+        let busy = SMBFlushHookTransport(transport) { writer.write(Data("x".utf8)) }
+        let clientSession = SMBClientSession(session: makeSession(busy), treeId: treeId)
+
+        try await clientSession.upload(path: "file.bin", fileURL: device)
+
+        XCTAssertEqual(
+            requestCommands(try unframed(transport.outbound)),
+            [SMB2Commands.create, SMB2Commands.flush, SMB2Commands.close]
+        )
     }
 
     func testFailedUploadDeletesTheDestinationItCreatedWhenTheReopenedFileHasTheSameNumber() async throws {
@@ -291,30 +334,36 @@ final class SMBUploadTargetTests: SMBeeTestCase, SMBeeTestHelpers {
     }
 
     func testAFileThatChangesWhileItsUploadIsFlushedDoesNotReplaceTheDestination() async throws {
-        let transport = InMemoryTransport(inbound: try framed([
-            try smb2CreateResponse(fileId: destinationId, messageId: 0, treeId: treeId, createAction: 2),
-            try smb2WriteResponse(count: 5, messageId: 1, treeId: treeId),
-            try ok(SMB2Commands.flush, 2),
-            try ok(SMB2Commands.close, 3),
-            try smb2CreateResponse(fileId: reopenedId, messageId: 4, treeId: treeId),
-            try ok(SMB2Commands.close, 5)
-        ]))
-        let fileURL = try writeTemporaryFile(bytes: Array("hello".utf8))
-        defer { try? FileManager.default.removeItem(at: fileURL) }
-        let changing = SMBFlushHookTransport(transport) { XCTAssertEqual(truncate(fileURL.path, 1), 0) }
-        let clientSession = SMBClientSession(session: makeSession(changing), treeId: treeId)
+        let changes: [(name: String, change: @Sendable (String) -> Int32)] = [
+            ("another size", { truncate($0, 1) }),
+            ("the same size, another time", { utimes($0, [timeval(tv_sec: 1, tv_usec: 0), timeval(tv_sec: 1, tv_usec: 0)]) })
+        ]
+        for (name, change) in changes {
+            let transport = InMemoryTransport(inbound: try framed([
+                try smb2CreateResponse(fileId: destinationId, messageId: 0, treeId: treeId, createAction: 2),
+                try smb2WriteResponse(count: 5, messageId: 1, treeId: treeId),
+                try ok(SMB2Commands.flush, 2),
+                try ok(SMB2Commands.close, 3),
+                try smb2CreateResponse(fileId: reopenedId, messageId: 4, treeId: treeId),
+                try ok(SMB2Commands.close, 5)
+            ]))
+            let fileURL = try writeTemporaryFile(bytes: Array("hello".utf8))
+            defer { try? FileManager.default.removeItem(at: fileURL) }
+            let changing = SMBFlushHookTransport(transport) { XCTAssertEqual(change(fileURL.path), 0, name) }
+            let clientSession = SMBClientSession(session: makeSession(changing), treeId: treeId)
 
-        do {
-            try await clientSession.upload(path: "file.bin", fileURL: fileURL, atomicReplace: true)
-            XCTFail("expected the changed file to fail the upload")
-        } catch SMBCodecError.invalidValue(let message) {
-            XCTAssertEqual(message, "local source file changed during upload")
+            do {
+                try await clientSession.upload(path: "file.bin", fileURL: fileURL, atomicReplace: true)
+                XCTFail("\(name): expected the changed file to fail the upload")
+            } catch SMBCodecError.invalidValue(let message) {
+                XCTAssertEqual(message, "local source file changed during upload", name)
+            }
+
+            XCTAssertEqual(requestCommands(try unframed(transport.outbound)), [
+                SMB2Commands.create, SMB2Commands.write, SMB2Commands.flush, SMB2Commands.close, SMB2Commands.create, SMB2Commands.close
+            ], name)
+            XCTAssertEqual(cleanupLog, [], name)
         }
-
-        XCTAssertEqual(requestCommands(try unframed(transport.outbound)), [
-            SMB2Commands.create, SMB2Commands.write, SMB2Commands.flush, SMB2Commands.close, SMB2Commands.create, SMB2Commands.close
-        ])
-        XCTAssertEqual(cleanupLog, [])
     }
 
     func testAtomicCopyRenamesItsTemporaryFileOverTheDestination() async throws {
@@ -722,7 +771,7 @@ final class SMBUploadTargetTests: SMBeeTestCase, SMBeeTestHelpers {
         let handle = try FileHandle(forReadingFrom: fileURL)
         defer { try? handle.close() }
         _ = try handle.readToEnd()
-        let file = try SMBLocalFileUpload(handle: handle, onProgress: nil)
+        let file = try SMBLocalFileUpload(of: fileURL, handle: handle, onProgress: nil)
 
         try await withUploadTarget(
             on: makeSession(transport),

@@ -117,6 +117,17 @@ class SMBCLIScriptedTransferTestCase: SMBeeTestCase, SMBeeTestHelpers {
         try await command(options)
         XCTAssertEqual(made.value, 1, "the command connected through the scripted transport once")
     }
+
+    func withNoConnection(_ body: () async throws -> Void) async throws {
+        let made = LockedCounter()
+        SMBTransportTestOverride.factory = {
+            made.increment()
+            return SMBValidateNegotiateScriptTransport(inbound: [])
+        }
+        defer { SMBTransportTestOverride.factory = nil }
+        try await body()
+        XCTAssertEqual(made.value, 0, "the local side is enough to decide")
+    }
 }
 
 /// Skips a test whose URL credential a password or an NT hash in the environment would replace.

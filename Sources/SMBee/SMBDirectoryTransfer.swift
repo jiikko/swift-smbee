@@ -127,6 +127,7 @@ struct SMBDirectoryTransfer {
 
     private func uploadDirectory(_ localDirectory: URL, to path: String, relativePath: String, depth: Int) async throws {
         try SMBPath.validateRecursionDepth(depth)
+        let children = try smbLocalDirectoryChildren(of: localDirectory)
         if !SMBPathSeparator.trimmingBoundarySeparators(path, kind: .smb).isEmpty {
             if !options.dryRun {
                 let created = try await createRemoteDirectory(at: path)
@@ -137,7 +138,7 @@ struct SMBDirectoryTransfer {
             }
             await report(.mkdir, path: path, relativePath: relativePath)
         }
-        for child in try smbLocalDirectoryChildren(of: localDirectory) {
+        for child in children {
             try Task.checkCancellation()
             let remoteChild = SMBPathSeparator.joiningSMBChild(child.name, to: path)
             let relativeChild = SMBPathSeparator.joiningSMBChild(child.name, to: relativePath)

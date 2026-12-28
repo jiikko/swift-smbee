@@ -203,7 +203,7 @@ package func smbLocalNameIsTaken(_ url: URL) -> Bool {
     (try? smbLinkStatus(url)) != nil
 }
 
-private func smbLinkStatus(_ url: URL) throws -> stat {
+func smbLinkStatus(_ url: URL) throws -> stat {
     try url.withUnsafeFileSystemRepresentation { path in
         var status = stat()
         guard let path, lstat(path, &status) == 0 else {

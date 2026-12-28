@@ -140,7 +140,7 @@ final class SMBCLISkipExistingTests: SMBCLIScriptedTransferTestCase {
         }
     }
 
-    func testPutReportsAMistakenDestinationOrSourceAndOtherFailures() async throws {
+    func testPutReportsAMistakenDestinationAndOtherFailures() async throws {
         try requireURLCredential()
         let local = try makeLocalDirectory()
         defer { try? FileManager.default.removeItem(at: local) }
@@ -158,26 +158,6 @@ final class SMBCLISkipExistingTests: SMBCLIScriptedTransferTestCase {
             XCTFail("access denied was read as a skip")
         } catch SMBError.accessDenied {
             // expected
-        }
-        try await withNoConnection {
-            do {
-                try await Put.parse([local.path + "/missing", "\(self.share)/a.txt", "--skip-existing"]).run()
-                XCTFail("a missing source was hidden by the skip")
-            } catch {
-                XCTAssertEqual((error as NSError).domain, NSCocoaErrorDomain, "\(error)")
-            }
-        }
-        let link = local.appendingPathComponent("link")
-        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "nowhere")
-        for source in [local, link] {
-            try await withNoConnection {
-                do {
-                    try await Put.parse([source.path, "\(self.share)/a.txt", "--skip-existing"]).run()
-                    XCTFail("\(source.path) was read as a file to upload")
-                } catch {
-                    XCTAssertTrue(error is ValidationError || error is CocoaError, "\(error)")
-                }
-            }
         }
         XCTAssertEqual(output.events, [])
     }
@@ -392,17 +372,6 @@ final class SMBCLISkipExistingTests: SMBCLIScriptedTransferTestCase {
         try await command()
         XCTAssertEqual(factory.makeCount, scripts.count, message)
         return transports
-    }
-
-    private func withNoConnection(_ body: () async throws -> Void) async throws {
-        let made = LockedCounter()
-        SMBTransportTestOverride.factory = {
-            made.increment()
-            return SMBValidateNegotiateScriptTransport(inbound: [])
-        }
-        defer { SMBTransportTestOverride.factory = nil }
-        try await body()
-        XCTAssertEqual(made.value, 0, "the local name is enough to decide")
     }
 
     private func jsonObject(_ output: CapturedCommandOutput) throws -> [String: Any] {

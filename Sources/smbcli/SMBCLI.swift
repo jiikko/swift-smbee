@@ -1403,6 +1403,8 @@ struct Put: AsyncParsableCommand {
             return
         }
         let localFile = URL(fileURLWithPath: source)
+        // A skip ends, and --create-dirs makes the parents, before the upload opens the file.
+        try requireLocalSourceFile(localFile)
         let progressWriter = progress ? TransferProgressWriter(output: singleFileOutput) : nil
         defer { progressWriter?.finish() }
         let onProgress: (@Sendable (SMBTransferProgress) -> Void)?
@@ -1413,8 +1415,6 @@ struct Put: AsyncParsableCommand {
         }
         // A resume continues the existing file, as with --recursive (issue 225).
         let skipsExisting = skipExisting && !resume
-        // A skip never reaches the upload's own open, and would hide a mistyped source.
-        if skipsExisting { try requireLocalSourceFile(localFile) }
         let uploaded = try await transport.withOperationDeadline {
             if skipsExisting, try await remoteFileIsTaken(endpoint: endpoint, credential: credential, timeout: transport.duration) {
                 return false
@@ -1806,15 +1806,17 @@ func requireRemoteFile(endpoint: SMBURLParser.ReadURL, credential: SMBCredential
     guard !existing.isDirectory else { throw SMBError.fileIsADirectory(status: 0xC000_00BA, operation: "CREATE") }
 }
 
-/// The checks of a source that a `put --skip-existing` which skips never opens.
+/// Checks the source of a `put` without `--recursive` before anything is asked of the server.
 func requireLocalSourceFile(_ file: URL) throws {
     var isDirectory: ObjCBool = false
-    guard FileManager.default.fileExists(atPath: file.path, isDirectory: &isDirectory) else {
-        throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: file.path])
+    if FileManager.default.fileExists(atPath: file.path, isDirectory: &isDirectory), isDirectory.boolValue {
+        // `put -r` refuses a symbolic link.
+        let isLink = try file.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true
+        throw ValidationError(isLink
+            ? "\(file.path) is a symbolic link to a directory. Use --recursive with the directory itself to upload it"
+            : "\(file.path) is a directory. Use --recursive to upload it")
     }
-    guard !isDirectory.boolValue else {
-        throw ValidationError("\(file.path) is a directory. Use --recursive to upload it")
-    }
+    try smbRequireUploadableFile(file)
 }
 
 /// A single-file `get` / `put` / `cp` that kept an existing destination (`--skip-existing`): the line `-r` prints for a skipped

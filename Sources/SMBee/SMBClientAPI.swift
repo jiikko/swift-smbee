@@ -1,7 +1,8 @@
 import Foundation
 
 /// When the destination already exists, download and upload write over it unless `overwrite: false` is passed, while copy
-/// and rename fail unless asked to replace it: see ``SMBee`` ("Existing destinations").
+/// and rename fail unless asked to replace it: see ``SMBee`` ("Existing destinations"), and its "Sources of an upload" for
+/// what an upload can send.
 public enum SMBClient {
     private static let dfsReferralCache = SMBDfsReferralCache()
 

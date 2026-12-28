@@ -259,6 +259,7 @@ struct MPut: AsyncParsableCommand {
                 )
                 continue
             }
+            try await withBatchFileContext(path: remotePath) { try smbRequireUploadableFile(file.url) }
             try await parents.makeParents(of: remotePath)
             let progressWriter = progress ? TransferProgressWriter() : nil
             defer { progressWriter?.finish() }

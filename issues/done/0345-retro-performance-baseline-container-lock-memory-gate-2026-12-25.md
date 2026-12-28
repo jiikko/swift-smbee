@@ -2,7 +2,7 @@
 
 起票日: 2026-12-25
 
-対象: [0343](done/0343-ci-performance-can-compare-with-an-old-commit.md)・[0344](done/0344-test-parallel-e2e-runs-remove-each-others-container.md)・[0331](done/0331-ci-peak-memory-gate-reads-the-maximum-of-swift-test.md)。
+対象: [0343](0343-ci-performance-can-compare-with-an-old-commit.md)・[0344](0344-test-parallel-e2e-runs-remove-each-others-container.md)・[0331](0331-ci-peak-memory-gate-reads-the-maximum-of-swift-test.md)。
 
 ## 提案があるもの
 
@@ -41,9 +41,30 @@ P1 は、上の hook に heredoc の本文を外させる提案だった。1053 
 
 ## 残課題
 
-- [ ] 1 を checklist に足すか (ユーザーの判断)
+- [x] 1 を checklist に足すか (ユーザーの判断)。2026-12-28 にユーザーが残課題を片付けるよう指示し、dotfiles の checklist `adversarial-review-own-safeguards.md` の 1.5 に足した。
+      手順を書く人にも checklist が届くよう、同じ名前の rule の発動点に「人が手で確かめる手順」を足した
 - [x] 2 を rule に足すか (ユーザーの判断)。2026-12-25 にユーザーが許可し、dotfiles の `avoid-wall-clock-assertions.md` に足した
       (commit「条件の待ちを足すとき、待つ前の値にも上限を置く」。実例は同じ名前の rationale)
-- [ ] 3 を checklist に足すか (ユーザーの判断)
-- [ ] `docs/agent-performance-verification.md` で一覧から相手を読む手順を、`bin/ci/performance-reference-commit` を手で回す形に替える。過去の run の番号などを渡しても、相手の commit を出す (run 571 で確かめた)。
-      消した run や終わらない run が残るときだけは、一覧を読む。`issues/` の外を変えると CI が全部回るので、次にコードを変える push で一緒に行う
+- [x] 3 を checklist に足すか (ユーザーの判断)。同じ指示で、dotfiles の checklist `mutation-verify-new-tests.md` の「検査を 1 つ足したら」の項に足した
+- [x] `docs/agent-performance-verification.md` で一覧から相手を読む手順を、`bin/ci/performance-reference-commit` を手で回す形に替えた (2026-12-28)。
+      消した run や終わらない run が残るときに一覧を読む分岐は、残さなかった。道具で決められなければ、差を読まず、相手を確かめられていないと伝える。理由は下の節
+
+## 残課題を片付けたときの確認 (2026-12-28)
+
+手順のコマンドを過去の run で回した。
+
+| run | 出た相手 | 確かめ方 |
+|---|---|---|
+| 574 | `ee9b6926` (573) | 先に答えを決めておいた |
+| 578 | `840d4cf9` (576。取り消された 577 を飛ばす) | 先に答えを決めておいた。job の log の相手とも同じ |
+| 564・525・548 | 564 は 563 の `6479565a`、525 と 548 は当時の log の相手 | 反証の中で確かめた |
+| attempt を 2 と偽った 574・無い run の ID | rc=1 で止まる | |
+
+本物の古い一覧と、本当に warning が出た run では確かめていない。
+
+opus のサブエージェント 1 体に反証させた。指摘は 10 件 (P2 3・P3 7) で、9 件を反映し、1 件は直さなかった。
+
+- 一覧を目で読む分岐は、2 通りに壊れた。一覧が古いだけのときも「同じ run が理由に出る」ので、その run を除いて誤った相手を選ぶ。欠けた run が 2 本以上だと、理由には 1 本しか出ないので手順が終わらない。
+  場合分けを足さず、分岐ごとやめた。この分岐に入る run は今のところ無い (一覧は 1〜578 が全部揃っている)
+- 直さなかった 1 件: 前の run を後から再実行して結果が変わると、道具は当時の相手ではなく今の結果で答える。前の手順でも同じで、0343 が受け入れた残りに入っている。
+  再実行された run は 578 本のうち 3 本

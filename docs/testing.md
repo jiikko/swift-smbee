@@ -63,6 +63,9 @@ test transport は同時 receive 数、full-send gate、close 後の receive 解
 credit regression は READ を同時に発行して1 credit の grant だけで後続 request が1 credit charge / 64 KiB
 payload に縮んで送信されることを wire bytes で確認する。送信後 cancel の tombstone が 80 件同時に残っても
 接続が続き、最終応答の来ない tombstone は 1 件でも期限で session を閉じることを確認する。
+先頭の読み取り（`readPrefix`・`withPrefixReadStream`）は、CLOSE の応答を待たずに戻る。戻った後に、送られた frame や要求を数えるテストは、
+先に `waitForBackgroundClosesForTesting()` を待つ。待たないと、CLOSE が出る前に数えることがある。1 つの frame に CREATE と READ が入るので、
+台本どおりに答えるサーバを書くときは、frame を `SMBTestWire.uncompounded` で要求に分ける（issue 067）。
 
 ## Tier 2: E2E（コンテナ上の SMB サーバ）— 本 repo のテスト範囲の主役
 

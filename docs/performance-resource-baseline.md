@@ -522,3 +522,27 @@ RTT 20 ms の 64 MiB read は、1 往復 1 本の上限（約 50 MiB/s）を超�
 
 1 件あたり CREATE・READ・CLOSE の 3 往復（QUERY_INFO は 0。署名の profile の command の数）で、所要は「追加 RTT × 3 + 定数」に沿う。
 
+## 2026-12-28: 先頭の読み取りを 1 往復にした後（issue 067）
+
+`Network performance study` run 52311069939（後 = commit 253132d0、前 = `baseline_ref=8c10bc09`。`experiment=fix-ab`、`workload=small-read`、`rtt_levels=0,5,20`、
+60 件 × 64 KiB、20 invocations × 3 samples、warm-up 1）。同じ runner で前と後を交互に測った。値は 1 件あたりの wall の median（ms。括弧は MAD）。
+差は組ごとの比の幾何平均、p は符号を入れ替える検定を 12 個の比較でまとめて Holm で補正した値（計算は `bin/ci/compare-resource-performance` の関数）。
+足した RTT の実測は、5 ms で 4.99〜5.37 ms、20 ms で 20.03〜20.46 ms。
+
+| 読み方 | 設定 | 追加 RTT | 前 | 後 | 差（95% CI） | p |
+|---|---|---|---|---|---|---|
+| `readPrefix` | smb311-signing-required | 0 ms | 0.93（0.002） | 0.49（0.006） | −47.3%（−47.7〜−46.9） | 2.3e-05 |
+| `readPrefix` | smb311-signing-required | 5 ms | 15.96（0.010） | 5.47（0.004） | −65.7%（−65.7〜−65.7） | 2.3e-05 |
+| `readPrefix` | smb311-signing-required | 20 ms | 61.05（0.016） | 20.50（0.005） | −66.4%（−66.4〜−66.4） | 2.3e-05 |
+| `readPrefix` | smb302-encrypted-required | 0 ms | 2.71（0.145） | 1.48（0.060） | −45.8%（−46.5〜−45.1） | 2.3e-05 |
+| `readPrefix` | smb302-encrypted-required | 5 ms | 18.05（0.242） | 6.40（0.089） | −64.5%（−64.6〜−64.4） | 2.3e-05 |
+| `readPrefix` | smb302-encrypted-required | 20 ms | 63.35（0.215） | 21.54（0.115） | −66.0%（−66.1〜−65.9） | 2.3e-05 |
+| `read(path:range:)` | smb311-signing-required | 0 ms | 0.92（0.003） | 0.91（0.003） | −0.25%（−0.62〜+0.13） | 0.87 |
+| `read(path:range:)` | smb311-signing-required | 5 ms | 15.95（0.009） | 15.94（0.003） | −0.01%（−0.06〜+0.03） | 1 |
+| `read(path:range:)` | smb311-signing-required | 20 ms | 61.03（0.018） | 61.03（0.017） | −0.02%（−0.03〜+0.00） | 0.095 |
+| `read(path:range:)` | smb302-encrypted-required | 0 ms | 2.66（0.129） | 2.65（0.111） | +0.22%（−0.91〜+1.29） | 1 |
+| `read(path:range:)` | smb302-encrypted-required | 5 ms | 18.09（0.281） | 17.98（0.208） | −0.19%（−0.36〜−0.02） | 0.21 |
+| `read(path:range:)` | smb302-encrypted-required | 20 ms | 63.50（0.148） | 63.37（0.155） | −0.02%（−0.14〜+0.10） | 1 |
+
+`readPrefix` の 1 件の所要は「追加 RTT × 3 + 定数」から「追加 RTT + 定数」になった（定数は署名で 0.9〜1.1 → 0.5 ms、暗号化で 2.7〜3.4 → 1.4〜1.5 ms）。送信は 60 件で 180 回から 120 回になった
+（最後の CLOSE を測る区間の外で送る回は 119）。`read(path:range:)` は変えていない。前と後のどちらかに偏る測り方になっていないかを見る対照として、同時に測った。読んだ内容は 1,440 sample の全部で一致した。

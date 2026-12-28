@@ -57,6 +57,7 @@ obaket `issues/462-perf-video-range-window-prefetch.md`（C の consumer 側前�
 | | | 8 | 0.29 s | 0.13 s |
 
 1 件あたりのフレームは 3 から 2 になった (要求の数は CREATE・READ・CLOSE の 3 のまま)。
+CI の runner・release build で、前と後を交互に 20 組測っても同じ向きだった (1 件ずつ読んで、足した往復が 5 ms・20 ms なら −64.5〜−66.4%、0 ms なら −45.8〜−47.3%。下の「進捗」)。
 
 ### B の対象にしなかったもの
 
@@ -407,4 +408,24 @@ C / D は B より優先度が下がる。C は full fetch 経路の pipeline �
   - 実装をわざと壊す確認: 43 通りの壊し方の全部で、狙ったテストが落ちた。うち 3 通りは狙いを直して当て直した
     (2 通りは狙ったものとは別のテストが落ち、1 通りは絞り込んだ 1 本では落ちず、`SMBCompoundedReadTests` の全部を回すと落ちた)。
     レビューの指摘を直した後の実装にも 18 通りを当て、全部で狙ったテストが落ちた (うち 1 通りは、当てて見つからなかったのでテストを足した)
-  - [ ] CI (Test / E2E / Performance) と、`Network performance study` での前後の比較
+  - CI の `Network performance study` で前後を比べた ([run 52311069939](https://github.com/jiikko/swift-smbee/actions/runs/52311069939)、`experiment=fix-ab`、前 = `8c10bc09`・後 = `253132d0`、release build、
+    同じ runner で交互に 20 組 × 3 sample、60 件 × 64 KiB を 1 件ずつ)。`readPrefix` の 1 件あたりの所要の中央値:
+
+    | 設定 | 足した往復 | 前 | 後 | 差 (95% CI) | 60 件の所要 |
+    |---|---|---:|---:|---|---|
+    | smb311-signing-required | 0 ms | 0.93 ms | 0.49 ms | −47.3% (−47.7〜−46.9) | 0.06 → 0.03 s |
+    | smb311-signing-required | 5 ms | 15.96 ms | 5.47 ms | −65.7% (−65.7〜−65.7) | 0.96 → 0.33 s |
+    | smb311-signing-required | 20 ms | 61.05 ms | 20.50 ms | −66.4% (−66.4〜−66.4) | 3.66 → 1.23 s |
+    | smb302-encrypted-required | 0 ms | 2.71 ms | 1.48 ms | −45.8% (−46.5〜−45.1) | 0.16 → 0.09 s |
+    | smb302-encrypted-required | 5 ms | 18.05 ms | 6.40 ms | −64.5% (−64.6〜−64.4) | 1.08 → 0.38 s |
+    | smb302-encrypted-required | 20 ms | 63.35 ms | 21.54 ms | −66.0% (−66.1〜−65.9) | 3.80 → 1.29 s |
+
+    差は組ごとの比の幾何平均で、6 つとも Holm で補正した p は 2.3e-05。変えていない `read(path:range:)` も対照として同時に測り、差は −0.25〜+0.22% だった (p は 0.095〜1)。内容は 1,440 sample の全部で一致した。
+    表の全部と条件は `docs/performance-resource-baseline.md` の「先頭の読み取りを 1 往復にした後」に書いた
+  - CI の Performance ([run 52311048328](https://github.com/jiikko/swift-smbee/actions/runs/52311048328)、前の master `60339231` と同じ runner で 20 組): 大きいファイルの read は +0.31% (95% CI −0.53〜+1.67%)、
+    write は −0.11% (−0.95〜+0.88%)、CPU 時間 4 つの Holm で補正した p は 0.35〜1.0。6 つとも、測るコードが同じ run でも出た差の幅に入る。gate は通った
+  - CI の E2E ([run 52311048382](https://github.com/jiikko/swift-smbee/actions/runs/52311048382)) は 14 job の全部が成功した
+  - CI の Test ([run 52311048366](https://github.com/jiikko/swift-smbee/actions/runs/52311048366)) は job「E2E launcher scripts」が落ちた。必須のテストの一覧 (`test/e2e/required-tests/supplemental.txt`) に 1 本足したのに、
+    起動スクリプトの自己テストが持つ「通った」の見本は 1 本分のままだった。見本を一覧から組み立てる形に直した (commit「test(e2e): 起動スクリプトの自己テストを、必須のテストの一覧が増えても落ちない形にする」)。
+    unit は Linux と macOS の job で通った。`macos-tsan` と `macos-15` は runner が付かずに取り消された
+  - [ ] 直した後の push の CI

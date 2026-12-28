@@ -29,7 +29,8 @@ obaket `issues/462-perf-video-range-window-prefetch.md`（C の consumer 側前�
 
 - 64 KiB を超える長さでは、CREATE と READ を別々に送る。CLOSE を待たない分だけ 1 往復減る
 - `read(path:range:)`・`withReadStream(path:range:)` は変えていない (3 往復のまま)
-- サーバが 2 つを 1 つのフレームで受け取らなければ、その接続では以後別々に送る (warning `compounded_read_refused`)
+- サーバが 2 つを 1 つのフレームで受け取らなければ、その接続では以後別々に送る (warning `compounded_read_refused`)。
+  待つことになった CREATE を Windows が断った場合 (STATUS_INTERNAL_ERROR) は、そのファイルだけを別々に送り直す
 - 呼び出しが戻った後も、約 1 往復のあいだ、サーバの上ではファイルが開いている。同じ session が次に送る要求は CLOSE より後に出る。
   別の接続がその間にファイルを消すと、CLOSE が届くまで一覧に残る。`close()` は CLOSE の応答を待つ
 - 送る形と応答の扱いは `docs/smb-protocol.md`、session の中の扱いは `docs/architecture.md`、利用側から見た変更は `docs/api-stability.md` に書いた
@@ -100,13 +101,30 @@ obaket `issues/462-perf-video-range-window-prefetch.md`（C の consumer 側前�
   - P2-2・P2-3: 取り消しは両方の要求に届ける。取り消した後に session が終わっても `CancellationError` を返す
   - P2-4・P2-5・P2-6: 今の受付を通す。SessionId・TreeId は本物の値を入れる。END_OF_FILE は空の読みとして扱う
   - P2-10・P2-11: 狭めた範囲をここに書く。[121](pending/121-refactor-smbsession-state-collaborators.md) に関わる所はそちらに書く
-  - P3: STATUS_CANCELLED の写し方、断られたとみなす status を 3 つに限ること、空の READ で `onChunk` を呼ばないこと、テスト、[0342](pending/0342-perf-first-read-waits-behind-a-large-write.md) への追記、Apple の根拠の範囲
+  - P3: STATUS_CANCELLED の写し方、断られたとみなす status を 3 つに限ること (実装のレビューの P3-9 で 2 つに減らした)、空の READ で `onChunk` を呼ばないこと、テスト、[0342](pending/0342-perf-first-read-waits-behind-a-large-write.md) への追記、Apple の根拠の範囲
 - 当たらなくなった: P2-7・P2-8 (CLOSE を同じフレームに入れない・待たない)、P2-9 (2 つの応答は 65,768 byte で、64 KiB を受けるサーバの上限 65,792 byte に収まる)、P3 の「条件の文」、P3 の Windows (注 266 は最後の要求に当たらない)
 - 却下した: P1-1 の、session が終わる相手への逃げ道 (断られた印を次の接続へ引き継ぐ・使わない指定を `connect` に足す)。CREATE にだけ答えて READ に答えないサーバでは、60 秒の期限で session が終わる。
   Finder・Explorer・Linux の cifs も、関連する要求を 1 つのフレームで送るので、そういうサーバはそれらの client とも動かないはずだとみなした (実在は確かめていない)。指定は、報告が来てから足しても互換を壊さない。
   それまでは `read(path:range:)` で避けられる。再提起するなら、そう振る舞うサーバの名前か通信の記録を添える
 - 受け入れた: P3 の「使われない場面」(暗号化する接続で MaxReadSize が 65,536 のサーバでは 1 回の上限が 65,484 byte になり、64 KiB の指定は別々に送る)、P3 の credit (credit の上乗せを頼むのは先頭の要求だけ)
 - 未確認の疑い 2 件: 同じフレームの CLOSE が失敗を返す話は、CLOSE を入れないので当たらなくなった。lint の規則 (`no_unscoped_smb_create`) から外れる話は、規則に `openReadingStart` を足した
+
+### 実装の反証レビュー (2026-12-28、opus の read-only サブエージェント 1 体、コードと仕様書の読解だけ)
+
+P1 0 件・P2 1 件・P3 9 件。呼び出し元が 2 回起きる・起きない・credit の数が合わない、のどれかになる順番は見つからなかった
+(片方だけの時間切れ・送信の失敗・session の終わり・応答の順・`close()`・取り消した後の handle を当てた)。
+
+- 直した
+  - P2-1: 同じフレームの READ の応答に署名・暗号化を求める条件を外しても、落ちるテストが無かった。テストを 2 本足した
+  - P3-1: READ が失敗しただけで、単独の READ の結果を見ずに「断られた」と決めていた。単独では成功したときだけにした
+  - P3-2: 同時に始めた読みの結果が割れると、「断られた」が「使える」に戻った。最初に分かった結果を動かさないようにした
+  - P3-9: STATUS_INTERNAL_ERROR は、CREATE が待つことになったときの Windows の応答 (注 266) で、サーバがこの送り方を断った印ではない。1 度成功した接続では、開けるはずのファイルが失敗のまま返っていた。
+    どの接続でも、そのファイルだけを単独で開き直すようにした (Windows では確かめていない)
+  - P3-8 の 2 件: 応答の AsyncId の検査と、操作の期限を READ に写す所を外しても、落ちるテストが無かった。テストを足した
+  - P3-3・P3-4・P3-6・P3-7: `requestTimeout` の数え方・取り消した呼び出しの CLOSE の順番・答えの来ない CLOSE・取り消したときにすぐ戻る条件の説明が、実際の動きと違っていた。文書とコメントを直した
+  - P3-5: 「取り消した要求は credit を 1 つずつ持つ」は誤り ([0353](0353-bug-many-operations-at-once-close-a-healthy-connection.md) の表とコードのコメント)。直した
+- 直さなかった: P3-8 のもう 1 件 (READ の記録から tree の印を外しても、落ちるテストが無い)。この印を読むのは、`withTree` で開いた tree を切る後始末 (`prepareTreeCleanupIntent`) だけで、
+  先頭の読み取りは session の主の tree でしか使えない。`withTree` の中でも使えるようにするときは、この印のテストを足す (コードの `SMBWireRequest.commit(with:messageId:)` にも書いた)
 
 ### 確かめていないこと
 
@@ -368,9 +386,12 @@ C / D は B より優先度が下がる。C は full fetch 経路の pipeline �
     → 2026-12-28: B を選んだ (ユーザーの依頼「これをやって」)。画像の先頭の読み取りは既に 4 並列という記録で、同時に出す形は B と重ねて使える
 - 2026-12-28: B を実装し、D は実装しないと決めた (冒頭の節)
   - 準備 (commit「refactor: SMB2 header の offset と MessageId の書き込みを、SMB2Header にまとめる」)、上限の数え方の修正 ([0353](0353-bug-many-operations-at-once-close-a-healthy-connection.md))、B の本体の順に入れた
-  - テスト: unit は `SMBCompoundedReadTests` (27 本) と codec・検証・台本の部品。実サーバは `SMBOperationalCoverageE2ETests` の 3 本で、1 件が 2 フレームで済むことはどの設定でも、
+  - テスト: unit は `SMBCompoundedReadTests` (32 本) と codec・検証・台本の部品。実サーバは `SMBOperationalCoverageE2ETests` の 3 本で、1 件が 2 フレームで済むことはどの設定でも、
     handle が残らないこととロックされた範囲の失敗は署名と暗号化の設定で見る。Samba は READ を別の thread で読むと 2 つのフレームで答えるので、`smb311-cmac-signing` と `smb311-ccm-encrypted` では
     同期に読ませ (`aio read size = 0`)、1 つのフレームで届く応答も通す。手元では `test/e2e/smb/` の 13 の設定の全部と、Samba 4.15.13・4.17.12・4.19.5・4.22.11 で通した
-  - 実装をわざと壊す確認: 42 通りの壊し方の全部で、狙ったテストが落ちた。うち 3 通りは狙いを直して当て直した
-    (2 通りは狙ったものとは別のテストが落ち、1 通りは絞り込んだ 1 本では落ちず、`SMBCompoundedReadTests` の全部を回すと落ちた)
+  - macOS の暗号の経路: `smbcli` は先頭の読み取りを使わないので、手元の確認プログラムを macOS で動かし、container の Samba (署名 2 種類・暗号化 3 種類の設定) から読んだ。
+    大きさと長さの 56 通りと、同時の 200 件の内容が全部一致し、warning は 0 件。64 KiB 以下の 241 件のうち 183 件が 1 つのフレームで出て、58 件は同時に並べたときに credit が足りず、別々に出た (通信のログで数えた)
+  - 実装をわざと壊す確認: 43 通りの壊し方の全部で、狙ったテストが落ちた。うち 3 通りは狙いを直して当て直した
+    (2 通りは狙ったものとは別のテストが落ち、1 通りは絞り込んだ 1 本では落ちず、`SMBCompoundedReadTests` の全部を回すと落ちた)。
+    レビューの指摘を直した後の実装にも 15 通りを当て、全部で狙ったテストが落ちた
   - [ ] CI (Test / E2E / Performance) と、`Network performance study` での前後の比較

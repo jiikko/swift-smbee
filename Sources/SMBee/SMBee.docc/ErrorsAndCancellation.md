@@ -202,9 +202,10 @@ SMBee does the same without the warning. The warning comes once per session, als
 for every file. A full disk or quota, a lost session or a lost share is not retried: the copy throws it.
 
 A prefix read (``SMBClientSession/readPrefix(path:maxLength:)``, ``SMBClientSession/withPrefixReadStream(path:maxLength:onChunk:)``)
-reports `compounded_read_refused` when the server fails the CREATE and the READ that came in one message, and takes them one after the
-other. The read returns its result all the same. The warning comes once per session, which sends the two separately from then on: each
-prefix read takes one more round trip.
+reports `compounded_read_refused` when the server answers `STATUS_INVALID_PARAMETER` or `STATUS_NOT_SUPPORTED` to the CREATE or the READ
+that came in one frame, and then takes the same request by itself. The read returns its result all the same. The warning comes once per
+session, which sends the two separately from then on: each prefix read takes one more round trip. A session on which one prefix read has
+gone through in one frame reports nothing and goes on sending the two together.
 
 A listing reports `entry_name_undecodable` when the server returns names that cannot be decoded as UTF-16: an unpaired
 surrogate (NTFS allows them) or an odd length. Such a name has no `String` that round-trips (an unpaired surrogate would

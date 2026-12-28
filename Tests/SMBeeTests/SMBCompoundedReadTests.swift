@@ -6,6 +6,7 @@ final class SMBCompoundedReadTests: SMBeeTestCase, SMBeeTestHelpers {
     private let fileId = SMBTestWire.hexBytes("00112233445566778899aabbccddeeff")
     private let treeId: UInt32 = 0x3344
     private let sessionId: UInt64 = 0x1122_3344_5566_7788
+    private let encryptionKey = [UInt8](repeating: 0x6D, count: 16)
     private let hello = Array("hello".utf8)
 
     private static let openAndRead = [SMB2Commands.create, SMB2Commands.read]
@@ -56,30 +57,20 @@ final class SMBCompoundedReadTests: SMBeeTestCase, SMBeeTestHelpers {
 
     func testOneTransformCarriesBothRequestsOfAnEncryptedSession() async throws {
         for algorithm in [SMBSessionEncryptionAlgorithm.aes128CCM, .aes128GCM] {
-            let key = [UInt8](repeating: 0x6D, count: 16)
             let transport = ControlledReceiveTransport()
-            let session = SMBSession(host: "server", port: 445, credential: .anonymous, transport: transport, initialCredits: 8)
-            await session.installEncryptionStateForTesting(encryptionKey: key, decryptionKey: key, sessionId: sessionId, algorithm: algorithm)
-            let client = SMBClientSession(session: session, treeId: treeId)
+            let (session, client) = await makeEncryptedClient(on: transport, algorithm: algorithm)
 
             let read = Task { try await client.readPrefix(path: "head.bin", maxLength: 16) }
             try await waitForOutboundFrameCount(1, transport: transport)
             let frame = try unframed(transport.outbound)[0]
-            let requests = try SMBTestWire.uncompounded(try openTestTransform(frame, key: key, algorithm: algorithm)).map(SMB2Header.decode)
+            let requests = try SMBTestWire.uncompounded(try openTestTransform(frame, key: encryptionKey, algorithm: algorithm))
+                .map(SMB2Header.decode)
             XCTAssertEqual(requests.map(\.command), Self.openAndRead)
             XCTAssertEqual(requests.map(\.messageId), [0, 1])
             XCTAssertEqual(requests.map { $0.flags & SMB2Flags.signed }, [0, 0])
 
-            let responses = SMBTestWire.compounded([
-                try makeSMB2CreateResponse(fileId: fileId, messageId: 0, treeId: treeId, sessionId: sessionId, size: 5),
-                try smb2ReadResponse(hello, messageId: 1, treeId: treeId, sessionId: sessionId)
-            ])
-            transport.enqueueInbound(try framed([
-                try sealTestTransform(
-                    responses, key: key, algorithm: algorithm,
-                    nonce: [UInt8](repeating: 0x41, count: algorithm.mode == .ccm ? 11 : 12), sessionId: sessionId
-                )
-            ]))
+            let responses = SMBTestWire.compounded([try createResponse(sessionId: sessionId), try readResponse(hello, sessionId: sessionId)])
+            transport.enqueueInbound(try framed([try sealed(responses, algorithm: algorithm)]))
             let data = try await awaitWithTimeout("encrypted prefix read") { try await read.value }
             XCTAssertEqual(data, hello)
             await session.closeTransportAndWait(cause: "encrypted_compounded_read_test_complete")
@@ -240,24 +231,77 @@ final class SMBCompoundedReadTests: SMBeeTestCase, SMBeeTestHelpers {
         await wire.session.closeTransportAndWait(cause: "asynchronous_compounded_read_test_complete")
     }
 
-    func testAnAsynchronousAnswerThatDoesNotMatchTheInterimResponseIsRefused() async throws {
-        let wire = await makeExchange()
-        let task = Task { [client = wire.client] in try await client.readPrefix(path: "head.bin", maxLength: 16) }
-        try await waitForOutboundFrameCount(1, transport: wire.transport)
+    func testAnAsynchronousAnswerThatNoInterimResponseAnnouncedIsRefused() async throws {
+        let (create, read) = (try createResponse(), try readResponse(hello))
+        let interim = try smb2AsyncPendingResponse(command: SMB2Commands.read, messageId: 1, asyncId: 8)
+        for (frames, mismatch) in [
+            ([[create], [interim], [try asynchronous(read, asyncId: 9)]], "9/8"),
+            ([[try asynchronous(create, asyncId: 7), try asynchronous(read, asyncId: 8)]], "7/no interim")
+        ] {
+            let wire = await makeExchange()
+            let task = Task { [client = wire.client] in try await client.readPrefix(path: "head.bin", maxLength: 16) }
+            try await waitForOutboundFrameCount(1, transport: wire.transport)
 
-        try answer(wire, [
-            [createResponse()],
-            [smb2AsyncPendingResponse(command: SMB2Commands.read, messageId: 1, asyncId: 8)],
-            [asynchronous(readResponse(hello), asyncId: 9)]
-        ])
+            try answer(wire, frames)
+
+            do {
+                _ = try await awaitWithTimeout("prefix read") { try await task.value }
+                XCTFail("no request has this AsyncId")
+            } catch SMBCodecError.invalidValue(let message) {
+                XCTAssertTrue(message.hasPrefix("SMB2 async final AsyncId mismatch \(mismatch)"), message)
+            }
+            await wire.session.closeTransportAndWait(cause: "mismatched_compounded_read_test_complete")
+        }
+    }
+
+    // MARK: The protection of the responses
+
+    func testAnAnswerToTheReadThatIsNotSignedIsRefused() async throws {
+        let (create, read) = (try createResponse(), try readResponse(hello))
+        func signed(_ response: [UInt8]) throws -> [UInt8] {
+            try signedTestPacket(response, algorithm: .aesCMAC, key: testSessionSigningKey, sender: .server)
+        }
+        let inOneFrame = try SMBTestWire.uncompounded(SMBTestWire.compounded([create, read]))
+        for frames in [[try signed(inOneFrame[0]) + inOneFrame[1]], [try signed(create), read]] {
+            let transport = ControlledReceiveTransport()
+            let session = SMBSession(
+                host: "server", port: 445, credential: .anonymous, transport: transport,
+                signingKey: testSessionSigningKey, initialCredits: 8
+            )
+            let client = SMBClientSession(session: session, treeId: treeId)
+            let task = Task { try await client.readPrefix(path: "head.bin", maxLength: 16) }
+            try await waitForOutboundFrameCount(1, transport: transport)
+
+            transport.enqueueInbound(try framed(frames))
+
+            do {
+                _ = try await awaitWithTimeout("prefix read") { try await task.value }
+                XCTFail("nothing says that the server sent this data")
+            } catch SMBCodecError.invalidValue(let message) {
+                XCTAssertTrue(message.hasPrefix("SMB response missing required signature MessageId 1"), message)
+            }
+            await session.closeTransportAndWait(cause: "unsigned_compounded_read_test_complete")
+        }
+    }
+
+    func testAnAnswerToTheReadThatIsNotEncryptedIsRefused() async throws {
+        let transport = ControlledReceiveTransport()
+        let (session, client) = await makeEncryptedClient(on: transport, algorithm: .aes128GCM)
+        let task = Task { try await client.readPrefix(path: "head.bin", maxLength: 16) }
+        try await waitForOutboundFrameCount(1, transport: transport)
+
+        transport.enqueueInbound(try framed([
+            try sealed(try createResponse(sessionId: sessionId), algorithm: .aes128GCM),
+            try readResponse(hello, sessionId: sessionId)
+        ]))
 
         do {
             _ = try await awaitWithTimeout("prefix read") { try await task.value }
-            XCTFail("the answer has the AsyncId of another request")
+            XCTFail("the data came in the clear")
         } catch SMBCodecError.invalidValue(let message) {
-            XCTAssertTrue(message.hasPrefix("SMB2 async final AsyncId mismatch 9/8"), message)
+            XCTAssertTrue(message.hasPrefix("plaintext SMB response to an encrypted request MessageId 1"), message)
         }
-        await wire.session.closeTransportAndWait(cause: "mismatched_compounded_read_test_complete")
+        await session.closeTransportAndWait(cause: "plaintext_compounded_read_test_complete")
     }
 
     // MARK: Failures of the file
@@ -339,7 +383,7 @@ final class SMBCompoundedReadTests: SMBeeTestCase, SMBeeTestHelpers {
     // MARK: Servers that do not take the frame
 
     func testAServerThatRefusesTheRelatedReadGetsItSeparatelyFromThenOn() async throws {
-        for status in [SMB2Status.invalidParameter, SMB2Status.notSupported, SMB2Status.internalError] {
+        for status in [SMB2Status.invalidParameter, SMB2Status.notSupported] {
             let warnings = WarningRecorder()
             let server = OneFileServer(content: hello) { $0.isRelated ? status : nil }
             let (session, client) = await makeClient(on: server, warnings: warnings)
@@ -359,7 +403,7 @@ final class SMBCompoundedReadTests: SMBeeTestCase, SMBeeTestHelpers {
     }
 
     func testAServerThatRefusesTheWholeFrameGetsTheTwoSeparatelyFromThenOn() async throws {
-        for status in [SMB2Status.invalidParameter, SMB2Status.notSupported, SMB2Status.internalError] {
+        for status in [SMB2Status.invalidParameter, SMB2Status.notSupported] {
             let warnings = WarningRecorder()
             let server = OneFileServer(content: hello) { $0.isRelated || $0.header.nextCommand != 0 ? status : nil }
             let (session, client) = await makeClient(on: server, warnings: warnings)
@@ -378,47 +422,44 @@ final class SMBCompoundedReadTests: SMBeeTestCase, SMBeeTestHelpers {
         }
     }
 
-    func testAFileWhoseCreateFailsByItselfAsWellIsNoReasonToSendTheTwoSeparately() async throws {
-        let warnings = WarningRecorder()
-        let server = OneFileServer(content: hello) { request in
-            request.name == "bad.bin" || request.isRelated ? SMB2Status.invalidParameter : nil
-        }
-        let (session, client) = await makeClient(on: server, warnings: warnings)
-
-        for _ in 0..<2 {
-            do {
-                _ = try await client.readPrefix(path: "bad.bin", maxLength: 16)
-                XCTFail("the server refuses this name")
-            } catch let error as SMBError {
-                XCTAssertEqual(error, SMBErrorMapper.map(status: SMB2Status.invalidParameter, operation: "CREATE"))
+    func testARequestThatFailsByItselfAsWellIsNoReasonToSendTheTwoSeparately() async throws {
+        for (command, name, once) in [
+            (SMB2Commands.create, "CREATE", [Self.openAndRead, Self.open]),
+            (SMB2Commands.read, "READ", [Self.openAndRead, Self.read, Self.close])
+        ] {
+            let warnings = WarningRecorder()
+            let server = OneFileServer(content: hello) { request in
+                request.command == command || request.isRelated ? SMB2Status.invalidParameter : nil
             }
-        }
+            let (session, client) = await makeClient(on: server, warnings: warnings)
 
-        await session.waitForBackgroundClosesForTesting()
-        XCTAssertEqual(try server.frames, [Self.openAndRead, Self.open, Self.openAndRead, Self.open])
-        XCTAssertEqual(warnings.warnings, [])
+            for _ in 0..<2 {
+                do {
+                    _ = try await client.readPrefix(path: "bad.bin", maxLength: 16)
+                    XCTFail("the server refuses the \(name)")
+                } catch let error as SMBError {
+                    XCTAssertEqual(error, SMBErrorMapper.map(status: SMB2Status.invalidParameter, operation: name))
+                }
+                await session.waitForBackgroundClosesForTesting()
+            }
+
+            XCTAssertEqual(try server.frames, once + once)
+            XCTAssertEqual(warnings.warnings, [])
+        }
     }
 
     func testAServerThatHasTakenTheFrameOnceIsNotTakenForOneThatRefusesIt() async throws {
         let warnings = WarningRecorder()
         let server = OneFileServer(content: hello) { request in
             switch request.name {
-            case "bad.bin": SMB2Status.invalidParameter
-            case "odd.bin" where request.isRelated: SMB2Status.invalidParameter
+            case "odd-create.bin" where request.isRelated || request.header.nextCommand != 0: SMB2Status.invalidParameter
+            case "odd-read.bin" where request.isRelated: SMB2Status.invalidParameter
             default: nil
             }
         }
         let (session, client) = await makeClient(on: server, warnings: warnings)
 
-        _ = try await client.readPrefix(path: "head.bin", maxLength: 16)
-        await session.waitForBackgroundClosesForTesting()
-        do {
-            _ = try await client.readPrefix(path: "bad.bin", maxLength: 16)
-            XCTFail("the server refuses this name")
-        } catch let error as SMBError {
-            XCTAssertEqual(error, SMBErrorMapper.map(status: SMB2Status.invalidParameter, operation: "CREATE"))
-        }
-        for path in ["odd.bin", "head.bin"] {
+        for path in ["head.bin", "odd-create.bin", "odd-read.bin", "head.bin"] {
             let data = try await client.readPrefix(path: path, maxLength: 16)
             XCTAssertEqual(data, hello)
             await session.waitForBackgroundClosesForTesting()
@@ -426,11 +467,70 @@ final class SMBCompoundedReadTests: SMBeeTestCase, SMBeeTestHelpers {
 
         XCTAssertEqual(try server.frames, [
             Self.openAndRead, Self.close,
-            Self.openAndRead,
+            Self.openAndRead, Self.open, Self.read, Self.close,
             Self.openAndRead, Self.read, Self.close,
             Self.openAndRead, Self.close
         ])
         XCTAssertEqual(warnings.warnings, [])
+    }
+
+    /// MS-SMB2 note <266>: Windows fails a request that has another one behind it and would have to wait (for anything but an oplock break)
+    /// with INTERNAL_ERROR.
+    func testAFileWhoseCreateHasToWaitIsOpenedByItselfAndTheNextOneIsNot() async throws {
+        let warnings = WarningRecorder()
+        let server = OneFileServer(content: hello) { request in
+            request.name == "held.bin" && (request.isRelated || request.header.nextCommand != 0) ? SMB2Status.internalError : nil
+        }
+        let (session, client) = await makeClient(on: server, warnings: warnings)
+
+        for path in ["held.bin", "head.bin", "held.bin"] {
+            let data = try await client.readPrefix(path: path, maxLength: 16)
+            XCTAssertEqual(data, hello)
+            await session.waitForBackgroundClosesForTesting()
+        }
+
+        let held = [Self.openAndRead, Self.open, Self.read, Self.close]
+        XCTAssertEqual(try server.frames, held + [Self.openAndRead, Self.close] + held)
+        XCTAssertEqual(warnings.warnings, [])
+    }
+
+    func testOfReadsAtTheSameTimeTheFirstOneToEndDecides() async throws {
+        for refusalComesFirst in [true, false] {
+            let wire = await makeExchange()
+            var reads: [Task<[UInt8], Error>] = []
+            for index in 0..<2 {
+                reads.append(Task { [client = wire.client] in try await client.readPrefix(path: "head.bin", maxLength: 16) })
+                try await waitForOutboundFrameCount(index + 1, transport: wire.transport)
+            }
+
+            for (index, isRefused) in [refusalComesFirst, !refusalComesFirst].enumerated() {
+                let messageId = UInt64(index * 2)
+                let sent = try unframed(wire.transport.outbound).count
+                try answer(wire, [[
+                    createResponse(messageId: messageId, fileId: [UInt8](repeating: UInt8(index), count: 16)),
+                    isRefused
+                        ? smb2StatusResponse(status: SMB2Status.invalidParameter, command: SMB2Commands.read, messageId: messageId + 1, treeId: treeId)
+                        : readResponse(hello, messageId: messageId + 1)
+                ]])
+                if isRefused {
+                    try await waitForOutboundFrameCount(sent + 1, transport: wire.transport)
+                    let read = try SMB2Header.decode(try XCTUnwrap(try unframed(wire.transport.outbound).last))
+                    XCTAssertEqual(read.command, SMB2Commands.read)
+                    try answer(wire, [[readResponse(hello, messageId: read.messageId)]])
+                }
+                let data = try await awaitWithTimeout("prefix read \(index)") { [read = reads[index]] in try await read.value }
+                XCTAssertEqual(data, hello)
+                try await waitForOutboundFrameCount(sent + (isRefused ? 2 : 1), transport: wire.transport)
+            }
+
+            let sent = try unframed(wire.transport.outbound).count
+            let next = Task { [client = wire.client] in try await client.readPrefix(path: "head.bin", maxLength: 16) }
+            try await waitForOutboundFrameCount(sent + 1, transport: wire.transport)
+            XCTAssertEqual(try commandsByFrame(wire.transport.outbound).last, refusalComesFirst ? Self.open : Self.openAndRead)
+            XCTAssertEqual(wire.warnings.warnings.map(\.reason), refusalComesFirst ? ["compounded_read_refused"] : [])
+            await wire.session.closeTransportAndWait(cause: "first_answer_decides_test_complete")
+            _ = await next.result
+        }
     }
 
     // MARK: Cancellation
@@ -533,6 +633,28 @@ final class SMBCompoundedReadTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(try commandsByFrame(wire.transport.outbound), [Self.openAndRead, Self.cancel, Self.cancel])
         XCTAssertEqual(wire.warnings.warnings.map(\.reason), ["cleanup_close_failed"])
         await wire.session.closeTransportAndWait(cause: "unreadable_late_handle_test_complete")
+    }
+
+    func testTheDeadlineOfTheOperationBoundsTheAnswersToBothRequests() async throws {
+        let clock = SMBActivationTestClock()
+        let wire = await makeExchange(clock: clock)
+        let deadline = clock.source.now().advanced(by: .seconds(3))
+        let task = Task { [client = wire.client] in
+            try await SMBOperationDeadline.$operationContext.withValue(SMBOperationContext(now: clock.source.now, deadline: deadline)) {
+                try await client.readPrefix(path: "head.bin", maxLength: 16)
+            }
+        }
+        try await waitForOutboundFrameCount(1, transport: wire.transport)
+
+        task.cancel()
+        try await assertCancelled(task)
+
+        try await waitForOutboundFrameCount(3, transport: wire.transport)
+        for messageId: UInt64 in [0, 1] {
+            let drainDeadline = await wire.session.wireDrainDeadlineForTesting(messageId: messageId)
+            XCTAssertEqual(drainDeadline, deadline, "MessageId \(messageId)")
+        }
+        await wire.session.closeTransportAndWait(cause: "operation_deadline_compounded_read_test_complete")
     }
 
     // MARK: The end of the session
@@ -702,18 +824,44 @@ final class SMBCompoundedReadTests: SMBeeTestCase, SMBeeTestHelpers {
         return (session, SMBClientSession(session: session, treeId: treeId))
     }
 
+    private func makeEncryptedClient(
+        on transport: SMBTransport,
+        algorithm: SMBSessionEncryptionAlgorithm
+    ) async -> (SMBSession, SMBClientSession) {
+        let session = SMBSession(host: "server", port: 445, credential: .anonymous, transport: transport, initialCredits: 8)
+        await session.installEncryptionStateForTesting(
+            encryptionKey: encryptionKey, decryptionKey: encryptionKey, sessionId: sessionId, algorithm: algorithm
+        )
+        return (session, SMBClientSession(session: session, treeId: treeId))
+    }
+
+    private func sealed(_ responses: [UInt8], algorithm: SMBSessionEncryptionAlgorithm) throws -> [UInt8] {
+        try sealTestTransform(
+            responses, key: encryptionKey, algorithm: algorithm,
+            nonce: [UInt8](repeating: 0x41, count: algorithm.mode == .ccm ? 11 : 12), sessionId: sessionId
+        )
+    }
+
     private func answer(_ wire: Exchange, _ frames: [[[UInt8]]]) throws {
         // The session would take an empty chunk for the end of the connection.
         guard !frames.isEmpty else { return }
         wire.transport.enqueueInbound(try framed(frames.map(SMBTestWire.compounded)))
     }
 
-    private func createResponse(credits: UInt16 = 1, sessionId: UInt64 = 0) throws -> [UInt8] {
-        try makeSMB2CreateResponse(fileId: fileId, messageId: 0, treeId: treeId, sessionId: sessionId, credits: credits, size: UInt64(hello.count))
+    private func createResponse(
+        messageId: UInt64 = 0,
+        fileId: [UInt8]? = nil,
+        credits: UInt16 = 1,
+        sessionId: UInt64 = 0
+    ) throws -> [UInt8] {
+        try makeSMB2CreateResponse(
+            fileId: fileId ?? self.fileId, messageId: messageId, treeId: treeId, sessionId: sessionId,
+            credits: credits, size: UInt64(hello.count)
+        )
     }
 
-    private func readResponse(_ data: [UInt8], credits: UInt16 = 1, sessionId: UInt64 = 0) throws -> [UInt8] {
-        try smb2ReadResponse(data, messageId: 1, treeId: treeId, credits: credits, sessionId: sessionId)
+    private func readResponse(_ data: [UInt8], messageId: UInt64 = 1, credits: UInt16 = 1, sessionId: UInt64 = 0) throws -> [UInt8] {
+        try smb2ReadResponse(data, messageId: messageId, treeId: treeId, credits: credits, sessionId: sessionId)
     }
 
     private func closeResponse(messageId: UInt64) throws -> [UInt8] {

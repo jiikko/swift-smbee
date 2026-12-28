@@ -146,7 +146,7 @@ final class SMBeeWireStressE2ETests: SMBeeTestCase, SMBeeTestHelpers {
             try smb2CreateResponse(fileId: [UInt8](repeating: 7, count: 16), messageId: 3, treeId: 0x3344),
             try smb2ReadResponse(Array("start".utf8), messageId: 4, treeId: 0x3344)
         ]))
-        let start = try await awaitWithTimeout("the CREATE and its READ are answered") { try await prefix.value.start }
+        let start = try await awaitWithTimeout("the CREATE and its READ are answered") { try await prefix.value.start?.get() }
 
         XCTAssertEqual(start?.data, Array("start".utf8))
         XCTAssertNotNil(capture.readTiming(from: prefixStart, to: capture.endIndex).timing, "a READ in the frame of its CREATE")

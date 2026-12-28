@@ -988,17 +988,17 @@ func withOpenedHandle<T>(
     }, body)
 }
 
-/// ``withOpenedHandle(on:treeId:request:closing:isolation:_:)`` for a file that `body` reads from the start. `body` also gets the first
-/// `length` bytes, if they came with the handle (`SMBSession.openReadingStart`), and does not wait for the CLOSE to be answered.
+/// ``withOpenedHandle(on:treeId:request:closing:isolation:_:)`` for a file that `body` reads from the start. `body` also gets the result of
+/// the first READ, if that has been sent already (`SMBSession.openReadingStart`), and the call does not wait for the answer to the CLOSE.
 func withOpenedHandle<T>(
     on session: SMBSession,
     treeId: UInt32,
     readingStartOf path: String,
     length: UInt64,
     isolation: isolated (any Actor)? = #isolation,
-    _ body: (SMBOpenedHandle, (data: [UInt8], requestedLength: UInt32)?) async throws -> T
+    _ body: (SMBOpenedHandle, Result<(data: [UInt8], requestedLength: UInt32), any Error>?) async throws -> T
 ) async throws -> T {
-    var start: (data: [UInt8], requestedLength: UInt32)?
+    var start: Result<(data: [UInt8], requestedLength: UInt32), any Error>?
     return try await withOpenedHandle(on: session, treeId: treeId, closing: .withoutWaiting, isolation: isolation, opening: {
         // withOpenedHandle itself.
         // swiftlint:disable:next no_unscoped_smb_create

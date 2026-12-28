@@ -133,10 +133,13 @@ UTF-16LE encode する。macOS SMBX / Samba での NFC/NFD 実測は compatibili
   中間応答は CREATE の分しか来ない（§3.3.5.2.7.2）。そのため、この READ に限って、中間応答の無い非同期の最終応答を受け入れる
 - READ の長さは 64 KiB まで。Windows の client は、それより長い READ を CREATE と一緒に送らない（注 116）。この長さなら、2 つの応答を
   合わせても MaxTransactSize + 256 byte（§3.3.4.1.3。64 KiB を受け取るサーバの値）を超えない
-- READ が失敗したら、開いた handle に READ だけをもう 1 度送り、その結果を呼び出し元に返す。CREATE が失敗したら、その error を返す
-- 失敗が STATUS_INVALID_PARAMETER・STATUS_NOT_SUPPORTED・STATUS_INTERNAL_ERROR のどれかで、この送り方がその接続でまだ成功していなければ、
-  サーバが断ったものとして、以後は別々に送る（warning `compounded_read_refused`）。CREATE が失敗したときは、CREATE だけを送り直して
-  成功したときに限る（ファイルが原因の失敗もあるため）
+- READ が失敗したら、開いた handle に READ だけをもう 1 度送り、その結果を呼び出し元に返す
+- CREATE が STATUS_INVALID_PARAMETER・STATUS_NOT_SUPPORTED・STATUS_INTERNAL_ERROR のどれかで失敗したら、CREATE だけをもう 1 度送り、開ければ
+  READ へ進む。ほかの status なら、その error を返す。STATUS_INTERNAL_ERROR は、後ろに要求の続く CREATE が待つことになったときの
+  Windows の応答（注 266。oplock の解除を待つときを除く）。そのファイルだけのことなので、次のファイルはまた 1 つのフレームで送る
+- STATUS_INVALID_PARAMETER・STATUS_NOT_SUPPORTED で失敗した要求が、単独では成功したら（ファイルが原因の失敗と区別するため）、サーバがこの
+  送り方を断ったものとして、その接続では以後別々に送る（warning `compounded_read_refused`）。断ったかどうかは、その接続で最初に分かった
+  結果で決め、後からは変えない（先に 1 度成功していれば、断ったとみなさない）
 
 Samba 4.15・4.17・4.19・4.22 では実サーバで確かめた。Samba 4.19 は、READ を別の thread で読むと 2 つのフレームで、同期に読むと
 （`aio read size = 0`）1 つのフレームで答える。どちらの形も E2E で通している。macOS SMBX・Windows・NAS では未確認。

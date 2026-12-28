@@ -783,19 +783,21 @@ actor SMBSession {
         treeId: UInt32,
         path: String,
         length: UInt64
-    ) async throws -> (handle: SMBOpenedHandle, start: (data: [UInt8], requestedLength: UInt32)?) {
+    ) async throws -> (handle: SMBOpenedHandle, start: Result<(data: [UInt8], requestedLength: UInt32), any Error>?) {
         let request = SMB2CreateRequest.read(path: path, directory: false)
         guard let responses = try await compoundedReadTransaction(treeId: treeId, request: request, length: length) else {
             // Returns the open handle to the caller.
             // swiftlint:disable:next no_unscoped_smb_create
             return (try await openHandle(treeId: treeId, request: request), nil)
         }
-        let createStatus = try SMB2Header.decode(responses.create).status
-        if compoundedReadSupport != .works, Self.canMeanCompoundRefused(createStatus) {
+        let (createStatus, readStatus) = (try SMB2Header.decode(responses.create).status, try SMB2Header.decode(responses.read).status)
+        // INTERNAL_ERROR says that this CREATE would have had to wait for something other than an oplock break, which Windows does not let a
+        // request in front of another do (MS-SMB2 note <266>). It says nothing of the next file.
+        if createStatus == SMB2Status.internalError || Self.canMeanCompoundRefused(createStatus) {
             // The file can have caused the status as well: a CREATE by itself tells which it was. Returns the open handle to the caller.
             // swiftlint:disable:next no_unscoped_smb_create
             let handle = try await openHandle(treeId: treeId, request: request)
-            stopCompoundingReads(command: "CREATE", status: createStatus)
+            stopCompoundingReadsIfRefused(command: "CREATE", status: createStatus)
             return (handle, nil)
         }
         let opened = try SMB2Create.decodeOpenedFile(responses.create)
@@ -803,26 +805,29 @@ actor SMBSession {
         let requestedLength = UInt32(length)
         do {
             let data = try SMB2Read.data(in: responses.read, requestedLength: requestedLength)
-            compoundedReadSupport = .works
-            return (handle, (data, requestedLength))
+            if compoundedReadSupport == .untried { compoundedReadSupport = .works }
+            return (handle, .success((data, requestedLength)))
         } catch {
-            // Whatever stopped this READ, one that follows the CREATE gives the caller the data or the error.
             diagnostics.debugLogger.line("READ in the frame of the CREATE failed: \(SMBSessionDiagnostics.describe(error))")
-            if let readStatus = (try? SMB2Header.decode(responses.read))?.status, Self.canMeanCompoundRefused(readStatus) {
-                stopCompoundingReads(command: "READ", status: readStatus)
-            }
-            return (handle, nil)
+        }
+        // Whatever stopped that READ, one that follows the CREATE gives the caller the data or the error.
+        do {
+            let start = try await readChunkReportingRequestedLength(treeId: treeId, fileId: handle.fileId, offset: 0, length: length)
+            stopCompoundingReadsIfRefused(command: "READ", status: readStatus)
+            return (handle, .success(start))
+        } catch {
+            return (handle, .failure(error))
         }
     }
 
-    /// The statuses of a server that does not carry out a READ in the frame of a CREATE. INTERNAL_ERROR is what Windows answers when a request in
-    /// the middle of a chain would have to wait (MS-SMB2 note <266>); it does not say so of the last one, which the READ is.
+    /// The statuses of a server that does not take a READ in the frame of a CREATE, when the same request has succeeded by itself.
     private static func canMeanCompoundRefused(_ status: UInt32) -> Bool {
-        [SMB2Status.invalidParameter, SMB2Status.notSupported, SMB2Status.internalError].contains(status)
+        [SMB2Status.invalidParameter, SMB2Status.notSupported].contains(status)
     }
 
-    private func stopCompoundingReads(command: String, status: UInt32) {
-        guard compoundedReadSupport == .untried else { return }
+    /// - Parameter status: Of a request that failed in the frame and has now succeeded by itself.
+    private func stopCompoundingReadsIfRefused(command: String, status: UInt32) {
+        guard compoundedReadSupport == .untried, Self.canMeanCompoundRefused(status) else { return }
         compoundedReadSupport = .refused
         diagnostics.warn(.compoundedReadRefused, "command=\(command) status=\(SMB2Status.text(status))")
     }
@@ -3476,9 +3481,9 @@ actor SMBSession {
         record.stopResponseTimer()
         failCaller(of: record, error: CancellationError())
         let cancelAt = sessionTime.now()
-        // The deadline is what bounds the cancelled requests a server never answers. Their number has no limit of its own:
-        // each holds the credit it was sent with, and a limit would close the connection of a caller that cancels many
-        // requests at once and whose server is about to answer them all.
+        // The deadline is what bounds the cancelled requests a server never answers. Their number has no limit of its own: a
+        // limit would close the connection of a caller that cancels many requests at once and whose server is about to answer
+        // them all.
         if record.wireDrainTimer == nil {
             let graceDeadline = cancelAt.advanced(by: wireDrainGrace)
             let deadline: ContinuousClock.Instant

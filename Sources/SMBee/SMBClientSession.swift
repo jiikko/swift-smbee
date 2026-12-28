@@ -1104,11 +1104,15 @@ public actor SMBClientSession {
     /// A short success is treated as a best-effort EOF indication: it is not proof of the
     /// file size, but it ends this operation immediately and returns the bytes received.
     ///
-    /// With a `maxLength` of up to 64 KiB the call takes one round trip: one message has the server open the file and read it,
-    /// and the call does not wait until the file is closed. A longer prefix, a server that does not take the two requests in one
-    /// message, and a moment without free credits each cost at least one more. The CLOSE is sent before anything that this
+    /// With a `maxLength` of up to 64 KiB the call takes one round trip: the requests to open and to read the file go out in one
+    /// frame, and the call does not wait until the file is closed. A longer prefix, a server that does not take the two requests
+    /// in one frame, and a moment without free credits each cost at least one more. The CLOSE is sent before anything that this
     /// session sends next, so the file stays open on the server for about one round trip after the call has returned, and
-    /// ``close()`` waits for the answer. A CLOSE that fails shows only as the warning `cleanup_close_failed`.
+    /// ``close()`` waits for the answer. A CLOSE that fails shows only as the warning `cleanup_close_failed`. One that gets no
+    /// response has the session tear down the whole transport after its cleanup timeout, and other operations on the session fail.
+    ///
+    /// A cancelled call does not wait for the answers to that frame. The handle is closed when they have come, which can be after
+    /// what this session sends next.
     ///
     /// This API is intentionally session-only for now; the static facade and provider
     /// overloads are omitted because consumers use a persistent `SMBClientSession`.
@@ -1136,9 +1140,10 @@ public actor SMBClientSession {
     ///
     /// There is no built-in operation timeout (`withReadStream` takes `operationTimeout:`). A caller that
     /// needs a deadline wraps this call in `SMBOperationDeadline.run(timeout:)`: the cancellation it
-    /// raises is observed after each chunk and by an in-flight READ, and the handle is then closed
-    /// best-effort, as after any prefix read (see ``readPrefix(path:maxLength:)`` for the round trips and the CLOSE). The call
-    /// returns once the CLOSE is on its way, which can take until the cleanup timeout when the server grants no credit for it.
+    /// raises is observed after each chunk, and the handle is then closed best-effort, as after any prefix read (see
+    /// ``readPrefix(path:maxLength:)`` for the round trips and the CLOSE). A request that still waits for its answer when the
+    /// deadline passes ends the connection of the session instead. The call returns once the CLOSE is on its way, which can take
+    /// until the cleanup timeout when the server grants no credit for it.
     /// A timeout parameter here could not do more: `SMBOperationDeadline` waits for the operation task, so an `onChunk` that
     /// ignores cancellation still keeps this call (and the handle) alive.
     ///

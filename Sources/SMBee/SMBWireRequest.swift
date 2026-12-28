@@ -255,6 +255,8 @@ final class SMBWireRequest {
             // The CLOSE of the file waits for the caller, and the caller for this READ.
             fileId: nil,
             cleanupKey: nil,
+            // Nothing asks this record for its tree yet: only a tree of `withTree` is taken down while it has requests, and a prefix read
+            // is on the tree of the session.
             treeIdentity: treeIdentity,
             cleanupTreeIdentity: nil,
             cleanupDeadlines: nil,

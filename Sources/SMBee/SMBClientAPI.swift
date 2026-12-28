@@ -1533,13 +1533,13 @@ public enum SMBClient {
         }
     }
 
-    /// - Parameter start: The result of the first READ, when it came with the handle.
+    /// - Parameter start: The result of the first READ, when it has been sent already.
     private static func prefixRead(
         session: SMBSession,
         treeId: UInt32,
         fileId: [UInt8],
         maxLength: UInt64,
-        start: (data: [UInt8], requestedLength: UInt32)?,
+        start: Result<(data: [UInt8], requestedLength: UInt32), any Error>?,
         sink: SMBPrefixReadSink
     ) async throws -> [UInt8] {
         var start = start
@@ -1557,7 +1557,7 @@ public enum SMBClient {
             // Recomputing it here would race with other operations consuming/replenishing credits.
             let read: (data: [UInt8], requestedLength: UInt32)
             if let first = start {
-                (read, start) = (first, nil)
+                (read, start) = (try first.get(), nil)
             } else {
                 read = try await session.readChunkReportingRequestedLength(
                     treeId: treeId,

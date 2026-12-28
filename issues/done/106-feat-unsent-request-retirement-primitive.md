@@ -256,6 +256,7 @@ commit の分け方（各 commit が単独で契約を満たす）:
     D2 止めた transfer の未送信 request が送られる（判定は MID の採番と同じ actor turn の同期の関数にし、返金だけを退役の経路で await）、
     D3 download の progress の二重通知、D4 通常 request の timeout / 送信失敗が独立した join を始めない、DL1 cancel の tombstone に旧経路の 64 件上限が無い、
     DL2 compound の final の期限に slice ごとの検証時刻を使う
+    （DL1 で戻した上限は、→ [0353](../0353-bug-many-operations-at-once-close-a-healthy-connection.md) で外した。1 件ごとの `wireDrainGrace` が歯止めになる。2026-12-28）
   - テストの素通り 5 件を直した（新しい経路を通らない oracle、FIFO と LIFO を区別できない、timer の配置の未検査、Task の書き方で source の検査を抜ける、reconnect の oracle）
   - 記録のみ: D5 debug の sink を actor の上で同期に呼ぶ（master と同じ既存の挙動。debug の設定でだけ起きる）
   - 変異 16 本で red。FIFO のテストは 2 本の Task を同時に起こして列に入る順を前提にしていて、Linux で逆順になった（e4aae42 で、2 本目が列に入ってから 3 本目を起こす形に直した）
@@ -317,6 +318,7 @@ commit の分け方（各 commit が単独で契約を満たす）:
   - full-send の成立時刻を記録し、soft の期限の判定に使う（送信中に soft が来ても full-send が soft より前なら draining）。final は soft の timer の identity を無効にする
   - File の登録は File + Tree の合計で 64 件の上限を数える。soft の期限を過ぎた File の owner を final / catch で回収する。lease は解放で消し、facade は close の join 後に退役させる
     （lease と barrier の数は祖先ごとの件数で持ち、判定を O(1) にした）
+    （→ [0353](../0353-bug-many-operations-at-once-close-a-healthy-connection.md) で、合計に入れるのを失敗した後始末だけに変えた。2026-12-28）
   - 消した A/B 所有者の production のテストを復元した。F12〜F15 のテストは production の経路を通るように直した
   - 変異: F1〜F15 の各指摘に、修正を戻す変異を当てて対象のテストが red（codex が実行）。初回に green だった F4・F8・F9・F12・F13・F14/15 は、
     production の修正そのものを戻す形に当て直して red。codex の判定式が出した `compile_error=True` は XCTest の assert 失敗の行（`file:line: error:`）を拾った誤検知で、

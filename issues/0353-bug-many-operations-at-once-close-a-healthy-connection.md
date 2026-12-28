@@ -11,7 +11,8 @@
 - 65 件以上の操作の CLOSE が、返事を同時に待っているとき (warning は `cleanup_ledger_limit`)
 - 返事を待っている要求を 65 件以上、同時に取り消したとき (warning は `session_closed_on_fault`、`cause=cancel_tombstone_limit`)。取り消していない操作と、その後の操作も失敗する
 
-利用側が並列度を 64 以下に抑えていれば起きない。obaket の画像のサムネイルは 4 並列という記録なので、今の利用側では踏んでいない。
+利用側が並列度を 64 以下に抑えていれば起きない。obaket の画像のサムネイルは 4 並列という記録 ([068](done/068-perf-credit-fifo-head-of-line-blocking.md)・[069](done/069-bug-cleanup-failure-kills-shared-session.md)・[072](done/072-bug-posix-transport-concurrent-send-interleave.md)) なので、
+記録どおりなら踏まない。利用側の repo はこの Mac に無く、今の並列度は確かめていない。
 
 ## 再現 (2026-12-28、container の Samba 4.19.5、SMB 3.1.1 署名必須、RTT を 20 ms 足した)
 
@@ -70,9 +71,28 @@ RTT を足さなくても、同じ数だけ失敗した。
 - `SMBClientCloseReconnectRaceTests.testFailedFileAndTreeCleanupsShareTheLimitOf64`: 失敗した後始末が 63 件なら次を送り、64 件なら次で接続を閉じる
 - `SMBResourceRetirementLedgerTests.testOnlyACleanupThatFailedItsCallerCounts`
 
-消したテスト: `testCleanupLedgerLimitCountsSendingAttemptsAndClosesAt65`・`testCancellationEnforcesTombstoneLimit`・`testOrdinaryCancellationTombstonesCloseOnTheSixtyFifth`。3 本とも、直す前の数え方を固定していた。
-
 わざと壊して、対象のテストが落ちることを見た: 送ったばかりの CLOSE も数える / 上限の比較を 1 件ゆるめる / 上限を 63 にする / Tree の後始末を数えない / 取り消した要求の上限を戻す。
+
+### 消したテスト
+
+3 本とも「65 件目で接続を閉じる」という直す前の数え方を固定していた。今は 65 件目で閉じないので消した。
+
+| 消したテスト | していたこと |
+|---|---|
+| `SMBWireDiagnosticsTests.testCleanupLedgerLimitCountsSendingAttemptsAndClosesAt65` | 1 本目の CLOSE の送信を止めて 64 本を並べ、65 本目を始めると接続が閉じる。後ろの 63 本は送られずに呼び出し元へ戻る (wire に出た CLOSE は 1 本、transport の close は 1 回) |
+| `SMBUnsentRequestActivationTests.testCancellationEnforcesTombstoneLimit` | 返事の来ない ECHO を 1 本ずつ 65 回取り消す。64 回目までは CANCEL を送り、65 回目は CANCEL を送らずに接続を閉じる。閉じた後、要求の記録が 0 件になる |
+| `SMBSessionReaderLifecycleTests.testOrdinaryCancellationTombstonesCloseOnTheSixtyFifth` | 中間応答を受けた ECHO で、上と同じことをする |
+
+`SMBClientCloseReconnectRaceTests.testFileAndTreeCleanupShareTheSixtyFourAttemptLimit` は、失敗した後始末だけを数える形 (上の `testFailedFileAndTreeCleanupsShareTheLimitOf64`) に書き直した。
+
+数え方と一緒にこの 3 本が見ていたことと、今それを見ているテスト:
+
+- 送信で止まった要求の後ろの要求が、接続の終わりに、送られないまま呼び出し元へ戻る: 検出できることを実証済み。
+  `SMBUnsentRequestActivationTests.testCancelSendCancellationErrorTerminalizesBeforeFollowingRequestBytes` が ECHO 1 本で見ている (`SMBSession.failAllPendingResponses` の、
+  列に並んだ要求を返す所を消すと落ちる)。CLOSE が 63 本並んだ場面はもう見ていないが、返す所は command も本数も区別しない
+- 接続の終わりに要求の記録が残らない: 同じ class の `testRequestTimeoutStartsIndependentTerminalizerJoin` (返事を待つ 1 件) と `testSendFailureStartsIndependentTerminalizerJoin` (送信に失敗した 1 件) が見ている。
+  取り消した要求の記録で見ていたのは消したテストだけで、検出可能性は未確認。見直すのは、接続を閉じた session の記録が増え続ける報告が来たとき
+- 取り消すごとに CANCEL を 1 つ送る: 検出できることを実証済み。`testMoreThan64RequestsCancelledAtOnceKeepAHealthyConnection` が 80 件で見ている (送る数を 64 で止めると落ちる)
 
 ## 進捗
 

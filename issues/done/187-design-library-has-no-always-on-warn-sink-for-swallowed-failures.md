@@ -25,6 +25,7 @@
 - 170・171 の修正は後始末を `bestEffortClose` に頼る経路を増やすので、捨てる失敗の数は増える
 - `bestEffortClose` が失敗した FileId は retirement の ledger に残り (done/069 の M1)、64 件を超えると `cleanup_ledger_limit` で session ごと閉じる。
   そこへ向かっていることが、閉じるまで利用者に見えない
+  (送ったばかりの CLOSE も数えていたのは、→ [0353](../0353-bug-many-operations-at-once-close-a-healthy-connection.md) で直した。2026-12-28)
 
 ## 対応方針 (出力先はユーザーの判断)
 

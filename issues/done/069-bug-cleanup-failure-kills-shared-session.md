@@ -133,6 +133,7 @@ CANCEL request failed: connectionClosed
 - cleanup の期限は caller の待ちだけを終える。送信済みの CLOSE は tombstone として残し、遅延応答を受け取る。SMB CANCEL は送らない
 - 未解決の FileId は ledger（sending / draining / retiredUnknown）で持ち、後続の wire 操作を admission で拒否する
 - 全体を畳むのは wire fault・ledger 64 件超・drain 上限（session の `requestTimeout`）・送信中の期限切れだけ
+  - → [0353](../0353-bug-many-operations-at-once-close-a-healthy-connection.md) で、ledger が数えるものを「呼び出し元に失敗を返した後始末」だけに変えた (2026-12-28)
 
 ### 設計レビューで決めたこと（再提起を防ぐため残す）
 

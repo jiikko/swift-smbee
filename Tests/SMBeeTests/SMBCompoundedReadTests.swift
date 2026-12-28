@@ -254,6 +254,29 @@ final class SMBCompoundedReadTests: SMBeeTestCase, SMBeeTestHelpers {
         }
     }
 
+    func testAnAnswerToTheReadFromAnotherSessionOrTreeIsRefused() async throws {
+        let create = try createResponse(sessionId: sessionId)
+        for (read, mismatch) in [
+            (try readResponse(hello, sessionId: sessionId + 1), "session=\(sessionId + 1)/\(sessionId)"),
+            (try smb2ReadResponse(hello, messageId: 1, treeId: treeId + 1, sessionId: sessionId), "tree=\(treeId + 1)/\(treeId)")
+        ] {
+            let wire = await makeExchange()
+            await wire.session.setWireStateForTesting(sessionId: sessionId)
+            let task = Task { [client = wire.client] in try await client.readPrefix(path: "head.bin", maxLength: 16) }
+            try await waitForOutboundFrameCount(1, transport: wire.transport)
+
+            try answer(wire, [[create], [read]])
+
+            do {
+                _ = try await awaitWithTimeout("prefix read") { try await task.value }
+                XCTFail("this is not the answer to the request")
+            } catch SMBCodecError.invalidValue(let message) {
+                XCTAssertTrue(message.hasPrefix("SMB response correlation mismatch \(mismatch)"), message)
+            }
+            await wire.session.closeTransportAndWait(cause: "uncorrelated_compounded_read_test_complete")
+        }
+    }
+
     // MARK: The protection of the responses
 
     func testAnAnswerToTheReadThatIsNotSignedIsRefused() async throws {
@@ -496,7 +519,8 @@ final class SMBCompoundedReadTests: SMBeeTestCase, SMBeeTestHelpers {
 
     func testOfReadsAtTheSameTimeTheFirstOneToEndDecides() async throws {
         for refusalComesFirst in [true, false] {
-            let wire = await makeExchange()
+            // Nothing answers the CLOSEs, and one that waits for 5 seconds is a warning too.
+            let wire = await makeExchange(clock: SMBActivationTestClock())
             var reads: [Task<[UInt8], Error>] = []
             for index in 0..<2 {
                 reads.append(Task { [client = wire.client] in try await client.readPrefix(path: "head.bin", maxLength: 16) })
@@ -673,7 +697,7 @@ final class SMBCompoundedReadTests: SMBeeTestCase, SMBeeTestHelpers {
             await wire.session.waitForReceivedPacketDispatchCountForTesting(atLeast: answered.count)
 
             if isTimeout {
-                await clock.waitForSleepCount(atLeast: 2)
+                try await awaitWithTimeout("\(label): both answers have a deadline") { await clock.waitForSleepCount(atLeast: 2) }
                 clock.advance(by: .seconds(5), resumeDueSleeps: true)
             } else {
                 wire.transport.close()

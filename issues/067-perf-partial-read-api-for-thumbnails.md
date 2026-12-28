@@ -31,7 +31,8 @@ obaket `issues/462-perf-video-range-window-prefetch.md`（C の consumer 側前�
 - `read(path:range:)`・`withReadStream(path:range:)` は変えていない (3 往復のまま)
 - サーバが 2 つを 1 つのフレームで受け取らなければ、その接続では以後別々に送る (warning `compounded_read_refused`)。
   待つことになった CREATE を Windows が断った場合 (STATUS_INTERNAL_ERROR) は、そのファイルだけを別々に送り直す
-- 呼び出しが戻った後も、約 1 往復のあいだ、サーバの上ではファイルが開いている。同じ session が次に送る要求は CLOSE より後に出る。
+- 呼び出しが戻った後も、約 1 往復のあいだ、サーバの上ではファイルが開いている。同じ session が次に送る要求は CLOSE より後に出る
+  (応答を待つ間に取り消した呼び出しは、応答を待たずに戻る。CLOSE は 2 つの応答がそろってから送るので、次の要求が先に出ることがある)。
   別の接続がその間にファイルを消すと、CLOSE が届くまで一覧に残る。`close()` は CLOSE の応答を待つ
 - 送る形と応答の扱いは `docs/smb-protocol.md`、session の中の扱いは `docs/architecture.md`、利用側から見た変更は `docs/api-stability.md` に書いた
 
@@ -125,6 +126,18 @@ P1 0 件・P2 1 件・P3 9 件。呼び出し元が 2 回起きる・起きな�
   - P3-5: 「取り消した要求は credit を 1 つずつ持つ」は誤り ([0353](0353-bug-many-operations-at-once-close-a-healthy-connection.md) の表とコードのコメント)。直した
 - 直さなかった: P3-8 のもう 1 件 (READ の記録から tree の印を外しても、落ちるテストが無い)。この印を読むのは、`withTree` で開いた tree を切る後始末 (`prepareTreeCleanupIntent`) だけで、
   先頭の読み取りは session の主の tree でしか使えない。`withTree` の中でも使えるようにするときは、この印のテストを足す (コードの `SMBWireRequest.commit(with:messageId:)` にも書いた)
+
+直した差分を、同じレビュアーがもう 1 度見た。P1 0 件・P2 0 件・P3 6 件で、上の指摘の直し方を壊す手順は見つからなかった。6 件とも直した。
+
+- 別の SessionId を名乗る READ の応答を断る検査を外しても、落ちるテストが無かった (READ の記録が CREATE の記録から写す欄を 1 つずつ外して、同時にこちらでも見つけた)。
+  テストを 1 本足した。写す欄は 6 つで、外しても落ちるテストが無いのは、上の tree の印だけになった
+- 答えの来ない CLOSE のために session が接続を閉じる時刻の説明が違っていた。`cleanupTimeout` では warning だけが出て、閉じるのは後始末の hard の期限 (`readPrefix` の説明)
+- 応答を待つ間に取り消した呼び出しでは、CLOSE が次の要求より後に出ることがある。この issue の説明に無かった
+- CREATE を単独で送り直したことが、debug のログに出なかった。README の「2 往復になる」も、CREATE にいつも STATUS_INTERNAL_ERROR を返すサーバでは 3 往復なので違っていた
+  (まとめて送る前と同じ往復の数。そういうサーバは知らない)
+- テストの 2 か所: 実時計で 5 秒止まると落ちうる所を、手で進める時計にした。READ の期限が無くなったときに、名前つきで落ちずに 120 秒の見張りで止まる所を直した
+
+この差分は判定を足していない (説明・debug の 1 行・テストの組み方) ので、3 周目は行わない。
 
 ### 確かめていないこと
 
@@ -386,12 +399,12 @@ C / D は B より優先度が下がる。C は full fetch 経路の pipeline �
     → 2026-12-28: B を選んだ (ユーザーの依頼「これをやって」)。画像の先頭の読み取りは既に 4 並列という記録で、同時に出す形は B と重ねて使える
 - 2026-12-28: B を実装し、D は実装しないと決めた (冒頭の節)
   - 準備 (commit「refactor: SMB2 header の offset と MessageId の書き込みを、SMB2Header にまとめる」)、上限の数え方の修正 ([0353](0353-bug-many-operations-at-once-close-a-healthy-connection.md))、B の本体の順に入れた
-  - テスト: unit は `SMBCompoundedReadTests` (32 本) と codec・検証・台本の部品。実サーバは `SMBOperationalCoverageE2ETests` の 3 本で、1 件が 2 フレームで済むことはどの設定でも、
+  - テスト: unit は `SMBCompoundedReadTests` (33 本) と codec・検証・台本の部品。実サーバは `SMBOperationalCoverageE2ETests` の 3 本で、1 件が 2 フレームで済むことはどの設定でも、
     handle が残らないこととロックされた範囲の失敗は署名と暗号化の設定で見る。Samba は READ を別の thread で読むと 2 つのフレームで答えるので、`smb311-cmac-signing` と `smb311-ccm-encrypted` では
     同期に読ませ (`aio read size = 0`)、1 つのフレームで届く応答も通す。手元では `test/e2e/smb/` の 13 の設定の全部と、Samba 4.15.13・4.17.12・4.19.5・4.22.11 で通した
   - macOS の暗号の経路: `smbcli` は先頭の読み取りを使わないので、手元の確認プログラムを macOS で動かし、container の Samba (署名 2 種類・暗号化 3 種類の設定) から読んだ。
     大きさと長さの 56 通りと、同時の 200 件の内容が全部一致し、warning は 0 件。64 KiB 以下の 241 件のうち 183 件が 1 つのフレームで出て、58 件は同時に並べたときに credit が足りず、別々に出た (通信のログで数えた)
   - 実装をわざと壊す確認: 43 通りの壊し方の全部で、狙ったテストが落ちた。うち 3 通りは狙いを直して当て直した
     (2 通りは狙ったものとは別のテストが落ち、1 通りは絞り込んだ 1 本では落ちず、`SMBCompoundedReadTests` の全部を回すと落ちた)。
-    レビューの指摘を直した後の実装にも 15 通りを当て、全部で狙ったテストが落ちた
+    レビューの指摘を直した後の実装にも 18 通りを当て、全部で狙ったテストが落ちた (うち 1 通りは、当てて見つからなかったのでテストを足した)
   - [ ] CI (Test / E2E / Performance) と、`Network performance study` での前後の比較

@@ -1109,7 +1109,8 @@ public actor SMBClientSession {
     /// in one frame, and a moment without free credits each cost at least one more. The CLOSE is sent before anything that this
     /// session sends next, so the file stays open on the server for about one round trip after the call has returned, and
     /// ``close()`` waits for the answer. A CLOSE that fails shows only as the warning `cleanup_close_failed`. One that gets no
-    /// response has the session tear down the whole transport after its cleanup timeout, and other operations on the session fail.
+    /// response shows as the same warning after the cleanup timeout; at the hard deadline of the cleanup (<doc:ErrorsAndCancellation>)
+    /// the session tears down the whole transport, and other operations on it fail.
     ///
     /// A cancelled call does not wait for the answers to that frame. The handle is closed when they have come, which can be after
     /// what this session sends next.

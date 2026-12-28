@@ -794,6 +794,7 @@ actor SMBSession {
         // INTERNAL_ERROR says that this CREATE would have had to wait for something other than an oplock break, which Windows does not let a
         // request in front of another do (MS-SMB2 note <266>). It says nothing of the next file.
         if createStatus == SMB2Status.internalError || Self.canMeanCompoundRefused(createStatus) {
+            diagnostics.debugLogger.line("CREATE in the frame of a READ failed: \(SMB2Status.text(createStatus)). Sending it by itself")
             // The file can have caused the status as well: a CREATE by itself tells which it was. Returns the open handle to the caller.
             // swiftlint:disable:next no_unscoped_smb_create
             let handle = try await openHandle(treeId: treeId, request: request)

@@ -1,7 +1,7 @@
 # 0346 (bug): smbcli setacl が、--allow・--deny の値に続けて書いた URL を ACE として読み、「URL が無い」と断る
 
 起票日: 2026-12-26
-関連: [175](done/175-bug-smbcli-setacl-places-allow-aces-before-deny.md) (ACE の並び)・[221](done/221-bug-smbcli-argument-errors-print-commanderror-dump-without-usage.md) (引数の誤りの出し方)・[224](done/224-bug-smbcli-url-errors-exit-1-and-verify-mismatch-exits-2.md) (引数の値をエラーの文に出さない決定)・[0339](done/0339-refactor-move-smb-commands-to-their-own-file.md) (見つけた作業)
+関連: [175](175-bug-smbcli-setacl-places-allow-aces-before-deny.md) (ACE の並び)・[221](221-bug-smbcli-argument-errors-print-commanderror-dump-without-usage.md) (引数の誤りの出し方)・[224](224-bug-smbcli-url-errors-exit-1-and-verify-mismatch-exits-2.md) (引数の値をエラーの文に出さない決定)・[0339](0339-refactor-move-smb-commands-to-their-own-file.md) (見つけた作業)
 
 ## 概要
 
@@ -67,10 +67,10 @@ swift-argument-parser の `upToNextOption` は、次の option か `--` が来�
 
 採らない案: ACE を option の型 (`ExpressibleByArgument` か `transform:`) で検査し、`--allow` の値が ACE ではないと文で知らせる形。ArgumentParser のエラーの文が引数の値を出し、
 `password` を含む URL も画面に出る。同じ理由で採らないと 224 で決めている (今も `setacl --timeout <url>` のエラーの文には URL が出る)。
-→ 2026-12-27: URL の password は [0349](done/0349-bug-smbcli-argument-errors-print-url-password.md) で `***` になる。残る理由は、伏せられない打ち間違い (0349 の一覧) と、URL そのものが文に出ること。
+→ 2026-12-27: URL の password は [0349](0349-bug-smbcli-argument-errors-print-url-password.md) で `***` になる。残る理由は、伏せられない打ち間違い (0349 の一覧) と、URL そのものが文に出ること。
 
 もう 1 つの採らない案 (2026-12-28 の反証レビューで挙がった。試していない): `url` を省略できる引数にし、`upToNextOption` のまま、`validate()` で `--allow`・`--deny` に入った `smb://…` を `url` へ移す形。
-今通る打ち方は全部残る。その代わり、使い方の行が `[<url>]` になり、「URL が無い」の文も自分で作ることになる。`--allow A <url> B` まで通り、ほかの配列の option と読み方が揃わない。
+今通る打ち方は全部残る。その代わり、使い方の行が `[<url>]` になり、「URL が無い」の文も自分で作ることになる。`--allow A <url> B` まで通り、ほかの配列の option と読み取り方が揃わない。
 
 ## 受け入れ条件
 
@@ -79,7 +79,7 @@ swift-argument-parser の `upToNextOption` は、次の option か `--` が来�
 - [x] 上の表で今 rc=2 の並びが解析を通ることを、`url`・`allow`・`deny` の値まで見るテストで固定する
 - [x] `<url> --allow A B`・`--allow A B --force <url>`・`--allow A B -- <url>` が rc=2 で断られることと、そのときの文をテストで固定する (`SMBCLIURLValidationTests` と同じく、`parseAsRoot` から見る)
 - [x] help に「ACE ごとに option を繰り返す」と書く
-- [x] [docs/api-stability.md](../docs/api-stability.md) の「Breaking changes」に 1 行足す
+- [x] [docs/api-stability.md](../../docs/api-stability.md) の「Breaking changes」に 1 行足す
 
 案 2 (採らなかったので対象外):
 
@@ -109,7 +109,7 @@ swift-argument-parser の `upToNextOption` は、次の option か `--` が来�
 5 語までの並び 271,453 通りを、直す前と後の読み取り方の両方に通した (プログラムは repo に残していない)。
 
 - 直す前と後のどちらでも通るのに、違う値として読む並び: 0
-- 通るようになった並び: 1,524。どれも、解析器を使わずに書いた「1 つの option が値を 1 つ取る」読み方と一致した
+- 通るようになった並び: 1,524。どれも、解析器を使わずに書いた「1 つの option が値を 1 つ取る」読み取り方と一致した
 - 断るようになった並び: 968。どれも、1 つの option の後ろに ACE を 2 つ以上並べた形
 
 Samba の container (`smb302-encrypted-required`) では、`setacl --allow <所有者>:0x1F01FF --allow S-1-1-0:0x1201BF <url>` で書いた権限を `acl` で読み直せた。断る並びでは、サーバの ACL は変わらなかった。
@@ -121,7 +121,7 @@ Samba の container (`smb302-encrypted-required`) では、`setacl --allow <所�
 
 ## 見つけた経緯
 
-[0339](done/0339-refactor-move-smb-commands-to-their-own-file.md) の作業で、`smbcli` のコマンドを Samba の container へ順に打って確かめていたときに当たった (2026-12-23)。0339 の範囲の外なので報告だけにし、2026-12-26 にユーザーの指示で起こした。
+[0339](0339-refactor-move-smb-commands-to-their-own-file.md) の作業で、`smbcli` のコマンドを Samba の container へ順に打って確かめていたときに当たった (2026-12-23)。0339 の範囲の外なので報告だけにし、2026-12-26 にユーザーの指示で起こした。
 
 ## 進捗
 

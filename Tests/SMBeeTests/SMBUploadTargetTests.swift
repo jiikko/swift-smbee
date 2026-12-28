@@ -161,13 +161,16 @@ final class SMBUploadTargetTests: SMBeeTestCase, SMBeeTestHelpers {
 
     func testALocalSourceThatCannotBeSentFailsTheUploadBeforeTheDestinationIsOpened() async throws {
         let directory = try makeScratchDirectory()
+        let namedPipe = try SMBWatchedNamedPipe(in: directory)
         let pipe = Pipe()
         defer { try? pipe.fileHandleForReading.close() }
         try pipe.fileHandleForWriting.write(contentsOf: Data("from a pipe".utf8))
         let sources = [
             directory.path + "/missing",
             directory.path,
+            namedPipe.path,
             "/dev/fd/\(pipe.fileHandleForReading.fileDescriptor)",
+            try makeEndedTerminal(),
             "/dev/zero",
             // On Linux a regular file that says it holds 0 bytes; missing on other systems.
             "/proc/self/status"
@@ -198,6 +201,46 @@ final class SMBUploadTargetTests: SMBeeTestCase, SMBeeTestHelpers {
                 XCTAssertEqual(cleanupLog, [], "\(option), \(source)")
             }
         }
+        XCTAssertFalse(namedPipe.hadWaitingReader(), "opening a named pipe waits until someone writes to it")
+    }
+
+    /// An open that does not wait is not harmless either: a writer that waits at the pipe goes on, to a reader that is gone.
+    func testTheKindOfALocalSourceIsRefusedWithoutOpeningIt() throws {
+        guard geteuid() != 0 else { throw XCTSkip("root can open a mode 000 pipe") }
+        let pipe = try makeScratchDirectory().appendingPathComponent("pipe")
+        XCTAssertEqual(mkfifo(pipe.path, 0), 0)
+
+        XCTAssertThrowsError(try SMBLocalFileUpload.openSource(pipe)) { error in
+            XCTAssertTrue(error is SMBCodecError, "an open fails for want of permission: \(error)")
+        }
+    }
+
+    func testASymbolicLinkToAFileCanBeUploaded() throws {
+        let fileURL = try writeTemporaryFile(bytes: Array("hello".utf8))
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        let link = try makeScratchDirectory().appendingPathComponent("link.txt")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: fileURL)
+
+        XCTAssertNoThrow(try smbRequireUploadableFile(link))
+    }
+
+    func testAnUploadGoesByTheFileThatWasOpenedWhateverItsPathNames() throws {
+        let fileURL = try writeTemporaryFile(bytes: [])
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        let endedPipe = Pipe()
+        defer { try? endedPipe.fileHandleForReading.close() }
+        try endedPipe.fileHandleForWriting.close()
+
+        XCTAssertThrowsError(try SMBLocalFileUpload(of: fileURL, handle: endedPipe.fileHandleForReading, onProgress: nil))
+    }
+
+    /// macOS gives `/dev` a new number at every start, a negative one about half of the time.
+    func testASourceOnADeviceWithANegativeNumberIsTaken() throws {
+        var status = stat()
+        status.st_dev = dev_t(truncatingIfNeeded: -1)
+        status.st_size = 5
+
+        XCTAssertEqual(try SMBLocalFileSnapshot(status).size, 5)
     }
 
     /// On macOS every write to the device, of any process, changes the modification time of /dev/null.
@@ -334,9 +377,12 @@ final class SMBUploadTargetTests: SMBeeTestCase, SMBeeTestHelpers {
     }
 
     func testAFileThatChangesWhileItsUploadIsFlushedDoesNotReplaceTheDestination() async throws {
-        let changes: [(name: String, change: @Sendable (String) -> Int32)] = [
-            ("another size", { truncate($0, 1) }),
-            ("the same size, another time", { utimes($0, [timeval(tv_sec: 1, tv_usec: 0), timeval(tv_sec: 1, tv_usec: 0)]) })
+        @Sendable func setTime(of path: String, to seconds: Int) -> Bool {
+            utimes(path, Array(repeating: timeval(tv_sec: seconds, tv_usec: 0), count: 2)) == 0
+        }
+        let changes: [(name: String, change: @Sendable (String) -> Bool)] = [
+            ("another size, the same time", { truncate($0, 1) == 0 && setTime(of: $0, to: 1) }),
+            ("the same size, another time", { setTime(of: $0, to: 2) })
         ]
         for (name, change) in changes {
             let transport = InMemoryTransport(inbound: try framed([
@@ -349,7 +395,8 @@ final class SMBUploadTargetTests: SMBeeTestCase, SMBeeTestHelpers {
             ]))
             let fileURL = try writeTemporaryFile(bytes: Array("hello".utf8))
             defer { try? FileManager.default.removeItem(at: fileURL) }
-            let changing = SMBFlushHookTransport(transport) { XCTAssertEqual(change(fileURL.path), 0, name) }
+            XCTAssertTrue(setTime(of: fileURL.path, to: 1))
+            let changing = SMBFlushHookTransport(transport) { XCTAssertTrue(change(fileURL.path), name) }
             let clientSession = SMBClientSession(session: makeSession(changing), treeId: treeId)
 
             do {

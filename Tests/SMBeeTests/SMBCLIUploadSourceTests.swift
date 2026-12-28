@@ -14,8 +14,9 @@ final class SMBCLIUploadSourceTests: SMBCLIScriptedTransferTestCase {
         let pipe = Pipe()
         defer { try? pipe.fileHandleForReading.close() }
         try pipe.fileHandleForWriting.write(contentsOf: Data("from a pipe".utf8))
+        let namedPipe = try SMBWatchedNamedPipe(in: local)
         var sources = [
-            local.path, local.path + "/missing", danglingLink.path, "/dev/fd/\(pipe.fileHandleForReading.fileDescriptor)"
+            local.path, local.path + "/missing", danglingLink.path, "/dev/fd/\(pipe.fileHandleForReading.fileDescriptor)", namedPipe.path
         ]
         if geteuid() != 0 { sources.append(try makeUnreadableFile(at: local.appendingPathComponent("locked.txt")).path) }
 
@@ -34,6 +35,7 @@ final class SMBCLIUploadSourceTests: SMBCLIScriptedTransferTestCase {
                 }
             }
         }
+        XCTAssertFalse(namedPipe.hadWaitingReader(), "opening a named pipe waits until someone writes to it")
     }
 
     /// `put -r` refuses a symbolic link, so it cannot be the advice for one.

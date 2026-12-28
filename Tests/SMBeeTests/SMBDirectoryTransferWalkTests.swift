@@ -187,6 +187,22 @@ final class SMBDirectoryTransferWalkTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(recorder.actions.map(\.path), ["dst", "dst\\a.txt"])
     }
 
+    func testUploadThatContinuesOnErrorsGoesPastANamedPipe() async throws {
+        let local = try makeLocalFiles(["z.txt": "alpha"])
+        let pipe = try SMBWatchedNamedPipe(in: local)
+        let (transport, session) = try makeSession([taken] + upload(byteCount: 5))
+
+        do {
+            try await session.uploadDirectory(path: "dst", localDirectory: local, continueOnError: true, onAction: recorder.append)
+            XCTFail("an upload that left the pipe out must not end as complete")
+        } catch SMBError.recursiveOperationIncomplete(let failures) {
+            XCTAssertEqual(failures.map(\.path), ["dst\\pipe"])
+        }
+
+        XCTAssertEqual(try createdNames(transport), ["dst", "dst\\z.txt"])
+        XCTAssertFalse(pipe.hadWaitingReader(), "opening a named pipe waits until someone writes to it")
+    }
+
     func testUploadThatSkipsExistingItemsLeavesADirectoryThatExists() async throws {
         let (transport, session) = try makeSession([taken])
 

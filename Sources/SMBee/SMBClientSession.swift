@@ -1373,7 +1373,7 @@ public actor SMBClientSession {
         guard !(resume && atomicReplace) else {
             throw SMBCodecError.invalidValue("resume and atomicReplace cannot be combined")
         }
-        let handle = try FileHandle(forReadingFrom: fileURL)
+        let handle = try SMBLocalFileUpload.openSource(fileURL)
         defer { smbCloseIgnoringFailure(handle) }
         let file = try SMBLocalFileUpload(of: fileURL, handle: handle, onProgress: onProgress)
         let opening: SMBUploadTargetOpening = resume

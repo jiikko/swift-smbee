@@ -58,15 +58,15 @@ import Foundation
 /// ## Sources of an upload
 ///
 /// An upload of a `fileURL` sends a regular file, or `/dev/null` as an empty one, and needs the size before it starts. It
-/// refuses a directory, a pipe (a named one once it has a writer), a terminal, another device, and a file that reports 0
-/// bytes but is not empty, as those under `/proc` do. These, and a file that cannot be opened, fail the call before it
-/// changes the server. A file that changes during the upload, or ends before the size it reported, as those under `/sys`
-/// do on Linux, fails it later.
+/// refuses a directory, a pipe, a terminal, another device, and a file that reports 0 bytes but is not empty, as most
+/// under `/proc` do. These, and a file that cannot be opened, fail the call before it changes the server. A file that
+/// changes during the upload, or ends before the size it reported, as those under `/sys` do on Linux, fails it later.
 ///
 /// `uploadDirectory` takes a directory and refuses a symbolic link to one, as it skips the links inside it. It reads each
 /// local directory before it makes the remote one. One that cannot be read, or holds a name with a backslash, is not made
-/// on the server, and fails also where `skipExisting` would skip the remote one. What was sent before such a failure
-/// stays. A dry run opens no file, so it also reports the upload of one that would be refused.
+/// on the server, and fails also when `skipExisting` is about to skip it because the remote one is there. The directories
+/// inside a skipped one are not read. What was sent before such a failure stays. A dry run opens no file, so it also
+/// reports the upload of one that would be refused.
 public enum SMBee {
     /// The library version. It is not yet tied to a release tag.
     public static let version = "0.0.1"

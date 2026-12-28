@@ -70,10 +70,10 @@ func smbLocalFileStatus(_ handle: FileHandle) throws -> stat {
 
 /// Best-effort detection of changes to an opened upload source. Writes that restore mtime (`utimes`,
 /// `touch -r`, or `rsync -t --inplace`), `MAP_SHARED` writes whose timestamp update is deferred, and
-/// filesystems with coarse mtime granularity (such as exFAT/FAT) can pass undetected. Comparing
-/// device and inode on repeated stats of the same descriptor adds no signal: those values stay fixed,
-/// and replacing the path leaves the descriptor reading the old inode. Size and mtime are the only
-/// effective fields here, and for a device only the size.
+/// filesystems with coarse mtime granularity (such as exFAT/FAT) can pass undetected.
+///
+/// The device and the inode are not compared: they stay fixed for an open descriptor, also after the path is
+/// replaced.
 ///
 /// `ctime` is deliberately excluded. It advances when mtime is restored, but also for metadata-only
 /// changes such as chmod and xattr updates (including Finder tags or quarantine), which could fail
@@ -81,19 +81,18 @@ func smbLocalFileStatus(_ handle: FileHandle) throws -> stat {
 /// make those metadata changes conflicts, or a content-only change signal becomes available without
 /// unacceptable upload cost. Content checksums are outside this snapshot's scope.
 struct SMBLocalFileSnapshot: Equatable {
-    let device: UInt64
-    let inode: UInt64
     let size: UInt64
     let modificationSeconds: Int64
     let modificationNanoseconds: Int64
 
     init(handle: FileHandle) throws {
-        let value = try smbLocalFileStatus(handle)
+        try self.init(smbLocalFileStatus(handle))
+    }
+
+    init(_ value: stat) throws {
         guard value.st_size >= 0 else {
             throw SMBCodecError.invalidValue("local source file reports a negative size (\(value.st_size))")
         }
-        device = UInt64(value.st_dev)
-        inode = UInt64(value.st_ino)
         size = UInt64(value.st_size)
 #if os(Linux)
         let modification = value.st_mtim
@@ -449,24 +448,36 @@ package struct SMBLocalDirectoryChild: Sendable, Equatable {
 /// as a refused remote entry name stops the recursive download. Only excluding the directory gets past it.
 package func smbLocalDirectoryChildren(of directory: URL) throws -> [SMBLocalDirectoryChild] {
     // The listing below refuses a file, and a symbolic link to a directory, only on Darwin. On Linux it is empty for them
-    // (measured 2026-12-28), and the upload would succeed without sending anything. It fails on both for a missing directory,
-    // with an error that names it. Not `resourceValues`, whose first answer a `URL` keeps on Darwin.
+    // (measured 2026-12-28), and the upload would succeed without sending anything. It fails on both for a missing directory.
+    // Not `resourceValues`, whose first answer a `URL` keeps on Darwin.
     if let status = try? smbLinkStatus(directory), status.st_mode & S_IFMT != S_IFDIR {
         let problem = status.st_mode & S_IFMT == S_IFLNK ? "is a symbolic link, which is not followed" : "is not a directory"
         throw SMBCodecError.invalidValue("local source \(problem): \(directory.path)")
     }
-    return try FileManager.default.contentsOfDirectory(
-        at: directory,
-        includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
-        options: []
-    )
-    .sorted { $0.lastPathComponent < $1.lastPathComponent }
-    .compactMap { url in
+    let children: [URL]
+    do {
+        children = try FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+            options: []
+        )
+    } catch {
+        throw smbNamingLocalItem(directory, in: error)
+    }
+    return try children.sorted { $0.lastPathComponent < $1.lastPathComponent }.compactMap { url in
         let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         guard values.isSymbolicLink != true else { return nil }
         try smbValidateLocalNameForUpload(url)
         return SMBLocalDirectoryChild(url: url, name: url.lastPathComponent, isDirectory: values.isDirectory == true)
     }
+}
+
+/// `error`, with `url` added when it does not say which item it is about: on Linux the one for a directory that cannot be
+/// read does not (measured 2026-12-28).
+private func smbNamingLocalItem(_ url: URL, in error: Error) -> Error {
+    let error = error as NSError
+    guard error.userInfo[NSURLErrorKey] == nil, error.userInfo[NSFilePathErrorKey] == nil else { return error }
+    return NSError(domain: error.domain, code: error.code, userInfo: error.userInfo.merging([NSURLErrorKey: url]) { $1 })
 }
 
 package func smbGlobMatches(_ pattern: String, _ value: String) -> Bool {

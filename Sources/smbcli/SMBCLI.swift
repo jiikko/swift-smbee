@@ -1286,7 +1286,7 @@ struct Put: AsyncParsableCommand {
     @Flag(help: "Continue recursive transfers after item failures")
     var continueOnError = false
 
-    @Flag(help: "Keep an existing destination file and exit 0; with --recursive, skip each item whose destination exists. --resume comes first")
+    @Flag(help: "Keep an existing destination file and exit 0; with --recursive, skip each item whose destination exists. A source that is missing or cannot be sent still fails. --resume comes first")
     var skipExisting = false
 
     @Flag(

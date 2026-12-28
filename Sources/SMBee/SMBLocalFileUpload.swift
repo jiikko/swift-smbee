@@ -8,7 +8,7 @@ import Darwin
 /// Fails when `SMBClientSession.upload(path:fileURL:)` would refuse `file`. For a caller that has something to do before that
 /// upload: connecting, skipping a name that is taken, or making the parent directories.
 package func smbRequireUploadableFile(_ file: URL) throws {
-    let handle = try FileHandle(forReadingFrom: file)
+    let handle = try SMBLocalFileUpload.openSource(file)
     defer { smbCloseIgnoringFailure(handle) }
     _ = try SMBLocalFileUpload(of: file, handle: handle, onProgress: nil)
 }
@@ -20,9 +20,25 @@ struct SMBLocalFileUpload {
     private let snapshot: SMBLocalFileSnapshot
     private let onProgress: (@Sendable (SMBTransferProgress) -> Void)?
 
+    /// Opens `file` for `init`. A kind that `init` refuses is refused here by its path already, because opening it can wait (a
+    /// named pipe, until someone writes to it) or act on the device. `init` still decides: the path can name another file by
+    /// the time it is opened.
+    static func openSource(_ file: URL) throws -> FileHandle {
+        let status = file.withUnsafeFileSystemRepresentation { path -> stat? in
+            var status = stat()
+            guard let path, stat(path, &status) == 0 else { return nil }
+            return status
+        }
+        // Without a status the open fails too, with an error that says why.
+        if let status { try requireSentKind(status, of: file) }
+        // The caller closes it.
+        // swiftlint:disable:next file_handle_closed_by_defer
+        return try FileHandle(forReadingFrom: file)
+    }
+
     /// Make this before the destination is opened: that can already empty what is there, and this refuses a source that cannot
     /// say how much it holds.
-    /// - Parameter handle: Reads `file`. Stays the caller's to close, after `write` ended.
+    /// - Parameter handle: From `openSource(file)`. Stays the caller's to close, after `write` ended.
     init(of file: URL, handle: FileHandle, onProgress: (@Sendable (SMBTransferProgress) -> Void)?) throws {
         try Self.requireKnownSize(of: file, handle: handle)
         self.handle = handle
@@ -32,15 +48,19 @@ struct SMBLocalFileUpload {
 
     /// `write` sends as many bytes as the file said it holds. A terminal, a device and most files under /proc say 0 whatever
     /// they hold, and a pipe says 0 or what is waiting in it. A file under /sys says a whole page and is left to fail in
-    /// `write`: only its last byte would tell, and reading that of every source could first fetch the whole of one that is
-    /// still in iCloud Drive.
+    /// `write`: reading the last byte of every source to find such a file could fetch the whole of one that is still in
+    /// iCloud Drive.
     private static func requireKnownSize(of file: URL, handle: FileHandle) throws {
         let status = try smbLocalFileStatus(handle)
-        guard status.st_mode & S_IFMT == S_IFREG || isNullDevice(status) else {
-            throw SMBCodecError.invalidValue("local source is not a regular file: \(file.path)")
-        }
+        try requireSentKind(status, of: file)
         guard try status.st_size > 0 || (handle.read(upToCount: 1) ?? Data()).isEmpty else {
             throw SMBCodecError.invalidValue("local source reports a size of 0 but is not empty: \(file.path)")
+        }
+    }
+
+    private static func requireSentKind(_ status: stat, of file: URL) throws {
+        guard status.st_mode & S_IFMT == S_IFREG || isNullDevice(status) else {
+            throw SMBCodecError.invalidValue("local source is not a regular file: \(file.path)")
         }
     }
 

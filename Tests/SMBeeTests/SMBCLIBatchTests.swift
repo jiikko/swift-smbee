@@ -272,6 +272,7 @@ final class SMBCLIBatchTests: SMBeeTestCase, SMBeeTestHelpers {
             XCTFail("put -r skipped the unreadable directory")
         } catch let error as CocoaError {
             XCTAssertEqual(error.code, .fileReadNoPermission, "\(error)")
+            XCTAssertTrue("\(error)".contains("/locked"), "the message names the directory: \(error)")
         }
         XCTAssertEqual(
             try localRecursiveBatchGlobEntries(directory: root.path, include: "*", exclude: ["locked"]).map(\.name),

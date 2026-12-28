@@ -3146,9 +3146,10 @@ actor SMBSession {
                 } else {
                     record.commit(messageId: selectedMessageId, charge: item.reservedCharge)
                 }
-                if item.sendKind.completesHeader { Self.patchMessageId(&packet, to: selectedMessageId) }
                 item.packet = nil
                 wireRequests.awaitResponse(to: record)
+                // From here a failure ends the session, which answers the callers of the requests that await a response.
+                if item.sendKind.completesHeader { try SMB2Header.patchMessageId(selectedMessageId, into: &packet) }
                 diagnostics.wire(
                     "commit",
                     "request=\(record.identity.requestSequence) message_id=\(selectedMessageId) charge=\(item.reservedCharge) " +
@@ -3420,17 +3421,6 @@ actor SMBSession {
         terminateTransportWithoutJoin(cause: cause, diagnosticError: error, onFault: true)
         scheduleTerminalJoin(cause: cause, diagnosticError: error) { [self] in
             await finishWireDrainTerminalization()
-        }
-    }
-
-    // The MessageId offset (24) is written here as a number, as the signature offset (48..<64) is in
-    // `SMBSessionCrypto.swift`. When a path that rebuilds headers is added, move the offsets and this patch to `SMB2Header`
-    // (a separate commit that changes nothing; smoke once, since it touches signing) and warn on the short packet that this
-    // passes through untouched (issue 151). The wire layout is fixed, and no misplaced offset has been found.
-    private static func patchMessageId(_ packet: inout [UInt8], to messageId: UInt64) {
-        guard packet.count >= SMB2Header.encodedSize else { return }
-        for byteIndex in 0..<MemoryLayout<UInt64>.size {
-            packet[24 + byteIndex] = UInt8(truncatingIfNeeded: messageId >> (byteIndex * 8))
         }
     }
 

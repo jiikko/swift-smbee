@@ -37,6 +37,8 @@ L4 (capability の嘘)・L7 (投機的な抽象) の発見は 0 件。L1 (依存
 - **`SMBSession` (`SMBClient.swift`) の `pipeTransceive` が DCE/RPC の fragment の判定を知っている** (L1)。条件: 146 の「3 つ目の RPC を足すとき」 (高位のメソッドで数える。今は `listShares`・`lookupSIDs` の 2 つ)
 - **MessageId・Flags・Signature の offset を codec の外 (`SMBSessionCrypto.swift`・`SMBSession` (`SMBClient.swift`) の `patchMessageId`) が数字で持つ** (L6)。条件: header を組み直す経路を足すとき。そのとき `SMB2Header` に offset の定数と `patchMessageId(into:)` を置く (挙動を変えない単独の commit。署名に触るので smoke 1 回)。
   `patchMessageId` が短い packet を何もせずに通す点は、そのときに warn にする。wire の形は固定で、書き間違いは見つかっていない (反証の担当が「今動かすのは早い」と判定)
+  → 2026-12-28: issue 067 の B (複数の要求を 1 つの frame で送る) がこの条件に当たるので、その前の単独の commit で済ませた。offset は `SMB2Header.FieldOffset`、
+  書き込みは `SMB2Header.patchMessageId(_:into:)`。短い packet は warn でなく送信の失敗にした (符号化した時の仮の MessageId のまま送ると、応答を照合できない)
 - **`SMBTransport` の `throws` に型が無い** (L5)。typed throws (`throws(SMBTransportError)`) は公開 API の変更。条件: 139 の案 B を採るとき。採らないと決めたら、理由を `TransportRequirements.md` に書く
 
 ## 外した候補 (再提起するなら、ここに書いた条件を満たすこと)
@@ -72,6 +74,6 @@ L4 (capability の嘘)・L7 (投機的な抽象) の発見は 0 件。L1 (依存
   `SMBTransport` の `throws` に型を付けない理由 (取り消された呼び出しは `CancellationError` を投げる必要があり、`throws(SMBTransportError)` では運べない) を書いた。
   139 は案 B を採らずに done になったので、L5 の typed throws の項の条件 (採らないと決めたら理由を書く) が満たされた。残りの 3 項 (`InMemoryTransport` 136・`pipeTransceive` 146・header の offset) は条件待ち
 - 2026-12-12 (codex のレビュー。luna-max・read-only・155 と 151 を 1 本): この issue の分は指摘 P2 1 件 (`InMemoryTransport` の条件。上で直した)。ほかは反証できなかった
-  - 要確認のまま: `pipeTransceive` の「3 つ目の RPC」は、高位のメソッド (`listShares`・`lookupSIDs` の 2 つ) で数える。呼び出しの数 (4) では数えない。`patchMessageId` は前からある経路で、条件の「header を組み直す経路を足す」はまだ来ていない。
+  - 要確認のまま: `pipeTransceive` の「3 つ目の RPC」は、高位のメソッド (`listShares`・`lookupSIDs` の 2 つ) で数える。呼び出しの数 (4) では数えない。`patchMessageId` は前からある経路で、条件の「header を組み直す経路を足す」はまだ来ていない。 → 2026-12-28 に来た (上の L6 の項)
     `makeTransport` は共有の `TransportRequirements.md` に要件があり、`SMBClient.connect` の引数の doc には無い。引数の doc に足す条件は、上の記録の項で「公開の入口の doc を次に直すとき」に改めた (127 は done。36facaf は `TransportRequirements.md` を直しただけ)
 - 2026-12-17: 147 は done になった (残りの着手する条件は各コードの直近のコメントへ、資格情報の件は 063 へ移した)

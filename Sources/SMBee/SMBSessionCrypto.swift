@@ -81,7 +81,7 @@ public enum SMBSessionEncryptionAlgorithm: CaseIterable, Sendable {
 }
 
 enum SMBSessionSigning {
-    /// Signs a packet whose SMB2 signature field (bytes 48..<64) is already zeroed.
+    /// Signs a packet whose SMB2 signature field is already zeroed.
     /// Outbound packets are normalized before this call, so avoiding a second full
     /// packet copy keeps signing on the hot path focused on the CMAC/GMAC operation.
     static func signatureForNormalizedPacket(
@@ -110,7 +110,9 @@ enum SMBSessionSigning {
         sender: SMBSessionSigningSender
     ) throws -> [UInt8] {
         var normalized = packet
-        normalized.replaceSubrange(48..<64, with: Array(repeating: 0, count: 16))
+        normalized.replaceSubrange(
+            SMB2Header.FieldOffset.signature..<SMB2Header.encodedSize, with: Array(repeating: 0, count: 16)
+        )
         return try signatureForNormalizedPacket(
             algorithm: algorithm, key: key, packet: normalized, sender: sender
         )
@@ -256,8 +258,8 @@ struct SMBSessionSecurityContext {
             throw SMBCodecError.invalidValue("SMB packet signing requires a signing key")
         }
         var packet = packet
-        packet[16] |= UInt8(SMB2Flags.signed & 0xff)
-        for index in 48..<64 { packet[index] = 0 }
+        packet[SMB2Header.FieldOffset.flags] |= UInt8(SMB2Flags.signed & 0xff)
+        for index in SMB2Header.FieldOffset.signature..<SMB2Header.encodedSize { packet[index] = 0 }
         let signature: [UInt8]
 #if canImport(CryptoExtras) && !canImport(CommonCrypto)
         if signingAlgorithm == .aesCMAC, let signingCMACContext {
@@ -272,7 +274,7 @@ struct SMBSessionSecurityContext {
             algorithm: signingAlgorithm, key: signingKey, packet: packet, sender: .client
         )
 #endif
-        for index in 0..<16 { packet[48 + index] = signature[index] }
+        for index in 0..<16 { packet[SMB2Header.FieldOffset.signature + index] = signature[index] }
         return packet
     }
 

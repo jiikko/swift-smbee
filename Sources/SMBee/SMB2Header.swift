@@ -3,6 +3,22 @@
 public struct SMB2Header: Equatable, Sendable {
     public static let encodedSize = 64
 
+    /// Where each field starts in the encoded header (MS-SMB2 2.2.1). The session also writes some of them into a packet that
+    /// is encoded already.
+    enum FieldOffset {
+        static let creditCharge = 6
+        static let status = 8
+        static let command = 12
+        static let credits = 14
+        static let flags = 16
+        static let nextCommand = 20
+        static let messageId = 24
+        static let asyncId = 32
+        static let treeId = 36
+        static let sessionId = 40
+        static let signature = 48
+    }
+
     public var creditCharge: UInt16
     public var status: UInt32
     public var command: UInt16
@@ -125,24 +141,24 @@ public struct SMB2Header: Equatable, Sendable {
         guard readUInt16LE(bytes, at: 4) == 64 else {
             throw SMBCodecError.invalidValue("invalid SMB2 header size")
         }
-        let creditCharge = readUInt16LE(bytes, at: 6)
-        let status = readUInt32LE(bytes, at: 8)
-        let command = readUInt16LE(bytes, at: 12)
-        let credits = readUInt16LE(bytes, at: 14)
-        let flags = readUInt32LE(bytes, at: 16)
-        let nextCommand = readUInt32LE(bytes, at: 20)
-        let messageId = readUInt64LE(bytes, at: 24)
+        let creditCharge = readUInt16LE(bytes, at: FieldOffset.creditCharge)
+        let status = readUInt32LE(bytes, at: FieldOffset.status)
+        let command = readUInt16LE(bytes, at: FieldOffset.command)
+        let credits = readUInt16LE(bytes, at: FieldOffset.credits)
+        let flags = readUInt32LE(bytes, at: FieldOffset.flags)
+        let nextCommand = readUInt32LE(bytes, at: FieldOffset.nextCommand)
+        let messageId = readUInt64LE(bytes, at: FieldOffset.messageId)
         let asyncId: UInt64?
         let treeId: UInt32
         if (flags & SMB2Flags.asyncCommand) != 0 {
-            asyncId = readUInt64LE(bytes, at: 32)
+            asyncId = readUInt64LE(bytes, at: FieldOffset.asyncId)
             treeId = 0
         } else {
-            treeId = readUInt32LE(bytes, at: 36)
+            treeId = readUInt32LE(bytes, at: FieldOffset.treeId)
             asyncId = nil
         }
-        let sessionId = readUInt64LE(bytes, at: 40)
-        let signature = Array(bytes[48..<64])
+        let sessionId = readUInt64LE(bytes, at: FieldOffset.sessionId)
+        let signature = Array(bytes[FieldOffset.signature..<encodedSize])
         return SMB2Header(
             creditCharge: creditCharge,
             status: status,
@@ -156,6 +172,15 @@ public struct SMB2Header: Equatable, Sendable {
             signature: signature,
             asyncId: asyncId
         )
+    }
+
+    /// Gives an encoded request its MessageId, before it is signed. Throws, so that the send fails, when the packet has no whole
+    /// header: a request must not go out under the MessageId it was encoded with.
+    static func patchMessageId(_ messageId: UInt64, into packet: inout [UInt8]) throws {
+        guard packet.count >= encodedSize else { throw SMBCodecError.truncated }
+        for byteIndex in 0..<MemoryLayout<UInt64>.size {
+            packet[FieldOffset.messageId + byteIndex] = UInt8(truncatingIfNeeded: messageId >> (byteIndex * 8))
+        }
     }
 
     private static func readUInt16LE(_ bytes: [UInt8], at offset: Int) -> UInt16 {
@@ -192,24 +217,20 @@ enum SMB2Credit {
         return UInt16(min(requested, min(target, UInt32(UInt16.max))))
     }
 
-    // SMB2 header field offsets (little-endian): CreditCharge=6, Command=12, CreditRequest=14.
-    static let creditChargeFieldOffset = 6
-    static let commandFieldOffset = 12
-    static let creditRequestFieldOffset = 14
-
-    /// Patch the CreditRequest field (offset 14, UInt16 LE) of an outgoing *plaintext*
+    /// Patch the CreditRequest field of an outgoing *plaintext*
     /// SMB2 request toward `target`, so the credit window grows past its starved initial
     /// value. Returns without mutating when the packet is too short, or for CANCEL
-    /// (credit-exempt, MS-SMB2 §3.2.4.1.2). Reads CreditCharge (offset 6) and Command
-    /// (offset 12) but never mutates them. Must run *before* signing/encryption.
+    /// (credit-exempt, MS-SMB2 §3.2.4.1.2). Reads CreditCharge and Command
+    /// but never mutates them. Must run *before* signing/encryption.
     static func patchCreditRequest(into packet: inout [UInt8], balance: UInt32, target: UInt32) {
-        guard packet.count >= creditRequestFieldOffset + 2 else { return }
-        let command = UInt16(packet[commandFieldOffset]) | (UInt16(packet[commandFieldOffset + 1]) << 8)
+        typealias Offset = SMB2Header.FieldOffset
+        guard packet.count >= Offset.credits + 2 else { return }
+        let command = UInt16(packet[Offset.command]) | (UInt16(packet[Offset.command + 1]) << 8)
         guard command != SMB2Commands.cancel else { return }
-        let charge = UInt16(packet[creditChargeFieldOffset]) | (UInt16(packet[creditChargeFieldOffset + 1]) << 8)
+        let charge = UInt16(packet[Offset.creditCharge]) | (UInt16(packet[Offset.creditCharge + 1]) << 8)
         let request = creditRequest(balance: balance, charge: charge, target: target)
-        packet[creditRequestFieldOffset] = UInt8(request & 0xff)
-        packet[creditRequestFieldOffset + 1] = UInt8((request >> 8) & 0xff)
+        packet[Offset.credits] = UInt8(request & 0xff)
+        packet[Offset.credits + 1] = UInt8((request >> 8) & 0xff)
     }
 
     static func charge(forPayloadLength length: UInt64) -> UInt16 {

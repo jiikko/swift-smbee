@@ -979,6 +979,26 @@ final class SMBUnsentRequestActivationTests: SMBeeTestCase {
         try await assertM3FileIdDescriptorCodecFault(truncatePacket: true)
     }
 
+    func testRequestWhosePacketHasNoWholeHeaderFailsWithoutBeingSent() async throws {
+        let transport = SMBActivationEventTransport()
+        let session = makeSession(transport: transport, initialCredits: 1)
+        await session.setWireStateForTesting(sessionId: 1, nextMessageId: 1_500)
+        await session.setPacketMutationHookForTesting { _, packet in Array(packet.prefix(SMB2Header.encodedSize - 1)) }
+
+        do {
+            _ = try await withHangGuard("the caller of the cut request is answered") {
+                try await session.echoForTesting(treeId: 0xA)
+            }
+            XCTFail("a request without a whole header was answered")
+        } catch {
+            XCTAssertEqual(error as? SMBCodecError, .truncated)
+        }
+        XCTAssertEqual(transport.sentPackets, [])
+        let isClosed = await session.isTransportClosedForTesting()
+        XCTAssertTrue(isClosed)
+        await session.closeTransportAndWait(cause: "cut_request_test")
+    }
+
     func testCommittedChargeThreeRetirementPreservesRangeAndRemainingCredit() async throws {
         let transport = SMBActivationEventTransport()
         let clock = SMBActivationTestClock()

@@ -592,6 +592,47 @@ final class SMBRequestCodecTests: SMBeeTestCase, SMBeeTestHelpers {
         XCTAssertEqual(Array(request[72..<88]), fileId)
     }
 
+    func testFieldOffsetsNameWhereEncodePutsEachField() throws {
+        typealias Offset = SMB2Header.FieldOffset
+        let signature = (0..<16).map { UInt8(0xA0 + $0) }
+        let sync = try SMB2Header(
+            creditCharge: 0x0102, status: 0x0304_0506, command: 0x0708, credits: 0x090A, flags: 0x0B0C_0D00, nextCommand: 0x0F10_1112,
+            messageId: 0x1314_1516_1718_191A, treeId: 0x1B1C_1D1E, sessionId: 0x1F20_2122_2324_2526, signature: signature
+        ).encode()
+        XCTAssertEqual(readUInt16LE(sync, at: Offset.creditCharge), 0x0102)
+        XCTAssertEqual(readUInt32LE(sync, at: Offset.status), 0x0304_0506)
+        XCTAssertEqual(readUInt16LE(sync, at: Offset.command), 0x0708)
+        XCTAssertEqual(readUInt16LE(sync, at: Offset.credits), 0x090A)
+        XCTAssertEqual(readUInt32LE(sync, at: Offset.flags), 0x0B0C_0D00)
+        XCTAssertEqual(readUInt32LE(sync, at: Offset.nextCommand), 0x0F10_1112)
+        XCTAssertEqual(readUInt64LE(sync, at: Offset.messageId), 0x1314_1516_1718_191A)
+        XCTAssertEqual(readUInt32LE(sync, at: Offset.treeId), 0x1B1C_1D1E)
+        XCTAssertEqual(readUInt64LE(sync, at: Offset.sessionId), 0x1F20_2122_2324_2526)
+        XCTAssertEqual(Array(sync[Offset.signature..<SMB2Header.encodedSize]), signature)
+
+        let async = try SMB2Header.asyncHeader(command: SMB2Commands.cancel, messageId: 1, asyncId: 0x2728_292A_2B2C_2D2E).encode()
+        XCTAssertEqual(readUInt64LE(async, at: Offset.asyncId), 0x2728_292A_2B2C_2D2E)
+    }
+
+    func testPatchMessageIdChangesNothingElse() throws {
+        var packet = try SMB2Close.encodeRequest(
+            messageId: UInt64.max, sessionId: 0x1122_3344, treeId: 0x5566_7788, fileId: Array(repeating: 0xFF, count: 16)
+        )
+        try SMB2Header.patchMessageId(0x0102_0304_0506_0708, into: &packet)
+        XCTAssertEqual(packet, try SMB2Close.encodeRequest(
+            messageId: 0x0102_0304_0506_0708, sessionId: 0x1122_3344, treeId: 0x5566_7788, fileId: Array(repeating: 0xFF, count: 16)
+        ))
+    }
+
+    func testPatchMessageIdRefusesAPacketWithoutAWholeHeader() {
+        var packet = [UInt8](repeating: 0xFE, count: SMB2Header.encodedSize - 1)
+        let before = packet
+        XCTAssertThrowsError(try SMB2Header.patchMessageId(1, into: &packet)) {
+            XCTAssertEqual($0 as? SMBCodecError, .truncated)
+        }
+        XCTAssertEqual(packet, before)
+    }
+
     func testPatchCreditRequestWritesFieldWithoutTouchingCharge() throws {
         // READ request header: command=8, creditCharge=1, credits(CreditRequest)=1.
         var packet = try SMB2Header(creditCharge: 1, command: SMB2Commands.read, credits: 1,

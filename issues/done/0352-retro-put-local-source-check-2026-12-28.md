@@ -2,7 +2,7 @@
 
 起票日: 2026-12-28
 
-対象: [0351](done/0351-bug-smbcli-put-creates-remote-directory-before-checking-local-source.md)。
+対象: [0351](0351-bug-smbcli-put-creates-remote-directory-before-checking-local-source.md)。
 
 ## 提案があるもの
 
@@ -48,7 +48,9 @@ opus のサブエージェント 1 体に、下書きは誤っているという
 
 ## 残課題
 
-- [ ] 1 を checklist と rule の発動点に足すか (ユーザーの判断)
-- [ ] 2 を rule に足すか (ユーザーの判断)
+2026-12-28 にユーザーが 2 つとも足すと決めた。どちらも dotfiles の commit「docs(rules): 動きの変更の一覧の書き方と、検査を前へ足すときに見る経路を足す」で入れた。
 
-どちらも毎回読み込まれる rule が伸びる。余裕は 169 字だった (反証の中で数えた値)。足す前に dotfiles の `make test-instruction-budget` で数え直す。
+- [x] 1 を checklist と rule の発動点に足す
+- [x] 2 を rule に足す
+
+毎回読み込まれる字数は 114 字増えて 107,945 字になった (上限は 108,000 字)。次に rule を足すときは、先にどこかを縮める。

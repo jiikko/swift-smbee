@@ -46,7 +46,7 @@ main が確かめた範囲を各行に書く。
   P2 再帰の入口では、検査は一覧を取る段で走るので、そのファイルを `--exclude` で外しても止まり、directory ごと外すしかない。download の再帰も exclude より先に名前を検査するので揃っていて、
   退行ではない。仕様として `smbLocalDirectoryChildren` の doc に書いた。再帰の入口でも 1 ファイルの exclude で避けたいという要望が出たら、検査を exclude の後ろへ移す (download 側も同時に)。
   P3 dryRun でなければ、`uploadDirectoryRecursive` は子を一覧する前にリモートの directory を作るので、止まった directory が空のまま server に残る。名前順で先に処理したファイルは送信済み。
-  download と同じ扱いで、直していない。
+  download と同じ扱いで、直していない。→ upload は [0351](0351-bug-smbcli-put-creates-remote-directory-before-checking-local-source.md) で直した (手元の一覧を読んでから作る)。download は前のまま
   `:` は扱っていない (残り。macOS では `a:b.txt` が作れて `componentProblem` も通るので、リモートでは代替データストリームの区切りとして解釈されうる。影響は未確認)
 - [x] **L2 `SMBClientTreeSession.closeReporting(onEvent:joinEvenInsideLease:)` の三項演算子が、両方の枝で `.returnedWithoutJoining`**。`wasClosed` の分岐が働いていない (監査のエージェント 2 体が確かめた。main は未確認)。意図を確かめ、同じ値でよいなら三項演算子を消す。→ 2026-12-04 に消した (`refactor: 両方の枝が同じ値の三項演算子と、古い前提のコメントを直す (issue 131 L2・L3)`。値は変えていない。`wasClosed` で値を分ける意図があったかは確かめていない)
 - [x] **L3 `SMBPerfLog.swift` の lock のコメントの前提が古い**。コメントは macOS 13 を対象にしているので `Synchronization.Atomic` を使えないと書くが、`Package.swift` は `.macOS(.v15)` (main が確かめた)。コメントを直す。NSLock を `Mutex` / `Atomic` に置き換えるかは、触るときに性能の gate で測って決める。→ 2026-12-04 にコメントの古い前提を消した (lock は変えていない)

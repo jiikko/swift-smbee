@@ -21,7 +21,7 @@ fstat の `st_dev` / `st_ino` / `st_size` / `st_mtimespec`) を転送前後で�
 また同一 handle への再 fstat では **dev/ino は恒真** (fd は vnode に固定される) なので、
 検出シグナルの実体は size + mtime の 2 つだけ。dev/ino をフィールドに持つこと自体は無害だが、
 「replacement を検出している」わけではない (replacement は fd 保持自体が旧 inode を読み続ける
-ことで無害化している)。
+ことで無害化している)。→ 持つだけで害があった。macOS の `st_dev` は符号つきで、`/dev` の番号は起動のたびに変わる。負になると、`/dev/null` を送るだけでプロセスが落ちる。[0351](0351-bug-smbcli-put-creates-remote-directory-before-checking-local-source.md) で 2 つとも外した
 
 ## 対応方針 (案)
 

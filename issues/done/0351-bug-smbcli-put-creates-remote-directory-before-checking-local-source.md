@@ -7,7 +7,7 @@ issue に書くことと、今直すことの両方を、2026-12-28 にユーザ
 ## 概要
 
 `smbcli put` と `mput` には、送る元が無い・読めない・送れない種類だと、サーバを変えた後で知る打ち方がある。空のディレクトリが残り、打ち方によっては宛先の既存のファイルが空になる。何も送らずに成功と答える打ち方もある。
-[0350](done/0350-bug-smbcli-get-saves-under-a-url-given-as-destination.md) の「見つけた別のこと」から起こした。起こした時点で分かっていたのは空のディレクトリの件だけで、残りは測っていて見つけた。どれも送る元の確かめ方の誤りなので、一緒に直す。macOS で `put /dev/null` が時々失敗する件と、名前付きパイプを渡すと待ち続ける件も、同じ所にあったので入れた。
+[0350](0350-bug-smbcli-get-saves-under-a-url-given-as-destination.md) の「見つけた別のこと」から起こした。起こした時点で分かっていたのは空のディレクトリの件だけで、残りは測っていて見つけた。どれも送る元の確かめ方の誤りなので、一緒に直す。macOS で `put /dev/null` が時々失敗する件と、名前付きパイプを渡すと待ち続ける件も、同じ所にあったので入れた。
 
 守ること: **送る元が送れると分かるまで、サーバを変えない。**
 
@@ -59,13 +59,13 @@ Error: local source is not a regular file: /dev/stdin
 - `put -r` は、手元の 1 階層を読んでから、サーバにその階層を作る。ライブラリの `uploadDirectory` の中で直したので、`SMBee`・`SMBClient`・`SMBClientSession` も同じになる
 - 通常のファイルと `/dev/null` だけを送る。それ以外と、「0 byte」と答えるのに中身があるファイルは、宛先を開く前に断る。`/dev/null` を残すのは、宛先を空のファイルにする打ち方として通っていて、0 byte という答えも正しいため。`/dev/null` の更新時刻は比べない
 - 種類は、開く前と開いた後の 2 回見る。名前付きパイプは開くだけで待つので、先にパスの種類で断る。開くまでの間にパスの指すものが変わることもあるため、開いたものの種類でも断る
-- デバイスの番号と inode は、どのファイルでも比べない。開いたままのファイルではどちらも変わらないので、比べても何も見つからない。[081](done/081-design-upload-snapshot-blind-to-mtime-preserving-writes.md) は「持つこと自体は無害」として残していたが、違った
+- デバイスの番号と inode は、どのファイルでも比べない。開いたままのファイルではどちらも変わらないので、比べても何も見つからない。[081](081-design-upload-snapshot-blind-to-mtime-preserving-writes.md) は「持つこと自体は無害」として残していたが、違った
 - `put` (`-r` なし) は接続する前に元を確かめる。`mput` はファイルごとに、親を作る前に確かめる。どちらもライブラリの upload と同じ検査を呼ぶ (`smbRequireUploadableFile`)
-- `put -r`・`mput -r` の元がディレクトリへのシンボリックリンクなら、macOS と Linux の両方で断る。macOS では前から失敗していて、Linux は何も送らずに成功と答えていた。[141](done/141-design-local-recursive-walk-differs-between-put-and-mput.md) の「根が symlink のときは両方の入口が辿る」は、測ると違った。`-r` なしの `mput <リンク>` は、前と同じくリンクの先のファイルを送る
+- `put -r`・`mput -r` の元がディレクトリへのシンボリックリンクなら、macOS と Linux の両方で断る。macOS では前から失敗していて、Linux は何も送らずに成功と答えていた。[141](141-design-local-recursive-walk-differs-between-put-and-mput.md) の「根が symlink のときは両方の入口が辿る」は、測ると違った。`-r` なしの `mput <リンク>` は、前と同じくリンクの先のファイルを送る
 - ディレクトリに `-r` を付け忘れたときは、引数の誤り (rc=2) として断る。`--skip-existing` を付けたときは前からこう答えていた。元がディレクトリへのリンクなら `-r` を付けても断るので、リンクではなくディレクトリを渡すように案内する
-- 判定の順: [0332](done/0332-refactor-extract-handshake-directory-transfer-and-upload.md) が「保つこと」に挙げた upload の順のうち、ディレクトリの `skipExisting` は、手元の一覧 (名前の検査を含む) の後になる。一覧に出た 1 件ごとの順 (名前・exclude・include・転送) は変えていない。download・upload・copy の順を 1 つの関数に寄せる件 ([146](done/146-chore-duplication-audit-low-findings-and-rejections.md)) は、`skipExisting` を含む判定のどれかを次に変えるときが条件で、字面ではこれに当たる。寄せるのは挙動を変えない単独の commit にするものなので、ここでは行わず、146 に書き足す
+- 判定の順: [0332](0332-refactor-extract-handshake-directory-transfer-and-upload.md) が「保つこと」に挙げた upload の順のうち、ディレクトリの `skipExisting` は、手元の一覧 (名前の検査を含む) の後になる。一覧に出た 1 件ごとの順 (名前・exclude・include・転送) は変えていない。download・upload・copy の順を 1 つの関数に寄せる件 ([146](146-chore-duplication-audit-low-findings-and-rejections.md)) は、`skipExisting` を含む判定のどれかを次に変えるときが条件で、字面ではこれに当たる。寄せるのは挙動を変えない単独の commit にするものなので、ここでは行わず、146 に書き足す
 
-[131](done/131-chore-design-audit-low-findings-and-rejections.md) は、`put -r` が一覧の前にディレクトリを作るのを「download と同じ扱いで、直していない」としていた。変えるのは、残骸が他の人も見るサーバに残ることと、`--skip-existing` を付けると打ち間違いが成功に見えることが、測って分かったため。
+[131](131-chore-design-audit-low-findings-and-rejections.md) は、`put -r` が一覧の前にディレクトリを作るのを「download と同じ扱いで、直していない」としていた。変えるのは、残骸が他の人も見るサーバに残ることと、`--skip-existing` を付けると打ち間違いが成功に見えることが、測って分かったため。
 
 ### 変わること
 
@@ -83,7 +83,7 @@ Error: local source is not a regular file: /dev/stdin
 | `put -r --continue-on-error` の木の中に名前付きパイプがある | そこで待つ | 残りを送ってから rc=1 |
 | 送れないディレクトリの `mkdir` の知らせ (画面の行・`onAction`・`--json`・`would mkdir`) | 出してから失敗する | 出さない |
 
-`--skip-existing` の行は、[0324](done/0324-ux-single-file-get-put-ignore-skip-existing-and-overwrite.md) の「手元のファイルが無い・ディレクトリのときは、飛ばさずに失敗する」と同じ考え方。
+`--skip-existing` の行は、[0324](0324-ux-single-file-get-put-ignore-skip-existing-and-overwrite.md) の「手元のファイルが無い・ディレクトリのときは、飛ばさずに失敗する」と同じ考え方。
 
 `put -r --skip-existing` は、宛先がもうあれば、渡したディレクトリの中を見ずに丸ごと飛ばす。変わったのは、そのディレクトリを読めないか、直下に `\` を含む名前があるときだけ。だから、途中で失敗した `put -r` を `--skip-existing` で打ち直すと、残りを送らないまま rc=0 で終わる。続きを送るのは `--resume`。
 
@@ -104,16 +104,16 @@ share の直下へ送るときだけは、中のディレクトリを 1 つず�
 
 - `put -r` の途中で失敗したとき、それまでに送ったファイルと作ったディレクトリは残る。前と同じ
 - `--dry-run` はファイルを開かないので、読めないファイルにも `would upload` と答える。前と同じ。断るようになった `/proc` の下のファイル・デバイス・名前付きパイプにも、そう答える
-- 木の中のデバイスと名前付きパイプで `put -r` は失敗し、`mput -r` は通常のファイルだけを拾うので飛ばす ([162](done/162-bug-smbcli-mput-non-recursive-follows-symlinks.md))
+- 木の中のデバイスと名前付きパイプで `put -r` は失敗し、`mput -r` は通常のファイルだけを拾うので飛ばす ([162](162-bug-smbcli-mput-non-recursive-follows-symlinks.md))
 - Linux の `/sys` の下のファイルは、1 ページの大きさを答えるのに中身は短い。宛先を開いた後で失敗し (rc=1)、既存のファイルは書き換わる。前と同じ
 - `put -r --resume` は大きさだけを比べる。`/proc` の下のファイルは、サーバに空のファイルがあると「同じ大きさ」として飛ばす。前と同じ
 - `mput --skip-existing --atomic-replace` は、先にサーバの名前を見る。読めないファイルでも、宛先があれば飛ばす。前と同じ (`put --skip-existing` は今回から失敗する)
-- `put -r --create-dirs` は、宛先の親を作らないまま、親が無ければ rc=4 で終わる。`-r` に `--create-dirs` が効かないことを知らせない。前と同じ
+- `put -r --create-dirs` は、宛先の親を作らないまま、親が無ければ rc=4 で終わる。`-r` を付けると `--create-dirs` は使われず、そのことを知らせない。前と同じ
 - `put -r /絶対パス/link/.` は、リンクの先のディレクトリを送る。`mput -r` の同じ打ち方は断る。前は、macOS の `mput -r` は断り、Linux の `mput -r` は何も送らずに成功と答えていた
 - macOS で読めないファイルを `put` すると、OS の error が「保存する権限が無い」と言う (`You don’t have permission to save the file …`)。前と同じ
 - 1 byte の読み取りが返らないファイルは、前は空のファイルを作って rc=0 で終わっていたのが、待つようになった。`--operation-timeout 1` を付けても同じ (溜まったメッセージを読み終えた Linux の `/proc/kmsg` で測り、5 秒で止めた)。その間は、同じ `SMBClientSession` のほかの操作も待つ (コードを読んだ結論)
 - 確かめてから開くまでの間に元が消えた場合と、読んでいる途中で失敗した場合は、前と同じくサーバに影響が残る
-- 受け取る向きにも同じ形がある。`get -r` で URL を打ち間違えると、手元に空のディレクトリが残る ([131](done/131-chore-design-audit-low-findings-and-rejections.md))。`get` が失敗しても、手元に作った親が残る ([0350](done/0350-bug-smbcli-get-saves-under-a-url-given-as-destination.md))。残るのが自分の手元なので、ここでは直さない
+- 受け取る向きにも同じ形がある。`get -r` で URL を打ち間違えると、手元に空のディレクトリが残る ([131](131-chore-design-audit-low-findings-and-rejections.md))。`get` が失敗しても、手元に作った親が残る ([0350](0350-bug-smbcli-get-saves-under-a-url-given-as-destination.md))。残るのが自分の手元なので、ここでは直さない
 
 ## 関連ファイル
 
@@ -130,6 +130,8 @@ share の直下へ送るときだけは、中のディレクトリを 1 つず�
 
 デバイスの番号と inode の欄を外して直した (「決めたこと」)。番号が負のファイルを渡すテスト (`testASourceOnADeviceWithANegativeNumberIsTaken`) を足したので、macOS ではどの起動でも、この変換が戻ると落ちる。Linux の番号は符号なしなので、Linux では見つけられない。
 
+2 本目の commit (`2413209b`) の CI では、macOS 15 の job で 1,684 本が最後まで走り、失敗は 0 だった。番号が負のファイルのテスト・`/dev/null` の 2 本・前は走らなかった `SMBUploadTargetTests` も通っている。
+
 ## 確かめたこと (2026-12-28。最後の形の実装で)
 
 - [x] 直す前と後の smbcli で本物の Samba へ同じ 102 通りを打ち、終了コードとサーバの中身の差を機械で出した。変わったのは macOS で 60 通り、Linux で 66 通り。どれも、上の 2 つのテーブルか「残ること」に書いてある
@@ -139,6 +141,7 @@ share の直下へ送るときだけは、中のディレクトリを 1 つず�
 - [x] macOS でだけ意味のあるテストの中身を、取り出して macOS で動かした。番号が負のファイルは、今の形では通り、変換を戻した形ではプロセスが落ちる。名前付きパイプの見張りは、開いて待つ読み手を 300 回とも捕まえ、誰も開いていないときに「開いた」と答えたのは 0 回
 - [x] E2E (Linux の container): SMB 3.0.2 の暗号化必須で 40 本、SMB 3.1.1 の署名必須で 6 本が通り、失敗 0。macOS の smbcli は `bin/e2e/smbcli-smoke.sh` で本物の Samba に通した。この Mac では `make smoke` が動かないので、この 3 つで代えた
 - [x] macOS の `swift build` と `make lint`。未使用の宣言は 0 件
+- [x] CI (`2413209b`): Test・E2E・Performance が通った。Test の macos-tsan は、GitHub の runner が付かずに 1 度取り消され、起動し直して通った。Performance の 6 つの差は、どれも同じコードを測ったときに出る大きさの内側
 
 転送の命令の数 (`bin/linux-test instructions`) は比べていない。足したのはファイルとディレクトリ 1 つごとの確認で、READ・WRITE の 1 回ごとに通るコードは変えていない。
 

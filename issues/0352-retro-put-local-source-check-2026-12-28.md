@@ -2,7 +2,7 @@
 
 起票日: 2026-12-28
 
-対象: [0351](0351-bug-smbcli-put-creates-remote-directory-before-checking-local-source.md)。
+対象: [0351](done/0351-bug-smbcli-put-creates-remote-directory-before-checking-local-source.md)。
 
 ## 提案があるもの
 

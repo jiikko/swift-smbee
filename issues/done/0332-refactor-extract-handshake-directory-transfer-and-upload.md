@@ -52,7 +52,7 @@
 
 - 出すもの: 選択肢をまとめた値の型と、ディレクトリをたどる型。再帰専用の `remoteResumeTarget`・`existingLocalFileSize`・`createDirectoryIfNeeded` も移す。`localFileSize` は `downloadCore` の resume も使うので、共通の補助として残す
 - 保つこと (download の判定の順): 名前の検査 → reparse point (skip を知らせる) → exclude → resume の大きさの比較 → skipExisting → include
-- 保つこと (upload の判定の順): 名前と symlink の検査 (列挙の `smbLocalDirectoryChildren` の中) → exclude → include → resume の照合 → 転送の後の同名の失敗による skipExisting。ディレクトリの skipExisting は、再帰の先頭で見る
+- 保つこと (upload の判定の順): 名前と symlink の検査 (列挙の `smbLocalDirectoryChildren` の中) → exclude → include → resume の照合 → 転送の後の同名の失敗による skipExisting。ディレクトリの skipExisting は、再帰の先頭で見る (→ [0351](0351-bug-smbcli-put-creates-remote-directory-before-checking-local-source.md) から、手元の一覧と名前の検査が先)
 - 先に足すテスト: exclude に当たる reparse point と、include に当たらない既存のファイルについて、download が skip を知らせること。include / exclude を渡す今のテストは dry run だけで、この順を変えても落ちない
 - 順の統一は、146 が「この 3 つの判定のどれかを次に変えるとき」と決めているので、この抽出に混ぜない
 - 保つこと (include): include はファイルにだけ当て、ディレクトリには当てずに入る

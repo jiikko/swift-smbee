@@ -46,6 +46,7 @@
 - **named pipe の RPC を始める手順が `listShares` と `lookupSIDs` に写されている** (`SMBSession+Operations.swift`)。条件: 3 つ目の RPC を足すとき (数える単位は高位のメソッド。今は `listShares`・`lookupSIDs` の 2 つで、`lookupSIDs` の中の OpenPolicy2・LookupSids・Close は 1 つと数える。151 と同じ数え方。`SMBSession+Operations.swift` の `withOpenedHandle` の形と揃える)
 - **再帰の 1 entry ごとの判定の順 (名前の検査・exclude・reparse の skip・include・skipExisting) が download・upload・copy の 3 つで違う**。判定を返す関数 1 つにする (前は「126 で再帰を session の層へ移すとき」を条件にしていたが、126 は本体を移さずに閉じたので、条件は「この 3 つの判定のどれかを次に変えるとき」に替えた。2026-12-12)。exclude に当たる reparse point を skip として報告するかを先に決める
   - 126 は 2026-12-11 に done。再帰の本体は `SMBClientAPI.swift` に残したまま (session の公開 API から呼ぶ形) で閉じたので、この判定の順はまだ 3 つに分かれている (継続)
+  - 2026-12-28: [0351](0351-bug-smbcli-put-creates-remote-directory-before-checking-local-source.md) で、upload のディレクトリの skipExisting を手元の一覧の後に動かした。条件は来たが、寄せるのは挙動を変えない単独の commit にするものなので扱わなかった (継続。今から着手できる)
 - **`\\server\share[\path]` の分解が 4 か所、UNC の組み立てが 2 か所**。134 で DFS の解決を切り出すときに寄せる
   → 2026-12-12 (codex のレビュー): 分解は `dfsShare`・`dfsRelativePath`・`SMBDfsReferralTarget.parse`・`treeConnectPath`。組み立ては root (`\\host\share`) を作るのが 2 か所 (`SMBClient` の tree connect・`treeConnectPath` の作り直し)、
   DFS の resolver が referral の address に suffix を足すのを含めると 3 か所。134 は done (DFS の解決を `SMBDfsResolver` へ切り出した) で、この項は扱わなかった。今から着手できる (root だけ寄せるか、suffix の連結も含めるかを先に決める)

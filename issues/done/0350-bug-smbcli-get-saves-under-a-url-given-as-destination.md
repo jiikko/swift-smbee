@@ -64,7 +64,7 @@ Error: Local destination must be a path, not a URL. To copy within a share, use 
 ## 見つけた別のこと (直していない)
 
 - 接続に失敗した `get` はふつうの保存先でも親のディレクトリを残す (`get <URL> out/b` で `./out`)
-- `put` は、手元のファイルやディレクトリが無いことを、サーバにディレクトリを作った後に知る。`put -r <無いディレクトリ> <URL>` は空のディレクトリを、`put --create-dirs <無いファイル> <URL>/new/b` は `new` を残して rc=1 で終わる
+- `put` は、手元のファイルやディレクトリが無いことを、サーバにディレクトリを作った後に知る。`put -r <無いディレクトリ> <URL>` は空のディレクトリを、`put --create-dirs <無いファイル> <URL>/new/b` は `new` を残して rc=1 で終わる → [0351](0351-bug-smbcli-put-creates-remote-directory-before-checking-local-source.md) で解消
 - `put` の元の `file:` は今もビルドによって読み方が変わる。この Mac では `file:///tmp/x` で `/tmp/x` を上げる
 
 ## 関連ファイル

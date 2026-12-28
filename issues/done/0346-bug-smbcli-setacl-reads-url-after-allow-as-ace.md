@@ -129,3 +129,11 @@ Samba の container (`smb302-encrypted-required`) では、`setacl --allow <所�
 - 2026-12-28: 案 1 で直した (「fix: smbcli setacl で、--allow・--deny の後ろに書いた URL を URL として読む (issue 0346)」)
   - commit の前に opus の反証レビューを 1 回通した。案 1 の判断と実装は崩れなかった。指摘は 7 件 (どれも P3) で、全部直した:
     断る文が正しい URL を指す・help の文の語順・互換性の文書の 1 文の読み違い・ACE の一覧を渡す script への注意 (同じ文書に足した)・この issue の件数の誤り・password の文の範囲・採らない案の書き漏れ
+- 2026-12-28: 同じ宣言を、SwiftLint の custom rule `smbcli_option_takes_url` で止めるようにした (「test: smbcli の option が後ろの URL まで値に取る宣言を、SwiftLint の規則で止める (issue 0346)」)
+  - 止めるのは `Sources/smbcli` の 3 つ: `.upToNextOption`・`@Option` の `parsing: .remaining`・文字列を渡した `defaultAsFlag:`。
+    3 つ目は値を省ける option で、`--log <url>` と打つと URL を値に取り、この issue と同じ文で断られる (ArgumentParser 1.8.2 で動かして確かめた)。見逃す形は規則のコメントに書いた
+  - 直す前の `Sources/smbcli` に当てると、原因の 2 行だけが落ちる。今のコードは 0 件。規則を 14 通りに壊すと、どれも自己テスト (`make test-lint-rules`) が落ちる
+  - commit の前に opus の反証レビューを 2 回通した。採らなかった指摘は 3 件:
+    - 自己テストは severity・message・`included` の範囲の誤りに気づかない。ほかの 21 本の規則も同じで、直すなら自己テストの側を直す
+    - 文字列を渡した `defaultAsFlag:` に、知らない値を断る `transform:` を付けた形は、URL を取らないのに落ちる。決まった語の enum に替えれば済む
+    - `defaultAsFlag:` を、変数や `URL(…)` を渡したときも落とす案。`Color.auto` と型の名前を付けて書いた正しい enum まで落ちる

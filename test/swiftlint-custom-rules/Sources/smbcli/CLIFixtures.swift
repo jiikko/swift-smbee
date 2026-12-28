@@ -26,3 +26,37 @@ func stdoutFixtures(_ data: Data, name: String) {
     let text = "print(name)" // clean: smbcli_stdout_through_shared_writer
     _ = (handle, other, text)
 }
+
+struct OptionFixtures {
+    @Option(name: .long, parsing: .upToNextOption, help: "x") var list: [String] = [] // expect: smbcli_option_takes_url
+    let strategy: ArrayParsingStrategy = .upToNextOption // expect: smbcli_option_takes_url
+    @Option(parsing: ArrayParsingStrategy.remaining) var rest: [String] = [] // expect: smbcli_option_takes_url
+    @Option(
+        name: .long,
+        // expect-next: smbcli_option_takes_url
+        parsing:
+            .remaining
+    )
+    var wrapped: [String] = []
+    @Option(
+        name: .long,
+        // expect-next: smbcli_option_takes_url
+        defaultAsFlag:
+            "smbcli.log"
+    )
+    var log: String?
+
+    @Option(parsing: .unconditionalSingleValue) var dashed: [String] = [] // clean: smbcli_option_takes_url
+    @Option(name: .long, defaultAsFlag: .auto, help: "x") var color: Color? // clean: smbcli_option_takes_url
+    @Option(name: .long, defaultAsFlag: 3) var retries: Int? // clean: smbcli_option_takes_url
+    @Argument(
+        // Every URL that follows.
+        parsing: .remaining, // clean: smbcli_option_takes_url
+        help: "x"
+    )
+    var urls: [String] = []
+    let left = Cursor(parsing: input.remaining) // clean: smbcli_option_takes_url
+    let text = "parsing: .upToNextOption" // clean: smbcli_option_takes_url
+    // Not `parsing: .remaining`, which takes the URL. // clean: smbcli_option_takes_url
+    /// Not `.upToNextOption`, which takes the URL. // clean: smbcli_option_takes_url
+}

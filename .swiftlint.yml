@@ -384,3 +384,22 @@ custom_rules:
       - string
     message: "Write stdout through printLine / printJSON (SMBCLIStandardError), which escape terminal controls in server-chosen text (issue 167)"
     severity: error
+
+  smbcli_option_takes_url:
+    name: "An option of smbcli leaves the URL to the command"
+    # With many options, a usage line puts them before the URL: `smbcli setacl [<options>] <url>`. An option that takes
+    # every value up to the next option (`.upToNextOption`), or all that follows (`.remaining`), takes the URL too, and the
+    # command line is refused (issue 0346). So does an option that may be typed without its value (`defaultAsFlag:`) when
+    # any text is a value for it. An enum of fixed words is fine there: the URL is not one of them.
+    # Detects `.upToNextOption`, an `@Option` with `parsing: .remaining`, and `defaultAsFlag:` before a string literal, in
+    # Sources/smbcli. A list `@Argument` is left alone: it reads `.remaining` with or without saying so. Does not detect a
+    # `.remaining` that comes from a variable, or a `defaultAsFlag:` before anything else that reads any text (a variable,
+    # `URL(…)`, an enum with a case for it).
+    included: '(^|/)Sources/smbcli/.*\.swift$'
+    regex: '\.upToNextOption|(?<!@Argument\([^)]{0,200})parsing:\s*(ArrayParsingStrategy)?\.remaining|defaultAsFlag:(?=\s*")'
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - string
+    message: "An option written this way also takes the URL typed after it (issue 0346): leave `parsing:` out and repeat the option for each value; use `defaultAsFlag:` with an enum of fixed words, not with a path or a name"
+    severity: error

@@ -527,7 +527,7 @@ RTT 20 ms の 64 MiB read は、1 往復 1 本の上限（約 50 MiB/s）を超�
 `Network performance study` run 52311069939（後 = commit 253132d0、前 = `baseline_ref=8c10bc09`。`experiment=fix-ab`、`workload=small-read`、`rtt_levels=0,5,20`、
 60 件 × 64 KiB、20 invocations × 3 samples、warm-up 1）。同じ runner で前と後を交互に測った。値は 1 件あたりの wall の median（ms。括弧は MAD）。
 差は組ごとの比の幾何平均、p は符号を入れ替える検定を 12 個の比較でまとめて Holm で補正した値（計算は `bin/ci/compare-resource-performance` の関数）。
-足した RTT の実測は、5 ms で 4.99〜5.37 ms、20 ms で 20.03〜20.46 ms。
+追加 RTT の実測は、5 ms で 4.99〜5.37 ms、20 ms で 20.03〜20.46 ms。
 
 | 読み方 | 設定 | 追加 RTT | 前 | 後 | 差（95% CI） | p |
 |---|---|---|---|---|---|---|

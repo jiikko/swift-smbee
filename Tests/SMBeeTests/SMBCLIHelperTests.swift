@@ -428,7 +428,7 @@ final class SMBCLIHelperTests: SMBeeTestCase {
     func testSetACLWritesDenyACEsBeforeAllowACEs() throws {
         let command = try SetACL.parse([
             "smb://user@host/share/f",
-            "--allow", "S-1-1-0:0x1F01FF", "S-1-5-32-545:0x120089",
+            "--allow", "S-1-1-0:0x1F01FF", "--allow", "S-1-5-32-545:0x120089",
             "--deny", "S-1-5-21-1-2-3-1001:0x00010000"
         ])
         let dacl = try XCTUnwrap(command.makeDACL())
@@ -436,6 +436,53 @@ final class SMBCLIHelperTests: SMBeeTestCase {
         XCTAssertEqual(dacl.map(\.trusteeSID), ["S-1-5-21-1-2-3-1001", "S-1-1-0", "S-1-5-32-545"])
 
         XCTAssertNil(try SetACL.parse(["smb://user@host/share/f", "--owner", "S-1-5-32-544"]).makeDACL())
+    }
+
+    /// The usage line puts the URL last (issue 0346).
+    func testSetACLReadsAURLWrittenRightAfterAnACE() {
+        let url = "smb://user@host/share/f"
+        let everyone = "S-1-1-0:0x1F01FF"
+        let users = "S-1-5-32-545:0x120089"
+        let commandLines: [(arguments: [String], allow: [String], deny: [String])] = [
+            (["--allow", everyone, url], [everyone], []),
+            (["--deny", everyone, url], [], [everyone]),
+            (["--allow=\(everyone)", url], [everyone], []),
+            (["--allow", everyone, "--allow", users, url], [everyone, users], []),
+            (["--allow", everyone, "--deny", users, url], [everyone], [users]),
+            (["--json", "--allow", everyone, url], [everyone], []),
+            (["--deny", everyone, url, "--force"], [], [everyone])
+        ]
+        for (arguments, allow, deny) in commandLines {
+            guard let command = try? SMBCLI.parseAsRoot(["setacl"] + arguments) as? SetACL else {
+                XCTFail("refused: \(arguments)")
+                continue
+            }
+            XCTAssertEqual(command.url, url, "\(arguments)")
+            XCTAssertEqual(command.allow, allow, "\(arguments)")
+            XCTAssertEqual(command.deny, deny, "\(arguments)")
+        }
+    }
+
+    func testSetACLRefusesAnACEWithoutItsOwnOption() {
+        let url = "smb://user@host/share/f"
+        let everyone = "S-1-1-0:0x1F01FF"
+        let users = "S-1-5-32-545:0x120089"
+        let ownOption = "Each ACE needs its own --allow or --deny"
+        let commandLines: [(arguments: [String], message: String)] = [
+            ([url, "--allow", everyone, users], "Unexpected argument '\(users)'"),
+            ([url, "--deny", everyone, users], "Unexpected argument '\(users)'"),
+            (["--allow", everyone, users, "--force", url], ownOption),
+            (["--allow", everyone, users, "--", url], ownOption),
+            (["--deny", everyone, users, url], ownOption),
+            ([everyone, url], ownOption)
+        ]
+        for (arguments, message) in commandLines {
+            XCTAssertThrowsError(try SMBCLI.parseAsRoot(["setacl"] + arguments), "\(arguments)") { error in
+                let report = cliFailureReport(error, jsonOutput: false, showsUsage: true)
+                XCTAssertEqual(report.code, SMBCLIExitCode.usage, "\(arguments)")
+                XCTAssertEqual(report.standardError.components(separatedBy: "\n").first, "Error: \(message)", "\(arguments)")
+            }
+        }
     }
 
     /// Refused while parsing, before `run` could ask for a password (issue 229).

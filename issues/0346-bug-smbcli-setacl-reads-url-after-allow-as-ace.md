@@ -51,7 +51,9 @@ swift-argument-parser の `upToNextOption` は、次の option か `--` が来�
 `smbcli` で配列を受ける option のうち、この読み取り方をするのは `setacl` の 2 つだけ。`get`・`put`・`cp` の `--include`・`--exclude` と `mget`・`mput` の `--exclude` は、
 1 つの option に値を 1 つ取る (`smbcli get --include '*.txt' <url> <保存先> -r --dry-run` は、同じ並びで接続まで進む)。
 
-## 対応方針 (どちらを採るかの判断が要る)
+## 対応方針
+
+2026-12-28 に案 1 を採った。推奨を反証レビューに通した上で選んでよいという、ユーザーの許可 (2026-12-06) による。
 
 1. **`parsing:` を外し、値の読み取り方を、ほかの配列の option と揃える (1 つの option が取る値は 1 つ)** [推奨]。使い方の行のとおりの並びが通り、help の「repeatable」とも合う。
    zsh の補完も、`--allow` を何度でも候補へ出すようになる (今は 1 回だけ。`get` の `--include` は何度でも出る)。
@@ -67,18 +69,55 @@ swift-argument-parser の `upToNextOption` は、次の option か `--` が来�
 `password` を含む URL も画面に出る。同じ理由で採らないと 224 で決めている (今も `setacl --timeout <url>` のエラーの文には URL が出る)。
 → 2026-12-27: URL の password は [0349](done/0349-bug-smbcli-argument-errors-print-url-password.md) で `***` になる。残る理由は、伏せられない打ち間違い (0349 の一覧) と、URL そのものが文に出ること。
 
+もう 1 つの採らない案 (2026-12-28 の反証レビューで挙がった。試していない): `url` を省略できる引数にし、`upToNextOption` のまま、`validate()` で `--allow`・`--deny` に入った `smb://…` を `url` へ移す形。
+今通る打ち方は全部残る。その代わり、使い方の行が `[<url>]` になり、「URL が無い」の文も自分で作ることになる。`--allow A <url> B` まで通り、ほかの配列の option と読み方が揃わない。
+
 ## 受け入れ条件
 
 案 1:
 
-- [ ] 上の表で今 rc=2 の並びが解析を通ることを、`url`・`allow`・`deny` の値まで見るテストで固定する
-- [ ] `<url> --allow A B`・`--allow A B --force <url>`・`--allow A B -- <url>` が rc=2 で断られることと、そのときの文をテストで固定する (`SMBCLIURLValidationTests` と同じく、`parseAsRoot` から見る)
-- [ ] help に「ACE ごとに option を繰り返す」と書く
-- [ ] [docs/api-stability.md](../docs/api-stability.md) の「Breaking changes」に 1 行足す
+- [x] 上の表で今 rc=2 の並びが解析を通ることを、`url`・`allow`・`deny` の値まで見るテストで固定する
+- [x] `<url> --allow A B`・`--allow A B --force <url>`・`--allow A B -- <url>` が rc=2 で断られることと、そのときの文をテストで固定する (`SMBCLIURLValidationTests` と同じく、`parseAsRoot` から見る)
+- [x] help に「ACE ごとに option を繰り返す」と書く
+- [x] [docs/api-stability.md](../docs/api-stability.md) の「Breaking changes」に 1 行足す
 
-案 2:
+案 2 (採らなかったので対象外):
 
-- [ ] `setacl --help` の `USAGE:` とエラーの `Usage:` が、URL を先に書く形であることを、テストで固定する。並びのテストだけでは、直ったかを見分けられない (URL を先に書いた打ち方は、今も通る)
+- `setacl --help` の `USAGE:` とエラーの `Usage:` が、URL を先に書く形であることを、テストで固定する。並びのテストだけでは、直ったかを見分けられない (URL を先に書いた打ち方は、今も通る)
+
+## 結果 (2026-12-28)
+
+`parsing:` を外し、`--allow`・`--deny` の 1 つの option が取る ACE を 1 つにした。
+
+`--allow A B --force <url>` では、B が URL の位置に入る。「invalid SMB URL」と断ると、正しく打った URL が悪いように読める。
+そこで、URL の位置の値が SID の形 (`S-1-` で始まる) なら「Each ACE needs its own --allow or --deny」と断る。
+
+断っていた範囲は、概要に書いた「最後の option にして打つ」形より広かった。URL の後ろに option を続けた形 (`--allow A <url> --force`) も、同じ理由で断っていた。
+`--allow` か `--deny` の値のすぐ後ろに URL があれば起きる。
+
+直す前と後の `smbcli` に同じ 42 通りの並びを打ち、終了コードと出力を比べた。変わったのは 27 通りで、どれも次の 3 つのどれかに当たる。
+
+| 変わり方 | 件数 | 例 |
+|---|---|---|
+| 断っていた → 通る | 10 | 上の表で rc=2 だった 6 通り・`--allow A <url> --force` |
+| 通っていた → rc=2 で断る | 10 | `<url> --allow A B`・`--allow A B --force <url>`・`--allow=A B --force <url>` |
+| rc=2 のまま、文が変わる | 7 | `--allow A B <url>` は「Each ACE needs its own --allow or --deny」、`--allow S-1-1-0 <url>` は「ACE must be SID:MASK」になる。2 つは、エラーに添える help の文だけが変わる |
+
+42 通りの中に、URL の password が出る並びは無かった。0349 で「伏せられない」と決めた打ち方 (引用符を付けずに打って空白で割れた URL など) は、`setacl --allow <ACE>` の後ろでも出るようになった。`stat` などでは前から出る。
+
+取り違えて書く並びが新しくできていないかは、もっと多くの並びで見た。`setacl` の `url`・`allow`・`deny`・`owner`・`force`・`json` だけを写した小さなプログラムを repo と同じ ArgumentParser (1.8.2) で作り、
+5 語までの並び 271,453 通りを、直す前と後の読み取り方の両方に通した (プログラムは repo に残していない)。
+
+- 直す前と後のどちらでも通るのに、違う値として読む並び: 0
+- 通るようになった並び: 1,524。どれも、解析器を使わずに書いた「1 つの option が値を 1 つ取る」読み方と一致した
+- 断るようになった並び: 968。どれも、1 つの option の後ろに ACE を 2 つ以上並べた形
+
+Samba の container (`smb302-encrypted-required`) では、`setacl --allow <所有者>:0x1F01FF --allow S-1-1-0:0x1201BF <url>` で書いた権限を `acl` で読み直せた。断る並びでは、サーバの ACL は変わらなかった。
+
+`smbcli --generate-completion-script zsh` は、`--allow` と `--deny` を繰り返せる option (`*--allow`) として書き出すようになった。fish のスクリプトは説明の文だけが変わり、bash は変わらない。
+
+テストは `SMBCLIHelperTests` の `testSetACLReadsAURLWrittenRightAfterAnACE` と `testSetACLRefusesAnACEWithoutItsOwnOption`。
+`--allow` だけを前の読み取り方に戻すと 7 行、`--deny` だけを戻すと 5 行、SID の形の断りを外すと 4 行が落ちる。落ちるのは、どれも戻した所を通る行だけ。
 
 ## 見つけた経緯
 
@@ -87,3 +126,6 @@ swift-argument-parser の `upToNextOption` は、次の option か `--` が来�
 ## 進捗
 
 - 2026-12-26: 起票。直していない。opus の反証レビューを 1 回通した。断る並び・原因・「2 つだけ」・「取り違えて書くことは無い」は崩れず、受け入れ条件・残る形・224 の決定・案ごとの差を足した
+- 2026-12-28: 案 1 で直した (「fix: smbcli setacl で、--allow・--deny の後ろに書いた URL を URL として読む (issue 0346)」)
+  - commit の前に opus の反証レビューを 1 回通した。案 1 の判断と実装は崩れなかった。指摘は 7 件 (どれも P3) で、全部直した:
+    断る文が正しい URL を指す・help の文の語順・互換性の文書の 1 文の読み違い・ACE の一覧を渡す script への注意 (同じ文書に足した)・この issue の件数の誤り・password の文の範囲・採らない案の書き漏れ

@@ -920,10 +920,10 @@ struct SetACL: AsyncParsableCommand {
     @Argument(help: "smb://user@host[:445]/share/path")
     var url: String
 
-    @Option(name: .long, parsing: .upToNextOption, help: "ACCESS_ALLOWED ACE as SID:MASK, repeatable. Written after every --deny ACE")
+    @Option(name: .long, help: "ACCESS_ALLOWED ACE as SID:MASK, written after every --deny ACE. Repeat the option for each ACE")
     var allow: [String] = []
 
-    @Option(name: .long, parsing: .upToNextOption, help: "ACCESS_DENIED ACE as SID:MASK, repeatable. Written before every --allow ACE")
+    @Option(name: .long, help: "ACCESS_DENIED ACE as SID:MASK, written before every --allow ACE. Repeat the option for each ACE")
     var deny: [String] = []
 
     @Option(name: .long, help: "Set owner SID (S-1-...). Requires WRITE_OWNER access.")
@@ -949,6 +949,10 @@ struct SetACL: AsyncParsableCommand {
 
     /// Before `run` reads a password (issue 229): a missing or malformed ACE needs no credential to report.
     func validate() throws {
+        // `--allow A B --force <url>` leaves B where the URL belongs, and "invalid SMB URL" would point at the URL.
+        guard !url.hasPrefix("S-1-") else {
+            throw ValidationError("Each ACE needs its own --allow or --deny")
+        }
         try validateSMBURLs(smbURLArguments)
         _ = try makeDACL()
     }

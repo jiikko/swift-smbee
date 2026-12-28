@@ -12,3 +12,4 @@
 - `supplemental.txt`: 追加の filter (`SMBOperationalCoverageE2ETests` など) を回す run が、profile によらず必ず通すテスト
 
 profile やサーバの対応で skip しうる E2E を足したら、それが通る profile の一覧に入れる (入れないと、その profile でも skip のまま緑になる)。
+一覧を変えたら、push の前に `bin/ci/test-e2e-launchers` を回す (container は要らない。`make test`・`make lint` には入っていない)。

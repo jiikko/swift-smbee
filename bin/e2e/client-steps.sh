@@ -86,7 +86,7 @@ else
     printf 'ERROR: %s must name the tests of profile %s\n' "${profile_list}" "${SMBEE_E2E_PROFILE}" >&2
     exit 1
   else
-    # Every profile of the CI matrix has a list; a hand-run of a new profile still checks the supplemental case below,
+    # Every profile of the CI matrix has a list; a hand-run of a new profile still checks the supplemental cases below,
     # and says what it did not check.
     printf 'WARNING: no %s; the named tests of profile %s are not checked\n' "${profile_list}" "${SMBEE_E2E_PROFILE}" >&2
   fi

@@ -574,16 +574,20 @@ test_local_launcher_fails_when_the_named_test_skipped() {
   grep -qF 'got passed=0 skipped=1' "${root}/log/err"
 }
 
-# The supplemental filters run when extras are on, so their named case is required too.
-test_local_launcher_requires_the_supplemental_case_with_extras() {
-  local root status=0
+# The supplemental filters run when extras are on, so every case that supplemental.txt names is required too.
+test_local_launcher_requires_the_supplemental_cases_with_extras() {
+  local root status=0 test_case supplemental_passed=''
   root="$(new_repo "${valid_init}")"
   run_local_launcher "${root}" test/e2e/smb/fixture.conf SMBEE_E2E_SKIP_EXTRA_API_TESTS=0 || status=$?
-  expect_eq "${status}" 1 'supplemental case missing'
+  expect_eq "${status}" 1 'supplemental cases missing'
   grep -qF 'SMBOperationalCoverageE2ETests.testReadOperationTimeoutReturnsTimedOutOnRealServer: expected exactly 1 passed' "${root}/log/err"
+  while IFS= read -r test_case; do
+    grep -qF "${test_case}: expected exactly 1 passed" "${root}/log/err"
+    supplemental_passed+="Test Case '-[SMBeeTests.${test_case/./ }]' passed (1.0 seconds).\\n"
+  done < <(grep -E '^[A-Za-z0-9_]+\.test' "${root}/test/e2e/required-tests/supplemental.txt")
   root="$(new_repo "${valid_init}")"
   run_local_launcher "${root}" test/e2e/smb/fixture.conf SMBEE_E2E_SKIP_EXTRA_API_TESTS=0 \
-    FAKE_SWIFT_TEST_OUTPUT="${fixture_passed}Test Case '-[SMBeeTests.SMBOperationalCoverageE2ETests testReadOperationTimeoutReturnsTimedOutOnRealServer]' passed (1.0 seconds).\\n"
+    FAKE_SWIFT_TEST_OUTPUT="${fixture_passed}${supplemental_passed}"
   grep -qF 'Local container E2E completed successfully.' "${root}/log/out"
 }
 
@@ -1306,7 +1310,7 @@ run_scenario test_xctest_from_list
 run_scenario test_required_test_lists_are_well_formed
 run_scenario test_local_launcher_fails_when_no_test_ran
 run_scenario test_local_launcher_fails_when_the_named_test_skipped
-run_scenario test_local_launcher_requires_the_supplemental_case_with_extras
+run_scenario test_local_launcher_requires_the_supplemental_cases_with_extras
 run_scenario test_local_launcher_skip_required_tests
 run_scenario test_local_launcher_stops_when_swift_test_fails
 run_scenario test_xctest_rejects_a_name_that_is_not_an_identifier

@@ -36,7 +36,7 @@
   → 2026-12-23: 0326 で解消。308 が比較を init の前へ移したので、init で seek し、`handle` を private にした
 - **prefix read の上限 (64 MiB) を呼び出し側 2 か所が確かめ、共有の `SMBClient.prefixRead` は確かめない** (E2)。エラーの文が 2 か所で違う。
   条件: prefix read の入口 (`readPrefix`・`withPrefixReadStream`) を 1 つにするとき、guard を `prefixRead` の先頭へ移す。125 が寄せたのは通常の read で、prefix の入口は含まない (2026-12-12)。
-  → 2026-12-28: [067](../067-perf-partial-read-api-for-thumbnails.md) で入口を 1 つにし、guard を CREATE を送る前に置いた。エラーの文も 1 つになった
+  → 2026-12-28: [067](067-perf-partial-read-api-for-thumbnails.md) で入口を 1 つにし、guard を CREATE を送る前に置いた。エラーの文も 1 つになった
   guard は CREATE を送る前に置く (今の 2 か所は要求を送る前に断る。CREATE の後へ移すと、断る前に open が 1 回走る)
 - **`ScopedTree` が子の `SMBClientTreeSession` と同じ session・treeId の写しを持ち、`closeIfMatching`・`prepareCloseIntentIfMatching` の guard が常に真になる** (E4 に近い重複)。
   条件: 132 の対応方針 4 と同じ commit。消す前に guard を常に偽にする壊し方を当て、落ちるテストがあるかを見る

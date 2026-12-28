@@ -73,7 +73,7 @@ watch の autoReconnect が再接続せずに止まり、one-shot の経路の s
   - `onFault: true` を渡す経路: `beginSessionFaultTerminalization` の全部 (request_timeout・send_failure・transfer_send_failure・cancel_tombstone_limit・
     cleanup_deadline_at_or_after_fixed_boundary・cleanup_close_receive_failure ほか)・`beginWireDrainTerminalization` (wire_drain_* の 5 つ)・
     `beginTransferDrainTerminalization`・read / write_transfer_drain_timeout の `closeTransportAndWait`
-    （`cancel_tombstone_limit` は、→ [0353](../0353-bug-many-operations-at-once-close-a-healthy-connection.md) で上限ごと外した。2026-12-28）
+    （`cancel_tombstone_limit` は、→ [0353](0353-bug-many-operations-at-once-close-a-healthy-connection.md) で上限ごと外した。2026-12-28）
   - `close()`・失敗した connect / 操作・reconnect・keepalive_echo など、呼び出し側が閉じる経路は `onFault: false` で、警告しない
 - `performDemuxSend` の送信の失敗は `closeTransport` から `beginSessionFaultTerminalization` に替えた (ほかの送信の失敗の経路と同じ入口)
 - 到達しない `?? diagnosticError` を消し、待ちに `connectionClosed` を渡す理由 (timedOut は待ち自身の時間切れに読める・invalidValue / CancellationError は

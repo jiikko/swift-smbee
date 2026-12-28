@@ -538,7 +538,7 @@ commit `feat(session): issue 010 M3 — session が所有する常駐 reader で
 - 入ったもの: session 所有の reader（最初の full send で 1 本起動、weak 捕捉、generation fence、close / deinit / EOF / 受信失敗の
   終端）、`.sent` gate と 64 frame の orphan FIFO、issue 102 #5（READ / WRITE の要求サイズを実際の credit に合わせる。FileId の
   ledger の検査は credit 予約の前と後）、#6（通常の cancel tombstone の上限 64）
-  （#6 の上限は、→ [0353](../0353-bug-many-operations-at-once-close-a-healthy-connection.md) で外した。2026-12-28）
+  （#6 の上限は、→ [0353](0353-bug-many-operations-at-once-close-a-healthy-connection.md) で外した。2026-12-28）
 - M4 から前倒ししたもの: transport の close を終端にする `SMBTransportConnectionSlot`、テストの fixture（InMemory / VNI script /
   Performance / deadline）を送信回数ではなく request の MessageId と command で応答する形へ移行、入力の枯渇を待ちとして扱う
 - 敵対レビューで見つけて直したもの: 後始末中の FileId への READ / WRITE が credit 待ちで止まる退行、fixture の偽の緑（close 後も

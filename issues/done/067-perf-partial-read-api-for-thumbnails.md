@@ -59,18 +59,35 @@ obaket `issues/462-perf-video-range-window-prefetch.md`（C の consumer 側前�
 1 件あたりのフレームは 3 から 2 になった (要求の数は CREATE・READ・CLOSE の 3 のまま)。
 CI の runner・release build で、前と後を交互に 20 組測っても同じ向きだった (1 件ずつ読んで、足した往復が 5 ms・20 ms なら −64.5〜−66.4%、0 ms なら −45.8〜−47.3%。下の「進捗」)。
 
+### 利用側の全体の時間は、先頭の読み取りだけでは決まらない
+
+利用側は見えている画像を 8 枚ずつに区切り (区切りの間は 150 ms 待つ)、区切りの中は 4 並列で読む。1 枚読むたびに、ファイルが一覧のときから変わっていないかを確かめる。
+確認は親フォルダを一覧して 1 件を探す形 (1 件 4 往復) で、1 件ずつ行う。
+同じ順の要求を出す小さいプログラムで 60 枚を測ると、先頭の読み取りを 1 往復にしても、最後の 1 枚が出せるまでの時間は 6〜7% しか短くならなかった
+(2026-12-29、macOS の release build、container の Samba 4.19.5、SMB 3.0.2、足した往復 20 ms、3 回の中央値。前は利用側が今使っている `bc8697d3`、後は `6d34533c`)。
+
+| 読んだ後の確認 | 署名だけ 前 → 後 | 暗号化 前 → 後 |
+|---|---:|---:|
+| 親フォルダを一覧、1 件ずつ (今の利用側) | 8.0 → 7.5 s | 8.0 → 7.5 s |
+| 親フォルダを一覧、4 件同時 | 4.0 → 3.2 s | 4.0 → 3.2 s |
+| `stat(path:)`、4 件同時 | 3.5 → 2.3 s | 3.5 → 2.3 s |
+| 確認なし | 2.3 → 1.6 s | 2.3 → 1.6 s |
+
+どの行にも、区切りの間の待ちの約 1 秒が入っている。1 行目の「後」は、同じコードでも 7.1〜8.0 秒の間で揺れた。
+確認の出し方は利用側で直す (利用側の repo の issue に書いた)。
+
 ### B の対象にしなかったもの
 
 - **動画の window** (4 MiB ごとの `withReadStream(path:range:)`)。「追加観測」の 2 は「B はこの profile でこそ効く」と書いたが、C を入れた今は 1 window の READ がまとめて流れるので、
   64 KiB の READ を CREATE と一緒に送っても、window の所要はほとんど変わらない (見積もり。測っていない)。減らせるのは CREATE と CLOSE の 2 往復で、直し方の候補は、読み取り専用の handle の CLOSE を待たない形を range の読みにも広げる
   (1 往復減る) か、1 度開いて何度も読む API を足す (window ごとの CREATE と CLOSE が無くなる)。利用側から動画の遅さの報告が来たら、別の issue で選ぶ
-- **取り消した普通の CREATE**: 遅れて成功した handle は、今までどおり session の終わりまで残る ([192](done/192-design-overwrite-upload-truncates-destination-before-transfer-succeeds.md) の「記録だけ」)。B の経路だけは閉じる。
+- **取り消した普通の CREATE**: 遅れて成功した handle は、今までどおり session の終わりまで残る ([192](192-design-overwrite-upload-truncates-destination-before-transfer-succeeds.md) の「記録だけ」)。B の経路だけは閉じる。
   全部の CREATE に広げると、delete-on-close で開いた handle を閉じた時点で消えるなど、読み取り以外の操作の挙動が変わる
 
 ### D: 同時に開く handle の数に上限を置かない
 
 「D を保留している理由」は、同時に開く handle は実質 1 本と書いていた。それは動画のサムネイルだけの話で、画像の先頭 64 KiB は 4 並列という記録がある
-([068](done/068-perf-credit-fifo-head-of-line-blocking.md)・[069](done/069-bug-cleanup-failure-kills-shared-session.md)・[072](done/072-bug-posix-transport-concurrent-send-interleave.md)。今の並列度は、利用側の repo がこの Mac に無いので確かめていない)。
+([068](068-perf-credit-fifo-head-of-line-blocking.md)・[069](069-bug-cleanup-failure-kills-shared-session.md)・[072](072-bug-posix-transport-concurrent-send-interleave.md)。2026-12-29 に利用側のコードを GitHub で読み、今も 4 並列だと確かめた)。
 そこで、1 つの session に多数の読み取りを並べると何が起きるかを実サーバで調べた。
 
 - 65 本以上を並べると失敗した。原因はサーバの上限ではなく、SMBee の後始末の上限の数え方だった。[0353](0353-bug-many-operations-at-once-close-a-healthy-connection.md) で直した
@@ -102,8 +119,8 @@ CI の runner・release build で、前と後を交互に 20 組測っても同�
   - P2-1: 送信の完了・期限・tree の数え方は、2 つの要求の両方で要る
   - P2-2・P2-3: 取り消しは両方の要求に届ける。取り消した後に session が終わっても `CancellationError` を返す
   - P2-4・P2-5・P2-6: 今の受付を通す。SessionId・TreeId は本物の値を入れる。END_OF_FILE は空の読みとして扱う
-  - P2-10・P2-11: 狭めた範囲をここに書く。[121](pending/121-refactor-smbsession-state-collaborators.md) に関わる所はそちらに書く
-  - P3: STATUS_CANCELLED の写し方、断られたとみなす status を 3 つに限ること (実装のレビューの P3-9 で 2 つに減らした)、空の READ で `onChunk` を呼ばないこと、テスト、[0342](pending/0342-perf-first-read-waits-behind-a-large-write.md) への追記、Apple の根拠の範囲
+  - P2-10・P2-11: 狭めた範囲をここに書く。[121](../pending/121-refactor-smbsession-state-collaborators.md) に関わる所はそちらに書く
+  - P3: STATUS_CANCELLED の写し方、断られたとみなす status を 3 つに限ること (実装のレビューの P3-9 で 2 つに減らした)、空の READ で `onChunk` を呼ばないこと、テスト、[0342](../pending/0342-perf-first-read-waits-behind-a-large-write.md) への追記、Apple の根拠の範囲
 - 当たらなくなった: P2-7・P2-8 (CLOSE を同じフレームに入れない・待たない)、P2-9 (2 つの応答は 65,768 byte で、64 KiB を受けるサーバの上限 65,792 byte に収まる)、P3 の「条件の文」、P3 の Windows (注 266 は最後の要求に当たらない)
 - 却下した: P1-1 の、session が終わる相手への逃げ道 (断られた印を次の接続へ引き継ぐ・使わない指定を `connect` に足す)。CREATE にだけ答えて READ に答えないサーバでは、60 秒の期限で session が終わる。
   Finder・Explorer・Linux の cifs も、関連する要求を 1 つのフレームで送るので、そういうサーバはそれらの client とも動かないはずだとみなした (実在は確かめていない)。指定は、報告が来てから足しても互換を壊さない。
@@ -144,7 +161,7 @@ P1 0 件・P2 1 件・P3 9 件。呼び出し元が 2 回起きる・起きな�
 
 - macOS SMBX・Windows・NAS では動かしていない。実サーバは Samba 4.15・4.17・4.19・4.22 だけ
 - 2 つを断るサーバは手元に無い。断られたときの切り替えは、台本どおりに答える偽のサーバで確かめた
-- 利用側 (obaket) に組み込んだときの表示の速さは測っていない
+- 利用側 (obaket) のアプリに組み込んだときの表示の速さは測っていない。測ったのは、利用側と同じ順の要求を出す小さいプログラム (上の「利用側の全体の時間」)
 
 ## 2026-10-17 時点の棚卸し（B と D は、上の節で変わった）
 
@@ -428,4 +445,7 @@ C / D は B より優先度が下がる。C は full fetch 経路の pipeline �
   - CI の Test ([run 52311048366](https://github.com/jiikko/swift-smbee/actions/runs/52311048366)) は job「E2E launcher scripts」が落ちた。必須のテストの一覧 (`test/e2e/required-tests/supplemental.txt`) に 1 本足したのに、
     起動スクリプトの自己テストが持つ「通った」の見本は 1 本分のままだった。見本を一覧から組み立てる形に直した (commit「test(e2e): 起動スクリプトの自己テストを、必須のテストの一覧が増えても落ちない形にする」)。
     unit は Linux と macOS の job で通った。`macos-tsan` と `macos-15` は runner が付かずに取り消された
-  - [ ] 直した後の push の CI
+  - 直した後の push の CI: Test ([run 52323036762](https://github.com/jiikko/swift-smbee/actions/runs/52323036762))・E2E ([run 52323036913](https://github.com/jiikko/swift-smbee/actions/runs/52323036913))・Performance ([run 52323036770](https://github.com/jiikko/swift-smbee/actions/runs/52323036770))・
+    Samba Compatibility ([run 52323036755](https://github.com/jiikko/swift-smbee/actions/runs/52323036755)) が全部成功した。Test の `macos-15` と `macos-tsan` は runner が 3 回続けて付かず、4 回目の起動で走って通った。
+    Performance は 1 つ前の push (`253132d0`) と 20 組を比べ、read −0.27% (95% CI −0.66〜+0.10%)・write −0.61% (−1.61〜+0.28%)、CPU 時間 4 つの Holm で補正した p は 0.50〜0.98。
+    6 つとも、測るコードが同じ run でも出た差の幅に入る

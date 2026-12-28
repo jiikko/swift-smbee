@@ -69,7 +69,7 @@ compound にすることを許す）には反するので潜在的な互換性�
   - 結論: SMBee は送信を compound にしないので、この Samba は compound の応答を返さなかった。§6 の注記が書く Windows の挙動
     （compound の応答は compound の request に対してだけ）とも矛盾しない。
     分割の実装（issue 106 Commit 2）は仕様が要求する互換のために残す。
-  - → 2026-12-28: [067](../067-perf-partial-read-api-for-thumbnails.md) で、先頭の読み取りの CREATE と READ を 1 つのフレームで送るようになった。Samba 4.19.5 は、READ を別の thread で読むと
+  - → 2026-12-28: [067](067-perf-partial-read-api-for-thumbnails.md) で、先頭の読み取りの CREATE と READ を 1 つのフレームで送るようになった。Samba 4.19.5 は、READ を別の thread で読むと
     2 つのフレームで、同期に読むと（`aio read size = 0`）1 つのフレームで答える。後の形で、この分割が実サーバの応答（署名・暗号化）を通ることを確かめ、CI の `smb311-cmac-signing` と `smb311-ccm-encrypted` に入れた
   - 未確認: パイプライン化した READ / WRITE が同時に何本 in flight だったかは trace からは測れない（request の dump が無い）。
     Windows / macOS SMBX の実機は観測していない（Tier 3 の手動 smoke の範囲）

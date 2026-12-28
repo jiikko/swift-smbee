@@ -60,7 +60,7 @@ create が FileId と `SMBFileStat` の両方を返す形にするか、3 の形
 
 - `Sources/SMBee/SMB2ReadCodecs.swift`・`Sources/SMBee/SMBClient.swift`・`Sources/SMBee/SMBClientSession.swift`・`Sources/SMBee/SMBSession+Operations.swift`
 - `Tests/SMBeeTests/SMBeePerformanceRegressionTests.swift`・`Tests/SMBeeTests/SMBeeTestSupport.swift`
-- [067](../067-perf-partial-read-api-for-thumbnails.md) (CREATE + READ + CLOSE の compound の案は 067 の側。この issue は compound にせず往復を 1 つ減らす)
+- [067](067-perf-partial-read-api-for-thumbnails.md) (CREATE + READ + CLOSE の compound の案は 067 の側。この issue は compound にせず往復を 1 つ減らす)
 
 ## 進捗
 

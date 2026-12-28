@@ -87,7 +87,7 @@ performance 監査 (forge Minimum+。2026-12-05。調査 3 体 + 相互の反証
 2. **SHA256Accumulator を単独の候補にする・actor を lock つきの class に替える** — SHA-256 の計算に比べて小さい。`Data(chunk)` の写しを外すだけを [203](203-perf-smbcli-verify-and-parent-creation-repeat-connections-and-creates.md) に付けた。
    actor の置き換えは、Linux の toolchain での `Mutex` の対応が未確認
 3. **既に決めた・扱っている項**: `createForMetadata`・`deleteNonRecursive` のディレクトリでの 2 往復 / `directoryEntry` の全件の列挙そのもの (doc の実測) / prefix の read の直列のループ / QUERY_DIRECTORY の 64 KiB のバッファ (done/017・179) /
-   credit の待ちの先頭詰まり / 再帰の転送の再接続 (126) / `mput -r` のファイルごとの stat (140) / CREATE + READ + CLOSE の compound ([067](../067-perf-partial-read-api-for-thumbnails.md)) /
+   credit の待ちの先頭詰まり / 再帰の転送の再接続 (126) / `mput -r` のファイルごとの stat (140) / CREATE + READ + CLOSE の compound ([067](067-perf-partial-read-api-for-thumbnails.md)) /
    upload の再開で比べる範囲 ([done/036](036-data-integrity-upload-resume-does-not-verify-remote-prefix.md) は prefix か overlap の比較を求め、実装は全 byte を選んだ。204 は範囲を変えない) / DFS のキャッシュの鍵 (131 の L8)
 4. **copy がコピー元の QUERY_INFO を省き、列挙の大きさを使う** — 列挙から open までに変わると古い値になる。202 の「採らなかった案」に書いた
 

@@ -63,7 +63,7 @@ master の `deleteRecursively` は、子の削除が `continueOnError` で記録
    別のクライアントが directory を開いたまま (CHANGE_NOTIFY など) だと削除は最後の close まで遅れ、確かめの CREATE が `STATUS_DELETE_PENDING` か成功を返すので、正しい削除待ちを失敗と判定する
 3. `FILE_DELETE_ON_CLOSE` を外し、開いてから SET_INFO で消す。ファイル 1 つにつき CREATE・SET_INFO・CLOSE の 3 本 (今は 2 本) になる。SMBee は compound の要求を送らないので、
    ファイルの多い再帰の delete では往復が約 1.5 倍になる
-   (2026-12-28: [067](../067-perf-partial-read-api-for-thumbnails.md) で、先頭の読み取りだけは CREATE と READ を 1 つのフレームで送るようになった。delete は今も 1 つずつ送る)
+   (2026-12-28: [067](067-perf-partial-read-api-for-thumbnails.md) で、先頭の読み取りだけは CREATE と READ を 1 つのフレームで送るようになった。delete は今も 1 つずつ送る)
 
 先に E2E で、CREATE / CLOSE / SET_INFO それぞれの status を採ってから選ぶ (CREATE と CLOSE が両方 success になると予想して読む)。
 

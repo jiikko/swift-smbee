@@ -1,7 +1,7 @@
 # 0353 (bug): 1 つの session で 65 件以上の操作か取り消しが重なると、正常な接続を閉じる
 
 起票日: 2026-12-28
-関連: [067](067-perf-partial-read-api-for-thumbnails.md) (D の「同時に開く handle の上限」を見直していて見つけた)・[069](done/069-bug-cleanup-failure-kills-shared-session.md)・[106](done/106-feat-unsent-request-retirement-primitive.md)・[010](done/010-bug-linux-unit-suite-hang-multiflight-demux.md) (上限を入れた作業)
+関連: [067](067-perf-partial-read-api-for-thumbnails.md) (D の「同時に開く handle の上限」を見直していて見つけた)・[069](069-bug-cleanup-failure-kills-shared-session.md)・[106](106-feat-unsent-request-retirement-primitive.md)・[010](010-bug-linux-unit-suite-hang-multiflight-demux.md) (上限を入れた作業)
 
 ## 概要
 
@@ -11,8 +11,8 @@
 - 65 件以上の操作の CLOSE が、返事を同時に待っているとき (warning は `cleanup_ledger_limit`)
 - 返事を待っている要求を 65 件以上、同時に取り消したとき (warning は `session_closed_on_fault`、`cause=cancel_tombstone_limit`)。取り消していない操作と、その後の操作も失敗する
 
-利用側が並列度を 64 以下に抑えていれば起きない。obaket の画像のサムネイルは 4 並列という記録 ([068](done/068-perf-credit-fifo-head-of-line-blocking.md)・[069](done/069-bug-cleanup-failure-kills-shared-session.md)・[072](done/072-bug-posix-transport-concurrent-send-interleave.md)) なので、
-記録どおりなら踏まない。利用側の repo はこの Mac に無く、今の並列度は確かめていない。
+利用側が並列度を 64 以下に抑えていれば起きない。obaket の画像のサムネイルは 4 並列という記録 ([068](068-perf-credit-fifo-head-of-line-blocking.md)・[069](069-bug-cleanup-failure-kills-shared-session.md)・[072](072-bug-posix-transport-concurrent-send-interleave.md)) で、
+2026-12-29 に利用側のコードを GitHub で読み、今も 4 並列だと確かめた。サムネイルの読み取りでは起きない (利用側のほかの操作の並列度は数えていない)。
 
 ## 再現 (2026-12-28、container の Samba 4.19.5、SMB 3.1.1 署名必須、RTT を 20 ms 足した)
 
@@ -91,11 +91,12 @@ RTT を足さなくても、同じ数だけ失敗した。
   `SMBUnsentRequestActivationTests.testCancelSendCancellationErrorTerminalizesBeforeFollowingRequestBytes` が ECHO 1 本で見ている (`SMBSession.failAllPendingResponses` の、
   列に並んだ要求を返す所を消すと落ちる)。CLOSE が 63 本並んだ場面はもう見ていないが、返す所は command も本数も区別しない
 - 接続の終わりに要求の記録が残らない: 同じ class の `testRequestTimeoutStartsIndependentTerminalizerJoin` (返事を待つ 1 件) と `testSendFailureStartsIndependentTerminalizerJoin` (送信に失敗した 1 件) が見ている。
-  取り消した要求の記録で見ていたのは消したテストだけで、検出可能性は未確認。見直すのは、接続を閉じた session の記録が増え続ける報告が来たとき
+  取り消した要求の記録で見ていたのは消したテストだけで、検出可能性は未確認。接続を閉じた session の記録が増え続けると報告されたら見直す
 - 取り消すごとに CANCEL を 1 つ送る: 検出できることを実証済み。`testMoreThan64RequestsCancelledAtOnceKeepAHealthyConnection` が 80 件で見ている (送る数を 64 で止めると落ちる)
 
 ## 進捗
 
 - [x] 再現・修正・unit のテスト
 - [x] 実サーバ (container の Samba) で直ったことの確認
-- [ ] E2E・CI
+- [x] E2E・CI: 直した commit を含む push で、E2E ([run 52323036913](https://github.com/jiikko/swift-smbee/actions/runs/52323036913))・Test ([run 52323036762](https://github.com/jiikko/swift-smbee/actions/runs/52323036762))・
+  Performance ([run 52323036770](https://github.com/jiikko/swift-smbee/actions/runs/52323036770))・Samba Compatibility ([run 52323036755](https://github.com/jiikko/swift-smbee/actions/runs/52323036755)) が全部成功した

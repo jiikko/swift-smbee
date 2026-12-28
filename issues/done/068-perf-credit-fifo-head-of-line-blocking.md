@@ -134,3 +134,4 @@ release build の遅れの内訳。3 往復の合計で、p50 の差なので、
 | smb311-signing-required | +13.2 ms | +1.6 ms | +3.0 ms |
 
 対応は [0342](../pending/0342-perf-first-read-waits-behind-a-large-write.md) へ移した (2026-12-24)。LAN の NAS で同じ差が出るか、実害が出るまで保留にする。
+→ 2026-12-28: 先頭の読み取りを 1 往復にした (067 の B) 後の値は 0342 にある。

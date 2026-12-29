@@ -106,8 +106,8 @@ protocol SMBTransport            // TCP 445 上の双方向バイトストリー
 ### CREATE と READ を 1 つのフレームで送る要求（issue 067）
 
 - ファイルの先頭を読む API だけが使う（送る形と応答の扱いは [smb-protocol.md](smb-protocol.md)）。長さが 64 KiB かサーバの上限を
-  超えるとき、2 つ分の credit をその場で予約できないとき、その接続のサーバが断ったときは、CREATE と READ を別々に送る。credit を
-  待たないのは、credit を 1 つずつしか渡さないサーバでは 2 つがそろわないため。
+  超えるとき、2 つ分の credit をその場で予約できないとき、その接続のサーバが断ったとき（`SMBCompoundedReadSupport` が覚える）は、
+  CREATE と READ を別々に送る。credit を待たないのは、credit を 1 つずつしか渡さないサーバでは 2 つがそろわないため。
 - 送る直前までは、CREATE の記録 1 つ・credit の予約 1 つ・`SMBSendQueue` の 1 項目として扱う。MessageId を割り当てるときに READ の
   記録を足し、その先の応答の照合・期限・credit の受け取り・CANCEL は 1 つずつ行う。待つ呼び出し元は 1 つで、両方の最終応答が
   そろったときに戻る（`SMBCompoundedRead`）。

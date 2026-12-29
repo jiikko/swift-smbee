@@ -106,13 +106,6 @@ private enum SMBBackgroundClose {
     case queued
 }
 
-/// What a session knows of how the server takes a READ in the frame of the CREATE.
-private enum SMBCompoundedReadSupport {
-    case untried
-    case works
-    case refused
-}
-
 // FileId is checked to be 16 bytes at about 13 call sites (guards) and here (a precondition); they agree today. A 16-byte
 // value type would replace them all, and is a change of its own, not part of another one (issue 146).
 struct SMBFileIdLedgerKey: Hashable, Sendable {
@@ -285,7 +278,7 @@ actor SMBSession {
     private var nextRequestSequence: UInt64 = 0
     private var retirementLedger = SMBResourceRetirementLedger()
     var serverSideCopyRefusalReported = false
-    private var compoundedReadSupport = SMBCompoundedReadSupport.untried
+    private var compoundedReadSupport = SMBCompoundedReadSupport()
     private var backgroundCloses: [SMBRequestIdentity: SMBBackgroundClose] = [:]
     private var treeCleanupIntents: [SMBTreeIdentity: SMBTreeCleanupIntent] = [:]
     /// A Tree whose cleanup intent is being prepared: quarantine has begun but the intent is stored only after the
@@ -791,11 +784,9 @@ actor SMBSession {
             return (try await openHandle(treeId: treeId, request: request), nil)
         }
         let (createStatus, readStatus) = (try SMB2Header.decode(responses.create).status, try SMB2Header.decode(responses.read).status)
-        // INTERNAL_ERROR says that this CREATE would have had to wait for something other than an oplock break, which Windows does not let a
-        // request in front of another do (MS-SMB2 note <266>). It says nothing of the next file.
-        if createStatus == SMB2Status.internalError || Self.canMeanCompoundRefused(createStatus) {
+        if SMBCompoundedReadSupport.createCanSucceedByItself(after: createStatus) {
             diagnostics.debugLogger.line("CREATE in the frame of a READ failed: \(SMB2Status.text(createStatus)). Sending it by itself")
-            // The file can have caused the status as well: a CREATE by itself tells which it was. Returns the open handle to the caller.
+            // Returns the open handle to the caller.
             // swiftlint:disable:next no_unscoped_smb_create
             let handle = try await openHandle(treeId: treeId, request: request)
             stopCompoundingReadsIfRefused(command: "CREATE", status: createStatus)
@@ -806,7 +797,7 @@ actor SMBSession {
         let requestedLength = UInt32(length)
         do {
             let data = try SMB2Read.data(in: responses.read, requestedLength: requestedLength)
-            if compoundedReadSupport == .untried { compoundedReadSupport = .works }
+            compoundedReadSupport.noteThatTheReadSucceeded()
             return (handle, .success((data, requestedLength)))
         } catch {
             diagnostics.debugLogger.line("READ in the frame of the CREATE failed: \(SMBSessionDiagnostics.describe(error))")
@@ -821,15 +812,9 @@ actor SMBSession {
         }
     }
 
-    /// The statuses of a server that does not take a READ in the frame of a CREATE, when the same request has succeeded by itself.
-    private static func canMeanCompoundRefused(_ status: UInt32) -> Bool {
-        [SMB2Status.invalidParameter, SMB2Status.notSupported].contains(status)
-    }
-
     /// - Parameter status: Of a request that failed in the frame and has now succeeded by itself.
     private func stopCompoundingReadsIfRefused(command: String, status: UInt32) {
-        guard compoundedReadSupport == .untried, Self.canMeanCompoundRefused(status) else { return }
-        compoundedReadSupport = .refused
+        guard compoundedReadSupport.learnRefusal(from: status) else { return }
         diagnostics.warn(.compoundedReadRefused, "command=\(command) status=\(SMB2Status.text(status))")
     }
 
@@ -843,7 +828,7 @@ actor SMBSession {
         request: SMB2CreateRequest,
         length: UInt64
     ) async throws -> (create: [UInt8], read: [UInt8])? {
-        guard compoundedReadSupport != .refused,
+        guard !compoundedReadSupport.isRefused,
               length <= SMB2Compound.maximumReadLength,
               length <= UInt64(negotiatedReadChunkSize()),
               let generation = readerLifecycle.activeGeneration,

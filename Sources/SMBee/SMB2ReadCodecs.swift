@@ -1460,17 +1460,17 @@ enum SMB2SetInfo {
         var payload = Array(repeating: UInt8(0), count: 20)
         payload[0] = 1
         let control: UInt16 = securityDescriptorSelfRelative | (dacl != nil ? securityDescriptorDACLPresent : 0)
-        writeUInt16LE(control, to: &payload, at: 2)
+        payload.overwriteLE(control, at: 2)
         if let ownerSID {
-            writeUInt32LE(UInt32(payload.count), to: &payload, at: 4)
+            payload.overwriteLE(UInt32(payload.count), at: 4)
             payload.append(contentsOf: try encodeSID(ownerSID))
         }
         if let groupSID {
-            writeUInt32LE(UInt32(payload.count), to: &payload, at: 8)
+            payload.overwriteLE(UInt32(payload.count), at: 8)
             payload.append(contentsOf: try encodeSID(groupSID))
         }
         if let dacl {
-            writeUInt32LE(UInt32(payload.count), to: &payload, at: 16)
+            payload.overwriteLE(UInt32(payload.count), at: 16)
             payload.append(contentsOf: try encodeACL(dacl))
         }
         return payload
@@ -1589,18 +1589,6 @@ enum SMB2SetInfo {
 
     private static func relativeInfoName(_ path: String) throws -> String {
         try SMBPath.normalize(path)
-    }
-
-    private static func writeUInt16LE(_ value: UInt16, to bytes: inout [UInt8], at offset: Int) {
-        bytes[offset] = UInt8(value & 0xff)
-        bytes[offset + 1] = UInt8((value >> 8) & 0xff)
-    }
-
-    private static func writeUInt32LE(_ value: UInt32, to bytes: inout [UInt8], at offset: Int) {
-        bytes[offset] = UInt8(value & 0xff)
-        bytes[offset + 1] = UInt8((value >> 8) & 0xff)
-        bytes[offset + 2] = UInt8((value >> 16) & 0xff)
-        bytes[offset + 3] = UInt8((value >> 24) & 0xff)
     }
 }
 

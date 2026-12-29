@@ -74,6 +74,15 @@ struct SMBByteWriter {
     }
 }
 
+extension [UInt8] {
+    /// For a field whose value is known only after the bytes behind it are written: `SMBByteWriter` can only append.
+    mutating func overwriteLE(_ value: some FixedWidthInteger & UnsignedInteger, at offset: Int) {
+        for byteIndex in 0..<(value.bitWidth / 8) {
+            self[offset + byteIndex] = UInt8(truncatingIfNeeded: value >> (byteIndex * 8))
+        }
+    }
+}
+
 // Decoders start by copying the body (`Array(bytes.dropFirst(SMB2Header.encodedSize))`) and some read fields by absolute
 // position (`readUInt32LE(_:at:)`) instead. A start position (`SMBByteReader(bytes:offset:)` already compiles: `offset` has
 // a default) would let them read in place. Decide it with the cursor-vs-position question for the LE reads, so that

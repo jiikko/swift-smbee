@@ -16,10 +16,7 @@ enum SMB2Compound {
             if index > 0 { packet[SMB2Header.FieldOffset.flags] |= UInt8(SMB2Flags.relatedOperations & 0xff) }
             guard index < requests.count - 1 else { return packet }
             packet.append(contentsOf: repeatElement(0, count: (8 - packet.count % 8) % 8))
-            let next = UInt32(packet.count)
-            for byteIndex in 0..<MemoryLayout<UInt32>.size {
-                packet[SMB2Header.FieldOffset.nextCommand + byteIndex] = UInt8(truncatingIfNeeded: next >> (byteIndex * 8))
-            }
+            packet.overwriteLE(UInt32(packet.count), at: SMB2Header.FieldOffset.nextCommand)
             return packet
         }
     }

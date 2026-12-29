@@ -178,9 +178,7 @@ public struct SMB2Header: Equatable, Sendable {
     /// header: a request must not go out under the MessageId it was encoded with.
     static func patchMessageId(_ messageId: UInt64, into packet: inout [UInt8]) throws {
         guard packet.count >= encodedSize else { throw SMBCodecError.truncated }
-        for byteIndex in 0..<MemoryLayout<UInt64>.size {
-            packet[FieldOffset.messageId + byteIndex] = UInt8(truncatingIfNeeded: messageId >> (byteIndex * 8))
-        }
+        packet.overwriteLE(messageId, at: FieldOffset.messageId)
     }
 
     private static func readUInt16LE(_ bytes: [UInt8], at offset: Int) -> UInt16 {
@@ -228,9 +226,7 @@ enum SMB2Credit {
         let command = UInt16(packet[Offset.command]) | (UInt16(packet[Offset.command + 1]) << 8)
         guard command != SMB2Commands.cancel else { return }
         let charge = UInt16(packet[Offset.creditCharge]) | (UInt16(packet[Offset.creditCharge + 1]) << 8)
-        let request = creditRequest(balance: balance, charge: charge, target: target)
-        packet[Offset.credits] = UInt8(request & 0xff)
-        packet[Offset.credits + 1] = UInt8((request >> 8) & 0xff)
+        packet.overwriteLE(creditRequest(balance: balance, charge: charge, target: target), at: Offset.credits)
     }
 
     static func charge(forPayloadLength length: UInt64) -> UInt16 {

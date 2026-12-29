@@ -1,7 +1,7 @@
 # 0354 (retro): 先頭の読み取りを 1 往復にした作業 (issue 067) の振り返り
 
 起票日: 2026-12-29
-関連: [067](done/067-perf-partial-read-api-for-thumbnails.md)・[0353](done/0353-bug-many-operations-at-once-close-a-healthy-connection.md)
+関連: [067](067-perf-partial-read-api-for-thumbnails.md)・[0353](0353-bug-many-operations-at-once-close-a-healthy-connection.md)
 
 ## 踏んだこと・回りくどかったこと
 
@@ -16,6 +16,7 @@ Samba の設定 (`aio read size = 0`) を 2 つの profile に足して両方の
 
 - 切り出し先: `_claude/rules-checklists/mutation-verify-new-tests.md` の「到達しているか」への追記
 - 機械で止められるか: 文
+- 決着 (2026-12-29): 足した (dotfiles の commit「docs(rules): 部品を速くする前に利用側の待ちを読む・返ってきた応答の形を数える・写した欄を 1 つずつ外す、を足す (swift-smbee retro 0354)」)
 
 ### 2. 今ある検査を新しい経路にも掛けたとき、外しても落ちるテストが無かった
 
@@ -30,6 +31,7 @@ Samba の設定 (`aio read size = 0`) を 2 つの profile に足して両方の
 
 - 切り出し先: `_claude/rules-checklists/mutation-verify-new-tests.md` の「到達しているか」の、新しく足した分岐ごとに 1 本当てる項への追記
 - 機械で止められるか: 文
+- 決着 (2026-12-29): 1 と同じ commit で足した
 
 ### 3. 効果を、利用側のコードを読まずに見積もった
 
@@ -44,6 +46,7 @@ Samba の設定 (`aio read size = 0`) を 2 つの profile に足して両方の
 
 - 切り出し先: `_claude/rules/perf-claims-need-measurement.md` の「効果は、変更した箇所だけでなく後続の処理まで数える」への追記
 - 機械で止められるか: 文
+- 決着 (2026-12-29): 1 と同じ commit で足した。実例は `_claude/rules-rationale/perf-claims-need-measurement.md` に書いた
 
 ### 4. origin に載る前の issue の番号を、文書と commit message に書いた
 
@@ -55,6 +58,8 @@ Samba の設定 (`aio read size = 0`) を 2 つの profile に足して両方の
 
 - 切り出し先: dotfiles の新規 issue
 - 機械で止められるか: hook (足した行と origin のツリーだけで決まる)
+- 決着 (2026-12-29): dotfiles の issue 1242 に起票した。着手するかは未決。調べると、この repo でも 12 月に 2 回、番号を取られて振り直していた
+  (288 → 289、289 → 292)。1242 には、採番と push を 1 コマンドにする案 (dotfiles の issue 624、pending) の方が元を断つ、とも書いた
 
 ## 提案にしないもの
 

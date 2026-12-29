@@ -75,7 +75,7 @@ struct SMBByteWriter {
 }
 
 extension [UInt8] {
-    /// For a field whose value is known only after the bytes behind it are written: `SMBByteWriter` can only append.
+    /// For a field in bytes that are already written: `SMBByteWriter` can only append.
     mutating func overwriteLE(_ value: some FixedWidthInteger & UnsignedInteger, at offset: Int) {
         for byteIndex in 0..<(value.bitWidth / 8) {
             self[offset + byteIndex] = UInt8(truncatingIfNeeded: value >> (byteIndex * 8))
